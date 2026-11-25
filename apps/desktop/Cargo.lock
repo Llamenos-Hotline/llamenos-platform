@@ -3077,6 +3077,7 @@ dependencies = [
  "hkdf 0.12.4",
  "hmac 0.12.1",
  "llamenos-core",
+ "llamenos-voice",
  "objc2-app-kit",
  "objc2-foundation",
  "pbkdf2",
