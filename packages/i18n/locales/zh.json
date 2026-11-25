@@ -4853,6 +4853,18 @@
       "failed": "无法完成此操作。请重试。"
     }
   },
+  "softphone": {
+    "registered": "应用内通话已启用",
+    "registering": "正在连接应用内通话…",
+    "unavailable": "应用内音频不可用：{{reason}}",
+    "failed": "应用内音频失败：{{reason}}",
+    "credentialRevoked": "应用内音频权限已被撤销。来电将在您的手机上响铃。",
+    "answer": "在应用中接听",
+    "decline": "在应用中拒绝",
+    "inputDevice": "麦克风",
+    "outputDevice": "扬声器",
+    "mediaFailed": "通话无法传输音频：{{reason}}"
+  },
   "_same_as_en": [
     "userProfile.channelTelegram"
   ],

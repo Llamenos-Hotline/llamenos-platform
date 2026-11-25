@@ -4851,6 +4851,18 @@
       "failed": "Ñá ni̱ kúu ndiꞌi ña yóꞌo. Kida tuku."
     }
   },
+  "softphone": {
+    "registered": "Ña̱ kana̱ nu̱ aplicación ka̱chiñu",
+    "registering": "Nátakoo ña̱ kana̱ nu̱ aplicación…",
+    "unavailable": "Ko̱ndíi audio nu̱ aplicación: {{reason}}",
+    "failed": "Ni̱ ndáñu̱u̱ audio nu̱ aplicación: {{reason}}",
+    "credentialRevoked": "Ni̱ xinokava permiso audio nu̱ aplicación. Ña̱ kana̱ kandaa nu̱ teléfono ní.",
+    "answer": "Nakuiin nu̱ aplicación",
+    "decline": "Tava̱ nu̱ aplicación",
+    "inputDevice": "Micrófono",
+    "outputDevice": "Bocina",
+    "mediaFailed": "Ko̱ ni̱ kuchiñu ña̱ kana̱ ndaka audio: {{reason}}"
+  },
   "_same_as_en": [
     "erasure.admin.envelopeRevocationJobs",
     "erasure.admin.noEnvelopeRevocationJobs",
