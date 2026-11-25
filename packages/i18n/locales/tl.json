@@ -4845,6 +4845,18 @@
     "signalAlert": "Alerto sa hotline — {{category}}: {{state}}. Buksan ang app para sa mga detalye.",
     "title": "Mga aktibong insidente"
   },
+  "softphone": {
+    "registered": "Aktibo ang mga tawag sa app",
+    "registering": "Ikinokonekta ang mga tawag sa app…",
+    "unavailable": "Hindi available ang audio sa app: {{reason}}",
+    "failed": "Nabigo ang audio sa app: {{reason}}",
+    "credentialRevoked": "Binawi ang access sa audio sa app. Tutunog ang mga tawag sa iyong telepono.",
+    "answer": "Sagutin sa app",
+    "decline": "Tanggihan sa app",
+    "inputDevice": "Mikropono",
+    "outputDevice": "Ispiker",
+    "mediaFailed": "Hindi nakapagdala ng audio ang tawag: {{reason}}"
+  },
   "hubChain": {
     "alert": {
       "forkTitle": "Nahati ang tala ng awtoridad ng hub na ito",
