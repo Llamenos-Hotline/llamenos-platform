@@ -3006,6 +3006,7 @@ dependencies = [
  "hkdf 0.12.4",
  "hmac 0.12.1",
  "llamenos-core",
+ "llamenos-voice",
  "pbkdf2",
  "rand 0.8.6",
  "rcgen",
