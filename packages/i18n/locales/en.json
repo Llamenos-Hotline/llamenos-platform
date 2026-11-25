@@ -4889,6 +4889,18 @@
       "unknown-hub": "This hub does not exist."
     }
   },
+  "softphone": {
+    "registered": "In-app calls active",
+    "registering": "Connecting in-app calls…",
+    "unavailable": "In-app audio unavailable: {{reason}}",
+    "failed": "In-app audio failed: {{reason}}",
+    "credentialRevoked": "In-app audio access was revoked. Calls will ring your phone.",
+    "answer": "Answer in app",
+    "decline": "Decline in app",
+    "inputDevice": "Microphone",
+    "outputDevice": "Speaker",
+    "mediaFailed": "The call could not carry audio: {{reason}}"
+  },
   "hubChain": {
     "alert": {
       "forkTitle": "This hub's authority record has been forked",
