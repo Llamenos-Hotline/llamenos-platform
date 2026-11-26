@@ -2,8 +2,8 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '@/lib/auth'
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { listBlasts, deleteBlast, sendBlast, cancelBlast, getBlastStats, getBlastDeliveries, retryAllFailedDeliveries, isSingleBlastContent } from '@/lib/api'
-import type { Blast, BlastStats, BlastDelivery, BlastDeliveryStatus, SingleBlastContent } from '@/lib/api'
+import { listBlasts, deleteBlast, sendBlast, cancelBlast, getBlastStats, getBlastDeliveries, retryAllFailedDeliveries } from '@/lib/api'
+import type { Blast, BlastStats, BlastDelivery, BlastDeliveryStatus } from '@/lib/api'
 import { useToast } from '@/lib/toast'
 import { Megaphone, Plus, Send, XCircle, Trash2, Users, Settings2, ChevronDown, ChevronUp, RotateCcw, ExternalLink } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -21,17 +21,27 @@ import { KIND_BLAST_PROGRESS, KIND_BLAST_STATUS } from '@shared/event-kinds'
 import type { LlamenosEvent } from '@/lib/relay/types'
 import { LANGUAGES } from '@llamenos/i18n'
 
+const EMPTY_BLAST_STATS: BlastStats = { totalRecipients: 0, sent: 0, delivered: 0, failed: 0, optedOut: 0 }
+
+type BlastContentValue = Blast['content']
+type SingleContent = Extract<BlastContentValue, { body: string }>
+type MultiContent = Exclude<BlastContentValue, SingleContent>
+
+/** A single-language blast carries `body` directly; a multi-language one is keyed by language code. */
+function isSingleContent(content: BlastContentValue): content is SingleContent {
+  return typeof content.body === 'string'
+}
+
 /** Extract display text from blast content (single or multi-language) */
-function getBlastDisplayText(content: Blast['content']): string {
-  if (isSingleBlastContent(content)) return content.body
-  const entries = Object.entries(content)
-  if (entries.length === 0) return ''
-  return (entries[0][1] as SingleBlastContent).body
+function getBlastDisplayText(content: BlastContentValue): string {
+  if (isSingleContent(content)) return content.body
+  const entries = Object.values(content)
+  return entries[0]?.body ?? ''
 }
 
 /** Get language entries from multi-language content */
-function getContentLanguages(content: Blast['content']): string[] {
-  if (isSingleBlastContent(content)) return []
+function getContentLanguages(content: BlastContentValue): string[] {
+  if (isSingleContent(content)) return []
   return Object.keys(content)
 }
 
@@ -192,8 +202,8 @@ function BlastsPage() {
                         {getBlastDisplayText(blast.content).slice(0, 60)}{getBlastDisplayText(blast.content).length > 60 ? '...' : ''}
                       </p>
                       <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-                        <span>{blast.stats.totalRecipients} {t('blasts.recipients')}</span>
-                        {blast.stats.sent > 0 && <span>{blast.stats.sent} {t('blasts.sentCount')}</span>}
+                        <span>{blast.stats?.totalRecipients ?? 0} {t('blasts.recipients')}</span>
+                        {(blast.stats?.sent ?? 0) > 0 && <span>{blast.stats?.sent} {t('blasts.sentCount')}</span>}
                       </div>
                     </button>
                   ))}
@@ -241,11 +251,11 @@ function BlastsPage() {
 
 // --- Blast Content Display (single or multi-language) ---
 
-function BlastContentDisplay({ content, defaultLanguage }: { content: Blast['content']; defaultLanguage?: string }) {
+function BlastContentDisplay({ content, defaultLanguage }: { content: BlastContentValue; defaultLanguage?: string }) {
   const { t } = useTranslation()
   const [viewLang, setViewLang] = useState<string | null>(null)
 
-  if (isSingleBlastContent(content)) {
+  if (isSingleContent(content)) {
     return (
       <div className="rounded-lg border border-border p-4">
         <p className="text-sm whitespace-pre-wrap">{content.body}</p>
@@ -255,7 +265,7 @@ function BlastContentDisplay({ content, defaultLanguage }: { content: Blast['con
 
   const langs = getContentLanguages(content)
   const activeLang = viewLang ?? defaultLanguage ?? langs[0] ?? 'en'
-  const activeContent = content[activeLang]
+  const activeContent = (content as MultiContent)[activeLang]
 
   return (
     <div className="space-y-2">
@@ -391,7 +401,7 @@ function BlastDetailPanel({ blast, statusColors, onSend, onCancel, onDelete }: B
     loadDeliveries()
   }, [blast.id, showDeliveries, deliveryFilter, deliveryPage])
 
-  const stats = liveStats ?? blast.stats
+  const stats = liveStats ?? blast.stats ?? EMPTY_BLAST_STATS
 
   const deliveryStatusColors: Record<string, string> = {
     pending: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',

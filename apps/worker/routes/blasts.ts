@@ -3,7 +3,7 @@ import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
 import { requirePermission } from '../middleware/permission-guard'
-import { listBlastsQuerySchema, listSubscribersQuerySchema, listDeliveriesQuerySchema, createBlastBodySchema, updateBlastBodySchema, scheduleBlastBodySchema, importSubscribersBodySchema, updateBlastSettingsBodySchema, blastResponseSchema, blastEnvelopeResponseSchema, subscriberStatsResponseSchema, blastStatsSchema, blastSettingsResponseSchema, subscriberListResponseSchema, blastListResponseSchema, blastDeliveryListResponseSchema, importSubscribersResponseSchema, blastDeliveryResponseSchema } from '@protocol/schemas/blasts'
+import { listBlastsQuerySchema, listSubscribersQuerySchema, listDeliveriesQuerySchema, createBlastBodySchema, updateBlastBodySchema, scheduleBlastBodySchema, importSubscribersBodySchema, updateBlastSettingsBodySchema, blastResponseSchema, blastEnvelopeResponseSchema, subscriberStatsResponseSchema, blastStatsSchema, blastSettingsResponseSchema, subscriberListResponseSchema, blastListResponseSchema, blastDeliveryListResponseSchema, importSubscribersResponseSchema, retryDeliveryResponseSchema, retryFailedResponseSchema } from '@protocol/schemas/blasts'
 import { toStorageContent, toWireBlast } from '../lib/blast-content'
 import { okResponseSchema } from '@protocol/schemas/common'
 import { authErrors } from '../openapi/helpers'
@@ -514,7 +514,7 @@ blasts.post('/:id/deliveries/:deliveryId/retry',
         description: 'Delivery reset to pending',
         content: {
           'application/json': {
-            schema: resolver(blastDeliveryResponseSchema),
+            schema: resolver(retryDeliveryResponseSchema),
           },
         },
       },
@@ -549,7 +549,7 @@ blasts.post('/:id/retry-failed',
         description: 'Failed deliveries reset to pending',
         content: {
           'application/json': {
-            schema: resolver(okResponseSchema),
+            schema: resolver(retryFailedResponseSchema),
           },
         },
       },
