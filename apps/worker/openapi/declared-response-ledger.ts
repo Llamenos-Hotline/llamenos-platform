@@ -22,13 +22,7 @@ export interface KnownViolation {
   issue: number
 }
 
-export const KNOWN_VIOLATIONS: readonly KnownViolation[] = [
-  { method: 'POST', route: '/api/hubs/:hubId/provider-setup/signal/register', status: 200, issue: 2571 },
-  { method: 'POST', route: '/api/hubs/:hubId/provider-setup/signal/verify', status: 200, issue: 2571 },
-  { method: 'POST', route: '/api/provider-setup/signal/register', status: 200, issue: 2571 },
-  { method: 'GET', route: '/api/provider-setup/signal/status', status: 200, issue: 2571 },
-  { method: 'POST', route: '/api/provider-setup/signal/verify', status: 200, issue: 2571 },
-]
+export const KNOWN_VIOLATIONS: readonly KnownViolation[] = []
 
 /** The ledger entry covering `violation`, if any. */
 export function knownViolation(violation: ResponseViolation): { issue: number } | undefined {

@@ -158,18 +158,8 @@ export interface SignalVerifyBody {
   hubId?: string
 }
 
-export interface SignalRegistrationResult {
-  id: string
-  hubId: string
-  bridgeUrl?: string
-  phoneNumber: string
-  method: string
-  status: string
-  error?: string
-  expiresAt?: string
-  createdAt: string
-  updatedAt: string
-}
+// The wire shape is declared once in the protocol package; the number arrives masked.
+export type SignalRegistrationResult = SignalRegistration
 
 export async function startSignalRegistration(
   body: SignalRegisterRequest,
