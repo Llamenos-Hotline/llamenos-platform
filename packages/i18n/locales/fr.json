@@ -1278,8 +1278,8 @@
         "notSubmitted": "Not submitted",
         "pending": "Pending review",
         "skipped": "Skipped",
-        "rejected": "Rejected",
-        "suspended": "Suspended"
+        "rejected": "Rejeté",
+        "suspended": "Suspendu"
       },
       "statusFailed": "Registration Failed",
       "statusNotSubmitted": "Not Registered",
@@ -4820,5 +4820,8 @@
     "push": "Une activité sur votre ligne d'écoute demande votre attention.",
     "signalAlert": "Alerte de la ligne — {{category}} : {{state}}. Ouvrez l'application pour les détails.",
     "title": "Incidents en cours"
-  }
+  },
+  "_same_as_en": [
+    "userProfile.channelTelegram"
+  ]
 }
