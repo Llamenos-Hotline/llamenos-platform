@@ -262,7 +262,7 @@ When('the volunteer logs in and navigates to {string}', async ({ page, rolesWorl
  * `PATCH /users/:pubkey` writes the *global* roles, so granting `role-reporter`
  * that way left the account with `hubRoles: []`-worth of reporter authority and
  * `POST /api/hubs/:hubId/reports` answered 403. The hub assignment is the one
- * that counts, and `POST /hubs/:hubId/members` is how it is written — the same
+ * that counts, and a signed role_grant on the hub chain is how it is written (#3133) — the same
  * correction roles-extended-steps.ts already carries for volunteers.
  *
  * `role-volunteer` is kept alongside `role-reporter` because the reporter still
@@ -280,7 +280,7 @@ async function grantReporterRole(
   const pubkey = seedHexToPubkey(deviceKey)
   await updateUserViaApi(request, pubkey, { roles: ['role-reporter'] })
   await addHubMemberViaApi(request, hubId, pubkey, ['role-volunteer', 'role-reporter'])
-  // addHubMemberViaApi only warns on a non-2xx, so read the grant back: without it
+  // addHubMemberViaApi throws if the chain refuses; read the grant back too: without it
   // a failed membership write would surface much later as an unexplained 403.
   const user = await getUserViaApi(request, pubkey)
   const hubRoles = (user.hubRoles ?? []) as Array<{ hubId: string; roleIds: string[] }>

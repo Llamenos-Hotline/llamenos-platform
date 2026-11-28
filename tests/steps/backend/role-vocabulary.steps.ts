@@ -21,7 +21,10 @@ import {
   listHubRolesViaApi,
   listRolesViaApi,
   uniqueName,
+  apiGet,
+  ADMIN_SEED,
 } from '../../api-helpers'
+import { signAndAppendViaApi } from '../../hub-chain-helpers'
 import { decryptContent, encryptContent, generateContentKey } from '../../crypto-helpers'
 import { TestDB } from '../../db-helpers'
 import { LABEL_HUB_ROLE_ENCRYPT, LABEL_TAG_ENCRYPT } from '@shared/crypto-labels'
@@ -156,7 +159,12 @@ Then('the role is not listed by the second hub or by the deployment', async ({ r
 When('the admin grants the role to a member of the second hub', async ({ request, world }) => {
   const st = s(world)
   const user = await createUserViaApi(request, { hubId: st.secondHubId! })
-  const res = await apiPost(request, `/hubs/${st.secondHubId}/members`, { pubkey: user.pubkey, roleIds: [st.roleId] })
+  // A grant is a signed role link (#3133). The second hub defines no bundle for
+  // another hub's role, so the crate refuses it (chain_unknown_bundle, 400)...
+  const res = await signAndAppendViaApi(request, st.secondHubId!, ADMIN_SEED, { type: 'role_grant', user: user.pubkey, bundle: st.roleId! })
+  // ...and the server names no such bundle for the hub, so none can be defined.
+  const bundles = await apiGet<{ bundles: Array<{ bundle: string }> }>(request, `/hubs/${st.secondHubId}/bundles`)
+  expect(bundles.data.bundles.map(b => b.bundle)).not.toContain(st.roleId)
   setLastResponse(world, res)
 })
 

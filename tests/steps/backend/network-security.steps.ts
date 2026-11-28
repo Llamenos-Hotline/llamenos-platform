@@ -6,7 +6,7 @@
  * security headers, SSRF protection, HMAC hashing, config exposure, and more.
  */
 import { expect } from '@playwright/test'
-import { signFounding } from '../../hub-chain-helpers'
+import { inviteAnchorViaChain, signFounding } from '../../hub-chain-helpers'
 import { devSurfaceSecret } from '../../dev-surface-secret'
 import { Given, When, Then, Before, getState, setState } from './fixtures'
 import { setLastResponse } from './shared-state'
@@ -223,6 +223,8 @@ Given('an invite code exists', async ({ request, world, workerHub }) => {
     name: uniqueName('Sec Invite'),
     phone: uniquePhone(),
     roleIds: ['role-volunteer'],
+    // The inviting admin's verified chain head (#3133).
+    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
   })
   getNetworkSecState(world).inviteCode = (data as Record<string, unknown>)?.code as string
     ?? ((data as Record<string, unknown>)?.invite as Record<string, unknown>)?.code as string

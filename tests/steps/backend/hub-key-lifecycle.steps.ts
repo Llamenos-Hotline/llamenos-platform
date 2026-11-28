@@ -5,7 +5,7 @@
  * and key rotation when members depart.
  */
 import { expect } from '@playwright/test'
-import { commitFounding, signFounding } from '../../hub-chain-helpers'
+import { commitFounding, setHubMemberBundlesViaChain, signFounding } from '../../hub-chain-helpers'
 import { Given, When, Then, Before, getState, setState } from './fixtures'
 import {
   ADMIN_SEED,
@@ -16,6 +16,7 @@ import {
   createVolunteerViaApi,
   seedHexToPubkey,
   uniqueName,
+  addHubMemberViaApi
 } from '../../api-helpers'
 import type { HubKeyRecipientsResponse } from '@protocol/schemas'
 import { generateContentKey, wrapKeyForRecipient, hpkeRecipientForSeed } from '../../crypto-helpers'
@@ -140,7 +141,7 @@ Given(
         name: `${name} ${Date.now()}`,
       })
       // Add volunteer as hub member
-      await apiPost(request, `/hubs/${hubId}/members`, { pubkey: vol.pubkey, roleIds: ['role-volunteer'] })
+      await addHubMemberViaApi(request, hubId, vol.pubkey, ['role-volunteer'])
       getHubKeyState(world).members.set(name, {
         name,
         seedHex: vol.seedHex,
@@ -452,7 +453,7 @@ Given(
     // But do NOT add their key envelope — so GET /hubs/:id/key returns 404 for them
     const hubId = getAuthGuardState(world).hubId
     if (hubId) {
-      await apiPost(request, `/hubs/${hubId}/members`, { pubkey: vol.pubkey, roleIds: ['role-volunteer'] })
+      await addHubMemberViaApi(request, hubId, vol.pubkey, ['role-volunteer'])
     }
   },
 )
@@ -537,10 +538,9 @@ Then(
 When('{string} becomes the hub\'s admin and the instance admin leaves it', async ({ request, world }, name: string) => {
   const hubId = hubIdOf(world)
   const member = memberOf(world, name)
-  const promoted = await apiPost(request, `/hubs/${hubId}/members`, { pubkey: member.pubkey, roleIds: ['role-hub-admin'] })
-  expect([200, 201]).toContain(promoted.status)
-  const left = await apiDelete(request, `/hubs/${hubId}/members/${seedHexToPubkey(ADMIN_SEED)}`)
-  expect(left.status).toBe(200)
+  // Both are signed role links on the hub's chain (#3133).
+  await addHubMemberViaApi(request, hubId, member.pubkey, ['role-hub-admin'])
+  await setHubMemberBundlesViaChain(request, hubId, ADMIN_SEED, seedHexToPubkey(ADMIN_SEED), [])
 })
 
 Then('the instance admin cannot read or write the hub\'s key distribution', async ({ request, world }) => {

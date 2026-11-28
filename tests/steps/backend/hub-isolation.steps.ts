@@ -94,8 +94,8 @@ async function addMember(
   pubkey: string,
   roleIds: string[],
 ): Promise<void> {
-  const res = await apiPost(request, `/hubs/${hubId}/members`, { pubkey, roleIds })
-  expect(res.status, `adding ${pubkey.slice(0, 8)} to hub ${hubId}`).toBe(200)
+  // A signed role link on the hub's chain (#3133); the helper throws if it is refused.
+  await addHubMemberViaApi(request, hubId, pubkey, roleIds)
 }
 
 function record(world: Record<string, unknown>, res: { status: number; data: unknown }): void {

@@ -22,6 +22,7 @@ import {
   adminPlaceholderEnvelopes,
   type UploadedTestFile,
 } from '../../api-helpers'
+import { admitPendingMemberViaChain, inviteAnchorViaChain } from '../../hub-chain-helpers'
 import { hpkeRecipientForSeed, unwrapKey, decryptContent } from '../../crypto-helpers'
 import { bytesToHex } from '@shared/encoding'
 import { LABEL_FILE_KEY } from '@shared/crypto-labels'
@@ -57,11 +58,14 @@ async function memberByInvite(
 ): Promise<string> {
   const invite = await apiPost<{ invite?: { code: string } }>(request, '/invites', {
     name: `hub-files-${roleIds[0]}`, phone: '', roleIds, hubId,
+    anchor: await inviteAnchorViaChain(request, hubId, ADMIN_SEED, roleIds),
   })
   expect(invite.status).toBe(201)
   const member = generateTestKeypair()
   const redeemed = await redeemInviteViaApi(request, invite.data!.invite!.code, member.seedHex)
   expect(redeemed.status).toBe(200)
+  // Pending until the admin's device signs them in (#3133).
+  await admitPendingMemberViaChain(request, hubId, ADMIN_SEED, member.pubkey)
   // A real client registers its device key, which is what envelopes address.
   await registerDeviceKeyViaApi(request, member.seedHex)
   return member.seedHex

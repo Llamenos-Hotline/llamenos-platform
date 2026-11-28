@@ -16,6 +16,7 @@ import {
   simulatedClientIp,
   ADMIN_SEED,
 } from '../../api-helpers'
+import { admitPendingMemberViaChain, inviteAnchorViaChain } from '../../hub-chain-helpers'
 import { harnessClientHeaders } from '../../dev-surface-secret'
 
 // ── State ──────────────────────────────────────────────────────────���
@@ -68,6 +69,8 @@ Given('an invite exists for {string} with phone {string}', async ({ request, wor
   const res = await apiPost<{ invite: { code: string } }>(request, '/invites', {
     hubId: workerHub,
     name, phone, roleIds: ['role-volunteer'],
+    // The inviting admin's verified chain head (#3133).
+    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
   }, ADMIN_SEED)
   expect(res.status).toBe(201)
   s.inviteCode = res.data.invite.code
@@ -94,6 +97,8 @@ When('the admin creates an invite for {string} with phone {string}', async ({ re
   const res = await apiPost<{ invite: { code: string } }>(request, '/invites', {
     hubId: workerHub,
     name, phone, roleIds: ['role-volunteer'],
+    // The inviting admin's verified chain head (#3133).
+    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
   }, ADMIN_SEED)
   setLastResponse(world, res)
   if (res.status === 201 && (res.data as Record<string, unknown>)?.invite) {
@@ -230,6 +235,25 @@ When('the volunteer tries to create an invite', async ({ request, world, workerH
  * shift editor and the ring-group picker populate from. A redeemed volunteer
  * missing from it cannot be scheduled and can never be rung (#1037).
  */
+Then('the redeemed user is pending in the hub, holding no role there', async ({ request, world, workerHub }) => {
+  const s = getS(world)
+  expect(s.redeemerSeedHex, 'no user redeemed an invite in this scenario').toBeDefined()
+  const pubkey = seedHexToPubkey(s.redeemerSeedHex!)
+  const pending = await apiGet<{ members: Array<{ pubkey: string; bundles: string[] }> }>(request, `/hubs/${workerHub}/pending-members`, ADMIN_SEED)
+  expect(pending.status).toBe(200)
+  expect(pending.data.members.find(m => m.pubkey === pubkey)?.bundles).toEqual(['role-volunteer'])
+  const { data } = await apiGet<{ users: Array<{ pubkey: string }> }>(request, `/hubs/${workerHub}/users`, ADMIN_SEED)
+  expect((data.users ?? []).map(u => u.pubkey), 'a pending member is no member yet').not.toContain(pubkey)
+  // The redeemer sees the hub they wait in.
+  const mine = await apiGet<{ pending: Array<{ hubId: string }> }>(request, '/hubs/pending', s.redeemerSeedHex!)
+  expect(mine.data.pending.map(p => p.hubId)).toContain(workerHub)
+})
+
+When('the admin\'s device signs the pending member in', async ({ request, world, workerHub }) => {
+  const s = getS(world)
+  await admitPendingMemberViaChain(request, workerHub, ADMIN_SEED, seedHexToPubkey(s.redeemerSeedHex!))
+})
+
 Then('the redeemed user is a member of the hub', async ({ request, world, workerHub }) => {
   const s = getS(world)
   expect(s.redeemerSeedHex, 'no user redeemed an invite in this scenario').toBeDefined()
