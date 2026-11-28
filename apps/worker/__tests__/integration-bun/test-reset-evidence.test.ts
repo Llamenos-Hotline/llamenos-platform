@@ -88,7 +88,9 @@ async function seedEvidence(): Promise<void> {
   await db.insert(schema.hubs).values({ id: HUB, name: HUB, slug: HUB, createdBy: 'test-fixture' }).onConflictDoNothing()
   const [record] = await db
     .insert(schema.caseRecords)
-    .values({ hubId: HUB, statusHash: 'open', createdBy: 'test-fixture' })
+    // Status is sealed inside the record's encrypted fields since #2779; the
+    // retired status_hash column is never written. The reset needs no status.
+    .values({ hubId: HUB, createdBy: 'test-fixture' })
     .returning({ id: schema.caseRecords.id })
   const [file] = await db
     .insert(schema.files)
