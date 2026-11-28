@@ -38,6 +38,9 @@ pub mod recovery_liveness;
 pub mod shamir;
 pub mod sigchain;
 
+// Hub authority chain (#2963; wire spec §5): link format, verification, chain-derived state, recovery approvals
+pub mod hub_chain;
+
 pub mod sframe;
 
 // === KDF parameters (shared across device_keys + encryption) ===
