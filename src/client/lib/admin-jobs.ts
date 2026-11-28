@@ -24,13 +24,17 @@ export interface AdminJob {
   run(hubId: string, signer: string): Promise<void>
 }
 
+/** Every permission that makes its holder a member of some reader purpose group. */
+const READER_PURPOSE_PERMISSIONS = new Set<string>(Object.values(vocabulary.readerPurposes).flat())
+
 /**
  * Whether a bundle may be granted WITHOUT an admin looking at it: it must be
  * defined in the verified chain, grant nothing this signer does not hold, and
- * grant neither role management nor any admin-reader permission. The pending
+ * grant neither role management nor any reader-purpose permission (admin,
+ * call history, shift overrides — each makes its holder a reader of sealed
+ * content). The pending
  * list is the server's answer, so a server could name anyone in it; signing
- * that blind must never be able to make someone an admin or a reader of admin
- * content. Anything stronger waits for an explicit admin decision (#3142).
+ * that blind must never be able to make someone an admin or a reader. Anything stronger waits for an explicit admin decision (#3142).
  */
 function autoGrantable(state: HubChainState, signer: string, bundle: string): boolean {
   const def = state.bundles.find(b => b.bundle === bundle)
@@ -38,10 +42,8 @@ function autoGrantable(state: HubChainState, signer: string, bundle: string): bo
   const own = chainPermissionsFor(state, signer)
   if (!own) return false
   if (!own.all && def.permissions.some(p => !own.permissions.includes(p))) return false
-  return !def.permissions.some(p => p === ROLE_MANAGEMENT_PERMISSION || ADMIN_READER_PERMISSIONS.has(p))
+  return !def.permissions.some(p => p === ROLE_MANAGEMENT_PERMISSION || READER_PURPOSE_PERMISSIONS.has(p))
 }
-
-const ADMIN_READER_PERMISSIONS = new Set<string>(vocabulary.readerPurposes.admin)
 
 /**
  * Sign pending members in: for each member who redeemed an invite into the
