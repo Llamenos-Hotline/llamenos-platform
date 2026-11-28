@@ -2,7 +2,9 @@ import { test, expect } from './console-guard'
 import { devSurfaceSecret } from './dev-surface-secret'
 import { ADMIN_SEED, enterPin, resetTestState, TEST_PIN, Timeouts, completeProfileSetup } from './helpers'
 import { TestIds } from './test-ids'
-import { expectInitialisedIdentity } from './identity-helpers'
+import { expectInitialisedIdentity, getSigchainViaApi } from './identity-helpers'
+import { ed25519 } from '@noble/curves/ed25519.js'
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 
 const TEST_RESET_SECRET = devSurfaceSecret()
 const resetHeaders = { 'X-Test-Secret': TEST_RESET_SECRET }
@@ -405,9 +407,15 @@ async function createRoleAccount(
 // =====================================================================
 
 test.describe('Global Setup: Provision Test Accounts', () => {
-  // Always restore normal test state after the describe block, even on failure.
+  // Restore normal test state when the describe block did not get there itself.
+  // Only then: after a complete run the last test has just made the fixed
+  // admin's device initialise its identity, and every parallel project signs
+  // against that chain (#3133). Resetting here wiped it, and each worker then
+  // appended a genesis of its own — all but one refused with
+  // `409 sigchain sequence mismatch`.
+  let completed = false
   test.afterAll(async ({ request }) => {
-    await resetTestState(request)
+    if (!completed) await resetTestState(request)
   })
 
   test('reset database and bootstrap admin via UI', async ({ page, request }) => {
@@ -593,7 +601,21 @@ test.describe('Global Setup: Provision Test Accounts', () => {
     await page.waitForURL(u => !u.toString().includes('/login'), { timeout: Timeouts.AUTH })
     await page.getByTestId(TestIds.NAV_SIDEBAR).waitFor({ state: 'visible', timeout: Timeouts.AUTH })
 
+    // This device initialises the fixed admin's identity (genesis + PUK) — the
+    // reset above removed it. Wait for it here, before the parallel projects
+    // start: every hub they found and every role link they sign names this
+    // chain's head, and a worker that found it empty appended a genesis of its
+    // own, racing the others (`409 sigchain sequence mismatch`, #3133). This
+    // device must be the one that writes it: the genesis names its own X-Wing key.
+    const adminPubkey = bytesToHex(ed25519.getPublicKey(hexToBytes(ADMIN_SEED)))
+    await expect.poll(async () => (await getSigchainViaApi(page.request, adminPubkey, ADMIN_SEED)).length, {
+      message: "the fixed admin's device initialises its sigchain",
+      timeout: Timeouts.AUTH,
+    }).toBe(2)
+    await expectInitialisedIdentity(page)
+
     await page.context().storageState({ path: `${STORAGE_DIR}/admin.json` })
     console.log('[SETUP] Fixed admin (ADMIN_SEED) storage state saved — supersedes the bootstrap-UI admin cache')
+    completed = true
   })
 })
