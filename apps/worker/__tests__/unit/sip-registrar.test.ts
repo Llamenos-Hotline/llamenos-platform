@@ -362,6 +362,8 @@ describe('provisionVolunteerEndpoint', () => {
       remove_existing: 'yes',
       // The edge's Path is how the PBX reaches a client behind NAT (#3013).
       support_path: 'yes',
+      // The server-side cap on a REGISTER's granted expiry (#3016).
+      maximum_expiration: '600',
     })
     expect(put(`endpoint/${username}`)?.fields).toMatchObject({
       context: VOLUNTEER_DIALPLAN_CONTEXT,
