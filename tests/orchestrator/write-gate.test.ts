@@ -323,8 +323,6 @@ describe('the trust-anchor sign-off comment', () => {
     ['a sign-off on another change', comment('rhonda-rodododo', `trust-anchor sign-off: anchors-sha256:${OTHER}`)],
     ['a short digest', comment('rhonda-rodododo', `trust-anchor sign-off: anchors-sha256:${DIGEST.slice(0, 40)}`)],
     ['the digest without its tag', comment('rhonda-rodododo', `trust-anchor sign-off: ${DIGEST}`)],
-    // The head-SHA form this replaced (#3155) is not accepted, even for the head.
-    ['the retired head-SHA form', comment('rhonda-rodododo', `trust-anchor sign-off: ${SHA}`)],
     ['the line inside other prose', comment('rhonda-rodododo', `ok, trust-anchor sign-off: anchors-sha256:${DIGEST} later`)],
     ['the line still wrapped in the refusal\'s backticks', comment('rhonda-rodododo', `\`trust-anchor sign-off: anchors-sha256:${DIGEST}\``)],
     ['the fleet\'s reviewer identity', comment('llamenos-auto', `trust-anchor sign-off: anchors-sha256:${DIGEST}`)],
@@ -332,6 +330,15 @@ describe('the trust-anchor sign-off comment', () => {
     ['a different capitalisation', comment('rhonda-rodododo', `Trust-Anchor Sign-Off: anchors-sha256:${DIGEST}`)],
   ])('does not count %s', (_name, c) => {
     expect(judge([c])).toEqual([])
+  })
+
+  // #3155 replaced the head-SHA form rather than keeping it beside the digest.
+  // Asserted at the PARSE, not the match: a SHA can never equal a digest, so a
+  // match-level check would pass even if the old form were still read.
+  it('does not read the retired head-SHA form as a sign-off at all', () => {
+    expect(signedOffDigests(`trust-anchor sign-off: ${SHA}`)).toEqual([])
+    expect(signedOffDigests(`trust-anchor sign-off: anchors-sha256:${SHA}`)).toEqual([])
+    expect(signedOffDigests(`trust-anchor sign-off: anchors-sha256:${DIGEST}`)).toEqual([DIGEST])
   })
 
   // The gate PUBLISHES its refusal — in check output and in review report
