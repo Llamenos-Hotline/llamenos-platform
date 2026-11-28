@@ -24,7 +24,7 @@ import {
 } from '@protocol/schemas/hub-chain'
 import { HubChainConflictError, HubChainRejectedError } from '../services/hub-chain'
 import { audit } from '../services/audit'
-import { ServiceError, serviceErrorBody } from '../services/service-error'
+import { ServiceError } from '../services/service-error'
 import { getConnectionManager } from '../lib/ws-manager'
 import { revokeSipIdentityIfRoleless } from '../telephony/registrar'
 
@@ -108,7 +108,7 @@ routes.post('/',
         return c.json({ error: err.message, code: err.code ?? 'invalid_input' }, 400)
       }
       if (err instanceof ServiceError && err.code === 'chain_last_admin') {
-        return c.json(serviceErrorBody(err), 409)
+        return c.json({ error: err.message, code: 'chain_last_admin' as const }, 409)
       }
       throw err
     }
