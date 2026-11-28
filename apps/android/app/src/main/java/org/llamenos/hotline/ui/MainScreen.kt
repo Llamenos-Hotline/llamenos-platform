@@ -47,6 +47,7 @@ import org.llamenos.hotline.ui.notes.NotesViewModel
 import org.llamenos.hotline.ui.settings.BiometricSectionEvent
 import org.llamenos.hotline.ui.settings.BiometricSectionState
 import org.llamenos.hotline.ui.settings.BiometricSettingsViewModel
+import org.llamenos.hotline.ui.settings.CallPreferenceViewModel
 import org.llamenos.hotline.ui.settings.SettingsScreen
 import org.llamenos.hotline.ui.shifts.ShiftsScreen
 import org.llamenos.hotline.ui.shifts.ShiftsViewModel
@@ -131,6 +132,8 @@ fun MainScreen(
     val shiftsViewModel: ShiftsViewModel = hiltViewModel()
     val biometricSettingsViewModel: BiometricSettingsViewModel = hiltViewModel()
     val biometricSettingsUiState by biometricSettingsViewModel.uiState.collectAsState()
+    val callPreferenceViewModel: CallPreferenceViewModel = hiltViewModel()
+    val callPreferenceState by callPreferenceViewModel.state.collectAsState()
     // Picks the hub to browse when none is chosen yet (#1340); refreshed by pull-to-refresh.
     val hubSelectionViewModel: HubSelectionViewModel = hiltViewModel()
     val membershipUnavailable by hubSelectionViewModel.membershipUnavailable.collectAsState()
@@ -225,13 +228,7 @@ fun MainScreen(
                         encryptionPubkey = cryptoService.encryptionPubkeyHex ?: "",
                         hubUrl = keystoreService.retrieve(KeystoreService.KEY_HUB_URL) ?: "",
                         connectionState = connectionState,
-                        displayName = keystoreService.retrieve("display_name") ?: "",
-                        phone = keystoreService.retrieve("phone") ?: "",
                         selectedTheme = keystoreService.retrieve("theme") ?: "system",
-                        onUpdateProfile = { name, phone ->
-                            keystoreService.store("display_name", name)
-                            keystoreService.store("phone", phone)
-                        },
                         onThemeChange = { theme ->
                             keystoreService.store("theme", theme)
                         },
@@ -267,6 +264,8 @@ fun MainScreen(
                         onNavigateToCommunications = onNavigateToCommunications,
                         onNavigateToAdmin = onNavigateToAdmin,
                         onNavigateToErasure = onNavigateToErasure,
+                        callPreferenceState = callPreferenceState,
+                        onCallPreferenceEvent = callPreferenceViewModel::onEvent,
                         biometricState = BiometricSectionState(
                             enrolled = biometricSettingsUiState.isEnrolled,
                             verifyingPin = biometricSettingsUiState.isVerifyingPin,

@@ -63,7 +63,7 @@ class AdminSidebarViewModelTest {
 
     private fun me(permissions: String) = MockResponse().setBody(
         """{"pubkey":"${"a".repeat(64)}","roles":["role-hub-admin"],"permissions":$permissions,
-            "primaryRole":null,"name":"Admin","transcriptionEnabled":false,"spokenLanguages":["en"],
+            "primaryRole":null,"name":"Admin","phone":"+15551234567","transcriptionEnabled":false,"spokenLanguages":["en"],
             "uiLanguage":"en","profileCompleted":true,"onBreak":false,"callPreference":"phone",
             "webauthnRequired":false,"webauthnRegistered":false,
             "serverEventKeys":[],"eventKeyEpoch":20000,"eventKeyEpochDuration":86400}""",

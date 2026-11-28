@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -78,6 +79,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -160,10 +162,7 @@ fun SettingsScreen(
     encryptionPubkey: String,
     hubUrl: String,
     connectionState: WebSocketService.ConnectionState,
-    displayName: String,
-    phone: String,
     selectedTheme: String,
-    onUpdateProfile: (name: String, phone: String) -> Unit,
     onThemeChange: (String) -> Unit,
     selectedLanguage: String,
     onLanguageChange: (String) -> Unit,
@@ -196,6 +195,8 @@ fun SettingsScreen(
     onClearCrashReports: () -> Unit = {},
     biometricState: BiometricSectionState = BiometricSectionState(),
     onBiometricEvent: (BiometricSectionEvent) -> Unit = {},
+    callPreferenceState: CallPreferenceState = CallPreferenceState(),
+    onCallPreferenceEvent: (CallPreferenceEvent) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showLogoutDialog by remember { mutableStateOf(false) }
@@ -205,13 +206,27 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val copiedMessage = stringResource(R.string.settings_npub_copied) // reuse existing string resource
     val profileUpdatedMessage = stringResource(R.string.profile_updated)
+    val saveFailedMessage = stringResource(R.string.common_error)
 
-    // Profile form state
-    var editDisplayName by rememberSaveable { mutableStateOf(displayName) }
-    var editPhone by rememberSaveable { mutableStateOf(phone) }
+    // Profile form state. Seeded from, and re-seeded by, what the SERVER holds: the number shown
+    // here is the number the organisation would dial, never a local copy (#2193).
+    var editDisplayName by rememberSaveable(callPreferenceState.name) { mutableStateOf(callPreferenceState.name) }
+    var editPhone by rememberSaveable(callPreferenceState.phone) { mutableStateOf(callPreferenceState.phone) }
+
+    // Say what the server answered, not what was tapped: confirm only a save it accepted.
+    var wasSaving by remember { mutableStateOf(false) }
+    LaunchedEffect(callPreferenceState.saving) {
+        if (wasSaving && !callPreferenceState.saving) {
+            snackbarHostState.showSnackbar(
+                if (callPreferenceState.saveFailed) saveFailedMessage else profileUpdatedMessage,
+            )
+        }
+        wasSaving = callPreferenceState.saving
+    }
 
     // Section expansion state
     var profileExpanded by rememberSaveable { mutableStateOf(true) }
+    var callPreferenceExpanded by rememberSaveable { mutableStateOf(true) }
     var identityExpanded by rememberSaveable { mutableStateOf(false) }
     var themeExpanded by rememberSaveable { mutableStateOf(false) }
     var languageExpanded by rememberSaveable { mutableStateOf(false) }
@@ -442,12 +457,34 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = editPhone,
                     onValueChange = { editPhone = it },
-                    label = { Text(stringResource(R.string.settings_phone)) },
+                    label = { Text(stringResource(R.string.settings_phone_held)) },
+                    supportingText = {
+                        Text(
+                            stringResource(
+                                if (callPreferenceState.phone.isBlank()) {
+                                    R.string.settings_phone_none
+                                } else {
+                                    R.string.settings_phone_held_description
+                                },
+                            ),
+                        )
+                    },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("settings-phone-input"),
                 )
+
+                if (callPreferenceState.phone.isNotBlank()) {
+                    TextButton(
+                        onClick = { onCallPreferenceEvent(CallPreferenceEvent.ClearPhone) },
+                        enabled = !callPreferenceState.saving,
+                        modifier = Modifier.testTag("settings-phone-remove-button"),
+                    ) {
+                        Text(stringResource(R.string.settings_phone_remove))
+                    }
+                }
 
                 Spacer(Modifier.height(8.dp))
 
@@ -494,11 +531,10 @@ fun SettingsScreen(
 
                 Button(
                     onClick = {
-                        onUpdateProfile(editDisplayName, editPhone)
-                        scope.launch {
-                            snackbarHostState.showSnackbar(profileUpdatedMessage)
-                        }
+                        onCallPreferenceEvent(CallPreferenceEvent.SaveProfile(editDisplayName, editPhone))
                     },
+                    enabled = !callPreferenceState.saving && !callPreferenceState.loading &&
+                        !callPreferenceState.loadFailed,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("settings-update-profile-button"),
@@ -583,6 +619,16 @@ fun SettingsScreen(
                         modifier = Modifier.testTag("spoken-languages-empty"),
                     )
                 }
+            }
+
+            // ---- Call preference section (collapsible) ----
+            SettingsSection(
+                title = stringResource(R.string.settings_call_preference),
+                expanded = callPreferenceExpanded,
+                onToggle = { callPreferenceExpanded = !callPreferenceExpanded },
+                testTag = "settings-call-preference-section",
+            ) {
+                CallPreferenceOptions(state = callPreferenceState, onEvent = onCallPreferenceEvent)
             }
 
             // ---- Theme section (collapsible) ----

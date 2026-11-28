@@ -58,9 +58,9 @@ class SettingsBiometricPinDialogTest {
 
         // Expand the Biometric Unlock section, then flip the enrollment toggle
         // on — that opens the "Enter your PIN" dialog.
-        composeRule.onNodeWithTag("settings-biometric-section-header").performClick()
-        // The toggle row renders below the viewport; invoke the switch's
-        // OnClick semantics action directly instead of a coordinate click.
+        // Both rows render below the viewport (the sections above them grow as settings are
+        // added); invoke the OnClick semantics action directly instead of a coordinate click.
+        composeRule.onNodeWithTag("settings-biometric-section-header").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithTag("biometric-toggle").performSemanticsAction(SemanticsActions.OnClick)
 
         composeRule.onNodeWithTag("biometric-pin-dialog").assertExists()
