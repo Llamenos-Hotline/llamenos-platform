@@ -4830,6 +4830,10 @@
       "refusedTitle": "Di tomara desthilatê ya vê navendê de guhertinek heye ku kesî destûr nedaye",
       "sealingStopped": "Heta ku rêveberek vê çareser neke, tiştekî nû di vê navendê de nayê şîfrekirin. Dibe ku server dîrokeke cuda ji ya endamên din nîşanî te bide.",
       "staleSigner": "Guhertineke nû ya vê navendê bi amûreke ku xwediyê wê jê birî hatiye îmzekirin ({{count}})."
+    },
+    "pending": {
+      "title": "Li benda pejirandina gihîştina te ji aliyê rêveberekî ve",
+      "body": "Tu beşdarî {{hub}} bûyî. Amûra rêveberekî dê gihîştina te bipejirîne; heta wê demê tu nikarî di vê navendê de tiştekî bibînî an bikî."
     }
   },
   "_same_as_en": [

@@ -4876,6 +4876,10 @@
       "refusedTitle": "This hub's authority record contains a change nobody authorised",
       "sealingStopped": "Nothing new will be encrypted in this hub until an admin resolves this. The server may be showing you a different history than other members.",
       "staleSigner": "A recent change in this hub was signed by a device its owner has since removed ({{count}})."
+    },
+    "pending": {
+      "title": "Waiting for an admin to confirm your access",
+      "body": "You joined {{hub}}. An admin's device will confirm your access; until then you can't see or do anything in this hub."
     }
   }
 }

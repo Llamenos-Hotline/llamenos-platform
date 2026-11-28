@@ -4832,6 +4832,10 @@
       "refusedTitle": "Hồ sơ thẩm quyền của trung tâm này có một thay đổi không ai cho phép",
       "sealingStopped": "Sẽ không có gì mới được mã hóa trong trung tâm này cho đến khi quản trị viên giải quyết. Máy chủ có thể đang hiển thị cho bạn lịch sử khác với các thành viên khác.",
       "staleSigner": "Một thay đổi gần đây trong trung tâm này được ký bởi một thiết bị mà chủ sở hữu đã gỡ bỏ ({{count}})."
+    },
+    "pending": {
+      "title": "Đang chờ quản trị viên xác nhận quyền truy cập của bạn",
+      "body": "Bạn đã tham gia {{hub}}. Thiết bị của một quản trị viên sẽ xác nhận quyền truy cập của bạn; cho đến lúc đó, bạn không thể xem hay làm gì trong hub này."
     }
   },
   "_same_as_en": [

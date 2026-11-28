@@ -4832,6 +4832,10 @@
       "refusedTitle": "El registro de autoridad de este centro contiene un cambio que nadie autorizó",
       "sealingStopped": "No se cifrará nada nuevo en este centro hasta que un administrador lo resuelva. Es posible que el servidor le muestre un historial distinto al de otros miembros.",
       "staleSigner": "Un cambio reciente en este centro fue firmado por un dispositivo que su propietario ya eliminó ({{count}})."
+    },
+    "pending": {
+      "title": "Esperando a que un administrador confirme tu acceso",
+      "body": "Te uniste a {{hub}}. El dispositivo de un administrador confirmará tu acceso; hasta entonces no puedes ver ni hacer nada en este hub."
     }
   },
   "_same_as_en": [
