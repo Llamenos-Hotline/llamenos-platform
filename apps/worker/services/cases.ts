@@ -19,6 +19,7 @@
  * - evidence: case_id
  * - custody_entries: evidence_id+timestamp
  */
+import { clearTables } from '../db/reset-tables'
 import { eq, and, desc, asc, sql, count, isNull, inArray, type SQL } from 'drizzle-orm'
 import type { Database } from '../db'
 import {
@@ -1986,14 +1987,16 @@ export class CasesService {
     const refusal = destructiveResetRefusal(env, presentedSecret)
     if (refusal) throw new ServiceError(403, refusal)
 
-    await this.db.delete(custodyEntries)
-    await this.db.delete(evidence)
-    await this.db.delete(caseInteractions)
-    await this.db.delete(reportCases)
-    await this.db.delete(reportEvents)
-    await this.db.delete(caseEvents)
-    await this.db.delete(caseContacts)
-    await this.db.delete(events)
-    await this.db.delete(caseRecords)
+    await clearTables(this.db, [
+      custodyEntries,
+      evidence,
+      caseInteractions,
+      reportCases,
+      reportEvents,
+      caseEvents,
+      caseContacts,
+      events,
+      caseRecords,
+    ])
   }
 }

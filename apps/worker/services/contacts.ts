@@ -10,6 +10,7 @@
  * - trigram_tokens GIN index     -> replaces idx:trigram:{token}:{id}
  * - tag_hashes GIN index         -> replaces idx:tag:{hash}:{id}
  */
+import { clearTables } from '../db/reset-tables'
 import { eq, and, desc, sql, or, count, inArray, isNull } from 'drizzle-orm'
 import type { Database } from '../db'
 import {
@@ -897,9 +898,6 @@ export class ContactsService {
     const refusal = destructiveResetRefusal(env, presentedSecret)
     if (refusal) throw new ServiceError(403, refusal)
 
-    await this.db.delete(groupMembers)
-    await this.db.delete(affinityGroups)
-    await this.db.delete(contactRelationships)
-    await this.db.delete(contacts)
+    await clearTables(this.db, [groupMembers, affinityGroups, contactRelationships, contacts])
   }
 }

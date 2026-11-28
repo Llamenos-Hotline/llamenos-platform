@@ -6,6 +6,7 @@
  * All state is stored in PostgreSQL via Drizzle ORM, unifying the
  * previously duplicated data stores from ConversationDO and BlastDO.
  */
+import { clearTables } from '../db/reset-tables'
 import { eq, and, desc, sql, count, inArray } from 'drizzle-orm'
 import type { Database } from '../db'
 import {
@@ -1252,10 +1253,7 @@ export class BlastsService {
   // --- Reset (the secret-gated dev surface only) ---
 
   async reset(): Promise<void> {
-    await this.db.delete(blastDeliveries)
-    await this.db.delete(blastSettingsTable)
-    await this.db.delete(blasts)
-    await this.db.delete(subscribers)
+    await clearTables(this.db, [blastDeliveries, blastSettingsTable, blasts, subscribers])
     await this.suppression.reset()
   }
 }

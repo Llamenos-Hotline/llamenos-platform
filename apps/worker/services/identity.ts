@@ -5,6 +5,7 @@
  * devices, provisioning rooms, hub roles, and admin bootstrap.
  * All state is stored in PostgreSQL via Drizzle ORM.
  */
+import { clearTables } from '../db/reset-tables'
 import { eq, and, or, lt, sql, inArray, asc, type SQL } from 'drizzle-orm'
 import { timingSafeCompare } from '../lib/timing-safe'
 import { isHubMember } from '../lib/hub-membership'
@@ -2624,18 +2625,20 @@ export class IdentityService {
     if (refusal) throw new ServiceError(403, refusal)
 
     await this.db.transaction(async (tx) => {
-      // Delete in FK-safe order (children first)
-      await tx.delete(devices)
-      await tx.delete(webauthnCredentials)
-      await tx.delete(webauthnChallenges)
-      await tx.delete(sessions)
-      await tx.delete(authNonces)
-      await tx.delete(provisionRooms)
-      await tx.delete(inviteCodes)
-      await tx.delete(users)
+      // The order is derived from the schema's foreign keys (db/reset-tables.ts).
       // Claims are permanent in real data (no FK to users, #2496); this is the
       // destructive test wipe, after which no user that named them exists.
-      await tx.delete(deviceKeyClaims)
+      await clearTables(tx, [
+        devices,
+        webauthnCredentials,
+        webauthnChallenges,
+        sessions,
+        authNonces,
+        provisionRooms,
+        inviteCodes,
+        users,
+        deviceKeyClaims,
+      ])
     })
   }
 
@@ -2645,12 +2648,7 @@ export class IdentityService {
    */
   async testSkipAdminSeed(): Promise<void> {
     await this.db.transaction(async (tx) => {
-      await tx.delete(devices)
-      await tx.delete(webauthnCredentials)
-      await tx.delete(webauthnChallenges)
-      await tx.delete(sessions)
-      await tx.delete(users)
-      await tx.delete(deviceKeyClaims)
+      await clearTables(tx, [devices, webauthnCredentials, webauthnChallenges, sessions, users, deviceKeyClaims])
     })
   }
 }
