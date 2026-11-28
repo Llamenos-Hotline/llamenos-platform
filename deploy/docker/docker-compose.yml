@@ -477,6 +477,15 @@ services:
       # — see .env.example, and note that a renewal needs `kamcmd tls.reload`.
       - KAMAILIO_TLS_CERT_FILE=${KAMAILIO_TLS_CERT_FILE:-}
       - KAMAILIO_TLS_KEY_FILE=${KAMAILIO_TLS_KEY_FILE:-}
+      # What a client dials for TLS, written into Record-Route and Path: a
+      # wildcard here makes every client's ACK/BYE go to 0.0.0.0 and no dialog
+      # completes (#3013). Unset = the first SIP_TLS_SANS name (DOMAIN) on the
+      # published SIPS_PORT. Must be on the certificate.
+      - SIP_EDGE_ADVERTISE=${SIP_EDGE_ADVERTISE:-}
+      - SIP_EDGE_TLS_PUBLISHED_PORT=${SIPS_PORT:-5061}
+      # What the PBX and carriers dial for UDP/TCP 5060: Kamailio's name on the
+      # `internal` network.
+      - SIP_PBX_ADVERTISE=${SIP_PBX_ADVERTISE:-kamailio:5060}
     volumes:
       - ./kamailio/kamailio.cfg:/etc/kamailio/kamailio.cfg:ro
       # The TEMPLATE, not the live config: tls.cfg names the certificate and

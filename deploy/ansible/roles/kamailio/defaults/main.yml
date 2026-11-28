@@ -115,6 +115,19 @@ kamailio_tls_sans:
 # anchor, which is correct for that case.
 # kamailio_tls_anchor_source: /etc/ssl/certs/my-ca.pem
 
+# What a CLIENT dials for TLS: the host and port Kamailio writes into
+# Record-Route and Path. A client addresses every in-dialog request (ACK, BYE,
+# re-INVITE) to it after the 200 OK, so it must be reachable from the client and
+# be a name or address on the certificate (kamailio_tls_sans). Never a wildcard:
+# Kamailio would advertise 0.0.0.0 and no dialog would complete (#3013).
+kamailio_edge_advertise_host: "{{ kamailio_sip_domain }}"
+kamailio_edge_advertise_port: "{{ kamailio_tls_port }}"
+
+# What the PBX and carriers dial for UDP/TCP: Kamailio's name on the network
+# they share with it (the compose service's `hostname: kamailio`). The PBX sends
+# every INVITE for a registered client to this name.
+kamailio_pbx_advertise_host: kamailio
+
 # Rate limiting
 kamailio_rate_limit_enabled: true
 kamailio_rate_limit_reqs_per_sec: 100

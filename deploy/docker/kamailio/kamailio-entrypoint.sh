@@ -56,5 +56,55 @@ sed -e "s|@KAMAILIO_TLS_CERT_FILE@|${cert_file}|g" \
 chmod 644 "$rendered"
 echo "llamenos-sip-tls: Kamailio TLS certificate=$cert_file key=$key_file" >&2
 
+# ── Listeners ───────────────────────────────────────────────────────────────
+#
+# kamailio.cfg `include_file`s this. Every listener carries an `advertise`
+# address, because Kamailio writes the listener's address into Record-Route and
+# Path, and a wildcard bind advertises "0.0.0.0": the client then addresses its
+# ACK/BYE to 0.0.0.0:5061 (its own loopback on Linux), TLS verification fails
+# against a certificate with no such name, and no dialog completes (#3013).
+#
+#   SIP_EDGE_ADVERTISE  host[:port] a CLIENT dials for TLS — the name or address
+#                       on the certificate (SIP_TLS_SANS), and the PUBLISHED
+#                       port, which is not 5061 when compose maps it elsewhere.
+#                       Default: the first SIP_TLS_SANS entry, port
+#                       SIP_EDGE_TLS_PUBLISHED_PORT (default 5061).
+#   SIP_PBX_ADVERTISE   host[:port] the PBX and carriers dial for UDP/TCP 5060:
+#                       the name Kamailio has on the network they share.
+#                       Default: kamailio:5060.
+#
+# With no usable value Kamailio does not start, rather than start on a wildcard
+# advertisement that looks fine and breaks every call.
+edge="${SIP_EDGE_ADVERTISE:-}"
+if [ -z "$edge" ]; then
+  first_san="${SIP_TLS_SANS%%,*}"
+  first_san="$(printf '%s' "$first_san" | tr -d ' ')"
+  [ -n "$first_san" ] && edge="${first_san}:${SIP_EDGE_TLS_PUBLISHED_PORT:-5061}"
+fi
+pbx="${SIP_PBX_ADVERTISE:-kamailio:5060}"
+case "$edge" in
+  ''|0.0.0.0*|*://*|*' '*) echo "llamenos-sip-edge: SIP_EDGE_ADVERTISE='$edge' is not a usable client-facing host[:port]" >&2; exit 1 ;;
+esac
+case "$pbx" in
+  ''|0.0.0.0*|*://*|*' '*) echo "llamenos-sip-edge: SIP_PBX_ADVERTISE='$pbx' is not a usable host[:port]" >&2; exit 1 ;;
+esac
+# host[:port] -> host and port, each defaulted. IPv6 literals are not supported
+# here (the stack is IPv4).
+edge_host="${edge%%:*}"; edge_port=5061
+case "$edge" in *:*) edge_port="${edge#*:}" ;; esac
+pbx_host="${pbx%%:*}"; pbx_port=5060
+case "$pbx" in *:*) pbx_port="${pbx#*:}" ;; esac
+{
+  echo "listen=udp:0.0.0.0:5060 advertise ${pbx_host}:${pbx_port}"
+  echo "listen=tcp:0.0.0.0:5060 advertise ${pbx_host}:${pbx_port}"
+  echo "listen=tls:0.0.0.0:5061 advertise ${edge_host}:${edge_port}"
+  # Without an alias a request addressed to the advertised name is not
+  # "myself", so loose_route() will not consume a Route naming it.
+  echo "alias=${edge_host}"
+  echo "alias=${pbx_host}"
+} >/etc/kamailio/listen.cfg
+chmod 644 /etc/kamailio/listen.cfg
+echo "llamenos-sip-edge: clients dial tls ${edge_host}:${edge_port}; PBX dials ${pbx_host}:${pbx_port}" >&2
+
 # The image's own command (compose clears CMD when it overrides the entrypoint).
 exec kamailio -DD -E -m "${SHM_MEMORY:-64}" -M "${PKG_MEMORY:-8}" -f /etc/kamailio/kamailio.cfg

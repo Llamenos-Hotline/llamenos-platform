@@ -40,11 +40,31 @@ children=4
 {% if kamailio_tls_enabled | default(true) | bool %}
 enable_tls=yes
 {% endif %}
-listen=udp:0.0.0.0:{{ kamailio_http_port }}
-listen=tcp:0.0.0.0:{{ kamailio_http_port }}
+#
+# Every listener carries an `advertise` address. Kamailio writes the listener's
+# address into Record-Route and Path, and a wildcard bind advertises "0.0.0.0":
+# a client then addresses its ACK/BYE to 0.0.0.0:{{ kamailio_tls_port }} (its own loopback on Linux),
+# TLS verification fails against a certificate with no such name, and no
+# dialog completes (#3013). UDP/TCP face the PBX and carriers and advertise the
+# name Kamailio has on their network; TLS faces clients and advertises the name
+# they dial.
+listen=udp:0.0.0.0:{{ kamailio_http_port }} advertise {{ kamailio_pbx_advertise_host }}:{{ kamailio_http_port }}
+listen=tcp:0.0.0.0:{{ kamailio_http_port }} advertise {{ kamailio_pbx_advertise_host }}:{{ kamailio_http_port }}
 {% if kamailio_tls_enabled | default(true) | bool %}
-listen=tls:0.0.0.0:{{ kamailio_tls_port }}
+listen=tls:0.0.0.0:{{ kamailio_tls_port }} advertise {{ kamailio_edge_advertise_host }}:{{ kamailio_edge_advertise_port }}
 {% endif %}
+# A request addressed to an advertised name is "myself" only if it is an alias;
+# without these loose_route() will not consume a Route naming this proxy.
+alias={{ kamailio_pbx_advertise_host }}
+{% if kamailio_tls_enabled | default(true) | bool %}
+alias={{ kamailio_edge_advertise_host }}
+{% endif %}
+
+# A client's registration rides one TLS connection and the PBX's INVITE for it
+# has to come back down that same connection (the client is behind NAT). Kamailio
+# closes an idle connection after tcp_connection_lifetime (default 120s), which
+# would leave a client that registers and sits idle unreachable.
+tcp_connection_lifetime=3605
 
 # === Modules ===
 mpath="{{ kamailio_modules_path }}"
@@ -56,6 +76,7 @@ loadmodule "tm.so"
 loadmodule "tmx.so"
 loadmodule "sl.so"
 loadmodule "rr.so"
+loadmodule "path.so"
 loadmodule "pv.so"
 loadmodule "maxfwd.so"
 loadmodule "textops.so"
@@ -107,6 +128,13 @@ modparam("tm", "fr_inv_timer", 120000)
 # Record Route
 modparam("rr", "enable_full_lr", 0)
 modparam("rr", "append_fromtag", 1)
+
+# Path: how the registrar (the PBX) reaches a client behind NAT. A REGISTER
+# relayed to the PBX carries `Path: <sip:{{ kamailio_pbx_advertise_host }};lr;received=sip:CLIENT:PORT;transport=tls>`;
+# the PBX stores it with the binding (AOR support_path=yes) and addresses every
+# INVITE for the client to this proxy with that Path as a Route, and
+# loose_route() sends it on to `received`, over the client's own connection.
+modparam("path", "use_received", 1)
 
 # Dispatcher (load balancer)
 modparam("dispatcher", "list_file", "/etc/kamailio/dispatcher.list")
@@ -181,6 +209,36 @@ request_route {
         }
     }
 
+    # A request the PBX addresses to a registered client. Its Route header is
+    # the Path the client's REGISTER left behind: `received=` names the
+    # connection the client registered on, and loose_route() consumes the Route
+    # and turns `received` into the destination ($du). loose_route() returns
+    # false for a pre-loaded route like this one, so what proves it worked is a
+    # destination. Relay it there — it must never be dispatched, or it goes
+    # straight back to the PBX that sent it (the 404 'extension not found in
+    # context from-trunk' loop of #3013).
+    #
+    # Only the PBX is believed: `received` is a parameter of a header anyone can
+    # write, and honouring it from a client would make this proxy relay to any
+    # address that client names.
+    if (ds_is_from_list("1")) {
+        loose_route();
+        if ($du == $null) {
+            xlog("L_WARN", "PBX request with no route to a client: $rm $ru\n");
+            sl_send_reply("404", "Not Found");
+            exit;
+        }
+        if (is_method("INVITE|SUBSCRIBE")) {
+            record_route();
+        }
+        route(RELAY);
+    }
+
+    # A registration that was not dispatched in REQINIT still needs the Path.
+    if (is_method("REGISTER")) {
+        route(REGISTERPATH);
+    }
+
     # Record routing for dialog-forming requests
     if (is_method("INVITE|SUBSCRIBE")) {
         record_route();
@@ -227,6 +285,12 @@ route[REQINIT] {
     # Loose route processing
     if (has_totag()) {
         if (loose_route()) {
+            # A Route's `received` parameter is honoured only from the PBX (see
+            # request_route): from anyone else it is an attacker's choice of
+            # destination.
+            if (!ds_is_from_list("1")) {
+                $du = $null;
+            }
             route(RELAY);
         } else {
             if (is_method("SUBSCRIBE")) {
@@ -249,10 +313,32 @@ route[REQINIT] {
     # Strict routing check
     if (uri==myself) {
         if(is_method("REGISTER")) {
-            # We don't handle registrations — pass to backends
+            # We don't handle registrations — pass to backends, with ourselves
+            # on the Path so the backend can reach the client afterwards.
+            route(REGISTERPATH);
             route(DISPATCH);
         }
     }
+}
+
+# A client's registration is routable only if the registrar keeps the way back
+# to it: this proxy puts itself on the Path and names the client's connection
+# in it (`received`).
+#
+# `Supported: path` and `Require: path` are RFC 3327's way for the proxy that
+# adds a Path to say so: without them Asterisk refuses the REGISTER (420 Bad
+# Extension, "invalid modifications made to REGISTER request by intervening
+# proxy"). Require also makes the failure LOUD where it would otherwise be
+# silent — a registrar whose AOR has no support_path would register a client it
+# can never ring.
+route[REGISTERPATH] {
+    # The Path is ours alone. A Path header the client wrote would be stored by
+    # the registrar next to ours and handed back as a Route on every call to
+    # this client: an attacker's choice of next hop, in a header the PBX trusts.
+    remove_hf("Path");
+    add_path_received();
+    append_hf("Supported: path\r\n");
+    append_hf("Require: path\r\n");
 }
 
 # Dispatcher route — load balance to PBX backends
@@ -265,16 +351,14 @@ route[DISPATCH] {
 
     xlog("L_INFO", "DISPATCH: $rm $ru -> $du (src: $si:$sp)\n");
 
-    # Add record-route for NAT traversal
-    if(is_method("INVITE|REFER")) {
-        record_route();
-    }
-
+    # Record-Route was added in request_route, before the dispatch: doing it
+    # again here would stack a second pair of Record-Route headers on the call.
     route(RELAY);
 }
 
 # Relay route
 route[RELAY] {
+    t_on_reply("FROMCLIENT");
     if (!t_relay()) {
         sl_reply_error();
     }
@@ -300,6 +384,16 @@ route[NATDETECT] {
         setflag(1);  # NAT flag
     }
     return;
+}
+
+# A response from a client carries the client's own Contact, which becomes the
+# remote target of the PBX's ACK, BYE and re-INVITE for the dialog. A client
+# behind NAT puts its private address there, which nothing can reach; the
+# address its TLS connection arrived from, on that same connection, is what can.
+onreply_route[FROMCLIENT] {
+    if ($pr == "tls") {
+        fix_nated_contact();
+    }
 }
 
 # Onreply route

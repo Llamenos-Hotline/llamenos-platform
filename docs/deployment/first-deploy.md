@@ -78,6 +78,17 @@ different legs with different trust roots:
    for the SIP domain (defaults to `DOMAIN`). A client checks the hostname as
    well as the chain, so a name missing here fails the handshake no matter how
    the chain is anchored.
+   The first name in `SIP_TLS_SANS` is also the address Kamailio **advertises**
+   to clients (`SIP_EDGE_ADVERTISE`, `host[:port]`). It is written into every
+   call's `Record-Route` and into the `Path` of every registration, and a
+   client sends its ACK and BYE for the call to exactly that address — so it
+   must be reachable from the client and be on the certificate. Kamailio will
+   not start on a wildcard or empty value: advertising `0.0.0.0` makes every
+   client send its in-call requests to itself, and no call completes (#3013).
+   Set `SIP_EDGE_ADVERTISE` when the first SAN is not the name clients dial, or
+   when the published port is not 5061. `SIP_PBX_ADVERTISE` (default
+   `kamailio:5060`) is the name Asterisk and your carrier use to reach the
+   edge on the internal network; leave it unless you renamed the service.
 2. Nothing else, for the default case. The Kamailio entrypoint generates a
    self-signed certificate covering those names and exports its public half to
    the shared `sip-tls-anchor` volume; the app serves it from

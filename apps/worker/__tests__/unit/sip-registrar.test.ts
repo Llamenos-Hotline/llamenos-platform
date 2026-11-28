@@ -360,9 +360,13 @@ describe('provisionVolunteerEndpoint', () => {
     expect(put(`aor/${username}`)?.fields).toMatchObject({
       max_contacts: '1',
       remove_existing: 'yes',
+      // The edge's Path is how the PBX reaches a client behind NAT (#3013).
+      support_path: 'yes',
     })
     expect(put(`endpoint/${username}`)?.fields).toMatchObject({
       context: VOLUNTEER_DIALPLAN_CONTEXT,
+      // The client's own contact stays the contact; the Path carries the way back.
+      rewrite_contact: 'no',
       aors: username,
       auth: username,
       media_encryption: 'dtls',

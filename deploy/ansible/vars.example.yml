@@ -307,6 +307,11 @@ kamailio_enabled: false
 # (kamailio_tls_cert_source_dir for a real certificate, kamailio_sip_domain).
 # kamailio_tls_sans:
 #   - "sip.hotline.example.org"
+# What Kamailio ADVERTISES to clients (Record-Route and Path): a client sends its
+# ACK and BYE to exactly this address, so it must be reachable from the client
+# and be on the certificate. Defaults to kamailio_sip_domain on kamailio_tls_port;
+# the role refuses a wildcard (#3013).
+# kamailio_edge_advertise_host: "sip.hotline.example.org"
 
 # Where the app container sees the SIP edge's trust anchor. The HOST path is
 # kamailio_tls_dir (roles/kamailio); the mount is in both app compose templates.
