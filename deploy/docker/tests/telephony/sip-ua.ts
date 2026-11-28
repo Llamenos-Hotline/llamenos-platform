@@ -62,6 +62,8 @@ export interface SipUaOptions {
   caPem: string
   /** Registration lifetime asked for, in seconds. */
   expires?: number
+  /** Extra header lines to send on every REGISTER — for a test of what the edge does with a header a client should not send. */
+  registerHeaders?: string[]
 }
 
 /** Every value of a header that may appear on several lines, in order. */
@@ -191,6 +193,7 @@ export class SipUa {
       'Max-Forwards: 70',
       'Allow: INVITE, ACK, BYE, CANCEL, OPTIONS',
       'User-Agent: llamenos-inapp-ring-e2e',
+      ...(this.opts.registerHeaders ?? []),
       'Content-Length: 0',
     ]
     if (authorization) lines.splice(1, 0, `Authorization: ${authorization}`)

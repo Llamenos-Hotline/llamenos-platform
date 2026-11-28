@@ -95,6 +95,9 @@ describe.each([
     expect(cfg).toContain('loadmodule "path.so"')
     expect(cfg).toMatch(/modparam\("path",\s*"use_received",\s*1\)/)
     expect(cfg).toContain('add_path_received()')
+    // Only OUR Path: one a client wrote would be stored and replayed as a Route.
+    expect(cfg.indexOf('remove_hf("Path")')).toBeGreaterThan(-1)
+    expect(cfg.indexOf('remove_hf("Path")')).toBeLessThan(cfg.indexOf('add_path_received()'))
     // Asterisk refuses a Path-bearing REGISTER whose proxy did not declare it.
     expect(cfg).toContain('append_hf("Supported: path\\r\\n")')
     expect(cfg).toContain('append_hf("Require: path\\r\\n")')

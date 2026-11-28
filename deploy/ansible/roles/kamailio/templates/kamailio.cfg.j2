@@ -332,6 +332,10 @@ route[REQINIT] {
 # silent — a registrar whose AOR has no support_path would register a client it
 # can never ring.
 route[REGISTERPATH] {
+    # The Path is ours alone. A Path header the client wrote would be stored by
+    # the registrar next to ours and handed back as a Route on every call to
+    # this client: an attacker's choice of next hop, in a header the PBX trusts.
+    remove_hf("Path");
     add_path_received();
     append_hf("Supported: path\r\n");
     append_hf("Require: path\r\n");

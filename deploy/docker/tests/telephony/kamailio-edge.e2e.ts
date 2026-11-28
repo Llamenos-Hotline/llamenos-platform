@@ -31,7 +31,9 @@
  *      the wildcard, the PBX's ACK comes back, and the client's own BYE —
  *      addressed by that route set — ends the call on the PBX;
  *   5. a call the PBX gives up on while it still rings (the leg that lost a
- *      parallel ring) reaches the client as CANCEL, so it stops ringing.
+ *      parallel ring) reaches the client as CANCEL, so it stops ringing;
+ *   6. a Path header a client writes itself never reaches the registrar: the
+ *      only Route a call to that client carries is the edge's own.
  *
  * Run with run-register-e2e.sh, which boots the stack and exports the
  * E2E_SIP_EDGE_* / E2E_ARI_REST_URL environment below.
@@ -258,6 +260,36 @@ test('a call the PBX abandons while it rings reaches the client as CANCEL', asyn
     // used to swallow the CANCEL, so the loser rang on.
     pbxCli('channel request hangup all')
     expect(await ua.waitForRequest('CANCEL', 15_000), 'the CANCEL never reached the ringing client').not.toBeNull()
+  } finally {
+    ua?.close()
+    await deprovisionClient(id)
+  }
+})
+
+test('a Path a client writes itself is stripped, so a call carries only the edge\'s own Route', async () => {
+  const id = `edge_forged_${randomBytes(6).toString('hex')}`
+  const secret = randomBytes(24).toString('hex')
+  const forgedHost = 'attacker.invalid'
+  let ua: SipUa | undefined
+  try {
+    await provisionClient(id, secret)
+    ua = await SipUa.connect({
+      host: SIP_EDGE_HOST,
+      port: SIP_EDGE_TLS_PORT,
+      domain: REGISTRAR_DOMAIN,
+      username: id,
+      password: secret,
+      caPem: sipEdgeTrustAnchor(),
+      registerHeaders: [`Path: <sip:${forgedHost};lr;received=sip:203.0.113.9:5060>`],
+    })
+    expect(await ua.register(), 'REGISTER through the edge').toBe(200)
+    pbxCli(`channel originate PJSIP/${id} application Wait 60`)
+    const invite = await ua.waitForRequest('INVITE', 15_000)
+    expect(invite, 'the INVITE never arrived').not.toBeNull()
+    // The registrar stores whatever Path it is handed and replays it as Routes.
+    // Had the forged one got through, it would be on this INVITE.
+    expect(invite?.raw ?? '').not.toContain(forgedHost)
+    expect(invite?.raw ?? '').not.toContain('203.0.113.9')
   } finally {
     ua?.close()
     await deprovisionClient(id)
