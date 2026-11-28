@@ -323,7 +323,7 @@ final class HubChainService: @unchecked Sendable {
     @discardableResult
     func appendIntents(
         hubId: String,
-        intents: @escaping @Sendable (HubChainVerified) throws -> [[String: Any]]
+        intents: @escaping @Sendable (HubChainVerified) async throws -> [[String: Any]]
     ) async throws -> HubChainVerified {
         guard let signer = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
         return try await serialised(hubId) {
@@ -332,7 +332,7 @@ final class HubChainService: @unchecked Sendable {
                 guard case .verified = status, let verified = self.verified(hubId: hubId) else {
                     throw WriteRefused(hubId: hubId, status: status)
                 }
-                let wanted = try intents(verified)
+                let wanted = try await intents(verified)
                 if wanted.isEmpty { return verified }
                 let signerHead = try await self.ownHead(user: signer)
                 var prev = Head(seq: verified.head.seq, hash: verified.head.hash)
@@ -357,6 +357,86 @@ final class HubChainService: @unchecked Sendable {
     }
 
     static let appendAttempts = 3
+
+    // MARK: - Role writes (#3133): every one a signed link, built in the crate
+
+    /// The permission ids the chain evaluates, from the crate — never restated here.
+    struct Vocabulary: Decodable { let roleManagement: String; let readerPurposes: [String: [String]] }
+
+    func vocabulary() throws -> Vocabulary {
+        try JSONDecoder().decode(Vocabulary.self, from: try crate(["op": "vocabulary"]))
+    }
+
+    /// What the verified `state` grants `user`: `["*"]` for the founder during the
+    /// bootstrap, their bundles' permissions, or `nil` when the chain does not list them.
+    static func permissions(of user: String, in state: HubChainState) -> [String]? {
+        if state.bootstrap == 1 && state.founder == user { return ["*"] }
+        return state.members.first { $0.user == user }?.permissions
+    }
+
+    func managesRoles(_ state: HubChainState, user: String) throws -> Bool {
+        guard let held = Self.permissions(of: user, in: state) else { return false }
+        return held.contains("*") || held.contains(try vocabulary().roleManagement)
+    }
+
+    enum RoleWriteError: LocalizedError {
+        case bundleNotGrantable(String)
+        case beyondSigner(bundle: String, permissions: [String])
+        var errorDescription: String? {
+            switch self {
+            case .bundleNotGrantable(let b): return "Bundle \(b) cannot be granted in this hub"
+            case .beyondSigner(let b, let p): return "Bundle \(b) would grant permissions this device does not hold: \(p.joined(separator: ", "))"
+            }
+        }
+    }
+
+    /// Policy intents defining whichever of `bundleIds` the chain lacks. The
+    /// server names each set, but this device signs it, so no bundle may declare
+    /// a permission the signer does not hold — a server cannot borrow an admin's
+    /// signature to escalate.
+    private func missingBundlePolicies(hubId: String, signer: String, state: HubChainState, bundleIds: [String]) async throws -> [[String: Any]] {
+        let defined = Set(state.bundles.map(\.bundle))
+        let missing = Array(Set(bundleIds).subtracting(defined)).sorted()
+        if missing.isEmpty { return [] }
+        let catalog: HubFoundingResponse = try await apiService.request(method: "GET", path: APIService.hubPath(hubId, "/api/bundles"))
+        let own = Self.permissions(of: signer, in: state)
+        return try missing.map { bundle in
+            guard let def = catalog.bundles.first(where: { $0.bundle == bundle }) else { throw RoleWriteError.bundleNotGrantable(bundle) }
+            let beyond = own == nil ? def.permissions : own!.contains("*") ? [] : def.permissions.filter { !own!.contains($0) }
+            if !beyond.isEmpty { throw RoleWriteError.beyondSigner(bundle: bundle, permissions: beyond) }
+            return ["type": "bundlePolicy", "bundle": bundle, "permissions": def.permissions]
+        }
+    }
+
+    /// Make `user` hold exactly `bundleIds` in `hubId`: define what the chain lacks,
+    /// grant what they lack, revoke what they hold beyond it. `[]` removes them.
+    @discardableResult
+    func setMemberBundles(hubId: String, user: String, bundleIds: [String]) async throws -> HubChainVerified {
+        guard let signer = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
+        return try await appendIntents(hubId: hubId) { verified in
+            let held = Set(verified.state.members.first { $0.user == user }?.bundles ?? [])
+            let wanted = Set(bundleIds)
+            let policies = try await self.missingBundlePolicies(hubId: hubId, signer: signer, state: verified.state, bundleIds: bundleIds)
+            let grants: [[String: Any]] = wanted.subtracting(held).sorted().map { ["type": "roleGrant", "user": user, "bundle": $0] }
+            let revokes: [[String: Any]] = held.subtracting(wanted).sorted().map { ["type": "roleRevoke", "user": user, "bundle": $0] }
+            return policies + grants + revokes
+        }
+    }
+
+    /// The anchor an invite into `hubId` carries (§5.7): this device's verified
+    /// head after defining the bundles the invite chooses.
+    func inviteAnchor(hubId: String, bundleIds: [String]) async throws -> InviteAnchor {
+        guard let signer = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
+        let verified = try await appendIntents(hubId: hubId) { verified in
+            try await self.missingBundlePolicies(hubId: hubId, signer: signer, state: verified.state, bundleIds: bundleIds)
+        }
+        return InviteAnchor(hash: verified.head.hash, hub: hubId, seq: verified.head.seq)
+    }
+
+    /// Take an invite link's anchor as this device's trusted anchor for its hub (§5.7).
+    func trustInviteAnchor(_ anchor: InviteAnchor) async throws {
+        try await serialised(anchor.hub) { try self.advanceAnchor(hubId: anchor.hub, head: Head(seq: anchor.seq, hash: anchor.hash)) }
+    }
 
     // MARK: - Founding (new-hub genesis, §5.6)
 

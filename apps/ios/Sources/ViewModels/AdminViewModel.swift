@@ -421,14 +421,11 @@ final class AdminViewModel {
         successMessage = nil
 
         do {
-            // The server has no role-only endpoint: a role change is a user
-            // update carrying role IDs, scoped to the hub being browsed — the
-            // same call the desktop client makes (#1701).
-            try await apiService.request(
-                method: "PATCH",
-                path: apiService.hp("/api/users/\(pubkey)"),
-                body: AdminUpdateUserBody.roles([newRole.roleId])
-            )
+            // A hub role is a link this device signs on the hub's authority
+            // chain (#3133) — the server has no unsigned role write.
+            guard let hubChain = apiService.hubChain else { throw HubChainService.ChainError.sealingStopped(hubId: "") }
+            let hubId = try apiService.activeHubIdOrThrow()
+            try await hubChain.setMemberBundles(hubId: hubId, user: pubkey, bundleIds: [newRole.roleId])
 
             let generator = UINotificationFeedbackGenerator()
             generator.notificationOccurred(.success)
@@ -599,8 +596,13 @@ final class AdminViewModel {
             // The server requires a name and phone and takes role IDs. The
             // route is not hub-scoped, so the hub travels in the body — without
             // it the server 400s once it has several hubs (#1037).
+            // ...and it carries this device's verified anchor for the hub, after
+            // the invite's bundle is defined on the chain (#3133, wire spec §5.7).
+            guard let hubChain = apiService.hubChain else { throw HubChainService.ChainError.sealingStopped(hubId: "") }
+            let hubId = try apiService.activeHubIdOrThrow()
             let request = CreateInviteBody(
-                hubID: apiService.activeHubId,
+                anchor: try await hubChain.inviteAnchor(hubId: hubId, bundleIds: [newInviteRole.roleId]),
+                hubID: hubId,
                 name: newInviteName.trimmingCharacters(in: .whitespacesAndNewlines),
                 phone: newInvitePhone.trimmingCharacters(in: .whitespacesAndNewlines),
                 roleIDS: [newInviteRole.roleId]

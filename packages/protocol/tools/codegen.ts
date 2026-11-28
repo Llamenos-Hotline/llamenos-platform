@@ -178,6 +178,12 @@ const REFERENCED_BY_NAME = new Set([
   // shadows Foundation's `Bundle` across the iOS module: every `Bundle.main`
   // stopped type-checking ("failed to produce diagnostic").
   'HubFoundingBundle',
+  // #3133 — the invite anchor and the pending-member rows. Inline they took
+  // positional names (`SharedAnchor`, `Pending`, `HubPendingMembersResponseMember`)
+  // that the next schema to share their shape would rename under the mobile clients.
+  'InviteAnchor',
+  'PendingHub',
+  'HubPendingMember',
   'ChainHead',
   // #2999 — `serverEventKeys` items would otherwise be named `ServerEventKey`,
   // which is the crate's UniFFI record of the same shape: a Swift-module collision.

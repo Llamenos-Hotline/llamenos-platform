@@ -269,22 +269,6 @@ struct CreateBanRequest: Encodable, Sendable {
     let reason: String?
 }
 
-extension AdminUpdateUserBody {
-    /// A `PATCH /api/users/:pubkey` body that changes only the user's roles.
-    /// Every other field is nil, and nil fields are omitted on the wire, so the
-    /// server leaves them untouched.
-    static func roles(_ roleIds: [String]) -> AdminUpdateUserBody {
-        AdminUpdateUserBody(
-            active: nil, callPreference: nil, maxCaseAssignments: nil,
-            messagingEnabled: nil, name: nil, onBreak: nil, phone: nil,
-            profileCompleted: nil, roles: roleIds, specializations: nil,
-            spokenLanguages: nil, supervisorPubkey: nil,
-            supportedMessagingChannels: nil, teamID: nil,
-            transcriptionEnabled: nil, uiLanguage: nil
-        )
-    }
-}
-
 // MARK: - Report Category
 // Client-only: generated `ReportTypeListResponseReportType` has a different shape.
 

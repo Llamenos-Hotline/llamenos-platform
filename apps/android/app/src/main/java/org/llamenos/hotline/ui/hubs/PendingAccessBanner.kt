@@ -1,0 +1,92 @@
+package org.llamenos.hotline.ui.hubs
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.llamenos.hotline.R
+import org.llamenos.hotline.api.ApiService
+import org.llamenos.hotline.crypto.CryptoService
+import org.llamenos.hotline.hub.AdminJobRunner
+import org.llamenos.protocol.MyPendingHubsResponse
+import org.llamenos.protocol.PendingHub
+import javax.inject.Inject
+
+/**
+ * The hubs this user waits to be signed into (#3133), and the admin-client job
+ * runner over every hub they belong to — both re-checked on a timer while the
+ * main screen is up.
+ */
+@HiltViewModel
+class PendingAccessViewModel @Inject constructor(
+    private val apiService: ApiService,
+    private val cryptoService: CryptoService,
+    private val adminJobs: AdminJobRunner,
+) : ViewModel() {
+    private val _pending = MutableStateFlow<List<PendingHub>>(emptyList())
+    val pending: StateFlow<List<PendingHub>> = _pending.asStateFlow()
+
+    suspend fun refresh() {
+        runCatching { apiService.request<MyPendingHubsResponse>("GET", "/api/hubs/pending") }
+            .onSuccess { _pending.value = it.pending }
+        val signer = cryptoService.signingPubkeyHex ?: return
+        val hubIds = runCatching { apiService.getHubs().hubs.map { it.id } }.getOrNull() ?: return
+        adminJobs.run(hubIds, signer)
+    }
+}
+
+/**
+ * The pending member's view (#3133): "waiting for an admin to confirm your
+ * access" for each hub no admin device has signed this user into yet — the
+ * waiting state, not a stripped UI.
+ */
+@Composable
+fun PendingAccessBanner(viewModel: PendingAccessViewModel) {
+    val pending by viewModel.pending.collectAsState()
+    LaunchedEffect(Unit) {
+        while (true) {
+            viewModel.refresh()
+            delay(RECHECK_MS)
+        }
+    }
+    for (hub in pending) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .testTag("pending-access-hub"),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.hub_chain_pending_title),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = stringResource(R.string.hub_chain_pending_body, hub.hubName),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+private const val RECHECK_MS = 30_000L

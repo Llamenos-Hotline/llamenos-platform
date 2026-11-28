@@ -39,6 +39,8 @@ final class AppState {
     let deviceIdentityService: DeviceIdentityService
     /// Hub authority chain: verify on load, anchors, alerts, the sealing gate (#2963).
     let hubChainService: HubChainService
+    /// The admin-client jobs (#3133): signing pending members in, on every member hub.
+    let adminJobRunner: AdminJobRunner
     let transcriptionService: TranscriptionService
     let crashReportingService: CrashReportingService
     let offlineQueue: OfflineQueue
@@ -130,6 +132,7 @@ final class AppState {
         self.deviceIdentityService = DeviceIdentityService(apiService: api, cryptoService: crypto, keychainService: keychain)
         self.hubChainService = HubChainService(apiService: api, cryptoService: crypto, keychainService: keychain)
         api.hubChain = self.hubChainService
+        self.adminJobRunner = AdminJobRunner(hubChain: self.hubChainService, apiService: api)
         self.transcriptionService = transcription
         self.crashReportingService = crashReporting
         self.offlineQueue = offline
@@ -560,11 +563,15 @@ final class AppState {
         }
         #endif
         membershipLoadTask?.cancel()
-        membershipLoadTask = Task { [hubMembershipService, incidentService] in
+        membershipLoadTask = Task { [hubMembershipService, incidentService, adminJobRunner, cryptoService] in
             await hubMembershipService.loadMembership()
             guard !Task.isCancelled else { return }
             // Incidents from every member hub, as soon as membership is known (rule V).
             await incidentService.refreshAll(hubs: hubMembershipService.memberHubs)
+            // The admin-client jobs, on every member hub (#3133).
+            if let signer = cryptoService.signingPubkeyHex {
+                await adminJobRunner.run(hubIds: hubMembershipService.memberHubs.map(\.id), signer: signer)
+            }
         }
     }
 
