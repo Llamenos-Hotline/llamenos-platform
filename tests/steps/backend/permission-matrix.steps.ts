@@ -8,6 +8,8 @@
 import { Given, When, Then, Before, getState, setState } from './fixtures'
 import { founderHead, inviteAnchorViaChain } from '../../hub-chain-helpers'
 import { newHubGenesisMock } from '../../mocks/hub-chain-mock'
+import type { HubFoundingResponse } from '@protocol/schemas/hub-chain'
+import { expect } from '@playwright/test'
 // Status assertions (Then) are in assertions.steps.ts
 import { getSharedState, setLastResponse } from './shared-state'
 import { getScenarioState } from './common.steps'
@@ -95,12 +97,22 @@ Given('test users exist for all default roles', async ({ request, world }) => {
   // unscoped rows of this matrix, which assert what a GLOBAL role carries, give
   // the same role globally the way an instance operator would: an explicit
   // super-admin edit of the account.
+  //
+  // Except a role no hub chain may carry: one with instance-level permissions
+  // (the super-admin's), which `GET /hubs/:hubId/bundles` does not offer
+  // (`hubGrantableRoleIds`, #2963). Its authority reaches every hub through the
+  // global role alone (`resolveHubPermissions`), so its holder is no hub member
+  // — exactly as a real super-admin is not.
   const hubId = getScenarioState(world).hubId
+  const grantable = await apiGet<HubFoundingResponse>(request, `/hubs/${hubId}/bundles`)
+  expect(grantable.status, 'the hub names its grantable bundles').toBe(200)
+  const inHub = new Set(grantable.data.bundles.map(b => b.bundle))
   for (const role of roles) {
+    const roleId = roleIdFromName(role)
     const vol = await createVolunteerViaApi(request, {
       name: `PM ${role} ${Date.now()}`,
-      roleIds: [roleIdFromName(role)],
-      hubId,
+      roleIds: [roleId],
+      ...(inHub.has(roleId) ? { hubId } : {}),
     })
     await updateUserViaApi(request, vol.pubkey, { roles: [roleIdFromName(role)] })
     getPermMatrixState(world).roleUsers[role] = { deviceKey: vol.deviceKey, pubkey: vol.pubkey, name: vol.name }

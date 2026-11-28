@@ -17,6 +17,7 @@ import {
   createUserViaApi,
   generateTestKeypair,
   redeemInviteViaApi,
+  seedHexToPubkey,
   uniquePhone,
   ADMIN_SEED,
 } from '../../api-helpers'
@@ -41,6 +42,8 @@ interface HubIsolationState {
   /** Who produced `lastUsers` — a member of the listed hub */
   lastLister?: string
   lastInvites?: Array<{ code: string; name: string }>
+  /** A hub only the admin can manage roles in, and its chain length before the refused link (#3133) */
+  soleAdminHub?: { id: string; links: number }
   /** A pubkey granted a role without ever registering, and the hub (#1700, #3133) */
   unregistered?: string
   unregisteredHub?: string
@@ -192,6 +195,27 @@ When('the admin grants a role in hub {string} to a never-registered pubkey', asy
 When('the admin revokes it again', async ({ request, world }) => {
   const s = getS(world)
   setLastResponse(world, await signAndAppendViaApi(request, s.unregisteredHub!, ADMIN_SEED, { type: 'role_revoke', user: s.unregistered!, bundle: 'role-hub-admin' }))
+})
+
+When('the only admin of a hub of their own revokes their role there', async ({ request, world }) => {
+  const s = getS(world)
+  const id = await createHubViaApi(request, `bdd-sole-admin-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+  s.ownedHubs.push(id)
+  const view = await readChainViaApi(request, id, ADMIN_SEED)
+  // Precondition, not an assumption: the founder is the hub's only member and
+  // holds exactly one bundle, so revoking it strands the hub.
+  expect([...view.held.keys()], 'the founder is the only member').toEqual([seedHexToPubkey(ADMIN_SEED)])
+  const bundles = [...(view.held.get(seedHexToPubkey(ADMIN_SEED)) ?? [])]
+  expect(bundles, 'the founder holds one bundle').toHaveLength(1)
+  s.soleAdminHub = { id, links: view.links.length }
+  setLastResponse(world, await signAndAppendViaApi(request, id, ADMIN_SEED, { type: 'role_revoke', user: seedHexToPubkey(ADMIN_SEED), bundle: bundles[0] }))
+})
+
+Then("that hub's chain is unchanged", async ({ request, world }) => {
+  const hub = getS(world).soleAdminHub
+  expect(hub, 'a hub from the revoking step').toBeDefined()
+  const { links } = await readChainViaApi(request, hub!.id, ADMIN_SEED)
+  expect(links).toHaveLength(hub!.links)
 })
 
 Then('no account exists for the never-registered pubkey', async ({ request, world }) => {

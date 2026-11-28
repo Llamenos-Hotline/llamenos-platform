@@ -504,12 +504,17 @@ export async function verifyHubMembership(
 
 // ── Unique Test Data Generators ───────────────────────────────────
 
-// Incrementing counter ensures uniqueness within a single worker process,
-// preventing collisions when multiple phones are generated in tight loops.
+// Unique across the whole run, not just this process: the counter is
+// per-process, so it is prefixed with the Playwright worker's index. Without
+// the prefix every worker produced +12120000001 first, and a scenario asserting
+// that a phone number is ABSENT from a response matched another worker's user
+// who happened to be listed there (a super-admin reaches every hub's list).
 let _phoneSeq = 0
+const PHONE_WORKER = String(Number(process.env.TEST_WORKER_INDEX ?? 0) % 100).padStart(2, '0')
 export function uniquePhone(): string {
   const seq = ++_phoneSeq
-  return `+1212${String(seq).padStart(7, '0')}`
+  if (seq > 99_999) throw new Error('uniquePhone: this worker exhausted its 100000 numbers')
+  return `+1212${PHONE_WORKER}${String(seq).padStart(5, '0')}`
 }
 
 /**
