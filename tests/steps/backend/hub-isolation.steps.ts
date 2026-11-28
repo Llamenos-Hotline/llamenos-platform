@@ -13,6 +13,7 @@ import { expect } from '@playwright/test'
 import { Given, When, Then, Before, After, getState, setState } from './fixtures'
 import { setLastResponse } from './shared-state'
 import { getHubActor } from './hub-common.steps'
+import { setHubMemberBundlesViaChain } from '../../hub-chain-helpers'
 import {
   ADMIN_SEED,
   apiGet,
@@ -438,12 +439,12 @@ When(
     const state = getIS(world)
     const { seedHex, pubkey } = generateTestKeypair()
     const name = uniqueName(label)
-    record(world, await apiPost(
-      request,
-      `/hubs/${hubOf(state, hubName).hubId}/users`,
-      { name, phone: uniquePhone(), roleIds: ['role-volunteer'], pubkey },
-      actorSeed(state, actor),
-    ))
+    const hubId = hubOf(state, hubName).hubId
+    // The route creates the account; the hub role is a signed role_grant the
+    // creating admin's own device appends to the hub's chain (#3133).
+    const res = await apiPost(request, `/hubs/${hubId}/users`, { name, phone: uniquePhone(), pubkey }, actorSeed(state, actor))
+    record(world, res)
+    if (res.status === 201) await setHubMemberBundlesViaChain(request, hubId, actorSeed(state, actor), pubkey, ['role-volunteer'])
     state.users[label] = { pubkey, seedHex, name }
   },
 )

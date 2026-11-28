@@ -225,6 +225,9 @@ When('the volunteer tries to create an invite', async ({ request, world, workerH
   setLastResponse(world, await apiPost(request, '/invites', {
     hubId: workerHub,
     name: 'Unauthorized Invite', phone: '+15559999999', roleIds: ['role-volunteer'],
+    // A well-formed body — the inviting admin's verified chain head (#3133) —
+    // so the refusal is the permission check's, never a malformed body's.
+    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
   }, s.volunteerDeviceKey!))
 })
 

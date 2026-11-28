@@ -439,6 +439,9 @@ When('they try to create an invite with admin role', async ({ request, world, wo
       name: uniqueName('Esc Invite'),
       phone: uniquePhone(),
       roleIds: ['role-super-admin'],
+      // A well-formed body — the hub chain's verified head (#3133) — so the
+      // refusal is the permission check's, never a malformed body's.
+      anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, []),
     },
     getNetworkSecState(world).volunteerDeviceKey!,
   )
