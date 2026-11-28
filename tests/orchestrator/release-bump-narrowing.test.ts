@@ -119,6 +119,7 @@ function detect(head: string, { headRef = 'release', headRepo = 'org/repo', even
     'github.event.merge_group.base_ref': event === 'merge_group' ? 'refs/heads/main' : '',
     'github.event.before': '',
     'github.event.after': '',
+    'github.event.repository.default_branch': 'main',
   }
   const script = resolveExpressions(step.run, fixtures, 'ci.yml changes/"Detect changes"')
   const result = runShellStep(script, resolveEnv(step.env, fixtures), scratch.dir)

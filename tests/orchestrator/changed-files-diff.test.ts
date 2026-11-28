@@ -46,6 +46,11 @@ const MAIN_PLATFORM_FILE = 'apps/ios/MainOnly.swift'
 // triggers no platform the first entry needed, so if detection runs against
 // the first entry's head the Android and iOS flags go false.
 const SECOND_ENTRY_FILE = 'apps/worker/second-entry.ts'
+// The #3052 dispatch branch: an Android commit, then a backend-only commit.
+const DISPATCH_FIRST_FILE = 'apps/android/DispatchFirst.kt'
+const DISPATCH_LAST_FILE = 'apps/worker/dispatch-last.ts'
+// Lintable file in the FIRST dispatch commit, so lint's range is observable.
+const DISPATCH_FIRST_LINT = 'src/client/dispatch-first.ts'
 
 interface Repo {
   dir: string
@@ -57,6 +62,14 @@ interface Repo {
   queueHead: string
   /** The second queue entry's group head, stacked on {@link queueHead}. */
   queueHead2: string
+  /**
+   * A two-commit branch forked at {@link fork}: the FIRST commit touches
+   * Android, the LAST only the backend — the #3052 shape, where `HEAD^` sees
+   * the backend commit alone.
+   */
+  dispatchHead: string
+  /** A branch forked at {@link fork} whose commits touch no platform path at all. */
+  dispatchDocsHead: string
 }
 
 function git(cwd: string, ...args: string[]): string {
@@ -120,6 +133,21 @@ function buildRepo(): Repo {
   write(dir, SECOND_ENTRY_FILE, 'second entry\n')
   const queueHead2 = commitAll(dir, 'merge queue entry 2')
 
+  // A manual run on a multi-commit branch (#3052). `origin` was cloned above,
+  // so these branches are local-only, as a dispatched branch is not on main.
+  git(dir, 'checkout', '--quiet', '--detach', fork)
+  write(dir, DISPATCH_FIRST_FILE, 'first commit\n')
+  write(dir, DISPATCH_FIRST_LINT, 'first commit\n')
+  commitAll(dir, 'dispatch branch: android')
+  write(dir, DISPATCH_LAST_FILE, 'last commit\n')
+  const dispatchHead = commitAll(dir, 'dispatch branch: backend only')
+
+  git(dir, 'checkout', '--quiet', '--detach', fork)
+  write(dir, 'docs/notes-one.md', 'one\n')
+  commitAll(dir, 'docs one')
+  write(dir, 'docs/notes-two.md', 'two\n')
+  const dispatchDocsHead = commitAll(dir, 'docs two')
+
   // What actions/checkout leaves on disk for a `pull_request` run: the
   // synthetic refs/pull/N/merge commit, parents (base, PR head).
   git(dir, 'checkout', '--quiet', '--detach', base)
@@ -134,7 +162,7 @@ function buildRepo(): Repo {
     'knope.toml',
   ]) copyFileSync(join(process.cwd(), f), join(dir, f))
 
-  return { dir, originDir, fork, base, prHead, queueHead, queueHead2 }
+  return { dir, originDir, fork, base, prHead, queueHead, queueHead2, dispatchHead, dispatchDocsHead }
 }
 
 type EventName =
@@ -145,6 +173,8 @@ type EventName =
   /** A merge group whose target branch cannot be resolved on `origin`. */
   | 'merge_group_unresolvable_target'
   | 'push'
+  /** A manual run: no payload names a base, the checkout is the branch head as-is. */
+  | 'workflow_dispatch'
 
 /** Every event field these steps read, blank where GitHub leaves it blank. */
 function eventFixtures(r: Repo, event: EventName): Record<string, string> {
@@ -160,6 +190,7 @@ function eventFixtures(r: Repo, event: EventName): Record<string, string> {
     'github.event.merge_group.base_ref': '',
     'github.event.before': '',
     'github.event.after': '',
+    'github.event.repository.default_branch': 'main',
   }
   switch (event) {
     case 'pull_request':
@@ -187,6 +218,8 @@ function eventFixtures(r: Repo, event: EventName): Record<string, string> {
       }
     case 'push':
       return { ...blank, 'github.event.before': r.fork, 'github.event.after': r.base }
+    case 'workflow_dispatch':
+      return blank
   }
 }
 
@@ -302,5 +335,65 @@ describe('ci.yml changes "Detect changes" on a stacked merge group (#1594)', () 
     expect(outputs['ios_tier']).toBe('full')
     expect(outputs['docs_only']).toBe('false')
     expect(stdout).toContain(MAIN_PLATFORM_FILE)
+  })
+})
+
+/** Checks out `rev` detached, as actions/checkout leaves a dispatched ref. */
+function checkout(r: Repo, rev: string): void {
+  git(r.dir, 'checkout', '--quiet', '--detach', rev)
+}
+
+describe('workflow_dispatch judges the whole branch, not HEAD^ (#3052)', () => {
+  // The merge commit buildRepo left checked out, restored after each case so
+  // the order of this block never changes what an earlier block saw.
+  let restore: string
+  beforeAll(() => { restore = git(repo.dir, 'rev-parse', 'HEAD') })
+  afterAll(() => { checkout(repo, restore) })
+
+  it('a multi-commit branch: a platform touched only by an EARLIER commit still switches on', () => {
+    checkout(repo, repo.dispatchHead)
+    const { outputs, stdout } = runStep(repo, 'ci.yml', 'changes', 'Detect changes', 'workflow_dispatch')
+    // `HEAD^` is the Android commit, so the last commit alone is backend-only.
+    // Before the fix `android` read false here and android-e2e was skipped
+    // under a green run.
+    expect(outputs['android'], 'the branch\'s first commit touched apps/android/').toBe('true')
+    expect(outputs['backend'], 'the branch\'s last commit').toBe('true')
+    expect(stdout).toContain(DISPATCH_FIRST_FILE)
+    expect(stdout).toContain(DISPATCH_LAST_FILE)
+  })
+
+  it('it is judged from the fork point: what main changed since the fork does not switch platforms on', () => {
+    checkout(repo, repo.dispatchHead)
+    const { outputs, stdout } = runStep(repo, 'ci.yml', 'changes', 'Detect changes', 'workflow_dispatch')
+    // main moved on after the fork and touched apps/ios/; the branch did not.
+    expect(outputs['ios'], 'apps/ios/ changed on main, not on the branch').toBe('false')
+    expect(stdout).not.toContain(MAIN_PLATFORM_FILE)
+  })
+
+  it('a branch touching no platform still skips every platform suite', () => {
+    checkout(repo, repo.dispatchDocsHead)
+    const { outputs } = runStep(repo, 'ci.yml', 'changes', 'Detect changes', 'workflow_dispatch')
+    for (const flag of ['android', 'ios', 'desktop', 'backend']) {
+      expect(outputs[flag], `${flag}: the branch touches none of its paths`).toBe('false')
+    }
+    expect(outputs['docs_only']).toBe('true')
+  })
+
+  it('dispatched on the default branch itself: runs everything instead of an empty diff', () => {
+    checkout(repo, repo.base)
+    const { outputs, stdout } = runStep(repo, 'ci.yml', 'changes', 'Detect changes', 'workflow_dispatch')
+    expect(stdout).toContain('Dispatch base unresolved')
+    // This scratch tree at `main` holds no apps/worker path, so `backend` is
+    // not assertable here (the same limit the queue-target rail notes).
+    for (const flag of ['android', 'ios', 'desktop']) {
+      expect(outputs[flag], `${flag} must fail toward running`).toBe('true')
+    }
+  })
+
+  it('lint: lints the files of every commit on the branch, not only the last', () => {
+    // The first commit adds a lintable file the last commit does not touch.
+    checkout(repo, repo.dispatchHead)
+    const files = lintedFiles(repo, 'workflow_dispatch')
+    expect(files).toEqual([DISPATCH_LAST_FILE, DISPATCH_FIRST_LINT])
   })
 })
