@@ -161,6 +161,21 @@ class ScenarioHooks {
         ComposeRuleHolder.current.activityScenarioHolder.close()
     }
 
+    /**
+     * Start every scenario from a fresh install: no device key, no PIN, no hub URL.
+     *
+     * [clearIdentityState] after a scenario is not enough on its own. The FIRST scenario
+     * of a run inherits whatever the installed app already holds — AGP reinstalls the
+     * APK keeping its data, so an emulator that enrolled before (an earlier run, the M1
+     * probe, a run `gradle-retry.sh` repeats after a crash skipped the After hooks)
+     * opens on the PIN unlock pad for a key this run never made, and `dashboard-title`
+     * never appears however long a step waits for it.
+     */
+    @Before(order = 0)
+    fun startFromAFreshInstall() {
+        clearIdentityState()
+    }
+
     @After(order = 9000)
     fun clearIdentityState() {
         Log.d(TAG, "clearIdentityState: clearing keystore, crypto lock, and app data")
