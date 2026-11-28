@@ -377,9 +377,15 @@ class HubChainService @Inject constructor(
         return InviteAnchor(hash = verified.head.hash, hub = hubId, seq = verified.head.seq)
     }
 
-    /** Take an invite link's anchor as this device's trusted anchor for its hub (§5.7). */
+    /**
+     * Take an invite link's anchor as this device's trusted anchor for its hub
+     * (§5.7) — only for a hub this device holds no anchor for. It seeds trust; it
+     * never moves an anchor this device already verified.
+     */
     suspend fun trustInviteAnchor(anchor: InviteAnchor) {
-        serialised(anchor.hub) { advanceAnchor(anchor.hub, ChainHead(hash = anchor.hash, seq = anchor.seq)) }
+        serialised(anchor.hub) {
+            if (anchor(anchor.hub) == null) advanceAnchor(anchor.hub, ChainHead(hash = anchor.hash, seq = anchor.seq))
+        }
     }
 
     // ── Founding (new-hub genesis, §5.6) ──

@@ -443,7 +443,12 @@ export async function inviteAnchorFor(hubId: string, signer: string, bundleIds: 
  * device already holds backwards or sideways.
  */
 export function trustInviteAnchor(anchor: InviteAnchor): Promise<void> {
-  return serialisedForHub(anchor.hub, () => advanceHubAnchor(anchor.hub, { seq: anchor.seq, hash: anchor.hash }))
+  return serialisedForHub(anchor.hub, async () => {
+    // It seeds trust for a hub this device has none for; it never moves an
+    // anchor this device already verified.
+    if (await getHubChainAnchor(anchor.hub)) return
+    await advanceHubAnchor(anchor.hub, { seq: anchor.seq, hash: anchor.hash })
+  })
 }
 
 /**
