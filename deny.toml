@@ -114,13 +114,19 @@ allow = [
 exceptions = [
   # ring uses a custom license that must be evaluated separately.
   { allow = ["ISC", "MIT", "OpenSSL"], name = "ring" },
-  # llamenos-core (packages/crypto) and llamenos-desktop (apps/desktop) are
-  # our own AGPL-3.0-or-later crates. cargo-deny checks workspace members
-  # too, not only third-party deps — explicitly exempt our own packages
-  # rather than adding AGPL to the allow list (which would also permit
-  # AGPL in third-party deps).
+  # llamenos-core (packages/crypto), llamenos-desktop (apps/desktop),
+  # llamenos-voice (apps/desktop/voice) and llamenos-voice-sys
+  # (apps/desktop/voice/sys) are our own AGPL-3.0-or-later crates.
+  # cargo-deny checks workspace members and path deps too, not only
+  # third-party deps — explicitly exempt our own packages by name rather
+  # than adding AGPL to the allow list (which would also permit AGPL in
+  # third-party deps). An exception for a crate absent from the graph being
+  # checked (llamenos-desktop under packages/crypto, say) only emits
+  # `license-exception-not-encountered` as a warning; it never fails a run.
   { allow = ["AGPL-3.0-or-later"], name = "llamenos-core" },
   { allow = ["AGPL-3.0-or-later"], name = "llamenos-desktop" },
+  { allow = ["AGPL-3.0-or-later"], name = "llamenos-voice" },
+  { allow = ["AGPL-3.0-or-later"], name = "llamenos-voice-sys" },
 ]
 
 # Confidence threshold for license detection (0.0 – 1.0).
