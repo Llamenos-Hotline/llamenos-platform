@@ -1,3 +1,9 @@
 {
-  "signoffs": []
+  "signoffs": [
+    {
+      "digest": "eec0b7876198449c58d225cd9bc61f96a3e744fabfb7a5acf9bfbe3178fe65d2",
+      "signedBy": "rhonda-rodododo",
+      "signedAt": "2026-11-28T13:43:26.630Z"
+    }
+  ]
 }
