@@ -10,11 +10,15 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+const SIGNER = 'a'.repeat(64)
 const mocks = vi.hoisted(() => ({
   pages: [] as { links: unknown[]; head: unknown; hasMore: boolean }[],
   anchors: new Map<string, { seq: number; hash: string }>(),
   verify: vi.fn(),
   fetchFails: false,
+  appended: [] as unknown[],
+  appendFails: [] as unknown[],
+  bundles: [] as { bundle: string; permissions: string[] }[],
 }))
 
 vi.mock('./api', () => ({
@@ -22,22 +26,40 @@ vi.mock('./api', () => ({
     if (mocks.fetchFails) throw new Error('network down')
     return mocks.pages.shift() ?? { links: [], head: null, hasMore: false }
   }),
-  getSigchain: vi.fn(async () => ({ links: [] })),
-  appendHubChainLink: vi.fn(),
+  getSigchain: vi.fn(async () => ({ links: [{ seqNo: 1 }] })),
+  appendHubChainLink: vi.fn(async (_hub: string, link: unknown) => {
+    const failure = mocks.appendFails.shift()
+    if (failure) throw failure
+    mocks.appended.push(link)
+    return { head: null }
+  }),
   createHub: vi.fn(),
   getHubFounding: vi.fn(),
+  getHubBundles: vi.fn(async () => ({ bundles: mocks.bundles })),
+  getPendingHubChainPage: vi.fn(),
+  createInvite: vi.fn(),
+  getActiveHub: vi.fn(),
 }))
 vi.mock('./platform', async importOriginal => ({
   ...(await importOriginal<typeof import('./platform')>()),
   getHubChainAnchor: vi.fn(async (hub: string) => mocks.anchors.get(hub) ?? null),
   setHubChainAnchor: vi.fn(async (hub: string, head: { seq: number; hash: string }) => { mocks.anchors.set(hub, head) }),
-  hubChainCall: vi.fn(async (op: string, req: unknown) => op === 'usersNamed' ? { users: [] } : mocks.verify(req)),
-  hubChainSign: vi.fn(),
-  getDevicePubkeys: vi.fn(),
+  hubChainCall: vi.fn(async (op: string, req: unknown) => {
+    if (op === 'usersNamed') return { users: [] }
+    if (op === 'verifySigchain') return { userPubkey: SIGNER, activeDevicePubkeys: [SIGNER], headSeq: 1, headHash: 'e'.repeat(64) }
+    return mocks.verify(req)
+  }),
+  // The crate builds and signs: the stand-in only echoes the intent and the head it makes.
+  hubChainSign: vi.fn(async (req: { prev: { seq: number }; intent: unknown }) => ({
+    link: { seq: req.prev.seq + 1, intent: req.intent },
+    head: { seq: req.prev.seq + 1, hash: (req.prev.seq + 1).toString(16).padStart(64, '0') },
+  })),
+  getDevicePubkeys: vi.fn(async () => ({ signingPubkeyHex: SIGNER })),
 }))
 vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
 
-const { assertHubSealable, HubSealingStoppedError, loadHubChain } = await import('./hub-chain')
+const { assertHubSealable, HubSealingStoppedError, loadHubChain, setMemberBundles, ensureBundlesDefined } = await import('./hub-chain')
+const { ApiError } = await import('./api/client')
 
 const H = (n: number) => n.toString(16).padStart(64, '0')
 const link = (hub: string, seq: number) => ({ hub, seq, entryHash: H(seq), signerUser: H(99), body: { type: seq === 1 ? 'genesis' : 'policy' } })
@@ -53,6 +75,9 @@ beforeEach(() => {
   mocks.pages = []
   mocks.fetchFails = false
   mocks.verify.mockReset()
+  mocks.appended = []
+  mocks.appendFails = []
+  mocks.bundles = []
 })
 
 describe('loadHubChain', () => {
@@ -199,3 +224,76 @@ describe('assertHubSealable fails closed', () => {
     await expect(assertHubSealable(hub)).rejects.toThrow('network down')
   })
 })
+
+describe('role writes are signed links built from intent (#3133)', () => {
+  const MEMBER = 'b'.repeat(64)
+  /** A verified chain at `seq` where the signer holds `signerPerms` and MEMBER holds `memberBundles`. */
+  const chainAt = (hub: string, seq: number, signerPerms: string[], memberBundles: string[], defined: string[]) => {
+    const page = { links: [link(hub, 1)], head: null, hasMore: false }
+    mocks.pages = [page, page, page, page]
+    // The chain the crate verifies grows by every link appended.
+    mocks.verify.mockImplementation(() => ({
+      ...verified(hub, seq + mocks.appended.length),
+      state: {
+        bootstrap: 0,
+        founder: SIGNER,
+        bundles: defined.map(b => ({ bundle: b, permissions: [], permsHash: H(1) })),
+        members: [
+          { user: SIGNER, bundles: ['role-hub-admin'], permissions: signerPerms },
+          ...(memberBundles.length ? [{ user: MEMBER, bundles: memberBundles, permissions: [] }] : []),
+        ],
+      },
+    }))
+  }
+  const intents = () => (mocks.appended as { intent: unknown }[]).map(l => l.intent)
+
+  it('grants what the member lacks and revokes what they hold beyond it, on the verified head', async () => {
+    const hub = newHub()
+    chainAt(hub, 4, ['hubs:manage-members'], ['role-reviewer'], ['role-reviewer', 'role-volunteer'])
+    await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])
+    expect(intents()).toEqual([
+      { type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' },
+      { type: 'roleRevoke', user: MEMBER, bundle: 'role-reviewer' },
+    ])
+    expect((mocks.appended[0] as { seq: number }).seq).toBe(5)
+    expect(mocks.anchors.get(hub)).toEqual({ seq: 6, hash: H(6) })
+  })
+
+  it('defines an undefined bundle first, with the permissions the client ships for a default role', async () => {
+    const hub = newHub()
+    const { DEFAULT_ROLES, expandPermissions } = await import('@shared/permissions')
+    const volunteer = expandPermissions(DEFAULT_ROLES.find(r => r.id === 'role-volunteer')!.permissions)
+    mocks.bundles = [{ bundle: 'role-volunteer', permissions: volunteer }]
+    chainAt(hub, 2, ['hubs:manage-members', ...volunteer], [], [])
+    await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])
+    expect(intents()).toEqual([
+      { type: 'bundlePolicy', bundle: 'role-volunteer', permissions: volunteer },
+      { type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' },
+    ])
+  })
+
+  it('refuses to sign a server-named set that differs from a default role\'s own', async () => {
+    const hub = newHub()
+    mocks.bundles = [{ bundle: 'role-volunteer', permissions: ['calls:answer', 'hubs:manage-members'] }]
+    chainAt(hub, 2, ['*'], [], [])
+    await expect(ensureBundlesDefined(hub, SIGNER, ['role-volunteer'])).rejects.toThrow(/not the role's own/)
+    expect(mocks.appended).toEqual([])
+  })
+
+  it('refuses to sign a bundle granting a permission the signer does not hold', async () => {
+    const hub = newHub()
+    mocks.bundles = [{ bundle: 'custom-bundle', permissions: ['calls:answer', 'settings:manage'] }]
+    chainAt(hub, 2, ['hubs:manage-members', 'calls:answer'], [], [])
+    await expect(ensureBundlesDefined(hub, SIGNER, ['custom-bundle'])).rejects.toThrow(/does not hold: settings:manage/)
+    expect(mocks.appended).toEqual([])
+  })
+
+  it('a lost head race (409) re-reads, re-decides and re-signs', async () => {
+    const hub = newHub()
+    chainAt(hub, 4, ['hubs:manage-members'], [], ['role-volunteer'])
+    mocks.appendFails = [new ApiError(409, '{"code":"chain_head_moved"}')]
+    await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])
+    expect(intents()).toEqual([{ type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }])
+  })
+})
+

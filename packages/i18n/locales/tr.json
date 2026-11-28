@@ -4830,6 +4830,10 @@
       "refusedTitle": "Bu merkezin yetki kaydında kimsenin yetkilendirmediği bir değişiklik var",
       "sealingStopped": "Bir yönetici bunu çözene kadar bu merkezde yeni hiçbir şey şifrelenmeyecek. Sunucu size diğer üyelerden farklı bir geçmiş gösteriyor olabilir.",
       "staleSigner": "Bu merkezdeki yakın tarihli bir değişiklik, sahibinin kaldırdığı bir cihazla imzalandı ({{count}})."
+    },
+    "pending": {
+      "title": "Erişiminizin bir yönetici tarafından onaylanması bekleniyor",
+      "body": "{{hub}} merkezine katıldınız. Bir yöneticinin cihazı erişiminizi onaylayacak; o zamana kadar bu merkezde hiçbir şey göremez veya yapamazsınız."
     }
   },
   "_same_as_en": [

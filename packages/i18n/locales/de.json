@@ -4832,6 +4832,10 @@
       "refusedTitle": "Das Berechtigungsprotokoll dieses Hubs enthält eine Änderung, die niemand autorisiert hat",
       "sealingStopped": "In diesem Hub wird nichts Neues verschlüsselt, bis ein Admin das Problem behebt. Der Server zeigt Ihnen möglicherweise einen anderen Verlauf als anderen Mitgliedern.",
       "staleSigner": "Eine kürzliche Änderung in diesem Hub wurde von einem Gerät signiert, das sein Besitzer inzwischen entfernt hat ({{count}})."
+    },
+    "pending": {
+      "title": "Warten auf die Bestätigung Ihres Zugangs durch einen Admin",
+      "body": "Sie sind {{hub}} beigetreten. Das Gerät eines Admins bestätigt Ihren Zugang; bis dahin können Sie in diesem Hub nichts sehen oder tun."
     }
   },
   "_same_as_en": [

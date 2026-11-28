@@ -36,6 +36,7 @@ import { assertExtendsVerifiedHead, initializeUserIdentity, recordVerifiedHead, 
 import type { Hub } from '@shared/types'
 import type { InviteAnchor, InviteCode } from '@protocol/schemas/invites'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
+import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 
 /** What loading a hub's chain concluded. */
 export type HubChainStatus =
@@ -249,6 +250,8 @@ async function ownHead(userPubkey: string): Promise<ChainHead> {
 export async function signGenesis(hubId: string, founder: string): Promise<{ genesis: HubChainLink; policies: (prev: ChainHead) => Promise<SignedIntent[]> }> {
   const { bundles } = await getHubFounding()
   if (bundles.length === 0) throw new Error('The server names no founder role for a new hub')
+  // This device signs these permission sets: a default role's must be its own.
+  for (const b of bundles) assertShippedBundle(b.bundle, b.permissions)
   const head = await ownHead(founder)
   const { link: genesis } = await hubChainSign({
     hub: hubId,
@@ -365,22 +368,44 @@ export function managesRoles(state: HubChainState, user: string): boolean {
   return p !== undefined && (p.all || p.permissions.includes(ROLE_MANAGEMENT_PERMISSION))
 }
 
-/** The `policy {kind: bundle}` intents that define whichever of `bundleIds` the chain has not defined yet. */
-async function missingBundlePolicies(hubId: string, state: HubChainState, bundleIds: readonly string[]): Promise<LinkIntent[]> {
+/** A default role's bundle must declare exactly the permissions this client ships for it. */
+function assertShippedBundle(bundle: string, permissions: readonly string[]): void {
+  const shipped = DEFAULT_ROLES.find(r => r.id === bundle)
+  if (!shipped) return
+  const expected = expandPermissions(shipped.permissions)
+  const declared = [...permissions].sort()
+  if (declared.length !== expected.length || declared.some((p, i) => p !== expected[i])) {
+    throw new Error(`The server's permissions for ${bundle} are not the role's own`)
+  }
+}
+
+/**
+ * The `policy {kind: bundle}` intents that define whichever of `bundleIds` the
+ * chain has not defined yet. The server names a bundle's permission set, but
+ * this device signs it, so it is checked here first: a default role's set is
+ * computed from the definition this client ships (the server's must match it),
+ * and no bundle may declare a permission the signer does not hold in the
+ * verified chain — a server cannot borrow an admin's signature to escalate.
+ */
+async function missingBundlePolicies(hubId: string, signer: string, state: HubChainState, bundleIds: readonly string[]): Promise<LinkIntent[]> {
   const defined = new Set(state.bundles.map(b => b.bundle))
   const missing = [...new Set(bundleIds)].filter(b => !defined.has(b))
   if (missing.length === 0) return []
   const { bundles } = await getHubBundles(hubId)
+  const own = chainPermissionsFor(state, signer)
   return missing.map(bundle => {
     const def = bundles.find(b => b.bundle === bundle)
     if (!def) throw new Error(`Bundle ${bundle} cannot be granted in this hub`)
+    assertShippedBundle(bundle, def.permissions)
+    const beyond = own === undefined ? def.permissions : own.all ? [] : def.permissions.filter(p => !own.permissions.includes(p))
+    if (beyond.length > 0) throw new Error(`Bundle ${bundle} would grant permissions this device does not hold: ${beyond.join(', ')}`)
     return { type: 'bundlePolicy', bundle, permissions: def.permissions } satisfies LinkIntent
   })
 }
 
 /** Define, by signed bundle policies, every one of `bundleIds` the hub's chain does not define yet. */
 export function ensureBundlesDefined(hubId: string, signer: string, bundleIds: readonly string[]): Promise<HubChainVerified> {
-  return appendIntents(hubId, signer, v => missingBundlePolicies(hubId, v.state, bundleIds))
+  return appendIntents(hubId, signer, v => missingBundlePolicies(hubId, signer, v.state, bundleIds))
 }
 
 /**
@@ -393,7 +418,7 @@ export function setMemberBundles(hubId: string, signer: string, user: string, bu
     const held = new Set(v.state.members.find(m => m.user === user)?.bundles ?? [])
     const wanted = new Set(bundleIds)
     return [
-      ...(await missingBundlePolicies(hubId, v.state, bundleIds)),
+      ...(await missingBundlePolicies(hubId, signer, v.state, bundleIds)),
       ...[...wanted].filter(b => !held.has(b)).sort().map(bundle => ({ type: 'roleGrant', user, bundle }) satisfies LinkIntent),
       ...[...held].filter(b => !wanted.has(b)).sort().map(bundle => ({ type: 'roleRevoke', user, bundle }) satisfies LinkIntent),
     ]

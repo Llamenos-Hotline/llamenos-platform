@@ -4830,6 +4830,10 @@
       "refusedTitle": "Diiwaanka awoodda xaruntan waxaa ku jira isbeddel aan cidna oggolaan",
       "sealingStopped": "Wax cusub laguma sir-dhigi doono xaruntan ilaa maamule xalliyo. Server-ku waxa laga yaabaa inuu ku tusayo taariikh ka duwan tan xubnaha kale.",
       "staleSigner": "Isbeddel dhowaan ka dhacay xaruntan waxaa saxeexay qalab uu milkiiluhu ka saaray ({{count}})."
+    },
+    "pending": {
+      "title": "Waxaa la sugayaa in maamule xaqiijiyo gelitaankaaga",
+      "body": "Waxaad ku biirtay {{hub}}. Qalabka maamule ayaa xaqiijin doona gelitaankaaga; ilaa markaas waxba kuma arki kartid kumana samayn kartid xaruntan."
     }
   },
   "_same_as_en": [

@@ -3,6 +3,7 @@ import { Building2, CloudOff, LogOut, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/lib/auth'
 import { useConfig } from '@/lib/config'
+import { PendingAccessNotice } from './pending-access-notice'
 
 /**
  * Shown instead of the app when the signed-in user belongs to no hub.
@@ -28,6 +29,8 @@ export function NoHubMembershipScreen() {
         <p className="text-muted-foreground" data-testid="no-hub-membership-message">
           {t('hubs.emptyMessage')}
         </p>
+        {/* An invitee waiting for an admin device to sign them in (#3133). */}
+        <PendingAccessNotice />
         <Button variant="outline" onClick={signOut} data-testid="no-hub-membership-sign-out">
           <LogOut className="mr-2 h-4 w-4" />
           {t('common.logout')}

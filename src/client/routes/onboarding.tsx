@@ -8,6 +8,8 @@ import { validateInvite, redeemInvite } from '@/lib/api'
 import { getApiBase, getHubOrigin, isAbsoluteUrl, isPackagedTauri } from '@/lib/api-config'
 import { leaveServer } from '@/lib/server-switch'
 import { INVITE_CODE_LENGTH, normalizeInviteCode, parseInvite } from '@/lib/invite-code'
+import { trustInviteAnchor } from '@/lib/hub-chain'
+import type { InviteAnchor } from '@protocol/schemas/invites'
 import { generateKeypairAndLoad, generateRecoveryKey, createNoncelessAuthToken, type GenerateAndLoadResult } from '@/lib/platform'
 import { isValidPin, markUnlocked } from '@/lib/key-manager'
 import { initializeUserIdentity } from '@/lib/user-identity'
@@ -28,8 +30,11 @@ export const Route = createFileRoute('/onboarding')({
   // `?code=` comes from an invite link opened in the app — a `llamenos://hub-invite`
   // deep link (__root.tsx) or a link pasted straight into the address. Typed, so a
   // second link arriving while this screen is open re-runs validation.
-  validateSearch: (search: Record<string, unknown>): { code?: string } =>
-    typeof search.code === 'string' && search.code ? { code: search.code } : {},
+  validateSearch: (search: Record<string, unknown>): { code?: string; anchor?: string } => ({
+    ...(typeof search.code === 'string' && search.code ? { code: search.code } : {}),
+    // The inviter's hub-chain anchor the link carries (#3133), read by parseInvite.
+    ...(typeof search.anchor === 'string' && search.anchor ? { anchor: search.anchor } : {}),
+  }),
 })
 
 /**
@@ -106,8 +111,12 @@ function OnboardingPage() {
 
   // Opened from an invite link there is a `?code=`; reached from the login
   // screen there is none, and the volunteer pastes the link or code instead.
-  const { code: urlCode } = Route.useSearch()
+  const { code: urlCode, anchor: urlAnchor } = Route.useSearch()
   const [inviteCode, setInviteCode] = useState('')
+  // The anchor the invite link carried — from the inviter, out of band, so the
+  // trusted anchor this device verifies the hub's chain against (§5.7).
+  const [inviteAnchor, setInviteAnchor] = useState<InviteAnchor | null>(() =>
+    urlCode && urlAnchor ? parseInvite(`llamenos://hub-invite?code=${encodeURIComponent(urlCode)}&anchor=${encodeURIComponent(urlAnchor)}`)?.anchor ?? null : null)
   const [codeInput, setCodeInput] = useState('')
   const [codeIssue, setCodeIssue] = useState<CodeIssue | null>(null)
   const [checkingCode, setCheckingCode] = useState(false)
@@ -220,6 +229,7 @@ function OnboardingPage() {
       return
     }
     const { code } = invite
+    setInviteAnchor(invite.anchor)
     setCheckingCode(true)
     const result = await checkInvite(code)
     setCheckingCode(false)
@@ -281,7 +291,11 @@ function OnboardingPage() {
       // a hard 401 (#1389).
       const tokenJson = await createNoncelessAuthToken(Date.now(), 'POST', '/api/invites/redeem')
       const parsed = JSON.parse(tokenJson) as { timestamp: number; token: string }
-      await redeemInvite(inviteCode, result.publicKey, parsed.timestamp, parsed.token)
+      const redeemed = await redeemInvite(inviteCode, result.publicKey, parsed.timestamp, parsed.token)
+      // A pending member now (#3133). The link's anchor becomes this device's
+      // trusted anchor for the hub — only when it names the hub the server
+      // says the invite was for; a bare code verifies on first use.
+      if (inviteAnchor && inviteAnchor.hub === redeemed.hubId) await trustInviteAnchor(inviteAnchor)
 
       // Generate recovery key (shown to user instead of device key)
       const rk = await generateRecoveryKey()
