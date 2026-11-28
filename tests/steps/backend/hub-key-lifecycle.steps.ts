@@ -5,14 +5,14 @@
  * and key rotation when members depart.
  */
 import { expect } from '@playwright/test'
-import { commitFounding, setHubMemberBundlesViaChain, signFounding } from '../../hub-chain-helpers'
+import { setHubMemberBundlesViaChain } from '../../hub-chain-helpers'
 import { Given, When, Then, Before, getState, setState } from './fixtures'
 import {
   ADMIN_SEED,
-  apiDelete,
   apiGet,
   apiPut,
   apiPost,
+  foundHubViaApi,
   createVolunteerViaApi,
   seedHexToPubkey,
   uniqueName,
@@ -113,15 +113,8 @@ async function putHubKeyEnvelopes(
 
 async function createHub(request: import('@playwright/test').APIRequestContext): Promise<string> {
   const slug = uniqueName('bdd-hub-key')
-  // The admin's device signs the hub's genesis (#2963).
-  const founding = await signFounding(request, ADMIN_SEED)
-  const res = await apiPost<{ hub: { id: string } }>(
-    request,
-    '/hubs',
-    { id: founding.id, genesis: founding.genesis, name: `Hub Key Test ${slug}`, slug },
-  )
+  const res = await foundHubViaApi<{ hub: { id: string } }>(request, { name: `Hub Key Test ${slug}`, slug })
   expect([200, 201]).toContain(res.status)
-  await commitFounding(request, founding)
   return res.data.hub.id
 }
 
@@ -316,8 +309,8 @@ const addressable = (members: HubKeyRecipientsResponse['members']) =>
   members.filter(m => m.encryptionPubkey !== null).map(m => m.pubkey)
 
 When('{string} leaves the hub', async ({ request, world }, name: string) => {
-  const res = await apiDelete(request, `/hubs/${hubIdOf(world)}/members/${memberOf(world, name).pubkey}`)
-  expect(res.status).toBe(200)
+  // Leaving is a signed role_revoke of every bundle they hold (#3133).
+  await setHubMemberBundlesViaChain(request, hubIdOf(world), ADMIN_SEED, memberOf(world, name).pubkey, [])
 })
 
 Then('the hub key should be due a rotation', async ({ request, world }) => {
@@ -403,11 +396,7 @@ function getAuthGuardState(world: Record<string, unknown>): AuthGuardState {
 
 Given('a hub exists with a member {string}', async ({ request, world }, name: string) => {
   const slug = uniqueName('bdd-hub-auth')
-  const hubRes = await apiPost<{ hub: { id: string } }>(
-    request,
-    '/hubs',
-    { name: `Hub Auth Test ${slug}`, slug },
-  )
+  const hubRes = await foundHubViaApi<{ hub: { id: string } }>(request, { name: `Hub Auth Test ${slug}`, slug })
   expect([200, 201]).toContain(hubRes.status)
   const hubId = hubRes.data.hub.id
 

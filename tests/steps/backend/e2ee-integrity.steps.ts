@@ -9,6 +9,7 @@ import { Given, When, Then, Before, getState, setState } from './fixtures'
 import {
   apiGet,
   apiPost,
+  addHubMemberViaApi,
   generateTestKeypair,
   uniquePhone,
   ADMIN_SEED,
@@ -102,10 +103,11 @@ Given('a volunteer {string} with a real keypair', async ({ request, world, worke
   const { status } = await apiPost(request, `/hubs/${workerHub}/users`, {
     name: `E2EE ${name} ${Date.now()}`,
     phone: uniquePhone(),
-    roleIds: ['role-volunteer'],
     pubkey: kp.pubkey,
   })
   expect([200, 201]).toContain(status)
+  // The hub role is a signed role_grant the admin's device appends (#3133).
+  await addHubMemberViaApi(request, workerHub, kp.pubkey, ['role-volunteer'])
 })
 
 Given('the admin keypair is known', async ({ world }) => {
@@ -555,10 +557,11 @@ Given('a reviewer {string} with a real keypair', async ({ request, world, worker
   const { status } = await apiPost(request, `/hubs/${workerHub}/users`, {
     name: `XU Reviewer ${name} ${Date.now()}`,
     phone: uniquePhone(),
-    roleIds: ['role-reviewer'],
     pubkey: kp.pubkey,
   })
   expect([200, 201]).toContain(status)
+  // The hub role is a signed role_grant the admin's device appends (#3133).
+  await addHubMemberViaApi(request, workerHub, kp.pubkey, ['role-reviewer'])
 })
 
 Given('a hub admin {string} with a real keypair', async ({ request, world, workerHub }, name: string) => {
@@ -568,10 +571,11 @@ Given('a hub admin {string} with a real keypair', async ({ request, world, worke
   const { status } = await apiPost(request, `/hubs/${workerHub}/users`, {
     name: `XU HubAdmin ${name} ${Date.now()}`,
     phone: uniquePhone(),
-    roleIds: ['role-hub-admin'],
     pubkey: kp.pubkey,
   })
   expect([200, 201]).toContain(status)
+  // The hub role is a signed role_grant the admin's device appends (#3133).
+  await addHubMemberViaApi(request, workerHub, kp.pubkey, ['role-hub-admin'])
 })
 
 When(

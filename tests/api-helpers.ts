@@ -267,11 +267,7 @@ export async function createHubViaApi(
   /** IANA zone the hub's shift schedules are written in; the server's default (UTC) when omitted. */
   timezone?: string,
 ): Promise<string> {
-  // The admin's device signs the hub's genesis, as the desktop does (#2963).
-  const founding = await signFounding(request, ADMIN_SEED)
-  const { status, data } = await apiPost<{ hub?: { id: string } }>(request, '/hubs', {
-    id: founding.id,
-    genesis: founding.genesis,
+  const { status, data } = await foundHubViaApi<{ hub?: { id: string } }>(request, {
     name,
     ...(timezone ? { timezone } : {}),
   })
@@ -282,8 +278,25 @@ export async function createHubViaApi(
   if (!id) {
     throw new Error(`POST /api/hubs returned ${status} but no hub id: ${JSON.stringify(data)}`)
   }
-  await commitFounding(request, founding)
   return id
+}
+
+/**
+ * Found a hub as a client does (#2963) and return the server's answer as-is:
+ * `seedHex`'s device signs the genesis, `POST /hubs` creates the hub with it,
+ * and — only if it was created — the founder commits each founder bundle's
+ * policy. For a step that asserts on the response (status, slug, a refusal);
+ * {@link createHubViaApi} when only the id matters.
+ */
+export async function foundHubViaApi<T = { hub?: { id: string } }>(
+  request: APIRequestContext,
+  body: Record<string, unknown>,
+  seedHex: string = ADMIN_SEED,
+): Promise<{ status: number; data: T }> {
+  const founding = await signFounding(request, seedHex)
+  const res = await apiPost<T>(request, '/hubs', { id: founding.id, genesis: founding.genesis, ...body }, seedHex)
+  if (res.status === 201 || res.status === 200) await commitFounding(request, founding)
+  return res
 }
 
 /**

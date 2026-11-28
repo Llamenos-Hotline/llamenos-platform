@@ -140,8 +140,9 @@ Feature: CRUD Lifecycles
 
   # ─── Spam Settings ────────────────────────────────────────────────
 
-  # Writes the platform spam row every hub inherits, so it runs in the serial
-  # @global-setting project and its step file restores the prior value (#3143).
+  # Writes the platform spam row every hub inherits — it toggles the platform voice
+  # CAPTCHA — so it runs in the serial @global-setting project and its step file
+  # restores the prior value (#3143, #676).
   @global-setting
   Scenario: Spam settings round-trip
     When an admin updates spam settings with captcha enabled
