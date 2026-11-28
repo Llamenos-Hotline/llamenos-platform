@@ -488,7 +488,8 @@ export interface TrustAnchorFile {
  * extractor, the release check, the tests that break them on purpose, or that
  * writes the sign-off ledger is not visible in any snapshot — the thing that
  * would show it is the thing that changed — so a human signs off on the exact
- * head, exactly as before. Each of these is anchor-only: nothing else lives
+ * change: a digest of those files' content (`trustAnchorDigest`, #3155).
+ * Each of these is anchor-only: nothing else lives
  * in them to make the signature routine. `guards.test.ts` pins that every
  * entry is a tracked file CODEOWNERS owns.
  */
@@ -521,10 +522,11 @@ export const TRUST_ANCHOR_FILES: readonly TrustAnchorFile[] = [
 ]
 
 /**
- * The humans whose sign-off on the exact commit under judgement lets a
+ * The humans whose sign-off on the exact change under judgement lets a
  * trust-anchor change land — a `TRUST_ANCHOR_SIGN_OFF` line (write-gate.ts)
- * naming the full head SHA in a PR comment, or an APPROVED review of that
- * commit when they did not open the PR (`trustAnchorApprovers`). The operator's own
+ * naming the content digest of the touched anchor files (`trustAnchorDigest`,
+ * #3155) in a PR comment, or an APPROVED review of the head commit when they
+ * did not open the PR (`trustAnchorApprovers`). The operator's own
  * login — the same account `CODEOWNERS` names and
  * `RELEASE_REVIEW_REQUEST_LOGIN` (ci.ts) means. That account opens every PR
  * here, and GitHub never records an author's approval, which is why the

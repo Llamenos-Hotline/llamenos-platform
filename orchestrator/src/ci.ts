@@ -1048,8 +1048,10 @@ export interface CiDeps {
   log(msg: string): void
   /**
    * The human sign-off a trust-anchor change needs (#2556): the
-   * `TRUST_ANCHOR_APPROVERS` logins whose latest review APPROVED the commit
-   * this gate judges, or `undefined` when the reviews could not be read.
+   * `TRUST_ANCHOR_APPROVERS` logins who signed off on the change this gate
+   * judges — a comment naming `anchorDigest`, the content digest
+   * `verifyMechanical` computed for the touched anchor files (#3155), or an
+   * approval of the head — or `undefined` when the PR could not be read.
    * Handed to `verifyMechanical`, which calls it only when the diff touches
    * a trust anchor — so an ordinary PR costs no extra API read.
    *
@@ -1058,7 +1060,7 @@ export interface CiDeps {
    * `fleet/verify` and `fleet/review` cannot disagree about whether a human
    * signed off.
    */
-  trustAnchorApprovals?(): Promise<readonly string[] | undefined>
+  trustAnchorApprovals?(anchorDigest: string | undefined): Promise<readonly string[] | undefined>
 }
 
 export type VerifyCiDeps = CiDeps
@@ -1305,7 +1307,7 @@ export function headDirRefusal(deps: Pick<CiDeps, 'ctx' | 'pathExists'>): CiVerd
  *  deps object written with method syntax keeps its `this`. */
 function approvalsOf(deps: CiDeps): VerifyInput['trustAnchorApprovals'] {
   const read = deps.trustAnchorApprovals
-  return read === undefined ? undefined : () => read.call(deps)
+  return read === undefined ? undefined : (anchorDigest) => read.call(deps, anchorDigest)
 }
 
 /** The diff range, taken entirely inside the trusted base checkout. */
@@ -1557,13 +1559,15 @@ export async function runReviewCi(deps: ReviewCiDeps): Promise<ReviewCiVerdict> 
  * re-derived: the classification is verify.ts's, and this only names it.
  *
  * Fails toward `scope`: a report with no reasons, with an approved trust
- * anchor (so something else refused it), or with any reason outside the
- * trust-anchor class is not "awaiting sign-off", because a sign-off would not
- * make it land.
+ * anchor (so something else refused it), with no content digest (the anchor
+ * files could not be read, so there is no line a sign-off could name, #3155),
+ * or with any reason outside the trust-anchor class is not "awaiting
+ * sign-off", because a sign-off would not make it land.
  */
 export function awaitsOnlyTrustAnchorSignOff(report: Pick<VerifyReport, 'passed' | 'reasons' | 'trustAnchors'>): boolean {
   return !report.passed &&
     report.trustAnchors !== undefined && report.trustAnchors.approvedBy.length === 0 &&
+    report.trustAnchors.digest !== undefined &&
     report.reasons.length > 0 && report.reasons.every((r) => r.startsWith(TRUST_ANCHOR_REASON_PREFIX))
 }
 

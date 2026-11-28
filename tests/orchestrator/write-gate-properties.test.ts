@@ -14,7 +14,9 @@ import { buildBrief, renderBrief, writeGateRules } from '../../orchestrator/src/
 import { buildGateTrace, trustSnapshotLines } from '../../orchestrator/src/trace.js'
 import { SNAPSHOT_PATH, TRUST_INPUT_PREFIXES, fsReader } from '../../packages/protocol/tools/trust-snapshot.js'
 import { REVIEW_REQUEST_LOGIN } from '../../orchestrator/src/ci.js'
-import { SECRET_REASON_PREFIX, TRUST_ANCHOR_REASON_PREFIX } from '../../orchestrator/src/write-gate.js'
+import {
+  SECRET_REASON_PREFIX, TRUST_ANCHOR_REASON_PREFIX, trustAnchorApprovers, type PrComment,
+} from '../../orchestrator/src/write-gate.js'
 import { ISRG_ROOT_X1, ISRG_ROOT_X2, SHOWCERTS_CHAIN, throwawayPrivateKeyPem } from './pem-fixtures.js'
 import { trackedFiles } from './codeowners.js'
 
@@ -82,7 +84,7 @@ function judged(base: Files, head: Files, renames: Array<[string, string]> = [])
 
 function gate(
   r: { dir: string; base: string; head: string },
-  trustAnchorApprovals?: () => Promise<readonly string[] | undefined>,
+  trustAnchorApprovals?: (anchorDigest: string | undefined) => Promise<readonly string[] | undefined>,
 ): Promise<VerifyReport> {
   return verifyMechanical({
     worktree: r.dir, base: r.base, branch: r.head, lane: UNRESTRICTED, skipTests: true, trustAnchorApprovals,
@@ -257,15 +259,17 @@ describe('property 3 — the control over a shipped client\'s trust requires a h
       const rep = await gate(judged({ [path]: `pins = [${PIN_A}]\n` }, { [path]: `pins = [${PIN_B}]\n` }))
       expect(rep.passed).toBe(false)
       expect(trustLine(rep)).toContain(`${path} (it is ${anchor.anchors})`)
-      expect(trustLine(rep)).toContain(`No trust-anchor approver (${OPERATOR}) has signed off on ${rep.verifiedCommit}`)
-      expect(rep.trustAnchors).toEqual({ files: [path], approvedBy: [] })
+      expect(trustLine(rep)).toContain(`No trust-anchor approver (${OPERATOR}) has signed off on this change (head ${rep.verifiedCommit})`)
+      expect(rep.trustAnchors).toEqual({ files: [path], approvedBy: [], digest: expect.stringMatching(/^[0-9a-f]{64}$/) })
+      // The refusal hands the approver the exact line for this change (#3155).
+      expect(trustLine(rep)).toContain(`\`trust-anchor sign-off: anchors-sha256:${rep.trustAnchors?.digest ?? ''}\``)
     })
 
     it('lands once the operator has approved this exact head', async () => {
       const rep = await gate(judged({ [path]: `pins = [${PIN_A}]\n` }, { [path]: `pins = [${PIN_B}]\n` }), approvedBy(OPERATOR))
       expect(rep.reasons).toEqual([])
       expect(rep.passed).toBe(true)
-      expect(rep.trustAnchors).toEqual({ files: [path], approvedBy: [OPERATOR] })
+      expect(rep.trustAnchors).toEqual({ files: [path], approvedBy: [OPERATOR], digest: expect.stringMatching(/^[0-9a-f]{64}$/) })
     })
   })
 
@@ -308,6 +312,167 @@ describe('property 3 — the control over a shipped client\'s trust requires a h
     expect(TRUST_ANCHOR_APPROVERS.length).toBeGreaterThan(0)
     expect(TRUST_ANCHOR_APPROVERS).not.toContain(REVIEW_REQUEST_LOGIN)
     for (const l of TRUST_ANCHOR_APPROVERS) expect(l).not.toMatch(/\[bot\]$|^dependabot|^github-actions/)
+  })
+})
+
+// ---------------------------------------------------------------------------
+/**
+ * #3155 — a sign-off names the anchor CHANGE by content, so it survives a
+ * rebase that leaves the touched anchor files byte-identical, and nothing
+ * else. Each case is run against real commits and real rebases, and each is
+ * shown both ways: the push that must keep the sign-off next to the push that
+ * must void it.
+ *
+ * The lookup is the production composition — `trustAnchorApprovers` over the
+ * PR's comments, matched against the digest the gate itself computed — and
+ * the comment carries the line COPIED out of the gate's own refusal, exactly
+ * as the approver is told to do. Nothing in these tests computes a digest.
+ */
+describe('#3155 — a trust-anchor sign-off is keyed to the anchor files\' content, not the head SHA', () => {
+  const A = 'packages/protocol/tools/trust-snapshot.ts'
+  const B = 'docs/security/trust-signoffs.json'
+
+  /** A repo with a `main` history and a PR branch, rebased by real git. */
+  function history() {
+    const dir = mkdtempSync(join(tmpdir(), 'llamenos-signoff-'))
+    repos.push(dir)
+    const run = (...args: string[]) => git(dir, ...args)
+    run('init', '-q', '-b', 'main')
+    run('config', 'user.email', 'test@example.com')
+    run('config', 'user.name', 'Test')
+    const commit = (files: Files, msg: string) => {
+      for (const [p, c] of Object.entries(files)) {
+        if (c === null) { run('rm', '-q', p); continue }
+        mkdirSync(dirname(join(dir, p)), { recursive: true })
+        writeFileSync(join(dir, p), c)
+      }
+      run('add', '-A')
+      run('commit', '-q', '-m', msg)
+      return run('rev-parse', 'HEAD')
+    }
+    return { dir, run, commit }
+  }
+
+  /** What an approver posts: the line copied from the refusal, in a fresh comment. */
+  const copiedLine = (rep: VerifyReport): string => {
+    const line = /`(trust-anchor sign-off: [^`]+)`/.exec(trustLine(rep) ?? '')?.[1]
+    expect(line, 'the refusal must print the line to post').toBeDefined()
+    return line as string
+  }
+  const signedOffBy = (comments: PrComment[]) => async (anchorDigest: string | undefined) =>
+    trustAnchorApprovers({ reviews: [], comments, author: OPERATOR, approvedSha: 'not-used-by-comments', anchorDigest })
+  const comment = (body: string): PrComment => ({ login: OPERATOR, body: `Read the extractor change.\n${body}\n` })
+
+  /** main@B0 holds both anchors; the PR changes A; main then moves on. */
+  function signedPr() {
+    const h = history()
+    const b0 = h.commit({ 'README.md': 'base\n', [A]: 'export const x = 1\n', [B]: '{"signoffs":[]}\n' }, 'base')
+    h.run('checkout', '-q', '-b', 'pr')
+    const h1 = h.commit({ [A]: 'export const x = 2\n' }, 'change the extractor')
+    return { ...h, b0, h1 }
+  }
+
+  /** Rebase `pr` onto `main` (moved by `onMain`), returning the new base and head. */
+  function rebaseOnto(h: ReturnType<typeof signedPr>, onMain: Files, strategy: string[] = []) {
+    h.run('checkout', '-q', 'main')
+    const b1 = h.commit(onMain, 'main moves')
+    h.run('checkout', '-q', 'pr')
+    h.run('rebase', '-q', ...strategy, 'main')
+    const h2 = h.run('rev-parse', 'HEAD')
+    return { b1, h2 }
+  }
+
+  const judge = (dir: string, base: string, head: string, lookup?: (d: string | undefined) => Promise<readonly string[] | undefined>) =>
+    gate({ dir, base, head }, lookup)
+
+  it('survives a rebase that leaves the anchor files unchanged — and a head-SHA sign-off would not have', async () => {
+    const h = signedPr()
+    const first = await judge(h.dir, h.b0, h.h1)
+    expect(first.passed).toBe(false)
+    const signOff = signedOffBy([comment(copiedLine(first))])
+    // The sign-off clears the head it was given for.
+    expect((await judge(h.dir, h.b0, h.h1, signOff)).passed).toBe(true)
+
+    const { b1, h2 } = rebaseOnto(h, { 'README.md': 'main moved on\n' })
+    expect(h2).not.toBe(h.h1)
+    const after = await judge(h.dir, b1, h2, signOff)
+    expect(after.reasons).toEqual([])
+    expect(after.passed).toBe(true)
+    expect(after.trustAnchors).toEqual({ files: [A], approvedBy: [OPERATOR], digest: first.trustAnchors?.digest })
+
+    // The other way: the retired form, naming the head that was read, no
+    // longer names the head that is judged — which is the defect.
+    const headSha = signedOffBy([comment(`trust-anchor sign-off: ${h.h1}`)])
+    expect((await judge(h.dir, b1, h2, headSha)).passed).toBe(false)
+  })
+
+  it('is voided by a one-byte change to a touched anchor file — and only that push voids it', async () => {
+    const h = signedPr()
+    const signOff = signedOffBy([comment(copiedLine(await judge(h.dir, h.b0, h.h1)))])
+    const unchanged = h.commit({ 'README.md': 'a later push that touches no anchor\n' }, 'later push')
+    expect((await judge(h.dir, h.b0, unchanged, signOff)).passed).toBe(true)
+
+    const oneByte = h.commit({ [A]: 'export const x = 3\n' }, 'one more byte')
+    const rep = await judge(h.dir, h.b0, oneByte, signOff)
+    expect(rep.passed).toBe(false)
+    expect(trustLine(rep)).toContain('No trust-anchor approver')
+    // …and the refusal offers the NEW line, for the new content.
+    expect(copiedLine(rep)).not.toBe(copiedLine(await judge(h.dir, h.b0, h.h1)))
+    expect((await judge(h.dir, h.b0, oneByte, signedOffBy([comment(copiedLine(rep))]))).passed).toBe(true)
+  })
+
+  it('is refused when it names a different file set — another anchor joining the diff voids it', async () => {
+    const h = signedPr()
+    const signOff = signedOffBy([comment(copiedLine(await judge(h.dir, h.b0, h.h1)))])
+    // A is byte-identical; B joins the diff. The human read a change to A only.
+    const widened = h.commit({ [B]: '{"signoffs":[{"digest":"x"}]}\n' }, 'and the ledger')
+    const rep = await judge(h.dir, h.b0, widened, signOff)
+    expect(rep.trustAnchors?.files.sort()).toEqual([A, B].sort())
+    expect(rep.passed).toBe(false)
+    expect(trustLine(rep)).toContain('No trust-anchor approver')
+
+    // The other way: the same set as signed, A alone, still clears.
+    const narrowed = h.commit({ [B]: '{"signoffs":[]}\n' }, 'drop the ledger change again')
+    expect((await judge(h.dir, h.b0, narrowed, signOff)).trustAnchors?.files).toEqual([A])
+    expect((await judge(h.dir, h.b0, narrowed, signOff)).passed).toBe(true)
+  })
+
+  it('is voided when main moves a touched anchor underneath, even if the rebase keeps the head\'s bytes', async () => {
+    // The head bytes alone would match: but against the new base they UNDO
+    // what main did to A — a diff nobody signed off on.
+    const h = signedPr()
+    const signOff = signedOffBy([comment(copiedLine(await judge(h.dir, h.b0, h.h1)))])
+    const { b1, h2 } = rebaseOnto(h, { [A]: 'export const x = 1 // hardened on main\n' }, ['-X', 'theirs'])
+    expect(git(h.dir, 'show', `${h2}:${A}`)).toBe(git(h.dir, 'show', `${h.h1}:${A}`))
+    const rep = await judge(h.dir, b1, h2, signOff)
+    expect(rep.passed).toBe(false)
+    expect(trustLine(rep)).toContain('No trust-anchor approver')
+  })
+
+  it('a rebase that pulls in a merged change to an anchor this PR does NOT touch keeps the sign-off', async () => {
+    const h = signedPr()
+    const signOff = signedOffBy([comment(copiedLine(await judge(h.dir, h.b0, h.h1)))])
+    const { b1, h2 } = rebaseOnto(h, { [B]: '{"signoffs":[{"digest":"landed-on-its-own-pr"}]}\n' })
+    const rep = await judge(h.dir, b1, h2, signOff)
+    expect(rep.trustAnchors?.files).toEqual([A])
+    expect(rep.passed).toBe(true)
+  })
+
+  it('refuses, offering no line, when an anchor\'s bytes cannot be read — "could not read" never mints a digest', async () => {
+    const h = signedPr()
+    // A gitlink where the anchor was: an object, but not a blob, so there are
+    // no bytes to read and so no content to digest.
+    h.run('rm', '-q', A)
+    h.run('update-index', '--add', '--cacheinfo', `160000,${h.b0},${A}`)
+    h.run('commit', '-q', '-m', 'anchor becomes a gitlink')
+    const head = h.run('rev-parse', 'HEAD')
+    const seen: Array<string | undefined> = []
+    const rep = await judge(h.dir, h.b0, head, async (d) => { seen.push(d); return [] })
+    expect(rep.passed).toBe(false)
+    expect(rep.trustAnchors).toEqual({ files: [A], approvedBy: [] })
+    expect(seen).toEqual([undefined])
+    expect(trustLine(rep)).toContain('could not be read from git at the merge base')
+    expect(trustLine(rep)).not.toContain('anchors-sha256:')
   })
 })
 

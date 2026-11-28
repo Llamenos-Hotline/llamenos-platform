@@ -3,6 +3,7 @@ import {
 } from './fragments.js'
 import { SECRET_PATH_PATTERNS, TRUST_ANCHOR_APPROVERS, TRUST_ANCHOR_FILES, type TrustAnchorFile } from './config.js'
 import { findPrivateKeyMaterial, latin1 } from './key-material.js'
+import { createHash } from 'node:crypto'
 
 /**
  * The write gate's classification of a changed file (#2556). Three answers,
@@ -17,7 +18,9 @@ import { findPrivateKeyMaterial, latin1 } from './key-material.js'
  * 2. **trust anchor** — a file that IS the trust control (`TRUST_ANCHOR_FILES`:
  *    the sign-off ledger, the snapshot extractor and its tests). Writable, but
  *    it lands only once a human in `TRUST_ANCHOR_APPROVERS` has signed off on
- *    the exact commit under judgement (`trustAnchorApprovers`). Since #3069 a
+ *    the exact change under judgement — a digest of those files' content
+ *    (`trustAnchorDigest`, #3155), or an approval of the head
+ *    (`trustAnchorApprovers`). Since #3069 a
  *    file that merely CARRIES a pin is not here: what a shipped client trusts
  *    is a value, tracked by the trust snapshot and gated where a client
  *    artifact is produced, not by which file a diff happens to touch.
@@ -143,8 +146,66 @@ export interface PrComment {
 }
 
 /**
+ * One trust-anchor file the diff touches, as the gate read it from git
+ * objects: its bytes at the merge base and at the head under judgement,
+ * `null` on the side where it does not exist (added, or deleted).
+ */
+export interface TrustAnchorContent {
+  path: string
+  base: FileContent | null
+  head: FileContent | null
+}
+
+/** Bumped only if the serialisation below changes — a digest computed under
+ *  one version never matches one computed under another. */
+const TRUST_ANCHOR_DIGEST_VERSION = 'llamenos/trust-anchor-digest/v1'
+
+/**
+ * What a trust-anchor sign-off names (#3155): a SHA-256 over the CHANGE to
+ * the trust-anchor files this diff touches — each file's path, and the
+ * SHA-256 of its bytes at the merge base and at the head (`null` where it
+ * does not exist) — serialised canonically (sorted by path, versioned) and
+ * hashed, the same shape `snapshotDigest` (trust-snapshot.ts) uses for the
+ * release ledger.
+ *
+ * Why the touched files, not all five: the human reads THIS diff, and the
+ * digest names exactly what they read. A later push that pulls a second
+ * anchor file into the diff changes the set, so the digest changes and the
+ * sign-off is void — the new file is a change nobody has looked at. A rebase
+ * that brings in a merged change to an anchor file this PR does NOT touch
+ * leaves the digest alone: that file is not in this diff, and it was signed
+ * off on its own PR.
+ *
+ * Why the merge-base bytes as well as the head's: a sign-off attests to a
+ * change, and a change has two ends. If `main` moves a touched anchor file
+ * underneath the PR and a rebase keeps the head's bytes, those bytes now
+ * silently undo whatever `main` did — a diff the human never saw. Binding
+ * both ends voids the sign-off then, and only then.
+ *
+ * What it survives: any push — a rebase onto a `main` that did not touch the
+ * same anchor files included — after which every touched anchor file is
+ * byte-identical at both ends. What voids it: one byte, at either end, of any
+ * touched anchor file; a file joining or leaving the set; two files swapping
+ * contents (the path is hashed with its bytes, so names alone cannot match).
+ */
+export function trustAnchorDigest(files: readonly TrustAnchorContent[]): string {
+  const sha = (c: FileContent | null) => c === null ? null : createHash('sha256').update(asBytes(c)).digest('hex')
+  const entries = [...files]
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    .map((f) => ({ path: f.path, base: sha(f.base), head: sha(f.head) }))
+  return createHash('sha256').update(JSON.stringify({ v: TRUST_ANCHOR_DIGEST_VERSION, files: entries })).digest('hex')
+}
+
+/** What precedes the digest on a sign-off line, so a digest can never be
+ *  mistaken for a commit SHA (a SHA-256 repository's is 64 hex too). */
+const DIGEST_TAG = 'anchors-sha256:'
+
+/**
  * The line a human writes to sign off on a trust-anchor change: exactly
- * `trust-anchor sign-off: <full 40-hex head SHA>`, alone on its line.
+ * `trust-anchor sign-off: anchors-sha256:<64-hex trustAnchorDigest>`, alone
+ * on its line. The gate computes the digest and prints this line, ready to
+ * copy, in its refusal (`trustAnchorRefusal`) — a person is never asked to
+ * compute it, and must never paste one they did not take from there.
  *
  * Why a comment and not only an approval: in this repo `rhonda-rodododo`
  * opens every PR, fleet workers included, and GitHub forbids an author's
@@ -152,25 +213,36 @@ export interface PrComment {
  * trust-anchor PR, #2550 first, permanently unlandable. The sign-off line
  * is a deliberate human statement that works whoever opened the PR.
  *
- * Why the FULL SHA: it binds the sign-off to one commit. A push moves the
- * head, the line no longer names it, and the change is held again. A short
- * SHA or the word "head" is refused.
+ * Why a CONTENT digest, not the head SHA (#3155): the SHA voided a sign-off on
+ * every rebase, demanding a fresh signature for bytes nobody changed — which
+ * trains the one human in the loop to sign without reading. The digest binds
+ * the sign-off to exactly the anchor change that was read
+ * (`trustAnchorDigest`), and to nothing else. The head-SHA form this
+ * replaced is NOT accepted: it is strictly weaker evidence of nothing, and
+ * a second accepted form is a second thing to audit. A short or partial
+ * digest is refused.
  *
  * Anchored to a whole line, so prose that merely MENTIONS the format — the
  * gate's own refusal text, a brief, this comment — can never read as one.
  */
-export const TRUST_ANCHOR_SIGN_OFF = /^[ \t]*trust-anchor sign-off:[ \t]*([0-9a-f]{40})[ \t]*$/gm
+export const TRUST_ANCHOR_SIGN_OFF = /^[ \t]*trust-anchor sign-off:[ \t]*anchors-sha256:([0-9a-f]{64})[ \t]*$/gm
 
-/** The commits `body` signs off on. */
-export function signedOffShas(body: string): string[] {
+/** The sign-off line for `digest`, exactly as `TRUST_ANCHOR_SIGN_OFF` reads it. */
+function signOffLine(digest: string): string {
+  return `trust-anchor sign-off: ${DIGEST_TAG}${digest}`
+}
+
+/** The trust-anchor digests `body` signs off on. */
+export function signedOffDigests(body: string): string[] {
   return [...body.matchAll(TRUST_ANCHOR_SIGN_OFF)].map((m) => m[1] as string)
 }
 
 /**
- * The trust-anchor approvers who have signed off on `approvedSha`, by either
+ * The trust-anchor approvers who have signed off on this change, by either
  * of two human acts:
  *
- * 1. a sign-off line (`TRUST_ANCHOR_SIGN_OFF`) naming `approvedSha`, in a PR
+ * 1. a sign-off line (`TRUST_ANCHOR_SIGN_OFF`) naming `anchorDigest` — the
+ *    `trustAnchorDigest` of the change under judgement — in a PR
  *    conversation comment written by an approver — the PR's author included,
  *    since that is who the operator is here. Never a comment a GitHub App
  *    posted, and never one that was EDITED after posting. Review bodies are
@@ -180,18 +252,21 @@ export function signedOffShas(body: string): string[] {
  *    the author (GitHub would not record the author's). A login counts only
  *    when its LATEST decisive review (APPROVED, CHANGES_REQUESTED or
  *    DISMISSED — a later plain COMMENT does not withdraw an approval, exactly
- *    as GitHub reads it) is that approval.
+ *    as GitHub reads it) is that approval. GitHub records a review against a
+ *    commit, so this form stays bound to the head: a push voids it.
  *
- * Either way the sign-off names one commit, and a push after it is a change
- * nobody signed off on.
+ * `anchorDigest` is `undefined` when the gate could not read the anchor
+ * files' bytes; then no comment can match, and only an approval of the exact
+ * head clears it.
  */
-/** The comments that ARE valid sign-offs on `approvedSha` — the same rule
+/** The comments that ARE valid sign-offs on `anchorDigest` — the same rule
  *  `trustAnchorApprovers` applies, exposed so the caller can log each one it
  *  accepted (a sign-off nobody can see is a defence nobody can audit). */
-export function signOffComments(comments: readonly PrComment[], approvedSha: string): PrComment[] {
+export function signOffComments(comments: readonly PrComment[], anchorDigest: string | undefined): PrComment[] {
+  if (anchorDigest === undefined) return []
   return comments.filter((c) =>
     c.login !== undefined && TRUST_ANCHOR_APPROVERS.includes(c.login) && c.viaApp !== true && c.edited !== true &&
-    signedOffShas(c.body).includes(approvedSha))
+    signedOffDigests(c.body).includes(anchorDigest))
 }
 
 export function trustAnchorApprovers(input: {
@@ -199,11 +274,12 @@ export function trustAnchorApprovers(input: {
   comments?: readonly PrComment[]
   author: string | undefined
   approvedSha: string
+  anchorDigest: string | undefined
 }): string[] {
   const approvers = new Set<string>()
   const isApprover = (l: string | undefined): l is string => l !== undefined && TRUST_ANCHOR_APPROVERS.includes(l)
 
-  for (const c of signOffComments(input.comments ?? [], input.approvedSha)) approvers.add(c.login as string)
+  for (const c of signOffComments(input.comments ?? [], input.anchorDigest)) approvers.add(c.login as string)
 
   const latest = new Map<string, PrReview>()
   for (const r of input.reviews) {
@@ -247,25 +323,40 @@ export function secretRefusal(findings: readonly WriteFinding[]): string {
 
 /**
  * The refusal for the trust-anchor class: what each file anchors, whose
- * approval clears it, on which commit, and what to do next. `approvers` is
+ * sign-off clears it, and — so the approver never has to compute anything —
+ * the EXACT line to post, digest already filled in (#3155). `approvers` is
  * `undefined` when the PR's reviews could not be read at all — said so,
- * because "could not ask" is not "nobody approved".
+ * because "could not ask" is not "nobody approved". `digest` is `undefined`
+ * when the anchor files' bytes could not be read, so there is no line a
+ * comment could name — said so, and only an approval of the head remains.
  */
 export function trustAnchorRefusal(
   findings: readonly WriteFinding[],
   commit: string,
   approvers: readonly string[] | undefined,
+  digest: string | undefined,
 ): string {
   const who = TRUST_ANCHOR_APPROVERS.join(', ')
-  const state = approvers === undefined
-    ? `This PR's reviews and comments could not be read, so no sign-off on ${commit} could be confirmed (fails closed)`
-    : `No trust-anchor approver (${who}) has signed off on ${commit}`
-  // The sign-off format is DESCRIBED, never written as a line on its own:
-  // this text is published in check output and review reports, and must not
-  // itself parse as a sign-off (`TRUST_ANCHOR_SIGN_OFF` is line-anchored).
+  const files = findings.map((f) => f.file).join(', ')
+  const state = digest === undefined
+    ? `The bytes of ${files} could not be read from git at the merge base and at ${commit}, so there is no ` +
+      'content digest a sign-off comment could name (fails closed)'
+    : approvers === undefined
+      ? `This PR's reviews and comments could not be read, so no sign-off on this change could be confirmed (fails closed)`
+      : `No trust-anchor approver (${who}) has signed off on this change (head ${commit})`
+  // The line is printed for copying but NEVER as a line on its own: this text
+  // is published in check output and review reports, and must not itself
+  // parse as a sign-off (`TRUST_ANCHOR_SIGN_OFF` is line-anchored). The
+  // backticks around it stay attached however the text is re-wrapped.
+  const remedy = digest === undefined
+    ? 're-run this gate and sign off on the line a run that can read the files prints (or, when the human did ' +
+      `not open the PR, they approve this exact head ${commit}), then re-request review from llamenos-auto`
+    : 'a human checks the change, then posts a NEW, unedited PR comment carrying, alone on its own line and without ' +
+      `the backticks, \`${signOffLine(digest)}\` — that digest covers the content of exactly ${files} at the merge ` +
+      'base and at the head, so it stays valid across a rebase that leaves them byte-identical and is void the ' +
+      'moment one byte of them changes or another trust-anchor file joins the diff (or, when they did not open the ' +
+      `PR, approves this exact head ${commit}), and re-requests review from llamenos-auto`
   return `${TRUST_ANCHOR_REASON_PREFIX} — the control over a shipped client's TLS trust decision, which lands only with a human ` +
     `sign-off: ${listFindings(findings)}. ${state}. A wrong value here disconnects every installed client and ` +
-    'only a client release can undo it, so no automated review clears it: a human checks the change, then posts ' +
-    'a NEW, unedited PR comment with a line reading "trust-anchor sign-off:" followed by this full head SHA (or, ' +
-    'when they did not open the PR, approves this exact head), and re-requests review from llamenos-auto'
+    `only a client release can undo it, so no automated review clears it: ${remedy}`
 }
