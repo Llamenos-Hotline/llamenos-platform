@@ -8,6 +8,8 @@
  * "invalid code".
  */
 
+import type { InviteAnchor } from '@protocol/schemas/invites'
+
 /** Whitespace (including line breaks) and the zero-width characters messengers insert. */
 const NOISE = /[\s\u200B-\u200D\u2060\uFEFF]/g
 
@@ -39,6 +41,21 @@ export interface ParsedInvite {
   code: string
   /** The hub the link names (its http(s) origin), when the paste was an invite link. */
   hubOrigin: string | null
+  /**
+   * The inviter's verified hub-chain head the link carries (#3133, wire spec
+   * §5.7): the trusted anchor the invitee verifies the hub's chain against.
+   * `null` for a bare code, which falls back to trust on first use.
+   */
+  anchor: InviteAnchor | null
+}
+
+/** `anchor=<hub>.<seq>.<hash>` — the shape the three clients write and read. */
+const ANCHOR_PARAM = 'anchor'
+const ANCHOR = /^([0-9a-z][0-9a-z-]{0,63})\.([1-9][0-9]{0,15})\.([0-9a-f]{64})$/
+
+function parseAnchor(raw: string | null): InviteAnchor | null {
+  const m = raw ? ANCHOR.exec(raw) : null
+  return m ? { hub: m[1], seq: Number(m[2]), hash: m[3] } : null
 }
 
 /**
@@ -52,7 +69,7 @@ export interface ParsedInvite {
  */
 export function parseInvite(raw: string): ParsedInvite | null {
   const bare = normalizeInviteCode(raw)
-  if (bare) return { code: bare, hubOrigin: null }
+  if (bare) return { code: bare, hubOrigin: null, anchor: null }
 
   let url: URL
   try {
@@ -62,11 +79,11 @@ export function parseInvite(raw: string): ParsedInvite | null {
   }
   if (url.protocol === 'https:' || url.protocol === 'http:') {
     const code = normalizeInviteCode(url.searchParams.get('code') ?? '')
-    return code ? { code, hubOrigin: url.origin } : null
+    return code ? { code, hubOrigin: url.origin, anchor: parseAnchor(url.searchParams.get(ANCHOR_PARAM)) } : null
   }
   if (url.protocol === `${DEEP_LINK_SCHEME}:` && url.host === DEEP_LINK_INVITE_HOST && (url.pathname === '' || url.pathname === '/')) {
     const code = normalizeInviteCode(url.searchParams.get('code') ?? url.searchParams.get('token') ?? '')
-    return code ? { code, hubOrigin: null } : null
+    return code ? { code, hubOrigin: null, anchor: parseAnchor(url.searchParams.get(ANCHOR_PARAM)) } : null
   }
   return null
 }
@@ -77,8 +94,10 @@ export function parseInvite(raw: string): ParsedInvite | null {
  * never `window.location.origin`, which in a packaged build is the Tauri asset
  * protocol and means nothing on any other machine (#1128).
  */
-export function buildInviteLink(code: string, hubOrigin: string): string {
+export function buildInviteLink(code: string, hubOrigin: string, anchor?: InviteAnchor | null): string {
   const url = new URL(INVITE_PATH, hubOrigin)
   url.searchParams.set('code', code)
+  // The anchor travels with the code, out of band from the server (§5.7).
+  if (anchor) url.searchParams.set(ANCHOR_PARAM, `${anchor.hub}.${anchor.seq}.${anchor.hash}`)
   return url.toString()
 }

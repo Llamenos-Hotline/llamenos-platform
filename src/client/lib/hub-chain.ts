@@ -29,11 +29,13 @@ import type {
   LinkIntent,
   SignedIntent,
 } from '@protocol/schemas/hub-chain'
-import { appendHubChainLink, createHub, getHubChainPage, getHubFounding, getSigchain } from './api'
+import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getPendingHubChainPage, getSigchain } from './api'
 import { getDevicePubkeys, getHubChainAnchor, hubChainCall, hubChainSign, setHubChainAnchor } from './platform'
 import { ApiError } from './api/client'
 import { assertExtendsVerifiedHead, initializeUserIdentity, recordVerifiedHead, toCryptoSigchainLink } from './user-identity'
 import type { Hub } from '@shared/types'
+import type { InviteAnchor, InviteCode } from '@protocol/schemas/invites'
+import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
 /** What loading a hub's chain concluded. */
 export type HubChainStatus =
@@ -71,10 +73,12 @@ function record(hubId: string, status: HubChainStatus): HubChainStatus {
   return status
 }
 
-async function fetchChain(hubId: string): Promise<HubChainLink[]> {
+type PageFetcher = (hubId: string, from: number) => Promise<{ links: HubChainLink[]; hasMore: boolean }>
+
+async function fetchChain(hubId: string, fetchPage: PageFetcher = getHubChainPage): Promise<HubChainLink[]> {
   const links: HubChainLink[] = []
   for (let from = 1; ;) {
-    const page = await getHubChainPage(hubId, from)
+    const page = await fetchPage(hubId, from)
     links.push(...page.links)
     if (!page.hasMore || page.links.length === 0) return links
     from = page.links[page.links.length - 1].seq + 1
@@ -139,8 +143,8 @@ export function loadHubChain(hubId: string): Promise<HubChainStatus> {
 
 const inFlight = new Map<string, Promise<HubChainStatus>>()
 
-async function loadHubChainNow(hubId: string): Promise<HubChainStatus> {
-  const links = await fetchChain(hubId)
+async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<HubChainStatus> {
+  const links = await fetchChain(hubId, fetchPage)
   const anchor = await getHubChainAnchor(hubId)
   if (links.length === 0) {
     return record(hubId, anchor
@@ -349,3 +353,96 @@ export async function foundHub(
   await completeFounding(id, genesis, policies)
   return created
 }
+
+// --- Role writes (#3133): every one is a signed link, built in the crate ---
+
+/** The permission that authorises role links (packages/protocol/hub-chain-permissions.json). */
+export const ROLE_MANAGEMENT_PERMISSION = vocabulary.roleManagement
+
+/** Whether `user` may sign role links in the verified `state`. */
+export function managesRoles(state: HubChainState, user: string): boolean {
+  const p = chainPermissionsFor(state, user)
+  return p !== undefined && (p.all || p.permissions.includes(ROLE_MANAGEMENT_PERMISSION))
+}
+
+/** The `policy {kind: bundle}` intents that define whichever of `bundleIds` the chain has not defined yet. */
+async function missingBundlePolicies(hubId: string, state: HubChainState, bundleIds: readonly string[]): Promise<LinkIntent[]> {
+  const defined = new Set(state.bundles.map(b => b.bundle))
+  const missing = [...new Set(bundleIds)].filter(b => !defined.has(b))
+  if (missing.length === 0) return []
+  const { bundles } = await getHubBundles(hubId)
+  return missing.map(bundle => {
+    const def = bundles.find(b => b.bundle === bundle)
+    if (!def) throw new Error(`Bundle ${bundle} cannot be granted in this hub`)
+    return { type: 'bundlePolicy', bundle, permissions: def.permissions } satisfies LinkIntent
+  })
+}
+
+/** Define, by signed bundle policies, every one of `bundleIds` the hub's chain does not define yet. */
+export function ensureBundlesDefined(hubId: string, signer: string, bundleIds: readonly string[]): Promise<HubChainVerified> {
+  return appendIntents(hubId, signer, v => missingBundlePolicies(hubId, v.state, bundleIds))
+}
+
+/**
+ * Make `user` hold exactly `bundleIds` in `hubId`: define any bundle the chain
+ * lacks, grant what they lack, revoke what they hold beyond it — each a link
+ * this device signs. An empty `bundleIds` removes them from the hub.
+ */
+export function setMemberBundles(hubId: string, signer: string, user: string, bundleIds: readonly string[]): Promise<HubChainVerified> {
+  return appendIntents(hubId, signer, async v => {
+    const held = new Set(v.state.members.find(m => m.user === user)?.bundles ?? [])
+    const wanted = new Set(bundleIds)
+    return [
+      ...(await missingBundlePolicies(hubId, v.state, bundleIds)),
+      ...[...wanted].filter(b => !held.has(b)).sort().map(bundle => ({ type: 'roleGrant', user, bundle }) satisfies LinkIntent),
+      ...[...held].filter(b => !wanted.has(b)).sort().map(bundle => ({ type: 'roleRevoke', user, bundle }) satisfies LinkIntent),
+    ]
+  })
+}
+
+/**
+ * The anchor an invite into `hubId` carries (§5.7 "The invite anchor"): this
+ * device's own verified head of the hub's chain, after defining the bundles
+ * the invite chooses — so the admin device that signs the invitee in finds
+ * them defined.
+ */
+export async function inviteAnchorFor(hubId: string, signer: string, bundleIds: readonly string[]): Promise<InviteAnchor> {
+  const verified = await ensureBundlesDefined(hubId, signer, bundleIds)
+  return { hub: hubId, seq: verified.head.seq, hash: verified.head.hash }
+}
+
+/**
+ * Take the anchor an invite link carried as this device's trusted anchor for
+ * its hub. The link came from the inviter out of band, not from the server, so
+ * it is a trusted source (§5.7); it is refused if it would move an anchor this
+ * device already holds backwards or sideways.
+ */
+export function trustInviteAnchor(anchor: InviteAnchor): Promise<void> {
+  return serialisedForHub(anchor.hub, () => advanceHubAnchor(anchor.hub, { seq: anchor.seq, hash: anchor.hash }))
+}
+
+/**
+ * Verify, as a PENDING member, `hubId`'s chain against the anchor this device
+ * holds (the invite link's): the waiting view's check that the hub it is
+ * waiting in is the one it was invited to.
+ */
+export function loadPendingHubChain(hubId: string): Promise<HubChainStatus> {
+  return serialisedForHub(hubId, () => loadHubChainNow(hubId, getPendingHubChainPage))
+}
+
+/**
+ * Create an invite into a hub (this device's active hub unless `hubId` names
+ * one) carrying this device's verified anchor for it, after defining the
+ * bundles it chooses (#3133). The anchor goes into the invite link too.
+ */
+export async function createAnchoredInvite(
+  signer: string,
+  data: { name: string; phone: string; roleIds?: string[]; hubId?: string },
+): Promise<InviteCode> {
+  const hubId = data.hubId ?? getActiveHub()
+  if (!hubId) throw new Error('No hub to invite into')
+  const anchor = await inviteAnchorFor(hubId, signer, data.roleIds ?? [])
+  const { invite } = await createInvite({ ...data, hubId, anchor })
+  return invite
+}
+

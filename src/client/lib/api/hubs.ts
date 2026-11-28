@@ -22,16 +22,6 @@ export async function listHubs() {
   return request<HubListResponse>('/hubs')
 }
 
-/**
- * The caller's own permissions in ONE hub, independent of the active hub (#1101).
- * `/auth/me` is the account-wide union and describes no single hub; this is the set
- * the server authorises with inside `hubId`. Any member can ask — unlike
- * `/settings/users/:id/effective-permissions`, it needs no global `users:read`.
- */
-export async function getMyHubPermissions(hubId: string) {
-  return request<HubPermissionsResponse>(`/hubs/${encodeURIComponent(hubId)}/permissions/me`)
-}
-
 /** Create a hub with the client-minted id its founder's signed genesis names (#2963). Use `foundHub` (lib/hub-chain). */
 export async function createHub(data: CreateHubBody) {
   return request<HubDetailResponse>('/hubs', {
@@ -57,16 +47,8 @@ export async function deleteHub(hubId: string) {
   })
 }
 
-export async function addHubMember(hubId: string, pubkey: string, roleIds: string[]) {
-  return request<OkResponse>(`/hubs/${hubId}/members`, {
-    method: 'POST',
-    body: JSON.stringify({ pubkey, roleIds }),
-  })
-}
-
-export async function removeHubMember(hubId: string, pubkey: string) {
-  return request<OkResponse>(`/hubs/${hubId}/members/${pubkey}`, { method: 'DELETE' })
-}
+// Membership is a signed role_grant / role_revoke on the hub chain (#3133):
+// see lib/hub-chain.ts `setMemberBundles`. There is no unsigned member write.
 
 // --- Reader sets (PROTOCOL §2.4.2) ---
 

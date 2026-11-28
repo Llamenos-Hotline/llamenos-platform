@@ -390,6 +390,35 @@ routes.get('/:hubId/pending-members',
   },
 )
 
+// Turn a pending member away: their invite is void, and no admin device will
+// sign them in. They were never a member, so nothing else changes.
+routes.delete('/:hubId/pending-members/:pubkey',
+  describeRoute({
+    tags: ['Hubs'],
+    summary: 'Reject a pending member',
+    responses: {
+      200: {
+        description: 'Rejected',
+        content: { 'application/json': { schema: resolver(okResponseSchema) } },
+      },
+      ...authErrors,
+      ...notFoundError,
+    },
+  }),
+  hubContext,
+  requirePermission('hubs:manage-members'),
+  async (c) => {
+    const hubId = c.req.param('hubId')
+    const target = c.req.param('pubkey')
+    const services = c.get('services')
+    if (!(await services.hubChain.rejectPending(hubId, target))) {
+      return c.json({ error: 'Not a pending member of this hub' }, 404)
+    }
+    await audit(services.audit, 'pendingMemberRejected', c.get('pubkey'), { target }, undefined, hubId)
+    return c.json({ ok: true })
+  },
+)
+
 // The bundles an admin may commit in this hub's chain: every catalog role
 // usable here with no instance-level authority, with the concrete permissions
 // a `policy {kind: bundle}` link for it must declare for the server's cache to

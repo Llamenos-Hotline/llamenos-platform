@@ -109,9 +109,10 @@ export type CreateInviteBody = z.input<typeof createInviteBodySchema>
  * role grants.
  */
 export const redeemInviteResponseSchema = z.object({
-  ok: z.literal(true),
+  ok: z.boolean(),
   hubId: z.string(),
-  pending: z.literal(true),
+  /** Always true: redemption admits no one directly (#3133). */
+  pending: z.boolean(),
 })
 export type RedeemInviteResponse = z.infer<typeof redeemInviteResponseSchema>
 

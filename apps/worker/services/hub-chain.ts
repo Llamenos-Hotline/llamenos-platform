@@ -252,6 +252,15 @@ export class HubChainService {
     return row !== undefined
   }
 
+  /** Remove `pubkey`'s pending row in `hubId`; whether there was one. */
+  async rejectPending(hubId: string, pubkey: string): Promise<boolean> {
+    const deleted = await this.db
+      .delete(hubPendingMembers)
+      .where(and(eq(hubPendingMembers.hubId, hubId), eq(hubPendingMembers.pubkey, pubkey)))
+      .returning({ pubkey: hubPendingMembers.pubkey })
+    return deleted.length > 0
+  }
+
   async isPending(hubId: string, pubkey: string): Promise<boolean> {
     const [row] = await this.db
       .select({ pubkey: hubPendingMembers.pubkey })
