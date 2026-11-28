@@ -10,6 +10,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -89,9 +90,13 @@ class ConversationsLoadFailureTest {
         server.shutdown()
     }
 
+    /** The socket's state, as WebSocketService publishes it. */
+    private val connection = MutableStateFlow(WebSocketService.ConnectionState.DISCONNECTED)
+
     private fun viewModel(): ConversationsViewModel {
         val webSocketService = mockk<WebSocketService>(relaxed = true)
         every { webSocketService.typedEvents } returns MutableSharedFlow()
+        every { webSocketService.connectionState } returns connection
         return ConversationsViewModel(
             apiService = server.apiService,
             cryptoService = mockk<CryptoService>(relaxed = true),
@@ -163,5 +168,27 @@ class ConversationsLoadFailureTest {
         assertNull(vm.uiState.value.error)
         assertEquals("waiting", routes.requests.last().requestUrl?.queryParameter("status"))
         assertEquals("conv-1", vm.uiState.value.conversations.single().id)
+    }
+
+    /**
+     * An event published while the socket was not subscribed never arrives — a reconnect,
+     * or the re-authentication that subscribes to a hub just joined (#3133). The M1 probe
+     * caught it: a conversation assigned to a volunteer moments after an admin's device
+     * signed them in never reached their list. The list is re-read once connected again.
+     */
+    @Test
+    fun `the list is re-read when the socket connects again, so an event missed in the gap is not`() {
+        listBody = """{"conversations":[],"total":0,"page":1,"limit":50}"""
+        val vm = viewModel()
+        assertTrue(vm.uiState.value.conversations.isEmpty())
+
+        // Assigned while the socket was re-authenticating: no event reaches the app.
+        listBody = """{"conversations":[$row],"total":1,"page":1,"limit":50}"""
+        connection.value = WebSocketService.ConnectionState.RECONNECTING
+        assertTrue("nothing re-reads the list before the socket is back", vm.uiState.value.conversations.isEmpty())
+
+        connection.value = WebSocketService.ConnectionState.CONNECTED
+        composeRule.waitForIdle()
+        assertEquals(listOf("conv-1"), vm.uiState.value.conversations.map { it.id })
     }
 }

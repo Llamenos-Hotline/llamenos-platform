@@ -492,6 +492,10 @@ class M1CapabilityProbe {
     @Test
     fun hubs() {
         val (pubkey, hubA) = enrollViaInvite("hubs", "probe-hub-a")
+        // Admission comes after the dashboard first loaded (#3133: redemption leaves the user
+        // pending), so the app learns of hub A the way a user's refresh tells it, as in every
+        // other flow — and must then choose it by itself.
+        ensureActiveHub("hubs", hubA)
         val hubB = createHub("probe-hub-b")
         addHubMember("hubs", pubkey, hubB)
         probe("hubs", "activeHubId the app chose: ${activeHubId()} (A=$hubA B=$hubB)")
