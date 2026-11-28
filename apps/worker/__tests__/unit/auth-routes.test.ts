@@ -114,9 +114,9 @@ function makeUser(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function createApp() {
+function createApp(userOverrides: Record<string, unknown> = {}) {
   const app = new Hono<AppEnv>()
-  const user = makeUser()
+  const user = makeUser(userOverrides)
   const services = {
     identity: {
       getUser: vi.fn().mockResolvedValue(user),
@@ -365,6 +365,26 @@ describe('auth routes', () => {
       expect(body.webauthnRegistered).toBe(false)
     })
 
+    // #2193: a mobile-only volunteer cannot see what number the organisation holds for them
+    // unless /me says so, and cannot choose how they are rung unless it also says what the
+    // current choice is. Both are the caller's own record.
+    it('returns the number the organisation holds and the call preference, for the caller only', async () => {
+      const { app } = createApp()
+
+      const res = await app.request('/auth/me', {}, { ...defaultEnv as Record<string, string>, SERVER_SECRET: 'a'.repeat(64) } as never)
+      const body = await res.json()
+      expect(body.phone).toBe('+15551234567')
+      expect(body.callPreference).toBe('phone')
+    })
+
+    it('returns an empty phone, not a missing field, when no number is held', async () => {
+      const { app } = createApp({ phone: undefined })
+
+      const res = await app.request('/auth/me', {}, { ...defaultEnv as Record<string, string>, SERVER_SECRET: 'a'.repeat(64) } as never)
+      const body = await res.json()
+      expect(body.phone).toBe('')
+    })
+
     it('describes a hub-only member by their hub roles, not as role-less', async () => {
       // Hub invites and hub user creation grant only hub-scoped roles (#1037).
       // Clients treat an empty `roles` list as "no account" and sign the user
@@ -576,6 +596,36 @@ describe('auth routes', () => {
         expect.objectContaining({ name: 'New Name' }),
         false,
       )
+    })
+
+    it('stores a call preference of in-app only', async () => {
+      const { app, services } = createApp()
+
+      const res = await app.request('/auth/me/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ callPreference: 'browser' }),
+      }, defaultEnv)
+
+      expect(res.status).toBe(200)
+      expect(services.identity.updateUser).toHaveBeenCalledWith(
+        'aabb1122eeff3344',
+        { callPreference: 'browser' },
+        false,
+      )
+    })
+
+    it('lets a volunteer clear the number the organisation holds (#2193)', async () => {
+      const { app, services } = createApp()
+
+      const res = await app.request('/auth/me/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: '' }),
+      }, defaultEnv)
+
+      expect(res.status).toBe(200)
+      expect(services.identity.updateUser).toHaveBeenCalledWith('aabb1122eeff3344', { phone: '' }, false)
     })
 
     it('rejects invalid E.164 phone number', async () => {

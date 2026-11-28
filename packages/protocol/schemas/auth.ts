@@ -27,6 +27,13 @@ export const meResponseSchema = z.object({
   // the server holds no plaintext — same as `roleResponseSchema.name` (#2710).
   primaryRole: z.object({ id: z.string(), name: z.string().nullable(), slug: z.string() }).nullable(),
   name: z.string(),
+  /**
+   * The number the organisation holds for this user, in E.164 — what a `phone` or `both`
+   * call preference dials. Empty string when none is held. The caller's OWN number only:
+   * this route answers about the authenticated user and never about anyone else, so a
+   * volunteer can see, correct or clear what is rung on their personal line (#2193).
+   */
+  phone: z.string(),
   transcriptionEnabled: z.boolean(),
   spokenLanguages: z.array(z.string()),
   uiLanguage: z.string(),
