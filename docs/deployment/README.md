@@ -39,7 +39,9 @@ push uses a self-hosted relay is in [`../../deploy/PUSH_NOTIFICATIONS.md`](../..
 
 ### Install a published release
 
-For end users and testers; free, no toolchain needed.
+For end users and testers; free, no toolchain needed. A step-by-step guide for
+non-technical testers (install, staging address, invite, test charter, bug report)
+is [`../INTERNAL_TESTING.md`](../INTERNAL_TESTING.md).
 
 - **Android:** the signed APK attached to the `v<version>-android` GitHub Release,
   titled `<version> Android` (with its SHA-256 checksum). Release procedure: [`../runbooks/android-release.md`](../runbooks/android-release.md).
