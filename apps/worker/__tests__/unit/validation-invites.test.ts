@@ -97,11 +97,23 @@ describe('invites route validation', () => {
   // createInviteBodySchema (direct schema test — route has internal auth)
   // -----------------------------------------------------------------------
   describe('createInviteBodySchema', () => {
+    const ANCHOR = { hub: 'hub-1', seq: 2, hash: 'c'.repeat(64) }
     const VALID_INVITE = {
       name: 'New Volunteer',
       phone: '+12125551234',
       roleIds: ['role-volunteer'],
+      anchor: ANCHOR,
     }
+
+    it('rejects an invite without the inviter\'s hub-chain anchor (#3133)', () => {
+      const { anchor: _anchor, ...withoutAnchor } = VALID_INVITE
+      expect(createInviteBodySchema.safeParse(withoutAnchor).success).toBe(false)
+    })
+
+    it('rejects an anchor whose hash is not 32 lowercase-hex bytes', () => {
+      expect(createInviteBodySchema.safeParse({ ...VALID_INVITE, anchor: { ...ANCHOR, hash: 'C'.repeat(64) } }).success).toBe(false)
+      expect(createInviteBodySchema.safeParse({ ...VALID_INVITE, anchor: { ...ANCHOR, seq: 0 } }).success).toBe(false)
+    })
 
     it('rejects empty body', () => {
       const result = createInviteBodySchema.safeParse({})
@@ -127,7 +139,7 @@ describe('invites route validation', () => {
     })
 
     it('defaults missing roleIds to an empty array rather than rejecting', () => {
-      const result = createInviteBodySchema.safeParse({ name: 'Test', phone: '+1234' })
+      const result = createInviteBodySchema.safeParse({ name: 'Test', phone: '+1234', anchor: ANCHOR })
       expect(result.success).toBe(true)
       expect(result.success && result.data.roleIds).toEqual([])
     })

@@ -53,6 +53,7 @@ import { resolveRingableVolunteers } from '../../services/ringing'
 import callsRoutes from '../../routes/calls'
 import type { AppEnv } from '../../types'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
 
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
 
@@ -97,9 +98,9 @@ async function createHub(): Promise<string> {
 /**
  * A hub member with a role that can answer calls, via the real IdentityService.
  *
- * `hubScopedOnly` drops the global role `createUser` also grants, leaving the
- * volunteer a member of this hub and nowhere else — the only way to build
- * somebody another hub's call must not reach.
+ * `hubScopedOnly` gives no global role, leaving the volunteer a member of this
+ * hub and nowhere else — the only way to build somebody another hub's call
+ * must not reach.
  */
 async function createVolunteer(
   hubId: string,
@@ -110,17 +111,14 @@ async function createVolunteer(
     pubkey,
     name: `Volunteer ${pubkey.slice(0, 4)}`,
     phone: '+10000000000',
-    roleIds: ['role-volunteer'],
+    roleIds: opts.hubScopedOnly ? [] : ['role-volunteer'],
     encryptedSecretKey: 'not-used-here',
-    hubId,
   })
+  // A member of this hub (fixture: the chain's role_grant is not under test here).
+  await devFixtureSetHubRoles(db, { pubkey, hubId, roleIds: ['role-volunteer'] })
   const updates: Record<string, unknown> = {}
   if (opts.onBreak) updates.onBreak = true
   if (opts.active === false) updates.active = false
-  if (opts.hubScopedOnly) {
-    updates.roles = []
-    updates.hubRoles = [{ hubId, roleIds: ['role-volunteer'] }]
-  }
   if (Object.keys(updates).length > 0) {
     await services.identity.updateUser(pubkey, updates as never, true)
   }

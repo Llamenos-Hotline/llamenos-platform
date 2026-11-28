@@ -106,6 +106,14 @@ export const inviteCodes = pgTable('invite_codes', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   usedAt: timestamp('used_at', { withTimezone: true }),
   usedBy: text('used_by'),
+  /**
+   * The inviter's verified hub-chain head when the invite was made (#3133, wire
+   * spec §5.7): the redeemer becomes a pending member who verifies the chain
+   * against it. Nullable only because a previous-release pod writes invites
+   * without one; this release refuses to create an invite without it.
+   */
+  anchorSeq: integer('anchor_seq'),
+  anchorHash: text('anchor_hash'),
 })
 
 // ---------------------------------------------------------------------------

@@ -6,7 +6,7 @@ import { checkRateLimit } from '../lib/helpers'
 import { routeRateLimitClient } from '../lib/route-rate-limit'
 import { verifyAuthToken, consumeAuthToken } from '../lib/auth'
 import { auth as authMiddleware } from '../middleware/auth'
-import { redeemInviteBodySchema, createInviteBodySchema, createInviteResponseSchema, inviteValidationResponseSchema, inviteListResponseSchema } from '@protocol/schemas/invites'
+import { redeemInviteBodySchema, redeemInviteResponseSchema, createInviteBodySchema, createInviteResponseSchema, inviteValidationResponseSchema, inviteListResponseSchema } from '@protocol/schemas/invites'
 import { okResponseSchema } from '@protocol/schemas/common'
 import { publicErrors, authErrors } from '../openapi/helpers'
 import { audit } from '../services/audit'
@@ -79,10 +79,10 @@ invites.post('/redeem',
     summary: 'Redeem an invite code to register',
     responses: {
       200: {
-        description: 'Invite redeemed',
+        description: 'Invite redeemed: the redeemer is a pending member of the hub',
         content: {
           'application/json': {
-            schema: resolver(okResponseSchema),
+            schema: resolver(redeemInviteResponseSchema),
           },
         },
       },
@@ -136,7 +136,8 @@ invites.post('/redeem',
       via: 'invite',
       invitedBy: admission.invitedBy,
     }, undefined, admission.hubId)
-    return c.json({ ok: true })
+    // A pending member: an admin device signs their role grants (#3133).
+    return c.json({ ok: true as const, hubId: admission.hubId, pending: true as const })
   },
 )
 
@@ -262,11 +263,23 @@ invites.post('/',
       }
     }
 
+    // The anchor the redeemer verifies the hub chain against (#3133, wire spec
+    // §5.7): the inviter's own verified head of THIS hub, which must be a link
+    // the server holds — a head it never stored would make every verification
+    // the redeemer runs a fork.
+    if (body.anchor.hub !== hubId) {
+      return c.json({ error: `The anchor names hub ${body.anchor.hub}, not the invite's hub`, code: 'chain_hub_mismatch' }, 400)
+    }
+    if (!(await services.hubChain.holdsLink(hubId, body.anchor.seq, body.anchor.hash))) {
+      return c.json({ error: 'The anchor is not a link of this hub\'s chain', code: 'chain_fork' }, 400)
+    }
+
     const result = await services.identity.createInvite({
       name: body.name,
       phone: body.phone,
       roleIds,
       hubId,
+      anchor: { seq: body.anchor.seq, hash: body.anchor.hash },
       createdBy: pubkey,
     })
 

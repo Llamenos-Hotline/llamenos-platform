@@ -23,6 +23,7 @@ import '../../db/pg-array-patch'
 import { createDatabase, outsideTransaction } from '../../db'
 import { hubs, users, roles, notes, erasureRequests, envelopeRevocationJobs } from '../../db/schema'
 import { IdentityService } from '../../services/identity'
+import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
 import { ServiceError } from '../../services/service-error'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { ErasureService } from '../../services/erasure'
@@ -140,31 +141,10 @@ describe('hub creation always yields an admin', () => {
   })
 })
 
+// Demoting or removing a member is a signed role_revoke on the hub chain
+// (#3133); the chain's own guard (`chain_last_admin`) is tested in
+// hub-chain-append.test.ts. What remains here are the account-level routes.
 describe('the last admin cannot be removed or demoted', () => {
-  it('setHubRole refuses to demote the only admin', async () => {
-    const admin = await makeUser('sole-demote')
-    const hubId = await makeHub('demote', admin)
-    await expectRefused(() => identity.setHubRole({ pubkey: admin, hubId, roleIds: ['role-volunteer'] }))
-    expect(await stillAdmin(admin, hubId)).toBe(true)
-  })
-
-  it('removeHubRole refuses to remove the only admin (also the voluntary-leave route)', async () => {
-    const admin = await makeUser('sole-remove')
-    const hubId = await makeHub('remove', admin)
-    await expectRefused(() => identity.removeHubRole({ pubkey: admin, hubId }))
-    expect(await stillAdmin(admin, hubId)).toBe(true)
-    // The refusal must be total: no revocation side effect was enqueued.
-    const jobs = await db.select().from(envelopeRevocationJobs).where(eq(envelopeRevocationJobs.userId, admin))
-    expect(jobs).toEqual([])
-  })
-
-  it('updateUser refuses to rewrite hubRoles without the only admin', async () => {
-    const admin = await makeUser('sole-hubroles')
-    const hubId = await makeHub('hubroles', admin)
-    await expectRefused(() => identity.updateUser(admin, { hubRoles: [] }, true))
-    expect(await stillAdmin(admin, hubId)).toBe(true)
-  })
-
   it('updateUser refuses to deactivate the only admin', async () => {
     const admin = await makeUser('sole-deactivate')
     const hubId = await makeHub('deactivate', admin)
@@ -185,7 +165,7 @@ describe('the last admin cannot be removed or demoted', () => {
     const shared = await makeUser('multi')
     const other = await makeUser('multi-other')
     const hubWithPeer = await makeHub('multi-peer', shared)
-    await identity.setHubRole({ pubkey: other, hubId: hubWithPeer, roleIds: ['role-hub-admin'] })
+    await devFixtureSetHubRoles(db, { pubkey: other, hubId: hubWithPeer, roleIds: ['role-hub-admin'] })
     const hubAlone = await makeHub('multi-alone', shared)
     await expectRefused(() => identity.updateUser(shared, { active: false }, true))
     await expectRefused(() => identity.deleteUser(shared))
@@ -196,7 +176,7 @@ describe('the last admin cannot be removed or demoted', () => {
     const admin = await makeUser('active-only')
     const hubId = await makeHub('active-only', admin)
     const peer = await makeUser('inactive-peer', { active: false, hubRoles: [{ hubId, roleIds: ['role-hub-admin'] }] })
-    await expectRefused(() => identity.removeHubRole({ pubkey: admin, hubId }))
+    await expectRefused(() => identity.deleteUser(admin))
     expect(await stillAdmin(admin, hubId)).toBe(true)
     expect(await stillAdmin(peer, hubId)).toBe(true)
   })
@@ -210,45 +190,25 @@ describe('the last admin cannot be removed or demoted', () => {
     const admin = await makeUser('custom-admin')
     const hubId = await makeHub('custom', admin, [roleId])
     expect(await listHubsWithoutAdmin(db, [hubId])).toEqual([])
-    await expectRefused(() => identity.removeHubRole({ pubkey: admin, hubId }))
+    await expectRefused(() => identity.updateUser(admin, { active: false }, true))
   })
 })
 
 describe('a normal admin removal still works when another admin remains', () => {
-  it('setHubRole demotes, removeHubRole removes, updateUser deactivates, deleteUser deletes', async () => {
+  it('updateUser deactivates and deleteUser deletes an admin while another remains', async () => {
     const founder = await makeUser('ok-founder')
     const hubId = await makeHub('ok', founder)
 
-    const demoted = await makeUser('ok-demoted')
-    await identity.setHubRole({ pubkey: demoted, hubId, roleIds: ['role-hub-admin'] })
-    await identity.setHubRole({ pubkey: demoted, hubId, roleIds: ['role-volunteer'] })
-    expect(await stillAdmin(demoted, hubId)).toBe(false)
-
-    const removed = await makeUser('ok-removed')
-    await identity.setHubRole({ pubkey: removed, hubId, roleIds: ['role-hub-admin'] })
-    await identity.removeHubRole({ pubkey: removed, hubId })
-    expect((await hubRolesOf(removed)).some(hr => hr.hubId === hubId)).toBe(false)
-
     const deactivated = await makeUser('ok-deactivated')
-    await identity.setHubRole({ pubkey: deactivated, hubId, roleIds: ['role-hub-admin'] })
+    await devFixtureSetHubRoles(db, { pubkey: deactivated, hubId, roleIds: ['role-hub-admin'] })
     await identity.updateUser(deactivated, { active: false }, true)
 
     const deleted = await makeUser('ok-deleted')
-    await identity.setHubRole({ pubkey: deleted, hubId, roleIds: ['role-hub-admin'] })
+    await devFixtureSetHubRoles(db, { pubkey: deleted, hubId, roleIds: ['role-hub-admin'] })
     await identity.deleteUser(deleted)
 
     expect(await stillAdmin(founder, hubId)).toBe(true)
     expect(await listHubsWithoutAdmin(db, [hubId])).toEqual([])
-  })
-
-  it('a hub admin may step down once a successor holds the role (handover)', async () => {
-    const outgoing = await makeUser('handover-out')
-    const hubId = await makeHub('handover', outgoing)
-    const incoming = await makeUser('handover-in')
-    await expectRefused(() => identity.setHubRole({ pubkey: outgoing, hubId, roleIds: ['role-volunteer'] }))
-    await identity.setHubRole({ pubkey: incoming, hubId, roleIds: ['role-hub-admin'] })
-    await identity.setHubRole({ pubkey: outgoing, hubId, roleIds: ['role-volunteer'] })
-    expect(await stillAdmin(incoming, hubId)).toBe(true)
   })
 })
 
@@ -277,7 +237,7 @@ describe('GDPR erasure of the only admin', () => {
     const admin = await makeUser('erase-ok')
     const hubId = await makeHub('erase-ok', admin)
     const successor = await makeUser('erase-successor')
-    await identity.setHubRole({ pubkey: successor, hubId, roleIds: ['role-hub-admin'] })
+    await devFixtureSetHubRoles(db, { pubkey: successor, hubId, roleIds: ['role-hub-admin'] })
     const request = await erasure.createSelfRequest(admin, hubId, 'handover done')
     expect(request.status).toBe('pending')
     await erasure.markExecuting(request.id)
@@ -291,10 +251,10 @@ describe('GDPR erasure of the only admin', () => {
     const leaving = await makeUser('pending-leaving')
     const hubId = await makeHub('pending', leaving)
     const staying = await makeUser('pending-staying')
-    await identity.setHubRole({ pubkey: staying, hubId, roleIds: ['role-hub-admin'] })
+    await devFixtureSetHubRoles(db, { pubkey: staying, hubId, roleIds: ['role-hub-admin'] })
     await erasure.createSelfRequest(leaving, hubId, 'leaving')
     // `staying` is now the only admin who will still exist after the erasure runs.
-    await expectRefused(() => identity.removeHubRole({ pubkey: staying, hubId }))
+    await expectRefused(() => identity.updateUser(staying, { active: false }, true))
     expect(await stillAdmin(staying, hubId)).toBe(true)
   })
 })
@@ -335,7 +295,7 @@ describe('changing a role definition cannot strip a hub of its last admin', () =
     const founder = await makeUser('role-ok-founder')
     const hubId = await makeHub('role-ok', founder)
     const viaCustom = await makeUser('role-ok-custom')
-    await identity.setHubRole({ pubkey: viaCustom, hubId, roleIds: [roleId] })
+    await devFixtureSetHubRoles(db, { pubkey: viaCustom, hubId, roleIds: [roleId] })
     await settings.roles.updateRole(roleId, { permissions: ['notes:read-own'] })
     expect(await listHubsWithoutAdmin(db, [hubId])).toEqual([])
   })
@@ -371,7 +331,7 @@ describe('concurrent role edits and admin removals cannot strand a hub', () => {
     const x = await makeUser(`${label}-x`)
     const y = await makeUser(`${label}-y`)
     const hubId = await makeHub(label, x, [roleX])
-    await identity.setHubRole({ pubkey: y, hubId, roleIds: [roleY] })
+    await devFixtureSetHubRoles(db, { pubkey: y, hubId, roleIds: [roleY] })
     return { roleX, y, hubId }
   }
 
@@ -411,11 +371,7 @@ describe('concurrent role edits and admin removals cannot strand a hub', () => {
     return { entered, release, done }
   }
 
-  async function assignedRoles(pubkey: string, hubId: string): Promise<string[]> {
-    return (await hubRolesOf(pubkey)).find(hr => hr.hubId === hubId)?.roleIds ?? []
-  }
-
-  it('a demotion waits for an in-flight role edit and then sees its effect', async () => {
+  it('a deactivation waits for an in-flight role edit and then sees its effect', async () => {
     const { roleX, y, hubId } = await twoAdminHub('race-a')
     // The role edit that strips X's authority is mid-flight: it holds the
     // catalog lock and has written, but not committed.
@@ -425,10 +381,10 @@ describe('concurrent role edits and admin removals cannot strand a hub', () => {
     })
     await edit.entered
 
-    // Y's demotion must read the catalog only once it holds its locks. Reading
-    // it first would still show X as an admin, count X, and pass.
+    // Y's deactivation must read the catalog only once it holds its locks.
+    // Reading it first would still show X as an admin, count X, and pass.
     const outcome = identity
-      .setHubRole({ pubkey: y, hubId, roleIds: ['role-volunteer'] })
+      .updateUser(y, { active: false }, true)
       .then(() => 'committed' as const, (err: unknown) => err)
     try {
       await waitUntilBlocked([ROLE_CATALOG_LOCK_KEY])
@@ -441,7 +397,8 @@ describe('concurrent role edits and admin removals cannot strand a hub', () => {
     expect(result).toBeInstanceOf(ServiceError)
     expect((result as ServiceError).status).toBe(409)
     expect(await listHubsWithoutAdmin(db, [hubId])).toEqual([])
-    expect(await assignedRoles(y, hubId)).not.toContain('role-volunteer')
+    const [row] = await db.select({ active: users.active }).from(users).where(eq(users.pubkey, y))
+    expect(row?.active).toBe(true)
   })
 
   it('a role edit waits for an in-flight demotion and then counts it', async () => {
@@ -479,15 +436,16 @@ describe('concurrent role edits and admin removals cannot strand a hub', () => {
     for (let i = 0; i < 12; i++) {
       const { roleX, y, hubId } = await twoAdminHub(`race-c${i}`)
       // Alternate which role edit (update / delete) meets which removal
-      // (demote / remove / deactivate), and which side starts first.
+      // (deactivate / delete), and which side starts first.
       const strip = i % 2 === 0
         ? () => settings.roles.updateRole(roleX, { permissions: ['notes:read-own'] })
         : () => settings.roles.deleteRole(roleX)
+      // (A demotion or removal is a signed chain link since #3133; it takes the
+      // hub's admin lock in HubChainService.appendInTx — hub-chain-append.test.ts.)
       const removeY = [
-        () => identity.setHubRole({ pubkey: y, hubId, roleIds: ['role-volunteer'] }),
-        () => identity.removeHubRole({ pubkey: y, hubId }),
         () => identity.updateUser(y, { active: false }, true),
-      ][i % 3]
+        () => identity.deleteUser(y),
+      ][i % 2]
       const ops = i % 4 < 2 ? [strip, removeY] : [removeY, strip]
       const settled = await Promise.allSettled(ops.map(op => op()))
 
@@ -686,9 +644,9 @@ describe('the note boundary (#2125) is now defence in depth', () => {
     const hubId = await makeHub('note', admin)
     const records = new RecordsService(db, audit)
     const author = await makeUser('note-author')
-    await identity.setHubRole({ pubkey: author, hubId, roleIds: ['role-volunteer'] })
+    await devFixtureSetHubRoles(db, { pubkey: author, hubId, roleIds: ['role-volunteer'] })
     // Whatever the author does to themselves, the admin who can read the note stays.
-    await identity.removeHubRole({ pubkey: author, hubId })
+    await identity.updateUser(author, { active: false }, true)
     expect(await listHubsWithoutAdmin(db, [hubId])).toEqual([])
     const note = await records.createNote({
       hubId, authorPubkey: author, encryptedContent: 'ct', authorEnvelope: {},

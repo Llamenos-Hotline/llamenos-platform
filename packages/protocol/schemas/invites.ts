@@ -1,6 +1,18 @@
 import { z } from 'zod'
 import { pubkeySchema } from './common'
 
+/**
+ * A trusted hub-chain anchor `{hub, seq, hash}` (wire spec §5.7): the inviter's
+ * own verified head of the invite's hub, recorded with the invite and carried
+ * in the invite link (#3133).
+ */
+export const inviteAnchorSchema = z.object({
+  hub: z.string().min(1),
+  seq: z.number().int().min(1),
+  hash: z.string().regex(/^[0-9a-f]{64}$/),
+})
+export type InviteAnchor = z.infer<typeof inviteAnchorSchema>
+
 // --- Response schemas ---
 
 export const inviteResponseSchema = z.object({
@@ -16,6 +28,8 @@ export const inviteResponseSchema = z.object({
    * name a hub (#2194); redemption refuses those.
    */
   hubId: z.string().nullable().optional(),
+  /** The inviter's verified hub-chain head when the invite was made (#3133); null on an invite a previous release minted. */
+  anchor: inviteAnchorSchema.nullable().optional(),
   createdBy: z.string(),
   createdAt: z.string(),
   expiresAt: z.string(),
@@ -74,6 +88,12 @@ export const createInviteBodySchema = z.object({
    * A server with no hub at all refuses every invite (409, #2194).
    */
   hubId: z.string().min(1).optional(),
+  /**
+   * The inviter's own verified head of the invite's hub chain (#3133, wire
+   * spec §5.7). Required: the redeemer is a pending member who verifies the
+   * chain against it, and `anchor.hub` must be the invite's hub.
+   */
+  anchor: inviteAnchorSchema,
 })
 
 /**
@@ -82,3 +102,43 @@ export const createInviteBodySchema = z.object({
  * hand-writing the shape, which is how client and server drift apart.
  */
 export type CreateInviteBody = z.input<typeof createInviteBodySchema>
+
+/**
+ * `POST /invites/redeem`: the redeemer is now a PENDING member of `hubId`
+ * (#3133). They hold no permission there until an admin device signs their
+ * role grants.
+ */
+export const redeemInviteResponseSchema = z.object({
+  ok: z.literal(true),
+  hubId: z.string(),
+  pending: z.literal(true),
+})
+export type RedeemInviteResponse = z.infer<typeof redeemInviteResponseSchema>
+
+// --- Pending members (#3133) ---
+
+/** One hub this user redeemed an invite into and is waiting to be signed into. */
+export const pendingHubSchema = z.object({
+  hubId: z.string(),
+  hubName: z.string(),
+  bundles: z.array(z.string()),
+  /** The anchor the server recorded with the invite — untrusted; the invite link's copy is the trusted one. */
+  anchor: inviteAnchorSchema,
+  createdAt: z.string(),
+})
+export type PendingHub = z.infer<typeof pendingHubSchema>
+
+export const myPendingHubsResponseSchema = z.object({ pending: z.array(pendingHubSchema) })
+export type MyPendingHubsResponse = z.infer<typeof myPendingHubsResponseSchema>
+
+/** One pending member of a hub, as the admin-client job that signs them sees it. */
+export const hubPendingMemberSchema = z.object({
+  pubkey: pubkeySchema,
+  bundles: z.array(z.string()),
+  invitedBy: z.string().nullable(),
+  createdAt: z.string(),
+})
+export type HubPendingMember = z.infer<typeof hubPendingMemberSchema>
+
+export const hubPendingMembersResponseSchema = z.object({ members: z.array(hubPendingMemberSchema) })
+export type HubPendingMembersResponse = z.infer<typeof hubPendingMembersResponseSchema>

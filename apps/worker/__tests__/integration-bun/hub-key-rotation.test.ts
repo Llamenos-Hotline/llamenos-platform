@@ -30,7 +30,7 @@ import { eq, inArray } from 'drizzle-orm'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import { devices, hubKeys, hubs, roles, tags, teams, users } from '../../db/schema'
-import { IdentityService } from '../../services/identity'
+import { IdentityService, revokeHubDepartureInTx } from '../../services/identity'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { getHubKeyRecipients, rotateHubKey } from '../../lib/hub-key'
 import { HUB_ADMIN_PERMISSIONS } from '@shared/permissions'
@@ -145,7 +145,14 @@ describe('hub key rotation on departure', () => {
   })
 
   it('a departure marks the key due, and the mark outlives the revoked wrap', async () => {
-    await identity.removeHubRole({ pubkey: departing, hubId })
+    // A departure as the chain append makes it (#3133): the cache drops the hub,
+    // then revokeHubDepartureInTx in the same transaction.
+    await db.transaction(async (tx) => {
+      const [row] = await tx.select({ hubRoles: users.hubRoles }).from(users).where(eq(users.pubkey, departing)).for('update')
+      const hubRoles = ((row?.hubRoles as Array<{ hubId: string; roleIds: string[] }> | null) ?? []).filter(hr => hr.hubId !== hubId)
+      await tx.update(users).set({ hubRoles }).where(eq(users.pubkey, departing))
+      await revokeHubDepartureInTx(tx, hubId, departing)
+    })
     expect(await wrapHolders()).toEqual([admin, staying].sort())
     expect((await hubState()).due).toBe(true)
 

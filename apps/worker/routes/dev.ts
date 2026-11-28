@@ -400,7 +400,7 @@ dev.post('/test-add-hub-member', async (c) => {
   const isAdminPubkey = pubkey === c.env.ADMIN_PUBKEY
   const globalRoleIds = isAdminPubkey ? ['role-super-admin'] : roleIds
   try {
-    await services.identity.setHubRole({ pubkey, hubId: body.hubId, roleIds })
+    await services.devFixtures.setHubRoles({ pubkey, hubId: body.hubId, roleIds })
   } catch {
     // User may not exist yet — create with the correct global role
     try {
@@ -411,9 +411,9 @@ dev.post('/test-add-hub-member', async (c) => {
         roleIds: globalRoleIds,
         encryptedSecretKey: '',
       })
-      await services.identity.setHubRole({ pubkey, hubId: body.hubId, roleIds })
+      await services.devFixtures.setHubRoles({ pubkey, hubId: body.hubId, roleIds })
     } catch (e2) {
-      return c.json({ error: `setHubRole failed: ${e2 instanceof Error ? e2.message : String(e2)}` }, 500)
+      return c.json({ error: `devFixtureSetHubRoles failed: ${e2 instanceof Error ? e2.message : String(e2)}` }, 500)
     }
   }
   return c.json({ ok: true, pubkey, hubId: body.hubId })
@@ -582,7 +582,7 @@ dev.post('/test-seed', async (c) => {
   const memberIds: Array<{ pubkey: string }> = []
   for (const m of spec.members) {
     const assigned = await outcome.run(`member ${m.pubkey.slice(0, 8)}...`, async () => {
-      await services.identity.setHubRole({ pubkey: m.pubkey, hubId, roleIds: m.roleIds })
+      await services.devFixtures.setHubRoles({ pubkey: m.pubkey, hubId, roleIds: m.roleIds })
       return true
     })
     if (assigned) memberIds.push({ pubkey: m.pubkey })

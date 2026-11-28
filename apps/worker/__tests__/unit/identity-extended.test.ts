@@ -50,6 +50,8 @@ function makeInviteRow(overrides: Record<string, unknown> = {}) {
     expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days out
     usedAt: null,
     usedBy: null,
+    anchorSeq: 1,
+    anchorHash: 'a'.repeat(64),
     ...overrides,
   }
 }
@@ -169,7 +171,6 @@ function makeDeviceRow(overrides: Record<string, unknown> = {}) {
 
 function setup() {
   const { db } = createMockDb()
-  // setHubRole/removeHubRole use db.transaction() for row locking
   ;(db as any).transaction = vi.fn().mockImplementation((fn: (tx: unknown) => Promise<unknown>) => fn(db))
   const service = new IdentityService(db as any)
   return { db, service }
@@ -194,141 +195,6 @@ describe('IdentityService.deleteUser', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// setHubRole / removeHubRole
-// ---------------------------------------------------------------------------
-
-describe('IdentityService.setHubRole', () => {
-  it('throws 404 when user not found', async () => {
-    const { db, service } = setup()
-    db.$setSelectResult([]) // getUserInternal returns null
-
-    await expect(
-      service.setHubRole({ pubkey: 'pk-1', hubId: 'hub-1', roleIds: ['role-admin'] }),
-    ).rejects.toMatchObject({ status: 404 })
-  })
-
-  it('adds new hub role when not yet present', async () => {
-    const { db, service } = setup()
-    const user = makeUserRow({ hubRoles: [] })
-    db.$setSelectResult([user])
-    db.$setUpdateResult([{ ...user, hubRoles: [{ hubId: 'hub-1', roleIds: ['role-admin'] }] }])
-
-    const result = await service.setHubRole({ pubkey: 'pk-1', hubId: 'hub-1', roleIds: ['role-admin'] })
-    expect(result.volunteer.hubRoles).toHaveLength(1)
-    expect(result.volunteer.hubRoles![0].hubId).toBe('hub-1')
-    expect(db.update).toHaveBeenCalled()
-  })
-
-  it('updates existing hub role when hub already present', async () => {
-    const { db, service } = setup()
-    const user = makeUserRow({ hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }] })
-    db.$setSelectResult([user])
-    db.$setUpdateResult([{ ...user, hubRoles: [{ hubId: 'hub-1', roleIds: ['role-admin'] }] }])
-
-    const result = await service.setHubRole({ pubkey: 'pk-1', hubId: 'hub-1', roleIds: ['role-admin'] })
-    expect(result.volunteer.hubRoles![0].roleIds).toEqual(['role-admin'])
-  })
-})
-
-describe('IdentityService.removeHubRole', () => {
-  it('throws 404 when user not found', async () => {
-    const { db, service } = setup()
-    db.$setSelectResult([])
-
-    await expect(
-      service.removeHubRole({ pubkey: 'pk-1', hubId: 'hub-1' }),
-    ).rejects.toMatchObject({ status: 404 })
-  })
-
-  it('removes hub role from user', async () => {
-    const { db, service } = setup()
-    const user = makeUserRow({ hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }, { hubId: 'hub-2', roleIds: ['role-admin'] }] })
-    db.$setSelectResult([user])
-    db.$setUpdateResult([{ ...user, hubRoles: [{ hubId: 'hub-2', roleIds: ['role-admin'] }] }])
-
-    const result = await service.removeHubRole({ pubkey: 'pk-1', hubId: 'hub-1' })
-    expect(result.volunteer.hubRoles).toHaveLength(1)
-    expect(result.volunteer.hubRoles![0].hubId).toBe('hub-2')
-  })
-
-  it('is idempotent when hub not in hubRoles', async () => {
-    const { db, service } = setup()
-    const user = makeUserRow({ hubRoles: [] })
-    db.$setSelectResult([user])
-    db.$setUpdateResult([user])
-
-    const result = await service.removeHubRole({ pubkey: 'pk-1', hubId: 'nonexistent-hub' })
-    expect(result.volunteer.hubRoles).toHaveLength(0)
-  })
-
-  // #1601 — dropping the role revokes nothing on its own: the departed member
-  // keeps an envelope copy on every record they could read, and the server-held
-  // hub-key wrap. The behaviour these mocks can gate is that the call site
-  // EXISTS; that it genuinely strips access is proven against real PostgreSQL
-  // and the Bun SQL driver in
-  // apps/worker/__tests__/integration-bun/hub-member-removal-envelope-revocation.test.ts.
-  it('enqueues a user-scope envelope revocation job scoped to the hub left', async () => {
-    const { db, service } = setup()
-    const user = makeUserRow({
-      hubRoles: [
-        { hubId: 'hub-1', roleIds: ['role-volunteer'] },
-        { hubId: 'hub-2', roleIds: ['role-admin'] },
-      ],
-    })
-    // 1st select: the user row. 2nd: the dedupe lookup — nothing queued yet.
-    db.$setSelectResults([[user], []])
-    db.$setUpdateResult([{ ...user, hubRoles: [{ hubId: 'hub-2', roleIds: ['role-admin'] }] }])
-
-    await service.removeHubRole({ pubkey: 'pk-1', hubId: 'hub-1' })
-
-    expect(db.insert).toHaveBeenCalled()
-    const values = (db.insert.mock.results[0].value.values as Mock).mock.calls[0][0]
-    expect(values).toMatchObject({
-      scope: 'user',
-      userId: 'pk-1',
-      hubId: 'hub-1',
-      status: 'queued',
-    })
-  })
-
-  it('revokes the hub-key wrap for the hub left', async () => {
-    const { db, service } = setup()
-    const user = makeUserRow({ hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }] })
-    db.$setSelectResults([[user], []])
-    db.$setUpdateResult([{ ...user, hubRoles: [] }])
-
-    await service.removeHubRole({ pubkey: 'pk-1', hubId: 'hub-1' })
-
-    expect(db.delete).toHaveBeenCalled()
-  })
-
-  it('does not enqueue a duplicate when a job is already queued for that hub', async () => {
-    const { db, service } = setup()
-    const user = makeUserRow({ hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }] })
-    db.$setSelectResults([[user], [], [{ id: 'job-already-queued' }]]) // user, role catalog (hub-admin guard), pending job
-    db.$setUpdateResult([{ ...user, hubRoles: [] }])
-
-    await service.removeHubRole({ pubkey: 'pk-1', hubId: 'hub-1' })
-
-    expect(db.insert).not.toHaveBeenCalled()
-  })
-
-  it('does not enqueue for a user who was never in that hub', async () => {
-    const { db, service } = setup()
-    const user = makeUserRow({ hubRoles: [{ hubId: 'hub-2', roleIds: ['role-admin'] }] })
-    db.$setSelectResults([[user], []])
-    db.$setUpdateResult([user])
-    db.$setDeleteResult([]) // no wrap existed either
-
-    await service.removeHubRole({ pubkey: 'pk-1', hubId: 'hub-1' })
-
-    expect(db.insert).not.toHaveBeenCalled()
-  })
-})
-
-// ---------------------------------------------------------------------------
-// getInvites
 // ---------------------------------------------------------------------------
 
 describe('IdentityService.getInvites', () => {
@@ -368,6 +234,7 @@ describe('IdentityService.createInvite', () => {
       phone: '+15550001111',
       roleIds: ['role-volunteer'],
       hubId: 'hub-1',
+      anchor: { seq: 1, hash: 'a'.repeat(64) },
       createdBy: 'admin-pk',
     })
     expect(result.invite.name).toBe('Bob Volunteer') // from mock row
@@ -422,6 +289,9 @@ describe('IdentityService.validateInvite', () => {
 // redeemInvite (transaction)
 // ---------------------------------------------------------------------------
 
+// What a redemption WRITES (a pending member, no hub_roles, #3133) is pinned
+// against real Postgres in integration/invite-hub-membership.test.ts; these
+// are the refusals, which happen before any write.
 describe('IdentityService.redeemInvite', () => {
   it('throws 400 when invite not found', async () => {
     const { db, service } = setup()
@@ -465,51 +335,6 @@ describe('IdentityService.redeemInvite', () => {
     ).rejects.toMatchObject({ status: 400 })
   })
 
-  it('creates the user AND grants membership of the invite\'s hub', async () => {
-    // The grant is the whole point of #1037: without a hubRoles entry the
-    // redeemed volunteer is filtered out of GET /hubs/:hubId/users, so the
-    // operator cannot see, schedule, or ring them.
-    const { db, service } = setup()
-    const invite = makeInviteRow({ hubId: 'hub-7', roleIds: ['role-volunteer'] })
-    const tx = makeRedeemTx({
-      invite,
-      insertedUser: makeUserRow({
-        pubkey: 'pk-new',
-        displayName: invite.name,
-        hubRoles: [{ hubId: 'hub-7', roleIds: ['role-volunteer'] }],
-      }),
-    })
-    ;(db as any).transaction = vi.fn().mockImplementation((fn: (tx: unknown) => Promise<unknown>) => fn(tx))
-
-    const result = await service.redeemInvite({ code: 'invite-code-abc', pubkey: 'pk-new' })
-    expect(result.volunteer.pubkey).toBe('pk-new')
-    // The hub grant is hubRoles only: a role in the account-wide column is
-    // authority over every hub on unscoped routes (#2153).
-    expect(tx.$inserted[0]).toMatchObject({
-      pubkey: 'pk-new',
-      roles: [],
-      hubRoles: [{ hubId: 'hub-7', roleIds: ['role-volunteer'] }],
-    })
-  })
-
-  it('grants no role when the invite names none, but still grants membership', async () => {
-    // An invite whose roleIds are empty is one where neither the inviter nor
-    // the hub's template named a role. The old code substituted a hardcoded
-    // `role-volunteer` — call-answering permission nobody asked for.
-    const { db, service } = setup()
-    const tx = makeRedeemTx({
-      invite: makeInviteRow({ hubId: 'hub-7', roleIds: [] }),
-      insertedUser: makeUserRow({ pubkey: 'pk-new', roles: [], hubRoles: [{ hubId: 'hub-7', roleIds: [] }] }),
-    })
-    ;(db as any).transaction = vi.fn().mockImplementation((fn: (tx: unknown) => Promise<unknown>) => fn(tx))
-
-    await service.redeemInvite({ code: 'invite-code-abc', pubkey: 'pk-new' })
-    expect(tx.$inserted[0]).toMatchObject({
-      roles: [],
-      hubRoles: [{ hubId: 'hub-7', roleIds: [] }],
-    })
-  })
-
   it('refuses a hub-less invite even on a single-hub server — no hub is guessed (#2194)', async () => {
     // Every invite is minted naming its hub; a row without one predates that.
     // The old code admitted its redeemer to "the sole active hub", a hub the
@@ -525,60 +350,6 @@ describe('IdentityService.redeemInvite', () => {
     await expect(service.redeemInvite({ code: 'invite-code-abc', pubkey: 'pk-new' }))
       .rejects.toMatchObject({ status: 409 })
     expect(tx.$inserted, 'a refused redemption still inserted a user').toHaveLength(0)
-  })
-
-  it('merges the grant into an existing user\'s hubRoles instead of rejecting them', async () => {
-    // A person invited into a SECOND hub must not be refused for existing.
-    const { db, service } = setup()
-    const existing = makeUserRow({
-      pubkey: 'pk-existing',
-      roles: ['role-volunteer'],
-      hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }],
-    })
-    const tx = makeRedeemTx({
-      invite: makeInviteRow({ hubId: 'hub-2', roleIds: ['role-reviewer'] }),
-      existingUser: existing,
-      updatedUser: makeUserRow({
-        pubkey: 'pk-existing',
-        hubRoles: [
-          { hubId: 'hub-1', roleIds: ['role-volunteer'] },
-          { hubId: 'hub-2', roleIds: ['role-reviewer'] },
-        ],
-      }),
-    })
-    ;(db as any).transaction = vi.fn().mockImplementation((fn: (tx: unknown) => Promise<unknown>) => fn(tx))
-
-    const result = await service.redeemInvite({ code: 'invite-code-abc', pubkey: 'pk-existing' })
-    expect(result.volunteer.pubkey).toBe('pk-existing')
-    expect(tx.insert).not.toHaveBeenCalled()
-    // The first hub survives, the second is added, and the global roles and
-    // identity fields are untouched.
-    expect(tx.$updated[1]).toMatchObject({
-      hubRoles: [
-        { hubId: 'hub-1', roleIds: ['role-volunteer'] },
-        { hubId: 'hub-2', roleIds: ['role-reviewer'] },
-      ],
-    })
-    expect(tx.$updated[1]).not.toHaveProperty('roles')
-    expect(tx.$updated[1]).not.toHaveProperty('active')
-  })
-
-  it('unions roles when the existing user is re-invited to a hub they are already in', async () => {
-    const { db, service } = setup()
-    const tx = makeRedeemTx({
-      invite: makeInviteRow({ hubId: 'hub-1', roleIds: ['role-reviewer'] }),
-      existingUser: makeUserRow({
-        pubkey: 'pk-existing',
-        hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }],
-      }),
-      updatedUser: makeUserRow({ pubkey: 'pk-existing' }),
-    })
-    ;(db as any).transaction = vi.fn().mockImplementation((fn: (tx: unknown) => Promise<unknown>) => fn(tx))
-
-    await service.redeemInvite({ code: 'invite-code-abc', pubkey: 'pk-existing' })
-    expect(tx.$updated[1]).toMatchObject({
-      hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer', 'role-reviewer'] }],
-    })
   })
 
   it('throws 409 when the pubkey exists and there is no hub to merge into', async () => {

@@ -32,6 +32,7 @@ import {
   hubKeys,
   envelopeRevocationJobs,
   deviceKeyClaims,
+  hubPendingMembers,
 } from '../db/schema'
 import type {
   User,
@@ -91,6 +92,8 @@ const VOLUNTEER_SAFE_FIELDS = new Set([
 
 // isDuplicateKeyError imported from shared utility
 import { isDuplicateKeyError } from '../lib/db-errors'
+
+type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
 
 /** Generate a cryptographically random hex token of `bytes` length */
 function randomHexToken(bytes: number): string {
@@ -248,6 +251,9 @@ function rowToInvite(row: typeof inviteCodes.$inferSelect): InviteCode {
     expiresAt: row.expiresAt.toISOString(),
     usedAt: row.usedAt?.toISOString(),
     usedBy: row.usedBy ?? undefined,
+    anchor: row.hubId && row.anchorSeq !== null && row.anchorHash !== null
+      ? { hub: row.hubId, seq: row.anchorSeq, hash: row.anchorHash }
+      : null,
   }
 }
 
@@ -697,15 +703,12 @@ export class IdentityService {
   /**
    * Create a new user.
    *
-   * No role is implied: `roleIds` is what they hold, and none means none (the
-   * route resolves the hub template's default before calling).
-   *
-   * With a hubId they are created as a member of that hub, holding `roleIds`
-   * THERE and nothing globally: the account-wide `roles` column is authority
-   * over the whole instance on every unscoped route, so a hub grant written to
-   * it makes a hub admin an admin of every hub (#2153). Without a hubId the
-   * roles are global, which only an instance-level caller (a super-admin on the
-   * unscoped route) can ask for.
+   * No role is implied: `roleIds` are the GLOBAL roles they hold, and none
+   * means none — only an instance-level caller (a super-admin on the unscoped
+   * route) can ask for one. Hub membership is never written here: it is a
+   * signed role_grant on the hub's chain (#3133), and the account-wide `roles`
+   * column is authority over the whole instance, so a hub grant written to it
+   * would make a hub admin an admin of every hub (#2153).
    */
   async createUser(data: {
     pubkey: string
@@ -717,11 +720,10 @@ export class IdentityService {
     specializations?: string[]
     maxCaseAssignments?: number
     supervisorPubkey?: string
-    hubId?: string
   }): Promise<{ volunteer: ReturnType<typeof sanitizeUser> }> {
     if (isRevokedSigningKey(data.pubkey)) throw new ServiceError(400, 'This signing key is revoked')
-    const grantedRoleIds = data.roleIds ?? data.roles ?? []
-    const roles = this.enforceAdminRoles(data.pubkey, data.hubId ? [] : grantedRoleIds)
+    // Global roles only: a hub role is a signed role_grant on the hub's chain (#3133).
+    const roles = this.enforceAdminRoles(data.pubkey, data.roleIds ?? data.roles ?? [])
     // onConflictDoNothing (not onConflictDoUpdate): a second create for a pubkey
     // that already belongs to a DIFFERENT person must never overwrite their row —
     // unlike bootstrapAdmin/ensureInit above, which intentionally re-assert one
@@ -734,7 +736,6 @@ export class IdentityService {
       displayName: data.name,
       phone: data.phone,
       roles,
-      ...(data.hubId && { hubRoles: [{ hubId: data.hubId, roleIds: grantedRoleIds }] }),
       encryptedSecretKey: data.encryptedSecretKey,
       transcriptionEnabled: true,
       spokenLanguages: ['en'],
@@ -775,14 +776,15 @@ export class IdentityService {
     // Build update payload — map User fields to DB columns
     const updates: Partial<typeof users.$inferInsert> = {}
 
-    let hubRoleIds: string[] | undefined
     const applyField = (key: string, value: unknown) => {
       switch (key) {
         case 'name': updates.displayName = value as string; break
         case 'phone': updates.phone = value as string; break
         case 'roles':
-          if (hubId) hubRoleIds = value as string[]
-          else updates.roles = this.enforceAdminRoles(pubkey, value as string[])
+          // A hub role is a signed link on the hub's chain (#3133); the route
+          // refuses one under a hub, and nothing here writes `hub_roles`.
+          if (hubId) throw new ServiceError(400, 'A hub role is changed by a signed link on the hub chain', 'role_write_unsigned')
+          updates.roles = this.enforceAdminRoles(pubkey, value as string[])
           break
         case 'active': updates.active = value as boolean; break
         case 'encryptedSecretKey': updates.encryptedSecretKey = value as string; break
@@ -792,7 +794,6 @@ export class IdentityService {
         case 'profileCompleted': updates.profileCompleted = value as boolean; break
         case 'onBreak': updates.onBreak = value as boolean; break
         case 'callPreference': updates.callPreference = value as string; break
-        case 'hubRoles': updates.hubRoles = value; break
         case 'supportedMessagingChannels': updates.supportedMessagingChannels = value as string[]; break
         case 'messagingEnabled': updates.messagingEnabled = value as boolean; break
         case 'specializations': updates.specializations = value as string[]; break
@@ -813,15 +814,14 @@ export class IdentityService {
     }
     updates.updatedAt = new Date()
 
-    // Rewriting hubRoles, or deactivating, can take away admin authority; those
-    // updates run under the admin invariant (#2126, #2190). Global `roles` carry
-    // none: only a role held in a hub makes a user an admin of it.
-    const touchesAdminAuthority = updates.hubRoles !== undefined || hubRoleIds !== undefined || updates.active === false
+    // Deactivating can take away admin authority; that update runs under the
+    // admin invariant (#2126, #2190). Global `roles` carry none: only a role
+    // held in a hub makes a user an admin of it.
+    const touchesAdminAuthority = updates.active === false
     const [row] = touchesAdminAuthority
       ? await this.db.transaction(async (tx) => {
           const [current] = await tx.select().from(users).where(eq(users.pubkey, pubkey)).for('update').limit(1)
           if (!current) throw new ServiceError(404, 'Not found')
-          if (hubId && hubRoleIds) updates.hubRoles = replaceHubRole(rowToUser(current).hubRoles ?? [], hubId, hubRoleIds)
           await assertHubsKeepAnAdmin(
             tx,
             pubkey,
@@ -829,9 +829,9 @@ export class IdentityService {
             adminStateOf({
               active: updates.active ?? current.active,
               status: current.status,
-              hubRoles: updates.hubRoles ?? current.hubRoles,
+              hubRoles: current.hubRoles,
             }),
-            updates.active === false ? 'deactivate this user' : 'change this user\'s roles',
+            'deactivate this user',
           )
           return tx.update(users).set(updates).where(eq(users.pubkey, pubkey)).returning()
         })
@@ -850,169 +850,6 @@ export class IdentityService {
       if (!current) return
       await assertHubsKeepAnAdmin(tx, pubkey, adminStateOf(current), null, 'delete this user')
       await tx.delete(users).where(eq(users.pubkey, pubkey))
-    })
-  }
-
-  // =========================================================================
-  // Hub Role Management
-  // =========================================================================
-
-  /**
-   * Set hub-specific role assignments for a volunteer.
-   */
-  async setHubRole(data: { pubkey: string; hubId: string; roleIds: string[] }): Promise<{ volunteer: User }> {
-    return this.db.transaction(async (tx) => {
-      const rows = await tx
-        .select()
-        .from(users)
-        .where(eq(users.pubkey, data.pubkey))
-        .for('update')
-        .limit(1)
-      if (rows.length === 0) throw new ServiceError(404, 'User not found')
-
-      const vol = rowToUser(rows[0])
-      const priorRoles = vol.hubRoles ?? []
-      // Built without mutating `priorRoles`: the guard below compares against
-      // what is stored, and the row's array is the same object.
-      const hubRoles = replaceHubRole(priorRoles, data.hubId, data.roleIds)
-
-      // Replacing the roles is how an admin is demoted: refuse if this
-      // user is the hub's last admin (#2126).
-      await assertHubsKeepAnAdmin(
-        tx,
-        data.pubkey,
-        adminStateOf(rows[0]),
-        adminStateOf({ ...rows[0], hubRoles }),
-        'change this member\'s role',
-      )
-
-      const [row] = await tx
-        .update(users)
-        .set({ hubRoles, updatedAt: new Date() })
-        .where(eq(users.pubkey, data.pubkey))
-        .returning()
-
-      return { volunteer: rowToUser(row) }
-    })
-  }
-
-  /**
-   * Remove all hub-specific roles for a volunteer in a given hub, and revoke
-   * the access that membership gave them (#1601).
-   *
-   * Dropping the role alone revokes nothing cryptographically: the departed
-   * member keeps an HPKE envelope copy on every note, note reply and message
-   * they could read, plus the server-held wrap of the hub key. So removal does
-   * three things, atomically:
-   *
-   *   1. Drops the hub's roles from `users.hub_roles`.
-   *   2. Deletes the server-held hub-key wrap for THIS hub. Left behind, it
-   *      keeps the departed member on the hub's key-recipient roster —
-   *      `getHubKeyEnvelopes` still serves it, the erasure cascade still reads
-   *      `hub_keys` as the list of hubs a user belongs to, and the next admin
-   *      rotation would re-wrap the new key for someone who is no longer a
-   *      member.
-   *   3. Enqueues a user-scope envelope revocation job for THIS hub, which the
-   *      envelope revocation worker (apps/worker/lib/envelope-revocation-worker.ts) picks
-   *      up to strip that member's envelope copies from the hub's records.
-   *
-   * Scoping is the correctness question: a user may be a member of several
-   * hubs at once, so the job carries `hubId` and the wrap delete is filtered by
-   * it. Removal from one hub must never strip envelopes in another.
-   *
-   * **Ordering relative to hub-key rotation.** The two are independent and
-   * neither waits on the other. Rotation is client-driven — only an admin
-   * client can mint a new hub key and PUT the re-wraps, because the server
-   * never sees the key — and it protects *future* content. The envelope strip
-   * queued here protects content that already exists, and is the only half the
-   * server can guarantee. It is enqueued inside this transaction (the same
-   * reason the erasure cascade's enqueue is inside its own, RACE-10): a crash
-   * between the role removal and the enqueue would otherwise commit the
-   * removal while silently losing the revocation.
-   */
-  async removeHubRole(data: { pubkey: string; hubId: string }): Promise<{ volunteer: User }> {
-    return this.db.transaction(async (tx) => {
-      const rows = await tx
-        .select()
-        .from(users)
-        .where(eq(users.pubkey, data.pubkey))
-        .for('update')
-        .limit(1)
-      if (rows.length === 0) throw new ServiceError(404, 'User not found')
-
-      const vol = rowToUser(rows[0])
-      const priorRoles = vol.hubRoles ?? []
-      const hubRoles = priorRoles.filter(hr => hr.hubId !== data.hubId)
-
-      // Refuse before any write, including the revocation job below: a refused
-      // removal must leave no trace (#2126).
-      await assertHubsKeepAnAdmin(
-        tx,
-        data.pubkey,
-        adminStateOf(rows[0]),
-        adminStateOf({ ...rows[0], hubRoles }),
-        'remove this member from the hub',
-      )
-
-      const [row] = await tx
-        .update(users)
-        .set({ hubRoles, updatedAt: new Date() })
-        .where(eq(users.pubkey, data.pubkey))
-        .returning()
-
-      // Revoke the server-held hub-key wrap. `returning()` tells us whether one
-      // existed, which — together with the role we just dropped — is what
-      // distinguishes a real departure from a no-op DELETE on a non-member.
-      const revokedWraps = await tx
-        .delete(hubKeys)
-        .where(
-          and(eq(hubKeys.hubId, data.hubId), eq(hubKeys.recipientPubkey, data.pubkey)),
-        )
-        .returning({ recipientPubkey: hubKeys.recipientPubkey })
-
-      // The departed member may have kept the key the wrap held: the hub's key
-      // must be rotated, and with the wrap gone this flag is the only record of
-      // that (PROTOCOL.md §2.7 "Key Rotation").
-      if (revokedWraps.length > 0) await markHubKeyRotationDue(tx, [data.hubId])
-
-      const wasMember =
-        priorRoles.length !== hubRoles.length || revokedWraps.length > 0
-      if (!wasMember) return { volunteer: rowToUser(row) }
-
-      // Idempotent: DELETE /hubs/:hubId/members/:pubkey may be retried, and a
-      // second strip of the same (user, hub) would be pure duplicate work —
-      // one queued job strips every envelope the member holds in this hub at
-      // the moment it runs.
-      //
-      // A re-add before the queued job runs does NOT cancel it. Removal
-      // revoking historical access and re-adding not restoring it is the
-      // semantics either way — once the job has run, re-adding cannot bring the
-      // stripped envelopes back — so letting it run keeps the outcome
-      // independent of when the worker happens to wake up. An admin who
-      // re-adds a member re-shares what that member should see.
-      const pending = await tx
-        .select({ id: envelopeRevocationJobs.id })
-        .from(envelopeRevocationJobs)
-        .where(
-          and(
-            eq(envelopeRevocationJobs.scope, 'user'),
-            eq(envelopeRevocationJobs.userId, data.pubkey),
-            eq(envelopeRevocationJobs.hubId, data.hubId),
-            inArray(envelopeRevocationJobs.status, ['queued', 'running']),
-          ),
-        )
-        .limit(1)
-
-      if (pending.length === 0) {
-        await tx.insert(envelopeRevocationJobs).values({
-          scope: 'user',
-          userId: data.pubkey,
-          hubId: data.hubId,
-          status: 'queued',
-        })
-      }
-
-      return { volunteer: rowToUser(row) }
     })
   }
 
@@ -1048,6 +885,8 @@ export class IdentityService {
     roleIds: string[]
     /** The hub the redeemer joins, resolved by the caller (routes/invites.ts). */
     hubId: string
+    /** The inviter's verified head of `hubId`'s chain (#3133); the caller checked it is in the stored chain. */
+    anchor: { seq: number; hash: string }
     createdBy: string
   }): Promise<{ invite: InviteCode }> {
     const code = crypto.randomUUID()
@@ -1063,6 +902,8 @@ export class IdentityService {
       roleIds: data.roleIds,
       createdBy: data.createdBy,
       hubId: data.hubId,
+      anchorSeq: data.anchor.seq,
+      anchorHash: data.anchor.hash,
       createdAt: now,
       expiresAt,
     }).returning()
@@ -1126,26 +967,27 @@ export class IdentityService {
 
       if (!invite) throw new ServiceError(400, 'Invalid, expired, or already-used invite code')
 
-      // The roles the invite grants, verbatim. No `role-volunteer` fallback:
-      // an empty list means neither the inviter nor the hub's template named a
-      // role, and the member joins with none for the operator to assign.
+      // The bundles the invite chose, verbatim: the role_grants an admin device
+      // signs for the redeemer (#3133). No `role-volunteer` fallback.
       const grantedRoleIds = invite.roleIds
       const hubId = invite.hubId
       // An invite admits someone to a hub, and every invite is minted naming
       // one (#2194). A row without one predates that and can grant nothing: no
       // hub is guessed for it, and falling back to a global role would hand the
       // redeemer authority over every hub (#2153). Throwing rolls back the
-      // claim above.
+      // claim above. Nor can an invite without an anchor (#3133): the pending
+      // member verifies the hub chain against it.
       if (!hubId) {
         throw new ServiceError(409, 'This invite is not tied to a hub — ask for a new invite')
+      }
+      if (invite.anchorSeq === null || invite.anchorHash === null) {
+        throw new ServiceError(409, 'This invite carries no hub-chain anchor — ask for a new invite')
       }
       const admission = { hubId, roleIds: grantedRoleIds, invitedBy: invite.createdBy }
 
       // An already-registered pubkey is a person being invited into a SECOND
-      // hub, not an error. Merge the grant into their existing hubRoles rather
-      // than rejecting them for existing (the TODO this closes). Their global
-      // roles, name, phone and active flag are left alone: an invite admits
-      // someone to a hub, it does not re-provision or reactivate an identity.
+      // hub, not an error. Their identity is left alone: an invite admits
+      // someone to a hub, it does not re-provision or reactivate one.
       const existing = await tx
         .select()
         .from(users)
@@ -1153,45 +995,57 @@ export class IdentityService {
         .for('update')
         .limit(1)
 
+      let volunteer: ReturnType<typeof sanitizeUser>
       if (existing.length > 0) {
-        const current = rowToUser(existing[0])
-        const [row] = await tx
-          .update(users)
-          .set({
-            hubRoles: mergeHubRole(current.hubRoles ?? [], hubId, grantedRoleIds),
-            updatedAt: new Date(),
-          })
-          .where(eq(users.pubkey, data.pubkey))
-          .returning()
-        return { volunteer: sanitizeUser(rowToUser(row)), admission }
+        volunteer = sanitizeUser(rowToUser(existing[0]))
+      } else {
+        // Create the volunteer. The SELECT above is not a lock on a row that
+        // does not exist, so a concurrent redemption can still insert first: ON
+        // CONFLICT DO NOTHING + explicit 409 keeps that a 409 rather than an
+        // unhandled unique-key violation (500), and rolls back the claim.
+        const [volRow] = await tx.insert(users).values({
+          pubkey: data.pubkey,
+          displayName: invite.name,
+          phone: invite.phone,
+          // Global roles stay empty (#2153); the configured platform admin is
+          // the one exception — enforceAdminRoles keeps their super-admin role.
+          roles: this.enforceAdminRoles(data.pubkey, []),
+          // No hub_roles: membership is the chain's, written from state_after
+          // when an admin device signs the role grants (#3133).
+          hubRoles: [],
+          encryptedSecretKey: '',
+          transcriptionEnabled: true,
+          spokenLanguages: ['en'],
+          uiLanguage: 'en',
+          profileCompleted: false,
+          onBreak: false,
+          callPreference: 'phone',
+        }).onConflictDoNothing({ target: users.pubkey }).returning()
+        if (!volRow) throw new ServiceError(409, 'A user with this key already exists')
+        volunteer = sanitizeUser(rowToUser(volRow))
       }
 
-      // Create volunteer. The SELECT above is not a lock on a row that does
-      // not exist, so a concurrent redemption can still insert first: ON
-      // CONFLICT DO NOTHING + explicit 409 keeps that a 409 rather than an
-      // unhandled unique-key violation (500), and rolls back the claim.
-      const [volRow] = await tx.insert(users).values({
+      // A pending member: no chain-derived permission until an admin device
+      // signs a role_grant per invited bundle (the admin-client job, #3133).
+      await tx.insert(hubPendingMembers).values({
+        hubId,
         pubkey: data.pubkey,
-        displayName: invite.name,
-        phone: invite.phone,
-        // Global roles stay empty: the grant is a membership of `hubId`, held in
-        // `hubRoles` only (#2153). The configured platform admin is the one
-        // exception — enforceAdminRoles keeps their super-admin role.
-        roles: this.enforceAdminRoles(data.pubkey, []),
-        // Hub membership — what makes the redeemer visible to the operator.
-        hubRoles: [{ hubId, roleIds: grantedRoleIds }],
-        encryptedSecretKey: '',
-        transcriptionEnabled: true,
-        spokenLanguages: ['en'],
-        uiLanguage: 'en',
-        profileCompleted: false,
-        onBreak: false,
-        callPreference: 'phone',
-      }).onConflictDoNothing({ target: users.pubkey }).returning()
+        bundles: grantedRoleIds,
+        invitedBy: invite.createdBy,
+        anchorSeq: invite.anchorSeq,
+        anchorHash: invite.anchorHash,
+      }).onConflictDoUpdate({
+        target: [hubPendingMembers.hubId, hubPendingMembers.pubkey],
+        // Re-invited while still pending: every bundle either invite chose.
+        set: {
+          bundles: sql`ARRAY(SELECT DISTINCT b FROM unnest(${hubPendingMembers.bundles} || ARRAY[${sql.join(grantedRoleIds.map(r => sql`${r}`), sql`, `)}]::text[]) AS b ORDER BY b)`,
+          invitedBy: invite.createdBy,
+          anchorSeq: invite.anchorSeq,
+          anchorHash: invite.anchorHash,
+        },
+      })
 
-      if (!volRow) throw new ServiceError(409, 'A user with this key already exists')
-
-      return { volunteer: sanitizeUser(rowToUser(volRow)), admission }
+      return { volunteer, admission }
     })
   }
 
@@ -2642,6 +2496,89 @@ export class IdentityService {
   async testSkipAdminSeed(): Promise<void> {
     await this.db.transaction(async (tx) => {
       await clearTables(tx, [devices, webauthnCredentials, webauthnChallenges, sessions, users, deviceKeyClaims])
+    })
+  }
+}
+
+/**
+ * Revoke the access a hub membership gave `pubkey`, inside the transaction
+ * that appended the chain link after which the chain no longer lists them
+ * (#1601; since #3133 a departure is only ever a signed `role_revoke`).
+ *
+ * The chain dropping the member revokes nothing cryptographically: they keep
+ * an HPKE envelope copy on every note, note reply and message they could
+ * read, plus the server-held wrap of the hub key. So, atomically with the
+ * link (whose `hub_roles` cache write already dropped the hub's roles):
+ *
+ *   1. Deletes the server-held hub-key wrap for THIS hub. Left behind, it
+ *      keeps the departed member on the hub's key-recipient roster —
+ *      `getHubKeyEnvelopes` still serves it, the erasure cascade still reads
+ *      `hub_keys` as the list of hubs a user belongs to, and the next admin
+ *      rotation would re-wrap the new key for someone who is no longer a
+ *      member.
+ *   2. Enqueues a user-scope envelope revocation job for THIS hub, which the
+ *      envelope revocation worker (apps/worker/lib/envelope-revocation-worker.ts) picks
+ *      up to strip that member's envelope copies from the hub's records.
+ *
+ * Scoping is the correctness question: a user may be a member of several
+ * hubs at once, so the job carries `hubId` and the wrap delete is filtered by
+ * it. Removal from one hub must never strip envelopes in another.
+ *
+ * **Ordering relative to hub-key rotation.** The two are independent and
+ * neither waits on the other. Rotation is client-driven — only an admin
+ * client can mint a new hub key and PUT the re-wraps, because the server
+ * never sees the key — and it protects *future* content. The envelope strip
+ * queued here protects content that already exists, and is the only half the
+ * server can guarantee. It is enqueued inside this transaction (the same
+ * reason the erasure cascade's enqueue is inside its own, RACE-10): a crash
+ * between the role removal and the enqueue would otherwise commit the
+ * removal while silently losing the revocation.
+ */
+export async function revokeHubDepartureInTx(tx: Tx, hubId: string, pubkey: string): Promise<void> {
+  // Revoke the server-held hub-key wrap. `returning()` tells us whether one
+  // existed: only then can the departed member have held the hub key.
+  const revokedWraps = await tx
+    .delete(hubKeys)
+    .where(
+      and(eq(hubKeys.hubId, hubId), eq(hubKeys.recipientPubkey, pubkey)),
+    )
+    .returning({ recipientPubkey: hubKeys.recipientPubkey })
+
+  // The departed member may have kept the key the wrap held: the hub's key
+  // must be rotated, and with the wrap gone this flag is the only record of
+  // that (PROTOCOL.md §2.7 "Key Rotation").
+  if (revokedWraps.length > 0) await markHubKeyRotationDue(tx, [hubId])
+
+  // Idempotent: a member may leave, rejoin and leave again before the worker
+  // runs, and a second strip of the same (user, hub) would be pure duplicate work —
+  // one queued job strips every envelope the member holds in this hub at
+  // the moment it runs.
+  //
+  // A re-add before the queued job runs does NOT cancel it. Removal
+  // revoking historical access and re-adding not restoring it is the
+  // semantics either way — once the job has run, re-adding cannot bring the
+  // stripped envelopes back — so letting it run keeps the outcome
+  // independent of when the worker happens to wake up. An admin who
+  // re-adds a member re-shares what that member should see.
+  const pending = await tx
+    .select({ id: envelopeRevocationJobs.id })
+    .from(envelopeRevocationJobs)
+    .where(
+      and(
+        eq(envelopeRevocationJobs.scope, 'user'),
+        eq(envelopeRevocationJobs.userId, pubkey),
+        eq(envelopeRevocationJobs.hubId, hubId),
+        inArray(envelopeRevocationJobs.status, ['queued', 'running']),
+      ),
+    )
+    .limit(1)
+
+  if (pending.length === 0) {
+    await tx.insert(envelopeRevocationJobs).values({
+      scope: 'user',
+      userId: pubkey,
+      hubId: hubId,
+      status: 'queued',
     })
   }
 }

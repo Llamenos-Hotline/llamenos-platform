@@ -199,52 +199,6 @@ describe('hubs route validation', () => {
   // -----------------------------------------------------------------------
   // POST /hubs/:hubId/members (add member)
   // -----------------------------------------------------------------------
-  describe('POST /hubs/:hubId/members', () => {
-    it('rejects empty body', async () => {
-      const app = createApp()
-      const res = await sendJSON(app, '/hubs/hub-1/members', {})
-      expect(res.status).toBe(400)
-    })
-
-    it('rejects invalid pubkey', async () => {
-      const app = createApp()
-      const res = await sendJSON(app, '/hubs/hub-1/members', {
-        pubkey: 'invalid',
-        roleIds: ['role-1'],
-      })
-      expect(res.status).toBe(400)
-    })
-
-    it('rejects empty roleIds array', async () => {
-      const app = createApp()
-      const res = await sendJSON(app, '/hubs/hub-1/members', {
-        pubkey: VALID_PUBKEY,
-        roleIds: [],
-      })
-      expect(res.status).toBe(400)
-    })
-
-    it('rejects missing roleIds', async () => {
-      const app = createApp()
-      const res = await sendJSON(app, '/hubs/hub-1/members', {
-        pubkey: VALID_PUBKEY,
-      })
-      expect(res.status).toBe(400)
-    })
-
-    it('accepts valid member addition', async () => {
-      const app = createApp()
-      const res = await sendJSON(app, '/hubs/hub-1/members', {
-        pubkey: VALID_PUBKEY_2,
-        roleIds: ['role-volunteer'],
-      })
-      expect(res.status).not.toBe(400)
-    })
-  })
-
-  // -----------------------------------------------------------------------
-  // PUT /hubs/:hubId/key (distribute hub key envelopes)
-  // -----------------------------------------------------------------------
   describe('PUT /hubs/:hubId/key', () => {
     it('rejects empty body', async () => {
       const app = createApp()

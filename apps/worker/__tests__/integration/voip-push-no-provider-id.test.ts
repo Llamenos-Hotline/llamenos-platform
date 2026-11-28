@@ -48,6 +48,7 @@ import { initConnectionManager, type ConnectionState } from '../../lib/ws-manage
 import callsRoutes from '../../routes/calls'
 import type { AppEnv, Env } from '../../types'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
 
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
 
@@ -215,9 +216,9 @@ async function createHub(): Promise<string> {
 async function createReachableVolunteer(hubId: string): Promise<string> {
   const pubkey = `${(++counter).toString(16).padStart(2, '0')}`.repeat(32)
   await services.identity.createUser({
-    pubkey, name: 'Volunteer', phone: '+10000000000', roleIds: ['role-volunteer'],
-    encryptedSecretKey: 'not-used-here', hubId,
+    pubkey, name: 'Volunteer', phone: '+10000000000', encryptedSecretKey: 'not-used-here',
   })
+  await devFixtureSetHubRoles(db, { pubkey, hubId, roleIds: ['role-volunteer'] })
   await services.identity.updateUser(pubkey, { callPreference: 'browser' } as never, true)
   await services.identity.registerVoipToken(pubkey, { platform: 'ios', voipToken: IOS_VOIP_TOKEN })
   await services.identity.registerVoipToken(pubkey, { platform: 'android', voipToken: NTFY_ENDPOINT })

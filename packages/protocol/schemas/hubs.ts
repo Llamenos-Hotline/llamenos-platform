@@ -241,11 +241,6 @@ export const updateHubBodySchema = z.object({
 })
 export type UpdateHubBody = z.input<typeof updateHubBodySchema>
 
-export const addHubMemberBodySchema = z.object({
-  pubkey: pubkeySchema,
-  roleIds: z.array(z.string()).min(1, 'At least one role required'),
-})
-
 /**
  * Replace a hub's key envelopes. `expectedGeneration` is required: it is the
  * generation the writer read (from `GET /key/recipients`), and the write is
