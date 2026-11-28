@@ -58,7 +58,7 @@ import {
   type Role,
 } from '@shared/permissions'
 import { getCircuitBreaker } from '../lib/circuit-breaker'
-import { adminStateOf, assertHubsKeepAnAdmin, mergeHubRole, replaceHubRole } from '../lib/hub-admin'
+import { adminStateOf, assertHubsKeepAnAdmin } from '../lib/hub-admin'
 
 const log = createLogger('services.identity')
 

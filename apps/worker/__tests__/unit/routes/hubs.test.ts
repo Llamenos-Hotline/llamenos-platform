@@ -5,9 +5,7 @@ import type { AppEnv } from '@worker/types'
 import hubRoutes from '@worker/routes/hubs'
 import { HubNotFoundError, ServiceError } from '@worker/services/service-error'
 import { SealedRecordingDeleteError } from '@worker/services/call-recordings'
-import { DEFAULT_ROLES } from '@shared/permissions'
 
-const VOLUNTEER_PERMISSIONS = DEFAULT_ROLES.find(r => r.id === 'role-volunteer')!.permissions
 
 // ---------------------------------------------------------------------------
 // Helpers

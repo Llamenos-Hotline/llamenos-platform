@@ -3,7 +3,7 @@
  * Targets: deleteUser, hub roles, invites CRUD, redeemInvite, sessions, WebAuthn credentials/challenges/settings,
  * devices (register/list/delete/cleanup/voip), createProvisionRoom.
  */
-import { describe, it, expect, vi, type Mock } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { IdentityService } from '@worker/services/identity'
 import { createMockDb } from './mock-db'
 
