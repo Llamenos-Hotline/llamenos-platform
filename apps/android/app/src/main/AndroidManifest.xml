@@ -83,6 +83,16 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="llamenos" android:host="hub" />
             </intent-filter>
+            <!-- Invite onboarding: llamenos://hub-invite?code=<uuid>. The target of the invite
+                 page's "Open in app" button (apps/worker/routes/invite-page.ts). It only fills
+                 the login screen's invite field; the code is validated against the hub when the
+                 person continues. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="llamenos" android:host="hub-invite" />
+            </intent-filter>
         </activity>
 
         <receiver

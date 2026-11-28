@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
          * - `llamenos://settings`
          * - `llamenos://admin`
          * - `llamenos://incidents`
+         * - `llamenos://hub-invite?code=<uuid>` (invite onboarding)
          */
         fun parseDeepLink(uri: Uri): DeepLinkDestination? {
             if (uri.scheme != "llamenos") return null
@@ -169,6 +170,7 @@ class MainActivity : ComponentActivity() {
                 "settings" -> DeepLinkDestination.Settings
                 "admin" -> DeepLinkDestination.Admin
                 "incidents" -> DeepLinkDestination.Incidents
+                "hub-invite" -> DeepLinkDestination.HubInvite(uri.toString())
                 else -> null
             }
         }

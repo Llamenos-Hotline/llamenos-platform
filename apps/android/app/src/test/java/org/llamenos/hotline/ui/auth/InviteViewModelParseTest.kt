@@ -63,4 +63,26 @@ class InviteViewModelParseTest {
         assertNull(InviteViewModel.parseInvite(""))
         assertNull(InviteViewModel.parseInvite("   "))
     }
+
+    @Test
+    fun `hub-invite deep link parses with the code and no hub`() {
+        assertEquals(
+            InviteViewModel.ParsedInvite(code, hubUrl = null),
+            InviteViewModel.parseInvite("llamenos://hub-invite?code=$code"),
+        )
+    }
+
+    @Test
+    fun `hub-invite deep link with the older token parameter parses`() {
+        assertEquals(
+            InviteViewModel.ParsedInvite(code, hubUrl = null),
+            InviteViewModel.parseInvite("llamenos://hub-invite?token=$code"),
+        )
+    }
+
+    @Test
+    fun `hub-invite deep link without a well-formed code is not an invite`() {
+        assertNull(InviteViewModel.parseInvite("llamenos://hub-invite"))
+        assertNull(InviteViewModel.parseInvite("llamenos://hub-invite?code=invalidcode123"))
+    }
 }

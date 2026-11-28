@@ -21,6 +21,7 @@ object DeepLinkValidator {
         "oauth",  // OAuth provider callbacks: llamenos://oauth/callback
         "call",   // Call handling: llamenos://call/answer
         "hub",    // Hub switching (user-initiated only): llamenos://hub/switch
+        "hub-invite", // Invite onboarding, from the invite page's "Open in app": llamenos://hub-invite?code=
     )
 
     /** Sensitive hosts that require user confirmation before acting. */
