@@ -297,6 +297,9 @@ async function createRoleAccount(
   // From here, the admin client's grant for this invitee — whether its
   // once-a-minute run or the run on unlock below signs it.
   const admitted = chainAppended(adminPage, 'role_grant')
+  // Awaited below; marked handled so a failure before then reports itself, not
+  // this wait being cut short when the context closes.
+  admitted.catch(() => {})
 
   // Dismiss invite link card
   const dismissBtn = adminPage.getByTestId('dismiss-invite')
