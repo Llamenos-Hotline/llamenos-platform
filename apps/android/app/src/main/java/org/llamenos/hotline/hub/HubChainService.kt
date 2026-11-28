@@ -31,7 +31,9 @@ import org.llamenos.hotline.crypto.CryptoException
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeyValueStore
 import org.llamenos.protocol.ChainHead
+import org.llamenos.protocol.HubChainState
 import org.llamenos.protocol.HubChainVerified
+import org.llamenos.protocol.InviteAnchor
 import org.llamenos.protocol.HubFoundingResponse
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -54,12 +56,20 @@ import javax.inject.Singleton
  *
  * Nothing here canonicalises, hashes or checks a link — every such step is the crate's.
  */
+/**
+ * The anchor an invite into a hub carries (#3133, wire spec §5.7). The narrow
+ * seam the invite screen needs, so it is testable without the native crate.
+ */
+fun interface InviteAnchorSource {
+    suspend fun inviteAnchor(hubId: String, bundleIds: List<String>): InviteAnchor
+}
+
 @Singleton
 class HubChainService @Inject constructor(
     private val apiService: ApiService,
     private val cryptoService: CryptoService,
     private val keyValueStore: KeyValueStore,
-) {
+) : InviteAnchorSource {
     sealed interface Status {
         data class Verified(
             val seq: Int,
@@ -272,7 +282,7 @@ class HubChainService @Inject constructor(
      * re-verifies, re-decides and re-signs. Every role write takes this path; the
      * server has no unsigned role write (#3133).
      */
-    suspend fun appendIntents(hubId: String, intents: (HubChainVerified) -> List<JsonObject>): HubChainVerified {
+    suspend fun appendIntents(hubId: String, intents: suspend (HubChainVerified) -> List<JsonObject>): HubChainVerified {
         val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
         return serialised(hubId) {
             var result: HubChainVerified? = null
@@ -302,6 +312,74 @@ class HubChainService @Inject constructor(
             }
             result ?: throw WriteRefusedException(hubId, Status.None)
         }
+    }
+
+    // ── Role writes (#3133): every one a signed link, built in the crate ──
+
+    /** The permission ids the chain evaluates, from the crate — never restated here. */
+    @Serializable
+    data class Vocabulary(val roleManagement: String, val readerPurposes: Map<String, List<String>>)
+
+    suspend fun vocabulary(): Vocabulary = json.decodeFromString(crate(buildJsonObject { put("op", "vocabulary") }))
+
+    suspend fun managesRoles(state: HubChainState, user: String): Boolean {
+        val held = permissionsOf(user, state) ?: return false
+        return "*" in held || vocabulary().roleManagement in held
+    }
+
+    class BundleNotGrantableException(bundle: String) : IllegalStateException("Bundle $bundle cannot be granted in this hub")
+    class BeyondSignerException(bundle: String, permissions: List<String>) :
+        IllegalStateException("Bundle $bundle would grant permissions this device does not hold: ${permissions.joinToString()}")
+
+    /**
+     * Policy intents defining whichever of [bundleIds] the chain lacks. The server
+     * names each set but this device signs it, so no bundle may declare a
+     * permission the signer does not hold.
+     */
+    private suspend fun missingBundlePolicies(hubId: String, signer: String, state: HubChainState, bundleIds: List<String>): List<JsonObject> {
+        val defined = state.bundles.map { it.bundle }.toSet()
+        val missing = bundleIds.toSet().filter { it !in defined }.sorted()
+        if (missing.isEmpty()) return emptyList()
+        val catalog = apiService.request<HubFoundingResponse>("GET", apiService.hubPath(hubId, "/api/bundles"))
+        val own = permissionsOf(signer, state)
+        return missing.map { bundle ->
+            val def = catalog.bundles.firstOrNull { it.bundle == bundle } ?: throw BundleNotGrantableException(bundle)
+            val beyond = when {
+                own == null -> def.permissions
+                "*" in own -> emptyList()
+                else -> def.permissions.filter { it !in own }
+            }
+            if (beyond.isNotEmpty()) throw BeyondSignerException(bundle, beyond)
+            buildJsonObject {
+                put("type", "bundlePolicy")
+                put("bundle", bundle)
+                put("permissions", JsonArray(def.permissions.map(::JsonPrimitive)))
+            }
+        }
+    }
+
+    /** Make [user] hold exactly [bundleIds] in [hubId]; `emptyList()` removes them. */
+    suspend fun setMemberBundles(hubId: String, user: String, bundleIds: List<String>): HubChainVerified {
+        val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
+        return appendIntents(hubId) { verified ->
+            val held = verified.state.members.firstOrNull { it.user == user }?.bundles?.toSet() ?: emptySet()
+            val wanted = bundleIds.toSet()
+            missingBundlePolicies(hubId, signer, verified.state, bundleIds) +
+                (wanted - held).sorted().map { b -> buildJsonObject { put("type", "roleGrant"); put("user", user); put("bundle", b) } } +
+                (held - wanted).sorted().map { b -> buildJsonObject { put("type", "roleRevoke"); put("user", user); put("bundle", b) } }
+        }
+    }
+
+    /** The anchor an invite into [hubId] carries (§5.7): this device's verified head after defining its bundles. */
+    override suspend fun inviteAnchor(hubId: String, bundleIds: List<String>): InviteAnchor {
+        val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
+        val verified = appendIntents(hubId) { v -> missingBundlePolicies(hubId, signer, v.state, bundleIds) }
+        return InviteAnchor(hash = verified.head.hash, hub = hubId, seq = verified.head.seq)
+    }
+
+    /** Take an invite link's anchor as this device's trusted anchor for its hub (§5.7). */
+    suspend fun trustInviteAnchor(anchor: InviteAnchor) {
+        serialised(anchor.hub) { advanceAnchor(anchor.hub, ChainHead(hash = anchor.hash, seq = anchor.seq)) }
     }
 
     // ── Founding (new-hub genesis, §5.6) ──
@@ -340,6 +418,12 @@ class HubChainService @Inject constructor(
     }
 
     companion object {
+        /** What the verified [state] grants [user]: `["*"]` for the founder in the bootstrap, null when unlisted. */
+        fun permissionsOf(user: String, state: HubChainState): List<String>? {
+            if (state.bootstrap == 1 && state.founder == user) return listOf("*")
+            return state.members.firstOrNull { it.user == user }?.permissions
+        }
+
         private const val KEY_ANCHORS = "hub-chain-anchors"
         private const val VERIFIED_TTL_MS = 5 * 60 * 1000L
         private const val APPEND_ATTEMPTS = 3

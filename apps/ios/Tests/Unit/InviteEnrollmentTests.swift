@@ -182,6 +182,16 @@ final class InviteEnrollmentTests: XCTestCase {
         InviteStubURLProtocol.reset { _ in .status(200, json) }
     }
 
+    func testParsesTheInviteAnchorTheLinkCarries() {
+        let hash = String(repeating: "c", count: 64)
+        let parsed = InviteCodeParser.parse("https://hub.example.org/onboarding?code=\(code)&anchor=hub-1.7.\(hash)")
+        XCTAssertEqual(parsed?.anchor, InviteAnchor(hash: hash, hub: "hub-1", seq: 7))
+        XCTAssertEqual(InviteCodeParser.parse("llamenos://hub-invite?code=\(code)&anchor=hub-1.7.\(hash)")?.anchor?.seq, 7)
+        for bad in ["hub-1.7", "Hub.7.\(hash)", "hub-1.0.\(hash)", "hub-1.7.\(hash.uppercased())"] {
+            XCTAssertNil(InviteCodeParser.parse("https://hub.example.org/onboarding?code=\(code)&anchor=\(bad)")?.anchor, bad)
+        }
+    }
+
     // MARK: - Validate
 
     func testNoInviteEnteredSendsNothingAndIsNotAnError() async {
@@ -274,7 +284,7 @@ final class InviteEnrollmentTests: XCTestCase {
         enrollment.input = code
         _ = await enrollment.validate()
         try unlock()
-        InviteStubURLProtocol.reset { _ in .status(200, #"{"volunteer":{"pubkey":"x"}}"#) }
+        InviteStubURLProtocol.reset { _ in .status(200, #"{"ok":true,"hubId":"hub-1","pending":true}"#) }
 
         let redeemed = await enrollment.redeem()
 
@@ -305,7 +315,7 @@ final class InviteEnrollmentTests: XCTestCase {
         XCTAssertEqual(enrollment.redeemError, localized("enroll_error_rate_limited"))
         XCTAssertTrue(enrollment.hasPendingInvite)
 
-        InviteStubURLProtocol.reset { _ in .status(200, "{}") }
+        InviteStubURLProtocol.reset { _ in .status(200, #"{"ok":true,"hubId":"hub-1","pending":true}"#) }
         let second = await enrollment.redeem()
         XCTAssertTrue(second)
         XCTAssertNil(enrollment.redeemError)

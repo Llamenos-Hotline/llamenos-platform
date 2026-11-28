@@ -1856,6 +1856,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, Crypto
 /// | `approvalMessage` | `{approval, holderDevice}` | `{message}` (hex) |
 /// | `build` | [`LinkIntentRequest`] | [`UnsignedHubLink`] (for hosts whose key is outside a crate session) |
 /// | `usersNamed` | `{links}` | `{users}`: every user whose chain a verifier of `links` needs (each signer, each recovery holder), sorted |
+/// | `vocabulary` | `{}` | `{roleManagement, readerPurposes}`: the permission ids the chain evaluates, so no host restates them |
 pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
     Ok(match op {
         "verify" => serde_json::to_value(verify_hub_chain(&parse(request, op)?)?)?,
@@ -1887,6 +1888,10 @@ pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
             )?)?
         }
         "build" => serde_json::to_value(build_intent(&parse(request, op)?)?)?,
+        "vocabulary" => serde_json::json!({
+            "roleManagement": VOCABULARY.role_management,
+            "readerPurposes": VOCABULARY.reader_purposes,
+        }),
         "usersNamed" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -2221,6 +2226,12 @@ pub(crate) mod tests {
         assert_eq!(verified["head"]["seq"], 2);
         let own = call("verifySigchain", serde_json::json!({"links": [served]})).unwrap();
         assert_eq!(own["headSeq"], 1);
+        let vocab = call("vocabulary", serde_json::json!({})).unwrap();
+        assert_eq!(vocab["roleManagement"], ROLE_MANAGEMENT);
+        assert_eq!(
+            vocab["readerPurposes"]["admin"],
+            serde_json::json!(["notes:read-all", "settings:manage"])
+        );
         // `usersNamed` names each signer once.
         let named = call("usersNamed", serde_json::json!({"links": [g.link, p.link]})).unwrap();
         assert_eq!(named["users"], serde_json::json!([a]));

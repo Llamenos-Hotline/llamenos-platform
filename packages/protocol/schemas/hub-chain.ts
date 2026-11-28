@@ -312,4 +312,5 @@ export interface HubChainOps {
   approvalMessage: { request: { approval: UnsignedRecoveryApproval; holderDevice: string }; answer: { message: string } }
   build: { request: LinkIntentRequest; answer: UnsignedHubLink }
   usersNamed: { request: { links: HubChainLink[] }; answer: { users: string[] } }
+  vocabulary: { request: Record<string, never>; answer: { roleManagement: string; readerPurposes: Record<string, string[]> } }
 }

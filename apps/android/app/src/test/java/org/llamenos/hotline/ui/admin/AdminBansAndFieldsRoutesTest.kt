@@ -26,6 +26,8 @@ import org.llamenos.hotline.MountedRoutes.Companion.json
 import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
 import org.llamenos.hotline.model.id
+import org.llamenos.hotline.hub.InviteAnchorSource
+import org.llamenos.protocol.InviteAnchor
 
 /**
  * The ban list and the custom-field editor (#1149, #1730), against a real
@@ -124,7 +126,7 @@ class AdminBansAndFieldsRoutesTest {
         server.shutdown()
     }
 
-    private fun viewModel() = AdminViewModel(server.apiService, SavedStateHandle(), CryptoService())
+    private fun viewModel() = AdminViewModel(server.apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS)
 
     // ── Ban list ─────────────────────────────────────────────────────────────
 
@@ -216,3 +218,6 @@ class AdminBansAndFieldsRoutesTest {
             assertEquals(listOf("age"), vm.uiState.value.customFields.map { it.name })
         }
 }
+
+/** The invite anchor the view model asks for (#3133): the crate is not loaded on the JVM. */
+private val TEST_INVITE_ANCHORS = InviteAnchorSource { hubId, _ -> InviteAnchor(hash = "c".repeat(64), hub = hubId, seq = 1) }

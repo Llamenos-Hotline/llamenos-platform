@@ -57,6 +57,7 @@ import org.llamenos.protocol.SearchBansEvaluateResponse
 import org.llamenos.protocol.SearchBansResponse
 import org.llamenos.protocol.SearchBansResponseBan
 import org.llamenos.hotline.crypto.CryptoService
+import org.llamenos.hotline.hub.InviteAnchorSource
 import org.llamenos.hotline.model.Member
 import org.llamenos.hotline.model.MemberDirectory
 import javax.inject.Inject
@@ -310,6 +311,7 @@ class AdminViewModel @Inject constructor(
     private val apiService: ApiService,
     savedStateHandle: SavedStateHandle,
     private val cryptoService: CryptoService,
+    private val inviteAnchors: InviteAnchorSource,
 ) : ViewModel() {
 
     companion object {
@@ -592,10 +594,14 @@ class AdminViewModel @Inject constructor(
                 // not hub-scoped — omitting it is a 400 once the server has
                 // several active hubs (the admin's membership does not imply
                 // one), so send the hub being browsed as the desktop does.
+                // ...and it carries this device's verified anchor for the hub, after
+                // the invite's bundles are defined on the chain (#3133, wire spec §5.7).
+                val hubId = apiService.activeHubIdOrNull() ?: error("No hub selected")
                 val request = CreateInviteBody(
+                    anchor = inviteAnchors.inviteAnchor(hubId, roleIds),
                     name = name,
                     phone = phone,
-                    hubID = apiService.activeHubIdOrNull(),
+                    hubID = hubId,
                     roleIDS = roleIds,
                 )
                 val response = apiService.request<CreateInviteResponse>(

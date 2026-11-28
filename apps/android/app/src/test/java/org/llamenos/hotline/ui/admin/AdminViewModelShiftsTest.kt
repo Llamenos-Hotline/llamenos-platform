@@ -32,6 +32,8 @@ import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.ActiveHubState
 import java.util.Collections
+import org.llamenos.hotline.hub.InviteAnchorSource
+import org.llamenos.protocol.InviteAnchor
 
 /**
  * AdminViewModel's shift CRUD and audit log calls, against a real [ApiService] and a
@@ -130,7 +132,7 @@ class AdminViewModelShiftsTest {
             it.client = OkHttpClient()
             it.ioDispatcher = UnconfinedTestDispatcher()
         }
-        return AdminViewModel(apiService, SavedStateHandle(), CryptoService())
+        return AdminViewModel(apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS)
     }
 
     private fun seen() = requests.map { "${it.method} ${it.path}" }
@@ -262,3 +264,6 @@ class AdminViewModelShiftsTest {
             )
         }
 }
+
+/** The invite anchor the view model asks for (#3133): the crate is not loaded on the JVM. */
+private val TEST_INVITE_ANCHORS = InviteAnchorSource { hubId, _ -> InviteAnchor(hash = "c".repeat(64), hub = hubId, seq = 1) }

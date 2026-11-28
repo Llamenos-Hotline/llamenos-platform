@@ -8,7 +8,14 @@ struct ParsedInvite: Equatable {
     let code: String
     /// The hub the link came from (its http(s) origin), when the input was a link.
     let hubURL: String?
+    /// The inviter's verified hub-chain head the link carries (#3133, wire spec §5.7):
+    /// the trusted anchor this device verifies the hub's chain against. `nil` for a
+    /// bare code, which verifies on first use.
+    var anchor: InviteAnchor? = nil
 }
+
+/// Two anchors are the same anchor when hub, seq and hash agree.
+extension InviteAnchor: Equatable {}
 
 // MARK: - InviteCodeParser
 
@@ -33,16 +40,29 @@ enum InviteCodeParser {
                   let host = components.host
             else { return nil }
             let port = components.port.map { ":\($0)" } ?? ""
-            return ParsedInvite(code: code, hubURL: "\(scheme)://\(host)\(port)")
+            return ParsedInvite(code: code, hubURL: "\(scheme)://\(host)\(port)", anchor: anchor(items))
         case "llamenos":
             guard components.host == "hub-invite",
                   let value = items.first(where: { $0.name == "token" || $0.name == "code" })?.value,
                   let code = asInviteCode(value)
             else { return nil }
-            return ParsedInvite(code: code, hubURL: nil)
+            return ParsedInvite(code: code, hubURL: nil, anchor: anchor(items))
         default:
             return nil
         }
+    }
+
+    /// `anchor=<hub>.<seq>.<hash>` — the shape all three clients write and read.
+    private static func anchor(_ items: [URLQueryItem]) -> InviteAnchor? {
+        guard let raw = items.first(where: { $0.name == "anchor" })?.value else { return nil }
+        let parts = raw.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3,
+              parts[0].range(of: #"^[0-9a-z][0-9a-z-]{0,63}$"#, options: .regularExpression) != nil,
+              parts[1].range(of: #"^[1-9][0-9]{0,15}$"#, options: .regularExpression) != nil,
+              let seq = Int(parts[1]),
+              parts[2].range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil
+        else { return nil }
+        return InviteAnchor(hash: parts[2], hub: parts[0], seq: seq)
     }
 
     private static func asInviteCode(_ value: String) -> String? {
@@ -75,6 +95,8 @@ final class InviteEnrollmentService {
 
     /// The validated invite waiting to be redeemed, nil when there is none.
     private(set) var code: String?
+    /// The anchor the validated invite's link carried, if it was a link (#3133).
+    private(set) var anchor: InviteAnchor?
 
     /// Whether a redemption request is in flight.
     private(set) var isRedeeming = false
@@ -101,6 +123,7 @@ final class InviteEnrollmentService {
     /// localized message when the input cannot be redeemed, nil when it can.
     func validate() async -> String? {
         code = nil
+        anchor = nil
         redeemError = nil
         outcomeUnknown = false
 
@@ -116,6 +139,7 @@ final class InviteEnrollmentService {
             )
             if result.valid {
                 code = parsed.code
+                anchor = parsed.anchor
                 return nil
             }
             switch result.error {
@@ -155,9 +179,16 @@ final class InviteEnrollmentService {
                 timestamp: Double(token.timestamp),
                 token: token.token
             )
-            let _: EmptyResponse = try await apiService.publicRequest(
+            let redeemed: RedeemInviteResponse = try await apiService.publicRequest(
                 method: "POST", path: Self.redeemPath, wireBody: body
             )
+            // A pending member now (#3133). The link's anchor becomes this device's
+            // trusted anchor for its hub; one naming another hub than the one the
+            // server admitted this device to is refused, never downgraded to first use.
+            if let anchor {
+                guard anchor.hub == redeemed.hubID else { throw HubChainService.AnchorFork(description: "invite anchor names another hub") }
+                try await apiService.hubChain?.trustInviteAnchor(anchor)
+            }
             finish()
             return true
         } catch {
@@ -196,6 +227,7 @@ final class InviteEnrollmentService {
     func reset() {
         input = ""
         code = nil
+        anchor = nil
         isRedeeming = false
         redeemError = nil
         outcomeUnknown = false
