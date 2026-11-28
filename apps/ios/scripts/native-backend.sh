@@ -484,6 +484,12 @@ cmd_start() {
         -d '{"name":"native-backend-warmup"}' >/dev/null \
         || { cat "$SERVER_LOG" >&2; die "warm-up hub creation failed"; }
       log "Warm-up hub created in $((SECONDS - started))s"
+      # The UI suite founds every class hub as the test admin, with a signed genesis
+      # that names the admin's user-chain head (#3133), and the crate refuses a genesis
+      # whose signer has no user chain — which neither the runner nor the app can make
+      # from a raw seed. Give the admin its chain through the real API, once.
+      (cd "$ROOT" && bun tests/tools/ensure-test-admin-identity.ts "http://127.0.0.1:$PORT") \
+        || { cat "$SERVER_LOG" >&2; die "giving the test admin its user sigchain failed"; }
       return 0
     fi
     if ! kill -0 "$pid" 2>/dev/null; then

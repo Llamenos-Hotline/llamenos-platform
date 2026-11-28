@@ -79,67 +79,21 @@ class BaseUITest: XCTestCase {
 
     // MARK: - Hub Creation (Class-Level)
 
-    /// Create a fresh isolated hub for this test class.
-    /// Called once per class in `class func setUp()` — not per test method.
+    /// Found a fresh isolated hub for this test class, as the test admin's device founds one
+    /// (`TestAdminHubChain.foundHub`: a signed genesis on `POST /api/hubs` — the route an
+    /// operator uses, never a dev route — then the hub's bundle policies, #2963/#3133).
+    /// Called once per class in `class func setUp()` — not per test method. Answers "" when
+    /// founding fails, which fails every connected test in the class with the reason printed
+    /// here: setup runs outside a test, so it cannot assert.
     private class func createClassHub() -> String {
-        let hubURL = BaseUITest.hubURLFromEnvironment
         let className = String(describing: self)
         let hubName = "ios-\(className)-\(Int(Date().timeIntervalSince1970 * 1000))"
-        // POST /api/hubs — the route an operator uses — not /api/test-create-hub.
-        // `devGuard` (apps/worker/app.ts) answers 404 for every /api/test-* outside
-        // a development server, so the dev route tied this entire suite to a dev
-        // box. The admin seed TestAdminAPI already holds carries
-        // role-super-admin (permissions: ['*']), and POST /api/hubs assigns the
-        // creator hub membership, which is what the dev route arranged by taking
-        // an `adminPubkey`. See #1423.
-        let path = "/api/hubs"
-        guard let url = URL(string: "\(hubURL)\(path)") else {
-            print("BaseUITest: invalid test hub URL: \(hubURL)")
-            return ""
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         do {
-            request.setValue("Bearer \(try TestAdminAPI.authorization(method: "POST", path: path))",
-                             forHTTPHeaderField: "Authorization")
+            return try TestAdminAPI.chain(baseURL: BaseUITest.hubURLFromEnvironment).foundHub(name: hubName)
         } catch {
-            print("Warning: createClassHub(\(className)) could not sign the request: \(error)")
+            print("Warning: createClassHub(\(className)) failed: \(error)")
             return ""
         }
-        // Setup, not an assertion: the first request on a freshly booted CI runner has
-        // taken 30-49s, and a class without a hub fails every connected test in it. The
-        // request returns when the server answers; this only bounds one that never does.
-        request.timeoutInterval = Self.eventBackstop
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["name": hubName])
-
-        var hubId = ""
-        let semaphore = DispatchSemaphore(value: 0)
-        URLSession.shared.dataTask(with: request) { data, response, error in
-            defer { semaphore.signal() }
-            if let error {
-                print("Warning: createClassHub(\(className)) failed: \(error.localizedDescription)")
-                return
-            }
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                let code = (response as? HTTPURLResponse)?.statusCode ?? -1
-                print("Warning: createClassHub(\(className)) returned \(code)")
-                return
-            }
-            // POST /api/hubs answers 201 with `{ hub: { id } }`; the dev route
-            // answered 200 with a bare `{ id }`.
-            if let data,
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let hub = json["hub"] as? [String: Any],
-               let id = hub["id"] as? String {
-                hubId = id
-            }
-        }.resume()
-        _ = semaphore.wait(timeout: .now() + Self.eventBackstop + 5)
-        if hubId.isEmpty {
-            print("Warning: createClassHub(\(className)) returned empty hub ID — is the backend running?")
-        }
-        return hubId
     }
 
     // MARK: - Launch Helpers

@@ -64,21 +64,35 @@ enum TestAdminAPI {
              baseURL: baseURL, file: file, line: line)
     }
 
-    /// Create a hub through the route an operator uses and return its id. Use this when a
-    /// scenario needs a hub in a known state that the class-wide hub — shared by every
-    /// test in the class — cannot promise, e.g. one that has no records.
+    /// The test admin's device on hubs' authority chains (`TestAdminHubChain`, shared with
+    /// the app's UI_TESTING build): founding hubs and signing members in.
+    static func chain(baseURL: String) throws -> TestAdminHubChain {
+        try TestAdminHubChain(seedHex: seedHex, baseURL: baseURL, timeout: BaseUITest.eventBackstop)
+    }
+
+    /// Found a hub through the route an operator uses, as the test admin's device founds one
+    /// (a signed genesis and the hub's bundle policies, #2963/#3133), and return its id. Use
+    /// this when a scenario needs a hub in a known state that the class-wide hub — shared by
+    /// every test in the class — cannot promise, e.g. one that has no records.
     static func createHub(name: String, baseURL: String,
                           file: StaticString = #filePath, line: UInt = #line) -> String? {
-        guard let data = send("POST", "/api/hubs", ["name": name], baseURL: baseURL, file: file, line: line) else {
+        do {
+            return try chain(baseURL: baseURL).foundHub(name: name)
+        } catch {
+            XCTFail("Founding hub \(name) failed: \(error)", file: file, line: line)
             return nil
         }
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let hub = json["hub"] as? [String: Any],
-              let id = hub["id"] as? String, !id.isEmpty else {
-            XCTFail("POST /api/hubs did not return { hub: { id } }", file: file, line: line)
-            return nil
+    }
+
+    /// Make the existing user `pubkey` hold exactly `roleIds` in `hubId`: the signed
+    /// `role_grant`s a hub admin's client makes (#3133) — there is no unsigned member write.
+    static func setMemberBundles(pubkey: String, hubId: String, roleIds: [String], baseURL: String,
+                                 file: StaticString = #filePath, line: UInt = #line) {
+        do {
+            try chain(baseURL: baseURL).setMemberBundles(pubkey: pubkey, hubId: hubId, roleIds: roleIds)
+        } catch {
+            XCTFail("Signing \(pubkey.prefix(12))… into \(hubId) as \(roleIds) failed: \(error)", file: file, line: line)
         }
-        return id
     }
 
     /// A fresh random hub key, as lowercase hex — what a hub manager's device generates (PROTOCOL.md §2.7).
@@ -143,19 +157,10 @@ enum TestAdminAPI {
         return responseData
     }
 
-    /// `{"pubkey","timestamp","token"}` for the Authorization header.
-    /// Internal rather than private: `BaseUITest.createClassHub` signs its own
-    /// request so it can wait on the response on its own terms. Sharing
-    /// the signing keeps one implementation of the token format.
+    /// `{"pubkey","timestamp","token","nonce"}` for the Authorization header — one
+    /// implementation of the token format, `TestAdminHubChain.authorization`.
     static func authorization(method: String, path: String) throws -> String {
-        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: Data(hexString: seedHex))
-        let pubkey = key.publicKey.rawRepresentation.hexString
-        let timestamp = Int(Date().timeIntervalSince1970 * 1000)
-        let nonce = (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
-        let message = "\(CryptoLabels.LABEL_DEVICE_AUTH):\(pubkey):\(timestamp):\(method):\(path):\(nonce)"
-        let token = try key.signature(for: Data(message.utf8)).hexString
-        let json = try JSONSerialization.data(withJSONObject: ["pubkey": pubkey, "timestamp": timestamp, "token": token, "nonce": nonce])
-        return String(decoding: json, as: UTF8.self)
+        try chain(baseURL: "").authorization(method: method, path: path)
     }
 }
 

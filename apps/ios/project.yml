@@ -174,10 +174,23 @@ targets:
       # with a build file in each target; the bundle then carries every locale and
       # `appString` reads `en.lproj` by name.
       - path: Resources/Localizable
+      # The test admin's device on hubs' authority chains (#3133): the runner founds class
+      # hubs with a signed genesis and signs members in, through the crate. One source with
+      # the app's UI_TESTING build, which signs each launch's own device in the same way —
+      # so the runner links the crate's binding and library too, like Android's androidTest.
+      - path: Sources/Utilities/TestAdminHubChain.swift
+      # Copied in before every build, as for the app (gitignored); optional so generating
+      # the project never depends on it — compiling does.
+      - path: Sources/Generated/LlamenosCore.swift
+        optional: true
     dependencies:
       - target: Llamenos
+      - framework: LlamenosCoreFFI.xcframework
+        embed: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.llamenos.hotline.uitests
         GENERATE_INFOPLIST_FILE: "YES"
         TEST_TARGET_NAME: Llamenos
+        # TestAdminHubChain.swift is UI_TESTING-only in the app; the runner always needs it.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) UI_TESTING
