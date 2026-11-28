@@ -87,6 +87,14 @@
         }
       ]
     },
+    "headHash": {
+      "derivation": "The hash of the head link of a user's sigchain, as the crate's verifier reports it (SigchainVerifiedState.head_hash).",
+      "producer": {
+        "kind": "chain",
+        "file": "packages/crypto/src/sigchain.rs",
+        "symbol": "compute_entry_hash"
+      }
+    },
     "identifierHash": {
       "derivation": "HMAC-SHA256 of the canonical subscriber / signal identifier under the hub's messaging key (messagingContactHash, hashIdentifier) or the signal HMAC key.",
       "producer": {
@@ -176,6 +184,12 @@
         "symbol": "hashIP"
       }
     },
+    "manifestHash": {
+      "derivation": "SHA-256 of a connector's declarative manifest, named by the admin-signed connector_enroll hub-chain link and read back by the crate's verifier (hub_chain.rs). No host enrolls a connector yet, so no client writes one (#2939 owns the manifest).",
+      "producer": {
+        "kind": "empty"
+      }
+    },
     "mergedNameHash": {
       "derivation": "The merged contact's nameHash: same intended derivation. No client sends one today (the merge dialog sends none); the server forwards it into nameHash when present.",
       "producer": {
@@ -210,6 +224,14 @@
       "accepts": [
         "integrityHash"
       ]
+    },
+    "permsHash": {
+      "derivation": "SHA-256 over a bundle's sorted permission set, computed by the crate (bundle_perms_hash) for bundle_policy links and the verified state.",
+      "producer": {
+        "kind": "digest",
+        "file": "packages/crypto/src/hub_chain.rs",
+        "symbol": "bundle_perms_hash"
+      }
     },
     "phoneHash": {
       "derivation": "HMAC-SHA256 of the phone under BAN_HASH_KEY, scoped to the owner (banHash); clients send the OPRF finalize digest (banDigestFinalize), which the server never sees the phone behind.",
@@ -298,6 +320,14 @@
       "accepts": [
         "\\.phoneHash"
       ]
+    },
+    "stateHash": {
+      "derivation": "SHA-256 over the canonical JSON of the verified hub-chain state (HubState::state_hash in the crate).",
+      "producer": {
+        "kind": "digest",
+        "file": "packages/crypto/src/hub_chain.rs",
+        "symbol": "state_hash"
+      }
     },
     "statusChangeTypeHash": {
       "derivation": "The status-change interaction's interactionTypeHash, supplied by the client; names that a status changed, never which.",
