@@ -134,6 +134,8 @@ struct SettingsView: View {
                     HubCommunicationsView()
                 case "account":
                     AccountSettingsView()
+                case "call-preference":
+                    CallPreferenceSettingsView()
                 case "preferences":
                     PreferencesSettingsView()
                 case "transcription":
@@ -255,6 +257,17 @@ struct SettingsView: View {
                 }
             }
             .accessibilityIdentifier("settings-account-link")
+
+            NavigationLink(value: "call-preference") {
+                Label {
+                    Text(NSLocalizedString("settings_call_preference", comment: "Call Preference"))
+                        .foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: "phone.arrow.down.left")
+                        .foregroundStyle(Color.brandPrimary)
+                }
+            }
+            .accessibilityIdentifier("settings-call-preference-link")
 
             NavigationLink(value: "preferences") {
                 Label {
