@@ -32,6 +32,7 @@ export async function getMyHubPermissions(hubId: string) {
   return request<HubPermissionsResponse>(`/hubs/${encodeURIComponent(hubId)}/permissions/me`)
 }
 
+/** Create a hub with the client-minted id its founder's signed genesis names (#2963). Use `foundHub` (lib/hub-chain). */
 export async function createHub(data: CreateHubBody) {
   return request<HubDetailResponse>('/hubs', {
     method: 'POST',
