@@ -1,9 +1,10 @@
+import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Building2, CloudOff, LogOut, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/lib/auth'
 import { useConfig } from '@/lib/config'
-import { PendingAccessNotice } from './pending-access-notice'
+import { PENDING_RECHECK_MS, PendingAccessNotice } from './pending-access-notice'
 
 /**
  * Shown instead of the app when the signed-in user belongs to no hub.
@@ -15,7 +16,18 @@ import { PendingAccessNotice } from './pending-access-notice'
  */
 export function NoHubMembershipScreen() {
   const { t } = useTranslation()
-  const { signOut } = useAuth()
+  const { signOut, refreshProfile } = useAuth()
+  const { refreshMemberHubs } = useConfig()
+
+  // A user with no hub is usually waiting for one: an invitee an admin device
+  // has not signed in yet (#3133), or a member about to be added. Re-read
+  // membership on the waiting view's cadence, so whoever is let in gets in
+  // without restarting the app. The pending notice alone cannot tell: the
+  // admin may sign them in before its first check ever lists the hub.
+  useEffect(() => {
+    const timer = setInterval(() => { void Promise.all([refreshProfile(), refreshMemberHubs()]) }, PENDING_RECHECK_MS)
+    return () => clearInterval(timer)
+  }, [refreshProfile, refreshMemberHubs])
 
   return (
     <div className="flex h-screen items-center justify-center" data-testid="no-hub-membership-screen">

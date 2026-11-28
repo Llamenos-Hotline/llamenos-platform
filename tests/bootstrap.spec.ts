@@ -226,6 +226,19 @@ async function bootstrapAdmin(page: import('@playwright/test').Page) {
  * Create an invite for a role and complete onboarding in a new browser context.
  * Returns after saving the new user's storage state.
  */
+/**
+ * A signed role link the admin's client appended to a hub's chain — the event
+ * that a membership changed (#3133): every role write is one of these.
+ */
+function chainAppended(page: import('@playwright/test').Page, type: 'role_grant' | 'role_revoke') {
+  return page.waitForResponse(res => {
+    if (res.request().method() !== 'POST' || res.status() !== 201) return false
+    if (!/^\/api\/hubs\/[^/]+\/chain$/.test(new URL(res.url()).pathname)) return false
+    const body = res.request().postDataJSON() as { link?: { body?: { type?: string } } } | null
+    return body?.link?.body?.type === type
+  }, { timeout: 180_000 })
+}
+
 async function createRoleAccount(
   adminPage: import('@playwright/test').Page,
   browser: import('@playwright/test').Browser,
@@ -233,9 +246,20 @@ async function createRoleAccount(
     name: string
     phone: string
     roleId: string
+    /**
+     * The bundle the invite names, when it is not `roleId`. Redeeming makes the
+     * invitee a PENDING member (#3133); the admin's client signs them in by
+     * itself only for a bundle it may grant unattended — one granting neither
+     * role management nor a reader purpose (src/client/lib/admin-jobs.ts
+     * `autoGrantable`). A stronger role waits for an explicit admin decision
+     * (#3142, not built), so such an account is invited with a plain bundle and
+     * then given its role the way an admin does it today: the users page.
+     */
+    inviteRoleId?: string
     storageFile: string
   }
 ) {
+  const inviteRoleId = opts.inviteRoleId ?? opts.roleId
   // Navigate to Users page — wait for invite-btn (users-page-specific) rather than
   // generic page-title which may match the departing route during transition.
   await adminPage.getByTestId(TestIds.NAV_VOLUNTEERS).click()
@@ -257,7 +281,7 @@ async function createRoleAccount(
   const roleTrigger = adminPage.locator('#invite-role')
   await roleTrigger.waitFor({ state: 'visible', timeout: 5000 })
   await roleTrigger.click()
-  await adminPage.locator(`[data-testid="user-form-role-option"][data-role-id="${opts.roleId}"]`).click()
+  await adminPage.locator(`[data-testid="user-form-role-option"][data-role-id="${inviteRoleId}"]`).click()
 
   // Create invite
   await adminPage.getByTestId('create-invite-btn').click()
@@ -268,6 +292,9 @@ async function createRoleAccount(
   const inviteLink = await inviteLinkCard.textContent()
   if (!inviteLink) throw new Error(`Failed to get invite link for ${opts.name}`)
   console.log(`[SETUP] ${opts.name}: invite link = ${inviteLink}`)
+  // From here, the admin client's grant for this invitee — whether its
+  // once-a-minute run or the run on unlock below signs it.
+  const admitted = chainAppended(adminPage, 'role_grant')
 
   // Dismiss invite link card
   const dismissBtn = adminPage.getByTestId('dismiss-invite')
@@ -331,16 +358,36 @@ async function createRoleAccount(
       { timeout: 60000 }
     )
 
-    // Complete profile setup if redirected there
+    // Redeeming made them a pending member: no role in the hub until an admin
+    // device signs one (#3133). The admin's client runs its jobs on unlock, so
+    // unlocking it again is the trigger; its signed role_grant is the event.
+    const { pubkey } = await expectInitialisedIdentity(userPage)
+    await unlockAndNavigateToDashboard(adminPage)
+    await admitted
+    console.log(`[SETUP] ${opts.name}: signed in by the admin's device as ${inviteRoleId}`)
+    if (opts.roleId !== inviteRoleId) {
+      await adminPage.getByTestId(TestIds.NAV_VOLUNTEERS).click()
+      const row = adminPage.locator(`[data-testid="volunteer-row"][data-volunteer-id="${pubkey.slice(0, 8)}"]`)
+      await row.waitFor({ state: 'visible', timeout: 20000 })
+      const granted = chainAppended(adminPage, 'role_grant')
+      const revoked = chainAppended(adminPage, 'role_revoke')
+      await row.getByTestId('volunteer-row-role-select').click()
+      await adminPage.locator(`[data-testid="volunteer-row-role-option"][data-role-id="${opts.roleId}"]`).click()
+      await Promise.all([granted, revoked])
+      console.log(`[SETUP] ${opts.name}: given ${opts.roleId} on the users page`)
+    }
+
+    // Complete profile setup if redirected there. The waiting view re-checks
+    // every 30s and lets the admitted user in (pending-access-notice.tsx).
     if (userPage.url().includes('profile-setup')) {
       const completeBtn = userPage.getByRole('button', { name: /complete setup/i })
-      await completeBtn.waitFor({ state: 'visible', timeout: 15000 })
+      await completeBtn.waitFor({ state: 'visible', timeout: 60000 })
       await completeBtn.click()
       await userPage.waitForURL((u) => !u.toString().includes('profile-setup'), { timeout: 15000 })
     }
 
-    // Wait for authenticated state — sidebar visible
-    await userPage.getByTestId(TestIds.NAV_SIDEBAR).waitFor({ state: 'visible', timeout: 30000 })
+    // Wait for authenticated state — sidebar visible (after the waiting view's re-check)
+    await userPage.getByTestId(TestIds.NAV_SIDEBAR).waitFor({ state: 'visible', timeout: 60000 })
 
     // Invite onboarding created a verifying sigchain genesis + PUK for this device (#1050)
     await expectInitialisedIdentity(userPage)
@@ -418,6 +465,7 @@ test.describe('Global Setup: Provision Test Accounts', () => {
         name: 'Test Hub Admin',
         phone: '+12125551001',
         roleId: 'role-hub-admin',
+        inviteRoleId: 'role-volunteer',
         storageFile: `${STORAGE_DIR}/hub-admin.json`,
       })
       // Re-save admin storage state (rotated refresh token)
