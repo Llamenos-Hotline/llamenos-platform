@@ -24,6 +24,9 @@ import {
 } from '@protocol/schemas/hub-chain'
 import { HubChainConflictError, HubChainRejectedError } from '../services/hub-chain'
 import { audit } from '../services/audit'
+import { ServiceError, serviceErrorBody } from '../services/service-error'
+import { getConnectionManager } from '../lib/ws-manager'
+import { revokeSipIdentityIfRoleless } from '../telephony/registrar'
 
 const routes = new Hono<AppEnv>()
 
@@ -63,7 +66,7 @@ routes.post('/',
         content: { 'application/json': { schema: resolver(hubChainRejectedResponseSchema) } },
       },
       409: {
-        description: 'The head moved: re-read, re-evaluate authority, re-sign and retry',
+        description: 'The head moved (re-read, re-evaluate authority, re-sign and retry), or the link would leave no member able to manage roles (`chain_last_admin`)',
         content: { 'application/json': { schema: resolver(hubChainConflictResponseSchema) } },
       },
     },
@@ -74,19 +77,38 @@ routes.post('/',
     const services = c.get('services')
     const { link } = c.req.valid('json')
     try {
-      const head = await services.hubChain.append(hubId, link)
-      await audit(services.audit, 'hubChainLinkAppended', c.get('pubkey'), {
+      const effects = await services.hubChain.append(hubId, link)
+      const actor = c.get('pubkey')
+      await audit(services.audit, 'hubChainLinkAppended', actor, {
         seq: link.seq,
         type: link.body.type,
         signerUser: link.signerUser,
       }, undefined, hubId)
-      return c.json({ head }, 201)
+      // Membership is the chain's: a role link is the only way in or out of a
+      // hub (#3133), so what the removed member routes did on the way out
+      // happens here, for whoever the chain stopped listing.
+      for (const user of effects.joined) {
+        await audit(services.audit, 'userAdded', actor, { target: user, via: 'chain', seq: link.seq }, undefined, hubId)
+      }
+      for (const user of effects.departed) {
+        // Their live relay subscription for this hub goes now, not at the next
+        // periodic membership revalidation (#1655).
+        getConnectionManager()?.evictMember(user, hubId)
+        // A member who holds no hub role anywhere loses their SIP identity on
+        // our own PBX with it (#1540).
+        await revokeSipIdentityIfRoleless(services, c.env.SERVER_KEK, user, c.get('allRoles'))
+        await audit(services.audit, 'userRemoved', actor, { target: user, via: 'chain', seq: link.seq }, undefined, hubId)
+      }
+      return c.json({ head: effects.head }, 201)
     } catch (err) {
       if (err instanceof HubChainConflictError) {
         return c.json({ error: err.message, code: 'chain_head_moved' as const, head: err.head }, 409)
       }
       if (err instanceof HubChainRejectedError) {
         return c.json({ error: err.message, code: err.code ?? 'invalid_input' }, 400)
+      }
+      if (err instanceof ServiceError && err.code === 'chain_last_admin') {
+        return c.json(serviceErrorBody(err), 409)
       }
       throw err
     }

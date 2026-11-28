@@ -38,8 +38,8 @@ function seedApp(overrides: {
   const services = {
     settingsBootstrap: { ensureInit: vi.fn(async () => undefined) },
     hubSettings: { setCaseManagementEnabled: vi.fn(async () => ({ enabled: true })) },
+    devFixtures: { setHubRoles: vi.fn(overrides.setHubRole ?? (async () => undefined)) },
     identity: {
-      setHubRole: vi.fn(overrides.setHubRole ?? (async () => undefined)),
       // No registered device: the record keeps the dummy envelope (see routes/dev.ts).
       buildReaderPubkeys: vi.fn(overrides.buildReaderPubkeys ?? (async () => [])),
     },

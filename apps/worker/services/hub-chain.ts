@@ -18,12 +18,15 @@
 import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm'
 import { CryptoError, hubChainCall, type HubChainInput, type SigchainLink } from '@llamenos/crypto/ffi'
 import type { ChainHead, HubChainLink, HubChainState, HubChainVerified } from '@protocol/schemas/hub-chain'
+import type { HubPendingMember, PendingHub } from '@protocol/schemas/invites'
+import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 import { hubChainLinkSchema } from '@protocol/schemas/hub-chain'
 import type { Database } from '../db'
-import { hubChainLinks, users } from '../db/schema'
+import { hubChainLinks, hubPendingMembers, hubs, users } from '../db/schema'
 import { loadCrateSigchain } from './crypto-keys'
+import { revokeHubDepartureInTx } from './identity'
 import { ServiceError } from './service-error'
-import { hubGrantableRoleIds, loadRoleCatalog, replaceHubRole, type HubRoleAssignment } from '../lib/hub-admin'
+import { hubGrantableRoleIds, loadRoleCatalog, lockHubAdminSets, replaceHubRole, type HubRoleAssignment } from '../lib/hub-admin'
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
 type Reader = Pick<Database, 'select'>
@@ -40,6 +43,31 @@ export class HubChainConflictError extends ServiceError {
   constructor(readonly head: ChainHead | null) {
     super(409, 'The hub chain head moved: re-read it, re-evaluate and re-sign', 'chain_head_moved')
   }
+}
+
+/**
+ * What an appended link changed for the hub's members, for the route to act on
+ * after the transaction commits: who left (their live relay subscription and,
+ * when they hold no hub role anywhere, their SIP identity go with them), who
+ * joined, and which pending members the chain has now signed in.
+ */
+export interface AppendEffects {
+  head: ChainHead
+  /** Users the chain no longer lists as members of the hub. */
+  departed: string[]
+  /** Users the chain lists who it did not before. */
+  joined: string[]
+  /** Pending members whose every invited bundle the chain now grants (their row is gone). */
+  admitted: string[]
+}
+
+/** The permission that authorises role administration (packages/protocol/hub-chain-permissions.json). */
+const ROLE_MANAGEMENT = vocabulary.roleManagement
+
+/** Whether anyone the chain lists can still administer roles: a hub nobody can sign for is stranded. */
+function someoneManagesRoles(state: HubChainState): boolean {
+  if (state.bootstrap === 1) return true
+  return state.members.some(m => m.permissions.includes(ROLE_MANAGEMENT))
 }
 
 export function hubChainLockKey(hubId: string): string {
@@ -127,7 +155,7 @@ export class HubChainService {
    * head under the hub's advisory lock, crate validation of the stored chain
    * plus the link, then the row and the `hub_roles` cache.
    */
-  async appendInTx(tx: Tx, hubId: string, link: HubChainLink, opts: { genesis?: boolean } = {}): Promise<ChainHead> {
+  async appendInTx(tx: Tx, hubId: string, link: HubChainLink, opts: { genesis?: boolean } = {}): Promise<AppendEffects> {
     if (link.hub !== hubId) {
       throw new HubChainRejectedError('chain_hub_mismatch', `The link names hub ${link.hub}, not ${hubId}`)
     }
@@ -137,6 +165,13 @@ export class HubChainService {
     if ((link.seq === 1 || link.body.type === 'genesis') && !opts.genesis) {
       throw new HubChainRejectedError('chain_genesis', "A hub's genesis is stored only when the hub is created")
     }
+    // The `hub_roles` cache is what the server's role-definition guards count
+    // admins from (lib/hub-admin.ts): a link that rewrites it takes the hub's
+    // admin lock, so a role edit and a role link serialise instead of each
+    // passing on the other's old view. Taken before the chain lock — the order
+    // HubService.createHub takes them in.
+    const writesCache = ['role_grant', 'role_revoke', 'policy'].includes(link.body.type)
+    if (writesCache) await lockHubAdminSets(tx, [hubId])
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${hubChainLockKey(hubId)}))`)
     const head = await this.head(tx, hubId)
     const expectedSeq = (head?.seq ?? 0) + 1
@@ -144,7 +179,13 @@ export class HubChainService {
       throw new HubChainConflictError(head)
     }
     const stored = head ? await this.allLinks(tx, hubId) : []
+    const before = stored.length > 0 ? (await this.verify(tx, stored)).state : null
     const verified = await this.verify(tx, [...stored, link])
+    // The crate decides validity; the server refuses only a link that would
+    // strand the hub — after it, no member could sign a role link again.
+    if (!someoneManagesRoles(verified.state)) {
+      throw new ServiceError(409, 'After this link no member of the hub could manage roles', 'chain_last_admin')
+    }
     await tx.insert(hubChainLinks).values({
       hubId,
       seq: link.seq,
@@ -154,15 +195,89 @@ export class HubChainService {
     })
     // A genesis needs no cache write: hub creation already granted the founder
     // the roles it checked, in this transaction.
-    if (['role_grant', 'role_revoke', 'policy'].includes(link.body.type)) {
-      await writeHubRolesCache(tx, hubId, verified.state, link)
+    if (writesCache) await writeHubRolesCache(tx, hubId, verified.state, link)
+    const wasMember = new Set((before?.members ?? []).map(m => m.user))
+    const isMember = new Set(verified.state.members.map(m => m.user))
+    const departed = [...wasMember].filter(u => !isMember.has(u))
+    for (const user of departed) await revokeHubDepartureInTx(tx, hubId, user)
+    const admitted = await admitPendingMembers(tx, hubId, verified.state)
+    return {
+      head: verified.head,
+      departed,
+      joined: [...isMember].filter(u => !wasMember.has(u)),
+      admitted,
     }
-    return verified.head
   }
 
-  async append(hubId: string, link: HubChainLink): Promise<ChainHead> {
+  async append(hubId: string, link: HubChainLink): Promise<AppendEffects> {
     return this.db.transaction(tx => this.appendInTx(tx, hubId, link))
   }
+
+  // --- Pending members (#3133) ---
+
+  /** The pending members of `hubId`, oldest first: the admin-client job's queue. */
+  async pendingMembers(hubId: string): Promise<HubPendingMember[]> {
+    const rows = await this.db
+      .select()
+      .from(hubPendingMembers)
+      .where(eq(hubPendingMembers.hubId, hubId))
+      .orderBy(asc(hubPendingMembers.createdAt))
+    return rows.map(r => ({ pubkey: r.pubkey, bundles: r.bundles, invitedBy: r.invitedBy, createdAt: r.createdAt.toISOString() }))
+  }
+
+  /** The hubs `pubkey` waits to be signed into. */
+  async pendingHubsOf(pubkey: string): Promise<PendingHub[]> {
+    const rows = await this.db
+      .select({ row: hubPendingMembers, hubName: hubs.name })
+      .from(hubPendingMembers)
+      .innerJoin(hubs, eq(hubs.id, hubPendingMembers.hubId))
+      .where(eq(hubPendingMembers.pubkey, pubkey))
+      .orderBy(asc(hubPendingMembers.createdAt))
+    return rows.map(({ row, hubName }) => ({
+      hubId: row.hubId,
+      hubName,
+      bundles: row.bundles,
+      anchor: { hub: row.hubId, seq: row.anchorSeq, hash: row.anchorHash },
+      createdAt: row.createdAt.toISOString(),
+    }))
+  }
+
+  /** Whether `hubId`'s stored chain holds a link at `seq` whose entry hash is `hash`. */
+  async holdsLink(hubId: string, seq: number, hash: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ seq: hubChainLinks.seq })
+      .from(hubChainLinks)
+      .where(and(eq(hubChainLinks.hubId, hubId), eq(hubChainLinks.seq, seq), eq(hubChainLinks.entryHash, hash)))
+      .limit(1)
+    return row !== undefined
+  }
+
+  async isPending(hubId: string, pubkey: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ pubkey: hubPendingMembers.pubkey })
+      .from(hubPendingMembers)
+      .where(and(eq(hubPendingMembers.hubId, hubId), eq(hubPendingMembers.pubkey, pubkey)))
+      .limit(1)
+    return row !== undefined
+  }
+}
+
+/**
+ * Remove the pending row of every pending member the chain now grants every
+ * invited bundle: the admin device's role grants have signed them in.
+ */
+async function admitPendingMembers(tx: Tx, hubId: string, state: HubChainState): Promise<string[]> {
+  const pending = await tx
+    .select({ pubkey: hubPendingMembers.pubkey, bundles: hubPendingMembers.bundles })
+    .from(hubPendingMembers)
+    .where(eq(hubPendingMembers.hubId, hubId))
+    .for('update')
+  const held = new Map(state.members.map(m => [m.user, new Set(m.bundles)]))
+  const admitted = pending.filter(p => p.bundles.every(b => held.get(p.pubkey)?.has(b))).map(p => p.pubkey)
+  if (admitted.length > 0) {
+    await tx.delete(hubPendingMembers).where(and(eq(hubPendingMembers.hubId, hubId), inArray(hubPendingMembers.pubkey, admitted)))
+  }
+  return admitted
 }
 
 /**

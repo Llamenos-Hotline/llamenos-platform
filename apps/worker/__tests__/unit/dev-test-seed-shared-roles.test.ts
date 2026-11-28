@@ -50,7 +50,7 @@ function seedApp() {
       roles,
       settingsBootstrap: { ensureInit: vi.fn(async () => undefined) },
       hubSettings: { setCaseManagementEnabled: caseManagement },
-      identity: { setHubRole },
+      devFixtures: { setHubRoles: setHubRole },
     } as never)
     await next()
   })

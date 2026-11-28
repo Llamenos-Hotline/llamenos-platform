@@ -1,6 +1,9 @@
 /**
- * Redeeming an invite makes the redeemer a member of the invite's hub —
- * against real PostgreSQL (#1037).
+ * Redeeming an invite makes the redeemer a PENDING member of the invite's hub
+ * — against real PostgreSQL (#1037, #3133). Membership itself is the hub
+ * chain's: an admin device signs a role_grant per invited bundle, and only
+ * then does the `hub_roles` cache (and so the operator's member list) name
+ * them. Until then the redeemer is in the hub's pending list, nowhere else.
  *
  * This runs against a real database on purpose. `redeemInvite` was broken for
  * the whole of R1's invite path and the unit suite was green throughout: the
@@ -28,6 +31,7 @@ import type { Database } from '../../db'
 import * as schema from '../../db/schema'
 import { createSettingsDomain, type SettingsDomainServices } from '../../services/settings-domain'
 import { IdentityService } from '../../services/identity'
+import { HubChainService } from '../../services/hub-chain'
 import { requireDatabaseUrl } from '../helpers/database-url'
 
 const REPO_ROOT = path.resolve(__dirname, '../../../..')
@@ -73,9 +77,16 @@ async function invite(hubId: string, roleIds: string[]): Promise<string> {
     phone: '+10000000000',
     roleIds,
     hubId,
+    // The service stores it; the route checks it names a link of the chain.
+    anchor: { seq: 1, hash: 'a'.repeat(64) },
     createdBy: 'operator-pk',
   })
   return created.code
+}
+
+/** The hubs `pubkey` waits in, with the bundles their invites chose. */
+async function pendingOf(pubkey: string): Promise<Array<{ hubId: string; bundles: string[] }>> {
+  return (await new HubChainService(db).pendingHubsOf(pubkey)).map(p => ({ hubId: p.hubId, bundles: p.bundles }))
 }
 
 /** The hub member list the operator sees — GET /api/hubs/:hubId/users. */
@@ -118,76 +129,58 @@ afterAll(async () => {
   }
 }, 60_000)
 
-describe('redeemInvite grants hub membership', () => {
-  it('puts the redeemer in the hub list the operator reads', async () => {
+describe('redeemInvite makes a pending member, never a member', () => {
+  it('puts the redeemer in the hub\'s pending list and NOT in the member list the operator reads', async () => {
     const hubId = await createHub()
     const pubkey = freshPubkey()
     const before = await hubMemberPubkeys(hubId)
-    expect(before, 'the fresh identity is already a member — this proves nothing').not.toContain(pubkey)
 
     const code = await invite(hubId, ['role-volunteer'])
     const { volunteer } = await identity.redeemInvite({ code, pubkey })
 
     expect(volunteer.pubkey).toBe(pubkey)
-    expect(volunteer.hubRoles).toEqual([{ hubId, roleIds: ['role-volunteer'] }])
-    // The grant lives in hubRoles ONLY. A role in the account-wide column is
-    // authority over every hub on unscoped routes (#2153).
+    // No hub grant is written: membership is a signed role_grant (#3133).
+    expect(volunteer.hubRoles).toEqual([])
+    // Nor a global one: a role in the account-wide column is authority over
+    // every hub on unscoped routes (#2153).
     expect(volunteer.roles, 'a hub grant leaked into the global roles column').toEqual([])
-
-    // Resolved by Postgres against `hub_roles @> ...`, not by a mock. This is
-    // the list the shift editor and the ring-group picker populate from, so
-    // absence here is a volunteer who can never be rung.
-    const after = await hubMemberPubkeys(hubId)
-    expect(after).toContain(pubkey)
-    expect(after.length - before.length, 'one redemption did not add exactly one member').toBe(1)
+    expect(await hubMemberPubkeys(hubId)).toEqual(before)
+    expect(await pendingOf(pubkey)).toEqual([{ hubId, bundles: ['role-volunteer'] }])
   })
 
-  it('does not make the redeemer a member of a hub they were not invited to', async () => {
+  it('is pending only in the hub they were invited to', async () => {
     const invitedHub = await createHub()
     const otherHub = await createHub()
     const pubkey = freshPubkey()
 
     await identity.redeemInvite({ code: await invite(invitedHub, ['role-volunteer']), pubkey })
 
-    expect(await hubMemberPubkeys(invitedHub)).toContain(pubkey)
-    expect(
-      await hubMemberPubkeys(otherHub),
-      'the redeemed volunteer is a member of a hub nobody invited them to',
-    ).not.toContain(pubkey)
+    expect((await pendingOf(pubkey)).map(p => p.hubId)).toEqual([invitedHub])
+    expect(await hubMemberPubkeys(otherHub)).not.toContain(pubkey)
   })
 
-  it('merges a second hub in rather than rejecting an existing user', async () => {
+  it('a second hub\'s invite makes an existing user pending there too, rather than rejecting them', async () => {
     const hubA = await createHub()
     const hubB = await createHub()
     const pubkey = freshPubkey()
 
     await identity.redeemInvite({ code: await invite(hubA, ['role-volunteer']), pubkey })
-    const { volunteer } = await identity.redeemInvite({
-      code: await invite(hubB, ['role-reviewer']),
-      pubkey,
-    })
+    await identity.redeemInvite({ code: await invite(hubB, ['role-reviewer']), pubkey })
 
-    expect(volunteer.hubRoles).toEqual([
-      { hubId: hubA, roleIds: ['role-volunteer'] },
-      { hubId: hubB, roleIds: ['role-reviewer'] },
+    expect(await pendingOf(pubkey)).toEqual([
+      { hubId: hubA, bundles: ['role-volunteer'] },
+      { hubId: hubB, bundles: ['role-reviewer'] },
     ])
-    expect(await hubMemberPubkeys(hubA)).toContain(pubkey)
-    expect(await hubMemberPubkeys(hubB)).toContain(pubkey)
   })
 
-  it('unions roles when re-invited into a hub they already belong to', async () => {
+  it('unions the bundles when re-invited into a hub they already wait in', async () => {
     const hubId = await createHub()
     const pubkey = freshPubkey()
 
     await identity.redeemInvite({ code: await invite(hubId, ['role-volunteer']), pubkey })
-    const { volunteer } = await identity.redeemInvite({
-      code: await invite(hubId, ['role-reviewer']),
-      pubkey,
-    })
+    await identity.redeemInvite({ code: await invite(hubId, ['role-reviewer']), pubkey })
 
-    expect(volunteer.hubRoles).toEqual([
-      { hubId, roleIds: ['role-volunteer', 'role-reviewer'] },
-    ])
+    expect((await pendingOf(pubkey))[0].bundles.sort()).toEqual(['role-reviewer', 'role-volunteer'])
   })
 
   it('leaves an existing user\'s global roles, name and active flag alone', async () => {
@@ -223,9 +216,9 @@ describe('redeemInvite grants hub membership', () => {
     const { volunteer } = await identity.redeemInvite({ code: await invite(hubId, []), pubkey })
 
     expect(volunteer.roles).toEqual([])
-    expect(volunteer.hubRoles).toEqual([{ hubId, roleIds: [] }])
-    // Still a member: visible to the operator, who can now assign a role.
-    expect(await hubMemberPubkeys(hubId)).toContain(pubkey)
+    expect(volunteer.hubRoles).toEqual([])
+    // Pending with no bundle: the operator's admin device chooses one to sign.
+    expect(await pendingOf(pubkey)).toEqual([{ hubId, bundles: [] }])
   })
 
   it('puts nobody on a shift roster or in a ring group', async () => {
@@ -295,7 +288,7 @@ describe('redeemInvite grants hub membership', () => {
     const { volunteer } = await withAdmin.redeemInvite({ code: await invite(hubId, ['role-volunteer']), pubkey: adminPubkey })
 
     expect(volunteer.roles).toEqual(['role-super-admin'])
-    expect(volunteer.hubRoles).toEqual([{ hubId, roleIds: ['role-volunteer'] }])
+    expect(await pendingOf(adminPubkey)).toEqual([{ hubId, bundles: ['role-volunteer'] }])
   })
 
   it('stays single-use: a spent code cannot mint a second identity', async () => {

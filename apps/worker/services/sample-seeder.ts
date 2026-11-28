@@ -132,7 +132,8 @@ export async function seedSampleDataset(
   await services.hubs.createHub(hub, { pubkey: cast.admin.pubkey, roleIds: ['role-hub-admin'] })
   for (const account of accounts) {
     const roleIds = account.roleIds.includes('role-super-admin') ? ['role-hub-admin'] : account.roleIds
-    await services.identity.setHubRole({ pubkey: account.pubkey, hubId, roleIds })
+    // A fixture hub with no chain: see lib/dev-hub-roles.ts (#3139).
+    await services.devFixtures.setHubRoles({ pubkey: account.pubkey, hubId, roleIds })
   }
   await services.hubSettings.setCaseManagementEnabled({ enabled: true }, hubId)
 

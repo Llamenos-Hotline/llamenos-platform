@@ -18,13 +18,13 @@
  * Requires DATABASE_URL with migrations applied (#2912).
  */
 import { afterAll, describe, expect, it } from 'bun:test'
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { hubChainLinks, hubs, sigchainLinks, users } from '../../db/schema'
+import { envelopeRevocationJobs, hubChainLinks, hubKeys, hubPendingMembers, hubs, sigchainLinks, users } from '../../db/schema'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainConflictError, HubChainRejectedError, HubChainService } from '../../services/hub-chain'
 import { appendValidatedSigchainLink } from '../../services/crypto-keys'
@@ -156,7 +156,7 @@ describe('hub chain: append', () => {
     const volunteer = await makeUser('volunteer')
     const { id, genesis } = await foundHub(founder)
     const l2 = next(genesis, founder, bundle('role-hub-admin', ADMIN_PERMS))
-    expect(await chain.append(id, l2)).toEqual({ seq: 2, hash: l2.entryHash })
+    expect((await chain.append(id, l2)).head).toEqual({ seq: 2, hash: l2.entryHash })
     const l3 = next(l2, founder, bundle('role-volunteer', VOLUNTEER_PERMS))
     await chain.append(id, l3)
     const l4 = next(l3, founder, { type: 'role_grant', user: volunteer.pubkey, bundle: 'role-volunteer' })
@@ -232,6 +232,84 @@ describe('hub chain: append', () => {
     const state = await chain.state(id)
     expect(state?.members.find(m => m.user === target.pubkey)?.bundles).toEqual(['role-super-admin'])
     expect((await hubRolesOf(target.pubkey)).find(hr => hr.hubId === id)).toBeUndefined()
+  })
+})
+
+describe('hub chain: membership is the chain\'s (#3133)', () => {
+  it('refuses a role_revoke after which no member could manage roles (chain_last_admin), and stores nothing', async () => {
+    const founder = await makeUser('founder')
+    const { id, genesis } = await foundHub(founder)
+    const l2 = next(genesis, founder, bundle('role-hub-admin', ADMIN_PERMS))
+    await chain.append(id, l2)
+    const strand = next(l2, founder, { type: 'role_revoke', user: founder.pubkey, bundle: 'role-hub-admin' })
+    expect(await chain.append(id, strand).catch(e => e)).toMatchObject({ status: 409, code: 'chain_last_admin' })
+    expect((await chain.read(id, 1, 10)).links).toEqual([genesis, l2])
+    expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+  })
+
+  it('a handover: the successor is granted, then the outgoing admin may revoke themselves', async () => {
+    const outgoing = await makeUser('outgoing')
+    const incoming = await makeUser('incoming')
+    const { id, genesis } = await foundHub(outgoing)
+    const l2 = next(genesis, outgoing, bundle('role-hub-admin', ADMIN_PERMS))
+    const l3 = next(l2, outgoing, { type: 'role_grant', user: incoming.pubkey, bundle: 'role-hub-admin' })
+    const l4 = next(l3, outgoing, { type: 'role_revoke', user: outgoing.pubkey, bundle: 'role-hub-admin' })
+    for (const l of [l2, l3]) await chain.append(id, l)
+    const effects = await chain.append(id, l4)
+    expect(effects.departed).toEqual([outgoing.pubkey])
+    expect((await hubRolesOf(outgoing.pubkey)).some(hr => hr.hubId === id)).toBe(false)
+    expect(await hubRolesOf(incoming.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+  })
+
+  it('a departure revokes the hub-key wrap and queues the envelope strip, in the append\'s transaction', async () => {
+    const founder = await makeUser('founder')
+    const volunteer = await makeUser('volunteer')
+    const { id, genesis } = await foundHub(founder)
+    const l2 = next(genesis, founder, bundle('role-hub-admin', ADMIN_PERMS))
+    const l3 = next(l2, founder, bundle('role-volunteer', VOLUNTEER_PERMS))
+    const l4 = next(l3, founder, { type: 'role_grant', user: volunteer.pubkey, bundle: 'role-volunteer' })
+    for (const l of [l2, l3]) await chain.append(id, l)
+    expect((await chain.append(id, l4)).joined).toEqual([volunteer.pubkey])
+    await db.insert(hubKeys).values({ hubId: id, recipientPubkey: volunteer.pubkey, enc: 'e', ct: 'c' })
+    const l5 = next(l4, founder, { type: 'role_revoke', user: volunteer.pubkey, bundle: 'role-volunteer' })
+    expect((await chain.append(id, l5)).departed).toEqual([volunteer.pubkey])
+    expect(await db.select().from(hubKeys).where(and(eq(hubKeys.hubId, id), eq(hubKeys.recipientPubkey, volunteer.pubkey)))).toEqual([])
+    const jobs = await db.select().from(envelopeRevocationJobs).where(and(eq(envelopeRevocationJobs.hubId, id), eq(envelopeRevocationJobs.userId, volunteer.pubkey)))
+    expect(jobs.map(j => j.status)).toEqual(['queued'])
+    await db.delete(envelopeRevocationJobs).where(eq(envelopeRevocationJobs.hubId, id))
+  })
+
+  it('a pending member is admitted — their row removed — once the chain grants every invited bundle', async () => {
+    const founder = await makeUser('founder')
+    const invitee = await makeUser('invitee')
+    const { id, genesis } = await foundHub(founder)
+    const l2 = next(genesis, founder, bundle('role-hub-admin', ADMIN_PERMS))
+    const l3 = next(l2, founder, bundle('role-volunteer', VOLUNTEER_PERMS))
+    for (const l of [l2, l3]) await chain.append(id, l)
+    await db.insert(hubPendingMembers).values({
+      hubId: id, pubkey: invitee.pubkey, bundles: ['role-hub-admin', 'role-volunteer'],
+      invitedBy: founder.pubkey, anchorSeq: 3, anchorHash: l3.entryHash,
+    })
+    expect(await chain.isPending(id, invitee.pubkey)).toBe(true)
+    expect((await chain.pendingHubsOf(invitee.pubkey)).map(p => ({ hubId: p.hubId, anchor: p.anchor })))
+      .toEqual([{ hubId: id, anchor: { hub: id, seq: 3, hash: l3.entryHash } }])
+    // One of two bundles: still pending.
+    const l4 = next(l3, founder, { type: 'role_grant', user: invitee.pubkey, bundle: 'role-volunteer' })
+    expect((await chain.append(id, l4)).admitted).toEqual([])
+    expect(await chain.isPending(id, invitee.pubkey)).toBe(true)
+    // Both: admitted.
+    const l5 = next(l4, founder, { type: 'role_grant', user: invitee.pubkey, bundle: 'role-hub-admin' })
+    expect((await chain.append(id, l5)).admitted).toEqual([invitee.pubkey])
+    expect(await chain.isPending(id, invitee.pubkey)).toBe(false)
+    expect(await chain.pendingMembers(id)).toEqual([])
+  })
+
+  it('holdsLink answers whether the stored chain has that link — what an invite\'s anchor must be', async () => {
+    const founder = await makeUser('founder')
+    const { id, genesis } = await foundHub(founder)
+    expect(await chain.holdsLink(id, 1, genesis.entryHash)).toBe(true)
+    expect(await chain.holdsLink(id, 1, 'f'.repeat(64))).toBe(false)
+    expect(await chain.holdsLink(id, 2, genesis.entryHash)).toBe(false)
   })
 })
 

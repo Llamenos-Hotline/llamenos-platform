@@ -36,6 +36,7 @@ import { x25519 } from '@noble/curves/ed25519.js'
 import { SUBJECT_READER_PURPOSE_PERMISSIONS } from '@shared/permissions'
 import { CALL_HISTORY_ACCESS_DAYS_DEFAULT } from '@protocol/schemas/calls'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -202,7 +203,7 @@ describe('a finished call is sealed to its readers at end time', () => {
     const answerOnly = await makeRole(['calls:answer'])
     const vol = await makePerson('late-vol', { hubRoles: [{ hubId, roleIds: [answerOnly] }] })
     const callId = await answeredCall(hubId, vol)
-    await identity.setHubRole({ pubkey: vol.pubkey, hubId, roleIds: ['role-volunteer'] })
+    await devFixtureSetHubRoles(db, { pubkey: vol.pubkey, hubId, roleIds: ['role-volunteer'] })
     expect(await sealedTo(callId)).not.toContain(vol.deviceKey)
   })
 })

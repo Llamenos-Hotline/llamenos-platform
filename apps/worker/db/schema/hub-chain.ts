@@ -14,6 +14,7 @@ import { sql } from 'drizzle-orm'
 import { check, integer, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
 import { hubs } from './settings'
+import { users } from './users'
 
 export const hubChainLinks = pgTable(
   'hub_chain_links',
@@ -38,3 +39,31 @@ export const hubChainLinks = pgTable(
     ),
   ],
 )
+
+/**
+ * Members who redeemed an invite and wait for an admin device to sign their
+ * `role_grant`s (#3133, wire spec §5.7 "The invite anchor"). A pending member
+ * holds no chain-derived permission and no `hub_roles` entry; they may read
+ * the hub chain and verify it against `anchor`, the inviter's verified head
+ * recorded with the invite. The row is removed once the chain grants them
+ * every bundle in `bundles`.
+ */
+export const hubPendingMembers = pgTable(
+  'hub_pending_members',
+  {
+    hubId: text('hub_id')
+      .notNull()
+      .references(() => hubs.id, { onDelete: 'cascade' }),
+    pubkey: text('pubkey')
+      .notNull()
+      .references(() => users.pubkey, { onDelete: 'cascade' }),
+    /** The bundles the inviter chose: the role_grants an admin device signs. */
+    bundles: text('bundles').array().notNull(),
+    invitedBy: text('invited_by'),
+    anchorSeq: integer('anchor_seq').notNull(),
+    anchorHash: text('anchor_hash').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.hubId, table.pubkey] })],
+)
+

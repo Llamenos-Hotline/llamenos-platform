@@ -48,6 +48,7 @@ import usersRoutes from '../../routes/users'
 import type { AppEnv } from '../../types'
 import { DEFAULT_ROLES, resolvePermissions, type Role } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -146,6 +147,8 @@ beforeAll(async () => {
   }
   // Seeded through the real create route as the super-admin — the path the
   // desktop add-member flow takes — so the roles column is whatever it writes.
+  // That route creates the account only; the hub grant is a signed role_grant
+  // on the chain (#3133), stood in for here by the cache it writes.
   for (const [hubId, pubkey, roleIds] of [
     [HUB_A, ADMIN_A, ['role-hub-admin']],
     [HUB_B, ADMIN_B, ['role-hub-admin']],
@@ -153,10 +156,11 @@ beforeAll(async () => {
     [HUB_B, VOL_B, ['role-volunteer']],
     [HUB_A, BOTH, ['role-volunteer']],
   ] as const) {
-    const res = await call(SUPER, 'POST', `/api/hubs/${hubId}/users`, createBody(pubkey, `user-${pubkey.slice(0, 4)}`, [...roleIds]))
+    const res = await call(SUPER, 'POST', `/api/hubs/${hubId}/users`, createBody(pubkey, `user-${pubkey.slice(0, 4)}`, []))
     expect(res.status).toBe(201)
+    await devFixtureSetHubRoles(db, { pubkey, hubId, roleIds: [...roleIds] })
   }
-  await identity.setHubRole({ pubkey: BOTH, hubId: HUB_B, roleIds: ['role-volunteer'] })
+  await devFixtureSetHubRoles(db, { pubkey: BOTH, hubId: HUB_B, roleIds: ['role-volunteer'] })
 })
 
 afterAll(async () => {
@@ -166,13 +170,18 @@ afterAll(async () => {
 })
 
 describe('adding a member to a hub writes the hub grant only', () => {
-  it('create route: a hub admin added to hub A holds no global role', async () => {
-    const res = await call(SUPER, 'POST', `/api/hubs/${HUB_A}/users`, createBody(NEW_ADMIN_A, 'new admin a', ['role-hub-admin']))
-    expect(res.status).toBe(201)
+  it('create route: a hub role is refused — it is a signed role_grant (#3133) — and the account holds no global role', async () => {
+    const refused = await call(SUPER, 'POST', `/api/hubs/${HUB_A}/users`, createBody(NEW_ADMIN_A, 'new admin a', ['role-hub-admin']))
+    expect(refused.status).toBe(400)
+    expect(refused.json.code).toBe('role_write_unsigned')
 
+    const res = await call(SUPER, 'POST', `/api/hubs/${HUB_A}/users`, createBody(NEW_ADMIN_A, 'new admin a', []))
+    expect(res.status).toBe(201)
     const r = await row(NEW_ADMIN_A)
-    expect(r.roles, 'the hub grant leaked into the account-wide roles column').toEqual([])
-    expect(r.hubRoles).toEqual([{ hubId: HUB_A, roleIds: ['role-hub-admin'] }])
+    expect(r.roles, 'a hub create wrote the account-wide roles column').toEqual([])
+    expect(r.hubRoles).toEqual([])
+    // The admin's client then signs the role_grant; its cache write:
+    await devFixtureSetHubRoles(db, { pubkey: NEW_ADMIN_A, hubId: HUB_A, roleIds: ['role-hub-admin'] })
   })
 
   it('every seeded hub member holds no global role', async () => {
@@ -256,28 +265,28 @@ describe('through hub A\'s own mount, hub A\'s admin sees and edits only hub A',
     expect((await row(VOL_A)).displayName).toBe('renamed in hub a')
   })
 
-  it('roles sent to the hub PATCH change the assignment in that hub, never the global column', async () => {
+  it('roles sent to the hub PATCH are refused — a hub role is a signed chain link (#3133) — and nothing is written', async () => {
     const res = await call(ADMIN_A, 'PATCH', `/api/hubs/${HUB_A}/users/${VOL_A}`, { roles: ['role-reviewer'] })
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(400)
+    expect(res.json.code).toBe('role_write_unsigned')
     const r = await row(VOL_A)
     expect(r.roles, 'a hub PATCH wrote the account-wide roles column').toEqual([])
-    expect(r.hubRoles).toEqual([{ hubId: HUB_A, roleIds: ['role-reviewer'] }])
-    expect((res.json.roles as string[])).toEqual(['role-reviewer'])
+    expect(r.hubRoles).toEqual([{ hubId: HUB_A, roleIds: ['role-volunteer'] }])
   })
 
-  it('cannot grant a role broader than their own', async () => {
+  it('a role broader than their own is refused the same way', async () => {
     const res = await call(ADMIN_A, 'PATCH', `/api/hubs/${HUB_A}/users/${VOL_A}`, { roles: ['role-super-admin'] })
-    expect(res.status).toBe(403)
-    expect((await row(VOL_A)).hubRoles).toEqual([{ hubId: HUB_A, roleIds: ['role-reviewer'] }])
+    expect(res.status).toBe(400)
+    expect((await row(VOL_A)).hubRoles).toEqual([{ hubId: HUB_A, roleIds: ['role-volunteer'] }])
   })
 
-  it('a member of both hubs: hub A\'s PATCH touches only the hub A assignment', async () => {
+  it('a member of both hubs: hub A\'s PATCH changes neither hub\'s assignment', async () => {
     const res = await call(ADMIN_A, 'PATCH', `/api/hubs/${HUB_A}/users/${BOTH}`, { roles: ['role-reviewer'] })
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(400)
     const r = await row(BOTH)
     expect(r.roles).toEqual([])
     expect(r.hubRoles).toEqual([
-      { hubId: HUB_A, roleIds: ['role-reviewer'] },
+      { hubId: HUB_A, roleIds: ['role-volunteer'] },
       { hubId: HUB_B, roleIds: ['role-volunteer'] },
     ])
   })
@@ -306,7 +315,7 @@ describe('through hub A\'s own mount, hub A\'s admin sees and edits only hub A',
     // A global role other than super-admin carries no authority inside a hub, but
     // the account still reaches beyond it — its routing fields are not hub A's.
     expect((await call(SUPER, 'POST', '/api/users', createBody(GLOBAL_VOL, 'global vol', ['role-volunteer']))).status).toBe(201)
-    await identity.setHubRole({ pubkey: GLOBAL_VOL, hubId: HUB_A, roleIds: ['role-volunteer'] })
+    await devFixtureSetHubRoles(db, { pubkey: GLOBAL_VOL, hubId: HUB_A, roleIds: ['role-volunteer'] })
 
     expect((await call(ADMIN_A, 'PATCH', `/api/hubs/${HUB_A}/users/${GLOBAL_VOL}`, { phone: '+15559999999' })).status).toBe(409)
     expect((await call(ADMIN_A, 'PATCH', `/api/hubs/${HUB_A}/users/${GLOBAL_VOL}`, { name: 'renamed' })).status).toBe(200)
@@ -338,7 +347,8 @@ describe('an instance super-admin is not editable from inside a hub', () => {
   ] as const) {
     it(`${name} → refused, super-admin unchanged`, async () => {
       const res = await call(ADMIN_A, method, `/api/hubs/${HUB_A}/users/${SUPER}`, body)
-      expect([403, 404, 409]).toContain(res.status)
+      // 400 for a role change (role_write_unsigned, #3133); 403/404/409 otherwise.
+      expect([400, 403, 404, 409]).toContain(res.status)
       const r = await row(SUPER)
       expect(r.roles).toEqual(['role-super-admin'])
       expect(r.active).toBe(true)
@@ -374,9 +384,9 @@ describe('the super-admin keeps the instance view', () => {
 
   it('administers a hub from inside it, and keeps reaching every hub', async () => {
     expect((await call(SUPER, 'GET', `/api/hubs/${HUB_B}/users`)).status).toBe(200)
-    expect((await call(SUPER, 'PATCH', `/api/hubs/${HUB_B}/users/${VOL_B}`, { roles: ['role-reviewer'] })).status).toBe(200)
+    expect((await call(SUPER, 'PATCH', `/api/hubs/${HUB_B}/users/${VOL_B}`, { name: 'renamed by super' })).status).toBe(200)
     const r = await row(VOL_B)
     expect(r.roles).toEqual([])
-    expect(r.hubRoles).toEqual([{ hubId: HUB_B, roleIds: ['role-reviewer'] }])
+    expect(r.displayName).toBe('renamed by super')
   })
 })

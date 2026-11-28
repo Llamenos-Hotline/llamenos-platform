@@ -8,9 +8,10 @@ import type { AppEnv, Env } from '../types'
 import type { Services } from '../services'
 import { requirePermission, requireAnyPermission } from '../middleware/permission-guard'
 import { DEFAULT_ROLES, expandPermissions, resolveHubPermissions } from '@shared/permissions'
-import { hubFounderRoleIds } from '../lib/hub-admin'
-import { hubFoundingResponseSchema } from '@protocol/schemas/hub-chain'
-import { createHubBodySchema, updateHubBodySchema, addHubMemberBodySchema, hubKeyEnvelopesBodySchema, hubListResponseSchema, hubDetailResponseSchema, hubKeyEnvelopeResponseSchema, hubKeyRecipientsResponseSchema, hubKeySetResponseSchema, hubKeyRotateBodySchema, hubKeyRotateResponseSchema, hubKeyRotationResponseSchema, hubPermissionsResponseSchema, hubReadersQuerySchema, hubReadersResponseSchema, hubEscrowKeyResponseSchema, setHubEscrowKeyBodySchema } from '@protocol/schemas/hubs'
+import { hubFounderRoleIds, hubGrantableRoleIds } from '../lib/hub-admin'
+import { hubChainQuerySchema, hubChainResponseSchema, hubFoundingResponseSchema } from '@protocol/schemas/hub-chain'
+import { hubPendingMembersResponseSchema, myPendingHubsResponseSchema } from '@protocol/schemas/invites'
+import { createHubBodySchema, updateHubBodySchema, hubKeyEnvelopesBodySchema, hubListResponseSchema, hubDetailResponseSchema, hubKeyEnvelopeResponseSchema, hubKeyRecipientsResponseSchema, hubKeySetResponseSchema, hubKeyRotateBodySchema, hubKeyRotateResponseSchema, hubKeyRotationResponseSchema, hubPermissionsResponseSchema, hubReadersQuerySchema, hubReadersResponseSchema, hubEscrowKeyResponseSchema, setHubEscrowKeyBodySchema } from '@protocol/schemas/hubs'
 import { assertMayManageHubEscrow } from '../lib/readers'
 import { assertMayManageHubKey } from '../lib/hub-key'
 import { hpkeRecipientPubkey, transitionalInstanceRecipient } from '../lib/hpke-recipient'
@@ -135,6 +136,49 @@ routes.get('/founding',
       permissions: expandPermissions(defs.find(r => r.id === id)?.permissions ?? []),
     }))
     return c.json({ bundles })
+  },
+)
+
+// A pending member (#3133) is no member yet, so `hubContext` admits them
+// nowhere; these two routes are theirs: which hubs they wait in, and each such
+// hub's chain to verify against the anchor in their invite link.
+routes.get('/pending',
+  describeRoute({
+    tags: ['Hubs'],
+    summary: 'The hubs this user redeemed an invite into and waits to be signed into',
+    responses: {
+      200: {
+        description: 'Pending memberships',
+        content: { 'application/json': { schema: resolver(myPendingHubsResponseSchema) } },
+      },
+      ...authErrors,
+    },
+  }),
+  async (c) => c.json({ pending: await c.get('services').hubChain.pendingHubsOf(c.get('pubkey')) }),
+)
+
+routes.get('/pending/:hubId/chain',
+  describeRoute({
+    tags: ['Hubs'],
+    summary: "A pending member's read of the hub's authority chain",
+    responses: {
+      200: {
+        description: 'Links with seq >= from, in seq order',
+        content: { 'application/json': { schema: resolver(hubChainResponseSchema) } },
+      },
+      ...authErrors,
+      ...notFoundError,
+    },
+  }),
+  validator('query', hubChainQuerySchema),
+  async (c) => {
+    const hubId = c.req.param('hubId')
+    const services = c.get('services')
+    if (!(await services.hubChain.isPending(hubId, c.get('pubkey')))) {
+      return c.json({ error: 'Not a pending member of this hub' }, 404)
+    }
+    const { from, limit } = c.req.valid('query')
+    return c.json({ hubId, ...(await services.hubChain.read(hubId, from, limit)) })
   },
 )
 
@@ -320,111 +364,60 @@ routes.patch('/:hubId',
   },
 )
 
-// Add member to hub
-routes.post('/:hubId/members',
+// Membership is written ONLY as signed links on the hub's authority chain
+// (POST /hubs/:hubId/chain, #3133): a role_grant adds a member, a role_revoke
+// removes one, and the server writes `hub_roles` from the crate's state_after.
+// There is no unsigned member write.
+
+// The pending members an admin device signs in (#3133, the first admin-client job).
+routes.get('/:hubId/pending-members',
   describeRoute({
     tags: ['Hubs'],
-    summary: 'Add a member to a hub',
+    summary: 'Members who redeemed an invite and wait for their role grants',
     responses: {
       200: {
-        description: 'Member added',
-        content: {
-          'application/json': {
-            schema: resolver(okResponseSchema),
-          },
-        },
+        description: 'Pending members with the bundles their invite chose',
+        content: { 'application/json': { schema: resolver(hubPendingMembersResponseSchema) } },
       },
       ...authErrors,
     },
   }),
-  // Member management is authorised by the caller's role IN THIS HUB (#1037):
-  // a hub's own admin can manage it, and no global role other than
-  // super-admin reaches into a hub the caller does not belong to.
   hubContext,
   requirePermission('hubs:manage-members'),
-  validator('json', addHubMemberBodySchema),
   async (c) => {
     const hubId = c.req.param('hubId')
-    const services = c.get('services')
-    const body = c.req.valid('json')
-
-    // A hub admin must not mint a role broader than their own (e.g. super-admin)
-    const denied = checkRoleGrant(c, body.roleIds)
-    if (denied) return c.json({ error: denied.error }, denied.status)
-
-    const pubkey = c.get('pubkey')
-    try {
-      await services.identity.setHubRole({
-        pubkey: body.pubkey,
-        hubId,
-        roleIds: body.roleIds,
-      })
-      await audit(services.audit, 'userAdded', pubkey, { target: body.pubkey, roles: body.roleIds }, undefined, hubId)
-      // The member's whole user record is not this route's answer: it declares `{ ok }`.
-      return c.json({ ok: true as const })
-    } catch (err) {
-      // A refusal is the caller's answer, not a server fault: the target
-      // pubkey is not a registered user (404 — previously served as an
-      // unlogged 500, #1700) or the change would demote the hub's last
-      // admin (409). Anything else must be logged, never swallowed.
-      if (err instanceof ServiceError) {
-        return c.json(serviceErrorBody(err), err.status as 404 | 409)
-      }
-      logger.error('Failed to add hub member', err, { hubId })
-      return c.json({ error: 'Failed to add member' }, 500)
-    }
+    return c.json({ members: await c.get('services').hubChain.pendingMembers(hubId) })
   },
 )
 
-// Remove member from hub
-routes.delete('/:hubId/members/:pubkey',
+// The bundles an admin may commit in this hub's chain: every catalog role
+// usable here with no instance-level authority, with the concrete permissions
+// a `policy {kind: bundle}` link for it must declare for the server's cache to
+// resolve it (hubGrantableRoleIds). The client signs the policy; the server
+// only names the permission sets.
+routes.get('/:hubId/bundles',
   describeRoute({
     tags: ['Hubs'],
-    summary: 'Remove a member from a hub',
+    summary: 'The bundles a role link in this hub may name, with their permissions',
     responses: {
       200: {
-        description: 'Member removed',
-        content: {
-          'application/json': {
-            schema: resolver(okResponseSchema),
-          },
-        },
+        description: 'Grantable bundles with their concrete permissions',
+        content: { 'application/json': { schema: resolver(hubFoundingResponseSchema) } },
       },
       ...authErrors,
     },
   }),
   hubContext,
-  requirePermission('hubs:manage-members'),
   async (c) => {
     const hubId = c.req.param('hubId')
-    const targetPubkey = c.req.param('pubkey')
-    const actorPubkey = c.get('pubkey')
-    const services = c.get('services')
-
-    try {
-      await services.identity.removeHubRole({ pubkey: targetPubkey, hubId })
-      // Drop the departed member's live relay subscription for this hub now.
-      // Without this, their open socket keeps receiving the hub's events until
-      // the next periodic membership revalidation — up to
-      // MEMBERSHIP_REVALIDATION_INTERVAL_MS of delivery to a non-member (#1655).
-      getConnectionManager()?.evictMember(targetPubkey, hubId)
-      // Role loss: when the volunteer holds no hub role anywhere left, their
-      // per-volunteer SIP identity on our own PBX must die with it (a no-op
-      // for vendor providers) — and /sip-token refuses to re-provision it,
-      // under the same predicate (#1540).
-      await revokeSipIdentityIfRoleless(services, c.env.SERVER_KEK, targetPubkey, c.get('allRoles'))
-      await audit(services.audit, 'userRemoved', actorPubkey, { target: targetPubkey }, undefined, hubId)
-      return c.json({ ok: true })
-    } catch (err) {
-      // A refusal is the caller's answer, not a server fault: the target
-      // pubkey is not a registered user (404) or is the hub's last admin
-      // (409). Anything else must be logged, never swallowed (#1700).
-      if (err instanceof ServiceError) {
-        return c.json(serviceErrorBody(err), err.status as 404 | 409)
-      }
-      logger.error('Failed to remove hub member', err, { hubId })
-      return c.json({ error: 'Failed to remove member' }, 500)
-    }
+    const catalog = c.get('allRoles')
+    const known = new Set(catalog.map(r => r.id))
+    const defs = [...catalog, ...DEFAULT_ROLES.filter(r => !known.has(r.id))]
+    const bundles = hubGrantableRoleIds(defs.map(r => r.id), catalog, hubId).map(id => ({
+      bundle: id,
+      permissions: expandPermissions(defs.find(r => r.id === id)?.permissions ?? []),
+    }))
+    return c.json({ bundles })
   },
 )
 
