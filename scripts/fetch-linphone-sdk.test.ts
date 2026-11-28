@@ -159,6 +159,10 @@ describe('fetch-linphone-sdk.sh gate', () => {
   })
 })
 
+/** The one place OUR linux-x86_64 tarball is fetched from: release tag and asset name both carry the pinned version. */
+const LINUX_RELEASE_ASSET =
+  'https://github.com/Llamenos-Hotline/llamenos-platform/releases/download/linphone-sdk-linux-5.5.39/linphone-sdk-linux-x86_64-5.5.39.tar.gz'
+
 describe('apps/desktop/linphone-sdk-checksums.txt', () => {
   const entries = readFileSync(PINS, 'utf8')
     .split('\n')
@@ -172,11 +176,13 @@ describe('apps/desktop/linphone-sdk-checksums.txt', () => {
       const [target, url, sha] = e
       expect(['linux-x86_64', 'macos-arm64', 'windows-x86_64']).toContain(target)
       // Upstream's artifacts come from upstream; OUR Linux build comes only from
-      // our own release origin — never a third-party host (#1770 operator decision).
-      const origin = target === 'linux-x86_64'
-        ? 'https://updates.llamenos-hotline.org/desktop/linphone-sdk/'
-        : 'https://download.linphone.org/releases/'
-      expect(url.startsWith(origin)).toBe(true)
+      // its dedicated GitHub Release in this repo, tagged for the pinned version
+      // (#1770 operator decision, 2026-11-28) — never a third-party host.
+      if (target === 'linux-x86_64') {
+        expect(url).toBe(LINUX_RELEASE_ASSET)
+      } else {
+        expect(url.startsWith('https://download.linphone.org/releases/')).toBe(true)
+      }
       expect(sha).toMatch(/^[0-9a-f]{64}$/)
     }
     expect(new Set(entries.map((e) => e[0])).size).toBe(entries.length)
