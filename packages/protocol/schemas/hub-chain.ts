@@ -250,11 +250,28 @@ export type AppendHubChainLinkResponse = z.infer<typeof appendHubChainLinkRespon
  * The append lost a race (409): another link took this seq. Re-read the chain,
  * re-evaluate authority against the new head, re-sign and retry (§5.1).
  */
-export const hubChainConflictResponseSchema = z.object({
+export const hubChainHeadMovedResponseSchema = z.object({
   error: z.string(),
   code: z.literal('chain_head_moved'),
   head: chainHeadSchema.nullable(),
 })
+
+/**
+ * The link is valid but would leave no member able to manage roles (409): the
+ * hub could never sign a role link again. Re-signing the same intent cannot
+ * succeed; the writer must change what it asks for.
+ */
+export const hubChainLastAdminResponseSchema = z.object({
+  error: z.string(),
+  code: z.literal('chain_last_admin'),
+})
+
+/** Every 409 an append answers, told apart by `code`. */
+export const hubChainConflictResponseSchema = z.discriminatedUnion('code', [
+  hubChainHeadMovedResponseSchema,
+  hubChainLastAdminResponseSchema,
+])
+export type HubChainConflictResponse = z.infer<typeof hubChainConflictResponseSchema>
 
 /** A link the crate refused (400), by its closed rejection code. */
 export const hubChainRejectedResponseSchema = z.object({

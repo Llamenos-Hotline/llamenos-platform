@@ -61,6 +61,7 @@ import type { Database } from '../db'
 import { users, roles as roleDefinitions, hubs } from '../db/schema'
 import { DEFAULT_ROLES, HUB_ADMIN_PERMISSIONS, expandPermissions, roleUsableIn, rolesConferHubAdmin, rolesGrantAll, type RoleCatalog } from '@shared/permissions'
 import { ServiceError } from '../services/service-error'
+import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 import { isRevokedSigningKey } from './revoked-signing-keys'
 
 // The permission minimum and the pure "do these roles confer admin" predicate
@@ -141,6 +142,9 @@ export function isInstanceLevel(permission: string): boolean {
   return permission === '*' || (permission.startsWith('system:') && !permission.startsWith('system:view-'))
 }
 
+/** What a founder's role must grant: the admin minimum plus the chain's role management. */
+export const HUB_FOUNDER_PERMISSIONS: readonly string[] = [...HUB_ADMIN_PERMISSIONS, vocabulary.roleManagement]
+
 /**
  * The role a hub's founder is granted, chosen by permission rather than by id:
  * the single role in `catalog` that satisfies the admin minimum
@@ -157,6 +161,15 @@ export function isInstanceLevel(permission: string): boolean {
  * Whatever is chosen therefore confers hub-level authority only. Empty when no
  * role qualifies.
  *
+ * The founder must also hold the hub chain's role-management permission
+ * (`roleManagement` in packages/protocol/hub-chain-permissions.json). The
+ * founder is the chain's only member, so a founder bundle without it leaves no
+ * one able to sign a role link: the chain refuses the founder's first
+ * `policy {kind: bundle}` link as `chain_last_admin`, and the hub is stranded
+ * at birth. The admin minimum alone does not imply it, so a small custom role
+ * granting exactly `settings:manage` + `notes:read-all` would otherwise win
+ * the selection and break every hub founded after it.
+ *
  * Default roles absent from `catalog` (the roles table mid-reset) resolve
  * through DEFAULT_ROLES, exactly as {@link rolesConferHubAdmin} resolves them.
  */
@@ -165,7 +178,7 @@ export function hubFounderRoleIds(catalog: RoleCatalog): string[] {
   // A hub-owned role belongs to the hub that made it, never to a new one (#2780).
   const candidates = [...catalog, ...DEFAULT_ROLES.filter(r => !known.has(r.id))]
     .filter(r => (r.hubId ?? null) === null)
-    .filter(r => !r.permissions.some(isInstanceLevel) && rolesConferHubAdmin([r.id], catalog))
+    .filter(r => !r.permissions.some(isInstanceLevel) && rolesGrantAll([r.id], HUB_FOUNDER_PERMISSIONS, catalog))
     .sort((a, b) => a.permissions.length - b.permissions.length || a.id.localeCompare(b.id))
   return candidates.length > 0 ? [candidates[0].id] : []
 }
