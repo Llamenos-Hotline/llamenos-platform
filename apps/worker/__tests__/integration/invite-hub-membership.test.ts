@@ -278,6 +278,24 @@ describe('redeemInvite makes a pending member, never a member', () => {
     expect((await identity.validateInvite(code)).valid).toBe(true)
   })
 
+  it('refuses an invite that carries no hub-chain anchor, and spends nothing (#3133)', async () => {
+    // A pending member verifies the hub chain against the anchor its invite
+    // recorded (wire spec §5.7). A row without one was written by a pod that
+    // predates the anchor: there is nothing to verify against, so redemption
+    // refuses rather than admitting a member who cannot check the chain.
+    const hubId = await createHub()
+    const pubkey = freshPubkey()
+    const code = await invite(hubId, ['role-volunteer'])
+    await sql`UPDATE invite_codes SET anchor_seq = NULL, anchor_hash = NULL WHERE code = ${code}`
+
+    await expect(identity.redeemInvite({ code, pubkey })).rejects.toMatchObject({ status: 409 })
+
+    expect((await sql`SELECT pubkey FROM users WHERE pubkey = ${pubkey}`).length, 'a refused redemption still created a user').toBe(0)
+    expect(await pendingOf(pubkey)).toEqual([])
+    // The refusal rolled back the claim rather than spending the code.
+    expect((await sql`SELECT used_by FROM invite_codes WHERE code = ${code}`)[0].used_by).toBeNull()
+  })
+
   it('keeps the configured platform admin a super-admin when they redeem an invite', async () => {
     // enforceAdminRoles is the instance recovery path: the hub grant must not
     // strip it, and must not be the reason it is missing.

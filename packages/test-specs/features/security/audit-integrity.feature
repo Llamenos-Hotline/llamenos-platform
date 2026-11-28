@@ -19,6 +19,7 @@ Feature: Audit Integrity
     And each entry should have a non-empty action field
     And the entry actions should include "userAdded"
     And the entry actions should include "shiftCreated"
+    And the entry actions should include "userRemoved"
 
   # ── Hash Chain Verification ──────────────────────────────────────
 

@@ -12,7 +12,6 @@ import { setLastResponse } from './shared-state'
 import {
   apiGet,
   apiPost,
-  apiDelete,
   createHubViaApi,
   deleteHubViaApi,
   createUserViaApi,
