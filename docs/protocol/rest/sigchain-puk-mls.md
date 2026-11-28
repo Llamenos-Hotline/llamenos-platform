@@ -8,7 +8,10 @@ Per-device key authorization sigchain (Phase 6).
 
 ```
 GET  /api/users/:targetPubkey/sigchain
-Auth: Required (self or admin)
+Auth: Required — self; a super-admin ('*'); or a member (or pending member) of a hub whose
+      authority chain names targetPubkey as a link signer or recovery holder — the user chains
+      that member's device needs to verify the hub chain before it seals there (wire spec §5.7)
+Error: 403 for any other chain
 Response: { "links": SigchainLinkRecord[], "integrityBreak": { "seqNo": number, "reason": string } | null }
   integrityBreak is non-null when the stored chain forks or has a gap; readers MUST check it before trusting links
 
