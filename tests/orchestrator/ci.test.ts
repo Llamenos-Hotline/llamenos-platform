@@ -254,13 +254,15 @@ describe('fleet/verify in CI', () => {
   // runs the tests — must receive the SAME lookup, or one could pass a
   // trust-anchor diff the other refuses.
   it('hands the trust-anchor approval lookup to both verify passes, and calls nothing itself', async () => {
-    const approvals = vi.fn(async () => ['rhonda-rodododo'])
+    const approvals = vi.fn(async (_digest: string | undefined) => ['rhonda-rodododo'])
     const d = deps({ trustAnchorApprovals: approvals })
     await runVerifyCi(d)
     const calls = (d.verify as Mock).mock.calls.map((c) => c[0] as VerifyInput)
     expect(calls).toHaveLength(2)
     expect(approvals).not.toHaveBeenCalled()
-    for (const input of calls) expect(await input.trustAnchorApprovals?.()).toEqual(['rhonda-rodododo'])
+    for (const input of calls) expect(await input.trustAnchorApprovals?.('d'.repeat(64))).toEqual(['rhonda-rodododo'])
+    // #3155: the content digest verify computed reaches the lookup unchanged.
+    expect(approvals.mock.calls.map((c) => c[0])).toEqual(['d'.repeat(64), 'd'.repeat(64)])
   })
 
   it('passes no lookup when the caller wired none — the closed direction', async () => {
@@ -306,14 +308,14 @@ describe('fleet/review in CI', () => {
     const d = deps({ trustAnchorApprovals: approvals })
     await runReviewCi(d)
     const input = (d.verify as Mock).mock.calls[0]?.[0] as VerifyInput
-    expect(await input.trustAnchorApprovals?.()).toBeUndefined()
+    expect(await input.trustAnchorApprovals?.(undefined)).toBeUndefined()
     expect(approvals).toHaveBeenCalledTimes(1)
   })
 
   const TRUST_REFUSAL = 'touched trust-anchor files — a shipped client\'s TLS trust decision, which lands only with a human sign-off: x'
   const STRAY_REFUSAL = 'touched files outside lane "ios"\'s scope that only their owning lane\'s own PR may write (CI, deploy, supply chain): deploy/x.yml'
   const SECRET_REFUSAL = 'touched never-write paths — secret material, never agent-writable and not clearable by any approval: .env'
-  const held = { files: ['apps/desktop/src/net.rs'], approvedBy: [] }
+  const held = { files: ['packages/protocol/tools/trust-snapshot.ts'], approvedBy: [], digest: 'd'.repeat(64) }
 
   // #2559: the token says which remedy applies. A held trust anchor and
   // nothing else is `sign-off-pending`; it is still red and still reviews
@@ -334,10 +336,18 @@ describe('fleet/review in CI', () => {
     ['also carrying secret material', [SECRET_REFUSAL, TRUST_REFUSAL], held],
     ['signed off, but refused for another reason', [STRAY_REFUSAL], { files: held.files, approvedBy: ['rhonda-rodododo'] }],
     ['a trust refusal with no structured trustAnchors on the report', [TRUST_REFUSAL], undefined],
+    // #3155: no digest means the anchor bytes could not be read — there is no
+    // line a sign-off could name, so asking for one would be a dead end.
+    ['whose anchor files could not be read, so no digest exists to sign', [TRUST_REFUSAL], { files: held.files, approvedBy: [] }],
   ] as const)('a trust-anchor diff %s is scope, not sign-off-pending', async (_label, reasons, trustAnchors) => {
     const refused: VerifyReport = {
       ...passing, passed: false, reasons: [...reasons],
-      ...(trustAnchors === undefined ? {} : { trustAnchors: { files: [...trustAnchors.files], approvedBy: [...trustAnchors.approvedBy] } }),
+      ...(trustAnchors === undefined ? {} : {
+        trustAnchors: {
+          files: [...trustAnchors.files], approvedBy: [...trustAnchors.approvedBy],
+          ...('digest' in trustAnchors ? { digest: trustAnchors.digest } : {}),
+        },
+      }),
     }
     const d = deps({ verify: vi.fn(async () => refused) })
     const v = await runReviewCi(d)

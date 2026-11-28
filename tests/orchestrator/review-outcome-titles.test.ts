@@ -717,7 +717,7 @@ describe('rail: runReviewCi names the result of every return path', () => {
       { verify: vi.fn(async () => ({
         ...passing, passed: false,
         reasons: ['touched trust-anchor files — a shipped client\'s TLS trust decision, which lands only with a human sign-off: x'],
-        trustAnchors: { files: ['apps/desktop/src/net.rs'], approvedBy: [] },
+        trustAnchors: { files: ['packages/protocol/tools/trust-snapshot.ts'], approvedBy: [], digest: 'd'.repeat(64) },
       })) },
       'sign-off-pending', false],
     ['the review set could not be resolved', { reviewSet: async () => ({ ok: false as const, reason: 'labels unreadable' }) }, 'review-set-unresolved', false],

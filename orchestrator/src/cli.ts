@@ -954,7 +954,7 @@ export async function verifyOpenPrHead(input: { lane: Lane; pr: string; headSha:
       verify: async (v) => { last = await verifyMechanical({ ...v, testEnv: scrubbedTestEnv(tmp) }); return last },
       pathExists: existsSync,
       log,
-      trustAnchorApprovals: () => readTrustAnchorApprovals(ctx),
+      trustAnchorApprovals: (anchorDigest) => readTrustAnchorApprovals(ctx, anchorDigest),
     })
     if (last === undefined) throw new Error(`the verify gate produced no report: ${verdict.summary}`)
     return last
@@ -2313,21 +2313,28 @@ async function readAllPages<T>(path: string, onFail: (detail: string) => void): 
 }
 
 /**
- * The human sign-off on trust anchors for the commit this CI gate judges (#2556): the
+ * The human sign-off on trust anchors for the change this CI gate judges (#2556): the
  * `TRUST_ANCHOR_APPROVERS` who signed off on it (`trustAnchorApprovers`), or
  * `undefined` when the PR, its reviews or its comments could not be read —
  * which the gate reports as such and refuses on.
  *
- * WHICH commit: on `pull_request` (and `workflow_dispatch`) the commit under
- * judgement IS the PR head, and a sign-off must name exactly it — if the head
- * has moved since this event, a sign-off on the new head says nothing about
- * the old one. On `merge_group` the judged commit is the queue's own, built
- * from the PR head, so the sign-off must name that head.
+ * WHAT a sign-off comment names is `anchorDigest`, the content digest of the
+ * touched anchor files that `verifyMechanical` computed from the judged
+ * commit's own git objects (#3155) — never a value read from the PR. It is
+ * the same on the PR head and on the merge-group commit built from it unless
+ * something in the queue ahead changed those files, so one sign-off carries
+ * through the queue and across a rebase that leaves them byte-identical.
+ *
+ * WHICH commit an APPROVED review must name: on `pull_request` (and
+ * `workflow_dispatch`) the commit under judgement IS the PR head, and if the
+ * head has moved since this event, this run is judging a commit the PR no
+ * longer has. On `merge_group` the judged commit is the queue's own, built
+ * from the PR head, so the approval must name that head.
  *
  * `pull-requests: read` GETs only, made only when the diff touches a trust
  * anchor (`verifyMechanical` calls this lazily).
  */
-async function readTrustAnchorApprovals(ctx: CiContext): Promise<string[] | undefined> {
+async function readTrustAnchorApprovals(ctx: CiContext, anchorDigest: string | undefined): Promise<string[] | undefined> {
   if (!/^[0-9]+$/.test(ctx.pr)) return undefined
   const consequence = 'no human sign-off on a trust anchor can be confirmed, so a trust-anchor change is refused'
   const fail = (what: string) => (detail: string) => ciLog(`reading ${what} of PR #${ctx.pr} failed — ${consequence}: ${detail}`)
@@ -2359,14 +2366,15 @@ async function readTrustAnchorApprovals(ctx: CiContext): Promise<string[] | unde
   }))
   // Every sign-off the gate accepts is named in its log, so the operator can
   // see — and audit — exactly which comment cleared a trust anchor.
-  for (const c of signOffComments(parsed, approvedSha)) {
-    ciLog(`accepted a human sign-off on trust anchors: ${c.url ?? "(no url)"} by ${c.login} on ${approvedSha}`)
+  for (const c of signOffComments(parsed, anchorDigest)) {
+    ciLog(`accepted a human sign-off on trust anchors: ${c.url ?? "(no url)"} by ${c.login} on anchor digest ${anchorDigest ?? ''} (head ${approvedSha})`)
   }
   return trustAnchorApprovers({
     reviews: reviews.map((r) => ({ login: r.user?.login ?? undefined, state: r.state ?? '', commitId: r.commit_id ?? undefined })),
     comments: parsed,
     author: pull?.user?.login ?? undefined,
     approvedSha,
+    anchorDigest,
   })
 }
 
@@ -2477,7 +2485,7 @@ const HANDLERS: Record<string, CommandHandler> = {
     verify: verifyMechanical,
     pathExists: existsSync,
     log: ciLog,
-    trustAnchorApprovals: () => readTrustAnchorApprovals(ctx),
+    trustAnchorApprovals: (anchorDigest) => readTrustAnchorApprovals(ctx, anchorDigest),
   }))),
   'review-ci': asVerification(() => runCiGate(REVIEW_JOB, (ctx) => runReviewCi({
     ctx,
@@ -2486,7 +2494,7 @@ const HANDLERS: Record<string, CommandHandler> = {
     verify: verifyMechanical,
     pathExists: existsSync,
     log: ciLog,
-    trustAnchorApprovals: () => readTrustAnchorApprovals(ctx),
+    trustAnchorApprovals: (anchorDigest) => readTrustAnchorApprovals(ctx, anchorDigest),
     prDiff: () => ciDiff(ctx),
     // The cache KEY (#2014) — the same tree the gate step keyed its lookup
     // on; its claim half is `prClaim` below (#2336).

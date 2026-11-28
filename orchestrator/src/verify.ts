@@ -7,7 +7,10 @@ import { checkScopeRouting } from './scope.js'
 import { reviewLanesFor } from './route.js'
 import { classifyImpact, isGeneratedArtifactPath } from './impact.js'
 import { NEVER_WRITE_PATHS, GRANT_EXCLUDED_PATHS, TRUST_ANCHOR_APPROVERS } from './config.js'
-import { secretFinding, secretRefusal, trustAnchorFinding, trustAnchorRefusal, type WriteFinding } from './write-gate.js'
+import {
+  secretFinding, secretRefusal, trustAnchorDigest, trustAnchorFinding, trustAnchorRefusal, type TrustAnchorContent,
+  type WriteFinding,
+} from './write-gate.js'
 import type { TrustSnapshotChange } from '../../packages/protocol/tools/trust-snapshot.js'
 import { scrubSecrets } from './github-app.js'
 import { withVerificationMarker } from './review-and-merge-guards.js'
@@ -73,19 +76,22 @@ export interface VerifyInput {
   /** Seam for the Node lookup (`resolveVitestNode`); production never sets it. */
   nodeResolution?: NodeResolutionDeps
   /**
-   * The human sign-off a TRUST-ANCHOR change needs (#2556): the logins whose
-   * sign-off names the exact commit under judgement, or `undefined`
-   * when the PR's reviews or comments could not be read. The caller resolves "the exact
-   * commit" (`trustAnchorApprovers`, write-gate.ts) — here only membership
-   * in `TRUST_ANCHOR_APPROVERS` is re-checked, so no caller can clear a
-   * trust anchor by handing in a fleet login.
+   * The human sign-off a TRUST-ANCHOR change needs (#2556): the logins who
+   * signed off on this change — a comment naming `anchorDigest`, the content
+   * digest this gate computed for the touched anchor files
+   * (`trustAnchorDigest`, #3155; `undefined` when their bytes could not be
+   * read), or an approval of the exact head — or `undefined` when the PR's
+   * reviews or comments could not be read. The caller resolves the match
+   * (`trustAnchorApprovers`, write-gate.ts) — here only membership in
+   * `TRUST_ANCHOR_APPROVERS` is re-checked, so no caller can clear a trust
+   * anchor by handing in a fleet login.
    *
    * A FUNCTION, called only when the diff touches a trust anchor, so the
    * common PR costs no API read. Absent is "no sign-off" — fail closed: the
    * fleet's own loop never passes one, and so can never land a trust-anchor
    * change by itself.
    */
-  trustAnchorApprovals?: () => Promise<readonly string[] | undefined>
+  trustAnchorApprovals?: (anchorDigest: string | undefined) => Promise<readonly string[] | undefined>
 }
 
 export interface VerifyReport {
@@ -122,10 +128,12 @@ export interface VerifyReport {
    * `git rev-parse` itself failed — which already implies `passed: false`.
    */
   verifiedCommit?: string
-  /** The trust-anchor files this diff touches and the approvers whose
-   *  sign-off let it pass — present only when it touched one. Description:
-   *  the decision is already in `passed`/`reasons`. */
-  trustAnchors?: { files: string[]; approvedBy: string[] }
+  /** The trust-anchor files this diff touches, the approvers whose
+   *  sign-off let it pass, and the content digest a sign-off comment must name
+   *  (`trustAnchorDigest`; absent when the files' bytes could not be read) —
+   *  present only when it touched one. Description: the decision is already
+   *  in `passed`/`reasons`. */
+  trustAnchors?: { files: string[]; approvedBy: string[]; digest?: string }
   /**
    * How the trust snapshot (`packages/protocol/tools/trust-snapshot.ts`) moved
    * between the merge base and the head — present only when the diff touches a
@@ -1153,6 +1161,38 @@ async function readHeadBlobs(worktree: string, rev: string, files: string[]): Pr
 }
 
 /**
+ * The `trustAnchorDigest` of this diff's change to the trust-anchor `files`
+ * (#3155): each file's bytes at the merge base and at the head, read from git
+ * objects exactly as the secret class reads the head (`readHeadBlobs`), so the
+ * head is data. `undefined` when any side of any file could not be read — a
+ * digest over a partial read would be a digest of something else, and "could
+ * not read" must never mint a sign-off-able value. The caller fails closed.
+ *
+ * Which side a file lacks is taken from the diff itself, never inferred from a
+ * failed read: `--diff-filter=A` names the files with no base, and `present`
+ * (the caller's `--diff-filter=d` list) the files with a head.
+ */
+async function trustAnchorChangeDigest(
+  worktree: string, baseRef: string, branch: string, range: string,
+  files: readonly string[], present: readonly string[], headBytes: ReadonlyMap<string, Buffer>,
+): Promise<string | undefined> {
+  const mergeBase = (await runGit(worktree, ['merge-base', baseRef, branch]))?.trim()
+  const addedRaw = await runGit(worktree, ['diff', ...GATE_DIFF_FLAGS, '--name-only', '--diff-filter=A', range])
+  if (mergeBase === undefined || mergeBase.length === 0 || addedRaw === undefined) return undefined
+  const added = changedFilesFrom(addedRaw)
+  const atBase = files.filter((f) => !added.includes(f))
+  const baseBytes = await readHeadBlobs(worktree, mergeBase, atBase)
+  const content: TrustAnchorContent[] = []
+  for (const path of files) {
+    const base = added.includes(path) ? null : baseBytes.get(path)
+    const head = present.includes(path) ? headBytes.get(path) : null
+    if (base === undefined || head === undefined) return undefined
+    content.push({ path, base, head })
+  }
+  return trustAnchorDigest(content)
+}
+
+/**
  * Order is the design, not a style choice:
  *
  * 1. Scope — a never-write file, or a supply-chain file outside the PR's own
@@ -1258,7 +1298,8 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
   // CLASS 2 — the files that implement the trust control (`TRUST_ANCHOR_FILES`,
   // #3069): the sign-off ledger and the snapshot extractor and its tests. A
   // change to one is invisible to the snapshot it governs, so a human signs off
-  // on this exact commit. Not a scope question (the owning lane still owns the
+  // on this exact change — named by its content digest (#3155), so a rebase
+  // that leaves those files byte-identical keeps the sign-off. Not a scope question (the owning lane still owns the
   // file). A file that merely CARRIES a pin is not judged here — see
   // `trustSnapshot` below: what changed is a value, and a value is compared.
   const trust: WriteFinding[] = []
@@ -1268,15 +1309,17 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
   }
   let trustAnchors: VerifyReport['trustAnchors']
   if (trust.length > 0) {
+    const files = trust.map((t) => t.file)
+    const digest = await trustAnchorChangeDigest(worktree, baseRef, branch, range, files, present, headBytes)
     let read: readonly string[] | undefined
     try {
-      read = input.trustAnchorApprovals === undefined ? [] : await input.trustAnchorApprovals()
+      read = input.trustAnchorApprovals === undefined ? [] : await input.trustAnchorApprovals(digest)
     } catch {
       read = undefined
     }
     const approvedBy = (read ?? []).filter((l) => TRUST_ANCHOR_APPROVERS.includes(l))
-    trustAnchors = { files: trust.map((t) => t.file), approvedBy }
-    if (approvedBy.length === 0) reasons.push(trustAnchorRefusal(trust, verifiedCommit, read))
+    trustAnchors = { files, approvedBy, ...(digest === undefined ? {} : { digest }) }
+    if (approvedBy.length === 0) reasons.push(trustAnchorRefusal(trust, verifiedCommit, read, digest))
   }
   // The trust snapshot: shown, never gated. Read from git objects at the merge
   // base and at the head, so the head is data and no code from it runs. Only
