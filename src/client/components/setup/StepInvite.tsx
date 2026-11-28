@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
-import { createInvite, type InviteCode } from '@/lib/api'
+import { type InviteCode } from '@/lib/api'
+import { createAnchoredInvite } from '@/lib/hub-chain'
+import { useAuth } from '@/lib/auth'
 import { loadReadableRoles, type ReadableRole } from '@/lib/role-vocabulary'
 import { getHubOrigin } from '@/lib/api-config'
 import { buildInviteLink } from '@/lib/invite-code'
@@ -30,6 +32,7 @@ interface Props {
 }
 
 export function StepInvite({ hubId, onFinish, headingRef }: Props) {
+  const { publicKey } = useAuth()
   const { t } = useTranslation()
   const { toast } = useToast()
   const [name, setName] = useState('')
@@ -53,7 +56,8 @@ export function StepInvite({ hubId, onFinish, headingRef }: Props) {
     if (!name.trim() || !phone.trim()) return
     setGenerating(true)
     try {
-      const { invite } = await createInvite({
+      if (!publicKey) throw new Error('device key locked')
+      const invite = await createAnchoredInvite(publicKey, {
         name: name.trim(),
         phone: phone.trim(),
         roleIds: roleId ? [roleId] : undefined,
@@ -78,8 +82,9 @@ export function StepInvite({ hubId, onFinish, headingRef }: Props) {
 
   // A link on the hub's own address (#1128) — the volunteer pastes it into the
   // app's invite screen, which reads the code and checks the hub it names.
-  function copyInviteLink(code: string) {
-    navigator.clipboard.writeText(buildInviteLink(code, getHubOrigin()))
+  function copyInviteLink(invite: InviteCode) {
+    const { code } = invite
+    navigator.clipboard.writeText(buildInviteLink(code, getHubOrigin(), invite.anchor))
     setCopiedCode(code)
     toast(t('setup.inviteCopied'), 'success')
     setTimeout(() => setCopiedCode(null), 2000)
@@ -172,7 +177,7 @@ export function StepInvite({ hubId, onFinish, headingRef }: Props) {
                   size="sm"
                   data-testid="copy-invite-link-btn"
                   aria-label={t('a11y.copyToClipboard')}
-                  onClick={() => copyInviteLink(invite.code)}
+                  onClick={() => copyInviteLink(invite)}
                 >
                   {copiedCode === invite.code ? (
                     <Check className="h-3.5 w-3.5 text-green-500" />

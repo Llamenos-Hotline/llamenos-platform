@@ -7,7 +7,7 @@ import {
   updateUser,
   deleteUser,
   listInvites,
-  createInvite,
+  getActiveHub,
   revokeInvite,
   type User,
   type InviteCode,
@@ -17,6 +17,7 @@ import { loadReadableRoles, type ReadableRole } from '@/lib/role-vocabulary'
 import { resyncHubKeys } from '@/lib/hub-key-manager'
 import { getHubOrigin } from '@/lib/api-config'
 import { buildInviteLink } from '@/lib/invite-code'
+import { createAnchoredInvite, setMemberBundles } from '@/lib/hub-chain'
 import { useToast } from '@/lib/toast'
 import { UserPlus, Shield, ShieldCheck, Trash2, Copy, Coffee, Eye, EyeOff, Mail, X } from 'lucide-react'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -125,7 +126,7 @@ function UsersPage() {
           roles={roles}
           onCreated={(invite) => {
             setInvites(prev => [...prev, invite])
-            setInviteLink(buildInviteLink(invite.code, getHubOrigin()))
+            setInviteLink(buildInviteLink(invite.code, getHubOrigin(), invite.anchor))
             setShowInviteForm(false)
           }}
           onCancel={() => setShowInviteForm(false)}
@@ -225,6 +226,7 @@ function InviteForm({ roles, onCreated, onCancel }: {
 }) {
   const { t } = useTranslation()
   const { toast } = useToast()
+  const { publicKey } = useAuth()
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [roleId, setRoleId] = useState('')
@@ -238,8 +240,8 @@ function InviteForm({ roles, onCreated, onCancel }: {
     }
     setSaving(true)
     try {
-      const res = await createInvite({ name, phone, roleIds: roleId ? [roleId] : undefined })
-      onCreated(res.invite)
+      if (!publicKey) throw new Error('device key locked')
+      onCreated(await createAnchoredInvite(publicKey, { name, phone, roleIds: roleId ? [roleId] : undefined }))
       toast(t('users.inviteCreated'), 'success')
     } catch {
       toast(t('common.error'), 'error')
@@ -318,6 +320,7 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [showPhone, setShowPhone] = useState(false)
   const pinChallenge = usePinChallenge()
+  const { publicKey } = useAuth()
 
   // A member may hold no role (the hub template named no default), and roles are
   // user-definable permission bundles: "admin" is what the roles grant, never
@@ -329,8 +332,11 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
   async function changeRole(newRoleId: string) {
     if (newRoleId === primaryRoleId) return
     try {
-      const updated = await updateUser(user.pubkey, { roles: [newRoleId] })
-      onUpdate(updated)
+      // A hub role is a link this device signs on the hub's chain (#3133).
+      const hubId = getActiveHub()
+      if (!hubId || !publicKey) throw new Error('no hub or device key')
+      await setMemberBundles(hubId, publicKey, user.pubkey, [newRoleId])
+      onUpdate({ ...user, roles: [newRoleId] })
       // A role change can take someone out of a hub, and a departure marks
       // the hub's key for rotation: rotate it now (hub-key-manager.ts).
       void resyncHubKeys()
@@ -351,6 +357,11 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
 
   async function handleDelete() {
     try {
+      // Out of the hub's chain first (#3133): a deleted account the chain still
+      // lists would keep its bundles there.
+      const hubId = getActiveHub()
+      if (!hubId || !publicKey) throw new Error('no hub or device key')
+      await setMemberBundles(hubId, publicKey, user.pubkey, [])
       await deleteUser(user.pubkey)
       onDelete()
       void resyncHubKeys()

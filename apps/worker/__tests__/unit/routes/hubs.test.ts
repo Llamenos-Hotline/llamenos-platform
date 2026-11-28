@@ -593,6 +593,29 @@ describe('hubs routes', () => {
     })
   })
 
+  describe('DELETE /hubs/:hubId/pending-members/:pubkey', () => {
+    it('rejects a pending member for a caller who manages members, and audits it', async () => {
+      const rejectPending = vi.fn().mockResolvedValue(true)
+      const { app, auditLogSpy } = createTestApp({ permissions: ['hubs:manage-members'], hubId: 'hub-1', serviceMock: { hubChain: { rejectPending } } })
+      const res = await app.request(`/hubs/hub-1/pending-members/${'b'.repeat(64)}`, { method: 'DELETE' })
+      expect(res.status).toBe(200)
+      expect(rejectPending).toHaveBeenCalledWith('hub-1', 'b'.repeat(64))
+      expect(auditLogSpy).toHaveBeenCalledOnce()
+    })
+
+    it('answers 404 for someone who is not pending there', async () => {
+      const { app } = createTestApp({ permissions: ['hubs:manage-members'], hubId: 'hub-1', serviceMock: { hubChain: { rejectPending: vi.fn().mockResolvedValue(false) } } })
+      expect((await app.request(`/hubs/hub-1/pending-members/${'b'.repeat(64)}`, { method: 'DELETE' })).status).toBe(404)
+    })
+
+    it('refuses (403) a member who does not manage members', async () => {
+      const rejectPending = vi.fn()
+      const { app } = createTestApp({ permissions: ['calls:answer'], hubId: 'hub-1', serviceMock: { hubChain: { rejectPending } } })
+      expect((await app.request(`/hubs/hub-1/pending-members/${'b'.repeat(64)}`, { method: 'DELETE' })).status).toBe(403)
+      expect(rejectPending).not.toHaveBeenCalled()
+    })
+  })
+
   describe('GET /hubs/pending and /hubs/pending/:hubId/chain', () => {
     it('lists the hubs the caller waits in', async () => {
       const pending = [{ hubId: 'hub-1', hubName: 'Hub', bundles: ['role-volunteer'], anchor: { hub: 'hub-1', seq: 2, hash: 'c'.repeat(64) }, createdAt: new Date().toISOString() }]

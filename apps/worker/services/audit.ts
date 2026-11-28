@@ -87,7 +87,7 @@ const EVENT_CATEGORIES: Record<string, string[]> = {
   users: [
     'userAdded', 'userRemoved', 'volunteerRoleChanged',
     'volunteerActivated', 'userDeactivated', 'volunteerOnBreak',
-    'volunteerOffBreak', 'inviteCreated', 'inviteRedeemed',
+    'volunteerOffBreak', 'inviteCreated', 'inviteRedeemed', 'pendingMemberRejected',
   ],
   calls: [
     'callAnswered', 'callEnded', 'callMissed',

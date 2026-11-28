@@ -46,19 +46,19 @@ describe('normalizeInviteCode', () => {
 
 describe('parseInvite', () => {
   it('reads a bare code, with no hub', () => {
-    expect(parseInvite(` ${CODE.toUpperCase()}\n`)).toEqual({ code: CODE, hubOrigin: null })
+    expect(parseInvite(` ${CODE.toUpperCase()}\n`)).toEqual({ code: CODE, hubOrigin: null, anchor: null })
   })
 
   it('reads the code and the hub out of an invite link', () => {
     expect(parseInvite(`https://hub.example.org/onboarding?code=${CODE}`))
-      .toEqual({ code: CODE, hubOrigin: 'https://hub.example.org' })
+      .toEqual({ code: CODE, hubOrigin: 'https://hub.example.org', anchor: null })
     expect(parseInvite(`\nhttps://hub.example.org:8443/onboarding?code=${CODE.toUpperCase()}​`))
-      .toEqual({ code: CODE, hubOrigin: 'https://hub.example.org:8443' })
+      .toEqual({ code: CODE, hubOrigin: 'https://hub.example.org:8443', anchor: null })
   })
 
   it('reads a llamenos://hub-invite deep link, which names no hub', () => {
-    expect(parseInvite(`llamenos://hub-invite?code=${CODE}`)).toEqual({ code: CODE, hubOrigin: null })
-    expect(parseInvite(`llamenos://hub-invite?token=${CODE}`)).toEqual({ code: CODE, hubOrigin: null })
+    expect(parseInvite(`llamenos://hub-invite?code=${CODE}`)).toEqual({ code: CODE, hubOrigin: null, anchor: null })
+    expect(parseInvite(`llamenos://hub-invite?token=${CODE}`)).toEqual({ code: CODE, hubOrigin: null, anchor: null })
   })
 
   it('refuses links that carry no well-formed code, and other schemes', () => {
@@ -76,8 +76,22 @@ describe('buildInviteLink', () => {
     expect(buildInviteLink(CODE, 'https://hub.example.org')).toBe(`https://hub.example.org/onboarding?code=${CODE}`)
   })
 
+  it('carries the inviter\'s hub-chain anchor, which parseInvite reads back (#3133)', () => {
+    const anchor = { hub: 'hub-1', seq: 7, hash: 'c'.repeat(64) }
+    const link = buildInviteLink(CODE, 'https://hub.example.org', anchor)
+    expect(link).toBe(`https://hub.example.org/onboarding?code=${CODE}&anchor=hub-1.7.${'c'.repeat(64)}`)
+    expect(parseInvite(link)).toEqual({ code: CODE, hubOrigin: 'https://hub.example.org', anchor })
+    expect(parseInvite(`llamenos://hub-invite?code=${CODE}&anchor=hub-1.7.${'c'.repeat(64)}`)?.anchor).toEqual(anchor)
+  })
+
+  it('ignores a malformed anchor rather than trusting part of it', () => {
+    for (const bad of ['hub-1.7', `Hub.7.${'c'.repeat(64)}`, `hub-1.0.${'c'.repeat(64)}`, `hub-1.7.${'C'.repeat(64)}`, `hub-1.7.${'c'.repeat(63)}`]) {
+      expect(parseInvite(`https://hub.example.org/onboarding?code=${CODE}&anchor=${bad}`)?.anchor, bad).toBeNull()
+    }
+  })
+
   it('round-trips through parseInvite', () => {
     expect(parseInvite(buildInviteLink(CODE, 'https://hub.example.org:8443')))
-      .toEqual({ code: CODE, hubOrigin: 'https://hub.example.org:8443' })
+      .toEqual({ code: CODE, hubOrigin: 'https://hub.example.org:8443', anchor: null })
   })
 })

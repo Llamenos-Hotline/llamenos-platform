@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { ApiError, getMyHubPermissions } from './api'
+import { chainPermissionsFor, hubChainStatus, loadHubChain, onHubChainStatus, type HubChainStatus } from './hub-chain'
 
-/** Transient failures are retried this many times, backing off linearly. */
+/** A failed chain load is retried this many times, backing off linearly. */
 const MAX_RETRIES = 4
 const RETRY_BASE_MS = 3_000
 
@@ -12,22 +12,34 @@ interface Known {
 }
 
 /**
- * What the signed-in user may do in `hubId`, as the SERVER resolves it for that
- * hub (#1101) — or `undefined` while that is not yet known.
+ * What `pubkey` may do in a hub, from a chain verdict: the permissions the
+ * VERIFIED chain grants them (`chainPermissionsFor`), `['*']` for the founder
+ * during the bootstrap, and nothing for a forked, refused or missing chain, or
+ * a user the chain does not list (a pending member, #3133).
+ */
+export function permissionsFromChain(status: HubChainStatus, pubkey: string): string[] {
+  if (status.kind !== 'verified') return []
+  const granted = chainPermissionsFor(status.verified.state, pubkey)
+  if (!granted) return []
+  return granted.all ? ['*'] : granted.permissions
+}
+
+/**
+ * What the signed-in user may do in `hubId`, as the hub's authority CHAIN
+ * grants it (#3133) — verified in the crate on this device, never the
+ * server's `hub_roles` answer — or `undefined` while that is not yet known.
  *
  * Browsing context only. This feeds what the UI renders for the hub being looked
  * at; nothing about call routing, relay subscriptions or notification handling
  * may read it, because the user is a member of several hubs and must keep
  * receiving from all of them (multi-hub axiom).
  *
- * - Answers are cached per hub, so switching back to a hub applies its last known
- *   set at once; every visit still revalidates, so a role revoked server-side
- *   propagates on the next switch (and on `revision`, which the caller bumps when
- *   `/auth/me` is re-read).
- * - A 403/404 is an answer: the server says the user holds nothing in that hub.
- * - Any other failure keeps whatever was last known and retries a few times
- *   (network/5xx only). It
- *   never invents an answer: "the request failed" says nothing about authority.
+ * - Every visit (and `revision`, which the caller bumps when `/auth/me` is
+ *   re-read) re-verifies the chain through the one entry point; every later
+ *   verdict for the hub — a role link this device appended, the sealing gate's
+ *   re-check — updates it.
+ * - A failed load keeps whatever was last known and retries a few times. It
+ *   never invents an answer: "the fetch failed" says nothing about authority.
  */
 export function useHubPermissions(
   pubkey: string | null,
@@ -45,32 +57,30 @@ export function useHubPermissions(
 
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const record = (permissions: string[]) => {
+    const record = (status: HubChainStatus) => {
       if (cancelled) return
+      const permissions = permissionsFromChain(status, pubkey)
       setKnown(k => ({
         owner: pubkey,
         byHub: { ...(k?.owner === pubkey ? k.byHub : {}), [hubId]: permissions },
       }))
     }
-    const ask = (attempt: number) => {
-      getMyHubPermissions(hubId)
-        .then(res => record(res.permissions))
-        .catch(err => {
-          if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
-            record([])
-            return
-          }
-          // A 4xx other than the two above (401: the session is gone) will not
-          // change by asking again.
-          const retryable = !(err instanceof ApiError) || err.status >= 500
-          if (!cancelled && retryable && attempt < MAX_RETRIES) {
-            timer = setTimeout(() => ask(attempt + 1), RETRY_BASE_MS * (attempt + 1))
-          }
-        })
+    const last = hubChainStatus(hubId)
+    if (last) record(last)
+    const unsubscribe = onHubChainStatus((changed, status) => {
+      if (changed === hubId) record(status)
+    })
+    const load = (attempt: number) => {
+      loadHubChain(hubId).catch(() => {
+        if (!cancelled && attempt < MAX_RETRIES) {
+          timer = setTimeout(() => load(attempt + 1), RETRY_BASE_MS * (attempt + 1))
+        }
+      })
     }
-    ask(0)
+    load(0)
     return () => {
       cancelled = true
+      unsubscribe()
       if (timer) clearTimeout(timer)
     }
   }, [pubkey, hubId, revision])

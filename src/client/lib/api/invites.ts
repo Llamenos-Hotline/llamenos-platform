@@ -1,7 +1,7 @@
 import { request, getActiveHub, ApiError, NetworkError, REQUEST_TIMEOUT_MS } from './client'
 import { getApiUrl } from '../api-config'
 import { netFetch } from '../net'
-import type { CreateInviteBody, CreateInviteResponse, InviteCode, InviteListResponse, OkResponse } from '@protocol/schemas'
+import type { CreateInviteBody, CreateInviteResponse, InviteCode, InviteListResponse, OkResponse, RedeemInviteResponse } from '@protocol/schemas'
 
 export type { InviteCode }
 
@@ -103,7 +103,7 @@ export async function redeemInvite(
       const body = await res.text()
       throw new ApiError(res.status, body)
     }
-    return res.json() as Promise<{ ok: boolean }>
+    return res.json() as Promise<RedeemInviteResponse>
   } catch (err) {
     if (err instanceof ApiError) throw err
     const e = err instanceof Error ? err : new Error(String(err))
