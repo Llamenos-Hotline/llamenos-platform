@@ -376,7 +376,8 @@ final class HubChainService: @unchecked Sendable {
 
     func managesRoles(_ state: HubChainState, user: String) throws -> Bool {
         guard let held = Self.permissions(of: user, in: state) else { return false }
-        return held.contains("*") || held.contains(try vocabulary().roleManagement)
+        let roleManagement = try vocabulary().roleManagement
+        return held.contains("*") || held.contains(roleManagement)
     }
 
     enum RoleWriteError: LocalizedError {
