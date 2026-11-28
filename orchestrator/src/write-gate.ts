@@ -349,15 +349,14 @@ export function trustAnchorRefusal(
   // parse as a sign-off (`TRUST_ANCHOR_SIGN_OFF` is line-anchored). The
   // backticks around it stay attached however the text is re-wrapped.
   const remedy = digest === undefined
-    ? 're-run this gate: a sign-off comment can only name the digest a run that read the files prints (or, ' +
-      `when the human did not open the PR, they approve this exact head ${commit})`
+    ? 're-run this gate and sign off on the line a run that can read the files prints (or, when the human did ' +
+      `not open the PR, they approve this exact head ${commit}), then re-request review from llamenos-auto`
     : 'a human checks the change, then posts a NEW, unedited PR comment carrying, alone on its own line and without ' +
       `the backticks, \`${signOffLine(digest)}\` — that digest covers the content of exactly ${files} at the merge ` +
       'base and at the head, so it stays valid across a rebase that leaves them byte-identical and is void the ' +
       'moment one byte of them changes or another trust-anchor file joins the diff (or, when they did not open the ' +
-      `PR, approves this exact head ${commit})`
+      `PR, approves this exact head ${commit}), and re-requests review from llamenos-auto`
   return `${TRUST_ANCHOR_REASON_PREFIX} — the control over a shipped client's TLS trust decision, which lands only with a human ` +
     `sign-off: ${listFindings(findings)}. ${state}. A wrong value here disconnects every installed client and ` +
-    `only a client release can undo it, so no automated review clears it: ${remedy}, and re-requests review from ` +
-    'llamenos-auto'
+    `only a client release can undo it, so no automated review clears it: ${remedy}`
 }
