@@ -203,8 +203,16 @@ final class DeviceIdentityService {
             signerPubkey: link.signerPubkey,
             timestamp: timestamp
         )
+        // The generated body's `prevHash: String?` is omitted when nil — synthesised
+        // Codable encodes optionals with encodeIfPresent — but the route requires the
+        // key, JSON null on a genesis (PROTOCOL.md §4.37; the crate verifier requires
+        // `prevHash == null` at seq 1). Without it every genesis was refused with a 400
+        // and no iOS device ever had a user chain.
+        // A struct always encodes to an object; `[:]` could only ever be refused loudly.
+        var wire = try JSONSerialization.jsonObject(with: APIService.makeWireEncoder().encode(body)) as? [String: Any] ?? [:]
+        wire["prevHash"] = head?.hash ?? NSNull()
         let _: SigchainLinkRecord = try await apiService.request(
-            method: "POST", path: "/api/users/\(user)/sigchain", wireBody: body
+            method: "POST", path: "/api/users/\(user)/sigchain", rawBody: try JSONSerialization.data(withJSONObject: wire)
         )
     }
 
