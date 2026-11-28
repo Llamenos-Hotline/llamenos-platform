@@ -14,7 +14,8 @@
  */
 import type { HubChainState } from '@protocol/schemas/hub-chain'
 import { getPendingMembers } from './api'
-import { appendIntents, loadHubChain, managesRoles } from './hub-chain'
+import { appendIntents, chainPermissionsFor, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION } from './hub-chain'
+import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
 export interface AdminJob {
   readonly id: string
@@ -24,10 +25,29 @@ export interface AdminJob {
 }
 
 /**
+ * Whether a bundle may be granted WITHOUT an admin looking at it: it must be
+ * defined in the verified chain, grant nothing this signer does not hold, and
+ * grant neither role management nor any admin-reader permission. The pending
+ * list is the server's answer, so a server could name anyone in it; signing
+ * that blind must never be able to make someone an admin or a reader of admin
+ * content. Anything stronger waits for an explicit admin decision (#3142).
+ */
+function autoGrantable(state: HubChainState, signer: string, bundle: string): boolean {
+  const def = state.bundles.find(b => b.bundle === bundle)
+  if (!def) return false
+  const own = chainPermissionsFor(state, signer)
+  if (!own) return false
+  if (!own.all && def.permissions.some(p => !own.permissions.includes(p))) return false
+  return !def.permissions.some(p => p === ROLE_MANAGEMENT_PERMISSION || ADMIN_READER_PERMISSIONS.has(p))
+}
+
+const ADMIN_READER_PERMISSIONS = new Set<string>(vocabulary.readerPurposes.admin)
+
+/**
  * Sign pending members in: for each member who redeemed an invite into the
- * hub, a `role_grant` per invited bundle the chain still defines, signed by
- * this device on its own authority. A bundle the chain no longer defines is
- * not granted — the member stays pending, for an admin to decide.
+ * hub, a `role_grant` per invited bundle, signed by this device on its own
+ * authority — only when every invited bundle is one this device may grant
+ * unattended ({@link autoGrantable}). Otherwise the member stays pending.
  */
 export const signPendingMembers: AdminJob = {
   id: 'sign-pending-members',
@@ -37,8 +57,7 @@ export const signPendingMembers: AdminJob = {
     for (const pending of members) {
       await appendIntents(hubId, signer, ({ state }) => {
         if (!managesRoles(state, signer)) return []
-        const defined = new Set(state.bundles.map(b => b.bundle))
-        if (pending.bundles.length === 0 || !pending.bundles.every(b => defined.has(b))) return []
+        if (pending.bundles.length === 0 || !pending.bundles.every(b => autoGrantable(state, signer, b))) return []
         const held = new Set(state.members.find(m => m.user === pending.pubkey)?.bundles ?? [])
         return pending.bundles
           .filter(b => !held.has(b))

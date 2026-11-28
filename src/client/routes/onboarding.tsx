@@ -293,9 +293,13 @@ function OnboardingPage() {
       const parsed = JSON.parse(tokenJson) as { timestamp: number; token: string }
       const redeemed = await redeemInvite(inviteCode, result.publicKey, parsed.timestamp, parsed.token)
       // A pending member now (#3133). The link's anchor becomes this device's
-      // trusted anchor for the hub — only when it names the hub the server
-      // says the invite was for; a bare code verifies on first use.
-      if (inviteAnchor && inviteAnchor.hub === redeemed.hubId) await trustInviteAnchor(inviteAnchor)
+      // trusted anchor for its hub; a bare code verifies on first use. A link
+      // whose anchor names another hub than the one the server admitted this
+      // device to is refused, never quietly downgraded to first use.
+      if (inviteAnchor) {
+        if (inviteAnchor.hub !== redeemed.hubId) throw new Error(t('hubChain.alert.forkTitle'))
+        await trustInviteAnchor(inviteAnchor)
+      }
 
       // Generate recovery key (shown to user instead of device key)
       const rk = await generateRecoveryKey()
