@@ -13,7 +13,7 @@
 #   --local <artifact> reads the artifact from a local file instead of the
 #   pinned URL — for the linux-x86_64 tarball built by
 #   scripts/build-linphone-sdk-linux.sh before (or instead of) it being fetched
-#   from the release origin. It changes WHERE the bytes come from, never what
+#   from its pinned GitHub Release asset. It changes WHERE the bytes come from, never what
 #   they are checked against: the same pinned sha256 gates both paths.
 #
 # Installs into apps/desktop/vendor/linphone-sdk/<target>/ (gitignored) and

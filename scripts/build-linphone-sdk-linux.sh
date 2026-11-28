@@ -3,9 +3,9 @@
 # (#1770, plan Task 1; operator decision 2026-11-24, option (a)).
 #
 # LOCAL ONLY. This produces a file and prints its sha256; it uploads nothing.
-# Publishing the tarball to the release origin is an operator step (it needs
-# the release-origin credentials, #719) — see the header of
-# apps/desktop/linphone-sdk-checksums.txt for the intended URL.
+# Attaching the tarball to its GitHub Release (tag linphone-sdk-linux-<version>)
+# is a local operator step — see the header of
+# apps/desktop/linphone-sdk-checksums.txt for the pinned URL.
 #
 # Usage: scripts/build-linphone-sdk-linux.sh [out-dir]
 #   out-dir defaults to apps/desktop/vendor/linphone-sdk-build (gitignored).
