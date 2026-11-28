@@ -585,12 +585,18 @@ describe('CommandHandler', () => {
       expect(legs).toHaveLength(2)
       expect(pbx.of('originate')).toEqual([
         [{ endpoint: 'PJSIP/+15550200@trunk', callerId: '+15557770001', timeout: 30, appArgs: `dialed,${CALLER},tok-phone` }],
-        [{ endpoint: 'PJSIP/vol_0123456789abcdef', callerId: 'Llamenos', timeout: 30, appArgs: `dialed,${CALLER},tok-app` }],
+        [{
+          endpoint: 'PJSIP/vol_0123456789abcdef',
+          callerId: 'Llamenos',
+          timeout: 30,
+          appArgs: `dialed,${CALLER},tok-app`,
+          sipHeaders: { 'X-Llamenos-Call-Id': CALLER },
+        }],
       ])
       expect(handler.getStatus().ringingChannels).toBe(2)
     })
 
-    it('stamps the push ref on the in-app leg only, so the app can join the INVITE to its push', async () => {
+    it('stamps the app call id and the push ref on the in-app leg only, so the app can join the INVITE to its call', async () => {
       await queuedCaller()
       await handler.ringVolunteers({
         parentCallSid: CALLER,
@@ -601,9 +607,12 @@ describe('CommandHandler', () => {
       })
 
       const [[phoneLeg], [appLeg]] = pbx.of('originate') as Array<[{ sipHeaders?: Record<string, string> }]>
-      // A carrier never sees our push reference.
+      // A carrier never sees our call id or push reference.
       expect(phoneLeg.sipHeaders).toBeUndefined()
-      expect(appLeg.sipHeaders).toEqual({ 'X-Llamenos-Push-Ref': '3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6' })
+      expect(appLeg.sipHeaders).toEqual({
+        'X-Llamenos-Call-Id': CALLER,
+        'X-Llamenos-Push-Ref': '3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6',
+      })
     })
 
     it('an in-app endpoint the PBX refuses costs that leg, not the ring', async () => {

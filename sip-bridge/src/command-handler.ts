@@ -76,6 +76,18 @@ export interface RingRequest {
 export const PUSH_REF_HEADER = 'X-Llamenos-Push-Ref'
 
 /**
+ * SIP header naming the app call an in-app ring leg is for — the same id the relay's
+ * `call:ring` event carries as `callId`. The leg's own SIP Call-ID is minted by the PBX, so
+ * without this a client with two calls ringing at once (two hubs ringing one volunteer)
+ * cannot tell which call an INVITE belongs to, and answering the wrong one would claim a
+ * call the volunteer did not choose. The desktop shell reads it (liblinphone
+ * `linphone_call_params_get_custom_header`) and binds a leg to a call by it alone.
+ * It is the call id, never the caller's number, and it rides only the PBX → registered-app
+ * INVITE, never a push or a carrier leg. Rename in step with the desktop shell.
+ */
+export const CALL_ID_HEADER = 'X-Llamenos-Call-Id'
+
+/**
  * The caller ID an in-app leg presents. The app already knows which call is
  * ringing (its push payload carries the call id and the caller's last four
  * digits), so the INVITE does not need to carry the caller's number — and the
@@ -486,7 +498,10 @@ export class CommandHandler {
         endpoint: () => appRingEndpoint(this.config.pbxType, target.sipAor),
         callerId: IN_APP_CALLER_ID,
         what: 'in-app volunteer endpoint',
-        sipHeaders: request.pushRef ? { [PUSH_REF_HEADER]: request.pushRef } : undefined,
+        sipHeaders: {
+          [CALL_ID_HEADER]: request.parentCallSid,
+          ...(request.pushRef ? { [PUSH_REF_HEADER]: request.pushRef } : {}),
+        },
       })
       if (id) {
         channelIds.push(id)
