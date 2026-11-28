@@ -60,6 +60,7 @@ import org.llamenos.hotline.ui.reports.ReportsScreen
 import org.llamenos.hotline.ui.reports.ReportsUiState
 import org.llamenos.hotline.ui.reports.ReportsViewModel
 import org.llamenos.hotline.ui.settings.BiometricSectionState
+import org.llamenos.hotline.ui.settings.CallPreferenceState
 import org.llamenos.hotline.ui.settings.SettingsScreen
 import org.llamenos.hotline.ui.shifts.ShiftsScreen
 import org.llamenos.hotline.ui.shifts.ShiftsUiState
@@ -821,10 +822,13 @@ class ScreenshotTests {
                     encryptionPubkey = samplePubkey2,
                     hubUrl = "https://llamenos.example.org",
                     connectionState = WebSocketService.ConnectionState.CONNECTED,
-                    displayName = "Sarah Chen",
-                    phone = "+1 (555) 867-5309",
                     selectedTheme = "dark",
-                    onUpdateProfile = { _, _ -> },
+                    callPreferenceState = CallPreferenceState(
+                        loading = false,
+                        name = "Sarah Chen",
+                        phone = "+15558675309",
+                        inAppAvailable = true,
+                    ),
                     onThemeChange = {},
                     selectedLanguage = "en",
                     onLanguageChange = {},
@@ -862,10 +866,13 @@ class ScreenshotTests {
                     encryptionPubkey = samplePubkey2,
                     hubUrl = "https://llamenos.example.org",
                     connectionState = WebSocketService.ConnectionState.CONNECTED,
-                    displayName = "Sarah Chen",
-                    phone = "+1 (555) 867-5309",
                     selectedTheme = "dark",
-                    onUpdateProfile = { _, _ -> },
+                    callPreferenceState = CallPreferenceState(
+                        loading = false,
+                        name = "Sarah Chen",
+                        phone = "+15558675309",
+                        inAppAvailable = true,
+                    ),
                     onThemeChange = {},
                     selectedLanguage = "en",
                     onLanguageChange = {},
