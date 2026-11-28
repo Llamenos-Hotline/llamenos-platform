@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import org.llamenos.hotline.telephony.LinphoneService
 import org.llamenos.hotline.telephony.rememberMicrophoneRequest
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -522,17 +523,14 @@ fun LlamenosNavigation(
     // account, not about a hub. It fills the login screen's invite field and brings
     // that screen up; the invite is validated against the hub when the person continues.
     val inviteLinkContext = LocalContext.current
+    val inviteWhileSignedIn = stringResource(R.string.onboarding_invite_while_signed_in)
     LaunchedEffect(pendingDeepLink) {
         val link = pendingDeepLink as? DeepLinkDestination.HubInvite ?: return@LaunchedEffect
         onDeepLinkConsumed()
         if (uiState.hasStoredKeys) {
             // Redeeming mints new device keys over this device's own, so a device that
             // already holds an identity is told rather than moved (desktop does the same).
-            Toast.makeText(
-                inviteLinkContext,
-                inviteLinkContext.getString(R.string.onboarding_invite_while_signed_in),
-                Toast.LENGTH_LONG,
-            ).show()
+            Toast.makeText(inviteLinkContext, inviteWhileSignedIn, Toast.LENGTH_LONG).show()
             return@LaunchedEffect
         }
         inviteViewModel.updateInput(link.input)

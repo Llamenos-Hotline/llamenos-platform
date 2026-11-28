@@ -2,6 +2,7 @@ package org.llamenos.hotline.steps.admin
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -11,8 +12,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import dagger.hilt.android.EntryPointAccessors
+import org.llamenos.hotline.LlamenosApp
+import org.llamenos.hotline.di.CryptoEntryPoint
 import org.llamenos.hotline.helpers.SimulationClient
 import org.llamenos.hotline.steps.BaseSteps
+import org.llamenos.hotline.steps.common.InviteLinkHarness
 
 /**
  * Step definitions for invite-onboarding.feature scenarios.
@@ -147,29 +152,68 @@ class InviteSteps : BaseSteps() {
         check(audited) { "No inviteRevoked audit entry for code $code on the platform chain" }
     }
 
-    // ---- Invite onboarding (web-specific flows — stubs for Android) ----
+    // ---- Invite onboarding: the link opens the app on a device with no account ----
+
+    /** The code of the invite whose link this scenario opened. */
+    private var openedInviteCode: String? = null
 
     @When("the volunteer opens the invite link")
     fun theVolunteerOpensTheInviteLink() {
-        // On Android, deep link handling would open the app — stub for now (#766)
+        val invite = findCreatedInvite()
+        check(invite != null) {
+            "GET /api/invites has no unused invite named '$createdInviteName' to open"
+        }
+        openedInviteCode = invite.code
+        // The admin created the invite on this device; the volunteer opens it on a device
+        // with no account. Same instrumentation, so put it back to a fresh install first.
+        InviteLinkHarness.resetToFreshInstall(activityScenarioHolder)
+        InviteLinkHarness.open(InviteLinkHarness.deepLink(invite.code))
     }
 
     @Then("they should see a welcome screen with their name")
     fun theyShouldSeeAWelcomeScreenWithTheirName() {
-        assertAnyTagDisplayed("dashboard-title", "profile-setup", "pin-title")
+        // Android's welcome is the login screen with the invite already in its field:
+        // the link carries the code, and the invite is bound to the name the admin typed
+        // server-side. The code in the field is what shows the link reached the app.
+        val code = checkNotNull(openedInviteCode) { "No invite link was opened in this scenario" }
+        waitForNode("invite-code-input", 15_000)
+        onNodeWithTag("invite-code-input").assertTextContains(code, substring = true)
     }
 
     @When("the volunteer completes the onboarding flow")
     fun theVolunteerCompletesTheOnboardingFlow() {
-        // On Android, invite deep link onboarding is stubbed — the admin is still
-        // logged in from earlier steps. Just verify we're on a valid screen.
+        // The link names no hub (the invite page is deliberately unbranded and hub-less),
+        // so the volunteer enters the hub they were told to use, as on iOS.
+        onNodeWithTag("hub-url-input").performTextReplacement(TEST_HUB_URL)
         composeRule.waitForIdle()
-        assertAnyTagDisplayed("dashboard-title", "profile-setup", "pin-pad", "admin-tabs")
+        onNodeWithTag("create-identity").performClick()
+        // Validation passes against the real server only for a live invite; a revoked,
+        // used or unknown one stops here with `invite-error` and never reaches PIN set.
+        waitForNode("pin-pad", 15_000)
+        enterPin("12345678")
+        enterPin("12345678")
     }
 
     @Then("they should arrive at the profile setup or dashboard")
     fun theyShouldArriveAtTheProfileSetupOrDashboard() {
-        assertAnyTagDisplayed("dashboard-title", "profile-setup")
+        // Redemption is what turns the link into an account: land on the dashboard AND the
+        // server knows this device's identity and no longer lists the invite as unused.
+        // (`GET /api/invites` lists unredeemed invites only, and 404/403 here throws.)
+        waitForNode("dashboard-title", 30_000)
+        onNodeWithTag("dashboard-title").assertIsDisplayed()
+        val code = checkNotNull(openedInviteCode) { "No invite link was opened in this scenario" }
+        val pubkey = checkNotNull(
+            EntryPointAccessors.fromApplication(LlamenosApp.instance, CryptoEntryPoint::class.java)
+                .cryptoService().signingPubkeyHex,
+        ) { "The volunteer's device holds no identity after onboarding" }
+        val user = json.parseToJsonElement(SimulationClient.authorizedGet("/api/users/$pubkey")).jsonObject
+        check(user["pubkey"]?.jsonPrimitive?.content == pubkey) {
+            "GET /api/users/$pubkey did not return the redeemed volunteer: $user"
+        }
+        val stillUnused = json.parseToJsonElement(SimulationClient.authorizedGet("/api/invites"))
+            .jsonObject["invites"]!!.jsonArray
+            .any { it.jsonObject["code"]!!.jsonPrimitive.content == code }
+        check(!stillUnused) { "Invite $code is still listed as unredeemed after the volunteer onboarded" }
     }
 
     // ---- Server-side verification ----

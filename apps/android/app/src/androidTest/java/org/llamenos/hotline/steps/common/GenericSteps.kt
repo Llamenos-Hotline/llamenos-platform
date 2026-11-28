@@ -139,6 +139,15 @@ class GenericSteps : BaseSteps() {
             "invalid phone", "invalid invite", "invalid device key", "invalid",
             "no invite code", "access denied",
         )
+        // An opened invite link that was rejected shows its error under the invite field
+        // (`invite-error`, the localised "Invalid invite code" / expired / already used).
+        // Assert it there rather than passing: a rejected link that shows nothing is the bug.
+        val inviteRejected = setOf("invalid invite", "no invite code")
+        if (inviteRejected.any { text.lowercase().contains(it) } && isAnyTagDisplayed("invite-code-input")) {
+            waitForNode("invite-error", timeoutMillis = 10_000)
+            onNodeWithTag("invite-error").assertIsDisplayed()
+            return
+        }
         if (androidNoTextValidation.any { text.lowercase().contains(it) }) {
             // Android uses disabled buttons rather than error text — pass silently
             composeRule.waitForIdle()
