@@ -7,6 +7,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HubChainState, LinkIntent } from '@protocol/schemas/hub-chain'
 
 const ADMIN = 'a'.repeat(64)
+const BUNDLE_PERMS: Record<string, string[]> = {
+  'role-volunteer': ['calls:answer'],
+  'role-reviewer': ['notes:read-own'],
+  'role-hub-admin': ['hubs:manage-members', 'notes:read-all', 'settings:manage'],
+  'role-reader': ['notes:read-all'],
+}
 const INVITEE = 'b'.repeat(64)
 const mocks = vi.hoisted(() => ({
   pending: [] as { pubkey: string; bundles: string[]; invitedBy: string | null; createdAt: string }[],
@@ -30,7 +36,7 @@ function stateWith(opts: { adminPerms: string[]; defined: string[]; inviteeHolds
   return {
     bootstrap: 0,
     founder: ADMIN,
-    bundles: opts.defined.map(bundle => ({ bundle, permissions: [], permsHash: '0'.repeat(64) })),
+    bundles: opts.defined.map(bundle => ({ bundle, permissions: BUNDLE_PERMS[bundle] ?? [], permsHash: '0'.repeat(64) })),
     members: [
       { user: ADMIN, bundles: ['role-hub-admin'], permissions: opts.adminPerms },
       ...(opts.inviteeHolds ? [{ user: INVITEE, bundles: opts.inviteeHolds, permissions: [] }] : []),
@@ -46,12 +52,30 @@ beforeEach(() => {
 
 describe('signPendingMembers', () => {
   it('a device that manages roles grants each invited bundle the chain defines and the invitee lacks', async () => {
-    mocks.state = stateWith({ adminPerms: ['hubs:manage-members'], defined: ['role-volunteer', 'role-reviewer'], inviteeHolds: ['role-reviewer'] })
+    mocks.state = stateWith({ adminPerms: ['hubs:manage-members', 'calls:answer', 'notes:read-own'], defined: ['role-volunteer', 'role-reviewer'], inviteeHolds: ['role-reviewer'] })
     await runAdminJobs(['hub-1'], ADMIN)
     expect(mocks.decided).toEqual([[{ type: 'roleGrant', user: INVITEE, bundle: 'role-volunteer' }]])
   })
 
   it('grants nothing while an invited bundle is no longer defined', async () => {
+    mocks.state = stateWith({ adminPerms: ['hubs:manage-members', 'calls:answer', 'notes:read-own'], defined: ['role-volunteer'] })
+    await runAdminJobs(['hub-1'], ADMIN)
+    expect(mocks.decided).toEqual([[]])
+  })
+
+  it('never auto-grants role management or an admin-reader permission: the pending list is the server\'s word', async () => {
+    const all = ['hubs:manage-members', 'notes:read-all', 'settings:manage', 'calls:answer']
+    for (const bundle of ['role-hub-admin', 'role-reader']) {
+      mocks.pending = [{ pubkey: INVITEE, bundles: [bundle], invitedBy: ADMIN, createdAt: '' }]
+      mocks.decided = []
+      mocks.state = stateWith({ adminPerms: all, defined: [bundle] })
+      await runAdminJobs(['hub-1'], ADMIN)
+      expect(mocks.decided, bundle).toEqual([[]])
+    }
+  })
+
+  it('never auto-grants a permission the signer does not hold', async () => {
+    mocks.pending = [{ pubkey: INVITEE, bundles: ['role-volunteer'], invitedBy: ADMIN, createdAt: '' }]
     mocks.state = stateWith({ adminPerms: ['hubs:manage-members'], defined: ['role-volunteer'] })
     await runAdminJobs(['hub-1'], ADMIN)
     expect(mocks.decided).toEqual([[]])
