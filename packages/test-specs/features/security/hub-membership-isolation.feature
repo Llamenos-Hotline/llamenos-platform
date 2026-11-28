@@ -56,3 +56,12 @@ Feature: Hub membership is the isolation boundary
     When the admin revokes it again
     Then the response status should be 201
     And no account exists for the never-registered pubkey
+
+  # A hub nobody can sign a role link for is stranded, so the chain refuses the
+  # link that would leave it so — answered as the declared `chain_last_admin`
+  # 409, never as a 500 from a response its route did not declare (#3133).
+  Scenario: The only admin of a hub cannot revoke their own role
+    When the only admin of a hub of their own revokes their role there
+    Then the response status should be 409
+    And the response error code is "chain_last_admin"
+    And that hub's chain is unchanged

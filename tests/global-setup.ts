@@ -1,5 +1,5 @@
 import { request as playwrightRequest, type FullConfig } from '@playwright/test'
-import { commitFounding, signFounding } from './hub-chain-helpers'
+import { commitFounding, founderHead, signFounding } from './hub-chain-helpers'
 import { apiGet } from './api-helpers'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { hexToBytes, bytesToHex } from '@shared/encoding'
@@ -192,6 +192,26 @@ async function registerAdminDevice(baseUrl: string): Promise<void> {
 }
 
 /**
+ * Initialise the admin's identity — sigchain genesis and first PUK — once,
+ * before any worker starts, as the admin's device does at onboarding.
+ *
+ * Every hub the suite founds and every role link it signs names the admin's
+ * chain head, so the first caller of `founderHead` used to initialise it
+ * lazily. Several workers start together and all of them saw an empty chain:
+ * each appended its own genesis and every one but the first got
+ * `409 sigchain sequence mismatch: expected 2, got 1` (#3133). One identity is
+ * initialised once; the workers only read it.
+ */
+async function initializeAdminIdentity(baseUrl: string): Promise<void> {
+  const ctx = await playwrightRequest.newContext({ baseURL: baseUrl })
+  try {
+    await founderHead(ctx, ADMIN_SEED)
+  } finally {
+    await ctx.dispose()
+  }
+}
+
+/**
  * Put a fresh server through the FIRST-RUN WIZARD, which is how a real
  * deployment gets its first admin and its first hub.
  *
@@ -327,6 +347,7 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
   await bootstrapAdmin(BACKEND_URL)
   await verifyAdminAccess(BACKEND_URL)
   await registerAdminDevice(BACKEND_URL)
+  await initializeAdminIdentity(BACKEND_URL)
   await completeFirstRunSetup(BACKEND_URL)
   console.log('[global-setup] Test state initialized successfully')
 }
