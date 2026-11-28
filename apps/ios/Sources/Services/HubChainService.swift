@@ -433,9 +433,14 @@ final class HubChainService: @unchecked Sendable {
         return InviteAnchor(hash: verified.head.hash, hub: hubId, seq: verified.head.seq)
     }
 
-    /// Take an invite link's anchor as this device's trusted anchor for its hub (§5.7).
+    /// Take an invite link's anchor as this device's trusted anchor for its hub
+    /// (§5.7) — only for a hub this device holds no anchor for. It seeds trust;
+    /// it never moves an anchor this device already verified.
     func trustInviteAnchor(_ anchor: InviteAnchor) async throws {
-        try await serialised(anchor.hub) { try self.advanceAnchor(hubId: anchor.hub, head: Head(seq: anchor.seq, hash: anchor.hash)) }
+        try await serialised(anchor.hub) {
+            guard try self.anchor(hubId: anchor.hub) == nil else { return }
+            try self.advanceAnchor(hubId: anchor.hub, head: Head(seq: anchor.seq, hash: anchor.hash))
+        }
     }
 
     // MARK: - Founding (new-hub genesis, §5.6)
