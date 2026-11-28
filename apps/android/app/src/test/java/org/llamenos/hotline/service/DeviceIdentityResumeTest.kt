@@ -177,13 +177,33 @@ class DeviceIdentityResumeTest {
         coEvery { cryptoService.verifySigchain(any()) } answers { verify(firstArg()) }
     }
 
+    /**
+     * A link in the crate's `SigchainLink` shape, from either shape the crate
+     * accepts (`sigchain::link_from_any_shape`, #3133): the server's record
+     * (`seqNo`, `hash`, `prevHash` with `""` for the genesis, `payload` as an
+     * object) — what [DeviceRegistrationManager] hands it — or the crate's own.
+     */
+    private fun crateShape(l: JsonObject): JsonObject {
+        if (!l.containsKey("seqNo")) return l
+        val prev = (l["prevHash"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.takeIf { it.isNotEmpty() }
+        return buildJsonObject {
+            put("seq", l.getValue("seqNo").jsonPrimitive.content.toLong())
+            put("prevHash", prev?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("entryHash", l.getValue("hash").jsonPrimitive.content)
+            put("signerDeviceId", l.getValue("signerDeviceId").jsonPrimitive.content)
+            put("signerPubkey", l.getValue("signerPubkey").jsonPrimitive.content)
+            put("timestamp", l.getValue("timestamp").jsonPrimitive.content)
+            put("payloadJson", l.getValue("payload").toString())
+        }
+    }
+
     private fun verify(linksJson: String): SigchainVerifiedState {
         val chain = Json.parseToJsonElement(linksJson) as JsonArray
         if (chain.isEmpty()) throw CryptoException("sigchain must have at least one link")
         var prev: String? = null
         var genesis: JsonObject? = null
         chain.forEachIndexed { i, el ->
-            val l = el.jsonObject
+            val l = crateShape(el.jsonObject)
             val seq = l.getValue("seq").jsonPrimitive.content.toLong()
             val prevHash = (l.getValue("prevHash") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
             val signer = l.getValue("signerPubkey").jsonPrimitive.content
