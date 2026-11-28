@@ -438,7 +438,8 @@ final class HubChainService: @unchecked Sendable {
     /// it never moves an anchor this device already verified.
     func trustInviteAnchor(_ anchor: InviteAnchor) async throws {
         try await serialised(anchor.hub) {
-            guard try self.anchor(hubId: anchor.hub) == nil else { return }
+            let known = try self.anchor(hubId: anchor.hub)
+            guard known == nil else { return }
             try self.advanceAnchor(hubId: anchor.hub, head: Head(seq: anchor.seq, hash: anchor.hash))
         }
     }

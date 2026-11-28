@@ -15,7 +15,11 @@ struct ParsedInvite: Equatable {
 }
 
 /// Two anchors are the same anchor when hub, seq and hash agree.
-extension InviteAnchor: Equatable {}
+extension InviteAnchor: Equatable {
+    static func == (lhs: InviteAnchor, rhs: InviteAnchor) -> Bool {
+        lhs.hub == rhs.hub && lhs.seq == rhs.seq && lhs.hash == rhs.hash
+    }
+}
 
 // MARK: - InviteCodeParser
 
