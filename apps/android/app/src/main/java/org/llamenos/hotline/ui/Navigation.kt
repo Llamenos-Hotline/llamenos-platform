@@ -1,5 +1,6 @@
 package org.llamenos.hotline.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
@@ -10,6 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import org.llamenos.hotline.telephony.LinphoneService
 import org.llamenos.hotline.telephony.rememberMicrophoneRequest
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -38,6 +41,7 @@ import org.llamenos.hotline.ui.admin.ShiftDetailScreen
 import org.llamenos.hotline.ui.admin.UserDetailScreen
 import org.llamenos.hotline.ui.auth.AuthUiState
 import org.llamenos.hotline.ui.auth.AuthViewModel
+import org.llamenos.hotline.R
 import org.llamenos.hotline.ui.auth.InviteRedeemScreen
 import org.llamenos.hotline.ui.auth.InviteStage
 import org.llamenos.hotline.ui.auth.InviteUiState
@@ -514,6 +518,30 @@ fun LlamenosNavigation(
         }
     }
 
+    // An invite link (`llamenos://hub-invite`) lands here whatever the app was doing —
+    // cold start, warm start, any active hub — because it is about this device's first
+    // account, not about a hub. It fills the login screen's invite field and brings
+    // that screen up; the invite is validated against the hub when the person continues.
+    val inviteLinkContext = LocalContext.current
+    val inviteWhileSignedIn = stringResource(R.string.onboarding_invite_while_signed_in)
+    LaunchedEffect(pendingDeepLink) {
+        val link = pendingDeepLink as? DeepLinkDestination.HubInvite ?: return@LaunchedEffect
+        onDeepLinkConsumed()
+        if (uiState.hasStoredKeys) {
+            // Redeeming mints new device keys over this device's own, so a device that
+            // already holds an identity is told rather than moved (desktop does the same).
+            Toast.makeText(inviteLinkContext, inviteWhileSignedIn, Toast.LENGTH_LONG).show()
+            return@LaunchedEffect
+        }
+        inviteViewModel.updateInput(link.input)
+        // An invite link names its hub when it is an https link; use it unless one is set.
+        val linkHub = InviteViewModel.parseInvite(link.input)?.hubUrl
+        if (linkHub != null && uiState.hubUrl.isBlank()) authViewModel.updateHubUrl(linkHub)
+        if (navController.currentDestination?.route != LlamenosRoute.Login.route) {
+            navController.navigate(LlamenosRoute.Login.route) { popUpTo(0) { inclusive = true } }
+        }
+    }
+
     Column(modifier = modifier) {
         // Soft-update banner (dismissible)
         if (showUpdateBanner) {
@@ -675,6 +703,9 @@ private fun NavigationTree(
             // Handle pending deep link after reaching the main authenticated screen
             LaunchedEffect(pendingDeepLink) {
                 val destination = pendingDeepLink ?: return@LaunchedEffect
+                // An invite link is LlamenosNavigation's to consume; taking it here would
+                // cancel the effect that handles it.
+                if (destination is DeepLinkDestination.HubInvite) return@LaunchedEffect
                 onDeepLinkConsumed()
                 when (destination) {
                     is DeepLinkDestination.Cases ->
@@ -705,6 +736,7 @@ private fun NavigationTree(
                     // to it: the view lists every member hub (multi-hub axiom).
                     is DeepLinkDestination.Incidents ->
                         navController.navigate(LlamenosRoute.Incidents.route)
+                    is DeepLinkDestination.HubInvite -> Unit // returned above
                 }
             }
             MainScreen(

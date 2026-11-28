@@ -335,6 +335,10 @@ Feature: Authentication & Login
   # Desktop invite → paste → redeem is covered end to end, from a fresh
   # install, in platform/desktop/auth/invite-redemption.feature.
 
+  # On a phone the invite link reaches the app as `llamenos://hub-invite?code=` (the target
+  # of the invite page's "Open in app" button). The volunteer opens it on a device with no
+  # account, it lands on the login screen with the invite in its field, and completing the
+  # flow redeems it (#766). The invite is validated server-side when they continue.
   @ios @android
   Scenario: Admin creates invite and volunteer completes onboarding
     Given I am logged in as an admin

@@ -153,7 +153,8 @@ class InviteViewModel @Inject constructor(
 
     companion object {
         /**
-         * Accept either a bare invite code or an invite link carrying it as `?code=`.
+         * Accept either a bare invite code or an invite link carrying it as `?code=`
+         * (`?token=` on a `llamenos://hub-invite` link).
          * A link also names the hub it came from (its http(s) origin).
          *
          * This runs on every keystroke of the invite field (#2120), so it must never
@@ -170,7 +171,10 @@ class InviteViewModel @Inject constructor(
         private fun parseInviteLink(input: String): ParsedInvite? {
             val uri = Uri.parse(input)
             if (!uri.isHierarchical) return null
-            val code = uri.getQueryParameter("code")?.let(::asInviteCode) ?: return null
+            // `token` is the name the older `llamenos://hub-invite` links carried; iOS and desktop
+            // accept both.
+            val code = (uri.getQueryParameter("code") ?: uri.getQueryParameter("token"))
+                ?.let(::asInviteCode) ?: return null
             val hubUrl = if (uri.scheme == "https" || uri.scheme == "http") {
                 uri.authority?.let { "${uri.scheme}://$it" }
             } else {

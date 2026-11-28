@@ -26,6 +26,7 @@ import javax.inject.Inject
  * - `llamenos://oauth/callback` (OAuth provider callbacks)
  * - `llamenos://call/answer` (call deep links)
  * - `llamenos://hub/switch` (hub switch deep links, user confirmation required)
+ * - `llamenos://hub-invite?code=<uuid>` (invite onboarding; fills the login screen's invite field)
  */
 @AndroidEntryPoint
 class DeepLinkActivity : ComponentActivity() {
@@ -74,6 +75,7 @@ class DeepLinkActivity : ComponentActivity() {
             "oauth" -> handleOAuthCallback(uri)
             "call" -> handleCallDeepLink(uri)
             "hub" -> handleHubDeepLink(uri)
+            "hub-invite" -> handleInviteDeepLink(uri)
             else -> finish()
         }
     }
@@ -88,6 +90,21 @@ class DeepLinkActivity : ComponentActivity() {
             }
             startActivity(intent)
         }
+        finish()
+    }
+
+    /**
+     * Hand an invite link to [MainActivity], which owns the enrollment screens. Nothing
+     * is acted on here: the link only pre-fills the invite field, so it needs neither a
+     * confirmation nor a signed-in session — the person opening it has no account yet.
+     */
+    private fun handleInviteDeepLink(uri: android.net.Uri) {
+        if (BuildConfig.DEBUG) Log.d(TAG, "Invite deep link received")
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            data = uri
+        }
+        startActivity(intent)
         finish()
     }
 

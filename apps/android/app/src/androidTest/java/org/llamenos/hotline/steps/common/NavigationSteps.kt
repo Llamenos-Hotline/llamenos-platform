@@ -200,8 +200,15 @@ class NavigationSteps : BaseSteps() {
         val cleanPath = path.split("?").first().trimStart('/')
         when {
             cleanPath.startsWith("onboarding") -> {
-                // Deep link to onboarding not supported in Android test — stay on current screen
-                // Invite-based onboarding is handled via the invite code flow
+                // An onboarding path is what an invite link points at. On Android the same
+                // link reaches the app as `llamenos://hub-invite?code=` (the invite page's
+                // "Open in app" target): open it on a fresh install, then continue the way
+                // a person does, so the invite is validated and the outcome is on screen.
+                val code = Regex("[?&]code=([^&]+)").find(path)?.groupValues?.get(1)
+                InviteLinkHarness.resetToFreshInstall(activityScenarioHolder)
+                InviteLinkHarness.open(InviteLinkHarness.deepLink(code))
+                waitForNode("invite-code-input", timeoutMillis = 15_000)
+                onNodeWithTag("create-identity").performClick()
                 composeRule.waitForIdle()
             }
             cleanPath.startsWith("settings") -> {

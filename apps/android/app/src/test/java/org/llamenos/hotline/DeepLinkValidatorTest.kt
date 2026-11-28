@@ -112,4 +112,18 @@ class DeepLinkValidatorTest {
         assertTrue(DeepLinkValidator.isValidRelayParam("wss://relay.llamenos.org/relay"))
         assertFalse(DeepLinkValidator.isValidRelayParam("ws://relay.llamenos.org/relay"))
     }
+
+    @Test
+    fun `invite deep link is in allowlist and needs no confirmation`() {
+        val uri = Uri.parse("llamenos://hub-invite?code=3f6f8f2c-9f3e-4a2b-b1c1-2d4e6f8091a2")
+        assertTrue(DeepLinkValidator.isAllowed(uri))
+        // It only pre-fills a field and the person opening it has no account yet.
+        assertFalse(DeepLinkValidator.requiresConfirmation(uri))
+    }
+
+    @Test
+    fun `invite host is matched exactly`() {
+        assertFalse(DeepLinkValidator.isAllowed(Uri.parse("llamenos://hub-invite.evil.example/x?code=1")))
+        assertFalse(DeepLinkValidator.isAllowed(Uri.parse("https://hub-invite/?code=1")))
+    }
 }
