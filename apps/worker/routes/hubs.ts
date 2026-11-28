@@ -23,12 +23,10 @@ import { SealedRecordingDeleteError } from '../services/call-recordings'
 import { audit } from '../services/audit'
 import { encryptStorageCredential } from '../lib/crypto'
 import { hubContext } from '../middleware/hub'
-import { checkRoleGrant } from '../lib/hub-scope'
 import type { StorageManager } from '../lib/storage-manager'
 import { getHubTelephonyFromService } from '../lib/service-factories'
 import { revokeSipIdentityIfRoleless } from '../telephony/registrar'
 import { createLogger } from '../lib/logger'
-import { getConnectionManager } from '../lib/ws-manager'
 
 const logger = createLogger('routes.hubs')
 
