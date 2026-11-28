@@ -1,3 +1,4 @@
+import { clearTables } from '../../db/reset-tables'
 import { eq, and, desc, sql } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
 import type { Database } from '../../db'
@@ -263,10 +264,7 @@ export class ProviderSetup {
   }
 
   async reset(): Promise<void> {
-    await this.db.delete(signalRegistrations)
-    await this.db.delete(a2pRegistrations)
-    await this.db.delete(oauthStates)
-    await this.db.delete(providerConfigs)
+    await clearTables(this.db, [signalRegistrations, a2pRegistrations, oauthStates, providerConfigs])
   }
 
   async getProviderStatus(

@@ -13,6 +13,7 @@
  * Deployment-wide, not per hub: see `SUPPRESSION_SCOPE`. Identifiers are stored
  * only as keyed hashes; see `db/schema/messaging-suppressions.ts`.
  */
+import { clearTables } from '../db/reset-tables'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { Database } from '../db'
 import { messagingSuppressions, messagingSuppressionIdentifiers } from '../db/schema'
@@ -176,6 +177,6 @@ export class MessagingSuppressionService {
 
   /** The secret-gated dev reset surface only. */
   async reset(): Promise<void> {
-    await this.db.delete(messagingSuppressions)
+    await clearTables(this.db, [messagingSuppressions])
   }
 }

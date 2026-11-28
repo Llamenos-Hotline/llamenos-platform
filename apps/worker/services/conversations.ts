@@ -5,6 +5,7 @@
  * file records, contact identifiers, volunteer load, and contact summaries.
  * All state is stored in PostgreSQL via Drizzle ORM.
  */
+import { clearTables } from '../db/reset-tables'
 import { eq, and, or, desc, sql, count, isNotNull, ne, inArray } from 'drizzle-orm'
 import type { Database } from '../db'
 import {
@@ -1430,10 +1431,7 @@ export class ConversationsService {
   // --- Reset (the secret-gated dev surface only) ---
 
   async reset(): Promise<void> {
-    await this.db.delete(contactIdentifiers)
-    await this.db.delete(files)
-    await this.db.delete(messages)
-    await this.db.delete(conversations)
+    await clearTables(this.db, [contactIdentifiers, files, messages, conversations])
   }
 }
 

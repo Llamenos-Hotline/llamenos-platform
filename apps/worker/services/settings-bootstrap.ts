@@ -1,3 +1,4 @@
+import { clearTables } from '../db/reset-tables'
 import { eq } from 'drizzle-orm'
 import type { Database } from '../db'
 import {
@@ -156,19 +157,21 @@ export class SettingsBootstrapService {
 
     await this.db.transaction(async (tx) => {
       // Clear all settings tables
-      await tx.delete(customFieldDefinitions)
-      await tx.delete(entityTypeDefinitions)
-      await tx.delete(relationshipTypeDefinitions)
-      await tx.delete(reportTypeDefinitions)
-      await tx.delete(ivrAudio)
-      await tx.delete(rateLimits)
-      await tx.delete(captchas)
-      await tx.delete(caseNumberSequences)
-      await tx.delete(hubKeys)
-      await tx.delete(hubSettingsTable)
-      await tx.delete(hubsTable)
-      await tx.delete(rolesTable)
-      await tx.delete(systemSettings)
+      await clearTables(tx, [
+        customFieldDefinitions,
+        entityTypeDefinitions,
+        relationshipTypeDefinitions,
+        reportTypeDefinitions,
+        ivrAudio,
+        rateLimits,
+        captchas,
+        caseNumberSequences,
+        hubKeys,
+        hubSettingsTable,
+        hubsTable,
+        rolesTable,
+        systemSettings,
+      ])
     })
 
     // Invalidate roles cache so concurrent requests don't see stale empty roles

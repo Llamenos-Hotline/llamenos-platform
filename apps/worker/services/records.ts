@@ -4,6 +4,7 @@
  * Replaces the DO-backed RecordsDO. The service never decrypts note content —
  * it stores and retrieves opaque encrypted blobs with their HPKE envelopes.
  */
+import { clearTables } from '../db/reset-tables'
 import { eq, and, desc, asc, sql, count, or } from 'drizzle-orm'
 import type { Database } from '../db'
 import {
@@ -593,11 +594,7 @@ export class RecordsService {
   // -----------------------------------------------------------------------
 
   async reset(): Promise<void> {
-    await this.db.delete(noteReplies)
-    await this.db.delete(notes)
-    await this.db.delete(bans)
-    await this.db.delete(banReentries)
-    await this.db.delete(contactMetadata)
+    await clearTables(this.db, [noteReplies, notes, bans, banReentries, contactMetadata])
   }
 
   // -----------------------------------------------------------------------

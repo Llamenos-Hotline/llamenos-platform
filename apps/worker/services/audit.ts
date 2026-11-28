@@ -15,6 +15,7 @@
  * total and structural (unique per chain) rather than an application-level
  * invariant. `created_at` records when the event happened and nothing else.
  */
+import { clearTables } from '../db/reset-tables'
 import { randomBytes } from 'node:crypto'
 import { eq, and, asc, desc, sql, count, gte, lte, inArray } from 'drizzle-orm'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -894,8 +895,7 @@ export class AuditService {
 
   /** Clear all audit log entries and per-user audit keys (the secret-gated test reset only). */
   async reset(): Promise<void> {
-    await this.db.delete(auditLog)
-    await this.db.delete(auditUserKeys)
+    await clearTables(this.db, [auditLog, auditUserKeys])
   }
 }
 
