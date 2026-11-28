@@ -12,6 +12,7 @@ const BUNDLE_PERMS: Record<string, string[]> = {
   'role-reviewer': ['notes:read-own'],
   'role-hub-admin': ['hubs:manage-members', 'notes:read-all', 'settings:manage'],
   'role-reader': ['notes:read-all'],
+  'role-history': ['calls:read-history'],
 }
 const INVITEE = 'b'.repeat(64)
 const mocks = vi.hoisted(() => ({
@@ -63,9 +64,9 @@ describe('signPendingMembers', () => {
     expect(mocks.decided).toEqual([[]])
   })
 
-  it('never auto-grants role management or an admin-reader permission: the pending list is the server\'s word', async () => {
-    const all = ['hubs:manage-members', 'notes:read-all', 'settings:manage', 'calls:answer']
-    for (const bundle of ['role-hub-admin', 'role-reader']) {
+  it('never auto-grants role management or a reader-purpose permission: the pending list is the server\'s word', async () => {
+    const all = ['hubs:manage-members', 'notes:read-all', 'settings:manage', 'calls:answer', 'calls:read-history']
+    for (const bundle of ['role-hub-admin', 'role-reader', 'role-history']) {
       mocks.pending = [{ pubkey: INVITEE, bundles: [bundle], invitedBy: ADMIN, createdAt: '' }]
       mocks.decided = []
       mocks.state = stateWith({ adminPerms: all, defined: [bundle] })
