@@ -35,7 +35,10 @@ export const VOLUNTEER_DIALPLAN_CONTEXT = 'volunteers-sframe'
 /** TURN credentials are minted for this long; clients re-fetch /sip-token to renew. */
 export const TURN_CREDENTIAL_TTL_SECONDS = 3_600
 
-/** Registration window the endpoint bounds a client to (seconds, jittered client-side). */
+/**
+ * Registration window the endpoint bounds a client to (seconds, jittered
+ * client-side). Enforced server-side as the AOR's `maximum_expiration`.
+ */
 export const REGISTRATION_MAX_EXPIRY_SECONDS = 600
 
 // ---------------------------------------------------------------------------
@@ -387,6 +390,11 @@ export async function provisionVolunteerEndpoint(
     // request, and the edge has no way to tell it from a call to dispatch
     // (#3013).
     support_path: 'yes',
+    // Asterisk grants min(requested, maximum_expiration), and its own default
+    // maximum is 7200 s — without this a client asking for 3600 s holds a
+    // binding for ~1 h (#3016). The registrar's reachability model (<= 600 s
+    // binding + 60 s qualify) depends on this cap.
+    maximum_expiration: String(REGISTRATION_MAX_EXPIRY_SECONDS),
   })
   await ari.put('endpoint', username, {
     // Name-only caller ID round-trips astdb cleanly — a bare name cannot be
