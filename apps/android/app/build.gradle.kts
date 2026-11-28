@@ -329,24 +329,30 @@ val robolectricSdkLevels: List<Int> = run {
     levels.toList()
 }
 
-val robolectricAndroidAll: Configuration by configurations.creating {
-    isCanBeConsumed = false
-    isCanBeResolved = true
-    description = "Robolectric android-all-instrumented jars for every API level the unit tests pin (#3101)."
-}
-
 val versionCatalog = project.extensions.getByType<VersionCatalogsExtension>().named("libs")
 
-dependencies {
-    robolectricSdkLevels.forEach { level ->
-        val alias = "robolectric-android-all-$level"
-        val lib = versionCatalog.findLibrary(alias)
-        check(lib.isPresent) {
-            "a unit test pins @Config(sdk = [$level]) but libs.versions.toml has no `$alias` library: Robolectric would " +
-                "download its framework jar during the test run (#3101). Add it, with the version Robolectric ${versionCatalog.findVersion("robolectric").get()} pairs with API $level."
-        }
-        robolectricAndroidAll(lib.get())
+// One resolvable configuration PER API level. Every level is a version of the same module
+// (org.robolectric:android-all-instrumented), so a single configuration holding them all
+// lets Gradle's conflict resolution keep only the highest version: API 30 silently resolved
+// to the API-34 jar, and offline Robolectric would then fail the API-30 tests at startup.
+val robolectricAndroidAll: Map<Int, Configuration> = robolectricSdkLevels.associateWith { level ->
+    val alias = "robolectric-android-all-$level"
+    val lib = versionCatalog.findLibrary(alias)
+    check(lib.isPresent) {
+        "a unit test pins @Config(sdk = [$level]) but libs.versions.toml has no `$alias` library: Robolectric would " +
+            "download its framework jar during the test run (#3101). Add it, with the version Robolectric ${versionCatalog.findVersion("robolectric").get()} pairs with API $level."
     }
+    configurations.create("robolectricAndroidAll$level") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        description = "Robolectric android-all-instrumented jar for API $level, which the unit tests pin (#3101)."
+    }.also { dependencies.addProvider(it.name, lib.get()) }
+}
+
+// The jar each level must produce, as plain data so the check below holds no Configuration.
+val robolectricSdkJars: Map<Int, String> = robolectricAndroidAll.mapValues { (_, conf) ->
+    val dep = conf.dependencies.single()
+    "${dep.name}-${dep.version}.jar"
 }
 
 val robolectricSdkDir = layout.buildDirectory.dir("robolectric-sdks")
@@ -354,7 +360,7 @@ val robolectricSdkDir = layout.buildDirectory.dir("robolectric-sdks")
 val prepareRobolectricSdks by tasks.registering(Sync::class) {
     group = "verification"
     description = "Resolves the Robolectric framework jars the unit tests need into one directory (#3101)."
-    from(robolectricAndroidAll)
+    robolectricAndroidAll.values.forEach { from(it) }
     into(robolectricSdkDir)
     // The catalog's build string must still be the one the Robolectric on the test
     // classpath asks for. Robolectric's own table (DefaultSdkProvider) holds each build
@@ -366,21 +372,23 @@ val prepareRobolectricSdks by tasks.registering(Sync::class) {
         }.files
     }
     inputs.files(robolectricJar)
+    inputs.property("robolectricSdkJars", robolectricSdkJars)
     doLast {
         val table = robolectricJar.get().single()
         val provider = ZipFile(table).use { zip ->
             zip.getInputStream(zip.getEntry("org/robolectric/plugins/DefaultSdkProvider.class")).readBytes().toString(Charsets.ISO_8859_1)
         }
-        robolectricAndroidAll.incoming.dependencies.forEach { dep ->
-            val build = Regex("""-robolectric-(\d+)-""").find("${dep.version}")?.groupValues?.get(1)
+        robolectricSdkJars.forEach { (level, jar) ->
+            val build = Regex("""-robolectric-(\d+)-""").find(jar)?.groupValues?.get(1)
             check(build != null && build in provider) {
-                "libs.versions.toml pins ${dep.name}:${dep.version}, but Robolectric ${table.name} no longer lists build $build: " +
+                "libs.versions.toml pins $jar for API $level, but Robolectric ${table.name} no longer lists build $build: " +
                     "update the robolectric-android-all-* versions to the ones this Robolectric release pairs with its API levels (#3101)."
             }
         }
-        val have = robolectricSdkDir.get().asFile.list().orEmpty()
-        check(robolectricSdkLevels.isEmpty() || have.count { it.endsWith(".jar") } >= robolectricSdkLevels.size) {
-            "expected a framework jar for each of API levels $robolectricSdkLevels in ${robolectricSdkDir.get().asFile}, found $have"
+        val have = robolectricSdkDir.get().asFile.list().orEmpty().toSet()
+        val missing = robolectricSdkJars.filterValues { it !in have }
+        check(missing.isEmpty()) {
+            "no framework jar for API levels ${missing.keys} (expected ${missing.values}) in ${robolectricSdkDir.get().asFile}, found ${have.sorted()}"
         }
     }
 }
