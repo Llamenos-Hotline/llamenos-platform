@@ -30,6 +30,19 @@
           - sip:asterisk2.internal:5060
     success_msg: "Dispatcher targets: {{ kamailio_dispatcher_targets | length }} backend(s)"
 
+- name: Assert the advertised SIP addresses are real, not a wildcard
+  ansible.builtin.assert:
+    that:
+      - kamailio_edge_advertise_host | string | length > 0
+      - kamailio_edge_advertise_host not in ['0.0.0.0', '::']
+      - kamailio_pbx_advertise_host | string | length > 0
+      - kamailio_pbx_advertise_host not in ['0.0.0.0', '::']
+    fail_msg: |
+      kamailio_edge_advertise_host / kamailio_pbx_advertise_host must name a host
+      the far end can dial. Kamailio writes them into Record-Route and Path; a
+      wildcard makes every client send its ACK/BYE to 0.0.0.0 and no call completes.
+    success_msg: "Advertising {{ kamailio_edge_advertise_host }}:{{ kamailio_edge_advertise_port }} to clients, {{ kamailio_pbx_advertise_host }} to the PBX"
+
 - name: Create Kamailio service directory
   ansible.builtin.file:
     path: "{{ app_dir }}/services/kamailio"

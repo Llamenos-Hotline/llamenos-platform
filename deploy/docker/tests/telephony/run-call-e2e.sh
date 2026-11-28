@@ -56,6 +56,10 @@ export E2E_BRIDGE_PORT="${E2E_BRIDGE_PORT:-33200}"
 export SIP_UDP_PORT="$E2E_SIP_EDGE_PORT"
 export SIP_TCP_PORT="$E2E_SIP_EDGE_PORT"
 export SIPS_PORT="$E2E_SIP_EDGE_TLS_PORT"
+# What the edge writes into Record-Route and Path: the address THIS harness'
+# client dials (#3013). Left unset it falls back to the first SIP_TLS_SANS name,
+# which is not where a client on the host reaches the published port.
+export SIP_EDGE_ADVERTISE="${SIP_EDGE_ADVERTISE:-${E2E_SIP_EDGE_HOST:-127.0.0.1}:$E2E_SIP_EDGE_TLS_PORT}"
 export E2E_ARI_REST_URL="http://127.0.0.1:$E2E_PBX_ARI_PORT/ari"
 export E2E_BRIDGE_URL="http://127.0.0.1:$E2E_BRIDGE_PORT"
 

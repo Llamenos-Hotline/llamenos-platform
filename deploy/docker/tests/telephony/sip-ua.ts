@@ -36,6 +36,8 @@ export interface SipRequest {
   body: string
   /** The whole message, verbatim, for evidence. */
   raw: string
+  /** Every Record-Route header value, in the order received (the dialog's route set). */
+  recordRoutes: string[]
 }
 
 interface SipResponse {
@@ -60,6 +62,19 @@ export interface SipUaOptions {
   caPem: string
   /** Registration lifetime asked for, in seconds. */
   expires?: number
+}
+
+/** Every value of a header that may appear on several lines, in order. */
+function headerValues(raw: string, name: string): string[] {
+  const head = raw.slice(0, raw.indexOf('\r\n\r\n'))
+  return head
+    .split('\r\n')
+    .slice(1)
+    .flatMap((line) => {
+      const colon = line.indexOf(':')
+      if (colon <= 0 || line.slice(0, colon).trim().toLowerCase() !== name) return []
+      return line.slice(colon + 1).split(',').map((v) => v.trim()).filter(Boolean)
+    })
 }
 
 /**
@@ -264,6 +279,7 @@ export class SipUa {
       headers: message.headers,
       body: message.body,
       raw: message.raw,
+      recordRoutes: headerValues(message.raw, 'record-route'),
     }
 
     switch (method) {
@@ -298,10 +314,61 @@ export class SipUa {
     this.respond(invite, 480, 'Temporarily Unavailable')
   }
 
-  private respond(request: SipRequest, status: number, reason: string): void {
+  /**
+   * Answer a ringing call: 200 OK with an SDP answer, the INVITE's Record-Route
+   * set echoed back (RFC 3261 §12.1.1 — it is how the caller learns the route
+   * its ACK takes) and this UA's contact.
+   */
+  answerInvite(invite: SipRequest, sdp: string): void {
+    this.respond(invite, 200, 'OK', {
+      extra: [
+        ...invite.recordRoutes.map((route) => `Record-Route: ${route}`),
+        `Contact: ${this.contact}`,
+        'Content-Type: application/sdp',
+      ],
+      body: sdp,
+    })
+  }
+
+  /**
+   * End an answered call from this side, addressed the way RFC 3261 §12.2.1.1
+   * says a UAS addresses an in-dialog request: the route set is the INVITE's
+   * Record-Route headers in order received, the request target is the caller's
+   * Contact. The route set is what the proxy put there, so this is the
+   * measurement that the addresses it advertised can be used — a `0.0.0.0`
+   * in them is a BYE that never leaves the machine.
+   */
+  hangUp(invite: SipRequest): void {
+    const callerContact = /<([^>]+)>/.exec(invite.headers['contact'] ?? '')?.[1]
+    if (!callerContact) throw new Error('the INVITE carried no Contact to send a BYE to')
+    const to = invite.headers['to'] ?? ''
+    const lines = [
+      `BYE ${callerContact} SIP/2.0`,
+      `Via: SIP/2.0/TLS ${this.socket.localAddress}:${this.socket.localPort};branch=z9hG4bK${randomBytes(8).toString('hex')};rport`,
+      ...invite.recordRoutes.map((route) => `Route: ${route}`),
+      `From: ${to.includes('tag=') ? to : `${to};tag=${this.toTag}`}`,
+      `To: ${invite.headers['from'] ?? ''}`,
+      `Call-ID: ${invite.headers['call-id'] ?? ''}`,
+      'CSeq: 1 BYE',
+      'Max-Forwards: 70',
+      'Content-Length: 0',
+    ]
+    this.send(lines.join('\r\n') + '\r\n\r\n')
+  }
+
+  private respond(
+    request: SipRequest,
+    status: number,
+    reason: string,
+    options: { extra?: string[]; body?: string } = {},
+  ): void {
     const lines = [`SIP/2.0 ${status} ${reason}`]
+    // Every Via, in order (RFC 3261 §8.2.6.2): a request that came through the
+    // edge carries the edge's Via above the PBX's, and a response that names
+    // only the PBX's is not one the edge can match to its transaction — it is
+    // dropped, and the PBX hears nothing from a client that answered.
+    for (const via of headerValues(request.raw, 'via')) lines.push(`Via: ${via}`)
     for (const [header, name] of [
-      ['via', 'Via'],
       ['from', 'From'],
       ['call-id', 'Call-ID'],
       ['cseq', 'CSeq'],
@@ -312,8 +379,10 @@ export class SipUa {
     const to = request.headers['to']
     if (to) lines.push(`To: ${to.includes('tag=') ? to : `${to};tag=${this.toTag}`}`)
     if (request.method === 'INVITE' && status >= 180 && status < 200) lines.push(`Contact: ${this.contact}`)
-    lines.push('Content-Length: 0')
-    this.send(lines.join('\r\n') + '\r\n\r\n')
+    lines.push(...(options.extra ?? []))
+    const body = options.body ?? ''
+    lines.push(`Content-Length: ${Buffer.byteLength(body)}`)
+    this.send(lines.join('\r\n') + '\r\n\r\n' + body)
   }
 
   close(): void {

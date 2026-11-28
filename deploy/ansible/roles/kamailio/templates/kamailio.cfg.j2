@@ -40,11 +40,31 @@ children=4
 {% if kamailio_tls_enabled | default(true) | bool %}
 enable_tls=yes
 {% endif %}
-listen=udp:0.0.0.0:{{ kamailio_http_port }}
-listen=tcp:0.0.0.0:{{ kamailio_http_port }}
+#
+# Every listener carries an `advertise` address. Kamailio writes the listener's
+# address into Record-Route and Path, and a wildcard bind advertises "0.0.0.0":
+# a client then addresses its ACK/BYE to 0.0.0.0:{{ kamailio_tls_port }} (its own loopback on Linux),
+# TLS verification fails against a certificate with no such name, and no
+# dialog completes (#3013). UDP/TCP face the PBX and carriers and advertise the
+# name Kamailio has on their network; TLS faces clients and advertises the name
+# they dial.
+listen=udp:0.0.0.0:{{ kamailio_http_port }} advertise {{ kamailio_pbx_advertise_host }}:{{ kamailio_http_port }}
+listen=tcp:0.0.0.0:{{ kamailio_http_port }} advertise {{ kamailio_pbx_advertise_host }}:{{ kamailio_http_port }}
 {% if kamailio_tls_enabled | default(true) | bool %}
-listen=tls:0.0.0.0:{{ kamailio_tls_port }}
+listen=tls:0.0.0.0:{{ kamailio_tls_port }} advertise {{ kamailio_edge_advertise_host }}:{{ kamailio_edge_advertise_port }}
 {% endif %}
+# A request addressed to an advertised name is "myself" only if it is an alias;
+# without these loose_route() will not consume a Route naming this proxy.
+alias={{ kamailio_pbx_advertise_host }}
+{% if kamailio_tls_enabled | default(true) | bool %}
+alias={{ kamailio_edge_advertise_host }}
+{% endif %}
+
+# A client's registration rides one TLS connection and the PBX's INVITE for it
+# has to come back down that same connection (the client is behind NAT). Kamailio
+# closes an idle connection after tcp_connection_lifetime (default 120s), which
+# would leave a client that registers and sits idle unreachable.
+tcp_connection_lifetime=3605
 
 # === Modules ===
 mpath="{{ kamailio_modules_path }}"
@@ -56,6 +76,7 @@ loadmodule "tm.so"
 loadmodule "tmx.so"
 loadmodule "sl.so"
 loadmodule "rr.so"
+loadmodule "path.so"
 loadmodule "pv.so"
 loadmodule "maxfwd.so"
 loadmodule "textops.so"
@@ -107,6 +128,13 @@ modparam("tm", "fr_inv_timer", 120000)
 # Record Route
 modparam("rr", "enable_full_lr", 0)
 modparam("rr", "append_fromtag", 1)
+
+# Path: how the registrar (the PBX) reaches a client behind NAT. A REGISTER
+# relayed to the PBX carries `Path: <sip:{{ kamailio_pbx_advertise_host }};lr;received=sip:CLIENT:PORT;transport=tls>`;
+# the PBX stores it with the binding (AOR support_path=yes) and addresses every
+# INVITE for the client to this proxy with that Path as a Route, and
+# loose_route() sends it on to `received`, over the client's own connection.
+modparam("path", "use_received", 1)
 
 # Dispatcher (load balancer)
 modparam("dispatcher", "list_file", "/etc/kamailio/dispatcher.list")
@@ -179,6 +207,41 @@ request_route {
         if (t_check_trans()) {
             exit;
         }
+    }
+
+    # A request the PBX addresses to a registered client: its Route header is
+    # the Path the client's REGISTER left behind. Consume it (loose_route also
+    # points the request at the client's own connection) and relay it — it must
+    # never be dispatched, or it goes straight back to the PBX that sent it.
+    if (loose_route()) {
+        if (is_method("INVITE|SUBSCRIBE")) {
+            record_route();
+        }
+        route(RELAY);
+    }
+
+    # Anything else from the PBX has no client to go to. Dispatching it would
+    # hand the PBX its own request back (the 404 'extension not found in
+    # context from-trunk' loop of #3013).
+    if (ds_is_from_list("1")) {
+        xlog("L_WARN", "PBX request with no route to a client: $rm $ru\n");
+        sl_send_reply("404", "Not Found");
+        exit;
+    }
+
+    # A client's registration is routable only if the registrar keeps the way
+    # back to it: this proxy puts itself on the Path and names the client's
+    # connection in it.
+    #
+    # `Require: path` is RFC 3327's way for the proxy that adds a Path to say so:
+    # without it Asterisk refuses the REGISTER (420 Bad Extension, "invalid
+    # modifications made to REGISTER request by intervening proxy"). It also
+    # makes the failure LOUD where it would otherwise be silent — a registrar
+    # whose AOR has no support_path would register a client it can never ring.
+    if (is_method("REGISTER")) {
+        add_path_received();
+        append_hf("Supported: path\r\n");
+        append_hf("Require: path\r\n");
     }
 
     # Record routing for dialog-forming requests
@@ -265,11 +328,8 @@ route[DISPATCH] {
 
     xlog("L_INFO", "DISPATCH: $rm $ru -> $du (src: $si:$sp)\n");
 
-    # Add record-route for NAT traversal
-    if(is_method("INVITE|REFER")) {
-        record_route();
-    }
-
+    # Record-Route was added in request_route, before the dispatch: doing it
+    # again here would stack a second pair of Record-Route headers on the call.
     route(RELAY);
 }
 

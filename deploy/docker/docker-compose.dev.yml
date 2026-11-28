@@ -337,6 +337,12 @@ services:
       - SIP_TLS_ANCHOR_SOURCE=${KAMAILIO_TLS_ANCHOR_SOURCE:-}
       - KAMAILIO_TLS_CERT_FILE=${KAMAILIO_TLS_CERT_FILE:-/var/lib/kamailio/cert.pem}
       - KAMAILIO_TLS_KEY_FILE=${KAMAILIO_TLS_KEY_FILE:-/var/lib/kamailio/cert.pem}
+      # What a client dials for TLS, written into Record-Route and Path (#3013).
+      # Unset = the first SIP_TLS_SANS name on the PUBLISHED port below, so a
+      # runner that maps SIPS_PORT elsewhere advertises the port it maps.
+      - SIP_EDGE_ADVERTISE=${SIP_EDGE_ADVERTISE:-}
+      - SIP_EDGE_TLS_PUBLISHED_PORT=${SIPS_PORT:-5061}
+      - SIP_PBX_ADVERTISE=${SIP_PBX_ADVERTISE:-kamailio:5060}
     volumes:
       - ./kamailio/kamailio.cfg:/etc/kamailio/kamailio.cfg:ro
       - ./kamailio/tls.cfg.template:/usr/local/share/llamenos/tls.cfg.template:ro

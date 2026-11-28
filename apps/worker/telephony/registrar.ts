@@ -380,6 +380,13 @@ export async function provisionVolunteerEndpoint(
     max_contacts: '1',
     remove_existing: 'yes',
     qualify_frequency: '60',
+    // The client registers through the Kamailio edge, which puts itself on the
+    // REGISTER's Path. Keeping it (and routing every INVITE for this contact
+    // through it) is how the PBX reaches a client behind NAT: without it the
+    // INVITE goes to the contact's own address or to the edge as a plain
+    // request, and the edge has no way to tell it from a call to dispatch
+    // (#3013).
+    support_path: 'yes',
   })
   await ari.put('endpoint', username, {
     // Name-only caller ID round-trips astdb cleanly — a bare name cannot be
@@ -393,7 +400,11 @@ export async function provisionVolunteerEndpoint(
     direct_media: 'no',
     rtp_symmetric: 'yes',
     force_rport: 'yes',
-    rewrite_contact: 'yes',
+    // 'no', and deliberately not 'yes': rewriting the contact to the packet's
+    // source address replaces the client's own contact with the EDGE's, so the
+    // INVITE is addressed to the proxy as if it were the callee. Its Path
+    // (aor support_path) already carries the way back to the client.
+    rewrite_contact: 'no',
     // The other half of wiring ICE. The client gathers host, server-reflexive
     // and TURN relay candidates from the `iceServers` above; without ICE on
     // the endpoint Asterisk DISCARDS them and falls back to rtp_symmetric

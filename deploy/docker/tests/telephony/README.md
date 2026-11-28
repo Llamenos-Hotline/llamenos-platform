@@ -81,6 +81,20 @@ It replaces a test that asserted the compose file *contained certain strings*
 — an assertion a dead edge satisfies, which is how the edge spent its life
 down while everything looked configured.
 
+The same spec asserts the edge **routes a call** (#3013), against a real
+Asterisk: a client registers through the TLS listener, the PBX dials it, and
+the spec measures what the client receives and what the PBX receives back.
+The INVITE reaches the client over the connection it registered on (the edge
+puts itself on the REGISTER's `Path`, Asterisk's AOR has `support_path`, and
+the edge relays a PBX request that carries that Path instead of dispatching it
+back to the PBX); its `Record-Route` names the address clients dial —
+`SIP_EDGE_ADVERTISE`, which the runner sets to the published port — and never
+`0.0.0.0`; the PBX's ACK reaches the client, and the client's own BYE, addressed
+by that route set, ends the call on the PBX. A second case drops the call while
+it rings and expects the CANCEL at the client. The test client (`sip-ua.ts`)
+answers with every `Via` it was sent, as a real client must: a response naming
+only the PBX's is dropped by the edge.
+
 `asterisk-register.e2e.ts`: `/api/telephony/sip-token`
 issues a REAL per-volunteer identity — username `vol_<pubkey16>`, a derived
 per-endpoint secret, time-limited TURN credentials — and that identity
