@@ -14,7 +14,7 @@
 
 import { type APIRequestContext } from '@playwright/test'
 import { devSurfaceSecret, devSurfaceHeaders, harnessClientHeaders } from './dev-surface-secret'
-import { commitFounding, signFounding } from './hub-chain-helpers'
+import { commitFounding, setHubMemberBundlesViaChain, signFounding } from './hub-chain-helpers'
 import { simulateCallForNote } from './simulation-helpers'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
@@ -309,8 +309,9 @@ export async function createOwnHubViaApi(
 }
 
 /**
- * Add a user to a hub with the specified role IDs.
- * Used to ensure test volunteers are members of the worker-scoped hub.
+ * Make a user a member of a hub holding exactly `roleIds` — as the admin's
+ * device does it (#3133): signed role links on the hub's chain, signed by the
+ * test admin. There is no unsigned member route.
  */
 export async function addHubMemberViaApi(
   request: APIRequestContext,
@@ -318,11 +319,7 @@ export async function addHubMemberViaApi(
   pubkey: string,
   roleIds: string[] = ['role-volunteer'],
 ): Promise<void> {
-  const { status } = await apiPost(request, `/hubs/${hubId}/members`, { pubkey, roleIds })
-  if (status !== 200 && status !== 201 && status !== 204 && status !== 409) {
-    // 409 = already a member, which is fine
-    console.warn(`Failed to add hub member (hub=${hubId}, pubkey=${pubkey}): ${status}`)
-  }
+  await setHubMemberBundlesViaChain(request, hubId, ADMIN_SEED, pubkey, roleIds)
 }
 
 export async function deleteHubViaApi(
@@ -445,10 +442,12 @@ export async function verifyHubMembership(
     // is 404 outside a development server, so trying it first made this path
     // fail on a deployment for a reason that had nothing to do with hub
     // membership (#1423).
-    const { status: addStatus } = await apiPost(request, `/hubs/${hubId}/members`, {
-      pubkey: seedHexToPubkey(ADMIN_SEED),
-      roleIds: ['role-super-admin'],
-    })
+    // A hub role is a signed link on the hub's chain (#3133).
+    const addStatus = await setHubMemberBundlesViaChain(request, hubId, ADMIN_SEED, seedHexToPubkey(ADMIN_SEED), ['role-hub-admin'])
+      .then(() => 201, (err: unknown) => {
+        console.warn(`[verifyHubMembership] signing the admin into ${hubId} failed: ${err instanceof Error ? err.message : String(err)}`)
+        return 0
+      })
     // Declared out here, not inside the branch: the final diagnostic below
     // reports it too, and it stays `null` when the real route succeeded —
     // which is itself the useful signal that no fallback was needed.
@@ -623,9 +622,8 @@ export type CreateVolunteerResult = CreateUserResult
 /**
  * Create a user as the admin.
  *
- * With `hubId`, the user is created as a MEMBER of that hub (`POST /hubs/:hubId/users`):
- * `roleIds` become their role assignment in that hub (and, per the server's current
- * semantics, their global roles too). Without it, `roleIds` are GLOBAL roles only,
+ * With `hubId`, the user is created under that hub (`POST /hubs/:hubId/users`) and
+ * made a MEMBER holding `roleIds` there by signed role links on its chain (#3133). Without it, `roleIds` are GLOBAL roles only,
  * which carry no authority inside any hub unless one of them is super-admin (#1037) —
  * use `hubId` for any actor that acts in a hub.
  */
@@ -640,13 +638,16 @@ export async function createUserViaApi(
   const { seedHex, pubkey } = generateTestKeypair()
 
   const path = options?.hubId ? `/hubs/${options.hubId}/users` : '/users'
-  const { status, data } = await apiPost(request, path, {
-    name, phone, roleIds, pubkey,
+  // Under a hub the route creates the account only; the hub role is a signed
+  // role_grant on the hub's chain, which the admin's device appends (#3133).
+  const { status } = await apiPost(request, path, {
+    name, phone, roleIds: options?.hubId ? [] : roleIds, pubkey,
   })
 
   if (status !== 200 && status !== 201) {
     throw new Error(`Failed to create user: ${status}`)
   }
+  if (options?.hubId && roleIds.length > 0) await setHubMemberBundlesViaChain(request, options.hubId, ADMIN_SEED, pubkey, roleIds)
 
   return { pubkey, seedHex, nsec: seedHex, deviceKey: seedHex, name, phone }
 }

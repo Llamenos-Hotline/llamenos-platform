@@ -21,6 +21,8 @@ import {
   uniquePhone,
   ADMIN_SEED,
 } from '../../api-helpers'
+import { admitPendingMemberViaChain, founderHead, inviteAnchorViaChain, readChainViaApi, setHubMemberBundlesViaChain, signAndAppendViaApi } from '../../hub-chain-helpers'
+import { signHubLinkMock } from '../../mocks/hub-chain-mock'
 
 interface Actor {
   pubkey: string
@@ -40,6 +42,9 @@ interface HubIsolationState {
   /** Who produced `lastUsers` — a member of the listed hub */
   lastLister?: string
   lastInvites?: Array<{ code: string; name: string }>
+  /** A pubkey granted a role without ever registering, and the hub (#1700, #3133) */
+  unregistered?: string
+  unregisteredHub?: string
   /** Isolated rate-limit bucket for invite redemption */
   ip: string
 }
@@ -93,8 +98,10 @@ async function createHubInvite(
 ): Promise<string> {
   // Every invite names its hub in the body (#1037); invites are created on the
   // unscoped /invites route, not per-hub.
+  // ...carrying the inviting admin's verified chain head (#3133).
+  const anchor = await inviteAnchorViaChain(request, hubId, ADMIN_SEED, ['role-volunteer'])
   const res = await apiPost<{ invite: { code: string } }>(request, '/invites', {
-    name, phone, roleIds: ['role-volunteer'], hubId,
+    name, phone, roleIds: ['role-volunteer'], hubId, anchor,
   }, ADMIN_SEED)
   expect(res.status, `creating an invite in hub ${hubId}`).toBe(201)
   return res.data.invite.code
@@ -118,6 +125,9 @@ Given('{string} is a volunteer invited to and registered in hub {string}', async
   const code = await createHubInvite(request, hub(world, hubLabel), name, phone)
   const kp = generateTestKeypair()
   expect(await redeemInvite(request, code, kp.seedHex, s.ip), 'redeeming the invite').toBe(200)
+  // A pending member until the admin's device signs them in (#3133), as the
+  // admin-client job does.
+  await admitPendingMemberViaChain(request, hub(world, hubLabel), ADMIN_SEED, kp.pubkey)
   s.actors[name] = { pubkey: kp.pubkey, seedHex: kp.seedHex, phone }
 })
 
@@ -157,28 +167,37 @@ When('{string} fetches {string} through hub {string}', async ({ request, world }
 })
 
 When('the admin removes {string} from hub {string}', async ({ request, world }, name: string, hubLabel: string) => {
-  const res = await apiDelete(request, `/hubs/${hub(world, hubLabel)}/members/${actor(world, name).pubkey}`, ADMIN_SEED)
-  expect(res.status).toBe(200)
+  // A signed role_revoke of every bundle they hold (#3133).
+  await setHubMemberBundlesViaChain(request, hub(world, hubLabel), ADMIN_SEED, actor(world, name).pubkey, [])
 })
 
 When('the admin creates a volunteer invite without a hub', async ({ request, world }) => {
+  // A well-formed body (anchor included, #3133) that names no hub: the refusal
+  // must be for the missing hub, not for a missing field.
+  const anchor = await inviteAnchorViaChain(request, hub(world, 'A'), ADMIN_SEED, ['role-volunteer'])
   setLastResponse(world, await apiPost(request, '/invites', {
-    name: 'Hubless Volunteer', phone: uniquePhone(), roleIds: ['role-volunteer'],
+    name: 'Hubless Volunteer', phone: uniquePhone(), roleIds: ['role-volunteer'], anchor,
   }, ADMIN_SEED))
 })
 
-// A freshly generated keypair that has never been enrolled: well-formed
-// request, real authorization, target user does not exist (#1700).
-When('the admin adds a never-registered pubkey to hub {string}', async ({ request, world }, hubLabel: string) => {
+// A freshly generated keypair that has never been enrolled (#1700). A role
+// link may name a user who has not registered yet — the chain holds identities,
+// not accounts — and the hub_roles cache holds nothing for them.
+When('the admin grants a role in hub {string} to a never-registered pubkey', async ({ request, world }, hubLabel: string) => {
   const kp = generateTestKeypair()
-  setLastResponse(world, await apiPost(request, `/hubs/${hub(world, hubLabel)}/members`, {
-    pubkey: kp.pubkey, roleIds: ['role-volunteer'],
-  }, ADMIN_SEED))
+  getS(world).unregistered = kp.pubkey
+  getS(world).unregisteredHub = hub(world, hubLabel)
+  setLastResponse(world, await signAndAppendViaApi(request, hub(world, hubLabel), ADMIN_SEED, { type: 'role_grant', user: kp.pubkey, bundle: 'role-hub-admin' }))
 })
 
-When('the admin removes a never-registered pubkey from hub {string}', async ({ request, world }, hubLabel: string) => {
-  const kp = generateTestKeypair()
-  setLastResponse(world, await apiDelete(request, `/hubs/${hub(world, hubLabel)}/members/${kp.pubkey}`, ADMIN_SEED))
+When('the admin revokes it again', async ({ request, world }) => {
+  const s = getS(world)
+  setLastResponse(world, await signAndAppendViaApi(request, s.unregisteredHub!, ADMIN_SEED, { type: 'role_revoke', user: s.unregistered!, bundle: 'role-hub-admin' }))
+})
+
+Then('no account exists for the never-registered pubkey', async ({ request, world }) => {
+  const res = await apiGet(request, `/users/${getS(world).unregistered}`, ADMIN_SEED)
+  expect(res.status).toBe(404)
 })
 
 // ── Then ────────────────────────────────────────────────────────────
@@ -233,10 +252,18 @@ Then('{string} is refused the users of hub {string}', async ({ request, world },
 
 Then('{string} cannot add herself to hub {string}', async ({ request, world }, name: string, hubLabel: string) => {
   const self = actor(world, name)
-  const res = await apiPost(request, `/hubs/${hub(world, hubLabel)}/members`, {
-    pubkey: self.pubkey, roleIds: ['role-hub-admin'],
+  const hubId = hub(world, hubLabel)
+  // She cannot even read the hub's chain to build on it...
+  expect((await apiGet(request, `/hubs/${hubId}/chain`, self.seedHex)).status).toBe(403)
+  // ...and a role_grant she signs on the head (read here as the admin) is refused at the door.
+  const { links } = await readChainViaApi(request, hubId, ADMIN_SEED)
+  const prev = links[links.length - 1]
+  const link = signHubLinkMock({
+    hub: hubId, seq: prev.seq + 1, prevHash: prev.entryHash, signerUser: self.pubkey,
+    signerUserHead: await founderHead(request, self.seedHex),
+    body: { type: 'role_grant', user: self.pubkey, bundle: 'role-hub-admin' },
   }, self.seedHex)
-  expect(res.status).toBe(403)
+  expect((await apiPost(request, `/hubs/${hubId}/chain`, { link }, self.seedHex)).status).toBe(403)
   const account = await apiGet<{ hubRoles: unknown[] }>(request, `/users/${self.pubkey}`, ADMIN_SEED)
   expect(account.data.hubRoles).toEqual([])
 })

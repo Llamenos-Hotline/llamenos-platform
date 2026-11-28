@@ -19,7 +19,8 @@ import { expect, type Page, type Request } from '@playwright/test'
 import { Given, When, Then } from '../fixtures'
 import { TestIds } from '../../test-ids'
 import { Timeouts, enterPin, TEST_PIN } from '../../helpers'
-import { apiPost, getUserViaApi, listUsersViaApi, simulatedClientIp, uniqueName, uniquePhone } from '../../api-helpers'
+import { ADMIN_SEED, apiPost, getUserViaApi, listUsersViaApi, simulatedClientIp, uniqueName, uniquePhone } from '../../api-helpers'
+import { admitPendingMemberViaChain, inviteAnchorViaChain } from '../../hub-chain-helpers'
 import { harnessClientHeaders } from '../../dev-surface-secret'
 
 interface InviteWorld {
@@ -86,6 +87,8 @@ Given('an admin has created an invite for a new volunteer', async ({ page, backe
   // none is refused (400), and the suite's workers each create their own.
   const res = await apiPost<{ invite: { code: string } }>(backendRequest, '/invites', {
     name, phone: uniquePhone(), roleIds: ['role-volunteer'], hubId: workerHub,
+    // The inviting admin's verified chain head (#3133).
+    anchor: await inviteAnchorViaChain(backendRequest, workerHub, ADMIN_SEED, ['role-volunteer']),
   })
   expect(res.status).toBe(201)
   const clientHeaders = harnessClientHeaders(simulatedClientIp())
@@ -224,6 +227,7 @@ When('I create my PIN', async ({ page }) => {
 When('a deep link for a second invite arrives', async ({ page, backendRequest, workerHub }) => {
   const res = await apiPost<{ invite: { code: string } }>(backendRequest, '/invites', {
     name: uniqueName('SecondInvite'), phone: uniquePhone(), roleIds: ['role-volunteer'], hubId: workerHub,
+    anchor: await inviteAnchorViaChain(backendRequest, workerHub, ADMIN_SEED, ['role-volunteer']),
   })
   expect(res.status).toBe(201)
   const second = res.data.invite.code
@@ -325,8 +329,11 @@ Then("the invited volunteer should now be a member of the invite's hub", async (
   const user = users.find(u => u.name === invite.name)
   expect(user, `no user named ${invite.name} after redemption`).toBeTruthy()
   expect(user!.pubkey).toMatch(/^[0-9a-f]{64}$/)
-  // Membership, not just existence: redemption grants the invite's roles in
-  // the invite's hub (identity.redeemInvite), and nothing else.
+  // Redemption made a PENDING member (#3133): no role in the hub yet...
+  const before = await getUserViaApi(backendRequest, user!.pubkey) as { hubRoles?: Array<{ hubId: string; roleIds: string[] }> }
+  expect((before.hubRoles ?? []).map(hr => hr.hubId)).not.toContain(invite.hubId)
+  // ...until the admin's device signs the invite's role (the admin-client job).
+  await admitPendingMemberViaChain(backendRequest, invite.hubId, ADMIN_SEED, user!.pubkey)
   const record = await getUserViaApi(backendRequest, user!.pubkey) as {
     hubRoles?: Array<{ hubId: string; roleIds: string[] }>
   }

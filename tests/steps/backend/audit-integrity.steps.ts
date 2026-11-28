@@ -17,6 +17,7 @@ import {
   listAuditLogViaApi,
   verifyAuditChainViaApi,
   type ChainVerificationResult,
+  addHubMemberViaApi
 } from '../../api-helpers'
 import { computeAuditEntryHash } from '../../integrity-helpers'
 import { TestDB } from '../../db-helpers'
@@ -78,7 +79,7 @@ Given(
         const vol = await createVolunteerViaApi(request, { name: `${detail} ${Date.now()}` })
         // Add to hub so the userAdded audit event is scoped to this hub
         if (hubId) {
-          await apiPost(request, `/hubs/${hubId}/members`, { pubkey: vol.pubkey, roleIds: ['role-volunteer'] })
+          await addHubMemberViaApi(request, hubId, vol.pubkey, ['role-volunteer'])
         }
         // Store pubkey for potential removal
         if (detail === 'BDD Audit Vol') {

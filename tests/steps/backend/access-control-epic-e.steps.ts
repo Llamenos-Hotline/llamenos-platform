@@ -34,6 +34,7 @@ import {
   createRecordViaApi,
   linkContactToRecordViaApi,
   listBansViaApi,
+  addHubMemberViaApi
 } from '../../api-helpers'
 import { TestDB } from '../../db-helpers'
 import { ed25519 } from '@noble/curves/ed25519.js'
@@ -245,7 +246,7 @@ async function registerHubMember(
 ): Promise<void> {
   const hubId = await ensureHub(request, world, hubLabel)
   const user = await createUserViaApi(request, { roleIds: ['role-volunteer'] })
-  await apiPost(request, `/hubs/${hubId}/members`, { pubkey: user.pubkey, roleIds })
+  await addHubMemberViaApi(request, hubId, user.pubkey, roleIds)
   getS(world).actors[label] = { pubkey: user.pubkey, seedHex: user.seedHex, registered: true }
 }
 
@@ -362,7 +363,7 @@ Given('record {string} is created by volunteer {string}', async ({ request, worl
     const user = await createUserViaApi(request, { roleIds: ['role-volunteer'] })
     actor = { pubkey: user.pubkey, seedHex: user.seedHex, registered: true }
     s.actors[volLabel] = actor
-    await apiPost(request, `/hubs/${hubId}/members`, { pubkey: actor.pubkey, roleIds: ['role-volunteer'] })
+    await addHubMemberViaApi(request, hubId, actor.pubkey, ['role-volunteer'])
   }
 
   const entityTypeId = s.hubEntityTypes[hubLabel]
@@ -382,7 +383,7 @@ Given('I am authenticated as a volunteer in {string}', async ({ request, world }
   // "cases:read-all" here keeps hub isolation the only variable under test.
   const roleId = await scopedRole(request, 'cases:read-all')
   const user = await createUserViaApi(request, { roleIds: [roleId] })
-  await apiPost(request, `/hubs/${hubId}/members`, { pubkey: user.pubkey, roleIds: [roleId] })
+  await addHubMemberViaApi(request, hubId, user.pubkey, [roleId])
   s.currentActorSeed = user.seedHex
   s.currentHubId = hubId
 })
@@ -393,7 +394,7 @@ Given('I am authenticated as volunteer {string} in {string} with {string}', asyn
   const actor = s.actors[volLabel]
   expect(actor, `actor "${volLabel}" was never created`).toBeDefined()
   const roleId = await scopedRole(request, permission)
-  await apiPost(request, `/hubs/${hubId}/members`, { pubkey: actor!.pubkey, roleIds: [roleId] })
+  await addHubMemberViaApi(request, hubId, actor!.pubkey, [roleId])
   s.currentActorSeed = actor!.seedHex
   s.currentHubId = hubId
 })
@@ -403,7 +404,7 @@ Given('I am authenticated as admin in {string} with {string}', async ({ request,
   const hubId = s.hubs[hubLabel]
   const roleId = await scopedRole(request, permission)
   const user = await createUserViaApi(request, { roleIds: [roleId] })
-  await apiPost(request, `/hubs/${hubId}/members`, { pubkey: user.pubkey, roleIds: [roleId] })
+  await addHubMemberViaApi(request, hubId, user.pubkey, [roleId])
   s.currentActorSeed = user.seedHex
   s.currentHubId = hubId
 })
@@ -751,7 +752,7 @@ Given('I am authenticated as an admin with {string} permission', async ({ reques
   const hubId = await createHubViaApi(request, `epic-e-${slugify(permission)}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`)
   const roleId = await scopedRole(request, permission)
   const user = await createUserViaApi(request, { roleIds: [roleId] })
-  await apiPost(request, `/hubs/${hubId}/members`, { pubkey: user.pubkey, roleIds: [roleId] })
+  await addHubMemberViaApi(request, hubId, user.pubkey, [roleId])
   s.currentActorSeed = user.seedHex
   s.currentHubId = hubId
 })

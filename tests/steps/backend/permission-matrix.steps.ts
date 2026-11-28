@@ -6,7 +6,7 @@
  * verifies expected HTTP status codes for each endpoint.
  */
 import { Given, When, Then, Before, getState, setState } from './fixtures'
-import { founderHead } from '../../hub-chain-helpers'
+import { founderHead, inviteAnchorViaChain } from '../../hub-chain-helpers'
 import { newHubGenesisMock } from '../../mocks/hub-chain-mock'
 // Status assertions (Then) are in assertions.steps.ts
 import { getSharedState, setLastResponse } from './shared-state'
@@ -192,6 +192,8 @@ Given('a test invite exists', async ({ request, world, workerHub }) => {
     name: `PM Invite ${Date.now()}`,
     phone: uniquePhone(),
     roleIds: ['role-volunteer'],
+    // The inviting admin's verified chain head (#3133).
+    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
   })
   const d = data as Record<string, unknown> | null
   getPermMatrixState(world).testInviteCode = d?.code as string
@@ -360,6 +362,8 @@ When('the {string} user sends {string} to {string} with valid invite body', asyn
     name: uniqueName('PM Invite'),
     phone: uniquePhone(),
     roleIds: ['role-volunteer'],
+    // The inviting admin's verified chain head (#3133).
+    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
   }, user.deviceKey)
 })
 
