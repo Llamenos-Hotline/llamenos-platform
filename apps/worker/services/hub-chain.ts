@@ -15,7 +15,7 @@
  * crate's state on every append that changes them. It serves server-side
  * routing; no client relies on it for an authorisation decision.
  */
-import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, or, sql } from 'drizzle-orm'
 import { CryptoError, hubChainCall, type HubChainInput, type SigchainLink } from '@llamenos/crypto/ffi'
 import type { ChainHead, HubChainLink, HubChainState, HubChainVerified } from '@protocol/schemas/hub-chain'
 import type { HubPendingMember, PendingHub } from '@protocol/schemas/invites'
@@ -266,6 +266,44 @@ export class HubChainService {
       .select({ pubkey: hubPendingMembers.pubkey })
       .from(hubPendingMembers)
       .where(and(eq(hubPendingMembers.hubId, hubId), eq(hubPendingMembers.pubkey, pubkey)))
+      .limit(1)
+    return row !== undefined
+  }
+
+  /**
+   * Whether `target` is a user a verifier of some hub `caller` belongs to needs
+   * the user chain of — a signer of a link in that hub's chain, or a recovery
+   * holder it names: the {@link usersNamedBy} rule, evaluated in storage.
+   * `memberHubIds` are the hubs `caller` is a member of; a hub `caller` is
+   * pending in counts too, since a pending member verifies the chain against
+   * their invite's anchor before an admin signs them in.
+   *
+   * Every member device verifies its hub's chain before it seals anything
+   * there (wire spec §5.7), and that verification needs each named user's
+   * chain, so this is the read the sigchain route grants beyond the caller's
+   * own chain. It names nothing outside the caller's hubs.
+   */
+  async namesUserForVerifier(caller: string, memberHubIds: readonly string[], target: string): Promise<boolean> {
+    const pendingHubs = this.db
+      .select({ hubId: hubPendingMembers.hubId })
+      .from(hubPendingMembers)
+      .where(eq(hubPendingMembers.pubkey, caller))
+    const inCallersHubs = memberHubIds.length > 0
+      ? or(inArray(hubChainLinks.hubId, [...memberHubIds]), inArray(hubChainLinks.hubId, pendingHubs))
+      : inArray(hubChainLinks.hubId, pendingHubs)
+    const [row] = await this.db
+      .select({ seq: hubChainLinks.seq })
+      .from(hubChainLinks)
+      .where(and(
+        inCallersHubs,
+        or(
+          sql`${hubChainLinks.linkJson}->>'signerUser' = ${target}`,
+          and(
+            sql`${hubChainLinks.linkJson}->'body'->>'type' = 'recovery_group'`,
+            sql`${hubChainLinks.linkJson}->'body'->'holders' @> jsonb_build_array(${target}::text)`,
+          ),
+        ),
+      ))
       .limit(1)
     return row !== undefined
   }

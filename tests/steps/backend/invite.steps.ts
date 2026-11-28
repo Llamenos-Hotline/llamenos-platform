@@ -16,7 +16,7 @@ import {
   simulatedClientIp,
   ADMIN_SEED,
 } from '../../api-helpers'
-import { admitPendingMemberViaChain, inviteAnchorViaChain } from '../../hub-chain-helpers'
+import { admitPendingMemberViaChain, inviteAnchorViaChain, readChainViaApi } from '../../hub-chain-helpers'
 import { harnessClientHeaders } from '../../dev-surface-secret'
 
 // ── State ──────────────────────────────────────────────────────────���
@@ -255,6 +255,41 @@ Then('the redeemed user is pending in the hub, holding no role there', async ({ 
 When('the admin\'s device signs the pending member in', async ({ request, world, workerHub }) => {
   const s = getS(world)
   await admitPendingMemberViaChain(request, workerHub, ADMIN_SEED, seedHexToPubkey(s.redeemerSeedHex!))
+})
+
+/**
+ * Every user a verifier of the hub's chain needs, read as the admin: each
+ * signer and each recovery holder (the crate's `usersNamed` rule).
+ */
+async function namedByHubChain(request: Parameters<typeof apiGet>[0], hubId: string): Promise<string[]> {
+  const { links } = await readChainViaApi(request, hubId, ADMIN_SEED)
+  const named = new Set<string>()
+  for (const l of links) {
+    named.add(l.signerUser)
+    const body = l.body as { type: string; holders?: unknown }
+    if (body.type === 'recovery_group' && Array.isArray(body.holders)) for (const h of body.holders) named.add(String(h))
+  }
+  return [...named]
+}
+
+Then('the redeemed user can read the user chain of everyone the hub\'s chain names', async ({ request, world, workerHub }) => {
+  const s = getS(world)
+  expect(s.redeemerSeedHex, 'no user redeemed an invite in this scenario').toBeDefined()
+  const named = await namedByHubChain(request, workerHub)
+  expect(named.length, 'the hub chain names no signer').toBeGreaterThan(0)
+  for (const user of named) {
+    const res = await apiGet<{ links: unknown[] }>(request, `/users/${user}/sigchain`, s.redeemerSeedHex!)
+    expect(res.status, `the user chain of ${user.slice(0, 12)}…, which the hub chain names`).toBe(200)
+    expect(res.data.links.length, `${user.slice(0, 12)}… signed a hub link, so has a user chain`).toBeGreaterThan(0)
+  }
+})
+
+Then('the redeemed user cannot read the user chain of a user no hub of theirs names', async ({ request, world }) => {
+  const s = getS(world)
+  expect(s.redeemerSeedHex, 'no user redeemed an invite in this scenario').toBeDefined()
+  const stranger = await createUserViaApi(request, { name: 'Unnamed Stranger', roleIds: ['role-volunteer'] })
+  const res = await apiGet(request, `/users/${stranger.pubkey}/sigchain`, s.redeemerSeedHex!)
+  expect(res.status).toBe(403)
 })
 
 Then('the redeemed user is a member of the hub', async ({ request, world, workerHub }) => {
