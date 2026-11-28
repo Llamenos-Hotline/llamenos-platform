@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Hourglass, ShieldAlert } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
+import { useConfig } from '@/lib/config'
 import { getMyPendingHubs } from '@/lib/api'
 import type { PendingHub } from '@protocol/schemas/invites'
 import { loadPendingHubChain, type HubChainStatus } from '@/lib/hub-chain'
 
 /** How often the waiting view checks whether an admin device has signed this user in. */
-const RECHECK_MS = 30_000
+export const PENDING_RECHECK_MS = 30_000
 
 /**
  * The pending member's view (#3133): for each hub this user redeemed an invite
@@ -18,8 +19,11 @@ const RECHECK_MS = 30_000
  */
 export function PendingAccessNotice() {
   const { t } = useTranslation()
-  const { isKeyUnlocked } = useAuth()
+  const { isKeyUnlocked, refreshProfile } = useAuth()
+  const { refreshMemberHubs } = useConfig()
   const [pending, setPending] = useState<Array<{ hub: PendingHub; status?: HubChainStatus }>>([])
+  // The hubs the last check found this user waiting in.
+  const waitingIn = useRef<ReadonlySet<string>>(new Set())
 
   useEffect(() => {
     if (!isKeyUnlocked) return
@@ -31,15 +35,23 @@ export function PendingAccessNotice() {
           hub,
           status: await loadPendingHubChain(hub.hubId).catch(() => undefined),
         })))
-        if (!cancelled) setPending(checked)
+        if (cancelled) return
+        setPending(checked)
+        // A hub that left the list was signed in by an admin device: re-read
+        // the session's roles and the member hubs now, not at the slow
+        // membership refresh in lib/auth.tsx (five minutes).
+        const now = new Set(hubs.map(h => h.hubId))
+        const admitted = [...waitingIn.current].some(id => !now.has(id))
+        waitingIn.current = now
+        if (admitted) await Promise.all([refreshProfile(), refreshMemberHubs()])
       } catch {
         // Could not ask: keep what was shown.
       }
     }
     void check()
-    const timer = setInterval(() => { void check() }, RECHECK_MS)
+    const timer = setInterval(() => { void check() }, PENDING_RECHECK_MS)
     return () => { cancelled = true; clearInterval(timer) }
-  }, [isKeyUnlocked])
+  }, [isKeyUnlocked, refreshProfile, refreshMemberHubs])
 
   if (pending.length === 0) return null
   return (
