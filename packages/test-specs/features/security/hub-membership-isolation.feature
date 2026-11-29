@@ -57,6 +57,26 @@ Feature: Hub membership is the isolation boundary
     Then the response status should be 201
     And no account exists for the never-registered pubkey
 
+  # The grant to a never-registered pubkey is valid, so its grantee may register
+  # afterwards. The server's role cache — member lists, reader sets, routing,
+  # its own permission guards — must then follow the chain that already lists
+  # them, by whichever path the account is created (#3133).
+  Scenario: A role granted before its grantee registers is theirs once they redeem an invite
+    Given "Nadia" holds a key pair and no account
+    And the admin grants "Nadia" the hub-admin role in hub "A"
+    When "Nadia" redeems a hub-admin invite to hub "A"
+    Then the member list of hub "A" shows "Nadia" holding the hub-admin role
+    When "Nadia" lists the members of hub "A"
+    Then the response status should be 200
+
+  Scenario: A role granted before its grantee registers is theirs once an operator creates their account
+    Given "Omar" holds a key pair and no account
+    And the admin grants "Omar" the hub-admin role in hub "A"
+    When the admin creates an account for "Omar" in hub "A"
+    Then the member list of hub "A" shows "Omar" holding the hub-admin role
+    When "Omar" lists the members of hub "A"
+    Then the response status should be 200
+
   # A hub nobody can sign a role link for is stranded, so the chain refuses the
   # link that would leave it so — answered as the declared `chain_last_admin`
   # 409, never as a 500 from a response its route did not declare (#3133).

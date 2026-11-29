@@ -223,6 +223,46 @@ Then('no account exists for the never-registered pubkey', async ({ request, worl
   expect(res.status).toBe(404)
 })
 
+// A pubkey the chain grants before any account exists for it (#1700, #3133).
+Given('{string} holds a key pair and no account', async ({ request, world }, name: string) => {
+  const kp = generateTestKeypair()
+  expect((await apiGet(request, `/users/${kp.pubkey}`, ADMIN_SEED)).status, `${name} has no account`).toBe(404)
+  getS(world).actors[name] = { pubkey: kp.pubkey, seedHex: kp.seedHex, phone: uniquePhone() }
+})
+
+Given('the admin grants {string} the hub-admin role in hub {string}', async ({ request, world }, name: string, hubLabel: string) => {
+  const res = await signAndAppendViaApi(request, hub(world, hubLabel), ADMIN_SEED, { type: 'role_grant', user: actor(world, name).pubkey, bundle: 'role-hub-admin' })
+  expect(res.status, `granting ${name} the hub-admin role`).toBe(201)
+  // Precondition: the grant is on the chain, and no account exists to cache it into.
+  expect((await apiGet(request, `/users/${actor(world, name).pubkey}`, ADMIN_SEED)).status).toBe(404)
+})
+
+When('{string} redeems a hub-admin invite to hub {string}', async ({ request, world }, name: string, hubLabel: string) => {
+  const hubId = hub(world, hubLabel)
+  const anchor = await inviteAnchorViaChain(request, hubId, ADMIN_SEED, ['role-hub-admin'])
+  const res = await apiPost<{ invite: { code: string } }>(request, '/invites', {
+    name, phone: actor(world, name).phone, roleIds: ['role-hub-admin'], hubId, anchor,
+  }, ADMIN_SEED)
+  expect(res.status, `creating ${name}'s invite`).toBe(201)
+  expect(await redeemInvite(request, res.data.invite.code, actor(world, name).seedHex, getS(world).ip), `${name} redeeming`).toBe(200)
+})
+
+When('the admin creates an account for {string} in hub {string}', async ({ request, world }, name: string, hubLabel: string) => {
+  const a = actor(world, name)
+  // The account only: the hub role is the grant the chain already holds.
+  const res = await apiPost(request, `/hubs/${hub(world, hubLabel)}/users`, { name, phone: a.phone, roleIds: [], pubkey: a.pubkey }, ADMIN_SEED)
+  expect(res.status, `creating ${name}'s account`).toBe(201)
+})
+
+Then('the member list of hub {string} shows {string} holding the hub-admin role', async ({ request, world }, hubLabel: string, name: string) => {
+  const hubId = hub(world, hubLabel)
+  const res = await apiGet<{ users: Array<{ pubkey: string; hubRoles?: Array<{ hubId: string; roleIds: string[] }> }> }>(request, `/hubs/${hubId}/users`, ADMIN_SEED)
+  expect(res.status).toBe(200)
+  const listed = res.data.users.find(u => u.pubkey === actor(world, name).pubkey)
+  expect(listed, `${name} in hub ${hubLabel}'s member list`).toBeDefined()
+  expect(listed!.hubRoles).toContainEqual({ hubId, roleIds: ['role-hub-admin'] })
+})
+
 // ── Then ────────────────────────────────────────────────────────────
 
 Then('the user list does not include {string}', async ({ world }, name: string) => {
