@@ -27,6 +27,9 @@ import { loadCrateSigchain } from './crypto-keys'
 import { revokeHubDepartureInTx } from './identity'
 import { ServiceError } from './service-error'
 import { hubGrantableRoleIds, loadRoleCatalog, lockHubAdminSets, replaceHubRole, type HubRoleAssignment } from '../lib/hub-admin'
+import { createLogger } from '../lib/logger'
+
+const log = createLogger('services.hub-chain')
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
 type Reader = Pick<Database, 'select'>
@@ -430,7 +433,18 @@ export async function cacheChainRolesOfRegistrant(tx: Tx, pubkey: string): Promi
       sql`${hubChainLinks.linkJson}->'body'->>'user' = ${pubkey}`,
     ))
   for (const hubId of named.map(r => r.hubId).sort()) {
-    const { state } = await verifyHubLinks(tx, await allHubLinks(tx, hubId))
+    let state: HubChainState
+    try {
+      state = (await verifyHubLinks(tx, await allHubLinks(tx, hubId))).state
+    } catch (e) {
+      // A stored chain the crate no longer accepts wedges that hub — its next
+      // append fails the same way — but must not decide whether someone can
+      // register for another. Nothing is cached for it, which grants nothing,
+      // and the failure is logged where an operator sees it.
+      if (!(e instanceof HubChainRejectedError)) throw e
+      log.error('Stored hub chain failed verification; no roles cached from it for a registrant', { hubId, code: e.code })
+      continue
+    }
     await cacheChainRoles(tx, hubId, state, [pubkey])
   }
 }

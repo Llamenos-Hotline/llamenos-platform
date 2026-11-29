@@ -8,6 +8,12 @@
  *  - a genesis is never accepted on the append path (only hub creation stores one);
  *  - `users.hub_roles` is a cache of the chain-derived roles, and never caches a
  *    bundle named after a role with instance-level authority;
+ *  - a grant to a pubkey that has not registered yet reaches the cache when
+ *    that pubkey registers — by invite redemption or by operator account
+ *    creation — and when a pending member is admitted, derived from the
+ *    verified chain through the same grantable-bundle filter; a chain-listed
+ *    admin is then in the hub's admin reader set and can open what is sealed
+ *    to it;
  *  - `hub-id-profile`: HubService.createHub, the one place a hub row is
  *    inserted, refuses an id outside the §2.1 profile and stores no row; every
  *    create path's id (a lowercase UUID) conforms. (The database CHECK is the
@@ -24,9 +30,12 @@ import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { envelopeRevocationJobs, hubChainLinks, hubKeys, hubPendingMembers, hubs, sigchainLinks, users } from '../../db/schema'
+import { devices, envelopeRevocationJobs, hubChainLinks, hubKeys, hubPendingMembers, hubs, inviteCodes, sigchainLinks, users } from '../../db/schema'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainConflictError, HubChainRejectedError, HubChainService } from '../../services/hub-chain'
+import { IdentityService } from '../../services/identity'
+import { readersFor } from '../../lib/readers'
+import { shapeOpen, shapeSeal } from '@llamenos/crypto/ffi'
 import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
@@ -37,12 +46,16 @@ import { requireDatabaseUrl } from '../helpers/database-url'
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
 const chain = new HubChainService(db)
+const identity = new IdentityService(db)
 
 const createdUsers: string[] = []
 const createdHubs: string[] = []
 
 afterAll(async () => {
-  if (createdHubs.length > 0) await db.delete(hubs).where(inArray(hubs.id, createdHubs))
+  if (createdHubs.length > 0) {
+    await db.delete(inviteCodes).where(inArray(inviteCodes.hubId, createdHubs))
+    await db.delete(hubs).where(inArray(hubs.id, createdHubs))
+  }
   if (createdUsers.length > 0) {
     await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, createdUsers))
     await db.delete(users).where(inArray(users.pubkey, createdUsers))
@@ -310,6 +323,112 @@ describe('hub chain: membership is the chain\'s (#3133)', () => {
     expect(await chain.holdsLink(id, 1, genesis.entryHash)).toBe(true)
     expect(await chain.holdsLink(id, 1, 'f'.repeat(64))).toBe(false)
     expect(await chain.holdsLink(id, 2, genesis.entryHash)).toBe(false)
+  })
+})
+
+describe('hub chain: a grant made before the grantee registered (#3133)', () => {
+  /** A key pair with no account: what a chain may grant before anyone registers it (#1700). */
+  function unregistered(): { pubkey: string } {
+    const pubkey = bytesToHex(ed25519.getPublicKey(randomBytes(32)))
+    createdUsers.push(pubkey)
+    return { pubkey }
+  }
+
+  /** A hub whose chain grants `grantee` `granted` while `grantee` has no `users` row. */
+  async function hubGranting(grantee: string, granted: string, permissions = rolePerms(granted)) {
+    const founder = await makeUser('founder')
+    const { id, genesis } = await foundHub(founder)
+    const l2 = next(genesis, founder, bundle('role-hub-admin', ADMIN_PERMS))
+    const l3 = granted === 'role-hub-admin' ? l2 : next(l2, founder, bundle(granted, permissions))
+    const grant = next(l3, founder, { type: 'role_grant', user: grantee, bundle: granted })
+    for (const l of new Set([l2, l3, grant])) await chain.append(id, l)
+    expect(await db.select().from(users).where(eq(users.pubkey, grantee))).toEqual([])
+    expect((await chain.state(id))?.members.find(m => m.user === grantee)?.bundles).toEqual([granted])
+    return { id, founder, head: grant }
+  }
+
+  async function redeem(hubId: string, inviter: TestUser, head: HubChainLink, pubkey: string, roleIds: string[]) {
+    const { invite } = await identity.createInvite({
+      name: 'invitee', phone: '', roleIds, hubId, anchor: { seq: head.seq, hash: head.entryHash }, createdBy: inviter.pubkey,
+    })
+    return identity.redeemInvite({ code: invite.code, pubkey })
+  }
+
+  it('invite redemption caches the role the chain already grants', async () => {
+    const grantee = unregistered()
+    const { id, founder, head } = await hubGranting(grantee.pubkey, 'role-hub-admin')
+    const { volunteer } = await redeem(id, founder, head, grantee.pubkey, ['role-hub-admin'])
+    expect(await hubRolesOf(grantee.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+    expect(volunteer.hubRoles).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+  })
+
+  it('operator account creation caches the role the chain already grants', async () => {
+    const grantee = unregistered()
+    const { id } = await hubGranting(grantee.pubkey, 'role-volunteer')
+    const { volunteer } = await identity.createUser({ pubkey: grantee.pubkey, name: 'created', phone: '', encryptedSecretKey: '' })
+    expect(await hubRolesOf(grantee.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-volunteer'] })
+    expect(volunteer.hubRoles).toContainEqual({ hubId: id, roleIds: ['role-volunteer'] })
+  })
+
+  it('admitting a pending member caches the roles the chain grants them, whatever link admits them', async () => {
+    const grantee = unregistered()
+    const other = await makeUser('other')
+    const { id, founder, head } = await hubGranting(grantee.pubkey, 'role-hub-admin')
+    // A row that derived nothing at creation, and a pending row: the state a
+    // grant made before registration leaves when only admission can repair it.
+    await db.insert(users).values({ pubkey: grantee.pubkey, displayName: 'raw' })
+    await db.insert(hubPendingMembers).values({
+      hubId: id, pubkey: grantee.pubkey, bundles: ['role-hub-admin'],
+      invitedBy: founder.pubkey, anchorSeq: head.seq, anchorHash: head.entryHash,
+    })
+    expect((await hubRolesOf(grantee.pubkey)).find(hr => hr.hubId === id)).toBeUndefined()
+    // The admitting link touches someone else: only admission writes the grantee's cache.
+    const unrelated = next(head, founder, { type: 'role_grant', user: other.pubkey, bundle: 'role-hub-admin' })
+    expect((await chain.append(id, unrelated)).admitted).toEqual([grantee.pubkey])
+    expect(await hubRolesOf(grantee.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+  })
+
+  it('a chain-listed admin who registers after the grant is an admin reader, and opens what is sealed to the hub\'s admins', async () => {
+    const grantee = unregistered()
+    const { id, founder, head } = await hubGranting(grantee.pubkey, 'role-hub-admin')
+    await redeem(id, founder, head, grantee.pubkey, ['role-hub-admin'])
+    const secret = randomBytes(32)
+    const x25519Pubkey = bytesToHex(x25519.getPublicKey(secret))
+    await db.insert(devices).values({ pubkey: grantee.pubkey, platform: 'desktop', x25519Pubkey })
+    // Content sealed after their admission, to the hub's admin readers.
+    const readers = await readersFor(db, id, 'admin')
+    expect(readers).toContain(x25519Pubkey)
+    const noteKey = randomBytes(32)
+    const envelopes = readers.map(r => ({ reader: r, envelope: shapeSeal('note-key', Uint8Array.from(Buffer.from(r, 'hex')), [], noteKey) }))
+    const mine = envelopes.find(e => e.reader === x25519Pubkey)!
+    expect(bytesToHex(shapeOpen('note-key', secret, [], mine.envelope))).toBe(bytesToHex(noteKey))
+  })
+
+  it('never caches, at registration, a chain bundle the hub cannot grant', async () => {
+    const instanceLevel = unregistered()
+    const { id: superHub } = await hubGranting(instanceLevel.pubkey, 'role-super-admin', ['calls:answer'])
+    await identity.createUser({ pubkey: instanceLevel.pubkey, name: 'created', phone: '', encryptedSecretKey: '' })
+    expect((await hubRolesOf(instanceLevel.pubkey)).find(hr => hr.hubId === superHub)).toBeUndefined()
+    // Narrower than the catalog role it is named after.
+    const narrow = unregistered()
+    const { id: narrowHub } = await hubGranting(narrow.pubkey, 'role-volunteer', ['calls:answer'])
+    await identity.createUser({ pubkey: narrow.pubkey, name: 'created', phone: '', encryptedSecretKey: '' })
+    expect((await hubRolesOf(narrow.pubkey)).find(hr => hr.hubId === narrowHub)).toBeUndefined()
+  })
+
+  it('a hub whose stored chain no longer verifies caches nothing, and does not stop the registration or another hub\'s grant', async () => {
+    const grantee = unregistered()
+    const { id: goodHub } = await hubGranting(grantee.pubkey, 'role-volunteer')
+    // A stored grant the crate refuses: signed by a member who cannot manage roles.
+    const founder = await makeUser('founder')
+    const forger = await makeUser('forger')
+    const { id: badHub, genesis } = await foundHub(founder)
+    const forged = next(genesis, forger, { type: 'role_grant', user: grantee.pubkey, bundle: 'role-hub-admin' })
+    await db.insert(hubChainLinks).values({ hubId: badHub, seq: forged.seq, prevHash: forged.prevHash, entryHash: forged.entryHash, linkJson: forged })
+    await identity.createUser({ pubkey: grantee.pubkey, name: 'created', phone: '', encryptedSecretKey: '' })
+    const cached = await hubRolesOf(grantee.pubkey)
+    expect(cached).toContainEqual({ hubId: goodHub, roleIds: ['role-volunteer'] })
+    expect(cached.find(hr => hr.hubId === badHub)).toBeUndefined()
   })
 })
 
