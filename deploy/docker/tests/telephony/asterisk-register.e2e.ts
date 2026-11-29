@@ -247,13 +247,21 @@ test('the granted REGISTER expiry never exceeds the server cap of 600 s', async 
     caPem,
     expires,
   })
+  // Asterisk reports a binding's REMAINING whole seconds, read a few
+  // milliseconds after it stored the binding, so a grant of N reads back as
+  // N - 1 (measured: 600 → 599, and 3600 → 3599 before the cap existed). The
+  // window is that one second and no wider: a cap set below 600 reads at most
+  // 598 and fails both checks, a missing cap reads 3599 and fails the first.
+  const CAP = 600
   const over = await register(3600)
   expect(over.status, `REGISTER: ${over.reason}`).toBe(200)
   expect(over.grantedExpiry, 'a granted expiry is reported').toBeDefined()
-  expect(over.grantedExpiry ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(600)
-  const at = await register(600)
+  expect(over.grantedExpiry ?? Number.POSITIVE_INFINITY, 'a 3600 s request is capped').toBeLessThanOrEqual(CAP)
+  expect(over.grantedExpiry ?? 0, 'a 3600 s request is capped AT the cap, not below it').toBeGreaterThanOrEqual(CAP - 1)
+  const at = await register(CAP)
   expect(at.status, `REGISTER: ${at.reason}`).toBe(200)
-  expect(at.grantedExpiry).toBe(600)
+  expect(at.grantedExpiry ?? Number.POSITIVE_INFINITY, 'a request at the cap is not exceeded').toBeLessThanOrEqual(CAP)
+  expect(at.grantedExpiry ?? 0, 'a request at the cap is granted in full').toBeGreaterThanOrEqual(CAP - 1)
 })
 
 /**
