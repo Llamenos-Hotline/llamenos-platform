@@ -7,8 +7,9 @@ How Android builds are published to the Play Console internal testing track (aut
 ## Before you build: the trust sign-off (mandatory)
 
 An Android release ships a TLS trust decision (certificate pins, cleartext and loopback policy). If that decision
-moved since the last release, **no client artifact is produced** until the approver has recorded a
-sign-off naming the new snapshot's digest, merged to `main` **before** the release tag is cut.
+moved since the last release, the release check says so. **Until M3** it only records what changed (`RECORDED`, exit 0, written into the
+release record); **from M3** (`"enforcement": "enforce"` in `docs/security/trust-signoffs.json`) **no client artifact is produced** until the approver has
+recorded a sign-off naming the new snapshot's digest, merged to `main` **before** the release tag is cut.
 (Android's pins live in `CertificatePins.kt` and `network_security_config.xml`.)
 
 ```bash
@@ -16,11 +17,11 @@ git fetch origin --tags
 bun run trust:release-check --against v<last-release>
 ```
 
-Exit 0 and `OK` — nothing more to do. `REFUSED` — stop and follow
+Exit 0 and `OK` or `RECORDED` — nothing more to do (read what `RECORDED` recorded). `REFUSED` — stop and follow
 [trust-signoff.md](trust-signoff.md): read the printed diff, decide whether each changed value is one
 you meant to change, then `bun run trust:signoff`. A wrong value disconnects every installed client
 and only an app-store release undoes it. There is no bypass; `sign-artifacts.sh` and
-`promote-release.sh` repeat the check and exit 3.
+`promote-release.sh` repeat the check and exit 3. The check runs from the *last release's* tree, never the candidate's own.
 
 ## Internal Track (Automated)
 

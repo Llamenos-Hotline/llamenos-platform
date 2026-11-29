@@ -6,9 +6,9 @@ import { basename, dirname, join, relative, resolve as resolvePath, sep } from '
 import { checkScopeRouting } from './scope.js'
 import { reviewLanesFor } from './route.js'
 import { classifyImpact, isGeneratedArtifactPath } from './impact.js'
-import { NEVER_WRITE_PATHS, GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS, TRUST_ANCHOR_APPROVERS } from './config.js'
+import { NEVER_WRITE_PATHS, GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS } from './config.js'
 import {
-  secretFinding, secretRefusal, trustAnchorDigest, trustAnchorFinding, trustAnchorRefusal, type TrustAnchorContent,
+  secretFinding, secretRefusal, trustAnchorDigest, trustAnchorFinding, type TrustAnchorContent,
   type WriteFinding,
 } from './write-gate.js'
 import type { TrustSnapshotChange } from '../../packages/protocol/tools/trust-snapshot.js'
@@ -75,23 +75,6 @@ export interface VerifyInput {
   testEnv?: NodeJS.ProcessEnv
   /** Seam for the Node lookup (`resolveVitestNode`); production never sets it. */
   nodeResolution?: NodeResolutionDeps
-  /**
-   * The human sign-off a TRUST-ANCHOR change needs (#2556): the logins who
-   * signed off on this change — a comment naming `anchorDigest`, the content
-   * digest this gate computed for the touched anchor files
-   * (`trustAnchorDigest`, #3155; `undefined` when their bytes could not be
-   * read), or an approval of the exact head — or `undefined` when the PR's
-   * reviews or comments could not be read. The caller resolves the match
-   * (`trustAnchorApprovers`, write-gate.ts) — here only membership in
-   * `TRUST_ANCHOR_APPROVERS` is re-checked, so no caller can clear a trust
-   * anchor by handing in a fleet login.
-   *
-   * A FUNCTION, called only when the diff touches a trust anchor, so the
-   * common PR costs no API read. Absent is "no sign-off" — fail closed: the
-   * fleet's own loop never passes one, and so can never land a trust-anchor
-   * change by itself.
-   */
-  trustAnchorApprovals?: (anchorDigest: string | undefined) => Promise<readonly string[] | undefined>
 }
 
 export interface VerifyReport {
@@ -128,12 +111,12 @@ export interface VerifyReport {
    * `git rev-parse` itself failed — which already implies `passed: false`.
    */
   verifiedCommit?: string
-  /** The trust-anchor files this diff touches, the approvers whose
-   *  sign-off let it pass, and the content digest a sign-off comment must name
-   *  (`trustAnchorDigest`; absent when the files' bytes could not be read) —
-   *  present only when it touched one. Description: the decision is already
-   *  in `passed`/`reasons`. */
-  trustAnchors?: { files: string[]; approvedBy: string[]; digest?: string }
+  /** The trust-anchor files this diff touches and the content digest of that change (`trustAnchorDigest`;
+   *  absent when the files' bytes could not be read) — present only when it touched one. Information, never a
+   *  gate (#3189): the human sign-off on these files is asked for at the release, where the check runs from
+   *  the last release's tree, not once per PR. The digest shown here is the same one a release sign-off names
+   *  when the PR's change is the whole change since that release. */
+  trustAnchors?: { files: string[]; digest?: string }
   /**
    * How the trust snapshot (`packages/protocol/tools/trust-snapshot.ts`) moved
    * between the merge base and the head — present only when the diff touches a
@@ -1297,12 +1280,17 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
   if (secrets.length > 0) reasons.push(secretRefusal(secrets))
 
   // CLASS 2 — the files that implement the trust control (`TRUST_ANCHOR_FILES`,
-  // #3069): the sign-off ledger and the snapshot extractor and its tests. A
-  // change to one is invisible to the snapshot it governs, so a human signs off
-  // on this exact change — named by its content digest (#3155), so a rebase
-  // that leaves those files byte-identical keeps the sign-off. Not a scope question (the owning lane still owns the
-  // file). A file that merely CARRIES a pin is not judged here — see
-  // `trustSnapshot` below: what changed is a value, and a value is compared.
+  // #3069): the sign-off ledger and the snapshot extractor and its tests. SHOWN,
+  // never gated (#3189). The review of a change to the check itself moved to the
+  // release boundary, where it is run from the LAST release's tree
+  // (`scripts/release/trust-check.sh`), so a candidate that weakens the extractor
+  // never runs its own weakened check, and a human signs the cumulative change
+  // since that release once, not once per PR. This still names the files and
+  // computes their content digest (#3155), so the PR and the review show what
+  // changed; it never pushes a refusal reason. Not a scope question either (the
+  // owning lane still owns the file). A file that merely CARRIES a pin is not
+  // judged here — see `trustSnapshot` below: what changed is a value, and a
+  // value is compared.
   const trust: WriteFinding[] = []
   for (const f of changedFiles) {
     const why = trustAnchorFinding(f)
@@ -1312,15 +1300,7 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
   if (trust.length > 0) {
     const files = trust.map((t) => t.file)
     const digest = await trustAnchorChangeDigest(worktree, baseRef, branch, range, files, present, headBytes)
-    let read: readonly string[] | undefined
-    try {
-      read = input.trustAnchorApprovals === undefined ? [] : await input.trustAnchorApprovals(digest)
-    } catch {
-      read = undefined
-    }
-    const approvedBy = (read ?? []).filter((l) => TRUST_ANCHOR_APPROVERS.includes(l))
-    trustAnchors = { files, approvedBy, ...(digest === undefined ? {} : { digest }) }
-    if (approvedBy.length === 0) reasons.push(trustAnchorRefusal(trust, verifiedCommit, read, digest))
+    trustAnchors = { files, ...(digest === undefined ? {} : { digest }) }
   }
   // The trust snapshot: shown, never gated. Read from git objects at the merge
   // base and at the head, so the head is data and no code from it runs. Only
@@ -1338,8 +1318,7 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
   }
   // Everything else outside the lane is routing: name the lanes to ask.
   const reviewLanes = input.allLanes === undefined ? undefined : reviewLanesFor(outside, lane.id, input.allLanes)
-  const scopeFailed = secrets.length > 0 || supplyChain.length > 0 ||
-    (trustAnchors !== undefined && trustAnchors.approvedBy.length === 0)
+  const scopeFailed = secrets.length > 0 || supplyChain.length > 0
 
   const { impact, reasons: impactReasons } = classifyImpact(changedFiles, addedLines)
 

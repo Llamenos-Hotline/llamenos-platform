@@ -61,7 +61,7 @@ describe('the trust sign-off is documented where a client artifact is produced',
     }
     for (const script of ['sign', 'promote']) {
       const file = read(`scripts/release/${script}-${script === 'sign' ? 'artifacts' : 'release'}.sh`)
-      const line = `FATAL: refusing to ${script} — the TLS trust snapshot changed since the last release and no sign-off names it.`
+      const line = `FATAL: refusing to ${script} — the release trust check refused: the TLS trust snapshot or a release-control file changed since the last release and no sign-off names it.`
       expect(file, `${script} script no longer says its refusal`).toContain(line)
       expect(doc).toContain(line)
     }

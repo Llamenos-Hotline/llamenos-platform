@@ -44,11 +44,11 @@ on:
   # the addition (#1124). A bare `pull_request:` means exactly
   # `[opened, synchronize, reopened]`, and that list is why anything the gate
   # reads from the PR's LIVE state rather than its diff was inert: applying a
-  # label, or a human signing off a trust-anchor change (#2556), is not one of
+  # label, or a human acting on the PR after it was judged, is not one of
   # those three events, so nothing re-evaluated the PR afterwards and it went
   # on showing the verdict computed before. (#1124 was first seen with
   # `scope:<lane>` grants; #3056 removed those — lane write-scope is routing,
-  # not a gate — and the trust-anchor sign-off is what this arm re-reads now.)
+  # not a gate. A trust-anchor change is no longer held per PR either, #3189.)
   #
   # `review_requested`, not `labeled`, for two reasons. First, requesting a
   # review is ONE "re-evaluate this PR" event that serves both gates —
@@ -432,12 +432,11 @@ jobs:
               ;;
           esac
 
-      # GH_TOKEN: `verify-ci` reads the PR's reviews and comments with `gh api`
-      # (`readTrustAnchorApprovals` in cli.ts) to find a trust-anchor sign-off
-      # on the exact head (#2556). Without a token that read fails on every run
-      # and a signed-off change is silently held. The workflow token,
-      # never a secret: this step runs the judged commit's own tests, and the
-      # job's `pull-requests: read` is all that read needs. A rail
+      # GH_TOKEN: `verify-ci` reads the PR with `gh`. (It used to read the PR's
+      # reviews and comments to find a trust-anchor sign-off, #2556; #3189 moved
+      # that review to the release, so no per-PR sign-off is read any more.) The
+      # workflow token, never a secret: this step runs the judged commit's own
+      # tests, and the job's `pull-requests: read` is all a read needs. A rail
       # (tests/orchestrator/fleet-verify-token.test.ts) fails any step here
       # that reaches `gh` without one.
       #
@@ -457,8 +456,8 @@ jobs:
         run: bun orchestrator/src/cli.ts verify-ci
 
   # #2813: see the matching job in fleet-review.yml. A `review_requested`
-  # run re-evaluates the PR (a trust-anchor sign-off given since the head
-  # was judged, #1124) under `fleet/verify/re-evaluate`; this job then
+  # run re-evaluates the PR (live state read since the head was judged,
+  # #1124) under `fleet/verify/re-evaluate`; this job then
   # re-runs the head's one `fleet/verify` carrier in place, which re-reads
   # the PR's live state and concludes on it. Before #2813 the review
   # request published a second `fleet/verify` and cancelled the first

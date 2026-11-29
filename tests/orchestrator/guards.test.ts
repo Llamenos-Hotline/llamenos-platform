@@ -838,9 +838,9 @@ describe('rail: crypto and protocol always reach a human', () => {
 
 // #2556. Beside the crypto rail on purpose: a wrong pin disconnects every
 // installed client and only an app-store release undoes it, which is a larger
-// blast radius than most crypto edits. The decision itself is verify.ts's
-// (refused until a human signs off on the head — write-gate-properties.test.ts
-// proves it end to end); these pin the two things that must never drift.
+// blast radius than most crypto edits. Since #3189 the human reads them once, at the
+// release (the check runs from the last release's tree: trust-release.test.ts proves
+// it end to end), not once per PR; these pin the things that must never drift.
 describe('rail: a shipped client\'s trust anchors always reach a human', () => {
   it.each(TRUST_ANCHOR_FILES.map((a) => [a.path]))('%s is high impact', (f) => {
     expect(classifyImpact([f], 1).impact).toBe('high')
@@ -859,18 +859,14 @@ describe('rail: a shipped client\'s trust anchors always reach a human', () => {
     expect(TRUST_ANCHOR_APPROVERS).not.toContain(REVIEW_REQUEST_LOGIN)
   })
 
-  // The operator opens every PR here, so the human signal is a sign-off LINE
-  // in a comment, posted from the operator's account — the same account the
-  // fleet's gh calls use. What keeps that a human act is that no fleet code
-  // can produce one: the phrase lives only in the gate that parses it (whose
-  // own published refusal is pinned NOT to parse, write-gate.test.ts).
-  it('no orchestrator source but the parser contains the sign-off phrase — the fleet cannot write one', () => {
+  // #3189: the per-PR sign-off is gone, and with it the line a human posted to give one. What must not come
+  // back is a second, unreviewed way to clear a trust change: no orchestrator source parses or prints that
+  // phrase, and none reads a comment or a review to decide a trust anchor.
+  it('no orchestrator source parses a per-PR trust-anchor sign-off — the release ledger is the only place one is read', () => {
     const sources = orchestratorSources()
     expect(sources.length).toBeGreaterThan(10)
-    const parser = sources.filter((s) => s.file.endsWith('/write-gate.ts'))
-    expect(parser.map((s) => s.text.includes('trust-anchor sign-off:'))).toEqual([true])
-    const elsewhere = sources.filter((s) => !s.file.endsWith('/write-gate.ts') && /trust-anchor sign-off/i.test(s.text))
-    expect(elsewhere.map((s) => s.file)).toEqual([])
+    const parsing = sources.filter((s) => /trust-anchor sign-off|TRUST_ANCHOR_SIGN_OFF|trustAnchorApprovers|trustAnchorApprovals/i.test(s.text))
+    expect(parsing.map((s) => s.file)).toEqual([])
   })
 })
 

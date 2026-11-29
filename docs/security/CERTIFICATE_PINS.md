@@ -175,15 +175,28 @@ the change in its own diff of `trust.snapshot.json` and in `fleet/verify`'s summ
 CHANGED … shown here, not gated"). It does not demand a signature to merge: a changed pin on `main`
 harms nobody until it reaches an installed client.
 
-**The human sign-off is where the artifact is produced.** `bun run trust:release-check` compares the
-snapshot at the release candidate with the last release's (`vX.Y.Z`, never a per-platform tag) and
-refuses unless `docs/security/trust-signoffs.json` holds an entry by an approver naming the candidate's
-digest. It runs:
+**The human sign-off is where the artifact is produced, and from M3 only.** `bun run trust:release-check`
+(`scripts/release/trust-check.sh`) compares the snapshot at the release candidate with the last release's
+(`vX.Y.Z`, never a per-platform tag), and the release-control files (the ledger, the extractor, its CLI and
+tests, `scripts/release/**`) the same way. The check is run **from the last release's tree**, never the
+candidate's own, so a candidate that weakened the extractor cannot run its own weakened check. What it does
+with a change depends on `"enforcement"` in `docs/security/trust-signoffs.json`:
+
+- `record` (until M3, the first release carrying live data): it prints the cumulative diffs and their
+  digests, writes them into the release record, and exits 0;
+- `enforce` (from M3): it refuses unless the ledger holds an entry by an approver naming the snapshot's
+  digest and, if a release-control file changed, an `anchorsSha256` entry naming theirs. The first enforcing
+  release also needs the baseline attestation ([trust-signoff.md](../runbooks/trust-signoff.md)).
+
+It runs:
 
 - in `scripts/release/sign-artifacts.sh` and `scripts/release/promote-release.sh`, against the release
   **tag** (so what is checked is what was built) — publishing is local, so this is the boundary;
-- in CI on the release PR and on a release tag push (`trust-release.test.ts`), so the change is visible
-  and the release PR cannot merge without the sign-off.
+- in CI on the release PR (`trust-release.test.ts`) and in `release.yml`'s `check` job on the merge commit,
+  before any tag, draft or build exists.
+
+No PR is held for any of this. Editing `trust-snapshot.ts` on a PR shows its digest in `fleet/verify` and
+refuses nothing: the review moved to the release, where it covers the cumulative change once.
 
 ### What this does and does not guarantee
 
@@ -193,7 +206,10 @@ digest. It runs:
   in one place (`PINNED_ROOTS` there): all four ISRG roots, for the Gen-Y reason above.
 - **Weakest point: the release boundary is local.** CI never publishes, so the release check in the
   publish scripts is easier to skip than a required check. The mitigation is the second copy in CI on
-  the release PR / tag; neither stops an operator who deliberately bypasses both.
+  the release PR and the merge commit; neither stops an operator who deliberately bypasses both.
+- **Until M3 nothing is refused.** In `record` mode a trust change or a weakened check ships and is
+  reported, not stopped. That is deliberate (no live data yet), and the M3 baseline attestation is what keeps
+  the first enforcing release from trusting a baseline nobody read.
 - **The baseline is a tag, and tags move.** The previous release is the newest whole `vX.Y.Z` tag
   strictly below the candidate's version, never "the newest tag", so a forged high tag cannot be picked.
   Protecting `v*` tags in the repository settings is still the control that stops one being moved or

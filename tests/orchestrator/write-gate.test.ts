@@ -2,8 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { derPrivateKeyKind, findPrivateKeyMaterial, MIN_KEY_BODY_CHARS, textViews } from '../../orchestrator/src/key-material.js'
 import {
-  secretFinding, secretRefusal, signOffComments, signedOffDigests, trustAnchorApprovers, trustAnchorDigest, trustAnchorFinding,
-  trustAnchorRefusal, SECRET_REASON_PREFIX, TRUST_ANCHOR_REASON_PREFIX, type FileContent, type TrustAnchorContent,
+  secretFinding, secretRefusal, trustAnchorDigest, trustAnchorFinding, SECRET_REASON_PREFIX, type FileContent, type TrustAnchorContent,
 } from '../../orchestrator/src/write-gate.js'
 import { NEVER_WRITE_PATHS, TRUST_ANCHOR_FILES } from '../../orchestrator/src/config.js'
 import { ISRG_ROOT_X1, ISRG_ROOT_X2, SHOWCERTS_CHAIN, throwawayPrivateKeyPem, throwawayPublicKeyPem } from './pem-fixtures.js'
@@ -216,35 +215,8 @@ describe('trustAnchorFinding (#3069 — the control, not the carriers of a value
   })
 })
 
-describe('trustAnchorApprovers', () => {
-  const SHA = 'a'.repeat(40)
-  const r = (login: string, state: string, commitId = SHA) => ({ login, state, commitId })
-  const judge = (reviews: ReturnType<typeof r>[], author: string | undefined) =>
-    trustAnchorApprovers({ reviews, author, approvedSha: SHA, anchorDigest: undefined })
-
-  it('counts an approver\'s approval of exactly this commit', () => {
-    expect(judge([r('rhonda-rodododo', 'APPROVED')], 'llamenos-auto')).toEqual(['rhonda-rodododo'])
-  })
-
-  it.each<[string, ReturnType<typeof r>[], string | undefined]>([
-    ['an approval of an earlier head', [r('rhonda-rodododo', 'APPROVED', 'b'.repeat(40))], 'llamenos-auto'],
-    ['an approval later withdrawn by a change request', [r('rhonda-rodododo', 'APPROVED'), r('rhonda-rodododo', 'CHANGES_REQUESTED')], undefined],
-    ['an approval later dismissed', [r('rhonda-rodododo', 'APPROVED'), r('rhonda-rodododo', 'DISMISSED')], undefined],
-    ['the fleet\'s own reviewer identity', [r('llamenos-auto', 'APPROVED')], 'someone'],
-    ['a bot', [r('dependabot[bot]', 'APPROVED')], 'someone'],
-    ['the PR author approving themself', [r('rhonda-rodododo', 'APPROVED')], 'rhonda-rodododo'],
-    ['a plain comment', [r('rhonda-rodododo', 'COMMENTED')], undefined],
-  ])('does not count %s', (_name, reviews, author) => {
-    expect(judge(reviews, author)).toEqual([])
-  })
-
-  it('does not let a later plain comment withdraw an approval — GitHub does not either', () => {
-    expect(judge([r('rhonda-rodododo', 'APPROVED'), r('rhonda-rodododo', 'COMMENTED')], undefined)).toEqual(['rhonda-rodododo'])
-  })
-})
-
-// #3155: what a sign-off comment names — the CHANGE to the touched anchor
-// files, by content, not the commit that happens to carry it.
+// #3155: what a release sign-off names — the CHANGE to the touched anchor
+// files, by content, not the commit that happens to carry it. Shown per PR (#3189).
 describe('trustAnchorDigest', () => {
   const A = 'packages/protocol/tools/trust-snapshot.ts'
   const B = 'docs/security/trust-signoffs.json'
@@ -281,109 +253,11 @@ describe('trustAnchorDigest', () => {
   })
 })
 
-describe('the trust-anchor sign-off comment', () => {
-  const SHA = 'c'.repeat(40)
-  const DIGEST = 'e'.repeat(64)
-  const OTHER = 'f'.repeat(64)
-  const comment = (login: string, body: string, viaApp = false) => ({ login, body, viaApp })
-  type Comments = Array<{ login: string; body: string; viaApp?: boolean; edited?: boolean }>
-  const judgeWith = (comments: Comments, anchorDigest: string | undefined) =>
-    trustAnchorApprovers({ reviews: [], comments, author: 'rhonda-rodododo', approvedSha: SHA, anchorDigest })
-  const judge = (comments: Comments) => judgeWith(comments, DIGEST)
-
-  // This repo's operator opens every PR, so GitHub will never record their
-  // approval of one. The sign-off line is how they clear a trust anchor.
-  it('lets the PR\'s own author sign off, naming the change\'s content digest', () => {
-    expect(judge([comment('rhonda-rodododo', `Checked all four pins.\ntrust-anchor sign-off: anchors-sha256:${DIGEST}\n`)]))
-      .toEqual(['rhonda-rodododo'])
-  })
-
-  it('does not read review bodies — their edits cannot be seen, so they cannot be refused', () => {
-    expect(trustAnchorApprovers({
-      reviews: [{ login: 'rhonda-rodododo', state: 'COMMENTED', commitId: SHA }],
-      comments: [], author: 'rhonda-rodododo', approvedSha: SHA, anchorDigest: DIGEST,
-    })).toEqual([])
-  })
-
-  it('refuses an EDITED sign-off — a stale one rewritten to name the new digest is the shortcut this blocks', () => {
-    expect(judge([{ login: 'rhonda-rodododo', body: `trust-anchor sign-off: anchors-sha256:${DIGEST}`, edited: true }])).toEqual([])
-  })
-
-  it('matches nothing when the gate could not compute a digest — "could not read" never clears', () => {
-    expect(judgeWith([comment('rhonda-rodododo', `trust-anchor sign-off: anchors-sha256:${DIGEST}`)], undefined)).toEqual([])
-    expect(signOffComments([comment('rhonda-rodododo', `trust-anchor sign-off: anchors-sha256:${DIGEST}`)], undefined)).toEqual([])
-  })
-
-  it('exposes exactly the comments it accepted, with their URLs, for the gate log', () => {
-    const ok = { login: 'rhonda-rodododo', body: `trust-anchor sign-off: anchors-sha256:${DIGEST}`, url: 'https://x/1' }
-    expect(signOffComments([ok, { ...ok, edited: true, url: 'https://x/2' }], DIGEST).map((c) => c.url)).toEqual(['https://x/1'])
-  })
-
-  it.each<[string, ReturnType<typeof comment>]>([
-    ['a sign-off on another change', comment('rhonda-rodododo', `trust-anchor sign-off: anchors-sha256:${OTHER}`)],
-    ['a short digest', comment('rhonda-rodododo', `trust-anchor sign-off: anchors-sha256:${DIGEST.slice(0, 40)}`)],
-    ['the digest without its tag', comment('rhonda-rodododo', `trust-anchor sign-off: ${DIGEST}`)],
-    ['the line inside other prose', comment('rhonda-rodododo', `ok, trust-anchor sign-off: anchors-sha256:${DIGEST} later`)],
-    ['the line still wrapped in the refusal\'s backticks', comment('rhonda-rodododo', `\`trust-anchor sign-off: anchors-sha256:${DIGEST}\``)],
-    ['the fleet\'s reviewer identity', comment('llamenos-auto', `trust-anchor sign-off: anchors-sha256:${DIGEST}`)],
-    ['a GitHub App posting as an approver', comment('rhonda-rodododo', `trust-anchor sign-off: anchors-sha256:${DIGEST}`, true)],
-    ['a different capitalisation', comment('rhonda-rodododo', `Trust-Anchor Sign-Off: anchors-sha256:${DIGEST}`)],
-  ])('does not count %s', (_name, c) => {
-    expect(judge([c])).toEqual([])
-  })
-
-  // #3155 replaced the head-SHA form rather than keeping it beside the digest.
-  // Asserted at the PARSE, not the match: a SHA can never equal a digest, so a
-  // match-level check would pass even if the old form were still read.
-  it('does not read the retired head-SHA form as a sign-off at all', () => {
-    expect(signedOffDigests(`trust-anchor sign-off: ${SHA}`)).toEqual([])
-    expect(signedOffDigests(`trust-anchor sign-off: anchors-sha256:${SHA}`)).toEqual([])
-    expect(signedOffDigests(`trust-anchor sign-off: anchors-sha256:${DIGEST}`)).toEqual([DIGEST])
-  })
-
-  // The gate PUBLISHES its refusal — in check output and in review report
-  // comments. If that text parsed as a sign-off, the gate would clear itself.
-  it('the gate\'s own refusal text never parses as a sign-off, however it is re-wrapped', () => {
-    const text = trustAnchorRefusal([{ file: 'packages/protocol/tools/trust-snapshot.ts', why: 'it is x' }], SHA, [], DIGEST)
-    expect(text).toContain(`trust-anchor sign-off: anchors-sha256:${DIGEST}`)
-    expect(signedOffDigests(text)).toEqual([])
-    for (const sep of ['. ', ': ', ', ', ' — ', ' (', ' ']) {
-      expect(signedOffDigests(text.replaceAll(sep, `${sep}\n`)), `split after "${sep}"`).toEqual([])
-      expect(signedOffDigests(text.replaceAll(sep, `\n${sep}`)), `split before "${sep}"`).toEqual([])
-    }
-  })
-
-  // #3155: the approver is never asked to compute anything. What the refusal
-  // prints between its backticks IS the line the gate accepts for this change.
-  it('prints the exact line to post: copied out of the refusal, it clears exactly this change', () => {
-    const text = trustAnchorRefusal([{ file: 'packages/protocol/tools/trust-snapshot.ts', why: 'it is x' }], SHA, [], DIGEST)
-    const copied = /`(trust-anchor sign-off: [^`]+)`/.exec(text)?.[1]
-    expect(copied).toBe(`trust-anchor sign-off: anchors-sha256:${DIGEST}`)
-    expect(judge([comment('rhonda-rodododo', `checked it\n${copied ?? ''}\n`)])).toEqual(['rhonda-rodododo'])
-    expect(judgeWith([comment('rhonda-rodododo', copied ?? '')], OTHER)).toEqual([])
-  })
-})
-
 describe('the refusal text names its class', () => {
   it('a secret refusal starts with its prefix and only mentions key generation when a key was found', () => {
     const path = secretRefusal([{ file: '.env', why: 'its path matches secret pattern ".env"' }])
     expect(path.startsWith(`${SECRET_REASON_PREFIX} — secret material`)).toBe(true)
     expect(path).not.toMatch(/test key/)
     expect(secretRefusal([{ file: 'k.ts', why: 'its content holds a PEM "PRIVATE KEY" block (line 1)' }])).toMatch(/test key must be generated/)
-  })
-
-  it('a trust-anchor refusal says whose sign-off on which change is missing — and when it could not ask or read', () => {
-    const f = [{ file: 'packages/protocol/tools/trust-snapshot.ts', why: 'it is the extractor' }]
-    const digest = '1'.repeat(64)
-    const none = trustAnchorRefusal(f, 'abc123', [], digest)
-    expect(none.startsWith(`${TRUST_ANCHOR_REASON_PREFIX} — the control over a shipped client's TLS trust decision`)).toBe(true)
-    expect(none).toContain('No trust-anchor approver (rhonda-rodododo) has signed off on this change (head abc123)')
-    expect(none).toContain(`\`trust-anchor sign-off: anchors-sha256:${digest}\``)
-    expect(none).toContain('approves this exact head abc123')
-    expect(trustAnchorRefusal(f, 'abc123', undefined, digest)).toContain('reviews and comments could not be read')
-    // No digest: no line is offered, because none could match.
-    const unread = trustAnchorRefusal(f, 'abc123', [], undefined)
-    expect(unread).toContain('could not be read from git at the merge base and at abc123')
-    expect(unread).not.toContain('anchors-sha256:')
   })
 })

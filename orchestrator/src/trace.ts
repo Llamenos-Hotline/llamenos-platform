@@ -1,6 +1,6 @@
 import type { VerifyReport } from './verify.js'
 import type { SecondOpinionResult } from './review.js'
-import { SECRET_REASON_PREFIX, TRUST_ANCHOR_REASON_PREFIX } from './write-gate.js'
+import { SECRET_REASON_PREFIX } from './write-gate.js'
 
 export type ReviewVerdict = SecondOpinionResult['verdict']
 
@@ -19,14 +19,14 @@ export interface GateTraceInput {
 /**
  * `verifyMechanical` (verify.ts) folds scope and test failures into one
  * `reasons` array with no separate boolean for "scope specifically failed" —
- * these are the exact, stable prefixes it uses for the three write-gate
- * refusals: a secret, a trust anchor with no human sign-off (write-gate.ts
- * owns both prefixes), and a file outside the lane. Matched by text
+ * these are the exact, stable prefixes it uses for the write-gate
+ * refusals: a secret (write-gate.ts owns the prefix) and a file outside the
+ * lane. (A trust anchor is not one since #3189: it is shown, never refused.) Matched by text
  * rather than adding a new field to `VerifyReport`, so this stays a read-only
  * view over the existing report shape; pinned by a direct unit test in
  * trace.test.ts so a wording change in verify.ts is caught here too.
  */
-const SCOPE_REASON_PREFIXES = [SECRET_REASON_PREFIX, TRUST_ANCHOR_REASON_PREFIX, 'touched files outside lane'] as const
+const SCOPE_REASON_PREFIXES = [SECRET_REASON_PREFIX, 'touched files outside lane'] as const
 
 function scopeSummary(report: VerifyReport): string {
   const scopeReasons = report.reasons.filter((r) => SCOPE_REASON_PREFIXES.some((p) => r.startsWith(p)))
@@ -101,7 +101,8 @@ const MAX_SNAPSHOT_LINES = 40
 /**
  * What the trust snapshot did, stated plainly (#3069): silent when it did not
  * move (no gate, no noise); otherwise what moved and what happens next. Shown,
- * never a failure — the sign-off is asked for where a client artifact ships.
+ * never a failure — the sign-off is asked for where a client artifact ships,
+ * and from M3 only (until then the release records it, #3189).
  */
 export function trustSnapshotLines(report: Pick<VerifyReport, 'trustSnapshot'>): string[] {
   const t = report.trustSnapshot
@@ -114,7 +115,7 @@ export function trustSnapshotLines(report: Pick<VerifyReport, 'trustSnapshot'>):
   const more = t.changes.length > MAX_SNAPSHOT_LINES ? [`    … and ${t.changes.length - MAX_SNAPSHOT_LINES} more (bun run trust:diff <base>)`] : []
   return [
     `- trust snapshot CHANGED ${t.baseDigest?.slice(0, 12)} → ${t.headDigest?.slice(0, 12)} (${t.changes.length} change${t.changes.length === 1 ? '' : 's'}) — shown here, not gated:` +
-      ` no client artifact is produced from it until a human records a sign-off naming digest ${t.headDigest} (bun run trust:release-check)` +
+      ` the release records it, and from M3 no client artifact is produced from it until a human records a sign-off naming digest ${t.headDigest} (bun run trust:release-check)` +
       (t.committedStale === true ? '. packages/protocol/trust.snapshot.json is NOT updated to match — run bun run trust:snapshot' : ''),
     ...shown,
     ...more,

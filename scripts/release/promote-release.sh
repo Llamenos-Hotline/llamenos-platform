@@ -31,10 +31,12 @@ export AWS_SECRET_ACCESS_KEY="${RUSTFS_SECRET_KEY}"
 export AWS_DEFAULT_REGION="us-east-1"
 
 # The same release boundary as sign-artifacts.sh, checked again here because promotion is the step
-# that makes an artifact reachable by installed clients (#3069).
+# that makes an artifact reachable by installed clients (#3069). Judged by the last release's tool
+# (trust-check.sh), never the candidate's own (#3189). No --record: sign-artifacts.sh already wrote and
+# signed the release record, and rewriting it here would break its signature.
 SCRIPT_DIR_TRUST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-bun "${SCRIPT_DIR_TRUST}/../../packages/protocol/tools/trust-snapshot-cli.ts" release-check --candidate "v${VERSION}" || {
-  echo "FATAL: refusing to promote — the TLS trust snapshot changed since the last release and no sign-off names it."
+bash "${SCRIPT_DIR_TRUST}/trust-check.sh" --candidate "v${VERSION}" || {
+  echo "FATAL: refusing to promote — the release trust check refused: the TLS trust snapshot or a release-control file changed since the last release and no sign-off names it."
   exit 3
 }
 

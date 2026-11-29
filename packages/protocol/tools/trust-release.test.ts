@@ -10,6 +10,11 @@
  * proves only that the check is wired (the verdict logic itself is covered in
  * trust-snapshot.test.ts).
  *
+ * Where the check RUNS is what makes it worth anything (#3189): from the candidate's own tree it is the
+ * candidate judging itself, so the release scripts and CI run it from the last release's tree
+ * (`scripts/release/trust-check.sh`). The last describe block here proves that with a deliberately weakened
+ * candidate, in both modes the ledger can be in.
+ *
  * Needs tags: a shallow checkout cannot find the previous release, and says so
  * instead of guessing (`previousReleaseTag`). So nothing here that is not the
  * release run itself depends on the ambient checkout's history — CI checks out
@@ -18,12 +23,15 @@
  */
 import { describe, expect, test } from 'bun:test'
 import { isReleaseCandidate, previousReleaseTag, runReleaseCheck } from './trust-snapshot-cli'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { TRUST_INPUT_PREFIXES, TrustExtractionError, fsReader, extractTrustSnapshot, snapshotDigest, SIGNOFF_LEDGER_PATH } from './trust-snapshot'
+import {
+  RELEASE_CONTROL_FILES, TRUST_INPUT_PREFIXES, TrustExtractionError, controlDelta, fsReader, extractTrustSnapshot, gitReader, readLedger,
+  snapshotDigest, SIGNOFF_LEDGER_PATH,
+} from './trust-snapshot'
 
 const REAL = resolve(import.meta.dir, '..', '..', '..')
 
@@ -36,12 +44,22 @@ function gitIn(dir: string): (...a: string[]) => string {
   }
 }
 
-/** A fresh repository holding the real tree's trust inputs, at package version `version`. */
-function repoWithTrustInputs(version: string): { dir: string; run: (...a: string[]) => string } {
+const WRAPPER = 'scripts/release/trust-check.sh'
+
+/** A fresh repository holding the real tree's trust inputs, at package version `version`. With `ledger` it also
+ *  holds the real release-control files (the tool that judges a release) and that ledger — a repository whose
+ *  baseline release carries a working check. */
+function repoWithTrustInputs(version: string, ledger?: unknown): { dir: string; run: (...a: string[]) => string } {
   const dir = mkdtempSync(join(tmpdir(), 'trust-release-'))
-  for (const f of fsReader(REAL).list(TRUST_INPUT_PREFIXES)) {
+  const files = fsReader(REAL).list(TRUST_INPUT_PREFIXES)
+  if (ledger !== undefined) files.push(...RELEASE_CONTROL_FILES.filter((f) => f !== SIGNOFF_LEDGER_PATH), WRAPPER)
+  for (const f of files) {
     mkdirSync(dirname(join(dir, f)), { recursive: true })
     cpSync(join(REAL, f), join(dir, f))
+  }
+  if (ledger !== undefined) {
+    mkdirSync(dirname(join(dir, SIGNOFF_LEDGER_PATH)), { recursive: true })
+    writeFileSync(join(dir, SIGNOFF_LEDGER_PATH), JSON.stringify(ledger))
   }
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ version }))
   const run = gitIn(dir)
@@ -97,11 +115,14 @@ describe('the release candidate check', () => {
   })
 
   const candidate = isReleaseCandidate(process.env)
-  test.skipIf(!candidate)('THIS run produces a release: its trust snapshot is unchanged, or signed off by digest', () => {
-    const { against, verdict } = runReleaseCheck()
-    expect(against, 'no previous release found — fetch tags').toBeDefined()
-    expect(verdict.ok, verdict.reason + '\n' + verdict.diff.join('\n')).toBe(true)
-  })
+  test.skipIf(!candidate)('THIS run produces a release: judged by the last release\'s own check, which passes or records', () => {
+    // Through the wrapper, not `runReleaseCheck()`: that would be this checkout's own CLI judging this checkout.
+    const r = spawnSync('bash', [join(REAL, WRAPPER), '--candidate', 'HEAD'], { cwd: REAL, encoding: 'utf8' })
+    const out = `${r.stdout}\n${r.stderr}`
+    expect(out, 'no previous release found — fetch tags').not.toMatch(/against \(no previous release\)/)
+    expect(out, 'the check printed no verdict, so it evaluated nothing').toMatch(/^trust release check against v/m)
+    expect(r.status, out).toBe(0)
+  }, 600_000)
 
   test.skipIf(candidate)('a non-release run still evaluates the check end to end on this checkout', () => {
     // Not a gate here (a PR may legitimately move the snapshot); it proves the
@@ -123,7 +144,8 @@ describe('the release candidate check', () => {
 describe('the release boundary, end to end in a throwaway repo', () => {
   const real = REAL
   // The tree is the NEXT release (1.1.0); v1.0.0 is the one before it.
-  const { dir, run } = repoWithTrustInputs('1.1.0')
+  // The baseline release enforces, as every release after M3 will.
+  const { dir, run } = repoWithTrustInputs('1.1.0', { enforcement: 'enforce', signoffs: [] })
   run('tag', 'v1.0.0')
   run('tag', 'v1.0.0-android') // a per-platform tag must not be mistaken for the previous release
 
@@ -156,16 +178,17 @@ describe('the release boundary, end to end in a throwaway repo', () => {
     const entry = (d: string, who: string) => ({ digest: d, signedBy: who, signedAt: '2026-11-26T00:00:00Z' })
     const ledger = join(dir, SIGNOFF_LEDGER_PATH)
     mkdirSync(dirname(ledger), { recursive: true })
+    const doc = (signoffs: unknown[]) => JSON.stringify({ enforcement: 'enforce', signoffs })
 
-    writeFileSync(ledger, JSON.stringify({ signoffs: [entry('0'.repeat(64), 'rhonda-rodododo')] }))
+    writeFileSync(ledger, doc([entry('0'.repeat(64), 'rhonda-rodododo')]))
     commit('sign-off for something else')
     expect(runReleaseCheck({ root: dir, candidate: 'HEAD' }).verdict.ok).toBe(false)
 
-    writeFileSync(ledger, JSON.stringify({ signoffs: [entry(digest, 'llamenos-auto')] }))
+    writeFileSync(ledger, doc([entry(digest, 'llamenos-auto')]))
     commit('sign-off by the fleet')
     expect(runReleaseCheck({ root: dir, candidate: 'HEAD' }).verdict.ok).toBe(false)
 
-    writeFileSync(ledger, JSON.stringify({ signoffs: [entry(digest, 'rhonda-rodododo')] }))
+    writeFileSync(ledger, doc([entry(digest, 'rhonda-rodododo')]))
     commit('sign-off by the operator')
     const { verdict } = runReleaseCheck({ root: dir, candidate: 'HEAD' })
     expect(verdict.ok).toBe(true)
@@ -180,10 +203,224 @@ describe('the release boundary, end to end in a throwaway repo', () => {
   test('the local publish scripts call the check before they sign or upload', () => {
     for (const f of ['scripts/release/sign-artifacts.sh', 'scripts/release/promote-release.sh']) {
       const text = readFileSync(join(real, f), 'utf8')
-      const call = text.indexOf('trust-snapshot-cli.ts" release-check --candidate "v${VERSION}"')
-      expect(call, `${f} does not run the trust release check`).toBeGreaterThan(0)
+      // …through the wrapper that runs the LAST RELEASE'S tool, never the candidate's own CLI (#3189).
+      const call = text.indexOf('trust-check.sh" --candidate "v${VERSION}"')
+      expect(call, `${f} does not run the trust release check from the baseline's tree`).toBeGreaterThan(0)
+      expect(text, `${f} runs the candidate's own CLI to judge the candidate`).not.toContain('trust-snapshot-cli.ts')
       // …and it must come before the first step that makes an artifact leave the machine.
       expect(call).toBeLessThan(text.indexOf(f.includes('sign') ? 'echo "=== Signing artifacts' : 'echo "=== Promoting'))
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The check is judged by the BASELINE's tree, in both modes (#3189).
+// ---------------------------------------------------------------------------
+
+const REAL_NODE_MODULES = join(REAL, 'node_modules')
+const signedAt = '2026-11-29T00:00:00Z'
+
+/** The wrapper, run from the throwaway repo's own copy, with the real dependencies linked into the baseline export. */
+function wrapper(dir: string, ...args: string[]): { status: number | null; out: string } {
+  const r = spawnSync('bash', [join(dir, WRAPPER), ...args], {
+    cwd: dir, encoding: 'utf8', env: { ...process.env, TRUST_CHECK_NODE_MODULES: REAL_NODE_MODULES },
+  })
+  return { status: r.status, out: `${r.stdout}\n${r.stderr}` }
+}
+
+const TOOL = 'packages/protocol/tools/trust-snapshot.ts'
+
+/** The extractor with its release verdict gutted: every release is ok, and nothing is ever missing. */
+function weakenVerdict(dir: string): void {
+  const path = join(dir, TOOL)
+  const text = readFileSync(path, 'utf8')
+  const weak = text
+    .replace("const recordedOnly = mode === 'record' && missing.length > 0", 'const recordedOnly = false')
+    .replace("const ok = missing.length === 0 || mode === 'record'", 'const ok = true')
+  if (weak === text) throw new Error('the weakening no longer applies — update this test with the code it weakens')
+  writeFileSync(path, weak)
+}
+
+function weakenedCandidate(ledger: unknown): { dir: string; run: (...a: string[]) => string } {
+  const repo = repoWithTrustInputs('1.1.0', ledger)
+  repo.run('tag', 'v1.0.0')
+  weakenVerdict(repo.dir)
+  repo.run('add', '-A')
+  repo.run('commit', '-q', '-m', 'weaken the verdict')
+  return repo
+}
+
+describe('the baseline judges the candidate: a weakened extractor cannot pass its own check', () => {
+  test('record mode: the weakening is reported with both digests, the record carries them, and the check exits 0', () => {
+    const { dir } = weakenedCandidate({ enforcement: 'record', signoffs: [] })
+    const record = join(dir, 'record.json')
+    const r = wrapper(dir, '--candidate', 'HEAD', '--record', record)
+    const delta = controlDelta(gitReader(dir, 'v1.0.0'), gitReader(dir, 'HEAD'))
+    expect(delta.changed).toBe(true)
+    expect(r.status, r.out).toBe(0)
+    expect(r.out).toMatch(/trust release check against v1\.0\.0: RECORDED/)
+    expect(r.out).toContain(`anchors-sha256:${delta.digest}`)
+    expect(r.out).toContain(`~ ${TOOL}`)
+    expect(r.out).toMatch(/trust snapshot digest: [0-9a-f]{64} \(unchanged\)/)
+    // Judged by the baseline's tree, not bootstrapped.
+    expect(r.out).toMatch(/with the check from v1\.0\.0's tree/)
+    expect(r.out).not.toMatch(/bootstrap/)
+    const rec = JSON.parse(readFileSync(record, 'utf8')) as {
+      mode: string; outcome: string; judgedBy: string; releaseControl: { anchorsSha256: string; changed: boolean; files: string[] }
+      trustSnapshot: { digest: string }; missing: string[]
+    }
+    expect(rec.mode).toBe('record')
+    expect(rec.outcome).toBe('recorded')
+    expect(rec.judgedBy).toBe('the baseline release tree')
+    expect(rec.releaseControl).toMatchObject({ changed: true, anchorsSha256: delta.digest })
+    expect(rec.releaseControl.files.join('\n')).toContain(TOOL)
+    expect(rec.trustSnapshot.digest).toMatch(/^[0-9a-f]{64}$/)
+    expect(rec.missing.join('\n')).toContain(delta.digest)
+  }, 120_000)
+
+  test('enforce mode: the same candidate is refused until the ledger names the control-file digest — and the refusal is the BASELINE\'s', () => {
+    const { dir, run } = weakenedCandidate({ enforcement: 'enforce', signoffs: [] })
+    // The candidate's own code, run as the candidate, says all is well: that is the whole problem.
+    const own = spawnSync('bun', [join(dir, 'packages/protocol/tools/trust-snapshot-cli.ts'), 'release-check', '--root', dir, '--candidate', 'HEAD', '--against', 'v1.0.0'], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_PATH: REAL_NODE_MODULES },
+    })
+    expect(own.status, `${own.stdout}${own.stderr}`).toBe(0)
+
+    const refused = wrapper(dir, '--candidate', 'HEAD')
+    expect(refused.status, refused.out).toBe(1)
+    expect(refused.out).toMatch(/trust release check against v1\.0\.0: REFUSED/)
+    const delta = controlDelta(gitReader(dir, 'v1.0.0'), gitReader(dir, 'HEAD'))
+    expect(refused.out).toContain(`no sign-off names anchors-sha256:${delta.digest}`)
+
+    // A sign-off for something else, or by the fleet, does not clear it…
+    const ledger = join(dir, SIGNOFF_LEDGER_PATH)
+    const doc = (e: unknown[]) => JSON.stringify({ enforcement: 'enforce', signoffs: e })
+    writeFileSync(ledger, doc([{ anchorsSha256: '0'.repeat(64), signedBy: 'rhonda-rodododo', signedAt }]))
+    run('commit', '-aqm', 'sign-off for another digest')
+    expect(wrapper(dir, '--candidate', 'HEAD').status).toBe(1)
+    writeFileSync(ledger, doc([{ anchorsSha256: delta.digest, signedBy: 'llamenos-auto', signedAt }]))
+    run('commit', '-aqm', 'sign-off by the fleet')
+    expect(wrapper(dir, '--candidate', 'HEAD').status).toBe(1)
+
+    // …one by the approver naming the digest does. Appending it changed no release-control digest.
+    writeFileSync(ledger, doc([{ anchorsSha256: delta.digest, signedBy: 'rhonda-rodododo', signedAt }]))
+    run('commit', '-aqm', 'sign-off by the operator')
+    expect(controlDelta(gitReader(dir, 'v1.0.0'), gitReader(dir, 'HEAD')).digest).toBe(delta.digest)
+    const ok = wrapper(dir, '--candidate', 'HEAD')
+    expect(ok.status, ok.out).toBe(0)
+    expect(ok.out).toMatch(/trust release check against v1\.0\.0: OK/)
+    expect(ok.out).toContain('is signed off by rhonda-rodododo')
+  }, 180_000)
+
+  test('`trust:signoff` records the control-file sign-off the check asks for, and refuses a digest that names neither thing', () => {
+    const { dir, run } = weakenedCandidate({ enforcement: 'enforce', signoffs: [] })
+    const cli = join(dir, 'packages/protocol/tools/trust-snapshot-cli.ts')
+    const sign = (...args: string[]) => spawnSync('bun', [cli, 'signoff', ...args], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_PATH: REAL_NODE_MODULES, TRUST_SIGNOFF_AS: 'rhonda-rodododo' },
+    })
+    const delta = controlDelta(gitReader(dir, 'v1.0.0'), fsReader(dir))
+    const wrong = sign('0'.repeat(64), '--from', 'v1.0.0')
+    expect(wrong.status).toBe(1)
+    expect(wrong.stderr).toMatch(/refusing: the digest must name THIS tree's snapshot .* or the release-control change since v1\.0\.0 \(anchors-sha256:/)
+    const fleet = spawnSync('bun', [cli, 'signoff', delta.digest, '--from', 'v1.0.0'], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_PATH: REAL_NODE_MODULES, TRUST_SIGNOFF_AS: 'llamenos-auto' },
+    })
+    expect(fleet.status).toBe(1)
+    expect(fleet.stderr).toMatch(/signing is a human act/)
+    const done = sign(delta.digest, '--from', 'v1.0.0')
+    expect(done.status, done.stderr).toBe(0)
+    const ledger = readLedger(JSON.parse(readFileSync(join(dir, SIGNOFF_LEDGER_PATH), 'utf8')))
+    expect(ledger.enforcement).toBe('enforce')
+    expect(ledger.signoffs).toMatchObject([{ anchorsSha256: delta.digest, signedBy: 'rhonda-rodododo' }])
+    run('commit', '-aqm', 'record the sign-off')
+    // …and what it wrote is what clears the release: appending it changed no release-control digest.
+    const r = wrapper(dir, '--candidate', 'HEAD')
+    expect(r.status, r.out).toBe(0)
+  }, 180_000)
+
+  test('flipping `enforce` back to `record` in the candidate is refused by an enforcing baseline', () => {
+    const { dir, run } = repoWithTrustInputs('1.1.0', { enforcement: 'enforce', signoffs: [] })
+    run('tag', 'v1.0.0')
+    writeFileSync(join(dir, SIGNOFF_LEDGER_PATH), JSON.stringify({ enforcement: 'record', signoffs: [] }))
+    run('commit', '-aqm', 'record mode')
+    // The candidate alone sees a ledger that asks for nothing…
+    expect(runReleaseCheck({ root: dir, candidate: 'HEAD', against: 'v1.0.0' }).verdict.mode).toBe('enforce')
+    // …and the baseline holds the line: the ledger is a control file, so the flip needs its own sign-off.
+    const r = wrapper(dir, '--candidate', 'HEAD')
+    expect(r.status, r.out).toBe(1)
+    expect(r.out).toMatch(/REFUSED/)
+    expect(r.out).toContain(`~ ${SIGNOFF_LEDGER_PATH}`)
+  }, 120_000)
+
+  test('a baseline that predates the baseline-run check is bootstrapped: recorded by the candidate, never enforced', () => {
+    // v1.0.0 carries no trust CLI at all, as every release before this mechanism.
+    const { dir, run } = repoWithTrustInputs('1.1.0')
+    run('tag', 'v1.0.0')
+    cpSync(join(REAL, WRAPPER), join(dir, WRAPPER), { recursive: true })
+    for (const f of RELEASE_CONTROL_FILES.filter((x) => x !== SIGNOFF_LEDGER_PATH)) {
+      mkdirSync(dirname(join(dir, f)), { recursive: true })
+      cpSync(join(REAL, f), join(dir, f))
+    }
+    mkdirSync(dirname(join(dir, SIGNOFF_LEDGER_PATH)), { recursive: true })
+    writeFileSync(join(dir, SIGNOFF_LEDGER_PATH), JSON.stringify({ enforcement: 'record', signoffs: [] }))
+    run('add', '-A')
+    run('commit', '-qm', 'the mechanism lands')
+    // The wrapper finds no CLI in v1.0.0's export. The candidate's own CLI needs its dependencies, so give it them.
+    symlinkSync(REAL_NODE_MODULES, join(dir, 'node_modules'))
+    const r = wrapper(dir, '--candidate', 'HEAD')
+    expect(r.status, r.out).toBe(0)
+    expect(r.out).toMatch(/bootstrap/)
+    expect(r.out).toMatch(/RECORDED|OK/)
+    // Enforcement the candidate performs on itself is no enforcement: bootstrap refuses to enforce.
+    writeFileSync(join(dir, SIGNOFF_LEDGER_PATH), JSON.stringify({ enforcement: 'enforce', signoffs: [] }))
+    run('commit', '-aqm', 'enforce too early')
+    const refused = wrapper(dir, '--candidate', 'HEAD')
+    expect(refused.status, refused.out).toBe(1)
+    expect(refused.out).toMatch(/cut a release in record mode first/)
+  }, 180_000)
+
+  test('the first enforcing release needs an attestation of the baseline: a sign-off over the control change from a reviewed point', () => {
+    const { dir, run } = repoWithTrustInputs('1.1.0', { enforcement: 'record', signoffs: [] })
+    const reviewed = run('rev-parse', 'HEAD')
+    // A control file changes in record mode, unreviewed, and a release is cut.
+    writeFileSync(join(dir, TOOL), `${readFileSync(join(dir, TOOL), 'utf8')}\n// changed in record mode, never read by a human\n`)
+    run('commit', '-aqm', 'unreviewed control change')
+    run('tag', 'v1.0.0')
+    const attested = controlDelta(gitReader(dir, reviewed), gitReader(dir, 'v1.0.0')).digest
+    const ledger = join(dir, SIGNOFF_LEDGER_PATH)
+    const write = (extra: Record<string, unknown>, signoffs: unknown[]) => writeFileSync(ledger, JSON.stringify({ enforcement: 'enforce', ...extra, signoffs }))
+    const entry = (d: string) => ({ anchorsSha256: d, signedBy: 'rhonda-rodododo', signedAt })
+
+    // `enforce` with no named baseline: refused.
+    write({}, [])
+    run('commit', '-aqm', 'enforce, no baseline')
+    expect(wrapper(dir, '--candidate', 'HEAD').out).toMatch(/names no "enforcementBaseline"/)
+
+    // …a named baseline with no sign-off over reviewed→baseline: refused, naming the digest to sign.
+    write({ enforcementBaseline: { tag: 'v1.0.0', reviewed } }, [])
+    run('commit', '-aqm', 'enforce, unsigned baseline')
+    const unsigned = wrapper(dir, '--candidate', 'HEAD')
+    expect(unsigned.status, unsigned.out).toBe(1)
+    expect(unsigned.out).toContain(`anchors-sha256:${attested}`)
+
+    // …signed for it AND for the ledger change itself (record → enforce is a release-control change): cleared.
+    const first = controlDelta(gitReader(dir, 'v1.0.0'), gitReader(dir, 'HEAD')).digest
+    write({ enforcementBaseline: { tag: 'v1.0.0', reviewed } }, [entry(attested), entry(first)])
+    run('commit', '-aqm', 'attested')
+    const ok = wrapper(dir, '--candidate', 'HEAD')
+    expect(ok.status, ok.out).toBe(0)
+    expect(ok.out).toContain('is attested by rhonda-rodododo')
+  }, 180_000)
+})
+
+describe('the ledger parser', () => {
+  test('rejects any enforcement value but record and enforce, and unknown keys; absent means record', () => {
+    expect(readLedger({ signoffs: [] }).enforcement).toBe('record')
+    expect(readLedger({ enforcement: 'enforce', signoffs: [] }).enforcement).toBe('enforce')
+    for (const bad of ['off', 'Enforce', '', true, null, 1]) {
+      expect(() => readLedger({ enforcement: bad, signoffs: [] }), `accepted ${JSON.stringify(bad)}`).toThrow(/"enforcement" must be "record" or "enforce"/)
+    }
+    expect(() => readLedger({ signoffs: [], mode: 'enforce' })).toThrow(/unknown key/)
+    expect(() => readLedger({ enforcement: 'enforce', enforcementBaseline: { tag: 'v1.0.0' }, signoffs: [] })).toThrow(/enforcementBaseline/)
   })
 })

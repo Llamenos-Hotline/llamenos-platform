@@ -26,14 +26,11 @@ describe('buildGateTrace', () => {
     expect(buildGateTrace({ report: scopeFailed })).toContain('tests=none')
   })
 
-  // #2556: an unapproved trust-anchor change is a scope-stage refusal too —
-  // it must never read as "scope=pass" in the ledger.
-  it('reports an unapproved trust-anchor change as a scope failure', () => {
-    const held: VerifyReport = {
-      ...passingReport(), passed: false, testsRun: undefined, testsPassed: undefined,
-      reasons: ["touched trust-anchor files — a shipped client's TLS trust decision, which lands only with a human sign-off: x"],
-    }
-    expect(buildGateTrace({ report: held })).toContain('scope=fail(touched trust-anchor files — ')
+  // #3189: a trust-anchor change is shown, never refused, so a report that carries one and nothing else is
+  // scope=pass — and a refusal for another reason still reads as scope=fail.
+  it('does not report a trust-anchor change as a scope failure', () => {
+    const shown: VerifyReport = { ...passingReport(), trustAnchors: { files: ['packages/protocol/tools/trust-snapshot.ts'], digest: 'd'.repeat(64) } }
+    expect(buildGateTrace({ report: shown })).toContain('scope=pass')
   })
 
   it('reports a test failure with scope passing', () => {

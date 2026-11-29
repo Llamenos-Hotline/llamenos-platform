@@ -249,26 +249,16 @@ describe('fleet/verify in CI', () => {
     expect((await runVerifyCi(deps({ verify: vi.fn(async () => failed) }))).ok).toBe(false)
   })
 
-  // #2556: the trust-anchor sign-off is read by the CI wiring and decided by
-  // `verifyMechanical`. Both verify passes — the trusted gate and the one that
-  // runs the tests — must receive the SAME lookup, or one could pass a
-  // trust-anchor diff the other refuses.
-  it('hands the trust-anchor approval lookup to both verify passes, and calls nothing itself', async () => {
-    const approvals = vi.fn(async (_digest: string | undefined) => ['rhonda-rodododo'])
-    const d = deps({ trustAnchorApprovals: approvals })
-    await runVerifyCi(d)
+  // #3189: a trust-anchor change is shown on the PR and never held, so nothing here reads a sign-off — and
+  // verify is handed no lookup for one.
+  it('hands verify no trust-anchor approval lookup in either pass, and passes a diff that touches an anchor', async () => {
+    const withAnchor: VerifyReport = { ...passing, trustAnchors: { files: ['packages/protocol/tools/trust-snapshot.ts'], digest: 'd'.repeat(64) } }
+    const d = deps({ verify: vi.fn(async () => withAnchor) })
+    const v = await runVerifyCi(d)
+    expect(v.ok).toBe(true)
     const calls = (d.verify as Mock).mock.calls.map((c) => c[0] as VerifyInput)
     expect(calls).toHaveLength(2)
-    expect(approvals).not.toHaveBeenCalled()
-    for (const input of calls) expect(await input.trustAnchorApprovals?.('d'.repeat(64))).toEqual(['rhonda-rodododo'])
-    // #3155: the content digest verify computed reaches the lookup unchanged.
-    expect(approvals.mock.calls.map((c) => c[0])).toEqual(['d'.repeat(64), 'd'.repeat(64)])
-  })
-
-  it('passes no lookup when the caller wired none — the closed direction', async () => {
-    const d = deps()
-    await runVerifyCi(d)
-    expect(((d.verify as Mock).mock.calls[0]?.[0] as VerifyInput).trustAnchorApprovals).toBeUndefined()
+    for (const input of calls) expect(Object.keys(input)).not.toContain('trustAnchorApprovals')
   })
 
   // A branch that PARSES as a fleet branch but names no real lane is a
@@ -303,52 +293,25 @@ describe('fleet/review in CI', () => {
     ...over,
   })
 
-  it('hands verify the same trust-anchor approval lookup fleet/verify gets (#2556)', async () => {
-    const approvals = vi.fn(async () => undefined)
-    const d = deps({ trustAnchorApprovals: approvals })
-    await runReviewCi(d)
-    const input = (d.verify as Mock).mock.calls[0]?.[0] as VerifyInput
-    expect(await input.trustAnchorApprovals?.(undefined)).toBeUndefined()
-    expect(approvals).toHaveBeenCalledTimes(1)
-  })
-
-  const TRUST_REFUSAL = 'touched trust-anchor files — a shipped client\'s TLS trust decision, which lands only with a human sign-off: x'
   const STRAY_REFUSAL = 'touched files outside lane "ios"\'s scope that only their owning lane\'s own PR may write (CI, deploy, supply chain): deploy/x.yml'
   const SECRET_REFUSAL = 'touched never-write paths — secret material, never agent-writable and not clearable by any approval: .env'
-  const held = { files: ['packages/protocol/tools/trust-snapshot.ts'], approvedBy: [], digest: 'd'.repeat(64) }
+  const shown = { files: ['packages/protocol/tools/trust-snapshot.ts'], digest: 'd'.repeat(64) }
 
-  // #2559: the token says which remedy applies. A held trust anchor and
-  // nothing else is `sign-off-pending`; it is still red and still reviews
-  // nothing — the name changes, the decision does not.
-  it('reviews nothing when verify holds a trust anchor, and names it sign-off-pending — no model clears one', async () => {
-    const refused: VerifyReport = { ...passing, passed: false, reasons: [TRUST_REFUSAL], trustAnchors: held }
-    const d = deps({ verify: vi.fn(async () => refused) })
+  // #3189: a trust anchor in the diff is shown, never held — so it is REVIEWED like any other file, and a
+  // refusal in the same diff is `scope` for its own reason.
+  it('reviews a diff that touches a trust anchor: nothing about it holds the review', async () => {
+    const d = deps({ verify: vi.fn(async () => ({ ...passing, trustAnchors: shown })) })
     const v = await runReviewCi(d)
-    expect(v).toMatchObject({ ok: false, result: 'sign-off-pending' })
-    expect(v.summary).toContain('touched trust-anchor files')
-    expect(d.secondOpinion).not.toHaveBeenCalled()
+    expect(v.ok).toBe(true)
+    expect(d.secondOpinion).toHaveBeenCalled()
+    expect(Object.keys((d.verify as Mock).mock.calls[0]?.[0] as VerifyInput)).not.toContain('trustAnchorApprovals')
   })
 
-  // A sign-off would not land these, so naming sign-off would send the
-  // operator to approve a PR that still cannot merge.
   it.each([
-    ['also touching supply-chain files outside the lane', [TRUST_REFUSAL, STRAY_REFUSAL], held],
-    ['also carrying secret material', [SECRET_REFUSAL, TRUST_REFUSAL], held],
-    ['signed off, but refused for another reason', [STRAY_REFUSAL], { files: held.files, approvedBy: ['rhonda-rodododo'] }],
-    ['a trust refusal with no structured trustAnchors on the report', [TRUST_REFUSAL], undefined],
-    // #3155: no digest means the anchor bytes could not be read — there is no
-    // line a sign-off could name, so asking for one would be a dead end.
-    ['whose anchor files could not be read, so no digest exists to sign', [TRUST_REFUSAL], { files: held.files, approvedBy: [] }],
-  ] as const)('a trust-anchor diff %s is scope, not sign-off-pending', async (_label, reasons, trustAnchors) => {
-    const refused: VerifyReport = {
-      ...passing, passed: false, reasons: [...reasons],
-      ...(trustAnchors === undefined ? {} : {
-        trustAnchors: {
-          files: [...trustAnchors.files], approvedBy: [...trustAnchors.approvedBy],
-          ...('digest' in trustAnchors ? { digest: trustAnchors.digest } : {}),
-        },
-      }),
-    }
+    ['touching supply-chain files outside the lane', [STRAY_REFUSAL]],
+    ['carrying secret material', [SECRET_REFUSAL]],
+  ] as const)('a trust-anchor diff %s is scope, and reviews nothing', async (_label, reasons) => {
+    const refused: VerifyReport = { ...passing, passed: false, reasons: [...reasons], trustAnchors: shown }
     const d = deps({ verify: vi.fn(async () => refused) })
     const v = await runReviewCi(d)
     expect(v).toMatchObject({ ok: false, result: 'scope' })

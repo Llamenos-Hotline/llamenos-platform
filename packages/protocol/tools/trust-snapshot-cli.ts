@@ -5,8 +5,11 @@
  *   bun run trust:snapshot             rewrite packages/protocol/trust.snapshot.json from the tree
  *   bun run trust:check                fail if the committed snapshot is not what the tree extracts to
  *   bun run trust:diff <base> [head]   what changed between two git revisions (head defaults to the working tree)
- *   bun run trust:release-check        refuse an artifact whose snapshot differs from the last release's
- *                                      unless a recorded sign-off names its digest
+ *   bun run trust:release-check        the release verdict, run FROM THE LAST RELEASE'S TREE (scripts/release/trust-check.sh):
+ *                                      `record` mode (the ledger's default, until M3) prints what changed and
+ *                                      exits 0; `enforce` mode refuses unless a recorded sign-off names the digests
+ *   bun run trust:control-diff [<against> [<head>]]
+ *                                      the release-control files that changed, and the digest a sign-off names
  *   bun run trust:signoff <digest>     record YOUR sign-off for a digest (a human act; never run by an agent)
  *   trust-snapshot-cli compare --root <repo> <base> <head>
  *                                      for the fleet gate: reads the changed-file list (a JSON array) on
@@ -18,15 +21,22 @@
  *   `--candidate <git-ref>`  the tree the artifact is built from (default: the working tree) — the local
  *                            release scripts pass the release tag, so what is checked is what was built;
  *   `--against <git-ref>`    the last release (default: the latest `v*` tag reachable from the candidate
- *                            whose commit is not the candidate itself).
+ *                            whose commit is not the candidate itself);
+ *   `--root <repo>`          the repository holding both revisions (default: the repo this file is in). The
+ *                            baseline run points it at the real repository from an EXPORT of the baseline's
+ *                            tree, so the candidate's objects are read as data and none of its code runs;
+ *   `--record <file>`        write the release record (what changed, both digests, the verdict) as JSON;
+ *   `--bootstrap`            this run is the candidate's own tool, because the baseline predates this check;
+ *   `--probe`                print `trust-baseline-check/1` and exit: how `trust-check.sh` tells a baseline
+ *                            that can judge a candidate from one that cannot.
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
-  SIGNOFF_LEDGER_PATH, SNAPSHOT_PATH, TRUST_SIGNOFF_APPROVERS, TrustExtractionError, compareTrustSnapshots, diffSnapshots,
-  extractTrustSnapshot, fsReader, gitReader, readSignoffs, releaseVerdict, serializeSnapshot, snapshotDigest, touchesTrustInputs,
-  type ReleaseVerdict, type TrustSnapshot, type TrustSnapshotChange,
+  SIGNOFF_LEDGER_PATH, SNAPSHOT_PATH, TRUST_SIGNOFF_APPROVERS, TrustExtractionError, compareTrustSnapshots, controlDelta, diffSnapshots,
+  extractTrustSnapshot, fsReader, gitReader, ledgerOf, readLedger, releaseVerdict, resolveMode, serializeSnapshot, snapshotDigest,
+  touchesTrustInputs, type ReleaseVerdict, type TrustLedger, type TrustSnapshot, type TrustSnapshotChange,
 } from './trust-snapshot'
 
 const ROOT = resolve(import.meta.dirname, '..', '..', '..')
@@ -82,26 +92,98 @@ export function isReleaseCandidate(env: Record<string, string | undefined>): boo
   return env['GITHUB_HEAD_REF'] === 'release' || (env['GITHUB_REF_TYPE'] === 'tag' && /^v\d/.test(env['GITHUB_REF_NAME'] ?? ''))
 }
 
+/** True when `rev` names a commit in the repository at `root`. */
+function resolves(root: string, rev: string): boolean {
+  try {
+    git(root, 'rev-parse', '--verify', '--quiet', `${rev}^{commit}`)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /**
- * The release verdict for building a client artifact from `candidate` (default: the working tree):
- * its snapshot against the last release's, and the sign-offs recorded in the candidate's own tree.
+ * The first enforcing release (#3189): the ledger sets `enforce` and the baseline's did not, so the tool that
+ * will judge every later release is the baseline's — a tree whose release-control files may have changed in
+ * `record` mode with no human having read them. A human therefore signs the control-file change from a point
+ * they reviewed (`enforcementBaseline.reviewed`) to the release whose tree supplies that tool
+ * (`enforcementBaseline.tag`). What this returns is that digest and every reason it cannot be checked.
+ */
+function attestationFor(root: string, ledger: TrustLedger, against: string | undefined): { digest: string; tag: string; reviewed: string; problems: string[] } {
+  const eb = ledger.enforcementBaseline
+  if (eb === undefined) {
+    return { digest: '', tag: '', reviewed: '', problems: [`the ledger sets "enforcement": "enforce" but names no "enforcementBaseline" ({ "tag", "reviewed" })`] }
+  }
+  const problems: string[] = []
+  if (semverOf(eb.tag) === undefined || !/^v/.test(eb.tag)) problems.push(`the baseline ${eb.tag} is not a whole release tag (vX.Y.Z)`)
+  if (!resolves(root, eb.tag)) problems.push(`the baseline tag ${eb.tag} does not exist here`)
+  if (!resolves(root, eb.reviewed)) problems.push(`the reviewed revision ${eb.reviewed} does not exist here`)
+  if (problems.length === 0) {
+    try {
+      git(root, 'merge-base', '--is-ancestor', eb.reviewed, eb.tag)
+    } catch {
+      problems.push(`the reviewed revision ${eb.reviewed} is not an ancestor of ${eb.tag}`)
+    }
+  }
+  if (problems.length === 0 && against !== undefined && eb.tag !== against && controlDelta(gitReader(root, eb.tag), gitReader(root, against)).changed) {
+    problems.push(`the previous release ${against} changed release-control files since the attested baseline ${eb.tag}, so the attestation does not cover the tool that judges this release`)
+  }
+  if (problems.length > 0) return { digest: '', tag: eb.tag, reviewed: eb.reviewed, problems }
+  return { digest: controlDelta(gitReader(root, eb.reviewed), gitReader(root, eb.tag)).digest, tag: eb.tag, reviewed: eb.reviewed, problems }
+}
+
+/**
+ * The release verdict for building a client artifact from `candidate` (default: the working tree): its
+ * snapshot against the last release's, the cumulative change to the release-control files, and the sign-offs
+ * recorded in the candidate's own tree. WHERE this runs decides what it is worth: run from the candidate's own
+ * tree it is the candidate judging itself, so the release scripts and CI run it from the last release's tree
+ * (`scripts/release/trust-check.sh`), and `bootstrap` marks the one run that cannot be.
  */
 export function runReleaseCheck(
-  opts: { candidate?: string; against?: string; root?: string } = {},
+  opts: { candidate?: string; against?: string; root?: string; bootstrap?: boolean } = {},
 ): { against: string | undefined; verdict: ReleaseVerdict } {
   const root = opts.root ?? ROOT
   const tree = opts.candidate === undefined ? fsReader(root) : gitReader(root, opts.candidate)
   const candidate = extractTrustSnapshot(tree)
   const against = opts.against ?? previousReleaseTag(opts.candidate ?? 'HEAD', root)
-  const baseline = against === undefined ? undefined : extractTrustSnapshot(gitReader(root, against))
-  const ledger = tree.read(SIGNOFF_LEDGER_PATH)
-  const signoffs = readSignoffs(ledger === undefined ? { signoffs: [] } : JSON.parse(ledger))
-  return { against, verdict: releaseVerdict({ baseline, candidate, signoffs }) }
+  const baseTree = against === undefined ? undefined : gitReader(root, against)
+  const baseline = baseTree === undefined ? undefined : extractTrustSnapshot(baseTree)
+  const ledger = ledgerOf(tree)
+  const baseLedger = ledgerOf(baseTree)
+  const mode = resolveMode(baseLedger, ledger)
+  const transition = ledger.enforcement === 'enforce' && baseLedger.enforcement !== 'enforce'
+  const unverifiable = mode === 'enforce' && (opts.bootstrap === true || baseTree === undefined)
+    ? 'enforcement needs a previous release whose own check judges this one, and there is none that can: cut a release in record mode first'
+    : undefined
+  return {
+    against,
+    verdict: releaseVerdict({
+      baseline, candidate, signoffs: ledger.signoffs, mode, control: controlDelta(baseTree, tree),
+      ...(transition ? { attestation: attestationFor(root, ledger, against) } : {}),
+      ...(unverifiable === undefined ? {} : { unverifiable }),
+    }),
+  }
 }
 
-function loadSigned(): ReturnType<typeof readSignoffs> {
+/** What a release record carries: the evidence a later reader needs without re-running anything. */
+export function releaseRecord(input: { candidate: string | undefined; against: string | undefined; bootstrap: boolean; verdict: ReleaseVerdict }): unknown {
+  const v = input.verdict
+  return {
+    candidate: input.candidate ?? '(working tree)',
+    against: input.against ?? null,
+    judgedBy: input.bootstrap ? 'the candidate (the baseline predates the baseline-run check)' : 'the baseline release tree',
+    mode: v.mode,
+    outcome: !v.ok ? 'refused' : v.recordedOnly ? 'recorded' : 'ok',
+    trustSnapshot: { changed: v.changed, digest: v.digest, baselineDigest: v.baselineDigest ?? null, diff: v.changed ? v.diff : [] },
+    releaseControl: { changed: v.controlChanged, anchorsSha256: v.controlDigest, files: v.controlDiff },
+    missing: v.missing,
+    reason: v.reason,
+  }
+}
+
+function loadLedger(): TrustLedger {
   const path = join(ROOT, SIGNOFF_LEDGER_PATH)
-  return existsSync(path) ? readSignoffs(JSON.parse(readFileSync(path, 'utf8'))) : readSignoffs({ signoffs: [] })
+  return existsSync(path) ? readLedger(JSON.parse(readFileSync(path, 'utf8'))) : readLedger({ signoffs: [] })
 }
 
 /**
@@ -149,10 +231,38 @@ function main(argv: string[]): number {
     return 0
   }
   if (cmd === 'release-check') {
-    const { against, verdict } = runReleaseCheck({ candidate: opt('--candidate'), against: opt('--against') })
-    console.log(`trust release check against ${against ?? '(no previous release)'}: ${verdict.ok ? 'OK' : 'REFUSED'} — ${verdict.reason}`)
+    if (rest.includes('--probe')) {
+      console.log('trust-baseline-check/1')
+      return 0
+    }
+    const candidate = opt('--candidate')
+    const bootstrap = rest.includes('--bootstrap')
+    const { against, verdict } = runReleaseCheck({ candidate, against: opt('--against'), root: opt('--root'), bootstrap })
+    const word = !verdict.ok ? 'REFUSED' : verdict.recordedOnly ? 'RECORDED' : 'OK'
+    console.log(`trust release check against ${against ?? '(no previous release)'}: ${word} — ${verdict.reason}`)
+    console.log(`  mode: ${verdict.mode}${bootstrap ? ' (bootstrap: the baseline predates the baseline-run check, so this is the candidate\'s own tool)' : ''}`)
+    console.log(`  trust snapshot digest: ${verdict.digest}${verdict.changed ? ' (changed)' : ' (unchanged)'}`)
+    console.log(`  release-control digest: anchors-sha256:${verdict.controlDigest}${verdict.controlChanged ? ' (changed)' : ' (unchanged)'}`)
     if (verdict.changed) for (const l of verdict.diff) console.log(`  ${l}`)
+    if (verdict.controlChanged) for (const l of verdict.controlDiff) console.log(`  ${l}`)
+    const recordPath = opt('--record')
+    if (recordPath !== undefined) {
+      writeFileSync(recordPath, `${JSON.stringify(releaseRecord({ candidate, against, bootstrap, verdict }), null, 2)}\n`)
+    }
     return verdict.ok ? 0 : 1
+  }
+  if (cmd === 'control-diff') {
+    const [against, head] = rest.filter((a, i) => !a.startsWith('--') && !rest[i - 1]?.startsWith('--'))
+    const from = against ?? previousReleaseTag('HEAD', ROOT)
+    if (from === undefined) {
+      console.error('usage: trust:control-diff [<against-rev> [<head-rev>]] — no previous release tag was found to compare against')
+      return 2
+    }
+    const delta = controlDelta(gitReader(ROOT, from), head === undefined ? fsReader(ROOT) : gitReader(ROOT, head))
+    console.log(delta.changed ? delta.files.join('\n') : `no release-control file changed since ${from}`)
+    console.log(`anchors-sha256:${delta.digest}`)
+    if (delta.changed) console.log(`read it with: git diff ${from} ${head ?? ''} -- ${[...delta.files.map((l) => l.split(' ')[1])].join(' ')}`)
+    return 0
   }
   const tree: TrustSnapshot = extractTrustSnapshot(fsReader(ROOT))
   switch (cmd) {
@@ -192,8 +302,18 @@ function main(argv: string[]): number {
     }
     case 'signoff': {
       const digest = rest[0]
-      if (digest === undefined || digest !== snapshotDigest(tree)) {
-        console.error(`refusing: the digest must name THIS tree's snapshot (${snapshotDigest(tree)}); review it with trust:diff first`)
+      // A digest names one of two things a release asks about: this tree's trust snapshot, or the cumulative
+      // change to the release-control files from a reviewed point (`--from`, default the last release) to a
+      // revision (`--to`, default this tree).
+      const from = opt('--from') ?? previousReleaseTag('HEAD', ROOT)
+      const to = opt('--to')
+      const snapshot = snapshotDigest(tree)
+      const control = from === undefined ? undefined : controlDelta(gitReader(ROOT, from), to === undefined ? fsReader(ROOT) : gitReader(ROOT, to)).digest
+      if (digest === undefined || (digest !== snapshot && digest !== control)) {
+        console.error(
+          `refusing: the digest must name THIS tree's snapshot (${snapshot}) or the release-control change since ${from ?? '(no release)'} ` +
+            `(${control === undefined ? 'none' : `anchors-sha256:${control}`}); review it with trust:diff first`,
+        )
         return 1
       }
       // This writes a line; it does not authenticate anyone. What makes the line mean something is that
@@ -204,13 +324,19 @@ function main(argv: string[]): number {
         console.error(`refusing: set TRUST_SIGNOFF_AS to an approver (${TRUST_SIGNOFF_APPROVERS.join(', ')}); signing is a human act`)
         return 1
       }
-      const ledger = { signoffs: [...loadSigned(), { digest, signedBy, signedAt: new Date().toISOString() }] }
+      const named = digest === snapshot ? { digest } : { anchorsSha256: digest, note: `release-control change ${from}..${to ?? 'working tree'}` }
+      const prior = loadLedger()
+      const ledger = {
+        enforcement: prior.enforcement,
+        ...(prior.enforcementBaseline === undefined ? {} : { enforcementBaseline: prior.enforcementBaseline }),
+        signoffs: [...prior.signoffs, { ...named, signedBy, signedAt: new Date().toISOString() }],
+      }
       writeFileSync(join(ROOT, SIGNOFF_LEDGER_PATH), `${JSON.stringify(ledger, null, 2)}\n`)
       console.log(`recorded sign-off for ${digest} by ${signedBy} in ${SIGNOFF_LEDGER_PATH}`)
       return 0
     }
     default:
-      console.error('usage: trust-snapshot-cli <snapshot|check|diff|release-check|signoff|compare>')
+      console.error('usage: trust-snapshot-cli <snapshot|check|diff|release-check|control-diff|signoff|compare>')
       return 2
   }
 }
