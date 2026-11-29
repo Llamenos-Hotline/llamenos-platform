@@ -109,7 +109,7 @@ updater = ["dep:tauri-plugin-updater"]
 # In-app audio through the pinned liblinphone SDK (#1770). Needs the vendored
 # SDK for the build target (scripts/fetch-linphone-sdk.sh <target>). Not yet a
 # default: a default build would then need the vendored SDK on every target,
-# and the linux-x86_64 tarball is fetched from its pinned GitHub Release asset
-# (apps/desktop/linphone-sdk-checksums.txt) only once that is published. Without it
-# every voice_* command reports in-app audio as unavailable for this build.
+# and only linux-x86_64 (its pinned GitHub Release asset, see
+# apps/desktop/linphone-sdk-checksums.txt) has been built against so far. Without
+# it every voice_* command reports in-app audio as unavailable for this build.
 voice = ["llamenos-voice/linphone"]
