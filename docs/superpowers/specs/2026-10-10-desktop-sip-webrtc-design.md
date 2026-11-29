@@ -30,7 +30,7 @@ and every claim below is verified in this tree:
 | coturn advertised unusable candidates | coturn is pinned to explicit listening/relay addresses in every compose file, and runs host networking in production so the relay candidate is real [V] |
 | No Android registration at all | Android registers on clock-in for every member hub (#1200): `SipRegistrar` fetches `/api/telephony/sip-token`, dedupes accounts by SIP identity, unregisters on clock-out, and re-syncs on shift-status load [V] |
 | iOS could not decode the token at all | iOS decodes the nested wire shape (#1659), registers on clock-in, and records registration failures as observable state instead of swallowing them [V] |
-| The inbound INVITE path to a registered app "does not exist yet" | It exists: `ringing.ts` resolves in-app targets by asking the PBX who is reachable (`listReachableVolunteerEndpoints`), and the bridge originates to the volunteer's AOR (`appRingEndpoint` → `PJSIP/${sipAor}`, `sip-bridge/src/command-handler.ts:831`), joining the answered leg first-pickup-wins with the phone legs [V] |
+| The inbound INVITE path to a registered app "does not exist yet" | It exists: `ringing.ts` resolves in-app targets by asking the PBX who is reachable (`listReachableVolunteerEndpoints`), and the bridge originates to the volunteer's AOR (`appRingEndpoint` → `PJSIP/${sipAor}`, `sip-bridge/src/command-handler.ts:831`; since #3181 `PJSIP/${sipEndpoint}`, the volunteer's ring endpoint), joining the answered leg first-pickup-wins with the phone legs [V] |
 | Desktop loaded a phantom Twilio SDK | #1171 removed it; `initWebRtc` reports `unsupported` honestly and #1741 keeps a `browser`-preference volunteer on the working PSTN leg [V] |
 
 What has **not** changed, and what this document therefore inherits from the earlier
@@ -299,7 +299,13 @@ path") [V]. The disagreement is apparent, not real, and this spec resolves it:
   M1.** The endpoint is provisioned `media_encryption: dtls` with
   `dtls_auto_generate_cert` / `dtls_verify: fingerprint` / `dtls_setup: passive`
   (`registrar.ts:425-449`) — the media key is derived in the DTLS handshake and
-  never appears in signalling [V]. The server states `dtls-srtp` per credential and
+  never appears in signalling [V]. *Amended by #3181:* `passive` holds only where
+  the PBX **answers** (the volunteer offers). The PBX rings the app through a
+  second endpoint on the same aor, `vol_<pubkey16>_ring`, which **offers**
+  `dtls_setup: actpass`. A `passive` offer is outside RFC 5763 §5, and liblinphone
+  answers it with no fingerprint. The client is the DTLS `active` side in both
+  directions. The client also refuses, before any 200 OK, an offer it cannot
+  answer with a fingerprint (`apps/desktop/voice/src/offer.rs`). The server states `dtls-srtp` per credential and
   the client applies it with encryption mandatory; an unencrypted media path is
   never negotiated as a fallback.
 - **SFrame is reserved for the paths where both ends are ours** — the future
@@ -369,7 +375,8 @@ that feature is specified, §4.1's call sites are where its keys come from.
 1. Caller dials; the worker's IVR/queue run over the bridge; `ringing.ts` selects
    eligible volunteers, asks the PBX who is reachable (`listReachableVolunteerEndpoints`),
    and the bridge originates an in-app leg to each reachable volunteer's AOR
-   (`PJSIP/vol_<pubkey16>`) **in addition to** their phone leg, first-pickup-wins
+   (`PJSIP/vol_<pubkey16>_ring` since #3181, the endpoint that offers DTLS
+   `actpass` on their aor) **in addition to** their phone leg, first-pickup-wins
    [V]. A volunteer whose desktop is unregistered is skipped for the in-app leg and
    still rings by phone — routing fails open by design and that behaviour is
    already server-side [V].
