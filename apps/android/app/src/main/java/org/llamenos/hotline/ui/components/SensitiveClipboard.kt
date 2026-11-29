@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.res.Resources
 import android.os.Build
 import android.os.Handler
@@ -30,9 +31,15 @@ import org.llamenos.hotline.R
  *    in the meantime is theirs and is left alone.
  *
  * "Still ours" is a random nonce in the clip's description extras, read through
- * `primaryClipDescription`. Reading the clip's content from the background is
- * refused on Android 10+, but the description is not, so the expiry still works
- * after the user has left the app.
+ * `primaryClipDescription`. Android 10+ may refuse that read while the app is in the
+ * background. An unreadable description means *unknown*, not *replaced*, so expiry
+ * fails closed: it clears. (If the user copied something else in another app in that
+ * window, that clip is lost too — the lesser harm than a secret left behind.) A
+ * description we can read that carries someone else's nonce is the user's and is left.
+ *
+ * The deadline is persisted, so a process that died before the timer fired still
+ * clears the clip the next time the app starts ([recoverAfterProcessDeath]), and a
+ * device wipe clears it at once.
  *
  * `ClipboardBoundaryTest` fails on any other write to the clipboard in `src/main`.
  */
@@ -42,6 +49,8 @@ class SensitiveClipboard internal constructor(
     private val sdkInt: Int = Build.VERSION.SDK_INT,
     private val expiryMillis: Long = EXPIRY_SECONDS * 1000L,
     private val random: SecureRandom = SecureRandom(),
+    private val prefs: SharedPreferences,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /** What the OS was asked to do, so the UI can say what it can promise. */
     enum class Protection {
@@ -59,6 +68,22 @@ class SensitiveClipboard internal constructor(
 
     private val expire = Runnable { clearHeld() }
 
+    /**
+     * After the process died with a clip still pending, schedule the rest of its life
+     * (or clear it now if its time has passed). Call once at app start.
+     */
+    fun recoverAfterProcessDeath() {
+        if (!prefs.contains(PREF_NONCE)) return
+        heldNonce = prefs.getLong(PREF_NONCE, NO_NONCE)
+        val remaining = prefs.getLong(PREF_DEADLINE, 0L) - clock()
+        if (remaining <= 0) {
+            clearHeld()
+        } else {
+            handler.removeCallbacks(expire)
+            handler.postDelayed(expire, remaining)
+        }
+    }
+
     /** Put [text] on the clipboard as a sensitive, expiring clip. */
     fun copy(text: String): Receipt {
         val nonce = random.nextLong()
@@ -70,6 +95,7 @@ class SensitiveClipboard internal constructor(
         }
         clipboard.setPrimaryClip(clip)
         heldNonce = nonce
+        prefs.edit().putLong(PREF_NONCE, nonce).putLong(PREF_DEADLINE, clock() + expiryMillis).apply()
         handler.removeCallbacks(expire)
         handler.postDelayed(expire, expiryMillis)
         return Receipt(
@@ -79,17 +105,22 @@ class SensitiveClipboard internal constructor(
     }
 
     /**
-     * Clear the clipboard if it still holds the clip [copy] put there. Returns
-     * whether it was cleared.
+     * Clear the clipboard if it still holds the clip [copy] put there, or if we
+     * cannot tell (see the class comment). Returns whether it was cleared.
      */
     fun clearHeld(): Boolean {
         val held = heldNonce ?: return false
-        heldNonce = null
-        handler.removeCallbacks(expire)
-        val onClipboard = clipboard.primaryClipDescription?.extras?.getLong(NONCE_KEY, NO_NONCE)
-        if (onClipboard != held) return false
+        forget()
+        val description = clipboard.primaryClipDescription
+        if (description != null && description.extras?.getLong(NONCE_KEY, NO_NONCE) != held) return false
         clear()
         return true
+    }
+
+    private fun forget() {
+        heldNonce = null
+        prefs.edit().remove(PREF_NONCE).remove(PREF_DEADLINE).apply()
+        handler.removeCallbacks(expire)
     }
 
     /**
@@ -100,8 +131,7 @@ class SensitiveClipboard internal constructor(
     fun clearIfHolds(text: String): Boolean {
         val current = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
         if (current != text) return false
-        heldNonce = null
-        handler.removeCallbacks(expire)
+        forget()
         clear()
         return true
     }
@@ -124,6 +154,9 @@ class SensitiveClipboard internal constructor(
 
         internal const val NONCE_KEY = "org.llamenos.hotline.clip_nonce"
         private const val NO_NONCE = 0L
+        private const val PREFS_NAME = "sensitive_clipboard"
+        private const val PREF_NONCE = "nonce"
+        private const val PREF_DEADLINE = "deadline_epoch_ms"
         private const val SENSITIVE_KEY_BEFORE_33 = "android.content.extra.IS_SENSITIVE"
 
         @Volatile
@@ -138,6 +171,7 @@ class SensitiveClipboard internal constructor(
                 instance ?: SensitiveClipboard(
                     clipboard = context.applicationContext.getSystemService(ClipboardManager::class.java),
                     handler = Handler(Looper.getMainLooper()),
+                    prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
                 ).also { instance = it }
             }
     }

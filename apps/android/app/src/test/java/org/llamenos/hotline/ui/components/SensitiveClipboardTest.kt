@@ -9,6 +9,9 @@ import android.os.Handler
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import java.util.concurrent.TimeUnit
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -38,12 +41,22 @@ class SensitiveClipboardTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         clipboard = context.getSystemService(ClipboardManager::class.java)
         clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+        prefs.edit().clear().commit()
     }
 
-    private fun helper(sdkInt: Int = 34) = SensitiveClipboard(
-        clipboard = clipboard,
+    private val prefs get() = ApplicationProvider.getApplicationContext<Context>()
+        .getSharedPreferences("sensitive_clipboard_test", Context.MODE_PRIVATE)
+
+    private fun helper(
+        sdkInt: Int = 34,
+        board: ClipboardManager = clipboard,
+        now: () -> Long = System::currentTimeMillis,
+    ) = SensitiveClipboard(
+        clipboard = board,
         handler = Handler(Looper.getMainLooper()),
         sdkInt = sdkInt,
+        prefs = prefs,
+        clock = now,
     )
 
     private fun onClipboard(): String? = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
@@ -105,6 +118,45 @@ class SensitiveClipboardTest {
         assertEquals("second", onClipboard())
 
         looper.idleFor(30, TimeUnit.SECONDS)
+        assertNull(onClipboard())
+    }
+
+    @Test
+    fun `an unreadable clipboard is cleared rather than trusted to be someone else's`() {
+        // Android 10+ can refuse the description read from the background.
+        val board = mockk<ClipboardManager>(relaxed = true)
+        every { board.primaryClipDescription } returns null
+        val clip = helper(board = board)
+        clip.copy(NOTE)
+
+        assertTrue(clip.clearHeld())
+
+        verify { board.clearPrimaryClip() }
+    }
+
+    @Test
+    fun `a process that died before the timer still clears the clip when the app next starts`() {
+        var now = 1_000_000L
+        helper(now = { now }).copy(NOTE)
+        // The process dies: the timer and the in-memory nonce are gone; the clip stays.
+        now += 61_000
+
+        helper(now = { now }).recoverAfterProcessDeath()
+
+        assertNull(onClipboard())
+    }
+
+    @Test
+    fun `a restart inside the window finishes the remaining time instead of clearing early`() {
+        var now = 1_000_000L
+        helper(now = { now }).copy(NOTE)
+        now += 20_000
+
+        helper(now = { now }).recoverAfterProcessDeath()
+
+        looper.idleFor(39, TimeUnit.SECONDS)
+        assertEquals(NOTE, onClipboard())
+        looper.idleFor(1, TimeUnit.SECONDS)
         assertNull(onClipboard())
     }
 

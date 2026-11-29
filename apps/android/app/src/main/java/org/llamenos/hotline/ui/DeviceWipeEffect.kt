@@ -8,6 +8,7 @@ import org.llamenos.hotline.api.DeviceWipeCommand
 import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeystoreService
+import org.llamenos.hotline.ui.components.SensitiveClipboard
 
 /**
  * Executes remote wipes for as long as it is composed.
@@ -44,6 +45,8 @@ private fun wipeLocalState(
     keystoreService: KeystoreService,
     cryptoService: CryptoService,
 ) {
+    // A note, key or invite the user copied must not outlive the wipe (#3169)
+    SensitiveClipboard.of(context).clearHeld()
     // Clear ALL encrypted storage and AndroidKeyStore keys
     keystoreService.wipeAll()
     // Zeroize Rust crypto state (hub keys, server event keys, device keys)
