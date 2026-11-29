@@ -22,6 +22,8 @@ import java.net.URL
 import java.util.UUID
 import org.llamenos.core.mobileCreateAuthTokenFromSigningKey
 import org.llamenos.core.mobileHubChain
+import org.llamenos.core.mobileImportedIdentityInit
+import org.llamenos.core.SigchainLink
 
 /**
  * HTTP client for the test simulation endpoints defined in
@@ -301,6 +303,12 @@ object SimulationClient {
         "f54a5851e9372b87810a8e60cdd2e7cfd80b6e31c7af18188f7db106ceda8be7" // gitleaks:allow
 
     /**
+     * The test admin's device id in its user chain — the one `tests/identity-helpers.ts`
+     * `testDevice(ADMIN_SEED)` names, so every harness that initialises it agrees.
+     */
+    private val adminDeviceId: String by lazy { "test-device-${adminPubkeyHex.take(12)}" }
+
+    /**
      * Authorization header for an authenticated request, signed with the admin
      * seed.
      *
@@ -364,6 +372,15 @@ object SimulationClient {
     }
 
     private fun authorizedRequest(method: String, path: String, jsonBody: String? = null): String {
+        val (code, text) = authorizedExchange(method, path, jsonBody)
+        if (code !in 200..299) {
+            throw IOException("$method $path -> HTTP $code: $text")
+        }
+        return text
+    }
+
+    /** [authorizedRequest] answering the status and body instead of throwing on a non-2xx. */
+    private fun authorizedExchange(method: String, path: String, jsonBody: String? = null): Pair<Int, String> {
         val url = URL("$hubUrl$path")
         val conn = url.openConnection() as HttpURLConnection
         return try {
@@ -381,10 +398,7 @@ object SimulationClient {
             val code = conn.responseCode
             val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
                 ?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code !in 200..299) {
-                throw IOException("$method $path -> HTTP $code: $text")
-            }
-            text
+            code to text
         } finally {
             conn.disconnect()
         }
@@ -465,9 +479,8 @@ object SimulationClient {
      * Links are built and hashed by the crate (`mobileHubChain` `build` /
      * `signingMessage` / `assemble`, the ops for a signer whose key lives outside
      * a crate session) and signed with the admin seed here. The crate refuses a
-     * genesis whose signer has no user chain, so the test admin must have one on
-     * the backend: `bun tests/tools/ensure-test-admin-identity.ts <url>` gives it
-     * one (CI runs it after bootstrapping the backend).
+     * genesis whose signer has no user chain, so the test admin is given one
+     * first, here, through the real API ([ensureAdminUserChain]).
      *
      * `POST /api/hubs` makes its founder a member; that founder is this admin
      * identity, not the app's own device identity — so a scenario that needs the
@@ -522,14 +535,79 @@ object SimulationClient {
 
     /** The test admin's user-chain head — the head every link it signs names. */
     private fun adminUserHead(): JsonObject {
-        val links = json.parseToJsonElement(authorizedGet("/api/users/$adminPubkeyHex/sigchain"))
-            .jsonObject.getValue("links").jsonArray
-        check(links.isNotEmpty()) {
-            "The test admin ${adminPubkeyHex.take(16)}… has no user sigchain on $hubUrl, so it cannot sign a hub " +
-                "link (#3133). Run: bun tests/tools/ensure-test-admin-identity.ts $hubUrl"
-        }
+        val links = ensureAdminUserChain()
         val last = links.last().jsonObject
         return buildJsonObject { put("seq", last.getValue("seqNo")); put("hash", last.getValue("hash")) }
+    }
+
+    private fun adminUserChain(): JsonArray =
+        json.parseToJsonElement(authorizedGet("/api/users/$adminPubkeyHex/sigchain")).jsonObject.getValue("links").jsonArray
+
+    /**
+     * The test admin's user chain, initialised first if it has none (#3133): a
+     * hub genesis names its founder's user-chain head, and the crate refuses one
+     * whose signing device is not active in that chain.
+     *
+     * The suite establishes this itself rather than relying on a step outside
+     * it, so a local run and a CI run start from the same state. It goes through
+     * the real API, as a first device does (DeviceRegistrationManager): the
+     * crate builds and signs the genesis, the PUK generation-1 envelope and the
+     * `puk_epoch` (`mobileImportedIdentityInit` — the admin's key lives outside
+     * the app's crate session), and the server validates every link.
+     *
+     * Idempotent: an admin that already has a chain is left alone — a second
+     * genesis would be a different first device (fresh X-Wing key, fresh PUK),
+     * and the server refuses it as a sequence mismatch. A genesis another
+     * instrumentation process appended first (shards sharing one backend)
+     * answers 409 here; the chain it made is then the one used.
+     */
+    @Synchronized
+    private fun ensureAdminUserChain(): JsonArray {
+        val existing = adminUserChain()
+        if (existing.isNotEmpty()) return existing
+        val init = mobileImportedIdentityInit(ADMIN_SEED_HEX, adminDeviceId, java.time.Instant.now().toString())
+        val sigchainPath = "/api/users/$adminPubkeyHex/sigchain"
+        val (code, text) = authorizedExchange("POST", sigchainPath, appendBody(init.genesis, "genesis").toString())
+        if (code == HttpURLConnection.HTTP_CONFLICT) {
+            val raced = adminUserChain()
+            check(raced.isNotEmpty()) { "POST $sigchainPath -> HTTP 409 with no chain to read: $text" }
+            Log.i(TAG, "test admin's user chain was initialised concurrently; using it")
+            return raced
+        }
+        if (code !in 200..299) throw IOException("POST $sigchainPath -> HTTP $code: $text")
+        // The envelope is stored BEFORE the chain claims the PUK (PROTOCOL.md §2.11).
+        authorizedRequest(
+            "POST",
+            "/api/puk/envelopes",
+            buildJsonObject {
+                put("envelopes", buildJsonArray {
+                    add(buildJsonObject {
+                        put("deviceId", adminDeviceId)
+                        put("generation", init.pukGeneration.toInt())
+                        put("envelope", buildJsonObject {
+                            put("enc", init.pukEnvelope.enc)
+                            put("ct", init.pukEnvelope.ct)
+                        })
+                    })
+                })
+            }.toString(),
+        )
+        authorizedRequest("POST", sigchainPath, appendBody(init.pukEpoch, "puk_epoch").toString())
+        Log.i(TAG, "initialised the test admin's user chain on $hubUrl")
+        return adminUserChain()
+    }
+
+    /** The `POST /users/:pubkey/sigchain` body for a crate-built [link]; its payload is sent as the object it hashed. */
+    private fun appendBody(link: SigchainLink, linkType: String): JsonObject = buildJsonObject {
+        put("seqNo", link.seq.toLong())
+        put("linkType", linkType)
+        put("payload", json.parseToJsonElement(link.payloadJson))
+        put("signature", link.signature)
+        link.prevHash?.let { put("prevHash", it) }
+        put("hash", link.entryHash)
+        put("signerDeviceId", link.signerDeviceId)
+        put("signerPubkey", link.signerPubkey)
+        put("timestamp", link.timestamp)
     }
 
     /**

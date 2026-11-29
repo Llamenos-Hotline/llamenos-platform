@@ -23,9 +23,9 @@ import Foundation
 /// in the runner (class hubs, seeded members) and in the app (the launch's own device,
 /// which the runner cannot know before the app makes its key).
 ///
-/// The crate refuses a genesis whose signer has no user chain and cannot make one from a
-/// raw seed: `bun tests/tools/ensure-test-admin-identity.ts <url>` gives the admin its
-/// chain (apps/ios/scripts/native-backend.sh runs it when it starts the test backend).
+/// The crate refuses a genesis whose signer has no user chain:
+/// `bun tests/tools/ensure-test-admin-identity.ts <url>` gives the admin its chain
+/// (apps/ios/scripts/native-backend.sh runs it when it starts the test backend).
 ///
 /// Every call blocks on the network: call it from the runner's own thread or a detached
 /// task, never from the main actor.

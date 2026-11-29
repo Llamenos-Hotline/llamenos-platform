@@ -19,7 +19,7 @@ use llamenos_core::{
     encryption::RecipientKeyEnvelope,
     events::{EventKeyring, ServerEventKey},
     hpke_envelope,
-    labels::{LABEL_DEVICE_ENCRYPTION_SEED, LABEL_RECOVERY_SHARE_CONTRIBUTE, LABEL_WS_CHALLENGE},
+    labels::{LABEL_RECOVERY_SHARE_CONTRIBUTE, LABEL_WS_CHALLENGE},
     puk, recovery_liveness, sas, shamir, shape,
     shape::Shape,
     sigchain,
@@ -1483,14 +1483,11 @@ pub fn device_import_and_load(
     let mut signing_seed = [0u8; 32];
     signing_seed.copy_from_slice(&signing_seed_bytes);
 
-    // Derive X25519 encryption seed from signing seed via HKDF
-    let mut encryption_seed = derive_encryption_seed_from_signing(&signing_seed);
-
-    // The imported device's own X-Wing seed is drawn here, once, as the device
-    // is created; unlocking never redraws it.
-    let secrets = device_keys::DeviceSecrets::with_fresh_kem_seed(&signing_seed, &encryption_seed);
+    // The X25519 seed is derived from the signing seed (an imported single-seed
+    // identity has no other); the device's own X-Wing seed is drawn here, once,
+    // as the device is created — unlocking never redraws it.
+    let secrets = device_keys::DeviceSecrets::imported_from_signing_seed(&signing_seed);
     zeroize::Zeroize::zeroize(&mut signing_seed);
-    zeroize::Zeroize::zeroize(&mut encryption_seed);
 
     let device_state = device_keys::DeviceKeyState::of(&device_id, &secrets);
 
@@ -1722,29 +1719,6 @@ pub fn provision_decrypt_and_import(
 }
 
 // ── Internal helpers ────────────────────────────────────────────────
-
-/// Derive X25519 encryption seed from Ed25519 signing seed via HKDF.
-///
-/// ONLY for importing a single-seed identity that has no separate encryption
-/// seed to import — i.e. `device_import_and_load`, whose seeds come from
-/// `scripts/bootstrap-admin.ts` / `apps/worker/lib/demo-crypto.ts`, which
-/// publish an X25519 pubkey derived this same way.
-///
-/// MUST NOT be used for device linking or anywhere a real encryption seed
-/// exists: a device that re-derives its encryption key instead of receiving it
-/// holds the wrong X25519 key and silently decrypts nothing, and the derivation
-/// collapses PROTOCOL.md §2.11's independence guarantee (holding the signing
-/// seed would mean holding the decryption key).
-fn derive_encryption_seed_from_signing(signing_seed: &[u8; 32]) -> [u8; 32] {
-    let hk = hkdf::Hkdf::<sha2::Sha256>::new(None, signing_seed);
-    let mut encryption_seed = [0u8; 32];
-    hk.expand(
-        LABEL_DEVICE_ENCRYPTION_SEED.as_bytes(),
-        &mut encryption_seed,
-    )
-    .expect("HKDF expand for encryption seed failed");
-    encryption_seed
-}
 
 /// Encrypt device secrets with a PIN, producing an EncryptedDeviceKeys blob.
 /// This mirrors the logic in device_keys::generate_device_keys but for imported seeds.

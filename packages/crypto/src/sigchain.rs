@@ -455,6 +455,98 @@ pub fn user_init_payload(secrets: &DeviceSecrets, device_id: &str) -> Result<Str
     Ok(serde_json::to_string(&payload)?)
 }
 
+/// The identity initialisation (PROTOCOL.md §2.11) of an imported single-seed
+/// identity: its genesis link, its generation-1 PUK seed envelope sealed to
+/// the device, and the `puk_epoch` link claiming that PUK — everything a host
+/// uploads, in that order, built and signed here.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "mobile", derive(uniffi::Record))]
+pub struct ImportedIdentityInit {
+    /// seq 1: the `user_init` link authorising the device
+    pub genesis: SigchainLink,
+    /// The PUK generation the envelope and the epoch link carry (1)
+    pub puk_generation: u32,
+    /// The PUK seed, sealed to the device (`Shape::PukSeed`, bound to its id)
+    pub puk_envelope: crate::hpke_envelope::HpkeEnvelope,
+    /// seq 2: the `puk_epoch` link, chained on the genesis
+    pub puk_epoch: SigchainLink,
+}
+
+/// [`ImportedIdentityInit`] for the identity whose Ed25519 signing seed is
+/// `signing_key_hex`, provided out-of-band rather than held by a crate session
+/// — the identity-initialisation counterpart of
+/// [`crate::auth::create_auth_token_from_signing_key`]. Its device is
+/// [`DeviceSecrets::imported_from_signing_seed`]: the user's key is its
+/// signing key, as for every first device. Both links are signed by it at
+/// `timestamp`; the PUK seed is not returned, only its envelope.
+///
+/// A UI-test harness uses this to give the well-known test admin its user
+/// chain through the real API, inside an app whose session holds its own key.
+pub fn imported_identity_init(
+    signing_key_hex: &str,
+    device_id: &str,
+    timestamp: &str,
+) -> Result<ImportedIdentityInit, CryptoError> {
+    let key = crate::auth::signing_key_from_hex(signing_key_hex)?;
+    let secrets = DeviceSecrets::imported_from_signing_seed(key.as_bytes());
+
+    let genesis_payload = user_init_payload(&secrets, device_id)?;
+    let genesis = create_sigchain_link(
+        &secrets,
+        &random_link_id(),
+        device_id,
+        1,
+        None,
+        timestamp,
+        &genesis_payload,
+    )?;
+
+    let encryption_pubkey_hex = hex::encode(secrets.encryption_pubkey().to_bytes());
+    let (state, mut seed, puk_envelope) =
+        crate::puk::create_initial_puk(&encryption_pubkey_hex, device_id)?;
+    zeroize::Zeroize::zeroize(&mut seed);
+    let epoch_payload = serde_json::to_string(&serde_json::json!({
+        "type": "puk_epoch",
+        "generation": state.generation,
+        "signPubkey": state.sign_pubkey_hex,
+        "dhPubkey": state.dh_pubkey_hex,
+    }))?;
+    let puk_epoch = create_sigchain_link(
+        &secrets,
+        &random_link_id(),
+        device_id,
+        2,
+        Some(genesis.entry_hash.clone()),
+        timestamp,
+        &epoch_payload,
+    )?;
+
+    Ok(ImportedIdentityInit {
+        genesis,
+        puk_generation: state.generation,
+        puk_envelope,
+        puk_epoch,
+    })
+}
+
+/// A random v4 UUID for a link's `id` (not part of the signed entry).
+fn random_link_id() -> String {
+    let mut b = [0u8; 16];
+    getrandom::getrandom(&mut b).expect("getrandom failed");
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h = hex::encode(b);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    )
+}
+
 /// An active device's format-2 encryption key, as the `user_init` or
 /// `device_add` that named it says. Fixed for the device's life.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1678,5 +1770,62 @@ mod tests {
         inner.extend_from_slice(&[1u8; 32]);
         inner.extend_from_slice(&[0, 3, 2, 2, 2, 0, 2]);
         assert_eq!(&msg[label.len() + 1..], Sha256::digest(&inner).as_slice());
+    }
+
+    /// The imported identity's init is exactly the chain a first device makes:
+    /// genesis + puk_epoch, verifying under `verify_sigchain`, authorising only
+    /// the seed's device under the X25519 key bootstrap-admin publishes, with a
+    /// PUK envelope that device's derived X25519 seed opens.
+    #[test]
+    fn imported_identity_init_is_a_verifying_first_device_chain() {
+        let seed_hex = "f54a5851e9372b87810a8e60cdd2e7cfd80b6e31c7af18188f7db106ceda8be7"; // gitleaks:allow
+        let init =
+            imported_identity_init(seed_hex, "test-device-admin", "2026-11-29T00:00:00Z").unwrap();
+        let verified = verify_sigchain(&[init.genesis.clone(), init.puk_epoch.clone()]).unwrap();
+        let user = hex::encode(
+            crate::auth::signing_key_from_hex(seed_hex)
+                .unwrap()
+                .verifying_key()
+                .to_bytes(),
+        );
+        assert_eq!(verified.user_pubkey, user);
+        assert_eq!(verified.active_device_pubkeys, vec![user.clone()]);
+        assert_eq!(verified.head_seq, 2);
+        assert_eq!(verified.head_hash, init.puk_epoch.entry_hash);
+        assert_eq!(
+            init.puk_epoch.prev_hash.as_deref(),
+            Some(init.genesis.entry_hash.as_str())
+        );
+
+        let genesis: serde_json::Value = serde_json::from_str(&init.genesis.payload_json).unwrap();
+        assert_eq!(genesis["type"], "user_init");
+        assert_eq!(genesis["deviceId"], "test-device-admin");
+        assert_eq!(
+            genesis["deviceEncryptionPubkey"],
+            "27f9c3be4b64aa793509386bc20da41a1ce70df8f360d574f20035a17726a177"
+        );
+        let epoch: serde_json::Value = serde_json::from_str(&init.puk_epoch.payload_json).unwrap();
+        assert_eq!(epoch["type"], "puk_epoch");
+        assert_eq!(epoch["generation"], 1);
+        assert_eq!(init.puk_generation, 1);
+
+        let key = crate::auth::signing_key_from_hex(seed_hex).unwrap();
+        let device = DeviceSecrets::imported_from_signing_seed(key.as_bytes());
+        let puk_seed = crate::shape::open_key_from(
+            &device.encryption_seed,
+            crate::shape::Shape::PukSeed,
+            &["test-device-admin".to_string()],
+            &init.puk_envelope,
+        )
+        .unwrap();
+        let state = crate::puk::derive_puk_subkeys(&puk_seed, 1);
+        assert_eq!(epoch["signPubkey"], state.sign_pubkey_hex);
+        assert_eq!(epoch["dhPubkey"], state.dh_pubkey_hex);
+
+        // Two inits are two different first devices' chains (fresh X-Wing key,
+        // fresh PUK): the host must not run it for a user that has a chain.
+        let again =
+            imported_identity_init(seed_hex, "test-device-admin", "2026-11-29T00:00:00Z").unwrap();
+        assert_ne!(again.genesis.entry_hash, init.genesis.entry_hash);
     }
 }
