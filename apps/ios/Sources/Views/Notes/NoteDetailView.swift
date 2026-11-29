@@ -9,6 +9,8 @@ struct NoteDetailView: View {
     let customFields: [ProtocolCustomFieldDefinition]
 
     @State private var showCopyConfirmation: Bool = false
+    /// What the last copy told the user: what was copied and how long it stays.
+    @State private var copyAnnouncement: String = ""
 
     var body: some View {
         ScrollView {
@@ -65,7 +67,10 @@ struct NoteDetailView: View {
                 Text(note.payload.text)
                     .font(.brand(.body))
                     .foregroundStyle(Color.brandForeground)
-                    .textSelection(.enabled)
+                    // Not selectable: the system's long-press Copy would write the decrypted note
+                    // to the shared pasteboard outside SensitivePasteboard. The Copy Text menu
+                    // action is the way to copy, and it is reachable by VoiceOver (#3169).
+                    .textSelection(.disabled)
                     .privacySensitive()  // Redacts in system-redacted contexts (widgets, lock screen). It does NOT hide content from screenshots or recordings: that is ScreenCaptureMonitor (#3167)
                     .accessibilityIdentifier("note-detail-text")
             }
@@ -174,7 +179,7 @@ struct NoteDetailView: View {
         HStack(spacing: 8) {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(Color.brandPrimary)
-            Text(NSLocalizedString("note_copied", comment: "Note text copied"))
+            Text(copyAnnouncement)
                 .font(.brand(.subheadline))
                 .fontWeight(.medium)
                 .foregroundStyle(Color.brandForeground)
@@ -197,7 +202,10 @@ struct NoteDetailView: View {
     // MARK: - Helpers
 
     private func copyNoteText() {
-        UIPasteboard.general.string = note.payload.text
+        copyAnnouncement = SensitivePasteboard.copyAndAnnounce(
+            note.payload.text,
+            what: NSLocalizedString("note_copied", comment: "Note text copied")
+        )
 
         let generator = UINotificationFeedbackGenerator()
         generator.notificationOccurred(.success)
@@ -207,7 +215,8 @@ struct NoteDetailView: View {
         }
 
         Task {
-            try? await Task.sleep(for: .seconds(2))
+            // Long enough to read the sentence that states the timeout.
+            try? await Task.sleep(for: .seconds(6))
             withAnimation(.easeInOut(duration: 0.3)) {
                 showCopyConfirmation = false
             }

@@ -55,7 +55,7 @@ struct TranscriptionOverlay: View {
             // Copy button
             if !transcriptionService.liveTranscript.isEmpty {
                 Button {
-                    UIPasteboard.general.string = transcriptionService.liveTranscript
+                    SensitivePasteboard.copyAndAnnounce(transcriptionService.liveTranscript)
                     showCopied = true
                     Task {
                         try? await Task.sleep(for: .seconds(2))
