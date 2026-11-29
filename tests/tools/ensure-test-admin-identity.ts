@@ -7,13 +7,14 @@
  * Why it exists (#3133): a hub is founded by a signed genesis that names the
  * founder's user-chain head, and the crate refuses a genesis whose signing
  * device is not active in that chain. The desktop suite gets the chain from the
- * admin's own device (tests/bootstrap.spec.ts). The Android and iOS E2E
- * harnesses found every scenario hub as this admin, signing through the crate
- * (SimulationClient / TestAdminAPI), but neither can create a user chain from a
- * raw seed: the crate makes `user_init` only for the device it holds. This
- * initialises the chain through the real API — the genesis and PUK epoch
- * signed by tests/mocks (pinned to the crate), validated by the server — the
- * same `initializeIdentityViaApi` the backend BDD suite uses.
+ * admin's own device (tests/bootstrap.spec.ts), and the Android harness gives
+ * the admin its chain itself (SimulationClient.ensureAdminUserChain, through
+ * the crate's `mobileImportedIdentityInit`). The iOS UI suite's backend script
+ * (apps/ios/scripts/native-backend.sh) runs this, and it is the way to give the
+ * admin a chain on any backend by hand. It initialises the chain through the
+ * real API — the genesis and PUK epoch signed by tests/mocks (pinned to the
+ * crate), validated by the server — the same `initializeIdentityViaApi` the
+ * backend BDD suite uses.
  *
  * Idempotent: an admin that already has a chain is left alone.
  */

@@ -743,6 +743,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_hub_chain_sign_with_signing_key(
     ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_imported_identity_init(
+    ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_is_unlocked(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_is_valid_pin(
@@ -931,6 +933,8 @@ external fun uniffi_llamenos_core_fn_func_mobile_hub_chain(`requestJson`: RustBu
 external fun uniffi_llamenos_core_fn_func_mobile_hub_chain_sign(`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_hub_chain_sign_with_signing_key(`signingKeyHex`: RustBuffer.ByValue,`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_imported_identity_init(`signingKeyHex`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`timestamp`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_is_unlocked(uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
@@ -1279,6 +1283,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_hub_chain_sign_with_signing_key() != 57237.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_imported_identity_init() != 37360.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_is_unlocked() != 56931.toShort()) {
@@ -2389,6 +2396,72 @@ public object FfiConverterTypeHpkeEnvelope: FfiConverterRustBuffer<HpkeEnvelope>
     override fun write(value: HpkeEnvelope, buf: ByteBuffer) {
             FfiConverterString.write(value.`enc`, buf)
             FfiConverterString.write(value.`ct`, buf)
+    }
+}
+
+
+
+/**
+ * The identity initialisation (PROTOCOL.md §2.11) of an imported single-seed
+ * identity: its genesis link, its generation-1 PUK seed envelope sealed to
+ * the device, and the `puk_epoch` link claiming that PUK — everything a host
+ * uploads, in that order, built and signed here.
+ */
+data class ImportedIdentityInit (
+    /**
+     * seq 1: the `user_init` link authorising the device
+     */
+    val `genesis`: SigchainLink
+    , 
+    /**
+     * The PUK generation the envelope and the epoch link carry (1)
+     */
+    val `pukGeneration`: kotlin.UInt
+    , 
+    /**
+     * The PUK seed, sealed to the device (`Shape::PukSeed`, bound to its id)
+     */
+    val `pukEnvelope`: HpkeEnvelope
+    , 
+    /**
+     * seq 2: the `puk_epoch` link, chained on the genesis
+     */
+    val `pukEpoch`: SigchainLink
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeImportedIdentityInit: FfiConverterRustBuffer<ImportedIdentityInit> {
+    override fun read(buf: ByteBuffer): ImportedIdentityInit {
+        return ImportedIdentityInit(
+            FfiConverterTypeSigchainLink.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterTypeHpkeEnvelope.read(buf),
+            FfiConverterTypeSigchainLink.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ImportedIdentityInit) = (
+            FfiConverterTypeSigchainLink.allocationSize(value.`genesis`) +
+            FfiConverterUInt.allocationSize(value.`pukGeneration`) +
+            FfiConverterTypeHpkeEnvelope.allocationSize(value.`pukEnvelope`) +
+            FfiConverterTypeSigchainLink.allocationSize(value.`pukEpoch`)
+    )
+
+    override fun write(value: ImportedIdentityInit, buf: ByteBuffer) {
+            FfiConverterTypeSigchainLink.write(value.`genesis`, buf)
+            FfiConverterUInt.write(value.`pukGeneration`, buf)
+            FfiConverterTypeHpkeEnvelope.write(value.`pukEnvelope`, buf)
+            FfiConverterTypeSigchainLink.write(value.`pukEpoch`, buf)
     }
 }
 
@@ -4419,6 +4492,27 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_hub_chain_sign_with_signing_key(
     
         FfiConverterString.lower(`signingKeyHex`),FfiConverterString.lower(`requestJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The identity initialisation (genesis, PUK generation-1 envelope, puk_epoch)
+         * of the imported identity whose Ed25519 signing seed is `signing_key_hex`,
+         * provided out-of-band rather than loaded in mobile state — the
+         * identity-initialisation counterpart of
+         * [`mobile_create_auth_token_from_signing_key`]
+         * (`sigchain::imported_identity_init`). Stateless: does NOT touch the loaded
+         * mobile device state. Used by the UI-test harness that gives the well-known
+         * test admin its user chain inside an app whose session holds its own key.
+         */
+    @Throws(CryptoException::class) fun `mobileImportedIdentityInit`(`signingKeyHex`: kotlin.String, `deviceId`: kotlin.String, `timestamp`: kotlin.String): ImportedIdentityInit {
+            return FfiConverterTypeImportedIdentityInit.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_imported_identity_init(
+    
+        FfiConverterString.lower(`signingKeyHex`),FfiConverterString.lower(`deviceId`),FfiConverterString.lower(`timestamp`),_status)
 }
     )
     }

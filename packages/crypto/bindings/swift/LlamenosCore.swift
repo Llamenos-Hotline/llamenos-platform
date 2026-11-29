@@ -1588,6 +1588,98 @@ public func FfiConverterTypeHpkeEnvelope_lower(_ value: HpkeEnvelope) -> RustBuf
 
 
 /**
+ * The identity initialisation (PROTOCOL.md §2.11) of an imported single-seed
+ * identity: its genesis link, its generation-1 PUK seed envelope sealed to
+ * the device, and the `puk_epoch` link claiming that PUK — everything a host
+ * uploads, in that order, built and signed here.
+ */
+public struct ImportedIdentityInit: Equatable, Hashable {
+    /**
+     * seq 1: the `user_init` link authorising the device
+     */
+    public let genesis: SigchainLink
+    /**
+     * The PUK generation the envelope and the epoch link carry (1)
+     */
+    public let pukGeneration: UInt32
+    /**
+     * The PUK seed, sealed to the device (`Shape::PukSeed`, bound to its id)
+     */
+    public let pukEnvelope: HpkeEnvelope
+    /**
+     * seq 2: the `puk_epoch` link, chained on the genesis
+     */
+    public let pukEpoch: SigchainLink
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * seq 1: the `user_init` link authorising the device
+         */genesis: SigchainLink, 
+        /**
+         * The PUK generation the envelope and the epoch link carry (1)
+         */pukGeneration: UInt32, 
+        /**
+         * The PUK seed, sealed to the device (`Shape::PukSeed`, bound to its id)
+         */pukEnvelope: HpkeEnvelope, 
+        /**
+         * seq 2: the `puk_epoch` link, chained on the genesis
+         */pukEpoch: SigchainLink) {
+        self.genesis = genesis
+        self.pukGeneration = pukGeneration
+        self.pukEnvelope = pukEnvelope
+        self.pukEpoch = pukEpoch
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ImportedIdentityInit: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeImportedIdentityInit: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ImportedIdentityInit {
+        return
+            try ImportedIdentityInit(
+                genesis: FfiConverterTypeSigchainLink.read(from: &buf), 
+                pukGeneration: FfiConverterUInt32.read(from: &buf), 
+                pukEnvelope: FfiConverterTypeHpkeEnvelope.read(from: &buf), 
+                pukEpoch: FfiConverterTypeSigchainLink.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ImportedIdentityInit, into buf: inout [UInt8]) {
+        FfiConverterTypeSigchainLink.write(value.genesis, into: &buf)
+        FfiConverterUInt32.write(value.pukGeneration, into: &buf)
+        FfiConverterTypeHpkeEnvelope.write(value.pukEnvelope, into: &buf)
+        FfiConverterTypeSigchainLink.write(value.pukEpoch, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeImportedIdentityInit_lift(_ buf: RustBuffer) throws -> ImportedIdentityInit {
+    return try FfiConverterTypeImportedIdentityInit.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeImportedIdentityInit_lower(_ value: ImportedIdentityInit) -> RustBuffer {
+    return FfiConverterTypeImportedIdentityInit.lower(value)
+}
+
+
+/**
  * PUK state (public info) — no secret material.
  */
 public struct PukState: Equatable, Hashable {
@@ -3882,6 +3974,25 @@ public func mobileHubChainSignWithSigningKey(signingKeyHex: String, requestJson:
 })
 }
 /**
+ * The identity initialisation (genesis, PUK generation-1 envelope, puk_epoch)
+ * of the imported identity whose Ed25519 signing seed is `signing_key_hex`,
+ * provided out-of-band rather than loaded in mobile state — the
+ * identity-initialisation counterpart of
+ * [`mobile_create_auth_token_from_signing_key`]
+ * (`sigchain::imported_identity_init`). Stateless: does NOT touch the loaded
+ * mobile device state. Used by the UI-test harness that gives the well-known
+ * test admin its user chain inside an app whose session holds its own key.
+ */
+public func mobileImportedIdentityInit(signingKeyHex: String, deviceId: String, timestamp: String)throws  -> ImportedIdentityInit  {
+    return try  FfiConverterTypeImportedIdentityInit_lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_imported_identity_init(
+        FfiConverterString.lower(signingKeyHex),
+        FfiConverterString.lower(deviceId),
+        FfiConverterString.lower(timestamp),$0
+    )
+})
+}
+/**
  * Check if the mobile crypto state is unlocked.
  */
 public func mobileIsUnlocked() -> Bool  {
@@ -4487,6 +4598,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_hub_chain_sign_with_signing_key() != 57237) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_func_mobile_imported_identity_init() != 37360) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_is_unlocked() != 56931) {

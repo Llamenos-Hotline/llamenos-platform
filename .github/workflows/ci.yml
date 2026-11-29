@@ -2564,13 +2564,6 @@ jobs:
           wait_for_signal: 'true'
           wait_for_sip_bridge: 'true'
 
-      # The harness founds every scenario hub as the test admin's device, through
-      # the crate (SimulationClient.createTestHub, #3133), and the crate refuses a
-      # genesis whose signer has no user chain. The crate makes a user chain only
-      # for the device it holds, so the admin's comes through the real API here.
-      - name: Give the test admin its user sigchain
-        run: bun tests/tools/ensure-test-admin-identity.ts http://localhost:3000
-
       - name: Cache AVD snapshot
         id: avd-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

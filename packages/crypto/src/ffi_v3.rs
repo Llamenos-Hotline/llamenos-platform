@@ -772,6 +772,24 @@ pub fn mobile_user_init_payload() -> Result<String, CryptoError> {
     with_secrets(|secrets, ds| sigchain::user_init_payload(secrets, &ds.device_id))
 }
 
+/// The identity initialisation (genesis, PUK generation-1 envelope, puk_epoch)
+/// of the imported identity whose Ed25519 signing seed is `signing_key_hex`,
+/// provided out-of-band rather than loaded in mobile state — the
+/// identity-initialisation counterpart of
+/// [`mobile_create_auth_token_from_signing_key`]
+/// (`sigchain::imported_identity_init`). Stateless: does NOT touch the loaded
+/// mobile device state. Used by the UI-test harness that gives the well-known
+/// test admin its user chain inside an app whose session holds its own key.
+#[uniffi::export]
+pub fn mobile_imported_identity_init(
+    signing_key_hex: String,
+    device_id: String,
+    timestamp: String,
+) -> Result<sigchain::ImportedIdentityInit, CryptoError> {
+    let signing_key_hex = Zeroizing::new(signing_key_hex);
+    sigchain::imported_identity_init(&signing_key_hex, &device_id, &timestamp)
+}
+
 /// Verify several users' chains together, refusing any key named by two
 /// users' chains (`chain_key_reused`). `chains_json` is a JSON array of link
 /// arrays.
