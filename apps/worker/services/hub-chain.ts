@@ -90,6 +90,32 @@ export function usersNamedBy(links: readonly HubChainLink[]): string[] {
   return [...named].sort()
 }
 
+async function allHubLinks(db: Reader, hubId: string): Promise<HubChainLink[]> {
+  const rows = await db
+    .select()
+    .from(hubChainLinks)
+    .where(eq(hubChainLinks.hubId, hubId))
+    .orderBy(asc(hubChainLinks.seq))
+  return rows.map(rowToLink)
+}
+
+async function userChainsFor(db: Reader, links: readonly HubChainLink[]): Promise<SigchainLink[][]> {
+  const chains = await Promise.all(usersNamedBy(links).map(u => loadCrateSigchain(db, u)))
+  return chains.filter(c => c.length > 0)
+}
+
+async function verifyHubLinks(db: Reader, links: HubChainLink[]): Promise<HubChainVerified> {
+  const input: HubChainInput = { links, userChains: await userChainsFor(db, links) }
+  try {
+    return hubChainCall('verify', input)
+  } catch (e) {
+    if (e instanceof CryptoError) {
+      throw new HubChainRejectedError(e.reason ?? 'invalid_input', e.message)
+    }
+    throw e
+  }
+}
+
 export class HubChainService {
   constructor(private readonly db: Database) {}
 
@@ -116,31 +142,17 @@ export class HubChainService {
   }
 
   async allLinks(db: Reader, hubId: string): Promise<HubChainLink[]> {
-    const rows = await db
-      .select()
-      .from(hubChainLinks)
-      .where(eq(hubChainLinks.hubId, hubId))
-      .orderBy(asc(hubChainLinks.seq))
-    return rows.map(rowToLink)
+    return allHubLinks(db, hubId)
   }
 
   /** The user chains a verifier of `links` needs, from storage. */
   async userChainsFor(db: Reader, links: readonly HubChainLink[]): Promise<SigchainLink[][]> {
-    const chains = await Promise.all(usersNamedBy(links).map(u => loadCrateSigchain(db, u)))
-    return chains.filter(c => c.length > 0)
+    return userChainsFor(db, links)
   }
 
   /** Verify `links` through the crate with the user chains storage holds. */
   async verify(db: Reader, links: HubChainLink[]): Promise<HubChainVerified> {
-    const input: HubChainInput = { links, userChains: await this.userChainsFor(db, links) }
-    try {
-      return hubChainCall('verify', input)
-    } catch (e) {
-      if (e instanceof CryptoError) {
-        throw new HubChainRejectedError(e.reason ?? 'invalid_input', e.message)
-      }
-      throw e
-    }
+    return verifyHubLinks(db, links)
   }
 
   /** The chain-derived state of a hub's stored chain, or `null` for a hub with none. */
@@ -166,12 +178,12 @@ export class HubChainService {
       throw new HubChainRejectedError('chain_genesis', "A hub's genesis is stored only when the hub is created")
     }
     // The `hub_roles` cache is what the server's role-definition guards count
-    // admins from (lib/hub-admin.ts): a link that rewrites it takes the hub's
-    // admin lock, so a role edit and a role link serialise instead of each
-    // passing on the other's old view. Taken before the chain lock — the order
-    // HubService.createHub takes them in.
-    const writesCache = ['role_grant', 'role_revoke', 'policy'].includes(link.body.type)
-    if (writesCache) await lockHubAdminSets(tx, [hubId])
+    // admins from (lib/hub-admin.ts), and every append may rewrite it — a role
+    // link for the users it touches, any link for the pending members it
+    // admits — so every append takes the hub's admin lock: a role edit and a
+    // chain append serialise instead of each passing on the other's old view.
+    // Taken before the chain lock — the order HubService.createHub takes them in.
+    await lockHubAdminSets(tx, [hubId])
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${hubChainLockKey(hubId)}))`)
     const head = await this.head(tx, hubId)
     const expectedSeq = (head?.seq ?? 0) + 1
@@ -193,14 +205,17 @@ export class HubChainService {
       entryHash: link.entryHash,
       linkJson: link,
     })
-    // A genesis needs no cache write: hub creation already granted the founder
-    // the roles it checked, in this transaction.
-    if (writesCache) await writeHubRolesCache(tx, hubId, verified.state, link)
+    const admitted = await admitPendingMembers(tx, hubId, verified.state)
+    // The cache follows the chain for every user this link touched, and for
+    // every pending member it admitted: an admitted member may have been
+    // granted before they registered, when there was no row to cache into.
+    // (A genesis needs no cache write: hub creation already granted the
+    // founder the roles it checked, in this transaction.)
+    await cacheChainRoles(tx, hubId, verified.state, [...usersTouchedBy(link, verified.state), ...admitted])
     const wasMember = new Set((before?.members ?? []).map(m => m.user))
     const isMember = new Set(verified.state.members.map(m => m.user))
     const departed = [...wasMember].filter(u => !isMember.has(u))
     for (const user of departed) await revokeHubDepartureInTx(tx, hubId, user)
-    const admitted = await admitPendingMembers(tx, hubId, verified.state)
     return {
       head: verified.head,
       departed,
@@ -327,23 +342,51 @@ async function admitPendingMembers(tx: Tx, hubId: string, state: HubChainState):
   return admitted
 }
 
-/**
- * Rewrite the `hub_roles` cache from the chain-derived state for the users the
- * link touched: a member's hub roles become exactly their chain bundles, and a
- * user the chain no longer lists loses the hub. Only users with a `users` row
- * are cached (a grant may name a user who has not registered yet).
- */
-async function writeHubRolesCache(tx: Tx, hubId: string, state: HubChainState, link: HubChainLink): Promise<void> {
-  const touched = new Set<string>()
+/** The users whose cached roles `link` can change: its grantee or revokee, or every member for a policy link. */
+function usersTouchedBy(link: HubChainLink, state: HubChainState): string[] {
   if ((link.body.type === 'role_grant' || link.body.type === 'role_revoke') && typeof link.body.user === 'string') {
-    touched.add(link.body.user)
+    return [link.body.user]
   }
-  if (link.body.type === 'policy') for (const m of state.members) touched.add(m.user)
-  if (touched.size === 0) return
+  if (link.body.type === 'policy') return state.members.map(m => m.user)
+  return []
+}
+
+/** Advisory-lock key serialising writes of one user's `hub_roles` cache. */
+export function hubRolesCacheLockKey(pubkey: string): string {
+  return `hub-roles-cache:${pubkey}`
+}
+
+/**
+ * Take the cache locks of `pubkeys`, sorted, held to commit.
+ *
+ * They close the race between an append and a registration. An append caches
+ * only users whose row it can see, and a registration's row is invisible until
+ * it commits; a registration derives the cache from the chain it can see, and
+ * an append's link is invisible until IT commits. Both take the registrant's
+ * lock before reading, so whichever runs second sees the other's commit: the
+ * append sees the row, or the registration sees the link.
+ */
+async function lockHubRolesCache(tx: Tx, pubkeys: Iterable<string>): Promise<void> {
+  for (const pubkey of [...new Set(pubkeys)].sort()) {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${hubRolesCacheLockKey(pubkey)}))`)
+  }
+}
+
+/**
+ * Rewrite the `hub_roles` cache of `pubkeys` in `hubId` from the verified
+ * chain state: a member's hub roles become exactly their chain bundles that
+ * `hubGrantableRoleIds` lets the server resolve, and a user the chain does not
+ * list loses the hub. Only users with a `users` row are cached — a grant may
+ * name a user who has not registered yet, and {@link cacheChainRolesOfRegistrant}
+ * derives their cache when they do.
+ */
+async function cacheChainRoles(tx: Tx, hubId: string, state: HubChainState, pubkeys: readonly string[]): Promise<void> {
+  if (pubkeys.length === 0) return
+  await lockHubRolesCache(tx, pubkeys)
   const rows = await tx
     .select({ pubkey: users.pubkey, hubRoles: users.hubRoles })
     .from(users)
-    .where(inArray(users.pubkey, [...touched]))
+    .where(inArray(users.pubkey, [...new Set(pubkeys)]))
     .for('update')
   // Only bundles the server's catalog can safely resolve in this hub reach the
   // cache: no instance-level authority, and no broader than the chain declares
@@ -358,5 +401,36 @@ async function writeHubRolesCache(tx: Tx, hubId: string, state: HubChainState, l
       ? replaceHubRole(prior, hubId, bundles)
       : prior.filter(hr => hr.hubId !== hubId)
     await tx.update(users).set({ hubRoles, updatedAt: new Date() }).where(eq(users.pubkey, row.pubkey))
+  }
+}
+
+/**
+ * Derive a just-registered user's `hub_roles` from every hub chain that names
+ * them in a `role_grant`, in the transaction that created their row.
+ *
+ * A chain may grant a pubkey that has no account yet (#1700): the append that
+ * stored the grant had no row to cache into. Without this the chain would list
+ * them — as an admin, say — while the server's cache, which builds reader sets,
+ * member lists and routing, showed nothing, and nothing would ever reconcile
+ * the two. The roles come from each hub's chain as the crate verifies it,
+ * never from the invite or request that created the account.
+ *
+ * Takes the role-catalog lock (shared) and the registrant's cache lock, never
+ * a hub's admin or chain lock: an append takes those first and the cache lock
+ * last, so taking them here, after the cache lock, could deadlock with it.
+ */
+export async function cacheChainRolesOfRegistrant(tx: Tx, pubkey: string): Promise<void> {
+  await lockHubAdminSets(tx, [])
+  await lockHubRolesCache(tx, [pubkey])
+  const named = await tx
+    .selectDistinct({ hubId: hubChainLinks.hubId })
+    .from(hubChainLinks)
+    .where(and(
+      sql`${hubChainLinks.linkJson}->'body'->>'type' = 'role_grant'`,
+      sql`${hubChainLinks.linkJson}->'body'->>'user' = ${pubkey}`,
+    ))
+  for (const hubId of named.map(r => r.hubId).sort()) {
+    const { state } = await verifyHubLinks(tx, await allHubLinks(tx, hubId))
+    await cacheChainRoles(tx, hubId, state, [pubkey])
   }
 }
