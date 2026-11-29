@@ -46,6 +46,8 @@ struct MainTabView: View {
     @Environment(Router.self) private var router
     @State private var selectedTab: Tab = .dashboard
     @State private var conversationsViewModel: ConversationsViewModel?
+    /// The one-time dictation / keyboard privacy notice (#3168), shown until dismissed.
+    @State private var showDictationNotice = !DictationNoticeStore().isAcknowledged
 
     var body: some View {
         @Bindable var incidentService = appState.incidentService
@@ -100,6 +102,12 @@ struct MainTabView: View {
                 // Open incidents in any member hub — above every tab, never dismissable (rule V).
                 IncidentBanner()
                 RejectedWritesBanner()
+                if showDictationNotice {
+                    DictationPrivacyNoticeBanner {
+                        DictationNoticeStore().acknowledge()
+                        showDictationNotice = false
+                    }
+                }
             }
         }
         .sheet(isPresented: $incidentService.isIncidentViewPresented) {

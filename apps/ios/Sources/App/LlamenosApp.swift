@@ -318,6 +318,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
 
+    /// Refuse every third-party keyboard extension, app-wide (#3168). A keyboard
+    /// extension sees every keystroke and can learn from, sync or upload it; this is the
+    /// one public UIKit switch that stops that. Not configurable — see `TextInputPrivacy`.
+    func application(
+        _ application: UIApplication,
+        shouldAllowExtensionPointIdentifier extensionPointIdentifier: UIApplication.ExtensionPointIdentifier
+    ) -> Bool {
+        TextInputPrivacy.allowsExtensionPoint(extensionPointIdentifier)
+    }
+
     func application(
         _ application: UIApplication,
         didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data

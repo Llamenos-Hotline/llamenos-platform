@@ -22,6 +22,36 @@ final class SecurityUITests: BaseUITest {
         executionTimeAllowance = 900
     }
 
+    // MARK: - Dictation notice (#3168)
+
+    /// The one-time notice that dictation and some keyboards send text off the device.
+    /// It must be there on first unlock, be dismissable, and never stop the volunteer
+    /// reaching the app underneath it.
+    func testDictationNoticeShownOnFirstUnlockAndDismissable() {
+        given("the notice has not been read") {
+            showDictationNoticeOnLaunch()
+            launchAuthenticated()
+        }
+        then("the notice is shown above the tabs, with the app still reachable") {
+            XCTAssertTrue(
+                find("dictation-privacy-notice").waitForExistence(timeout: 10),
+                "First unlock should show the dictation privacy notice"
+            )
+            XCTAssertTrue(find("main-tab-view").exists, "The notice must not replace or cover the app")
+        }
+        when("I dismiss it") {
+            let dismiss = find("dismiss-dictation-notice")
+            XCTAssertTrue(dismiss.waitForExistence(timeout: 5), "The notice must have a Dismiss button")
+            dismiss.tap()
+        }
+        then("it goes away") {
+            let notice = find("dictation-privacy-notice")
+            let gone = NSPredicate(format: "exists == false")
+            expectation(for: gone, evaluatedWith: notice)
+            waitForExpectations(timeout: 5)
+        }
+    }
+
     // MARK: - Helpers
 
     /// Lock the app from the dashboard (or Settings) and wait for the unlock field.

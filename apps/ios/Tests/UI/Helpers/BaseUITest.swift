@@ -50,6 +50,24 @@ class BaseUITest: XCTestCase {
         app = XCUIApplication()
         // Tab titles and system labels ("More") are matched by text; pin the language.
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        // The one-time dictation notice (#3168) sits above every tab on first unlock.
+        // Every test but the one that is about it starts with it already read.
+        app.launchArguments += Self.dictationNoticeArguments(acknowledged: true)
+    }
+
+    /// `UserDefaults` reads `-key value` launch arguments from its argument domain, which
+    /// overrides what is stored, so this is deterministic whatever a previous run left.
+    private static func dictationNoticeArguments(acknowledged: Bool) -> [String] {
+        ["-dictation_notice_acknowledged", acknowledged ? "YES" : "NO"]
+    }
+
+    /// Start this test with the first-unlock dictation notice still unread.
+    func showDictationNoticeOnLaunch() {
+        var args = app.launchArguments
+        if let i = args.firstIndex(of: "-dictation_notice_acknowledged") {
+            args.removeSubrange(i...(i + 1))
+        }
+        app.launchArguments = args + Self.dictationNoticeArguments(acknowledged: false)
     }
 
     override func tearDown() {
