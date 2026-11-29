@@ -63,6 +63,14 @@ export function deviceKeysNamedBy(link: { signerPubkey?: string; payload: unknow
  * user's first device has claimed it: a user row exists from invite or admin
  * creation on, so a member who has seen it could otherwise claim it first and
  * lock its owner out of their own genesis.
+ *
+ * A user's claims are written under a lock on their `users` row, taken first.
+ * The two claimants order their locks the same way through it: a device
+ * registration holds the row FOR UPDATE before claiming, and a sigchain append
+ * needs the row (its `sigchain_links` foreign key) after claiming. A claim
+ * written before the row lock let the append hold an uncommitted claim while
+ * waiting on the registration's row, and the registration wait on that claim —
+ * a deadlock Postgres broke by failing one of them (#3133).
  */
 export async function claimDeviceKeys(
   tx: Tx,
@@ -70,6 +78,7 @@ export async function claimDeviceKeys(
   keys: readonly DeviceKeyClaim[],
 ): Promise<void> {
   if (keys.length === 0) return
+  await tx.select({ pubkey: users.pubkey }).from(users).where(eq(users.pubkey, userPubkey)).for('key share')
   const unique = [...new Map(keys.map(k => [k.key.toLowerCase(), { key: k.key.toLowerCase(), kind: k.kind }])).values()]
   const identities = await tx
     .select({ pubkey: users.pubkey })
