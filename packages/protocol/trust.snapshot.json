@@ -165,6 +165,13 @@
         ],
         "sharedSessionUses": 0,
         "validatorCalls": 0
+      },
+      "apps/ios/Sources/Utilities/TestAdminHubChain.swift": {
+        "challengeHandlers": 0,
+        "other": {},
+        "sessions": [],
+        "sharedSessionUses": 1,
+        "validatorCalls": 0
       }
     }
   },
