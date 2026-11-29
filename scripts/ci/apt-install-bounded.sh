@@ -34,11 +34,12 @@
 #    1 already fetched stays in apt's archive cache and is not fetched again.
 #    It is NOT a retry of the same thing: a package-set error (unknown
 #    package, unmet dependency) fails immediately, because a second mirror
-#    cannot fix it. One exception (#3191): an unmet dependency while the dpkg
-#    state still holds packages a failed cache install (step 0) added is not
-#    a package-set error but that install's leftovers — those packages are
-#    purged and the same attempt runs once more from the state the runner
-#    started in. An unknown package is never retried.
+#    cannot fix it. One exception (#3191): an unmet dependency after a failed
+#    cache install (step 0) may be that install's leftovers rather than the
+#    package set, so every package the cache install added is purged and the
+#    same attempt runs ONCE more from the runner's own package set. If it still
+#    does not resolve, it is a package-set error like any other. An unknown
+#    package is never retried.
 # 3. Install phase — `apt-get install --no-download` — is purely local (dpkg),
 #    under its own budget (APT_INSTALL_BUDGET_SEC, default 180 s).
 #
@@ -89,7 +90,10 @@
 #         ("Try 'apt --fix-broken install' with no packages"), measured in
 #         ubuntu:26.04.
 #      c. If apt still reports an unmet dependency, step 2's exception purges
-#         everything the cache install added and runs the attempt again.
+#         everything the cache install added and runs the attempt once more.
+#         Packages the cache upgraded stay upgraded: the old versions are not
+#         on disk to go back to; if one is still unconfigured, (b) runs again
+#         on the retry.
 #    The fall-through is a cache miss either way: the network phase starts from
 #    a dpkg state apt can work from, and a warning annotation names the stale
 #    entry so it is visible rather than silently paid for on every run.
@@ -406,8 +410,8 @@ repair_cache_install() {
 }
 
 # Step 0c (#3191): purge every package the cache install added, so the next
-# attempt starts from the runner's own state. Upgrades of packages the runner
-# already had cannot be undone offline; step 0b still repairs those.
+# attempt starts from the runner's own package set. Upgrades of packages the
+# runner already had cannot be undone offline; step 0b still repairs those.
 rollback_cache_install() {
   local added
   mapfile -t added < <(introduced_packages)
