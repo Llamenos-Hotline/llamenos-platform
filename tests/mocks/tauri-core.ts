@@ -625,10 +625,17 @@ async function forwardHubChainCall(requestJson: string): Promise<string> {
     body: requestJson,
     redirect: 'manual',
   })
-  const body = (await res.json()) as { error?: string; code?: string }
-  // Same error shape as apps/desktop `crypto_err`: the closed code first.
-  if (!res.ok) throw new Error(body.error ?? `${body.code ?? 'invalid_input'}: hub-chain call failed (${res.status})`)
-  return JSON.stringify(body)
+  // The route answers a crate rejection as 400 `{error, code}`; anything else
+  // (a 429, a 5xx, a dropped connection) is the transport, which the packaged
+  // app's in-process `hub_chain_call` cannot have. It must not be dressed as a
+  // crate verdict, or a busy dev server reads as a chain nobody authorised.
+  if (res.status === 400) {
+    const body = (await res.json()) as { error: string; code: string }
+    // Same error shape as apps/desktop `crypto_err`: the closed code first.
+    throw new Error(body.error.startsWith(`${body.code}:`) ? body.error : `${body.code}: ${body.error}`)
+  }
+  if (!res.ok) throw new Error(`hub-chain call could not reach the crate (HTTP ${res.status})`)
+  return JSON.stringify(await res.json())
 }
 
 async function mockAllowedOrigin(): Promise<URL> {

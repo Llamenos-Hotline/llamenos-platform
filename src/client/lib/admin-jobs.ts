@@ -78,7 +78,12 @@ export const ADMIN_JOBS: readonly AdminJob[] = [signPendingMembers]
  */
 export async function runAdminJobs(hubIds: readonly string[], signer: string, jobs: readonly AdminJob[] = ADMIN_JOBS): Promise<void> {
   for (const hubId of hubIds) {
-    const status = await loadHubChain(hubId).catch(() => null)
+    // A chain that could not be checked runs no job: nothing is decided on an
+    // unverified state.
+    const status = await loadHubChain(hubId).catch((err: unknown) => {
+      console.error(`[admin-jobs] hub ${hubId}: could not check its chain; its jobs wait for a verification`, err)
+      return null
+    })
     if (status?.kind !== 'verified') continue
     for (const job of jobs) {
       if (!job.applies(status.verified.state, signer)) continue
