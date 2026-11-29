@@ -447,6 +447,27 @@ export function expandPermissions(granted: readonly string[]): string[] {
 }
 
 /**
+ * A permission whose reach is the deployment, not a hub: the `*` wildcard and
+ * every `system:` permission except the read-only `system:view-*` (including
+ * the `system:*` wildcard). Such a permission is never a hub permission: no
+ * hub authority chain bundle carries one (#2963).
+ */
+export function isInstanceLevel(permission: string): boolean {
+  return permission === '*' || (permission.startsWith('system:') && !permission.startsWith('system:view-'))
+}
+
+/**
+ * The deployment-wide permissions `granted` confers, as concrete catalog ids —
+ * what an account holds across every hub and no hub's authority chain can
+ * grant. Inside a hub, authority is the chain's PLUS this set: the server
+ * resolves a super-admin's globals into every hub the same way
+ * ({@link resolveHubPermissions}).
+ */
+export function instancePermissions(granted: readonly string[]): string[] {
+  return expandPermissions(granted).filter(isInstanceLevel)
+}
+
+/**
  * Look up a role definition, falling back to DEFAULT_ROLES for system role IDs
  * (see resolvePermissions for why).
  */

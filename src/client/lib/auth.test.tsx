@@ -380,6 +380,27 @@ describe('per-hub UI permissions come from the verified hub chain (#1101, #3133)
     expect(result.current.hasPermission('notes:write')).toBe(false)
   })
 
+  it("keeps the account's instance-level authority in a hub, which no chain can grant, and nothing hub-level beyond the chain", async () => {
+    // A super-admin: '*' across the deployment. The hub's chain grants them the hub-admin
+    // bundle — and could never grant `system:manage-hubs`, since no bundle carries an
+    // instance-level permission. The Hubs page is gated on it.
+    const { getMe } = await import('./api')
+    const me = await vi.mocked(getMe).getMockImplementation()!()
+    vi.mocked(getMe).mockResolvedValue({ ...me, permissions: ['*'] })
+    try {
+      answerPerHub()
+      configState.currentHubId = 'hub-A'
+      const { result } = await signedIn()
+      await waitFor(() => expect(result.current.hasPermission('settings:manage')).toBe(true))
+      expect(result.current.hasPermission('system:manage-hubs')).toBe(true)
+      // Instance-level only: hub-level authority is still the chain's alone.
+      expect(result.current.hasPermission('calls:answer')).toBe(false)
+      expect(result.current.permissions).not.toContain('*')
+    } finally {
+      vi.mocked(getMe).mockImplementation(async () => me)
+    }
+  })
+
   it('offers nothing in a hub until its chain is verified', async () => {
     loadHubChainMock.mockImplementation(() => new Promise(() => {}))
     configState.currentHubId = 'hub-A'

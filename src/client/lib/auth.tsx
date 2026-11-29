@@ -1,5 +1,5 @@
 import type { RelayEventKey } from '@protocol/schemas'
-import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react'
 import { ensureDeviceRegistered, resetDeviceRegistrationCache } from '@/lib/device-registration'
 import { ensureDeviceIdentity } from '@/lib/user-identity'
 import { useTranslation } from 'react-i18next'
@@ -12,7 +12,7 @@ import {
 import * as keyManager from './key-manager'
 import { clearCallNoteDrafts } from './call-note-drafts'
 import { getMe, login, logout as apiLogout, updateMyAvailability, setOnAuthExpired, setOnApiActivity } from './api'
-import { permissionGranted } from '@shared/permissions'
+import { instancePermissions, permissionGranted } from '@shared/permissions'
 import { loginWithPasskey as webauthnLogin } from './webauthn'
 import { useConfig, forgetHubPreference } from './config'
 import { setErrorToastsSuppressed } from './toast'
@@ -148,7 +148,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // gates on is the active hub's — not the account-wide union /auth/me returns.
   // `accountPermissions` is the revision: re-reading /auth/me revalidates the hub.
   const hubPermissions = useHubPermissions(state.publicKey, currentHubId, state.accountPermissions)
-  const permissions = currentHubId ? (hubPermissions ?? []) : state.accountPermissions
+  // Inside a hub, authority is what the hub's chain grants (#3133) PLUS what the
+  // account holds across the deployment, which no chain can grant: a chain bundle
+  // never carries an instance-level permission, so without it a super-admin lost
+  // `system:manage-hubs` — the Hubs page — in every hub. The server resolves hub
+  // context the same way (resolveHubPermissions: super-admin globals + the hub's).
+  // Memoised: consumers key effects on this array.
+  const permissions = useMemo(
+    () => (currentHubId ? [...(hubPermissions ?? []), ...instancePermissions(state.accountPermissions)] : state.accountPermissions),
+    [currentHubId, hubPermissions, state.accountPermissions],
+  )
 
   // Listen for key manager lock/unlock events
   useEffect(() => {
