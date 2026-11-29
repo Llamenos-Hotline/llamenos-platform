@@ -78,6 +78,15 @@ When('volunteer {int} tries to simulate an inbound message', async ({ request, w
   await simulateMessage(world, request, { body: 'should be refused' }, vol.deviceKey)
 })
 
+When('an unauthenticated client tries to simulate an inbound message', async ({ request, world }) => {
+  const { hubId } = getScenarioState(world)
+  const res = await request.post(`/api/hubs/${hubId}/simulated-messaging/simulate/incoming-message`, {
+    data: { body: 'should be refused' },
+    headers: { 'Content-Type': 'application/json' },
+  })
+  setLastResponse(world, { status: res.status(), data: await res.text() })
+})
+
 When('volunteer {int} claims the simulated conversation', async ({ request, world }, index: number) => {
   const { hubId, volunteers } = getScenarioState(world)
   const vol = volunteers[index]

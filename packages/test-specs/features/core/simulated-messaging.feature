@@ -42,6 +42,12 @@ Feature: Simulated messaging
     When volunteer 0 tries to simulate an inbound message
     Then the response status should be 403
 
+  @backend @simulated-messaging @messaging @permissions
+  Scenario: An unauthenticated request cannot simulate an inbound message
+    Given 1 volunteers are on shift
+    When an unauthenticated client tries to simulate an inbound message
+    Then the response status should be 401
+
   @backend @simulated-messaging @messaging
   Scenario: A channel the hub does not know is refused
     Given 1 volunteers are on shift
