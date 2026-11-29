@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -111,6 +112,17 @@ class DashboardViewModel @Inject constructor(
                 _uiState.update { it.copy(connectionState = state) }
             }
         }
+
+        // The call card follows relay events, and an event the relay published while this
+        // socket was not subscribed never arrives: during a reconnect after a drop, or the
+        // re-authentication that subscribes to a hub just joined (`syncMemberHubs` — a
+        // volunteer an admin's device has just signed in, #3133, can be rung at once). So
+        // each time the socket is connected again, this volunteer's call is re-read on every
+        // hub it now hears from, not only the one being browsed (multi-hub routing axiom).
+        webSocketService.connectionState
+            .filter { it == WebSocketService.ConnectionState.CONNECTED }
+            .onEach { webSocketService.subscribedHubIds.forEach { hubId -> fetchActiveCall(hubId) } }
+            .launchIn(viewModelScope)
 
         // Subscribe to typed (decrypted + parsed) events from the relay.
         // Each event carries the hub ID from the server envelope. Events from

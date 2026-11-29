@@ -136,6 +136,13 @@ class WebSocketService @Inject constructor(
     @Volatile
     private var subscribedHubs: Set<String> = emptySet()
 
+    /**
+     * The hubs this socket subscribed to when it last authenticated: the hubs it hears
+     * from once [connectionState] is CONNECTED. An event any of them published before that
+     * never arrives, so a screen that follows events re-reads these hubs on CONNECTED.
+     */
+    val subscribedHubIds: Set<String> get() = subscribedHubs
+
     /** Hubs a membership re-authentication was already spent on, so one the relay will not list cannot loop. */
     private var membershipReauthAttempted: Set<String> = emptySet()
 
@@ -419,11 +426,13 @@ class WebSocketService @Inject constructor(
      */
     private fun handleAuthenticated(hubs: List<String>) {
         authenticated = true
-        _connectionState.value = ConnectionState.CONNECTED
         subscribedHubs = hubs.filter { it != GLOBAL_PSEUDO_HUB_ID }.toSet()
         for (hubId in subscribedHubs) {
             sendSubscribe(hubId, RELAY_EVENT_KINDS)
         }
+        // Announced last: a screen re-reads [subscribedHubIds] on CONNECTED, so they must be
+        // this socket's, and its subscriptions already on the wire ahead of that read.
+        _connectionState.value = ConnectionState.CONNECTED
     }
 
     /**
