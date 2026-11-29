@@ -22,11 +22,12 @@
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { eq, inArray } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import { deviceKeyClaims, devices, sigchainLinks, users } from '../../db/schema'
 import { CryptoKeyError, CryptoKeysService } from '../../services/crypto-keys'
+import { claimDeviceKeys } from '../../lib/device-key-claims'
 import { IdentityService } from '../../services/identity'
 import { ServiceError } from '../../services/service-error'
 import type { AppendSigchainLinkBody, SigchainLinkType } from '@protocol/schemas/sigchain'
@@ -272,6 +273,61 @@ describe('device registration is bound to one user (#2496)', () => {
     expect((refused as ServiceError | null)?.status).toBe(409)
   })
 })
+
+describe('a genesis and a registration of the same device, at once', () => {
+  // A device registers itself and appends its genesis as it first comes up; both
+  // claim the same keys. The registration holds the user's row (FOR UPDATE) and
+  // then claims; the append used to claim and only then touch the row, through
+  // the sigchain_links foreign key. Each then waited on the other — the append
+  // on the row, the registration on the append's uncommitted claim — and
+  // Postgres aborted one after deadlock_timeout: a 500 on whichever lost, seen
+  // in the iOS UI suite as "initialising this device's user chain failed".
+  it('neither waits on the other in a cycle: both complete', async () => {
+    const c = positive('user_init_with_xwing_key_and_pop')
+    await reset()
+    const genesis = c.chains[0][0]
+    const user = genesis.signerPubkey
+    const payload = JSON.parse(genesis.payloadJson) as { devicePubkey: string; deviceEncryptionPubkey: string }
+
+    let registrationPid = 0
+    let releaseRegistration!: () => void
+    const appendMayStart = new Promise<void>(resolve => { releaseRegistration = resolve })
+    // The registration's own order: the user's row, then the device's keys.
+    const registration = db.transaction(async (tx) => {
+      const [{ pid }] = await tx.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`)
+      registrationPid = pid
+      await tx.select({ pubkey: users.pubkey }).from(users).where(eq(users.pubkey, user)).for('update')
+      releaseRegistration()
+      await waitUntilBlockedBy(tx, pid)
+      await claimDeviceKeys(tx, user, [
+        { key: payload.devicePubkey, kind: 'signing' },
+        { key: payload.deviceEncryptionPubkey, kind: 'encryption' },
+      ])
+    })
+    await appendMayStart
+    const append = keys.appendSigchainLink(user, body(genesis))
+
+    const [registered, appended] = await Promise.allSettled([registration, append])
+    expect(registrationPid).toBeGreaterThan(0)
+    expect(registered.status === 'rejected' ? String(registered.reason) : 'ok').toBe('ok')
+    expect(appended.status === 'rejected' ? String(appended.reason) : 'ok').toBe('ok')
+    expect((await keys.getSigchain(user)).map(l => l.hash)).toEqual([genesis.entryHash])
+  })
+})
+
+/**
+ * Resolve once some other backend is waiting on a lock `pid` holds. Asked on the
+ * holder's own connection (`tx`): it is the one connection guaranteed free to ask.
+ */
+async function waitUntilBlockedBy(tx: Pick<typeof db, 'execute'>, pid: number): Promise<void> {
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline) {
+    const rows = await tx.execute(sql`SELECT 1 FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid)) LIMIT 1`)
+    if (rows.length > 0) return
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  throw new Error(`nothing ever waited on backend ${pid}: the append ran past the row the registration holds`)
+}
 
 /** A random device: Ed25519 seed, X25519 and X-Wing public keys. */
 function randomDevice(): { seed: Uint8Array; pubkey: string; x25519: string; kem: string } {
