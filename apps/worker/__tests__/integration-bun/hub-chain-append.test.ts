@@ -35,6 +35,7 @@ import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainConflictError, HubChainRejectedError, HubChainService } from '../../services/hub-chain'
 import { IdentityService } from '../../services/identity'
 import { readersFor } from '../../lib/readers'
+import { hpkeRecipientPubkey } from '../../lib/hpke-recipient'
 import { shapeOpen, shapeSeal } from '@llamenos/crypto/ffi'
 import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
@@ -393,7 +394,7 @@ describe('hub chain: a grant made before the grantee registered (#3133)', () => 
     const { id, founder, head } = await hubGranting(grantee.pubkey, 'role-hub-admin')
     await redeem(id, founder, head, grantee.pubkey, ['role-hub-admin'])
     const secret = randomBytes(32)
-    const x25519Pubkey = bytesToHex(x25519.getPublicKey(secret))
+    const x25519Pubkey = hpkeRecipientPubkey(bytesToHex(x25519.getPublicKey(secret)))!
     await db.insert(devices).values({ pubkey: grantee.pubkey, platform: 'desktop', x25519Pubkey })
     // Content sealed after their admission, to the hub's admin readers.
     const readers = await readersFor(db, id, 'admin')
