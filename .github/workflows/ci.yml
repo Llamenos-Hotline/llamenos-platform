@@ -45,9 +45,11 @@ on:
   # -specific of its own.
   merge_group:
     types: [checks_requested]
-  # A manual full-CI run — an operator invoking this expects every job to run
-  # (no PR/merge_group context to specialize `changes`' and `lint`'s `HEAD^`
-  # fallback with, but otherwise unchanged). No inputs: the one input this
+  # A manual run — also the only way to run the suites gated on
+  # `merge_group || workflow_dispatch` before arming a PR. `changes` and `lint`
+  # judge the branch against its merge-base with the default branch, not
+  # `HEAD^` (#3052), so a multi-commit branch is not narrowed to its last
+  # commit; dispatched on the default branch itself, `changes` runs everything. No inputs: the one input this
   # trigger used to carry (`pr_number`, for a manual `fleet/review` re-run)
   # moved with that job to `fleet-review.yml`, which has its own
   # `workflow_dispatch` trigger now.
@@ -215,6 +217,7 @@ jobs:
           PR_HEAD_REF: ${{ github.head_ref }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           # Diff against the PR's actual base, not HEAD^ — HEAD^ only agrees
           # with the base by coincidence on `pull_request` (today's merge-ref
@@ -274,6 +277,41 @@ jobs:
               # fetch error rather than fail it loudly. Over-running costs
               # minutes; under-running costs a regression nobody sees.
               FALLBACK_ALL=true
+              FALLBACK_TITLE="Queue target unresolved"
+              FALLBACK_REASON="Could not resolve the merge queue's target branch (${TARGET_REF:-<empty>}); treating every file in the group's tree as changed so no suite is filtered away."
+            fi
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            # NOT `HEAD^` (#3052). A dispatch carries no base, and the branch
+            # head is checked out as-is, so `HEAD^` is only the LAST commit's
+            # parent: dispatching on a multi-commit PR branch — the only way
+            # to run the suites gated on `merge_group || workflow_dispatch`
+            # (android-e2e, desktop-e2e, backend-bdd, backend-integration)
+            # before arming — judged every platform touched by an EARLIER
+            # commit unchanged, skipped its suite, and still went green.
+            #
+            # The base is the merge-base of HEAD with the default branch: the
+            # fork point, so the branch's own commits are the change under
+            # test, exactly as base.sha + the PR is on pull_request (the same
+            # base `migration-drift` judges, scripts/ci/migration-base.ts,
+            # #3023). The checkout above is full-depth, so the merge-base is
+            # computable once the default branch tip is fetched.
+            #
+            # No usable base — the fetch failed, the branches share no
+            # history, or HEAD already IS the merge-base (a dispatch on the
+            # default branch itself, where the diff would be empty and every
+            # suite would be filtered away) — means "run everything": a manual
+            # full-CI run is what an operator invoking this expects, and it
+            # must never narrow itself by accident.
+            HEAD="$(git rev-parse HEAD)"
+            BASE=""
+            if [[ -n "$DEFAULT_BRANCH" ]] && \
+               git fetch --no-tags --quiet origin "+refs/heads/${DEFAULT_BRANCH}:refs/ci/default-branch"; then
+              BASE="$(git merge-base HEAD refs/ci/default-branch 2>/dev/null || true)"
+            fi
+            if [[ -z "$BASE" || "$BASE" == "$HEAD" ]]; then
+              FALLBACK_ALL=true
+              FALLBACK_REASON="Dispatched on ${DEFAULT_BRANCH:-<unknown default branch>} itself, or its fork point could not be resolved; treating every file in the tree as changed so no suite is filtered away."
+              FALLBACK_TITLE="Dispatch base unresolved"
             fi
           else
             BASE="${{ github.event.before }}"
@@ -281,8 +319,8 @@ jobs:
           fi
 
           # Fall back to a single-commit diff if before/base is unavailable
-          # (e.g. force-push, first commit on a branch, or workflow_dispatch
-          # with no PR/push context at all).
+          # (e.g. force-push or first commit on a branch). workflow_dispatch
+          # never reaches this: it resolved a base above or set FALLBACK_ALL.
           if [[ "$FALLBACK_ALL" == "false" ]] \
              && { [[ -z "$BASE" ]] || ! git cat-file -e "$BASE" 2>/dev/null; }; then
             BASE="HEAD^"
@@ -309,7 +347,7 @@ jobs:
           fi
 
           if [[ "$FALLBACK_ALL" == "true" ]]; then
-            echo "::warning title=Queue target unresolved::Could not resolve the merge queue's target branch (${TARGET_REF:-<empty>}); treating every file in the group's tree as changed so no suite is filtered away."
+            echo "::warning title=${FALLBACK_TITLE}::${FALLBACK_REASON}"
             RANGE="every file in ${HEAD}"
             # The group head's own tree, not `git ls-files` (the index of
             # whatever happens to be checked out).
@@ -3453,6 +3491,8 @@ jobs:
 
       - name: Determine changed files
         id: changed
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
             BASE="${{ github.event.pull_request.base.sha }}"
@@ -3465,13 +3505,26 @@ jobs:
             # check that never reports on merge_group blocks the queue.
             BASE="${{ github.event.merge_group.base_sha }}"
             HEAD="${{ github.event.merge_group.head_sha }}"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            # The branch's own commits, not just the last one (#3052; see the
+            # `changes` job's "Detect changes" step). On the default branch
+            # itself the merge-base is HEAD and the diff would be empty, so
+            # that case keeps the single-commit fallback below.
+            BASE=""
+            if [[ -n "$DEFAULT_BRANCH" ]] && \
+               git fetch --no-tags --quiet origin "+refs/heads/${DEFAULT_BRANCH}:refs/ci/default-branch"; then
+              BASE="$(git merge-base HEAD refs/ci/default-branch 2>/dev/null || true)"
+              [[ "$BASE" == "$(git rev-parse HEAD)" ]] && BASE=""
+            fi
+            HEAD="HEAD"
           else
             BASE="${{ github.event.before }}"
             HEAD="${{ github.event.after }}"
           fi
 
           # Fall back to a single-commit diff if before/base is unavailable
-          # (e.g. force-push, or first commit on a branch).
+          # (e.g. force-push, first commit on a branch, or a dispatch on the
+          # default branch itself).
           if [[ -z "$BASE" ]] || ! git cat-file -e "$BASE" 2>/dev/null; then
             BASE="HEAD^"
           fi
