@@ -17,6 +17,7 @@ mod account;
 #[cfg(feature = "linphone")]
 mod core;
 mod events;
+mod offer;
 mod register;
 #[cfg(feature = "e2e")]
 mod stats;
@@ -24,6 +25,7 @@ mod stats;
 #[cfg(feature = "linphone")]
 pub use crate::core::{EventSink, VoiceCommand, VoiceConfig, VoiceCore, VoiceHandle};
 pub use crate::events::*;
+pub use crate::offer::answerable_dtls_offer;
 pub use crate::register::{
     IceServer, SipRegistrationParams, APP_CALL_ID_HEADER, REGISTRATION_MAX_EXPIRY_SECONDS,
 };

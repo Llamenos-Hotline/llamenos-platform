@@ -19,6 +19,7 @@ use llamenos_voice_sys::ffi;
 
 use crate::account::{apply_registration, cstr_opt};
 use crate::events::*;
+use crate::offer::answerable_dtls_offer;
 use crate::register::{SipRegistrationParams, APP_CALL_ID_HEADER};
 use crate::VoiceError;
 
@@ -624,6 +625,26 @@ unsafe fn dispatch(core: *mut ffi::LinphoneCore, cmd: VoiceCommand) {
         VoiceCommand::UnregisterAll => unregister_all(core),
         VoiceCommand::Answer(id) => match call_ptr(&id) {
             Some(call) => {
+                // Refuse, before any 200 OK exists, an offer liblinphone would
+                // answer with no fingerprint (#3181). A 488 tells the PBX why;
+                // the DTLS deadline is only the backstop behind this.
+                if let Err(why) = answerable_dtls_offer(
+                    remote_media_attribute(call, "setup").as_deref(),
+                    remote_media_attribute(call, "fingerprint").as_deref(),
+                ) {
+                    ffi::linphone_call_decline(
+                        call,
+                        ffi::LinphoneReason::LinphoneReasonNotAcceptable,
+                    );
+                    if set_slot_state(&id, CallState::Error) {
+                        emit(VoiceEvent::Call(call_event(
+                            &id,
+                            CallState::Error,
+                            Some(why),
+                        )));
+                    }
+                    return;
+                }
                 let params = ffi::linphone_core_create_call_params(core, call);
                 // The core-level mandatory DTLS applies; restating it on the
                 // answer's params means no per-call default can weaken it.
@@ -1022,6 +1043,28 @@ unsafe extern "C" fn on_call_state_changed(
         return;
     }
     emit(VoiceEvent::Call(call_event(&id, mapped, reason)));
+}
+
+/// One attribute of the remote offer's audio stream, falling back to the
+/// session level the way liblinphone's own SDP parser does (stream overrides
+/// session). liblinphone exposes every parsed media attribute here.
+unsafe fn remote_media_attribute(call: *mut ffi::LinphoneCall, name: &str) -> Option<String> {
+    let remote = ffi::linphone_call_get_remote_params(call);
+    if remote.is_null() {
+        return None;
+    }
+    let name = CString::new(name).ok()?;
+    cstr_opt(ffi::linphone_call_params_get_custom_sdp_media_attribute(
+        remote,
+        ffi::LinphoneStreamType::LinphoneStreamTypeAudio,
+        name.as_ptr(),
+    ))
+    .or_else(|| {
+        cstr_opt(ffi::linphone_call_params_get_custom_sdp_attribute(
+            remote,
+            name.as_ptr(),
+        ))
+    })
 }
 
 /// The harness's test call becomes a tracked slot once it has a Call-ID.
