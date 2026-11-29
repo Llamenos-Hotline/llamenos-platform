@@ -10,7 +10,7 @@ import type { Role } from '@shared/permissions'
 import { incCounter } from '../../routes/metrics'
 import { publishEvent } from '../../lib/ws-events'
 import { dispatchVoipPushFromService } from '../../lib/voip-push'
-import { listReachableVolunteerEndpoints, volunteerSipUsername } from '../../telephony/registrar'
+import { listReachableVolunteerEndpoints, volunteerRingEndpoint, volunteerSipUsername } from '../../telephony/registrar'
 import { KIND_CALL_RING } from '@shared/event-kinds'
 import { getCircuitBreaker, resetAllCircuitBreakers } from '../../lib/circuit-breaker'
 import { AllDialsFailedError } from '../../telephony/adapter'
@@ -1014,7 +1014,7 @@ describe('startParallelRinging — in-app legs', () => {
 
   const ringArgs = () => mockAdapter.ringVolunteers.mock.calls[0][0] as {
     volunteers: Array<{ phone: string; callToken: string }>
-    appTargets?: Array<{ sipAor: string; callToken: string }>
+    appTargets?: Array<{ sipEndpoint: string; callToken: string }>
     pushRef?: string
   }
 
@@ -1047,7 +1047,7 @@ describe('startParallelRinging — in-app legs', () => {
     expect(args.volunteers).toEqual([{ phone: '+15550001111', callToken: 'token-phone' }])
     // A distinct token per leg: /user-answer resolves the token to decide,
     // atomically, which of this volunteer's two legs won.
-    expect(args.appTargets).toEqual([{ sipAor: AOR, callToken: 'token-app' }])
+    expect(args.appTargets).toEqual([{ sipEndpoint: volunteerRingEndpoint(AOR), callToken: 'token-app' }])
     expect(services.calls.createCallToken).toHaveBeenCalledTimes(2)
   })
 
@@ -1082,7 +1082,7 @@ describe('startParallelRinging — in-app legs', () => {
     expect(result).toEqual({ ringing: true, volunteersNotified: 1 })
     const args = ringArgs()
     expect(args.volunteers).toEqual([])
-    expect(args.appTargets).toEqual([{ sipAor: AOR, callToken: expect.any(String) }])
+    expect(args.appTargets).toEqual([{ sipEndpoint: volunteerRingEndpoint(AOR), callToken: expect.any(String) }])
   })
 
   it('does not dial a volunteer the PBX has no reachable registration for', async () => {

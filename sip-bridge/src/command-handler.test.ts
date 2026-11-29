@@ -576,7 +576,7 @@ describe('CommandHandler', () => {
         parentCallSid: CALLER,
         callerNumber: '+15557770001',
         volunteers: [{ pubkey: 'tok-phone', phone: '+15550200' }],
-        appTargets: [{ callToken: 'tok-app', sipAor: 'vol_0123456789abcdef' }],
+        appTargets: [{ callToken: 'tok-app', sipEndpoint: 'vol_0123456789abcdef_ring' }],
       })
 
       // Two parallel legs for one volunteer: the phone through the trunk, and
@@ -586,7 +586,7 @@ describe('CommandHandler', () => {
       expect(pbx.of('originate')).toEqual([
         [{ endpoint: 'PJSIP/+15550200@trunk', callerId: '+15557770001', timeout: 30, appArgs: `dialed,${CALLER},tok-phone` }],
         [{
-          endpoint: 'PJSIP/vol_0123456789abcdef',
+          endpoint: 'PJSIP/vol_0123456789abcdef_ring',
           callerId: 'Llamenos',
           timeout: 30,
           appArgs: `dialed,${CALLER},tok-app`,
@@ -602,7 +602,7 @@ describe('CommandHandler', () => {
         parentCallSid: CALLER,
         callerNumber: '+15557770001',
         volunteers: [{ pubkey: 'tok-phone', phone: '+15550200' }],
-        appTargets: [{ callToken: 'tok-app', sipAor: 'vol_0123456789abcdef' }],
+        appTargets: [{ callToken: 'tok-app', sipEndpoint: 'vol_0123456789abcdef_ring' }],
         pushRef: '3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6',
       })
 
@@ -629,13 +629,13 @@ describe('CommandHandler', () => {
         parentCallSid: CALLER,
         callerNumber: '+15557770001',
         volunteers: [{ pubkey: 'tok-phone', phone: '+15550200' }],
-        appTargets: [{ callToken: 'tok-app', sipAor: 'vol_0123456789abcdef' }],
+        appTargets: [{ callToken: 'tok-app', sipEndpoint: 'vol_0123456789abcdef_ring' }],
       })
 
       // The phone leg still rings, and the refusal is reported, not swallowed.
       expect(legs).toEqual(['leg-ok-1'])
       expect(logged.mock.calls.map((args) => args.join(' ')).join('\n')).toContain(
-        'Failed to ring in-app volunteer endpoint (PJSIP/vol_0123456789abcdef)'
+        'Failed to ring in-app volunteer endpoint (PJSIP/vol_0123456789abcdef_ring)'
       )
       logged.mockRestore()
     })
@@ -646,7 +646,7 @@ describe('CommandHandler', () => {
         parentCallSid: CALLER,
         callerNumber: '+1',
         volunteers: [{ pubkey: 'tok-phone', phone: '+15550200' }],
-        appTargets: [{ callToken: 'tok-app', sipAor: 'vol_0123456789abcdef' }],
+        appTargets: [{ callToken: 'tok-app', sipEndpoint: 'vol_0123456789abcdef_ring' }],
       })
       handler.cancelRinging([phone, app], phone)
       await vi.advanceTimersByTimeAsync(0)

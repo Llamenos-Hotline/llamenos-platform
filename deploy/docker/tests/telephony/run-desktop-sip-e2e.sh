@@ -62,12 +62,9 @@ export E2E_WORKER_BRIDGE_URL=http://sip-bridge:3000
 export E2E_EVIDENCE_DIR="$EVIDENCE_DIR"
 export TEST_HUB_URL="http://127.0.0.1:$PORT"
 export SIP_REGISTRAR_SECRET="${SIP_REGISTRAR_SECRET:-registrar-desktop-$(openssl rand -hex 16)}"
-# The client reaches the relay on loopback; the relay's own address is set
-# once the stack's network exists (below).
-export TURN_HOST=127.0.0.1
-export TURN_LISTENING_IP=127.0.0.1
+# The relay's addresses (TURN_HOST and the rest) are set once the stack's
+# network exists (below).
 export TURN_SECRET="${TURN_SECRET:-$(openssl rand -hex 32)}"
-export TURN_REALM=127.0.0.1
 export ARI_PASSWORD="${ARI_PASSWORD:-ari-$(openssl rand -hex 8)}"
 export BRIDGE_SECRET="${BRIDGE_SECRET:-$(openssl rand -hex 32)}"
 export HMAC_SECRET="$(openssl rand -hex 32)"
@@ -119,16 +116,29 @@ mkdir -p "$EVIDENCE_DIR"
 docker volume rm -f \
   "${PROJECT}_asterisk-db" "${PROJECT}_asterisk-keys" "${PROJECT}_kamailio-keys" "${PROJECT}_sip-tls-anchor" \
   "${PROJECT}_pgdata" "${PROJECT}_rustfsdata" >/dev/null 2>&1 || true
-"${COMPOSE[@]}" up -d --build --wait app asterisk kamailio sip-carrier sip-bridge
+# Created, not started, so the stack's network exists before the relay's
+# address is chosen from it.
+"${COMPOSE[@]}" up --no-start --build app asterisk kamailio sip-carrier sip-bridge
 
-# The relay: listening on loopback (where the client reaches it), relaying from
-# this stack's bridge gateway (an address the host owns and Asterisk can
-# answer), with Asterisk's container address as the one permitted peer — the
-# shipped peer ACL otherwise denies every private range, as it should.
+# The relay listens AND relays on this stack's bridge gateway: an address the
+# host owns, that Asterisk can answer, and that the client gathers a host
+# candidate for. It used to listen on loopback. liblinphone gathers a
+# loopback candidate only when the call's remote is itself on loopback. That
+# held for the client-placed echo call (Request-URI @127.0.0.1), but not for
+# the PBX's INVITE (remote media on the bridge). There the allocate response
+# arrived on an interface with no candidate. mediastreamer dropped it
+# ("Received allocate response through an unknown local interface"), and the
+# call had no relay candidate at all (#3181). A deployed relay is routable,
+# so this was the harness's topology, not the product. Asterisk's container
+# address is the one permitted peer; the shipped peer ACL otherwise denies
+# every private range, as it should.
 NETWORK="$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' "$E2E_ASTERISK_CONTAINER")"
-export TURN_RELAY_IP="$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' "$NETWORK")"
+GATEWAY="$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' "$NETWORK")"
+export TURN_HOST="$GATEWAY" TURN_LISTENING_IP="$GATEWAY" TURN_RELAY_IP="$GATEWAY" TURN_REALM="$GATEWAY"
+# The app is recreated with the relay's address in the iceServers it issues.
+"${COMPOSE[@]}" up -d --wait app asterisk kamailio sip-carrier sip-bridge
 export TURN_MEDIA_PEER_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$E2E_ASTERISK_CONTAINER")"
-echo "relay ip $TURN_RELAY_IP → permitted peer (Asterisk) $TURN_MEDIA_PEER_IP"
+echo "relay $TURN_RELAY_IP (listening and relaying) → permitted peer (Asterisk) $TURN_MEDIA_PEER_IP"
 "${COMPOSE[@]}" up -d --wait coturn
 
 status=0
