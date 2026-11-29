@@ -23,7 +23,7 @@ Feature: Event Management
     Given no events have been created
     When I navigate to the "Events" page
     Then the empty state card should be visible
-    And I should see "Nothing here yet"
+    And I should see "No events yet"
 
   Scenario: Events page lists existing events with status and date
     Given events exist

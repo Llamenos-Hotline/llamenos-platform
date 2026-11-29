@@ -81,12 +81,25 @@ Feature: Channel Configuration
     Then the channel config response status is 200
     And the response has a "connected" boolean field
 
+  # A channel object in the PATCH replaces the stored one whole, so it carries `enabled`:
+  # an SMS config without it is not a channel config, and is refused rather than stored
+  # as a channel that silently drops out of enabledChannels.
   Scenario: Set auto-response messages
     When I PATCH "/settings/messaging" with:
       | field                        | value                           |
+      | sms.enabled                  | true                            |
       | sms.autoResponse             | Thanks for contacting us        |
       | sms.afterHoursResponse       | We are currently closed         |
     Then the channel config response status is 200
+    And the response "sms.autoResponse" is "Thanks for contacting us"
+    And the response "sms.afterHoursResponse" is "We are currently closed"
+    And the response "enabledChannels" includes "sms"
+
+  Scenario: An SMS channel config without its enabled flag is refused
+    When I PATCH "/settings/messaging" with:
+      | field                        | value                           |
+      | sms.autoResponse             | Thanks for contacting us        |
+    Then the channel config response status is 400
 
   Scenario: Get A2P registration status
     When I GET "/provider-setup/a2p/status"

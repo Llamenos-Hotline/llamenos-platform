@@ -1277,7 +1277,9 @@
         "failed": "Failed",
         "notSubmitted": "Not submitted",
         "pending": "Pending review",
-        "skipped": "Skipped"
+        "skipped": "Skipped",
+        "rejected": "거부됨",
+        "suspended": "정지됨"
       },
       "statusFailed": "Registration Failed",
       "statusNotSubmitted": "Not Registered",
@@ -4639,7 +4641,8 @@
     "noActivity": "기록된 활동이 없습니다",
     "noChannels": "No messaging",
     "noShifts": "배정된 교대가 없습니다",
-    "selectChannels": "Select channels"
+    "selectChannels": "Select channels",
+    "channelTelegram": "Telegram"
   },
   "users": {
     "active": "활성",
@@ -4817,5 +4820,8 @@
     "push": "핫라인에 확인이 필요한 활동이 있습니다.",
     "signalAlert": "핫라인 알림 — {{category}}: {{state}}. 자세한 내용은 앱을 여세요.",
     "title": "진행 중인 사건"
-  }
+  },
+  "_same_as_en": [
+    "userProfile.channelTelegram"
+  ]
 }

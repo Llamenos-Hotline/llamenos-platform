@@ -1277,7 +1277,9 @@
         "failed": "Failed",
         "notSubmitted": "Not submitted",
         "pending": "Pending review",
-        "skipped": "Skipped"
+        "skipped": "Skipped",
+        "rejected": "Abgelehnt",
+        "suspended": "Ausgesetzt"
       },
       "statusFailed": "Registration Failed",
       "statusNotSubmitted": "Not Registered",
@@ -4639,7 +4641,8 @@
     "noActivity": "Keine Aktivität aufgezeichnet",
     "noChannels": "No messaging",
     "noShifts": "Keine Schichten zugewiesen",
-    "selectChannels": "Select channels"
+    "selectChannels": "Select channels",
+    "channelTelegram": "Telegram"
   },
   "users": {
     "active": "Aktiv",
@@ -4817,5 +4820,8 @@
     "push": "Auf Ihrer Hotline gibt es Aktivität, die Sie sich ansehen sollten.",
     "signalAlert": "Hotline-Warnung — {{category}}: {{state}}. Details finden Sie in der App.",
     "title": "Aktive Vorfälle"
-  }
+  },
+  "_same_as_en": [
+    "userProfile.channelTelegram"
+  ]
 }

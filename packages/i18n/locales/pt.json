@@ -1277,7 +1277,9 @@
         "failed": "Failed",
         "notSubmitted": "Not submitted",
         "pending": "Pending review",
-        "skipped": "Skipped"
+        "skipped": "Skipped",
+        "rejected": "Rejeitado",
+        "suspended": "Suspenso"
       },
       "statusFailed": "Registration Failed",
       "statusNotSubmitted": "Not Registered",
@@ -4639,7 +4641,8 @@
     "noActivity": "Nenhuma atividade registrada",
     "noChannels": "No messaging",
     "noShifts": "Sem turnos atribuídos",
-    "selectChannels": "Select channels"
+    "selectChannels": "Select channels",
+    "channelTelegram": "Telegram"
   },
   "users": {
     "active": "Ativo",
@@ -4817,5 +4820,8 @@
     "push": "Há atividade na sua linha que precisa de atenção.",
     "signalAlert": "Alerta da linha — {{category}}: {{state}}. Abra o aplicativo para ver os detalhes.",
     "title": "Incidentes ativos"
-  }
+  },
+  "_same_as_en": [
+    "userProfile.channelTelegram"
+  ]
 }

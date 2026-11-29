@@ -1277,7 +1277,9 @@
         "failed": "Failed",
         "notSubmitted": "Not submitted",
         "pending": "Pending review",
-        "skipped": "Skipped"
+        "skipped": "Skipped",
+        "rejected": "Отклонено",
+        "suspended": "Приостановлено"
       },
       "statusFailed": "Registration Failed",
       "statusNotSubmitted": "Not Registered",
@@ -4639,7 +4641,8 @@
     "noActivity": "Нет записанной активности",
     "noChannels": "No messaging",
     "noShifts": "Нет назначенных смен",
-    "selectChannels": "Select channels"
+    "selectChannels": "Select channels",
+    "channelTelegram": "Telegram"
   },
   "users": {
     "active": "Активен",
@@ -4817,5 +4820,8 @@
     "push": "На вашей горячей линии есть активность, на которую стоит взглянуть.",
     "signalAlert": "Оповещение горячей линии — {{category}}: {{state}}. Подробности в приложении.",
     "title": "Активные инциденты"
-  }
+  },
+  "_same_as_en": [
+    "userProfile.channelTelegram"
+  ]
 }
