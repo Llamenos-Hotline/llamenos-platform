@@ -14,9 +14,10 @@ renders decrypted data was unprotected by default.
 
 | Client | Control | Strength |
 |--------|---------|----------|
-| Android | `FLAG_SECURE` on `MainActivity`'s window for the activity's lifetime; `setRecentsScreenshotEnabled(false)` on API 33+; every other `Activity` is `Theme.NoDisplay` (renders nothing) | Blocks screenshots, recording, casting and the Recents thumbnail |
+| Android | `CaptureProtection.apply(this)` in `onCreate` of every declared `Activity` (`MainActivity`, `CallNotificationTapActivity`, `DeepLinkActivity`): `FLAG_SECURE` for the activity's lifetime, plus `setRecentsScreenshotEnabled(false)` on API 33+. A framework `AlertDialog` owns its own window and is passed to `CaptureProtection.apply(window)` explicitly | Blocks screenshots, recording, casting and the Recents thumbnail |
 | iOS | Cannot block capture. While `UIScreen.isCaptured` the whole UI is covered by an overlay; the app-switcher overlay stays; `userDidTakeScreenshotNotification` is recorded as a warning | Blanks content during recording/mirroring/AirPlay. A screenshot is taken before the notification fires, so it is **not** a control |
-| Desktop (Windows, macOS) | `contentProtected: true` on every window in `tauri.conf.json`, re-asserted at startup by `capture_protection::protect_all_windows` | OS excludes the window from capture |
+| Desktop (Windows) | `contentProtected: true` on every window in `tauri.conf.json`, re-asserted at startup by `capture_protection::protect_all_windows` (`SetWindowDisplayAffinity`) | Windows 10 2004+ excludes the window from capture; older builds capture it as a black box |
+| Desktop (macOS) | Same flag (`NSWindow.sharingType = .none`) | **Not reliable on macOS 15.4+** — see below |
 | Desktop (Linux) | None available | See below |
 
 ## Known gap: Linux desktop
@@ -36,19 +37,45 @@ Linux volunteer's machine (malware, a compromised compositor, a shared
 screen) can read note content while it is displayed. Volunteers on Linux are
 told not to use the app while anyone can see or record their screen.
 
+## Known gap: macOS 15.4+ desktop
+
+Developer reports (Apple Developer Forums thread 792152) say that on macOS
+15.4 and later a window with `sharingType = .none` is still captured by
+ScreenCaptureKit, the API QuickTime, Zoom and most current recorders use;
+only the legacy `CGWindowListCreateImage` path still honours it. Apple has
+not documented the change. The desktop client currently reports capture
+protection as enforced on every macOS version, so a macOS user sees no
+notice. macOS is not in the first user-testing wave; this needs a decision
+(and a test against a real ScreenCaptureKit recorder) before it is.
+
 ## Guards
 
-* Android: an instrumented test asserts `FLAG_SECURE` on `MainActivity`'s window
-  on a non-PIN screen, and a unit test fails if an `Activity` is declared in the
-  manifest that is neither protected nor `Theme.NoDisplay`.
-* iOS: a unit test drives the captured state and asserts the overlay appears.
+* Android: `CaptureProtectionGuardTest` (JVM) fails if a declared `Activity`
+  does not call `CaptureProtection.apply(this)`, if an `Activity` subclass is
+  undeclared, or if anything else touches or clears `FLAG_SECURE`;
+  `CaptureProtectionTest` (Robolectric) reads `FLAG_SECURE` back off a real
+  activity and dialog window after `apply`; the instrumented
+  `PINScreenFlagSecureTest` reads it off `MainActivity`'s window on a non-PIN
+  screen.
+* iOS: `ScreenCaptureMonitorTests` drive the captured state and assert the
+  shield appears and lifts.
 * Desktop: `capture_protection.rs` tests fail if any configured window lacks
-  `contentProtected` or any source builds a window without
-  `content_protected(true)`; a vitest asserts the Linux notice.
+  `contentProtected`, any source builds a window without
+  `content_protected(true)`, or Linux reports protection as enforced; a
+  vitest asserts the Linux notice renders, cannot be dismissed, is mounted at
+  the root, and that its text meets WCAG AA contrast (4.5:1) in both themes.
+
+The runtime re-assertion in `lib.rs` (`protect_all_windows`) has no test of its
+own; removing it leaves every suite green, because the config flag already
+covers the one declared window.
 
 ## Accessibility
 
 `FLAG_SECURE` and content protection do not affect TalkBack, VoiceOver or
-Narrator. The iOS capture overlay carries an accessible label saying why content
+Narrator, which read the accessibility tree rather than pixels. Not yet
+verified: Windows Magnifier and macOS Zoom on a content-protected window — both
+are pixel-based, so they need a check on real hardware before a low-vision
+tester relies on them. The Linux notice is a `role="alert"` region, so screen
+readers announce it. The iOS capture overlay carries an accessible label saying why content
 is hidden and is not raised for VoiceOver or Switch Control, which are not
 screen capture.
