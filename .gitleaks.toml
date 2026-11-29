@@ -208,7 +208,9 @@ regexes = ['''^[a-z0-9]+(?:[-_][a-z0-9]+)+$''']
 
 # ---------------------------------------------------------------------------
 # Triage of the first run of `typed-key-material-declaration` (#3173), over the
-# working tree AND the full history (gitleaks 8.30.1, `dir` and `git`).
+# working tree AND the full public history (gitleaks 8.30.1, `dir` and `git`;
+# every `origin` ref and tag, 5478 commits). Every hit was test material; none
+# was a live credential.
 #
 # Every entry is AND-scoped: the exact file(s), this one rule, and the exact
 # VALUE (default `regexTarget = "secret"`, anchored `^…$`), or for ciphertext
@@ -219,18 +221,36 @@ regexes = ['''^[a-z0-9]+(?:[-_][a-z0-9]+)+$''']
 #
 # History is included on purpose: files that have since been renamed or
 # deleted still sit in it, and a branch-creating push scans all of it.
+# Readable placeholders (`test-encryption-secret-for-…`) need no entry here;
+# the rule's own kebab/snake exemption above covers them.
 # ---------------------------------------------------------------------------
 
 # The deterministic admin Ed25519 seed every test harness shares ("CI's test
 # admin": tests/helpers.ts ADMIN_SEED -> TEST_ADMIN_PUBKEY, also the default in
 # scripts/test-backend-bdd.sh). It only ever authenticates the throwaway
-# backend a test run starts.
+# backend a test run starts; across all public history it appears in test
+# files, test scripts and this file, and nowhere under deploy/.
 [[allowlists]]
 description = "Shared test-admin seed (tests/helpers.ts ADMIN_SEED), a CI fixture (#3173)"
 targetRules = ["typed-key-material-declaration"]
 condition = "AND"
 paths = ['''^(?:tests/(?:helpers|api-helpers|crypto-helpers|global-setup)\.ts|apps/worker/__tests__/unit/admin-hpke-recipient\.test\.ts|apps/android/app/src/androidTest/java/org/llamenos/hotline/discovery/M1CapabilityProbe\.kt)$''']
 regexes = ['''^f54a5851e9372b87810a8e60cdd2e7cfd80b6e31c7af18188f7db106ceda8be7$''']
+
+# The same CI test admin in its pre-Ed25519 form. `f5450e96…` is the hex of
+# the secp256k1 `ADMIN_NSEC` that tests/helpers.ts used to export (bech32,
+# committed in that test file), copied into iOS `#if DEBUG` XCUITest helpers
+# (AppState.swift, CryptoService.swift; commit 24ad585ba says "same admin key
+# used in desktop tests"). Its pubkey only ever appeared in CI workflows, test
+# and dev scripts and test files, never under deploy/, and secp256k1 identities
+# no longer exist in the protocol. The Mar-2026 security plan/spec that removed
+# it from the iOS sources quote it. A fixture, allowed by path + value.
+[[allowlists]]
+description = "Pre-Ed25519 CI test-admin secp256k1 secret (old tests/helpers.ts ADMIN_NSEC) in iOS DEBUG helpers and the docs that removed it (#3173)"
+targetRules = ["typed-key-material-declaration"]
+condition = "AND"
+paths = ['''^(?:apps/ios/Sources/App/AppState\.swift|apps/ios/Sources/Services/CryptoService\.swift|docs/superpowers/plans/2026-03-21-security-mobile-ios-android\.md|docs/superpowers/specs/2026-03-21-security-mobile-ios-android\.md)$''']
+regexes = ['''^f5450e96b38e7cb7f109fb6e55a2d616fa6bf7e3f1f86594379023bdcf4dd1bb$''']
 
 # RFC 8032 section 7.1 test 1: published in the RFC, secret by nobody.
 [[allowlists]]
@@ -241,12 +261,12 @@ paths = ['''^apps/worker/__tests__/unit/bootstrap-admin\.test\.ts$''']
 regexes = ['''^9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60$''']
 
 # `abcdef0123456789` repeated: a placeholder shared secret / wrong key, which
-# the tests use as an INPUT that must be rejected or must disagree.
+# the Android crypto tests use as an INPUT that must be rejected or disagree.
 [[allowlists]]
-description = "Placeholder abcdef0123456789 x4 shared-secret / wrong-key inputs in crypto interop tests (#3173)"
+description = "Placeholder abcdef0123456789 x4 shared-secret / wrong-key inputs in Android crypto tests (#3173)"
 targetRules = ["typed-key-material-declaration"]
 condition = "AND"
-paths = ['''^(?:packages/crypto/)?tests/interop\.rs$''', '''^apps/android/app/src/androidTest/java/org/llamenos/hotline/(?:e2e/crypto/CryptoInteropTest|steps/crypto/CryptoSteps)\.kt$''']
+paths = ['''^apps/android/app/src/androidTest/java/org/llamenos/hotline/(?:e2e/crypto/CryptoInteropTest|steps/crypto/CryptoSteps)\.kt$''']
 regexes = ['''^abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789$''']
 
 # `a1b2c3d4e5f6…` counting patterns: placeholder HMAC / webhook secrets and
@@ -258,23 +278,8 @@ condition = "AND"
 paths = ['''^(?:apps/worker/__tests__/unit/(?:nostr-auth-state-machine|plivo-sms-adapter|rcs-adapter|telegram-adapter|twilio-sms-adapter|vonage-sms-adapter|whatsapp-adapter)\.test\.ts|src/worker/__tests__/unit/nostr-publisher\.test\.ts|packages/crypto/src/encryption\.rs|apps/ios/Sources/Services/CryptoService\.swift|docs/plans/2026-03-11-epics-306-307-308\.md|docs/superpowers/specs/2026-03-21-ios-polish\.md)$''']
 regexes = ['''^(?:a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2|a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2|a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4)$''']
 
-# REPORTED TO THE OPERATOR (#3173). `f5450e96…` was the admin secret hard-coded
-# in iOS `#if DEBUG` sources (AppState.swift, CryptoService.swift) and used by
-# the XCUITest bootstrap helpers against the CI backend. The sources no longer
-# carry it; it survives in history, in the Mar-2026 security plan/spec that
-# schedules its removal, and in the TestFlight/dSYM exposure those documents
-# describe. History is public, so it is allowed here only so that a full scan
-# stays usable — NOT because it is harmless. Rotating whatever admin pubkey it
-# maps to in any environment that ever trusted it is the operator's call.
-[[allowlists]]
-description = "Legacy iOS XCUITest admin secret, removed from sources, reported to the operator (#3173)"
-targetRules = ["typed-key-material-declaration"]
-condition = "AND"
-paths = ['''^(?:apps/ios/Sources/App/AppState\.swift|apps/ios/Sources/Services/CryptoService\.swift|docs/superpowers/plans/2026-03-21-security-mobile-ios-android\.md|docs/superpowers/specs/2026-03-21-security-mobile-ios-android\.md)$''']
-regexes = ['''^f5450e96b38e7cb7f109fb6e55a2d616fa6bf7e3f1f86594379023bdcf4dd1bb$''']
-
 # iOS CryptoServiceTests (since removed): hex ciphertext / signature vectors
-# from packages/crypto/tests/fixtures/test-vectors.json. They are 70+ hex
+# from packages/crypto/tests/fixtures/test-vectors.json. They are 128-144 hex
 # characters, not 64, so they reach the rule through its base64 branch.
 [[allowlists]]
 description = "iOS test-vector ciphertext/token hex (CryptoServiceTests.swift, test-vectors.json) (#3173)"
@@ -284,40 +289,12 @@ paths = ['''^apps/ios/Tests/CryptoServiceTests\.swift$''']
 regexTarget = "match"
 regexes = ['''^let (?:wrappedKey|adminWrappedKey|tvAuthToken) = "[0-9a-f]{70,}"$''']
 
-# Readable placeholder strings. The base64 branch cannot tell `wrong-secret`
-# English from key material by shape, so each is named here, one file each.
+# A VAPID keypair generated for one unit test (its comment: "generated via
+# web-push generateVAPIDKeys — needed to pass setVapidDetails validation").
+# Across all public history the pair appears in that test file only.
 [[allowlists]]
-description = "Placeholder STRONG_SECRET in dev-route-guard unit test (#3173)"
-targetRules = ["typed-key-material-declaration"]
-condition = "AND"
-paths = ['''^apps/worker/__tests__/unit/dev-route-guard\.test\.ts$''']
-regexes = ['''^e2e-deployed-target-secret-0123456789abcdef$''']
-
-[[allowlists]]
-description = "Placeholder encryption secret in signal-notifier store test (#3173)"
-targetRules = ["typed-key-material-declaration"]
-condition = "AND"
-paths = ['''^signal-notifier/src/store\.test\.ts$''']
-regexes = ['''^test-encryption-secret-for-signal-notifier-store$''']
-
-[[allowlists]]
-description = "Deliberately wrong JWT secret in the auth-facade spec (#3173)"
-targetRules = ["typed-key-material-declaration"]
-condition = "AND"
-paths = ['''^tests/api/auth-facade\.spec\.ts$''']
-regexes = ['''^this-is-the-wrong-jwt-secret-not-matching-server$''']
-
-[[allowlists]]
-description = "VAPID key constant in the push-service unit test (#3173)"
+description = "Test-only VAPID private key in the push-service unit test (#3173)"
 targetRules = ["typed-key-material-declaration"]
 condition = "AND"
 paths = ['''^src/server/services/push\.test\.ts$''']
 regexes = ['''^t-vwcdqE1kB2Tj-VmH5iu4WuqwHKMYBY2_QLhQzwQm8$''']
-
-# Generated i18n constant (name = string-key literal), once committed.
-[[allowlists]]
-description = "Generated I18n.kt constant whose value is the i18n key name itself (#3173)"
-targetRules = ["typed-key-material-declaration"]
-condition = "AND"
-paths = ['''^apps/android/app/src/main/java/org/llamenos/i18n/I18n\.kt$''']
-regexes = ['''^platform_settings_branding_privacy_policy_url$''']
