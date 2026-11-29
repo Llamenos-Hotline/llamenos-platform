@@ -107,3 +107,183 @@ condition = "AND"
 paths = ['''\.swift$''']
 regexTarget = "line"
 regexes = ['''^\n?[ \t]*(?:[\w@()]+[ \t]+)*\w+[ \t]*:[ \t]*(?:CryptoKit\.)?(?:Curve25519|(?:SecureEnclave\.)?P256|P384|P521)\.(?:Signing|KeyAgreement)\.(?:PrivateKey|PublicKey)[ \t]*;?[ \t]*\r?$''']
+
+# ---------------------------------------------------------------------------
+# TYPED declarations holding key material (#3173).
+#
+# The default `generic-api-key` rule wants `<name> <operator> <10+ char token>`.
+# After a type annotation the `:` is taken as the operator and the annotation
+# itself (`String`, `string`) is the "token", which is too short, so the line
+# never matches and the VALUE after the `=` is never looked at. Measured on
+# gitleaks 8.30.1 with 64 random hex characters:
+#
+#     let key = "<hex>"              fires
+#     let key: String = "<hex>"      does NOT fire   (Swift)
+#     val key: String = "<hex>"      does NOT fire   (Kotlin)
+#     const key: string = "<hex>"    does NOT fire   (TypeScript)
+#     let seedHex: String = "<hex>"  does NOT fire   (Swift — `seed` is not in
+#                                                    the default vocabulary)
+#
+# Those are the shapes our Swift, Kotlin and TypeScript are written in, so a
+# real key committed in the house style passed the scan. This rule adds to the
+# defaults (it never replaces one) and looks at the value directly:
+#
+#   * a `let` / `var` / `val` / `const` declaration (`let mut` for Rust);
+#   * an identifier containing key, secret, seed, priv, token or password,
+#     case-insensitively (so `seedHex`, `PRIVATE_KEY`, `apiToken`);
+#   * an optional type annotation of any shape (`: String`, `: string`,
+#     `: Map<String, Int>`) — anything that is not `=` or a quote;
+#   * a quoted VALUE that is either exactly 64 hex characters (32 bytes) or a
+#     base64 / base64url run of 43+ characters (32 bytes without padding), with
+#     up to two `=` of padding.
+#
+# `entropy` keeps a long, low-entropy literal (a repeated character, a long
+# kebab-case identifier) from firing; random hex measures about 4.0 and random
+# base64 about 5, so 3.5 leaves real material well above the line. It applies
+# to the captured VALUE only.
+#
+# It deliberately does not fire on `let keyCount: Int = 64` (no quoted value)
+# or `const keyId: string = "abc"` (value too short): the shape of the value,
+# not the name alone, is what makes a finding.
+#
+# This rule's `id` differs from `generic-api-key`, so the `targetRules`
+# allowlists above and below (the v2 vectors, the CryptoKit type annotations)
+# do not touch it. Fixtures it raises get their own AND-scoped allowlist by
+# path + rule + match, in the section beneath, never a blanket path.
+# ---------------------------------------------------------------------------
+[[rules]]
+id = "typed-key-material-declaration"
+description = "Quoted 32-byte key material (64 hex or 43+ base64) assigned in a let/var/val/const declaration, with or without a type annotation"
+regex = '''(?i)\b(?:let|var|val|const)\s+(?:mut\s+)?[\w$]*(?:key|secret|seed|priv|token|password)[\w$]*\s*(?::[^=\r\n"'`]+)?=\s*["'`]([0-9a-f]{64}|[a-z0-9+/_-]{43,}={0,2})["'`]'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["key", "secret", "seed", "priv", "token", "password"]
+
+# A PUBLIC key is not key material. `pubkey` contains `key`, so every
+# `const validPubkey = "<64 hex>"` would fire; the vocabulary cannot be told to
+# skip it without a lookaround, which the regex engine lacks. This exempts, by
+# MATCH, a declaration whose identifier is `…pubkey` / `…publicKey` /
+# `…public_key` (optionally followed by a `Hex`/`B64`/`Bytes`/`Sha256`/digit
+# suffix) and nothing else: `let adminPrivKey`, `val seedHex` and `const
+# pubSecret` still fire. It is a property of THIS rule only (`rules.allowlists`),
+# so no other rule's findings are touched.
+[[rules.allowlists]]
+description = "Public-key identifiers (`…pubkey`, `…publicKey`) hold public material, not secrets (#3173)"
+regexTarget = "match"
+regexes = ['''(?i)^(?:let|var|val|const)\s+(?:mut\s+)?[\w$]*?pub(?:lic)?_?key(?:_?(?:hex|b64|base64|bytes|sha256|\d+))*\s*[:=]''']
+
+# ---------------------------------------------------------------------------
+# Triage of the first run of `typed-key-material-declaration` (#3173), over the
+# working tree AND the full history (gitleaks 8.30.1, `dir` and `git`).
+#
+# Every entry is AND-scoped: the exact file(s), this one rule, and the exact
+# VALUE (default `regexTarget = "secret"`, anchored `^…$`), or for ciphertext
+# vectors the whole declaration. A different value in the same file, the same
+# value in another file, any other rule and every other path still fire. There
+# is no `tests/**` allowance, and none of this lives in `.gitleaksignore`,
+# whose fingerprints do not survive the merge queue's squash (see above).
+#
+# History is included on purpose: files that have since been renamed or
+# deleted still sit in it, and a branch-creating push scans all of it.
+# ---------------------------------------------------------------------------
+
+# The deterministic admin Ed25519 seed every test harness shares ("CI's test
+# admin": tests/helpers.ts ADMIN_SEED -> TEST_ADMIN_PUBKEY, also the default in
+# scripts/test-backend-bdd.sh). It only ever authenticates the throwaway
+# backend a test run starts.
+[[allowlists]]
+description = "Shared test-admin seed (tests/helpers.ts ADMIN_SEED), a CI fixture (#3173)"
+targetRules = ["typed-key-material-declaration"]
+condition = "AND"
+paths = ['''^(?:tests/(?:helpers|api-helpers|crypto-helpers|global-setup)\.ts|apps/worker/__tests__/unit/admin-hpke-recipient\.test\.ts|apps/android/app/src/androidTest/java/org/llamenos/hotline/discovery/M1CapabilityProbe\.kt)$''']
+regexes = ['''^f54a5851e9372b87810a8e60cdd2e7cfd80b6e31c7af18188f7db106ceda8be7$''']
+
+# RFC 8032 section 7.1 test 1: published in the RFC, secret by nobody.
+[[allowlists]]
+description = "RFC 8032 section 7.1 test 1 seed, a published test vector (#3173)"
+targetRules = ["typed-key-material-declaration"]
+condition = "AND"
+paths = ['''^apps/worker/__tests__/unit/bootstrap-admin\.test\.ts$''']
+regexes = ['''^9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60$''']
+
+# `abcdef0123456789` repeated: a placeholder shared secret / wrong key, which
+# the tests use as an INPUT that must be rejected or must disagree.
+[[allowlists]]
+description = "Placeholder abcdef0123456789 x4 shared-secret / wrong-key inputs in crypto interop tests (#3173)"
+targetRules = ["typed-key-material-declaration"]
+condition = "AND"
+paths = ['''^(?:packages/crypto/)?tests/interop\.rs$''', '''^apps/android/app/src/androidTest/java/org/llamenos/hotline/(?:e2e/crypto/CryptoInteropTest|steps/crypto/CryptoSteps)\.kt$''']
+regexes = ['''^abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789$''']
+
+# `a1b2c3d4e5f6…` counting patterns: placeholder HMAC / webhook secrets and
+# fixture seeds, plainly not random.
+[[allowlists]]
+description = "Placeholder a1b2c3d4e5f6 counting-pattern secrets in tests, docs and a Rust unit test (#3173)"
+targetRules = ["typed-key-material-declaration"]
+condition = "AND"
+paths = ['''^(?:apps/worker/__tests__/unit/(?:nostr-auth-state-machine|plivo-sms-adapter|rcs-adapter|telegram-adapter|twilio-sms-adapter|vonage-sms-adapter|whatsapp-adapter)\.test\.ts|src/worker/__tests__/unit/nostr-publisher\.test\.ts|packages/crypto/src/encryption\.rs|apps/ios/Sources/Services/CryptoService\.swift|docs/plans/2026-03-11-epics-306-307-308\.md|docs/superpowers/specs/2026-03-21-ios-polish\.md)$''']
+regexes = ['''^(?:a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2|a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2|a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4)$''']
+
+# REPORTED TO THE OPERATOR (#3173). `f5450e96…` was the admin secret hard-coded
+# in iOS `#if DEBUG` sources (AppState.swift, CryptoService.swift) and used by
+# the XCUITest bootstrap helpers against the CI backend. The sources no longer
+# carry it; it survives in history, in the Mar-2026 security plan/spec that
+# schedules its removal, and in the TestFlight/dSYM exposure those documents
+# describe. History is public, so it is allowed here only so that a full scan
+# stays usable — NOT because it is harmless. Rotating whatever admin pubkey it
+# maps to in any environment that ever trusted it is the operator's call.
+[[allowlists]]
+description = "Legacy iOS XCUITest admin secret, removed from sources, reported to the operator (#3173)"
+targetRules = ["typed-key-material-declaration"]
+condition = "AND"
+paths = ['''^(?:apps/ios/Sources/App/AppState\.swift|apps/ios/Sources/Services/CryptoService\.swift|docs/superpowers/plans/2026-03-21-security-mobile-ios-android\.md|docs/superpowers/specs/2026-03-21-security-mobile-ios-android\.md)$''']
+regexes = ['''^f5450e96b38e7cb7f109fb6e55a2d616fa6bf7e3f1f86594379023bdcf4dd1bb$''']
+
+# iOS CryptoServiceTests (since removed): hex ciphertext / signature vectors
+# from packages/crypto/tests/fixtures/test-vectors.json. They are 70+ hex
+# characters, not 64, so they reach the rule through its base64 branch.
+[[allowlists]]
+description = "iOS test-vector ciphertext/token hex (CryptoServiceTests.swift, test-vectors.json) (#3173)"
+targetRules = ["typed-key-material-declaration"]
+condition = "AND"
+paths = ['''^apps/ios/Tests/CryptoServiceTests\.swift$''']
+regexTarget = "match"
+regexes = ['''^let (?:wrappedKey|adminWrappedKey|tvAuthToken) = "[0-9a-f]{70,}"$''']
+
+# Readable placeholder strings. The base64 branch cannot tell `wrong-secret`
+# English from key material by shape, so each is named here, one file each.
+[[allowlists]]
+description = "Placeholder STRONG_SECRET in dev-route-guard unit test (#3173)"
+targetRules = ["typed-key-material-declaration"]
+condition = "AND"
+paths = ['''^apps/worker/__tests__/unit/dev-route-guard\.test\.ts$''']
+regexes = ['''^e2e-deployed-target-secret-0123456789abcdef$''']
+
+[[allowlists]]
+description = "Placeholder encryption secret in signal-notifier store test (#3173)"
+targetRules = ["typed-key-material-declaration"]
+condition = "AND"
+paths = ['''^signal-notifier/src/store\.test\.ts$''']
+regexes = ['''^test-encryption-secret-for-signal-notifier-store$''']
+
+[[allowlists]]
+description = "Deliberately wrong JWT secret in the auth-facade spec (#3173)"
+targetRules = ["typed-key-material-declaration"]
+condition = "AND"
+paths = ['''^tests/api/auth-facade\.spec\.ts$''']
+regexes = ['''^this-is-the-wrong-jwt-secret-not-matching-server$''']
+
+[[allowlists]]
+description = "VAPID key constant in the push-service unit test (#3173)"
+targetRules = ["typed-key-material-declaration"]
+condition = "AND"
+paths = ['''^src/server/services/push\.test\.ts$''']
+regexes = ['''^t-vwcdqE1kB2Tj-VmH5iu4WuqwHKMYBY2_QLhQzwQm8$''']
+
+# Generated i18n constant (name = string-key literal), once committed.
+[[allowlists]]
+description = "Generated I18n.kt constant whose value is the i18n key name itself (#3173)"
+targetRules = ["typed-key-material-declaration"]
+condition = "AND"
+paths = ['''^apps/android/app/src/main/java/org/llamenos/i18n/I18n\.kt$''']
+regexes = ['''^platform_settings_branding_privacy_policy_url$''']
