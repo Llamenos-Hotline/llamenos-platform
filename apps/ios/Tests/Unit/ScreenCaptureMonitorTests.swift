@@ -92,6 +92,34 @@ final class ScreenCaptureMonitorTests: XCTestCase {
         XCTAssertFalse(presenter.isShowing)
     }
 
+    /// The tests above use a fake presenter; this one drives the real one against the test
+    /// host's live scenes, so a presenter that stops putting a window up fails here.
+    func testTheRealPresenterCoversEverySceneAboveAlertsAndLiftsCleanly() {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        XCTAssertFalse(scenes.isEmpty, "the hosted test app must have a window scene to cover")
+        func shield(in scene: UIWindowScene) -> UIWindow? {
+            scene.windows.first { !$0.isHidden && $0.windowLevel > .alert }
+        }
+        for scene in scenes {
+            XCTAssertNil(shield(in: scene), "baseline: nothing covers the app before capture")
+        }
+
+        let presenter = WindowCaptureShieldPresenter()
+        presenter.setShowing(true)
+        XCTAssertTrue(presenter.isShowing)
+        for scene in scenes {
+            let window = shield(in: scene)
+            XCTAssertNotNil(window, "every scene must be covered while the screen is captured")
+            XCTAssertNotNil(window?.rootViewController, "the cover must render the shield view")
+        }
+
+        presenter.setShowing(false)
+        XCTAssertFalse(presenter.isShowing)
+        for scene in scenes {
+            XCTAssertNil(shield(in: scene), "the cover must lift when capture ends")
+        }
+    }
+
     func testTheShieldCarriesAnAccessibleExplanation() {
         let text = NSLocalizedString("capture_policy_hidden_while_captured", comment: "")
         XCTAssertNotEqual(text, "capture_policy_hidden_while_captured", "the localized string must exist")
