@@ -14,6 +14,7 @@ import type {
 import type { ConversationListResponse } from '@protocol/schemas/conversations'
 import type { HubKeyRecipientsResponse } from '@protocol/schemas/hubs'
 import type { HubIncidentListResponse } from '@protocol/schemas/incidents'
+import type { HubPendingMembersResponse } from '@protocol/schemas/invites'
 import type { ShiftStatus, shiftListResponseSchema } from '@protocol/schemas/shifts'
 import type { SimulatedTelephonyStatusResponse } from '@protocol/schemas/simulation'
 import type { UserListResponse } from '@protocol/schemas/users'
@@ -633,6 +634,15 @@ type BackgroundHubReads = {
    * Answered as a production host answers: simulation not available.
    */
   readonly 'simulated-telephony/status': SimulatedTelephonyStatusResponse
+  /**
+   * The admin-client job runner (src/client/lib/admin-jobs.ts, #3133) runs on
+   * every hub whose chain verifies with this device's user managing roles — and
+   * the synthetic chain (`mockSyntheticHubChain`) makes the test admin its
+   * founder, so the runner asks who is waiting to be signed in. Left to the real
+   * backend, that read answers `HUB_NOT_FOUND` and the client drops the pinned
+   * hub (#2855). A hub nobody has been invited into has nobody pending.
+   */
+  readonly 'pending-members': HubPendingMembersResponse
 }
 
 const BACKGROUND_HUB_READS: BackgroundHubReads = {
@@ -647,6 +657,7 @@ const BACKGROUND_HUB_READS: BackgroundHubReads = {
     generation: 0, envelopes: [], members: [], epoch: 0, rotation: null, rotationRequired: false,
   },
   'simulated-telephony/status': { available: false, enabled: false },
+  'pending-members': { members: [] },
 }
 
 /**
