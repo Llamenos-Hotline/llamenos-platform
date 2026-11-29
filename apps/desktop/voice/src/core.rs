@@ -662,10 +662,9 @@ unsafe fn dispatch(core: *mut ffi::LinphoneCore, cmd: VoiceCommand) {
                     remote_media_attribute(call, "setup").as_deref(),
                     remote_media_attribute(call, "fingerprint").as_deref(),
                 ) {
-                    ffi::linphone_call_decline(
-                        call,
-                        ffi::LinphoneReason::LinphoneReasonNotAcceptable,
-                    );
+                    // The reason first: the decline ends the call synchronously
+                    // (state End fires inside it), and a reason that arrived
+                    // after `Ended` would land on a call already closed.
                     if set_slot_state(&id, CallState::Error) {
                         emit(VoiceEvent::Call(call_event(
                             &id,
@@ -673,6 +672,10 @@ unsafe fn dispatch(core: *mut ffi::LinphoneCore, cmd: VoiceCommand) {
                             Some(why),
                         )));
                     }
+                    ffi::linphone_call_decline(
+                        call,
+                        ffi::LinphoneReason::LinphoneReasonNotAcceptable,
+                    );
                     return;
                 }
                 let params = ffi::linphone_core_create_call_params(core, call);
