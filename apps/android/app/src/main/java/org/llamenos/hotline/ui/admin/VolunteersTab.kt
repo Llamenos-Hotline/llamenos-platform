@@ -43,11 +43,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.ClipboardManager
-import androidx.compose.ui.platform.LocalClipboardManager
+import org.llamenos.hotline.ui.components.rememberSensitiveCopy
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.llamenos.hotline.R
@@ -413,7 +414,11 @@ private fun DeviceKeyDisplayDialog(
     deviceKey: String,
     onDismiss: () -> Unit,
 ) {
-    val clipboardManager: ClipboardManager = LocalClipboardManager.current
+    val sensitiveCopy = rememberSensitiveCopy()
+    val copiedWhat = stringResource(R.string.copied_to_clipboard)
+    // The announcement states how long the key stays on the clipboard; a live region
+    // makes TalkBack read it when it appears.
+    var copyAnnouncement by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -444,11 +449,21 @@ private fun DeviceKeyDisplayDialog(
                                 .testTag("created-volunteer-device-key"),
                         )
                         IconButton(
-                            onClick = { clipboardManager.setText(AnnotatedString(deviceKey)) },
+                            onClick = { copyAnnouncement = sensitiveCopy.copy(deviceKey, copiedWhat) },
                             modifier = Modifier.testTag("copy-device-key-button"),
                         ) {
                             Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.action_copy))
                         }
+                    }
+                    copyAnnouncement?.let { announcement ->
+                        Text(
+                            text = announcement,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier
+                                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("device-key-copy-announcement"),
+                        )
                     }
                 }
             }

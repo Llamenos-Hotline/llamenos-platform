@@ -50,10 +50,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import org.llamenos.hotline.ui.components.rememberSensitiveCopy
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -82,7 +81,7 @@ fun NoteDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val note = uiState.selectedNote
-    val clipboardManager = LocalClipboardManager.current
+    val sensitiveCopy = rememberSensitiveCopy()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val copiedMessage = stringResource(R.string.note_copied)
@@ -181,9 +180,9 @@ fun NoteDetailScreen(
                             // Copy button
                             IconButton(
                                 onClick = {
-                                    clipboardManager.setText(AnnotatedString(note.text))
+                                    val announcement = sensitiveCopy.copy(note.text, copiedMessage)
                                     scope.launch {
-                                        snackbarHostState.showSnackbar(copiedMessage)
+                                        snackbarHostState.showSnackbar(announcement)
                                     }
                                 },
                                 modifier = Modifier.testTag("note-copy-button"),
