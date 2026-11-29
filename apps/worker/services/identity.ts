@@ -43,6 +43,7 @@ import type {
   DeviceRecord,
 } from '../types'
 import { ServiceError } from './service-error'
+import { cacheChainRolesOfRegistrant } from './hub-chain'
 import { chainDeviceEncryptionKeys, claimDeviceKeys, DeviceKeyReusedError, DeviceNotInChainError } from '../lib/device-key-claims'
 import type { SampleIdentity } from '../lib/sample-identities'
 import { destructiveResetRefusal, type DevSurfacesEnv } from '../lib/dev-surfaces'
@@ -731,26 +732,32 @@ export class IdentityService {
     // accounts have fixed pubkeys) let a bare Postgres unique-violation escape
     // past Drizzle into app.ts's catch-all handler as an opaque 500 instead of a
     // clean, catchable error (#1197).
-    const [row] = await this.db.insert(users).values({
-      pubkey: data.pubkey,
-      displayName: data.name,
-      phone: data.phone,
-      roles,
-      encryptedSecretKey: data.encryptedSecretKey,
-      transcriptionEnabled: true,
-      spokenLanguages: ['en'],
-      uiLanguage: 'en',
-      profileCompleted: false,
-      onBreak: false,
-      callPreference: 'phone',
-      specializations: data.specializations ?? [],
-      maxCaseAssignments: data.maxCaseAssignments,
-      supervisorPubkey: data.supervisorPubkey,
+    const row = await this.db.transaction(async (tx) => {
+      const [inserted] = await tx.insert(users).values({
+        pubkey: data.pubkey,
+        displayName: data.name,
+        phone: data.phone,
+        roles,
+        encryptedSecretKey: data.encryptedSecretKey,
+        transcriptionEnabled: true,
+        spokenLanguages: ['en'],
+        uiLanguage: 'en',
+        profileCompleted: false,
+        onBreak: false,
+        callPreference: 'phone',
+        specializations: data.specializations ?? [],
+        maxCaseAssignments: data.maxCaseAssignments,
+        supervisorPubkey: data.supervisorPubkey,
+      })
+        .onConflictDoNothing({ target: users.pubkey })
+        .returning()
+      if (!inserted) throw new ServiceError(409, 'A user with this pubkey already exists')
+      // A hub chain may already grant this pubkey a role, signed before the
+      // account existed (#1700): derive its cache from the verified chain.
+      await cacheChainRolesOfRegistrant(tx, data.pubkey)
+      const [cached] = await tx.select().from(users).where(eq(users.pubkey, data.pubkey)).limit(1)
+      return cached
     })
-      .onConflictDoNothing({ target: users.pubkey })
-      .returning()
-
-    if (!row) throw new ServiceError(409, 'A user with this pubkey already exists')
 
     return { volunteer: sanitizeUser(rowToUser(row)) }
   }
@@ -996,7 +1003,8 @@ export class IdentityService {
         .limit(1)
 
       let volunteer: ReturnType<typeof sanitizeUser>
-      if (existing.length > 0) {
+      const registers = existing.length === 0
+      if (!registers) {
         volunteer = sanitizeUser(rowToUser(existing[0]))
       } else {
         // Create the volunteer. The SELECT above is not a lock on a row that
@@ -1010,8 +1018,9 @@ export class IdentityService {
           // Global roles stay empty (#2153); the configured platform admin is
           // the one exception — enforceAdminRoles keeps their super-admin role.
           roles: this.enforceAdminRoles(data.pubkey, []),
-          // No hub_roles: membership is the chain's, written from state_after
-          // when an admin device signs the role grants (#3133).
+          // No hub_roles from the invite: membership is the chain's (#3133).
+          // A grant the chain already holds for this pubkey is cached below,
+          // from the verified chain; the rest when an admin device signs them.
           hubRoles: [],
           encryptedSecretKey: '',
           transcriptionEnabled: true,
@@ -1044,6 +1053,18 @@ export class IdentityService {
           anchorHash: invite.anchorHash,
         },
       })
+
+      // A chain may already grant this pubkey a role — granted before they
+      // registered, with no row to cache into (#1700). Derive their cache from
+      // the verified chain now, or the chain and the server would disagree
+      // about them for good. After the pending upsert: an append locks pending
+      // rows before the registrant's cache lock, so taking that lock first
+      // could deadlock with it.
+      if (registers) {
+        await cacheChainRolesOfRegistrant(tx, data.pubkey)
+        const [row] = await tx.select().from(users).where(eq(users.pubkey, data.pubkey)).limit(1)
+        volunteer = sanitizeUser(rowToUser(row))
+      }
 
       return { volunteer, admission }
     })
