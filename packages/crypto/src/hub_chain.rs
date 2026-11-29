@@ -30,7 +30,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-use ed25519_dalek::{Signer, VerifyingKey};
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -336,9 +336,18 @@ pub fn sign_hub_link(
     secrets: &DeviceSecrets,
     unsigned: &UnsignedHubLink,
 ) -> Result<HubChainLink, CryptoError> {
-    let device = hex::encode(secrets.signing_pubkey().to_bytes());
+    sign_hub_link_with_key(&secrets.signing_key(), unsigned)
+}
+
+/// Sign `unsigned` with the device whose Ed25519 key is `key`: the signer
+/// device is that key's pubkey. The one place a link's signature is made.
+fn sign_hub_link_with_key(
+    key: &SigningKey,
+    unsigned: &UnsignedHubLink,
+) -> Result<HubChainLink, CryptoError> {
+    let device = hex::encode(key.verifying_key().to_bytes());
     let (_, msg) = hub_link_signing_message(unsigned, &device)?;
-    let sig = hex::encode(secrets.signing_key().sign(&msg).to_bytes());
+    let sig = hex::encode(key.sign(&msg).to_bytes());
     assemble_hub_link(unsigned, &device, &sig)
 }
 
@@ -2077,7 +2086,14 @@ pub fn sign_intent(
     secrets: &DeviceSecrets,
     req: &LinkIntentRequest,
 ) -> Result<SignedIntent, CryptoError> {
-    let link = sign_hub_link(secrets, &build_intent(req)?)?;
+    sign_intent_with_key(&secrets.signing_key(), req)
+}
+
+fn sign_intent_with_key(
+    key: &SigningKey,
+    req: &LinkIntentRequest,
+) -> Result<SignedIntent, CryptoError> {
+    let link = sign_hub_link_with_key(key, &build_intent(req)?)?;
     let head = ChainHead {
         seq: link.seq,
         hash: link.entry_hash.clone(),
@@ -2085,14 +2101,36 @@ pub fn sign_intent(
     Ok(SignedIntent { link, head })
 }
 
+fn intent_request(request_json: &str) -> Result<LinkIntentRequest, CryptoError> {
+    serde_json::from_str(request_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("hub link intent: {e}")))
+}
+
 /// [`sign_intent`] over JSON: a [`LinkIntentRequest`] in, `{link, head}` out.
 pub fn sign_intent_json(
     secrets: &DeviceSecrets,
     request_json: &str,
 ) -> Result<String, CryptoError> {
-    let req: LinkIntentRequest = serde_json::from_str(request_json)
-        .map_err(|e| CryptoError::InvalidFormat(format!("hub link intent: {e}")))?;
-    Ok(serde_json::to_string(&sign_intent(secrets, &req)?)?)
+    Ok(serde_json::to_string(&sign_intent(
+        secrets,
+        &intent_request(request_json)?,
+    )?)?)
+}
+
+/// [`sign_intent_json`] for a device whose Ed25519 signing seed is held
+/// outside a crate session (`signing_key_hex`, 32 bytes of hex) — the
+/// counterpart of `auth::create_auth_token_from_signing_key`. The crate still
+/// builds and signs every field from the intent; only the key's custody
+/// differs. Stateless: the loaded device state is untouched.
+pub fn sign_intent_with_signing_key_json(
+    signing_key_hex: &str,
+    request_json: &str,
+) -> Result<String, CryptoError> {
+    let key = crate::auth::signing_key_from_hex(signing_key_hex)?;
+    Ok(serde_json::to_string(&sign_intent_with_key(
+        &key,
+        &intent_request(request_json)?,
+    )?)?)
 }
 
 /// Sign a recovery approval (JSON) with this holder device; the approval as JSON.
@@ -2111,6 +2149,35 @@ pub fn sign_approval_json(
 pub(crate) mod tests {
     use super::*;
     use crate::sigchain::{create_sigchain_link, user_init_payload};
+
+    #[test]
+    fn a_seed_held_outside_the_session_signs_the_same_link_the_session_device_does() {
+        let alice = device(7);
+        let chain_a = user_chain(&alice);
+        let a = pk(&alice);
+        let req = serde_json::json!({
+            "hub": "hub-seed", "prev": null, "signerUser": a,
+            "signerUserHead": head_of(&chain_a),
+            "intent": {"type": "genesis", "bundles": ["b-admin"]},
+        })
+        .to_string();
+        let by_session = sign_intent_json(&alice, &req).unwrap();
+        let by_seed =
+            sign_intent_with_signing_key_json(&hex::encode(alice.signing_seed), &req).unwrap();
+        // Ed25519 is deterministic: one key, one intent, one link.
+        assert_eq!(by_seed, by_session);
+        let signed: Value = serde_json::from_str(&by_seed).unwrap();
+        assert_eq!(signed["link"]["signerDevice"], serde_json::json!(a));
+        let verified = call(
+            "verify",
+            serde_json::json!({"links": [signed["link"]], "userChains": [chain_a]}),
+        )
+        .unwrap();
+        assert_eq!(verified["head"], signed["head"]);
+        // A seed that is not 32 bytes of hex is refused, never padded or truncated.
+        assert!(sign_intent_with_signing_key_json("00", &req).is_err());
+        assert!(sign_intent_with_signing_key_json("zz", &req).is_err());
+    }
 
     #[test]
     fn sign_intent_derives_every_signed_field_and_the_chain_verifies() {

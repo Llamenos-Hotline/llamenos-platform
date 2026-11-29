@@ -142,9 +142,17 @@ export const appendSigchainLinkBodySchema = z.object({
   /**
    * Entry hash of the previous link (hex). `null` for the genesis link (the
    * crate verifier requires `prevHash == null` on the first link); `''` is
-   * accepted as a legacy alias for null.
+   * accepted as a legacy alias for null. An absent key IS null: both generated
+   * clients omit a nil optional when they encode (Swift's synthesised Codable,
+   * Kotlin's `explicitNulls = false`), so a required-but-null key refused every
+   * genesis they sent with a 400.
    */
-  prevHash: z.string().regex(/^([0-9a-f]{64}|)$/i, 'Must be SHA-256 hex, empty string, or null').nullable(),
+  prevHash: z
+    .string()
+    .regex(/^([0-9a-f]{64}|)$/i, 'Must be SHA-256 hex, empty string, or null')
+    .nullable()
+    .optional()
+    .default(null),
   /** SHA-256 entry hash of this link's canonical form (hex). Server recomputes and verifies. */
   hash: z.string().regex(/^[0-9a-f]{64}$/i, 'Must be SHA-256 hex'),
   /** Device ID of the signing device. */
