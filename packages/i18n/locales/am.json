@@ -60,6 +60,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "የሙከራ መሳሪያዎች",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "platformBans": "Bans",
@@ -4821,5 +4822,51 @@
   },
   "_same_as_en": [
     "userProfile.channelTelegram"
-  ]
+  ],
+  "testTools": {
+    "description": "የስልክ መስመር ሳይኖር የእርዳታ መስመሩን ይሞክሩ። ከምናባዊ ደዋይ የሚመጣ ጥሪ ወይም መልዕክት አስመስለው ይፍጠሩ፤ በእውነተኛው የማስተላለፊያ መንገድ በፈረቃ ላይ ያሉ በጎ ፈቃደኞች ጋር ሲደርስ ይመልከቱ።",
+    "audioNote": "አስመስለው የተፈጠሩ ጥሪዎች ድምጽ የላቸውም። እውነተኛ ጥሪዎች በኋላ በስልክ አገልግሎት አቅራቢው በኩል ይመጣሉ።",
+    "unavailable": "የሙከራ መሳሪያዎች በዚህ አገልጋይ ላይ አይገኙም።",
+    "calls": {
+      "title": "ጥሪዎች",
+      "providerLabel": "አስመሳይ የስልክ አገልግሎት አቅራቢ",
+      "providerHelp": "ለዚህ ማዕከል ከእውነተኛ የስልክ አገልግሎት አቅራቢ ይልቅ አብሮ የተሰራውን አስመሳይ አቅራቢ ይጠቀሙ።",
+      "callerNumber": "የደዋዩ ቁጥር",
+      "callerNumberHelp": "አማራጭ። በዘፈቀደ ምናባዊ 555 ቁጥር ለማግኘት ባዶ ይተዉት።",
+      "simulateCall": "ገቢ ጥሪ አስመስል",
+      "callerHangsUp": "ደዋዩ ስልኩን ይዘጋል",
+      "leaveVoicemail": "ደዋዩ የድምጽ መልዕክት ይተዋል"
+    },
+    "messages": {
+      "title": "መልዕክቶች",
+      "channel": "ቻናል",
+      "senderNumber": "የላኪው ቁጥር",
+      "senderNumberHelp": "አማራጭ። በዘፈቀደ ምናባዊ 555 ቁጥር ለማግኘት ባዶ ይተዉት።",
+      "body": "መልዕክት",
+      "defaultBody": "ሰላም፣ ከአንድ ሰው ጋር መነጋገር አለብኝ።",
+      "send": "ገቢ መልዕክት አስመስል"
+    },
+    "results": {
+      "title": "የተከሰተው",
+      "empty": "እስካሁን ምንም የለም። ከላይ ካሉት አዝራሮች አንዱን ይጠቀሙ።",
+      "providerOn": "ለዚህ ማዕከል አስመሳይ የስልክ አገልግሎት አቅራቢ በርቷል።",
+      "providerOff": "ለዚህ ማዕከል አስመሳይ የስልክ አገልግሎት አቅራቢ ጠፍቷል።",
+      "ringing": "ከ{{number}} የመጣው ጥሪ {{callId}} እየጠራ ነው። ማሳወቂያ የደረሳቸው በጎ ፈቃደኞች፦ {{count}}።",
+      "hungUp": "ደዋዩ ጥሪ {{callId}}ን ዘግቷል።",
+      "voicemail": "ደዋዩ በጥሪ {{callId}} ላይ የድምጽ መልዕክት ትቷል።",
+      "voicemailKept": "ደዋዩ በጥሪ {{callId}} ላይ የድምጽ መልዕክት ትቷል፣ ነገር ግን አቅራቢው ቅጂው መሰረዙን አላረጋገጠም።",
+      "messageNew": "ከ{{number}} የመጣው የ{{channel}} መልዕክት አዲስ ውይይት ከፍቷል ({{conversationId}})።",
+      "messageExisting": "ከ{{number}} የመጣው የ{{channel}} መልዕክት ወደ ውይይት {{conversationId}} ታክሏል።"
+    },
+    "errors": {
+      "generic": "ማስመሰሉ አልተሳካም።",
+      "banned": "ያ የደዋይ ቁጥር በታገዱ ዝርዝር ውስጥ ስላለ ጥሪው ውድቅ ተደርጓል።",
+      "mock-not-enabled": "መጀመሪያ ለዚህ ማዕከል አስመሳይ የስልክ አገልግሎት አቅራቢውን ያብሩ።",
+      "no-volunteers": "ጥሪውን የሚቀበል በፈረቃ ላይ ያለ ማንም የለም። መጀመሪያ አንድ በጎ ፈቃደኛ በፈረቃ ላይ ያድርጉ።",
+      "ringing-failed": "ጥሪው ወደ በጎ ፈቃደኞች ሊደርስ አልቻለም።",
+      "call-not-found": "ያ ጥሪ ከእንግዲህ ንቁ አይደለም።",
+      "not-a-simulated-call": "ያ አስመስሎ የተፈጠረ ጥሪ አይደለም።",
+      "unknown-hub": "ይህ ማዕከል የለም።"
+    }
+  }
 }

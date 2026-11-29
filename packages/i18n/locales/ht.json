@@ -364,6 +364,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "Zouti tès",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "recoveryRequests": "Recovery Requests"
@@ -4823,5 +4824,51 @@
   },
   "_same_as_en": [
     "userProfile.channelTelegram"
-  ]
+  ],
+  "testTools": {
+    "description": "Eseye liy dirèk la san yon liy telefòn. Simile yon apèl oswa yon mesaj k ap antre ki soti nan yon moun ki pa egziste epi gade l rive jwenn volontè ki nan travay yo pa vrè chemen routaj la.",
+    "audioNote": "Apèl simile yo pa gen son. Vrè apèl yo ap vini pita pa founisè telefòn nan.",
+    "unavailable": "Zouti tès yo pa disponib sou sèvè sa a.",
+    "calls": {
+      "title": "Apèl",
+      "providerLabel": "Founisè telefòn simile",
+      "providerHelp": "Sèvi ak founisè simile ki entegre a pou hub sa a olye yon vrè founisè telefòn.",
+      "callerNumber": "Nimewo moun ki rele a",
+      "callerNumberHelp": "Opsyonèl. Kite l vid pou yon nimewo 555 imajinè o aza.",
+      "simulateCall": "Simile yon apèl k ap antre",
+      "callerHangsUp": "Moun ki rele a rakwoche",
+      "leaveVoicemail": "Moun ki rele a kite yon mesaj vokal"
+    },
+    "messages": {
+      "title": "Mesaj",
+      "channel": "Kanal",
+      "senderNumber": "Nimewo moun ki voye a",
+      "senderNumberHelp": "Opsyonèl. Kite l vid pou yon nimewo 555 imajinè o aza.",
+      "body": "Tèks mesaj la",
+      "defaultBody": "Bonjou, mwen bezwen pale ak yon moun.",
+      "send": "Simile yon mesaj k ap antre"
+    },
+    "results": {
+      "title": "Sa k te pase",
+      "empty": "Poko gen anyen. Sèvi ak youn nan bouton anwo yo.",
+      "providerOn": "Founisè telefòn simile a limen pou hub sa a.",
+      "providerOff": "Founisè telefòn simile a etenn pou hub sa a.",
+      "ringing": "Apèl {{callId}} ki soti nan {{number}} ap sonnen. Volontè ki resevwa avi: {{count}}.",
+      "hungUp": "Moun ki t ap rele a rakwoche apèl {{callId}}.",
+      "voicemail": "Moun ki t ap rele a kite yon mesaj vokal sou apèl {{callId}}.",
+      "voicemailKept": "Moun ki t ap rele a kite yon mesaj vokal sou apèl {{callId}}, men founisè a pa t konfime li efase anrejistreman an.",
+      "messageNew": "Mesaj {{channel}} ki soti nan {{number}} louvri yon nouvo konvèsasyon ({{conversationId}}).",
+      "messageExisting": "Mesaj {{channel}} ki soti nan {{number}} ajoute nan konvèsasyon {{conversationId}}."
+    },
+    "errors": {
+      "generic": "Simulasyon an echwe.",
+      "banned": "Nimewo sa a sou lis blokaj la, se poutèt sa yo te rejte apèl la.",
+      "mock-not-enabled": "Limen founisè telefòn simile a pou hub sa a anvan.",
+      "no-volunteers": "Pa gen pèsonn nan travay pou pran apèl la. Mete yon volontè nan travay anvan.",
+      "ringing-failed": "Apèl la pa t ka sonnen bay volontè yo.",
+      "call-not-found": "Apèl sa a pa aktif ankò.",
+      "not-a-simulated-call": "Sa a se pa yon apèl simile.",
+      "unknown-hub": "Hub sa a pa egziste."
+    }
+  }
 }

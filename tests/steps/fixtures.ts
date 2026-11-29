@@ -137,6 +137,14 @@ export type CallsWorld = {
   noteCallId?: string
 }
 
+/** Admin Test tools scenarios (test-tools-steps.ts). */
+export type TestToolsWorld = {
+  /** The volunteer 'a volunteer is on shift in the active hub' put on shift. */
+  volunteer?: { pubkey: string; deviceKey: string }
+  /** The call or conversation a Test tools result named, once the scenario has read it from the page. */
+  ref?: string
+}
+
 /** Multi-hub scenarios (hub-steps.ts, multi-hub-call-steps.ts). */
 export type HubsWorld = {
   /** The second hub 'a volunteer assigned to multiple hubs' created. */
@@ -288,6 +296,7 @@ export const test = base.extend<
     banWorld: BanWorld
     callsWorld: CallsWorld
     hubsWorld: HubsWorld
+    testToolsWorld: TestToolsWorld
     shiftsWorld: ShiftsWorld
     dashboardWorld: DashboardWorld
     reportsWorld: ReportsWorld
@@ -398,6 +407,9 @@ export const test = base.extend<
     await use({})
   },
   hubsWorld: async ({}, use) => {
+    await use({})
+  },
+  testToolsWorld: async ({}, use) => {
     await use({})
   },
   shiftsWorld: async ({}, use) => {

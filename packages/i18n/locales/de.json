@@ -364,6 +364,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "Testwerkzeuge",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "recoveryRequests": "Recovery Requests"
@@ -4823,5 +4824,51 @@
   },
   "_same_as_en": [
     "userProfile.channelTelegram"
-  ]
+  ],
+  "testTools": {
+    "description": "Probieren Sie die Hotline ohne Telefonleitung aus. Simulieren Sie einen eingehenden Anruf oder eine Nachricht von einer fiktiven Person und verfolgen Sie, wie er über den echten Weiterleitungsweg die Freiwilligen im Dienst erreicht.",
+    "audioNote": "Simulierte Anrufe enthalten keinen Ton. Echte Anrufe kommen später über den Telefonanbieter.",
+    "unavailable": "Testwerkzeuge sind auf diesem Server nicht verfügbar.",
+    "calls": {
+      "title": "Anrufe",
+      "providerLabel": "Simulierter Telefonanbieter",
+      "providerHelp": "Für diesen Hub den eingebauten simulierten Anbieter statt eines echten Telefonanbieters verwenden.",
+      "callerNumber": "Nummer der anrufenden Person",
+      "callerNumberHelp": "Optional. Leer lassen für eine zufällige fiktive 555-Nummer.",
+      "simulateCall": "Eingehenden Anruf simulieren",
+      "callerHangsUp": "Anrufende Person legt auf",
+      "leaveVoicemail": "Anrufende Person hinterlässt eine Sprachnachricht"
+    },
+    "messages": {
+      "title": "Nachrichten",
+      "channel": "Kanal",
+      "senderNumber": "Absendernummer",
+      "senderNumberHelp": "Optional. Leer lassen für eine zufällige fiktive 555-Nummer.",
+      "body": "Nachricht",
+      "defaultBody": "Hallo, ich muss mit jemandem sprechen.",
+      "send": "Eingehende Nachricht simulieren"
+    },
+    "results": {
+      "title": "Was passiert ist",
+      "empty": "Noch nichts. Verwenden Sie eine der Schaltflächen oben.",
+      "providerOn": "Simulierter Telefonanbieter für diesen Hub eingeschaltet.",
+      "providerOff": "Simulierter Telefonanbieter für diesen Hub ausgeschaltet.",
+      "ringing": "Anruf {{callId}} von {{number}} klingelt. Benachrichtigte Freiwillige: {{count}}.",
+      "hungUp": "Die anrufende Person hat bei Anruf {{callId}} aufgelegt.",
+      "voicemail": "Die anrufende Person hat bei Anruf {{callId}} eine Sprachnachricht hinterlassen.",
+      "voicemailKept": "Die anrufende Person hat bei Anruf {{callId}} eine Sprachnachricht hinterlassen, aber der Anbieter hat das Löschen der Aufnahme nicht bestätigt.",
+      "messageNew": "{{channel}}-Nachricht von {{number}} hat ein neues Gespräch eröffnet ({{conversationId}}).",
+      "messageExisting": "{{channel}}-Nachricht von {{number}} wurde zum Gespräch {{conversationId}} hinzugefügt."
+    },
+    "errors": {
+      "generic": "Die Simulation ist fehlgeschlagen.",
+      "banned": "Diese Nummer steht auf der Sperrliste, deshalb wurde der Anruf abgelehnt.",
+      "mock-not-enabled": "Schalten Sie zuerst den simulierten Telefonanbieter für diesen Hub ein.",
+      "no-volunteers": "Niemand ist im Dienst, um den Anruf anzunehmen. Setzen Sie zuerst eine freiwillige Person in den Dienst.",
+      "ringing-failed": "Der Anruf konnte nicht zu den Freiwilligen durchgestellt werden.",
+      "call-not-found": "Dieser Anruf ist nicht mehr aktiv.",
+      "not-a-simulated-call": "Das ist kein simulierter Anruf.",
+      "unknown-hub": "Dieser Hub existiert nicht."
+    }
+  }
 }

@@ -60,6 +60,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "Herramienta ña̱ probar",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "retentionSettings": "Data Retention",
@@ -4827,5 +4828,51 @@
     "erasure.envelopeRevocationProcessed",
     "erasure.envelopeRevocationProgress",
     "userProfile.channelTelegram"
-  ]
+  ],
+  "testTools": {
+    "description": "Probar línea ña̱ chindeé ña̱yivi nda̱a̱ ña̱ kóo línea teléfono. Simular iin llamada á iin mensaje ña̱ kíxi nu̱ú iin ña̱yivi ña̱ kóo ndixa, ta koto ndáa nda̱ kúú ña̱ xáa̱ nu̱ú voluntario ña̱ íyo nu̱ú turno ichi ruta ndixa.",
+    "audioNote": "Llamada simulada kóo ndusu. Llamada ndixa kixi tu̱ku ichi proveedor teléfono.",
+    "unavailable": "Kóo herramienta ña̱ probar nu̱ú servidor yóꞌo.",
+    "calls": {
+      "title": "Llamada",
+      "providerLabel": "Proveedor teléfono simulado",
+      "providerHelp": "Sakúni̱ proveedor simulado ña̱ íyo ini sistema nu̱ú hub yóꞌo, ta su̱ví iin proveedor teléfono ndixa.",
+      "callerNumber": "Número ña̱yivi kána",
+      "callerNumberHelp": "Opcional. Sandakoo vacío ña̱ ku̱ni̱ iin número 555 ña̱ kóo ndixa.",
+      "simulateCall": "Simular llamada ña̱ kíxi",
+      "callerHangsUp": "Ña̱yivi kána sandíꞌi llamada",
+      "leaveVoicemail": "Ña̱yivi kána sandakoo voicemail"
+    },
+    "messages": {
+      "title": "Mensaje",
+      "channel": "Canal",
+      "senderNumber": "Número ña̱yivi tándaꞌa",
+      "senderNumberHelp": "Opcional. Sandakoo vacío ña̱ ku̱ni̱ iin número 555 ña̱ kóo ndixa.",
+      "body": "Tu̱ꞌun mensaje",
+      "defaultBody": "Ndáa, xíniñúꞌu̱ ka̱ꞌa̱n xíꞌin iin ña̱yivi.",
+      "send": "Simular mensaje ña̱ kíxi"
+    },
+    "results": {
+      "title": "Ña̱ ni̱ kuu",
+      "empty": "Kóo ña̱ ni̱ kuu vitin. Sakúni̱ iin botón ña̱ íyo chí sata.",
+      "providerOn": "Ni̱ sakáa proveedor teléfono simulado nu̱ú hub yóꞌo.",
+      "providerOff": "Ni̱ sandáa proveedor teléfono simulado nu̱ú hub yóꞌo.",
+      "ringing": "Llamada {{callId}} ña̱ kíxi nu̱ú {{number}} kána. Voluntario ña̱ ni̱ xini̱ ñaꞌa: {{count}}.",
+      "hungUp": "Ña̱yivi kána ni̱ sandíꞌi llamada {{callId}}.",
+      "voicemail": "Ña̱yivi kána ni̱ sandakoo voicemail nu̱ú llamada {{callId}}.",
+      "voicemailKept": "Ña̱yivi kána ni̱ sandakoo voicemail nu̱ú llamada {{callId}}, soꞌo proveedor kóo ni̱ kaꞌa̱n ña̱ ni̱ xíta grabación.",
+      "messageNew": "Mensaje {{channel}} ña̱ kíxi nu̱ú {{number}} ni̱ nuna iin conversación jáá ({{conversationId}}).",
+      "messageExisting": "Mensaje {{channel}} ña̱ kíxi nu̱ú {{number}} ni̱ chikaa nu̱ú conversación {{conversationId}}."
+    },
+    "errors": {
+      "generic": "Kóo ni̱ kuu simulación.",
+      "banned": "Número yóꞌo íyo nu̱ú lista de bloqueo, ta ni̱ xíin llamada.",
+      "mock-not-enabled": "Xi̱nañúꞌu sakáa proveedor teléfono simulado nu̱ú hub yóꞌo.",
+      "no-volunteers": "Kóo ni iin ña̱yivi nu̱ú turno ña̱ nakuiin llamada. Xi̱nañúꞌu chikaa iin voluntario nu̱ú turno.",
+      "ringing-failed": "Kóo ni̱ kuu ni̱ xáa̱ llamada nu̱ú voluntario.",
+      "call-not-found": "Llamada yóꞌo kóo ka íyo.",
+      "not-a-simulated-call": "Llamada yóꞌo su̱ví llamada simulada.",
+      "unknown-hub": "Hub yóꞌo kóo."
+    }
+  }
 }

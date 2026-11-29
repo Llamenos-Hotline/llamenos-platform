@@ -364,6 +364,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "Outils de test",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "recoveryRequests": "Recovery Requests"
@@ -4823,5 +4824,51 @@
   },
   "_same_as_en": [
     "userProfile.channelTelegram"
-  ]
+  ],
+  "testTools": {
+    "description": "Essayez la ligne d'écoute sans ligne téléphonique. Simulez un appel ou un message entrant d'une personne fictive et regardez-le parvenir aux bénévoles en service par le véritable circuit de routage.",
+    "audioNote": "Les appels simulés ne transportent aucun son. Les vrais appels passeront plus tard par l'opérateur téléphonique.",
+    "unavailable": "Les outils de test ne sont pas disponibles sur ce serveur.",
+    "calls": {
+      "title": "Appels",
+      "providerLabel": "Opérateur téléphonique simulé",
+      "providerHelp": "Utiliser l'opérateur simulé intégré pour ce hub au lieu d'un véritable opérateur téléphonique.",
+      "callerNumber": "Numéro de l'appelant",
+      "callerNumberHelp": "Facultatif. Laissez vide pour un numéro fictif aléatoire en 555.",
+      "simulateCall": "Simuler un appel entrant",
+      "callerHangsUp": "L'appelant raccroche",
+      "leaveVoicemail": "L'appelant laisse un message vocal"
+    },
+    "messages": {
+      "title": "Messagerie",
+      "channel": "Canal",
+      "senderNumber": "Numéro de l'expéditeur",
+      "senderNumberHelp": "Facultatif. Laissez vide pour un numéro fictif aléatoire en 555.",
+      "body": "Texte du message",
+      "defaultBody": "Bonjour, j'ai besoin de parler à quelqu'un.",
+      "send": "Simuler un message entrant"
+    },
+    "results": {
+      "title": "Ce qui s'est passé",
+      "empty": "Rien pour l'instant. Utilisez un des boutons ci-dessus.",
+      "providerOn": "Opérateur téléphonique simulé activé pour ce hub.",
+      "providerOff": "Opérateur téléphonique simulé désactivé pour ce hub.",
+      "ringing": "L'appel {{callId}} du {{number}} sonne. Bénévoles prévenus : {{count}}.",
+      "hungUp": "L'appelant a raccroché l'appel {{callId}}.",
+      "voicemail": "L'appelant a laissé un message vocal sur l'appel {{callId}}.",
+      "voicemailKept": "L'appelant a laissé un message vocal sur l'appel {{callId}}, mais l'opérateur n'a pas confirmé la suppression de l'enregistrement.",
+      "messageNew": "Le message {{channel}} du {{number}} a ouvert une nouvelle conversation ({{conversationId}}).",
+      "messageExisting": "Le message {{channel}} du {{number}} a été ajouté à la conversation {{conversationId}}."
+    },
+    "errors": {
+      "generic": "La simulation a échoué.",
+      "banned": "Ce numéro est sur la liste noire, l'appel a donc été rejeté.",
+      "mock-not-enabled": "Activez d'abord l'opérateur téléphonique simulé pour ce hub.",
+      "no-volunteers": "Personne n'est en service pour prendre l'appel. Mettez d'abord un bénévole en service.",
+      "ringing-failed": "L'appel n'a pas pu sonner chez les bénévoles.",
+      "call-not-found": "Cet appel n'est plus actif.",
+      "not-a-simulated-call": "Ce n'est pas un appel simulé.",
+      "unknown-hub": "Ce hub n'existe pas."
+    }
+  }
 }

@@ -13,6 +13,12 @@ export interface AdminNavItem {
   requiredPermissions: string[]
   /** data-testid applied to the sidebar link element. */
   testid: string
+  /**
+   * Offered only when the host is a test instance that allows simulation
+   * (`devSurfacesEnabled`, answered by the simulated-telephony `/status` route) — a
+   * production host never shows it, whatever the user's permissions.
+   */
+  requiresSimulationHost?: boolean
 }
 
 export interface AdminNavGroup {

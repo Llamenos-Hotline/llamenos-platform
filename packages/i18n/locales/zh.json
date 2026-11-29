@@ -364,6 +364,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "测试工具",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "recoveryRequests": "Recovery Requests"
@@ -4823,5 +4824,51 @@
   },
   "_same_as_en": [
     "userProfile.channelTelegram"
-  ]
+  ],
+  "testTools": {
+    "description": "无需电话线路即可试用热线。模拟一个虚构来电者的来电或来信，观察它如何经由真实的路由路径到达当班志愿者。",
+    "audioNote": "模拟来电没有声音。真实来电稍后将通过电话服务商接入。",
+    "unavailable": "此服务器上没有测试工具。",
+    "calls": {
+      "title": "来电",
+      "providerLabel": "模拟电话服务商",
+      "providerHelp": "为此中心使用内置的模拟服务商，而不是真实的电话服务商。",
+      "callerNumber": "来电号码",
+      "callerNumberHelp": "可选。留空则使用一个随机的虚构 555 号码。",
+      "simulateCall": "模拟来电",
+      "callerHangsUp": "来电者挂断",
+      "leaveVoicemail": "来电者留下语音留言"
+    },
+    "messages": {
+      "title": "消息",
+      "channel": "渠道",
+      "senderNumber": "发送者号码",
+      "senderNumberHelp": "可选。留空则使用一个随机的虚构 555 号码。",
+      "body": "消息内容",
+      "defaultBody": "你好，我需要找人聊聊。",
+      "send": "模拟收到消息"
+    },
+    "results": {
+      "title": "发生了什么",
+      "empty": "暂无内容。请使用上方的按钮。",
+      "providerOn": "已为此中心开启模拟电话服务商。",
+      "providerOff": "已为此中心关闭模拟电话服务商。",
+      "ringing": "来自 {{number}} 的来电 {{callId}} 正在响铃。已通知的志愿者：{{count}}。",
+      "hungUp": "来电者挂断了来电 {{callId}}。",
+      "voicemail": "来电者在来电 {{callId}} 中留下了语音留言。",
+      "voicemailKept": "来电者在来电 {{callId}} 中留下了语音留言，但服务商未确认已删除录音。",
+      "messageNew": "来自 {{number}} 的 {{channel}} 消息开启了一个新对话（{{conversationId}}）。",
+      "messageExisting": "来自 {{number}} 的 {{channel}} 消息已添加到对话 {{conversationId}}。"
+    },
+    "errors": {
+      "generic": "模拟失败。",
+      "banned": "该来电号码在黑名单中，因此来电被拒绝。",
+      "mock-not-enabled": "请先为此中心开启模拟电话服务商。",
+      "no-volunteers": "没有当班人员接听来电。请先安排一名志愿者当班。",
+      "ringing-failed": "无法将来电接通给志愿者。",
+      "call-not-found": "该来电已不再进行中。",
+      "not-a-simulated-call": "这不是模拟来电。",
+      "unknown-hub": "此中心不存在。"
+    }
+  }
 }

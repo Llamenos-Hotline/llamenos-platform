@@ -5,7 +5,6 @@ import type { Hub, MessagingChannelType, RecipientEnvelope } from '@shared/types
 import { ALWAYS_ON_SHIFT } from '@shared/shifts'
 import { DEFAULT_HUB_TIMEZONE } from '@protocol/schemas/common'
 import { callBanLookup, sealCallerNumber } from '../lib/crypto'
-import { messagingContactHash } from '../lib/messaging-contact-hash'
 import { publishEvent } from '../lib/ws-events'
 import { KIND_CALL_RING, KIND_CALL_UPDATE, KIND_CALL_VOICEMAIL, KIND_MESSAGE_NEW, KIND_PRESENCE_UPDATE } from '@shared/event-kinds'
 import { getTestPushLog, clearTestPushLog } from '../lib/push-dispatch'
@@ -13,6 +12,7 @@ import { getApnsBundleId, getApnsVoipTopic } from '../lib/apns-topic'
 import { seedSampleDataset } from '../services/sample-seeder'
 import { ServiceError } from '../services/service-error'
 import { audit } from '../services/audit'
+import { simulateIncomingMessage } from '../services/message-simulation'
 import { resolveRingableVolunteers } from '../services/ringing'
 import { SAMPLE_HUB } from '../lib/sample-dataset'
 import { sampleIdentities } from '../lib/sample-identities'
@@ -991,35 +991,15 @@ dev.post('/test-simulate/incoming-message', async (c) => {
   if (!body.hubId) {
     return c.json({ error: 'hubId is required' }, 400)
   }
-  const services = c.get('services')
-  try {
-    await services.hubs.getHub(body.hubId)
-  } catch (err) {
-    if (err instanceof ServiceError && err.status === 404) return c.json({ error: 'Unknown hub' }, 404)
-    throw err
-  }
-
-  const channel: MessagingChannelType = body.channel || 'sms'
-  const senderHash = messagingContactHash(body.senderNumber, body.hubId, c.env.MESSAGING_HASH_KEY)
-
-  // The same reader set, and the same refusal, as the real webhook (#1034): an
-  // empty hub admin reader set surfaces as `InboundUnreadableError` (503).
-  const adminReaders = await services.identity.readersFor(body.hubId, 'admin')
-  const result = await services.conversations.handleIncoming({
-    channelType: channel,
-    externalId: crypto.randomUUID(),
-    senderIdentifier: body.senderNumber,
+  const result = await simulateIncomingMessage({
+    env: c.env,
+    services: c.get('services'),
+    hubId: body.hubId,
+    senderNumber: body.senderNumber,
     body: body.body,
-    timestamp: new Date().toISOString(),
-  }, senderHash, adminReaders, body.hubId)
-
-  // Publish to the conversation's hub (mirrors real messaging webhook flow)
-  publishEvent(c.env, KIND_MESSAGE_NEW, {
-    type: 'message:new',
-    conversationId: result.conversationId,
-    messageId: result.messageId,
-    channelType: channel,
-  }, body.hubId)
+    channel: body.channel,
+  })
+  if (!result.ok) return c.json({ error: 'Unknown hub' }, result.status)
 
   return c.json({ ok: true, conversationId: result.conversationId, messageId: result.messageId })
 })

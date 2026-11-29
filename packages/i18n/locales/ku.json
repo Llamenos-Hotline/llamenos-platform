@@ -60,6 +60,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "Amûrên ceribandinê",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "platformAudit": "Audit",
@@ -4821,5 +4822,51 @@
   },
   "_same_as_en": [
     "userProfile.channelTelegram"
-  ]
+  ],
+  "testTools": {
+    "description": "Xeta alîkariyê bêyî xeta telefonê biceribîne. Bangek an peyamek a tê ji bangkerekî xeyalî simule bike û temaşe bike ka çawa bi riya rastîn a rêvekirinê digihîje dilxwazên di şiftê de.",
+    "audioNote": "Bangên simulekirî deng tune ne. Bangên rastîn paşê bi riya pêşkêşkerê telefonê tên.",
+    "unavailable": "Amûrên ceribandinê li ser vê serverê ne berdest in.",
+    "calls": {
+      "title": "Bang",
+      "providerLabel": "Pêşkêşkerê telefonê yê simulekirî",
+      "providerHelp": "Ji bo vê navendê li şûna pêşkêşkerekî telefonê yê rastîn pêşkêşkerê simulekirî yê navxweyî bi kar bîne.",
+      "callerNumber": "Hejmara bangker",
+      "callerNumberHelp": "Bijarte. Ji bo hejmareke 555 a xeyalî ya rasthatî vala bihêle.",
+      "simulateCall": "Bangeke tê simule bike",
+      "callerHangsUp": "Bangker telefonê digire",
+      "leaveVoicemail": "Bangker peyameke dengî dihêle"
+    },
+    "messages": {
+      "title": "Peyam",
+      "channel": "Kanal",
+      "senderNumber": "Hejmara şandêr",
+      "senderNumberHelp": "Bijarte. Ji bo hejmareke 555 a xeyalî ya rasthatî vala bihêle.",
+      "body": "Nivîsa peyamê",
+      "defaultBody": "Silav, divê ez bi yekî re biaxivim.",
+      "send": "Peyameke tê simule bike"
+    },
+    "results": {
+      "title": "Çi qewimî",
+      "empty": "Hêj tiştek tune. Yek ji bişkokên jorîn bi kar bîne.",
+      "providerOn": "Pêşkêşkerê telefonê yê simulekirî ji bo vê navendê hat vekirin.",
+      "providerOff": "Pêşkêşkerê telefonê yê simulekirî ji bo vê navendê hat girtin.",
+      "ringing": "Banga {{callId}} ji {{number}} lê dide. Dilxwazên agahdarkirî: {{count}}.",
+      "hungUp": "Bangker banga {{callId}} qut kir.",
+      "voicemail": "Bangker di banga {{callId}} de peyameke dengî hişt.",
+      "voicemailKept": "Bangker di banga {{callId}} de peyameke dengî hişt, lê pêşkêşker jêbirina tomarê piştrast nekir.",
+      "messageNew": "Peyama {{channel}} ji {{number}} gotûbêjeke nû vekir ({{conversationId}}).",
+      "messageExisting": "Peyama {{channel}} ji {{number}} li gotûbêja {{conversationId}} hat zêdekirin."
+    },
+    "errors": {
+      "generic": "Simulekirin bi ser neket.",
+      "banned": "Ev hejmara bangker di lîsteya qedexekirinê de ye, ji ber vê yekê bang hat redkirin.",
+      "mock-not-enabled": "Pêşî pêşkêşkerê telefonê yê simulekirî ji bo vê navendê veke.",
+      "no-volunteers": "Kes di şiftê de tune ye ku bangê bigire. Pêşî dilxwazekî têxe şiftê.",
+      "ringing-failed": "Bang nekarî bigihîje dilxwazan.",
+      "call-not-found": "Ev bang êdî ne çalak e.",
+      "not-a-simulated-call": "Ev ne bangeke simulekirî ye.",
+      "unknown-hub": "Ev navend tune ye."
+    }
+  }
 }

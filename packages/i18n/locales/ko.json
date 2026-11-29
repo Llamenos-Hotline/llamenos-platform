@@ -364,6 +364,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "테스트 도구",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "recoveryRequests": "Recovery Requests"
@@ -4823,5 +4824,51 @@
   },
   "_same_as_en": [
     "userProfile.channelTelegram"
-  ]
+  ],
+  "testTools": {
+    "description": "전화 회선 없이 핫라인을 사용해 보세요. 가상의 발신자로부터 걸려오는 전화나 메시지를 시뮬레이션하고, 실제 라우팅 경로를 통해 근무 중인 자원봉사자에게 도달하는 모습을 확인하세요.",
+    "audioNote": "시뮬레이션 전화에는 소리가 없습니다. 실제 전화는 나중에 전화 서비스 제공업체를 통해 들어옵니다.",
+    "unavailable": "이 서버에서는 테스트 도구를 사용할 수 없습니다.",
+    "calls": {
+      "title": "전화",
+      "providerLabel": "시뮬레이션 전화 서비스 제공업체",
+      "providerHelp": "이 허브에 실제 전화 서비스 제공업체 대신 내장된 시뮬레이션 제공업체를 사용합니다.",
+      "callerNumber": "발신자 번호",
+      "callerNumberHelp": "선택 사항. 비워두면 임의의 가상 555 번호가 사용됩니다.",
+      "simulateCall": "수신 전화 시뮬레이션",
+      "callerHangsUp": "발신자가 전화를 끊음",
+      "leaveVoicemail": "발신자가 음성 메시지를 남김"
+    },
+    "messages": {
+      "title": "메시지",
+      "channel": "채널",
+      "senderNumber": "보낸 사람 번호",
+      "senderNumberHelp": "선택 사항. 비워두면 임의의 가상 555 번호가 사용됩니다.",
+      "body": "메시지 내용",
+      "defaultBody": "안녕하세요, 누군가와 이야기하고 싶어요.",
+      "send": "수신 메시지 시뮬레이션"
+    },
+    "results": {
+      "title": "처리 결과",
+      "empty": "아직 아무것도 없습니다. 위의 버튼을 사용하세요.",
+      "providerOn": "이 허브의 시뮬레이션 전화 서비스 제공업체를 켰습니다.",
+      "providerOff": "이 허브의 시뮬레이션 전화 서비스 제공업체를 껐습니다.",
+      "ringing": "{{number}}에서 걸려온 전화 {{callId}}이(가) 울리고 있습니다. 알림을 받은 자원봉사자: {{count}}.",
+      "hungUp": "발신자가 전화 {{callId}}을(를) 끊었습니다.",
+      "voicemail": "발신자가 전화 {{callId}}에 음성 메시지를 남겼습니다.",
+      "voicemailKept": "발신자가 전화 {{callId}}에 음성 메시지를 남겼지만, 제공업체가 녹음 삭제를 확인하지 않았습니다.",
+      "messageNew": "{{number}}에서 온 {{channel}} 메시지로 새 대화가 시작되었습니다({{conversationId}}).",
+      "messageExisting": "{{number}}에서 온 {{channel}} 메시지가 대화 {{conversationId}}에 추가되었습니다."
+    },
+    "errors": {
+      "generic": "시뮬레이션에 실패했습니다.",
+      "banned": "해당 발신자 번호가 차단 목록에 있어 전화가 거부되었습니다.",
+      "mock-not-enabled": "먼저 이 허브의 시뮬레이션 전화 서비스 제공업체를 켜세요.",
+      "no-volunteers": "전화를 받을 근무 중인 사람이 없습니다. 먼저 자원봉사자를 근무에 배정하세요.",
+      "ringing-failed": "자원봉사자에게 전화를 연결하지 못했습니다.",
+      "call-not-found": "해당 전화는 더 이상 진행 중이 아닙니다.",
+      "not-a-simulated-call": "시뮬레이션 전화가 아닙니다.",
+      "unknown-hub": "이 허브는 존재하지 않습니다."
+    }
+  }
 }

@@ -3,9 +3,12 @@ import type { AdminNavGroup, AdminNavItem } from './admin-nav-config.types'
 export interface NavAuthContext {
   roles: string[]
   hasPermission: (p: string) => boolean
+  /** Whether this host allows call and message simulation. Absent means no. */
+  simulationAvailable?: boolean
 }
 
 export function canSeeItem(item: AdminNavItem, auth: NavAuthContext): boolean {
+  if (item.requiresSimulationHost && !auth.simulationAvailable) return false
   if (item.requiredPermissions.length === 0) return true
   return item.requiredPermissions.every((p) => auth.hasPermission(p))
 }

@@ -65,6 +65,7 @@ import platformBansRoutes from './routes/platform-bans'
 import platformSettingsRoutes from './routes/platform-settings'
 import ringGroupsRoutes from './routes/ring-groups'
 import simulatedTelephonyRoutes from './routes/simulated-telephony'
+import simulatedMessagingRoutes from './routes/simulated-messaging'
 import recoveryGroupRoutes from './routes/recovery-group'
 import teamsRoutes from './routes/teams'
 import tagsRoutes from './routes/tags'
@@ -346,6 +347,7 @@ hubScoped.route('/teams', teamsRoutes)
 hubScoped.route('/tags', tagsRoutes)
 hubScoped.route('/incidents', incidentsRoutes)
 hubScoped.route('/simulated-telephony', simulatedTelephonyRoutes)
+hubScoped.route('/simulated-messaging', simulatedMessagingRoutes)
 
 authenticated.route('/hubs/:hubId', hubScoped)
 

@@ -224,6 +224,16 @@ export const adminNavConfig: AdminNavConfig = {
           requiredPermissions: ['settings:read'],
           testid: 'admin-sidebar-item-health',
         },
+        {
+          slug: 'test-tools',
+          labelKey: 'adminNav.items.testTools',
+          // The section's calls half is the telephony simulation router (and its /status is
+          // what decides whether the host allows simulation at all); its messages half
+          // checks settings:manage-messaging itself.
+          requiredPermissions: ['settings:manage-telephony'],
+          testid: 'admin-sidebar-item-test-tools',
+          requiresSimulationHost: true,
+        },
       ],
     },
     // Platform

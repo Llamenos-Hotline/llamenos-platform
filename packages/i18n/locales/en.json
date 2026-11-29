@@ -364,6 +364,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "Test tools",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "recoveryRequests": "Recovery Requests"
@@ -4818,5 +4819,51 @@
     "push": "There is activity on your hotline that needs a look.",
     "signalAlert": "Hotline alert — {{category}}: {{state}}. Open the app for details.",
     "title": "Active incidents"
+  },
+  "testTools": {
+    "description": "Try the hotline without a phone line. Simulate an incoming call or message from a fictional caller and watch it reach the on-shift volunteers through the real routing path.",
+    "audioNote": "Simulated calls carry no audio. Real calls come through the phone provider later.",
+    "unavailable": "Test tools are not available on this server.",
+    "calls": {
+      "title": "Calls",
+      "providerLabel": "Simulated phone provider",
+      "providerHelp": "Use the built-in simulated provider for this hub instead of a real phone provider.",
+      "callerNumber": "Caller number",
+      "callerNumberHelp": "Optional. Leave blank for a random fictional 555 number.",
+      "simulateCall": "Simulate incoming call",
+      "callerHangsUp": "Caller hangs up",
+      "leaveVoicemail": "Caller leaves voicemail"
+    },
+    "messages": {
+      "title": "Messages",
+      "channel": "Channel",
+      "senderNumber": "Sender number",
+      "senderNumberHelp": "Optional. Leave blank for a random fictional 555 number.",
+      "body": "Message",
+      "defaultBody": "Hello, I need to talk to someone.",
+      "send": "Simulate incoming message"
+    },
+    "results": {
+      "title": "What happened",
+      "empty": "Nothing yet. Use a button above.",
+      "providerOn": "Simulated phone provider turned on for this hub.",
+      "providerOff": "Simulated phone provider turned off for this hub.",
+      "ringing": "Call {{callId}} from {{number}} is ringing. Volunteers notified: {{count}}.",
+      "hungUp": "The caller hung up call {{callId}}.",
+      "voicemail": "The caller left a voicemail on call {{callId}}.",
+      "voicemailKept": "The caller left a voicemail on call {{callId}}, but the provider did not confirm deleting the recording.",
+      "messageNew": "{{channel}} message from {{number}} opened a new conversation ({{conversationId}}).",
+      "messageExisting": "{{channel}} message from {{number}} was added to conversation {{conversationId}}."
+    },
+    "errors": {
+      "generic": "The simulation failed.",
+      "banned": "That caller number is on the ban list, so the call was rejected.",
+      "mock-not-enabled": "Turn on the simulated phone provider for this hub first.",
+      "no-volunteers": "Nobody is on shift to take the call. Put a volunteer on shift first.",
+      "ringing-failed": "The call could not be rung through to volunteers.",
+      "call-not-found": "That call is no longer active.",
+      "not-a-simulated-call": "That is not a simulated call.",
+      "unknown-hub": "This hub does not exist."
+    }
   }
 }
