@@ -1,5 +1,6 @@
 mod api_config;
 mod backup_file;
+mod capture_protection;
 mod cert_pin;
 mod crypto;
 mod deep_link;
@@ -95,6 +96,10 @@ pub fn run() {
                     deep_link::handle_urls(&handle, &event.urls());
                 });
             }
+
+            // Decrypted content must not be capturable (#3167): every window,
+            // for the whole process lifetime, no setting to turn it off.
+            capture_protection::protect_all_windows(app)?;
 
             // System tray setup
             use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -197,6 +202,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            // Screen-capture protection status (#3167)
+            capture_protection::capture_protection_status,
             // Device key management (secrets stay in Rust)
             crypto::device_generate_and_load,
             crypto::unlock_with_pin,

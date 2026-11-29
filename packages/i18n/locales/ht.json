@@ -1037,6 +1037,10 @@
     "uploadedBy": "Chaje pa",
     "verifyIntegrity": "Verifye Entegrite"
   },
+  "capturePolicy": {
+    "hiddenWhileCaptured": "Kontni an kache pandan y ap anrejistre, miwaye oswa pataje ekran ou.",
+    "linuxNotice": "Pwoteksyon kont kaptè ekran pa disponib sou Linux. Kaptè ekran, anrejistreman ekran ak pataj ekran ka kapte sa aplikasyon sa a montre. Pa sèvi ak li lè yon moun ka wè oswa anrejistre ekran ou."
+  },
   "cases": {
     "accessAdmin": "Admin sèlman",
     "accessAssigned": "Vizib pou volontè ki asiyen ak admin",

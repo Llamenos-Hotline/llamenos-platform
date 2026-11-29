@@ -25,6 +25,8 @@ window.__TAURI_ISOLATION_HOOK__ = (payload) => {
   // A command missing here works under `tauri:dev` and the Playwright IPC mock
   // (neither runs this iframe) and is rejected only in a packaged build.
   const ALLOWED_COMMANDS = new Set([
+    // Screen-capture protection status (#3167)
+    'capture_protection_status',
     // Device key management
     'unlock_with_pin',
     'lock_crypto',

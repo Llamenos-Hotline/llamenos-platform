@@ -1037,6 +1037,10 @@
     "uploadedBy": "In-upload ni",
     "verifyIntegrity": "I-verify ang Integrity"
   },
+  "capturePolicy": {
+    "hiddenWhileCaptured": "Nakatago ang nilalaman habang nire-record, ini-mirror, o ibinabahagi ang iyong screen.",
+    "linuxNotice": "Hindi available ang proteksyon laban sa screen capture sa Linux. Maaaring makuha ng mga screenshot, screen recording, at screen sharing ang ipinapakita ng app na ito. Huwag itong gamitin habang may nakakakita o nakakapag-record ng iyong screen."
+  },
   "cases": {
     "accessAdmin": "Mga admin lang",
     "accessAssigned": "Makikita ng mga naka-assign na volunteer at admin",

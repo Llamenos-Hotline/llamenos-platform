@@ -2583,6 +2583,10 @@
     "tiers": "Data access tiers",
     "toggleAll": "Toggle all {{domain}} permissions"
   },
+  "capturePolicy": {
+    "hiddenWhileCaptured": "Naverok hatiye veşartin heta dîmena te tê tomarkirin, neynik kirin an parve kirin.",
+    "linuxNotice": "Parastina li dijî girtina dîmenê li ser Linuxê peyda nabe. Dîmengir, tomarkirina dîmenê û parvekirina dîmenê dikarin ya ku ev sepan nîşan dide bigirin. Dema kesek dikare dîmena te bibîne an tomar bike, wê bi kar neynin."
+  },
   "cases": {
     "encryptedContent": "Naveroka şîfrekirî",
     "allTypes": "All",

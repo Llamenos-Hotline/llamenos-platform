@@ -29,6 +29,7 @@ import { PanicWipeIndicator } from '@/components/panic-wipe-indicator'
 import { DeviceWipeScreen } from '@/components/device-wipe-screen'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { OfflineBanner } from '@/components/offline-banner'
+import { CapturePolicyNotice } from '@/components/capture-policy-notice'
 import { IncidentBanner } from '@/components/incident-banner'
 import { UpdateRequiredScreen } from '@/components/update-required-screen'
 import { HubSwitcher } from '@/components/hub-switcher'
@@ -244,6 +245,7 @@ function RootLayout() {
       <UpdateRequiredScreen />
       <PanicWipeIndicator />
       <DeviceWipeOverlay />
+      <CapturePolicyNotice />
       <OfflineBanner />
       <ErrorBoundary scope="root">
         {content}

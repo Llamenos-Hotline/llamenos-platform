@@ -1027,6 +1027,10 @@
     "uploadedBy": "Uploaded by",
     "verifyIntegrity": "Verify Integrity"
   },
+  "capturePolicy": {
+    "hiddenWhileCaptured": "Content hidden while your screen is being recorded, mirrored or shared.",
+    "linuxNotice": "Screen-capture protection is not available on Linux. Screenshots, screen recordings and screen sharing can capture what this app shows. Do not use it while anyone can see or record your screen."
+  },
   "cases": {
     "accessAdmin": "Admin only",
     "accessAssigned": "Visible to assigned volunteers and admins",

@@ -2024,6 +2024,10 @@
     "suspended": "Suspendido",
     "active": "Activo"
   },
+  "capturePolicy": {
+    "hiddenWhileCaptured": "Contenido oculto mientras tu pantalla se graba, se duplica o se comparte.",
+    "linuxNotice": "La protección contra capturas de pantalla no está disponible en Linux. Las capturas, las grabaciones de pantalla y el uso compartido de pantalla pueden registrar lo que muestra esta aplicación. No la uses mientras alguien pueda ver o grabar tu pantalla."
+  },
   "cases": {
     "error": {
       "noKey": "Llave de cifrado ñá íyo"

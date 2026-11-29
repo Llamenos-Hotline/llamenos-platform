@@ -1037,6 +1037,10 @@
     "uploadedBy": "Tải lên bởi",
     "verifyIntegrity": "Xác minh toàn vẹn"
   },
+  "capturePolicy": {
+    "hiddenWhileCaptured": "Nội dung bị ẩn khi màn hình của bạn đang được ghi, phản chiếu hoặc chia sẻ.",
+    "linuxNotice": "Tính năng chống chụp màn hình không khả dụng trên Linux. Ảnh chụp màn hình, ghi màn hình và chia sẻ màn hình có thể ghi lại những gì ứng dụng này hiển thị. Đừng dùng khi có người có thể nhìn thấy hoặc ghi lại màn hình của bạn."
+  },
   "cases": {
     "accessAdmin": "Chỉ quản trị viên",
     "accessAssigned": "Hiển thị cho tình nguyện viên được giao và quản trị viên",

@@ -3257,6 +3257,10 @@
     "scheduleDate": "Send at",
     "statPaused": "Paused"
   },
+  "capturePolicy": {
+    "hiddenWhileCaptured": "Nuxurka waa qarsoon yahay inta shaashaddaada la duubayo, la muraayadeynayo ama la wadaagayo.",
+    "linuxNotice": "Ilaalinta qabashada shaashadda kuma jirto Linux. Sawirrada shaashadda, duubista shaashadda iyo wadaagista shaashadda waxay qaadan karaan wixii appkani muujiyo. Ha isticmaalin marka qof arki karo ama duubi karo shaashaddaada."
+  },
   "cases": {
     "evidence": {
       "actor": "Qofka",
