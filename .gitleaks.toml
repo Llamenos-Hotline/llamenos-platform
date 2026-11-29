@@ -70,3 +70,40 @@ condition = "AND"
 paths = ['''^packages/crypto/tests/fixtures/v2/server-event\.json$''']
 regexTarget = "match"
 regexes = ['''^(serverSecretHex|keyHex)": "[0-9a-f]{64}"$''']
+
+# ---------------------------------------------------------------------------
+# Swift CryptoKit TYPE ANNOTATIONS (#3170).
+#
+# `generic-api-key` reads `key`, then `:`, then any 10+ character token with
+# enough entropy as a key/value pair. In Swift that shape is also a property
+# or parameter type annotation, so a declaration such as
+#
+#     private let key: Curve25519.Signing.PrivateKey
+#
+# fires with Match `key: Curve25519.Signing.PrivateKey` (gitleaks 8.30.1) —
+# the "secret" it reports is the TYPE NAME. No key material is involved.
+#
+# This exempts the type name, not a file and not a path. It is scoped to the
+# whole LINE, not to the match, on purpose: the rule takes the leftmost match
+# on a line and does not look past it, so in
+#
+#     let key: Curve25519.Signing.PrivateKey = try! .init(rawRepresentation: Data(hexString: "<64 hex>")!)
+#
+# the only finding is the type name again. A match-scoped exemption would
+# silence that line and the hardcoded seed after it. Here the line must be a
+# bare declaration and nothing else: optional modifiers/attributes, one
+# identifier, `:`, a CryptoKit key type, an optional `;`. Any `=`, quote,
+# literal or trailing comment on the line keeps the finding, as does every
+# other rule and every non-Swift file. (Kotlin has no CryptoKit types, so the
+# path is `.swift` only.)
+#
+# gitleaks' `line` target is the source line PRECEDED by its newline (no
+# newline on a file's or hunk's first line), hence `^\n?`.
+# ---------------------------------------------------------------------------
+[[allowlists]]
+description = "Swift CryptoKit key TYPE annotations (`let key: Curve25519.Signing.PrivateKey`), not values (#3170)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''\.swift$''']
+regexTarget = "line"
+regexes = ['''^\n?[ \t]*(?:[\w@()]+[ \t]+)*\w+[ \t]*:[ \t]*(?:CryptoKit\.)?(?:Curve25519|(?:SecureEnclave\.)?P256|P384|P521)\.(?:Signing|KeyAgreement)\.(?:PrivateKey|PublicKey)[ \t]*;?[ \t]*\r?$''']
