@@ -59,7 +59,7 @@
 import { and, eq, sql } from 'drizzle-orm'
 import type { Database } from '../db'
 import { users, roles as roleDefinitions, hubs } from '../db/schema'
-import { DEFAULT_ROLES, HUB_ADMIN_PERMISSIONS, expandPermissions, roleUsableIn, rolesConferHubAdmin, rolesGrantAll, type RoleCatalog } from '@shared/permissions'
+import { DEFAULT_ROLES, HUB_ADMIN_PERMISSIONS, expandPermissions, isInstanceLevel, roleUsableIn, rolesConferHubAdmin, rolesGrantAll, type RoleCatalog } from '@shared/permissions'
 import { ServiceError } from '../services/service-error'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 import { isRevokedSigningKey } from './revoked-signing-keys'
@@ -128,19 +128,9 @@ export function replaceHubRole(hubRoles: readonly HubRoleAssignment[], hubId: st
 // Pure predicate
 // ---------------------------------------------------------------------------
 
-/**
- * A permission that carries instance-level authority: the `*` wildcard and
- * anything in the `system` domain that is not a read-only `system:view-*`
- * (including the `system:*` wildcard). Such a permission is never a hub
- * permission — see {@link hubFounderRoleIds}.
- */
-/**
- * A permission whose reach is the deployment, not a hub: `*` and every
- * `system:` permission except the read-only `system:view-*`.
- */
-export function isInstanceLevel(permission: string): boolean {
-  return permission === '*' || (permission.startsWith('system:') && !permission.startsWith('system:view-'))
-}
+// The instance-level predicate is shared with the clients, which compose a hub's
+// chain-granted permissions with the account's instance-level ones.
+export { isInstanceLevel }
 
 /** What a founder's role must grant: the admin minimum plus the chain's role management. */
 export const HUB_FOUNDER_PERMISSIONS: readonly string[] = [...HUB_ADMIN_PERMISSIONS, vocabulary.roleManagement]
