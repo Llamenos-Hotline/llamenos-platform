@@ -821,6 +821,22 @@ pub fn mobile_hub_chain_sign(request_json: String) -> Result<String, CryptoError
     with_secrets(|secrets, _| crate::hub_chain::sign_intent_json(secrets, &request_json))
 }
 
+/// [`mobile_hub_chain_sign`] for a device whose Ed25519 signing seed is
+/// provided out-of-band (`signing_key_hex`) rather than loaded in mobile state —
+/// the hub-chain counterpart of [`mobile_create_auth_token_from_signing_key`].
+/// The crate builds and signs the link from the intent exactly as it does for
+/// the session device; the answer is `{link, head}`. Stateless: does NOT touch
+/// the loaded mobile device state. Used by the UI-test harness that acts as the
+/// well-known test admin's device inside an app whose session holds its own key.
+#[uniffi::export]
+pub fn mobile_hub_chain_sign_with_signing_key(
+    signing_key_hex: String,
+    request_json: String,
+) -> Result<String, CryptoError> {
+    let signing_key_hex = Zeroizing::new(signing_key_hex);
+    crate::hub_chain::sign_intent_with_signing_key_json(&signing_key_hex, &request_json)
+}
+
 /// Sign a recovery approval (JSON) with this holder device's key (D14).
 #[uniffi::export]
 pub fn mobile_recovery_approval_sign(approval_json: String) -> Result<String, CryptoError> {

@@ -741,6 +741,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_hub_chain_sign(
     ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_hub_chain_sign_with_signing_key(
+    ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_is_unlocked(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_is_valid_pin(
@@ -927,6 +929,8 @@ external fun uniffi_llamenos_core_fn_func_mobile_has_wake_key(uniffi_out_err: Un
 external fun uniffi_llamenos_core_fn_func_mobile_hub_chain(`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_hub_chain_sign(`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_hub_chain_sign_with_signing_key(`signingKeyHex`: RustBuffer.ByValue,`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_is_unlocked(uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
@@ -1272,6 +1276,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_hub_chain_sign() != 51133.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_hub_chain_sign_with_signing_key() != 57237.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_is_unlocked() != 56931.toShort()) {
@@ -4392,6 +4399,26 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_hub_chain_sign(
     
         FfiConverterString.lower(`requestJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * [`mobile_hub_chain_sign`] for a device whose Ed25519 signing seed is
+         * provided out-of-band (`signing_key_hex`) rather than loaded in mobile state —
+         * the hub-chain counterpart of [`mobile_create_auth_token_from_signing_key`].
+         * The crate builds and signs the link from the intent exactly as it does for
+         * the session device; the answer is `{link, head}`. Stateless: does NOT touch
+         * the loaded mobile device state. Used by the UI-test harness that acts as the
+         * well-known test admin's device inside an app whose session holds its own key.
+         */
+    @Throws(CryptoException::class) fun `mobileHubChainSignWithSigningKey`(`signingKeyHex`: kotlin.String, `requestJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_hub_chain_sign_with_signing_key(
+    
+        FfiConverterString.lower(`signingKeyHex`),FfiConverterString.lower(`requestJson`),_status)
 }
     )
     }

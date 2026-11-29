@@ -388,7 +388,6 @@ const PLATFORMS: Platform[] = ['iOS', 'Android']
 const UNSCANNED_LITERALS: Record<Platform, Record<string, string>> = {
   iOS: {
     'apps/ios/Sources/App/AppState.swift  "/api/users"': 'UI-test bootstrap: the harness admin registers the test device through sendAsTestAdmin, not APIService',
-    'apps/ios/Sources/App/AppState.swift  "/api/hubs/\\(hubId)/members"': 'UI-test bootstrap: the harness admin adds the test device to the hub',
     'apps/ios/Sources/Services/APIService.swift  "/api/health"': 'reachability probe built with appendingPathComponent, before any hub exists',
     'apps/ios/Sources/Services/APIService.swift  "/api/config"': 'public config fetch built with appendingPathComponent, before any hub exists',
     'apps/ios/Sources/Services/HubOnboardAPI.swift  "/api/hubs/\\(hubId)/onboard\\(suffix)"': 'a path-building helper; the suffix is chosen by its callers',
