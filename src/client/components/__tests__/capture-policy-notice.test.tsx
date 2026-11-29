@@ -9,7 +9,10 @@ import path from 'node:path'
 
 const status = vi.hoisted(() => ({ impl: async (): Promise<{ enforced: boolean }> => ({ enforced: true }) }))
 
-vi.mock('@/lib/platform', () => ({ getCaptureProtectionStatus: () => status.impl() }))
+vi.mock('@/lib/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/platform')>()),
+  getCaptureProtectionStatus: () => status.impl(),
+}))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
