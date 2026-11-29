@@ -3370,6 +3370,11 @@
     "locationPlaceholder": "Search address or use GPS",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — ná borrar-ña nu̱ú portapapeles tiempo {{seconds}} segundo.",
+    "copiedUnprotected": "{{what}} — ná borrar-ña tiempo {{seconds}} segundo. Sistema yo̱ ñó'o ni̱ ka̱ʼa̱n-ña nu̱ú historial de portapapeles ni̱ nu̱ú ótra aplicación.",
+    "copyFailed": "Ñó'o ni̱ ndasa-ña nu̱ú portapapeles."
+  },
   "field": {
     "type": "Tipo",
     "typeNumber": "Número",

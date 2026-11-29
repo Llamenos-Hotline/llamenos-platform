@@ -4094,6 +4094,11 @@
     "locationPlaceholder": "Search address or use GPS",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — буде видалено з буфера обміну за {{seconds}} с.",
+    "copiedUnprotected": "{{what}} — буде видалено за {{seconds}} с. Ця система не може приховати це від історії буфера обміну чи інших застосунків.",
+    "copyFailed": "Не вдалося скопіювати в буфер обміну."
+  },
   "reportTypes": {
     "typeDescription": "Опис",
     "name": "Назва",

@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '@/lib/auth'
 import { useToast } from '@/lib/toast'
+import { useSensitiveCopy } from '@/lib/use-sensitive-copy'
 import { generateKeypairAndLoad, generateRecoveryKey, createAuthToken, type GenerateAndLoadResult } from '@/lib/platform'
 import { isValidPin, markUnlocked } from '@/lib/key-manager'
 import { initializeUserIdentity } from '@/lib/user-identity'
@@ -35,6 +36,7 @@ export function AdminBootstrap({ onComplete }: AdminBootstrapProps) {
   const { t, i18n } = useTranslation()
   const { loginAfterKeyLoaded } = useAuth()
   const { toast } = useToast()
+  const copy = useSensitiveCopy()
 
   const [step, setStep] = useState<BootstrapStep>('welcome')
   const [uiLang, setUiLang] = useState(i18n.language || 'en')
@@ -326,7 +328,7 @@ export function AdminBootstrap({ onComplete }: AdminBootstrapProps) {
               <Button
                 variant="outline"
                 size="icon"
-                onClick={() => { navigator.clipboard.writeText(recoveryKeyStr); toast(t('common.success'), 'success'); setTimeout(() => navigator.clipboard.writeText('').catch(() => {}), 30000) }}
+                onClick={() => { void copy(recoveryKeyStr) }}
                 aria-label={t('a11y.copyToClipboard')}
               >
                 <Copy className="h-3.5 w-3.5" />

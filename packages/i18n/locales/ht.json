@@ -1422,6 +1422,11 @@
     "required": "Required",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — l ap efase nan klipbòd la nan {{seconds}} segonn.",
+    "copiedUnprotected": "{{what}} — l ap efase nan {{seconds}} segonn. Sistèm sa a pa ka anpeche l parèt nan istwa klipbòd la oswa nan lòt aplikasyon.",
+    "copyFailed": "Pa t kapab kopye nan klipbòd la."
+  },
   "commandPalette": {
     "actions": "Aksyon",
     "keyboardShortcuts": "Rakousi Klavye",

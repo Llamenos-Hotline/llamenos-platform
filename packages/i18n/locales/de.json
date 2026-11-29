@@ -1422,6 +1422,11 @@
     "required": "Required",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — wird in {{seconds}} Sekunden aus der Zwischenablage gelöscht.",
+    "copiedUnprotected": "{{what}} — wird in {{seconds}} Sekunden gelöscht. Dieses System kann es nicht vor dem Zwischenablageverlauf oder anderen Apps schützen.",
+    "copyFailed": "Kopieren in die Zwischenablage fehlgeschlagen."
+  },
   "commandPalette": {
     "actions": "Aktionen",
     "keyboardShortcuts": "Tastaturkürzel",

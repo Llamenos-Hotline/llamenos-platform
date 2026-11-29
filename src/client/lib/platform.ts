@@ -111,6 +111,7 @@ export type TauriIpcCommand =
   | 'generate_backup_from_state'
   | 'generate_recovery_key'
   | 'save_backup_file'
+  | 'clipboard_copy_sensitive'
   | 'backup_verify_credential'
   | 'restore_backup_and_load'
   | 'wipe_keys'
@@ -1576,6 +1577,31 @@ export async function saveBackupFile(backupJson: string): Promise<string | null>
     return tauriInvoke<string | null>('save_backup_file', { contents: backupJson })
   }
   throw new Error('WASM backup saving not yet implemented')
+}
+
+/**
+ * What Rust did with a clip (#3169): how long until it is cleared, and whether this
+ * OS could be asked to keep it out of clipboard history and cloud sync.
+ */
+export interface ClipboardCopyReceipt {
+  expiresInSecs: number
+  /** `marked`: the OS was asked not to sync or record the clip. `none`: this OS has no such marker. */
+  protection: 'marked' | 'none'
+}
+
+/**
+ * Put text on the system clipboard as a sensitive, expiring clip.
+ *
+ * Rust writes it with the platform's "do not sync / do not record" markers and
+ * clears it after `expiresInSecs` if it is still our clip. This is the only way
+ * the app writes the clipboard — use `useSensitiveCopy`, never the webview's own
+ * clipboard API (guarded by `clipboard-boundary.test.ts`).
+ */
+export async function copySensitiveText(text: string): Promise<ClipboardCopyReceipt> {
+  if (useTauri) {
+    return tauriInvoke<ClipboardCopyReceipt>('clipboard_copy_sensitive', { text })
+  }
+  throw new Error('WASM clipboard not yet implemented')
 }
 
 /**

@@ -3000,6 +3000,11 @@
     "locationPlaceholder": "Search address or use GPS",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — စက္ကန့် {{seconds}} အကြာတွင် ကလစ်ဘုတ်မှ ဖျက်ပါမည်။",
+    "copiedUnprotected": "{{what}} — စက္ကန့် {{seconds}} အကြာတွင် ဖျက်ပါမည်။ ဤစနစ်သည် ကလစ်ဘုတ်မှတ်တမ်း သို့မဟုတ် အခြားအက်ပ်များမှ ကာကွယ်၍ မရပါ။",
+    "copyFailed": "ကလစ်ဘုတ်သို့ ကူးယူ၍ မရပါ။"
+  },
   "login": {
     "encryptedTagline": "အစမှအဆုံး စာဝှက်ထားသည်",
     "subtitle": "လုံခြုံသော အရေးပေါ်တုံ့ပြန်မှု ဟော့လိုင်း",

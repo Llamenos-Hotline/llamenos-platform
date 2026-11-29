@@ -3,7 +3,7 @@ import { Copy } from 'lucide-react'
 import type { MessagingChannelType } from '@protocol/schemas/settings'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
-import { useToast } from '@/lib/toast'
+import { useSensitiveCopy } from '@/lib/use-sensitive-copy'
 import { useWebhookUrls } from '@/lib/queries/provider-setup'
 
 interface WebhookUrlFieldProps {
@@ -20,7 +20,7 @@ interface WebhookUrlFieldProps {
  */
 export function WebhookUrlField({ channel, label }: WebhookUrlFieldProps) {
   const { t } = useTranslation()
-  const { toast } = useToast()
+  const copy = useSensitiveCopy()
   const { data, error, isPending } = useWebhookUrls()
   const url = data?.messaging[channel]
 
@@ -41,7 +41,7 @@ export function WebhookUrlField({ channel, label }: WebhookUrlFieldProps) {
           <Button
             variant="outline"
             size="icon"
-            onClick={() => { navigator.clipboard.writeText(url); toast(t('common.success'), 'success') }}
+            onClick={() => { void copy(url, t('setup.webhookCopied')) }}
             aria-label={t('a11y.copyToClipboard')}
           >
             <Copy className="h-3.5 w-3.5" />

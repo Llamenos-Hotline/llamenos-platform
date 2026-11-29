@@ -3331,6 +3331,11 @@
     "locationPlaceholder": "Search address or use GPS",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — xkeb'ex ruxe' ri portapapeles pa {{seconds}} sekundo.",
+    "copiedUnprotected": "{{what}} — xkeb'ex pa {{seconds}} sekundo. Re sistema re man kuya' ta chi man kek'oj pa ri rutzijob'al portapapeles o pa jun chik aplicación.",
+    "copyFailed": "Man xwachib'ex ta pa ri portapapeles."
+  },
   "select": {
     "placeholder": "Tacha'..."
   },

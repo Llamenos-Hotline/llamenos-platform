@@ -46,6 +46,10 @@ declare global {
     __TEST_CANCEL_BACKUP_SAVE__?: boolean
     /** Mock native save dialog: the write fails (the command rejects). */
     __TEST_FAIL_BACKUP_SAVE__?: boolean
+    /** Mock clipboard: the OS refuses the write (`clipboard_copy_sensitive` rejects). */
+    __TEST_FAIL_CLIPBOARD__?: boolean
+    /** Mock clipboard: an OS with no protection marker (Linux) — the receipt says `none`. */
+    __TEST_CLIPBOARD_UNPROTECTED__?: boolean
     __TAURI_INTERNALS__?: TauriInternals
   }
 }

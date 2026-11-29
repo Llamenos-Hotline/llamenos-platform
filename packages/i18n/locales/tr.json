@@ -3514,6 +3514,11 @@
     "locationPlaceholder": "Search address or use GPS",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — {{seconds}} saniye içinde panodan silinecek.",
+    "copiedUnprotected": "{{what}} — {{seconds}} saniye içinde silinecek. Bu sistem, bunu pano geçmişinden veya diğer uygulamalardan koruyamaz.",
+    "copyFailed": "Panoya kopyalanamadı."
+  },
   "schema": {
     "required": "Zorunlu",
     "fields": "Alanlar",

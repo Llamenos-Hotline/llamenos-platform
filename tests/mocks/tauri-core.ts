@@ -297,6 +297,13 @@ const ARGON2_P_COST = 4
 // the SAME X25519 key the device had, never one re-derived from the signing seed
 // (#2140), and the SAME X-Wing key its chain names (#3053).
 const BACKUP_FORMAT_VERSION = 6
+
+// Mirrors apps/desktop/src/clipboard.rs: a copy is a sensitive clip that expires
+// after EXPIRY (60 s) if the clipboard still holds it. The mock writes the real
+// (browser) clipboard so a test reads back exactly what the user would paste.
+const CLIPBOARD_EXPIRY_SECS = 60
+/** Bumped by every copy: an older timer must not clear a newer copy. */
+let clipboardGeneration = 0
 /** The last version without the X-Wing seed: refused by name, like the crate. */
 const LAST_VERSION_WITHOUT_XWING_SEED = 5
 /** `CryptoError::BackupMissingXwingSeed`'s message. */
@@ -1141,6 +1148,25 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
   capture_protection_status: () => ({
     enforced: !(window as unknown as Record<string, unknown>).__TEST_CAPTURE_UNENFORCED__,
   }),
+
+  // Mirrors apps/desktop/src/clipboard.rs. Tests drive it through window flags:
+  //   __TEST_FAIL_CLIPBOARD__          — the OS refuses the write (rejects)
+  //   __TEST_CLIPBOARD_UNPROTECTED__   — an OS with no protection marker (Linux)
+  // The expiry uses setTimeout, so a spec controls it with `page.clock`.
+  clipboard_copy_sensitive: async (a) => {
+    const w = window as unknown as Record<string, unknown>
+    const text = a.text as string
+    if (w.__TEST_FAIL_CLIPBOARD__) throw new Error('could not copy: clipboard unavailable')
+    await navigator.clipboard.writeText(text)
+    const generation = ++clipboardGeneration
+    setTimeout(async () => {
+      if (generation !== clipboardGeneration) return
+      // Only clear a clip that is still ours — the user may have copied since.
+      const current = await navigator.clipboard.readText().catch(() => null)
+      if (current === text) await navigator.clipboard.writeText('')
+    }, CLIPBOARD_EXPIRY_SECS * 1000)
+    return { expiresInSecs: CLIPBOARD_EXPIRY_SECS, protection: w.__TEST_CLIPBOARD_UNPROTECTED__ ? 'none' : 'marked' }
+  },
 
   // Mirrors apps/desktop/src/backup_file.rs: the real command shows a native
   // save dialog and returns the path written, or null when the user dismisses

@@ -1422,6 +1422,11 @@
     "required": "Required",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — se borrará del portapapeles en {{seconds}} segundos.",
+    "copiedUnprotected": "{{what}} — se borrará en {{seconds}} segundos. Este sistema no puede mantenerlo fuera del historial del portapapeles ni de otras aplicaciones.",
+    "copyFailed": "No se pudo copiar al portapapeles."
+  },
   "commandPalette": {
     "actions": "Acciones",
     "keyboardShortcuts": "Atajos de Teclado",

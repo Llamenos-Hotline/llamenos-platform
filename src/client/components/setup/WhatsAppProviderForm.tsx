@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useToast } from '@/lib/toast'
+import { useSensitiveCopy } from '@/lib/use-sensitive-copy'
 import { testWhatsAppConnection } from '@/lib/api'
 import type { WhatsAppConfig } from '@shared/types'
 import { Input } from '@/components/ui/input'
@@ -19,7 +19,7 @@ type IntegrationMode = 'twilio' | 'direct'
 
 export function WhatsAppProviderForm({ data, onChange }: Props) {
   const { t } = useTranslation()
-  const { toast } = useToast()
+  const copy = useSensitiveCopy()
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ ok: boolean; error?: string } | null>(null)
 
@@ -55,8 +55,7 @@ export function WhatsAppProviderForm({ data, onChange }: Props) {
 
   function copyWebhookUrl() {
     const url = `${window.location.origin}/telephony/whatsapp`
-    navigator.clipboard.writeText(url)
-    toast(t('setup.webhookCopied'), 'success')
+    void copy(url, t('setup.webhookCopied'))
   }
 
   return (

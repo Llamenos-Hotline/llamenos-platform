@@ -1422,6 +1422,11 @@
     "required": "Required",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — {{seconds}}초 후 클립보드에서 지워집니다.",
+    "copiedUnprotected": "{{what}} — {{seconds}}초 후 지워집니다. 이 시스템은 클립보드 기록이나 다른 앱에서 이를 막을 수 없습니다.",
+    "copyFailed": "클립보드에 복사하지 못했습니다."
+  },
   "commandPalette": {
     "actions": "작업",
     "keyboardShortcuts": "키보드 단축키",

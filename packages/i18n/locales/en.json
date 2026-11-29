@@ -1410,6 +1410,11 @@
     "required": "Required",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — cleared from the clipboard in {{seconds}} seconds.",
+    "copiedUnprotected": "{{what}} — cleared in {{seconds}} seconds. This system cannot keep it out of clipboard history or other apps.",
+    "copyFailed": "Could not copy to the clipboard."
+  },
   "commandPalette": {
     "actions": "Actions",
     "keyboardShortcuts": "Keyboard Shortcuts",

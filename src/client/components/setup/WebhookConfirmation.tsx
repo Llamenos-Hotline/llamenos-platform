@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { useToast } from '@/lib/toast'
+import { useSensitiveCopy } from '@/lib/use-sensitive-copy'
 
 interface WebhookUrl {
   label: string
@@ -17,7 +17,7 @@ interface WebhookConfirmationProps {
 
 export function WebhookConfirmation({ urls, visible, onReconfigure }: WebhookConfirmationProps) {
   const { t } = useTranslation()
-  const { toast } = useToast()
+  const copy = useSensitiveCopy()
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null)
   const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -29,18 +29,16 @@ export function WebhookConfirmation({ urls, visible, onReconfigure }: WebhookCon
 
   if (!visible || urls.length === 0) return null
 
-  function handleCopy(url: string) {
-    navigator.clipboard.writeText(url)
+  async function handleCopy(url: string) {
+    if (!(await copy(url, t('setup.webhookCopied')))) return
     setCopiedUrl(url)
-    toast(t('setup.webhookCopied'), 'success')
     if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current)
     copyTimeoutRef.current = setTimeout(() => setCopiedUrl(null), 2000)
   }
 
   function handleCopyAll() {
     const allUrls = urls.map((u) => `${u.label}: ${u.url}`).join('\n')
-    navigator.clipboard.writeText(allUrls)
-    toast(t('setup.webhookCopied'), 'success')
+    void copy(allUrls, t('setup.webhookCopied'))
   }
 
   return (

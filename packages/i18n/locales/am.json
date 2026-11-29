@@ -3638,6 +3638,11 @@
     "locationPlaceholder": "Search address or use GPS",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — በ{{seconds}} ሰከንዶች ውስጥ ከቅንጥብ ሰሌዳ ይጸዳል።",
+    "copiedUnprotected": "{{what}} — በ{{seconds}} ሰከንዶች ውስጥ ይጸዳል። ይህ ስርዓት ከቅንጥብ ሰሌዳ ታሪክ ወይም ከሌሎች መተግበሪያዎች ሊጠብቀው አይችልም።",
+    "copyFailed": "ወደ ቅንጥብ ሰሌዳ መቅዳት አልተቻለም።"
+  },
   "field": {
     "add": "መስክ ጨምር",
     "editAction": "አርትዕ",

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
+import { useSensitiveCopy } from '@/lib/use-sensitive-copy'
 import { type InviteCode } from '@/lib/api'
 import { createAnchoredInvite } from '@/lib/hub-chain'
 import { useAuth } from '@/lib/auth'
@@ -35,6 +36,7 @@ export function StepInvite({ hubId, onFinish, headingRef }: Props) {
   const { publicKey } = useAuth()
   const { t } = useTranslation()
   const { toast } = useToast()
+  const copy = useSensitiveCopy()
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   // The roles this hub offers — user-defined permission bundles, never a
@@ -82,11 +84,10 @@ export function StepInvite({ hubId, onFinish, headingRef }: Props) {
 
   // A link on the hub's own address (#1128) — the volunteer pastes it into the
   // app's invite screen, which reads the code and checks the hub it names.
-  function copyInviteLink(invite: InviteCode) {
+  async function copyInviteLink(invite: InviteCode) {
     const { code } = invite
-    navigator.clipboard.writeText(buildInviteLink(code, getHubOrigin(), invite.anchor))
+    if (!(await copy(buildInviteLink(code, getHubOrigin(), invite.anchor), t('setup.inviteCopied')))) return
     setCopiedCode(code)
-    toast(t('setup.inviteCopied'), 'success')
     setTimeout(() => setCopiedCode(null), 2000)
   }
 

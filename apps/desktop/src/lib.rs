@@ -2,14 +2,24 @@ mod api_config;
 mod backup_file;
 mod capture_protection;
 mod cert_pin;
+mod clipboard;
 mod crypto;
 mod deep_link;
 mod net;
 
 use tauri::{Emitter, Manager};
 
+use crate::clipboard::ClipboardState;
 use crate::crypto::CryptoState;
 use crate::net::{PinnedNet, ProbeLimiter, WsRegistry};
+
+/// The expiry timer dies with the process, so a clip copied just before quitting
+/// would otherwise outlive the app on Windows and macOS (#3169).
+fn clear_clipboard_on_exit(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<ClipboardState>() {
+        state.0.clear_now();
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -59,6 +69,9 @@ pub fn run() {
     builder
         // Register CryptoState as managed state (v3: Ed25519 + X25519 device keys)
         .manage(CryptoState::new())
+        // Sensitive, expiring clipboard writes (#3169) — the webview never writes
+        // the clipboard itself.
+        .manage(ClipboardState::new())
         // Registry of live Rust-proxied WebSocket connections (#739)
         .manage(WsRegistry::default())
         // One-per-second budget for first-run health probes (#739)
@@ -172,6 +185,7 @@ pub fn run() {
                         if let Some(state) = app.try_state::<CryptoState>() {
                             state.lock();
                         }
+                        clear_clipboard_on_exit(app);
                         app.exit(0);
                     }
                     _ => {}
@@ -195,6 +209,7 @@ pub fn run() {
                         if let Some(state) = app_handle.try_state::<CryptoState>() {
                             state.lock();
                         }
+                        clear_clipboard_on_exit(&app_handle);
                     }
                 });
             }
@@ -277,6 +292,8 @@ pub fn run() {
             crypto::provision_create_session,
             crypto::provision_compute_sas,
             crypto::provision_decrypt_and_import,
+            // Sensitive, expiring clipboard write (#3169)
+            clipboard::clipboard_copy_sensitive,
             // Encrypted backup -> disk behind a native save dialog (#2111)
             backup_file::save_backup_file,
             // Configured backend address (#738) — persisted and validated in Rust;

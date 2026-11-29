@@ -2678,6 +2678,11 @@
     "locationPlaceholder": "Search address or use GPS",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — waxaa laga tirtiri doonaa sanduuqa wax la dhejiyo {{seconds}} ilbiriqsi gudahood.",
+    "copiedUnprotected": "{{what}} — waxaa la tirtiri doonaa {{seconds}} ilbiriqsi gudahood. Nidaamkani ma celin karo inuu ka soo muuqdo taariikhda sanduuqa wax la dhejiyo ama abbaarayaasha kale.",
+    "copyFailed": "Lama koobiyeyn karin sanduuqa wax la dhejiyo."
+  },
   "admin": {
     "settingsSection": "Dejinta",
     "firehose": {
