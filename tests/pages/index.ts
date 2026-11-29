@@ -153,12 +153,16 @@ export const VolunteerPage = {
     await trigger.click()
     const option = page.locator(`[data-testid="${TestIds.VOLUNTEER_ROW_ROLE_OPTION}"][data-role-id="${role.id}"]`)
     await expect(option).toBeVisible({ timeout: Timeouts.ELEMENT })
-    const patchResponse = page.waitForResponse(
-      res => res.url().includes(`/users/${pubkey}`) && res.request().method() === 'PATCH',
+    // A hub role is a link the admin's device signs on the hub's authority chain
+    // (#3133): the change is an append to `/hubs/:hubId/chain`, never a user PATCH.
+    // The row shows the new role only once every link of the change is stored.
+    const appended = page.waitForResponse(
+      res => /\/hubs\/[^/]+\/chain$/.test(new URL(res.url()).pathname) && res.request().method() === 'POST',
       { timeout: Timeouts.API },
     )
     await option.click()
-    expect((await patchResponse).ok(), `PATCH /users/${pubkey.slice(0, 8)} role change failed`).toBe(true)
+    const append = await appended
+    expect(append.ok(), `appending ${pubkey.slice(0, 8)}'s role change to the hub chain failed: ${append.status()}`).toBe(true)
     await expect(row.getByTestId(TestIds.VOLUNTEER_ROW_ROLE_BADGE)).toContainText(role.name, { timeout: Timeouts.ELEMENT })
   },
 
