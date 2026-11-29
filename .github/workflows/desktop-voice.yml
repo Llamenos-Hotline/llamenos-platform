@@ -13,12 +13,12 @@
 #
 # linux-x86_64 is pinned (our build from apps/desktop/linphone-sdk-linux-x86_64.Dockerfile)
 # and hosted as an asset on this repo's GitHub Release `linphone-sdk-linux-5.5.39`
-# (operator decision on #1770, 2026-11-28). `artifacts` fetches it on ubuntu
-# through the same gate as the other two; until the operator has attached the
-# tarball to that release, that leg fails loudly on the download rather than
-# passing on a pin nobody can fetch. The llamenos-voice-sys smoke test and the
-# Tier 2 headless e2e (deploy/docker/tests/telephony/run-desktop-sip-e2e.sh)
-# still run locally (`scripts/fetch-linphone-sdk.sh linux-x86_64 --local <tarball>`).
+# (operator decision on #1770, 2026-11-28; published 2026-11-29). `artifacts`
+# fetches it on ubuntu through the same gate as the other two, so a replaced or
+# removed asset fails that leg on the digest or the download. The
+# llamenos-voice-sys smoke test and the Tier 2 headless e2e
+# (deploy/docker/tests/telephony/run-desktop-sip-e2e.sh) run locally, from the
+# same pin (`--local <tarball>` installs a local build through the same gate).
 #
 # `voice-crate` runs what needs no SDK at all: the parameter/redaction/policy
 # tests of llamenos-voice built without its `linphone` feature.

@@ -45,6 +45,11 @@ EVIDENCE_DIR="${E2E_EVIDENCE_DIR:-$ROOT/.desktop-sip-evidence}"
 export E2E_WORKER_PORT="$PORT"
 export E2E_SIP_TLS_PORT="$SIP_TLS_PORT"
 export SIP_TLS_SANS=127.0.0.1
+# What the edge writes into Record-Route and Path (#3151): the address the
+# headless client dials. Pinned to the port this overlay publishes, so the
+# PBX's in-dialog requests reach the client over its own TLS connection.
+export SIPS_PORT="$SIP_TLS_PORT"
+export SIP_EDGE_ADVERTISE="127.0.0.1:$SIP_TLS_PORT"
 export E2E_REGISTRAR_DOMAIN=127.0.0.1
 export E2E_PBX_ARI_PORT="${E2E_PBX_ARI_PORT:-38089}"
 export E2E_ARI_REST_URL="http://127.0.0.1:$E2E_PBX_ARI_PORT/ari"
