@@ -42,6 +42,7 @@ class DeepLinkActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CaptureProtection.apply(this)
 
         val data = intent?.data
         if (data == null || !DeepLinkValidator.isAllowed(data)) {
@@ -67,6 +68,9 @@ class DeepLinkActivity : ComponentActivity() {
                 finish()
             }
             .setOnCancelListener { finish() }
+            .create()
+            // A framework dialog owns its own window; it does not inherit the activity's flag.
+            .also { CaptureProtection.apply(checkNotNull(it.window)) }
             .show()
     }
 

@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.dp
 import org.llamenos.hotline.R
 import org.llamenos.hotline.model.Member
 import org.llamenos.hotline.model.labelRes
-import org.llamenos.hotline.ui.components.SecureWindowEffect
 
 /**
  * Volunteers management tab in the admin panel.

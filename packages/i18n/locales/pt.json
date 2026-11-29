@@ -1037,6 +1037,10 @@
     "uploadedBy": "Enviado por",
     "verifyIntegrity": "Verificar Integridade"
   },
+  "capturePolicy": {
+    "hiddenWhileCaptured": "Conteúdo oculto enquanto sua tela está sendo gravada, espelhada ou compartilhada.",
+    "linuxNotice": "A proteção contra captura de tela não está disponível no Linux. Capturas de tela, gravações de tela e compartilhamento de tela podem registrar o que este aplicativo mostra. Não o use enquanto alguém puder ver ou gravar sua tela."
+  },
   "cases": {
     "accessAdmin": "Apenas admins",
     "accessAssigned": "Visível para voluntários atribuídos e admins",

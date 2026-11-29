@@ -20,6 +20,7 @@ class CallNotificationTapActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CaptureProtection.apply(this)
         callNotificationTap.onTap(intent)
         startActivity(
             Intent(this, MainActivity::class.java)

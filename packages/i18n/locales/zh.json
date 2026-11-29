@@ -1037,6 +1037,10 @@
     "uploadedBy": "上传者",
     "verifyIntegrity": "验证完整性"
   },
+  "capturePolicy": {
+    "hiddenWhileCaptured": "屏幕正在被录制、镜像或共享，内容已隐藏。",
+    "linuxNotice": "Linux 上无法使用屏幕捕获保护。截图、录屏和屏幕共享都可能捕获此应用显示的内容。当有人能看到或录制你的屏幕时，请勿使用。"
+  },
   "cases": {
     "accessAdmin": "仅管理员",
     "accessAssigned": "分配的志愿者和管理员可见",

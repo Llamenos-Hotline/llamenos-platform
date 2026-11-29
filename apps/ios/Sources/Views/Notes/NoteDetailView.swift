@@ -66,7 +66,7 @@ struct NoteDetailView: View {
                     .font(.brand(.body))
                     .foregroundStyle(Color.brandForeground)
                     .textSelection(.enabled)
-                    .privacySensitive()  // M28: Redact note content in screenshots
+                    .privacySensitive()  // Redacts in system-redacted contexts (widgets, lock screen). It does NOT hide content from screenshots or recordings: that is ScreenCaptureMonitor (#3167)
                     .accessibilityIdentifier("note-detail-text")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -90,7 +90,7 @@ struct NoteDetailView: View {
                             .font(.brand(.body))
                             .foregroundStyle(Color.brandForeground)
                             .multilineTextAlignment(.trailing)
-                            .privacySensitive()  // M28: Redact custom field values in screenshots
+                            .privacySensitive()  // Redacts in system-redacted contexts only, not screenshots; see ScreenCaptureMonitor (#3167)
                     } label: {
                         Text(labelForField(named: field.key))
                             .font(.brand(.subheadline))

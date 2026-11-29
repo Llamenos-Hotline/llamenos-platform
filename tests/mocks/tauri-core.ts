@@ -1055,6 +1055,13 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     })
   },
 
+  // Mirrors apps/desktop/src/capture_protection.rs. Real builds answer from the
+  // target OS (false on Linux); a test plays Linux with
+  // `window.__TEST_CAPTURE_UNENFORCED__ = true` before the app boots.
+  capture_protection_status: () => ({
+    enforced: !(window as unknown as Record<string, unknown>).__TEST_CAPTURE_UNENFORCED__,
+  }),
+
   // Mirrors apps/desktop/src/backup_file.rs: the real command shows a native
   // save dialog and returns the path written, or null when the user dismisses
   // it. Tests drive the dialog through window flags:

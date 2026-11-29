@@ -47,6 +47,7 @@ if (import.meta.env.PLAYWRIGHT_TEST) {
  * Keep in sync with `apps/desktop/src/lib.rs`'s `generate_handler![...]`.
  */
 export type TauriIpcCommand =
+  | 'capture_protection_status'
   | 'device_generate_and_load'
   | 'unlock_with_pin'
   | 'lock_crypto'
@@ -1870,6 +1871,19 @@ export async function takePendingInviteCode(): Promise<string | null> {
     return tauriInvoke<string | null>('take_pending_invite')
   }
   throw new Error('takePendingInviteCode: not in Tauri context')
+}
+
+/**
+ * Whether the OS excludes this app's windows from screenshots, screen
+ * recording, mirroring and sharing (#3167). Every window is content-protected
+ * (`tauri.conf.json`), but Linux has no such primitive, so there it is `false`
+ * and the app must say so rather than imply protection it cannot give.
+ */
+export async function getCaptureProtectionStatus(): Promise<{ enforced: boolean }> {
+  if (useTauri) {
+    return tauriInvoke<{ enforced: boolean }>('capture_protection_status')
+  }
+  throw new Error('getCaptureProtectionStatus: not in Tauri context')
 }
 
 /** The configured backend origin, or `null` on first run. */

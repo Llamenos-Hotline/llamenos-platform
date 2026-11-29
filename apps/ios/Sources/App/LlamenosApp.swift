@@ -4,7 +4,8 @@ import UserNotifications
 
 /// The main entry point for the Llamenos iOS app. Manages the app lifecycle,
 /// injects the root `AppState` into the environment, handles background
-/// lock timeout (M26: user-configurable), screenshot protection (M28),
+/// lock timeout (M26: user-configurable), app-wide capture protection
+/// (`ScreenCaptureMonitor`, #3167),
 /// push notifications (APNs), and deep linking.
 @main
 struct LlamenosApp: App {
@@ -14,6 +15,8 @@ struct LlamenosApp: App {
     @State private var hubContext: HubContext
     @State private var appState: AppState
     @State private var router = Router()
+    /// App-wide capture protection (#3167): created once at the root so no screen has to opt in.
+    @State private var captureMonitor = ScreenCaptureMonitor()
 
     init() {
         // Before any service exists that could perform a request: no HTTP response
@@ -114,6 +117,8 @@ struct LlamenosApp: App {
                 handleDeepLink(url)
             }
             .onChange(of: scenePhase) { oldPhase, newPhase in
+                // A recording already running at launch posts no change notification.
+                captureMonitor.refresh()
                 handleScenePhaseChange(from: oldPhase, to: newPhase)
             }
             .onChange(of: appState.authStatus) { _, newStatus in
@@ -502,7 +507,8 @@ extension Notification.Name {
 // MARK: - Privacy Overlay (M28)
 
 /// Full-screen overlay shown when the app enters the background or app switcher.
-/// Prevents screenshots of sensitive content (notes, keys) in the multitasking view.
+/// Hides content in the app-switcher snapshot. It does not stop screenshots or
+/// recordings; while the screen is captured `ScreenCaptureMonitor` covers the app.
 private struct PrivacyOverlayView: View {
     var body: some View {
         ZStack {

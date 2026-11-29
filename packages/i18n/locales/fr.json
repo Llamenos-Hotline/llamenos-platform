@@ -1037,6 +1037,10 @@
     "uploadedBy": "Téléversé par",
     "verifyIntegrity": "Vérifier l'Intégrité"
   },
+  "capturePolicy": {
+    "hiddenWhileCaptured": "Contenu masqué pendant que votre écran est enregistré, dupliqué ou partagé.",
+    "linuxNotice": "La protection contre la capture d'écran n'est pas disponible sous Linux. Les captures d'écran, les enregistrements d'écran et le partage d'écran peuvent saisir ce que cette application affiche. Ne l'utilisez pas lorsque quelqu'un peut voir ou enregistrer votre écran."
+  },
   "cases": {
     "accessAdmin": "Admins uniquement",
     "accessAssigned": "Visible par les volontaires assignés et admins",

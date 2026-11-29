@@ -2232,6 +2232,10 @@
     "tabRoles": "Roles",
     "tabTags": "Tags"
   },
+  "capturePolicy": {
+    "hiddenWhileCaptured": "Ekranınız kaydedilirken, yansıtılırken veya paylaşılırken içerik gizlenir.",
+    "linuxNotice": "Linux'ta ekran yakalama koruması kullanılamaz. Ekran görüntüleri, ekran kayıtları ve ekran paylaşımı bu uygulamanın gösterdiklerini yakalayabilir. Biri ekranınızı görebiliyor veya kaydedebiliyorsa uygulamayı kullanmayın."
+  },
   "cases": {
     "assignedSuffix": "Atanmış",
     "saving": "Kaydediliyor...",

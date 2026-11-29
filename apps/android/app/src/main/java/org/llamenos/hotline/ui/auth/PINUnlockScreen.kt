@@ -46,7 +46,6 @@ import kotlinx.coroutines.delay
 import org.llamenos.hotline.R
 import org.llamenos.hotline.ui.components.LoadingOverlay
 import org.llamenos.hotline.ui.components.PINPad
-import org.llamenos.hotline.ui.components.SecureWindowEffect
 import kotlin.math.max
 
 /**
@@ -63,8 +62,6 @@ fun PINUnlockScreen(
     onResetIdentity: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    SecureWindowEffect()
-
     val uiState by viewModel.uiState.collectAsState()
     var localPin by remember { mutableStateOf("") }
     // Reset identity destroys the stored keys — never on a single tap of a link that sits

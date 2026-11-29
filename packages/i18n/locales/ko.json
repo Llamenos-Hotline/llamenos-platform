@@ -1037,6 +1037,10 @@
     "uploadedBy": "업로드한 사람",
     "verifyIntegrity": "무결성 확인"
   },
+  "capturePolicy": {
+    "hiddenWhileCaptured": "화면이 녹화, 미러링 또는 공유되는 동안 내용이 숨겨집니다.",
+    "linuxNotice": "Linux에서는 화면 캡처 방지 기능을 사용할 수 없습니다. 스크린샷, 화면 녹화, 화면 공유로 이 앱에 표시되는 내용이 캡처될 수 있습니다. 다른 사람이 화면을 보거나 녹화할 수 있는 상황에서는 사용하지 마세요."
+  },
   "cases": {
     "accessAdmin": "관리자 전용",
     "accessAssigned": "할당된 자원봉사자와 관리자에게 표시",

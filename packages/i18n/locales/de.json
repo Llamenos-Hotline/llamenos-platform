@@ -1037,6 +1037,10 @@
     "uploadedBy": "Hochgeladen von",
     "verifyIntegrity": "Integrität prüfen"
   },
+  "capturePolicy": {
+    "hiddenWhileCaptured": "Inhalt ausgeblendet, solange dein Bildschirm aufgezeichnet, gespiegelt oder geteilt wird.",
+    "linuxNotice": "Der Schutz vor Bildschirmaufnahmen ist unter Linux nicht verfügbar. Screenshots, Bildschirmaufzeichnungen und Bildschirmfreigabe können erfassen, was diese App anzeigt. Verwende sie nicht, solange jemand deinen Bildschirm sehen oder aufzeichnen kann."
+  },
   "cases": {
     "accessAdmin": "Nur Admins",
     "accessAssigned": "Sichtbar für zugewiesene Freiwillige und Admins",

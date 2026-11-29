@@ -38,7 +38,6 @@ import kotlinx.coroutines.delay
 import org.llamenos.hotline.R
 import org.llamenos.hotline.ui.components.LoadingOverlay
 import org.llamenos.hotline.ui.components.PINPad
-import org.llamenos.hotline.ui.components.SecureWindowEffect
 
 /**
  * Localised message for a failed invite redemption.
@@ -73,8 +72,6 @@ fun PINSetScreen(
     onAuthenticated: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    SecureWindowEffect()
-
     val uiState by viewModel.uiState.collectAsState()
     var localPin by remember { mutableStateOf("") }
 

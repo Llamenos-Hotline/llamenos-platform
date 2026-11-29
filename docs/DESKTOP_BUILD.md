@@ -123,3 +123,11 @@ First build compiles all dependencies (~5 min). Subsequent builds are incrementa
 ### WebKit not found (Linux)
 
 Install the dev package for your distro. On Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev`.
+
+## Screen-capture protection
+
+Every window declared in `apps/desktop/tauri.conf.json` must set `contentProtected: true`
+(guarded by tests in `apps/desktop/src/capture_protection.rs` and
+`src/client/components/__tests__/capture-policy-notice.test.tsx`). The OS then excludes the
+window from screenshots, recording and screen sharing on Windows and macOS. Linux has no such
+primitive, so Linux builds show a persistent notice instead; see `docs/security/SCREEN_CAPTURE.md`.
