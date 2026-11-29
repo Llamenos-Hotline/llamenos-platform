@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { adminNavConfig } from './admin-nav-config'
 import type { AdminNavGroup } from './admin-nav-config.types'
 import { canSeeItem, getVisibleGroups } from './admin-nav-visibility'
+import { useSimulationAvailable } from '@/lib/use-simulation-available'
 
 interface Props {
   onNavigate?: () => void
@@ -15,7 +16,8 @@ export function AdminSidebar({ onNavigate }: Props) {
   const auth = useAuth()
   const { location } = useRouterState()
   const activeSlug = location.pathname.replace(/^\/admin\/?/, '') || ''
-  const authCtx = { roles: auth.roles, hasPermission: auth.hasPermission }
+  const simulationAvailable = useSimulationAvailable()
+  const authCtx = { roles: auth.roles, hasPermission: auth.hasPermission, simulationAvailable }
 
   const visibleGroups = getVisibleGroups(adminNavConfig.groups, authCtx)
   const thisHubGroups = visibleGroups.filter((g) => g.scope === 'this-hub')

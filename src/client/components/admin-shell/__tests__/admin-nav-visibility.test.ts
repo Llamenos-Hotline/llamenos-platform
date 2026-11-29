@@ -59,6 +59,24 @@ describe('canSeeItem', () => {
     expect(canSeeItem(item, auth)).toBe(false)
   })
 
+  it('hides a simulation-host item until the host says it allows simulation, whatever the permissions', () => {
+    const item = makeItem({ requiredPermissions: ['settings:manage-telephony'], requiresSimulationHost: true })
+    const allowed = { hasPermission: () => true }
+    expect(canSeeItem(item, makeAuth(allowed))).toBe(false)
+    expect(canSeeItem(item, makeAuth({ ...allowed, simulationAvailable: false }))).toBe(false)
+    expect(canSeeItem(item, makeAuth({ ...allowed, simulationAvailable: true }))).toBe(true)
+  })
+
+  it('still requires the permissions when the host allows simulation', () => {
+    const item = makeItem({ requiredPermissions: ['settings:manage-telephony'], requiresSimulationHost: true })
+    expect(canSeeItem(item, makeAuth({ hasPermission: () => false, simulationAvailable: true }))).toBe(false)
+  })
+
+  it('registers the Test tools section as a simulation-host item', () => {
+    const item = adminNavConfig.groups.flatMap((g) => g.items).find((i) => i.slug === 'test-tools')
+    expect(item?.requiresSimulationHost).toBe(true)
+  })
+
   it('shows platform item to user with matching permission (not role)', () => {
     const item = makeItem({
       requiredPermissions: ['system:manage-hubs'],

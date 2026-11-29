@@ -6208,6 +6208,140 @@
       }
     },
     {
+      "functionName": "getSimulatedTelephonyStatus",
+      "file": "src/client/lib/api/simulation.ts",
+      "line": 21,
+      "method": "GET",
+      "pathPattern": "/simulated-telephony/status",
+      "serverPath": "/api/hubs/:hubId/simulated-telephony/status",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "SimulatedTelephonyStatusResponse",
+        "schemaIdent": "simulatedTelephonyStatusResponseSchema",
+        "schemaTypeAlias": "SimulatedTelephonyStatusResponse"
+      }
+    },
+    {
+      "functionName": "setSimulatedTelephony",
+      "file": "src/client/lib/api/simulation.ts",
+      "line": 25,
+      "method": "PUT",
+      "pathPattern": "/simulated-telephony/mock",
+      "serverPath": "/api/hubs/:hubId/simulated-telephony/mock",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "ToggleSimulatedTelephonyBody",
+        "schemaIdent": "toggleSimulatedTelephonyBodySchema",
+        "schemaTypeAlias": "ToggleSimulatedTelephonyBody"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "SimulatedTelephonyStatusResponse",
+        "schemaIdent": "simulatedTelephonyStatusResponseSchema",
+        "schemaTypeAlias": "SimulatedTelephonyStatusResponse"
+      }
+    },
+    {
+      "functionName": "simulateIncomingCall",
+      "file": "src/client/lib/api/simulation.ts",
+      "line": 29,
+      "method": "POST",
+      "pathPattern": "/simulated-telephony/simulate/incoming-call",
+      "serverPath": "/api/hubs/:hubId/simulated-telephony/simulate/incoming-call",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "SimulateIncomingCallBody",
+        "schemaIdent": "simulateIncomingCallBodySchema",
+        "schemaTypeAlias": "SimulateIncomingCallBody"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "SimulateIncomingCallResponse",
+        "schemaIdent": "simulateIncomingCallResponseSchema",
+        "schemaTypeAlias": "SimulateIncomingCallResponse"
+      }
+    },
+    {
+      "functionName": "simulateCallerHangup",
+      "file": "src/client/lib/api/simulation.ts",
+      "line": 33,
+      "method": "POST",
+      "pathPattern": "/simulated-telephony/simulate/caller-hangup",
+      "serverPath": "/api/hubs/:hubId/simulated-telephony/simulate/caller-hangup",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "SimulateCallerHangupBody",
+        "schemaIdent": "simulateCallerHangupBodySchema",
+        "schemaTypeAlias": "SimulateCallerHangupBody"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "SimulateCallerHangupResponse",
+        "schemaIdent": "simulateCallerHangupResponseSchema",
+        "schemaTypeAlias": "SimulateCallerHangupResponse"
+      }
+    },
+    {
+      "functionName": "simulateVoicemail",
+      "file": "src/client/lib/api/simulation.ts",
+      "line": 37,
+      "method": "POST",
+      "pathPattern": "/simulated-telephony/simulate/voicemail",
+      "serverPath": "/api/hubs/:hubId/simulated-telephony/simulate/voicemail",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "SimulateVoicemailBody",
+        "schemaIdent": "simulateVoicemailBodySchema",
+        "schemaTypeAlias": "SimulateVoicemailBody"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "SimulateVoicemailResponse",
+        "schemaIdent": "simulateVoicemailResponseSchema",
+        "schemaTypeAlias": "SimulateVoicemailResponse"
+      }
+    },
+    {
+      "functionName": "getSimulatedMessagingStatus",
+      "file": "src/client/lib/api/simulation.ts",
+      "line": 41,
+      "method": "GET",
+      "pathPattern": "/simulated-messaging/status",
+      "serverPath": "/api/hubs/:hubId/simulated-messaging/status",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "SimulatedMessagingStatusResponse",
+        "schemaIdent": "simulatedMessagingStatusResponseSchema",
+        "schemaTypeAlias": "SimulatedMessagingStatusResponse"
+      }
+    },
+    {
+      "functionName": "simulateIncomingMessage",
+      "file": "src/client/lib/api/simulation.ts",
+      "line": 45,
+      "method": "POST",
+      "pathPattern": "/simulated-messaging/simulate/incoming-message",
+      "serverPath": "/api/hubs/:hubId/simulated-messaging/simulate/incoming-message",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "SimulateIncomingMessageBody",
+        "schemaIdent": "simulateIncomingMessageBodySchema",
+        "schemaTypeAlias": "SimulateIncomingMessageBody"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "SimulateIncomingMessageResponse",
+        "schemaIdent": "simulateIncomingMessageResponseSchema",
+        "schemaTypeAlias": "SimulateIncomingMessageResponse"
+      }
+    },
+    {
       "functionName": "listTags",
       "file": "src/client/lib/api/tags.ts",
       "line": 8,

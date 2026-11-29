@@ -60,6 +60,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "Qalabka tijaabada",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "platformAudit": "Audit",
@@ -4825,5 +4826,51 @@
   },
   "_same_as_en": [
     "userProfile.channelTelegram"
-  ]
+  ],
+  "testTools": {
+    "description": "Tijaabi khadka caawimaadda adigoon khad taleefan haysan. Ku dayo wac ama fariin soo socota oo ka timid wacaha khayaali ah, oo daawo sida ay ugu gaarto mutadawiciinta wareegga ku jira iyadoo maraysa waddada dhabta ah ee gudbinta.",
+    "audioNote": "Wicitaannada la ku dayday cod ma leh. Wicitaannada dhabta ah waxay mar dambe ku iman doonaan bixiyaha taleefanka.",
+    "unavailable": "Qalabka tijaabada laguma heli karo server-kan.",
+    "calls": {
+      "title": "Wicitaanno",
+      "providerLabel": "Bixiye taleefan oo la ku dayday",
+      "providerHelp": "Xaruntan u isticmaal bixiyaha la ku dayday ee ku dhex jira halkii aad ka isticmaali lahayd bixiye taleefan oo dhab ah.",
+      "callerNumber": "Lambarka wacaha",
+      "callerNumberHelp": "Ikhtiyaari. Bannaan u daa si loo isticmaalo lambar 555 khayaali ah oo nasiib ah.",
+      "simulateCall": "Ku dayo wac soo socda",
+      "callerHangsUp": "Wacuhu wuu dejiyaa",
+      "leaveVoicemail": "Wacuhu wuxuu kaga tagaa fariin codeed"
+    },
+    "messages": {
+      "title": "Fariimo",
+      "channel": "Kanaal",
+      "senderNumber": "Lambarka diraha",
+      "senderNumberHelp": "Ikhtiyaari. Bannaan u daa si loo isticmaalo lambar 555 khayaali ah oo nasiib ah.",
+      "body": "Fariin",
+      "defaultBody": "Salaan, waxaan u baahanahay inaan qof la hadlo.",
+      "send": "Ku dayo fariin soo socota"
+    },
+    "results": {
+      "title": "Waxa dhacay",
+      "empty": "Weli waxba ma jiraan. Isticmaal mid ka mid ah badhamada kor ku yaal.",
+      "providerOn": "Bixiyaha taleefanka ee la ku dayday waa loo shiday xaruntan.",
+      "providerOff": "Bixiyaha taleefanka ee la ku dayday waa loo damiyay xaruntan.",
+      "ringing": "Wicitaanka {{callId}} ee ka yimid {{number}} wuu dhawaaqayaa. Mutadawiciinta la ogeysiiyay: {{count}}.",
+      "hungUp": "Wacuhu wuu dejiyay wicitaanka {{callId}}.",
+      "voicemail": "Wacuhu wuxuu fariin codeed kaga tagay wicitaanka {{callId}}.",
+      "voicemailKept": "Wacuhu wuxuu fariin codeed kaga tagay wicitaanka {{callId}}, laakiin bixiyuhu ma xaqiijin in duubista la tirtiray.",
+      "messageNew": "Fariinta {{channel}} ee ka timid {{number}} waxay furtay wada hadal cusub ({{conversationId}}).",
+      "messageExisting": "Fariinta {{channel}} ee ka timid {{number}} waxaa lagu daray wada hadalka {{conversationId}}."
+    },
+    "errors": {
+      "generic": "Ku dayashadu way guuldarraysatay.",
+      "banned": "Lambarkaas wacaha wuxuu ku jiraa liiska mamnuucida, sidaas darteed wicitaanka waa la diiday.",
+      "mock-not-enabled": "Marka hore u shid bixiyaha taleefanka ee la ku dayday xaruntan.",
+      "no-volunteers": "Ma jiro qof wareegga ku jira oo qaata wicitaanka. Marka hore mutadawac geli wareegga.",
+      "ringing-failed": "Wicitaanka lama gaarsiin karin mutadawiciinta.",
+      "call-not-found": "Wicitaankaas hadda ma socdo.",
+      "not-a-simulated-call": "Taasi ma aha wicitaan la ku dayday.",
+      "unknown-hub": "Xaruntan ma jirto."
+    }
+  }
 }

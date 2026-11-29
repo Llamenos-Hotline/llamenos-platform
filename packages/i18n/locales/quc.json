@@ -60,6 +60,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "Taq chokoyil che ri tijonik",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "retentionSettings": "Data Retention",
@@ -4831,5 +4832,51 @@
     "erasure.envelopeRevocationProcessed",
     "erasure.envelopeRevocationProgress",
     "userProfile.channelTelegram"
-  ]
+  ],
+  "testTools": {
+    "description": "Chatija' ri tob'anik pa oyonik we maj jun b'ey re teléfono. Chab'ana' jun oyonik on jun taqonik ri petinaq rik'in jun oyonel ri maj, chawilij jas kopan rik'in ri aj samajela' ri e k'o pa samaj pa ri qas b'ey.",
+    "audioNote": "Ri oyonik ri xb'an maj kaq'ajan wi. Ri qas taq oyonik kepe chi kanoq rik'in ri ajya'ol teléfono.",
+    "unavailable": "Ri taq chokoyil che ri tijonik maj chi' pa we servidor ri'.",
+    "calls": {
+      "title": "Taq oyonik",
+      "providerLabel": "Ajya'ol teléfono ri xb'an",
+      "providerHelp": "Chakojo' ri ajya'ol ri xb'an ri k'o chi' pa we hub ri', man ta jun qas ajya'ol teléfono.",
+      "callerNumber": "Rajilab'al ri oyonel",
+      "callerNumberHelp": "Man k'ax ta. Chaya' kanoq majun chi' rech jun ajilab'al 555 ri maj.",
+      "simulateCall": "Chab'ana' jun oyonik ri kopan",
+      "callerHangsUp": "Ri oyonel kuq'at ri oyonik",
+      "leaveVoicemail": "Ri oyonel kuya' kanoq jun ruch'ab'al taqonem"
+    },
+    "messages": {
+      "title": "Taq taqonik",
+      "channel": "B'ey",
+      "senderNumber": "Rajilab'al ri taqal",
+      "senderNumberHelp": "Man k'ax ta. Chaya' kanoq majun chi' rech jun ajilab'al 555 ri maj.",
+      "body": "Ri tz'ib'",
+      "defaultBody": "Saqarik, kinrajo' kintzijon rik'in jun winaq.",
+      "send": "Chab'ana' jun taqonik ri kopan"
+    },
+    "results": {
+      "title": "Ri xuk'ulumaj",
+      "empty": "Majun k'a. Chakojo' jun pitz'ib'al ri k'o chikaj.",
+      "providerOn": "Xtzij ri ajya'ol teléfono ri xb'an pa we hub ri'.",
+      "providerOff": "Xchup ri ajya'ol teléfono ri xb'an pa we hub ri'.",
+      "ringing": "Ri oyonik {{callId}} petinaq pa {{number}} kaq'ajan. Aj samajela' ri xetzijox: {{count}}.",
+      "hungUp": "Ri oyonel xuq'at ri oyonik {{callId}}.",
+      "voicemail": "Ri oyonel xuya' kanoq jun ruch'ab'al taqonem pa ri oyonik {{callId}}.",
+      "voicemailKept": "Ri oyonel xuya' kanoq jun ruch'ab'al taqonem pa ri oyonik {{callId}}, xa ne ri ajya'ol man xuq'alajisaj ta chi xyuj ri yakom ch'ab'al.",
+      "messageNew": "Ri taqonik {{channel}} petinaq pa {{number}} xujaq jun k'ak' tzijoxik ({{conversationId}}).",
+      "messageExisting": "Ri taqonik {{channel}} petinaq pa {{number}} xtz'aqatisax pa ri tzijoxik {{conversationId}}."
+    },
+    "errors": {
+      "generic": "Man xel ta ri tijonik.",
+      "banned": "We ajilab'al ri' k'o pa ri ucholajil q'atal taq ajilab'al, rumal ri' xq'at ri oyonik.",
+      "mock-not-enabled": "Nab'e chatzija' ri ajya'ol teléfono ri xb'an pa we hub ri'.",
+      "no-volunteers": "Majun k'o pa samaj che ukamik ri oyonik. Nab'e chaya' jun aj samajel pa samaj.",
+      "ringing-failed": "Man xopan ta ri oyonik rik'in ri aj samajela'.",
+      "call-not-found": "We oyonik ri' man k'o ta chi.",
+      "not-a-simulated-call": "We ri' man are ta jun oyonik ri xb'an.",
+      "unknown-hub": "We hub ri' maj."
+    }
+  }
 }

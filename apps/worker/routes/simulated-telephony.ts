@@ -16,7 +16,19 @@
 import { Hono } from 'hono'
 import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
-import { z } from 'zod'
+import {
+  simulatedTelephonyStatusResponseSchema as statusResponseSchema,
+  toggleSimulatedTelephonyBodySchema as toggleBodySchema,
+  simulateIncomingCallBodySchema as simulateCallBodySchema,
+  simulateIncomingCallResponseSchema as simulateCallResponseSchema,
+  simulateCallerHangupBodySchema as hangupBodySchema,
+  simulateCallerHangupResponseSchema as hangupResponseSchema,
+  simulateVoicemailBodySchema,
+  simulateVoicemailResponseSchema,
+  simulateProviderRecoversBodySchema as providerRecoversBodySchema,
+  simulateProviderRecoversResponseSchema as providerRecoversResponseSchema,
+  simulatedProviderTraceResponseSchema as providerTraceResponseSchema,
+} from '@protocol/schemas/simulation'
 import type { AppEnv } from '../types'
 import { requirePermission } from '../middleware/permission-guard'
 import { audit } from '../services/audit'
@@ -28,66 +40,6 @@ import { ServiceError, serviceErrorBody } from '../services/service-error'
 
 /** Fictional hotline number the mock answers for (555-01xx is reserved for fiction). */
 const DEFAULT_MOCK_HOTLINE_NUMBER = '+15555550100'
-
-const statusResponseSchema = z.object({
-  available: z.boolean(),
-  enabled: z.boolean(),
-})
-const toggleBodySchema = z.object({
-  enabled: z.boolean(),
-  phoneNumber: z.string().regex(/^\+\d{7,15}$/).optional(),
-  /**
-   * Accept inbound webhooks signed with this secret (X-Mock-Signature, HMAC-SHA256
-   * over the signed URL and body), so a tester can act as the provider and drive the
-   * real webhook chain. Omitted: the mock accepts no webhooks at all.
-   */
-  webhookSecret: z.string().min(32).max(256).optional(),
-})
-const simulateCallBodySchema = z.object({
-  callerNumber: z.string().regex(/^\+\d{7,15}$/).optional(),
-})
-const simulateCallResponseSchema = z.object({
-  ok: z.literal(true),
-  callId: z.string(),
-  status: z.literal('ringing'),
-  volunteersNotified: z.number(),
-})
-const hangupBodySchema = z.object({ callId: z.string().min(1) })
-const hangupResponseSchema = z.object({
-  ok: z.literal(true),
-  callId: z.string(),
-  status: z.literal('completed'),
-})
-
-const simulateVoicemailBodySchema = z.object({
-  callId: z.string().min(1),
-  /** The handle the (mock) provider holds the recording under. */
-  recordingSid: z.string().min(1).max(200),
-})
-const providerRecoversBodySchema = z.object({ recordingSid: z.string().min(1).max(200) })
-const providerRecoversResponseSchema = z.object({ ok: z.literal(true) })
-const simulateVoicemailResponseSchema = z.object({
-  ok: z.literal(true),
-  callId: z.string(),
-  /** Whether the provider confirmed deleting its copy (#2297). */
-  recordingDeletion: z.enum(['deleted', 'failed']),
-  error: z.string().optional(),
-})
-
-const providerTraceResponseSchema = z.object({
-  callId: z.string(),
-  /** The legs the provider was asked to dial, with the callback URLs it would fetch for each. */
-  legs: z.array(z.object({
-    legSid: z.string(),
-    to: z.string(),
-    answerUrl: z.string(),
-    statusUrl: z.string(),
-  })),
-  /** Leg SIDs the server told the provider to stop ringing. */
-  cancelledLegSids: z.array(z.string()),
-  /** Whether the server told the provider to hang the call up. */
-  hungUp: z.boolean(),
-})
 
 const simulatedTelephony = new Hono<AppEnv>()
 
@@ -192,6 +144,7 @@ simulatedTelephony.post('/simulate/incoming-call',
       callId: result.callId,
       status: 'ringing' as const,
       volunteersNotified: result.volunteersNotified,
+      callerNumber,
     })
   },
 )

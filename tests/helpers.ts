@@ -12,6 +12,7 @@ import type { ConversationListResponse } from '@protocol/schemas/conversations'
 import type { HubKeyRecipientsResponse } from '@protocol/schemas/hubs'
 import type { HubIncidentListResponse } from '@protocol/schemas/incidents'
 import type { ShiftStatus, shiftListResponseSchema } from '@protocol/schemas/shifts'
+import type { SimulatedTelephonyStatusResponse } from '@protocol/schemas/simulation'
 import type { UserListResponse } from '@protocol/schemas/users'
 import { MOCK_PIN_LOCKOUT_STORAGE_KEY } from './mocks/pin-lockout'
 
@@ -588,7 +589,8 @@ export async function resetTestState(request: APIRequestContext) {
  * The hub-scoped reads the app makes on its own, on a timer, from every page —
  * whatever the spec is about: the dashboard's live-call poll and presence list,
  * the shift status and schedule, the volunteer roster, open incidents, the
- * active conversation list and the hub key and its recipients.
+ * active conversation list, the hub key and its recipients, and — on every admin
+ * page — whether the host allows call and message simulation.
  *
  * A spec that pins a SYNTHETIC hub (`mockConfigWithHub`) names a hub the real
  * backend has never heard of, so these reads 404 on every poll for the whole
@@ -612,6 +614,16 @@ type BackgroundHubReads = {
    * generates and installs nothing and just waits, quietly.
    */
   readonly 'key/recipients': HubKeyRecipientsResponse
+  /**
+   * The admin sidebar asks whether this host allows call and message simulation
+   * (`useSimulationAvailable`) on every admin page, to decide whether to offer
+   * "Test tools". Left to the real backend, a synthetic hub gets
+   * `{"code":"HUB_NOT_FOUND"}` — and that code, unlike a plain 404, makes the client
+   * drop the hub from the membership snapshot (#2855) and clear the active hub, so
+   * every hub-scoped admin section after it renders against no hub at all.
+   * Answered as a production host answers: simulation not available.
+   */
+  readonly 'simulated-telephony/status': SimulatedTelephonyStatusResponse
 }
 
 const BACKGROUND_HUB_READS: BackgroundHubReads = {
@@ -625,6 +637,7 @@ const BACKGROUND_HUB_READS: BackgroundHubReads = {
   'key/recipients': {
     generation: 0, envelopes: [], members: [], epoch: 0, rotation: null, rotationRequired: false,
   },
+  'simulated-telephony/status': { available: false, enabled: false },
 }
 
 /**

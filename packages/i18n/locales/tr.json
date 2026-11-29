@@ -60,6 +60,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "Test araçları",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "retentionSettings": "Data Retention",
@@ -4825,5 +4826,51 @@
   },
   "_same_as_en": [
     "userProfile.channelTelegram"
-  ]
+  ],
+  "testTools": {
+    "description": "Yardım hattını bir telefon hattı olmadan deneyin. Hayali bir arayandan gelen bir aramayı veya mesajı simüle edin ve gerçek yönlendirme yolu üzerinden vardiyadaki gönüllülere ulaşmasını izleyin.",
+    "audioNote": "Simüle edilen aramalarda ses yoktur. Gerçek aramalar daha sonra telefon sağlayıcısı üzerinden gelir.",
+    "unavailable": "Test araçları bu sunucuda kullanılamıyor.",
+    "calls": {
+      "title": "Aramalar",
+      "providerLabel": "Simüle telefon sağlayıcısı",
+      "providerHelp": "Bu merkez için gerçek bir telefon sağlayıcısı yerine yerleşik simüle sağlayıcıyı kullan.",
+      "callerNumber": "Arayan numarası",
+      "callerNumberHelp": "İsteğe bağlı. Rastgele hayali bir 555 numarası için boş bırakın.",
+      "simulateCall": "Gelen aramayı simüle et",
+      "callerHangsUp": "Arayan telefonu kapatır",
+      "leaveVoicemail": "Arayan sesli mesaj bırakır"
+    },
+    "messages": {
+      "title": "Mesajlar",
+      "channel": "Kanal",
+      "senderNumber": "Gönderen numarası",
+      "senderNumberHelp": "İsteğe bağlı. Rastgele hayali bir 555 numarası için boş bırakın.",
+      "body": "Mesaj",
+      "defaultBody": "Merhaba, biriyle konuşmam gerekiyor.",
+      "send": "Gelen mesajı simüle et"
+    },
+    "results": {
+      "title": "Ne oldu",
+      "empty": "Henüz bir şey yok. Yukarıdaki düğmelerden birini kullanın.",
+      "providerOn": "Bu merkez için simüle telefon sağlayıcısı açıldı.",
+      "providerOff": "Bu merkez için simüle telefon sağlayıcısı kapatıldı.",
+      "ringing": "{{number}} numarasından gelen {{callId}} araması çalıyor. Bildirim gönderilen gönüllüler: {{count}}.",
+      "hungUp": "Arayan {{callId}} aramasını kapattı.",
+      "voicemail": "Arayan {{callId}} aramasında sesli mesaj bıraktı.",
+      "voicemailKept": "Arayan {{callId}} aramasında sesli mesaj bıraktı, ancak sağlayıcı kaydın silindiğini onaylamadı.",
+      "messageNew": "{{number}} numarasından gelen {{channel}} mesajı yeni bir görüşme başlattı ({{conversationId}}).",
+      "messageExisting": "{{number}} numarasından gelen {{channel}} mesajı {{conversationId}} görüşmesine eklendi."
+    },
+    "errors": {
+      "generic": "Simülasyon başarısız oldu.",
+      "banned": "Bu numara engel listesinde, bu yüzden arama reddedildi.",
+      "mock-not-enabled": "Önce bu merkez için simüle telefon sağlayıcısını açın.",
+      "no-volunteers": "Aramayı alacak vardiyada kimse yok. Önce bir gönüllüyü vardiyaya alın.",
+      "ringing-failed": "Arama gönüllülere ulaştırılamadı.",
+      "call-not-found": "Bu arama artık etkin değil.",
+      "not-a-simulated-call": "Bu simüle edilmiş bir arama değil.",
+      "unknown-hub": "Bu merkez mevcut değil."
+    }
+  }
 }

@@ -61,6 +61,24 @@ const EXCLUDED_SCHEMAS = new Set([
   'createInviteResponseSchema',
   'blastEnvelopeResponseSchema',
 
+  // Test-instance simulation (schemas/simulation.ts): the desktop admin "Test tools"
+  // section and the worker routes behind it. No mobile client has the section, and a
+  // `z.literal(true)` acknowledgement is not a type either platform would decode.
+  'simulatedTelephonyStatusResponseSchema',
+  'toggleSimulatedTelephonyBodySchema',
+  'simulateIncomingCallBodySchema',
+  'simulateIncomingCallResponseSchema',
+  'simulateCallerHangupBodySchema',
+  'simulateCallerHangupResponseSchema',
+  'simulateVoicemailBodySchema',
+  'simulateVoicemailResponseSchema',
+  'simulateProviderRecoversBodySchema',
+  'simulateProviderRecoversResponseSchema',
+  'simulatedProviderTraceResponseSchema',
+  'simulatedMessagingStatusResponseSchema',
+  'simulateIncomingMessageBodySchema',
+  'simulateIncomingMessageResponseSchema',
+
   // Analytics sub-component schemas (inlined in parent response schemas)
   'callPeriodMetricsSchema',
   'channelMetricsSchema',

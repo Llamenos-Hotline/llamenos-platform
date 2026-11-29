@@ -364,6 +364,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "Ferramentas de teste",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "recoveryRequests": "Recovery Requests"
@@ -4827,5 +4828,51 @@
   },
   "_same_as_en": [
     "userProfile.channelTelegram"
-  ]
+  ],
+  "testTools": {
+    "description": "Experimente a linha de apoio sem uma linha telefônica. Simule uma chamada ou mensagem recebida de uma pessoa fictícia e veja-a chegar aos voluntários em turno pelo caminho de roteamento real.",
+    "audioNote": "Chamadas simuladas não têm áudio. As chamadas reais chegarão depois pelo provedor de telefonia.",
+    "unavailable": "As ferramentas de teste não estão disponíveis neste servidor.",
+    "calls": {
+      "title": "Chamadas",
+      "providerLabel": "Provedor de telefonia simulado",
+      "providerHelp": "Usar o provedor simulado integrado para este hub em vez de um provedor de telefonia real.",
+      "callerNumber": "Número de quem liga",
+      "callerNumberHelp": "Opcional. Deixe em branco para usar um número fictício aleatório com 555.",
+      "simulateCall": "Simular chamada recebida",
+      "callerHangsUp": "Quem liga desliga",
+      "leaveVoicemail": "Quem liga deixa uma mensagem de voz"
+    },
+    "messages": {
+      "title": "Mensagens",
+      "channel": "Canal",
+      "senderNumber": "Número do remetente",
+      "senderNumberHelp": "Opcional. Deixe em branco para usar um número fictício aleatório com 555.",
+      "body": "Mensagem",
+      "defaultBody": "Olá, preciso falar com alguém.",
+      "send": "Simular mensagem recebida"
+    },
+    "results": {
+      "title": "O que aconteceu",
+      "empty": "Nada ainda. Use um dos botões acima.",
+      "providerOn": "Provedor de telefonia simulado ativado para este hub.",
+      "providerOff": "Provedor de telefonia simulado desativado para este hub.",
+      "ringing": "A chamada {{callId}} de {{number}} está tocando. Voluntários avisados: {{count}}.",
+      "hungUp": "Quem ligava desligou a chamada {{callId}}.",
+      "voicemail": "Quem ligava deixou uma mensagem de voz na chamada {{callId}}.",
+      "voicemailKept": "Quem ligava deixou uma mensagem de voz na chamada {{callId}}, mas o provedor não confirmou a exclusão da gravação.",
+      "messageNew": "A mensagem de {{channel}} de {{number}} abriu uma nova conversa ({{conversationId}}).",
+      "messageExisting": "A mensagem de {{channel}} de {{number}} foi adicionada à conversa {{conversationId}}."
+    },
+    "errors": {
+      "generic": "A simulação falhou.",
+      "banned": "Esse número está na lista de bloqueio, por isso a chamada foi rejeitada.",
+      "mock-not-enabled": "Primeiro ative o provedor de telefonia simulado para este hub.",
+      "no-volunteers": "Não há ninguém em turno para atender a chamada. Coloque primeiro um voluntário em turno.",
+      "ringing-failed": "Não foi possível fazer a chamada tocar para os voluntários.",
+      "call-not-found": "Essa chamada não está mais ativa.",
+      "not-a-simulated-call": "Essa não é uma chamada simulada.",
+      "unknown-hub": "Este hub não existe."
+    }
+  }
 }

@@ -116,7 +116,7 @@ const EVENT_CATEGORIES: Record<string, string[]> = {
   messaging: [
     'messageSent', 'conversationClaimed', 'conversationClosed',
     'conversationAssigneeEnvelopesAdded',
-    'conversationUpdated', 'reportCreated', 'reportAssigned',
+    'messageSimulated', 'conversationUpdated', 'reportCreated', 'reportAssigned',
     'reportUpdated',
   ],
   teams: [

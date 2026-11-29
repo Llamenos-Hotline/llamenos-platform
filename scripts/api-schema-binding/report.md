@@ -7,12 +7,12 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 
 | Verdict | Count |
 |---|---|
-| BOUND | 393 |
-| N/A | 222 |
+| BOUND | 405 |
+| N/A | 224 |
 | UNRESOLVED | 151 |
 | NO_SERVER_ROUTE | 2 |
 
-Client functions analyzed: **384**
+Client functions analyzed: **391**
 Server mount targets that could not be statically resolved: **0**
 
 ## Per-function bindings
@@ -373,6 +373,13 @@ Server mount targets that could not be statically resolved: **0**
 | `getSignalHmacKey` | src/client/lib/api/signal.ts:155 | GET | `/signal-notification/hmac-key` | N/A | BOUND |  |
 | `getSecurityPrefs` | src/client/lib/api/signal.ts:159 | GET | `/signal-notification/security-prefs` | N/A | BOUND |  |
 | `updateSecurityPrefs` | src/client/lib/api/signal.ts:163 | PATCH | `/signal-notification/security-prefs` | BOUND | BOUND |  |
+| `getSimulatedTelephonyStatus` | src/client/lib/api/simulation.ts:21 | GET | `/simulated-telephony/status` | N/A | BOUND |  |
+| `setSimulatedTelephony` | src/client/lib/api/simulation.ts:25 | PUT | `/simulated-telephony/mock` | BOUND | BOUND |  |
+| `simulateIncomingCall` | src/client/lib/api/simulation.ts:29 | POST | `/simulated-telephony/simulate/incoming-call` | BOUND | BOUND |  |
+| `simulateCallerHangup` | src/client/lib/api/simulation.ts:33 | POST | `/simulated-telephony/simulate/caller-hangup` | BOUND | BOUND |  |
+| `simulateVoicemail` | src/client/lib/api/simulation.ts:37 | POST | `/simulated-telephony/simulate/voicemail` | BOUND | BOUND |  |
+| `getSimulatedMessagingStatus` | src/client/lib/api/simulation.ts:41 | GET | `/simulated-messaging/status` | N/A | BOUND |  |
+| `simulateIncomingMessage` | src/client/lib/api/simulation.ts:45 | POST | `/simulated-messaging/simulate/incoming-message` | BOUND | BOUND |  |
 | `listTags` | src/client/lib/api/tags.ts:8 | GET | `/tags` | N/A | BOUND |  |
 | `createTag` | src/client/lib/api/tags.ts:12 | POST | `/tags` | BOUND | BOUND |  |
 | `updateTag` | src/client/lib/api/tags.ts:16 | PATCH | `/tags/:param` | BOUND | BOUND |  |

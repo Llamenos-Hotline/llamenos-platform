@@ -364,6 +364,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "Công cụ thử nghiệm",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "recoveryRequests": "Recovery Requests"
@@ -4827,5 +4828,51 @@
   },
   "_same_as_en": [
     "userProfile.channelTelegram"
-  ]
+  ],
+  "testTools": {
+    "description": "Dùng thử đường dây nóng mà không cần đường dây điện thoại. Mô phỏng một cuộc gọi hoặc tin nhắn đến từ một người gọi giả định và xem nó đến các tình nguyện viên đang trực qua đường định tuyến thật.",
+    "audioNote": "Cuộc gọi mô phỏng không có âm thanh. Cuộc gọi thật sẽ đến sau qua nhà cung cấp điện thoại.",
+    "unavailable": "Công cụ thử nghiệm không khả dụng trên máy chủ này.",
+    "calls": {
+      "title": "Cuộc gọi",
+      "providerLabel": "Nhà cung cấp điện thoại mô phỏng",
+      "providerHelp": "Dùng nhà cung cấp mô phỏng có sẵn cho trung tâm này thay vì nhà cung cấp điện thoại thật.",
+      "callerNumber": "Số người gọi",
+      "callerNumberHelp": "Không bắt buộc. Để trống để dùng một số 555 giả định ngẫu nhiên.",
+      "simulateCall": "Mô phỏng cuộc gọi đến",
+      "callerHangsUp": "Người gọi gác máy",
+      "leaveVoicemail": "Người gọi để lại thư thoại"
+    },
+    "messages": {
+      "title": "Tin nhắn",
+      "channel": "Kênh",
+      "senderNumber": "Số người gửi",
+      "senderNumberHelp": "Không bắt buộc. Để trống để dùng một số 555 giả định ngẫu nhiên.",
+      "body": "Nội dung tin nhắn",
+      "defaultBody": "Xin chào, tôi cần nói chuyện với ai đó.",
+      "send": "Mô phỏng tin nhắn đến"
+    },
+    "results": {
+      "title": "Điều gì đã xảy ra",
+      "empty": "Chưa có gì. Hãy dùng một nút ở trên.",
+      "providerOn": "Đã bật nhà cung cấp điện thoại mô phỏng cho trung tâm này.",
+      "providerOff": "Đã tắt nhà cung cấp điện thoại mô phỏng cho trung tâm này.",
+      "ringing": "Cuộc gọi {{callId}} từ {{number}} đang đổ chuông. Số tình nguyện viên được thông báo: {{count}}.",
+      "hungUp": "Người gọi đã gác máy cuộc gọi {{callId}}.",
+      "voicemail": "Người gọi đã để lại thư thoại trong cuộc gọi {{callId}}.",
+      "voicemailKept": "Người gọi đã để lại thư thoại trong cuộc gọi {{callId}}, nhưng nhà cung cấp chưa xác nhận đã xóa bản ghi âm.",
+      "messageNew": "Tin nhắn {{channel}} từ {{number}} đã mở một hội thoại mới ({{conversationId}}).",
+      "messageExisting": "Tin nhắn {{channel}} từ {{number}} đã được thêm vào hội thoại {{conversationId}}."
+    },
+    "errors": {
+      "generic": "Mô phỏng thất bại.",
+      "banned": "Số người gọi này nằm trong danh sách chặn, nên cuộc gọi đã bị từ chối.",
+      "mock-not-enabled": "Trước tiên hãy bật nhà cung cấp điện thoại mô phỏng cho trung tâm này.",
+      "no-volunteers": "Không có ai đang trực để nhận cuộc gọi. Trước tiên hãy xếp một tình nguyện viên vào ca trực.",
+      "ringing-failed": "Không thể đổ chuông cuộc gọi đến các tình nguyện viên.",
+      "call-not-found": "Cuộc gọi đó không còn hoạt động.",
+      "not-a-simulated-call": "Đó không phải là cuộc gọi mô phỏng.",
+      "unknown-hub": "Trung tâm này không tồn tại."
+    }
+  }
 }

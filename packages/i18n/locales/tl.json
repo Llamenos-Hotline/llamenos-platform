@@ -364,6 +364,7 @@
       "spamProtection": "Spam Protection",
       "tags": "Tags",
       "teams": "Teams",
+      "testTools": "Mga tool sa pagsubok",
       "transcription": "Transcription",
       "voicePrompts": "Voice Prompts",
       "recoveryRequests": "Recovery Requests"
@@ -4827,5 +4828,51 @@
   },
   "_same_as_en": [
     "userProfile.channelTelegram"
-  ]
+  ],
+  "testTools": {
+    "description": "Subukan ang hotline nang walang linya ng telepono. Mag-simulate ng papasok na tawag o mensahe mula sa isang kathang-isip na tumatawag at panoorin itong makarating sa mga boluntaryong nasa shift sa tunay na daan ng routing.",
+    "audioNote": "Walang tunog ang mga simulated na tawag. Darating ang mga tunay na tawag sa ibang pagkakataon sa pamamagitan ng provider ng telepono.",
+    "unavailable": "Hindi available ang mga tool sa pagsubok sa server na ito.",
+    "calls": {
+      "title": "Mga tawag",
+      "providerLabel": "Simulated na provider ng telepono",
+      "providerHelp": "Gamitin ang built-in na simulated na provider para sa hub na ito sa halip na isang tunay na provider ng telepono.",
+      "callerNumber": "Numero ng tumatawag",
+      "callerNumberHelp": "Opsyonal. Iwanang blangko para sa isang random na kathang-isip na 555 na numero.",
+      "simulateCall": "Mag-simulate ng papasok na tawag",
+      "callerHangsUp": "Ibinaba ng tumatawag ang tawag",
+      "leaveVoicemail": "Nag-iwan ng voicemail ang tumatawag"
+    },
+    "messages": {
+      "title": "Mga mensahe",
+      "channel": "Daluyan",
+      "senderNumber": "Numero ng nagpadala",
+      "senderNumberHelp": "Opsyonal. Iwanang blangko para sa isang random na kathang-isip na 555 na numero.",
+      "body": "Mensahe",
+      "defaultBody": "Kumusta, kailangan kong makausap ang isang tao.",
+      "send": "Mag-simulate ng papasok na mensahe"
+    },
+    "results": {
+      "title": "Ano ang nangyari",
+      "empty": "Wala pa. Gamitin ang isa sa mga button sa itaas.",
+      "providerOn": "Binuksan ang simulated na provider ng telepono para sa hub na ito.",
+      "providerOff": "Isinara ang simulated na provider ng telepono para sa hub na ito.",
+      "ringing": "Nagri-ring ang tawag {{callId}} mula sa {{number}}. Mga boluntaryong naabisuhan: {{count}}.",
+      "hungUp": "Ibinaba ng tumatawag ang tawag {{callId}}.",
+      "voicemail": "Nag-iwan ng voicemail ang tumatawag sa tawag {{callId}}.",
+      "voicemailKept": "Nag-iwan ng voicemail ang tumatawag sa tawag {{callId}}, pero hindi kinumpirma ng provider na nabura ang recording.",
+      "messageNew": "Nagbukas ng bagong pag-uusap ({{conversationId}}) ang {{channel}} na mensahe mula sa {{number}}.",
+      "messageExisting": "Idinagdag sa pag-uusap {{conversationId}} ang {{channel}} na mensahe mula sa {{number}}."
+    },
+    "errors": {
+      "generic": "Nabigo ang simulation.",
+      "banned": "Nasa listahan ng ban ang numerong iyon, kaya tinanggihan ang tawag.",
+      "mock-not-enabled": "Buksan muna ang simulated na provider ng telepono para sa hub na ito.",
+      "no-volunteers": "Walang nasa shift para sumagot sa tawag. Maglagay muna ng boluntaryo sa shift.",
+      "ringing-failed": "Hindi maipaabot ang tawag sa mga boluntaryo.",
+      "call-not-found": "Hindi na aktibo ang tawag na iyon.",
+      "not-a-simulated-call": "Hindi iyon simulated na tawag.",
+      "unknown-hub": "Hindi umiiral ang hub na ito."
+    }
+  }
 }

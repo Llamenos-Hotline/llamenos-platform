@@ -34,6 +34,7 @@ import { ErasureQueueSection } from './erasure-queue-section'
 import { ErasureConfigSection } from './erasure-config-section'
 import { RetentionSection } from './retention-section'
 import { PlatformBansSection } from './platform-bans-section'
+import { TestToolsSection } from './test-tools-section'
 
 const sections: Record<string, ComponentType> = {
   'location-lookup': LocationLookupSection,
@@ -70,6 +71,7 @@ const sections: Record<string, ComponentType> = {
   'retention': RetentionSection,
   'platform-bans': PlatformBansSection,
   'platform-audit': PlatformAuditSection,
+  'test-tools': TestToolsSection,
 }
 
 for (const [slug, component] of Object.entries(sections)) {

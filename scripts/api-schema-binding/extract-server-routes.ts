@@ -69,7 +69,7 @@ export interface ServerRoute {
   origin: 'direct' | 'entity-router-factory'
 }
 
-interface FileGraph {
+export interface FileGraph {
   /** router-variable-name -> routes registered directly on it */
   varRoutes: Map<string, ServerRoute[]>
   /** router-variable-name -> [{ prefix, targetRef }], targetRef is raw source text of the 2nd .route() arg */
@@ -172,7 +172,7 @@ function synthesizeEntityRouterRoutes(sf: ts.SourceFile, configArg: ts.ObjectLit
   return routes
 }
 
-function parseRouteFile(filePath: string): FileGraph {
+export function parseRouteFile(filePath: string): FileGraph {
   const cached = fileCache.get(filePath)
   if (cached) return cached
 
@@ -195,6 +195,16 @@ function parseRouteFile(filePath: string): FileGraph {
     }
   }
 
+  // A route file may import a schema under a local name (`fooSchema as bar`). The protocol
+  // schema index keys on the EXPORTED name, so report a bare imported identifier by the name
+  // it was exported under — otherwise the route looks like it validates a schema with no type
+  // alias, and every client call bound to it reads as MISMATCHED.
+  const canonicalSchema = (schema: string | undefined): string | undefined => {
+    if (schema === undefined) return undefined
+    const imported = graph.imports.get(schema)
+    return imported && imported.importedName !== 'default' ? imported.importedName : schema
+  }
+
   // --- Pass 2: top-level `const x = new Hono(...)` / `const x = createEntityRouter({...})` declarations ---
   const isHonoNew = (init: ts.Expression): init is ts.NewExpression =>
     ts.isNewExpression(init) && calleeName(init.expression as ts.LeftHandSideExpression) === 'Hono'
@@ -212,7 +222,11 @@ function parseRouteFile(filePath: string): FileGraph {
         const configArg = init.arguments[0]
         if (configArg && ts.isObjectLiteralExpression(configArg)) {
           graph.varRoutes.get(varName)!.push(
-            ...synthesizeEntityRouterRoutes(sf, configArg, lineOf(sf, n), relative(process.cwd(), filePath)),
+            ...synthesizeEntityRouterRoutes(sf, configArg, lineOf(sf, n), relative(process.cwd(), filePath)).map(route => ({
+              ...route,
+              bodySchema: canonicalSchema(route.bodySchema),
+              responses: route.responses.map(r => ({ ...r, schema: canonicalSchema(r.schema) ?? r.schema })),
+            })),
           )
         }
       }
@@ -241,11 +255,12 @@ function parseRouteFile(filePath: string): FileGraph {
             const describeCall = n.arguments.find(
               (a): a is ts.CallExpression => ts.isCallExpression(a) && calleeName(a.expression) === 'describeRoute',
             )
-            const responses = describeCall?.arguments[0] ? extractResponses(sf, describeCall.arguments[0]) : []
+            const responses = (describeCall?.arguments[0] ? extractResponses(sf, describeCall.arguments[0]) : [])
+              .map(r => ({ ...r, schema: canonicalSchema(r.schema) ?? r.schema }))
             graph.varRoutes.get(varName)!.push({
               method: method as HttpMethod,
               localPath,
-              bodySchema: extractBodySchema(sf, n),
+              bodySchema: canonicalSchema(extractBodySchema(sf, n)),
               responses,
               sourceFile: relative(process.cwd(), filePath),
               sourceLine: lineOf(sf, n),
