@@ -34,7 +34,7 @@ final class SecurityUITests: BaseUITest {
         }
         then("the notice is shown above the tabs, with the app still reachable") {
             XCTAssertTrue(
-                find("dictation-privacy-notice").waitForExistence(timeout: 10),
+                find("dictation-notice-message").waitForExistence(timeout: 10),
                 "First unlock should show the dictation privacy notice"
             )
             XCTAssertTrue(find("main-tab-view").exists, "The notice must not replace or cover the app")
@@ -45,7 +45,7 @@ final class SecurityUITests: BaseUITest {
             dismiss.tap()
         }
         then("it goes away") {
-            let notice = find("dictation-privacy-notice")
+            let notice = find("dictation-notice-message")
             let gone = NSPredicate(format: "exists == false")
             expectation(for: gone, evaluatedWith: notice)
             waitForExpectations(timeout: 5)

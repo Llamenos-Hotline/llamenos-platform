@@ -23,6 +23,7 @@ struct DictationPrivacyNoticeBanner: View {
                     Text(NSLocalizedString("text_input_privacy_message", comment: "Dictation and keyboards may send text off the device"))
                         .font(.footnote)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("dictation-notice-message")
                 }
             }
 
@@ -37,7 +38,6 @@ struct DictationPrivacyNoticeBanner: View {
         .padding(.vertical, 12)
         .background(Color.brandAccent.opacity(0.12))
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("dictation-privacy-notice")
     }
 }
 
