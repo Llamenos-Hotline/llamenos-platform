@@ -62,6 +62,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Whole-app capture protection for the activity's lifetime (#3167) — before any content.
+        CaptureProtection.apply(this)
         enableEdgeToEdge()
 
         // Parse deep link from the launching intent
