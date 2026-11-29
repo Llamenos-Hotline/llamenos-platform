@@ -357,12 +357,15 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
 
   async function handleDelete() {
     try {
-      // Out of the hub's chain first (#3133): a deleted account the chain still
-      // lists would keep its bundles there.
       const hubId = getActiveHub()
       if (!hubId || !publicKey) throw new Error('no hub or device key')
-      await setMemberBundles(hubId, publicKey, user.pubkey, [])
+      // The account first, while they are still a member: a hub admin may delete
+      // only an account in their hub, and the route finds none once the chain has
+      // dropped them (#3133 — the revoke-first order answered 404 every time).
       await deleteUser(user.pubkey)
+      // Then out of the hub's chain, or the chain would go on listing a deleted
+      // account with its bundles.
+      await setMemberBundles(hubId, publicKey, user.pubkey, [])
       onDelete()
       void resyncHubKeys()
     } catch {
