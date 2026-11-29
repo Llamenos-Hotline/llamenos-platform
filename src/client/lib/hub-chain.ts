@@ -48,11 +48,23 @@ export type HubChainStatus =
   /** The crate refused the chain — an unauthorised or otherwise invalid link. Sealing stops. */
   | { kind: 'refused'; code: string; detail: string }
 
-/** The crate's closed rejection code: the first word of its error (`chain_fork: …`). */
-export function rejectionCode(err: unknown): string {
+/**
+ * The crate's closed rejection code: the first word of its error
+ * (`chain_fork: …` — apps/desktop `crypto_err`), or `undefined` when the error
+ * carries none. An error with no code did not come from the crate's verifier —
+ * an IPC or transport failure — and says nothing about the chain.
+ */
+export function rejectionCode(err: unknown): string | undefined {
   const message = err instanceof Error ? err.message : String(err)
-  const m = /^([a-z_]+):/.exec(message)
-  return m ? m[1] : 'invalid_input'
+  return /^([a-z_]+):/.exec(message)?.[1]
+}
+
+/** The served chain does not extend the anchor this device holds (§5.7). */
+class HubAnchorForkError extends Error {
+  constructor(detail: string) {
+    super(`chain_fork: ${detail}`)
+    this.name = 'HubAnchorForkError'
+  }
 }
 
 const statuses = new Map<string, HubChainStatus>()
@@ -116,10 +128,10 @@ function serialisedForHub<T>(hubId: string, step: () => Promise<T>): Promise<T> 
 async function advanceHubAnchor(hubId: string, head: ChainHead): Promise<void> {
   const known = await getHubChainAnchor(hubId)
   if (known && head.seq < known.seq) {
-    throw new Error(`chain_fork: the verified head seq ${head.seq} is below the anchor this device holds at seq ${known.seq}`)
+    throw new HubAnchorForkError(`the verified head seq ${head.seq} is below the anchor this device holds at seq ${known.seq}`)
   }
   if (known && head.seq === known.seq) {
-    if (head.hash !== known.hash) throw new Error(`chain_fork: a different link at the anchored seq ${known.seq}`)
+    if (head.hash !== known.hash) throw new HubAnchorForkError(`a different link at the anchored seq ${known.seq}`)
     return
   }
   await setHubChainAnchor(hubId, head)
@@ -129,6 +141,11 @@ async function advanceHubAnchor(hubId: string, head: ChainHead): Promise<void> {
  * Fetch and verify `hubId`'s chain in the crate against this device's anchor,
  * and advance the anchor to the verified head. Never throws for a refused
  * chain: the refusal is the answer, and it is recorded so sealing stops.
+ *
+ * REJECTS when the chain could not be checked — a fetch, a signer's user
+ * chain, or an IPC call failed. That is not a verdict: nothing is recorded,
+ * and every caller must treat it as "not verified" (no sealing, no chain
+ * permissions), never as a refusal and never as a pass.
  */
 export function loadHubChain(hubId: string): Promise<HubChainStatus> {
   // The one entry point: every caller (the banner, the sealing gate, a hub
@@ -152,24 +169,40 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<
       ? { kind: 'fork', detail: `the server serves no chain, but this device verified seq ${anchor.seq}` }
       : { kind: 'none' })
   }
+  // Gathered BEFORE the crate is asked, outside the verdict below (as iOS
+  // HubChainService and Android HubChainService do): a timed-out, 5xx or 429
+  // sigchain request is "could not check", and must reject — never be
+  // reported as a change nobody authorised.
+  const userChains = await userChainsFor(links)
   try {
-    const verified = await hubChainCall('verify', {
-      links,
-      userChains: await userChainsFor(links),
-      ...(anchor ? { anchor } : {}),
-    })
+    const verified = await hubChainCall('verify', { links, userChains, ...(anchor ? { anchor } : {}) })
     // The crate verified A chain; it must be THIS hub's, or a server could
     // answer one hub's request with another hub's valid chain.
     if (verified.hub !== hubId) {
-      return record(hubId, { kind: 'refused', code: 'chain_hub_mismatch', detail: `the served chain is hub ${verified.hub}'s, not ${hubId}'s` })
+      return refused(hubId, 'chain_hub_mismatch', `the served chain is hub ${verified.hub}'s, not ${hubId}'s`)
     }
     await advanceHubAnchor(hubId, verified.head)
     return record(hubId, { kind: 'verified', verified, alerts: verified.alerts, at: Date.now() })
   } catch (err) {
-    const code = rejectionCode(err)
     const detail = err instanceof Error ? err.message : String(err)
-    return record(hubId, code === 'chain_fork' ? { kind: 'fork', detail } : { kind: 'refused', code, detail })
+    if (err instanceof HubAnchorForkError) return record(hubId, { kind: 'fork', detail })
+    const code = rejectionCode(err)
+    // No closed code: an IPC failure, or the anchor store — not the crate's
+    // verdict on the chain. It propagates as "could not check".
+    if (code === undefined) throw err
+    if (code === 'chain_fork') return record(hubId, { kind: 'fork', detail })
+    return refused(hubId, code, detail)
   }
+}
+
+/**
+ * Record a refused chain, and log the crate's code and detail so a refusal is
+ * diagnosable from the log rather than guessed at. The detail is the crate's
+ * rejection message — link positions, public keys and hashes, never a secret.
+ */
+function refused(hubId: string, code: string, detail: string): HubChainStatus {
+  console.error(`[hub-chain] hub ${hubId}: the chain was refused (${code}): ${detail}`)
+  return record(hubId, { kind: 'refused', code, detail })
 }
 
 /** Thrown when sealing in a hub whose chain is forked or refused. */
@@ -181,6 +214,18 @@ export class HubSealingStoppedError extends Error {
   }
 }
 
+/**
+ * Thrown when sealing in a hub whose chain could not be CHECKED — a fetch or
+ * an IPC call failed. Not a verdict on the chain, and not a pass: sealing
+ * waits until a verification succeeds.
+ */
+export class HubChainUncheckedError extends Error {
+  constructor(readonly hubId: string, readonly cause: unknown) {
+    super(`Sealing is paused in hub ${hubId}: its authority chain could not be checked (${cause instanceof Error ? cause.message : String(cause)})`)
+    this.name = 'HubChainUncheckedError'
+  }
+}
+
 const VERIFIED_TTL_MS = 5 * 60 * 1000
 
 /**
@@ -188,15 +233,20 @@ const VERIFIED_TTL_MS = 5 * 60 * 1000
  * closed). With no verdict yet — or only "no chain", which a server could
  * claim for any hub — the chain is loaded and verified first. A fork or a
  * refused chain throws {@link HubSealingStoppedError}; so does a hub with no
- * chain (every client-founded hub has a genesis); a fetch failure throws too,
- * because "could not check" is not "checked".
+ * chain (every client-founded hub has a genesis). A chain that could not be
+ * checked throws {@link HubChainUncheckedError}, because "could not check" is
+ * not "checked".
  */
 export async function assertHubSealable(hubId: string): Promise<void> {
   let status = statuses.get(hubId)
   // A verification is good for VERIFIED_TTL_MS: after that, sealing re-checks
   // the chain (a fork served since is caught), and a failed re-check refuses.
   if (!status || status.kind === 'none' || (status.kind === 'verified' && Date.now() - status.at >= VERIFIED_TTL_MS)) {
-    status = await loadHubChain(hubId)
+    try {
+      status = await loadHubChain(hubId)
+    } catch (err) {
+      throw new HubChainUncheckedError(hubId, err)
+    }
   }
   if (status.kind !== 'verified') throw new HubSealingStoppedError(hubId, status)
 }

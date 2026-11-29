@@ -5,6 +5,10 @@ import { useConfig } from '@/lib/config'
 import { useAuth } from '@/lib/auth'
 import { hubChainStatus, loadHubChain, onHubChainStatus, type HubChainStatus } from '@/lib/hub-chain'
 
+/** A failed check is retried after this many ms times the attempt number, up to the cap. */
+export const UNCHECKED_RETRY_BASE_MS = 3_000
+const UNCHECKED_RETRY_MAX_MS = 30_000
+
 /**
  * Verifies the active hub's authority chain in the crate on every hub switch
  * and unlock (#2963), and raises the chain's alerts:
@@ -13,7 +17,11 @@ import { hubChainStatus, loadHubChain, onHubChainStatus, type HubChainStatus } f
  *   device verified: sealing in the hub stops;
  * - **refused** — an unauthorised or otherwise invalid link: sealing stops;
  * - **stale signer** (advisory, D13) — a link signed by a device its user has
- *   since removed.
+ *   since removed;
+ * - **unchecked** — the chain could not be checked (a fetch or an IPC call
+ *   failed). That is no verdict: it is never shown as a refusal, sealing waits
+ *   for a verification (`assertHubSealable` refuses meanwhile), and the
+ *   check is retried with a backoff until one succeeds.
  *
  * Browsing context only for the banner; the verdict itself is recorded per hub
  * in lib/hub-chain and enforced at sealing time for every hub, active or not.
@@ -23,23 +31,61 @@ export function HubChainBanner() {
   const { currentHubId } = useConfig()
   const { isKeyUnlocked } = useAuth()
   const [status, setStatus] = useState<HubChainStatus | undefined>(currentHubId ? hubChainStatus(currentHubId) : undefined)
+  // The last check of the active hub's chain could not be performed.
+  const [unchecked, setUnchecked] = useState(false)
 
   useEffect(() => {
     if (!currentHubId) return
     setStatus(hubChainStatus(currentHubId))
     return onHubChainStatus((hubId, s) => {
-      if (hubId === currentHubId) setStatus(s)
+      if (hubId !== currentHubId) return
+      setStatus(s)
+      // A verdict from any caller (the sealing gate, a role write) is a check.
+      setUnchecked(false)
     })
   }, [currentHubId])
 
   useEffect(() => {
+    setUnchecked(false)
     if (!currentHubId || !isKeyUnlocked) return
-    loadHubChain(currentHubId).catch((err: unknown) => {
-      // A fetch failure says nothing about the chain: keep the last verdict.
-      console.error(`[hub-chain] hub ${currentHubId}: loading its chain failed`, err)
-    })
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const check = (attempt: number) => {
+      loadHubChain(currentHubId).then(
+        () => { if (!cancelled) setUnchecked(false) },
+        (err: unknown) => {
+          if (cancelled) return
+          // Says nothing about the chain: a recorded verdict stays as it was,
+          // and this is shown as "could not check", never as a refusal.
+          console.error(`[hub-chain] hub ${currentHubId}: could not check its chain (attempt ${attempt + 1})`, err)
+          setUnchecked(true)
+          timer = setTimeout(() => check(attempt + 1), Math.min(UNCHECKED_RETRY_BASE_MS * (attempt + 1), UNCHECKED_RETRY_MAX_MS))
+        },
+      )
+    }
+    check(0)
+    return () => {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+    }
   }, [currentHubId, isKeyUnlocked])
 
+  if (status?.kind !== 'fork' && status?.kind !== 'refused' && unchecked) {
+    return (
+      <div
+        role="status"
+        data-testid="hub-chain-alert"
+        data-alert-kind="unchecked"
+        className="flex items-start gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm"
+      >
+        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+        <div>
+          <p className="font-medium">{t('hubChain.alert.uncheckedTitle')}</p>
+          <p>{t('hubChain.alert.uncheckedBody')}</p>
+        </div>
+      </div>
+    )
+  }
   if (!status) return null
   if (status.kind === 'fork' || status.kind === 'refused') {
     return (

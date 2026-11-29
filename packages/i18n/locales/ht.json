@@ -4831,7 +4831,9 @@
       "forkTitle": "Dosye otorite sant sa a divize an de",
       "refusedTitle": "Dosye otorite sant sa a gen yon chanjman pèsonn pa otorize",
       "sealingStopped": "Pa gen anyen nouvo k ap chifre nan sant sa a jiskaske yon administratè rezoud sa. Sèvè a ka ap montre w yon istwa ki diferan de lòt manm yo.",
-      "staleSigner": "Yon chanjman resan nan sant sa a te siyen pa yon aparèy pwopriyetè li te deja retire ({{count}})."
+      "staleSigner": "Yon chanjman resan nan sant sa a te siyen pa yon aparèy pwopriyetè li te deja retire ({{count}}).",
+      "uncheckedTitle": "Nou pa t kapab verifye dosye otorite sant sa a",
+      "uncheckedBody": "Anyen nouvo p ap chifre nan sant sa a jiskaske verifikasyon an reyisi. N ap eseye ankò…"
     },
     "pending": {
       "title": "N ap tann yon administratè konfime aksè ou",
