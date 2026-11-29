@@ -9,7 +9,7 @@ import type {
   HubKeyRotationResponse,
   HubKeySetResponse,
   ServiceStatus,
-  SystemHealth, CreateHubBody, HubDetailResponse, HubListResponse, HubPermissionsResponse, OkResponse, UpdateHubBody,
+  SystemHealth, CreateHubBody, HubDetailResponse, HubListResponse, OkResponse, UpdateHubBody,
 } from '@protocol/schemas'
 import type { HubReadersResponse, ReaderPurpose } from '@protocol/schemas/hubs'
 

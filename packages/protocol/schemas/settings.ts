@@ -160,6 +160,7 @@ export const setupCompleteBodySchema = z.object({
    */
   hub: z.object({ id: hubIdSchema, genesis: hubChainLinkSchema }).optional(),
 })
+export type SetupCompleteBody = z.input<typeof setupCompleteBodySchema>
 
 /**
  * What a caller over the hub's per-number call limit gets — one setting, one

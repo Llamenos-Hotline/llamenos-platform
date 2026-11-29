@@ -1,7 +1,6 @@
 import { deviceTimezone } from '../timezone'
 import { request } from './client'
-import type { ConnectionTestResponse, SetupState, SetupStateResponse, TestSignalBody, TestWhatsAppBody } from '@protocol/schemas'
-import type { HubChainLink } from '@protocol/schemas/hub-chain'
+import type { ConnectionTestResponse, SetupCompleteBody, SetupState, SetupStateResponse, TestSignalBody, TestWhatsAppBody } from '@protocol/schemas'
 
 export type { SetupState }
 
@@ -23,11 +22,12 @@ export async function updateSetupState(data: SetupState) {
  * device's signed genesis for it (#2963) — required when setup founds the
  * first hub, which the server refuses to do without one.
  */
-export async function completeSetup(hub?: { id: string; genesis: HubChainLink }) {
+export async function completeSetup(hub?: SetupCompleteBody['hub']) {
+  // The default hub is created in the setup admin's own zone.
+  const body: SetupCompleteBody = { timezone: deviceTimezone(), ...(hub ? { hub } : {}) }
   return request<SetupStateResponse>('/setup/complete', {
     method: 'POST',
-    // The default hub is created in the setup admin's own zone.
-    body: JSON.stringify({ timezone: deviceTimezone(), ...(hub ? { hub } : {}) }),
+    body: JSON.stringify(body),
   })
 }
 
