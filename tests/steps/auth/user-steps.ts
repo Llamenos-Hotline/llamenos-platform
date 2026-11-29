@@ -108,9 +108,13 @@ When('I copy the new invite link', async ({ page }) => {
 Then("the clipboard should hold the invite link on the configured server's address", async ({ page, backendRequest, adminWorld }) => {
   const volName = adminWorld.inviteVolunteerName
   expect(volName, 'the invite step must record the volunteer name').toBeTruthy()
-  const { data } = await apiGet<{ invites: Array<{ code: string; name: string }> }>(backendRequest, '/invites')
+  const { data } = await apiGet<{ invites: Array<{ code: string; name: string; anchor?: { hub: string; seq: number; hash: string } | null }> }>(backendRequest, '/invites')
   const invite = data.invites.find(i => i.name === volName)
   expect(invite, `no pending invite named ${volName}`).toBeTruthy()
+  // The link carries the inviting device's verified chain head (#3133): the redeemer
+  // verifies the hub's chain against it, so an unanchored link would not do.
+  const anchor = invite!.anchor
+  expect(anchor, 'the invite records the inviter\'s chain anchor').toBeTruthy()
   const server = await page.evaluate(() =>
     (window as unknown as { __TEST_API_CONFIG: { getApiBase: () => string } }).__TEST_API_CONFIG.getApiBase(),
   )
@@ -118,7 +122,7 @@ Then("the clipboard should hold the invite link on the configured server's addre
   // packaged build's does (tauri://localhost) — so a link built from the webview
   // origin (#1128) cannot pass.
   expect(new URL(server).origin).not.toBe(new URL(page.url()).origin)
-  const expected = `${new URL(server).origin}/onboarding?code=${invite!.code}`
+  const expected = `${new URL(server).origin}/onboarding?code=${invite!.code}&anchor=${anchor!.hub}.${anchor!.seq}.${anchor!.hash}`
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: Timeouts.ELEMENT })
     .toBe(expected)
   await expect(page.getByTestId('invite-link-code')).toHaveText(expected)
