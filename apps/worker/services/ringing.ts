@@ -10,7 +10,7 @@ import { getCircuitBreaker, CircuitOpenError } from '../lib/circuit-breaker'
 import { incCounter } from '../routes/metrics'
 import { sealCallerNumber } from '../lib/crypto'
 import { resolveHubPermissions } from '@shared/permissions'
-import { listReachableVolunteerEndpoints, volunteerSipUsername } from '../telephony/registrar'
+import { listReachableVolunteerEndpoints, volunteerRingEndpoint, volunteerSipUsername } from '../telephony/registrar'
 import { AllDialsFailedError } from '../telephony/adapter'
 import { isMockProviderConfig } from '../telephony/mock'
 
@@ -181,10 +181,13 @@ export function wantsInApp(volunteer: RingableUser): boolean {
   return pref === 'browser' || pref === 'both'
 }
 
-/** One in-app leg to ring: the volunteer, and the AOR their app registered. */
+/**
+ * One in-app leg to ring: the volunteer, and the PBX endpoint that rings the
+ * app they registered (their `volunteerRingEndpoint`, on their own AOR).
+ */
 interface InAppRingTarget {
   pubkey: string
-  sipAor: string
+  sipEndpoint: string
 }
 
 /**
@@ -236,8 +239,10 @@ export async function resolveInAppRingTargets(
     const reachable = await listReachableVolunteerEndpoints(config)
     const targets: InAppRingTarget[] = []
     for (const volunteer of candidates) {
-      const sipAor = volunteerSipUsername(volunteer.pubkey)
-      if (reachable.has(sipAor)) targets.push({ pubkey: volunteer.pubkey, sipAor })
+      const username = volunteerSipUsername(volunteer.pubkey)
+      if (reachable.has(username)) {
+        targets.push({ pubkey: volunteer.pubkey, sipEndpoint: volunteerRingEndpoint(username) })
+      }
     }
     logger.info('In-app ring targets resolved', {
       hubId,
@@ -438,7 +443,7 @@ export async function startParallelRinging(
       // this leg won the call.
       const appTargetsWithTokens = await Promise.all(
         appTargets.map(async (target) => ({
-          sipAor: target.sipAor,
+          sipEndpoint: target.sipEndpoint,
           callToken: await services.calls.createCallToken({
             callSid,
             volunteerPubkey: target.pubkey,

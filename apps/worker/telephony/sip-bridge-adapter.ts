@@ -147,7 +147,7 @@ export abstract class SipBridgeAdapter implements TelephonyAdapter {
         // a phone-only call.
         ...(appTargets && appTargets.length > 0
           ? {
-              appTargets: appTargets.map((t) => ({ callToken: t.callToken, sipAor: t.sipAor })),
+              appTargets: appTargets.map((t) => ({ callToken: t.callToken, sipEndpoint: t.sipEndpoint })),
               ...(pushRef ? { pushRef } : {}),
             }
           : {}),

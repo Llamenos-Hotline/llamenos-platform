@@ -387,7 +387,7 @@ describe('SipBridgeAdapter', () => {
         callSid: 'cs-parent',
         callerNumber: '+15551111111',
         volunteers: [],
-        appTargets: [{ sipAor: 'vol_0123456789abcdef', callToken: 'token-app' }],
+        appTargets: [{ sipEndpoint: 'vol_0123456789abcdef_ring', callToken: 'token-app' }],
         pushRef: '3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6',
         callbackUrl: 'https://example.com/callback',
       })

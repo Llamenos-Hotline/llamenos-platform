@@ -115,6 +115,27 @@ function sipMessages(trace: string): string[] {
     .map((m) => m.trim())
 }
 
+/**
+ * The in-app leg's SDP offer (the PBX's INVITE to the volunteer's AOR) and
+ * answer (the client's 200 OK), from Asterisk's own trace since `since`. The
+ * carrier leg is plain G.711 by design and is excluded by the AOR.
+ */
+function inAppLegSdp(since: string, aor: string): { offer?: string; answer?: string } {
+  const leg = sipMessages(pbxSipLog(since)).filter((m) => m.includes(`sip:${aor}@`))
+  return {
+    offer: leg.find((m) => m.startsWith(`INVITE sip:${aor}@`) && m.includes('m=audio')),
+    // The reason phrase is free text (RFC 3261 §7.2): liblinphone sends `200 Ok`.
+    answer: leg.find((m) => /^SIP\/2\.0 200 /.test(m) && m.includes('m=audio')),
+  }
+}
+
+/** DTLS-SRTP on both sides of a leg: the SAVP(F) profile, never plain RTP, and a real fingerprint. */
+function expectDtlsSrtp(sdp: string, what: string): void {
+  expect(sdp, `${what}: the DTLS-SRTP profile`).toMatch(/^m=audio \d+ UDP\/TLS\/RTP\/SAVPF? /m)
+  expect(sdp, `${what}: never plain RTP`).not.toMatch(/^m=audio \d+ RTP\/AVPF? /m)
+  expect(sdp, `${what}: a real DTLS fingerprint`).toMatch(/^a=fingerprint:SHA-256 [0-9A-F]{2}:/im)
+}
+
 async function ari<T>(path: string): Promise<T> {
   const res = await fetch(`${ARI_REST_URL}${path}`, { headers: ARI_AUTH })
   expect(res.ok, `ARI GET ${path}`).toBe(true)
@@ -395,14 +416,16 @@ test('the desktop media path carries audio both ways through the TURN relay, DTL
     writeFileSync(join(EVIDENCE_DIR, 'echo-asterisk-sip.log'), trace)
     const leg = sipMessages(trace).filter((m) => m.includes('e2eecho@'))
     const offer = leg.find((m) => m.startsWith('INVITE sip:e2eecho@') && m.includes('m=audio'))
-    const answer = leg.find((m) => m.startsWith('SIP/2.0 200 OK') && m.includes('m=audio'))
+    const answer = leg.find((m) => /^SIP\/2\.0 200 /.test(m) && m.includes('m=audio'))
     expect(offer, "the client's INVITE reached the PBX with an SDP offer").toBeTruthy()
     expect(answer, "the PBX answered with SDP").toBeTruthy()
-    for (const sdp of [offer ?? '', answer ?? '']) {
-      expect(sdp).toMatch(/^m=audio \d+ UDP\/TLS\/RTP\/SAVPF? /m)
-      expect(sdp).not.toMatch(/^m=audio \d+ RTP\/AVPF? /m)
-      expect(sdp).toMatch(/^a=fingerprint:SHA-256 [0-9A-F]{2}:/im)
-    }
+    expectDtlsSrtp(offer ?? '', "the client's offer")
+    expectDtlsSrtp(answer ?? '', "the PBX's answer")
+    // The volunteer-offers direction (#3181): the client offers actpass and the
+    // PBX's volunteer endpoint answers passive, so the client is the DTLS
+    // client and starts the handshake outbound through its own NAT.
+    expect(offer, "the client offers setup:actpass").toMatch(/^a=setup:actpass$/m)
+    expect(answer, "the PBX answers setup:passive").toMatch(/^a=setup:passive$/m)
     expect(offer).toMatch(/^a=candidate.* typ relay/m)
   } finally {
     writeFileSync(join(EVIDENCE_DIR, 'echo-client.log'), run.lines.join('\n'))
@@ -440,6 +463,26 @@ test('the desktop client answers a real inbound call with two-way audio through 
     carrierCli(`channel originate Local/${hotline}@place-call extension s@caller-talks`)
 
     await run.waitFor('SIP_E2E_INCOMING', 60_000)
+
+    // (0) The answer itself, before any media is waited for: a 200 OK with no
+    // fingerprint can never key DTLS, and the client must never send one
+    // (#3181). This is checked first so that failure is named as what it is,
+    // not as a call that never reached ACTIVE.
+    await expect
+      .poll(() => inAppLegSdp(since, aor).answer ?? '', { timeout: 15_000, message: "the client's 200 OK with an SDP answer" })
+      .toContain('m=audio')
+    const { offer, answer } = inAppLegSdp(since, aor)
+    expect(offer, "the PBX's INVITE to the desktop endpoint carried an SDP offer").toBeTruthy()
+    expectDtlsSrtp(offer ?? '', "the PBX's offer")
+    expectDtlsSrtp(answer ?? '', "the client's answer")
+    // The PBX-offers direction: the ring endpoint offers actpass, the one role
+    // an offerer may use (RFC 5763 §5), and the client answers active. That
+    // keeps the client the DTLS client in this direction too.
+    expect(offer, "the PBX offers setup:actpass").toMatch(/^a=setup:actpass$/m)
+    expect(answer, "the client answers setup:active").toMatch(/^a=setup:active$/m)
+    // The client offered the relay it was issued.
+    expect(answer).toMatch(/^a=candidate.* typ relay/m)
+
     await run.waitFor('SIP_E2E_ACTIVE', 30_000)
     expect(await run.exited, `the client measured RTP both ways and exited cleanly:\n${run.lines.join('\n')}`).toBe(0)
     writeFileSync(join(EVIDENCE_DIR, 'client.log'), run.lines.join('\n'))
@@ -468,22 +511,7 @@ test('the desktop client answers a real inbound call with two-way audio through 
     expect(relayed.got, 'RTP packets the PBX received from the TURN relay').toBeGreaterThan(100)
     expect(relayed.sent, 'RTP packets the PBX sent to the TURN relay').toBeGreaterThan(100)
 
-    // (5) DTLS-SRTP, from the PBX's own SIP trace of the IN-APP leg only (the
-    // carrier leg is plain G.711 by design and is excluded by its AOR).
-    const trace = pbxSipLog(since)
-    writeFileSync(join(EVIDENCE_DIR, 'asterisk-sip.log'), trace)
-    const inAppLeg = sipMessages(trace).filter((m) => m.includes(`sip:${aor}@`))
-    const offer = inAppLeg.find((m) => m.startsWith(`INVITE sip:${aor}@`) && m.includes('m=audio'))
-    const answer = inAppLeg.find((m) => m.startsWith('SIP/2.0 200 OK') && m.includes('m=audio'))
-    expect(offer, "the PBX's INVITE to the desktop endpoint carried an SDP offer").toBeTruthy()
-    expect(answer, "the desktop client's 200 OK carried an SDP answer").toBeTruthy()
-    for (const sdp of [offer ?? '', answer ?? '']) {
-      expect(sdp).toMatch(/^m=audio \d+ UDP\/TLS\/RTP\/SAVPF? /m)
-      expect(sdp).not.toMatch(/^m=audio \d+ RTP\/AVPF? /m)
-      expect(sdp).toMatch(/^a=fingerprint:SHA-256 [0-9A-F]{2}:/im)
-    }
-    // The client offered the relay it was issued.
-    expect(answer).toMatch(/^a=candidate.* typ relay/m)
+    writeFileSync(join(EVIDENCE_DIR, 'asterisk-sip.log'), pbxSipLog(since))
   } finally {
     writeFileSync(join(EVIDENCE_DIR, 'client.log'), run.lines.join('\n'))
   }

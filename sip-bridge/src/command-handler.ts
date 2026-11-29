@@ -54,11 +54,13 @@ export interface RingRequest {
   /** `pubkey` carries the opaque call token, never a real pubkey */
   volunteers: Array<{ pubkey: string; phone: string }>
   /**
-   * In-app volunteers: each is a SIP endpoint registered on THIS PBX, rung by
-   * an INVITE to its AOR rather than a call out through the trunk. One more
-   * parallel leg per entry, in the same leg registry as the phone legs.
+   * In-app volunteers: each names the endpoint on THIS PBX that rings a
+   * volunteer's registered app — an INVITE to the contact on its AOR rather
+   * than a call out through the trunk. The worker's registrar provisions it
+   * and names it (`volunteerRingEndpoint`); the bridge dials it as given. One
+   * more parallel leg per entry, in the same leg registry as the phone legs.
    */
-  appTargets?: Array<{ callToken: string; sipAor: string }>
+  appTargets?: Array<{ callToken: string; sipEndpoint: string }>
   /**
    * The call's opaque push reference — the same value its VoIP push carries as `call-id`.
    * Stamped on every in-app leg as [PUSH_REF_HEADER] so the app can join the INVITE to the
@@ -495,7 +497,7 @@ export class CommandHandler {
     let appChannels = 0
     for (const target of appTargets) {
       const id = await this.originateRingLeg(parent, request.parentCallSid, target.callToken, {
-        endpoint: () => appRingEndpoint(this.config.pbxType, target.sipAor),
+        endpoint: () => appRingEndpoint(this.config.pbxType, target.sipEndpoint),
         callerId: IN_APP_CALLER_ID,
         what: 'in-app volunteer endpoint',
         sipHeaders: {
@@ -998,16 +1000,16 @@ export function ringEndpoint(pbxType: BridgeConfig['pbxType'], phone: string): s
 }
 
 /**
- * The endpoint that rings a volunteer's own registered app, as opposed to
- * their phone: the AOR on this PBX, with no trunk — the INVITE goes to the
+ * The dial string that rings a volunteer's own registered app, as opposed to
+ * their phone: an endpoint on this PBX, with no trunk — the INVITE goes to the
  * contact the client registered, not out to a carrier.
  */
-export function appRingEndpoint(pbxType: BridgeConfig['pbxType'], sipAor: string): string {
+export function appRingEndpoint(pbxType: BridgeConfig['pbxType'], sipEndpoint: string): string {
   switch (pbxType) {
     case 'asterisk':
-      return `PJSIP/${sipAor}`
+      return `PJSIP/${sipEndpoint}`
     case 'freeswitch':
-      return `sofia/internal/${sipAor}`
+      return `sofia/internal/${sipEndpoint}`
     case 'kamailio':
       throw new Error('Kamailio is a SIP proxy — call origination is not supported')
   }
