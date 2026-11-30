@@ -6207,10 +6207,10 @@
         },
         "received_chunks": {
           "name": "received_chunks",
-          "type": "integer[]",
+          "type": "smallint[]",
           "primaryKey": false,
           "notNull": true,
-          "default": "'{}'::integer[]"
+          "default": "'{}'::smallint[]"
         },
         "completed_chunks": {
           "name": "completed_chunks",

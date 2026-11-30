@@ -1200,13 +1200,17 @@ export class ConversationsService {
     const [row] = await this.db
       .update(files)
       .set({
+        // The index is appended as an integer and only the resulting set is
+        // narrowed to the column's smallint[]: the WHERE below has already
+        // bounded it by total_chunks, so the narrowing cannot overflow, and a
+        // stray index never reaches a smallint cast of its own.
         receivedChunks: sql`(
-          SELECT coalesce(array_agg(DISTINCT i ORDER BY i), '{}'::integer[])
-          FROM unnest(array_append(${files.receivedChunks}, ${chunkIndex}::integer)) AS i
+          SELECT coalesce(array_agg(DISTINCT i ORDER BY i), '{}'::integer[])::smallint[]
+          FROM unnest(array_append(${files.receivedChunks}::integer[], ${chunkIndex}::integer)) AS i
         )`,
         completedChunks: sql`cardinality((
           SELECT array_agg(DISTINCT i)
-          FROM unnest(array_append(${files.receivedChunks}, ${chunkIndex}::integer)) AS i
+          FROM unnest(array_append(${files.receivedChunks}::integer[], ${chunkIndex}::integer)) AS i
         ))`,
       })
       .where(and(
