@@ -16,7 +16,7 @@
 //!
 //! Compiled only under `cfg(test)`: the seeded RNG cannot reach a release build.
 
-use rand_chacha::rand_core::{RngCore, SeedableRng};
+use rand_chacha::rand_core::{Rng, SeedableRng};
 use rand_chacha::ChaCha20Rng;
 use serde_json::{json, Value};
 

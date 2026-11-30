@@ -49,27 +49,32 @@ pub const TAG_LEN: usize = 16;
 /// `ct` of a 32-byte key wrap: key + tag.
 pub const KEY_WRAP_CT_LEN: usize = 32 + TAG_LEN;
 
-/// Bridge getrandom 0.2 to hpke's rand_core 0.9 interface.
-/// The hpke crate v0.13 uses rand_core 0.9, while the rest of this crate
-/// uses getrandom 0.2. This adapter bridges them without adding rand 0.9.
-pub struct OsRng09;
+/// Bridge `getrandom` 0.2 to hpke's rand_core 0.10 interface.
+/// The hpke crate v0.15 uses rand_core 0.10, while the rest of this crate
+/// uses getrandom 0.2. This adapter bridges them without adding rand 0.10.
+/// An OS RNG failure is unrecoverable for key material, so it panics, as every
+/// other `getrandom` call in this crate does.
+pub struct OsRng;
 
-impl hpke::rand_core::RngCore for OsRng09 {
-    fn next_u32(&mut self) -> u32 {
+impl hpke::rand_core::TryRng for OsRng {
+    type Error = core::convert::Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
         let mut buf = [0u8; 4];
         getrandom::getrandom(&mut buf).expect("getrandom failed");
-        u32::from_le_bytes(buf)
+        Ok(u32::from_le_bytes(buf))
     }
-    fn next_u64(&mut self) -> u64 {
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
         let mut buf = [0u8; 8];
         getrandom::getrandom(&mut buf).expect("getrandom failed");
-        u64::from_le_bytes(buf)
+        Ok(u64::from_le_bytes(buf))
     }
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Self::Error> {
         getrandom::getrandom(dest).expect("getrandom failed");
+        Ok(())
     }
 }
-impl hpke::rand_core::CryptoRng for OsRng09 {}
+impl hpke::rand_core::TryCryptoRng for OsRng {}
 
 /// The one HPKE envelope: `{enc, ct}`, both lowercase hex.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,11 +136,11 @@ pub(crate) fn hpke_seal(
     label: &str,
     aad: &[u8],
 ) -> Result<HpkeEnvelope, CryptoError> {
-    hpke_seal_with_rng(plaintext, recipient_pubkey_hex, label, aad, &mut OsRng09)
+    hpke_seal_with_rng(plaintext, recipient_pubkey_hex, label, aad, &mut OsRng)
 }
 
 /// [`hpke_seal`] with an explicit RNG, so the cross-platform vectors can be
-/// generated from a fixed seed (D15). Production callers use [`OsRng09`].
+/// generated from a fixed seed (D15). Production callers use [`OsRng`].
 pub(crate) fn hpke_seal_with_rng<R>(
     plaintext: &[u8],
     recipient_pubkey_hex: &str,
@@ -144,7 +149,7 @@ pub(crate) fn hpke_seal_with_rng<R>(
     rng: &mut R,
 ) -> Result<HpkeEnvelope, CryptoError>
 where
-    R: hpke::rand_core::CryptoRng + hpke::rand_core::RngCore,
+    R: hpke::rand_core::CryptoRng,
 {
     if label_to_id(label).is_none() {
         return Err(CryptoError::InvalidInput(format!(
@@ -152,7 +157,7 @@ where
         )));
     }
     let recipient_pk = decode_recipient_pk(recipient_pubkey_hex)?;
-    let (enc, ciphertext) = hpke::single_shot_seal::<Aead, Kdf, Kem, _>(
+    let (enc, ciphertext) = hpke::single_shot_seal_with_rng::<Aead, Kdf, Kem>(
         &OpModeS::Base,
         &recipient_pk,
         label.as_bytes(),
@@ -252,8 +257,8 @@ pub(crate) fn to_key(plaintext: &[u8]) -> Result<Zeroizing<[u8; 32]>, CryptoErro
 ///
 /// Returns (secret_key_hex, public_key_hex).
 pub fn generate_x25519_keypair() -> (Zeroizing<String>, String) {
-    let mut rng = OsRng09;
-    let (sk, pk) = Kem::gen_keypair(&mut rng);
+    let mut rng = OsRng;
+    let (sk, pk) = Kem::gen_keypair_with_rng(&mut rng);
     let sk_hex = Zeroizing::new(hex::encode(sk.to_bytes()));
     let pk_hex = hex::encode(pk.to_bytes());
     (sk_hex, pk_hex)

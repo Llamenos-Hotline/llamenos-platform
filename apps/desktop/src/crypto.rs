@@ -1210,7 +1210,12 @@ pub fn recovery_group_create(
         return Err("Exactly one holder pubkey is required per share".into());
     }
 
-    let secret = StaticSecret::random_from_rng(rand::rngs::OsRng);
+    // `StaticSecret::random_from_rng` takes a rand_core 0.10 RNG and this crate's
+    // `rand` is 0.8, so draw the 32 bytes the same way every other key here is
+    // drawn (`random_key`) and wipe our copy once the secret owns its own.
+    let mut seed = random_key();
+    let secret = StaticSecret::from(seed);
+    zeroize::Zeroize::zeroize(&mut seed);
     let public = PublicKey::from(&secret);
 
     // Split immediately — the private key bytes are consumed here (also validates
