@@ -27,6 +27,7 @@ import {
 } from '../../crypto-helpers'
 import { LABEL_NOTE_KEY } from '@shared/crypto-labels'
 import { TestDB } from '../../db-helpers'
+import { rememberPlatformSettings } from './global-platform-settings'
 import { assertIsObject, assertIsArray } from '../../integrity-helpers'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
 import { ed25519 } from '@noble/curves/ed25519.js'
@@ -209,7 +210,7 @@ Given('a {string} entity is created via the API with structured JSONB data', asy
   throw new Error(`Unknown entityType for JSONB round-trip: ${entityType}`)
 })
 
-Given('the {string} settings are updated via the API with structured data', async ({ request, world }, settingsType: string) => {
+Given('the {string} settings are updated via the API with structured data', async ({ request, world, $tags }, settingsType: string) => {
   // There is no aggregate /settings endpoint — each settings type has its own
   // sub-resource (GET/PATCH /settings/spam, /settings/call, /settings/messaging),
   // validated against its own schema. The old version of this step PATCHed a
@@ -238,7 +239,7 @@ Given('the {string} settings are updated via the API with structured data', asyn
     case 'messaging':
       path = '/settings/messaging'
       body = {
-        autoAssignEnabled: true,
+        autoAssign: true,
         maxConcurrentPerUser: 5,
         inactivityTimeout: 30,
         welcomeMessage: 'A volunteer will respond shortly.',
@@ -248,6 +249,8 @@ Given('the {string} settings are updated via the API with structured data', asyn
       throw new Error(`Unknown settings type: ${settingsType}`)
   }
 
+  // These are the platform rows every hub inherits: snapshot first, restored by the After hook.
+  await rememberPlatformSettings(world, $tags)
   const { status } = await apiPatch(request, path, body)
   expect([200, 204]).toContain(status)
   getStorageIntegrityState(world).settingsPath = path

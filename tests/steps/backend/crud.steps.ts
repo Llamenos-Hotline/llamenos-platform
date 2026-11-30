@@ -8,6 +8,7 @@ import { expect } from '@playwright/test'
 import { Given, When, Then, Before, getState, setState } from './fixtures'
 import { getSharedState, setLastResponse } from './shared-state'
 import { getScenarioState } from './common.steps'
+import { rememberPlatformSettings } from './global-platform-settings'
 import {
   apiGet,
   apiPost,
@@ -638,7 +639,9 @@ Then('the audit log should contain a {string} entry', async ({ request }, eventT
 
 // ─── Spam Settings ──────────────────────────────────────────────────
 
-When('an admin updates spam settings with captcha enabled', async ({ request }) => {
+When('an admin updates spam settings with captcha enabled', async ({ request, world, $tags }) => {
+  // The platform spam row, inherited by every hub: restored by the After hook (#3143).
+  await rememberPlatformSettings(world, $tags)
   await apiPatch(request, '/settings/spam', { voiceCaptchaEnabled: true })
 })
 

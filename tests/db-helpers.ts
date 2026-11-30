@@ -133,6 +133,13 @@ function openStoredAuditKey(encryptedKey: string, userPubkey: string, serverSecr
 /** Marker key of server-sealed details — ENCRYPTED_DETAILS_KEY in apps/worker/services/audit.ts. */
 const SEALED_DETAILS_KEY = '$encrypted'
 
+/** The platform-wide settings columns, as jsonb text — see {@link TestDB.snapshotPlatformSettings}. */
+export interface PlatformSettingsSnapshot {
+  spam: string
+  call: string
+  messaging: string
+}
+
 export class TestDB {
   /**
    * Get a raw row by id from any table.
@@ -467,9 +474,44 @@ export class TestDB {
    * exactly what they wrote here: a leaked channel config would change which
    * provider every other messaging scenario reaches. Restoring the snapshot
    * rather than clearing the column leaves anything a scenario did not write alone.
+   *
+   * The snapshot is jsonb TEXT, so it is cast `::text::jsonb`: a bare `$1::jsonb`
+   * makes the driver type the parameter as jsonb and JSON-encode the string, which
+   * stores a jsonb string scalar (a double-serialized value) instead of the object.
    */
   static async restoreGlobalMessagingConfig(snapshot: string): Promise<void> {
-    await (await sql()).unsafe(`UPDATE system_settings SET messaging_config = $1::jsonb WHERE id = 1`, [snapshot])
+    await (await sql()).unsafe(`UPDATE system_settings SET messaging_config = $1::text::jsonb WHERE id = 1`, [snapshot])
+  }
+
+  /**
+   * The instance-wide spam, call and messaging settings (the `system_settings`
+   * singleton's `spam_settings`, `call_settings` and `messaging_config`) as the
+   * jsonb text Postgres stores, or `'{}'` while the singleton row does not exist
+   * yet. Opaque on purpose: it is only ever handed back to
+   * {@link restorePlatformSettings}, so whatever shape the columns hold
+   * round-trips unchanged.
+   */
+  static async snapshotPlatformSettings(): Promise<PlatformSettingsSnapshot> {
+    const rows = await (await sql()).unsafe(
+      `SELECT spam_settings::text AS spam, call_settings::text AS call, messaging_config::text AS messaging
+         FROM system_settings WHERE id = 1`,
+    )
+    const row = rows[0] as { spam?: string; call?: string; messaging?: string } | undefined
+    return { spam: row?.spam ?? '{}', call: row?.call ?? '{}', messaging: row?.messaging ?? '{}' }
+  }
+
+  /**
+   * Put the instance-wide spam, call and messaging settings back to a
+   * {@link snapshotPlatformSettings}. Every hub without an override of its own
+   * inherits these, so a scenario that writes them must undo exactly what it wrote.
+   */
+  static async restorePlatformSettings(snapshot: PlatformSettingsSnapshot): Promise<void> {
+    await (await sql()).unsafe(
+      `UPDATE system_settings
+          SET spam_settings = $1::text::jsonb, call_settings = $2::text::jsonb, messaging_config = $3::text::jsonb
+        WHERE id = 1`,
+      [snapshot.spam, snapshot.call, snapshot.messaging],
+    )
   }
 
   /** Close the database connection pool. */
