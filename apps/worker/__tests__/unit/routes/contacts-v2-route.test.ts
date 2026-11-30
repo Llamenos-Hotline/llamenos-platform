@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { Hono } from 'hono'
 import type { AppEnv } from '@worker/types'
 import contactsV2Routes from '@worker/routes/contacts-v2'
+import { contactSchema } from '@protocol/schemas/contacts-v2'
 import { ServiceError } from '@worker/services/service-error'
 import { serviceErrorHandler } from '../../helpers/service-error-handler'
 
@@ -135,6 +136,76 @@ describe('GET /contacts', () => {
     const { app } = makeApp({ permissions: [] })
     const res = await app.request('/')
     expect(res.status).toBe(403)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Wire shape (#3109): the route answers the declared contract, not the Drizzle row
+// ---------------------------------------------------------------------------
+
+describe('contact responses use the declared wire shape', () => {
+  // The row exactly as ContactsService hands it over: `encryptedPii`, Date timestamps and
+  // the columns the contract does not declare.
+  const row = {
+    id: VALID_UUID_1,
+    hubId: 'hub-1',
+    identifierHashes: ['hash-1'],
+    nameHash: null,
+    trigramTokens: [],
+    encryptedSummary: 'enc-summary',
+    summaryEnvelopes: [VALID_ENVELOPE],
+    encryptedPii: 'enc-pii',
+    piiEnvelopes: [VALID_ENVELOPE],
+    tagHashes: [],
+    blindIndexes: {},
+    caseCount: 0,
+    noteCount: 0,
+    interactionCount: 0,
+    lastInteractionAt: null,
+    needsReencryption: false,
+    mergedIntoId: null,
+    deletedAt: null,
+    createdAt: new Date('2026-01-02T03:04:05.000Z'),
+    updatedAt: new Date('2026-01-02T03:04:06.000Z'),
+    cryptoFormat: 'v2',
+  }
+
+  function expectWire(answer: Record<string, unknown>) {
+    expect(answer.encryptedPII).toBe('enc-pii')
+    expect(answer.piiEnvelopes).toEqual([VALID_ENVELOPE])
+    for (const column of ['encryptedPii', 'needsReencryption', 'mergedIntoId', 'deletedAt', 'cryptoFormat']) {
+      expect(answer).not.toHaveProperty(column)
+    }
+    // A null optional is absent, a Date is its ISO string, a never-contacted contact falls back to creation.
+    expect(answer).not.toHaveProperty('nameHash')
+    expect(answer.createdAt).toBe('2026-01-02T03:04:05.000Z')
+    expect(answer.lastInteractionAt).toBe('2026-01-02T03:04:05.000Z')
+    expect(contactSchema.strict().safeParse(answer).error?.issues ?? []).toEqual([])
+  }
+
+  it('GET /:id', async () => {
+    const { app, mockContacts } = makeApp({ permissions: ['contacts:view'] })
+    mockContacts.get.mockResolvedValue(row)
+    const res = await app.request(`/${VALID_UUID_1}`)
+    expect(res.status).toBe(200)
+    expectWire(await res.json() as Record<string, unknown>)
+  })
+
+  it('GET / (list)', async () => {
+    const { app, mockContacts } = makeApp({ permissions: ['contacts:view'] })
+    mockContacts.list.mockResolvedValue({ contacts: [row], total: 1, page: 1, limit: 20, hasMore: false })
+    const res = await app.request('/')
+    const json = await res.json() as { contacts: Record<string, unknown>[]; total: number }
+    expect(json.total).toBe(1)
+    expectWire(json.contacts[0])
+  })
+
+  it('GET /lookup/:hash and GET /search', async () => {
+    const { app, mockContacts } = makeApp({ permissions: ['contacts:view'] })
+    mockContacts.lookupByIdentifierHash.mockResolvedValue(row)
+    mockContacts.searchByTrigramTokens.mockResolvedValue([row])
+    expectWire(((await (await app.request('/lookup/hash-1')).json()) as { contact: Record<string, unknown> }).contact)
+    expectWire(((await (await app.request('/search?tokens=joh')).json()) as { contacts: Record<string, unknown>[] }).contacts[0])
   })
 })
 

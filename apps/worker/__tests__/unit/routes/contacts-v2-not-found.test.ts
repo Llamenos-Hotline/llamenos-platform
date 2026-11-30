@@ -69,10 +69,21 @@ describe('GET /contacts/:id — 404 handling', () => {
 
   it('returns 200 when contact exists', async () => {
     const { app, mockContacts } = makeApp()
-    mockContacts.get.mockResolvedValue({ id: 'c-1', hubId: 'hub-1' })
+    // A whole row: the route answers the contract's shape of it (#3109), so a stub
+    // missing the columns the contract requires is not a contact the service can return.
+    const now = new Date()
+    mockContacts.get.mockResolvedValue({
+      id: 'c-1', hubId: 'hub-1', identifierHashes: [], nameHash: null, trigramTokens: [],
+      encryptedSummary: 'enc-summary', summaryEnvelopes: [VALID_ENVELOPE],
+      encryptedPii: null, piiEnvelopes: null, tagHashes: [], blindIndexes: {},
+      caseCount: 0, noteCount: 0, interactionCount: 0, lastInteractionAt: now,
+      needsReencryption: false, mergedIntoId: null, deletedAt: null,
+      createdAt: now, updatedAt: now, cryptoFormat: 'v2',
+    })
 
     const res = await app.request('/c-1')
     expect(res.status).toBe(200)
+    expect(((await res.json()) as { id: string }).id).toBe('c-1')
   })
 })
 

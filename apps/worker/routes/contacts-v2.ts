@@ -30,6 +30,7 @@ import {
 import { okResponseSchema } from '@protocol/schemas/common'
 import { authErrors, notFoundError } from '../openapi/helpers'
 import { audit } from '../services/audit'
+import { toContactWire } from '../lib/contact-wire'
 import { ServiceError } from '../services/service-error'
 import { assertSealedTiersReadable, type SealedTier } from '../lib/admin-envelopes'
 import { assertInHub, hubOnly, pathHubId, resourceInPathHub } from '../lib/hub-scope'
@@ -108,7 +109,7 @@ contactsV2.get('/',
       limit: query.limit,
     })
 
-    return c.json(result)
+    return c.json({ ...result, contacts: result.contacts.map(toContactWire) })
   },
 )
 
@@ -132,7 +133,7 @@ contactsV2.get('/lookup/:identifierHash',
     const hubId = c.get('hubId') ?? ''
 
     const contact = await services.contacts.lookupByIdentifierHash(hubId, hash)
-    return c.json({ contact })
+    return c.json({ contact: contact ? toContactWire(contact) : null })
   },
 )
 
@@ -159,7 +160,7 @@ contactsV2.get('/search',
     const tokenList = tokens.split(',').map(t => t.trim()).filter(Boolean)
 
     const contacts = await services.contacts.searchByTrigramTokens(hubId, tokenList)
-    return c.json({ contacts })
+    return c.json({ contacts: contacts.map(toContactWire) })
   },
 )
 
@@ -224,7 +225,7 @@ contactsV2.post('/',
     })
 
     await audit(services.audit, 'contactCreated', c.get('pubkey'), { contactId: contact.id }, undefined, c.get('hubId') ?? null)
-    return c.json(contact, 201)
+    return c.json(toContactWire(contact), 201)
   },
 )
 
@@ -492,7 +493,7 @@ contactsV2.patch('/:id',
     if (!updated) return c.json({ error: 'Contact not found' }, 404)
 
     await audit(services.audit, 'contactUpdated', c.get('pubkey'), { contactId: id }, undefined, c.get('hubId') ?? null)
-    return c.json(updated)
+    return c.json(toContactWire(updated))
   },
 )
 
@@ -808,7 +809,7 @@ contactsV2.get('/:id',
     const services = c.get('services')
     const contact = await services.contacts.get(id)
     if (!contact) return c.json({ error: 'Contact not found' }, 404)
-    return c.json(contact)
+    return c.json(toContactWire(contact))
   },
 )
 
