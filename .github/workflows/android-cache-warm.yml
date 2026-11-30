@@ -48,9 +48,18 @@
 # dependency (so it lands in this cache) and the tests run Robolectric offline against it.
 # Before that, Robolectric fetched it into ~/.m2 DURING the tests, which no cache covers.
 #
-# `schedule` keeps the entry alive: GitHub evicts a cache entry nobody has
-# touched for 7 days, and a quiet week would otherwise bring every merge group's
-# cold fetch back.
+# `schedule` keeps the entry alive, and the 7-day rule is NOT what evicts it (#3222).
+# GitHub also evicts the least recently ACCESSED entry whenever the repository passes
+# 10 GB, and every open PR and merge-queue branch writes its own multi-hundred-MB Rust and
+# BuildKit entries that only that ref can read. On 2026-11-30 the repository held 10.68 GB
+# in 91 entries, and the entry this job wrote at 16:46 on 11-29 was gone by 01:30 — 9
+# hours, not 7 days. Every android-e2e shard of the next merge groups then cold-fetched the
+# whole graph from Maven Central and the plugin portal behind one egress address, and a
+# single shard's miss ejected #3133 and #3192. Restoring an entry refreshes its access time,
+# so this job runs every three hours: the Gradle entries are then never the stalest thing in
+# the quota. Each restore costs minutes of a free runner and no registry request. The summary
+# step at the end prints the quota, so a repository sitting at its ceiling is a number in a
+# run summary and a warning, not an inference from a missing cache.
 #
 # Verify it is working: a merge group's `android-build-test` log, step "Setup
 # Gradle", must show `Cache hit for: gradle-dependencies-v2-...` AND its
@@ -71,7 +80,7 @@ on:
       - "scripts/ci/gradle-retry.sh"
       - "scripts/ci/gradle-resolve-connected-test.init.gradle.kts"
   schedule:
-    - cron: "37 4 * * *"
+    - cron: "37 */3 * * *"
   workflow_dispatch:
 
 # A push storm (the queue lands several PRs in a row) needs only the NEWEST tree
@@ -93,6 +102,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read   # the quota report at the end (#3222)
     timeout-minutes: 30
     # Same as ci.yml's android-build-test: app/build.gradle.kts relocates the
     # build directory off the checkout unless ANDROID_BUILD_DIR names one.
@@ -147,3 +157,23 @@ jobs:
       - name: Resolve the connected-test (Unified Test Platform) classpaths
         working-directory: apps/android
         run: bash ../../scripts/ci/gradle-retry.sh -I ../../scripts/ci/gradle-resolve-connected-test.init.gradle.kts resolveConnectedTestDependencies --console=plain
+
+      # How full the repository's cache quota is (#3222). GitHub evicts least-recently-accessed
+      # entries past 10 GB, which is what removed this job's own entry within hours on
+      # 2026-11-30. Informational: it never fails the run, and a failed API call says so.
+      - name: Report the repository cache quota
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if usage="$(gh api "repos/${{ github.repository }}/actions/cache/usage" --jq '[.active_caches_size_in_bytes, .active_caches_count] | @tsv')"; then
+            bytes="${usage%%$'\t'*}"; count="${usage##*$'\t'}"
+            gib="$(awk -v b="$bytes" 'BEGIN { printf "%.2f", b / 1073741824 }')"
+            echo "Repository Actions cache: ${gib} GiB in ${count} entries (GitHub evicts the least recently accessed entry past 10 GiB)."
+            echo "### Repository cache quota: ${gib} GiB of 10 GiB, ${count} entries (#3222)" >> "$GITHUB_STEP_SUMMARY"
+            if awk -v b="$bytes" 'BEGIN { exit !(b > 9 * 1073741824) }'; then
+              echo "::warning title=Actions cache quota nearly full::${gib} GiB of 10 GiB in ${count} entries. Past 10 GiB GitHub evicts the least recently accessed entries, which is how the Gradle entry on main disappears and every android shard cold-fetches from Maven Central (#3222)."
+            fi
+          else
+            echo "::notice title=Cache quota unreadable::the cache usage API call failed; nothing is concluded from that."
+          fi

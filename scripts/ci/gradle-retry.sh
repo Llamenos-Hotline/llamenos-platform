@@ -89,6 +89,24 @@
 # restored cache — hundreds of requests to the registry that just blipped. The
 # first attempt never refreshes, so a green build costs nothing extra.
 #
+# WHY A PLUGIN MISS IS RETRIED WITH --info (#3222)
+# ------------------------------------------------
+# A plugin that cannot be resolved is reported as
+#
+#   > Plugin [id: 'org.jetbrains.kotlin.plugin.compose', version: '2.3.0', apply: false]
+#     was not found in any of the following sources: ... (could not resolve plugin artifact ...)
+#
+# whether the repository answered 404, 429, 503 or never answered at all. The
+# status is dropped from that message (measured against Gradle 9.4.0 with a repository
+# that answers 429: `-q` and `--stacktrace` both print the generic text; `--info` alone
+# adds `Failed to get resource: GET. [HTTP 429: <url>]`). Two shards of two merge groups
+# (#3133, #3192) died on it after three attempts that took 27s, 2s and 2s, and nothing in
+# the log said whether the registry had throttled us, timed out, or lied. It also meant the
+# 429 branch below could never engage for a plugin: the very throttle it exists for was
+# invisible to it. So once an attempt fails with that masked message, every later attempt
+# runs with --info. The first attempt stays quiet, so a green build costs nothing extra,
+# and --info is only ever added on a path that has already failed.
+#
 # WHAT IS RETRIED
 # ---------------
 # Only a failure whose Gradle output names a resolution/transport error
@@ -179,23 +197,26 @@ trap 'rm -rf "$WORK"' EXIT
 # The most specific resolution error, for the annotation: what Gradle could not
 # find or fetch, before the generic "Could not resolve all files" wrapper.
 first_failure() {
-  { grep -m1 -E 'Could not (find|GET|HEAD|download|get resource) |timed out|reset|refused|status code' "$1" \
+  { grep -m1 -E 'Failed to get resource: (GET|HEAD)\. \[HTTP [0-9]{3}:' "$1" \
+      || grep -m1 -E 'Could not (find|GET|HEAD|download|get resource) |timed out|reset|refused|status code' "$1" \
       || grep -m1 -E -f "$RESOLUTION_PATTERNS" "$1"; } | sed -E 's/^[[:space:]>*-]+//' | cut -c1-240
 }
 
 REPORTS=()
 REFRESH=()   # becomes (--refresh-dependencies) once a remembered "Could not find" is suspected
+DIAG=()      # becomes (--info) once a plugin failure has hidden its HTTP status (#3222)
 RATE_LIMITED=0   # becomes 1 once any attempt was answered with a 429 (#2879)
 rc=0
 for attempt in $(seq 1 "$ATTEMPTS"); do
   log="$WORK/attempt-${attempt}.log"
-  echo "::group::gradle-retry — attempt ${attempt}/${ATTEMPTS}: ${GRADLE_BIN} ${REFRESH[*]:-} $*"
+  echo "::group::gradle-retry — attempt ${attempt}/${ATTEMPTS}: ${GRADLE_BIN} ${REFRESH[*]:-} ${DIAG[*]:-} $*"
   echo "::endgroup::"
   rc=0
   "$GRADLE_BIN" \
     "-Dorg.gradle.internal.repository.max.retries=${REPO_RETRIES}" \
     "-Dorg.gradle.internal.repository.initial.backoff=${REPO_INITIAL_BACKOFF_MS}" \
     ${REFRESH[@]+"${REFRESH[@]}"} \
+    ${DIAG[@]+"${DIAG[@]}"} \
     "$@" 2>&1 | tee "$log"
   rc=${PIPESTATUS[0]}
 
@@ -220,6 +241,8 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
     # (a ConnectException is "Connection refused"), that is a result, not a blip:
     # retrying it would re-run the suite until it passed.
     echo "gradle-retry: Gradle exited ${rc} after a test failure — not retrying."
+    annotate error "Gradle TEST failure — a test result, not a registry problem (not retried)" \
+      "A test ran and failed (exit ${rc}). This is a result about the code, not about the dependency registry; it was run once and not retried."
     exit "$rc"
   fi
 
@@ -227,6 +250,8 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
     # Not a registry problem: a compile error, a failing test, a lint finding.
     # Retrying would only hide a flake or double the time to a real failure.
     echo "gradle-retry: Gradle exited ${rc} with no dependency-resolution error — not retrying."
+    annotate error "Gradle BUILD error — not a registry problem (not retried)" \
+      "Gradle exited ${rc} and its output names no dependency-resolution failure: this is a compile, lint or configuration error in the tree, run once and not retried."
     exit "$rc"
   fi
 
@@ -235,9 +260,14 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
   if [ "${#REFRESH[@]}" -eq 0 ] && grep -qE -f "$CACHED_MISS_PATTERNS" "$log"; then
     REFRESH=(--refresh-dependencies)
   fi
+  # A plugin failure hides its HTTP status (see WHY A PLUGIN MISS IS RETRIED WITH --info).
+  if [ "${#DIAG[@]}" -eq 0 ] && grep -qE 'Plugin \[.*\] was not found in any of the following sources' "$log" \
+     && ! grep -qE '\[HTTP [0-9]{3}:|Received status code' "$log"; then
+    DIAG=(--info)
+  fi
   # The registry told us to slow down. Back off hard, and stop Gradle's own
   # per-artifact retries from multiplying the very request rate being limited.
-  if grep -qE 'Received status code 429' "$log"; then
+  if grep -qE 'Received status code 429|\[HTTP 429:' "$log"; then
     RATE_LIMITED=1
     REPO_RETRIES="$RATE_REPO_RETRIES"
     REPO_INITIAL_BACKOFF_MS="$RATE_REPO_INITIAL_BACKOFF_MS"
@@ -248,13 +278,13 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
     delay=$(( base * (1 << (attempt - 1)) ))
     echo "gradle-retry: dependency resolution failed (attempt ${attempt}/${ATTEMPTS}): $(first_failure "$log")"
     [ "$RATE_LIMITED" -eq 1 ] && echo "gradle-retry: the registry answered 429 Too Many Requests — Gradle's own HTTP retries are cut to ${REPO_RETRIES} (initial backoff ${REPO_INITIAL_BACKOFF_MS}ms) and the delay base is ${base}s, so this does not add to the request rate being limited."
-    echo "gradle-retry: retrying in ${delay}s${REFRESH[*]:+ with ${REFRESH[*]} (Gradle remembers a 'Could not find'; a plain re-run would not ask the registry again)}."
+    echo "gradle-retry: retrying in ${delay}s${REFRESH[*]:+ with ${REFRESH[*]} (Gradle remembers a 'Could not find'; a plain re-run would not ask the registry again)}${DIAG[*]:+ with ${DIAG[*]} (a plugin failure hides the registry HTTP status; the retry records it)}."
     sleep "$delay"
   fi
 done
 
-annotate error "Gradle dependency resolution failed on all ${ATTEMPTS} attempts (a persistent miss, not a blip)" \
-  "$(printf '%s | ' "${REPORTS[@]}")The same dependency failed to resolve after backoff, so a registry blip is unlikely: check the version in the catalog and the repositories in settings.gradle.kts."
+annotate error "Gradle dependency resolution failed on all ${ATTEMPTS} attempts — a REGISTRY failure, not a build error (#3222)" \
+  "$(printf '%s | ' "${REPORTS[@]}")Nothing here is a verdict on the code. Read the HTTP status in the retry log: 429/5xx/timeout means the registry (or this runner's network) failed — compare the sibling shards, which resolved the same graph; a 404 on every attempt means the version in the catalog or the repositories in settings.gradle.kts are wrong."
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   {
     echo "### Gradle dependency resolution failed on every attempt (#2864)"

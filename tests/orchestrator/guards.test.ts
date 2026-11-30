@@ -5770,6 +5770,30 @@ ${cause}
       expect(warm).toContain('"scripts/ci/gradle-resolve-connected-test.init.gradle.kts"')
     })
 
+    // #3222: two merge groups (#3133, #3192) were ejected by ONE shard's registry miss while its three siblings
+    // resolved the same graph. All four had started with an empty Gradle home — the warm entry on main had been
+    // evicted by the repository's 10 GB quota — and none of them said so.
+    it('#3222: android-e2e annotates a cold Gradle cache right after Setup Gradle, before anything can fail on it', () => {
+      const ci = readFileSync(join(process.cwd(), '.github', 'workflows', 'ci.yml'), 'utf8')
+      const job = ci.slice(ci.indexOf('\n  android-e2e:'), ci.indexOf('\n  ios-build-test:', ci.indexOf('\n  android-e2e:')))
+      const setup = job.indexOf('gradle/actions/setup-gradle@')
+      const report = job.indexOf('Report whether the Gradle dependency cache was restored')
+      expect(report, 'cold-cache report step missing').toBeGreaterThan(setup)
+      expect(report).toBeLessThan(job.indexOf('gradle-retry.sh'))
+      const step = job.slice(report, job.indexOf('\n      - name:', report + 10))
+      expect(step).toContain('::warning title=COLD GRADLE CACHE')
+      expect(step, 'a warning, never a failure: a cold cache is slower and riskier, not wrong').not.toMatch(/exit [1-9]/)
+    })
+
+    it('#3222: the Gradle cache warmer re-runs often enough to stay the most recently used thing in the quota, and reports the quota', () => {
+      const warm = readFileSync(join(process.cwd(), '.github', 'workflows', 'android-cache-warm.yml'), 'utf8')
+      const cron = /cron:\s*"([^"]+)"/.exec(warm)?.[1] ?? ''
+      // The 11-29 16:46 entry was gone nine hours later; a daily schedule (observed running 9-11h late) cannot hold it.
+      expect(cron.split(' ')[1], `schedule "${cron}" must fire at least every 4 hours`).toMatch(/^\*\/[1-4]$/)
+      expect(warm).toContain('actions: read')
+      expect(warm).toContain('actions/cache/usage')
+    })
+
     it('#2969: the pre-emulator resolve (and the retry\'s) also resolves the Unified Test Platform classpaths, and the init script exists', () => {
       const ci = readFileSync(join(process.cwd(), '.github', 'workflows', 'ci.yml'), 'utf8')
       const job = ci.slice(ci.indexOf('\n  android-e2e:'), ci.indexOf('\n  e2e:', ci.indexOf('\n  android-e2e:')))
