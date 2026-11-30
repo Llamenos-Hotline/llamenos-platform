@@ -717,7 +717,7 @@ describe('GET /api/telephony/sip-status agrees with /sip-token', () => {
 describe('GET /api/telephony/sip-token requires a remaining hub role', () => {
   it('refuses a removed volunteer — their revoked endpoint cannot be re-provisioned', async () => {
     const settings = { getTelephonyProvider: vi.fn().mockResolvedValue(asteriskConfig()) }
-    // Exactly the state `DELETE /hubs/:hubId/members/:pubkey` leaves behind:
+    // Exactly the state a role_revoke on the hub chain leaves behind:
     // the account and its device key are intact, every hub assignment is gone.
     const app = await createSipTokenApp({ services: { providerConfig: settings }, hubRoles: [] })
     const res = await app.request('/sip-token')

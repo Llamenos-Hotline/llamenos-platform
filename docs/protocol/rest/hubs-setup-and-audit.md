@@ -10,9 +10,18 @@ Auth: Required (filtered by membership; super admin sees all)
 Response: { "hubs": Hub[] }
 
 POST /api/hubs
-Permission: system:manage-hubs
-Body: { "name": string, "slug"?: string, "description"?: string, "phoneNumber"?: string }
+Permission: system:manage-hubs OR system:create-hub
+Body: { "id": hubId, "genesis": HubChainLink, "name": string, "slug"?: string, "description"?: string,
+        "phoneNumber"?: string, "phoneNumbers"?: string[], "timezone"?: string }
 Response: { "hub": Hub }
+// The creating client mints `id` (a lowercase UUID) and its device signs the new hub's genesis through
+// the crate, naming that id and the founder bundles of GET /api/hubs/founding (#2963, wire spec §5.6).
+// The founder's membership is the genesis; no hub is created without one.
+
+GET /api/hubs/founding
+Permission: system:manage-hubs OR system:create-hub OR settings:manage-setup
+Response: { "bundles": [{ "bundle": string, "permissions": string[] }] }
+// What a founder signs into a genesis, and the concrete permissions each founder bundle's policy commits.
 
 GET /api/hubs/:hubId
 Auth: Required (membership checked)
@@ -33,14 +42,52 @@ Permission: system:manage-hubs
 Body: partial Hub
 Response: Hub
 
-POST /api/hubs/:hubId/members
-Permission: users:manage-roles
-Body: { "pubkey": hex64, "roleIds": string[] }
-Response: { "ok": true }
+GET /api/hubs/:hubId/chain?from=1&limit=200
+Auth: Required (hub member)
+Response: { "hubId": string, "links": HubChainLink[], "head": { "seq", "hash" } | null, "hasMore": bool }
+// The hub's authority chain forward from `from`, in seq order (wire spec §5.1). Fetch again from the
+// last seq + 1 while `hasMore`.
 
-DELETE /api/hubs/:hubId/members/:pubkey
-Permission: users:manage-roles
-Response: { "ok": true }
+POST /api/hubs/:hubId/chain
+Auth: Required (hub member) -- authority is the chain's, decided by the crate, never a server role check
+Body: { "link": HubChainLink }
+Response: { "head": { "seq", "hash" } } (201)
+Error: 400 { "error", "code" } -- the crate refused the link (its closed rejection code)
+       409 { "code": "chain_head_moved", "head" } -- re-read, re-evaluate authority, re-sign, retry
+       409 { "code": "chain_last_admin" } -- after the link no member could manage roles
+// Membership is written ONLY here (#3133): a signed role_grant adds a member, a signed role_revoke
+// removes one, and the server writes users.hub_roles from the crate-verified state, never from a request
+// field. There is no unsigned member write: POST/DELETE /api/hubs/:hubId/members are gone, and a hub-
+// scoped POST /users with roleIds or PATCH /users/:pubkey with roles is refused (400 role_write_unsigned).
+// For every user a link stops listing, in the append's transaction, the server deletes their hub-key wrap
+// and marks the key due a rotation (§2.7), and queues the strip of their envelope copies in this hub;
+// after commit it drops their relay subscription for the hub and, if they now hold no hub role anywhere,
+// revokes their SIP identity on our PBX.
+
+GET /api/hubs/:hubId/bundles
+Auth: Required (hub member)
+Response: { "bundles": [{ "bundle": string, "permissions": string[] }] }
+// The bundles a role link in this hub may name, with the permissions its policy link must declare.
+
+GET /api/hubs/:hubId/pending-members
+Permission: hubs:manage-members
+Response: { "members": [{ "pubkey", "bundles": string[], "invitedBy": string | null, "createdAt" }] }
+// Users who redeemed an invite and wait for an admin device to sign their role_grants.
+
+DELETE /api/hubs/:hubId/pending-members/:pubkey
+Permission: hubs:manage-members
+Response: { "ok": true } (404 if not pending)
+// Voids the invite; the user was never a member, so nothing else changes.
+
+GET /api/hubs/pending
+Auth: Required
+Response: { "pending": [{ "hubId", "hubName", "bundles": string[], "anchor", "createdAt" }] }
+// The hubs the caller redeemed an invite into and waits in. `anchor` is the server's copy, untrusted:
+// the invite link's copy is the one a client verifies the chain against.
+
+GET /api/hubs/pending/:hubId/chain?from=1&limit=200
+Auth: Required (pending member of the hub; 404 otherwise)
+Response: as GET /api/hubs/:hubId/chain
 // Admin invariant: a hub always has at least one admin. ONE definition of "an admin of hub H"
 // (apps/worker/lib/hub-admin.ts `administersHub`) serves both this invariant and the POST /notes
 // envelope guard (below): an active, un-erased user, with no erasure request in flight and no revoked
@@ -51,9 +98,10 @@ Response: { "ok": true }
 // A hub whose only "admin" is a super-admin therefore has no admin, and its real hub admin cannot leave.
 // The admin readers of a hub are its admins' devices plus its optional escrow key (§2.4.2).
 // POST /hubs creates the hub and its creator's admin assignment atomically, and every change that would
-// leave a hub with none of those -- demoting or removing the member (above), PATCH/DELETE
-// /api/users/:pubkey (deactivate, delete, rewrite hubRoles), editing or deleting the role that confers
-// admin, and account erasure -- is refused with 409 and leaves nothing changed. Erasure of a hub's only
+// leave a hub with none of those -- PATCH/DELETE /api/users/:pubkey (deactivate, delete), editing or
+// deleting the role that confers admin, and account erasure -- is refused with 409 and leaves nothing
+// changed. On the chain, a role link that would leave no member able to manage roles is refused with 409
+// chain_last_admin (above). Erasure of a hub's only
 // admin is deferred, not denied: it succeeds once another admin exists.
 // Envelope guard, same set: POST /notes (and note edit, note replies, client-sealed outbound messages,
 // reports) require at least one envelope addressed to a member of the RECORD'S hub's admin reader set
@@ -140,10 +188,12 @@ Body: partial SetupState
 Response: SetupState
 
 POST /api/setup/complete
-Permission: settings:manage
-Body: {}
+Permission: settings:manage-setup
+Body: { "timezone"?: string, "hub"?: { "id": hubId, "genesis": HubChainLink } }
 Response: SetupState
-// Also creates a default hub if none exists
+// Also creates a default hub if none exists. That hub is founded like any other (#2963): `hub` carries
+// the client-minted id and the setup admin's signed genesis, and completing setup without it when a hub
+// must be created is refused with 400 chain_genesis.
 
 POST /api/setup/test/signal
 Permission: settings:manage-messaging

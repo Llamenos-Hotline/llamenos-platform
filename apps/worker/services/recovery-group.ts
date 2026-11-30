@@ -77,7 +77,8 @@ export class RecoveryGroupService {
    * Refuse unless `pubkey` still holds authority in `hubId` — #1620 gap 1.
    *
    * Being enrolled in `hub_recovery_group_shares` is NOT authorization on its
-   * own. Nothing on any removal path deletes those rows today (`removeHubRole`,
+   * own. Nothing on any removal path deletes those rows today (a chain departure's
+   * `revokeHubDepartureInTx`,
    * the GDPR cascade in `ErasureService.executeErasure`, and
    * `HubService.purgeHub` all omit the table, and `hub_recovery_groups`
    * has no FK to `hubs.id` for a cascade to travel), so without this check a
