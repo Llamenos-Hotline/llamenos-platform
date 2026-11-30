@@ -16,6 +16,7 @@ import { verifyReportAccess, isReport } from '../lib/report-access'
 import { linkCaseToReportBodySchema } from '@protocol/schemas/report-links'
 import { hubOnly, pathHubId, resourceInPathHub } from '../lib/hub-scope'
 import { assertAdminCanRead } from '../lib/admin-envelopes'
+import { forCaller } from '../lib/file-access'
 import { toConversationResponse } from '../services/conversations'
 
 /**
@@ -538,8 +539,13 @@ reports.get('/:id/files',
       return c.json({ error: 'Forbidden' }, 403)
     }
 
+    // Each file carries one envelope and one metadata entry per recipient: a
+    // caller sees their own, not the other recipients' (as /files/:id/envelopes
+    // and /metadata already do), unless the hub grants them files:download-all.
     const filesList = await services.conversations.listConversationFiles(id, pathHubId(c))
-    return c.json({ files: filesList })
+    return c.json({
+      files: await Promise.all(filesList.map(async ({ receivedChunks: _received, ...file }) => forCaller(c, file))),
+    })
   },
 )
 

@@ -1,0 +1,1 @@
+ALTER TABLE "files" ADD COLUMN "received_chunks" smallint[] DEFAULT '{}'::smallint[] NOT NULL;

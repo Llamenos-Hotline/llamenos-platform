@@ -10,6 +10,7 @@ import {
   index,
   integer,
   pgTable,
+  smallint,
   text,
   timestamp,
   unique,
@@ -154,6 +155,17 @@ export const files = pgTable(
       .default(sql`'[]'::jsonb`),
     totalSize: integer('total_size').notNull().default(0),
     totalChunks: integer('total_chunks').notNull().default(1),
+    // Which chunk indices have arrived — a set, so a re-sent chunk is not
+    // counted twice (#3004). `completed_chunks` is always its cardinality.
+    //
+    // smallint[], not integer[]: an index is < total_chunks, which the upload
+    // schema caps at 10000, so smallint holds every one. And the column's normal
+    // state is the empty array, which Bun 1.3.5's SQL client cannot decode when
+    // it is integer[] (or real[]) in the result of a parameterised query — it
+    // throws ERR_POSTGRES_INVALID_BINARY_DATA on any `.returning()` or select of
+    // a fresh upload. Bun 1.3.5 is what dev and CI pin; smallint[] decodes on it
+    // and on the Bun 1.4.5 that production runs.
+    receivedChunks: smallint('received_chunks').array().notNull().default(sql`'{}'::smallint[]`),
     completedChunks: integer('completed_chunks').notNull().default(0),
     status: text('status').notNull().default('uploading'),
     createdAt: timestamp('created_at', { withTimezone: true })

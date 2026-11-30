@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
@@ -126,16 +127,25 @@ uploads.put('/:id/chunks/:chunkIndex',
       ...notFoundError,
     },
   }),
+  // Enforced on the stream, before a byte is buffered: a body over the limit is
+  // refused from its Content-Length, or cut off as it is read when it has none.
+  bodyLimit({
+    maxSize: MAX_CHUNK_SIZE,
+    onError: (c) => c.json({ error: `Chunk too large (max ${MAX_CHUNK_SIZE / 1024 / 1024}MB)` }, 413),
+  }),
   async (c) => {
     const pubkey = c.get('pubkey')
     const permissions = c.get('permissions')
     const uploadId = c.req.param('id')
-    const chunkIndex = parseInt(c.req.param('chunkIndex'), 10)
+    const chunkIndexParam = c.req.param('chunkIndex')
     const services = c.get('services')
 
-    if (isNaN(chunkIndex) || chunkIndex < 0) {
+    // A canonical non-negative integer only: `parseInt` would read "1abc" as 1
+    // and "01" as 1, so two different URLs would name the same chunk.
+    if (!/^(0|[1-9][0-9]{0,8})$/.test(chunkIndexParam)) {
       return c.json({ error: 'Invalid chunk index' }, 400)
     }
+    const chunkIndex = Number(chunkIndexParam)
 
     // Verify ownership before accepting chunk
     const fileRecord = await services.conversations.getFileInHub(uploadId, pathHubId(c))
@@ -145,6 +155,11 @@ uploads.put('/:id/chunks/:chunkIndex',
     // A completed file is immutable: evidence may already describe its bytes.
     if (fileRecord.status !== 'uploading') {
       return c.json({ error: 'Upload already completed' }, 409)
+    }
+    // An index the upload never declared would be stored under a key assembly
+    // never reads, yet still be counted toward "all chunks uploaded" (#3004).
+    if (chunkIndex >= fileRecord.totalChunks) {
+      return c.json({ error: 'Chunk index out of range', totalChunks: fileRecord.totalChunks }, 400)
     }
 
     // Store chunk directly in blob storage
@@ -179,8 +194,13 @@ uploads.put('/:id/chunks/:chunkIndex',
       )
     )
 
-    // Update completion count via service
-    const updated = await services.conversations.markChunkComplete(uploadId)
+    // Record the index in the received set. Re-sending a chunk overwrites its
+    // blob and leaves the count where it was. No row matches only when the
+    // upload was claimed for assembly while this chunk was in flight.
+    const updated = await services.conversations.recordChunk(uploadId, pathHubId(c), chunkIndex)
+    if (!updated) {
+      return c.json({ error: 'Upload already completed' }, 409)
+    }
 
     return c.json({ chunkIndex, completedChunks: updated.completedChunks, totalChunks: updated.totalChunks })
   },
@@ -230,78 +250,96 @@ uploads.post('/:id/complete',
       }, 400)
     }
 
-    // Concatenate chunks into a single blob
-    const chunks: Uint8Array[] = []
-    for (let i = 0; i < fileRecord.totalChunks; i++) {
-      const blobKey = `files/${uploadId}/chunk-${String(i).padStart(6, '0')}`
-      const obj = await c.env.BLOB_STORAGE.get(blobKey)
-      if (!obj) {
-        return c.json({ error: `Missing chunk ${i}` }, 500)
+    // Claim the upload before touching storage: of two concurrent completes
+    // exactly one wins the `uploading` -> `assembling` transition (#2491). The
+    // other is refused, not answered as if it had finished the work — it did
+    // not, and the winner may still fail and hand the upload back.
+    const claimed = await services.conversations.claimFileForAssembly(uploadId, pathHubId(c))
+    if (!claimed) {
+      return c.json({ error: 'Upload is already being completed' }, 409)
+    }
+
+    let completedAt: Date
+    let finished = false
+    try {
+      // Concatenate chunks into a single blob
+      const chunks: Uint8Array[] = []
+      for (let i = 0; i < fileRecord.totalChunks; i++) {
+        const blobKey = `files/${uploadId}/chunk-${String(i).padStart(6, '0')}`
+        const obj = await c.env.BLOB_STORAGE.get(blobKey)
+        if (!obj) {
+          return c.json({ error: `Missing chunk ${i}` }, 500)
+        }
+        chunks.push(new Uint8Array(await obj.arrayBuffer()))
       }
-      chunks.push(new Uint8Array(await obj.arrayBuffer()))
-    }
 
-    // Write assembled file. Its length must be the size declared at init: that
-    // is the size an evidence entry is checked against.
-    const totalLen = chunks.reduce((s, c) => s + c.length, 0)
-    if (totalLen !== fileRecord.totalSize) {
-      return c.json({ error: 'Assembled size does not match the declared totalSize' }, 400)
-    }
-    const assembled = new Uint8Array(totalLen)
-    let offset = 0
-    for (const chunk of chunks) {
-      assembled.set(chunk, offset)
-      offset += chunk.length
-    }
+      // Write assembled file. Its length must be the size declared at init: that
+      // is the size an evidence entry is checked against.
+      const totalLen = chunks.reduce((s, c) => s + c.length, 0)
+      if (totalLen !== fileRecord.totalSize) {
+        return c.json({ error: 'Assembled size does not match the declared totalSize' }, 400)
+      }
+      const assembled = new Uint8Array(totalLen)
+      let offset = 0
+      for (const chunk of chunks) {
+        assembled.set(chunk, offset)
+        offset += chunk.length
+      }
 
-    const completeStorageBreaker = getCircuitBreaker({
-      name: 'blob:r2',
-      failureThreshold: 5,
-      resetTimeoutMs: 30_000,
-    })
+      const completeStorageBreaker = getCircuitBreaker({
+        name: 'blob:r2',
+        failureThreshold: 5,
+        resetTimeoutMs: 30_000,
+      })
 
-    await completeStorageBreaker.execute(() =>
-      withRetry(
-        () => c.env.BLOB_STORAGE.put(`files/${uploadId}/content`, assembled),
+      await completeStorageBreaker.execute(() =>
+        withRetry(
+          () => c.env.BLOB_STORAGE.put(`files/${uploadId}/content`, assembled),
+          {
+            maxAttempts: 3,
+            baseDelayMs: 300,
+            maxDelayMs: 3000,
+            isRetryable: isRetryableError,
+            onRetry: (attempt, error) => {
+              logger.warn(`blob put content retry ${attempt}`, { error })
+              incCounter('llamenos_retry_attempts_total', { service: 'blob', operation: 'put' })
+            },
+          },
+        )
+      )
+
+      // Store envelopes and metadata in blob storage
+      await withRetry(
+        async () => {
+          await c.env.BLOB_STORAGE.put(`files/${uploadId}/envelopes`, JSON.stringify(fileRecord.recipientEnvelopes))
+          await c.env.BLOB_STORAGE.put(`files/${uploadId}/metadata`, JSON.stringify(fileRecord.encryptedMetadata))
+        },
         {
           maxAttempts: 3,
-          baseDelayMs: 300,
-          maxDelayMs: 3000,
+          baseDelayMs: 200,
+          maxDelayMs: 2000,
           isRetryable: isRetryableError,
-          onRetry: (attempt, error) => {
-            logger.warn(`blob put content retry ${attempt}`, { error })
-            incCounter('llamenos_retry_attempts_total', { service: 'blob', operation: 'put' })
+          onRetry: (attempt) => {
+              logger.warn(`blob put envelopes/metadata retry ${attempt}`)
+              incCounter('llamenos_retry_attempts_total', { service: 'blob', operation: 'put' })
           },
         },
       )
-    )
 
-    // Store envelopes and metadata in blob storage
-    await withRetry(
-      async () => {
-        await c.env.BLOB_STORAGE.put(`files/${uploadId}/envelopes`, JSON.stringify(fileRecord.recipientEnvelopes))
-        await c.env.BLOB_STORAGE.put(`files/${uploadId}/metadata`, JSON.stringify(fileRecord.encryptedMetadata))
-      },
-      {
-        maxAttempts: 3,
-        baseDelayMs: 200,
-        maxDelayMs: 2000,
-        isRetryable: isRetryableError,
-        onRetry: (attempt) => {
-            logger.warn(`blob put envelopes/metadata retry ${attempt}`)
-            incCounter('llamenos_retry_attempts_total', { service: 'blob', operation: 'put' })
-        },
-      },
-    )
+      // Clean up individual chunks
+      for (let i = 0; i < fileRecord.totalChunks; i++) {
+        const blobKey = `files/${uploadId}/chunk-${String(i).padStart(6, '0')}`
+        await c.env.BLOB_STORAGE.delete(blobKey)
+      }
 
-    // Clean up individual chunks
-    for (let i = 0; i < fileRecord.totalChunks; i++) {
-      const blobKey = `files/${uploadId}/chunk-${String(i).padStart(6, '0')}`
-      await c.env.BLOB_STORAGE.delete(blobKey)
+      completedAt = await services.conversations.markFileComplete(uploadId)
+      finished = true
+    } finally {
+      // An early refusal or a throw alike: the claim must not outlive the
+      // request. Left in `assembling` the upload could neither be completed
+      // again nor have a bad chunk re-sent.
+      if (!finished) await services.conversations.releaseFileAssembly(uploadId)
     }
-
-    // Mark file as complete via service
-    const completedAt = await services.conversations.markFileComplete(uploadId)
 
     await audit(services.audit, 'fileUploadCompleted', pubkey, { uploadId }, undefined, fileRecord.hubId)
 

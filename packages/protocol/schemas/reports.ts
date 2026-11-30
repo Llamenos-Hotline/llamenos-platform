@@ -96,7 +96,9 @@ export type CreateReportBody = z.input<typeof createReportBodySchema>
 export const reportMessageBodySchema = z.object({
   encryptedContent: z.string().min(1, 'encryptedContent is required').max(65536),
   readerEnvelopes: z.array(recipientEnvelopeSchema).min(1, 'At least one reader envelope required'),
-  attachmentIds: z.array(z.string()).optional(),
+  // File ids are server-issued UUIDs (POST /uploads/init); the service checks
+  // each names a completed file of this report.
+  attachmentIds: z.array(z.uuid()).max(32).optional(),
 })
 export type ReportMessageBody = z.input<typeof reportMessageBodySchema>
 
