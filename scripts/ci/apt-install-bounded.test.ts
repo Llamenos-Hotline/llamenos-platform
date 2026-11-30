@@ -36,6 +36,11 @@ case "$phase:$mode" in
     echo "Get:2 http://azure.mirror.test/ubuntu resolute/main amd64 libjavascriptcoregtk-4.1-0 amd64 2.52 [8127 kB]"
     exec sleep 60 ;;
   DOWNLOAD:missing) echo "E: Unable to locate package libwebkit2gtk-9.9-dev"; exit 100 ;;
+  DOWNLOAD:unmet) echo "E: Unmet dependencies. Try 'apt --fix-broken install' with no packages (or specify a solution)."; exit 100 ;;
+  # What a failed cache install's leftovers look like: unmet until they are purged.
+  DOWNLOAD:unmet-until-purge)
+    if [ -f "$STUB_PURGED" ]; then echo "Need to get 1000 kB of archives."; echo "Fetched 1000 kB in 0s"
+    else echo "E: Unmet dependencies. Try 'apt --fix-broken install' with no packages (or specify a solution)."; exit 100; fi ;;
   INSTALL:ok) echo "Setting up libwebkit2gtk-4.1-dev ..." ;;
   *:hang) echo "0% [Waiting for headers]"; exec sleep 60 ;;
 esac
@@ -44,13 +49,31 @@ esac
 // dpkg-query reports "installed" only when STUB_INSTALLED=all (or the package is
 // listed in it); dpkg -i succeeds unless STUB_DPKG=fail, and on success marks the
 // requested packages installed so the script's own re-check sees them.
+//
+// The whole-database listing (`-W -f='\${db:Status-Abbrev} ...'`, no package)
+// prints $STUB_DPKG_STATE: one "<status-abbrev> <package>" line per package.
+// A failed `dpkg -i` replaces it with $STUB_DPKG_AFTER — the half-installed
+// state real dpkg leaves behind, since it does not roll back (#3191) — and
+// --remove / --purge drop the named packages from it.
 const STUB_DPKG_QUERY = `#!/usr/bin/env bash
+case "$*" in *'db:Status-Abbrev'*) [ -f "$STUB_DPKG_STATE" ] && cat "$STUB_DPKG_STATE"; exit 0 ;; esac
 pkg="\${@: -1}"
 case " \${STUB_INSTALLED:-} " in *" all "*|*" $pkg "*) echo installed ;; *) [ -f "$STUB_DPKG_DONE" ] && echo installed || exit 1 ;; esac
 `
 const STUB_DPKG = `#!/usr/bin/env bash
 echo "dpkg $*" >> "$STUB_CALLS"
-[ "\${STUB_DPKG:-ok}" = fail ] && { echo "dpkg: error processing archive"; exit 1; }
+case "$1" in
+  --remove|--purge)
+    [ "$1" = --purge ] && touch "$STUB_PURGED"
+    shift
+    for p in "$@"; do [ -f "$STUB_DPKG_STATE" ] && sed -i "/ $p\$/d" "$STUB_DPKG_STATE"; done
+    exit 0 ;;
+  --configure) exit 0 ;;
+esac
+if [ "\${STUB_DPKG:-ok}" = fail ]; then
+  [ -n "\${STUB_DPKG_AFTER:-}" ] && printf '%s\\n' "$STUB_DPKG_AFTER" > "$STUB_DPKG_STATE"
+  echo "dpkg: error processing archive"; exit 1
+fi
 touch "$STUB_DPKG_DONE"
 `
 
@@ -85,6 +108,10 @@ function run(stub: Record<string, string>, args: string[] = PACKAGES) {
       GITHUB_STEP_SUMMARY: summary,
       STUB_CALLS: calls,
       STUB_DPKG_DONE: join(dir, 'dpkg-done'),
+      STUB_DPKG_STATE: join(dir, 'dpkg-state'),
+      STUB_PURGED: join(dir, 'purged'),
+      // Never the host's /var/cache/apt/archives: the save step copies from it.
+      APT_ARCHIVES_DIR: join(dir, 'archives'),
       APT_DOWNLOAD_BUDGET_SEC: '2',
       APT_INSTALL_BUDGET_SEC: '2',
       APT_FALLBACK_KEYRING: join(dir, 'keyring.gpg'),
@@ -209,8 +236,110 @@ describe('apt-install-bounded.sh', () => {
       seedCache()
       const r = run({ APT_DEB_CACHE_DIR: cacheDir(), STUB_DPKG: 'fail' })
       expect(r.code).toBe(0)
-      expect(r.out).toContain('the .deb cache did not satisfy the request')
+      expect(annotation(r.out, 'warning').title).toBe('Install Linux deps — the .deb cache entry did not install; falling back to the network (a cache miss)')
       expect(r.calls).toContain('install -y --no-download')
+    })
+
+    // #3191: dpkg does not roll back. A cache entry that is not the closure
+    // leaves what it could not configure unpacked, and apt refuses to work from
+    // that state — the merge group of run 46278328625 died exactly so.
+    describe('a cache entry that is not the dependency closure (#3191)', () => {
+      const seedState = (lines: string) => writeFileSync(join(dir, 'dpkg-state'), `${lines}\n`)
+      const downloads = (calls: string) => calls.split('\n').filter((l) => l.includes('--download-only')).length
+
+      test('removes only what the cache install left unconfigured, then installs from the network', () => {
+        seedCache()
+        seedState('ii coreutils')
+        const r = run({
+          APT_DEB_CACHE_DIR: cacheDir(),
+          STUB_DPKG: 'fail',
+          STUB_DPKG_AFTER: 'ii coreutils\nii libglib2.0-0t64\niU xdg-desktop-portal\niU xdg-desktop-portal-gtk',
+        }, ['xdg-desktop-portal-gtk'])
+        expect(r.code).toBe(0)
+        expect(r.calls).toContain('dpkg --remove xdg-desktop-portal xdg-desktop-portal-gtk')
+        expect(r.calls).toContain('dpkg --configure --pending')
+        // Nothing is left unconfigured, so apt needs no --fix-broken.
+        expect(r.calls).not.toContain('--fix-broken')
+        expect(r.calls).not.toContain('--purge')
+        expect(r.out).not.toContain('::error')
+        expect(r.calls).toContain('install -y --no-download xdg-desktop-portal-gtk')
+      })
+
+      test('a package the runner already had is never removed; apt --fix-broken, with no packages, repairs it', () => {
+        seedCache()
+        seedState('ii image-pkg')
+        const r = run({
+          APT_DEB_CACHE_DIR: cacheDir(),
+          STUB_DPKG: 'fail',
+          STUB_DPKG_AFTER: 'iU image-pkg\niU xdg-desktop-portal',
+        }, ['xdg-desktop-portal'])
+        expect(r.code).toBe(0)
+        expect(r.calls).toMatch(/^dpkg --remove xdg-desktop-portal$/m)
+        expect(r.calls).not.toMatch(/dpkg --(remove|purge).*image-pkg/)
+        // apt 3.2 refuses --fix-broken next to packages it counts as installed,
+        // so the repair is its own command and names none.
+        expect(r.calls).toMatch(/^apt-get .* install -y --fix-broken$/m)
+      })
+
+      test("an unmet dependency the leftovers cause is a cache miss: purge what the cache added, retry once, succeed", () => {
+        seedCache()
+        seedState('ii coreutils')
+        const r = run({
+          APT_DEB_CACHE_DIR: cacheDir(),
+          STUB_DPKG: 'fail',
+          STUB_DPKG_AFTER: 'ii coreutils\nii libglib2.0-0t64',
+          STUB_DOWNLOAD_RUNNER: 'unmet-until-purge',
+        })
+        expect(r.code).toBe(0)
+        expect(r.calls).toMatch(/^dpkg --purge libglib2\.0-0t64$/m)
+        expect(annotation(r.out, 'warning').found).toBe(true)
+        expect(r.out).toContain('purging what it added and retrying')
+        expect(r.out).not.toContain('::error')
+        expect(downloads(r.calls)).toBe(2)
+        // Recovered on the same source; the archive fallback was not needed.
+        expect(r.calls).not.toContain('SourceParts')
+      })
+
+      test('a dependency error that survives the purge is a real defect: one retry, then fail, never a second mirror', () => {
+        seedCache()
+        seedState('ii coreutils')
+        const r = run({
+          APT_DEB_CACHE_DIR: cacheDir(),
+          STUB_DPKG: 'fail',
+          STUB_DPKG_AFTER: 'ii coreutils\nii libglib2.0-0t64',
+          STUB_DOWNLOAD_RUNNER: 'unmet',
+        })
+        expect(r.code).toBe(1)
+        expect(annotation(r.out, 'error').title).toBe('Install Linux deps — the package set does not resolve (a real defect in this step, not a mirror problem)')
+        expect(downloads(r.calls)).toBe(2)
+        expect(r.calls).not.toContain('SourceParts')
+        expect(r.calls).not.toContain('--no-download')
+      })
+
+      test('an unknown package still fails at once: no purge, no retry, no second mirror', () => {
+        seedCache()
+        seedState('ii coreutils')
+        const r = run({
+          APT_DEB_CACHE_DIR: cacheDir(),
+          STUB_DPKG: 'fail',
+          STUB_DPKG_AFTER: 'ii coreutils\nii libglib2.0-0t64',
+          STUB_DOWNLOAD_RUNNER: 'missing',
+        })
+        expect(r.code).toBe(1)
+        expect(errorLine(r.out)).toContain('E: Unable to locate package libwebkit2gtk-9.9-dev')
+        expect(r.calls).not.toContain('--purge')
+        expect(downloads(r.calls)).toBe(1)
+        expect(r.calls).not.toContain('SourceParts')
+      })
+
+      test('with no cache install, an unmet dependency is fatal on the first attempt, unchanged', () => {
+        const r = run({ STUB_DOWNLOAD_RUNNER: 'unmet' })
+        expect(r.code).toBe(1)
+        expect(annotation(r.out, 'error').title).toBe('Install Linux deps — the package set does not resolve (a real defect in this step, not a mirror problem)')
+        expect(downloads(r.calls)).toBe(1)
+        expect(r.calls).not.toContain('dpkg ')
+        expect(r.out).not.toContain('::warning')
+      })
     })
 
     test('an empty cache dir is a plain miss: the network path runs', () => {
