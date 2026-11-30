@@ -4,6 +4,7 @@ import { Clock, User, MessageSquare, Search } from 'lucide-react'
 import type { Conversation } from '@/lib/api'
 import { ChannelBadge } from '@/components/ChannelBadge'
 import { contactLabel, matchesContactHash } from '@/lib/contact-label'
+import { TEXT_INPUT_PRIVACY_PROPS } from '@/lib/text-input-privacy'
 
 interface ConversationListProps {
   conversations: Conversation[]
@@ -165,6 +166,7 @@ export function ConversationList({ conversations, onSelect, selectedId }: Conver
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
           className="w-full rounded-md border border-input bg-background py-1.5 pl-8 pr-3 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+          {...TEXT_INPUT_PRIVACY_PROPS}
         />
       </div>
 

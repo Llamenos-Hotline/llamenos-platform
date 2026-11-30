@@ -29,6 +29,7 @@ import { Badge } from '@/components/ui/badge'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select'
 import { Lock, Save, Clock, MessageSquare } from 'lucide-react'
 import { CustomFieldInputs, validateCustomFields } from '@/components/notes/custom-field-inputs'
+import { TEXT_INPUT_PRIVACY_PROPS } from '@/lib/text-input-privacy'
 
 export function NoteSheet() {
   const { t } = useTranslation()
@@ -271,6 +272,7 @@ export function NoteSheet() {
               rows={8}
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring resize-y min-h-[120px]"
               autoFocus
+              {...TEXT_INPUT_PRIVACY_PROPS}
             />
           </div>
 

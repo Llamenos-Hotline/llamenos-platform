@@ -12,6 +12,7 @@ import { ConnectionTestButton } from '@/components/channel-config/connection-tes
 import { AutoResponseFields } from '@/components/channel-config/auto-response-fields'
 import type { ChannelConfigProps } from '@/components/channel-config/types'
 import { WebhookUrlField } from '@/components/channel-config/webhook-url-field'
+import { TEXT_INPUT_PRIVACY_PROPS } from '@/lib/text-input-privacy'
 
 export function RCSChannelSection({
   config,
@@ -90,6 +91,7 @@ export function RCSChannelSection({
             placeholder='{"type": "service_account", ...}'
             className="flex min-h-[100px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 font-mono"
             data-testid="rcs-service-key"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
         </div>
 

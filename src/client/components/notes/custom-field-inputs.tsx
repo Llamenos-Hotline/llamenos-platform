@@ -4,6 +4,7 @@ import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select'
+import { TEXT_INPUT_PRIVACY_PROPS } from '@/lib/text-input-privacy'
 
 type FieldValue = string | number | boolean
 
@@ -136,6 +137,7 @@ function renderFieldInput(
           rows={3}
           maxLength={field.validation?.maxLength}
           className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring resize-y"
+          {...TEXT_INPUT_PRIVACY_PROPS}
         />
       )
     case 'checkbox':

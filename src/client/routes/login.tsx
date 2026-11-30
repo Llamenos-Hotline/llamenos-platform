@@ -579,7 +579,6 @@ function LoginPage() {
                     value={recoveryPin}
                     onChange={(e) => setRecoveryPin(e.target.value)}
                     placeholder="000000"
-                    autoComplete="new-password"
                   />
                 </div>
                 <Button type="submit" disabled={isLoading} className="w-full" data-testid="login-submit-btn">

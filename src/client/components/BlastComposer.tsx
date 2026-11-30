@@ -12,6 +12,7 @@ import { Save, CalendarClock, Plus, X, Globe } from 'lucide-react'
 import { MediaAttachmentField } from '@/components/blast/media-attachment-field'
 import { SchedulePicker } from '@/components/blast/schedule-picker'
 import { LANGUAGES } from '@llamenos/i18n'
+import { TEXT_INPUT_PRIVACY_PROPS } from '@/lib/text-input-privacy'
 
 interface BlastComposerProps {
   onCreated: (blast: Blast) => void
@@ -275,6 +276,7 @@ export function BlastComposer({ onCreated, onCancel }: BlastComposerProps) {
             placeholder={t('blasts.messageTextPlaceholder')}
             className="flex min-h-[120px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             data-testid="blast-text"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
           <p className="text-xs text-muted-foreground">{currentContent.body.length} {t('blasts.characters')}</p>
         </div>

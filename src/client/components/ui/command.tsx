@@ -5,6 +5,7 @@ import { Command as CommandPrimitive } from "cmdk"
 import { SearchIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { TEXT_INPUT_PRIVACY_PROPS } from "@/lib/text-input-privacy"
 import {
   Dialog,
   DialogContent,
@@ -77,6 +78,7 @@ function CommandInput({
           className
         )}
         {...props}
+        {...TEXT_INPUT_PRIVACY_PROPS}
       />
     </div>
   )

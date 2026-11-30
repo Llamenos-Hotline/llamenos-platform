@@ -42,6 +42,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { WebRtcStatus, WebRtcCallControls } from '@/components/webrtc-call'
 import { GettingStartedChecklist } from '@/components/getting-started'
+import { TEXT_INPUT_PRIVACY_PROPS } from '@/lib/text-input-privacy'
 
 export const Route = createFileRoute('/')({
   component: DashboardPage,
@@ -500,6 +501,7 @@ function ActiveCallPanel({ call, onHangup, onReportSpam, onBanNumber, authorPubk
             placeholder={t('notes.notePlaceholder')}
             rows={4}
             className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
           <div className="flex items-center gap-2">
             <Button
@@ -595,6 +597,7 @@ function ActiveCallPanel({ call, onHangup, onReportSpam, onBanNumber, authorPubk
               value={banReason}
               onChange={e => setBanReason(e.target.value)}
               className="w-full rounded-md border border-red-300 bg-white px-2.5 py-1.5 text-sm dark:border-red-700 dark:bg-red-950/50 dark:text-red-100 mb-2"
+              {...TEXT_INPUT_PRIVACY_PROPS}
             />
             <div className="flex gap-2 justify-end">
               <Button
