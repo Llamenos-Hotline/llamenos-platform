@@ -83,8 +83,9 @@ Each learned from a live fleet failure. Full list + failures:
 
 - **One issue, one PR, one authoring lane.** The dispatch unit is an epic stage or a whole child
   issue, never "issue × lane". Supervisors dispatch ONE worker per unit; that worker takes every
-  file the fix needs, and the orchestrator grants the other lanes' paths at PR open
-  (`scope:<lane>`, `scope-grant.ts`). Lane owners REVIEW the files of theirs a PR touches — they
+  file the fix needs — except the three classes the write gate refuses (below) — and
+  `fleet/verify` routes the other lanes' files to those lanes for review (`reviewLanes`, #3056;
+  there is no grant label to apply). Lane owners REVIEW the files of theirs a PR touches — they
   do not each author a slice. `--owns` deconflicts workers that are live at the same moment; it
   is not a PR boundary, so never carve a second PR to stay inside it.
 - **The contract owner is `shared`.** The crypto crate, the protocol schemas and codegen, the
@@ -106,11 +107,13 @@ Each learned from a live fleet failure. Full list + failures:
   one. Never apply it to park work an agent could do, and never to an issue that is merely in the
   wrong lane — that is `MISROUTED`, and it routes itself.
 
-## The write gate (#2556) — secrets, trust anchors, everything else
+## The write gate (#2556) — three refusals; everything else is yours, routed for review
 
-`fleet/verify` and `fleet/review` sort every changed file into one of three classes. The
-enforced lists are `SECRET_PATH_PATTERNS` and `TRUST_ANCHOR_FILES` in
-`orchestrator/src/config.ts`; the refusal names the class and the fact that decided it.
+`fleet/verify` and `fleet/review` sort every changed file. Exactly **three** classes are
+refused, each by an enforced list in `orchestrator/src/config.ts` — `SECRET_PATH_PATTERNS`,
+`TRUST_ANCHOR_FILES` and `GRANT_EXCLUDED_PATHS` — and the refusal names the class and the fact
+that decided it. A refusal is structural: no test going green clears it, so read the reason
+before anything else.
 
 - **Secret — never write it; no approval clears it.** A path matching a secret pattern
   (`.env*`, `*.pem`, `*.key`, `*.p12`, keystores, SSH keys, the real Ansible inputs such as
@@ -133,8 +136,32 @@ enforced lists are `SECRET_PATH_PATTERNS` and `TRUST_ANCHOR_FILES` in
   - `packages/protocol/tools/trust-snapshot-cli.ts`
   - `packages/protocol/tools/trust-release.test.ts`
   - `packages/protocol/tools/trust-snapshot.test.ts`
-- **Everything else is writable** — including public certificates and annotated chains used
-  as test input.
+- **Supply chain — only the lane that owns the path may write it, on its own PR; no grant
+  clears it.** CI, deploy, and the files that decide what the scanners, the labels and the human
+  gate accept. A PR from any other lane that writes one is refused (`checkScopeRouting`'s
+  `supplyChain`), and no label or grant clears it — the `scope:<lane>` grant retired by #3056 never
+  reached these paths either: a PR able to edit the rail that judges it could widen its own
+  authority before a reviewer saw the diff. So do NOT take one of these for a
+  cross-lane fix — leave it, and name it repo-relative in your status `notes:` (BLOCKED if the
+  issue cannot be fixed without it); it is re-routed to the owning lane like a `MISROUTED` issue.
+  A branch that is not `fleet/<lane>/…` has no own lane and is not judged by this class, which is
+  how a change to `.claude/` lands at all. The list, verbatim — a leading `/` means the repo root
+  only, a trailing `/` a directory, `*` a glob, and an entry with no `/` matches the file NAME at
+  any depth (so `package.json` is every `package.json`, not just the root one):
+  - Paths: `.github/workflows/`, `.github/scripts/`, `.github/actions/`, `.github/labels.`,
+    `.github/dependabot.`, `.github/actionlint.`, `.github/codeql/`,
+    `.github/ci/audit-allowlist.txt`, `/.gitleaks.toml`, `/.gitleaksignore`, `/.trivyignore`,
+    `/.codeqlignore`, `/deny.toml`, `/.mise.toml`, `/.mcp.json`, `/CODEOWNERS`,
+    `.github/CODEOWNERS`, `docs/CODEOWNERS`, `.claude/`, `scripts/ci/mac-runner-disk-guard.sh`,
+    `scripts/mac-run.sh`, `tests/runner-boundary.spec.ts`, `deploy/`, `Dockerfile*`,
+    `Caddyfile*`, `knope.toml`, `package.json`, `bun.lockb`.
+- **Everything else is writable, and it is yours to take** — including public certificates and
+  annotated chains used as test input. A file outside your lane that is in none of the three
+  classes is NOT a refusal: `fleet/verify` attributes it to the lane that owns it and reports
+  that lane under `reviewLanes`, so it is routed for REVIEW (the stray-scope merge gate was
+  retired by #3056). That is the lane model above, applied: take every such file the fix needs.
+  `--owns` deconflicts workers live at the same moment and is never a scope limit — never carve
+  a second PR to stay inside it.
 
 ## Migrations (#2391 — read before adding one)
 
