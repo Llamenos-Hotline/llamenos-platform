@@ -4834,8 +4834,8 @@
       "uncheckedBody": "Ni iin ña jáá ña kuchi'i nuu ve'e ya'a nda ná kuu nde'e. Ndaka'an tuku…"
     },
     "pending": {
-      "title": "Esperando a que un administrador confirme tu acceso",
-      "body": "Te uniste a {{hub}}. El dispositivo de un administrador confirmará tu acceso; hasta entonces no puedes ver ni hacer nada en este hub."
+      "title": "Kúu ndátu̱ ña nakachí iin admin ña kivi miíún",
+      "body": "Ni̱ kivi miíún nu̱ú {{hub}}. Aparato iin admin nakachí ña kivi miíún; nda tá nakachí ña, ma kúu kunde'é miíún ni ma kúu kida miíún ni iin ña nu̱ú ve'e ya'a."
     }
   },
   "_same_as_en": [
