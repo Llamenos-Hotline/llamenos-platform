@@ -22,6 +22,19 @@
  *     compatibility)
  *
  * This must be imported before any schema is accessed.
+ *
+ * What this patch CANNOT fix (#3225): Bun 1.3.5 throws ERR_POSTGRES_INVALID_BINARY_DATA
+ * when its native driver decodes an EMPTY `int4[]` in a parameterised result.
+ * That is raised inside the driver, before any value reaches Drizzle, so a patch
+ * on Drizzle's mapFromDriverValue — the decode-INTO-Drizzle layer this file works
+ * at — never runs for it. Catching the error is not an option either: an
+ * undecodable result must not read as an empty array. The schema rule is
+ * therefore the fix: no `integer[]` column; use `smallint(...).array()` (which
+ * decodes empty arrays correctly), and add it as a new column, because the
+ * migration gate refuses an in-place retype. `__tests__/unit/integer-array-columns.test.ts`
+ * enforces it over every table; `__tests__/integration-bun/empty-array-decode.test.ts`
+ * proves the decode. Bun 1.3.11 no longer throws, so the rule can be lifted
+ * when the pinned Bun moves past it.
  */
 import { PgArray } from 'drizzle-orm/pg-core/columns/common'
 

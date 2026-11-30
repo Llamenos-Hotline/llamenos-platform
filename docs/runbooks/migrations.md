@@ -106,6 +106,28 @@ forget and drop the old column, as for a rename. The only in-place changes the
 schema contract accepts are the widenings `varchar(n)` → `text` and
 `NOT NULL` → nullable.
 
+### Array columns: never `integer[]` (#3225)
+
+Bun 1.3.5, the version dev and CI pin, throws `ERR_POSTGRES_INVALID_BINARY_DATA`
+decoding an **empty** `int4[]` in a parameterised result, `INSERT … RETURNING`
+included. The error is raised inside Bun's native driver, before Drizzle or
+`apps/worker/db/pg-array-patch.ts` see a value, so it cannot be caught and
+repaired in the application, and an undecodable result must never read as an
+empty array. `smallint[]`, `bigint[]`, `text[]` and the rest decode empty arrays
+correctly.
+
+So an array column of small integers is declared `smallint('name').array()`,
+never `integer('name').array()`. `apps/worker/__tests__/unit/integer-array-columns.test.ts`
+walks every table in the schema and fails on an `int4[]` column.
+
+Changing an existing `integer[]` column is a retype, so it follows "Change a
+column's type" above: add the `smallint[]` column under a new name, backfill it
+with `UPDATE … SET new = old::smallint[] WHERE cardinality(old) > 0`, stop
+declaring the old column in the same release, and drop it one release later
+(`shifts.days` → `shifts.days_of_week`, `20261130210313_shifts_days_of_week_smallint.sql`).
+The rule can be lifted when the pinned Bun moves past 1.3.5: Bun 1.3.11 no
+longer throws.
+
 ### Add a NOT NULL column to an existing table
 
 Give it a `DEFAULT`, or an identity, generated or serial type. N-1's INSERTs
