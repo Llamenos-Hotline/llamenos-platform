@@ -44,6 +44,13 @@ case "$mode" in
     echo "Plugin [id: 'com.google.dagger.hilt.android', version: '2.59.2', apply: false] was not found in any of the following sources:"
     echo "- Plugin Repositories (could not resolve plugin artifact 'com.google.dagger.hilt.android:com.google.dagger.hilt.android.gradle.plugin:2.59.2')"
     echo "BUILD FAILED in 840ms"; exit 1 ;;
+  plugin-miss-429)
+    # The #3222 shape: the plugin message hides the status; only --info says why.
+    echo "* What went wrong:"
+    echo "Plugin [id: 'org.jetbrains.kotlin.plugin.compose', version: '2.3.0', apply: false] was not found in any of the following sources:"
+    echo "- Plugin Repositories (could not resolve plugin artifact 'org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.3.0')"
+    case " $* " in *" --info "*) echo "Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.3.0/x.pom)]" ;; esac
+    echo "BUILD FAILED in 2s"; exit 1 ;;
   timeout) echo "> Could not GET 'https://repo.maven.apache.org/x.pom'. Read timed out"; echo "BUILD FAILED"; exit 1 ;;
   utp-miss)
     echo "> Task :app:connectedDebugAndroidTest FAILED"
@@ -304,5 +311,54 @@ describe('gradle-retry.sh', () => {
     const r = run(['ok'], [])
     expect(r.code).toBe(2)
     expect(r.invocations).toHaveLength(0)
+  })
+
+  // #3222: a plugin miss names no HTTP status, so the 429 branch above could never engage for it,
+  // and the only evidence of why two merge groups were ejected was a generic sentence.
+  test('a plugin miss hides its HTTP status, so the retry (and only the retry) runs with --info (#3222)', () => {
+    const r = run(['plugin-miss-429', 'ok'])
+    expect(r.code).toBe(0)
+    expect(r.invocations).toHaveLength(2)
+    expect(r.invocations[0]).not.toContain('--info')
+    expect(r.invocations[1]).toContain('--info')
+    expect(r.invocations[1]).toContain('testDebugUnitTest --console=plain')
+  })
+
+  test('a plugin miss that --info shows to be a 429 gets the rate-limit treatment (#3222)', () => {
+    const r = run(['plugin-miss-429', 'plugin-miss-429', 'ok'], undefined, { GRADLE_RETRY_BACKOFF_SEC: '0', GRADLE_RATE_LIMIT_BACKOFF_SEC: '0' })
+    expect(r.code).toBe(0)
+    expect(r.invocations).toHaveLength(3)
+    expect(r.out).toContain('[HTTP 429:')
+    expect(r.out).toContain('429 Too Many Requests')
+    expect(r.invocations[2]).toContain('-Dorg.gradle.internal.repository.max.retries=2')
+  })
+
+  test('a persistent plugin miss names itself a REGISTRY failure and carries the HTTP status (#3222)', () => {
+    const r = run(['plugin-miss-429'], undefined, { GRADLE_RETRY_ATTEMPTS: '3' })
+    expect(r.code).toBe(1)
+    expect(r.invocations).toHaveLength(3)
+    expect(r.out).toMatch(/::error title=[^:]*REGISTRY failure%2C not a build error/)
+    expect(r.out).toContain('HTTP 429')
+  })
+
+  test('a plain resolution miss is NOT run with --info (its message already names the status) (#3222)', () => {
+    const r = run(['resolve-miss', 'ok'])
+    expect(r.invocations.every((c) => !c.includes('--info'))).toBe(true)
+  })
+
+  test('a compile error is reported as a BUILD error, once, and never as a registry failure (#3222)', () => {
+    const r = run(['compile-fail', 'ok'])
+    expect(r.code).toBe(1)
+    expect(r.invocations).toHaveLength(1)
+    expect(r.out).toMatch(/::error title=[^:]*BUILD error/)
+    expect(r.out).not.toContain('REGISTRY failure')
+  })
+
+  test('a failing test is reported as a TEST failure, once, and never as a registry failure (#3222)', () => {
+    const r = run(['connected-test-fail', 'ok'])
+    expect(r.code).toBe(1)
+    expect(r.invocations).toHaveLength(1)
+    expect(r.out).toMatch(/::error title=[^:]*TEST failure/)
+    expect(r.out).not.toContain('REGISTRY failure')
   })
 })
