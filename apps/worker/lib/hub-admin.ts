@@ -56,7 +56,7 @@
  * the read and the count, so the guard would count an admin whose role no
  * longer confers admin authority.
  */
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import type { Database } from '../db'
 import { users, roles as roleDefinitions, hubs } from '../db/schema'
 import { DEFAULT_ROLES, HUB_ADMIN_PERMISSIONS, expandPermissions, isInstanceLevel, roleUsableIn, rolesConferHubAdmin, rolesGrantAll, type RoleCatalog } from '@shared/permissions'
@@ -273,16 +273,14 @@ async function listHubIds(db: Executor): Promise<string[]> {
 type Candidate = { pubkey: string } & AdminState
 
 /**
- * Every user who could count toward the admin set of `hubIds`, with their
- * assignments: the members holding any role in one of the hubs. Narrowed in SQL to active, un-erased users with no erasure in
- * flight; whether their roles confer admin is decided by {@link administersHub}.
+ * THE definition of a user who can act (#2126, #3133): active, `status =
+ * 'active'`, no user-scope erasure pending or executing, and a signing key
+ * that is not revoked. Every guard that asks "is there still someone who can
+ * act here" — the hub-admin count below and the hub chain's last-role-manager
+ * guard (services/hub-chain.ts) — reads users through this one query, so the
+ * two cannot drift. `scope` narrows which users are read.
  */
-async function loadCandidateAdmins(
-  db: Executor,
-  hubIds: readonly string[],
-): Promise<Candidate[]> {
-  if (hubIds.length === 0) return []
-  const inScope = sql`EXISTS (SELECT 1 FROM jsonb_array_elements(${users.hubRoles}) AS a WHERE a->>'hubId' IN (${sql.join(hubIds.map(id => sql`${id}`), sql`, `)}))`
+async function loadActionableUsers(db: Executor, scope: SQL) {
   const rows = await db
     .select({ pubkey: users.pubkey, active: users.active, status: users.status, hubRoles: users.hubRoles })
     .from(users)
@@ -290,7 +288,7 @@ async function loadCandidateAdmins(
       and(
         eq(users.active, true),
         eq(users.status, 'active'),
-        inScope,
+        scope,
         sql`NOT EXISTS (
           SELECT 1 FROM erasure_requests er
           WHERE er.user_id = ${users.pubkey} AND er.scope = 'user' AND er.status IN ('pending', 'executing')
@@ -300,7 +298,31 @@ async function loadCandidateAdmins(
   // A revoked signing key's private half is public: whoever holds it can sign as
   // that user, so it carries no authority and must neither satisfy the
   // invariant nor receive an envelope (lib/revoked-signing-keys.ts).
-  return rows.filter(row => !isRevokedSigningKey(row.pubkey)).map(row => ({ pubkey: row.pubkey, ...adminStateOf(row) }))
+  return rows.filter(row => !isRevokedSigningKey(row.pubkey))
+}
+
+/**
+ * Which of `pubkeys` belong to a user who can act ({@link loadActionableUsers}).
+ * A pubkey with no user row — granted on a chain before it registered — cannot.
+ */
+export async function listActionablePubkeys(db: Executor, pubkeys: readonly string[]): Promise<string[]> {
+  if (pubkeys.length === 0) return []
+  return (await loadActionableUsers(db, inArray(users.pubkey, [...pubkeys]))).map(row => row.pubkey)
+}
+
+/**
+ * Every user who could count toward the admin set of `hubIds`, with their
+ * assignments: the members holding any role in one of the hubs who can act
+ * ({@link loadActionableUsers}); whether their roles confer admin is decided by
+ * {@link administersHub}.
+ */
+async function loadCandidateAdmins(
+  db: Executor,
+  hubIds: readonly string[],
+): Promise<Candidate[]> {
+  if (hubIds.length === 0) return []
+  const inScope = sql`EXISTS (SELECT 1 FROM jsonb_array_elements(${users.hubRoles}) AS a WHERE a->>'hubId' IN (${sql.join(hubIds.map(id => sql`${id}`), sql`, `)}))`
+  return (await loadActionableUsers(db, inScope)).map(row => ({ pubkey: row.pubkey, ...adminStateOf(row) }))
 }
 
 /**

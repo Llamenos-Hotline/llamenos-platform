@@ -26,7 +26,7 @@ import { hubChainLinks, hubPendingMembers, hubs, users } from '../db/schema'
 import { loadCrateSigchain } from './crypto-keys'
 import { revokeHubDepartureInTx } from './identity'
 import { ServiceError } from './service-error'
-import { hubGrantableRoleIds, loadRoleCatalog, lockHubAdminSets, replaceHubRole, type HubRoleAssignment } from '../lib/hub-admin'
+import { hubGrantableRoleIds, listActionablePubkeys, loadRoleCatalog, lockHubAdminSets, replaceHubRole, type HubRoleAssignment } from '../lib/hub-admin'
 import { createLogger } from '../lib/logger'
 
 const log = createLogger('services.hub-chain')
@@ -67,10 +67,49 @@ export interface AppendEffects {
 /** The permission that authorises role administration (packages/protocol/hub-chain-permissions.json). */
 const ROLE_MANAGEMENT = vocabulary.roleManagement
 
-/** Whether anyone the chain lists can still administer roles: a hub nobody can sign for is stranded. */
-function someoneManagesRoles(state: HubChainState): boolean {
-  if (state.bootstrap === 1) return true
-  return state.members.some(m => m.permissions.includes(ROLE_MANAGEMENT))
+/**
+ * Who the chain lets administer roles: every member whose bundles grant role
+ * management, and the founder while the chain is in bootstrap (they hold every
+ * permission until the first bundle policy link).
+ */
+function roleManagers(state: HubChainState): string[] {
+  const managers = state.members.filter(m => m.permissions.includes(ROLE_MANAGEMENT)).map(m => m.user)
+  if (state.bootstrap === 1) managers.push(state.founder)
+  return [...new Set(managers)]
+}
+
+/**
+ * Refuse a link that would strand the hub: after it, no one could sign a role
+ * link again. Two conditions, both required of the state after the link:
+ *
+ *  1. the chain lists a role manager at all;
+ *  2. one of them can act — the same predicate the hub-admin invariant counts
+ *     with (`listActionablePubkeys`, lib/hub-admin.ts: active, un-erased, no
+ *     erasure in flight, signing key not revoked). A chain-listed manager who
+ *     was deactivated or erased, or whose key is revoked, signs nothing.
+ *
+ * The second condition refuses only a link that takes the last actionable
+ * manager away. A hub whose every listed manager stopped being able to act
+ * OUTSIDE the chain (a deactivation, an erasure) already has none, so a link
+ * that leaves it with none takes nothing away — refusing it would wedge every
+ * further append, the recovery that could repair the hub included. The same
+ * rule as `assertHubsKeepAnAdmin`: an already-broken hub does not wedge
+ * unrelated edits. A genesis has no "before", so its founder must be able to act.
+ *
+ * Runs under the hub's admin lock (taken by `appendInTx`). Deactivating,
+ * deleting or erasing a user takes the same lock for every hub their cached
+ * `hub_roles` names (`assertHubsKeepAnAdmin`), so a registered manager cannot
+ * stop being able to act between this read and the link's commit.
+ */
+async function assertRoleManagerRemains(tx: Tx, before: HubChainState | null, after: HubChainState): Promise<void> {
+  const refuse = (message: string) => new ServiceError(409, message, 'chain_last_admin')
+  const managers = roleManagers(after)
+  if (managers.length === 0) throw refuse('After this link no member of the hub could manage roles')
+  if ((await listActionablePubkeys(tx, managers)).length > 0) return
+  const hadOne = before === null || (await listActionablePubkeys(tx, roleManagers(before))).length > 0
+  if (hadOne) {
+    throw refuse('After this link no member of the hub who can act could manage roles: every remaining role manager is deactivated, erased, mid-erasure or holds a revoked key')
+  }
 }
 
 export function hubChainLockKey(hubId: string): string {
@@ -197,10 +236,8 @@ export class HubChainService {
     const before = stored.length > 0 ? (await this.verify(tx, stored)).state : null
     const verified = await this.verify(tx, [...stored, link])
     // The crate decides validity; the server refuses only a link that would
-    // strand the hub — after it, no member could sign a role link again.
-    if (!someoneManagesRoles(verified.state)) {
-      throw new ServiceError(409, 'After this link no member of the hub could manage roles', 'chain_last_admin')
-    }
+    // strand the hub — after it, no member who can act could sign a role link.
+    await assertRoleManagerRemains(tx, before, verified.state)
     await tx.insert(hubChainLinks).values({
       hubId,
       seq: link.seq,
