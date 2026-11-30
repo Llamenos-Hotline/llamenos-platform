@@ -39,6 +39,7 @@ import {
   clockInViaApi,
   createShiftViaApi,
   createUserViaApi,
+  foundHubViaApi,
   setFallbackGroupViaApi,
   updateUserViaApi,
 } from '../../../../tests/api-helpers'
@@ -181,7 +182,8 @@ async function historyCall(request: APIRequestContext, hubId: string): Promise<C
  */
 async function provisionHotline(request: APIRequestContext, volunteerPhone: string) {
   const hotline = uniqueNumber('+1555010')
-  const hub = await apiPost<{ hub: { id: string } }>(request, '/hubs', {
+  // Founded as a client founds one: the admin's device signs the genesis (#2963).
+  const hub = await foundHubViaApi<{ hub: { id: string } }>(request, {
     name: `In-app ring E2E ${hotline}`,
     phoneNumber: hotline,
   })
