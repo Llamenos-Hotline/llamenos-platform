@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { loadLaneScopes, type LaneScope } from './fragments.js'
+import { loadLaneScopes, type GrantException, type LaneScope } from './fragments.js'
 import { FLEET_DIR } from './paths.js'
 import type { Limits } from './circuit.js'
 import { DISPATCH_LABEL, VETO_LABELS } from './hold-labels.js'
@@ -631,6 +631,45 @@ export const GRANT_EXCLUDED_PATHS: readonly string[] = [
   // being the weaker of the two. Caught by the fleet review on #1172.
   'package.json',
   'bun.lockb',
+]
+
+/**
+ * Carve-outs from `GRANT_EXCLUDED_PATHS` (#3213): files under an excluded
+ * prefix that are not the supply chain the prefix protects, so a full-stack PR
+ * from another lane may write them and the owning lane reviews, exactly as for
+ * `.github/ci/` (which is carved out by never being listed).
+ *
+ * `deploy/` is excluded because it holds what provisions, builds and ships the
+ * server: the Ansible roles and inventories, the compose files, the
+ * Dockerfiles, the Helm charts. It also holds `deploy/docker/tests/`, whose
+ * TypeScript sources are Playwright specs and their helpers, driven by the
+ * `run-*-e2e.sh` runners against a live Asterisk. No GitHub workflow runs them
+ * and nothing deploys them. With the bare `deploy/` prefix a cross-lane fix
+ * that removed an API route could not also migrate the e2e that called it, so
+ * the test migration split off into a stacked PR that could not merge first
+ * (#3133 / #3212) — a split that protected nothing.
+ *
+ * The discriminator is deliberately BOTH halves: under `deploy/docker/tests/`
+ * AND a `.ts` file. The same directory holds compose overlays, shell runners,
+ * pjsip/extensions configs and an awk script, which run, provision or are fed
+ * to the carrier simulator, so they stay excluded. Do not widen this to
+ * `deploy/**` `*.ts`, to a whole tests directory, or to any path that runs
+ * during a deploy. A tighter rule than "a tests directory" would be to require
+ * the file to be referenced by no workflow, but a workflow reference is
+ * exactly what a PR can add in the same diff, and `.github/workflows/` is
+ * excluded for it; the extension and directory are the properties that PR
+ * cannot change about an existing file.
+ *
+ * `tests/orchestrator/grant-exclusion-exceptions.test.ts` pins both
+ * directions: these files pass, every neighbour is still refused.
+ */
+export const GRANT_EXCLUSION_EXCEPTIONS: readonly GrantException[] = [
+  {
+    under: 'deploy/docker/tests/',
+    extension: '.ts',
+    reason:
+      'Playwright/bun test sources and their helpers; run by hand through the run-*-e2e.sh runners, never by a workflow and never during a deploy',
+  },
 ]
 
 export const MAX_ATTEMPTS_PER_ITEM = 3

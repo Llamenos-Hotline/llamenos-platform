@@ -1,5 +1,5 @@
-import { CONTRACT_CONSUMER_LANE_IDS, CONTRACT_LANE_ID, GRANT_EXCLUDED_PATHS, LANE_IDS, type Lane } from './config.js'
-import { matchesPath, type LaneScope } from './fragments.js'
+import { CONTRACT_CONSUMER_LANE_IDS, CONTRACT_LANE_ID, GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS, LANE_IDS, type Lane } from './config.js'
+import { isGrantExcluded, matchesPath, type LaneScope } from './fragments.js'
 import { checkScope } from './scope.js'
 
 /**
@@ -222,7 +222,7 @@ export function reviewLanesFor(
 export function supplyChainOwners(attribution: PathAttribution): Map<string, string[]> {
   const out = new Map<string, string[]>()
   for (const [lane, paths] of attribution.attributed) {
-    const locked = paths.filter((p) => GRANT_EXCLUDED_PATHS.some((g) => matchesPath(p, g)))
+    const locked = paths.filter((p) => isGrantExcluded(p, GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS))
     if (locked.length > 0) out.set(lane, locked)
   }
   return out
@@ -398,7 +398,7 @@ export function routeForDispatch(input: {
  *  reaches another authoring lane's path unless the path is grant-excluded. */
 function writableBy(lane: Lane, path: string, lanes: readonly Lane[]): boolean {
   if (scopeOwns(lane.scope, path)) return true
-  if (GRANT_EXCLUDED_PATHS.some((p) => matchesPath(path, p))) return false
+  if (isGrantExcluded(path, GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS)) return false
   return authoringLanes(lanes).some((l) => l.id !== lane.id && scopeOwns(l.scope, path))
 }
 
