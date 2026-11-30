@@ -23,13 +23,16 @@ import { execFileSync } from 'node:child_process'
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto'
 import { expect, test, type APIRequestContext } from '@playwright/test'
 import {
+  ADMIN_SEED,
   addHubMemberViaApi,
   apiDelete,
   apiGet,
   apiPost,
   createUserViaApi,
+  foundHubViaApi,
   updateUserViaApi,
 } from '../../../../tests/api-helpers'
+import { readChainViaApi, setHubMemberBundlesViaChain } from '../../../../tests/hub-chain-helpers'
 import { registerOverTls } from './sip-register'
 
 /** The published TLS listener owned by Kamailio, not Asterisk. */
@@ -68,9 +71,13 @@ async function ariConfigObject(type: string, id: string): Promise<Response> {
   return fetch(url, { headers: { Authorization: `Basic ${btoa(`${ARI_USERNAME}:${ARI_PASSWORD}`)}` } })
 }
 
-/** A hub to be a member of: the credential's authority is a remaining hub role. */
+/**
+ * A hub to be a member of: the credential's authority is a remaining hub role.
+ * Founded as a client founds one (#2963) — the admin's device signs the
+ * genesis — since a hub with no chain has no members to authorise anyone.
+ */
 async function createHub(request: APIRequestContext, name: string): Promise<string> {
-  const hub = await apiPost<{ hub: { id: string } }>(request, '/hubs', {
+  const hub = await foundHubViaApi<{ hub: { id: string } }>(request, {
     name: `${name} ${Date.now().toString(36)}`,
     phoneNumber: `+1555019${randomInt(1000, 10000)}`,
   })
@@ -259,8 +266,14 @@ test('removal tears the endpoint down at the PBX, and /sip-token will not re-pro
   expect((await register(keptUsername, keptIssued.data.sip.password)).status).toBe(200)
 
   // --- the one administrative act: removal from the hub --------------------
-  const removal = await apiDelete(request, `/hubs/${hubId}/members/${removed.pubkey}`)
-  expect(removal.status, JSON.stringify(removal.data)).toBe(200)
+  // Membership is the hub chain's (#3133): the admin's device signs a
+  // role_revoke for every bundle the volunteer holds, and the append route
+  // tears down whatever the chain stopped listing. There is no unsigned
+  // member route to call instead.
+  await setHubMemberBundlesViaChain(request, hubId, ADMIN_SEED, removed.pubkey, [])
+  const chain = await readChainViaApi(request, hubId, ADMIN_SEED)
+  expect(chain.held.get(removed.pubkey)?.size ?? 0, 'the chain no longer lists the removed volunteer').toBe(0)
+  expect(chain.held.get(kept.pubkey)?.size ?? 0, 'the chain still lists the kept volunteer').toBeGreaterThan(0)
 
   // 1. The endpoint is gone AT THE PBX — Asterisk's own view, not ours.
   for (const type of ['auth', 'aor', 'endpoint']) {
