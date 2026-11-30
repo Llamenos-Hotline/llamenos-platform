@@ -28,7 +28,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -158,7 +158,7 @@ fun LoginScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             // Hub URL field
-                            OutlinedTextField(
+                            PrivateOutlinedTextField(
                                 value = uiState.hubUrl,
                                 onValueChange = viewModel::updateHubUrl,
                                 label = { Text(stringResource(R.string.login_hub_url_label)) },
@@ -177,7 +177,7 @@ fun LoginScreen(
                             Spacer(Modifier.height(12.dp))
 
                             // Invite code, or the whole invite link
-                            OutlinedTextField(
+                            PrivateOutlinedTextField(
                                 value = inviteState.input,
                                 onValueChange = onInviteChange,
                                 label = { Text(stringResource(R.string.invite_code)) },

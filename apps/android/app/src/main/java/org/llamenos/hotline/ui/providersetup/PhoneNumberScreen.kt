@@ -34,7 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -354,7 +354,7 @@ private fun SearchNumbersTab(
             .padding(16.dp)
             .verticalScroll(rememberScrollState()),
     ) {
-        OutlinedTextField(
+        PrivateOutlinedTextField(
             value = countryCode,
             onValueChange = { countryCode = it.uppercase() },
             label = { Text(stringResource(R.string.country_code_label)) },
@@ -367,7 +367,7 @@ private fun SearchNumbersTab(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        OutlinedTextField(
+        PrivateOutlinedTextField(
             value = areaCode,
             onValueChange = { areaCode = it.filter { c -> c.isDigit() } },
             label = { Text(stringResource(R.string.area_code_label)) },
@@ -381,7 +381,7 @@ private fun SearchNumbersTab(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        OutlinedTextField(
+        PrivateOutlinedTextField(
             value = contains,
             onValueChange = { contains = it.filter { c -> c.isDigit() } },
             label = { Text(stringResource(R.string.contains_label)) },

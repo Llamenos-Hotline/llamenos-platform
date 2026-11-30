@@ -34,7 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -200,7 +200,7 @@ fun TypedReportCreateScreen(
                 }
 
                 // Title field (always present)
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
                     label = {
@@ -424,7 +424,7 @@ private fun FileUploadUnavailableField(
     field: ReportTypeDefinitionField,
     modifier: Modifier = Modifier,
 ) {
-    OutlinedTextField(
+    PrivateOutlinedTextField(
         value = "",
         onValueChange = {},
         enabled = false,
@@ -446,7 +446,7 @@ private fun TextInputField(
     onValueChange: (String) -> Unit,
     singleLine: Boolean,
 ) {
-    OutlinedTextField(
+    PrivateOutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
@@ -465,7 +465,7 @@ private fun TextAreaField(
     onValueChange: (String) -> Unit,
 ) {
     Column {
-        OutlinedTextField(
+        PrivateOutlinedTextField(
             value = value,
             onValueChange = onValueChange,
             label = { Text(label) },
@@ -495,7 +495,7 @@ private fun NumberInputField(
     value: String,
     onValueChange: (String) -> Unit,
 ) {
-    OutlinedTextField(
+    PrivateOutlinedTextField(
         value = value,
         onValueChange = { newValue ->
             // Only allow numeric input (digits and decimal point)
@@ -532,7 +532,7 @@ private fun SelectField(
         onExpandedChange = { expanded = it },
         modifier = Modifier.testTag("field-${field.name}-dropdown"),
     ) {
-        OutlinedTextField(
+        PrivateOutlinedTextField(
             value = displayValue,
             onValueChange = {},
             readOnly = true,
@@ -658,7 +658,7 @@ private fun DateField(
     val datePickerState = rememberDatePickerState()
     val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
 
-    OutlinedTextField(
+    PrivateOutlinedTextField(
         value = value,
         onValueChange = {},
         readOnly = true,

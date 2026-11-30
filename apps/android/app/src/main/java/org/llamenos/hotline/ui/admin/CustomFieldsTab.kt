@@ -36,7 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -312,7 +312,7 @@ private fun CustomFieldDialog(
         title = { Text(if (existingField != null) stringResource(R.string.field_edit) else stringResource(R.string.field_add)) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = label,
                     onValueChange = { label = it },
                     label = { Text(stringResource(R.string.field_label)) },
@@ -343,7 +343,7 @@ private fun CustomFieldDialog(
                     expanded = typeExpanded,
                     onExpandedChange = { typeExpanded = it },
                 ) {
-                    OutlinedTextField(
+                    PrivateOutlinedTextField(
                         value = type,
                         onValueChange = {},
                         readOnly = true,
@@ -375,7 +375,7 @@ private fun CustomFieldDialog(
                     expanded = contextExpanded,
                     onExpandedChange = { contextExpanded = it },
                 ) {
-                    OutlinedTextField(
+                    PrivateOutlinedTextField(
                         value = context,
                         onValueChange = {},
                         readOnly = true,
@@ -436,7 +436,7 @@ private fun CustomFieldDialog(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
+                        PrivateOutlinedTextField(
                             value = newOption,
                             onValueChange = { newOption = it },
                             placeholder = { Text(stringResource(R.string.field_option_new)) },

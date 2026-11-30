@@ -16,7 +16,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -108,7 +108,7 @@ fun CreateEventScreen(
             }
 
             // Title
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
                 label = { Text(stringResource(R.string.events_field_title)) },
@@ -120,7 +120,7 @@ fun CreateEventScreen(
             )
 
             // Description
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = description,
                 onValueChange = { description = it },
                 label = { Text(stringResource(R.string.events_field_description)) },
@@ -133,7 +133,7 @@ fun CreateEventScreen(
             )
 
             // Location
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = location,
                 onValueChange = { location = it },
                 label = { Text(stringResource(R.string.events_field_location)) },

@@ -11,7 +11,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -138,7 +138,7 @@ fun LocationPickerField(
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        OutlinedTextField(
+        PrivateOutlinedTextField(
             value = query,
             onValueChange = { newQuery ->
                 query = newQuery

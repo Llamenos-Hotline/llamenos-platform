@@ -38,7 +38,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -386,7 +386,7 @@ private fun CreateBlastDialog(
         title = { Text(stringResource(R.string.blasts_create)) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text(stringResource(R.string.blasts_blast_name)) },
@@ -399,7 +399,7 @@ private fun CreateBlastDialog(
 
                 Spacer(Modifier.height(8.dp))
 
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = message,
                     onValueChange = { message = it },
                     label = { Text(stringResource(R.string.blasts_message_hint)) },

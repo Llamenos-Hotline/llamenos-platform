@@ -16,7 +16,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -109,7 +109,7 @@ fun CreateHubScreen(
             )
 
             // Hub name
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text(stringResource(R.string.hubs_hub_name)) },
@@ -121,7 +121,7 @@ fun CreateHubScreen(
             )
 
             // Description
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = description,
                 onValueChange = { description = it },
                 label = { Text(stringResource(R.string.hubs_hub_description)) },
@@ -134,7 +134,7 @@ fun CreateHubScreen(
             )
 
             // Phone number
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = phoneNumber,
                 onValueChange = { phoneNumber = it },
                 label = { Text(stringResource(R.string.hubs_hub_phone_number)) },

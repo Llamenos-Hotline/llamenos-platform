@@ -37,7 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -108,7 +108,7 @@ fun AuditLogTab(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Search field
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = uiState.auditSearchQuery,
                 onValueChange = { viewModel.setAuditSearchQuery(it) },
                 placeholder = { Text(stringResource(R.string.audit_log_search)) },
@@ -127,7 +127,7 @@ fun AuditLogTab(
                 onExpandedChange = { filterExpanded = it },
                 modifier = Modifier.width(140.dp),
             ) {
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = if (uiState.auditEventFilter == "all") {
                         stringResource(R.string.audit_log_all_events)
                     } else {

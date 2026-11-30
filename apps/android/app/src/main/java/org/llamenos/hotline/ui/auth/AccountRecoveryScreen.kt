@@ -23,7 +23,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -165,7 +165,7 @@ private fun IdentifierStep(
         ),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = identifier,
                 onValueChange = { identifier = it },
                 label = { Text(stringResource(R.string.recovery_group_initiate_identifier)) },
@@ -181,7 +181,7 @@ private fun IdentifierStep(
 
             Spacer(Modifier.height(12.dp))
 
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = hubId,
                 onValueChange = { hubId = it },
                 label = { Text(stringResource(R.string.recovery_group_initiate_select_hub)) },
@@ -240,7 +240,7 @@ private fun SignalVerificationStep(
 
             Spacer(Modifier.height(16.dp))
 
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = code,
                 onValueChange = { code = it },
                 label = { Text(stringResource(R.string.recovery_group_initiate_verification_code)) },
@@ -423,7 +423,7 @@ private fun SetPinStep(
             Spacer(Modifier.height(16.dp))
 
             if (!isConfirming) {
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = pin,
                     onValueChange = {
                         if (it.length <= 8 && it.all { c -> c.isDigit() }) {
@@ -456,7 +456,7 @@ private fun SetPinStep(
                     Text(stringResource(R.string.common_continue))
                 }
             } else {
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = confirmPin,
                     onValueChange = {
                         if (it.length <= 8 && it.all { c -> c.isDigit() }) {

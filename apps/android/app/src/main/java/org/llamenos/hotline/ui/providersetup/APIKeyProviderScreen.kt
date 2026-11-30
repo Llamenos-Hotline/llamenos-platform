@@ -19,7 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -112,7 +112,7 @@ fun APIKeyProviderScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             if (isTwilioLike) {
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = accountSid,
                     onValueChange = { accountSid = it },
                     label = { Text(stringResource(R.string.account_sid_label)) },
@@ -127,7 +127,7 @@ fun APIKeyProviderScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = authToken,
                     onValueChange = { authToken = it },
                     label = { Text(stringResource(R.string.auth_token_label)) },
@@ -142,7 +142,7 @@ fun APIKeyProviderScreen(
                     singleLine = true,
                 )
             } else if (isVonageLike) {
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
                     label = { Text(stringResource(R.string.api_key_label)) },
@@ -157,7 +157,7 @@ fun APIKeyProviderScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = apiSecret,
                     onValueChange = { apiSecret = it },
                     label = { Text(stringResource(R.string.api_secret_label)) },

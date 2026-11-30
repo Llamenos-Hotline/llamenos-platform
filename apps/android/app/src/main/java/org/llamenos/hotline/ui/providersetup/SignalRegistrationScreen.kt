@@ -26,7 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -197,7 +197,7 @@ private fun SignalRegistrationForm(
     isLoading: Boolean,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        OutlinedTextField(
+        PrivateOutlinedTextField(
             value = bridgeUrl,
             onValueChange = onBridgeUrlChange,
             label = { Text(stringResource(R.string.bridge_url_label)) },
@@ -212,7 +212,7 @@ private fun SignalRegistrationForm(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        OutlinedTextField(
+        PrivateOutlinedTextField(
             value = phoneNumber,
             onValueChange = onPhoneNumberChange,
             label = { Text(stringResource(R.string.phone_number_label)) },
@@ -322,7 +322,7 @@ private fun SignalStatusPanel(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = verificationCode,
                     onValueChange = onVerificationCodeChange,
                     label = { Text(stringResource(R.string.verification_code_label)) },

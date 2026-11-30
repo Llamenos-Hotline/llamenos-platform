@@ -32,6 +32,7 @@ import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.service.OfflineQueue
 import org.llamenos.hotline.ui.auth.DestructionConfirmed
 import org.llamenos.hotline.ui.components.OfflineBanner
+import org.llamenos.hotline.ui.components.TextInputPrivacyBanners
 import org.llamenos.hotline.ui.incidents.IncidentBanner
 import org.llamenos.hotline.ui.incidents.IncidentsViewModel
 import org.llamenos.hotline.crypto.CryptoService
@@ -172,6 +173,7 @@ fun MainScreen(
     ) { paddingValues ->
         Column(modifier = Modifier.padding(paddingValues)) {
             OfflineBanner(networkMonitor, offlineQueue)
+            TextInputPrivacyBanners(store = keystoreService)
             HubMembershipBanner(visible = membershipUnavailable, onRetry = hubSelectionViewModel::refresh)
             IncidentBanner(rows = incidentRows, onOpen = onNavigateToIncidents)
             org.llamenos.hotline.ui.hubs.HubChainBanner(hubChainViewModel)

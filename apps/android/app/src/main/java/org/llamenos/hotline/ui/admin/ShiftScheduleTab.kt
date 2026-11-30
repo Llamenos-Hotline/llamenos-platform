@@ -32,7 +32,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -335,7 +335,7 @@ private fun ShiftDialog(
         },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text(stringResource(R.string.shifts_name)) },
@@ -347,7 +347,7 @@ private fun ShiftDialog(
 
                 Spacer(Modifier.height(8.dp))
 
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = startTime,
                     onValueChange = { startTime = it },
                     label = { Text(stringResource(R.string.shifts_start_time)) },
@@ -360,7 +360,7 @@ private fun ShiftDialog(
 
                 Spacer(Modifier.height(8.dp))
 
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = endTime,
                     onValueChange = { endTime = it },
                     label = { Text(stringResource(R.string.shifts_end_time)) },

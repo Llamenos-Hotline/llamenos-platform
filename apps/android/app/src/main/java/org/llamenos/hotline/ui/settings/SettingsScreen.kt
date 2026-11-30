@@ -55,7 +55,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Switch
@@ -441,7 +441,7 @@ fun SettingsScreen(
                 onToggle = { profileExpanded = !profileExpanded },
                 testTag = "settings-profile-section",
             ) {
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = editDisplayName,
                     onValueChange = { editDisplayName = it },
                     label = { Text(stringResource(R.string.settings_display_name)) },
@@ -453,7 +453,7 @@ fun SettingsScreen(
 
                 Spacer(Modifier.height(8.dp))
 
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = editPhone,
                     onValueChange = { editPhone = it },
                     label = { Text(stringResource(R.string.settings_phone_held)) },

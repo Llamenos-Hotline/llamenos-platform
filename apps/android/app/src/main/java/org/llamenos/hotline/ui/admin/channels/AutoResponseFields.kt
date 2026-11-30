@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -24,7 +24,7 @@ fun AutoResponseFields(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
-        OutlinedTextField(
+        PrivateOutlinedTextField(
             value = autoResponse,
             onValueChange = onAutoResponseChange,
             label = { Text(stringResource(R.string.channels_shared_auto_response)) },
@@ -35,7 +35,7 @@ fun AutoResponseFields(
 
         Spacer(Modifier.height(12.dp))
 
-        OutlinedTextField(
+        PrivateOutlinedTextField(
             value = afterHoursResponse,
             onValueChange = onAfterHoursResponseChange,
             label = { Text(stringResource(R.string.channels_shared_after_hours_response)) },
