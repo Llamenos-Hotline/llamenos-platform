@@ -24,6 +24,7 @@ import { useKeyboardShortcuts } from '@/lib/use-keyboard-shortcuts'
 import { LanguageSelect } from '@/components/language-select'
 import { LogoMark } from '@/components/logo-mark'
 import { NotificationPromptBanner } from '@/components/notification-prompt-banner'
+import { TextInputPrivacyNotice } from '@/components/text-input-privacy-notice'
 import { UpdateChecker } from '@/components/UpdateChecker'
 import { PanicWipeIndicator } from '@/components/panic-wipe-indicator'
 import { DeviceWipeScreen } from '@/components/device-wipe-screen'
@@ -533,6 +534,7 @@ function AuthenticatedLayout() {
       {/* Main content */}
       <div className="flex flex-1 flex-col overflow-hidden">
         <UpdateChecker />
+        <TextInputPrivacyNotice />
         <NotificationPromptBanner />
         <IncidentBanner />
         <HubChainBanner />

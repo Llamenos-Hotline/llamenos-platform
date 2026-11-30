@@ -46,7 +46,6 @@ export function PinInput({
       <input
         ref={inputRef}
         type="password"
-        autoComplete="off"
         minLength={minLength}
         value={value}
         disabled={disabled}

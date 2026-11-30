@@ -1042,6 +1042,15 @@
     "hiddenWhileCaptured": "화면이 녹화, 미러링 또는 공유되는 동안 내용이 숨겨집니다.",
     "linuxNotice": "Linux에서는 화면 캡처 방지 기능을 사용할 수 없습니다. 스크린샷, 화면 녹화, 화면 공유로 이 앱에 표시되는 내용이 캡처될 수 있습니다. 다른 사람이 화면을 보거나 녹화할 수 있는 상황에서는 사용하지 마세요."
   },
+  "textInputNotice": {
+    "title": "What you type can leave this device",
+    "dismiss": "Got it",
+    "desktopMessage": "System dictation and voice typing (Windows voice typing, macOS Dictation, and the input methods on Linux) can send what you say to the cloud, and some keyboards and input methods send what you type. Llamenos turns off spellcheck, autocomplete and autocorrect in its own fields, but it cannot turn the operating system's dictation off. Do not use dictation for notes or messages. Your administrator can turn it off on managed computers.",
+    "androidMessage": "System voice typing can send your voice to the cloud, and some keyboards send what you type to a cloud account and learn from it. Llamenos asks your keyboard not to learn from what you type or offer voice input, but Android lets a keyboard ignore that. Do not use the microphone key for notes or messages. Your administrator can enforce this on managed devices.",
+    "imeWarningTitle": "Your keyboard may share what you type",
+    "imeWarningMessage": "The keyboard you are using ({{name}}) is not one Llamenos recognizes as keeping what you type on this device. You can keep using it, and nothing is blocked. If you have a choice, use your device's built-in keyboard for notes and messages, and turn off cloud sync and voice typing in the keyboard's settings.",
+    "imeWarningAction": "Keyboard settings"
+  },
   "cases": {
     "accessAdmin": "관리자 전용",
     "accessAssigned": "할당된 자원봉사자와 관리자에게 표시",
