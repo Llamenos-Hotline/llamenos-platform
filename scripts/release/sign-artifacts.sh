@@ -11,6 +11,10 @@ set -euo pipefail
 
 RELEASE_WORK="${1:?Usage: sign-artifacts.sh <work-dir> <minisign-key-path>}"
 MINISIGN_KEY="${2:?Usage: sign-artifacts.sh <work-dir> <minisign-key-path>}"
+# Both may be given relative to the caller's directory; this script cd's into the work dir before signing,
+# so resolve them now or every later use of either names the wrong place.
+[[ "${RELEASE_WORK}" = /* ]] || RELEASE_WORK="${PWD}/${RELEASE_WORK}"
+[[ "${MINISIGN_KEY}" = /* ]] || MINISIGN_KEY="${PWD}/${MINISIGN_KEY}"
 
 if ! command -v minisign &>/dev/null; then
   echo "FATAL: minisign not installed."
@@ -39,6 +43,12 @@ bash "${SCRIPT_DIR_TRUST}/trust-check.sh" --candidate "v${VERSION}" --record "${
   echo "FATAL: refusing to sign — the release trust check refused: the TLS trust snapshot or a release-control file changed since the last release and no sign-off names it."
   exit 3
 }
+# The record is the one artefact that shows, in record mode, what changed since the last release — it is
+# signed with the artifacts below. A check that passed without writing it is a broken check, not a release.
+if [ ! -f "${TRUST_RECORD}" ]; then
+  echo "FATAL: refusing to sign — the release trust check passed but wrote no release record at ${TRUST_RECORD}."
+  exit 3
+fi
 
 echo "=== Signing artifacts for v${VERSION} ==="
 echo "  Key: ${MINISIGN_KEY}"

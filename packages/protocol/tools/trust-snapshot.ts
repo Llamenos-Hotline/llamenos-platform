@@ -1334,7 +1334,7 @@ export { PIN_RE }
 /**
  * The humans whose recorded sign-off lets a changed trust snapshot ship in a
  * client artifact. Mirrors `TRUST_ANCHOR_APPROVERS` in `orchestrator/src/config.ts`
- * — `tests/orchestrator/trust-snapshot-gate.test.ts` fails if the two drift.
+ * — `packages/protocol/tools/trust-snapshot.test.ts` fails if the two drift.
  */
 export const TRUST_SIGNOFF_APPROVERS: readonly string[] = ['rhonda-rodododo']
 
@@ -1474,7 +1474,7 @@ export function resolveMode(baseline: TrustLedger, candidate: TrustLedger): Enfo
  * scripts that call the check. A change to one is invisible to the snapshot it governs, and a release that
  * carries one is judged by the candidate's own tool unless the check runs from the baseline's tree
  * (`scripts/release/trust-check.sh`). Mirrors `TRUST_ANCHOR_FILES` in `orchestrator/src/config.ts`
- * — `tests/orchestrator/trust-snapshot-gate.test.ts` fails if the two drift.
+ * — `packages/protocol/tools/trust-snapshot.test.ts` fails if the two drift.
  */
 export const RELEASE_CONTROL_FILES: readonly string[] = [
   SIGNOFF_LEDGER_PATH,

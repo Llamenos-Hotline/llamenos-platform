@@ -23,7 +23,7 @@
  */
 import { describe, expect, test } from 'bun:test'
 import { isReleaseCandidate, previousReleaseTag, runReleaseCheck } from './trust-snapshot-cli'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -222,11 +222,21 @@ const signedAt = '2026-11-29T00:00:00Z'
 
 /** The wrapper, run from the throwaway repo's own copy, with the real dependencies linked into the baseline export. */
 function wrapper(dir: string, ...args: string[]): { status: number | null; out: string } {
+  return wrapperFrom({ cwd: dir }, dir, ...args)
+}
+
+/** The wrapper run from `cwd` (the caller's directory, which need not be the repository), with `tmp` as its
+ *  TMPDIR so a test can see whether the baseline export it makes there is removed. */
+function wrapperFrom(where: { cwd: string; tmp?: string }, dir: string, ...args: string[]): { status: number | null; out: string } {
   const r = spawnSync('bash', [join(dir, WRAPPER), ...args], {
-    cwd: dir, encoding: 'utf8', env: { ...process.env, TRUST_CHECK_NODE_MODULES: REAL_NODE_MODULES },
+    cwd: where.cwd, encoding: 'utf8',
+    env: { ...process.env, TRUST_CHECK_NODE_MODULES: REAL_NODE_MODULES, ...(where.tmp === undefined ? {} : { TMPDIR: where.tmp }) },
   })
   return { status: r.status, out: `${r.stdout}\n${r.stderr}` }
 }
+
+/** The baseline exports the wrapper left behind in `tmp`: none, once it has exited. */
+const leftoverExports = (tmp: string): string[] => readdirSync(tmp).filter((n) => n.startsWith('trust-baseline-'))
 
 const TOOL = 'packages/protocol/tools/trust-snapshot.ts'
 
@@ -277,6 +287,90 @@ describe('the baseline judges the candidate: a weakened extractor cannot pass it
     expect(rec.trustSnapshot.digest).toMatch(/^[0-9a-f]{64}$/)
     expect(rec.missing.join('\n')).toContain(delta.digest)
   }, 120_000)
+
+  test('a RELATIVE --record is written where the caller ran the check, not into the baseline export it deletes', () => {
+    // release.yml passes `--record trust-release-record.json`, relative, from the workspace. The wrapper runs the
+    // baseline's CLI from inside a temporary export of the baseline's tree and deletes that export on exit, so a
+    // record path left relative lands in the export and is lost — and in record mode the check still exits 0.
+    const { dir } = weakenedCandidate({ enforcement: 'record', signoffs: [] })
+    const work = mkdtempSync(join(tmpdir(), 'trust-release-caller-'))
+    const tmp = mkdtempSync(join(tmpdir(), 'trust-release-tmp-'))
+    mkdirSync(join(work, 'out'))
+    const r = wrapperFrom({ cwd: work, tmp }, dir, '--candidate', 'HEAD', '--record', 'out/record.json')
+    expect(r.status, r.out).toBe(0)
+    expect(r.out).toMatch(/with the check from v1\.0\.0's tree/)
+    const recordPath = join(work, 'out', 'record.json')
+    expect(existsSync(recordPath), `no record at ${recordPath}:\n${r.out}`).toBe(true)
+    const rec = JSON.parse(readFileSync(recordPath, 'utf8')) as { judgedBy: string; outcome: string; releaseControl: { changed: boolean } }
+    expect(rec.judgedBy).toBe('the baseline release tree')
+    expect(rec.outcome).toBe('recorded')
+    expect(rec.releaseControl.changed).toBe(true)
+    // Not resolved against the repository either: the caller's directory is the only right place.
+    expect(existsSync(join(dir, 'out', 'record.json'))).toBe(false)
+    // …and the export is gone once the baseline has answered.
+    expect(leftoverExports(tmp)).toEqual([])
+  }, 120_000)
+
+  test('sign-artifacts.sh given a RELATIVE work dir and key signs the release record it asked the check to write', () => {
+    // The operator's form: `sign-artifacts.sh llamenos-release-v1.1.0 release.key` from the directory holding both.
+    const { dir, run } = repoWithTrustInputs('1.1.0', { enforcement: 'record', signoffs: [] })
+    for (const f of ['scripts/release/sign-artifacts.sh', 'apps/desktop/tauri.conf.json']) {
+      mkdirSync(dirname(join(dir, f)), { recursive: true })
+      cpSync(join(REAL, f), join(dir, f))
+    }
+    run('add', '-A')
+    run('commit', '-qm', 'the signing script')
+    run('tag', 'v1.0.0')
+    writeFileSync(join(dir, 'apps/ios/Sources/Unrelated.swift'), 'import Foundation\nstruct Unrelated {}\n')
+    run('add', '-A')
+    run('commit', '-qm', 'ordinary work')
+    run('tag', 'v1.1.0')
+
+    // A stand-in minisign that refuses a key, pubkey or message path that does not exist, so a path resolved
+    // against the wrong directory fails here instead of passing.
+    const bin = mkdtempSync(join(tmpdir(), 'trust-release-bin-'))
+    writeFileSync(join(bin, 'minisign'), [
+      '#!/usr/bin/env bash',
+      'mode=""; msg=""',
+      'while [ "$#" -gt 0 ]; do',
+      '  case "$1" in',
+      '    -S|-V) mode="$1"; shift ;;',
+      '    -s|-p) [ -f "$2" ] || { echo "minisign: no such file: $2" >&2; exit 1; }; shift 2 ;;',
+      '    -m) msg="$2"; shift 2 ;;',
+      '    -t) shift 2 ;;',
+      '    *) shift ;;',
+      '  esac',
+      'done',
+      '[ -f "$msg" ] || { echo "minisign: no such file: $msg" >&2; exit 1; }',
+      '[ "$mode" = -S ] && echo signed > "$msg.minisig"',
+      'exit 0',
+      '',
+    ].join('\n'))
+    chmodSync(join(bin, 'minisign'), 0o755)
+
+    const work = mkdtempSync(join(tmpdir(), 'trust-release-caller-'))
+    const tmp = mkdtempSync(join(tmpdir(), 'trust-release-tmp-'))
+    const releaseDir = join(work, 'llamenos-release-v1.1.0')
+    mkdirSync(releaseDir)
+    writeFileSync(join(releaseDir, 'CHECKSUMS.txt'), 'deadbeef  llamenos.AppImage\n')
+    writeFileSync(join(work, 'release.key'), 'not a real key\n')
+
+    const r = spawnSync('bash', [join(dir, 'scripts/release/sign-artifacts.sh'), 'llamenos-release-v1.1.0', 'release.key'], {
+      cwd: work, encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: tmp, TRUST_CHECK_NODE_MODULES: REAL_NODE_MODULES },
+    })
+    const out = `${r.stdout}\n${r.stderr}`
+    expect(r.status, out).toBe(0)
+    expect(out).toMatch(/with the check from v1\.0\.0's tree/)
+    const rec = JSON.parse(readFileSync(join(releaseDir, 'trust-release-record.json'), 'utf8')) as { judgedBy: string; candidate: string }
+    expect(rec.judgedBy).toBe('the baseline release tree')
+    expect(rec.candidate).toBe('v1.1.0')
+    // The record is signed with the artifacts — the point of writing it there.
+    expect(existsSync(join(releaseDir, 'trust-release-record.json.minisig')), out).toBe(true)
+    expect(existsSync(join(releaseDir, 'CHECKSUMS.txt.minisig')), out).toBe(true)
+    expect(out).toContain('VERIFIED: trust-release-record.json')
+    expect(leftoverExports(tmp)).toEqual([])
+  }, 180_000)
 
   test('enforce mode: the same candidate is refused until the ledger names the control-file digest — and the refusal is the BASELINE\'s', () => {
     const { dir, run } = weakenedCandidate({ enforcement: 'enforce', signoffs: [] })
@@ -367,10 +461,19 @@ describe('the baseline judges the candidate: a weakened extractor cannot pass it
     run('commit', '-qm', 'the mechanism lands')
     // The wrapper finds no CLI in v1.0.0's export. The candidate's own CLI needs its dependencies, so give it them.
     symlinkSync(REAL_NODE_MODULES, join(dir, 'node_modules'))
-    const r = wrapper(dir, '--candidate', 'HEAD')
+    // Run from somewhere that is not the repository, with a relative record: bootstrapping runs the CLI from the
+    // repository root, and the record must still land where the caller asked. The export the wrapper made of
+    // v1.0.0 before finding no CLI in it is removed too.
+    const work = mkdtempSync(join(tmpdir(), 'trust-release-caller-'))
+    const tmp = mkdtempSync(join(tmpdir(), 'trust-release-tmp-'))
+    const r = wrapperFrom({ cwd: work, tmp }, dir, '--candidate', 'HEAD', '--record', 'record.json')
     expect(r.status, r.out).toBe(0)
     expect(r.out).toMatch(/bootstrap/)
     expect(r.out).toMatch(/RECORDED|OK/)
+    const rec = JSON.parse(readFileSync(join(work, 'record.json'), 'utf8')) as { judgedBy: string }
+    expect(rec.judgedBy).toMatch(/^the candidate/)
+    expect(existsSync(join(dir, 'record.json'))).toBe(false)
+    expect(leftoverExports(tmp)).toEqual([])
     // Enforcement the candidate performs on itself is no enforcement: bootstrap refuses to enforce.
     writeFileSync(join(dir, SIGNOFF_LEDGER_PATH), JSON.stringify({ enforcement: 'enforce', signoffs: [] }))
     run('commit', '-aqm', 'enforce too early')

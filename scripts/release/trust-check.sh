@@ -49,6 +49,13 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+# A relative --record names a file relative to the CALLER's working directory. Resolve it now: everything
+# below runs the CLI from another directory (the baseline export, or the repo root when bootstrapping), and
+# the export is deleted on exit — a relative path left as-is would write the record there and lose it.
+if [ -n "$record" ] && [[ "$record" != /* ]]; then
+  record="$PWD/$record"
+fi
+
 cand_commit="$(git -C "$REPO" rev-parse --verify "${candidate}^{commit}")"
 
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+$'
@@ -93,7 +100,10 @@ bootstrap() {
   cd "$REPO"
   # Only here, where no baseline can judge, is the candidate's own tree installed.
   [ -d "$REPO/node_modules" ] || bun install --frozen-lockfile --ignore-scripts >&2
-  exec bun "$REPO/$CLI_REL" "${args[@]}" ${against:+--against "$against"} --bootstrap
+  # Not exec: the EXIT trap must still remove the export when a baseline was exported but cannot judge.
+  local rc=0
+  bun "$REPO/$CLI_REL" "${args[@]}" ${against:+--against "$against"} --bootstrap || rc=$?
+  exit "$rc"
 }
 
 [ -n "$against" ] || bootstrap "there is no previous release to take a baseline from"
@@ -117,4 +127,7 @@ probe="$( (cd "$export_dir" && bun "$export_dir/$CLI_REL" release-check --probe 
 
 echo "trust-check: judging ${candidate} (${cand_commit:0:12}) with the check from ${against}'s tree" >&2
 cd "$export_dir"
-exec bun "$export_dir/$CLI_REL" "${args[@]}" --against "$against"
+# Not exec: the EXIT trap removes the export once the baseline has answered.
+rc=0
+bun "$export_dir/$CLI_REL" "${args[@]}" --against "$against" || rc=$?
+exit "$rc"
