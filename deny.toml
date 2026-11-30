@@ -37,8 +37,9 @@ yanked = "warn"
 #
 # Vulnerabilities (rustls, quick-xml, rkyv) are deliberately NOT listed: they
 # are fixed by upgrading, not by ignoring. The only vulnerabilities listed are
-# RUSTSEC-2026-0387 (crypto-bigint) and the four zip advisories at the end, for
-# which no patched version is reachable.
+# RUSTSEC-2026-0387 (crypto-bigint), RUSTSEC-2026-0620 (curve25519-dalek, the
+# one entry that is conditional on a CI guard — see it below) and the four zip
+# advisories at the end, for which no patched version is reachable.
 #
 # Every other entry is an UNMAINTAINED (not vulnerable) crate in apps/desktop's
 # Tauri-side dependency graph. Removing them needs an upstream release of
@@ -50,6 +51,28 @@ ignore = [
   # on k256 0.14. A VULNERABILITY, kept only because no upgrade is reachable (see
   # apps/desktop/.cargo/audit.toml for the full analysis). Re-triage by the date.
   { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 timing variability; no release reaches >=0.7.6 (iota-crypto -> k256 0.13 pin), Stronghold is used only as a key/value vault and its secp256k1 procedures are never invoked, tracked with #1956 [expires 2026-12-01]" },
+  # tauri-plugin-stronghold -> iota_stronghold -> iota-crypto 0.23.2 (pins
+  # `curve25519-dalek ^4.1.3`, `x25519-dalek ^2.0.1`, `ed25519-zebra ^4`) ->
+  # curve25519-dalek 4.1.3. The advisory is a wrong-result bug in the AVX-512
+  # (IFMA) backend ONLY; serial, fiat and AVX2 are unaffected. No 4.x release
+  # carries the fix (>= 5.1.0), iota-crypto / iota_stronghold / stronghold_engine
+  # have no newer release, and ed25519-zebra 5 needs dalek `>=5.0, <5.1`. A
+  # `[patch]` would be an unpinned fork of crypto. Operator decision 2026-11-29
+  # (#3201): a scoped, dated exemption for this copy only — desktop's own deps
+  # and the whole crypto crate upgrade to 5.1.0 (#3203) and get no exemption.
+  #
+  # CONDITIONAL, NOT PERMANENT. 4.1.3 compiles its AVX-512 path only under
+  # `cfg(nightly)` and selects it from the CPU at run time, so the shipped binary
+  # is safe exactly while (1) every toolchain is the stable channel and (2) no
+  # IFMA target feature or backend cfg is set. `.github/scripts/check-dalek-backend.ts`
+  # (the `docs-guard` job in ci.yml) enforces both on every run — stable channel
+  # only, no `avx512ifma` in `rustc --print cfg` — and is proved by mutation in
+  # `check-dalek-backend.test.ts`. This entry and that guard must be removed or
+  # kept together, never separately. Removal tracked in #3207 (replace Stronghold).
+  # An ignore is per advisory ID, so until #3203 merges it also covers the 4.1.3
+  # and 5.0.0 copies reached from packages/crypto and desktop's direct deps; the
+  # guard's build properties are what make that equally true of them.
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 AVX-512 (IFMA) backend wrong result, via tauri-plugin-stronghold -> iota_stronghold -> iota-crypto 0.23.2 (^4.1.3 pin, no fixed 4.x); the backend is nightly-only in 4.1.x and runtime-selected, and CI proves the stable channel and no avx512ifma (check-dalek-backend.ts), removal in #3207 [expires 2026-12-31]" },
   # tauri-plugin-stronghold -> iota_stronghold -> bincode 1.3.3. Serialises the
   # local Stronghold snapshot only; maintainer stepped down, no vulnerability.
   { id = "RUSTSEC-2025-0141", reason = "bincode 1.3.3 unmaintained; only via tauri-plugin-stronghold/iota_stronghold snapshot (de)serialisation of local data, no known vulnerability, needs upstream migration [expires 2026-12-31]" },

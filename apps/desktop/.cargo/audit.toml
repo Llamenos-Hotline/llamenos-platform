@@ -62,9 +62,39 @@
 # tauri-plugin-stronghold -p iota-crypto`, then
 # `cargo update -p crypto-bigint --precise 0.7.6`.
 #
+# ── curve25519-dalek 4.1.3 (RUSTSEC-2026-0620) ────────────────────────────────
+#
+# Wrong result in the AVX-512 (IFMA) scalar-multiplication backend; patched only
+# in >= 5.1.0. serial, fiat and AVX2 are unaffected, and x25519's x-only
+# multiplication is not touched. Verified 2026-11-29.
+#
+# The 4.1.3 copy (and x25519-dalek 2.0.1 beside it) reaches desktop only through
+# tauri-plugin-stronghold -> iota_stronghold -> iota-crypto 0.23.2, which pins
+# `curve25519-dalek ^4.1.3`, `x25519-dalek ^2.0.1` and `ed25519-zebra ^4`.
+# No 4.x release has the fix; iota-crypto 0.23.2 (2024-08), iota_stronghold 2.1.0
+# and stronghold_engine 2.0.1 (2024-05) are the latest, tauri-plugin-stronghold
+# 2.4.0 and 3.0.0-alpha.3 still depend on `iota-crypto ^0.23`, and ed25519-zebra 5
+# needs dalek `>=5.0, <5.1`. A `[patch]` would be an unpinned fork of crypto.
+#
+# NOT REACHABLE, and the proof is enforced: 4.1.x compiles its AVX-512 path only
+# under `cfg(nightly)` and picks it from the CPU at run time. The desktop
+# toolchain is stable (../rust-toolchain.toml 1.90.0) with no RUSTFLAGS and no
+# target-feature, so the binary uses AVX2 (x86_64) or `serial` (aarch64).
+# `.github/scripts/check-dalek-backend.ts` (ci.yml `docs-guard`) fails the build
+# on a non-stable toolchain, on `avx512ifma` in `rustc --print cfg`, and on any
+# target-cpu / target-feature / curve25519_dalek_backend / RUSTC_BOOTSTRAP in the
+# build config, and its test mutates each of those. This exemption is valid only
+# while that guard holds; the two are removed together.
+#
+# Operator decision 2026-11-29 (#3201): scoped to this copy only. desktop's own
+# deps upgrade to 5.1.0 (#3203); the crypto crate gets no exemption.
+# REVISIT by 2026-12-31, with the Stronghold entries above. Removal: replace
+# Stronghold as the desktop vault, tracked in #3207.
+#
 [advisories]
 ignore = [
   "RUSTSEC-2026-0387", # crypto-bigint 0.5.5 timing variability; no release reaches >=0.7.6 (iota-crypto -> k256 0.13 pin), secp256k1 never invoked, tracked with #1956 [expires 2026-12-01]
+  "RUSTSEC-2026-0620", # curve25519-dalek 4.1.3 AVX-512 (IFMA) backend wrong result, via tauri-plugin-stronghold -> iota_stronghold -> iota-crypto 0.23.2 (^4.1.3 pin, no fixed 4.x); backend is nightly-only in 4.1.x and CI proves stable + no avx512ifma (check-dalek-backend.ts), removal in #3207 [expires 2026-12-31]
   "RUSTSEC-2026-0367", # zip 8.6.0 keeps SUID/SGID bits on extract; only via the libsodium-sys-stable build script, which extracts a minisign-verified archive only, no release on zip 9, tracked in #1956 [expires 2026-12-31]
   "RUSTSEC-2026-0368", # zip 8.6.0 extract() follows attacker symlinks; same minisign-verified-only libsodium-sys-stable build-script call site as RUSTSEC-2026-0367, tracked in #1956 [expires 2026-12-31]
   "RUSTSEC-2026-0369", # zip 8.6.0 applies Unix permissions through symlinks on extract(); same minisign-verified-only libsodium-sys-stable build-script call site as RUSTSEC-2026-0367, tracked in #1956 [expires 2026-12-31]
