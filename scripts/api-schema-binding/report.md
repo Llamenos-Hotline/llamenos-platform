@@ -9,10 +9,10 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 |---|---|
 | BOUND | 410 |
 | N/A | 229 |
-| UNRESOLVED | 151 |
+| UNRESOLVED | 153 |
 | NO_SERVER_ROUTE | 2 |
 
-Client functions analyzed: **396**
+Client functions analyzed: **397**
 Server mount targets that could not be statically resolved: **0**
 
 ## Per-function bindings
@@ -88,13 +88,14 @@ Server mount targets that could not be statically resolved: **0**
 | `isHubNotFound` | src/client/lib/api/client.ts:271 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `getApiErrorCode` | src/client/lib/api/client.ts:282 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `isNetworkError` | src/client/lib/api/client.ts:323 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `setActiveHub` | src/client/lib/api/client.ts:342 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `getActiveHub` | src/client/lib/api/client.ts:347 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `subscribeActiveHub` | src/client/lib/api/client.ts:354 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `hp` | src/client/lib/api/client.ts:360 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `activeHubPath` | src/client/lib/api/client.ts:378 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `hubPath` | src/client/lib/api/client.ts:388 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `getConfig` | src/client/lib/api/client.ts:399 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `isDeferredRequest` | src/client/lib/api/client.ts:335 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `setActiveHub` | src/client/lib/api/client.ts:354 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `getActiveHub` | src/client/lib/api/client.ts:359 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `subscribeActiveHub` | src/client/lib/api/client.ts:366 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `hp` | src/client/lib/api/client.ts:372 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `activeHubPath` | src/client/lib/api/client.ts:390 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `hubPath` | src/client/lib/api/client.ts:400 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `getConfig` | src/client/lib/api/client.ts:411 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `listCmsReportTypes` | src/client/lib/api/cms-report-types.ts:10 | GET | `/settings/cms/report-types` | N/A | BOUND |  |
 | `getCmsReportType` | src/client/lib/api/cms-report-types.ts:14 | GET | `/settings/cms/report-types/:param` | N/A | BOUND |  |
 | `createCmsReportType` | src/client/lib/api/cms-report-types.ts:18 | POST | `/settings/cms/report-types` | BOUND | BOUND |  |

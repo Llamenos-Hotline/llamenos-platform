@@ -1183,35 +1183,21 @@
       "unresolvedReason": "no request() call in function body (custom fetch, pure helper, or delegates elsewhere)"
     },
     {
+      "functionName": "isDeferredRequest",
+      "file": "src/client/lib/api/client.ts",
+      "line": 335,
+      "method": "GET",
+      "pathPattern": "",
+      "body": {
+        "verdict": "UNRESOLVED"
+      },
+      "response": {
+        "verdict": "UNRESOLVED"
+      },
+      "unresolvedReason": "no request() call in function body (custom fetch, pure helper, or delegates elsewhere)"
+    },
+    {
       "functionName": "setActiveHub",
-      "file": "src/client/lib/api/client.ts",
-      "line": 342,
-      "method": "GET",
-      "pathPattern": "",
-      "body": {
-        "verdict": "UNRESOLVED"
-      },
-      "response": {
-        "verdict": "UNRESOLVED"
-      },
-      "unresolvedReason": "no request() call in function body (custom fetch, pure helper, or delegates elsewhere)"
-    },
-    {
-      "functionName": "getActiveHub",
-      "file": "src/client/lib/api/client.ts",
-      "line": 347,
-      "method": "GET",
-      "pathPattern": "",
-      "body": {
-        "verdict": "UNRESOLVED"
-      },
-      "response": {
-        "verdict": "UNRESOLVED"
-      },
-      "unresolvedReason": "no request() call in function body (custom fetch, pure helper, or delegates elsewhere)"
-    },
-    {
-      "functionName": "subscribeActiveHub",
       "file": "src/client/lib/api/client.ts",
       "line": 354,
       "method": "GET",
@@ -1225,9 +1211,37 @@
       "unresolvedReason": "no request() call in function body (custom fetch, pure helper, or delegates elsewhere)"
     },
     {
+      "functionName": "getActiveHub",
+      "file": "src/client/lib/api/client.ts",
+      "line": 359,
+      "method": "GET",
+      "pathPattern": "",
+      "body": {
+        "verdict": "UNRESOLVED"
+      },
+      "response": {
+        "verdict": "UNRESOLVED"
+      },
+      "unresolvedReason": "no request() call in function body (custom fetch, pure helper, or delegates elsewhere)"
+    },
+    {
+      "functionName": "subscribeActiveHub",
+      "file": "src/client/lib/api/client.ts",
+      "line": 366,
+      "method": "GET",
+      "pathPattern": "",
+      "body": {
+        "verdict": "UNRESOLVED"
+      },
+      "response": {
+        "verdict": "UNRESOLVED"
+      },
+      "unresolvedReason": "no request() call in function body (custom fetch, pure helper, or delegates elsewhere)"
+    },
+    {
       "functionName": "hp",
       "file": "src/client/lib/api/client.ts",
-      "line": 360,
+      "line": 372,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1241,7 +1255,7 @@
     {
       "functionName": "activeHubPath",
       "file": "src/client/lib/api/client.ts",
-      "line": 378,
+      "line": 390,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1255,7 +1269,7 @@
     {
       "functionName": "hubPath",
       "file": "src/client/lib/api/client.ts",
-      "line": 388,
+      "line": 400,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1269,7 +1283,7 @@
     {
       "functionName": "getConfig",
       "file": "src/client/lib/api/client.ts",
-      "line": 399,
+      "line": 411,
       "method": "GET",
       "pathPattern": "",
       "body": {
