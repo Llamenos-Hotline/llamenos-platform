@@ -5,7 +5,7 @@ import {
   validateTTLOverrides,
   type TTLOverrides,
   type CleanupMetrics,
-  emptyCleanupMetrics,
+  resolveCleanupMetrics,
   resolveTTL,
 } from '../lib/ttl'
 import { createLogger } from '../lib/logger'
@@ -52,10 +52,7 @@ export class TtlCleanupService {
 
   async getCleanupMetrics(): Promise<CleanupMetrics> {
     const row = await getSettings(this.db)
-    const metrics = row.cleanupMetrics as CleanupMetrics | null
-    return metrics && Object.keys(metrics).length > 0
-      ? metrics
-      : emptyCleanupMetrics()
+    return resolveCleanupMetrics(row.cleanupMetrics as Partial<CleanupMetrics> | null)
   }
 
   /**
@@ -87,8 +84,9 @@ export class TtlCleanupService {
           async () => {
             const row = await getSettings(this.db)
             const overrides = (row.ttlOverrides as TTLOverrides) ?? {}
-            const metrics =
-              (row.cleanupMetrics as CleanupMetrics) ?? emptyCleanupMetrics()
+            const metrics = resolveCleanupMetrics(
+              row.cleanupMetrics as Partial<CleanupMetrics> | null,
+            )
             const now = Date.now()
 
             // Clean up expired rate limit entries. Done entirely in SQL —

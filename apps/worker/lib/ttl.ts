@@ -125,3 +125,14 @@ export function emptyCleanupMetrics(): CleanupMetrics {
     lastCleanupAt: null,
   }
 }
+
+/**
+ * Read the persisted `system_settings.cleanup_metrics` blob as a complete
+ * `CleanupMetrics`. A fresh row stores `{}` (not null), and a row written by an
+ * older pass may carry only some counters, so the stored object is merged OVER
+ * the zeroed counters — never used as-is, or `+= n` on a missing counter yields
+ * NaN (persisted as null) and the settings response fails its own schema (#3144).
+ */
+export function resolveCleanupMetrics(stored: Partial<CleanupMetrics> | null | undefined): CleanupMetrics {
+  return { ...emptyCleanupMetrics(), ...(stored ?? {}) }
+}
