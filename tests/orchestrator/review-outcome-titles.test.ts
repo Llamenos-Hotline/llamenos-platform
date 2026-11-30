@@ -223,6 +223,11 @@ const OUTCOMES: readonly (readonly [string, Facts, ReviewOutcomeToken])[] = [
   // reads as a rejection, and a partial pass is honestly NOT a pass — it
   // gets a `NO-VERDICT:` name precisely so no reader and no grep can take it
   // for one (#1564).
+  // #3226: two holds that name no defect, each with a name of its own.
+  ['(6e) a reviewer stopped before it had read the whole diff — a hold, never a rejection',
+    reviewed('incomplete', 'failure'), 'NO-VERDICT:review-incomplete'],
+  ['(6f) a reviewer read the whole diff and wrote no verdict line',
+    reviewed('verdict-missing', 'failure'), 'NO-VERDICT:verdict-missing'],
   ['(6c) a partial review that REJECTED what it managed to read',
     reviewed('partial-fail', 'failure'), 'REJECTED:partial'],
   ['(6d) a partial review that found nothing wrong in the part it read',
@@ -704,6 +709,14 @@ describe('rail: runReviewCi names the result of every return path', () => {
           partial: { verdict: 'PASS' as const, notReviewed: '', text: 'VERDICT: PASS' },
         }) },
       'fail', false],
+    // #3226: a reviewer that stopped early, or wrote no verdict token, is a HOLD
+    // with its own result — never `fail`, which must rest on a named finding.
+    ['a reviewer stopped before it had read the whole diff',
+      { secondOpinion: async () => ({ verdict: 'UNREADABLE' as const, text: 'read 50 of 96 diff parts', failureKind: 'diff-unread' as const }) },
+      'incomplete', false],
+    ['a reviewer read the whole diff and wrote no verdict line',
+      { secondOpinion: async () => ({ verdict: 'UNREADABLE' as const, text: 'a review', failureKind: 'verdict-missing' as const }) },
+      'verdict-missing', false],
     ['a reviewer threw', { secondOpinion: async () => { throw new Error('engine exploded') } }, 'unreadable', false],
     ['a cached PASS', { cacheFor: cacheOf({ verdict: 'PASS', text: 'cached pass' }) }, 'cache-pass', true],
     ['a cached FAIL', { cacheFor: cacheOf({ verdict: 'FAIL', text: 'cached fail' }) }, 'cache-fail', false],
