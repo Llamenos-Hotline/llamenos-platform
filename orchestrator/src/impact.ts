@@ -250,14 +250,14 @@ export function classifyImpact(
           : `${f} matches secret pattern ${secretHit} (never-write and high-impact)`,
       )
     }
-    // The trust-anchor class (#2556) is DECIDED in verify.ts — a refusal
-    // until a human signs off on the exact head. Described here too, so the
-    // trace, the digest and the reviewer's budget all see the same file as
-    // the gate does: one registry, no second notion of "which files are
-    // client trust".
+    // The trust-anchor class (#2556) is DESCRIBED in verify.ts — shown with
+    // the digest of its change, never a refusal (#3189: the human sign-off is
+    // asked at the release). Described here too, so the trace, the digest and
+    // the reviewer's budget all see the same file as the gate does: one
+    // registry, no second notion of "which files are client trust".
     const anchor = trustAnchorEntry(f)
     if (anchor !== undefined) {
-      reasons.push(`${f} is a trust anchor — ${anchor.anchors} (lands only with a human sign-off on its head)`)
+      reasons.push(`${f} is a trust anchor — ${anchor.anchors} (a human signs off on the cumulative change at the release, not on this PR)`)
     }
   }
   if (changedFiles.length > LARGE_DIFF_FILES) {

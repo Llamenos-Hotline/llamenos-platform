@@ -104,8 +104,19 @@ jobs:
       #
       # The local publish path is the other half and already refuses on its
       # own: scripts/release/sign-artifacts.sh and promote-release.sh both run
-      # `release-check --candidate v<version>`. This step guards the GitHub
-      # Release; those guard what operators actually ship.
+      # scripts/release/trust-check.sh --candidate v<version>. This step guards
+      # the GitHub Release; those guard what operators actually ship.
+      #
+      # WHERE it runs is the point (#3189). trust-check.sh exports the LAST
+      # release's tree, installs that tree's own dependencies from its own
+      # lockfile, and runs ITS copy of the check against this merge commit's git
+      # objects. Nothing from the merge commit runs, and nothing of it is
+      # installed, before the baseline has decided: a release that weakened the
+      # check cannot run its own weakened check. That is why there is no
+      # "Install dependencies" step before this one, and why a rail
+      # (tests/orchestrator/release-trust-gate.test.ts) fails if one is added.
+      # In the ledger's `record` mode (until M3) the check prints what changed,
+      # with both digests, and passes; in `enforce` mode it refuses.
       #
       # Positive observation: the step prints and summarises what it compared,
       # and fails if the CLI did not print its verdict line at all, so a CLI
@@ -115,16 +126,13 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
       - name: Release trust check (no tag, draft or build without it)
         env:
           MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
         run: |
           set -o pipefail
           rc=0
-          bun packages/protocol/tools/trust-snapshot-cli.ts release-check --candidate "$MERGE_SHA" 2>&1 | tee trust-release-check.log || rc=$?
+          bash scripts/release/trust-check.sh --candidate "$MERGE_SHA" --record trust-release-record.json 2>&1 | tee trust-release-check.log || rc=$?
           verdict=$(grep -E '^trust release check against ' trust-release-check.log | tail -1 || true)
           if [ -z "$verdict" ]; then
             echo "::error::the release trust check printed no verdict, so it did not evaluate anything"
@@ -135,9 +143,16 @@ jobs:
             echo ""
             echo "- candidate: \`${MERGE_SHA}\` (version \`$(node -p "require('./package.json').version")\`)"
             echo "- result: ${verdict}"
+            echo ""
+            echo "<details><summary>release record</summary>"
+            echo ""
+            echo '```json'
+            cat trust-release-record.json 2>/dev/null || echo '(no record written)'
+            echo '```'
+            echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$rc" -ne 0 ]; then
-            echo "::error::refusing to tag or build — the TLS trust snapshot changed since the last release and no sign-off in docs/security/trust-signoffs.json names it"
+            echo "::error::refusing to tag or build — the release trust check refused: the TLS trust snapshot or a release-control file changed since the last release and no sign-off in docs/security/trust-signoffs.json names it"
             exit "$rc"
           fi
 

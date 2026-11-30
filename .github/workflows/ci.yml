@@ -1816,7 +1816,13 @@ jobs:
   # It ALSO runs on a knope release PR (`release_only`, #3077), which every
   # other suite skips (#2094). packages/protocol/tools/trust-release.test.ts
   # holds the release boundary's CI half (#3069): "THIS run produces a release:
-  # its trust snapshot is unchanged, or signed off by digest". That test runs
+  # judged by the last release's own check, which passes or records". Since #3189
+  # that test runs the check through scripts/release/trust-check.sh, which
+  # exports the LAST release's tree and runs ITS copy of the CLI against this
+  # checkout's git objects, so a candidate that weakened the extractor never
+  # runs its own weakened check. (release.yml's `check` job does the same with no
+  # dependency install of the candidate at all; this job already installed the
+  # candidate's above, because the tier's other tests need it.) That test runs
   # only where isReleaseCandidate() is true, and the release PR's
   # `pull_request` run is the only run of this workflow where it is:
   # `merge_group` sets no GITHUB_HEAD_REF, and this workflow has no tag push.

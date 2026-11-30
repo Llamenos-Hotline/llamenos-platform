@@ -1,7 +1,6 @@
 import {
   SECRET_PATH_PATTERNS, TRUST_ANCHOR_APPROVERS, TRUST_ANCHOR_FILES, type Lane,
 } from './config.js'
-import type { ReviewOutcomeToken } from './ci.js'
 import { SECRET_TEMPLATE_SUFFIXES } from './fragments.js'
 import type { WorkItem } from './source.js'
 
@@ -26,9 +25,6 @@ export function renderBrief(brief: Brief): string {
   return brief.sections.map((s) => `## ${s.heading}\n\n${s.body}`).join('\n\n')
 }
 
-/** The token a held trust-anchor PR shows (#2559) — named so a worker reads it as the hold it was told about. */
-const SIGN_OFF_PENDING: ReviewOutcomeToken = 'NO-VERDICT:sign-off-pending'
-
 /**
  * The write gate's two refusals, as the worker is told them (#2556) —
  * rendered from the SAME constants `verifyMechanical` enforces
@@ -50,13 +46,14 @@ export function writeGateRules(): string {
     `(\`packages/protocol/trust.snapshot.json\`, \`bun run trust:snapshot\`), not a file: touching ApiService.kt, ` +
     `the manifest, Info.plist or project.yml is free. A change that moves the snapshot (a pin, an ATS key, a cleartext ` +
     `setting, a client built without the pinner, a widened loopback exemption) is shown in the PR and does not need a ` +
-    `signature to merge — but no client artifact is produced from it until ${TRUST_ANCHOR_APPROVERS.join(', ')} records ` +
+    `signature to merge. The release records it, and from M3 no client artifact is produced from it until ${TRUST_ANCHOR_APPROVERS.join(', ')} records ` +
     `a sign-off naming the new snapshot's digest (\`bun run trust:release-check\`). Say so in the PR description when your diff moves it.\n` +
-    `- The files that ARE the trust control are held until a human signs off on the exact head commit:\n${anchors}\n` +
-    `  If your issue genuinely needs to change one, make it, say so in the PR description, and say so in your ` +
-    `status \`notes:\` — the gate will hold the PR until that sign-off, and \`fleet/review\` reports ` +
-    `\`${SIGN_OFF_PENDING}\` meanwhile: that is the expected hold, not a defect to fix or re-run. Never change one incidentally, and never ` +
-    `post a sign-off yourself: it is the human's statement that they checked the values, and nobody else's.`
+    `- The files that ARE the trust control are reviewed once, at the release — never held on a PR:\n${anchors}\n` +
+    `  If your issue genuinely needs to change one, make it and say so in the PR description and in your status ` +
+    `\`notes:\`; \`fleet/verify\` shows the digest of your change and does not refuse it. A release is judged by the ` +
+    `LAST release's copy of these files, never the candidate's own, and from M3 it is refused until ` +
+    `${TRUST_ANCHOR_APPROVERS.join(', ')} signs off on the cumulative change (\`docs/runbooks/trust-signoff.md\`). Never change one ` +
+    `incidentally, and never post a sign-off yourself: it is the human's statement that they checked the values, and nobody else's.`
   )
 }
 

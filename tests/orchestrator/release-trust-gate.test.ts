@@ -22,8 +22,12 @@ import { parse as parseYaml } from 'yaml'
  * the exact merge commit the tag is cut from, before any other job exists.
  *
  * The local publish path (scripts/release/sign-artifacts.sh and
- * promote-release.sh) runs the same `release-check` on its own and is pinned in
+ * promote-release.sh) runs the same check on its own and is pinned in
  * its own tests; this file pins the CI half.
+ *
+ * #3189: the step runs the check FROM THE LAST RELEASE'S TREE (`trust-check.sh`),
+ * so a candidate that weakens the extractor cannot run its own weakened check.
+ * Nothing that installs or runs the merge commit's dependencies may precede it.
  */
 
 const RELEASE_YML = join(process.cwd(), '.github', 'workflows', 'release.yml')
@@ -60,7 +64,11 @@ function problems(doc: Doc): string[] {
   const gate = steps[idx]
   if (gate === undefined) return ['`check` has no "Release trust check" step']
   const run = gate.run ?? ''
-  if (!/trust-snapshot-cli\.ts\s+release-check\b/.test(run)) out.push('the step does not run the CLI `release-check`')
+  // #3189: the check runs from the LAST release's tree, through the wrapper — never the merge commit's own CLI.
+  if (!/scripts\/release\/trust-check\.sh\b/.test(run)) out.push('the step does not run scripts/release/trust-check.sh (the check from the last release\'s tree)')
+  if (/trust-snapshot-cli\.ts/.test(run)) out.push('the step runs the merge commit\'s own CLI, so the candidate judges itself')
+  const installed = steps.findIndex((s) => /\bbun install\b|\bnpm (ci|install)\b|\byarn install\b|setup-node|\bbunx?\s/.test(`${s.run ?? ''} ${s.uses ?? ''}`) && !TRUST_STEP.test(s.name ?? ''))
+  if (installed >= 0 && installed < idx) out.push(`step "${steps[installed]?.name ?? installed}" installs or runs the candidate's dependencies before the baseline has judged it`)
   if (!/--candidate\s+"\$MERGE_SHA"/.test(run)) out.push('the step does not judge the merge commit (--candidate "$MERGE_SHA")')
   if (gate.if !== undefined) out.push(`the step is conditional (if: ${gate.if}) — a skip is the default state of a conditional step`)
   if (gate['continue-on-error'] !== undefined && gate['continue-on-error'] !== false) out.push('the step has continue-on-error')
@@ -96,6 +104,14 @@ describe('rail: the release trust gate runs before a tag, a draft or a build exi
     expect(problems(load())).toEqual([])
   })
 
+  it('MUTATION: installing the candidate\'s dependencies before the baseline has judged it is caught', () => {
+    const doc = load()
+    const steps = doc.jobs['check']!.steps!
+    const at = steps.findIndex((s) => TRUST_STEP.test(s.name ?? ''))
+    steps.splice(at, 0, { name: 'Install dependencies', run: 'bun install --frozen-lockfile' })
+    expect(problems(doc).join()).toMatch(/installs or runs the candidate's dependencies before the baseline/)
+  })
+
   it('MUTATION: deleting the step is caught', () => {
     const doc = load()
     doc.jobs['check']!.steps = doc.jobs['check']!.steps!.filter((s) => !TRUST_STEP.test(s.name ?? ''))
@@ -111,7 +127,8 @@ describe('rail: the release trust gate runs before a tag, a draft or a build exi
     expect(mutate((s) => { s.if = "github.event_name == 'never'" }).join()).toMatch(/conditional/)
     expect(mutate((s) => { s['continue-on-error'] = true }).join()).toMatch(/continue-on-error/)
     expect(mutate((s) => { s.run = (s.run ?? '').replace('--candidate "$MERGE_SHA"', '') }).join()).toMatch(/merge commit/)
-    expect(mutate((s) => { s.run = (s.run ?? '').replace(/release-check/g, 'check') }).join()).toMatch(/release-check/)
+    expect(mutate((s) => { s.run = (s.run ?? '').replace(/trust-check\.sh/g, 'trust-snapshot-cli.ts release-check') }).join()).toMatch(/trust-check\.sh/)
+    expect(mutate((s) => { s.run = `bun packages/protocol/tools/trust-snapshot-cli.ts release-check\n${s.run ?? ''}` }).join()).toMatch(/candidate judges itself/)
   })
 
   it('MUTATION: a job that can run without `check`, or after it fails, is caught', () => {

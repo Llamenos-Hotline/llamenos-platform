@@ -1334,13 +1334,15 @@ export { PIN_RE }
 /**
  * The humans whose recorded sign-off lets a changed trust snapshot ship in a
  * client artifact. Mirrors `TRUST_ANCHOR_APPROVERS` in `orchestrator/src/config.ts`
- * — `tests/orchestrator/trust-snapshot-gate.test.ts` fails if the two drift.
+ * — `packages/protocol/tools/trust-snapshot.test.ts` fails if the two drift.
  */
 export const TRUST_SIGNOFF_APPROVERS: readonly string[] = ['rhonda-rodododo']
 
 export interface TrustSignoff {
-  /** `snapshotDigest` of the snapshot the human checked. */
-  digest: string
+  /** `snapshotDigest` of the snapshot the human checked. Absent on an entry that signs only the release-control files. */
+  digest?: string
+  /** `controlDelta(...).digest`: the cumulative change to the release-control files the human read (#3189). */
+  anchorsSha256?: string
   signedBy: string
   /** ISO date the sign-off was recorded. */
   signedAt: string
@@ -1348,8 +1350,39 @@ export interface TrustSignoff {
   note?: string
 }
 
+/**
+ * Whether a release the check cannot clear is REFUSED or only RECORDED (#3189).
+ *
+ * - `record` (until M3, the first release that carries live data): the check prints what changed and the
+ *   digests, the release record carries them, and the check exits 0. Nothing waits on a human.
+ * - `enforce` (from M3): a release is refused until the ledger names a sign-off covering the cumulative
+ *   change since the last signed release.
+ *
+ * Read from the BASELINE's ledger and the candidate's, and the stricter wins (`resolveMode`), so a candidate
+ * cannot loosen the check that judges it.
+ */
+export type EnforcementMode = 'record' | 'enforce'
+
+/**
+ * Where the first enforcing release takes its baseline from. In `record` mode a control-file change can ship
+ * unreviewed, so the baseline tool that will judge the first `enforce` release cannot be taken on trust: a
+ * human signs the control-file change from a point they reviewed (`reviewed`, any git revision) to `tag`,
+ * the release whose tree supplies that tool (#3189).
+ */
+export interface EnforcementBaseline {
+  tag: string
+  reviewed: string
+}
+
+export interface TrustLedger {
+  signoffs: TrustSignoff[]
+  /** Absent means `record`. */
+  enforcement: EnforcementMode
+  enforcementBaseline?: EnforcementBaseline
+}
+
 export interface ReleaseVerdict {
-  /** True when the artifact may be produced. */
+  /** True when the artifact may be produced. In `record` mode that is always true. */
   ok: boolean
   /** True when the candidate's snapshot differs from the last released one. */
   changed: boolean
@@ -1358,62 +1391,256 @@ export interface ReleaseVerdict {
   diff: string[]
   /** One plain sentence: what was decided and why. */
   reason: string
+  mode: EnforcementMode
+  /** `anchors-sha256` of the cumulative release-control change (`controlDelta`). */
+  controlDigest: string
+  /** True when a release-control file differs from the baseline's. */
+  controlChanged: boolean
+  /** The release-control files that differ, one `~ path` line each. */
+  controlDiff: string[]
+  /** What an `enforce` check would still be waiting for, whatever the mode. Empty when nothing is. */
+  missing: string[]
+  /** True when `missing` is not empty and `mode` is `record`, so the check passed without it. */
+  recordedOnly: boolean
 }
 
-/** The sign-off entries in a ledger document; throws on a malformed one — a
- *  ledger the gate cannot read is not "no sign-offs", it is a refusal. */
-export function readSignoffs(doc: unknown): TrustSignoff[] {
-  const list = (doc as { signoffs?: unknown } | null)?.signoffs
+const HEX64 = /^[0-9a-f]{64}$/
+
+/** The ledger document; throws on a malformed one — a ledger the gate cannot read is not "no sign-offs",
+ *  it is a refusal. Rejects an `enforcement` value other than `record` or `enforce` and any unknown key. */
+export function readLedger(doc: unknown): TrustLedger {
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) throw new TrustExtractionError(`${SIGNOFF_LEDGER_PATH} is not a JSON object`)
+  const d = doc as Record<string, unknown>
+  for (const k of Object.keys(d)) {
+    if (k !== 'signoffs' && k !== 'enforcement' && k !== 'enforcementBaseline') throw new TrustExtractionError(`${SIGNOFF_LEDGER_PATH} has an unknown key "${k}"`)
+  }
+  const list = d['signoffs']
   if (!Array.isArray(list)) throw new TrustExtractionError(`${SIGNOFF_LEDGER_PATH} has no "signoffs" array`)
-  return list.map((e, i) => {
+  const signoffs = list.map((e, i) => {
     const x = e as Partial<TrustSignoff> | null
-    if (
-      x === null || typeof x !== 'object' || typeof x.digest !== 'string' || !/^[0-9a-f]{64}$/.test(x.digest) ||
-      typeof x.signedBy !== 'string' || typeof x.signedAt !== 'string' || Number.isNaN(Date.parse(x.signedAt))
-    ) {
-      throw new TrustExtractionError(`${SIGNOFF_LEDGER_PATH} entry ${i} is malformed (needs a 64-hex digest, signedBy and an ISO signedAt)`)
+    const malformed = (): never => {
+      throw new TrustExtractionError(
+        `${SIGNOFF_LEDGER_PATH} entry ${i} is malformed (needs a 64-hex digest and/or anchorsSha256, signedBy and an ISO signedAt)`,
+      )
     }
+    if (x === null || typeof x !== 'object') return malformed()
+    const named = (v: unknown): boolean => v !== undefined
+    if (!named(x.digest) && !named(x.anchorsSha256)) return malformed()
+    if (named(x.digest) && (typeof x.digest !== 'string' || !HEX64.test(x.digest))) return malformed()
+    if (named(x.anchorsSha256) && (typeof x.anchorsSha256 !== 'string' || !HEX64.test(x.anchorsSha256))) return malformed()
+    if (typeof x.signedBy !== 'string' || typeof x.signedAt !== 'string' || Number.isNaN(Date.parse(x.signedAt))) return malformed()
     return x as TrustSignoff
   })
+  const mode = Object.hasOwn(d, 'enforcement') ? d['enforcement'] : 'record'
+  if (mode !== 'record' && mode !== 'enforce') {
+    throw new TrustExtractionError(`${SIGNOFF_LEDGER_PATH} "enforcement" must be "record" or "enforce", not ${JSON.stringify(mode)}`)
+  }
+  const eb = Object.hasOwn(d, 'enforcementBaseline') ? d['enforcementBaseline'] : undefined
+  let enforcementBaseline: EnforcementBaseline | undefined
+  if (eb !== undefined) {
+    const b = eb as Partial<EnforcementBaseline> | null
+    if (b === null || typeof b !== 'object' || typeof b.tag !== 'string' || b.tag === '' || typeof b.reviewed !== 'string' || b.reviewed === '' || Object.keys(b).length !== 2) {
+      throw new TrustExtractionError(`${SIGNOFF_LEDGER_PATH} "enforcementBaseline" must be { "tag": <release tag>, "reviewed": <git revision> }`)
+    }
+    enforcementBaseline = { tag: b.tag, reviewed: b.reviewed }
+  }
+  return { signoffs, enforcement: mode, ...(enforcementBaseline === undefined ? {} : { enforcementBaseline }) }
+}
+
+/** The sign-off entries in a ledger document (`readLedger`). */
+export function readSignoffs(doc: unknown): TrustSignoff[] {
+  return readLedger(doc).signoffs
+}
+
+/** A ledger file's text as a `TrustLedger`; a tree with no ledger has none, and that is `record` with no sign-offs. */
+export function ledgerOf(tree: TreeReader | undefined): TrustLedger {
+  const text = tree?.read(SIGNOFF_LEDGER_PATH)
+  return readLedger(text === undefined ? { signoffs: [] } : JSON.parse(text))
+}
+
+/** The mode a release is judged in: `enforce` if the baseline's ledger OR the candidate's says so. A candidate
+ *  can therefore tighten its own check and never loosen it: flipping `enforce` back to `record` is judged by
+ *  the baseline, which still enforces (and which sees the ledger, a release-control file, change). */
+export function resolveMode(baseline: TrustLedger, candidate: TrustLedger): EnforcementMode {
+  return baseline.enforcement === 'enforce' || candidate.enforcement === 'enforce' ? 'enforce' : 'record'
+}
+
+// ---------------------------------------------------------------------------
+// The release-control files (#3189)
+// ---------------------------------------------------------------------------
+
+/**
+ * The files that ARE the release check: the ledger, the extractor, its CLI and its two tests, and the release
+ * scripts that call the check. A change to one is invisible to the snapshot it governs, and a release that
+ * carries one is judged by the candidate's own tool unless the check runs from the baseline's tree
+ * (`scripts/release/trust-check.sh`). Mirrors `TRUST_ANCHOR_FILES` in `orchestrator/src/config.ts`
+ * — `packages/protocol/tools/trust-snapshot.test.ts` fails if the two drift.
+ */
+export const RELEASE_CONTROL_FILES: readonly string[] = [
+  SIGNOFF_LEDGER_PATH,
+  'packages/protocol/tools/trust-snapshot.ts',
+  'packages/protocol/tools/trust-snapshot-cli.ts',
+  'packages/protocol/tools/trust-release.test.ts',
+  'packages/protocol/tools/trust-snapshot.test.ts',
+]
+
+/** Directories whose every file is a release-control file: the scripts that call the check. */
+export const RELEASE_CONTROL_PREFIXES: readonly string[] = ['scripts/release/']
+
+/** Bumped only if the serialisation below changes. The same value and shape as the per-PR digest in
+ *  `orchestrator/src/write-gate.ts` (#3155), so one reads the other's output. */
+const CONTROL_DIGEST_VERSION = 'llamenos/trust-anchor-digest/v1'
+
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
+
+/** Key-sorted JSON of one ledger entry, so two spellings of the same entry compare equal. */
+const canonEntry = (e: TrustSignoff): string => JSON.stringify(sortKeys(e))
+
+/**
+ * What the ledger contributes to the control digest: its mode and baseline attestation, and any sign-off
+ * REMOVED or altered relative to the baseline. An APPENDED sign-off is what the ledger is for, and it cannot
+ * be part of the digest it is recorded under (the digest would have to contain itself), so appends are
+ * invisible here and removals are not.
+ */
+function ledgerView(text: string | undefined, other: string | undefined, side: 'base' | 'head'): string | null {
+  if (text === undefined) return null
+  const own = readLedger(JSON.parse(text))
+  let removed: string[] = []
+  if (side === 'head' && other !== undefined) {
+    const present = new Set(own.signoffs.map(canonEntry))
+    removed = readLedger(JSON.parse(other)).signoffs.map(canonEntry).filter((e) => !present.has(e)).sort()
+  }
+  return JSON.stringify({ enforcement: own.enforcement, enforcementBaseline: own.enforcementBaseline ?? null, removed })
+}
+
+export interface ControlDelta {
+  /** `anchors-sha256`: SHA-256 over every changed release-control file's path and its hash at each end. */
+  digest: string
+  changed: boolean
+  /** One `~ path (base12 → head12)` line per changed file; `—` where the file does not exist. */
+  files: string[]
 }
 
 /**
- * May a client artifact be produced from `candidate`, given the snapshot of
- * the last release and the recorded sign-offs?
+ * The cumulative change to the release-control files from `base` to `head` (#3189), as the digest a release
+ * sign-off names. `base` is the last signed release's tree, or `undefined` for a first release (every file is
+ * then new). Same canonical form as the per-PR digest (`trustAnchorDigest`, #3155): each CHANGED file's path
+ * and the SHA-256 of its bytes at both ends (`null` where absent), sorted by path, versioned, hashed.
+ */
+export function controlDelta(base: TreeReader | undefined, head: TreeReader): ControlDelta {
+  const paths = new Set<string>(RELEASE_CONTROL_FILES)
+  for (const t of [base, head]) if (t !== undefined) for (const p of t.list(RELEASE_CONTROL_PREFIXES)) paths.add(p)
+  const entries: { path: string; base: string | null; head: string | null }[] = []
+  for (const path of [...paths].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const a = base?.read(path)
+    const b = head.read(path)
+    const [ha, hb] = path === SIGNOFF_LEDGER_PATH
+      ? [ledgerView(a, undefined, 'base'), ledgerView(b, a, 'head')]
+      : [a ?? null, b ?? null]
+    const [sa, sb] = [ha === null ? null : sha256(ha), hb === null ? null : sha256(hb)]
+    if (sa !== sb) entries.push({ path, base: sa, head: sb })
+  }
+  const short = (h: string | null): string => (h === null ? '—' : h.slice(0, 12))
+  return {
+    digest: sha256(JSON.stringify({ v: CONTROL_DIGEST_VERSION, files: entries })),
+    changed: entries.length > 0,
+    files: entries.map((e) => `~ ${e.path} (${short(e.base)} → ${short(e.head)})`),
+  }
+}
+
+/**
+ * May a client artifact be produced from `candidate`, given the snapshot of the last release, the cumulative
+ * release-control change and the recorded sign-offs?
  *
- * - snapshot unchanged → yes, no sign-off asked for;
- * - changed → only when an approver has recorded a sign-off naming THIS
- *   candidate's digest. A sign-off for an earlier snapshot names a different
- *   digest, so it does not carry over to a later change.
+ * Three things can be demanded, each by a sign-off naming ITS digest:
+ * - the trust snapshot changed → an approver's entry with `digest` = the candidate's snapshot digest (a
+ *   sign-off for an earlier snapshot names a different digest, so it does not carry over);
+ * - a release-control file changed → an entry with `anchorsSha256` = `control.digest`;
+ * - `attestation` (the first enforcing release) → an entry with `anchorsSha256` = the attested digest.
+ *
+ * In `record` mode a demand nothing meets is REPORTED (`missing`, `recordedOnly`) and the verdict is still ok.
+ * `mode` defaults to `enforce`: this function is the strict form, and the caller chooses to loosen it.
  */
 export function releaseVerdict(input: {
   baseline: TrustSnapshot | undefined
   candidate: TrustSnapshot
   signoffs: readonly TrustSignoff[]
   approvers?: readonly string[]
+  mode?: EnforcementMode
+  control?: ControlDelta
+  /** The first `enforce` release: the control-file digest from a reviewed point to the baseline tag. */
+  attestation?: { digest: string; tag: string; reviewed: string; problems: readonly string[] }
+  /** Something no sign-off can clear (e.g. enforcing with no baseline tool to run). */
+  unverifiable?: string
 }): ReleaseVerdict {
   const approvers = input.approvers ?? TRUST_SIGNOFF_APPROVERS
+  const mode = input.mode ?? 'enforce'
   const digest = snapshotDigest(input.candidate)
   const baselineDigest = input.baseline === undefined ? undefined : snapshotDigest(input.baseline)
   const diff = input.baseline === undefined ? ['(no previous release to compare against: every value is new)'] : diffSnapshots(input.baseline, input.candidate)
   const changed = baselineDigest !== digest
+  const control = input.control ?? { digest: controlDelta(undefined, { list: () => [], read: () => undefined }).digest, changed: false, files: [] }
+  const signedBy = (field: 'digest' | 'anchorsSha256', value: string): TrustSignoff | undefined =>
+    input.signoffs.find((s) => s[field] === value && approvers.includes(s.signedBy))
+  const who = approvers.join(' or ')
+
+  const missing: string[] = []
+  const said: string[] = []
   if (!changed) {
-    return { ok: true, changed, digest, baselineDigest, diff, reason: `the trust snapshot (${digest.slice(0, 12)}) is unchanged since the last release` }
+    said.push(`the trust snapshot (${digest.slice(0, 12)}) is unchanged since the last release`)
+  } else {
+    const signed = signedBy('digest', digest)
+    if (signed !== undefined) {
+      said.push(`the changed trust snapshot ${digest} is signed off by ${signed.signedBy} (${signed.signedAt})`)
+    } else {
+      const why =
+        `the trust snapshot changed since the last release and no sign-off names its digest ${digest}. A wrong trust value disconnects ` +
+        `every installed client and only an app-store release undoes it, so ${who} must record a sign-off ` +
+        `(bun run trust:signoff) in ${SIGNOFF_LEDGER_PATH} after checking the changes above`
+      missing.push(why)
+      said.push(why)
+    }
   }
-  const signed = input.signoffs.find((s) => s.digest === digest && approvers.includes(s.signedBy))
-  if (signed !== undefined) {
-    return { ok: true, changed, digest, baselineDigest, diff, reason: `the changed trust snapshot ${digest} is signed off by ${signed.signedBy} (${signed.signedAt})` }
+  if (control.changed) {
+    const signed = signedBy('anchorsSha256', control.digest)
+    if (signed !== undefined) {
+      said.push(`the release-control change anchors-sha256:${control.digest} is signed off by ${signed.signedBy} (${signed.signedAt})`)
+    } else {
+      const why =
+        `${control.files.length} release-control file(s) changed since the last release and no sign-off names anchors-sha256:${control.digest}. ` +
+        `They are the code that judges every release, so ${who} must read the change and record a sign-off ` +
+        `(bun run trust:signoff ${control.digest} --from <the last release's tag>) in ${SIGNOFF_LEDGER_PATH}`
+      missing.push(why)
+      said.push(why)
+    }
   }
+  if (input.attestation !== undefined) {
+    const a = input.attestation
+    const signed = a.problems.length === 0 ? signedBy('anchorsSha256', a.digest) : undefined
+    if (signed !== undefined) {
+      said.push(`the enforcement baseline ${a.tag} (reviewed from ${a.reviewed}) is attested by ${signed.signedBy} (${signed.signedAt})`)
+    } else {
+      const why = a.problems.length > 0
+        ? `the enforcement baseline attestation cannot be checked: ${a.problems.join('; ')}`
+        : `the first enforcing release needs a baseline attestation: no sign-off names anchors-sha256:${a.digest}, the release-control change from ${a.reviewed} to ${a.tag}. ` +
+          `${who} must record it (bun run trust:signoff ${a.digest} --from ${a.reviewed} --to ${a.tag})`
+      missing.push(why)
+      said.push(why)
+    }
+  }
+  if (input.unverifiable !== undefined) {
+    missing.push(input.unverifiable)
+    said.push(input.unverifiable)
+  }
+  const recordedOnly = mode === 'record' && missing.length > 0
+  const ok = missing.length === 0 || mode === 'record'
+  const reason = recordedOnly
+    ? `RECORDED, not enforced (the ledger's enforcement is "record" until M3) — ${said.join('; ')}`
+    : said.join('; ')
   return {
-    ok: false,
-    changed,
-    digest,
-    baselineDigest,
-    diff,
-    reason:
-      `the trust snapshot changed since the last release and no sign-off names its digest ${digest}. A wrong trust value disconnects ` +
-      `every installed client and only an app-store release undoes it, so ${approvers.join(' or ')} must record a sign-off ` +
-      `(bun run trust:signoff) in ${SIGNOFF_LEDGER_PATH} after checking the changes above`,
+    ok, changed, digest, baselineDigest, diff, reason, mode,
+    controlDigest: control.digest, controlChanged: control.changed, controlDiff: control.files,
+    missing, recordedOnly,
   }
 }
 

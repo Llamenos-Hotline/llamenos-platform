@@ -11,6 +11,10 @@ set -euo pipefail
 
 RELEASE_WORK="${1:?Usage: sign-artifacts.sh <work-dir> <minisign-key-path>}"
 MINISIGN_KEY="${2:?Usage: sign-artifacts.sh <work-dir> <minisign-key-path>}"
+# Both may be given relative to the caller's directory; this script cd's into the work dir before signing,
+# so resolve them now or every later use of either names the wrong place.
+[[ "${RELEASE_WORK}" = /* ]] || RELEASE_WORK="${PWD}/${RELEASE_WORK}"
+[[ "${MINISIGN_KEY}" = /* ]] || MINISIGN_KEY="${PWD}/${MINISIGN_KEY}"
 
 if ! command -v minisign &>/dev/null; then
   echo "FATAL: minisign not installed."
@@ -26,15 +30,25 @@ fi
 # Extract version from directory name
 VERSION=$(basename "${RELEASE_WORK}" | sed 's/llamenos-release-v//')
 
-# A changed TLS trust snapshot (pins, ATS, cleartext policy, an unpinned client, a widened loopback
-# exemption) must not be signed into a release without a recorded sign-off naming its digest (#3069).
-# CI never publishes, so THIS is the release boundary: the check reads the release tag, not the
-# working tree, so what is checked is what was built. Fetch tags first: git fetch --tags
+# The release trust check (#3069, #3189). CI never publishes, so THIS is the release boundary. It judges the
+# release TAG, not the working tree, so what is checked is what was built — and it is judged by the LAST
+# release's tool (trust-check.sh runs the baseline's own tree), never by the candidate's: a candidate that
+# weakened the check would otherwise run its own weakened check. In `record` mode (the ledger's default, until
+# M3) it records what changed and passes; in `enforce` mode it refuses a changed TLS trust snapshot or a
+# changed release-control file that no sign-off names. The record it writes is signed with the artifacts and
+# attached to the release. Fetch tags first: git fetch --tags
 SCRIPT_DIR_TRUST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-bun "${SCRIPT_DIR_TRUST}/../../packages/protocol/tools/trust-snapshot-cli.ts" release-check --candidate "v${VERSION}" || {
-  echo "FATAL: refusing to sign — the TLS trust snapshot changed since the last release and no sign-off names it."
+TRUST_RECORD="${RELEASE_WORK}/trust-release-record.json"
+bash "${SCRIPT_DIR_TRUST}/trust-check.sh" --candidate "v${VERSION}" --record "${TRUST_RECORD}" || {
+  echo "FATAL: refusing to sign — the release trust check refused: the TLS trust snapshot or a release-control file changed since the last release and no sign-off names it."
   exit 3
 }
+# The record is the one artefact that shows, in record mode, what changed since the last release — it is
+# signed with the artifacts below. A check that passed without writing it is a broken check, not a release.
+if [ ! -f "${TRUST_RECORD}" ]; then
+  echo "FATAL: refusing to sign — the release trust check passed but wrote no release record at ${TRUST_RECORD}."
+  exit 3
+fi
 
 echo "=== Signing artifacts for v${VERSION} ==="
 echo "  Key: ${MINISIGN_KEY}"
@@ -44,7 +58,7 @@ echo ""
 cd "${RELEASE_WORK}"
 
 SIGNED=0
-for artifact in *.app.tar.gz *.AppImage *.nsis.zip *.deb *.flatpak *.dmg CHECKSUMS.txt; do
+for artifact in *.app.tar.gz *.AppImage *.nsis.zip *.deb *.flatpak *.dmg CHECKSUMS.txt trust-release-record.json; do
   [ -f "$artifact" ] || continue
   # Skip CI-generated Tauri updater .sig files (they're base64 Ed25519, not minisign)
   echo "Signing: ${artifact}"

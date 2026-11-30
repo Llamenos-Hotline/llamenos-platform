@@ -484,14 +484,23 @@ export interface TrustAnchorFile {
  * whose snapshot differs from the last one's is refused without a recorded
  * sign-off naming its digest (`bun run trust:release-check`).
  *
- * What stays a held file is the control itself. A change that weakens the
- * extractor, the release check, the tests that break them on purpose, or that
- * writes the sign-off ledger is not visible in any snapshot — the thing that
- * would show it is the thing that changed — so a human signs off on the exact
- * change: a digest of those files' content (`trustAnchorDigest`, #3155).
- * Each of these is anchor-only: nothing else lives
- * in them to make the signature routine. `guards.test.ts` pins that every
- * entry is a tracked file CODEOWNERS owns.
+ * What stays named is the control itself. A change that weakens the extractor,
+ * the release check, the tests that break them on purpose, or that writes the
+ * sign-off ledger is not visible in any snapshot — the thing that would show
+ * it is the thing that changed. It is no longer HELD per PR (#3189): the
+ * release check runs from the LAST release's tree, so a candidate that
+ * weakens these files never runs its own weakened check, and the baseline's
+ * tool demands a sign-off naming the digest of the cumulative change to these
+ * files (plus `scripts/release/**`, which calls the check) — `anchors-sha256`
+ * (`trustAnchorDigest`, #3155, computed from the baseline to the candidate by
+ * `controlDelta` in trust-snapshot.ts; a test pins the two together). Until M3
+ * (`"enforcement": "record"` in the ledger) the release only RECORDS that
+ * change and passes; from M3 it refuses. Per PR these files are shown with
+ * that digest and never refused.
+ * Each of these is anchor-only: nothing else lives in them to make a
+ * signature routine. `guards.test.ts` pins that every entry is a tracked file
+ * CODEOWNERS owns, and `trust-snapshot.test.ts` that `RELEASE_CONTROL_FILES`
+ * (packages/protocol/tools/trust-snapshot.ts) lists exactly these paths.
  */
 export const TRUST_ANCHOR_FILES: readonly TrustAnchorFile[] = [
   {
@@ -522,22 +531,17 @@ export const TRUST_ANCHOR_FILES: readonly TrustAnchorFile[] = [
 ]
 
 /**
- * The humans whose sign-off on the exact change under judgement lets a
- * trust-anchor change land — a `TRUST_ANCHOR_SIGN_OFF` line (write-gate.ts)
- * naming the content digest of the touched anchor files (`trustAnchorDigest`,
- * #3155) in a PR comment, or an APPROVED review of the head commit when they
- * did not open the PR (`trustAnchorApprovers`). The operator's own
- * login — the same account `CODEOWNERS` names and
- * `RELEASE_REVIEW_REQUEST_LOGIN` (ci.ts) means. That account opens every PR
- * here, and GitHub never records an author's approval, which is why the
- * comment form exists.
+ * The codeowner's login — the account `CODEOWNERS` names and
+ * `RELEASE_REVIEW_REQUEST_LOGIN` (ci.ts) means, and the one `assert-identity`
+ * refuses to open a fleet PR as (identity.ts). No longer read by the per-PR
+ * gate (#3189: a trust-anchor change is not held on a PR). It mirrors
+ * `TRUST_SIGNOFF_APPROVERS` in packages/protocol/tools/trust-snapshot.ts, the
+ * list whose ledger entry lets a release ship — `trust-snapshot.test.ts` fails
+ * if the two drift.
  *
- * Never a fleet identity: `llamenos-auto` reviews AS the fleet, and an
- * approval it could give would be the fleet clearing its own trust change.
- * `tests/orchestrator/write-gate-properties.test.ts` pins that, and the
- * standing rail that the fleet never posts a review (guards.test.ts: no
- * approving flag appears anywhere under `orchestrator/`) is what keeps this
- * list meaningful.
+ * Never a fleet identity: `llamenos-auto` reviews AS the fleet, and a sign-off
+ * it could give would be the fleet clearing its own trust change.
+ * `tests/orchestrator/write-gate-properties.test.ts` pins that.
  */
 export const TRUST_ANCHOR_APPROVERS: readonly string[] = ['rhonda-rodododo']
 

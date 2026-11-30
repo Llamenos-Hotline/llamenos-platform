@@ -25,7 +25,7 @@ import { dirname, join, resolve } from 'node:path'
 import { parseDocument, stringify } from 'yaml'
 import {
   SIGNOFF_LEDGER_PATH, SNAPSHOT_PATH, TrustExtractionError, diffSnapshots, extractTrustSnapshot, fsReader, functionBodies, gitReader,
-  parsePlist, parseXml, readSignoffs, releaseVerdict, serializeSnapshot, snapshotDigest, stripComments, stripRustTests,
+  controlDelta, parsePlist, parseXml, readSignoffs, releaseVerdict, RELEASE_CONTROL_FILES, resolveMode, readLedger, serializeSnapshot, snapshotDigest, stripComments, stripRustTests,
   type TreeReader, type TrustSnapshot,
 } from './trust-snapshot'
 
@@ -792,6 +792,90 @@ describe('the release boundary', () => {
     const { TRUST_ANCHOR_APPROVERS } = await import('../../../orchestrator/src/config.js')
     const { TRUST_SIGNOFF_APPROVERS } = await import('./trust-snapshot')
     expect([...TRUST_SIGNOFF_APPROVERS]).toEqual([...TRUST_ANCHOR_APPROVERS])
+  })
+  test('the release-control files are the orchestrator\'s trust anchors, plus the release scripts', async () => {
+    const { TRUST_ANCHOR_FILES } = await import('../../../orchestrator/src/config.js')
+    expect([...RELEASE_CONTROL_FILES].sort()).toEqual(TRUST_ANCHOR_FILES.map((f) => f.path).sort())
+  })
+
+  describe('modes and the release-control digest (#3189)', () => {
+    const memTree = (files: Record<string, string>): TreeReader => ({
+      list: (prefixes) => Object.keys(files).filter((f) => prefixes.some((p) => f.startsWith(p))).sort(),
+      read: (path) => files[path],
+    })
+    const controlFiles = (extra: Record<string, string> = {}): Record<string, string> => ({
+      ...Object.fromEntries(RELEASE_CONTROL_FILES.map((f) => [f, f === SIGNOFF_LEDGER_PATH ? '{"signoffs":[]}' : `// ${f}\n`])),
+      'scripts/release/sign-artifacts.sh': '#!/bin/sh\n',
+      ...extra,
+    })
+
+    test('no change between two trees: unchanged, whatever the mode', () => {
+      const t = controlFiles()
+      const d = controlDelta(memTree(t), memTree(t))
+      expect(d.changed).toBe(false)
+      expect(d.files).toEqual([])
+      const v = releaseVerdict({ baseline, candidate: baseline, signoffs: [], mode: 'enforce', control: d })
+      expect(v.ok).toBe(true)
+    })
+    test('an edit to any release-control file, or to a release script, changes the digest; an unrelated file does not', () => {
+      const base = controlFiles()
+      const digest = controlDelta(memTree(base), memTree(base)).digest
+      for (const f of [...RELEASE_CONTROL_FILES.filter((x) => x !== SIGNOFF_LEDGER_PATH), 'scripts/release/sign-artifacts.sh']) {
+        const d = controlDelta(memTree(base), memTree({ ...base, [f]: `${base[f]}// weakened\n` }))
+        expect(d.changed, f).toBe(true)
+        expect(d.digest, f).not.toBe(digest)
+        expect(d.files.join('\n')).toContain(f)
+      }
+      // a NEW release script joins the set; an unrelated file never does
+      expect(controlDelta(memTree(base), memTree({ ...base, 'scripts/release/new.sh': 'x' })).changed).toBe(true)
+      expect(controlDelta(memTree(base), memTree({ ...base, 'apps/ios/Sources/Other.swift': 'x' })).changed).toBe(false)
+    })
+    test('the ledger contributes its mode and any REMOVED sign-off, never an appended one', () => {
+      const entry = { digest: 'a'.repeat(64), signedBy: 'rhonda-rodododo', signedAt: '2026-11-28T00:00:00Z' }
+      const ledger = (doc: unknown): Record<string, string> => controlFiles({ [SIGNOFF_LEDGER_PATH]: JSON.stringify(doc) })
+      const before = memTree(ledger({ enforcement: 'enforce', signoffs: [entry] }))
+      // appended: invisible (a sign-off cannot be part of the digest it is recorded under)
+      expect(controlDelta(before, memTree(ledger({ enforcement: 'enforce', signoffs: [entry, { ...entry, digest: 'b'.repeat(64) }] }))).changed).toBe(false)
+      // removed, altered, or the mode flipped: visible
+      expect(controlDelta(before, memTree(ledger({ enforcement: 'enforce', signoffs: [] }))).changed).toBe(true)
+      expect(controlDelta(before, memTree(ledger({ enforcement: 'enforce', signoffs: [{ ...entry, signedBy: 'someone' }] }))).changed).toBe(true)
+      expect(controlDelta(before, memTree(ledger({ enforcement: 'record', signoffs: [entry] }))).changed).toBe(true)
+    })
+    test('the digest is the per-PR trust-anchor digest (#3155), computed from the baseline to the candidate', async () => {
+      const { trustAnchorDigest } = await import('../../../orchestrator/src/write-gate.js')
+      const base = controlFiles()
+      const head = { ...base, 'packages/protocol/tools/trust-snapshot.ts': '// weakened\n', 'scripts/release/promote-release.sh': 'new\n' }
+      const mine = controlDelta(memTree(base), memTree(head)).digest
+      const theirs = trustAnchorDigest([
+        { path: 'packages/protocol/tools/trust-snapshot.ts', base: base['packages/protocol/tools/trust-snapshot.ts'] as string, head: '// weakened\n' },
+        { path: 'scripts/release/promote-release.sh', base: null, head: 'new\n' },
+      ])
+      expect(mine).toBe(theirs)
+    })
+    test('record mode reports what enforce would refuse, and passes; enforce refuses; the default is strict', () => {
+      const base = controlFiles()
+      const control = controlDelta(memTree(base), memTree({ ...base, 'packages/protocol/tools/trust-snapshot.ts': '// weakened\n' }))
+      const rec = releaseVerdict({ baseline, candidate: widened, signoffs: [], mode: 'record', control })
+      expect(rec.ok).toBe(true)
+      expect(rec.recordedOnly).toBe(true)
+      expect(rec.missing).toHaveLength(2)
+      expect(rec.reason).toContain(snapshotDigest(widened))
+      expect(rec.reason).toContain(`anchors-sha256:${control.digest}`)
+      expect(rec.controlDigest).toBe(control.digest)
+      const enf = releaseVerdict({ baseline, candidate: widened, signoffs: [entry(widened)], mode: 'enforce', control })
+      expect(enf.ok).toBe(false) // the snapshot is signed, the control change is not
+      expect(enf.missing).toHaveLength(1)
+      const both = releaseVerdict({ baseline, candidate: widened, signoffs: [entry(widened), { anchorsSha256: control.digest, signedBy, signedAt: '2026-11-29T00:00:00Z' }], mode: 'enforce', control })
+      expect(both.ok).toBe(true)
+      expect(releaseVerdict({ baseline, candidate: widened, signoffs: [], control }).ok).toBe(false)
+    })
+    test('the stricter mode of the baseline and the candidate wins, so a candidate cannot loosen the check', () => {
+      const rec = readLedger({ signoffs: [] })
+      const enf = readLedger({ enforcement: 'enforce', signoffs: [] })
+      expect(resolveMode(rec, rec)).toBe('record')
+      expect(resolveMode(enf, rec)).toBe('enforce')
+      expect(resolveMode(rec, enf)).toBe('enforce')
+    })
   })
 })
 
