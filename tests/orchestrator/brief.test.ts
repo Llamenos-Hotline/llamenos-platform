@@ -34,6 +34,16 @@ describe('buildBrief', () => {
   it('states the branch the worker must use', () => {
     expect(renderBrief(buildBrief(item, lane, 'auto/backend-x'))).toContain('auto/backend-x')
   })
+  // #3219 — `Closes` stays required (issues used to be left open after the fix
+  // shipped), but a worker that delivered less than the issue spans needs a
+  // correct thing to do: take the rest, or declare it under `Part of`.
+  it('keeps Closes required and names the Part of escape with its declared remainder', () => {
+    const b = renderBrief(buildBrief(item, lane, 'auto/backend-x'))
+    expect(b).toContain('MUST contain the line `Closes #42`')
+    expect(b).toContain('Part of #42')
+    expect(b).toContain('Remainder: <what is left> #<M>')
+    expect(b).toMatch(/take them/i)
+  })
   it('forbids merging, deploying and sending', () => {
     const b = renderBrief(buildBrief(item, lane, 'auto/backend-x')).toLowerCase()
     expect(b).toMatch(/never merge/); expect(b).toMatch(/never deploy/)

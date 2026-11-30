@@ -153,6 +153,39 @@ describe('fleet/verify in CI', () => {
     expect(v.summary).toContain('touched never-write paths')
   })
 
+  // #3219: a `Closes #N` that the PR's own trees do not cover is refused here,
+  // after the mechanical gate and before any of the head's code runs.
+  describe('issue coverage (#3219)', () => {
+    const refusing = {
+      ok: false, notes: ['#7: x'],
+      reasons: ['this PR says "Closes #7" but the issue\'s target surface spans android, ios and the PR does not touch android'],
+    }
+
+    it('refuses with the coverage reason and never runs the head\'s tests', async () => {
+      const verify = vi.fn(async () => passing)
+      const v = await runVerifyCi(deps({ verify, coverage: async () => refusing }))
+      expect(v.ok).toBe(false)
+      expect(v.summary).toContain('Closes #7')
+      expect(verify).toHaveBeenCalledTimes(1) // phase 1 only; phase 2 executes the head's code
+    })
+
+    it('hands coverage the changed files the gate computed', async () => {
+      const coverage = vi.fn(async () => undefined)
+      await runVerifyCi(deps({ coverage }))
+      expect(coverage).toHaveBeenCalledWith(passing.changedFiles)
+    })
+
+    it('an unreadable PR or issue (undefined) is not a refusal', async () => {
+      expect((await runVerifyCi(deps({ coverage: async () => undefined }))).ok).toBe(true)
+    })
+
+    it('a passing verdict is logged, so a gate that stopped judging is visible', async () => {
+      const log = vi.fn()
+      await runVerifyCi(deps({ log, coverage: async () => ({ ok: true, reasons: [], notes: ['#7: part-of, remainder carried by #8'] }) }))
+      expect(log).toHaveBeenCalledWith('issue coverage: #7: part-of, remainder carried by #8')
+    })
+  })
+
   // #3056: lane write-scope is routing, not a gate. `scope:<lane>` labels no
   // longer exist as an input — the gate neither reads them nor needs them —
   // and the lanes a diff touches are reported to the reader instead.
