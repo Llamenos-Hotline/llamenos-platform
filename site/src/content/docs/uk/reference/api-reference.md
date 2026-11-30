@@ -1290,12 +1290,12 @@ GET /api/hubs
 POST /api/hubs
 ```
 
-**Дозвіл:** `system:manage-hubs`
+**Дозвіл:** `system:manage-hubs` або `system:create-hub`
 
 **Тіло:**
 
 ```json
-{ "name": "NYC Hub", "slug": "nyc", "description": "New York City operations", "phoneNumber": "+1234567890" }
+{ "id": "uuid", "genesis": "HubChainLink", "name": "NYC Hub", "slug": "nyc", "description": "New York City operations", "phoneNumber": "+1234567890" }
 ```
 
 ```
@@ -1313,22 +1313,40 @@ PATCH /api/hubs/:hubId
 ### Члени хабу
 
 ```
-POST /api/hubs/:hubId/members
+GET /api/hubs/:hubId/chain?from=1&limit=200
 ```
 
-**Дозвіл:** `volunteers:manage-roles`
+**Аутентифікація:** Обов'язкова (перевіряється членство)
+
+```
+POST /api/hubs/:hubId/chain
+```
+
+**Аутентифікація:** Обов'язкова (перевіряється членство)
 
 **Тіло:**
 
 ```json
-{ "pubkey": "hex64", "roleIds": ["role-volunteer"] }
+{ "link": "HubChainLink" }
 ```
 
 ```
-DELETE /api/hubs/:hubId/members/:pubkey
+GET /api/hubs/:hubId/bundles
 ```
 
-**Дозвіл:** `volunteers:manage-roles`
+**Аутентифікація:** Обов'язкова (перевіряється членство)
+
+```
+GET /api/hubs/:hubId/pending-members
+```
+
+**Дозвіл:** `hubs:manage-members`
+
+```
+DELETE /api/hubs/:hubId/pending-members/:pubkey
+```
+
+**Дозвіл:** `hubs:manage-members`
 
 ### Керування ключами хабу
 

@@ -1290,12 +1290,12 @@ GET /api/hubs
 POST /api/hubs
 ```
 
-**ခွင့်ပြုချက်:** `system:manage-hubs`
+**ခွင့်ပြုချက်:** `system:manage-hubs` သို့မဟုတ် `system:create-hub`
 
 **ကိုယ်ထည်-**
 
 ```json
-{ "name": "NYC Hub", "slug": "nyc", "description": "New York City operations", "phoneNumber": "+1234567890" }
+{ "id": "uuid", "genesis": "HubChainLink", "name": "NYC Hub", "slug": "nyc", "description": "New York City operations", "phoneNumber": "+1234567890" }
 ```
 
 ```
@@ -1313,22 +1313,40 @@ PATCH /api/hubs/:hubId
 ### Hub အဖွဲ့ဝင်များ
 
 ```
-POST /api/hubs/:hubId/members
+GET /api/hubs/:hubId/chain?from=1&limit=200
 ```
 
-**ခွင့်ပြုချက်:** `volunteers:manage-roles`
+**စစ်မှန်ကြောင်းအထောက်အထားပြခြင်း:** လိုအပ်သည် (အဖွဲ့ဝင်အဖြစ်စစ်ဆေးထား)
+
+```
+POST /api/hubs/:hubId/chain
+```
+
+**စစ်မှန်ကြောင်းအထောက်အထားပြခြင်း:** လိုအပ်သည် (အဖွဲ့ဝင်အဖြစ်စစ်ဆေးထား)
 
 **ကိုယ်ထည်-**
 
 ```json
-{ "pubkey": "hex64", "roleIds": ["role-volunteer"] }
+{ "link": "HubChainLink" }
 ```
 
 ```
-DELETE /api/hubs/:hubId/members/:pubkey
+GET /api/hubs/:hubId/bundles
 ```
 
-**ခွင့်ပြုချက်:** `volunteers:manage-roles`
+**စစ်မှန်ကြောင်းအထောက်အထားပြခြင်း:** လိုအပ်သည် (အဖွဲ့ဝင်အဖြစ်စစ်ဆေးထား)
+
+```
+GET /api/hubs/:hubId/pending-members
+```
+
+**ခွင့်ပြုချက်:** `hubs:manage-members`
+
+```
+DELETE /api/hubs/:hubId/pending-members/:pubkey
+```
+
+**ခွင့်ပြုချက်:** `hubs:manage-members`
 
 ### Hub သော့စီမံခန့်ခွဲမှု
 

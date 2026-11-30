@@ -1290,12 +1290,12 @@ GET /api/hubs
 POST /api/hubs
 ```
 
-**Maf:** `system:manage-hubs`
+**Maf:** `system:manage-hubs` an `system:create-hub`
 
 **Laş:**
 
 ```json
-{ "name": "NYC Hub", "slug": "nyc", "description": "New York City operations", "phoneNumber": "+1234567890" }
+{ "id": "uuid", "genesis": "HubChainLink", "name": "NYC Hub", "slug": "nyc", "description": "New York City operations", "phoneNumber": "+1234567890" }
 ```
 
 ```
@@ -1313,22 +1313,40 @@ PATCH /api/hubs/:hubId
 ### Endamên hub
 
 ```
-POST /api/hubs/:hubId/members
+GET /api/hubs/:hubId/chain?from=1&limit=200
 ```
 
-**Maf:** `volunteers:manage-roles`
+**Erêkirin:** Pêwîst e (endametî hatiye kontrol kirin)
+
+```
+POST /api/hubs/:hubId/chain
+```
+
+**Erêkirin:** Pêwîst e (endametî hatiye kontrol kirin)
 
 **Laş:**
 
 ```json
-{ "pubkey": "hex64", "roleIds": ["role-volunteer"] }
+{ "link": "HubChainLink" }
 ```
 
 ```
-DELETE /api/hubs/:hubId/members/:pubkey
+GET /api/hubs/:hubId/bundles
 ```
 
-**Maf:** `volunteers:manage-roles`
+**Erêkirin:** Pêwîst e (endametî hatiye kontrol kirin)
+
+```
+GET /api/hubs/:hubId/pending-members
+```
+
+**Maf:** `hubs:manage-members`
+
+```
+DELETE /api/hubs/:hubId/pending-members/:pubkey
+```
+
+**Maf:** `hubs:manage-members`
 
 ### Rêveberiya kilîta hub
 
