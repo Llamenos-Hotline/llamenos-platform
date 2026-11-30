@@ -9,7 +9,7 @@
  * `gh` (MIGRATION_CLAIMS_GH) that serves a fixture and records that it was
  * called, so the test can also pin when the sweep is NOT made.
  */
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,6 +20,10 @@ const scratch: string[] = []
 
 afterEach(() => {
   for (const d of scratch.splice(0)) rmSync(d, { recursive: true, force: true })
+})
+
+afterAll(() => {
+  if (template) rmSync(template.root, { recursive: true, force: true })
 })
 
 function git(root: string, ...args: string[]): string {
@@ -42,10 +46,26 @@ interface Repo {
  */
 const CUTOVER_BASE = '0069'
 
-/** A repo whose only commit, `base`, is this tree's drizzle/ up to CUTOVER_BASE. */
-function repo(): Repo {
-  const root = mkdtempSync(join(tmpdir(), 'migration-claims-'))
-  scratch.push(root)
+/**
+ * The keys of a snapshot the claims gate reads. Everything else in a real
+ * snapshot is the full schema (~250 KB each, ~20 MB across the tree), which the
+ * gate never looks at: it judges numbering and the prevId/prevIds graph.
+ */
+const IDENTITY_KEYS = ['id', 'prevId', 'prevIds'] as const
+
+/**
+ * The scratch repo is built ONCE, then copied per test. Copying 20 MB of schema
+ * bodies and committing them in every test made each test's cost a function of
+ * the runner's disk and process-spawn speed (1.5s on a quiet runner, 19.7s on a
+ * loaded one, #3210) against bun's 5s default. The fixture now carries the real
+ * ids, names and parent links of main at the cutover and nothing the gate does
+ * not read, and a test's setup is a copy of a few hundred KB with no git
+ * subprocess at all.
+ */
+let template: { root: string; base: string } | undefined
+
+function buildTemplate(): { root: string; base: string } {
+  const root = mkdtempSync(join(tmpdir(), 'migration-claims-template-'))
   cpSync(join(ROOT, 'drizzle'), join(root, 'drizzle'), { recursive: true })
   for (const dir of [join(root, 'drizzle', 'migrations'), join(root, 'drizzle', 'migrations', 'meta')]) {
     for (const f of readdirSync(dir)) {
@@ -53,13 +73,28 @@ function repo(): Repo {
       if (prefix !== undefined && BigInt(prefix) > BigInt(CUTOVER_BASE)) rmSync(join(dir, f))
     }
   }
+  const meta = join(root, 'drizzle', 'migrations', 'meta')
+  for (const f of readdirSync(meta).filter((n) => n.endsWith('_snapshot.json'))) {
+    const full = JSON.parse(readFileSync(join(meta, f), 'utf-8')) as Record<string, unknown>
+    const slim = Object.fromEntries(IDENTITY_KEYS.filter((k) => k in full).map((k) => [k, full[k]]))
+    writeFileSync(join(meta, f), JSON.stringify(slim))
+  }
   git(root, 'init', '-q', '-b', 'my-branch')
   git(root, 'config', 'user.email', 'test@example.invalid')
   git(root, 'config', 'user.name', 'test')
   git(root, 'add', '-A')
   git(root, 'commit', '-q', '-m', 'main')
+  return { root, base: git(root, 'rev-parse', 'HEAD') }
+}
+
+/** A repo whose only commit, `base`, is this tree's drizzle/ up to CUTOVER_BASE. */
+function repo(): Repo {
+  template ??= buildTemplate()
+  const root = mkdtempSync(join(tmpdir(), 'migration-claims-'))
+  scratch.push(root)
+  cpSync(template.root, root, { recursive: true })
   const migrations = join(root, 'drizzle', 'migrations')
-  return { root, base: git(root, 'rev-parse', 'HEAD'), meta: join(migrations, 'meta'), migrations }
+  return { root, base: template.base, meta: join(migrations, 'meta'), migrations }
 }
 
 function snapshotOf(r: Repo, file: string): Record<string, unknown> & { id: string } {
