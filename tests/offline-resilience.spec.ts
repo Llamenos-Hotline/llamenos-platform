@@ -1,5 +1,5 @@
-import type { ConsoleMessage, Route } from '@playwright/test'
-import { test, expect } from './console-guard'
+import type { ConsoleMessage, Page, Route } from '@playwright/test'
+import { test, expect, type ConsoleWatch } from './console-guard'
 import {
   enterPin,
   loginAsAdmin,
@@ -133,50 +133,86 @@ test.describe('Offline Resilience', () => {
 })
 
 test.describe('Offline Resilience: background chain checks', () => {
-  // The admin job runner checks each member hub's authority chain on unlock
-  // and every minute after. When the app goes offline with a check in flight,
-  // the check cannot reach the server and the jobs wait for the next run. That
-  // is a handled deferral, so it must not log an error — logging one failed
-  // this spec's sibling in #3133's merge group, but only when a run happened to
-  // be in flight as that test went offline. This test holds a run's check until
-  // the page is offline, so it always is.
-  test('a chain check cut off by going offline logs no error', async ({ page, request, consoleWatch }) => {
+  // On unlock the admin job runner checks the authority chain of every hub
+  // the admin belongs to, one hub after another. A test that goes offline
+  // straight after logging in lands on a check in flight — the failure #3133's
+  // merge group hit, but only when the timing fell that way. These tests make
+  // the timing certain: they hold the check of a hub they create (never the
+  // active hub, which login itself verifies) until the page is offline.
+  //
+  // Going offline makes the check a deferral: its jobs wait for the next run.
+  // Nothing went wrong, so the runner may log it only at debug — an error here
+  // fails the test, through the assertion and through the console guard.
+  const OFFLINE_REASON = 'the test takes the browser offline; the check it lands on, and any poll in flight, fail'
+  // The packaged app loads its code from the bundle; the test build serves it
+  // over HTTP, so a chunk the app loads lazily while the page is offline (the
+  // updater's, say) fails to load.
+  const offlineFailures = (consoleWatch: ConsoleWatch) => {
+    consoleWatch.expect({ message: /^Failed to load resource: net::ERR_INTERNET_DISCONNECTED$/, source: /\/api\//, reason: OFFLINE_REASON })
     consoleWatch.expect({
       message: /^Failed to load resource: net::ERR_INTERNET_DISCONNECTED$/,
-      source: /\/api\//,
-      reason: 'the test takes the browser offline; the chain check it cuts off, and the background polls the fast-forwarded minute starts, fail',
+      source: /\/assets\/[\w-]+\.js$/,
+      reason: 'the test build serves the app\'s code over the network the test cuts off; the packaged app loads it from the bundle',
     })
-    // A hub the admin belongs to, so there is a chain to check.
-    await createHubViaApi(request, `OfflineChainHub-${Date.now()}`)
+  }
+  const reportFor = (hubId: string) => `[admin-jobs] hub ${hubId}: could not check its chain`
 
-    // Login verifies the active hub's chain, so checks pass until it is done;
-    // after that, a check is held until the page is offline, then cut off.
-    let phase: 'login' | 'hold' | 'offline' = 'login'
+  async function holdChainCheck(page: Page, hubId: string) {
+    const chainOf = new RegExp(`/api/hubs/${hubId}/chain\\?`)
     const held: Route[] = []
-    await page.route(/\/api\/hubs\/[^/]+\/chain\?/, async route => {
-      if (phase === 'login') await route.continue()
-      else if (phase === 'hold') held.push(route)
-      else await route.abort('internetdisconnected')
+    let holding = true
+    // Holds until released; after that (the client's retries) requests go
+    // through, and fail for real once the page is offline.
+    await page.route(chainOf, async route => {
+      if (holding) held.push(route)
+      else await route.continue()
     })
-    const checks: ConsoleMessage[] = []
+    const reports: ConsoleMessage[] = []
     page.on('console', msg => {
-      if (msg.text().includes('could not check its chain')) checks.push(msg)
+      if (msg.text().startsWith(reportFor(hubId))) reports.push(msg)
     })
+    const release = () => {
+      holding = false
+      return held.splice(0)
+    }
+    return { held, release, reports }
+  }
 
-    // The runner's interval is scheduled at unlock, so the clock goes in first.
-    await page.clock.install()
+  test('a chain fetch cut off by going offline is deferred, not an error', async ({ page, request, consoleWatch }) => {
+    offlineFailures(consoleWatch)
+    const hubId = await createHubViaApi(request, `OfflineChainHub-${Date.now()}`)
+    const { held, release, reports } = await holdChainCheck(page, hubId)
+
     await loginAsAdmin(page)
-    phase = 'hold'
-    await page.clock.fastForward(60_000)
-    await expect.poll(() => held.length, { timeout: Timeouts.ELEMENT }).toBeGreaterThan(0)
-
+    await expect.poll(() => held.length, { timeout: Timeouts.AUTH }).toBeGreaterThan(0)
     await page.context().setOffline(true)
-    phase = 'offline'
-    for (const route of held.splice(0)) await route.abort('internetdisconnected')
+    for (const route of release()) await route.abort('internetdisconnected')
 
-    await expect.poll(() => checks.some(m => m.text().startsWith('[admin-jobs]')), { timeout: Timeouts.ELEMENT }).toBe(true)
-    expect(checks.map(m => `${m.type()}: ${m.text()}`).filter(line => line.startsWith('error:'))).toEqual([])
+    await expect.poll(() => reports.length, { timeout: Timeouts.API }).toBeGreaterThan(0)
+    expect(reports.map(m => m.type())).toEqual(reports.map(() => 'debug'))
+    await page.context().setOffline(false)
+  })
 
+  // The chain arrived while online, and the offline switch lands on the
+  // crate calls that verify it. In the packaged app those are in-process and
+  // cannot fail for want of a network; the test build's stand-in reaches the
+  // crate through Node (./hub-chain-bridge.ts) so it cannot either. Only the
+  // check's next request to the server is deferred.
+  test('a crate call made after going offline does not fail the check', async ({ page, request, consoleWatch }) => {
+    offlineFailures(consoleWatch)
+    const hubId = await createHubViaApi(request, `OfflineCrateHub-${Date.now()}`)
+    const { held, release, reports } = await holdChainCheck(page, hubId)
+
+    await loginAsAdmin(page)
+    await expect.poll(() => held.length, { timeout: Timeouts.AUTH }).toBeGreaterThan(0)
+    const fetched = await Promise.all(release().map(async route => ({ route, response: await route.fetch() })))
+    await page.context().setOffline(true)
+    for (const { route, response } of fetched) await route.fulfill({ response })
+
+    await expect.poll(() => reports.length, { timeout: Timeouts.API }).toBeGreaterThan(0)
+    expect(reports.map(m => `${m.type()}: ${m.text()}`)).toEqual([
+      expect.stringMatching(/^debug: .*the server was not reached NetworkError/),
+    ])
     await page.context().setOffline(false)
   })
 })

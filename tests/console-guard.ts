@@ -32,6 +32,7 @@ import {
   type ConsoleMessage,
   type Page,
 } from '@playwright/test'
+import { installHubChainBridge } from './hub-chain-bridge'
 
 export { expect }
 
@@ -220,7 +221,17 @@ export async function settleConsoleWatch(watch: ConsoleWatch): Promise<void> {
   watch.assertClean()
 }
 
-export const test = base.extend<{ consoleWatch: ConsoleWatch }>({
+export const test = base.extend<{ consoleWatch: ConsoleWatch; hubChainBridge: void }>({
+  // The Tauri IPC mock's crate calls go through Node (./hub-chain-bridge.ts),
+  // so a test that takes the page offline cannot fail a call the packaged app
+  // makes in-process.
+  hubChainBridge: [
+    async ({ context }, use) => {
+      await installHubChainBridge(context)
+      await use()
+    },
+    { auto: true },
+  ],
   consoleWatch: [
     async ({ context }, use) => {
       const watch = watchConsole(context)
