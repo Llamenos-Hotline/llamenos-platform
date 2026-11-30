@@ -203,10 +203,20 @@ The tool refuses, with these exact messages, if you get it wrong:
 | left `TRUST_SIGNOFF_AS` unset or wrong | `refusing: set TRUST_SIGNOFF_AS to an approver (rhonda-rodododo); signing is a human act` |
 | gave a digest that is neither this tree's snapshot nor its release-control change | `refusing: the digest must name THIS tree's snapshot (<digest>) or the release-control change since <last release> (anchors-sha256:<digest>); review it with trust:diff first` |
 
-Then commit `docs/security/trust-signoffs.json` on a branch and open a PR. That file is the trust
-control: the PR is held until the approver reviews the exact head commit. **That review is what makes
-the sign-off mean anything** — the command only appends a line to a file and does not authenticate
-anyone. Merge it.
+Then commit `docs/security/trust-signoffs.json` on a branch and open a PR. No fleet gate holds that PR:
+the ledger is a release-control file, so `fleet/verify` shows the change and refuses nothing (see "The
+release-control files" below). It merges on the codeowner review its `CODEOWNERS` entry requires, and that
+approval is not tied to the head commit: a later push does not dismiss it. Merge it.
+
+**Nothing authenticates a sign-off.** The command only appends a line to a file, anyone can write that line
+with your name in it, and an *appended* sign-off is deliberately outside the release-control digest (a
+sign-off cannot be part of the digest it is recorded under), so no check notices one you did not write.
+What stands between a forged sign-off and a release is you, at the release: before you sign artifacts, read
+every sign-off added since the last release and confirm each one is yours:
+
+```bash
+git diff v<last-release> <tag> -- docs/security/trust-signoffs.json
+```
 
 ## Order matters: the sign-off lands before the tag
 

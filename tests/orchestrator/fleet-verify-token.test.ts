@@ -14,7 +14,7 @@ import type { VerifyInput, VerifyReport } from '../../orchestrator/src/verify.js
  * Rail for fleet-verify.yml running `gh` without a token.
  *
  * The `Verify` step runs `bun orchestrator/src/cli.ts verify-ci`, which reads
- * the PR with `gh api` (`readTrustAnchorApprovals` in cli.ts, and until #3056
+ * the PR with `gh api` (until #3189 its trust-anchor approvals, and until #3056
  * the PR's labels for its `scope:<lane>` grants, #1115). That step once had no
  * `GH_TOKEN`, so on every run the read died with "gh: To use GitHub CLI in a
  * GitHub Actions workflow, set the GH_TOKEN environment variable" (e.g. run
