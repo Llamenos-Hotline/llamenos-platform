@@ -3779,6 +3779,20 @@ jobs:
           bun test ./.github/scripts/check-action-pins.test.ts
           bun .github/scripts/check-action-pins.ts
 
+      # The RUSTSEC-2026-0620 exemption in deny.toml and
+      # apps/desktop/.cargo/audit.toml holds only while curve25519-dalek's AVX-512
+      # backend cannot be selected: stable channel only, no `avx512ifma` in
+      # `rustc --print cfg`, no target-cpu / target-feature / backend cfg /
+      # RUSTC_BOOTSTRAP anywhere in the build config (#3204). This is that
+      # property, enforced — the ignore entries and this step are removed
+      # together (#3207). Mutations first (each must fail), then the real tree.
+      # The runner image's own rustc is the stable toolchain checked; the script
+      # runs it from a temp dir so no rust-toolchain file triggers a download.
+      - name: Check the AVX-512 curve backend cannot be selected (RUSTSEC-2026-0620 exemption)
+        run: |
+          bun test ./.github/scripts/check-dalek-backend.test.ts
+          bun .github/scripts/check-dalek-backend.ts
+
   # Brings the PRODUCTION compose stack up and asserts a handful of
   # unauthenticated invariants. Nothing else in CI exercises that path — every
   # other suite runs against a dev build — which is how #1418 shipped: a
