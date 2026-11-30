@@ -318,6 +318,31 @@ describe('hub chain: membership is the chain\'s (#3133)', () => {
     expect(await chain.pendingMembers(id)).toEqual([])
   })
 
+  it('a pending member invited with no bundle stays pending until the chain grants them one', async () => {
+    // "Every invited bundle" is vacuously all of none: without the chain
+    // listing them, any append would admit — delete — the row before an admin
+    // device chose a bundle to sign.
+    const founder = await makeUser('founder')
+    const invitee = await makeUser('invitee')
+    const other = await makeUser('other')
+    const { id, genesis } = await foundHub(founder)
+    const l2 = next(genesis, founder, bundle('role-hub-admin', ADMIN_PERMS))
+    const l3 = next(l2, founder, bundle('role-volunteer', VOLUNTEER_PERMS))
+    for (const l of [l2, l3]) await chain.append(id, l)
+    await db.insert(hubPendingMembers).values({
+      hubId: id, pubkey: invitee.pubkey, bundles: [],
+      invitedBy: founder.pubkey, anchorSeq: 3, anchorHash: l3.entryHash,
+    })
+    // A link that grants someone else: the invitee is not a member, so still pending.
+    const l4 = next(l3, founder, { type: 'role_grant', user: other.pubkey, bundle: 'role-volunteer' })
+    expect((await chain.append(id, l4)).admitted).toEqual([])
+    expect(await chain.isPending(id, invitee.pubkey)).toBe(true)
+    // The admin device chose a bundle and signed it: admitted.
+    const l5 = next(l4, founder, { type: 'role_grant', user: invitee.pubkey, bundle: 'role-volunteer' })
+    expect((await chain.append(id, l5)).admitted).toEqual([invitee.pubkey])
+    expect(await chain.isPending(id, invitee.pubkey)).toBe(false)
+  })
+
   it('holdsLink answers whether the stored chain has that link — what an invite\'s anchor must be', async () => {
     const founder = await makeUser('founder')
     const { id, genesis } = await foundHub(founder)

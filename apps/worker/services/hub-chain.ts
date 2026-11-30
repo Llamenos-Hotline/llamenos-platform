@@ -328,8 +328,10 @@ export class HubChainService {
 }
 
 /**
- * Remove the pending row of every pending member the chain now grants every
- * invited bundle: the admin device's role grants have signed them in.
+ * Remove the pending row of every pending member the chain now lists, holding
+ * every invited bundle: the admin device's role grants have signed them in.
+ * Being listed is required on its own: an invite naming no bundle invites
+ * none, and "every invited bundle" would be vacuously true for it.
  */
 async function admitPendingMembers(tx: Tx, hubId: string, state: HubChainState): Promise<string[]> {
   const pending = await tx
@@ -338,7 +340,10 @@ async function admitPendingMembers(tx: Tx, hubId: string, state: HubChainState):
     .where(eq(hubPendingMembers.hubId, hubId))
     .for('update')
   const held = new Map(state.members.map(m => [m.user, new Set(m.bundles)]))
-  const admitted = pending.filter(p => p.bundles.every(b => held.get(p.pubkey)?.has(b))).map(p => p.pubkey)
+  const admitted = pending.filter(p => {
+    const holds = held.get(p.pubkey)
+    return holds !== undefined && holds.size > 0 && p.bundles.every(b => holds.has(b))
+  }).map(p => p.pubkey)
   if (admitted.length > 0) {
     await tx.delete(hubPendingMembers).where(and(eq(hubPendingMembers.hubId, hubId), inArray(hubPendingMembers.pubkey, admitted)))
   }
