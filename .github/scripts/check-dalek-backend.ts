@@ -27,9 +27,12 @@
  *   - `rustc -vV` reports no `-nightly` / `-dev` / `-beta` suffix;
  *   - `rustc --print cfg`, given the effective RUSTFLAGS, has no
  *     `target_feature="avx512ifma"`;
- *   - none of the rustflags / toolchain-override env vars carries a forbidden
- *     flag, and none of `.cargo/config*`, workflows, local actions, Dockerfiles,
- *     scripts/ or `.mise.toml` does either (comment lines are ignored).
+ *   - none of the rustflags / RUSTUP_TOOLCHAIN env vars carries a forbidden flag
+ *     or a non-stable toolchain, and none of `.cargo/config*`, workflows, local
+ *     actions, Dockerfiles, scripts/, deploy/ or `.mise.toml` does either — a
+ *     `toolchain: nightly`, `rust-toolchain@beta`, `cargo +nightly` or
+ *     `rustup default nightly` in another job is caught here (comment lines
+ *     are ignored).
  *
  * Exit codes:
  *   0  every property holds
@@ -50,8 +53,17 @@ import { join, relative } from "node:path";
 export const FORBIDDEN_FLAG =
   /target[-_]cpu|target[-_]feature|avx512|curve25519_dalek_backend|RUSTC_BOOTSTRAP|--cfg[ =]+["']?nightly/i;
 
+/**
+ * A non-stable toolchain SELECTOR in a build file: `toolchain: nightly`,
+ * `dtolnay/rust-toolchain@nightly`, `cargo +beta`, `rustup default nightly`,
+ * `RUSTUP_TOOLCHAIN=nightly`. The `rustc -vV` check sees only the toolchain of
+ * the job that runs this guard; this is what reaches the others.
+ */
+export const NON_STABLE_SELECTOR =
+  /toolchain:\s*["']?(nightly|beta)|rust-toolchain@(nightly|beta)|\b(cargo|rustc|rustup run)\s+\+(nightly|beta)|rustup\s+(default|override\s+set|toolchain\s+install)\s+(nightly|beta)|RUSTUP_TOOLCHAIN["']?\s*[:=]\s*["']?(nightly|beta)/i;
+
 /** Env vars rustc/cargo read flags or a toolchain override from. */
-const FLAG_ENV = /^(RUSTFLAGS|RUSTDOCFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_TARGET_.+_RUSTFLAGS|RUSTC_BOOTSTRAP)$/;
+const FLAG_ENV = /^(RUSTUP_TOOLCHAIN|RUSTFLAGS|RUSTDOCFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_TARGET_.+_RUSTFLAGS|RUSTC_BOOTSTRAP)$/;
 
 const SKIP_DIRS = new Set(["node_modules", "target", ".git", "dist", ".gradle", "build", "Pods", "DerivedData"]);
 
@@ -106,9 +118,13 @@ export function findViolations({ root, env, rustc }: Inputs): string[] {
 
   for (const [name, value] of Object.entries(env)) {
     if (!FLAG_ENV.test(name) || !value) continue;
-    if (name === "RUSTC_BOOTSTRAP" ? value !== "0" : FORBIDDEN_FLAG.test(value)) {
-      out.push(`env ${name}=${value}: sets a flag that can select the AVX-512 backend`);
-    }
+    const bad =
+      name === "RUSTC_BOOTSTRAP"
+        ? value !== "0"
+        : name === "RUSTUP_TOOLCHAIN"
+          ? !STABLE_CHANNEL.test(value.replace(/-(x86_64|aarch64|i686)-.+$/, ""))
+          : FORBIDDEN_FLAG.test(value);
+    if (bad) out.push(`env ${name}=${value}: selects a non-stable toolchain or a flag that can select the AVX-512 backend`);
   }
 
   const rel = (p: string) => relative(root, p).split("\\").join("/");
@@ -127,7 +143,9 @@ export function findViolations({ root, env, rustc }: Inputs): string[] {
       .split("\n")
       .forEach((line, i) => {
         if (/^\s*(#|\/\/)/.test(line)) return;
-        if (FORBIDDEN_FLAG.test(line)) out.push(`${r}:${i + 1}: ${line.trim()} — names a flag that can select the AVX-512 backend`);
+        if (FORBIDDEN_FLAG.test(line) || NON_STABLE_SELECTOR.test(line)) {
+          out.push(`${r}:${i + 1}: ${line.trim()} — names a non-stable toolchain or a flag that can select the AVX-512 backend`);
+        }
       });
   });
 

@@ -136,6 +136,25 @@ describe("mutations the guard must catch", () => {
     expect(check({ "scripts/build.sh": "export RUSTC_BOOTSTRAP=1\ncargo build\n" })).not.toEqual([]);
   });
 
+  test.each([
+    ["a workflow's dtolnay/rust-toolchain@nightly", ".github/workflows/x.yml", "      - uses: dtolnay/rust-toolchain@nightly\n"],
+    ["a workflow's toolchain: nightly input", ".github/workflows/x.yml", "        with:\n          toolchain: nightly\n"],
+    ["a quoted toolchain: 'beta' input", ".github/actions/r/action.yml", "          toolchain: 'beta'\n"],
+    ["cargo +nightly in a script", "scripts/build.sh", "cargo +nightly build\n"],
+    ["rustup default nightly in a Dockerfile", "Dockerfile.build", "RUN rustup default nightly\n"],
+    ["RUSTUP_TOOLCHAIN: nightly in a workflow env", ".github/workflows/x.yml", "    env:\n      RUSTUP_TOOLCHAIN: nightly\n"],
+  ])("non-stable selector: %s", (_n, file, text) => {
+    expect(check({ [file]: text })).not.toEqual([]);
+  });
+
+  test.each(["nightly", "beta", "nightly-x86_64-unknown-linux-gnu"])("env RUSTUP_TOOLCHAIN=%s", (v) => {
+    expect(check({}, { env: { RUSTUP_TOOLCHAIN: v } }).join()).toContain("env RUSTUP_TOOLCHAIN=");
+  });
+
+  test.each(["stable", "1.90.0", "stable-x86_64-unknown-linux-gnu"])("env RUSTUP_TOOLCHAIN=%s is fine", (v) => {
+    expect(check({}, { env: { RUSTUP_TOOLCHAIN: v } })).toEqual([]);
+  });
+
   test("two mutations are both reported", () => {
     expect(check({ "apps/desktop/rust-toolchain.toml": '[toolchain]\nchannel = "nightly"\n' }, { cfg: IFMA_CFG })).toHaveLength(2);
   });
