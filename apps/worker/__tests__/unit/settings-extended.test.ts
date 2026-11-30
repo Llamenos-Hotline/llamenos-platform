@@ -5,6 +5,7 @@
  * IVR audio, roles CRUD, captcha, TTL overrides, cleanup metrics, archiveHub, deleteHub.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { cleanupMetricsSchema } from '@protocol/schemas/settings'
 import { invalidateRolesCache } from '@worker/services/roles'
 import { createSettingsDomain } from '@worker/services/settings-domain'
 import { SealedRecordingDeleteError } from '@worker/services/call-recordings'
@@ -1507,6 +1508,14 @@ describe('TtlCleanupService.getCleanupMetrics', () => {
     expect(result).toBeDefined()
   })
 
+  it('returns a schema-valid body for the fresh-row {} (#3144)', async () => {
+    const { db, service } = setup()
+    db.$setSelectResult([makeSettingsRow({ cleanupMetrics: {} })])
+
+    const result = await service.ttlCleanup.getCleanupMetrics()
+    expect(cleanupMetricsSchema.parse(result)).toEqual(result)
+  })
+
   it('returns stored metrics', async () => {
     const { db, service } = setup()
     const metrics = { lastRunAt: new Date().toISOString(), deletedSessions: 5, deletedChallenges: 2 }
@@ -1659,6 +1668,33 @@ describe('TtlCleanupService.runCleanup', () => {
     // Accumulated from existing + new
     expect(metrics.captchaChallengesDeleted).toBe(6)
     expect(metrics.rateLimitEntriesDeleted).toBe(10)
+  })
+
+  it('returns all counters as numbers when cleanup_metrics is the fresh-row {} (#3144)', async () => {
+    const { db, service } = setup()
+    db.$setSelectResults([[makeSettingsRow({ ttlOverrides: null, cleanupMetrics: {} })]])
+    db.$setExecuteResult([{ key: 'rl-1' }, { key: 'rl-2' }])
+    db.$setDeleteResult([{ id: 'cap-1' }])
+
+    const metrics = await service.ttlCleanup.runCleanup()
+
+    expect(cleanupMetricsSchema.parse(metrics)).toEqual(metrics)
+    expect(metrics.rateLimitEntriesDeleted).toBe(2)
+    expect(metrics.captchaChallengesDeleted).toBe(1)
+    expect(metrics.expiredSessionsDeleted).toBe(0)
+    expect(metrics.completedBlastQueuesDeleted).toBe(0)
+  })
+
+  it('fills counters missing from a partial stored row', async () => {
+    const { db, service } = setup()
+    db.$setSelectResults([[makeSettingsRow({ cleanupMetrics: { rateLimitEntriesDeleted: 3 } })]])
+    db.$setExecuteResult([])
+    db.$setDeleteResult([])
+
+    const metrics = await service.ttlCleanup.runCleanup()
+
+    expect(cleanupMetricsSchema.parse(metrics)).toEqual(metrics)
+    expect(metrics.rateLimitEntriesDeleted).toBe(3)
   })
 
   it('sets lastCleanupAt to a current ISO timestamp', async () => {
