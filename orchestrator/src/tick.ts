@@ -1129,6 +1129,13 @@ export async function tick(deps: TickDeps): Promise<TickResult> {
           await reportMisroute(deps, rows, lane, item, route)
           continue
         }
+        if (route.kind === 'routed' && route.lockedElsewhere !== undefined) {
+          // Said before the worker launches, not discovered by `fleet/verify` after it (#3177).
+          deps.log(
+            `item ${item.id} on lane ${lane.id} cites ${route.lockedElsewhere.join(', ')}, which only another lane's own PR ` +
+            'may write: this lane\'s PR will be refused if it touches them',
+          )
+        }
 
         // Per lane (#1764): attempts another lane made before this item was
         // routed here are not evidence this lane cannot do it.
@@ -1358,14 +1365,18 @@ async function holdForOpenPr(
 async function reportMisroute(
   deps: TickDeps, rows: RunRecord[], lane: Lane, item: WorkItem, route: Extract<DispatchRoute, { kind: 'misrouted' }>,
 ): Promise<void> {
-  const dest = route.to === undefined ? 'no lane owns them' : `re-routed to ${LANE_LABEL_PREFIX}${route.to}`
+  const dest = route.split !== undefined ? `needs splitting between ${route.split.join(' and ')}` : route.to === undefined ? 'no lane owns them' : `re-routed to ${LANE_LABEL_PREFIX}${route.to}`
   const note = truncateNote(`${route.why}; ${dest}: ${route.paths.join(', ')}`)
   deps.log(`item ${item.id} not dispatched: misrouted — ${note}`)
   const fresh = recordOnce(deps, rows, baseFor(deps, lane.id, lane, item), 'MISROUTED', note)
   if (lane.mode !== 'live') return
   const comment = fresh
     ? `Not dispatched to lane \`${lane.id}\`: ${route.why}.\n\nCited paths: ${route.paths.map((p) => `\`${p}\``).join(', ')}\n\n` +
-      (route.to === undefined
+      (route.split !== undefined
+        ? `The cited supply-chain paths belong to lanes ${route.split.map((l) => `\`${l}\``).join(' and ')}, and a scope grant cannot ` +
+          'reach them, so no single lane can land this as one PR. Split the issue so each lane\'s own paths are its own issue; ' +
+          'nothing was dispatched and no attempt was spent.'
+        : route.to === undefined
         ? 'No lane owns these paths, so no lane can author this issue — that is a gap in the lane table ' +
           '(`.claude/agents/fragments/`), not something a worker can fix. No attempt was spent.'
         : `Moved to \`${LANE_LABEL_PREFIX}${route.to}\`. No worker was launched and no attempt was spent; lane ` +

@@ -26,7 +26,7 @@ const LANES: Lane[] = [
   lane('desktop', ['src/client/', 'package.json']),
   lane('ios', ['apps/ios/', '.github/workflows/ios*.yml', 'package.json'], ['.github/workflows/ios-e2e.yml']),
   lane('android', ['apps/android/', 'package.json']),
-  lane('infra', ['.github/workflows/', 'site/', 'docs/', 'package.json']),
+  lane('infra', ['.github/workflows/', '/.gitleaks.toml', '/deny.toml', 'site/', 'docs/', 'package.json']),
   { ...lane('mac', ['docs/runbooks/mac-ci-runner-disk.md'], [], 'off'), scopeOnly: true },
 ]
 const find = (id: string): Lane => {
@@ -39,10 +39,14 @@ const TREE: TreeIndex = indexTree([
   'apps/worker/routes/notes.ts', 'apps/worker/services/notes.ts',
   'packages/protocol/schemas/notes.ts', 'packages/crypto/src/encryption.rs',
   'src/client/routes/notes.tsx', 'apps/ios/Sources/Notes.swift', 'apps/android/app/src/Notes.kt',
-  '.github/workflows/ci.yml', '.github/workflows/ios-e2e.yml', 'site/src/config.ts',
+  '.gitleaks.toml', 'deny.toml', 'health', '.github/workflows/ci.yml', '.github/workflows/ci2.yml', '.github/workflows/ios-sim.yml', '.github/workflows/ios-e2e.yml', 'site/src/config.ts',
   'docs/epics/epic-99-human-setup.md', 'docs/runbooks/mac-ci-runner-disk.md', 'package.json',
-  'vendor/x/y.c',
+  'vendor/x/y.c', 'api/placeholder.ts',
 ])
+
+const CONTRACT_CHANGE =
+  'The envelope in `packages/crypto/src/encryption.rs` and `packages/protocol/schemas/notes.ts` changes; ' +
+  '`apps/worker/routes/notes.ts` and `apps/ios/Sources/Notes.swift` consume it.'
 
 describe('surfaceOf: only real paths count as the issue\'s file surface', () => {
   it('drops slashed tokens that are not tracked paths — check names, refs, branches, URLs', () => {
@@ -83,7 +87,8 @@ describe('routeForDispatch — refuse to dispatch, instead of dispatching to ref
 
   it('a lane that owns ANY cited path is routed — incidental context does not misroute it', () => {
     const r = route('backend', 'fix `apps/worker/routes/notes.ts`; related: `.github/workflows/ci.yml` runs it')
-    expect(r).toEqual({ kind: 'routed', owned: ['apps/worker/routes/notes.ts'] })
+    // Still routed — but the supply-chain path it cites is named, so the tick can say so before launch (#3177).
+    expect(r).toEqual({ kind: 'routed', owned: ['apps/worker/routes/notes.ts'], lockedElsewhere: ['.github/workflows/ci.yml'] })
   })
 
   it('a carve-out is honoured: ios does not own the iOS gate workflow, infra does', () => {
@@ -123,10 +128,6 @@ describe('routeForDispatch — refuse to dispatch, instead of dispatching to ref
 })
 
 describe('the contract owner authors a contract change with its consumers (#2979 point 1)', () => {
-  const CONTRACT_CHANGE =
-    'The envelope in `packages/crypto/src/encryption.rs` and `packages/protocol/schemas/notes.ts` changes; ' +
-    '`apps/worker/routes/notes.ts` and `apps/ios/Sources/Notes.swift` consume it.'
-
   it(`the contract lane is ${CONTRACT_LANE_ID}`, () => {
     expect(CONTRACT_LANE_ID).toBe('shared')
   })
@@ -160,6 +161,57 @@ describe('the contract owner authors a contract change with its consumers (#2979
   it('an OFF contract lane is never routed to from a lane that owns the work — that would park it', () => {
     const lanes = LANES.map((l) => (l.id === 'shared' ? { ...l, mode: 'off' as const } : l))
     expect(routeForDispatch({ text: CONTRACT_CHANGE, lane: find('backend'), lanes, tree: TREE }).kind).toBe('routed')
+  })
+})
+
+describe('a root-anchored citation is a citation (#3177)', () => {
+  it('`/.gitleaks.toml` is extracted as the root file it names, not dropped for lacking a slash', () => {
+    expect(extractPaths('add an allowlist entry to `/.gitleaks.toml`')).toEqual(['.gitleaks.toml'])
+    expect(extractPaths('see /deny.toml and apps/worker/routes/notes.ts')).toEqual(['deny.toml', 'apps/worker/routes/notes.ts'])
+  })
+
+  it('a bare name without the anchor is still prose, not a citation', () => {
+    expect(extractPaths('bump knope.toml and .gitleaks.toml')).toEqual([])
+  })
+
+  it('surfaceOf keeps an anchored name only when it is a tracked ROOT FILE', () => {
+    expect(surfaceOf('allowlist in `/.gitleaks.toml`', TREE)).toEqual(['.gitleaks.toml'])
+    // `GET /missing` and `/api` (a directory) are request paths, not files.
+    expect(surfaceOf('GET /missing and GET /api', TREE)).toEqual([])
+    // `health` IS a tracked file in this tree, so the anchor is enough to cite it.
+    expect(surfaceOf('GET /health', TREE)).toEqual(['health'])
+  })
+})
+
+describe('routeForDispatch — a supply-chain item is never routed away from the lane that can write it (#3177)', () => {
+  const route = (laneId: string, text: string) => routeForDispatch({ text, lane: find(laneId), lanes: LANES, tree: TREE })
+  // #3173 verbatim in shape: one supply-chain path to change, context paths the client lane owns.
+  const LIVE = 'Add the allowlist entry to `/.gitleaks.toml`. Context: the finding is in `src/client/routes/notes.tsx`.'
+
+  it('the live case: infra keeps it even though desktop owns the context it cites', () => {
+    expect(route('infra', LIVE)).toEqual({ kind: 'routed', owned: ['.gitleaks.toml'] })
+  })
+
+  it('an item that reached a client lane is sent to the owner of the supply-chain path, and says why', () => {
+    const r = route('desktop', '`/.gitleaks.toml` only')
+    expect(r.kind === 'misrouted' && r.to).toBe('infra')
+    expect(r.kind === 'misrouted' && r.why).toContain('a scope grant cannot reach it')
+  })
+
+  it('a lane that owns context but not the supply-chain path stays routed, and is told what it cannot write', () => {
+    expect(route('desktop', LIVE)).toEqual({ kind: 'routed', owned: ['src/client/routes/notes.tsx'], lockedElsewhere: ['.gitleaks.toml'] })
+  })
+
+  it('the supply-chain owner is not pulled away by a contract change', () => {
+    const r = route('infra', `${CONTRACT_CHANGE} and \`/.gitleaks.toml\``)
+    expect(r.kind).toBe('routed')
+  })
+
+  it('supply-chain paths of two lanes need splitting, said out loud rather than routed by count', () => {
+    const r = route('backend', '`.github/workflows/ios-sim.yml` and `.github/workflows/ci.yml`')
+    expect(r.kind === 'misrouted' && r.to).toBeUndefined()
+    expect(r.kind === 'misrouted' && r.split).toEqual(['infra', 'ios'])
+    expect(r.kind === 'misrouted' && r.why).toContain('needs splitting')
   })
 })
 
@@ -205,6 +257,13 @@ describe('against the REAL lane table and tree', () => {
 
   it('#2723: the iOS gate workflow on ios -> infra, never mac', () => {
     const r = real('ios', '`.github/workflows/ios-e2e.yml` shard count')
+    expect(r.kind === 'misrouted' && r.to).toBe('infra')
+  })
+
+  it('#3173: `/.gitleaks.toml` with desktop context stays on infra and is moved there from desktop', () => {
+    const body = 'Allowlist entry in `/.gitleaks.toml`. Context: `src/client/lib/platform.ts`.'
+    expect(real('infra', body).kind).toBe('routed')
+    const r = real('desktop', '`/.gitleaks.toml`')
     expect(r.kind === 'misrouted' && r.to).toBe('infra')
   })
 
