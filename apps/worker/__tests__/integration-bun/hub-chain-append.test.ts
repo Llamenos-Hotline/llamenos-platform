@@ -30,7 +30,7 @@ import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { devices, envelopeRevocationJobs, hubChainLinks, hubKeys, hubPendingMembers, hubs, inviteCodes, sigchainLinks, users } from '../../db/schema'
+import { devices, envelopeRevocationJobs, erasureRequests, hubChainLinks, hubKeys, hubPendingMembers, hubs, inviteCodes, sigchainLinks, users } from '../../db/schema'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainConflictError, HubChainRejectedError, HubChainService } from '../../services/hub-chain'
 import { IdentityService } from '../../services/identity'
@@ -43,6 +43,7 @@ import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../.
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
 import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { revokedSigningKeys } from '../../lib/revoked-signing-keys'
 
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
@@ -53,6 +54,7 @@ const createdUsers: string[] = []
 const createdHubs: string[] = []
 
 afterAll(async () => {
+  if (createdUsers.length > 0) await db.delete(erasureRequests).where(inArray(erasureRequests.userId, createdUsers))
   if (createdHubs.length > 0) {
     await db.delete(inviteCodes).where(inArray(inviteCodes.hubId, createdHubs))
     await db.delete(hubs).where(inArray(hubs.id, createdHubs))
@@ -259,6 +261,64 @@ describe('hub chain: membership is the chain\'s (#3133)', () => {
     expect(await chain.append(id, strand).catch(e => e)).toMatchObject({ status: 409, code: 'chain_last_admin' })
     expect((await chain.read(id, 1, 10)).links).toEqual([genesis, l2])
     expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+  })
+
+  // The guard counts only role managers who could actually act: the same
+  // active / un-erased / no-erasure-in-flight / signing-key-not-revoked
+  // predicate the hub-admin invariant counts with (lib/hub-admin.ts). A
+  // chain-listed role manager who cannot act is no successor, so the last one
+  // who can may not revoke themselves.
+  const disqualifiers: [string, (other: string) => Promise<void>][] = [
+    ['deactivated', async other => { await db.update(users).set({ active: false }).where(eq(users.pubkey, other)) }],
+    ['erased', async other => { await db.update(users).set({ status: 'erased' }).where(eq(users.pubkey, other)) }],
+    ['mid-erasure', async other => {
+      await db.insert(erasureRequests).values({ scope: 'user', userId: other, status: 'pending', requestedBy: other, executeAt: new Date(Date.now() + 86_400_000) })
+    }],
+  ]
+  for (const [why, disqualify] of disqualifiers) {
+    it(`refuses a role_revoke whose only other chain-listed role manager is ${why} (chain_last_admin)`, async () => {
+      const founder = await makeUser('founder')
+      const other = await makeUser('other')
+      const { id, genesis } = await foundHub(founder)
+      const l2 = next(genesis, founder, bundle('role-hub-admin', ADMIN_PERMS))
+      const l3 = next(l2, founder, { type: 'role_grant', user: other.pubkey, bundle: 'role-hub-admin' })
+      for (const l of [l2, l3]) await chain.append(id, l)
+      await disqualify(other.pubkey)
+      const strand = next(l3, founder, { type: 'role_revoke', user: founder.pubkey, bundle: 'role-hub-admin' })
+      expect(await chain.append(id, strand).catch(e => e)).toMatchObject({ status: 409, code: 'chain_last_admin' })
+      expect((await chain.read(id, 1, 10)).links).toEqual([genesis, l2, l3])
+      expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+    })
+  }
+
+  it('refuses a role_revoke whose only other chain-listed role manager holds a revoked signing key (chain_last_admin)', async () => {
+    // A revoked key's private half is public, so it carries no authority —
+    // even with an active, un-erased user row behind it. A grant needs no
+    // chain from its grantee, so the key can be chain-listed without one.
+    const revoked = [...revokedSigningKeys()][0]
+    const inserted = await db.insert(users).values({ pubkey: revoked, displayName: 'revoked' }).onConflictDoNothing().returning({ pubkey: users.pubkey })
+    if (inserted.length > 0) createdUsers.push(revoked)
+    await db.update(users).set({ active: true, status: 'active' }).where(eq(users.pubkey, revoked))
+    const founder = await makeUser('founder')
+    const { id, genesis } = await foundHub(founder)
+    const l2 = next(genesis, founder, bundle('role-hub-admin', ADMIN_PERMS))
+    const l3 = next(l2, founder, { type: 'role_grant', user: revoked, bundle: 'role-hub-admin' })
+    for (const l of [l2, l3]) await chain.append(id, l)
+    const strand = next(l3, founder, { type: 'role_revoke', user: founder.pubkey, bundle: 'role-hub-admin' })
+    expect(await chain.append(id, strand).catch(e => e)).toMatchObject({ status: 409, code: 'chain_last_admin' })
+    expect((await chain.read(id, 1, 10)).links).toEqual([genesis, l2, l3])
+  })
+
+  it('refuses a role_revoke whose only other chain-listed role manager never registered (chain_last_admin)', async () => {
+    const founder = await makeUser('founder')
+    const { id, genesis } = await foundHub(founder)
+    const unregistered = bytesToHex(ed25519.getPublicKey(randomBytes(32)))
+    const l2 = next(genesis, founder, bundle('role-hub-admin', ADMIN_PERMS))
+    const l3 = next(l2, founder, { type: 'role_grant', user: unregistered, bundle: 'role-hub-admin' })
+    for (const l of [l2, l3]) await chain.append(id, l)
+    const strand = next(l3, founder, { type: 'role_revoke', user: founder.pubkey, bundle: 'role-hub-admin' })
+    expect(await chain.append(id, strand).catch(e => e)).toMatchObject({ status: 409, code: 'chain_last_admin' })
+    expect((await chain.read(id, 1, 10)).links).toEqual([genesis, l2, l3])
   })
 
   it('a handover: the successor is granted, then the outgoing admin may revoke themselves', async () => {
