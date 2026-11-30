@@ -6,7 +6,7 @@ import { basename, dirname, join, relative, resolve as resolvePath, sep } from '
 import { checkScopeRouting } from './scope.js'
 import { reviewLanesFor } from './route.js'
 import { classifyImpact, isGeneratedArtifactPath } from './impact.js'
-import { NEVER_WRITE_PATHS, GRANT_EXCLUDED_PATHS, TRUST_ANCHOR_APPROVERS } from './config.js'
+import { NEVER_WRITE_PATHS, GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS, TRUST_ANCHOR_APPROVERS } from './config.js'
 import {
   secretFinding, secretRefusal, trustAnchorDigest, trustAnchorFinding, trustAnchorRefusal, type TrustAnchorContent,
   type WriteFinding,
@@ -1280,6 +1280,7 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
     NEVER_WRITE_PATHS,
     GRANT_EXCLUDED_PATHS,
     (f) => headBytes.get(f),
+    GRANT_EXCLUSION_EXCEPTIONS,
   )
 
   // CLASS 1 — secrets. What `checkScopeRouting` forbade, each with the fact

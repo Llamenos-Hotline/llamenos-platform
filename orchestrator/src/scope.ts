@@ -1,4 +1,4 @@
-import { matchesPath, type LaneScope } from './fragments.js'
+import { isGrantExcluded, matchesPath, type GrantException, type LaneScope } from './fragments.js'
 import { secretFinding, type FileContent } from './write-gate.js'
 
 function longestMatch(file: string, patterns: string[]): string | undefined {
@@ -117,6 +117,10 @@ export function checkScope(
  *   is what lets a PR whose branch is not `fleet/<lane>/…` still say which
  *   lanes to ask.
  *
+ * `grantExceptions` are the carve-outs from `grantExcluded` (#3213): a file one
+ * of them names is not a supply-chain path even though a prefix in the list
+ * matches it. Omitted, nothing is carved out — the strict reading.
+ *
  * Each own-lane comparison is `checkScope`'s (longest match wins, owned vs
  * notOwned), and `secretFinding` decides never-write exactly as there.
  */
@@ -126,6 +130,7 @@ export function checkScopeRouting(
   neverWrite: readonly string[],
   grantExcluded: readonly string[] = [],
   contentOf?: (file: string) => FileContent | undefined,
+  grantExceptions: readonly GrantException[] = [],
 ): { forbidden: string[]; supplyChain: string[]; outside: string[] } {
   const forbidden: string[] = []
   const supplyChain: string[] = []
@@ -138,7 +143,7 @@ export function checkScopeRouting(
     }
     if (!unrestricted && checkScope([f], ownScope, []).strayed.length === 0) continue
     outside.push(f)
-    if (!unrestricted && grantExcluded.some((p) => matchesPath(f, p))) supplyChain.push(f)
+    if (!unrestricted && isGrantExcluded(f, grantExcluded, grantExceptions)) supplyChain.push(f)
   }
   return { forbidden, supplyChain, outside }
 }

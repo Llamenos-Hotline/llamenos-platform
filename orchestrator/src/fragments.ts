@@ -176,6 +176,40 @@ export function matchesPath(file: string, pattern: string): boolean {
 }
 
 /**
+ * A carve-out from a grant-exclusion list (#3213): files that sit under an
+ * excluded prefix but are NOT the thing the prefix protects. Matches a file
+ * that lives somewhere under `under` (a directory, trailing slash) AND ends in
+ * `extension`. Both halves are required, because the discriminator is "a test
+ * source under a tests directory" — not "is a TypeScript file" and not "is
+ * under a tests directory": the same directory also holds compose files, shell
+ * runners and carrier configs, which execute, and those stay excluded.
+ *
+ * `reason` is mandatory so the next reader sees why the exclusion has a hole
+ * in it before widening it.
+ */
+export interface GrantException {
+  readonly under: string
+  readonly extension: string
+  readonly reason: string
+}
+
+/**
+ * Is `file` refused by the grant-exclusion list `excluded`, after the
+ * carve-outs in `exceptions`? Fails CLOSED: with no exceptions passed, the
+ * answer is exactly "does any excluded pattern match", the behaviour before
+ * #3213, so a caller that does not know about the carve-outs can only be
+ * stricter, never looser.
+ */
+export function isGrantExcluded(
+  file: string,
+  excluded: readonly string[],
+  exceptions: readonly GrantException[] = [],
+): boolean {
+  if (!excluded.some((p) => matchesPath(file, p))) return false
+  return !exceptions.some((e) => file.startsWith(e.under) && file.endsWith(e.extension))
+}
+
+/**
  * The three rules a path-shaped (non-basename) pattern has always used,
  * unchanged and now shared with the root-anchored form so both spell
  * "directory", "glob" and "literal prefix" identically: a trailing slash is a

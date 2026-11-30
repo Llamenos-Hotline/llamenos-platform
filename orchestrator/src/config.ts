@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { loadLaneScopes, type LaneScope } from './fragments.js'
+import { loadLaneScopes, type GrantException, type LaneScope } from './fragments.js'
 import { FLEET_DIR } from './paths.js'
 import type { Limits } from './circuit.js'
 import { DISPATCH_LABEL, VETO_LABELS } from './hold-labels.js'
@@ -631,6 +631,49 @@ export const GRANT_EXCLUDED_PATHS: readonly string[] = [
   // being the weaker of the two. Caught by the fleet review on #1172.
   'package.json',
   'bun.lockb',
+]
+
+/**
+ * Carve-outs from `GRANT_EXCLUDED_PATHS` (#3213): files under an excluded
+ * prefix that are not the supply chain the prefix protects, so a full-stack PR
+ * from another lane may write them and the owning lane reviews, exactly as for
+ * `.github/ci/` (which is carved out by never being listed).
+ *
+ * `deploy/` is excluded because it holds what provisions, builds and ships the
+ * server: the Ansible roles and inventories, the compose files, the
+ * Dockerfiles, the Helm charts. It also holds `deploy/docker/tests/`, whose
+ * TypeScript sources are Playwright specs and their helpers, driven by the
+ * `run-*-e2e.sh` runners against a live Asterisk, plus `*.test.ts` unit specs
+ * that `vitest.unit.config.ts` collects and CI runs. They RUN in CI, as every
+ * test in the repo does (`apps/worker/__tests__/` is writable by any lane for
+ * the same reason), but none builds, signs, publishes or deploys anything and
+ * none is part of what ships to a host, so a cross-lane PR adding one grants no
+ * reach the lane's own test directories do not already grant. With the bare `deploy/` prefix a cross-lane fix
+ * that removed an API route could not also migrate the e2e that called it, so
+ * the test migration split off into a stacked PR that could not merge first
+ * (#3133 / #3212) — a split that protected nothing.
+ *
+ * The discriminator is deliberately BOTH halves: under `deploy/docker/tests/`
+ * AND a `.ts` file. The same directory holds compose overlays, shell runners,
+ * pjsip/extensions configs and an awk script, which run, provision or are fed
+ * to the carrier simulator, so they stay excluded. Do not widen this to
+ * `deploy/**` `*.ts`, to a whole tests directory, or to any path that runs
+ * during a deploy. A tighter rule, "referenced by no workflow", was
+ * considered and rejected: the unit specs ARE reached by CI through the vitest
+ * include glob rather than a workflow reference, so it would exclude the very
+ * files the incident needed, and a PR could add a reference in the same diff
+ * anyway (`.github/workflows/` stays excluded for that).
+ *
+ * `tests/orchestrator/grant-exclusion-exceptions.test.ts` pins both
+ * directions: these files pass, every neighbour is still refused.
+ */
+export const GRANT_EXCLUSION_EXCEPTIONS: readonly GrantException[] = [
+  {
+    under: 'deploy/docker/tests/',
+    extension: '.ts',
+    reason:
+      'Playwright and unit test sources and their helpers: they run as tests (by hand via run-*-e2e.sh, or in CI via the vitest unit include) and are never built into, shipped to or run during a deploy',
+  },
 ]
 
 export const MAX_ATTEMPTS_PER_ITEM = 3
