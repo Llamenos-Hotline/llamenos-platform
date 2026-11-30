@@ -361,5 +361,16 @@ describe('role writes are signed links built from intent (#3133)', () => {
     await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])
     expect(intents()).toEqual([{ type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }])
   })
+
+  it('a chain_last_admin refusal (409) is not retried: re-signing the same intent cannot succeed', async () => {
+    const hub = newHub()
+    chainAt(hub, 4, ['hubs:manage-members'], [], ['role-volunteer'])
+    const refusal = new ApiError(409, '{"code":"chain_last_admin"}')
+    mocks.appendFails = [refusal, new ApiError(409, '{"code":"chain_last_admin"}')]
+    await expect(setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rejects.toBe(refusal)
+    // One attempt, refused; the second queued refusal was never reached.
+    expect(mocks.appendFails).toHaveLength(1)
+    expect(mocks.appended).toEqual([])
+  })
 })
 

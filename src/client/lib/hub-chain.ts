@@ -23,6 +23,7 @@ import type {
   ChainHead,
   CrateSigchainLink,
   HubChainAlert,
+  HubChainConflictResponse,
   HubChainLink,
   HubChainState,
   HubChainVerified,
@@ -31,7 +32,7 @@ import type {
 } from '@protocol/schemas/hub-chain'
 import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getPendingHubChainPage, getSigchain } from './api'
 import { getDevicePubkeys, getHubChainAnchor, hubChainCall, hubChainSign, setHubChainAnchor } from './platform'
-import { ApiError } from './api/client'
+import { ApiError, getApiErrorCode } from './api/client'
 import { assertExtendsVerifiedHead, initializeUserIdentity, recordVerifiedHead, toCryptoSigchainLink } from './user-identity'
 import type { Hub } from '@shared/types'
 import type { InviteAnchor, InviteCode } from '@protocol/schemas/invites'
@@ -348,6 +349,13 @@ export function completeFounding(hubId: string, genesis: HubChainLink, policies:
 /** How many times an append that lost the head race is rebuilt (§5.1). */
 const APPEND_ATTEMPTS = 3
 
+/** Whether `err` is the append losing the compare-and-set (`chain_head_moved`, §5.1). */
+function isHeadMoved(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 && getApiErrorCode(err) === HEAD_MOVED_CODE
+}
+
+const HEAD_MOVED_CODE: HubChainConflictResponse['code'] = 'chain_head_moved'
+
 /** Thrown when this device's verified chain does not let it sign the intended link. */
 export class HubChainWriteRefusedError extends Error {
   constructor(readonly hubId: string, readonly status: HubChainStatus) {
@@ -385,7 +393,10 @@ export function appendIntents(
           prev = signed.head
         }
       } catch (err) {
-        if (err instanceof ApiError && err.status === 409 && attempt < APPEND_ATTEMPTS) continue
+        // Only a lost head race is worth rebuilding. Every other 409 — the
+        // server's `chain_last_admin` refusal (hubChainConflictResponseSchema)
+        // — answers the intent itself, so re-signing it cannot succeed.
+        if (isHeadMoved(err) && attempt < APPEND_ATTEMPTS) continue
         throw err
       }
       const after = await loadHubChainNow(hubId)
