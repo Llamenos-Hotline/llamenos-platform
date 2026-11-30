@@ -20,6 +20,10 @@ Feature: Storage Integrity
       | record summaryEnvelopes     | summaryEnvelopes | array        | summary_envelopes | array  |
       | conversation metadata       | metadata         | object       | metadata          | object |
 
+  # Writes the platform spam/call/messaging rows every hub inherits, so it runs in
+  # the serial @global-setting project and its step file restores the prior values
+  # (#3143) — voice CAPTCHA left on would stop every call from ringing.
+  @global-setting
   Scenario Outline: Settings JSONB round-trip for <settingsType>
     Given the "<settingsType>" settings are updated via the API with structured data
     When the settings are fetched via the API
