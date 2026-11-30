@@ -27,12 +27,18 @@
  *   - `rustc -vV` reports no `-nightly` / `-dev` / `-beta` suffix;
  *   - `rustc --print cfg`, given the effective RUSTFLAGS, has no
  *     `target_feature="avx512ifma"`;
+ *   - `rustc -vV` / `--print cfg` are run on the compiler cargo would use
+ *     (`RUSTC`, then `CARGO_BUILD_RUSTC`, then `rustc` on PATH), so a `RUSTC`
+ *     pointing at a nightly outside PATH is the one judged;
  *   - none of the rustflags / RUSTUP_TOOLCHAIN env vars carries a forbidden flag
  *     or a non-stable toolchain, and none of `.cargo/config*`, workflows, local
- *     actions, Dockerfiles, scripts/, deploy/ or `.mise.toml` does either — a
- *     `toolchain: nightly`, `rust-toolchain@beta`, `cargo +nightly` or
- *     `rustup default nightly` in another job is caught here (comment lines
- *     are ignored).
+ *     actions, Dockerfiles, shell scripts anywhere, any `scripts/` directory,
+ *     deploy/, flatpak/, package.json, Makefile/justfile, knope.toml or
+ *     `.mise.toml` does either — a `toolchain: nightly`, `rust-toolchain@beta`,
+ *     `cargo +nightly`, `rustup run nightly cargo build`, `rustup default
+ *     nightly` or `--toolchain beta` in another job is caught here, as is a
+ *     `RUSTC=` / `CARGO_BUILD_RUSTC=` / `[build] rustc =` compiler override
+ *     (comment lines and test files are ignored).
  *
  * Exit codes:
  *   0  every property holds
@@ -55,12 +61,26 @@ export const FORBIDDEN_FLAG =
 
 /**
  * A non-stable toolchain SELECTOR in a build file: `toolchain: nightly`,
- * `dtolnay/rust-toolchain@nightly`, `cargo +beta`, `rustup default nightly`,
- * `RUSTUP_TOOLCHAIN=nightly`. The `rustc -vV` check sees only the toolchain of
- * the job that runs this guard; this is what reaches the others.
+ * `dtolnay/rust-toolchain@nightly`, `cargo +beta` (and any other `+nightly`
+ * override: `rustc`, `cross`, `rustup +nightly ...`), `rustup run nightly cargo
+ * build` (rustup's own form, which takes NO `+`), `rustup default nightly`,
+ * `--toolchain nightly`, `RUSTUP_TOOLCHAIN=nightly`, a flatpak
+ * `Sdk.Extension.rust-nightly`. The `rustc -vV` check sees only the toolchain
+ * of the job that runs this guard; this is what reaches the others.
  */
 export const NON_STABLE_SELECTOR =
-  /toolchain:\s*["']?(nightly|beta)|rust-toolchain@(nightly|beta)|\b(cargo|rustc|rustup run)\s+\+(nightly|beta)|rustup\s+(default|override\s+set|toolchain\s+install)\s+(nightly|beta)|RUSTUP_TOOLCHAIN["']?\s*[:=]\s*["']?(nightly|beta)/i;
+  /toolchain:\s*["']?(nightly|beta)|rust-toolchain@(nightly|beta)|(^|[\s"'`(=])\+(nightly|beta)\b|\brustup\s+(-\S+\s+)*(run|default|override\s+set|toolchain\s+install|install)\s+(-\S+\s+)*(nightly|beta)\b|--toolchain[\s=]+["']?(nightly|beta)|RUSTUP_TOOLCHAIN["']?\s*[:=]\s*["']?(nightly|beta)|Sdk\.Extension\.rust-(nightly|beta)/i;
+
+/**
+ * A compiler override: `RUSTC=...` / `CARGO_BUILD_RUSTC=...` in a build file, or
+ * `rustc = "..."` under `[build]` of a `.cargo/config`. Cargo then builds with a
+ * compiler that is not the rustup-selected one, so neither the toolchain-file
+ * check nor a PATH `rustc -vV` speaks for it. (`RUSTC_WRAPPER`, e.g. sccache,
+ * still runs the selected rustc and is not an override.)
+ */
+export const RUSTC_OVERRIDE = /(^|[^\w-])(CARGO_BUILD_)?RUSTC["']?\s*[:=]/;
+const CARGO_CONFIG_RUSTC = /^\s*rustc\s*=/;
+const isCargoConfig = (rel: string) => /(^|\/)\.cargo\/config(\.toml)?$/.test(rel);
 
 /** Env vars rustc/cargo read flags or a toolchain override from. */
 const FLAG_ENV = /^(RUSTUP_TOOLCHAIN|RUSTFLAGS|RUSTDOCFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_TARGET_.+_RUSTFLAGS|RUSTC_BOOTSTRAP)$/;
@@ -102,15 +122,33 @@ export function toolchainChannel(file: string, text: string): string | null {
 
 export const STABLE_CHANNEL = /^(stable|\d+\.\d+(\.\d+)?)$/;
 
-/** Files whose non-comment lines must not name a forbidden flag. */
-function isScanned(rel: string): boolean {
+/** The guard's own source and mutation tests spell out every pattern it forbids. */
+const SELF = new Set([".github/scripts/check-dalek-backend.ts", ".github/scripts/check-dalek-backend.test.ts"]);
+
+/**
+ * Files whose non-comment lines must not name a forbidden flag, a non-stable
+ * selector or a compiler override: everything that can invoke or configure
+ * cargo. Shell scripts are scanned wherever they live (the crypto crate's
+ * `packages/crypto/scripts/build-mobile.sh` builds the mobile libraries), as is
+ * any `scripts/` directory; tests are not build steps and are skipped.
+ */
+export function isScanned(rel: string): boolean {
+  if (SELF.has(rel)) return false;
   const base = rel.split("/").pop() ?? rel;
-  if (/(^|\/)\.cargo\/config(\.toml)?$/.test(rel)) return true;
+  if (isCargoConfig(rel)) return true;
   if (/^\.github\/(workflows|actions)\/.+\.ya?ml$/.test(rel)) return true;
   if (/^Dockerfile/.test(base) || /\.Dockerfile$/.test(base)) return true;
-  if (/^scripts\/.+\.(sh|ts|mjs|js)$/.test(rel)) return true;
-  if (/^deploy\/.+\.(ya?ml|sh|j2)$/.test(rel)) return true;
+  if (/\.sh$/.test(base)) return true;
+  if (/(^|\/)scripts\/.+\.(ts|mjs|js)$/.test(rel) && !/\.(test|spec)\.[mc]?[jt]s$/.test(base)) return true;
+  if (/^deploy\/.+\.(ya?ml|j2)$/.test(rel)) return true;
+  if (/^flatpak\/.+\.(ya?ml|json)$/.test(rel)) return true;
+  if (base === "package.json" || /^(Makefile|[Jj]ustfile|knope\.toml)$/.test(base)) return true;
   return rel === ".mise.toml";
+}
+
+/** The compiler cargo would use: `RUSTC`, then `CARGO_BUILD_RUSTC`, else `rustc` on PATH. */
+export function effectiveRustc(env: Record<string, string | undefined>): string {
+  return env.RUSTC || env.CARGO_BUILD_RUSTC || "rustc";
 }
 
 export function findViolations({ root, env, rustc }: Inputs): string[] {
@@ -145,6 +183,8 @@ export function findViolations({ root, env, rustc }: Inputs): string[] {
         if (/^\s*(#|\/\/)/.test(line)) return;
         if (FORBIDDEN_FLAG.test(line) || NON_STABLE_SELECTOR.test(line)) {
           out.push(`${r}:${i + 1}: ${line.trim()} — names a non-stable toolchain or a flag that can select the AVX-512 backend`);
+        } else if (RUSTC_OVERRIDE.test(line) || (isCargoConfig(r) && CARGO_CONFIG_RUSTC.test(line))) {
+          out.push(`${r}:${i + 1}: ${line.trim()} — overrides the compiler cargo uses, so the stable-channel checks no longer speak for it`);
         }
       });
   });
@@ -159,10 +199,10 @@ export function findViolations({ root, env, rustc }: Inputs): string[] {
   return out;
 }
 
-function run(args: string[], env: NodeJS.ProcessEnv, cwd: string): string {
-  const r = spawnSync("rustc", args, { env, cwd, encoding: "utf8" });
+function run(rustc: string, args: string[], env: NodeJS.ProcessEnv, cwd: string): string {
+  const r = spawnSync(rustc, args, { env, cwd, encoding: "utf8" });
   if (r.error || r.status !== 0) {
-    console.error(`::error::could not run \`rustc ${args.join(" ")}\`: ${r.error?.message ?? r.stderr}`);
+    console.error(`::error::could not run \`${rustc} ${args.join(" ")}\`: ${r.error?.message ?? r.stderr}`);
     process.exit(2);
   }
   return r.stdout;
@@ -171,9 +211,12 @@ function run(args: string[], env: NodeJS.ProcessEnv, cwd: string): string {
 export function main(root: string): number {
   const cwd = mkdtempSync(join(tmpdir(), "dalek-backend-"));
   const flags = (process.env.RUSTFLAGS ?? "").split(/\s+/).filter(Boolean);
+  // Probe the compiler cargo would actually use, so a `RUSTC` pointing at a
+  // nightly outside PATH is the one whose `-vV` is judged.
+  const compiler = effectiveRustc(process.env);
   const rustc: RustcOutput = {
-    versionVerbose: run(["-vV"], process.env, cwd),
-    cfg: run(["--print", "cfg", ...flags], process.env, cwd),
+    versionVerbose: run(compiler, ["-vV"], process.env, cwd),
+    cfg: run(compiler, ["--print", "cfg", ...flags], process.env, cwd),
   };
   const violations = findViolations({ root, env: process.env, rustc });
   const release = rustc.versionVerbose.match(/^release:\s*(\S+)/m)?.[1];

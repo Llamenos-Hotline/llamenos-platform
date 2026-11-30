@@ -10,7 +10,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { findViolations, STABLE_CHANNEL, toolchainChannel } from "./check-dalek-backend.ts";
+import { effectiveRustc, findViolations, isScanned, STABLE_CHANNEL, toolchainChannel } from "./check-dalek-backend.ts";
 
 const STABLE_VV = "rustc 1.90.0 (1159e78c4 2025-09-14)\nbinary: rustc\nrelease: 1.90.0\nLLVM version: 20.1.8\n";
 const NIGHTLY_VV = "rustc 1.92.0-nightly (abc 2025-10-01)\nbinary: rustc\nrelease: 1.92.0-nightly\n";
@@ -147,6 +147,48 @@ describe("mutations the guard must catch", () => {
     expect(check({ [file]: text })).not.toEqual([]);
   });
 
+  // rustup's own selector takes no `+`: `rustup run nightly cargo build` builds
+  // with nightly while every toolchain file still says stable (#3208 review).
+  test("rustup run nightly cargo build in a build script", () => {
+    const v = check({ "scripts/build.sh": "#!/bin/sh\nrustup run nightly cargo build --release\n" });
+    expect(v.join()).toMatch(/scripts\/build\.sh:2: rustup run nightly cargo build/);
+  });
+
+  test.each([
+    ["rustup run beta in a workflow step", ".github/workflows/x.yml", "      - run: rustup run beta cargo build\n"],
+    ["rustup run with a dated nightly", "scripts/build.sh", "rustup run nightly-2026-11-01 cargo build\n"],
+    ["rustup run with a flag before the toolchain", "scripts/build.sh", "rustup run --install nightly cargo build\n"],
+    ["rustup with a global flag before run", "Dockerfile.build", "RUN rustup --verbose run nightly cargo build\n"],
+    ["rustup install nightly", "Dockerfile.build", "RUN rustup install nightly\n"],
+    ["rustup +nightly as a toolchain override", "scripts/build.sh", "rustup +nightly target add x86_64-unknown-linux-gnu\n"],
+    ["cross +nightly", "scripts/build.sh", "cross +nightly build --target aarch64-unknown-linux-gnu\n"],
+    ["--toolchain nightly", ".github/actions/r/action.yml", "    - run: rustup target add --toolchain nightly aarch64-apple-ios\n"],
+    ["--toolchain=beta", "scripts/build.sh", "rustup component add clippy --toolchain=beta\n"],
+    ["a package.json script with cargo +nightly", "package.json", '{\n  "scripts": { "build:rust": "cargo +nightly build" }\n}\n'],
+    ["a flatpak rust-nightly SDK extension", "flatpak/org.example.App.yml", "sdk-extensions:\n  - org.freedesktop.Sdk.Extension.rust-nightly\n"],
+    ["a justfile recipe", "deploy/ansible/justfile", "build:\n    cargo +beta build\n"],
+  ])("non-stable selector: %s", (_n, file, text) => {
+    expect(check({ [file]: text })).not.toEqual([]);
+  });
+
+  test.each([
+    ["the crypto crate's mobile build script", "packages/crypto/scripts/build-mobile.sh"],
+    ["an app's nested scripts/ helper", "apps/ios/scripts/native-backend.ts"],
+    ["a shell script outside any scripts/ dir", "start-server.sh"],
+  ])("nested build file is scanned: %s", (_n, file) => {
+    expect(check({ [file]: "cargo +nightly build\n" }).join()).toContain(`${file}:1`);
+  });
+
+  test.each([
+    ["a workflow env pointing RUSTC at another compiler", ".github/workflows/x.yml", "    env:\n      RUSTC: /opt/rust-nightly/bin/rustc\n"],
+    ["a script exporting RUSTC", "packages/crypto/scripts/build-mobile.sh", "export RUSTC=/opt/rust-nightly/bin/rustc\n"],
+    ["an inline RUSTC= prefix", "scripts/build.sh", "RUSTC=$HOME/nightly/rustc cargo build\n"],
+    ["CARGO_BUILD_RUSTC in a Dockerfile", "Dockerfile.build", "ENV CARGO_BUILD_RUSTC=/usr/local/nightly/rustc\n"],
+    ["[build] rustc in a .cargo/config.toml", "apps/desktop/.cargo/config.toml", '[build]\nrustc = "/opt/rust-nightly/bin/rustc"\n'],
+  ])("compiler override: %s", (_n, file, text) => {
+    expect(check({ [file]: text }).join()).toMatch(/overrides the compiler cargo uses/);
+  });
+
   test.each(["nightly", "beta", "nightly-x86_64-unknown-linux-gnu"])("env RUSTUP_TOOLCHAIN=%s", (v) => {
     expect(check({}, { env: { RUSTUP_TOOLCHAIN: v } }).join()).toContain("env RUSTUP_TOOLCHAIN=");
   });
@@ -160,12 +202,43 @@ describe("mutations the guard must catch", () => {
   });
 });
 
+describe("stable forms the selector must NOT flag", () => {
+  test.each([
+    ["scripts/build.sh", "rustup run stable cargo build\n"],
+    ["scripts/build.sh", "rustup run 1.90.0 cargo build\n"],
+    ["scripts/build.sh", "cargo +stable build\n"],
+    ["scripts/build.sh", "rustup default stable\n"],
+    [".github/workflows/x.yml", "      - run: rustup target add aarch64-apple-darwin\n"],
+    [".github/workflows/x.yml", "    env:\n      RUSTC_WRAPPER: sccache\n"],
+    ["flatpak/org.example.App.yml", "sdk-extensions:\n  - org.freedesktop.Sdk.Extension.rust-stable\n"],
+    ["scripts/build.sh", 'rustc_path="$(command -v rustc)"\n'],
+    ["scripts/ci/x.test.ts", 'const line = "cargo +nightly build";\n'],
+  ])("%s: %s", (file, text) => {
+    expect(check({ [file]: text })).toEqual([]);
+  });
+});
+
 describe("helpers", () => {
   test("STABLE_CHANNEL", () => {
     for (const ok of ["stable", "1.90.0", "1.90"]) expect(STABLE_CHANNEL.test(ok)).toBe(true);
     for (const bad of ["nightly", "beta", "nightly-2026-01-01", "1.90.0-beta.1", "stable-x86_64-unknown-linux-gnu-nightly", ""]) {
       expect(STABLE_CHANNEL.test(bad)).toBe(false);
     }
+  });
+
+  test("effectiveRustc follows cargo's precedence", () => {
+    expect(effectiveRustc({})).toBe("rustc");
+    expect(effectiveRustc({ CARGO_BUILD_RUSTC: "/b/rustc" })).toBe("/b/rustc");
+    expect(effectiveRustc({ RUSTC: "/a/rustc", CARGO_BUILD_RUSTC: "/b/rustc" })).toBe("/a/rustc");
+  });
+
+  test("isScanned skips only the guard's own files and tests", () => {
+    expect(isScanned(".github/scripts/check-dalek-backend.ts")).toBe(false);
+    expect(isScanned(".github/scripts/check-dalek-backend.test.ts")).toBe(false);
+    expect(isScanned(".github/scripts/detect-changed-platforms.sh")).toBe(true);
+    expect(isScanned("packages/crypto/scripts/build-mobile.sh")).toBe(true);
+    expect(isScanned("scripts/ci/mac-rust-toolchain.test.ts")).toBe(false);
+    expect(isScanned("apps/desktop/src/lib.rs")).toBe(false);
   });
 
   test("toolchainChannel reads both file forms", () => {
@@ -213,6 +286,23 @@ describe("CLI", () => {
     const r = runCli(tree({}), shim(STABLE_VV), { RUSTFLAGS: "-C target-cpu=native" });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("avx512ifma");
+  });
+
+  // A `RUSTC` pointing at a nightly that is not on PATH: the PATH rustc is
+  // stable, so only probing the compiler cargo would use can see it.
+  test("probes the RUSTC override, not the PATH rustc", () => {
+    const off = mkdtempSync(join(tmpdir(), "dalek-offpath-"));
+    roots.push(off);
+    writeFileSync(join(off, "rustc"), shim(NIGHTLY_VV));
+    chmodSync(join(off, "rustc"), 0o755);
+    const r = runCli(tree({}), shim(STABLE_VV), { RUSTC: join(off, "rustc") });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("1.92.0-nightly is not a stable release");
+  });
+
+  test("exits 2 when the RUSTC override cannot be run", () => {
+    const r = runCli(tree({}), shim(STABLE_VV), { RUSTC: "/nonexistent/rustc" });
+    expect(r.status).toBe(2);
   });
 
   test("exits 2, never 0, when rustc cannot be run", () => {
