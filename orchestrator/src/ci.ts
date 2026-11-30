@@ -725,6 +725,15 @@ export interface CiVerdict { ok: boolean; summary: string }
  *    no verdict that could be read (or never ran).
  *  - `budget-exhausted`: a reviewer spent its whole turn budget without
  *    reaching a verdict, and nothing could be salvaged from it either.
+ *  - `incomplete` (#3226): a reviewer stopped before it had read the whole
+ *    diff (its transcript proves it — `diff-unread`/`brief-unread`), on a
+ *    wall clock or a turn count rather than on a finding. A HOLD: it names no
+ *    defect, so it is never `fail`, and re-requesting the same diff is not the
+ *    whole remedy — a diff past one session's reach is reviewed in chunks
+ *    (`REVIEW_CHUNK_MAX_PARTS`, review-diff.ts).
+ *  - `verdict-missing` (#3226): a reviewer read the WHOLE diff and wrote a
+ *    review that ended without a `VERDICT:` line, and a re-ask for it gave
+ *    none. Also a hold, and the reading is done — the check says so.
  *  - `partial-fail` / `partial-pass`: a reviewer ran out of turns, and the
  *    salvage call recovered what it HAD concluded (review.ts's
  *    `PartialReview`). `partial-fail` is a real finding on a real part of
@@ -746,7 +755,7 @@ export interface CiVerdict { ok: boolean; summary: string }
  *    `export-unsafe`: refused before any reviewer ran, for the reason named.
  */
 export const REVIEW_CI_RESULTS = [
-  'pass', 'fail', 'unreadable', 'budget-exhausted', 'partial-fail', 'partial-pass',
+  'pass', 'fail', 'unreadable', 'budget-exhausted', 'incomplete', 'verdict-missing', 'partial-fail', 'partial-pass',
   'cache-pass', 'cache-fail',
   'scope', 'review-set-unresolved', 'unknown-lane', 'review-disabled', 'export-unsafe',
 ] as const
@@ -818,6 +827,7 @@ export const REVIEW_OUTCOME_TOKENS = [
   'NO-VERDICT:not-requested', 'NO-VERDICT:unreviewed', 'NO-VERDICT:tree-changed',
   'NO-VERDICT:carry-unreadable', 'NO-VERDICT:review-set-unresolved', 'NO-VERDICT:scope',
   'NO-VERDICT:unreadable', 'NO-VERDICT:budget-exhausted', 'NO-VERDICT:partial-pass',
+  'NO-VERDICT:review-incomplete', 'NO-VERDICT:verdict-missing',
   'NO-VERDICT:did-not-run', 'NO-VERDICT:report-missing',
   'NO-VERDICT:engine-quota', 'NO-VERDICT:engine-auth', 'NO-VERDICT:engine-misconfigured',
   'NO-VERDICT:engine-unavailable', 'NO-VERDICT:engine-unreadable', 'NO-VERDICT:base-stale',
@@ -1412,7 +1422,8 @@ export function composeReviewSet(
       : r.failureKind === 'budget-exhausted' ? `${who} ran out of turns`
       : r.failureKind === 'brief-too-large' ? `${who} brief too large`
       : r.failureKind === 'brief-unread' ? `${who} did not read the whole brief`
-      : r.failureKind === 'diff-unread' ? `${who} did not read the whole diff`
+      : r.failureKind === 'diff-unread' ? `${who} did not finish reading the diff (a hold, not a finding)`
+      : r.failureKind === 'verdict-missing' ? `${who} read the whole diff but wrote no verdict line (a hold, not a finding)`
       : `${who} unavailable`
     const headline = r.verdict === 'UNREADABLE'
       ? `${unreadablePrefix}: ${verdictSummary(r.text)}`
@@ -1466,6 +1477,8 @@ export function composeReviewSet(
     : results.some((r) => r.partial?.verdict === 'FAIL') ? 'partial-fail'
     : results.some((r) => r.partial?.verdict === 'PASS') ? 'partial-pass'
     : results.some((r) => r.failureKind === 'budget-exhausted') ? 'budget-exhausted'
+    : results.some((r) => r.failureKind === 'verdict-missing') ? 'verdict-missing'
+    : results.some((r) => r.failureKind === 'diff-unread' || r.failureKind === 'brief-unread') ? 'incomplete'
     : 'unreadable'
   // The one verdict the SET composes to. `PASS` iff `ok`, so a producer that
   // posts this can never post green on a set that did not all pass; a

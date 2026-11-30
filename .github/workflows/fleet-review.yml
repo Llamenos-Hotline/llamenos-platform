@@ -2701,6 +2701,12 @@ jobs:
                   cache-fail) token="REJECTED:cached" ;;
                   unreadable) token="NO-VERDICT:unreadable" ;;
                   budget-exhausted) token="NO-VERDICT:budget-exhausted" ;;
+                  # #3226: two HOLDS that name no defect. A reviewer that stopped
+                  # before it had read the whole diff, and one that read all of
+                  # it and wrote no verdict line. Neither is `REJECTED:` (nothing
+                  # was found) and neither is a pass.
+                  incomplete) token="NO-VERDICT:review-incomplete" ;;
+                  verdict-missing) token="NO-VERDICT:verdict-missing" ;;
                   # A reviewer that ran out of turns AFTER concluding
                   # something. `partial-fail` is a rejection on narrower
                   # evidence; `partial-pass` is NOT a pass and gets no
@@ -2760,6 +2766,8 @@ jobs:
             # budget and exhausts again — a loop costing a full session per attempt
             # that can never clear. These remedies are ones that actually work.
             NO-VERDICT:budget-exhausted) detail="a reviewer used its whole turn budget without reaching a verdict, and nothing could be salvaged from the session either; raise DEFAULT_MAX_TURNS/HIGH_IMPACT_MAX_TURNS in orchestrator/src/review.ts, or cut what the reviewer has to explore to answer the diff — re-requesting will exhaust again, and splitting the PR usually will not help (#1485 exhausted on 10 files / +137-63)" ;;
+            NO-VERDICT:review-incomplete) detail="a reviewer stopped before it had read the whole diff, so no verdict was formed; this is a hold, not a finding. A diff past one session's reach is reviewed in chunks (REVIEW_CHUNK_MAX_PARTS, orchestrator/src/review-diff.ts) — the comment says which chunk did not finish and how much it read; request a review again (docs/runbooks/fleet-review-large-diffs.md)" ;;
+            NO-VERDICT:verdict-missing) detail="a reviewer read the WHOLE diff and wrote a review, but it ended without a VERDICT line and asking for one gave none; the reading is done — the comment carries the review it wrote, read that before re-requesting (docs/runbooks/fleet-review-large-diffs.md)" ;;
             REJECTED:partial) detail="a reviewer rejected what it had read and then ran out of turns; fix what it names, then request a review — the rest of the diff was never read" ;;
             NO-VERDICT:partial-pass) detail="a reviewer ran out of turns having found nothing wrong in the part it did read; its comment lists what it never reviewed — read that, then request a review of the whole diff" ;;
             NO-VERDICT:report-missing) detail="the review reached a verdict but wrote no report, so nothing could be published to the PR; re-request the review (#2082)" ;;
@@ -2796,6 +2804,14 @@ jobs:
             REJECTED:*)
               level="error"
               meaning="A reviewer read this diff and rejected it. Its findings are on the PR as a comment naming the head it judged. Change the code: re-requesting a review of an unchanged diff restates the same verdict."
+              ;;
+            NO-VERDICT:review-incomplete)
+              level="error"
+              meaning="A reviewer stopped before it had read the whole diff, so nothing judged it. The check is red because the gate fails closed, NOT because anything was found: this is a hold. The PR comment says how much was read and which chunk did not finish."
+              ;;
+            NO-VERDICT:verdict-missing)
+              level="error"
+              meaning="A reviewer read the whole diff and wrote a review, but it ended without a verdict line, and a re-ask for one gave none. Nothing was found and nothing passed. The review it wrote is on the PR as a comment — the reading is done and need not be repeated blindly."
               ;;
             NO-VERDICT:partial-pass)
               level="error"

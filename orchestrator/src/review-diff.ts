@@ -100,6 +100,21 @@ export interface ReviewDiffPlan {
   readonly parts: readonly ReviewDiffPart[]
   /** Lines of the review diff (locale summary included), after wrapping. */
   readonly totalLines: number
+  /** Set ONLY on a plan `chunkReviewDiff` cut from a larger one: which slice
+   *  of the whole this session is asked to judge. Absent = the whole diff. */
+  readonly chunk?: ReviewDiffChunk
+}
+
+/** Where one chunk sits inside the whole review diff. */
+export interface ReviewDiffChunk {
+  /** 1-based. */
+  readonly index: number
+  readonly count: number
+  /** Parts in the WHOLE diff, not in this chunk. */
+  readonly totalParts: number
+  /** 1-based, inclusive, in whole-diff part numbering. */
+  readonly firstPart: number
+  readonly lastPart: number
 }
 
 /** The two halves `compactReviewDiff` (review.ts) produces. Both are content
@@ -226,6 +241,68 @@ export function planReviewDiff(input: ReviewDiffInput, dir: string): ReviewDiffP
   return { dir, parts, totalLines }
 }
 
+// ---------------------------------------------------------------------------
+// Chunking — how a diff of any size stays inside one session's wall clock.
+// ---------------------------------------------------------------------------
+
+/**
+ * The most parts ONE reviewer session is asked to read (#3226).
+ *
+ * MEASURED, not chosen. The binding limit of a reviewer session on a large
+ * diff is its wall clock (`HIGH_IMPACT_TIMEOUT_MS`, 20 minutes), not its turn
+ * budget: every part is one `Read` plus the model's time on it. #3133, the
+ * same crypto aspect on the same PR, within hours:
+ *
+ *   | head         | parts | engine | parts read in full | outcome            |
+ *   | 29f3b71dbbc9 |    96 | kimi   |   48 (48%)         | stopped, diff-unread |
+ *   | 29f3b71dbbc9 |    96 | claude |   50 (51%)         | stopped at num_turns=60 of a 136-turn budget |
+ *   | 55cf86130ef8 |    99 | kimi   |   99 (100%)        | read it all, then wrote no verdict line |
+ *
+ * so one session's reliable ceiling sits somewhere between ~48 and 99 parts
+ * and moves with the engine's pace on the day. A chunk is held to well under
+ * the LOWEST stop observed, so a session has more than twice the room it was
+ * ever seen to need; a diff beyond it is split into several sessions, each
+ * judging its own slice (`chunkReviewDiff`), run side by side and combined
+ * (`combineChunkRuns`, review.ts). The published check records how many chunks
+ * a review took and what each read, so the next large PR is predictable.
+ * `docs/runbooks/fleet-review-large-diffs.md` carries the measurements; a
+ * test pins this number below the lowest stop.
+ */
+export const REVIEW_CHUNK_MAX_PARTS = 30
+
+/** How many chunk sessions run at once. Side by side because each chunk is a
+ *  full session and running them in turn would put a 4-chunk review past the
+ *  review job's own timeout; capped because every session is an engine call. */
+export const REVIEW_CHUNK_CONCURRENCY = 4
+
+/**
+ * Cuts a plan into the fewest chunks of at most `maxParts` parts, balanced so
+ * no chunk is a sliver. A plan already within the limit comes back as ONE
+ * chunk-less plan, unchanged — a normal-sized review is exactly what it was.
+ * Chunk plans share the parent's directory and part files: nothing is copied,
+ * and each plan's parts are the only thing its session is measured against.
+ */
+export function chunkReviewDiff(plan: ReviewDiffPlan, maxParts: number = REVIEW_CHUNK_MAX_PARTS): ReviewDiffPlan[] {
+  if (plan.parts.length <= maxParts) return [plan]
+  const count = Math.ceil(plan.parts.length / maxParts)
+  const size = Math.ceil(plan.parts.length / count)
+  const chunks: ReviewDiffPlan[] = []
+  for (let i = 0; i < count; i++) {
+    const parts = plan.parts.slice(i * size, (i + 1) * size)
+    if (parts.length === 0) continue
+    chunks.push({
+      dir: plan.dir,
+      parts,
+      totalLines: parts.reduce((n, p) => n + (p.toLine - p.fromLine + 1), 0),
+      chunk: {
+        index: chunks.length + 1, count, totalParts: plan.parts.length,
+        firstPart: (parts[0] as ReviewDiffPart).index, lastPart: (parts[parts.length - 1] as ReviewDiffPart).index,
+      },
+    })
+  }
+  return chunks
+}
+
 /**
  * The inverse of `planReviewDiff`: the review diff's lines, recovered from the
  * parts alone. Exists so the guard test can prove the parts are the WHOLE
@@ -286,12 +363,21 @@ export function reviewDiffSection(plan: ReviewDiffPlan): string {
     const files = p.files.map((f) => (f === p.continues ? `${f} (continued)` : f)).join(', ')
     return `- \`${p.path}\` — lines ${p.fromLine}-${p.toLine}: ${files}`
   }).join('\n')
-  return `${REVIEW_DIFF_HEADING} — ${plan.parts.length} part${plan.parts.length === 1 ? '' : 's'}, ` +
-    `${plan.totalLines} lines\n\n` +
+  const c = plan.chunk
+  const chunkNote = c === undefined ? '' :
+    `THIS IS CHUNK ${c.index} OF ${c.count} of a large diff (${c.totalParts} parts in all). Parts ` +
+    `${c.firstPart}-${c.lastPart} are yours; the other chunks are judged by sibling sessions running ` +
+    'beside you, and their verdicts are combined with yours. Judge ONLY the changes in your own ' +
+    'parts, but judge them against the whole of both trees: a call site, a caller or a test OUTSIDE ' +
+    'your parts that your parts leave stale is a defect in your parts, and you are expected to ' +
+    'find it. Do not assume another chunk covers what is yours, and do not fail your chunk for ' +
+    'something you can only see in a part you were not given.\n\n'
+  return `${REVIEW_DIFF_HEADING} — ${plan.parts.length} part${plan.parts.length === 1 ? '' : 's'}` +
+    `${c === undefined ? '' : ` (chunk ${c.index} of ${c.count})`}, ${plan.totalLines} lines\n\n${chunkNote}` +
     'The diff is NOT in this brief. It was split, at file and hunk boundaries, into the part files ' +
     `below, in a read-only directory (\`${plan.dir}\`). Each part is small enough to come back whole ` +
     'from ONE Read call with no offset or limit, so open each one exactly as listed.\n\n' +
-    'Read EVERY part, in full, before you write a verdict. This is measured, not asked: the gate reads ' +
+    'Read EVERY part listed below, in full, before you write a verdict. This is measured, not asked: the gate reads ' +
     'your own session transcript, and a review that was not returned every line of every part is ' +
     'discarded as incomplete, whatever its verdict says. Read the head and base trees above for any ' +
     'context a part does not give you.\n\n' +
