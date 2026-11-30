@@ -4834,8 +4834,8 @@
       "uncheckedBody": "Man k'o ta jun k'ak' xtewax pa we jun k'olib'al k'a xtutzin na ri nik'oxik. Kitij chi jumul…"
     },
     "pending": {
-      "title": "Esperando a que un administrador confirme tu acceso",
-      "body": "Te uniste a {{hub}}. El dispositivo de un administrador confirmará tu acceso; hasta entonces no puedes ver ni hacer nada en este hub."
+      "title": "Tajin kak'iy chi jun b'anel kujikib'aj ri awokem",
+      "body": "Xatok pa {{hub}}. Ri uch'akb'al jun b'anel kujikib'aj ri awokem; k'a te' chi', man kakwin ta kawil, man kakwin ta kab'an jun jastaq pa we k'olib'al."
     }
   },
   "_same_as_en": [
