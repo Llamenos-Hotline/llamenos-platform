@@ -1,4 +1,4 @@
-import { Hono, type Context } from 'hono'
+import { Hono } from 'hono'
 import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
@@ -12,6 +12,7 @@ import { okResponseSchema } from '@protocol/schemas/common'
 import { authErrors } from '../openapi/helpers'
 import { hubOnly, pathHubId } from '../lib/hub-scope'
 import { createLogger } from '../lib/logger'
+import { callerAddresses, visibleToCaller } from '../lib/file-access'
 
 const logger = createLogger('routes.files')
 
@@ -25,19 +26,6 @@ const logger = createLogger('routes.files')
  */
 const files = new Hono<AppEnv>()
 files.use('*', hubOnly)
-
-/**
- * Every key an envelope addressed to the caller can carry: their identity key
- * (a client may address its own envelope by it) and each X25519 key their
- * devices registered — what every other writer seals to, since an Ed25519
- * identity key is never an HPKE recipient (#1021). Matching the identity key
- * alone left every recipient but the uploader unable to find their envelope.
- */
-async function callerAddresses(c: Context<AppEnv>): Promise<Set<string>> {
-  const pubkey = c.get('pubkey')
-  const devices = await c.get('services').identity.getHpkeRecipients(pubkey)
-  return new Set<string>([pubkey, ...devices])
-}
 
 // Download encrypted file content
 files.get('/:id/content',
@@ -146,12 +134,8 @@ files.get('/:id/envelopes',
       return c.json({ error: 'Forbidden' }, 403)
     }
 
-    // Return only the requesting user's envelopes (or all for users with download-all)
-    if (checkPermission(permissions, 'files:download-all')) {
-      return c.json({ envelopes })
-    }
-
-    return c.json({ envelopes: envelopes.filter(e => mine.has(e.pubkey)) })
+    // Only the requesting user's envelopes (all of them for files:download-all)
+    return c.json({ envelopes: await visibleToCaller(c, envelopes) })
   })
 
 // Get encrypted file metadata
@@ -192,12 +176,8 @@ files.get('/:id/metadata',
       return c.json({ error: 'Forbidden' }, 403)
     }
 
-    // Return only the requesting user's metadata entries (or all for users with download-all)
-    if (checkPermission(permissions, 'files:download-all')) {
-      return c.json({ metadata: metadataEntries })
-    }
-
-    return c.json({ metadata: metadataEntries.filter(m => mine.has(m.pubkey)) })
+    // Only the requesting user's metadata entries (all of them for files:download-all)
+    return c.json({ metadata: await visibleToCaller(c, metadataEntries) })
   })
 
 // Share file with a new recipient (requires files:share — admin re-encrypts the file key for a volunteer)

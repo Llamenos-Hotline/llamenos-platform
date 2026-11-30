@@ -75,7 +75,9 @@ function makeApp(opts: {
     // A plain (non-report) conversation assigned to the caller.
     getByIdForHub: vi.fn().mockResolvedValue({ id: 'c1', assignedTo: pubkey, contactIdentifierHash: 'h', metadata: null }),
     getFileInHub: vi.fn().mockResolvedValue({ hubId: HUB, ownerKind: 'entity_field', ...fileRecord }),
-    markChunkComplete: vi.fn().mockResolvedValue({ completedChunks: 1, totalChunks: fileRecord.totalChunks }),
+    recordChunk: vi.fn().mockResolvedValue({ completedChunks: 1, totalChunks: fileRecord.totalChunks }),
+    claimFileForAssembly: vi.fn().mockResolvedValue(true),
+    releaseFileAssembly: vi.fn().mockResolvedValue(undefined),
     markFileComplete: vi.fn().mockResolvedValue(COMPLETED_AT),
   }
 
@@ -215,7 +217,7 @@ describe('uploads route — hub-scoped permission gate (files:upload)', () => {
     expect(chunk.status).toBe(409)
     const again = await request('/upload-1/complete', { method: 'POST' })
     expect(again.status).toBe(409)
-    expect(mockConversations.markChunkComplete).not.toHaveBeenCalled()
+    expect(mockConversations.recordChunk).not.toHaveBeenCalled()
     expect(mockConversations.markFileComplete).not.toHaveBeenCalled()
   })
 
@@ -398,6 +400,54 @@ describe('PUT /uploads/:id/chunks/:chunkIndex', () => {
     expect(res.status).toBe(413)
     const body = await res.json() as { error: string }
     expect(body.error).toMatch(/too large/)
+  })
+
+  it('refuses an oversized body from its Content-Length, before reading it (#3004)', async () => {
+    BLOB_STUB.put.mockClear()
+    const { request, mockConversations } = makeApp()
+    const res = await request('/upload-1/chunks/0', {
+      method: 'PUT',
+      headers: { 'Content-Length': String(10 * 1024 * 1024 + 1) },
+      body: new Uint8Array([1, 2, 3]),
+    })
+    expect(res.status).toBe(413)
+    expect(BLOB_STUB.put).not.toHaveBeenCalled()
+    expect(mockConversations.recordChunk).not.toHaveBeenCalled()
+  })
+
+  it('refuses a chunk index at or past totalChunks, and stores nothing (#3004)', async () => {
+    BLOB_STUB.put.mockClear()
+    const { request, mockConversations } = makeApp() // totalChunks: 3
+    for (const index of ['3', '4', '99999']) {
+      const res = await request(`/upload-1/chunks/${index}`, { method: 'PUT', body: new Uint8Array([1, 2, 3]) })
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({ error: 'Chunk index out of range', totalChunks: 3 })
+    }
+    expect(BLOB_STUB.put).not.toHaveBeenCalled()
+    expect(mockConversations.recordChunk).not.toHaveBeenCalled()
+  })
+
+  it('refuses a non-canonical chunk index that parseInt would have read as a number (#3004)', async () => {
+    const { request, mockConversations } = makeApp()
+    for (const index of ['1abc', '01', '1.5', '1e1', '+1']) {
+      const res = await request(`/upload-1/chunks/${index}`, { method: 'PUT', body: new Uint8Array([1, 2, 3]) })
+      expect(res.status).toBe(400)
+    }
+    expect(mockConversations.recordChunk).not.toHaveBeenCalled()
+  })
+
+  it('records the chunk by its index, in its hub (#3004)', async () => {
+    const { request, mockConversations } = makeApp()
+    const res = await request('/upload-1/chunks/2', { method: 'PUT', body: new Uint8Array([1, 2, 3]) })
+    expect(res.status).toBe(200)
+    expect(mockConversations.recordChunk).toHaveBeenCalledWith('upload-1', HUB, 2)
+  })
+
+  it('answers 409 when the upload was claimed while the chunk was in flight (#3004)', async () => {
+    const { request, mockConversations } = makeApp()
+    mockConversations.recordChunk.mockResolvedValueOnce(null)
+    const res = await request('/upload-1/chunks/0', { method: 'PUT', body: new Uint8Array([1, 2, 3]) })
+    expect(res.status).toBe(409)
   })
 
   it('rejects upload from non-owner (IDOR protection)', async () => {
@@ -586,6 +636,78 @@ describe('POST /uploads/:id/complete', () => {
     expect(res.status).toBe(500)
     const body = await res.json() as { error: string }
     expect(body.error).toMatch(/Missing chunk/)
+  })
+
+  it('refuses a second concurrent complete without assembling (#2491)', async () => {
+    BLOB_STUB.get.mockClear()
+    BLOB_STUB.put.mockClear()
+    const { request, mockConversations } = makeApp({
+      fileRecord: {
+        id: 'upload-1', uploadedBy: 'uploader-pub', status: 'uploading',
+        completedChunks: 2, totalChunks: 2, totalSize: 4,
+      },
+    })
+    mockConversations.claimFileForAssembly.mockResolvedValueOnce(false)
+    const res = await request('/upload-1/complete', { method: 'POST' })
+    expect(res.status).toBe(409)
+    expect(BLOB_STUB.get).not.toHaveBeenCalled()
+    expect(BLOB_STUB.put).not.toHaveBeenCalled()
+    expect(mockConversations.markFileComplete).not.toHaveBeenCalled()
+    // It never held the claim, so it has nothing to hand back.
+    expect(mockConversations.releaseFileAssembly).not.toHaveBeenCalled()
+  })
+
+  it('claims the upload in its hub before reading a chunk (#2491)', async () => {
+    const { request, mockConversations } = makeApp({
+      fileRecord: {
+        id: 'upload-1', uploadedBy: 'uploader-pub', status: 'uploading',
+        completedChunks: 1, totalChunks: 1, totalSize: 2,
+      },
+    })
+    BLOB_STUB.get.mockImplementationOnce(async () => {
+      expect(mockConversations.claimFileForAssembly).toHaveBeenCalledWith('upload-1', HUB)
+      return { arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2]).buffer) }
+    })
+    const res = await request('/upload-1/complete', { method: 'POST' })
+    expect(res.status).toBe(200)
+  })
+
+  it('hands the claim back when assembly fails, so the complete can be retried (#2491)', async () => {
+    BLOB_STUB.get.mockResolvedValueOnce(null)
+    const { request, mockConversations } = makeApp({
+      fileRecord: {
+        id: 'upload-1', uploadedBy: 'uploader-pub', status: 'uploading',
+        completedChunks: 1, totalChunks: 1, totalSize: 2,
+      },
+    })
+    const res = await request('/upload-1/complete', { method: 'POST' })
+    expect(res.status).toBe(500)
+    expect(mockConversations.releaseFileAssembly).toHaveBeenCalledWith('upload-1')
+  })
+
+  it('hands the claim back when the assembled size is wrong (#2491)', async () => {
+    BLOB_STUB.get.mockResolvedValueOnce({ arrayBuffer: () => Promise.resolve(new Uint8Array([1]).buffer) })
+    const { request, mockConversations } = makeApp({
+      fileRecord: {
+        id: 'upload-1', uploadedBy: 'uploader-pub', status: 'uploading',
+        completedChunks: 1, totalChunks: 1, totalSize: 2,
+      },
+    })
+    const res = await request('/upload-1/complete', { method: 'POST' })
+    expect(res.status).toBe(400)
+    expect(mockConversations.releaseFileAssembly).toHaveBeenCalledWith('upload-1')
+  })
+
+  it('does not hand the claim back once the file is complete (#2491)', async () => {
+    BLOB_STUB.get.mockResolvedValueOnce({ arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2]).buffer) })
+    const { request, mockConversations } = makeApp({
+      fileRecord: {
+        id: 'upload-1', uploadedBy: 'uploader-pub', status: 'uploading',
+        completedChunks: 1, totalChunks: 1, totalSize: 2,
+      },
+    })
+    expect((await request('/upload-1/complete', { method: 'POST' })).status).toBe(200)
+    expect(mockConversations.releaseFileAssembly).not.toHaveBeenCalled()
   })
 
   it('assembles chunks and marks file complete', async () => {

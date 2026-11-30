@@ -68,6 +68,8 @@ function makeApp(opts: {
    * that hub's rows, no hub id selects every hub's rows.
    */
   reportTypesByHub?: Record<string, ReportTypeLike[]>
+  /** X25519 keys the caller's devices registered. */
+  deviceKeys?: string[]
 } = {}) {
   const {
     permissions = ['reports:read-all', 'reports:create', 'reports:assign', 'reports:update', 'reports:send-message', 'cases:read-all'],
@@ -81,6 +83,7 @@ function makeApp(opts: {
     },
     hubId = 'hub-1',
     reportTypesByHub,
+    deviceKeys = [],
   } = opts
 
   const mockAudit = { log: vi.fn().mockResolvedValue(undefined) }
@@ -99,6 +102,7 @@ function makeApp(opts: {
     update: vi.fn().mockResolvedValue(asRow(conversation)),
     listMessages: vi.fn().mockResolvedValue({ messages: [], total: 0 }),
     listFiles: vi.fn().mockResolvedValue([]),
+    listConversationFiles: vi.fn().mockResolvedValue([]),
   }
   const mockCases = {
     listReportCases: vi.fn().mockResolvedValue({ links: [] }),
@@ -137,7 +141,11 @@ function makeApp(opts: {
       cases: mockCases,
       ...settingsDomainMock(mockSettings),
       // HEX64 — the admin key `testEnvelope` is addressed to (#2113).
-      identity: { listAdminEnvelopeRecipients: vi.fn().mockResolvedValue([HEX64]) },
+      identity: {
+        listAdminEnvelopeRecipients: vi.fn().mockResolvedValue([HEX64]),
+        // The caller's registered device keys — an envelope may be addressed to one.
+        getHpkeRecipients: vi.fn().mockResolvedValue(deviceKeys),
+      },
     } as unknown as AppEnv['Variables']['services'])
     await next()
   })
@@ -594,5 +602,86 @@ describe('PATCH /reports/:id', () => {
       'report-1',
       expect.objectContaining({ metadata: expect.objectContaining({ conversionStatus: 'completed' }) }),
     )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// GET /reports/:id/files — a recipient sees their own envelopes (#3004)
+// ---------------------------------------------------------------------------
+
+describe('GET /reports/:id/files', () => {
+  const ME = 'a1'.repeat(32)
+  const MY_DEVICE = 'd1'.repeat(32)
+  const OTHER = 'b2'.repeat(32)
+  const envelope = (pubkey: string) => ({ pubkey, enc: HPKE_ENC, ct: WRAPPED_CT })
+  const metadata = (pubkey: string) => ({ pubkey, encryptedContent: 'aa', enc: HPKE_ENC, ct: WRAPPED_CT })
+  const fileRow = {
+    id: 'f1', hubId: 'hub-1', ownerKind: 'conversation', conversationId: 'report-1', caseRecordId: null,
+    messageId: null, uploadedBy: OTHER, totalSize: 4, totalChunks: 1, completedChunks: 1, receivedChunks: [0],
+    status: 'complete', createdAt: new Date('2026-11-01T12:00:00.000Z'), completedAt: new Date('2026-11-01T12:00:00.000Z'),
+    recipientEnvelopes: [envelope(HEX64), envelope(MY_DEVICE), envelope(OTHER)],
+    encryptedMetadata: [metadata(HEX64), metadata(MY_DEVICE), metadata(OTHER)],
+  }
+  const fetchFiles = async (opts: Parameters<typeof makeApp>[0]) => {
+    const { app, mockConversations } = makeApp({ pubkey: ME, deviceKeys: [MY_DEVICE], ...opts })
+    mockConversations.listConversationFiles.mockResolvedValue([fileRow])
+    const res = await app.request('/report-1/files')
+    expect(res.status).toBe(200)
+    return (await res.json()) as { files: Array<{ recipientEnvelopes: Array<{ pubkey: string }>; encryptedMetadata: Array<{ pubkey: string }> }> }
+  }
+
+  it("returns only the caller's own envelopes and metadata, not the other recipients'", async () => {
+    const { files } = await fetchFiles({ permissions: ['reports:read-all'] })
+    expect(files[0].recipientEnvelopes.map((e) => e.pubkey)).toEqual([MY_DEVICE])
+    expect(files[0].encryptedMetadata.map((m) => m.pubkey)).toEqual([MY_DEVICE])
+  })
+
+  it('returns every recipient only to a caller holding files:download-all', async () => {
+    const { files } = await fetchFiles({ permissions: ['reports:read-all', 'files:download-all'] })
+    expect(files[0].recipientEnvelopes).toHaveLength(3)
+    expect(files[0].encryptedMetadata).toHaveLength(3)
+  })
+
+  it('does not expose the server-side received-chunk set', async () => {
+    const { files } = await fetchFiles({ permissions: ['reports:read-all', 'files:download-all'] })
+    expect(files[0]).not.toHaveProperty('receivedChunks')
+  })
+})
+
+describe('POST /reports/:id/messages — attachmentIds (#3004)', () => {
+  const post = (app: ReturnType<typeof makeApp>['app'], attachmentIds: unknown) =>
+    app.request('/report-1/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ encryptedContent: 'm', readerEnvelopes: [testEnvelope], attachmentIds }),
+    })
+
+  it('refuses ids that are not file ids, without storing a message', async () => {
+    const { app, mockConversations } = makeApp({ permissions: ['reports:send-message'] })
+    expect((await post(app, ['../../etc/passwd'])).status).toBe(400)
+    expect((await post(app, [''])).status).toBe(400)
+    expect(mockConversations.addMessage).not.toHaveBeenCalled()
+  })
+
+  it('refuses an unbounded list of attachments', async () => {
+    const { app, mockConversations } = makeApp({ permissions: ['reports:send-message'] })
+    const ids = Array.from({ length: 33 }, () => crypto.randomUUID())
+    expect((await post(app, ids)).status).toBe(400)
+    expect(mockConversations.addMessage).not.toHaveBeenCalled()
+  })
+
+  it('hands well-formed ids to the service, which checks the files themselves', async () => {
+    const { app, mockConversations } = makeApp({ permissions: ['reports:send-message'] })
+    const id = crypto.randomUUID()
+    expect((await post(app, [id])).status).toBe(200)
+    expect(mockConversations.addMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'report-1', hasAttachments: true, attachmentIds: [id] }),
+    )
+  })
+
+  it('surfaces the service refusing an attachment as 400', async () => {
+    const { app, mockConversations } = makeApp({ permissions: ['reports:send-message'] })
+    mockConversations.addMessage.mockRejectedValueOnce(new ServiceError(400, 'Every attachment must be a completed file of this conversation'))
+    expect((await post(app, [crypto.randomUUID()])).status).toBe(400)
   })
 })

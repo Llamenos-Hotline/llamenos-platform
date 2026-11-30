@@ -6,7 +6,7 @@
  * All state is stored in PostgreSQL via Drizzle ORM.
  */
 import { clearTables } from '../db/reset-tables'
-import { eq, and, or, desc, sql, count, isNotNull, ne, inArray } from 'drizzle-orm'
+import { eq, and, or, desc, sql, count, isNotNull, isNull, ne, inArray } from 'drizzle-orm'
 import type { Database } from '../db'
 import {
   caseRecords,
@@ -762,7 +762,8 @@ export class ConversationsService {
 
   async addMessage(input: AddMessageInput): Promise<MessageRow> {
     // Verify conversation exists (throws 404 if not found)
-    await this.getById(input.conversationId)
+    const conversation = await this.getById(input.conversationId)
+    const attachmentIds = [...new Set(input.attachmentIds ?? [])]
 
     // Atomic pair (#1144): the increment itself (`messageCount + 1`) is
     // SQL-atomic, but the insert-then-update pair was not — a failure
@@ -780,12 +781,35 @@ export class ConversationsService {
           encryptedContent: input.encryptedContent ?? '',
           readerEnvelopes: input.readerEnvelopes,
           hasAttachments: input.hasAttachments ?? false,
-          attachmentIds: input.attachmentIds,
+          attachmentIds,
           externalId: input.externalId,
           status: input.direction === 'outbound' ? (input.status ?? 'pending') : (input.status ?? 'sent'),
           failureReason: input.failureReason,
         })
         .returning()
+
+      // Attach the files the message names (#3004). Each must be a finished
+      // upload to THIS conversation that no other message has taken: the claim
+      // is one conditional UPDATE, so a file of another conversation or hub, an
+      // unfinished or already-attached one, and a made-up id all match nothing —
+      // and the count mismatch rolls the message back with them.
+      if (attachmentIds.length > 0) {
+        const attached = await tx
+          .update(files)
+          .set({ messageId: inserted.id })
+          .where(and(
+            inArray(files.id, attachmentIds),
+            eq(files.ownerKind, 'conversation'),
+            eq(files.conversationId, input.conversationId),
+            eq(files.hubId, conversation.hubId),
+            eq(files.status, 'complete'),
+            isNull(files.messageId),
+          ))
+          .returning({ id: files.id })
+        if (attached.length !== attachmentIds.length) {
+          throw new ServiceError(400, 'Every attachment must be a completed file of this conversation that is not already attached to a message')
+        }
+      }
 
       // Update conversation timestamps and count
       await tx
@@ -1164,17 +1188,65 @@ export class ConversationsService {
     return inHub(row, row.hubId)
   }
 
-  async markChunkComplete(id: string): Promise<FileRow> {
+  /**
+   * Record that chunk `chunkIndex` of an upload has arrived. The received
+   * indices are a set, so a re-sent chunk changes nothing — `completed_chunks`
+   * is the set's size, never a counter that a retry can run past the real
+   * total (#3004). One conditional UPDATE: an index outside `[0, total_chunks)`
+   * or an upload that is no longer `uploading` matches no row and is refused.
+   * Returns the row, or null when nothing matched.
+   */
+  async recordChunk(id: string, hubId: string, chunkIndex: number): Promise<FileRow | null> {
     const [row] = await this.db
       .update(files)
       .set({
-        completedChunks: sql`${files.completedChunks} + 1`,
+        receivedChunks: sql`(
+          SELECT coalesce(array_agg(DISTINCT i ORDER BY i), '{}'::integer[])
+          FROM unnest(array_append(${files.receivedChunks}, ${chunkIndex}::integer)) AS i
+        )`,
+        completedChunks: sql`cardinality((
+          SELECT array_agg(DISTINCT i)
+          FROM unnest(array_append(${files.receivedChunks}, ${chunkIndex}::integer)) AS i
+        ))`,
       })
-      .where(eq(files.id, id))
+      .where(and(
+        eq(files.id, id),
+        eq(files.hubId, hubId),
+        eq(files.status, 'uploading'),
+        sql`${chunkIndex}::integer >= 0`,
+        sql`${chunkIndex}::integer < ${files.totalChunks}`,
+      ))
       .returning()
 
-    if (!row) throw new ServiceError(404, 'File not found')
-    return row
+    return row ?? null
+  }
+
+  /**
+   * Claim an upload for assembly: `uploading` -> `assembling`, atomically, only
+   * when every chunk index has arrived. Of two concurrent completes exactly one
+   * gets the row (#2491); the other matches nothing and is told so, rather than
+   * re-assembling the same blob beside the winner. Returns whether it won.
+   */
+  async claimFileForAssembly(id: string, hubId: string): Promise<boolean> {
+    const rows = await this.db
+      .update(files)
+      .set({ status: 'assembling' })
+      .where(and(
+        eq(files.id, id),
+        eq(files.hubId, hubId),
+        eq(files.status, 'uploading'),
+        sql`cardinality(${files.receivedChunks}) = ${files.totalChunks}`,
+      ))
+      .returning({ id: files.id })
+    return rows.length > 0
+  }
+
+  /** Give an upload back after a failed assembly, so the client can retry the complete. */
+  async releaseFileAssembly(id: string): Promise<void> {
+    await this.db
+      .update(files)
+      .set({ status: 'uploading' })
+      .where(and(eq(files.id, id), eq(files.status, 'assembling')))
   }
 
   /** Mark an upload complete; returns the completion time it recorded. */
@@ -1183,7 +1255,7 @@ export class ConversationsService {
     const [row] = await this.db
       .update(files)
       .set({ status: 'complete', completedAt })
-      .where(eq(files.id, id))
+      .where(and(eq(files.id, id), eq(files.status, 'assembling')))
       .returning({ id: files.id })
 
     if (!row) throw new ServiceError(404, 'File not found')
@@ -1419,7 +1491,7 @@ export class ConversationsService {
       .delete(files)
       .where(
         and(
-          eq(files.status, 'uploading'),
+          inArray(files.status, ['uploading', 'assembling']),
           sql`${files.createdAt} < ${cutoff}`,
         ),
       )

@@ -154,6 +154,9 @@ export const files = pgTable(
       .default(sql`'[]'::jsonb`),
     totalSize: integer('total_size').notNull().default(0),
     totalChunks: integer('total_chunks').notNull().default(1),
+    // Which chunk indices have arrived — a set, so a re-sent chunk is not
+    // counted twice (#3004). `completed_chunks` is always its cardinality.
+    receivedChunks: integer('received_chunks').array().notNull().default(sql`'{}'::integer[]`),
     completedChunks: integer('completed_chunks').notNull().default(0),
     status: text('status').notNull().default('uploading'),
     createdAt: timestamp('created_at', { withTimezone: true })

@@ -1,0 +1,1 @@
+ALTER TABLE "files" ADD COLUMN "received_chunks" integer[] DEFAULT '{}'::integer[] NOT NULL;
