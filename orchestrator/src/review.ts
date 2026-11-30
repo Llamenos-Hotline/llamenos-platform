@@ -3117,7 +3117,16 @@ async function recoverMissingVerdict(run: EngineRun, ctx: SalvageContext): Promi
     engine, ctx, prompt: buildVerdictReaskPrompt({ pr: ctx.pr, review: run.assistantText }),
   }))
   const verdict = reply === undefined ? 'UNREADABLE' : parseVerdict(reply)
-  if (reply !== undefined && (verdict === 'PASS' || (verdict === 'FAIL' && failReason(reply) !== ''))) {
+  // A recovered PASS enables a merge, so it is the one outcome held to more
+  // than the model's say-so. It is refused when the review text itself shows
+  // it is not a finished thought: a verdict-shaped line anywhere inside it
+  // (confusion, or PR content that reached the reviewer's own prose), or an
+  // ending on an open or continuing character — #3133's review stopped at
+  // "client verification/gating on desktop (", which no re-ask may turn into
+  // a pass. A recovered FAIL needs only its named reason: refusing to
+  // reject can never be the unsafe direction.
+  const unfinished = /\bVERDICT:/.test(run.assistantText) || /[([{,;:\u2014/\\-]\s*$/.test(run.assistantText)
+  if (reply !== undefined && ((verdict === 'PASS' && !unfinished) || (verdict === 'FAIL' && failReason(reply) !== ''))) {
     return {
       ...run,
       assistantText: `${run.assistantText.trimEnd()}\n\n(The review above ended without a verdict line; this one was ` +

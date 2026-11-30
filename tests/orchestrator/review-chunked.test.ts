@@ -234,7 +234,8 @@ read(brief)
 const parts = [...text.matchAll(/\`(\\/[^\`]*\\/part-\\d+\\.diff)\`/g)].map((x) => x[1])
 const stall = mode === 'stall-chunk-2' && chunk === 2
 parts.slice(0, stall ? Math.floor(parts.length / 2) : parts.length).forEach(read)
-if (mode === 'no-verdict') emit({ role: 'assistant', content: '## Scope reviewed\\n\\nThe PR adds a hub authority chain and its client gating on desktop (' })
+if (mode === 'no-verdict') emit({ role: 'assistant', content: '## Scope reviewed\\n\\nThe PR adds a hub authority chain and its client gating on desktop. I found nothing to object to.' })
+else if (mode === 'truncated') emit({ role: 'assistant', content: '## Scope reviewed\\n\\nThe PR adds a hub authority chain and its client gating on desktop (' })
 else if (mode === 'fail-chunk-1' && chunk === 1) emit({ role: 'assistant', content: 'The route was removed but a caller was not migrated: asterisk-register.e2e.ts:262.\\nVERDICT: FAIL — a live caller of the removed route was not migrated' })
 else emit({ role: 'assistant', content: 'Reviewed my parts.\\nVERDICT: PASS' })
 `
@@ -352,6 +353,13 @@ describe('a chunked review, end to end', () => {
     expect(result.text).toMatch(/missing token, not a finding/)
     expect(result.text).toContain('The PR adds a hub authority chain')
     expect(composeReviewSet(['crypto-security-reviewer'], [{ status: 'fulfilled', value: result }]).result).toBe('verdict-missing')
+  })
+
+  it('a re-ask PASS is refused for a review that stopped mid-thought, however agreeable the answer', async () => {
+    // The fake review ends "...client gating on desktop (" — #3133's own text.
+    const run = await review('truncated', 3, 'VERDICT: PASS')
+    expect(run.reached, 'a truncated review must not be turned into a pass').toBe(false)
+    expect(run.failureKind).toBe('verdict-missing')
   })
 
   it('a re-ask that answers FAIL with no reason is not taken as a finding', async () => {
