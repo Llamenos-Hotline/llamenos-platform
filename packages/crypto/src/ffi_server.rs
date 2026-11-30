@@ -1532,8 +1532,8 @@ mod tests {
     fn x25519_pair() -> ([u8; 32], [u8; 32]) {
         use hpke::kem::X25519HkdfSha256;
         use hpke::{Kem as KemTrait, Serializable};
-        let mut rng = hpke_envelope::OsRng09;
-        let (sk, pk) = X25519HkdfSha256::gen_keypair(&mut rng);
+        let mut rng = hpke_envelope::OsRng;
+        let (sk, pk) = X25519HkdfSha256::gen_keypair_with_rng(&mut rng);
         (sk.to_bytes().into(), pk.to_bytes().into())
     }
 

@@ -1,151 +1,23 @@
 [advisories]
-# ── libcrux-kem 0.0.9: lockfile-only, never compiled ──────────────────────────
+# No advisory is ignored for this crate.
 #
-# WHY THESE ARE HERE
+# `cargo audit` scans Cargo.lock, which is feature-agnostic: it lists every
+# optional dependency in the resolved graph whether or not a feature enables it.
+# That is why this file used to carry three ignores (RUSTSEC-2026-0387,
+# -0331, -0330), all of them reached only through the default-off `mls` feature
+# (openmls -> hpke-rs / elliptic-curve 0.13). The `mls` feature is gone (#3201),
+# and with it those lockfile entries and the old `curve25519-dalek` 4.1.x
+# (RUSTSEC-2026-0620), so the allowlist is empty.
 #
-# `cargo audit` scans Cargo.lock, which is feature-agnostic: it records every
-# optional dependency in the resolved graph whether or not any feature enables
-# it. `libcrux-kem` 0.0.9 is such an entry. It is in the lockfile and in NO
-# build — not even `--features mls`.
+# HOW TO CHECK AN IGNORE IS STILL NEEDED: empty the list and run `cargo audit`.
+# Anything that no longer fires is dead config and must be deleted. A new ignore
+# needs a per-ID entry whose reason ends `[expires YYYY-MM-DD]` — the
+# "Enforce advisory ignore expiry" step in security-audit.yml fails the build
+# once that date passes.
 #
-# Resolution chain (each arrow is an exact pin, not a range):
-#   llamenos-core
-#     -> openmls 0.9 / openmls_rust_crypto 0.6   (optional, `mls` feature)
-#       -> hpke-rs 0.7.0
-#         -> hpke-rs-libcrux =0.7.0   <-- OPTIONAL dependency of hpke-rs,
-#                                         never enabled by openmls_rust_crypto
-#           -> libcrux-kem =0.0.9
-#
-# NO UPGRADE PATH EXISTS (verified 2026-10-07, the day 0.0.10 was published):
-#   * hpke-rs-libcrux 0.7.0 pins `libcrux-kem = "=0.0.9"` exactly, so
-#     `cargo update -p libcrux-kem --precise 0.0.10` is rejected outright:
-#       error: failed to select a version for the requirement `libcrux-kem = "=0.0.9"`
-#       candidate versions found which didn't match: 0.0.10
-#   * The fixed 0.0.10 is pinned only by hpke-rs-libcrux 0.8.0, which needs
-#     hpke-rs 0.8.0 — but openmls_rust_crypto 0.6.0 (latest on crates.io)
-#     requires `hpke-rs ^0.7`, and openmls 0.9.1 (latest) still requires
-#     `openmls_rust_crypto ^0.6.0`. Under Cargo semver 0.0.x releases are
-#     mutually incompatible, so nothing in the published openmls line can
-#     reach the fix.
-#   * A `[patch.crates-io]` cannot help: patching cannot relax
-#     openmls_rust_crypto's own `^0.7` requirement, and a git fork would add an
-#     unpinned source to the supply chain for a crate we do not compile.
-#
-# NOT REACHABLE — four independent layers, each verified by artefact:
-#
-#   1. `openmls`, `openmls_rust_crypto` and `openmls_basic_credential` are
-#      `optional = true` behind the `mls` feature, and `default = []`. No build
-#      enables `mls`: build-mobile.sh uses `--features mobile`,
-#      `mobile,test-kdf` and `uniffi-bindgen`; apps/desktop takes
-#      llamenos-core with default features. `apps/desktop/Cargo.lock` contains
-#      ZERO libcrux and ZERO openmls entries.
-#        cargo tree -e normal | grep -c libcrux                    -> 0
-#        cargo tree -e normal --features mobile | grep -c libcrux   -> 0
-#        cargo tree -e normal --features server | grep -c libcrux   -> 0
-#
-#   2. Even with `--features mls`, libcrux-kem is still not built.
-#      `hpke-rs-libcrux` is an optional *backend* of hpke-rs;
-#      openmls_rust_crypto selects `hpke-rs-rust-crypto` (RustCrypto) instead.
-#      Under `--features mls` the tree contains libcrux-sha3/-traits/-secrets/
-#      -intrinsics/-platform (direct deps of hpke-rs itself) but NOT
-#      libcrux-kem and NOT hpke-rs-libcrux:
-#        cargo tree -e normal --features mls | grep -c libcrux-kem  -> 0
-#        cargo build --features mls  produces no liblibcrux_kem* artefact,
-#        and `nm` on the resulting rlib reports 0 `libcrux_kem` symbols.
-#
-#   3. Both advisories are confined to HYBRID POST-QUANTUM KEM key types:
-#      RUSTSEC-2026-0331 affects `PrivateKey::decode`/`PublicKey::decode` for
-#      X25519MlKem768Draft00 and XWingKemDraft06; RUSTSEC-2026-0330 affects
-#      `PublicKey::encapsulate_derand` for WingKemDraft06 and
-#      X25519MlKem768Draft06. Our MLS ciphersuite is a single const —
-#      MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519 (`CIPHERSUITE` in
-#      src/mls.rs) — i.e. classical X25519, ChaCha20-Poly1305, SHA-256,
-#      Ed25519. It instantiates neither ML-KEM nor X-Wing.
-#
-#   4. RUSTSEC-2026-0330 additionally requires an attacker-controlled
-#      encapsulation seed. The advisory itself notes the seed is a secret of
-#      the encapsulating party and must never come from an untrusted source.
-#
-# RESIDUAL RISK ACCEPTED: both advisories are availability-only (panic/DoS;
-# CVSS v4 VC:N/VI:N/VA:H — no confidentiality or integrity impact, no memory
-# unsafety). They would become reachable only if someone simultaneously (a)
-# enabled the `mls` feature, (b) switched hpke-rs to the `hpke-rs-libcrux`
-# backend, and (c) changed `CIPHERSUITE` to a hybrid PQ suite. Any one of
-# those is a deliberate, reviewable edit to this crate. No key material is
-# exposed and no cryptographic property is weakened in the meantime.
-#
-# REVISIT (expires 2026-12-01 — enforced by the "Enforce advisory ignore expiry"
-# step in security-audit.yml, tracked in #1713): remove both ignores as
-# soon as openmls_rust_crypto publishes a release depending on `hpke-rs >=0.8`,
-# which pins the fixed libcrux-kem 0.0.10. Re-check with:
-#   cargo update -p libcrux-kem --precise 0.0.10
-#
-# ── crypto-bigint 0.5.5 (RUSTSEC-2026-0387): `mls` feature only, no build enables it ──
-#
-# Timing variability in constant-time bignum operations (subtraction, CTZ,
-# div_rem, Montgomery mul, UintRef equality); patched only in crypto-bigint
-# >= 0.7.6 (published 2026-10-23). Verified 2026-10-24.
-#
-# NO UPGRADE PATH EXISTS: crypto-bigint 0.5.5 is required by elliptic-curve
-# 0.13.8, which is required by p256/p384 `^0.13` in openmls_rust_crypto 0.6.0
-# and openmls_basic_credential 0.6.0 (both latest on crates.io, openmls 0.9.2
-# is latest). `cargo update -p crypto-bigint --precise 0.7.6` is rejected:
-# "candidate versions found which didn't match: 0.7.6 ... required by package
-# elliptic-curve v0.13.8". The RustCrypto 0.14 line (p256/p384/k256 0.14.0,
-# elliptic-curve 0.14.1) IS published, and openmls main already moves to it
-# (hpke-rs 0.8), but that is unreleased: no published openmls_rust_crypto can
-# reach it. Same upstream blocker as the libcrux-kem ignores below (#1713).
-#
-# NOT REACHABLE in any shipped build:
-#   * Only compiled under `--features mls` (default = []); build-mobile.sh uses
-#     `mobile`, `mobile,test-kdf`, `uniffi-bindgen`, and apps/desktop takes
-#     llamenos-core with default features:
-#       cargo tree -e normal,build -i crypto-bigint            -> not in graph
-#       cargo tree -e normal,build --features mobile -i ...    -> not in graph
-#       cargo tree -e normal,build --features server -i ...    -> not in graph
-#     (`--features mls` is the only configuration that resolves it.)
-#   * Even under `mls`, the path is P-256/P-384 only. Our MLS ciphersuite is the
-#     single const MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519
-#     (`CIPHERSUITE` in src/mls.rs): X25519, ChaCha20-Poly1305, Ed25519. No
-#     secret-dependent P-curve arithmetic is performed.
-#
-# REVISIT (expires 2026-12-01, enforced by "Enforce advisory ignore expiry" in
-# security-audit.yml, tracked with #1713): remove as soon as openmls_rust_crypto
-# publishes a release on RustCrypto 0.14. Re-check with:
-#   cargo update -p crypto-bigint --precise 0.7.6
-#
-# HOW TO CHECK THESE IGNORES ARE STILL NEEDED: empty the list below and run
-# `cargo audit`. Anything that no longer fires is dead config and must be
-# deleted — six stale ignores (RUSTSEC-2026-0124, -0207, -0208, -0209, -0211,
-# -0212) were removed this way, all resolved by the openmls 0.9 / hpke-rs 0.7
-# bump which dropped libcrux-aead/-aesgcm/-chacha20poly1305 from the graph
-# entirely and advanced libcrux-sha3 to 0.0.10 and libcrux-secrets to 0.0.6.
-
-ignore = [
-  # Multiple timing variability issues in constant-time operations (crypto-bigint
-  # <0.7.6). `mls` feature only; P-curve path unused by our ciphersuite. See above.
-  "RUSTSEC-2026-0387", # crypto-bigint 0.5.5 timing variability; no release reaches >=0.7.6 (elliptic-curve 0.13 pin), mls-feature-only, not used by our X25519/Ed25519 ciphersuite, tracked with #1713 [expires 2026-12-01]
-
-  # Panic on Decoding Short Hybrid Keys (libcrux-kem <=0.0.9, fixed 0.0.10).
-  # Hybrid PQ key decode only; not compiled in any build. See above.
-  "RUSTSEC-2026-0331", # libcrux-kem <=0.0.9 hybrid key decode panic; lockfile-only, never compiled, tracked in #1713 [expires 2026-12-01]
-
-  # Hybrid Encapsulation from Seed Panics on Short Seed (libcrux-kem <=0.0.9,
-  # fixed 0.0.10). Hybrid PQ encapsulate_derand only, and requires an
-  # attacker-controlled secret seed; not compiled in any build. See above.
-  "RUSTSEC-2026-0330", # libcrux-kem <=0.0.9 hybrid encapsulate_derand panic; lockfile-only, never compiled, tracked in #1713 [expires 2026-12-01]
-]
-
-# NOTE ON WARNINGS (informational advisories — these do NOT fail `cargo audit`,
-# which is what CI runs, with no `-D warnings`):
-#
-#   * RUSTSEC-2026-0190 (anyhow `Error::downcast_mut()` unsoundness) was FIXED
-#     rather than ignored: anyhow 1.0.102 -> 1.0.104 (patched >= 1.0.103). This
-#     one did ship, via uniffi in the `mobile` builds, so it mattered.
-#
-#   * RUSTSEC-2026-0173 (proc-macro-error2 unmaintained) has `patched = []` —
-#     no fixed release exists, the author has retired the crate. It reaches us
-#     only as a build-time proc-macro via hax-lib-macros -> libcrux-sha3, i.e.
-#     only under `--features mls`, and emits no runtime code into any shipped
-#     binary. It stays an unignored warning so it remains visible; silencing it
-#     would only hide the day it becomes actionable.
+# Informational warnings (unmaintained crates with no patched release) do not
+# fail `cargo audit`, which CI runs without `-D warnings`. They stay visible
+# rather than ignored — for example RUSTSEC-2026-0374 (basic-toml), reached only
+# as a build-time dependency of uniffi_bindgen's askama and absent from every
+# shipped binary.
+ignore = []

@@ -256,7 +256,7 @@ pub fn seal_to(
         shape,
         aad_fields,
         plaintext,
-        &mut hpke_envelope::OsRng09,
+        &mut hpke_envelope::OsRng,
     )
 }
 
@@ -269,7 +269,7 @@ pub(crate) fn seal_to_with_rng<R>(
     rng: &mut R,
 ) -> Result<HpkeEnvelope, CryptoError>
 where
-    R: hpke::rand_core::CryptoRng + hpke::rand_core::RngCore,
+    R: hpke::rand_core::CryptoRng,
 {
     check_plaintext(shape, plaintext)?;
     let aad = shape.wrap_aad(aad_fields)?;

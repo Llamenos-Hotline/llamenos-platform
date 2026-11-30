@@ -38,8 +38,6 @@ pub mod recovery_liveness;
 pub mod shamir;
 pub mod sigchain;
 
-#[cfg(feature = "mls")]
-pub mod mls;
 pub mod sframe;
 
 // === KDF parameters (shared across device_keys + encryption) ===

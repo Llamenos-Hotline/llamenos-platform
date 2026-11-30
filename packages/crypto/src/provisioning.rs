@@ -372,7 +372,7 @@ pub fn encrypt_device_bundle_for_provisioning(
 
     // EphemeralSecret's diffie_hellman takes `self`: the type system guarantees
     // this secret performs exactly one ECDH and is then dropped (zeroized).
-    let primary_ephemeral = EphemeralSecret::random_from_rng(rand::rngs::OsRng);
+    let primary_ephemeral = EphemeralSecret::random_from_rng(&mut crate::hpke_envelope::OsRng);
     let primary_ephemeral_pk = X25519PublicKey::from(&primary_ephemeral);
     let shared = checked_shared_secret(primary_ephemeral.diffie_hellman(&new_device_ephemeral_pk))?;
 

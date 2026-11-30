@@ -37,7 +37,6 @@ There is no WASM build: the Playwright test build aliases the Tauri IPC layer to
 | `ban_digest` | Ban digests — RFC 9497 OPRF (ristretto255-SHA512): clients blind a typed number, the server evaluates it blindly and matches inbound callers with `evaluate` (#2759) |
 | `provisioning` | X25519 ECDH device provisioning with signed claim and 6-digit SAS (the only SAS-code implementation in the crate) |
 | `sas` | 10-emoji SAS over two Ed25519 keys + nonce (`LABEL_SAS_DERIVE`) — a separate ceremony from the provisioning SAS |
-| `mls` | MLS group management (RFC 9420, OpenMLS 0.9) — **behind the `mls` feature, default-off** (see Feature Flags) |
 | `sframe` | SFrame voice E2EE key derivation |
 | `padding` | Power-of-2 payload padding (traffic analysis mitigation) |
 | `ffi`, `ffi_v3` | UniFFI bindings for iOS/Android (`ffi`: stateless hex-boundary wrappers; `ffi_v3`: the stateful mobile session) |
@@ -69,8 +68,25 @@ bun run crypto:fmt           # cargo fmt --check
 - `mobile` — Enable UniFFI scaffolding for iOS/Android. Required for library builds targeting mobile. Without it, the static archive has zero UniFFI symbols.
 - `test-kdf` — Use minimal Argon2id params (1MB/1iter/1lane) instead of production params (64MB/3iter/4lanes). For emulator/CI testing only — MUST NEVER be in `default` features or release builds.
 - `uniffi-bindgen` — Extends `mobile` with the `uniffi-bindgen` CLI tool.
-- `mls` — **Default-off.** Gates `src/mls.rs` and its `openmls`/`openmls_rust_crypto`/`openmls_basic_credential` dependencies. MLS backs hub-state group messaging, which is not required for notes/calls/messaging (all HPKE-based) and is not on the Internal Availability path. The `openmls` → `hpke-rs` → `libcrux` chain has carried aarch64 constant-time-timing advisories (RUSTSEC-2026-0212, -0207, -0208) — gating keeps them out of every shipped iOS/Android binary (`mobile` feature) and the server build (`server` feature) unless a consumer explicitly opts in with `--features mls`. The pinned `openmls` 0.9 / `openmls_rust_crypto` 0.6 / `hpke-rs` 0.7 chain resolves to the patched `libcrux-sha3` 0.0.10 / `libcrux-secrets` 0.0.6, so opt-in `mls` builds are covered as well. Decision recorded in [#708](https://github.com/rhonda-rodododo/llamenos-platform/issues/708). Verify exclusion with `cargo tree -e normal --manifest-path packages/crypto/Cargo.toml | grep libcrux` (empty without `--features mls`).
-  - **`Cargo.lock` is not the build graph.** `cargo audit` scans the lockfile, which is feature-agnostic and so lists every optional dependency in the resolved graph — including ones no feature ever enables. `libcrux-kem` 0.0.9 is the standing example: it enters the lockfile as a dep of `hpke-rs-libcrux`, which is an **optional backend** of `hpke-rs` that `openmls_rust_crypto` never selects (it uses `hpke-rs-rust-crypto`). So `libcrux-kem` is compiled by **no** configuration of this crate, `--features mls` included — `cargo tree -e normal --features mls | grep libcrux-kem` is empty, `cargo build --features mls` emits no `liblibcrux_kem*` artefact, and the resulting rlib carries zero `libcrux_kem` symbols. When an advisory lands on a lockfile-only crate, establish reachability from the **build artefacts**, not from the lockfile or the advisory count; the live allowlist entries and their reasoning are in `.cargo/audit.toml`.
+- There is no `mls` feature. MLS was retired in favour of the reader-group model (#2961) and `src/mls.rs`, with its `openmls` dependencies, was removed (#3201): the only published `openmls_rust_crypto` (0.6) pins `ed25519-dalek` 2 / `x25519-dalek` 2 / `curve25519-dalek` 4.1.3, which RUSTSEC-2026-0620 flags, and the first release on dalek 3 is still a release candidate. A default-off feature still puts its optional dependencies in `Cargo.lock`.
+  - **`Cargo.lock` is not the build graph.** `cargo audit` scans the lockfile, which is feature-agnostic and so lists every optional dependency in the resolved graph — including ones no feature ever enables. When an advisory lands on a lockfile-only crate, establish reachability from the **build artefacts**, not from the lockfile or the advisory count; the live allowlist entries and their reasoning are in `.cargo/audit.toml`.
+
+## Curve backend (`curve25519-dalek`)
+
+Which field/scalar backend a build compiles decides whether RUSTSEC-2026-0620 (an AVX-512 scalar-multiplication bug in `curve25519-dalek` 1.1.0 to 5.0.0, patched in 5.1.0) could ever apply. Nothing in this repo opts in to AVX-512: no `avx512` feature, no `RUSTFLAGS`, no `target-cpu` / `target-feature`, no `.cargo/config.toml`, no nightly toolchain (`packages/crypto/rust-toolchain.toml` is `stable`, `apps/desktop/rust-toolchain.toml` is `1.90.0`, CI uses `dtolnay/rust-toolchain@stable`). Two defaults are easy to get wrong:
+
+- On `x86_64` the default is **not** `serial`: `curve25519-dalek` 4.1.x selects `simd` and chooses AVX2 at run time. Its AVX-512 path is additionally gated on a `nightly` cfg, which a stable toolchain never sets.
+- `curve25519-dalek` 5.x only selects its `avx512` backend at build time, when the target statically enables `avx512ifma` and `avx512vl`. The default `x86_64` target does not.
+
+| Artifact | Targets | Backend actually compiled |
+|----------|---------|---------------------------|
+| Desktop (Tauri, native) | x86_64 Linux / macOS / Windows | `simd`, AVX2 chosen at run time; AVX-512 not compiled |
+| Desktop (Tauri, native) | aarch64 macOS | `serial` (64-bit limbs) |
+| iOS UniFFI XCFramework | aarch64 device and simulator | `serial` (64-bit limbs) |
+| Android JNI `.so` | aarch64, armv7, i686, x86_64 emulator | `serial` on ARM (`armv7`/`i686` use 32-bit limbs); `simd` / AVX2 on x86_64 |
+| `server` cdylib (Bun, `bun:ffi`) | x86_64 Linux (Docker) | `simd`, AVX2 chosen at run time |
+
+This crate itself is on `curve25519-dalek` 5.1.0 (via `ed25519-dalek` 3, `x25519-dalek` 3, `hpke` 0.15 and `x-wing` 0.1.1), so it carries the fix. Re-check the lockfile, not this table, if a dependency bump changes that: `cargo tree -i curve25519-dalek --manifest-path packages/crypto/Cargo.toml`.
 
 ## Crypto Architecture
 
