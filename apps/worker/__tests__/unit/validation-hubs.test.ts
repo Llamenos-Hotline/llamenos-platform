@@ -197,7 +197,7 @@ describe('hubs route validation', () => {
   })
 
   // -----------------------------------------------------------------------
-  // POST /hubs/:hubId/members (add member)
+  // PUT /hubs/:hubId/key
   // -----------------------------------------------------------------------
   describe('PUT /hubs/:hubId/key', () => {
     it('rejects empty body', async () => {

@@ -258,8 +258,9 @@ export async function apiDelete<T = unknown>(
  * 404 for every /api/test-* outside a development server, so every suite built
  * on this helper — 15 files — could only ever run against a dev box. See #1423.
  *
- * `POST /api/hubs` also calls `setHubRole` for the creator, so the admin ends
- * up a member of the hub exactly as the dev route arranged via `adminPubkey`.
+ * `POST /api/hubs` makes the founder a member through the genesis they sign
+ * (#2963), so the admin ends up a member of the hub exactly as the dev route
+ * arranged via `adminPubkey`.
  */
 export async function createHubViaApi(
   request: APIRequestContext,
