@@ -46,20 +46,37 @@ function authoringLanes(lanes: readonly Lane[]): Lane[] {
  * worker's BLOCKED note. A citation is a token containing at least one `/`
  * (`apps/worker/routes/notes.ts`, `deploy/docker/…`); surrounding backticks,
  * quotes and sentence punctuation are stripped, as is a leading `./` and a
- * trailing `:line`. Bare filenames (`knope.toml`) are NOT extracted: without
- * a slash they collide with prose constantly. Globs containing a slash
- * (`.github/workflows/ios*.yml`) pass through unchanged — `matchesPath`
- * understands them.
+ * trailing `:line`. Globs containing a slash (`.github/workflows/ios*.yml`)
+ * pass through unchanged — `matchesPath` understands them.
+ *
+ * A bare filename (`knope.toml`) is NOT extracted: without a slash it collides
+ * with prose constantly. The exception is the repo-root anchor, the same
+ * spelling a lane's owned list uses (`/.gitleaks.toml`, `/deny.toml`): a
+ * leading `/` on a token with no further slash says "the file at the top
+ * level" and is kept as its bare name. It used to be stripped and then dropped
+ * for having no slash, so an issue whose only infra path was a root-level
+ * dotfile cited no infra path at all and was re-routed to whichever lane owned
+ * the context it cited (#3173 -> desktop, #3177). `surfaceOf` still only keeps
+ * such a name when it is a tracked ROOT FILE, so `GET /health` and `/api` do
+ * not become citations.
  */
 export function extractPaths(text: string): string[] {
   const out: string[] = []
   for (const m of text.matchAll(/[^\s`'"()[\]{}<>]*\/[^\s`'"()[\]{}<>]*/g)) {
     const token = m[0]
       .replace(/^\.\//, '')
-      .replace(/^[,;:!?/]+/, '')
+      .replace(/^[,;:!?]+/, '')
       .replace(/[.,;:!?]+$/, '')
       .replace(/:\d+(-\d+)?$/, '')
-    if (token.length > 1 && token.includes('/') && !/^[a-z]+:\/\//i.test(token)) out.push(token)
+    if (/^[a-z]+:\/\//i.test(token)) continue
+    // A lone leading `/` is the root anchor, not a separator: `/deny.toml` -> `deny.toml`.
+    const rooted = token.startsWith('/') && token.length > 1 && !token.slice(1).includes('/') ? token.slice(1) : undefined
+    if (rooted !== undefined) {
+      out.push(rooted)
+      continue
+    }
+    const bare = token.replace(/^\/+/, '')
+    if (bare.length > 1 && bare.includes('/')) out.push(bare)
   }
   return [...new Set(out)]
 }
@@ -95,7 +112,9 @@ export function onTree(path: string, tree: TreeIndex): boolean {
  *  citation is kept: the caller decided it cannot check, and said so. */
 export function surfaceOf(text: string, tree: TreeIndex | undefined): string[] {
   const cited = extractPaths(text)
-  return tree === undefined ? cited : cited.filter((p) => onTree(p, tree))
+  // A slashless citation can only have come from the root anchor (`/deny.toml`),
+  // and it names a root FILE: a directory (`/api` in `GET /api`) is not one.
+  return tree === undefined ? cited : cited.filter((p) => (p.includes('/') ? onTree(p, tree) : tree.files.has(p)))
 }
 
 /** Does `scope` own `path` (owned and not carved out — `checkScope`'s rule)?
@@ -194,6 +213,21 @@ export function reviewLanesFor(
   return [...byLane.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([lane, laneFiles]) => ({ lane, files: laneFiles }))
 }
 
+/**
+ * The cited paths that only their owning lane's own PR may write (CI, deploy,
+ * supply chain: `GRANT_EXCLUDED_PATHS`), grouped by the one lane that owns each.
+ * A grant at PR open cannot reach these, so a lane that owns none of them can
+ * never land a diff that touches them — whatever else the issue cites (#3177).
+ */
+export function supplyChainOwners(attribution: PathAttribution): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  for (const [lane, paths] of attribution.attributed) {
+    const locked = paths.filter((p) => GRANT_EXCLUDED_PATHS.some((g) => matchesPath(p, g)))
+    if (locked.length > 0) out.set(lane, locked)
+  }
+  return out
+}
+
 export type AuthorDecision =
   | {
     author: string
@@ -252,14 +286,30 @@ export type DispatchRoute =
   | { kind: 'unknown' }
   /** The lane owns at least one cited path — it may author the issue and
    *  reach the rest through grants at PR open. */
-  | { kind: 'routed'; owned: string[] }
+  | {
+    kind: 'routed'
+    owned: string[]
+    /** Cited CI/deploy/supply-chain paths another lane's own PR must write (#3177).
+     *  The lane owns others of the cited paths, so it is not misrouted — but this
+     *  PR cannot touch these, and the tick says so before the worker launches. */
+    lockedElsewhere?: string[]
+  }
   /**
    * Do not dispatch. `to` is the lane that should author it (undefined when no
    * authoring lane owns any cited path — itself a finding: a hole in the
    * lane table). `paths` are the cited paths, so the outcome names both the
    * lane and what it would have needed.
    */
-  | { kind: 'misrouted'; to: string | undefined; paths: string[]; why: string }
+  | {
+    kind: 'misrouted'
+    to: string | undefined
+    paths: string[]
+    why: string
+    /** Set when the cited supply-chain paths belong to several lanes (#3177): no
+     *  single lane can land the issue, so it needs splitting — not a hole in the
+     *  lane table, which is what `to: undefined` otherwise means. */
+    split?: string[]
+  }
 
 /**
  * The pre-dispatch ownership check (#1764). Refuse to dispatch, instead of
@@ -288,7 +338,35 @@ export function routeForDispatch(input: {
   const paths = surfaceOf(input.text, input.tree)
   if (paths.length === 0) return { kind: 'unknown' }
   const owned = paths.filter((p) => scopeOwns(input.lane.scope, p))
-  const decision = authorFor(attributePaths(paths, input.lanes), input.lanes, { breakTies: true })
+  const attribution = attributePaths(paths, input.lanes)
+  const locked = supplyChainOwners(attribution)
+  // A cited CI/deploy/supply-chain path (`GRANT_EXCLUDED_PATHS`) can only be
+  // written by its owning lane's own PR (#3177). So the lane that owns one is
+  // the only legal author and is never routed away — not by a contract change,
+  // not by another lane owning more of the cited context — and a lane that owns
+  // none of them, and nothing else cited, cannot land the issue at all.
+  if (locked.has(input.lane.id)) return { kind: 'routed', owned }
+  if (owned.length === 0 && locked.size > 0) {
+    const owners = [...locked.keys()].sort()
+    const lockedPaths = [...locked.values()].flat()
+    const only = owners.length === 1 ? owners[0] : undefined
+    if (only === undefined) {
+      return {
+        kind: 'misrouted', to: undefined, paths, split: owners,
+        why: `lane "${input.lane.id}" owns none of the cited paths, and the cited CI/deploy/supply-chain paths ` +
+          `(${lockedPaths.join(', ')}) belong to lanes ${owners.join(' and ')}, whose own PRs alone may write them — ` +
+          'the issue needs splitting',
+      }
+    }
+    const target = input.lanes.find((l) => l.id === only)
+    return {
+      kind: 'misrouted', to: only, paths,
+      why: `lane "${input.lane.id}" owns none of the cited paths, and ${lockedPaths.join(', ')} can only be written ` +
+        `by lane "${only}"'s own PR (a scope grant cannot reach it)` +
+        (target?.mode === 'off' ? ` (lane "${only}" is off, so it waits there until it is turned on)` : ''),
+    }
+  }
+  const decision = authorFor(attribution, input.lanes, { breakTies: true })
   const contract = input.lanes.find((l) => l.id === CONTRACT_LANE_ID)
   if (
     decision.reason === 'contract' && decision.author !== input.lane.id &&
@@ -300,7 +378,10 @@ export function routeForDispatch(input: {
         `(lane "${CONTRACT_LANE_ID}") authors it as one PR and the other lanes review it`,
     }
   }
-  if (owned.length > 0) return { kind: 'routed', owned }
+  if (owned.length > 0) {
+    const lockedElsewhere = [...locked.values()].flat()
+    return lockedElsewhere.length > 0 ? { kind: 'routed', owned, lockedElsewhere } : { kind: 'routed', owned }
+  }
   if (decision.author === undefined) {
     return { kind: 'misrouted', to: undefined, paths, why: `lane "${input.lane.id}" owns none of the cited paths, and no authoring lane owns any of them` }
   }
