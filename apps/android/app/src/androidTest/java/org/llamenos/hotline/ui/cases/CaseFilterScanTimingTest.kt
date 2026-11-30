@@ -39,6 +39,7 @@ import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeyValueStore
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.ActiveHubState
+import org.llamenos.hotline.hub.HubChainService
 import org.llamenos.hotline.model.EntityTypesResponse
 import org.llamenos.hotline.model.RecordsListResponse
 import org.llamenos.protocol.Record
@@ -151,8 +152,11 @@ class CaseFilterScanTimingTest {
             it.client = OkHttpClient.Builder().addInterceptor(backend).build()
         }
 
+        // The production session, behind the production hub-chain gate (#2963) — the same graph
+        // Hilt builds, so nothing on the scan path is stubbed.
+        val sessionState = SessionState(store, HubChainService(apiService, crypto, store))
         instrumentation.runOnMainSync {
-            viewModel = CaseManagementViewModel(apiService, crypto, SessionState(store), activeHubState)
+            viewModel = CaseManagementViewModel(apiService, crypto, sessionState, activeHubState)
         }
         // Choosing the hub makes the view model run its ordinary unfiltered refresh; let it settle
         // so the timed scans below start from a quiet screen.
