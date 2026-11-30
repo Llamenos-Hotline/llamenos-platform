@@ -1,3 +1,4 @@
+import type { ConsoleMessage, Route } from '@playwright/test'
 import { test, expect } from './console-guard'
 import {
   enterPin,
@@ -5,6 +6,7 @@ import {
   TEST_PIN,
   Timeouts,
 } from './helpers'
+import { createHubViaApi } from './api-helpers'
 
 test.describe('Offline Resilience', () => {
   test.beforeEach(async ({ page, consoleWatch }) => {
@@ -127,5 +129,54 @@ test.describe('Offline Resilience', () => {
     expect(relayStates).toContain('disconnected')
     expect(relayStates).toContain('connecting')
     expect(relayStates).toContain('connected')
+  })
+})
+
+test.describe('Offline Resilience: background chain checks', () => {
+  // The admin job runner checks each member hub's authority chain on unlock
+  // and every minute after. When the app goes offline with a check in flight,
+  // the check cannot reach the server and the jobs wait for the next run. That
+  // is a handled deferral, so it must not log an error — logging one failed
+  // this spec's sibling in #3133's merge group, but only when a run happened to
+  // be in flight as that test went offline. This test holds a run's check until
+  // the page is offline, so it always is.
+  test('a chain check cut off by going offline logs no error', async ({ page, request, consoleWatch }) => {
+    consoleWatch.expect({
+      message: /^Failed to load resource: net::ERR_INTERNET_DISCONNECTED$/,
+      source: /\/api\//,
+      reason: 'the test takes the browser offline; the chain check it cuts off, and the background polls the fast-forwarded minute starts, fail',
+    })
+    // A hub the admin belongs to, so there is a chain to check.
+    await createHubViaApi(request, `OfflineChainHub-${Date.now()}`)
+
+    // Login verifies the active hub's chain, so checks pass until it is done;
+    // after that, a check is held until the page is offline, then cut off.
+    let phase: 'login' | 'hold' | 'offline' = 'login'
+    const held: Route[] = []
+    await page.route(/\/api\/hubs\/[^/]+\/chain\?/, async route => {
+      if (phase === 'login') await route.continue()
+      else if (phase === 'hold') held.push(route)
+      else await route.abort('internetdisconnected')
+    })
+    const checks: ConsoleMessage[] = []
+    page.on('console', msg => {
+      if (msg.text().includes('could not check its chain')) checks.push(msg)
+    })
+
+    // The runner's interval is scheduled at unlock, so the clock goes in first.
+    await page.clock.install()
+    await loginAsAdmin(page)
+    phase = 'hold'
+    await page.clock.fastForward(60_000)
+    await expect.poll(() => held.length, { timeout: Timeouts.ELEMENT }).toBeGreaterThan(0)
+
+    await page.context().setOffline(true)
+    phase = 'offline'
+    for (const route of held.splice(0)) await route.abort('internetdisconnected')
+
+    await expect.poll(() => checks.some(m => m.text().startsWith('[admin-jobs]')), { timeout: Timeouts.ELEMENT }).toBe(true)
+    expect(checks.map(m => `${m.type()}: ${m.text()}`).filter(line => line.startsWith('error:'))).toEqual([])
+
+    await page.context().setOffline(false)
   })
 })
