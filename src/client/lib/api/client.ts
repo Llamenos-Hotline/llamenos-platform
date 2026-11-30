@@ -325,6 +325,18 @@ export function isNetworkError(err: unknown): err is NetworkError {
 }
 
 /**
+ * Whether `err` says only that a request was never answered: the server could
+ * not be reached (offline, a dropped connection) or no session holds. Background
+ * work that retries on its own treats this as a deferral, not a failure — it
+ * says nothing about the server's state, and while the app is offline it is the
+ * expected outcome of every request. A server's answer (any `ApiError`) or a
+ * local failure is never a deferral.
+ */
+export function isDeferredRequest(err: unknown): boolean {
+  return isNetworkError(err) || err instanceof NoSessionError
+}
+
+/**
  * Thrown when a write operation is queued for offline replay instead of failing.
  * Callers can check for this to show "saved for later" UI instead of an error.
  */

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { ShieldAlert } from 'lucide-react'
 import { useConfig } from '@/lib/config'
 import { useAuth } from '@/lib/auth'
+import { isDeferredRequest } from '@/lib/api/client'
 import { hubChainStatus, loadHubChain, onHubChainStatus, type HubChainStatus } from '@/lib/hub-chain'
 
 /** A failed check is retried after this many ms times the attempt number, up to the cap. */
@@ -56,8 +57,12 @@ export function HubChainBanner() {
         (err: unknown) => {
           if (cancelled) return
           // Says nothing about the chain: a recorded verdict stays as it was,
-          // and this is shown as "could not check", never as a refusal.
-          console.error(`[hub-chain] hub ${currentHubId}: could not check its chain (attempt ${attempt + 1})`, err)
+          // and this is shown as "could not check", never as a refusal. A
+          // request the server never answered (offline, the session ended) is
+          // the retry working, not an error; anything else is.
+          const message = `[hub-chain] hub ${currentHubId}: could not check its chain (attempt ${attempt + 1})`
+          if (isDeferredRequest(err)) console.debug(`${message}: the server was not reached`, err)
+          else console.error(message, err)
           setUnchecked(true)
           timer = setTimeout(() => check(attempt + 1), Math.min(UNCHECKED_RETRY_BASE_MS * (attempt + 1), UNCHECKED_RETRY_MAX_MS))
         },

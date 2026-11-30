@@ -14,6 +14,7 @@
  */
 import type { HubChainState } from '@protocol/schemas/hub-chain'
 import { getPendingMembers } from './api'
+import { isDeferredRequest } from './api/client'
 import { appendIntents, chainPermissionsFor, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION } from './hub-chain'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
@@ -73,6 +74,16 @@ export const signPendingMembers: AdminJob = {
 export const ADMIN_JOBS: readonly AdminJob[] = [signPendingMembers]
 
 /**
+ * Log a failure the next run retries. A request the server never answered
+ * (offline, or the session ended — {@link isDeferredRequest}) is the deferral
+ * working, not a failure, so it is logged at debug; anything else is an error.
+ */
+function report(message: string, err: unknown): void {
+  if (isDeferredRequest(err)) console.debug(`${message}: the server was not reached`, err)
+  else console.error(message, err)
+}
+
+/**
  * Run every applicable job in every hub of `hubIds`. One hub's or one job's
  * failure never stops the others; it is logged and retried on the next run.
  */
@@ -81,14 +92,14 @@ export async function runAdminJobs(hubIds: readonly string[], signer: string, jo
     // A chain that could not be checked runs no job: nothing is decided on an
     // unverified state.
     const status = await loadHubChain(hubId).catch((err: unknown) => {
-      console.error(`[admin-jobs] hub ${hubId}: could not check its chain; its jobs wait for a verification`, err)
+      report(`[admin-jobs] hub ${hubId}: could not check its chain; its jobs wait for a verification`, err)
       return null
     })
     if (status?.kind !== 'verified') continue
     for (const job of jobs) {
       if (!job.applies(status.verified.state, signer)) continue
       await job.run(hubId, signer).catch((err: unknown) => {
-        console.error(`[admin-jobs] ${job.id} in hub ${hubId} failed`, err)
+        report(`[admin-jobs] ${job.id} in hub ${hubId} failed`, err)
       })
     }
   }

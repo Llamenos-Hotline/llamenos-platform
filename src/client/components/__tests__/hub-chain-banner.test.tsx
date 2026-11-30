@@ -48,6 +48,7 @@ vi.mock('@/lib/user-identity', () => ({
 
 const { HubChainBanner, UNCHECKED_RETRY_BASE_MS } = await import('../hub-chain-banner')
 const { assertHubSealable, HubChainUncheckedError, hubChainStatus } = await import('@/lib/hub-chain')
+const { NetworkError } = await import('@/lib/api/client')
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -67,6 +68,8 @@ describe('HubChainBanner', () => {
 
     render(<HubChainBanner />)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    // The server answered with a failure: that is reported as an error.
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('could not check its chain'), mocks.sigchainFails)
 
     const alert = screen.getByTestId('hub-chain-alert')
     expect(alert.dataset.alertKind).toBe('unchecked')
@@ -81,5 +84,23 @@ describe('HubChainBanner', () => {
     expect(hubChainStatus(HUB)?.kind).toBe('verified')
     expect(screen.queryByTestId('hub-chain-alert')).toBeNull()
     await expect(assertHubSealable(HUB)).resolves.toBeUndefined()
+  })
+
+  // Offline, the check cannot reach the server and the banner retries: the
+  // "couldn't check" state is shown, but nothing went wrong, so nothing is
+  // logged as an error (the desktop console guard fails a test on one).
+  it('a check that never reached the server shows "couldn\'t check" and logs no error', async () => {
+    mocks.sigchainFails = new NetworkError('Failed to fetch', new TypeError('Failed to fetch'))
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+
+    render(<HubChainBanner />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByTestId('hub-chain-alert').dataset.alertKind).toBe('unchecked')
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNCHECKED_RETRY_BASE_MS) })
+
+    expect(console.error).not.toHaveBeenCalled()
+    expect(debug).toHaveBeenCalledTimes(2)
+    expect(debug).toHaveBeenCalledWith(expect.stringContaining('(attempt 2)'), mocks.sigchainFails)
+    mocks.sigchainFails = null
   })
 })
