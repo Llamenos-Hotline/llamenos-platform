@@ -41,7 +41,7 @@ import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
-import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
+import { DEFAULT_ROLES, PERMISSION_CATALOG, expandPermissions, isInstanceLevel } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { revokedSigningKeys } from '../../lib/revoked-signing-keys'
 
@@ -194,6 +194,34 @@ describe('hub chain: append', () => {
     expect(err).toBeInstanceOf(HubChainConflictError)
     expect(err).toMatchObject({ status: 409, head: { seq: 2, hash: winner.entryHash } })
     expect((await chain.read(id, 1, 10)).links).toEqual([genesis, winner])
+  })
+
+  it('refuses a bundle carrying an instance-level permission — the crate\'s rule is isInstanceLevel, over the whole catalog', async () => {
+    // A deployment-wide permission is never a hub permission (#3133). The
+    // crate refuses it in a bundle policy whoever signs — the bootstrap
+    // founder holds every permission, so the client's signer-holds check
+    // cannot. Every catalog permission is tried, so the crate's rule and
+    // @shared/permissions' isInstanceLevel cannot drift apart unnoticed.
+    const founder = await makeUser('founder')
+    const { id, genesis } = await foundHub(founder)
+    const l2 = next(genesis, founder, bundle('role-hub-admin', ADMIN_PERMS))
+    await chain.append(id, l2)
+    const catalog = Object.keys(PERMISSION_CATALOG).sort()
+    const instance = catalog.filter(isInstanceLevel)
+    expect(instance.length).toBeGreaterThan(0)
+    expect(catalog.length).toBeGreaterThan(instance.length)
+    // Each probe is verified on the same head, through the crate call the
+    // append path makes: the verdict for every catalog permission.
+    const verdicts = await Promise.all(catalog.map(async permission => {
+      const probe = next(l2, founder, bundle('probe-bundle', [permission]))
+      const outcome = await chain.verify(db, [genesis, l2, probe]).then(() => 'accepted', e => (e as { code?: string }).code)
+      return [permission, outcome]
+    }))
+    expect(verdicts).toEqual(catalog.map(p => [p, isInstanceLevel(p) ? 'chain_invalid_body' : 'accepted']))
+    // And the append path refuses one by that code and stores nothing.
+    const escalate = next(l2, founder, bundle('role-hub-admin', [...ADMIN_PERMS, instance[0]].sort()))
+    expect(await chain.append(id, escalate).catch(e => e)).toMatchObject({ status: 400, code: 'chain_invalid_body' })
+    expect((await chain.read(id, 1, 10)).links).toEqual([genesis, l2])
   })
 
   it('refuses a link the crate refuses, by its named code, and stores nothing', async () => {

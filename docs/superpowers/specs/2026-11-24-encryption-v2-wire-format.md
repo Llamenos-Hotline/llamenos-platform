@@ -857,6 +857,16 @@ defined bundles: a member's permissions are the union of the defined bundles the
 with no policy confers nothing. *Accepted on the condition that the bootstrap ends at the first
 bundle policy and never resumes — `state_after` carries it as a flag that only clears.*
 
+*Amended by #3133.* **A bundle never carries an instance-level permission.** A verifier refuses a
+`policy {kind: bundle}` link whose `permissions` include any `system:` id other than the read-only
+`system:view-` ones, as `chain_invalid_body` (`packages/crypto/src/hub_chain.rs`,
+`is_instance_level`). Such a permission reaches the deployment, not the hub, and the signer-holds
+check cannot stop it: the bootstrap founder holds every permission. (`*` and `domain:*` wildcards are
+already outside the §5.2 profile.) The host-side predicate is `isInstanceLevel` in
+`packages/shared/permissions.ts`; `hub-chain-append.test.ts` pins the two together over the whole
+permission catalog. *Accepted on the condition that the rule stays in the crate, where every client
+verifies it, and that the two predicates never drift.*
+
 *Amended by #3133.* **`policy {kind: recovery_quorum}` is refused** as `chain_policy_unsupported`.
 K-E (#2975) defines its fields together with recovery adoption. *Accepted on the condition that no
 client signs one until then.*

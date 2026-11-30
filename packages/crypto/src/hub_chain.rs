@@ -69,6 +69,16 @@ fn rej(code: &'static str, detail: impl Into<String>) -> CryptoError {
 /// The permission that authorises role and group administration links.
 const ROLE_MANAGEMENT: &str = "hubs:manage-members";
 
+/// A permission whose reach is the deployment, not a hub: every `system:` id
+/// except the read-only `system:view-` ones. No bundle may carry one (#3133) —
+/// the host-side predicate is `isInstanceLevel` in `packages/shared/permissions.ts`,
+/// and `apps/worker/__tests__/integration-bun/hub-chain-append.test.ts` pins the
+/// two together over the whole permission catalog. (The `*` wildcards it also
+/// names are outside the §5.2 profile, so no bundle can commit them anyway.)
+fn is_instance_level(permission: &str) -> bool {
+    permission.starts_with("system:") && !permission.starts_with("system:view-")
+}
+
 /// Each closed reader-purpose word and the permissions whose holders are that
 /// purpose group's members.
 const READER_PURPOSES: &[(&str, &[&str])] = &[
@@ -1110,6 +1120,15 @@ fn apply_link(
                     let bundle = body.str("bundle")?;
                     slug_id(bundle, "bundle")?;
                     let perms = body.strings("permissions")?;
+                    // Checked here, not left to the signer: the bootstrap
+                    // founder holds every permission, so the signer-holds rule
+                    // would let them commit deployment-wide authority to a hub.
+                    if let Some(p) = perms.iter().find(|p| is_instance_level(p)) {
+                        return Err(rej(
+                            "chain_invalid_body",
+                            format!("bundle {bundle} carries the instance-level permission {p}"),
+                        ));
+                    }
                     let expected = bundle_perms_hash(&perms)?;
                     if !crate::ct_hex_eq(&expected, body.str("permsHash")?) {
                         return Err(rej(
@@ -2458,6 +2477,40 @@ pub(crate) mod tests {
             verify(&c.links, &[ca, cb]).unwrap_err().code(),
             "chain_unauthorised_signer"
         );
+    }
+
+    #[test]
+    fn a_bundle_policy_carrying_an_instance_level_permission_is_refused() {
+        // A deployment-wide permission is never a hub permission. The
+        // bootstrap founder holds every permission, so without this rule they
+        // could sign one into a bundle and every verifier would accept it.
+        let a = device(1);
+        let ca = user_chain(&a);
+        for perm in [
+            "system:manage-instance",
+            "system:manage-hubs",
+            "system:create-hub",
+        ] {
+            let mut c = Builder::new("hub-1");
+            c.push(&a, head_of(&ca), genesis_body(&pk(&a))).push(
+                &a,
+                head_of(&ca),
+                bundle_body("role-hub-admin", &["hubs:manage-members", perm]),
+            );
+            let err = verify(&c.links, std::slice::from_ref(&ca)).unwrap_err();
+            assert_eq!(err.code(), "chain_invalid_body", "{perm}");
+        }
+        // The read-only `system:view-*` permissions are hub-safe.
+        let mut c = Builder::new("hub-1");
+        c.push(&a, head_of(&ca), genesis_body(&pk(&a))).push(
+            &a,
+            head_of(&ca),
+            bundle_body(
+                "role-hub-admin",
+                &["hubs:manage-members", "system:view-audit"],
+            ),
+        );
+        verify(&c.links, std::slice::from_ref(&ca)).unwrap();
     }
 
     #[test]
