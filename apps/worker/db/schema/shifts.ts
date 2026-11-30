@@ -3,9 +3,9 @@
  */
 import { sql } from 'drizzle-orm'
 import {
-  integer,
   pgTable,
   primaryKey,
+  smallint,
   text,
   timestamp,
 } from 'drizzle-orm/pg-core'
@@ -24,10 +24,18 @@ export const shifts = pgTable('shifts', {
   encryptedName: text('encrypted_name').notNull(),
   startTime: text('start_time').notNull(),
   endTime: text('end_time').notNull(),
-  days: integer('days')
+  // Days of the week, 0-6. smallint[], never integer[] (#3225): Bun 1.3.5 throws
+  // ERR_POSTGRES_INVALID_BINARY_DATA decoding an empty int4[] in a parameterised
+  // result, and this column's default IS the empty array — a shift with no days
+  // made every read of it by id, and INSERT ... RETURNING, throw. The column was
+  // `days integer[]`; the migration gate refuses an in-place retype, so it is
+  // `days_of_week` and the old `days` column is forgotten, no longer declared
+  // (docs/runbooks/migrations.md). The rule is enforced for every table by
+  // __tests__/unit/integer-array-columns.test.ts.
+  days: smallint('days_of_week')
     .array()
     .notNull()
-    .default(sql`'{}'::int[]`),
+    .default(sql`'{}'::smallint[]`),
   ringGroupId: text('ring_group_id').references(() => ringGroups.id, { onDelete: 'restrict' }),
   userPubkeys: text('user_pubkeys')
     .array()
