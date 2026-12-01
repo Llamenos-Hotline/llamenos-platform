@@ -260,25 +260,26 @@ RUN xcaddy build --with github.com/mholt/caddy-ratelimit
 # not the Alpine base, and need a Caddy version bump to clear (follow-up, needs
 # Caddyfile.production + caddy-ratelimit plugin compat validation first).
 #
-# Digest bump (2026-10-24): same 2.11.7 tag, Alpine 3.23.6 -> 3.23.7 layer.
-# CVE-2026-111497 (brotli-libs <1.2.1-r0, HIGH, out-of-bounds write in the
-# decoder) is fixed in Alpine's 3.23 repo as brotli-libs 1.2.1-r0, but even the
-# newest published caddy:2.11.7-alpine image (3.23.7) still ships 1.2.0-r0 —
-# there is no newer base to bump to. So the fixed package is installed
-# explicitly. The `>=` constraint makes the build fail loudly if the repo ever
-# stops offering a fixed version, rather than silently shipping the old one.
-# Drop the brotli-libs pin once a caddy base image ships brotli-libs >= 1.2.1-r0.
+# Patched-package floors (#3266, 2026-12-01). When the newest published
+# caddy:*-alpine image still ships a package with a fixable HIGH/CRITICAL
+# advisory, the fixed package is installed explicitly from the Alpine repo of
+# the base's release. The `>=` constraint makes the build fail loudly if the
+# repo ever stops offering a fixed version, rather than silently shipping the
+# old one. Bumping the digest is always preferred over a floor: add one only
+# when no newer base carries the fix, and drop it once one does.
 #
-# Same treatment for curl/libcurl: CVE-2026-92392 (HIGH, HTTP/2 upload
-# use-after-free) is fixed in Alpine 3.23's curl/libcurl 8.23.0-r0, while the
-# newest published caddy:2.11.7-alpine (3.23.7) still ships 8.22.0-r0. Only this
-# stage trips on it: the `app` stage is Debian-slim and carries no curl at all,
-# whereas the Caddy base image bundles the curl CLI and libcurl. Nothing in the
-# Caddy container calls curl (its healthcheck is `caddy version`), so this is
-# patched rather than removed only to keep the base image's contents unchanged.
-# Drop the curl/libcurl pins once a caddy base image ships curl >= 8.23.0-r0.
+# libcrypto3/libssl3: CVE-2026-124709 (HIGH, openssl DoS via a memory leak in
+# QUIC stream handling) is fixed in 3.5.9-r2. The pinned digest below is the
+# newest caddy:2.11.9-alpine (and caddy:alpine) image, Alpine 3.24.4, and ships
+# 3.5.9-r0; Alpine 3.24's main repo carries 3.5.10-r0, which satisfies the
+# floor. Drop both pins once a caddy base image ships libcrypto3/libssl3
+# >= 3.5.9-r2.
+#
+# The earlier brotli-libs (CVE-2026-111497) and curl/libcurl (CVE-2026-92392)
+# floors were dropped here: this base ships brotli-libs 1.2.1-r0 and
+# curl/libcurl 8.23.0-r0, which met their stated removal condition.
 FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS static
-RUN apk add --no-cache 'brotli-libs>=1.2.1-r0' 'curl>=8.23.0-r0' 'libcurl>=8.23.0-r0'
+RUN apk add --no-cache 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2'
 COPY --from=caddy-builder /usr/bin/caddy /usr/bin/caddy
 COPY --from=frontend-builder /app/dist/client /srv/app
 # NOTE: /srv/crypto (the Tier-4 sandboxed-crypto-iframe origin referenced by
