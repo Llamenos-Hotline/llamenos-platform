@@ -136,7 +136,10 @@ impl RecipientKind {
         match v {
             1 => Ok(Self::Group),
             2 => Ok(Self::Thread),
-            _ => Err(rej("unknown_recipient_kind", format!("rk {v} is not defined"))),
+            _ => Err(rej(
+                "unknown_recipient_kind",
+                format!("rk {v} is not defined"),
+            )),
         }
     }
 }
@@ -247,7 +250,10 @@ fn check_recipient_format(row_format: u32, r: &Recipient) -> Result<(), CryptoEr
 
 fn check_head(head: &ChainHead) -> Result<(), CryptoError> {
     if head.seq == 0 {
-        return Err(rej("invalid_head", "a header binds a validated head (seq ≥ 1)"));
+        return Err(rej(
+            "invalid_head",
+            "a header binds a validated head (seq ≥ 1)",
+        ));
     }
     hash32("head.hash", &head.hash)?;
     Ok(())
@@ -304,7 +310,10 @@ pub(crate) fn seal_tier_with_rng<R: CryptoRng>(
     rng: &mut R,
 ) -> Result<SealedTier, CryptoError> {
     if recipients.is_empty() {
-        return Err(rej("no_recipient", "a tier is sealed to at least one reader"));
+        return Err(rej(
+            "no_recipient",
+            "a tier is sealed to at least one reader",
+        ));
     }
     check_head(head)?;
     for r in recipients {
@@ -566,16 +575,30 @@ pub(crate) mod tests {
     #[test]
     fn a_fresh_dek_per_write_and_rewrap_keeps_it() {
         let (ska, a) = group(&"11".repeat(16), 1);
-        let t1 = seal_tier(2, &doc(), Tier::Pii, b"same", &[a.clone()], &head()).unwrap();
+        let t1 = seal_tier(
+            2,
+            &doc(),
+            Tier::Pii,
+            b"same",
+            std::slice::from_ref(&a),
+            &head(),
+        )
+        .unwrap();
         let t2 = seal_tier(2, &doc(), Tier::Pii, b"same", &[a], &head()).unwrap();
         assert_ne!(t1.blob, t2.blob);
         let (skb, b) = group(&"11".repeat(16), 2);
-        let s = ReaderSecret { format: 2, sk: &ska };
+        let s = ReaderSecret {
+            format: 2,
+            sk: &ska,
+        };
         let mut new_head = head();
         new_head.seq = 9;
         let h = rewrap_header(2, &doc(), Tier::Pii, &t1.headers[0], &s, &b, &new_head).unwrap();
         assert_eq!(h.epoch, 2);
-        let sb = ReaderSecret { format: 2, sk: &skb };
+        let sb = ReaderSecret {
+            format: 2,
+            sk: &skb,
+        };
         assert_eq!(
             &*open_tier(2, &doc(), Tier::Pii, &t1.blob, &h, &sb).unwrap(),
             b"same"
@@ -593,6 +616,9 @@ pub(crate) mod tests {
     fn ids_outside_the_profile_are_refused() {
         let mut d = doc();
         d.doc = "Doc:1".into();
-        assert_eq!(content_aad(2, &d, Tier::Summary).unwrap_err().code(), "invalid_id");
+        assert_eq!(
+            content_aad(2, &d, Tier::Summary).unwrap_err().code(),
+            "invalid_id"
+        );
     }
 }

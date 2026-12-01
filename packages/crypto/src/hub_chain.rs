@@ -81,11 +81,41 @@ fn is_instance_level(permission: &str) -> bool {
 
 /// Each closed reader-purpose word and the permissions whose holders are that
 /// purpose group's members.
+///
+/// `members` needs no permission: its members are every user holding a role
+/// grant in the hub (#2961 stage 2, decision 1). A group may also name the
+/// subject `perm:<permission>` ([`PERM_SUBJECT_PREFIX`]), whose members are the
+/// holders of that one permission (a conversation's responders are
+/// `perm:conversations:claim-<channel>`).
 const READER_PURPOSES: &[(&str, &[&str])] = &[
     ("admin", &["notes:read-all", "settings:manage"]),
+    ("members", &[]),
     ("call-history", &["calls:read-history"]),
     ("shift-overrides", &["shifts:manage-overrides"]),
 ];
+
+/// The prefix of a permission-holder group subject: `perm:<permission>`.
+pub const PERM_SUBJECT_PREFIX: &str = "perm:";
+
+/// True for a concrete hub permission id (`domain:action`, lowercase, `-`):
+/// the only thing a `perm:` subject may name. Instance-level permissions never
+/// make anyone a member of a hub group.
+fn is_hub_permission_id(p: &str) -> bool {
+    let Some((domain, action)) = p.split_once(':') else {
+        return false;
+    };
+    let ok = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
+    ok(domain) && ok(action) && !is_instance_level(p)
+}
+
+/// The permissions whose holders are a purpose group's members, for a
+/// closed purpose word or a `perm:` subject. `None` if `subject` is neither.
+fn subject_permissions(subject: &str) -> Option<Vec<String>> {
+    if let Some(p) = subject.strip_prefix(PERM_SUBJECT_PREFIX) {
+        return is_hub_permission_id(p).then(|| vec![p.to_string()]);
+    }
+    VOCABULARY.reader_purposes.get(subject).cloned()
+}
 
 struct Vocabulary {
     role_management: String,
@@ -351,7 +381,7 @@ pub fn sign_hub_link(
 
 /// Sign `unsigned` with the device whose Ed25519 key is `key`: the signer
 /// device is that key's pubkey. The one place a link's signature is made.
-fn sign_hub_link_with_key(
+pub(crate) fn sign_hub_link_with_key(
     key: &SigningKey,
     unsigned: &UnsignedHubLink,
 ) -> Result<HubChainLink, CryptoError> {
@@ -483,6 +513,25 @@ pub struct RecoveryGroupState {
     pub emergency_floor_hours: u64,
 }
 
+/// One `group_epoch` link as the chain committed it: what check 4 of a grant
+/// (§2.8) and every header seal compare against. Every epoch of every group is
+/// kept, so a reader opens old epochs with their own chain-signed keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpochRecord {
+    pub group: String,
+    pub epoch: u64,
+    pub format: u64,
+    pub pk: String,
+    /// The seq of the link that introduced it.
+    pub seq: u64,
+    /// `H(escrow pk)` the epoch named, if the hub had an escrow key then.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub escrow: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub index: Option<IndexCommit>,
+}
+
 /// The chain-derived state after a verified prefix (§5.4, §5.6). Every
 /// collection is sorted by its key, so its canonical form is deterministic;
 /// a `checkpoint` link commits `H(canonical(state))`.
@@ -523,6 +572,7 @@ struct Replay {
     revoked_connectors: BTreeSet<String>,
     rotations: BTreeMap<String, u64>,
     recovery_group: Option<RecoveryGroupState>,
+    epochs: BTreeMap<(String, u64), EpochRecord>,
 }
 
 impl Replay {
@@ -550,12 +600,12 @@ impl Replay {
     }
 
     fn purpose_members(&self, purpose: &str) -> Vec<String> {
-        let Some(perms) = VOCABULARY.reader_purposes.get(purpose) else {
+        let Some(perms) = subject_permissions(purpose) else {
             return vec![];
         };
         self.roles
             .keys()
-            .filter(|u| self.is_member(u) && self.has_all(u, perms))
+            .filter(|u| self.is_member(u) && self.has_all(u, &perms))
             .cloned()
             .collect()
     }
@@ -1321,10 +1371,10 @@ fn apply_group_epoch(
     let subject = body.str("subject")?;
     match kind {
         "purpose" => {
-            if !VOCABULARY.reader_purposes.contains_key(subject) {
+            if subject_permissions(subject).is_none() {
                 return Err(rej(
                     "chain_invalid_body",
-                    format!("{subject} is not a reader purpose"),
+                    format!("{subject} is not a reader purpose or a hub permission subject"),
                 ));
             }
             require(st, role_mgmt)?;
@@ -1424,6 +1474,18 @@ fn apply_group_epoch(
             }
         }
     }
+    st.epochs.insert(
+        (group.to_string(), epoch),
+        EpochRecord {
+            group: group.to_string(),
+            epoch,
+            format,
+            pk: pk.to_string(),
+            seq: n,
+            escrow: escrow.map(str::to_string),
+            index: index.clone(),
+        },
+    );
     st.groups.insert(
         group.to_string(),
         GroupState {
@@ -1483,6 +1545,53 @@ pub struct HubChainVerified {
     pub state: HubState,
     pub state_hash: String,
     pub alerts: Vec<HubChainAlert>,
+    /// Every epoch of every group, in `(group, epoch)` order. Not part of
+    /// `state_hash`: it is the history the state's latest epochs came from.
+    pub epochs: Vec<EpochRecord>,
+}
+
+impl HubChainVerified {
+    /// The chain-signed epoch `(group, epoch)`, if the chain has one.
+    pub fn epoch(&self, group: &str, epoch: u64) -> Option<&EpochRecord> {
+        self.epochs
+            .iter()
+            .find(|e| e.group == group && e.epoch == epoch)
+    }
+
+    /// The group's current state, if the chain declares it.
+    pub fn group(&self, group: &str) -> Option<&GroupState> {
+        self.state.groups.iter().find(|g| g.group == group)
+    }
+
+    /// The current group of `kind`/`subject` (a purpose word, `perm:` subject
+    /// or user), if the chain declares one.
+    pub fn group_for(&self, kind: &str, subject: &str) -> Option<&GroupState> {
+        self.state
+            .groups
+            .iter()
+            .find(|g| g.kind == kind && g.subject == subject)
+    }
+
+    /// The member's chain-derived permissions (empty for a non-member).
+    pub fn permissions_of(&self, user: &str) -> Vec<String> {
+        self.state
+            .members
+            .iter()
+            .find(|m| m.user == user)
+            .map(|m| m.permissions.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether `user` may manage groups (sign purpose `group_epoch` links and
+    /// grants) per this state: the founder during the bootstrap, or a holder of
+    /// role management.
+    pub fn may_manage_groups(&self, user: &str) -> bool {
+        (self.state.bootstrap == 1 && self.state.founder == user)
+            || self
+                .permissions_of(user)
+                .iter()
+                .any(|p| p == role_management_permission())
+    }
 }
 
 /// Refuse a served chain that does not contain the trusted anchor: a different
@@ -1534,6 +1643,7 @@ pub fn verify_hub_chain(input: &HubChainInput) -> Result<HubChainVerified, Crypt
         state: st.view(),
         state_hash,
         alerts,
+        epochs: st.epochs.values().cloned().collect(),
     })
 }
 
@@ -1549,6 +1659,22 @@ pub fn state_after(
         ctx.anchored.insert(first.hub.clone());
     }
     Ok(replay(links, &ctx, &mut Vec::new())?.view())
+}
+
+/// `user`'s whole user chain from `user_chains`, verified with `hub_links` (an
+/// already-verified hub chain, so anchored) as recovery evidence. What a grant
+/// verifier asks for a recipient's or granter's devices (§2.8 checks 1 and 3).
+pub fn verify_user_in_context(
+    user: &str,
+    user_chains: &[Vec<SigchainLink>],
+    hub_links: &[HubChainLink],
+) -> Result<SigchainVerifiedState, CryptoError> {
+    let own = [hub_links.to_vec()];
+    let mut ctx = Context::new(user_chains, &own, &[])?;
+    if let Some(first) = hub_links.first() {
+        ctx.anchored.insert(first.hub.clone());
+    }
+    ctx.user_state(user)
 }
 
 /// Verify `links` as a user sigchain, deciding each `recovery_device_add` with
@@ -2021,6 +2147,20 @@ pub enum LinkIntent {
     RoleGrant { user: String, bundle: String },
     /// `role_revoke {user, bundle}`.
     RoleRevoke { user: String, bundle: String },
+    /// `escrow_set {format, pk}` naming the hub's escrow key, or removing it
+    /// when both are absent (#2961 Model 7).
+    EscrowSet {
+        #[serde(default)]
+        format: Option<u64>,
+        #[serde(default)]
+        pk: Option<String>,
+    },
+    /// `policy {kind: rotation, group, periodDays}` (#2961 A3, decision 4).
+    RotationPolicy {
+        group: String,
+        #[serde(rename = "periodDays")]
+        period_days: u64,
+    },
 }
 
 /// A request to build and sign one link.
@@ -2089,6 +2229,24 @@ pub fn build_intent(req: &LinkIntentRequest) -> Result<UnsignedHubLink, CryptoEr
         LinkIntent::RoleRevoke { user, bundle } => {
             serde_json::json!({ "type": "role_revoke", "user": user, "bundle": bundle })
         }
+        LinkIntent::EscrowSet { format, pk } => match (format, pk) {
+            (Some(f), Some(pk)) => {
+                serde_json::json!({ "type": "escrow_set", "format": f, "pk": pk })
+            }
+            (None, None) => serde_json::json!({ "type": "escrow_set" }),
+            _ => {
+                return Err(rej(
+                    "chain_invalid_body",
+                    "escrow_set carries both format and pk, or neither",
+                ))
+            }
+        },
+        LinkIntent::RotationPolicy { group, period_days } => serde_json::json!({
+            "type": "policy",
+            "kind": "rotation",
+            "group": group,
+            "periodDays": period_days,
+        }),
     };
     Ok(UnsignedHubLink {
         hub: req.hub.clone(),
