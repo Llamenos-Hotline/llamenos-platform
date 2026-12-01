@@ -24,13 +24,19 @@
  *     reaches the one record, only START/UNSTOP lifts it, and the
  *     outbound backstop refuses a send — a queued blast delivery included.
  *
- * Requires postgres at DATABASE_URL. Own database, dropped on teardown.
+ * A thread is sealed by the server to its reader groups (#2961, wire §2.7), so
+ * every hub here is founded as hubs are, with the groups its admin's app creates
+ * (`foundThreadHub`), and the suite runs under `bun test` with the real crate.
+ *
+ * Needs DATABASE_URL. The suite migrates its own database from it and drops it
+ * on teardown: the migration data-step cases rewrite whole tables.
  */
 // pg-array-patch must be imported before any schema is loaded.
 import '../../db/pg-array-patch'
-import '../mocks/llamenos-crypto-ffi'
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, mock, vi } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import postgres from 'postgres'
 import { Hono } from 'hono'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -46,25 +52,71 @@ import type { AppEnv } from '../../types'
 import type { MessagingAdapter, IncomingMessage } from '../../messaging/adapter'
 import { guardOutbound, SUPPRESSED_SEND_ERROR } from '../../messaging/suppression-guard'
 import { processBlastBatch } from '../../lib/blast-delivery-worker'
-import { freshHubDb } from './hub-shred-helpers'
 import { foundThreadHub } from '../helpers/hub-founder'
+import { requireDatabaseUrl } from '../helpers/database-url'
+import { closeDatabase, createDatabase, databaseOptionsFromEnv, openDatabase, type Database } from '../../db'
+import * as serviceFactories from '../../lib/service-factories'
+// The webhook's adapter is the one a test hands it; every other caller gets the
+// real factory. `mock.module` is process-wide under bun, so the override delegates.
+const realAdapterFactory = serviceFactories.getMessagingAdapterFromService
+let inboundAdapter: MessagingAdapter | null = null
+mock.module('../../lib/service-factories', () => ({
+  ...serviceFactories,
+  getMessagingAdapterFromService: (...args: Parameters<typeof realAdapterFactory>) =>
+    inboundAdapter ? Promise.resolve(inboundAdapter) : realAdapterFactory(...args),
+}))
 
-vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
-vi.mock('@worker/lib/service-factories')
-vi.mock('@worker/services/webhook-replay', () => ({ checkWebhookReplay: vi.fn().mockResolvedValue(true) }))
-vi.mock('@worker/lib/ws-events', () => ({ publishEvent: vi.fn() }))
-// The router reaches for the process-wide Bun SQL handle only to record webhook replays,
-// which the mocked replay guard above never does; this runs under Node, where Bun SQL is absent.
-// It hands back the suite's real database (set in beforeAll) rather than a stand-in: a `{}`
-// here once reached SignalIdentityService and 500'd every single-identifier Signal STOP (#2447).
-vi.mock('@worker/db', () => ({ getDb: vi.fn() }))
-import { getDb } from '@worker/db'
-import { getMessagingAdapterFromService } from '@worker/lib/service-factories'
+const DATABASE_URL = requireDatabaseUrl()
+// The router records webhook replays through the process database (getDb).
+createDatabase(DATABASE_URL)
 
-const fresh = freshHubDb('messaging_thread_hash')
+/** This suite's own database, migrated from scratch, and a raw client to it. */
+const DB_NAME = `messaging_thread_hash_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+const fresh = {
+  db: undefined as unknown as Database,
+  raw: undefined as unknown as ReturnType<typeof postgres>,
+}
+function urlFor(name: string): string {
+  const url = new URL(DATABASE_URL)
+  url.pathname = `/${name}`
+  return url.toString()
+}
 
-beforeAll(fresh.setup, 180_000)
-afterAll(fresh.teardown, 60_000)
+beforeAll(async () => {
+  const admin = postgres(DATABASE_URL, { max: 1 })
+  try {
+    await admin.unsafe(`CREATE DATABASE ${DB_NAME}`)
+  } finally {
+    await admin.end()
+  }
+  const migrate = spawnSync('bun', ['--no-env-file', 'scripts/run-migrations.ts'], {
+    cwd: join(import.meta.dirname, '../../../..'),
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: urlFor(DB_NAME) },
+    encoding: 'utf-8',
+    timeout: 120_000,
+  })
+  if (migrate.status !== 0) throw new Error(`migrations failed:\n${migrate.stdout}\n${migrate.stderr}`)
+  fresh.db = openDatabase(urlFor(DB_NAME), databaseOptionsFromEnv())
+  fresh.raw = postgres(urlFor(DB_NAME), { max: 2 })
+  services = createServices(fresh.db, {
+    hmacSecret: HMAC_SECRET,
+    serverKek: SERVER_KEK,
+    messagingHashKey: MESSAGING_HASH_KEY,
+    env: { ENVIRONMENT: 'test', SERVER_SECRET: 'ab'.repeat(32) },
+  })
+}, 180_000)
+
+afterAll(async () => {
+  inboundAdapter = null
+  await closeDatabase(fresh.db)
+  await fresh.raw.end()
+  const admin = postgres(DATABASE_URL, { max: 1 })
+  try {
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${DB_NAME} WITH (FORCE)`)
+  } finally {
+    await admin.end()
+  }
+}, 60_000)
 
 const HMAC_SECRET = 'a'.repeat(64)
 const SERVER_KEK = 'c'.repeat(64)
@@ -78,16 +130,6 @@ const SENDER = '+15550100707'
 const IMPORTED_SENDER = '+15550100909'
 
 let services: Services
-
-beforeAll(() => {
-  vi.mocked(getDb).mockReturnValue(fresh.db)
-  services = createServices(fresh.db, {
-    hmacSecret: HMAC_SECRET,
-    serverKek: SERVER_KEK,
-    messagingHashKey: MESSAGING_HASH_KEY,
-    env: { ENVIRONMENT: 'test', SERVER_SECRET: 'ab'.repeat(32) },
-  })
-})
 
 function incoming(body: string, sender: string, overrides: Partial<IncomingMessage> = {}): IncomingMessage {
   return { channelType: 'sms', externalId: `SM-${crypto.randomUUID()}`, senderIdentifier: sender, body, timestamp: new Date().toISOString(), ...overrides }
@@ -110,10 +152,10 @@ async function webhook(
   // #2395), founded as every hub is, with the groups its admin's app creates for
   // threads. A hub with no reader group refuses inbound messages (#1034).
   await ensureHub(hubId)
-  vi.mocked(getMessagingAdapterFromService).mockResolvedValue({
+  inboundAdapter = {
     validateWebhook: vi.fn().mockResolvedValue(true),
     parseIncomingMessage: vi.fn().mockResolvedValue(incoming(body, sender, overrides)),
-  } as unknown as MessagingAdapter)
+  } as unknown as MessagingAdapter
   const { default: messaging } = await import('../../messaging/router')
   const app = new Hono<AppEnv>()
   app.use('*', async (c, next) => {
