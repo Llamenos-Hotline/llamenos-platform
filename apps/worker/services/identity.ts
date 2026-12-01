@@ -239,6 +239,20 @@ function sanitizeUserForHub(vol: User, hubId: string, allRoles: Role[]): ReturnT
   }
 }
 
+/**
+ * An invite admits someone to a hub AS the roles it names (#2194): one that
+ * names none admits a member nobody can schedule, ring or grant anything to.
+ * `routes/invites.ts` resolves an empty REQUEST to the hub template's default
+ * and refuses when that is empty too — this is the same refusal at the two
+ * writers behind it (minting the invite, and admitting the pending member on
+ * redemption), so a caller that is not that route cannot write one either.
+ */
+function refuseRolelessAdmission(roleIds: readonly string[]): void {
+  if (roleIds.length === 0) {
+    throw new ServiceError(400, 'An invite must grant at least one role')
+  }
+}
+
 /** Map a DB invite row to InviteCode interface */
 function rowToInvite(row: typeof inviteCodes.$inferSelect): InviteCode {
   return {
@@ -896,6 +910,7 @@ export class IdentityService {
     anchor: { seq: number; hash: string }
     createdBy: string
   }): Promise<{ invite: InviteCode }> {
+    refuseRolelessAdmission(data.roleIds)
     const code = crypto.randomUUID()
     const now = new Date()
     const expiresAt = new Date(now.getTime() + INVITE_EXPIRY_MS)
@@ -904,8 +919,8 @@ export class IdentityService {
       code,
       name: data.name,
       phone: data.phone,
-      // No `role-volunteer` fallback: the route refuses an invite that would
-      // grant none, so these are the roles the inviter or the hub's template named.
+      // No `role-volunteer` fallback: refused above when empty, so these are
+      // the roles the inviter or the hub's template named.
       roleIds: data.roleIds,
       createdBy: data.createdBy,
       hubId: data.hubId,
@@ -990,6 +1005,11 @@ export class IdentityService {
       if (invite.anchorSeq === null || invite.anchorHash === null) {
         throw new ServiceError(409, 'This invite carries no hub-chain anchor — ask for a new invite')
       }
+      // The pending member's bundles are exactly these. An empty list would
+      // admit a member no admin device is ever asked to sign a grant for —
+      // pending for good, rung by nothing. createInvite refuses to mint one;
+      // this refuses a row that reached the table some other way.
+      refuseRolelessAdmission(grantedRoleIds)
       const admission = { hubId, roleIds: grantedRoleIds, invitedBy: invite.createdBy }
 
       // An already-registered pubkey is a person being invited into a SECOND

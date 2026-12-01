@@ -207,18 +207,30 @@ describe('redeemInvite makes a pending member, never a member', () => {
     expect(row.active, 'an invite reactivated a deactivated identity').toBe(false)
   })
 
-  it('grants no role at all when the invite names none', async () => {
+  it('admits nobody — and substitutes no role — when the invite names none', async () => {
     // The old code substituted a hardcoded `role-volunteer` here — call
-    // answering permission on a crisis line that nobody chose (#1446).
+    // answering permission on a crisis line that nobody chose (#1446). Nor is
+    // a member admitted with NO bundle: no admin device is ever asked to sign
+    // a grant for them, so they would sit pending for good. Both writers
+    // refuse, whoever calls them — the route's template default is in front.
     const hubId = await createHub()
     const pubkey = freshPubkey()
 
-    const { volunteer } = await identity.redeemInvite({ code: await invite(hubId, []), pubkey })
+    await expect(invite(hubId, [])).rejects.toMatchObject({ status: 400 })
+    expect(await sql`SELECT code FROM invite_codes WHERE hub_id = ${hubId}`).toEqual([])
 
-    expect(volunteer.roles).toEqual([])
-    expect(volunteer.hubRoles).toEqual([])
-    // Pending with no bundle: the operator's admin device chooses one to sign.
-    expect(await pendingOf(pubkey)).toEqual([{ hubId, bundles: [] }])
+    // A roleless row that reached the table without createInvite: redemption
+    // refuses it, and the refusal rolls the whole transaction back — the claim
+    // included, so nothing is half-admitted.
+    const code = await invite(hubId, ['role-volunteer'])
+    await sql`UPDATE invite_codes SET role_ids = '{}' WHERE code = ${code}`
+
+    await expect(identity.redeemInvite({ code, pubkey })).rejects.toMatchObject({ status: 400 })
+
+    const [row] = await sql`SELECT used_at, used_by FROM invite_codes WHERE code = ${code}`
+    expect(row, 'the refused redemption still claimed the invite').toEqual({ used_at: null, used_by: null })
+    expect(await sql`SELECT pubkey FROM users WHERE pubkey = ${pubkey}`, 'a refused redemption created a user').toEqual([])
+    expect(await pendingOf(pubkey)).toEqual([])
   })
 
   it('puts nobody on a shift roster or in a ring group', async () => {
