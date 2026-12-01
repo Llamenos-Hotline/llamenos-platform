@@ -90,19 +90,17 @@ function rowToLink(row: typeof hubChainLinks.$inferSelect): HubChainLink {
   return hubChainLinkSchema.parse(row.linkJson)
 }
 
-/** Every user whose chain a verifier of `links` needs: each signer, and each recovery holder. */
+/**
+ * Every user whose chain a verifier of `links` needs — each signer, each
+ * recovery holder, each user a role link names — as the crate decides it
+ * (`usersNamed`). Not restated here: a second copy is how the server and the
+ * clients came to fetch different chains.
+ */
 export function usersNamedBy(links: readonly HubChainLink[]): string[] {
-  const named = new Set<string>()
-  for (const l of links) {
-    named.add(l.signerUser)
-    if (l.body.type === 'recovery_group' && Array.isArray(l.body.holders)) {
-      for (const h of l.body.holders) if (typeof h === 'string') named.add(h)
-    }
-  }
-  return [...named].sort()
+  return hubChainCall('usersNamed', { links: [...links] }).users
 }
 
-async function allHubLinks(db: Reader, hubId: string): Promise<HubChainLink[]> {
+export async function allHubLinks(db: Reader, hubId: string): Promise<HubChainLink[]> {
   const rows = await db
     .select()
     .from(hubChainLinks)
@@ -111,7 +109,7 @@ async function allHubLinks(db: Reader, hubId: string): Promise<HubChainLink[]> {
   return rows.map(rowToLink)
 }
 
-async function userChainsFor(db: Reader, links: readonly HubChainLink[]): Promise<SigchainLink[][]> {
+export async function userChainsFor(db: Reader, links: readonly HubChainLink[]): Promise<SigchainLink[][]> {
   const chains = await Promise.all(usersNamedBy(links).map(u => loadCrateSigchain(db, u)))
   return chains.filter(c => c.length > 0)
 }
@@ -307,8 +305,10 @@ export class HubChainService {
 
   /**
    * Whether `target` is a user a verifier of some hub `caller` belongs to needs
-   * the user chain of — a signer of a link in that hub's chain, or a recovery
-   * holder it names: the {@link usersNamedBy} rule, evaluated in storage.
+   * the user chain of — a signer of a link in that hub's chain, a recovery
+   * holder it names, or a user a role link names (a genesis member, a
+   * `role_grant` / `role_revoke` user: format-2 grants go to their devices):
+   * the {@link usersNamedBy} rule, evaluated in storage.
    * `memberHubIds` are the hubs `caller` is a member of; a hub `caller` is
    * pending in counts too, since a pending member verifies the chain against
    * their invite's anchor before an admin signs them in.
@@ -336,6 +336,14 @@ export class HubChainService {
           and(
             sql`${hubChainLinks.linkJson}->'body'->>'type' = 'recovery_group'`,
             sql`${hubChainLinks.linkJson}->'body'->'holders' @> jsonb_build_array(${target}::text)`,
+          ),
+          and(
+            sql`${hubChainLinks.linkJson}->'body'->>'type' IN ('role_grant', 'role_revoke')`,
+            sql`${hubChainLinks.linkJson}->'body'->>'user' = ${target}`,
+          ),
+          and(
+            sql`${hubChainLinks.linkJson}->'body'->>'type' = 'genesis'`,
+            sql`${hubChainLinks.linkJson}->'body'->'members' @> jsonb_build_array(jsonb_build_object('user', ${target}::text))`,
           ),
         ),
       ))

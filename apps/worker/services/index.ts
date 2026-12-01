@@ -20,6 +20,7 @@ import { ContactsService } from './contacts'
 import { CasesService } from './cases'
 import { TaskScheduler, type TaskSchedulerServiceDeps } from './scheduler'
 import { CryptoKeysService } from './crypto-keys'
+import { GroupKeysService } from './group-keys'
 import { HubChainService } from './hub-chain'
 import { FirehoseService } from './firehose'
 import { FirehoseAgentService } from './firehose-agent'
@@ -70,6 +71,8 @@ export interface Services extends SettingsDomainServices {
   cryptoKeys: CryptoKeysService
   /** Hub authority chain storage, validated append and read (#2963) */
   hubChain: HubChainService
+  /** Format-2 grants, headers, thread keys and sealFor (#2961) */
+  groupKeys: GroupKeysService
   /**
    * TEST FIXTURES for the `/api/test-*` surface and the sample seeder only:
    * hubs founded and members signed in on the hub chain by identities whose
@@ -205,6 +208,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
     ),
     cryptoKeys,
     hubChain,
+    groupKeys: new GroupKeysService(db),
     devFixtures: new DevFixtureService(db, { hubs: settingsDomain.hubs, hubChain, cryptoKeys }),
     firehose,
     signalContacts,

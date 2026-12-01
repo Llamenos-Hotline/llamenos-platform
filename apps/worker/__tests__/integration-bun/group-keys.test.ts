@@ -1,0 +1,279 @@
+/**
+ * Format-2 grants, the write guard, sealFor and thread keys on the server
+ * (#2961; wire spec §2.7–§2.8), against a real database and the real crate.
+ *
+ * The clients here are the crate's own client keyring (`group_keys::call`,
+ * through `mockClientCall` with each test user's seeds): every group epoch,
+ * grant, header and generation is made by the code the apps run, and the
+ * server checks them with the code its routes run.
+ *
+ * Covers the stage 2 gate's server half: a removed member's device gets no
+ * grant of the epoch after the removal and cannot open what is written to it;
+ * a write missing a current-epoch header for a declared group is refused.
+ *
+ * Needs DATABASE_URL (a per-run database, #2912). MUST run under `bun test`.
+ */
+import { afterAll, describe, expect, it } from 'bun:test'
+import { inArray } from 'drizzle-orm'
+import { ed25519, x25519 } from '@noble/curves/ed25519.js'
+import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
+import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
+import '../../db/pg-array-patch'
+import { createDatabase } from '../../db'
+import { hubs, sigchainLinks, users } from '../../db/schema'
+import { createSettingsDomain } from '../../services/settings-domain'
+import { HubChainService } from '../../services/hub-chain'
+import { GroupKeysService, V2RejectedError } from '../../services/group-keys'
+import { appendValidatedSigchainLink } from '../../services/crypto-keys'
+import { v2ServerCallJson } from '@llamenos/crypto/ffi'
+import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
+import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
+import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
+import type { GroupGrant, SealedTier, ThreadGeneration } from '@protocol/schemas/sealed'
+import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
+import { requireDatabaseUrl } from '../helpers/database-url'
+
+const db = createDatabase(requireDatabaseUrl())
+const settings = createSettingsDomain(db)
+const chain = new HubChainService(db)
+const keys = new GroupKeysService(db)
+
+const createdUsers: string[] = []
+const createdHubs: string[] = []
+
+afterAll(async () => {
+  if (createdHubs.length > 0) await db.delete(hubs).where(inArray(hubs.id, createdHubs))
+  if (createdUsers.length > 0) {
+    await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, createdUsers))
+    await db.delete(users).where(inArray(users.pubkey, createdUsers))
+  }
+})
+
+/** A test user: a registered one-device user chain, and that device's crate keyring. */
+class Client {
+  snapshot: unknown = { hubs: [] }
+  constructor(
+    readonly name: string,
+    readonly signingSeed: Uint8Array,
+    readonly encryptionSeed: Uint8Array,
+    readonly kemSeed: Uint8Array,
+    readonly pubkey: string,
+    readonly head: ChainHead,
+  ) {}
+
+  get seedHex() { return bytesToHex(this.signingSeed) }
+
+  /** One `group_keys::call` on this device's keyring; throws `code: message` like the apps' bindings. */
+  call<T = unknown>(op: string, request: Record<string, unknown>): T {
+    const step = JSON.parse(v2ServerCallJson(JSON.stringify({
+      op: 'mockClientCall',
+      device: { signingSeed: bytesToHex(this.signingSeed), encryptionSeed: bytesToHex(this.encryptionSeed), kemSeed: bytesToHex(this.kemSeed) },
+      user: this.pubkey,
+      snapshot: this.snapshot,
+      request: { op, ...request },
+    }))) as { answer?: T; error?: string; snapshot: unknown }
+    this.snapshot = step.snapshot
+    if (step.error !== undefined) throw new Error(step.error)
+    return step.answer as T
+  }
+
+  async load(hubId: string) {
+    return this.call<{ head: ChainHead }>('loadHub', { chain: await keys.chainInput(db, hubId) })
+  }
+}
+
+async function makeClient(name: string): Promise<Client> {
+  const signingSeed = randomBytes(32)
+  const encryptionSeed = randomBytes(32)
+  const kemSeed = randomBytes(32)
+  const pubkey = bytesToHex(ed25519.getPublicKey(signingSeed))
+  await db.insert(users).values({ pubkey, displayName: name })
+  createdUsers.push(pubkey)
+  const payloadJson = userInitPayloadMock(
+    signingSeed,
+    `${name}-dev`,
+    bytesToHex(x25519.getPublicKey(encryptionSeed)),
+    bytesToHex(ml_kem768_x25519.keygen(kemSeed).publicKey),
+  )
+  const timestamp = new Date().toISOString()
+  const link = createSigchainLinkMock(signingSeed, crypto.randomUUID(), `${name}-dev`, 1, null, timestamp, payloadJson)
+  await db.transaction(tx => appendValidatedSigchainLink(tx, pubkey, {
+    seqNo: 1,
+    linkType: 'genesis',
+    payload: JSON.parse(payloadJson),
+    signature: link.signature,
+    prevHash: null,
+    hash: link.entryHash,
+    signerDeviceId: link.signerDeviceId,
+    signerPubkey: link.signerPubkey,
+    timestamp,
+  }))
+  return new Client(name, signingSeed, encryptionSeed, kemSeed, pubkey, { seq: 1, hash: link.entryHash })
+}
+
+const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions)
+const bundle = (name: string, permissions: string[]) => {
+  const sorted = [...new Set(permissions)].sort()
+  return { type: 'policy' as const, kind: 'bundle', bundle: name, permissions: sorted, permsHash: bundlePermsHashMock(sorted) }
+}
+
+async function appendSigned(hubId: string, signer: Client, body: HubChainLink['body']): Promise<HubChainLink> {
+  const head = await chain.head(db, hubId)
+  const link = signHubLinkMock({
+    hub: hubId, seq: head!.seq + 1, prevHash: head!.hash, signerUser: signer.pubkey, signerUserHead: signer.head, body,
+  }, signer.seedHex)
+  await chain.append(hubId, link)
+  return link
+}
+
+/** A hub founded by `admin`, with `vol` granted the volunteer bundle, and a `members` group granted. */
+async function hubWithMembers(admin: Client, vol: Client): Promise<{ hubId: string; grants: GroupGrant[] }> {
+  const hubId = crypto.randomUUID()
+  const genesis = newHubGenesisMock(hubId, admin.seedHex, admin.head, ['role-hub-admin'])
+  const now = new Date().toISOString()
+  await settings.hubs.createHub(
+    { id: hubId, name: `keys ${hubId}`, slug: `keys-${hubId}`, status: 'active', timezone: 'UTC', createdBy: admin.pubkey, createdAt: now, updatedAt: now },
+    { pubkey: admin.pubkey, genesis },
+  )
+  createdHubs.push(hubId)
+  await appendSigned(hubId, admin, bundle('role-hub-admin', rolePerms('role-hub-admin')))
+  await appendSigned(hubId, admin, bundle('role-volunteer', rolePerms('role-volunteer')))
+  await appendSigned(hubId, admin, { type: 'role_grant', user: vol.pubkey, bundle: 'role-volunteer' })
+  await admin.load(hubId)
+  for (const subject of ['members', 'admin']) {
+    const link = admin.call<HubChainLink>('rotateGroup', {
+      hub: hubId, signerUserHead: admin.head, target: { kind: 'purpose', subject }, reason: 'create',
+    })
+    await chain.append(hubId, link)
+    await admin.load(hubId)
+  }
+  const { grants } = admin.call<{ grants: GroupGrant[] }>('pendingGrants', { hub: hubId, existing: [] })
+  return { hubId, grants }
+}
+
+const doc = (hub: string, id: string) => ({ hub, typeRef: 'tags', doc: id, schemaVersion: 1 })
+const hex = (s: string) => Buffer.from(s).toString('hex')
+const text = (h: string) => Buffer.from(h, 'hex').toString()
+
+describe('grants (§2.8)', () => {
+  it('stores grants that pass checks 1–3, and each member adopts its own', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    // members → admin + vol; admin → admin.
+    expect(grants.length).toBe(3)
+    expect(await keys.putGrants(hubId, admin.pubkey, grants)).toBe(3)
+    // Idempotent.
+    expect(await keys.putGrants(hubId, admin.pubkey, grants)).toBe(0)
+    await vol.load(hubId)
+    const mine = await keys.grantsFor(hubId, vol.pubkey)
+    expect(mine.length).toBe(1)
+    const adopted = vol.call<{ adopted: unknown[]; alerts: unknown[] }>('adoptGrants', { hub: hubId, grants: mine })
+    expect(adopted).toEqual({ adopted: [{ group: mine[0]!.group, epoch: 1 }], alerts: [] })
+  })
+
+  it('refuses a grant that fails a check, by its code, and stores nothing of the batch', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    const adminGroup = (await keys.currentEpochs(hubId)).groups.find(g => g.subject === 'admin')!.group
+    const volMembers = grants.find(g => g.ownerUser === vol.pubkey)!
+    // Check 2: the admin group's epoch "granted" to the volunteer.
+    const forged = { ...volMembers, group: adminGroup }
+    const err = await keys.putGrants(hubId, admin.pubkey, [grants[0]!, forged]).catch(e => e)
+    expect(err).toBeInstanceOf(V2RejectedError)
+    expect((err as V2RejectedError).reason).toBe('grant_not_member')
+    expect(await keys.grantIndex(hubId)).toEqual([])
+    // A wrong signature.
+    const badSig = { ...grants[0]!, sig: '00'.repeat(64) }
+    expect(((await keys.putGrants(hubId, admin.pubkey, [badSig]).catch(e => e)) as V2RejectedError).reason).toBe('grant_bad_signature')
+    // Only the granter uploads a grant.
+    await expect(keys.putGrants(hubId, vol.pubkey, grants)).rejects.toMatchObject({ status: 403 })
+  })
+})
+
+describe('the write guard and the removal gate (§2.7, #2974 stage 2)', () => {
+  it('accepts headers at every declared group’s current epoch and refuses a stale one after rotation', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    await keys.putGrants(hubId, admin.pubkey, grants)
+    const before = admin.call<SealedTier>('sealTier', {
+      doc: doc(hubId, 'tag-1'), tier: 'hub', plaintextHex: hex('urgent'), groups: [{ kind: 'purpose', subject: 'members' }],
+    })
+    const declared = [{ tier: 'hub' as const, groups: [{ kind: 'purpose' as const, subject: 'members' }] }]
+    await keys.assertHeadersCurrent(hubId, [{ tier: 'hub', headers: before.headers }], declared)
+    // A write missing the declared group is refused.
+    const adminOnly = admin.call<SealedTier>('sealTier', {
+      doc: doc(hubId, 'tag-x'), tier: 'hub', plaintextHex: hex('x'), groups: [{ kind: 'purpose', subject: 'admin' }],
+    })
+    expect(((await keys.assertHeadersCurrent(hubId, [{ tier: 'hub', headers: adminOnly.headers }], declared).catch(e => e)) as V2RejectedError).reason).toBe('stale_epoch')
+
+    // Removal: revoke the volunteer, rotate `members`, grant the new epoch.
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol.pubkey, bundle: 'role-volunteer' })
+    await admin.load(hubId)
+    const pending = admin.call<{ pending: { group: string; departed: string[] }[] }>('rotationPending', { hub: hubId })
+    expect(pending.pending.map(p => p.departed)).toEqual([[vol.pubkey]])
+    const link = admin.call<HubChainLink>('rotateGroup', {
+      hub: hubId, signerUserHead: admin.head, target: { group: pending.pending[0]!.group }, reason: 'removal',
+    })
+    await chain.append(hubId, link)
+    await admin.load(hubId)
+    const { grants: next } = admin.call<{ grants: GroupGrant[] }>('pendingGrants', { hub: hubId, existing: await keys.grantIndex(hubId) })
+    expect(next.every(g => g.ownerUser === admin.pubkey && g.epoch === 2)).toBe(true)
+    await keys.putGrants(hubId, admin.pubkey, next)
+
+    // The old write's headers are stale now; a new write at epoch 2 passes.
+    expect(((await keys.assertHeadersCurrent(hubId, [{ tier: 'hub', headers: before.headers }], declared).catch(e => e)) as V2RejectedError).reason).toBe('stale_epoch')
+    const after = admin.call<SealedTier>('sealTier', {
+      doc: doc(hubId, 'tag-2'), tier: 'hub', plaintextHex: hex('after removal'), groups: [{ kind: 'purpose', subject: 'members' }],
+    })
+    await keys.assertHeadersCurrent(hubId, [{ tier: 'hub', headers: after.headers }], declared)
+
+    // The removed volunteer holds no grant of epoch 2 and cannot open the new write.
+    expect((await keys.grantsFor(hubId, vol.pubkey)).map(g => g.epoch)).toEqual([1])
+    await vol.load(hubId)
+    vol.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, vol.pubkey) })
+    expect(() => vol.call('openTier', { format: 2, doc: doc(hubId, 'tag-2'), tier: 'hub', blob: after.blob, headers: after.headers }))
+      .toThrow(/^no_held_epoch:/)
+    // The admin reads both epochs.
+    expect(text(admin.call<{ plaintextHex: string }>('openTier', { format: 2, doc: doc(hubId, 'tag-1'), tier: 'hub', blob: before.blob, headers: before.headers }).plaintextHex)).toBe('urgent')
+    expect(text(admin.call<{ plaintextHex: string }>('openTier', { format: 2, doc: doc(hubId, 'tag-2'), tier: 'hub', blob: after.blob, headers: after.headers }).plaintextHex)).toBe('after removal')
+  })
+})
+
+describe('sealFor and thread keys (§2.7)', () => {
+  it('seals server-written content to chain-signed keys; generation 1 then a client generation 2', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    await keys.putGrants(hubId, admin.pubkey, grants)
+    await vol.load(hubId)
+    vol.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, vol.pubkey) })
+
+    // Voicemail-style: sealed by the server to `admin`, readable by the admin only.
+    const vm = await keys.sealFor(hubId, { hub: hubId, typeRef: 'voicemail', doc: 'vm-1', schemaVersion: 1 }, 'summary', Buffer.from('a voicemail'), { groups: [{ kind: 'purpose', subject: 'admin' }] })
+    expect(text(admin.call<{ plaintextHex: string }>('openTier', { format: 2, doc: { hub: hubId, typeRef: 'voicemail', doc: 'vm-1', schemaVersion: 1 }, tier: 'summary', blob: vm.blob, headers: vm.headers }).plaintextHex)).toBe('a voicemail')
+    expect(() => vol.call('openTier', { format: 2, doc: { hub: hubId, typeRef: 'voicemail', doc: 'vm-1', schemaVersion: 1 }, tier: 'summary', blob: vm.blob, headers: vm.headers })).toThrow(/^no_held_epoch:/)
+
+    // A thread: the server mints generation 1 to members + admin and seals an inbound message.
+    const thread = crypto.randomUUID()
+    const readers = [{ kind: 'purpose' as const, subject: 'members' }, { kind: 'purpose' as const, subject: 'admin' }]
+    const g1 = await db.transaction(tx => keys.mintGeneration1(tx, hubId, thread, readers))
+    expect(g1.signer).toBeNull()
+    const msg = await keys.sealFor(hubId, { hub: hubId, typeRef: 'message', doc: 'm-1', schemaVersion: 1 }, 'message', Buffer.from('inbound'), { threads: [g1] })
+    const gens = await keys.generations(thread)
+    expect(vol.call<{ gen: number }>('adoptThread', { hub: hubId, generation: gens[0] })).toEqual({ gen: 1 })
+    expect(text(vol.call<{ plaintextHex: string }>('openTier', { format: 2, doc: { hub: hubId, typeRef: 'message', doc: 'm-1', schemaVersion: 1 }, tier: 'message', blob: msg.blob, headers: msg.headers }).plaintextHex)).toBe('inbound')
+
+    // The first opener mints generation 2; a racing second generation 2 loses with 409.
+    const g2 = vol.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 2, readers })
+    await keys.putGeneration(hubId, vol.pubkey, thread, g2)
+    expect((await keys.currentGeneration(thread))!.gen).toBe(2)
+    const racer = admin.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 2, readers })
+    await expect(keys.putGeneration(hubId, admin.pubkey, thread, racer)).rejects.toMatchObject({ status: 409 })
+    // An unsigned generation after 1 is refused by name.
+    const unsigned = { ...g2, record: { ...g2.record, gen: 3, signer: null, signerUser: vol.pubkey, sig: null } }
+    expect(((await keys.putGeneration(hubId, vol.pubkey, thread, unsigned).catch(e => e)) as V2RejectedError).reason).toBe('thread_unsigned_generation')
+  })
+})
