@@ -13,6 +13,9 @@ export default defineConfig({
     environment: "node",
     testTimeout: 30_000,
     setupFiles: ["./vitest.unit.setup.ts"],
+    // Builds packages/crypto's server cdylib when absent: hubChainCallJson runs
+    // the real crate in a bun subprocess, which dlopens it (#2104, #3241).
+    globalSetup: ["./vitest.unit.global-setup.ts"],
   },
   resolve: {
     alias: [
