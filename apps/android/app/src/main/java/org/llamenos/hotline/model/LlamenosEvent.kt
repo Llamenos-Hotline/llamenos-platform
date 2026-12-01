@@ -54,6 +54,13 @@ sealed class LlamenosEvent {
     /** A conversation was closed. */
     data class ConversationClosed(val conversationId: String) : LlamenosEvent()
 
+    /**
+     * Another client moved a conversation's thread to a new key generation (#2961,
+     * wire §2.7). The payload names the thread and generation only, never key material,
+     * so an open thread re-reads its messages.
+     */
+    data class ConversationThreadKey(val conversationId: String) : LlamenosEvent()
+
     /** A call was answered by a volunteer. */
     data class CallAnswered(val callId: String, val answeredBy: String) : LlamenosEvent()
 

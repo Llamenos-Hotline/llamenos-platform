@@ -1,5 +1,6 @@
 package org.llamenos.hotline.hub
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +79,8 @@ class HubChainService @Inject constructor(
     private val apiService: ApiService,
     private val cryptoService: CryptoService,
     private val keyValueStore: KeyValueStore,
+    /** The format-2 keyring, which follows every verification of every member hub (#2961). */
+    private val groupKeys: GroupKeysService,
 ) : InviteSigner {
     sealed interface Status {
         data class Verified(
@@ -211,18 +214,28 @@ class HubChainService @Inject constructor(
         if (links.isEmpty()) {
             return record(hubId, if (anchor != null) Status.Fork("the server serves no chain, but this device verified one") else Status.None)
         }
-        val request = buildJsonObject {
-            put("op", "verify")
+        val chain = buildJsonObject {
             put("links", JsonArray(links))
             put("userChains", userChains(links))
             if (anchor != null) put("anchor", json.encodeToJsonElement(ChainHead.serializer(), anchor))
         }
+        val request = JsonObject(chain + ("op" to JsonPrimitive("verify")))
         return try {
             val verified = json.decodeFromString<HubChainVerified>(crate(request))
             // A valid chain of ANOTHER hub, served for this one, is refused.
             if (verified.hub != hubId) return record(hubId, Status.Refused("chain_hub_mismatch", "the served chain is hub ${verified.hub}'s"))
             advanceAnchor(hubId, verified.head)
             _verified.value = _verified.value + (hubId to verified)
+            // The keyring follows every verification: a new epoch is adopted on the chain
+            // event, not at the next unlock (#2831). A key failure is logged and retried on
+            // the next verification. It never turns a verified chain into a refused one.
+            try {
+                groupKeys.sync(hubId, chain)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("HubChainService", "hub $hubId: the keyring did not load this verification: ${e.message}")
+            }
             record(hubId, Status.Verified(verified.head.seq, verified.head.hash, verified.alerts.size))
         } catch (e: AnchorForkException) {
             record(hubId, Status.Fork(e.message ?: "chain_fork"))

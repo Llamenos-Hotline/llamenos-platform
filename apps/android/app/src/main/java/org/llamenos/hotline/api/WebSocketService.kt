@@ -588,6 +588,9 @@ class WebSocketService @Inject constructor(
                 "conversation:closed" -> LlamenosEvent.ConversationClosed(
                     obj["conversationId"]?.jsonPrimitive?.content ?: return null
                 )
+                "conversation:thread-key" -> LlamenosEvent.ConversationThreadKey(
+                    obj["conversationId"]?.jsonPrimitive?.content ?: return null
+                )
                 else -> LlamenosEvent.Unknown(type)
             }
         } catch (_: Exception) {

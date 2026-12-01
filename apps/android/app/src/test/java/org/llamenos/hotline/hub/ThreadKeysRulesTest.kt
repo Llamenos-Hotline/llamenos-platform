@@ -1,0 +1,121 @@
+package org.llamenos.hotline.hub
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.llamenos.hotline.ui.hubs.GroupKeysNotice
+import org.llamenos.protocol.Header
+import org.llamenos.protocol.HeaderHead
+import org.llamenos.protocol.HubChainGroup
+import org.llamenos.protocol.Sealed
+import org.llamenos.protocol.SharedGeneration
+import org.llamenos.protocol.SharedGenerationRecord
+import org.llamenos.protocol.SharedKind
+import org.llamenos.protocol.SharedReason
+
+/**
+ * The thread-key rules the Android client decides by (#2961, wire §2.7). They are the
+ * same as desktop's `threadReadersFor` / `generationIsFresh` and iOS's `ThreadKeysService`:
+ * who a thread is sealed to, and whether a generation still serves them.
+ */
+class ThreadKeysRulesTest {
+
+    private fun group(kind: SharedKind, subject: String, id: String, epoch: Int) = HubChainGroup(
+        epoch = epoch, format = 2, group = id, kind = kind, members = emptyList(),
+        pk = "00".repeat(32), reason = SharedReason.Create, subject = subject,
+    )
+
+    private val responders = group(SharedKind.Purpose, "perm:conversations:claim-sms", "g-resp", 1)
+    private val admins = group(SharedKind.Purpose, "admin", "g-admin", 3)
+    private val assignee = group(SharedKind.User, USER, "g-user", 1)
+    private val groups = listOf(responders, admins, assignee)
+
+    private fun generation(signer: String?, vararg to: Pair<String, Long>) = SharedGeneration(
+        record = SharedGenerationRecord(format = 2, gen = 2, pk = "11".repeat(32), thread = "conv-1", sig = signer?.let { "22".repeat(64) }, signer = signer),
+        sealed = Sealed(
+            blob = "",
+            headers = to.map { (rid, epoch) ->
+                Header(ct = "", enc = "", epoch = epoch, head = HeaderHead(hash = "", seq = 1), rid = rid, rk = 1, tier = 0)
+            },
+            tier = 0,
+        ),
+    )
+
+    @Test
+    fun `a waiting thread is read by the channel's responders and admins, a claimed one by its assignee and admins`() {
+        assertEquals(
+            listOf(ThreadKeysService.Reader("purpose", "perm:conversations:claim-sms"), ThreadKeysService.Reader("purpose", "admin")),
+            ThreadKeysService.threadReaders("sms", null),
+        )
+        assertEquals(
+            listOf(ThreadKeysService.Reader("user", USER), ThreadKeysService.Reader("purpose", "admin")),
+            ThreadKeysService.threadReaders("sms", USER),
+        )
+    }
+
+    @Test
+    fun `a generation sealed to exactly the rule's groups at their current epochs is fresh`() {
+        val readers = ThreadKeysService.threadReaders("sms", USER)
+        assertTrue(ThreadKeysService.isFresh(generation("dev", "g-user" to 1L, "g-admin" to 3L), readers, groups))
+    }
+
+    @Test
+    fun `an unsigned generation is never fresh, as generation 1 is the server's`() {
+        val readers = ThreadKeysService.threadReaders("sms", USER)
+        assertFalse(ThreadKeysService.isFresh(generation(null, "g-user" to 1L, "g-admin" to 3L), readers, groups))
+    }
+
+    @Test
+    fun `a claim makes the responders' generation stale`() {
+        val readers = ThreadKeysService.threadReaders("sms", USER)
+        assertFalse(ThreadKeysService.isFresh(generation("dev", "g-resp" to 1L, "g-admin" to 3L), readers, groups))
+    }
+
+    @Test
+    fun `a rotation of a reader group makes the generation stale`() {
+        val readers = ThreadKeysService.threadReaders("sms", USER)
+        // admins rotated from epoch 2 to 3 (a member removed): the old header no longer serves.
+        assertFalse(ThreadKeysService.isFresh(generation("dev", "g-user" to 1L, "g-admin" to 2L), readers, groups))
+    }
+
+    @Test
+    fun `an extra reader makes the generation stale, as the reader set is exact`() {
+        val readers = ThreadKeysService.threadReaders("sms", USER)
+        assertFalse(
+            ThreadKeysService.isFresh(generation("dev", "g-user" to 1L, "g-admin" to 3L, "g-resp" to 1L), readers, groups),
+        )
+    }
+
+    @Test
+    fun `a reader group the chain does not have makes no generation fresh`() {
+        val readers = ThreadKeysService.threadReaders("whatsapp", null)
+        assertFalse(ThreadKeysService.isFresh(generation("dev", "g-admin" to 3L), readers, groups))
+    }
+
+    @Test
+    fun `the crate's rejection code is read from a keyring refusal`() {
+        val refusal = org.llamenos.hotline.crypto.CryptoException(
+            "Keyring refused: v2 rejected (no_held_epoch): no epoch",
+            RuntimeException("v2 rejected (no_held_epoch): no epoch"),
+        )
+        assertEquals("no_held_epoch", ThreadKeysService.rejectionCode(refusal))
+    }
+
+    @Test
+    fun `the banner shows a refused grant first, waiting only for a loaded hub with no epoch`() {
+        val alert = GroupKeysService.KeyAlert(hub = "h", group = "g", epoch = 1, code = "grant_pk_mismatch", detail = "")
+        assertEquals(
+            GroupKeysNotice.GrantRefused(count = 2, codes = listOf("grant_pk_mismatch")),
+            GroupKeysNotice.of("h", mapOf("h" to listOf(alert, alert)), mapOf("h" to emptyList())),
+        )
+        assertEquals(GroupKeysNotice.WaitingForAdmin, GroupKeysNotice.of("h", emptyMap(), mapOf("h" to emptyList())))
+        assertNull("a hub the keyring has not loaded is not a hub without keys", GroupKeysNotice.of("h", emptyMap(), emptyMap()))
+        assertNull(GroupKeysNotice.of("h", emptyMap(), mapOf("h" to listOf(GroupKeysService.HeldEpoch("g", 1)))))
+    }
+
+    private companion object {
+        val USER = "ab".repeat(32)
+    }
+}
