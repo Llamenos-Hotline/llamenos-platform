@@ -26,7 +26,7 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 import { execFile } from 'node:child_process'
 import {
-  stopSession, killWorktreeProcesses, salvageUncommittedWork, destroyWorktree, labelIssue, settle,
+  stopSession, salvageUncommittedWork, destroyWorktree, labelIssue, settle,
   classifyWorktreeChanges, parsePorcelainPaths, findWedgedWorktrees, resolveWedgeForDispatch,
   salvageInventory, salvagedFleetBranch, describeRunFailure, SALVAGE_PUSH_TIMEOUT_MS,
   retireObsoleteSalvage, isSalvageBranchObsolete, salvageItemId,
@@ -102,18 +102,6 @@ describe('stopSession', () => {
   it('does not throw when the session no longer exists', async () => {
     mockExecFile.mockRejectedValueOnce(new Error('no session'))
     await expect(stopSession('gone')).resolves.toBeUndefined()
-  })
-})
-
-describe('killWorktreeProcesses', () => {
-  it('calls pkill -f with the worktree path', async () => {
-    await killWorktreeProcesses('/some/worktree')
-    expect(mockExecFile).toHaveBeenCalledWith('pkill', ['-f', '/some/worktree'], expect.anything())
-  })
-
-  it('does not throw when nothing matches', async () => {
-    mockExecFile.mockRejectedValueOnce(new Error('exit 1'))
-    await expect(killWorktreeProcesses('/none')).resolves.toBeUndefined()
   })
 })
 

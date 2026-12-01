@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { gh } from './gh.js'
 import type { Outcome } from './ledger.js'
 import { HUMAN_ACT_HEADER, NEEDS_HUMAN_LABEL } from './hold-labels.js'
+import { reapWorktree } from './leftovers.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -79,18 +80,15 @@ export async function stopSession(name: string): Promise<void> {
 }
 
 /**
- * Kills any process whose invocation still mentions the worktree path.
- * Argv-only via `execFile`, matching every other subprocess call in this
- * fleet — never a shell — so a worktree path is never interpreted as
- * anything but a literal argument. `pkill` exiting 1 (no match) is the
- * common case and is not an error.
+ * Reaps everything a finished worker left running in its worktree: every process
+ * whose working directory (or argv) is inside it, and every compose stack it
+ * started (see leftovers.ts, issue #3256). This used to be `pkill -f <path>`,
+ * which matches argv only: `bun --watch src/server/index.ts` names no path, so
+ * the dev server a killed worker had started survived `settle()` for hours.
+ * Best-effort and never throws; returns a line per action for the log.
  */
-export async function killWorktreeProcesses(worktree: string): Promise<void> {
-  try {
-    await execFileAsync('pkill', ['-f', worktree], { timeout: 10_000 })
-  } catch {
-    // No matching process — nothing to kill.
-  }
+export async function killWorktreeProcesses(worktree: string): Promise<string[]> {
+  return reapWorktree(worktree)
 }
 
 export interface SalvageResult {
@@ -384,7 +382,7 @@ export async function settle(target: SettleTarget, log: (msg: string) => void): 
   await stopSession(target.name)
 
   if (target.worktree !== undefined) {
-    await killWorktreeProcesses(target.worktree)
+    for (const line of await killWorktreeProcesses(target.worktree)) log(line)
 
     let safeToDestroy = true
     try {
