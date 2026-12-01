@@ -525,11 +525,40 @@ pub(crate) mod tests_support {
     use super::*;
     use crate::device_keys::DeviceSecrets;
 
-    pub(crate) fn forge(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn aad(
+        format: u32,
+        hub: &str,
+        group: &[u8; 16],
+        epoch: u32,
+        rkind: RecipientKeyKind,
+        rkey: &[u8],
+        owner_user: &str,
+        puk_generation: u32,
+    ) -> Vec<u8> {
+        grant_aad(
+            format,
+            hub,
+            group,
+            epoch,
+            rkind,
+            rkey,
+            owner_user,
+            puk_generation,
+        )
+        .unwrap()
+    }
+
+    pub(crate) fn message(aad: &[u8], enc: &[u8], ct: &[u8], head: &ChainHead) -> Vec<u8> {
+        signing_message(aad, enc, ct, head).unwrap()
+    }
+
+    pub(crate) fn forge<R: CryptoRng>(
         ctx: &HubContext,
         honest: &Grant,
         granter: &DeviceSecrets,
         secret: &[u8; 32],
+        rng: &mut R,
     ) -> Grant {
         let group = id16("group", &honest.group).unwrap();
         let rkey = kem::decode_pk(honest.format, &hex::encode(granter.kem_pubkey())).unwrap();
@@ -550,7 +579,7 @@ pub(crate) mod tests_support {
             LABEL_V2_GROUP_GRANT,
             &aad,
             secret,
-            &mut OsRng,
+            rng,
         )
         .unwrap();
         let enc = hex::decode(&env.enc).unwrap();

@@ -173,14 +173,7 @@ impl Keyring {
             .map(|l| l.hub.clone())
             .ok_or_else(|| rej("hub_not_loaded", "an empty chain"))?;
         let entry = self.hubs.entry(hub_id.clone()).or_default();
-        let mut input = input.clone();
-        if let Some(held) = entry.ctx.as_ref().map(|c| c.head().clone()) {
-            // Verifying against the held head makes a rewrite of it a fork.
-            if input.anchor.as_ref().is_none_or(|a| a.seq < held.seq) {
-                input.anchor = Some(held.clone());
-            }
-        }
-        let ctx = match HubContext::verify(&input) {
+        let ctx = match HubContext::verify(input) {
             Ok(c) => c,
             Err(e) => {
                 if e.code() == "chain_fork" {
@@ -189,12 +182,19 @@ impl Keyring {
                 return Err(e);
             }
         };
-        if let Some(held) = entry.ctx.as_ref().map(|c| c.head()) {
-            if ctx.head().seq < held.seq {
-                return Err(rej(
-                    "head_behind",
-                    "a chain behind the held head is not loaded",
-                ));
+        // The held head is always checked against the served chain, whatever
+        // anchor the caller supplied: a different link at its seq is a fork,
+        // a chain that ends before it is behind.
+        if let Some(held) = entry.ctx.as_ref().map(|c| c.head().clone()) {
+            if let Err(e) = ctx.check_head(&held) {
+                if e.code() == "head_ahead" {
+                    return Err(rej(
+                        "head_behind",
+                        "a chain behind the held head is not loaded",
+                    ));
+                }
+                entry.forked = true;
+                return Err(e);
             }
         }
         let head = ctx.head().clone();
@@ -789,6 +789,7 @@ struct OpenReq {
 /// | `mintThread` | `{hub, thread, gen, readers}` | [`Generation`] |
 /// | `adoptThread` | `{hub, generation}` | `{gen}` |
 /// | `threadRid` | `{hub, thread}` | `{rid}` |
+/// | `openIndexKey` | `{wrap}` | `{commitVerified, version}` (the key stays in the crate) |
 pub fn call(
     keyring: &mut Keyring,
     device: &DeviceSecrets,
@@ -933,6 +934,18 @@ pub fn call(
             }
             let r: R = parse(request, op)?;
             json!({"rid": thread_key::thread_rid(&r.hub, &r.thread)?})
+        }
+        "openIndexKey" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                wrap: IndexKeyWrap,
+            }
+            let r: R = parse(request, op)?;
+            // The key stays in the crate (D-A computes tokens here); the host
+            // learns only that the commitment verified.
+            keyring.open_index_key(&r.wrap)?;
+            json!({"commitVerified": true, "version": r.wrap.version})
         }
         other => return Err(CryptoError::InvalidInput(format!("unknown v2 op {other}"))),
     })
@@ -1430,7 +1443,8 @@ mod tests {
             .code(),
             "grant_pk_mismatch"
         );
-        let forged = crate::grants::tests_support::forge(&ctx, &honest, &admin, &substituted);
+        let forged =
+            crate::grants::tests_support::forge(&ctx, &honest, &admin, &substituted, &mut OsRng);
         assert_eq!(
             grants::open_grant(&ctx, &forged, &admin.kem_seed)
                 .unwrap_err()
@@ -1591,6 +1605,81 @@ mod tests {
                 .unwrap_err()
                 .code(),
             "format_mismatch"
+        );
+    }
+
+    /// The held head is checked against every chain loaded after it, whatever
+    /// anchor the caller supplies: a rewrite of it marks the hub forked and
+    /// sealing stops; a shorter chain is refused as behind.
+    #[test]
+    fn a_rewritten_held_head_is_a_fork_even_with_a_supplied_anchor() {
+        let admin = device(1);
+        let ca = user_chain(&admin);
+        let a = pk(&admin);
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), genesis_body(&a)).push(
+            &admin,
+            head_of(&ca),
+            bundle_body("role-hub-admin", ADMIN_PERMS),
+        );
+        let mut kr = Keyring::new();
+        kr.load_hub(&w.input()).unwrap();
+        let link = kr
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose("members"),
+                "create",
+                None,
+            )
+            .unwrap();
+        w.b.links.push(link);
+        kr.load_hub(&w.input()).unwrap();
+        // A shorter chain is behind.
+        let mut short = w.input();
+        short.links.truncate(2);
+        assert_eq!(kr.load_hub(&short).unwrap_err().code(), "head_behind");
+        assert!(!kr.is_forked(HUB));
+        // A different seq-3 link, extended to seq 4, with its own seq-4 anchor.
+        let mut fork = Builder::new(HUB);
+        fork.links = w.b.links[..2].to_vec();
+        fork.push(
+            &admin,
+            head_of(&ca),
+            bundle_body("role-volunteer", &["calls:answer"]),
+        )
+        .push(
+            &admin,
+            head_of(&ca),
+            bundle_body("role-reviewer", &["calls:answer"]),
+        );
+        let mut input = HubChainInput {
+            links: fork.links.clone(),
+            ..w.input()
+        };
+        input.anchor = Some(ChainHead {
+            seq: 4,
+            hash: fork.links[3].entry_hash.clone(),
+        });
+        assert_eq!(kr.load_hub(&input).unwrap_err().code(), "chain_fork");
+        assert!(kr.is_forked(HUB));
+        assert_eq!(
+            kr.seal_tier(
+                &doc("t"),
+                Tier::Hub,
+                b"x",
+                &[purpose("members")],
+                &[],
+                false
+            )
+            .unwrap_err()
+            .code(),
+            "chain_fork"
         );
     }
 
