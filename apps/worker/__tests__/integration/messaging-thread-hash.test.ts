@@ -97,7 +97,7 @@ async function ensureHub(hubId: string): Promise<void> {
   const [existing] = await fresh.db.select({ id: schema.hubs.id }).from(schema.hubs).where(eq(schema.hubs.id, hubId))
   if (existing) return
   const now = new Date().toISOString()
-  await services.hubs.createHub(
+  await services.hubs.createHubWithoutChain(
     { id: hubId, name: hubId, slug: hubId, status: 'active', createdBy: 'a'.repeat(64), createdAt: now, updatedAt: now } as never,
     await insertHubFounder(fresh.db),
   )

@@ -228,7 +228,7 @@ describe('an inbound message no hub admin can read is refused, never dropped (#1
     const id = `hub-no-reader-${Math.random().toString(36).slice(2, 8)}`
     const founder = await insertHubFounder(fresh.db)
     await fresh.db.delete(schema.devices).where(eq(schema.devices.pubkey, founder.pubkey))
-    await services.hubs.createHub({
+    await services.hubs.createHubWithoutChain({
       id, name: id, slug: id, status: 'active', phoneNumber: '',
       createdBy: 'integration-test', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     } as never, founder)

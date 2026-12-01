@@ -64,7 +64,7 @@ async function setup() {
   createdUsers.push(pubkey)
   await db.insert(devices).values({ pubkey, platform: 'desktop', x25519Pubkey: deviceKey })
   const hubId = `hub-wire-${suite}-${pubkey.slice(0, 8)}`
-  await settings.hubs.createHub(
+  await settings.hubs.createHubWithoutChain(
     {
       id: hubId, name: 'wire', slug: hubId, status: 'active', timezone: 'UTC', createdBy: pubkey,
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),

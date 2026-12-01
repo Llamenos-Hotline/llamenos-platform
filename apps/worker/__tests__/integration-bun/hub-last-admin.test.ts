@@ -65,7 +65,7 @@ async function makeUser(label: string, extra: Partial<typeof users.$inferInsert>
 /** A hub made the supported way: createHub with its founding admin. */
 async function makeHub(label: string, founder: string, roleIds = ['role-hub-admin']): Promise<string> {
   const id = nextId(`hub-${label}`)
-  await settings.hubs.createHub(
+  await settings.hubs.createHubWithoutChain(
     {
       id, name: label, slug: id, status: 'active', timezone: 'UTC', createdBy: founder,
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
@@ -120,7 +120,7 @@ describe('hub creation always yields an admin', () => {
       id, name: 'orphan', slug: id, status: 'active' as const, timezone: 'UTC', createdBy: 'ghost',
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     }
-    await expect(settings.hubs.createHub(hub, { pubkey: nextId('pk-ghost'), roleIds: ['role-hub-admin'] }))
+    await expect(settings.hubs.createHubWithoutChain(hub, { pubkey: nextId('pk-ghost'), roleIds: ['role-hub-admin'] }))
       .rejects.toMatchObject({ status: 404 })
     expect(await db.select({ id: hubs.id }).from(hubs).where(eq(hubs.id, id))).toEqual([])
   })
@@ -129,7 +129,7 @@ describe('hub creation always yields an admin', () => {
     const founder = await makeUser('founder-volunteer')
     const id = nextId('hub-volunteer-founder')
     await expect(
-      settings.hubs.createHub(
+      settings.hubs.createHubWithoutChain(
         {
           id, name: 'x', slug: id, status: 'active', timezone: 'UTC', createdBy: founder,
           createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),

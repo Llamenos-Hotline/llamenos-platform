@@ -32,7 +32,7 @@ const account = { providerAccountId: () => 'twilio:AC-delete-hub' }
 let hubCounter = 0
 async function createHub(): Promise<string> {
   const id = `hub-dhm-${++hubCounter}-${Math.random().toString(36).slice(2, 8)}`
-  await fresh.hubs.createHub({
+  await fresh.hubs.createHubWithoutChain({
     id,
     name: `Hub ${id}`,
     slug: id,

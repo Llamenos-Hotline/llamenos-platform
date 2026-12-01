@@ -53,7 +53,7 @@ let identity: IdentityService
 let hubCounter = 0
 async function createHub(status = 'active'): Promise<string> {
   const id = `hub-${++hubCounter}-${Math.random().toString(36).slice(2, 8)}`
-  await settings.hubs.createHub({
+  await settings.hubs.createHubWithoutChain({
     id,
     name: `Hub ${id}`,
     slug: id,
