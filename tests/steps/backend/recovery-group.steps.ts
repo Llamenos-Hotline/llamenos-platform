@@ -385,14 +385,10 @@ Given('a recovery group is enrolled for the hub', async ({ request, world }) => 
 Given('a user without {string} permission', async ({ request, world }, _permission: string) => {
   const s = getS(world)
 
-  const roleSlug = uniqueName('no-recovery')
-  await createRoleViaApi(request, {
-    permissions: ['calls:view'],
-  })
-
+  // role-volunteer carries no recovery permission.
   const user = await createUserViaApi(request, {
     name: `No Perm User ${Date.now()}`,
-    roleIds: [`role-${roleSlug}`],
+    roleIds: ['role-volunteer'],
   })
 
   s.limitedUserSeed = user.seedHex
@@ -521,6 +517,7 @@ Given('a recovery group is enrolled with real share holders', async ({ request, 
   expect(s.hubId).toBeDefined()
 
   const holdShare = await createRoleViaApi(request, {
+    hubId: s.hubId!,
     permissions: ['recovery:hold-share'],
   })
 
@@ -912,23 +909,25 @@ Given('a user with global {string} permission who is only a member of the first 
   const s = getS(world)
   expect(s.hubId).toBeDefined()
 
+  // Custom roles exist only in a hub (#2961): the role is the first hub's, held there.
   const role = await createRoleViaApi(request, {
+    hubId: s.hubId!,
     permissions: [permission],
   })
 
-  // The role is granted globally (roleIds on the user, not a hub-scoped
+  // The role was granted globally (roleIds on the user, not a hub-scoped
   // assignment) — recovery-group routes are mounted outside `hubContext`,
   // so `requirePermission` only ever consults global roles here. Hub
   // membership below is a SEPARATE axis: it populates `user.hubRoles`,
   // which is what the route's hub-scoping check keys off of.
   const user = await createUserViaApi(request, {
     name: `Recovery Viewer User ${Date.now()}`,
-    roleIds: [role.id],
+    roleIds: [],
   })
   s.crossHubViewerSeed = user.seedHex
   s.crossHubViewerPubkey = user.pubkey
 
-  await addHubMemberViaApi(request, s.hubId!, user.pubkey, ['role-volunteer'])
+  await addHubMemberViaApi(request, s.hubId!, user.pubkey, ['role-volunteer', role.id])
 })
 
 Given('the cross-hub viewer is also added as a member of the second hub', async ({ request, world }) => {
@@ -1319,12 +1318,13 @@ Given('a recovery group is enrolled with two real contributing holders', async (
   // is enrolled for the hub" pattern above, which sidesteps this by using
   // the wildcard-permission admin as a holder instead).
   const holderRole = await createRoleViaApi(request, {
+    hubId: s.hubId!,
     permissions: ['recovery:hold-share'],
   })
   // Role IDs are server-generated (`role-<uuid>`), NOT derived from the slug —
   // use the id the server actually returned, not a guessed `role-${slug}`.
-  const holder1 = await createUserViaApi(request, { name: `Holder One ${Date.now()}`, roleIds: [holderRole.id] })
-  const holder2 = await createUserViaApi(request, { name: `Holder Two ${Date.now()}`, roleIds: [holderRole.id] })
+  const holder1 = await createUserViaApi(request, { name: `Holder One ${Date.now()}`, roleIds: [] })
+  const holder2 = await createUserViaApi(request, { name: `Holder Two ${Date.now()}`, roleIds: [] })
   // A share holder is a member of the hub whose recovery secret they hold
   // (EP09 D2/D8: the hub is the trust boundary and `recovery:hold-share` is
   // hub-scoped), and contributing re-checks that membership (#1620) — a
@@ -1332,8 +1332,8 @@ Given('a recovery group is enrolled with two real contributing holders', async (
   // definition". The global role above only satisfies the unscoped route's
   // `requirePermission`; membership is the separate axis, exactly as in the
   // cross-hub viewer step.
-  await addHubMemberViaApi(request, s.hubId!, holder1.pubkey, ['role-volunteer'])
-  await addHubMemberViaApi(request, s.hubId!, holder2.pubkey, ['role-volunteer'])
+  await addHubMemberViaApi(request, s.hubId!, holder1.pubkey, ['role-volunteer', holderRole.id])
+  await addHubMemberViaApi(request, s.hubId!, holder2.pubkey, ['role-volunteer', holderRole.id])
   const placeholderHolder = `${'e'.repeat(63)}9`
 
   const group = generateX25519Keypair()

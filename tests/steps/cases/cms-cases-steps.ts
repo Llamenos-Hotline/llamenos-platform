@@ -315,6 +315,7 @@ Given('a volunteer without cases:update permission is logged in', async ({ page,
   const { createRoleViaApi, createVolunteerViaApi } = await import('../../api-helpers')
   const { loginAsVolunteer } = await import('../../helpers')
   const role = await createRoleViaApi(request, {
+    hubId: workerHub,
     permissions: [
       'calls:answer', 'calls:read-active',
       'notes:read-own', 'shifts:read-own',

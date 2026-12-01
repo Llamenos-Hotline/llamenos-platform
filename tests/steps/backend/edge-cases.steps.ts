@@ -30,6 +30,7 @@ import {
   simulatedClientIp,
   sealedNoteFields,
   ADMIN_SEED,
+  createHubRoleViaApi,
 } from '../../api-helpers'
 import { simulateIncomingMessage } from '../../simulation-helpers'
 import { harnessClientHeaders } from '../../dev-surface-secret'
@@ -183,8 +184,8 @@ Then('the ban list should contain exactly {int} entry for {string}', async ({req
   expect(matches.length).toBe(count)
 })
 
-When('an admin creates a role', async ({ request, world }) => {
-  const role = await createRoleViaApi(request, { permissions: ['notes:read-own'] })
+When('an admin creates a role', async ({ request, world, workerHub }) => {
+  const role = await createRoleViaApi(request, { hubId: workerHub, permissions: ['notes:read-own'] })
   const edge = getEdgeState(world)
   edge.roleId = role.id
   edge.roleCreationStatuses.push(201)
@@ -192,13 +193,10 @@ When('an admin creates a role', async ({ request, world }) => {
 
 // A role's slug is its id (#2780), so the duplicate a caller can actually
 // attempt is a client-minted id that is already taken.
-When("an admin creates another role reusing the first role's id", async ({ request, world }) => {
+When("an admin creates another role reusing the first role's id", async ({ request, world, workerHub }) => {
   const edge = getEdgeState(world)
   expect(edge.roleId, 'the first role must have been created').toBeTruthy()
-  const { status } = await apiPost(request, '/settings/roles', {
-    id: edge.roleId,
-    permissions: ['bans:read'],
-  })
+  const { status } = await createHubRoleViaApi(request, workerHub, { id: edge.roleId, permissions: ['bans:read'] })
   edge.roleCreationStatuses.push(status)
 })
 
