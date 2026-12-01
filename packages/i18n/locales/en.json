@@ -4869,5 +4869,19 @@
       "not-a-simulated-call": "That is not a simulated call.",
       "unknown-hub": "This hub does not exist."
     }
+  },
+  "hubChain": {
+    "alert": {
+      "forkTitle": "This hub's authority record has been forked",
+      "refusedTitle": "This hub's authority record contains a change nobody authorised",
+      "sealingStopped": "Nothing new will be encrypted in this hub until an admin resolves this. The server may be showing you a different history than other members.",
+      "staleSigner": "A recent change in this hub was signed by a device its owner has since removed ({{count}}).",
+      "uncheckedTitle": "Couldn't check this hub's authority record",
+      "uncheckedBody": "Nothing new will be encrypted in this hub until the check succeeds. Retrying…"
+    },
+    "pending": {
+      "title": "Waiting for an admin to confirm your access",
+      "body": "You joined {{hub}}. An admin's device will confirm your access; until then you can't see or do anything in this hub."
+    }
   }
 }

@@ -4,13 +4,6 @@ import type { AppEnv } from '@worker/types'
 import userRoutes from '@worker/routes/users'
 import { ServiceError } from '@worker/services/service-error'
 import { DEFAULT_ROLES } from '@shared/permissions'
-import { resolveHubDefaultMemberRoles } from '@worker/lib/hub-default-role'
-
-vi.mock('@worker/lib/hub-default-role', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@worker/lib/hub-default-role')>()),
-  resolveHubDefaultMemberRoles: vi.fn().mockResolvedValue([]),
-}))
-
 const VOLUNTEER_PERMISSIONS = DEFAULT_ROLES.find(r => r.id === 'role-volunteer')!.permissions
 
 // ---------------------------------------------------------------------------
@@ -176,8 +169,7 @@ describe('users routes', () => {
       expect(auditLogSpy).toHaveBeenCalledOnce()
     })
 
-    it("grants the hub template's default member role when roleIds is omitted under a hub", async () => {
-      vi.mocked(resolveHubDefaultMemberRoles).mockResolvedValueOnce(['role-reviewer'])
+    it('under a hub, creates the account only: no hub role and no template default (#3133)', async () => {
       const createUserSpy = vi.fn().mockResolvedValue({
         volunteer: { pubkey: 'b'.repeat(64), name: 'New User', active: true, createdAt: new Date().toISOString(), roles: [], hubRoles: [] },
       })
@@ -187,18 +179,17 @@ describe('users routes', () => {
         serviceMock: { identity: { createUser: createUserSpy, getUsers: vi.fn(), getUser: vi.fn() } },
       })
 
-      await app.request('/users', {
+      const res = await app.request('/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pubkey: 'b'.repeat(64), name: 'New User', phone: '+15551234567' }),
       })
 
-      expect(resolveHubDefaultMemberRoles).toHaveBeenCalledWith(expect.anything(), 'hub-1')
-      expect(createUserSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ hubId: 'hub-1', roleIds: ['role-reviewer'] }),
-      )
+      expect(res.status).toBe(201)
+      // The creator's client signs the role_grant on the hub chain next.
+      expect(createUserSpy).toHaveBeenCalledWith(expect.objectContaining({ roleIds: [] }))
+      expect(createUserSpy).toHaveBeenCalledWith(expect.not.objectContaining({ hubId: expect.anything() }))
     })
-
     it('creates a user with provided roleIds', async () => {
       const createUserSpy = vi.fn().mockResolvedValue({
         volunteer: { pubkey: 'b'.repeat(64), name: 'New User', active: true, createdAt: new Date().toISOString(), roles: ['role-hub-admin'] },
@@ -554,11 +545,8 @@ describe('users routes', () => {
       expect(getUserSpy).toHaveBeenCalledWith('vera', 'hub-b')
     })
 
-    it('creates the user as a member of the hub, not with a global role', async () => {
-      // The service stores the grant in hubRoles only, so the row it returns
-      // has no global role; the response shows the role held in this hub.
-      const created = { pubkey: 'b'.repeat(64), roles: [], hubRoles: [{ hubId: 'hub-b', roleIds: ['role-volunteer'] }] }
-      const createUserSpy = vi.fn().mockResolvedValue({ volunteer: created })
+    it('refuses a hub role on create: membership is a signed role_grant (#3133)', async () => {
+      const createUserSpy = vi.fn()
       const { app } = createTestApp({
         permissions: hubAdminPerms,
         hubId: 'hub-b',
@@ -570,12 +558,11 @@ describe('users routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pubkey: 'b'.repeat(64), name: 'New', phone: '+15551234567', roleIds: ['role-volunteer'] }),
       })
-      expect(res.status).toBe(201)
-      expect(createUserSpy).toHaveBeenCalledWith(expect.objectContaining({ hubId: 'hub-b', roleIds: ['role-volunteer'] }))
-      expect((await res.json()).roles).toEqual(['role-volunteer'])
+      expect(res.status).toBe(400)
+      expect((await res.json()).code).toBe('role_write_unsigned')
+      expect(createUserSpy).not.toHaveBeenCalled()
     })
-
-    it('refuses to grant a role broader than the caller\'s own', async () => {
+    it('refuses even a role broader than the caller\'s own the same way — before any grant check', async () => {
       const createUserSpy = vi.fn()
       const { app } = createTestApp({
         permissions: hubAdminPerms,
@@ -588,15 +575,10 @@ describe('users routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pubkey: 'b'.repeat(64), name: 'New', phone: '+15551234567', roleIds: ['role-super-admin'] }),
       })
-      expect(res.status).toBe(403)
+      expect(res.status).toBe(400)
       expect(createUserSpy).not.toHaveBeenCalled()
     })
-
-    it('role edits are handed to the service with the hub, which applies them to that hub\'s assignment only', async () => {
-      // Under a hub `roles` is the member's assignment IN that hub; the
-      // account-wide column is never written from here (#2153). The service
-      // owns that (see hub-user-authority.test.ts); the route's part is to pass
-      // the hub through and show the hub view back.
+    it('refuses a hub role edit: it is a signed link on the hub chain (#3133)', async () => {
       const member = { pubkey: 'u1', roles: [], hubRoles: [{ hubId: 'hub-b', roleIds: ['role-volunteer'] }] }
       const updateUserSpy = vi.fn().mockResolvedValue({ volunteer: member })
       const { app } = createTestApp({
@@ -612,16 +594,24 @@ describe('users routes', () => {
         },
       })
 
-      const res = await app.request('/users/u1', {
+      const refused = await app.request('/users/u1', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: 'Renamed', roles: ['role-volunteer'] }),
       })
-      expect(res.status).toBe(200)
-      expect(updateUserSpy).toHaveBeenCalledWith('u1', { name: 'Renamed', roles: ['role-volunteer'] }, true, 'hub-b')
-      expect((await res.json()).roles).toEqual(['role-volunteer'])
-    })
+      expect(refused.status).toBe(400)
+      expect((await refused.json()).code).toBe('role_write_unsigned')
+      expect(updateUserSpy).not.toHaveBeenCalled()
 
+      // Every other field still edits from here.
+      const renamed = await app.request('/users/u1', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Renamed' }),
+      })
+      expect(renamed.status).toBe(200)
+      expect(updateUserSpy).toHaveBeenCalledWith('u1', { name: 'Renamed' }, true, 'hub-b')
+    })
     it('refuses to edit an instance super-admin', async () => {
       const updateUserSpy = vi.fn()
       const { app } = createTestApp({

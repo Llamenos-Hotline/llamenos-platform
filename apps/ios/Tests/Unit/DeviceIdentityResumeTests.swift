@@ -61,17 +61,21 @@ private final class SigchainServerURLProtocol: URLProtocol {
             return (200, ["links": links])
         }
         if path.hasSuffix("/sigchain"), method == "POST" {
+            // As appendSigchainLinkBodySchema reads it: an absent `prevHash` IS null
+            // (a genesis encodes none — synthesised Codable omits a nil optional), and
+            // the stored record answers null for a genesis, as mapSigchainRow does.
+            let prevHash = body["prevHash"] as? String
             let head = links.last
             let headSeq = head?["seqNo"] as? Int ?? 0
             guard body["seqNo"] as? Int == headSeq + 1 else { return (409, ["error": "sequence mismatch"]) }
-            guard body["prevHash"] as? String == head?["hash"] as? String else {
+            guard prevHash == head?["hash"] as? String else {
                 return (409, ["error": "prevHash mismatch"])
             }
             var record = body
+            record["prevHash"] = prevHash ?? NSNull()
             record["id"] = UUID().uuidString.lowercased()
             record["userPubkey"] = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
             record["createdAt"] = "2026-11-27T00:00:00Z"
-            record["prevHash"] = body["prevHash"] ?? NSNull()
             links.append(record)
             return (201, record)
         }

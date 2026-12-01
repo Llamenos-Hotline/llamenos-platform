@@ -737,6 +737,14 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_has_wake_key(
     ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_hub_chain(
+    ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_hub_chain_sign(
+    ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_hub_chain_sign_with_signing_key(
+    ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_imported_identity_init(
+    ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_is_unlocked(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_is_valid_pin(
@@ -764,6 +772,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_llamenos_core_checksum_func_mobile_puk_unwrap_seed(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_random_bytes_hex(
+    ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_recovery_approval_sign(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_recovery_share_liveness_proof(
     ): Short
@@ -918,6 +928,14 @@ external fun uniffi_llamenos_core_fn_func_mobile_has_hub_key(`hubId`: RustBuffer
 ): Byte
 external fun uniffi_llamenos_core_fn_func_mobile_has_wake_key(uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
+external fun uniffi_llamenos_core_fn_func_mobile_hub_chain(`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_hub_chain_sign(`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_hub_chain_sign_with_signing_key(`signingKeyHex`: RustBuffer.ByValue,`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_imported_identity_init(`signingKeyHex`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`timestamp`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_is_unlocked(uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
 external fun uniffi_llamenos_core_fn_func_mobile_is_valid_pin(`pin`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -945,6 +963,8 @@ external fun uniffi_llamenos_core_fn_func_mobile_puk_rotate(`oldSeedHex`: RustBu
 external fun uniffi_llamenos_core_fn_func_mobile_puk_unwrap_seed(`envelope`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_random_bytes_hex(uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_recovery_approval_sign(`approvalJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_recovery_share_liveness_proof(`shareEnvelope`: RustBuffer.ByValue,`hubId`: RustBuffer.ByValue,`challengeHex`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1256,6 +1276,18 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_has_wake_key() != 11945.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_hub_chain() != 6094.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_hub_chain_sign() != 51133.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_hub_chain_sign_with_signing_key() != 57237.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_imported_identity_init() != 37360.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_is_unlocked() != 56931.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1296,6 +1328,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_random_bytes_hex() != 24092.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_recovery_approval_sign() != 52329.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_recovery_share_liveness_proof() != 35897.toShort()) {
@@ -2367,6 +2402,72 @@ public object FfiConverterTypeHpkeEnvelope: FfiConverterRustBuffer<HpkeEnvelope>
 
 
 /**
+ * The identity initialisation (PROTOCOL.md §2.11) of an imported single-seed
+ * identity: its genesis link, its generation-1 PUK seed envelope sealed to
+ * the device, and the `puk_epoch` link claiming that PUK — everything a host
+ * uploads, in that order, built and signed here.
+ */
+data class ImportedIdentityInit (
+    /**
+     * seq 1: the `user_init` link authorising the device
+     */
+    val `genesis`: SigchainLink
+    , 
+    /**
+     * The PUK generation the envelope and the epoch link carry (1)
+     */
+    val `pukGeneration`: kotlin.UInt
+    , 
+    /**
+     * The PUK seed, sealed to the device (`Shape::PukSeed`, bound to its id)
+     */
+    val `pukEnvelope`: HpkeEnvelope
+    , 
+    /**
+     * seq 2: the `puk_epoch` link, chained on the genesis
+     */
+    val `pukEpoch`: SigchainLink
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeImportedIdentityInit: FfiConverterRustBuffer<ImportedIdentityInit> {
+    override fun read(buf: ByteBuffer): ImportedIdentityInit {
+        return ImportedIdentityInit(
+            FfiConverterTypeSigchainLink.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterTypeHpkeEnvelope.read(buf),
+            FfiConverterTypeSigchainLink.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ImportedIdentityInit) = (
+            FfiConverterTypeSigchainLink.allocationSize(value.`genesis`) +
+            FfiConverterUInt.allocationSize(value.`pukGeneration`) +
+            FfiConverterTypeHpkeEnvelope.allocationSize(value.`pukEnvelope`) +
+            FfiConverterTypeSigchainLink.allocationSize(value.`pukEpoch`)
+    )
+
+    override fun write(value: ImportedIdentityInit, buf: ByteBuffer) {
+            FfiConverterTypeSigchainLink.write(value.`genesis`, buf)
+            FfiConverterUInt.write(value.`pukGeneration`, buf)
+            FfiConverterTypeHpkeEnvelope.write(value.`pukEnvelope`, buf)
+            FfiConverterTypeSigchainLink.write(value.`pukEpoch`, buf)
+    }
+}
+
+
+
+/**
  * PUK state (public info) — no secret material.
  */
 data class PukState (
@@ -2993,6 +3094,14 @@ sealed class CryptoException(message: String): kotlin.Exception(message) {
         class SigchainRejected(message: String) : CryptoException(message)
         
     /**
+     * A hub authority chain link or recovery approval refused by one of its
+     * closed rules (wire spec §5, §6.1): `chain_prev_hash`, `chain_fork`,
+     * `chain_unauthorised_signer`, `recovery_threshold`, …; see
+     * [`crate::hub_chain`].
+     */
+        class HubChainRejected(message: String) : CryptoException(message)
+        
+    /**
      * A device backup that does not carry the device's X-Wing seed — a v5 or
      * older file, or a payload holding only the signing and X25519 seeds. It
      * is never half-restored: the X-Wing key the user's chain names for the
@@ -3043,8 +3152,9 @@ public object FfiConverterTypeCryptoError : FfiConverterRustBuffer<CryptoExcepti
             21 -> CryptoException.InvalidIdentifier(FfiConverterString.read(buf))
             22 -> CryptoException.NoEventKey(FfiConverterString.read(buf))
             23 -> CryptoException.SigchainRejected(FfiConverterString.read(buf))
-            24 -> CryptoException.BackupMissingXwingSeed(FfiConverterString.read(buf))
-            25 -> CryptoException.NoAdminReader(FfiConverterString.read(buf))
+            24 -> CryptoException.HubChainRejected(FfiConverterString.read(buf))
+            25 -> CryptoException.BackupMissingXwingSeed(FfiConverterString.read(buf))
+            26 -> CryptoException.NoAdminReader(FfiConverterString.read(buf))
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
         
@@ -3148,12 +3258,16 @@ public object FfiConverterTypeCryptoError : FfiConverterRustBuffer<CryptoExcepti
                 buf.putInt(23)
                 Unit
             }
-            is CryptoException.BackupMissingXwingSeed -> {
+            is CryptoException.HubChainRejected -> {
                 buf.putInt(24)
                 Unit
             }
-            is CryptoException.NoAdminReader -> {
+            is CryptoException.BackupMissingXwingSeed -> {
                 buf.putInt(25)
+                Unit
+            }
+            is CryptoException.NoAdminReader -> {
+                buf.putInt(26)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -4328,6 +4442,83 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     
 
         /**
+         * One stateless hub-chain operation, JSON in and JSON out
+         * (`hub_chain::call`): `{"op": "verify" | "signingMessage" | "assemble" |
+         * "permsHash" | "verifySigchain" | "approvalMessage", …}`. The app verifies
+         * every hub chain it is served through this, and never canonicalises, hashes
+         * or checks a link itself. A refusal is a `CryptoError` whose message starts
+         * with its closed rejection code.
+         */
+    @Throws(CryptoException::class) fun `mobileHubChain`(`requestJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_hub_chain(
+    
+        FfiConverterString.lower(`requestJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Build and sign one hub-chain link from an intent (JSON
+         * `hub_chain::LinkIntentRequest`) with this device's key from mobile state;
+         * the answer is `{link, head}`. The crate derives every signed field: the app
+         * never assembles or parses one (#3133).
+         */
+    @Throws(CryptoException::class) fun `mobileHubChainSign`(`requestJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_hub_chain_sign(
+    
+        FfiConverterString.lower(`requestJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * [`mobile_hub_chain_sign`] for a device whose Ed25519 signing seed is
+         * provided out-of-band (`signing_key_hex`) rather than loaded in mobile state —
+         * the hub-chain counterpart of [`mobile_create_auth_token_from_signing_key`].
+         * The crate builds and signs the link from the intent exactly as it does for
+         * the session device; the answer is `{link, head}`. Stateless: does NOT touch
+         * the loaded mobile device state. Used by the UI-test harness that acts as the
+         * well-known test admin's device inside an app whose session holds its own key.
+         */
+    @Throws(CryptoException::class) fun `mobileHubChainSignWithSigningKey`(`signingKeyHex`: kotlin.String, `requestJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_hub_chain_sign_with_signing_key(
+    
+        FfiConverterString.lower(`signingKeyHex`),FfiConverterString.lower(`requestJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The identity initialisation (genesis, PUK generation-1 envelope, puk_epoch)
+         * of the imported identity whose Ed25519 signing seed is `signing_key_hex`,
+         * provided out-of-band rather than loaded in mobile state — the
+         * identity-initialisation counterpart of
+         * [`mobile_create_auth_token_from_signing_key`]
+         * (`sigchain::imported_identity_init`). Stateless: does NOT touch the loaded
+         * mobile device state. Used by the UI-test harness that gives the well-known
+         * test admin its user chain inside an app whose session holds its own key.
+         */
+    @Throws(CryptoException::class) fun `mobileImportedIdentityInit`(`signingKeyHex`: kotlin.String, `deviceId`: kotlin.String, `timestamp`: kotlin.String): ImportedIdentityInit {
+            return FfiConverterTypeImportedIdentityInit.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_imported_identity_init(
+    
+        FfiConverterString.lower(`signingKeyHex`),FfiConverterString.lower(`deviceId`),FfiConverterString.lower(`timestamp`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Check if the mobile crypto state is unlocked.
          */ fun `mobileIsUnlocked`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -4527,6 +4718,20 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_random_bytes_hex(
     
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * Sign a recovery approval (JSON) with this holder device's key (D14).
+         */
+    @Throws(CryptoException::class) fun `mobileRecoveryApprovalSign`(`approvalJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_recovery_approval_sign(
+    
+        FfiConverterString.lower(`approvalJson`),_status)
 }
     )
     }

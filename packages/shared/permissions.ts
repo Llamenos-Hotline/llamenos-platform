@@ -436,6 +436,41 @@ export function permissionGranted(grantedPermissions: string[], required: string
 }
 
 /**
+ * The concrete catalog permissions `granted` confers: `*` is every permission,
+ * `domain:*` every permission of that domain, anything else itself (when it is
+ * a catalog permission). Sorted and unique. This is the form a hub-chain bundle
+ * commits (#2963): chain links name concrete ids only, never a wildcard.
+ */
+export function expandPermissions(granted: readonly string[]): string[] {
+  const all = Object.keys(PERMISSION_CATALOG) as Permission[]
+  return all.filter(p => permissionGranted([...granted], p)).sort()
+}
+
+/**
+ * A permission whose reach is the deployment, not a hub: the `*` wildcard and
+ * every `system:` permission except the read-only `system:view-*` (including
+ * the `system:*` wildcard). Such a permission is never a hub permission: no
+ * hub authority chain bundle carries one (#2963). The chain verifier enforces
+ * that in packages/crypto (`is_instance_level` in hub_chain.rs, refused as
+ * `chain_invalid_body`, #3133); hub-chain-append.test.ts pins this predicate
+ * to the crate's over the whole catalog, so change both together.
+ */
+export function isInstanceLevel(permission: string): boolean {
+  return permission === '*' || (permission.startsWith('system:') && !permission.startsWith('system:view-'))
+}
+
+/**
+ * The deployment-wide permissions `granted` confers, as concrete catalog ids —
+ * what an account holds across every hub and no hub's authority chain can
+ * grant. Inside a hub, authority is the chain's PLUS this set: the server
+ * resolves a super-admin's globals into every hub the same way
+ * ({@link resolveHubPermissions}).
+ */
+export function instancePermissions(granted: readonly string[]): string[] {
+  return expandPermissions(granted).filter(isInstanceLevel)
+}
+
+/**
  * Look up a role definition, falling back to DEFAULT_ROLES for system role IDs
  * (see resolvePermissions for why).
  */

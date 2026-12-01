@@ -18,7 +18,6 @@ import {
 import {
   apiGet,
   apiPost,
-  apiDelete,
   devPost,
   createUserViaApi,
   createRoleViaApi,
@@ -32,6 +31,7 @@ import {
   simulatedClientIp,
 } from '../../api-helpers'
 import { harnessClientHeaders } from '../../dev-surface-secret'
+import { setHubMemberBundlesViaChain } from '../../hub-chain-helpers'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@shared/encoding'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
@@ -604,8 +604,8 @@ When('an enrolled holder without hold-share permission reads their share envelop
 
 When('share holder {int} is removed from the hub', async ({ request, world }, n: number) => {
   const s = getS(world)
-  const { status } = await apiDelete(request, `/hubs/${s.hubId}/members/${holderN(world, n).pubkey}`)
-  expect(status).toBeLessThan(300)
+  // Removal is a signed role_revoke of every bundle they hold (#3133).
+  await setHubMemberBundlesViaChain(request, s.hubId!, ADMIN_SEED, holderN(world, n).pubkey, [])
 })
 
 When(

@@ -1,0 +1,59 @@
+import { request } from './client'
+import type {
+  AppendHubChainLinkBody,
+  AppendHubChainLinkResponse,
+  HubChainLink,
+  HubChainResponse,
+  HubFoundingResponse,
+} from '@protocol/schemas/hub-chain'
+import type { HubPendingMembersResponse, MyPendingHubsResponse } from '@protocol/schemas/invites'
+import type { OkResponse } from '@protocol/schemas/common'
+
+// --- Hub authority chain (#2963; wire spec §5) ---
+
+/** One page of a hub's chain: links with `seq >= from`, in seq order. */
+export async function getHubChainPage(hubId: string, from: number) {
+  return request<HubChainResponse>(`/hubs/${encodeURIComponent(hubId)}/chain?from=${from}`)
+}
+
+/** Append one signed link; a 409 means the head moved (re-read, re-evaluate, re-sign). */
+export async function appendHubChainLink(hubId: string, link: HubChainLink) {
+  const body: AppendHubChainLinkBody = { link }
+  return request<AppendHubChainLinkResponse>(`/hubs/${encodeURIComponent(hubId)}/chain`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+/** The bundles a new hub's founder signs into its genesis, with their concrete permissions. */
+export async function getHubFounding() {
+  return request<HubFoundingResponse>('/hubs/founding')
+}
+
+/** The bundles a role link in `hubId` may name, with the permissions a bundle policy must declare. */
+export async function getHubBundles(hubId: string) {
+  return request<HubFoundingResponse>(`/hubs/${encodeURIComponent(hubId)}/bundles`)
+}
+
+// --- Pending members (#3133) ---
+
+/** The members of `hubId` who redeemed an invite and wait for an admin device to sign them in. */
+export async function getPendingMembers(hubId: string) {
+  return request<HubPendingMembersResponse>(`/hubs/${encodeURIComponent(hubId)}/pending-members`)
+}
+
+/** Turn a pending member away: their invite is void. */
+export async function rejectPendingMember(hubId: string, pubkey: string) {
+  return request<OkResponse>(`/hubs/${encodeURIComponent(hubId)}/pending-members/${encodeURIComponent(pubkey)}`, { method: 'DELETE' })
+}
+
+/** The hubs this user waits to be signed into. */
+export async function getMyPendingHubs() {
+  return request<MyPendingHubsResponse>('/hubs/pending')
+}
+
+/** One page of a hub's chain, as a pending member of it reads it. */
+export async function getPendingHubChainPage(hubId: string, from: number) {
+  return request<HubChainResponse>(`/hubs/pending/${encodeURIComponent(hubId)}/chain?from=${from}`)
+}
+

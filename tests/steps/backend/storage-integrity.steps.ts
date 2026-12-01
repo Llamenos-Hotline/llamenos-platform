@@ -6,11 +6,12 @@
  * to catch double-serialization bugs.
  */
 import { expect } from '@playwright/test'
-import { Given, When, Then, Before, getState, setState } from './fixtures'
+import { Given, When, Then, Before, After, getState, setState } from './fixtures'
 import {
   apiGet,
   apiPost,
   apiPatch,
+  addHubMemberViaApi,
   generateTestKeypair,
   uniquePhone,
   uniqueName,
@@ -52,6 +53,8 @@ interface StorageIntegrityState {
   adminPubkey?: string
   /** Sub-resource path used by the last "the {settingsType} settings are updated..." step */
   settingsPath?: string
+  /** The platform values the settings step overwrote, to put back after the scenario */
+  settingsRestore?: { path: string; body: Record<string, unknown> }
 }
 
 const STORAGE_INTEGRITY_KEY = 'storage_integrity'
@@ -67,6 +70,17 @@ Before(async ({ world }) => {
     apiResponses: new Map(),
     dbRows: new Map(),
   })
+})
+
+// The settings round-trip writes PLATFORM settings, which every hub inherits:
+// left in place, `voiceCaptchaEnabled: true` sent every later call in the run
+// to the CAPTCHA, and no call rang anyone. Put back what the step overwrote.
+// (The scenario also runs in the serial @global-setting project, #676.)
+After(async ({ request, world }) => {
+  const restore = getState<StorageIntegrityState | undefined>(world, STORAGE_INTEGRITY_KEY)?.settingsRestore
+  if (!restore) return
+  const { status } = await apiPatch(request, restore.path, restore.body)
+  expect([200, 204], `restoring ${restore.path}`).toContain(status)
 })
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -103,10 +117,11 @@ Given('a {string} entity is created via the API with structured JSONB data', asy
     const regResult = await apiPost(request, `/hubs/${workerHub}/users`, {
       name: `StorageVol ${Date.now()}`,
       phone: uniquePhone(),
-      roleIds: ['role-volunteer'],
       pubkey: volKp.pubkey,
     })
     expect([200, 201]).toContain(regResult.status)
+    // The hub role is a signed role_grant the admin's device appends (#3133).
+    await addHubMemberViaApi(request, workerHub, volKp.pubkey, ['role-volunteer'])
 
     state.adminSeedHex = ADMIN_SEED
     state.adminPubkey = seedHexToPubkey(ADMIN_SEED)
@@ -251,6 +266,12 @@ Given('the {string} settings are updated via the API with structured data', asyn
 
   // These are the platform rows every hub inherits: snapshot first, restored by the After hook.
   await rememberPlatformSettings(world, $tags)
+  const before = await apiGet<Record<string, unknown>>(request, path)
+  expect(before.status, `reading ${path} before overwriting it`).toBe(200)
+  getStorageIntegrityState(world).settingsRestore = {
+    path,
+    body: Object.fromEntries(Object.keys(body).filter(k => k in before.data).map(k => [k, before.data[k]])),
+  }
   const { status } = await apiPatch(request, path, body)
   expect([200, 204]).toContain(status)
   getStorageIntegrityState(world).settingsPath = path
@@ -262,10 +283,11 @@ Given('a registered volunteer {string} with a known keypair', async ({ request, 
   const { status } = await apiPost(request, `/hubs/${workerHub}/users`, {
     name: `StorageEnv ${name} ${Date.now()}`,
     phone: uniquePhone(),
-    roleIds: ['role-volunteer'],
     pubkey: kp.pubkey,
   })
   expect([200, 201]).toContain(status)
+  // The hub role is a signed role_grant the admin's device appends (#3133).
+  await addHubMemberViaApi(request, workerHub, kp.pubkey, ['role-volunteer'])
 })
 
 Given('the admin keypair is known for envelope verification', async ({ world }) => {

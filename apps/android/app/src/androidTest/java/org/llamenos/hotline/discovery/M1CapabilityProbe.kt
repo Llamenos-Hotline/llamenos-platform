@@ -29,6 +29,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.llamenos.hotline.helpers.SimulationClient
 import org.llamenos.hotline.LlamenosApp
 import org.llamenos.hotline.MainActivity
 import org.llamenos.hotline.R
@@ -491,6 +492,10 @@ class M1CapabilityProbe {
     @Test
     fun hubs() {
         val (pubkey, hubA) = enrollViaInvite("hubs", "probe-hub-a")
+        // Admission comes after the dashboard first loaded (#3133: redemption leaves the user
+        // pending), so the app learns of hub A the way a user's refresh tells it, as in every
+        // other flow — and must then choose it by itself.
+        ensureActiveHub("hubs", hubA)
         val hubB = createHub("probe-hub-b")
         addHubMember("hubs", pubkey, hubB)
         probe("hubs", "activeHubId the app chose: ${activeHubId()} (A=$hubA B=$hubB)")
@@ -707,9 +712,12 @@ class M1CapabilityProbe {
      */
     private fun enrollViaInvite(flow: String, hubName: String, asLink: Boolean = false): Pair<String, String> {
         val hub = createHub(hubName)
+        // An invite carries the inviter's view of the hub chain (#3133): the redeemer
+        // verifies the chain against this anchor.
+        val anchor = SimulationClient.inviteAnchor(hub, listOf(role))
         val invite = adminApi(
             flow, "POST", "/api/invites",
-            """{"name":"Probe $flow","phone":"+15555550100","roleIds":["$role"],"hubId":"$hub"}""",
+            """{"name":"Probe $flow","phone":"+15555550100","roleIds":["$role"],"hubId":"$hub","anchor":$anchor}""",
         )
         val code = json.parseToJsonElement(invite).jsonObject["invite"]!!.jsonObject["code"]!!.jsonPrimitive.content
         launch()
@@ -729,11 +737,21 @@ class M1CapabilityProbe {
         check(has("dashboard-title")) { fail(flow, "invite redemption failed: ${textOf("invite-redeem-error")}") }
         val pubkey = checkNotNull(crypto().signingPubkeyHex) { fail(flow, "no signing pubkey after enrollment") }
         probe(flow, "invite redeemed in the UI; the app is on the dashboard")
-        // Redemption is what grants the hub membership (#1474). The probe used to add the member
-        // itself straight afterwards, which made a redemption that granted nothing look fine.
+        // Redemption makes the user a PENDING member of the invite's hub, holding nothing
+        // (#3133): no server and no invite can make anyone a member by itself. An admin's
+        // device signs them in. The probe plays that admin, exactly as the admin job does —
+        // it admits only what the invite recorded, so a redemption that recorded nothing
+        // still fails here, and checks the server then lists the role.
+        val before = serverHubRoles(flow, pubkey, hub)
+        probe(flow, "server hub roles after redemption, before an admin signs: $before")
+        check(before.isNullOrEmpty()) { fail(flow, "redeeming the invite granted $before by itself; it must leave the user pending") }
+        runCatching { SimulationClient.admitPendingMember(hub, pubkey) }.onFailure {
+            fail(flow, "the redeemed user is not pending in the hub: ${it.message}")
+            throw it
+        }
         val roles = serverHubRoles(flow, pubkey, hub)
-        probe(flow, "server hub roles after redemption: $roles")
-        check(roles?.contains(role) == true) { fail(flow, "redeeming the invite did not make the user a $role member of the hub; server says $roles") }
+        probe(flow, "server hub roles after the admin signed them in: $roles")
+        check(roles?.contains(role) == true) { fail(flow, "the admin's role_grant did not make the user a $role member of the hub; server says $roles") }
         return pubkey to hub
     }
 
@@ -945,15 +963,26 @@ class M1CapabilityProbe {
                     it.jsonObject["authorPubkey"]?.jsonPrimitive?.contentOrNull == pubkey
             }
 
+    /**
+     * Found a hub as the test admin's device does — a signed genesis on `POST /api/hubs`
+     * and the hub's bundle policies (#2963, #3133) — through the harness's one signer,
+     * [SimulationClient.createTestHub].
+     */
     private fun createHub(name: String): String {
         ensureAdminReady("setup")
-        val body = backdoor("setup", "test-create-hub", """{"name":"$name-${System.currentTimeMillis()}"}""")
-        return json.parseToJsonElement(body).jsonObject["id"]!!.jsonPrimitive.content
+        val id = SimulationClient.createTestHub("$name-${System.currentTimeMillis()}").id
+        probe("setup", "founded hub $id as the test admin")
+        return id
     }
 
-    /** A hub admin adds the user to a hub — `POST /api/hubs/:id/members`, as the desktop admin UI does. */
+    /**
+     * A hub admin adds the user to a hub: a `role_grant` of [role] the admin's device signs
+     * on the hub's chain, as the desktop and mobile admin UIs do (#3133). There is no
+     * unsigned member write.
+     */
     private fun addHubMember(flow: String, pubkey: String, hubId: String) {
-        adminApi(flow, "POST", "/api/hubs/$hubId/members", """{"pubkey":"$pubkey","roleIds":["$role"]}""")
+        SimulationClient.addHubMember(pubkey, hubId, listOf(role))
+        probe(flow, "the admin signed ${pubkey.take(8)} into $hubId as $role")
     }
 
     /**

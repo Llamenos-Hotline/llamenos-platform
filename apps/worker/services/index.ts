@@ -20,6 +20,7 @@ import { ContactsService } from './contacts'
 import { CasesService } from './cases'
 import { TaskScheduler, type TaskSchedulerServiceDeps } from './scheduler'
 import { CryptoKeysService } from './crypto-keys'
+import { HubChainService } from './hub-chain'
 import { FirehoseService } from './firehose'
 import { FirehoseAgentService } from './firehose-agent'
 import { SignalContactsService } from './signal-contacts'
@@ -50,6 +51,7 @@ import { IvrSpeechService } from './ivr-speech'
 import { IncidentService } from './incidents'
 import { parseSignalQueueRetentionDays } from '../messaging/signal/queue'
 import { webhookOrigin } from '../lib/provider-webhook-urls'
+import { devFixtureSetHubRoles } from '../lib/dev-hub-roles'
 
 export interface Services extends SettingsDomainServices {
   identity: IdentityService
@@ -66,6 +68,13 @@ export interface Services extends SettingsDomainServices {
   scheduler: TaskScheduler
   /** Phase 6: sigchain, PUK envelope, and MLS message operations */
   cryptoKeys: CryptoKeysService
+  /** Hub authority chain storage, validated append and read (#2963) */
+  hubChain: HubChainService
+  /**
+   * TEST FIXTURES for the `/api/test-*` surface and the sample seeder only
+   * (lib/dev-hub-roles.ts): no production route reaches them (#3133, #3139).
+   */
+  devFixtures: { setHubRoles(data: { pubkey: string; hubId: string; roleIds: string[] }): Promise<void> }
   firehose: FirehoseService
   firehoseAgent?: FirehoseAgentService
   signalContacts: SignalContactsService
@@ -190,6 +199,8 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
       parseSignalQueueRetentionDays(opts?.env?.SIGNAL_QUEUE_RETENTION_DAYS),
     ),
     cryptoKeys: new CryptoKeysService(db),
+    hubChain: new HubChainService(db),
+    devFixtures: { setHubRoles: data => devFixtureSetHubRoles(db, data) },
     firehose,
     signalContacts,
     signalIdentity: new SignalIdentityService(db),

@@ -108,9 +108,13 @@ When('I copy the new invite link', async ({ page }) => {
 Then("the clipboard should hold the invite link on the configured server's address", async ({ page, backendRequest, adminWorld }) => {
   const volName = adminWorld.inviteVolunteerName
   expect(volName, 'the invite step must record the volunteer name').toBeTruthy()
-  const { data } = await apiGet<{ invites: Array<{ code: string; name: string }> }>(backendRequest, '/invites')
+  const { data } = await apiGet<{ invites: Array<{ code: string; name: string; anchor?: { hub: string; seq: number; hash: string } | null }> }>(backendRequest, '/invites')
   const invite = data.invites.find(i => i.name === volName)
   expect(invite, `no pending invite named ${volName}`).toBeTruthy()
+  // The link carries the inviting device's verified chain head (#3133): the redeemer
+  // verifies the hub's chain against it, so an unanchored link would not do.
+  const anchor = invite!.anchor
+  expect(anchor, 'the invite records the inviter\'s chain anchor').toBeTruthy()
   const server = await page.evaluate(() =>
     (window as unknown as { __TEST_API_CONFIG: { getApiBase: () => string } }).__TEST_API_CONFIG.getApiBase(),
   )
@@ -118,7 +122,7 @@ Then("the clipboard should hold the invite link on the configured server's addre
   // packaged build's does (tauri://localhost) — so a link built from the webview
   // origin (#1128) cannot pass.
   expect(new URL(server).origin).not.toBe(new URL(page.url()).origin)
-  const expected = `${new URL(server).origin}/onboarding?code=${invite!.code}`
+  const expected = `${new URL(server).origin}/onboarding?code=${invite!.code}&anchor=${anchor!.hub}.${anchor!.seq}.${anchor!.hash}`
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: Timeouts.ELEMENT })
     .toBe(expected)
   await expect(page.getByTestId('invite-link-code')).toHaveText(expected)
@@ -262,7 +266,7 @@ When('the volunteer logs in and navigates to {string}', async ({ page, rolesWorl
  * `PATCH /users/:pubkey` writes the *global* roles, so granting `role-reporter`
  * that way left the account with `hubRoles: []`-worth of reporter authority and
  * `POST /api/hubs/:hubId/reports` answered 403. The hub assignment is the one
- * that counts, and `POST /hubs/:hubId/members` is how it is written — the same
+ * that counts, and a signed role_grant on the hub chain is how it is written (#3133) — the same
  * correction roles-extended-steps.ts already carries for volunteers.
  *
  * `role-volunteer` is kept alongside `role-reporter` because the reporter still
@@ -280,7 +284,7 @@ async function grantReporterRole(
   const pubkey = seedHexToPubkey(deviceKey)
   await updateUserViaApi(request, pubkey, { roles: ['role-reporter'] })
   await addHubMemberViaApi(request, hubId, pubkey, ['role-volunteer', 'role-reporter'])
-  // addHubMemberViaApi only warns on a non-2xx, so read the grant back: without it
+  // addHubMemberViaApi throws if the chain refuses; read the grant back too: without it
   // a failed membership write would surface much later as an unexplained 403.
   const user = await getUserViaApi(request, pubkey)
   const hubRoles = (user.hubRoles ?? []) as Array<{ hubId: string; roleIds: string[] }>

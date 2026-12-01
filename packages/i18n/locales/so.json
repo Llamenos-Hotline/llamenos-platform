@@ -4824,6 +4824,20 @@
     "signalAlert": "Digniinta khadka — {{category}}: {{state}}. Fur app-ka si aad u aragto faahfaahinta.",
     "title": "Dhacdooyinka socda"
   },
+  "hubChain": {
+    "alert": {
+      "forkTitle": "Diiwaanka awoodda xaruntan wuu kala qaybsamay",
+      "refusedTitle": "Diiwaanka awoodda xaruntan waxaa ku jira isbeddel aan cidna oggolaan",
+      "sealingStopped": "Wax cusub laguma sir-dhigi doono xaruntan ilaa maamule xalliyo. Server-ku waxa laga yaabaa inuu ku tusayo taariikh ka duwan tan xubnaha kale.",
+      "staleSigner": "Isbeddel dhowaan ka dhacay xaruntan waxaa saxeexay qalab uu milkiiluhu ka saaray ({{count}}).",
+      "uncheckedTitle": "Lama hubin karin diiwaanka awoodda xaruntan",
+      "uncheckedBody": "Wax cusub laguma sir-qarin doono xaruntan ilaa hubintu ay guulaysato. Dib ayaa loo isku dayayaa…"
+    },
+    "pending": {
+      "title": "Waxaa la sugayaa in maamule xaqiijiyo gelitaankaaga",
+      "body": "Waxaad ku biirtay {{hub}}. Qalabka maamule ayaa xaqiijin doona gelitaankaaga; ilaa markaas waxba kuma arki kartid kumana samayn kartid xaruntan."
+    }
+  },
   "_same_as_en": [
     "userProfile.channelTelegram"
   ],

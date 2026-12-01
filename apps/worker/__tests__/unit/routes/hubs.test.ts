@@ -1,12 +1,11 @@
+import { VALID_HUB_FOUNDING } from '../../helpers/hub-genesis'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Hono } from 'hono'
 import type { AppEnv } from '@worker/types'
 import hubRoutes from '@worker/routes/hubs'
 import { HubNotFoundError, ServiceError } from '@worker/services/service-error'
 import { SealedRecordingDeleteError } from '@worker/services/call-recordings'
-import { DEFAULT_ROLES } from '@shared/permissions'
 
-const VOLUNTEER_PERMISSIONS = DEFAULT_ROLES.find(r => r.id === 'role-volunteer')!.permissions
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -250,7 +249,7 @@ describe('hubs routes', () => {
       const res = await app.request('/hubs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Hub', slug: 'new-hub' }),
+        body: JSON.stringify({ ...VALID_HUB_FOUNDING, name: 'New Hub', slug: 'new-hub' }),
       })
 
       expect(res.status).toBe(201)
@@ -272,12 +271,12 @@ describe('hubs routes', () => {
         body: JSON.stringify(body),
       })
 
-      const plain = await post({ name: 'Plain Hub' })
+      const plain = await post({ ...VALID_HUB_FOUNDING, name: 'Plain Hub' })
       expect(plain.status).toBe(201)
       expect((await plain.json()).hub.timezone).toBe('UTC')
       expect(createHubSpy.mock.calls[0][0].timezone).toBe('UTC')
 
-      const berlin = await post({ name: 'Berlin Hub', timezone: 'Europe/Berlin' })
+      const berlin = await post({ ...VALID_HUB_FOUNDING, name: 'Berlin Hub', timezone: 'Europe/Berlin' })
       expect(berlin.status).toBe(201)
       expect((await berlin.json()).hub.timezone).toBe('Europe/Berlin')
       expect(createHubSpy.mock.calls[1][0].timezone).toBe('Europe/Berlin')
@@ -293,7 +292,7 @@ describe('hubs routes', () => {
       const res = await app.request('/hubs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'My Test Hub' }),
+        body: JSON.stringify({ ...VALID_HUB_FOUNDING, name: 'My Test Hub' }),
       })
 
       expect(res.status).toBe(201)
@@ -311,7 +310,7 @@ describe('hubs routes', () => {
       const res = await app.request('/hubs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: '   ' }),
+        body: JSON.stringify({ ...VALID_HUB_FOUNDING, name: '   ' }),
       })
 
       expect(res.status).toBe(400)
@@ -329,7 +328,7 @@ describe('hubs routes', () => {
       const res = await app.request('/hubs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Hub' }),
+        body: JSON.stringify({ ...VALID_HUB_FOUNDING, name: 'New Hub' }),
       })
       expect(res.status).toBe(403)
     })
@@ -345,15 +344,14 @@ describe('hubs routes', () => {
       await app.request('/hubs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Hub' }),
+        body: JSON.stringify({ ...VALID_HUB_FOUNDING, name: 'New Hub' }),
       })
 
       expect(createHubSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ name: 'New Hub' }),
-        // No role named: the service resolves the founder's role by permission
-        // (#2233). A route that named an id here would break the moment a hub
-        // renamed or re-permissioned its admin role.
-        { pubkey: 'a'.repeat(64) },
+        expect.objectContaining({ name: 'New Hub', id: VALID_HUB_FOUNDING.id }),
+        // No role named: the founder's roles are the bundles of their signed
+        // genesis, which the service validates and stores (#2963).
+        { pubkey: 'a'.repeat(64), genesis: VALID_HUB_FOUNDING.genesis },
       )
       // No second, separately-failable step that could leave the hub adminless
       expect(setHubRoleSpy).not.toHaveBeenCalled()
@@ -369,7 +367,7 @@ describe('hubs routes', () => {
       const res = await app.request('/hubs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Hub' }),
+        body: JSON.stringify({ ...VALID_HUB_FOUNDING, name: 'New Hub' }),
       })
 
       expect(res.status).toBe(404)
@@ -388,7 +386,7 @@ describe('hubs routes', () => {
       const res = await app.request('/hubs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Existing Hub' }),
+        body: JSON.stringify({ ...VALID_HUB_FOUNDING, name: 'Existing Hub' }),
       })
 
       expect(res.status).toBe(500)
@@ -552,249 +550,113 @@ describe('hubs routes', () => {
   })
 
   // -------------------------------------------------------------------------
-  // POST /hubs/:hubId/members — Add member
+  // Membership is signed (#3133): no unsigned member write exists
   // -------------------------------------------------------------------------
 
-  describe('POST /hubs/:hubId/members', () => {
-    it('adds a member to hub', async () => {
-      const setHubRoleSpy = vi.fn().mockResolvedValue({ ok: true })
-      const { app, auditLogSpy } = createTestApp({
-        // The caller holds every permission of the role they grant
-        permissions: ['hubs:manage-members', ...VOLUNTEER_PERMISSIONS],
-        hubId: 'hub-1',
-        serviceMock: {
-          identity: { setHubRole: setHubRoleSpy },
-          settings: {},
-        },
-      })
-
-      const res = await app.request('/hubs/hub-1/members', {
+  describe('membership routes', () => {
+    it('has no unsigned member write: POST and DELETE /hubs/:hubId/members are gone', async () => {
+      const { app } = createTestApp({ permissions: ['*'], hubId: 'hub-1' })
+      const add = await app.request('/hubs/hub-1/members', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pubkey: 'b'.repeat(64), roleIds: ['role-volunteer'] }),
       })
+      expect(add.status).toBe(404)
+      const remove = await app.request(`/hubs/hub-1/members/${'b'.repeat(64)}`, { method: 'DELETE' })
+      expect(remove.status).toBe(404)
+    })
+  })
 
+  describe('GET /hubs/:hubId/pending-members', () => {
+    it('lists the pending members for a caller who manages members', async () => {
+      const members = [{ pubkey: 'b'.repeat(64), bundles: ['role-volunteer'], invitedBy: 'a'.repeat(64), createdAt: new Date().toISOString() }]
+      const pendingMembers = vi.fn().mockResolvedValue(members)
+      const { app } = createTestApp({ permissions: ['hubs:manage-members'], hubId: 'hub-1', serviceMock: { hubChain: { pendingMembers } } })
+      const res = await app.request('/hubs/hub-1/pending-members')
       expect(res.status).toBe(200)
-      expect(setHubRoleSpy).toHaveBeenCalledWith({
-        pubkey: 'b'.repeat(64),
-        hubId: 'hub-1',
-        roleIds: ['role-volunteer'],
-      })
+      expect(await res.json()).toEqual({ members })
+      expect(pendingMembers).toHaveBeenCalledWith('hub-1')
+    })
+
+    it('refuses (403) a member who does not manage members', async () => {
+      const pendingMembers = vi.fn()
+      const { app } = createTestApp({ permissions: ['calls:answer'], hubId: 'hub-1', serviceMock: { hubChain: { pendingMembers } } })
+      const res = await app.request('/hubs/hub-1/pending-members')
+      expect(res.status).toBe(403)
+      expect(pendingMembers).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('DELETE /hubs/:hubId/pending-members/:pubkey', () => {
+    it('rejects a pending member for a caller who manages members, and audits it', async () => {
+      const rejectPending = vi.fn().mockResolvedValue(true)
+      const { app, auditLogSpy } = createTestApp({ permissions: ['hubs:manage-members'], hubId: 'hub-1', serviceMock: { hubChain: { rejectPending } } })
+      const res = await app.request(`/hubs/hub-1/pending-members/${'b'.repeat(64)}`, { method: 'DELETE' })
+      expect(res.status).toBe(200)
+      expect(rejectPending).toHaveBeenCalledWith('hub-1', 'b'.repeat(64))
       expect(auditLogSpy).toHaveBeenCalledOnce()
     })
 
-    it('answers 409 when the change would demote the last admin of the hub (#2126)', async () => {
-      const setHubRoleSpy = vi.fn().mockRejectedValue(new ServiceError(409, 'Cannot change this member\'s role: this would leave hub hub-1 with no admin.'))
-      const { app, auditLogSpy } = createTestApp({
-        permissions: ['hubs:manage-members', ...VOLUNTEER_PERMISSIONS],
-        hubId: 'hub-1',
-        serviceMock: { identity: { setHubRole: setHubRoleSpy }, settings: {} },
-      })
-
-      const res = await app.request('/hubs/hub-1/members', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pubkey: 'b'.repeat(64), roleIds: ['role-volunteer'] }),
-      })
-
-      expect(res.status).toBe(409)
-      expect((await res.json()).error).toContain('no admin')
-      expect(auditLogSpy).not.toHaveBeenCalled()
+    it('answers 404 for someone who is not pending there', async () => {
+      const { app } = createTestApp({ permissions: ['hubs:manage-members'], hubId: 'hub-1', serviceMock: { hubChain: { rejectPending: vi.fn().mockResolvedValue(false) } } })
+      expect((await app.request(`/hubs/hub-1/pending-members/${'b'.repeat(64)}`, { method: 'DELETE' })).status).toBe(404)
     })
 
-    // #1700: the target pubkey not being a registered user used to surface as
-    // an unlogged 500. It is a well-formed, authorised request about a user
-    // that does not exist — a 404, and the audit log stays silent.
-    it('answers 404 when the target pubkey is not a registered user (#1700)', async () => {
-      const setHubRoleSpy = vi.fn().mockRejectedValue(new ServiceError(404, 'User not found'))
-      const { app, auditLogSpy } = createTestApp({
-        permissions: ['hubs:manage-members', ...VOLUNTEER_PERMISSIONS],
-        hubId: 'hub-1',
-        serviceMock: { identity: { setHubRole: setHubRoleSpy }, settings: {} },
-      })
-
-      const res = await app.request('/hubs/hub-1/members', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pubkey: 'b'.repeat(64), roleIds: ['role-volunteer'] }),
-      })
-
-      expect(res.status).toBe(404)
-      expect((await res.json()).error).toBe('User not found')
-      expect(auditLogSpy).not.toHaveBeenCalled()
-    })
-
-    it('answers 500 for an unexpected store failure', async () => {
-      const setHubRoleSpy = vi.fn().mockRejectedValue(new Error('connection reset'))
-      const { app } = createTestApp({
-        permissions: ['hubs:manage-members', ...VOLUNTEER_PERMISSIONS],
-        hubId: 'hub-1',
-        serviceMock: { identity: { setHubRole: setHubRoleSpy }, settings: {} },
-      })
-
-      const res = await app.request('/hubs/hub-1/members', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pubkey: 'b'.repeat(64), roleIds: ['role-volunteer'] }),
-      })
-
-      expect(res.status).toBe(500)
-      // The client gets a generic message — never the store's internals
-      expect((await res.json()).error).toBe('Failed to add member')
-    })
-
-    it('returns 403 without hubs:manage-members permission', async () => {
-      const { app } = createTestApp({ permissions: ['hubs:read'] })
-      const res = await app.request('/hubs/hub-1/members', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pubkey: 'b'.repeat(64), roleIds: ['role-volunteer'] }),
-      })
-      expect(res.status).toBe(403)
+    it('refuses (403) a member who does not manage members', async () => {
+      const rejectPending = vi.fn()
+      const { app } = createTestApp({ permissions: ['calls:answer'], hubId: 'hub-1', serviceMock: { hubChain: { rejectPending } } })
+      expect((await app.request(`/hubs/hub-1/pending-members/${'b'.repeat(64)}`, { method: 'DELETE' })).status).toBe(403)
+      expect(rejectPending).not.toHaveBeenCalled()
     })
   })
 
-  describe('POST /hubs/:hubId/members — hub isolation (#1037)', () => {
-    it('refuses a hub admin granting a role broader than their own', async () => {
-      const setHubRoleSpy = vi.fn()
-      const { app } = createTestApp({
-        permissions: ['hubs:manage-members', ...VOLUNTEER_PERMISSIONS],
-        serviceMock: { identity: { setHubRole: setHubRoleSpy } },
-      })
-      const res = await app.request('/hubs/hub-1/members', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pubkey: 'b'.repeat(64), roleIds: ['role-super-admin'] }),
-      })
-      expect(res.status).toBe(403)
-      expect(setHubRoleSpy).not.toHaveBeenCalled()
-    })
-
-    it('refuses a global hub-admin who is not a member of the hub', async () => {
-      const setHubRoleSpy = vi.fn()
-      const { app } = createTestApp({
-        permissions: ['hubs:read'],
-        globalRoles: ['role-hub-admin'],
-        userHubRoles: [{ hubId: 'hub-2', roleIds: ['role-volunteer'] }],
-        serviceMock: { identity: { setHubRole: setHubRoleSpy } },
-      })
-      const res = await app.request('/hubs/hub-1/members', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pubkey: 'a'.repeat(64), roleIds: ['role-volunteer'] }),
-      })
-      expect(res.status).toBe(403)
-      expect(setHubRoleSpy).not.toHaveBeenCalled()
-    })
-  })
-
-  // -------------------------------------------------------------------------
-  // DELETE /hubs/:hubId/members/:pubkey — Remove member
-  // -------------------------------------------------------------------------
-
-  describe('DELETE /hubs/:hubId/members/:pubkey', () => {
-    it('removes a member from hub', async () => {
-      const removeHubRoleSpy = vi.fn().mockResolvedValue(undefined)
-      const { app, auditLogSpy } = createTestApp({
-        permissions: ['hubs:manage-members'],
-        serviceMock: {
-          identity: { removeHubRole: removeHubRoleSpy },
-          settings: {},
-        },
-      })
-
-      const res = await app.request('/hubs/hub-1/members/member-pubkey', {
-        method: 'DELETE',
-      })
-
+  describe('GET /hubs/pending and /hubs/pending/:hubId/chain', () => {
+    it('lists the hubs the caller waits in', async () => {
+      const pending = [{ hubId: 'hub-1', hubName: 'Hub', bundles: ['role-volunteer'], anchor: { hub: 'hub-1', seq: 2, hash: 'c'.repeat(64) }, createdAt: new Date().toISOString() }]
+      const pendingHubsOf = vi.fn().mockResolvedValue(pending)
+      const { app } = createTestApp({ permissions: [], pubkey: 'd'.repeat(64), userHubRoles: [], serviceMock: { hubChain: { pendingHubsOf } } })
+      const res = await app.request('/hubs/pending')
       expect(res.status).toBe(200)
-      expect(removeHubRoleSpy).toHaveBeenCalledWith({ pubkey: 'member-pubkey', hubId: 'hub-1' })
-      expect(auditLogSpy).toHaveBeenCalledOnce()
+      expect(await res.json()).toEqual({ pending })
+      expect(pendingHubsOf).toHaveBeenCalledWith('d'.repeat(64))
     })
 
-    it('answers 409 and does nothing else when the member is the last admin of the hub (#2126)', async () => {
-      const removeHubRoleSpy = vi.fn().mockRejectedValue(new ServiceError(409, 'Cannot remove this member from the hub: this would leave hub hub-1 with no admin.'))
-      const { app, auditLogSpy } = createTestApp({
-        permissions: ['hubs:manage-members'],
-        serviceMock: { identity: { removeHubRole: removeHubRoleSpy }, settings: {} },
+    it('serves the chain to a pending member of the hub', async () => {
+      const page = { links: [], head: null, hasMore: false }
+      const read = vi.fn().mockResolvedValue(page)
+      const { app } = createTestApp({
+        permissions: [], userHubRoles: [],
+        serviceMock: { hubChain: { isPending: vi.fn().mockResolvedValue(true), read } },
       })
-
-      const res = await app.request('/hubs/hub-1/members/member-pubkey', { method: 'DELETE' })
-
-      expect(res.status).toBe(409)
-      expect((await res.json()).error).toContain('no admin')
-      expect(auditLogSpy).not.toHaveBeenCalled()
+      const res = await app.request('/hubs/pending/hub-1/chain?from=1')
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ hubId: 'hub-1', ...page })
     })
 
-    // #1700: removing a pubkey that is not a registered user used to surface
-    // as an unlogged 500 — removeHubRole throws ServiceError(404).
-    it('answers 404 when the target pubkey is not a registered user (#1700)', async () => {
-      const removeHubRoleSpy = vi.fn().mockRejectedValue(new ServiceError(404, 'User not found'))
-      const { app, auditLogSpy } = createTestApp({
-        permissions: ['hubs:manage-members'],
-        serviceMock: { identity: { removeHubRole: removeHubRoleSpy }, settings: {} },
+    it('serves nothing (404) to a caller who is not pending in that hub', async () => {
+      const read = vi.fn()
+      const { app } = createTestApp({
+        permissions: [], userHubRoles: [],
+        serviceMock: { hubChain: { isPending: vi.fn().mockResolvedValue(false), read } },
       })
-
-      const res = await app.request('/hubs/hub-1/members/member-pubkey', { method: 'DELETE' })
-
+      const res = await app.request('/hubs/pending/hub-1/chain')
       expect(res.status).toBe(404)
-      expect((await res.json()).error).toBe('User not found')
-      expect(auditLogSpy).not.toHaveBeenCalled()
-    })
-
-    // Removal must revoke, not merely stop renewing: the role-loss hook runs
-    // on the member whose last hub role just went (#1540).
-    it('revokes the SIP identity of a member left with no hub role', async () => {
-      const getTelephonyProviderSpy = vi.fn().mockResolvedValue(null)
-      const getUserInternalSpy = vi.fn().mockResolvedValue({ pubkey: 'member-pubkey', roles: [], hubRoles: [] })
-      const { app } = createTestApp({
-        permissions: ['hubs:manage-members'],
-        serviceMock: {
-          identity: {
-            removeHubRole: vi.fn().mockResolvedValue(undefined),
-            getUserInternal: getUserInternalSpy,
-          },
-          providerConfig: { getTelephonyProvider: getTelephonyProviderSpy },
-        },
-      })
-
-      expect((await app.request('/hubs/hub-1/members/member-pubkey', { method: 'DELETE' })).status).toBe(200)
-      expect(getUserInternalSpy).toHaveBeenCalledWith('member-pubkey')
-      expect(getTelephonyProviderSpy).toHaveBeenCalled()
-    })
-
-    it('leaves the SIP identity of a member who still belongs elsewhere', async () => {
-      const getTelephonyProviderSpy = vi.fn().mockResolvedValue(null)
-      const { app } = createTestApp({
-        permissions: ['hubs:manage-members'],
-        serviceMock: {
-          identity: {
-            removeHubRole: vi.fn().mockResolvedValue(undefined),
-            getUserInternal: vi.fn().mockResolvedValue({
-              pubkey: 'member-pubkey',
-              roles: [],
-              hubRoles: [{ hubId: 'hub-2', roleIds: ['role-test'] }],
-            }),
-          },
-          providerConfig: { getTelephonyProvider: getTelephonyProviderSpy },
-        },
-      })
-
-      expect((await app.request('/hubs/hub-1/members/member-pubkey', { method: 'DELETE' })).status).toBe(200)
-      expect(getTelephonyProviderSpy).not.toHaveBeenCalled()
-    })
-
-    it('returns 403 without hubs:manage-members permission', async () => {
-      const { app } = createTestApp({ permissions: ['hubs:read'] })
-      const res = await app.request('/hubs/hub-1/members/member-pubkey', {
-        method: 'DELETE',
-      })
-      expect(res.status).toBe(403)
+      expect(read).not.toHaveBeenCalled()
     })
   })
 
-  // -------------------------------------------------------------------------
-  // DELETE /hubs/:hubId — Delete hub
+  describe('GET /hubs/:hubId/bundles', () => {
+    it('names each hub-grantable bundle with its concrete permissions, never one with instance authority', async () => {
+      const { app } = createTestApp({ permissions: ['calls:answer'], hubId: 'hub-1' })
+      const res = await app.request('/hubs/hub-1/bundles')
+      expect(res.status).toBe(200)
+      const { bundles } = await res.json() as { bundles: Array<{ bundle: string; permissions: string[] }> }
+      expect(bundles.map(b => b.bundle)).toContain('role-volunteer')
+      expect(bundles.map(b => b.bundle)).not.toContain('role-super-admin')
+      for (const b of bundles) expect(b.permissions.some(p => p.includes('*'))).toBe(false)
+    })
+  })
+
   // -------------------------------------------------------------------------
 
   describe('DELETE /hubs/:hubId', () => {

@@ -4826,6 +4826,20 @@
     "signalAlert": "Alerta da linha — {{category}}: {{state}}. Abra o aplicativo para ver os detalhes.",
     "title": "Incidentes ativos"
   },
+  "hubChain": {
+    "alert": {
+      "forkTitle": "O registro de autoridade deste centro foi bifurcado",
+      "refusedTitle": "O registro de autoridade deste centro contém uma alteração que ninguém autorizou",
+      "sealingStopped": "Nada novo será criptografado neste centro até que um administrador resolva isso. O servidor pode estar mostrando a você um histórico diferente do de outros membros.",
+      "staleSigner": "Uma alteração recente neste centro foi assinada por um dispositivo que o proprietário já removeu ({{count}}).",
+      "uncheckedTitle": "Não foi possível verificar o registro de autoridade deste centro",
+      "uncheckedBody": "Nada novo será criptografado neste centro até que a verificação seja concluída. Tentando novamente…"
+    },
+    "pending": {
+      "title": "Aguardando um administrador confirmar seu acesso",
+      "body": "Você entrou em {{hub}}. O dispositivo de um administrador confirmará seu acesso; até lá, você não pode ver nem fazer nada neste hub."
+    }
+  },
   "_same_as_en": [
     "userProfile.channelTelegram"
   ],

@@ -122,7 +122,9 @@ fn sign_auth_token(
 }
 
 /// Decode a 32-byte hex signing seed into a signing key.
-fn signing_key_from_hex(signing_key_hex: &str) -> Result<ed25519_dalek::SigningKey, CryptoError> {
+pub(crate) fn signing_key_from_hex(
+    signing_key_hex: &str,
+) -> Result<ed25519_dalek::SigningKey, CryptoError> {
     use zeroize::Zeroizing;
 
     let sk_bytes = Zeroizing::new(hex::decode(signing_key_hex).map_err(CryptoError::HexError)?);

@@ -14,6 +14,7 @@
 
 import { type APIRequestContext } from '@playwright/test'
 import { devSurfaceSecret, devSurfaceHeaders, harnessClientHeaders } from './dev-surface-secret'
+import { commitFounding, setHubMemberBundlesViaChain, signFounding } from './hub-chain-helpers'
 import { simulateCallForNote } from './simulation-helpers'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
@@ -257,8 +258,9 @@ export async function apiDelete<T = unknown>(
  * 404 for every /api/test-* outside a development server, so every suite built
  * on this helper — 15 files — could only ever run against a dev box. See #1423.
  *
- * `POST /api/hubs` also calls `setHubRole` for the creator, so the admin ends
- * up a member of the hub exactly as the dev route arranged via `adminPubkey`.
+ * `POST /api/hubs` makes the founder a member through the genesis they sign
+ * (#2963), so the admin ends up a member of the hub exactly as the dev route
+ * arranged via `adminPubkey`.
  */
 export async function createHubViaApi(
   request: APIRequestContext,
@@ -266,18 +268,36 @@ export async function createHubViaApi(
   /** IANA zone the hub's shift schedules are written in; the server's default (UTC) when omitted. */
   timezone?: string,
 ): Promise<string> {
-  const { status, data } = await apiPost<{ hub?: { id: string } }>(request, '/hubs', {
+  const { status, data } = await foundHubViaApi<{ hub?: { id: string } }>(request, {
     name,
     ...(timezone ? { timezone } : {}),
   })
   if (status !== 201 && status !== 200) {
-    throw new Error(`Failed to create hub "${name}": POST /api/hubs returned ${status}`)
+    throw new Error(`Failed to create hub "${name}": POST /api/hubs returned ${status} ${JSON.stringify(data)}`)
   }
   const id = data?.hub?.id
   if (!id) {
     throw new Error(`POST /api/hubs returned ${status} but no hub id: ${JSON.stringify(data)}`)
   }
   return id
+}
+
+/**
+ * Found a hub as a client does (#2963) and return the server's answer as-is:
+ * `seedHex`'s device signs the genesis, `POST /hubs` creates the hub with it,
+ * and — only if it was created — the founder commits each founder bundle's
+ * policy. For a step that asserts on the response (status, slug, a refusal);
+ * {@link createHubViaApi} when only the id matters.
+ */
+export async function foundHubViaApi<T = { hub?: { id: string } }>(
+  request: APIRequestContext,
+  body: Record<string, unknown>,
+  seedHex: string = ADMIN_SEED,
+): Promise<{ status: number; data: T }> {
+  const founding = await signFounding(request, seedHex)
+  const res = await apiPost<T>(request, '/hubs', { id: founding.id, genesis: founding.genesis, ...body }, seedHex)
+  if (res.status === 201 || res.status === 200) await commitFounding(request, founding)
+  return res
 }
 
 /**
@@ -303,8 +323,9 @@ export async function createOwnHubViaApi(
 }
 
 /**
- * Add a user to a hub with the specified role IDs.
- * Used to ensure test volunteers are members of the worker-scoped hub.
+ * Make a user a member of a hub holding exactly `roleIds` — as the admin's
+ * device does it (#3133): signed role links on the hub's chain, signed by the
+ * test admin. There is no unsigned member route.
  */
 export async function addHubMemberViaApi(
   request: APIRequestContext,
@@ -312,11 +333,7 @@ export async function addHubMemberViaApi(
   pubkey: string,
   roleIds: string[] = ['role-volunteer'],
 ): Promise<void> {
-  const { status } = await apiPost(request, `/hubs/${hubId}/members`, { pubkey, roleIds })
-  if (status !== 200 && status !== 201 && status !== 204 && status !== 409) {
-    // 409 = already a member, which is fine
-    console.warn(`Failed to add hub member (hub=${hubId}, pubkey=${pubkey}): ${status}`)
-  }
+  await setHubMemberBundlesViaChain(request, hubId, ADMIN_SEED, pubkey, roleIds)
 }
 
 export async function deleteHubViaApi(
@@ -439,10 +456,12 @@ export async function verifyHubMembership(
     // is 404 outside a development server, so trying it first made this path
     // fail on a deployment for a reason that had nothing to do with hub
     // membership (#1423).
-    const { status: addStatus } = await apiPost(request, `/hubs/${hubId}/members`, {
-      pubkey: seedHexToPubkey(ADMIN_SEED),
-      roleIds: ['role-super-admin'],
-    })
+    // A hub role is a signed link on the hub's chain (#3133).
+    const addStatus = await setHubMemberBundlesViaChain(request, hubId, ADMIN_SEED, seedHexToPubkey(ADMIN_SEED), ['role-hub-admin'])
+      .then(() => 201, (err: unknown) => {
+        console.warn(`[verifyHubMembership] signing the admin into ${hubId} failed: ${err instanceof Error ? err.message : String(err)}`)
+        return 0
+      })
     // Declared out here, not inside the branch: the final diagnostic below
     // reports it too, and it stays `null` when the real route succeeded —
     // which is itself the useful signal that no fallback was needed.
@@ -499,12 +518,17 @@ export async function verifyHubMembership(
 
 // ── Unique Test Data Generators ───────────────────────────────────
 
-// Incrementing counter ensures uniqueness within a single worker process,
-// preventing collisions when multiple phones are generated in tight loops.
+// Unique across the whole run, not just this process: the counter is
+// per-process, so it is prefixed with the Playwright worker's index. Without
+// the prefix every worker produced +12120000001 first, and a scenario asserting
+// that a phone number is ABSENT from a response matched another worker's user
+// who happened to be listed there (a super-admin reaches every hub's list).
 let _phoneSeq = 0
+const PHONE_WORKER = String(Number(process.env.TEST_WORKER_INDEX ?? 0) % 100).padStart(2, '0')
 export function uniquePhone(): string {
   const seq = ++_phoneSeq
-  return `+1212${String(seq).padStart(7, '0')}`
+  if (seq > 99_999) throw new Error('uniquePhone: this worker exhausted its 100000 numbers')
+  return `+1212${PHONE_WORKER}${String(seq).padStart(5, '0')}`
 }
 
 /**
@@ -617,9 +641,8 @@ export type CreateVolunteerResult = CreateUserResult
 /**
  * Create a user as the admin.
  *
- * With `hubId`, the user is created as a MEMBER of that hub (`POST /hubs/:hubId/users`):
- * `roleIds` become their role assignment in that hub (and, per the server's current
- * semantics, their global roles too). Without it, `roleIds` are GLOBAL roles only,
+ * With `hubId`, the user is created under that hub (`POST /hubs/:hubId/users`) and
+ * made a MEMBER holding `roleIds` there by signed role links on its chain (#3133). Without it, `roleIds` are GLOBAL roles only,
  * which carry no authority inside any hub unless one of them is super-admin (#1037) —
  * use `hubId` for any actor that acts in a hub.
  */
@@ -634,13 +657,16 @@ export async function createUserViaApi(
   const { seedHex, pubkey } = generateTestKeypair()
 
   const path = options?.hubId ? `/hubs/${options.hubId}/users` : '/users'
-  const { status, data } = await apiPost(request, path, {
-    name, phone, roleIds, pubkey,
+  // Under a hub the route creates the account only; the hub role is a signed
+  // role_grant on the hub's chain, which the admin's device appends (#3133).
+  const { status } = await apiPost(request, path, {
+    name, phone, roleIds: options?.hubId ? [] : roleIds, pubkey,
   })
 
   if (status !== 200 && status !== 201) {
     throw new Error(`Failed to create user: ${status}`)
   }
+  if (options?.hubId && roleIds.length > 0) await setHubMemberBundlesViaChain(request, options.hubId, ADMIN_SEED, pubkey, roleIds)
 
   return { pubkey, seedHex, nsec: seedHex, deviceKey: seedHex, name, phone }
 }

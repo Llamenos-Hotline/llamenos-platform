@@ -2,6 +2,12 @@ import { describe, it, expect, vi } from 'vitest'
 import { getTableName, type Table } from 'drizzle-orm'
 import { IdentityService } from '../../services/identity'
 import { ServiceError } from '../../services/service-error'
+import { cacheChainRolesOfRegistrant } from '../../services/hub-chain'
+
+// Deriving a registrant's cached hub roles from the verified chains (#3133) is
+// covered against real PostgreSQL in integration-bun/hub-chain-append.test.ts;
+// here it is the call createUser must make inside its transaction.
+vi.mock('../../services/hub-chain', () => ({ cacheChainRolesOfRegistrant: vi.fn().mockResolvedValue(undefined) }))
 
 // ---------------------------------------------------------------------------
 // DB row factory
@@ -201,6 +207,30 @@ describe('IdentityService — Admin Bootstrap', () => {
 // User CRUD
 // ---------------------------------------------------------------------------
 
+/**
+ * A db for createUser: the insert returns `returned`, the transaction runs on
+ * the db itself, and the re-read after the chain-derived cache write returns
+ * the inserted row.
+ */
+function createUserDb(returned: unknown[], insertValues = vi.fn()) {
+  const db: Record<string, unknown> = {
+    insert: vi.fn().mockReturnValue({
+      values: insertValues.mockReturnValue({
+        onConflictDoNothing: vi.fn().mockReturnValue({
+          returning: vi.fn().mockResolvedValue(returned),
+        }),
+      }),
+    }),
+    select: vi.fn().mockReturnValue({
+      from: vi.fn().mockReturnValue({
+        where: vi.fn().mockReturnValue({ limit: vi.fn().mockResolvedValue(returned) }),
+      }),
+    }),
+  }
+  db.transaction = vi.fn().mockImplementation(async (fn: (tx: unknown) => unknown) => fn(db))
+  return { db, insertValues }
+}
+
 describe('IdentityService — User CRUD', () => {
   describe('getUsers', () => {
     it('strips encryptedSecretKey from returned users', async () => {
@@ -293,18 +323,7 @@ describe('IdentityService — User CRUD', () => {
 
   describe('createUser', () => {
     it('creates a user with no role when none is given', async () => {
-      const insertValues = vi.fn()
-      const returnedRow = makeUserRow({ pubkey: 'new-pk' })
-
-      const db = {
-        insert: vi.fn().mockReturnValue({
-          values: insertValues.mockReturnValue({
-            onConflictDoNothing: vi.fn().mockReturnValue({
-              returning: vi.fn().mockResolvedValue([returnedRow]),
-            }),
-          }),
-        }),
-      }
+      const { db, insertValues } = createUserDb([makeUserRow({ pubkey: 'new-pk' })])
 
       const svc = new IdentityService(db as never)
       const { volunteer } = await svc.createUser({
@@ -315,24 +334,15 @@ describe('IdentityService — User CRUD', () => {
       })
 
       expect(volunteer.pubkey).toBe('new-pk')
+      // The account's hub roles come from the chains that already name it, in the insert's transaction.
+      expect(cacheChainRolesOfRegistrant).toHaveBeenCalledWith(db, 'new-pk')
       const vals = insertValues.mock.calls[0][0]
       // No role is implied (#2233): a default-role id is not the service's to pick.
       expect(vals.roles).toEqual([])
     })
 
     it('uses provided roleIds', async () => {
-      const insertValues = vi.fn()
-      const returnedRow = makeUserRow({ pubkey: 'new-pk', roles: ['role-admin'] })
-
-      const db = {
-        insert: vi.fn().mockReturnValue({
-          values: insertValues.mockReturnValue({
-            onConflictDoNothing: vi.fn().mockReturnValue({
-              returning: vi.fn().mockResolvedValue([returnedRow]),
-            }),
-          }),
-        }),
-      }
+      const { db, insertValues } = createUserDb([makeUserRow({ pubkey: 'new-pk', roles: ['role-admin'] })])
 
       const svc = new IdentityService(db as never)
       await svc.createUser({
@@ -352,15 +362,7 @@ describe('IdentityService — User CRUD', () => {
       // must resolve the unique-constraint conflict itself (onConflictDoNothing
       // returns no row) rather than let a raw Postgres error reach app.ts's
       // catch-all 500 handler.
-      const db = {
-        insert: vi.fn().mockReturnValue({
-          values: vi.fn().mockReturnValue({
-            onConflictDoNothing: vi.fn().mockReturnValue({
-              returning: vi.fn().mockResolvedValue([]),
-            }),
-          }),
-        }),
-      }
+      const { db } = createUserDb([])
 
       const svc = new IdentityService(db as never)
       await expect(svc.createUser({
@@ -424,16 +426,7 @@ describe('IdentityService — User CRUD', () => {
     })
 
     it('creates the configured platform admin as super-admin even without explicit roles', async () => {
-      const insertValues = vi.fn()
-      const db = {
-        insert: vi.fn().mockReturnValue({
-          values: insertValues.mockReturnValue({
-            onConflictDoNothing: vi.fn().mockReturnValue({
-              returning: vi.fn().mockResolvedValue([makeUserRow({ pubkey: 'admin-pk', roles: ['role-super-admin'] })]),
-            }),
-          }),
-        }),
-      }
+      const { db, insertValues } = createUserDb([makeUserRow({ pubkey: 'admin-pk', roles: ['role-super-admin'] })])
 
       const svc = new IdentityService(db as never, 'admin-pk')
       await svc.createUser({ pubkey: 'admin-pk', name: 'Admin', phone: '', encryptedSecretKey: '' })

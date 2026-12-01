@@ -9,15 +9,16 @@ import { expect } from '@playwright/test'
 import { Given, When, Then, Before, getState, setState } from './fixtures'
 import { getScenarioState } from './common.steps'
 import {
-  apiPost,
-  apiDelete,
   createVolunteerViaApi,
   createShiftViaApi,
   createBanViaApi,
   listAuditLogViaApi,
   verifyAuditChainViaApi,
   type ChainVerificationResult,
+  addHubMemberViaApi,
+  ADMIN_SEED,
 } from '../../api-helpers'
+import { setHubMemberBundlesViaChain } from '../../hub-chain-helpers'
 import { computeAuditEntryHash } from '../../integrity-helpers'
 import { TestDB } from '../../db-helpers'
 
@@ -78,7 +79,7 @@ Given(
         const vol = await createVolunteerViaApi(request, { name: `${detail} ${Date.now()}` })
         // Add to hub so the userAdded audit event is scoped to this hub
         if (hubId) {
-          await apiPost(request, `/hubs/${hubId}/members`, { pubkey: vol.pubkey, roleIds: ['role-volunteer'] })
+          await addHubMemberViaApi(request, hubId, vol.pubkey, ['role-volunteer'])
         }
         // Store pubkey for potential removal
         if (detail === 'BDD Audit Vol') {
@@ -89,10 +90,13 @@ Given(
       } else if (operation === 'create ban') {
         await createBanViaApi(request, { phone: detail, reason: 'audit test', hubId })
       } else if (operation === 'update volunteer') {
-        // Remove from hub to generate a hub-scoped userRemoved audit entry
+        // Remove from hub to generate a hub-scoped userRemoved audit entry. The
+        // removal is a signed role_revoke of every bundle they hold (#3133);
+        // the chain route audits the departure, and the helper throws on a
+        // refused link, so a lost removal fails here rather than going quiet.
         const latestEntryId = getAuditTestState(world).latestEntry?.id
         if (latestEntryId && hubId) {
-          await apiDelete(request, `/hubs/${hubId}/members/${latestEntryId}`)
+          await setHubMemberBundlesViaChain(request, hubId, ADMIN_SEED, latestEntryId, [])
         }
       }
     }

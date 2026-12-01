@@ -56,11 +56,12 @@
  * the read and the count, so the guard would count an admin whose role no
  * longer confers admin authority.
  */
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import type { Database } from '../db'
 import { users, roles as roleDefinitions, hubs } from '../db/schema'
-import { DEFAULT_ROLES, HUB_ADMIN_PERMISSIONS, roleUsableIn, rolesConferHubAdmin, rolesGrantAll, type RoleCatalog } from '@shared/permissions'
+import { DEFAULT_ROLES, HUB_ADMIN_PERMISSIONS, expandPermissions, isInstanceLevel, roleUsableIn, rolesConferHubAdmin, rolesGrantAll, type RoleCatalog } from '@shared/permissions'
 import { ServiceError } from '../services/service-error'
+import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 import { isRevokedSigningKey } from './revoked-signing-keys'
 
 // The permission minimum and the pure "do these roles confer admin" predicate
@@ -116,23 +117,23 @@ export function mergeHubRole(
   return merged
 }
 
+/** `hubRoles` with the assignment in `hubId` replaced by `roleIds` (added if absent); every other hub is untouched */
+export function replaceHubRole(hubRoles: readonly HubRoleAssignment[], hubId: string, roleIds: readonly string[]): HubRoleAssignment[] {
+  return hubRoles.some(hr => hr.hubId === hubId)
+    ? hubRoles.map(hr => (hr.hubId === hubId ? { ...hr, roleIds: [...roleIds] } : hr))
+    : [...hubRoles, { hubId, roleIds: [...roleIds] }]
+}
+
 // ---------------------------------------------------------------------------
 // Pure predicate
 // ---------------------------------------------------------------------------
 
-/**
- * A permission that carries instance-level authority: the `*` wildcard and
- * anything in the `system` domain that is not a read-only `system:view-*`
- * (including the `system:*` wildcard). Such a permission is never a hub
- * permission — see {@link hubFounderRoleIds}.
- */
-/**
- * A permission whose reach is the deployment, not a hub: `*` and every
- * `system:` permission except the read-only `system:view-*`.
- */
-export function isInstanceLevel(permission: string): boolean {
-  return permission === '*' || (permission.startsWith('system:') && !permission.startsWith('system:view-'))
-}
+// The instance-level predicate is shared with the clients, which compose a hub's
+// chain-granted permissions with the account's instance-level ones.
+export { isInstanceLevel }
+
+/** What a founder's role must grant: the admin minimum plus the chain's role management. */
+export const HUB_FOUNDER_PERMISSIONS: readonly string[] = [...HUB_ADMIN_PERMISSIONS, vocabulary.roleManagement]
 
 /**
  * The role a hub's founder is granted, chosen by permission rather than by id:
@@ -150,6 +151,15 @@ export function isInstanceLevel(permission: string): boolean {
  * Whatever is chosen therefore confers hub-level authority only. Empty when no
  * role qualifies.
  *
+ * The founder must also hold the hub chain's role-management permission
+ * (`roleManagement` in packages/protocol/hub-chain-permissions.json). The
+ * founder is the chain's only member, so a founder bundle without it leaves no
+ * one able to sign a role link: the chain refuses the founder's first
+ * `policy {kind: bundle}` link as `chain_last_admin`, and the hub is stranded
+ * at birth. The admin minimum alone does not imply it, so a small custom role
+ * granting exactly `settings:manage` + `notes:read-all` would otherwise win
+ * the selection and break every hub founded after it.
+ *
  * Default roles absent from `catalog` (the roles table mid-reset) resolve
  * through DEFAULT_ROLES, exactly as {@link rolesConferHubAdmin} resolves them.
  */
@@ -158,9 +168,40 @@ export function hubFounderRoleIds(catalog: RoleCatalog): string[] {
   // A hub-owned role belongs to the hub that made it, never to a new one (#2780).
   const candidates = [...catalog, ...DEFAULT_ROLES.filter(r => !known.has(r.id))]
     .filter(r => (r.hubId ?? null) === null)
-    .filter(r => !r.permissions.some(isInstanceLevel) && rolesConferHubAdmin([r.id], catalog))
+    .filter(r => !r.permissions.some(isInstanceLevel) && rolesGrantAll([r.id], HUB_FOUNDER_PERMISSIONS, catalog))
     .sort((a, b) => a.permissions.length - b.permissions.length || a.id.localeCompare(b.id))
   return candidates.length > 0 ? [candidates[0].id] : []
+}
+
+/**
+ * The subset of `roleIds` a hub's authority chain may place in `hub_roles` for
+ * `hubId` (#2963): roles the catalog (or the default set) defines, usable in
+ * this hub, and carrying no instance-level permission ({@link isInstanceLevel}).
+ * Chain bundles are opaque ids a hub admin chooses; the server resolves a
+ * cached role id against ITS catalog, so a bundle named after a role with
+ * instance authority (`role-super-admin`) must never reach the cache.
+ */
+export function hubGrantableRoleIds(
+  roleIds: readonly string[],
+  catalog: RoleCatalog,
+  hubId: string,
+  /**
+   * The chain's own permission set for each bundle. When given, a role is cached
+   * only if the chain bundle declares every concrete permission the catalog role
+   * confers: the server resolves the cached id against ITS catalog, so a chain
+   * bundle narrower than the catalog role must not inherit the broader set.
+   */
+  chainPermissions?: ReadonlyMap<string, readonly string[]>,
+): string[] {
+  const known = new Set(catalog.map(r => r.id))
+  const defs = [...catalog, ...DEFAULT_ROLES.filter(r => !known.has(r.id))]
+  return roleIds.filter(id => {
+    const def = defs.find(r => r.id === id)
+    if (def === undefined || !roleUsableIn(id, defs, hubId) || def.permissions.some(isInstanceLevel)) return false
+    if (!chainPermissions) return true
+    const declared = new Set(chainPermissions.get(id) ?? [])
+    return expandPermissions(def.permissions).every(p => declared.has(p))
+  })
 }
 
 function canAct(state: AdminState): boolean {
@@ -232,16 +273,14 @@ async function listHubIds(db: Executor): Promise<string[]> {
 type Candidate = { pubkey: string } & AdminState
 
 /**
- * Every user who could count toward the admin set of `hubIds`, with their
- * assignments: the members holding any role in one of the hubs. Narrowed in SQL to active, un-erased users with no erasure in
- * flight; whether their roles confer admin is decided by {@link administersHub}.
+ * THE definition of a user who can act (#2126, #3133): active, `status =
+ * 'active'`, no user-scope erasure pending or executing, and a signing key
+ * that is not revoked. Every guard that asks "is there still someone who can
+ * act here" — the hub-admin count below and the hub chain's last-role-manager
+ * guard (services/hub-chain.ts) — reads users through this one query, so the
+ * two cannot drift. `scope` narrows which users are read.
  */
-async function loadCandidateAdmins(
-  db: Executor,
-  hubIds: readonly string[],
-): Promise<Candidate[]> {
-  if (hubIds.length === 0) return []
-  const inScope = sql`EXISTS (SELECT 1 FROM jsonb_array_elements(${users.hubRoles}) AS a WHERE a->>'hubId' IN (${sql.join(hubIds.map(id => sql`${id}`), sql`, `)}))`
+async function loadActionableUsers(db: Executor, scope: SQL) {
   const rows = await db
     .select({ pubkey: users.pubkey, active: users.active, status: users.status, hubRoles: users.hubRoles })
     .from(users)
@@ -249,7 +288,7 @@ async function loadCandidateAdmins(
       and(
         eq(users.active, true),
         eq(users.status, 'active'),
-        inScope,
+        scope,
         sql`NOT EXISTS (
           SELECT 1 FROM erasure_requests er
           WHERE er.user_id = ${users.pubkey} AND er.scope = 'user' AND er.status IN ('pending', 'executing')
@@ -259,7 +298,31 @@ async function loadCandidateAdmins(
   // A revoked signing key's private half is public: whoever holds it can sign as
   // that user, so it carries no authority and must neither satisfy the
   // invariant nor receive an envelope (lib/revoked-signing-keys.ts).
-  return rows.filter(row => !isRevokedSigningKey(row.pubkey)).map(row => ({ pubkey: row.pubkey, ...adminStateOf(row) }))
+  return rows.filter(row => !isRevokedSigningKey(row.pubkey))
+}
+
+/**
+ * Which of `pubkeys` belong to a user who can act ({@link loadActionableUsers}).
+ * A pubkey with no user row — granted on a chain before it registered — cannot.
+ */
+export async function listActionablePubkeys(db: Executor, pubkeys: readonly string[]): Promise<string[]> {
+  if (pubkeys.length === 0) return []
+  return (await loadActionableUsers(db, inArray(users.pubkey, [...pubkeys]))).map(row => row.pubkey)
+}
+
+/**
+ * Every user who could count toward the admin set of `hubIds`, with their
+ * assignments: the members holding any role in one of the hubs who can act
+ * ({@link loadActionableUsers}); whether their roles confer admin is decided by
+ * {@link administersHub}.
+ */
+async function loadCandidateAdmins(
+  db: Executor,
+  hubIds: readonly string[],
+): Promise<Candidate[]> {
+  if (hubIds.length === 0) return []
+  const inScope = sql`EXISTS (SELECT 1 FROM jsonb_array_elements(${users.hubRoles}) AS a WHERE a->>'hubId' IN (${sql.join(hubIds.map(id => sql`${id}`), sql`, `)}))`
+  return (await loadActionableUsers(db, inScope)).map(row => ({ pubkey: row.pubkey, ...adminStateOf(row) }))
 }
 
 /**

@@ -12,7 +12,6 @@ import { audit } from '../services/audit'
 import { callerIsSuperAdmin, checkRoleGrant } from '../lib/hub-scope'
 import { isSuperAdmin, resolveHubRoleIds } from '@shared/permissions'
 import type { Context } from 'hono'
-import { resolveHubDefaultMemberRoles } from '../lib/hub-default-role'
 import { revokeSipIdentityIfRoleless, revokeVolunteerSipIdentity } from '../telephony/registrar'
 
 // Mounted twice: unscoped at /api/users and hub-scoped at /api/hubs/:hubId/users.
@@ -198,14 +197,14 @@ users.post('/',
     const pubkey = c.get('pubkey')
     const body = c.req.valid('json')
     const hubId = c.get('hubId')
-    // The creator's explicit choice wins; otherwise the hub's template decides
-    // (as for invites), and a template naming none grants none — never a role
-    // the code picked. A user with no role still joins the hub, for an operator
-    // to assign.
     const requestedRoleIds = (body.roleIds?.length ? body.roleIds : undefined) || (body.roles?.length ? body.roles : undefined) || []
-    const roleIds = requestedRoleIds.length > 0 || !hubId
-      ? requestedRoleIds
-      : await resolveHubDefaultMemberRoles(services, hubId)
+    // A hub role is a signed role_grant on the hub's chain (#3133): the
+    // creator's client signs it through the crate and appends it. Under a hub
+    // this route creates the account only.
+    if (hubId && requestedRoleIds.length > 0) {
+      return c.json({ error: 'A hub role is granted by a signed role_grant on the hub chain (POST /hubs/:hubId/chain), not here', code: 'role_write_unsigned' }, 400)
+    }
+    const roleIds = requestedRoleIds
 
     // The creator must already hold every permission they grant (prevents privilege escalation)
     const denied = checkRoleGrant(c, roleIds)
@@ -216,8 +215,6 @@ users.post('/',
       name: body.name,
       phone: body.phone,
       roleIds,
-      // Created under a hub: a member of it, or they would vanish from its own user list
-      hubId,
       encryptedSecretKey: body.encryptedSecretKey || '',
       // Epic 340: User profile extensions
       ...(body.specializations && { specializations: body.specializations }),
@@ -258,6 +255,11 @@ users.patch('/:targetPubkey',
     const body = c.req.valid('json')
     const hubId = c.get('hubId')
 
+    // A hub role change is a signed role_grant / role_revoke on the hub's chain
+    // (#3133), never a field here.
+    if (hubId && body.roles) {
+      return c.json({ error: 'A hub role is changed by a signed link on the hub chain (POST /hubs/:hubId/chain), not here', code: 'role_write_unsigned' }, 400)
+    }
     // The editor must already hold every permission they grant (prevents privilege escalation)
     if (body.roles) {
       const denied = checkRoleGrant(c, body.roles)
@@ -277,7 +279,7 @@ users.patch('/:targetPubkey',
     const touchesAccount = Object.entries(body).some(([key, value]) => value !== undefined && !HUB_EDITABLE_FIELDS.has(key))
     if (hubId && touchesAccount && !callerIsSuperAdmin(c) && await affectsOtherHubs(c, targetPubkey, hubId)) {
       return c.json({
-        error: 'This user belongs to other hubs — their phone, availability and channels can only be changed by a super-admin; remove them from this hub (DELETE /api/hubs/:hubId/members/:pubkey) instead',
+        error: 'This user belongs to other hubs — their phone, availability and channels can only be changed by a super-admin; remove them from this hub (a signed role_revoke on its chain) instead',
       }, 409)
     }
 
@@ -332,7 +334,7 @@ users.delete('/:targetPubkey',
     await loadTarget(c, targetPubkey)
     if (hubId && !callerIsSuperAdmin(c) && await affectsOtherHubs(c, targetPubkey, hubId)) {
       return c.json({
-        error: 'This user belongs to other hubs — remove them from this hub (DELETE /api/hubs/:hubId/members/:pubkey) instead of deleting the account',
+        error: 'This user belongs to other hubs — remove them from this hub (a signed role_revoke on its chain) instead of deleting the account',
       }, 409)
     }
 

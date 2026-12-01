@@ -15,6 +15,7 @@ import {
   ADMIN_SEED,
   apiGet,
   apiPost,
+  foundHubViaApi,
   apiPut,
   apiDelete,
   createUserViaApi,
@@ -22,6 +23,8 @@ import {
   generateTestKeypair,
   uniqueName,
 } from '../../api-helpers'
+import { founderHead } from '../../hub-chain-helpers'
+import { newHubGenesisMock } from '../../mocks/hub-chain-mock'
 
 // ── Local State ────────────────────────────────────────────────────
 
@@ -245,12 +248,20 @@ When('I POST to create hub {string}', async ({ request, world }, hubName: string
   const state = getOB(world)
   const seed = state.actorSeed ?? ADMIN_SEED
   const slug = uniqueName(hubName)
-  const res = await apiPost<{ hub: { id: string } }>(
-    request,
-    '/hubs',
-    { name: hubName, slug },
-    seed,
-  )
+  // This actor's own device signs the genesis (#2963). An actor who may not
+  // found hubs cannot read the founder bundles either (`GET /hubs/founding`),
+  // so it signs one naming the shipped admin bundle: a well-formed body, and
+  // the refusal is the permission check's, never a malformed body's.
+  const mayFound = (await apiGet(request, '/hubs/founding', seed)).status === 200
+  const id = crypto.randomUUID()
+  const res = mayFound
+    ? await foundHubViaApi<{ hub: { id: string } }>(request, { name: hubName, slug }, seed)
+    : await apiPost<{ hub: { id: string } }>(request, '/hubs', {
+      id,
+      genesis: newHubGenesisMock(id, seed, await founderHead(request, seed), ['role-hub-admin']),
+      name: hubName,
+      slug,
+    }, seed)
   state.lastRes = res
   setLastResponse(world, res)
   if (res.status === 201 && res.data?.hub?.id) {

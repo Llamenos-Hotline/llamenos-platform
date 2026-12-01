@@ -34,6 +34,8 @@ import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.ActiveHubState
 import org.llamenos.hotline.model.TelephonyProviderType
 import java.util.Collections
+import org.llamenos.hotline.hub.InviteAnchorSource
+import org.llamenos.protocol.InviteAnchor
 
 /**
  * The five admin settings screens — telephony, call, IVR languages,
@@ -174,7 +176,7 @@ class AdminSettingsRoutesTest {
         }
     }
 
-    private fun newViewModel() = AdminViewModel(apiService(), SavedStateHandle(), CryptoService())
+    private fun newViewModel() = AdminViewModel(apiService(), SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS)
 
     private fun seen() = requests.map { "${it.method} ${it.path?.substringBefore('?')}" }
 
@@ -453,3 +455,6 @@ class AdminSettingsRoutesTest {
             }
         }
 }
+
+/** The invite anchor the view model asks for (#3133): the crate is not loaded on the JVM. */
+private val TEST_INVITE_ANCHORS = InviteAnchorSource { hubId, _ -> InviteAnchor(hash = "c".repeat(64), hub = hubId, seq = 1) }

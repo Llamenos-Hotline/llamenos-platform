@@ -63,7 +63,7 @@ class FakeHubKeyServer {
     this.members.set(member.pubkey, member)
   }
 
-  /** `IdentityService.removeHubRole`: the wrap goes, and the key is due a rotation. */
+  /** A chain departure (`revokeHubDepartureInTx`): the wrap goes, and the key is due a rotation. */
   remove(pubkey: string) {
     this.members.delete(pubkey)
     if (this.wraps.delete(pubkey)) this.rotationDue = true

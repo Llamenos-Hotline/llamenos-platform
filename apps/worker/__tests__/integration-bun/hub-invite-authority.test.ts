@@ -31,20 +31,22 @@ import { eq, inArray } from 'drizzle-orm'
 import { Hono } from 'hono'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { hubs, inviteCodes, users } from '../../db/schema'
+import { hubChainLinks, hubs, inviteCodes, users } from '../../db/schema'
 import { AuditService } from '../../services/audit'
 import { IdentityService } from '../../services/identity'
+import { HubChainService } from '../../services/hub-chain'
 import { ServiceError } from '../../services/service-error'
 import { createSettingsDomain } from '../../services/settings-domain'
 import type { AppEnv } from '../../types'
 import { DEFAULT_ROLES, resolvePermissions, type Role } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
 
 const DATABASE_URL = requireDatabaseUrl()
 
 const db = createDatabase(DATABASE_URL)
 const identity = new IdentityService(db)
-const svc = { identity, ...createSettingsDomain(db), audit: new AuditService(db) }
+const svc = { identity, ...createSettingsDomain(db), audit: new AuditService(db), hubChain: new HubChainService(db) }
 
 const ALL_ROLES: Role[] = DEFAULT_ROLES.map(r => ({
   ...r,
@@ -106,8 +108,11 @@ async function call(as: string, method: string, path: string, body?: unknown) {
   return { status: res.status, json }
 }
 
+const ANCHOR_HASH = 'a'.repeat(64)
+const anchorIn = (hub: string) => ({ hub, seq: 1, hash: ANCHOR_HASH })
+
 async function mintInvite(hubId: string, roleIds: string[] = ['role-volunteer']): Promise<string> {
-  const { invite } = await identity.createInvite({ name: 'seeded', phone: '', roleIds, hubId, createdBy: SUPER })
+  const { invite } = await identity.createInvite({ name: 'seeded', phone: '', roleIds, hubId, anchor: { seq: 1, hash: 'a'.repeat(64) }, createdBy: SUPER })
   return invite.code
 }
 
@@ -117,13 +122,19 @@ let inviteB: string
 
 beforeAll(async () => {
   await db.insert(users).values({ pubkey: SUPER, displayName: 'Super', phone: '', roles: ['role-super-admin'], encryptedSecretKey: '' })
-  for (const id of [HUB_A, HUB_B]) await db.insert(hubs).values({ id, name: id, slug: id, createdBy: SUPER })
+  for (const id of [HUB_A, HUB_B]) {
+    await db.insert(hubs).values({ id, name: id, slug: id, createdBy: SUPER })
+    // A stored first link, for an invite's anchor to name (#3133): what the
+    // route checks is that the anchor is a link the server holds.
+    await db.insert(hubChainLinks).values({ hubId: id, seq: 1, prevHash: null, entryHash: ANCHOR_HASH, linkJson: {} })
+  }
   for (const [hubId, pubkey, roleIds] of [
     [HUB_A, ADMIN_A, ['role-hub-admin']],
     [HUB_B, ADMIN_B, ['role-hub-admin']],
     [HUB_A, VOL_A, ['role-volunteer']],
   ] as const) {
-    await identity.createUser({ pubkey, name: pubkey.slice(0, 4), phone: '+15550000000', roleIds: [...roleIds], encryptedSecretKey: '', hubId })
+    await identity.createUser({ pubkey, name: pubkey.slice(0, 4), phone: '+15550000000', encryptedSecretKey: '' })
+    await devFixtureSetHubRoles(db, { pubkey, hubId, roleIds: [...roleIds] })
   }
   inviteB = await mintInvite(HUB_B)
 })
@@ -140,7 +151,7 @@ describe('a hub admin whose grant lives in hubRoles only', () => {
   })
 
   it('creates an invite for their hub — the hub is named, the invite is stamped with it', async () => {
-    const res = await call(ADMIN_A, 'POST', '/api/invites', { name: 'Newcomer', phone: '', roleIds: ['role-volunteer'], hubId: HUB_A })
+    const res = await call(ADMIN_A, 'POST', '/api/invites', { name: 'Newcomer', phone: '', roleIds: ['role-volunteer'], hubId: HUB_A, anchor: anchorIn(HUB_A) })
     expect(res.status).toBe(201)
     expect((res.json.invite as { hubId: string }).hubId).toBe(HUB_A)
   })
@@ -160,7 +171,7 @@ describe('a hub admin whose grant lives in hubRoles only', () => {
   })
 
   it('cannot create an invite for another hub', async () => {
-    const res = await call(ADMIN_A, 'POST', '/api/invites', { name: 'Intruder', phone: '', roleIds: ['role-volunteer'], hubId: HUB_B })
+    const res = await call(ADMIN_A, 'POST', '/api/invites', { name: 'Intruder', phone: '', roleIds: ['role-volunteer'], hubId: HUB_B, anchor: anchorIn(HUB_B) })
     expect(res.status).toBe(403)
     expect((await identity.getInvites(HUB_B)).invites.map(i => i.code)).toEqual([inviteB])
   })
@@ -174,14 +185,14 @@ describe('a hub admin whose grant lives in hubRoles only', () => {
   })
 
   it('cannot invite with a role broader than their own', async () => {
-    const res = await call(ADMIN_A, 'POST', '/api/invites', { name: 'Escalate', phone: '', roleIds: ['role-super-admin'], hubId: HUB_A })
+    const res = await call(ADMIN_A, 'POST', '/api/invites', { name: 'Escalate', phone: '', roleIds: ['role-super-admin'], hubId: HUB_A, anchor: anchorIn(HUB_A) })
     expect(res.status).toBe(403)
   })
 })
 
 describe('a member without invite permission in their hub', () => {
   it('cannot create, list or revoke', async () => {
-    expect((await call(VOL_A, 'POST', '/api/invites', { name: 'x', phone: '', roleIds: [], hubId: HUB_A })).status).toBe(403)
+    expect((await call(VOL_A, 'POST', '/api/invites', { name: 'x', phone: '', roleIds: [], hubId: HUB_A, anchor: anchorIn(HUB_A) })).status).toBe(403)
     expect((await call(VOL_A, 'GET', '/api/invites')).status).toBe(403)
     const mine = await mintInvite(HUB_A)
     expect((await call(VOL_A, 'DELETE', `/api/invites/${mine}`)).status).toBe(403)
@@ -199,12 +210,13 @@ describe('the super-admin keeps the instance view', () => {
   })
 })
 
-describe('redeeming an invite grants the hub role in hubRoles only', () => {
-  it('creates a member of the hub with no global role', async () => {
+describe('redeeming an invite grants no role at all until an admin device signs one (#3133)', () => {
+  it('creates a pending member of the hub, with no hub role and no global role', async () => {
     const code = await mintInvite(HUB_A, ['role-hub-admin'])
     const { volunteer } = await identity.redeemInvite({ code, pubkey: NEWCOMER })
     expect(volunteer.roles).toEqual([])
-    expect(volunteer.hubRoles).toEqual([{ hubId: HUB_A, roleIds: ['role-hub-admin'] }])
+    expect(volunteer.hubRoles).toEqual([])
+    expect((await new HubChainService(db).pendingHubsOf(NEWCOMER)).map(p => [p.hubId, p.bundles])).toEqual([[HUB_A, ['role-hub-admin']]])
 
     const [row] = await db.select().from(users).where(eq(users.pubkey, NEWCOMER))
     expect(row.roles).toEqual([])

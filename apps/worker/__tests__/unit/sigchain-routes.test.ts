@@ -37,18 +37,29 @@ import sigchainRoutes from '@worker/routes/sigchain'
 // Helpers
 // ---------------------------------------------------------------------------
 
-function createApp(callerPubkey: string, permissions: string[] = ['users:read']) {
+const VOLUNTEER_ROLE = { id: 'role-volunteer', name: 'Volunteer', slug: 'volunteer', permissions: ['notes:create'], isDefault: true, isSystem: false, description: '', createdAt: '', updatedAt: '' }
+
+function createApp(
+  callerPubkey: string,
+  permissions: string[] = ['users:read'],
+  hubRoles: Array<{ hubId: string; roleIds: string[] }> = [],
+) {
   const app = new Hono<AppEnv>()
   const services = {
     cryptoKeys: {
       getSigchain: vi.fn().mockResolvedValue([]),
       appendSigchainLink: vi.fn(),
     },
+    hubChain: {
+      namesUserForVerifier: vi.fn().mockResolvedValue(false),
+    },
   }
 
   app.use('*', async (c, next) => {
     c.set('pubkey', callerPubkey as never)
     c.set('permissions', permissions as never)
+    c.set('user', { pubkey: callerPubkey, roles: [], hubRoles } as never)
+    c.set('allRoles', [VOLUNTEER_ROLE] as never)
     c.set('services', services as never)
     await next()
   })
@@ -89,12 +100,37 @@ describe('sigchain routes', () => {
     })
 
     it('non-admin cannot read another users sigchain', async () => {
-      const { app } = createApp('user1', ['users:read'])
+      const { app, services } = createApp('user1', ['users:read'], [{ hubId: 'hub-a', roleIds: ['role-volunteer'] }])
 
       const res = await app.request('/users/user2/sigchain', {}, defaultEnv)
       expect(res.status).toBe(403)
       const body = await res.json()
       expect(body.error).toBe('Forbidden')
+      expect(services.cryptoKeys.getSigchain).not.toHaveBeenCalled()
+    })
+
+    it('a hub member reads the chain of a user their hub chain names, asked over exactly their member hubs', async () => {
+      const { app, services } = createApp('user1', ['users:read'], [
+        { hubId: 'hub-a', roleIds: ['role-volunteer'] },
+        // An entry that confers nothing is no membership (hubContext admits no one on it).
+        { hubId: 'hub-b', roleIds: [] },
+      ])
+      services.hubChain.namesUserForVerifier.mockResolvedValue(true)
+      services.cryptoKeys.getSigchain.mockResolvedValue([{ id: '1', userPubkey: 'founder', seqNo: 1 }])
+
+      const res = await app.request('/users/founder/sigchain', {}, defaultEnv)
+      expect(res.status).toBe(200)
+      expect(services.hubChain.namesUserForVerifier).toHaveBeenCalledWith('user1', ['hub-a'], 'founder')
+      expect(services.cryptoKeys.getSigchain).toHaveBeenCalledWith('founder')
+    })
+
+    it('reading your own chain, or any chain as a super-admin, asks nothing of the hub chains', async () => {
+      const own = createApp('user1')
+      expect((await own.app.request('/users/user1/sigchain', {}, defaultEnv)).status).toBe(200)
+      expect(own.services.hubChain.namesUserForVerifier).not.toHaveBeenCalled()
+      const admin = createApp('admin1', ['*'])
+      expect((await admin.app.request('/users/other/sigchain', {}, defaultEnv)).status).toBe(200)
+      expect(admin.services.hubChain.namesUserForVerifier).not.toHaveBeenCalled()
     })
   })
 

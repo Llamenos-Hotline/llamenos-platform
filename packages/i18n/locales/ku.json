@@ -4824,6 +4824,20 @@
     "signalAlert": "Hişyariya xetê — {{category}}: {{state}}. Ji bo hûrguliyan sepanê vekin.",
     "title": "Bûyerên çalak"
   },
+  "hubChain": {
+    "alert": {
+      "forkTitle": "Tomara desthilatê ya vê navendê du şax bûye",
+      "refusedTitle": "Di tomara desthilatê ya vê navendê de guhertinek heye ku kesî destûr nedaye",
+      "sealingStopped": "Heta ku rêveberek vê çareser neke, tiştekî nû di vê navendê de nayê şîfrekirin. Dibe ku server dîrokeke cuda ji ya endamên din nîşanî te bide.",
+      "staleSigner": "Guhertineke nû ya vê navendê bi amûreke ku xwediyê wê jê birî hatiye îmzekirin ({{count}}).",
+      "uncheckedTitle": "Tomara desthilatê ya vê navendê nehat kontrolkirin",
+      "uncheckedBody": "Heta ku kontrol bi ser bikeve, tiştekî nû di vê navendê de nayê şîfrekirin. Dîsa tê ceribandin…"
+    },
+    "pending": {
+      "title": "Li benda pejirandina gihîştina te ji aliyê rêveberekî ve",
+      "body": "Tu beşdarî {{hub}} bûyî. Amûra rêveberekî dê gihîştina te bipejirîne; heta wê demê tu nikarî di vê navendê de tiştekî bibînî an bikî."
+    }
+  },
   "_same_as_en": [
     "userProfile.channelTelegram"
   ],

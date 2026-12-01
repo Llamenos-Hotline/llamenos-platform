@@ -19,7 +19,7 @@ use llamenos_core::{
     encryption::RecipientKeyEnvelope,
     events::{EventKeyring, ServerEventKey},
     hpke_envelope,
-    labels::{LABEL_DEVICE_ENCRYPTION_SEED, LABEL_RECOVERY_SHARE_CONTRIBUTE, LABEL_WS_CHALLENGE},
+    labels::{LABEL_RECOVERY_SHARE_CONTRIBUTE, LABEL_WS_CHALLENGE},
     puk, recovery_liveness, sas, shamir, shape,
     shape::Shape,
     sigchain,
@@ -868,6 +868,42 @@ pub fn sigchain_verify_users(chains_json: String) -> Result<serde_json::Value, S
     serde_json::to_value(&states).map_err(err_str)
 }
 
+// ── Hub authority chain (#2963; wire spec §5) ───────────────────────
+
+/// One stateless hub-chain operation (`llamenos_core::hub_chain::call`): the
+/// request is `{"op": "verify" | "signingMessage" | "assemble" | "permsHash" |
+/// "verifySigchain" | "approvalMessage", …}`, the answer the crate's JSON. The
+/// webview verifies every hub chain it is served through this command and
+/// never canonicalises, hashes or checks a link itself.
+#[tauri::command]
+pub fn hub_chain_call(request_json: String) -> Result<String, String> {
+    llamenos_core::hub_chain::call_json(&request_json).map_err(crypto_err)
+}
+
+/// Build and sign one hub-chain link from an intent (JSON
+/// `hub_chain::LinkIntentRequest`) with this device's Ed25519 key, held in
+/// CryptoState. Returns `{link, head}`; the webview never assembles a link.
+#[tauri::command]
+pub fn hub_chain_sign_from_state(
+    state: tauri::State<'_, CryptoState>,
+    request_json: String,
+) -> Result<String, String> {
+    state.with_secrets(|secrets| {
+        llamenos_core::hub_chain::sign_intent_json(secrets, &request_json).map_err(crypto_err)
+    })
+}
+
+/// Sign a recovery approval (JSON) with this holder device's key (D14).
+#[tauri::command]
+pub fn recovery_approval_sign_from_state(
+    state: tauri::State<'_, CryptoState>,
+    approval_json: String,
+) -> Result<String, String> {
+    state.with_secrets(|secrets| {
+        llamenos_core::hub_chain::sign_approval_json(secrets, &approval_json).map_err(crypto_err)
+    })
+}
+
 /// Verify a sigchain (stateless — no secrets needed).
 #[tauri::command]
 pub fn sigchain_verify(links_json: String) -> Result<serde_json::Value, String> {
@@ -1452,14 +1488,11 @@ pub fn device_import_and_load(
     let mut signing_seed = [0u8; 32];
     signing_seed.copy_from_slice(&signing_seed_bytes);
 
-    // Derive X25519 encryption seed from signing seed via HKDF
-    let mut encryption_seed = derive_encryption_seed_from_signing(&signing_seed);
-
-    // The imported device's own X-Wing seed is drawn here, once, as the device
-    // is created; unlocking never redraws it.
-    let secrets = device_keys::DeviceSecrets::with_fresh_kem_seed(&signing_seed, &encryption_seed);
+    // The X25519 seed is derived from the signing seed (an imported single-seed
+    // identity has no other); the device's own X-Wing seed is drawn here, once,
+    // as the device is created — unlocking never redraws it.
+    let secrets = device_keys::DeviceSecrets::imported_from_signing_seed(&signing_seed);
     zeroize::Zeroize::zeroize(&mut signing_seed);
-    zeroize::Zeroize::zeroize(&mut encryption_seed);
 
     let device_state = device_keys::DeviceKeyState::of(&device_id, &secrets);
 
@@ -1692,29 +1725,6 @@ pub fn provision_decrypt_and_import(
 
 // ── Internal helpers ────────────────────────────────────────────────
 
-/// Derive X25519 encryption seed from Ed25519 signing seed via HKDF.
-///
-/// ONLY for importing a single-seed identity that has no separate encryption
-/// seed to import — i.e. `device_import_and_load`, whose seeds come from
-/// `scripts/bootstrap-admin.ts` / `apps/worker/lib/demo-crypto.ts`, which
-/// publish an X25519 pubkey derived this same way.
-///
-/// MUST NOT be used for device linking or anywhere a real encryption seed
-/// exists: a device that re-derives its encryption key instead of receiving it
-/// holds the wrong X25519 key and silently decrypts nothing, and the derivation
-/// collapses PROTOCOL.md §2.11's independence guarantee (holding the signing
-/// seed would mean holding the decryption key).
-fn derive_encryption_seed_from_signing(signing_seed: &[u8; 32]) -> [u8; 32] {
-    let hk = hkdf::Hkdf::<sha2::Sha256>::new(None, signing_seed);
-    let mut encryption_seed = [0u8; 32];
-    hk.expand(
-        LABEL_DEVICE_ENCRYPTION_SEED.as_bytes(),
-        &mut encryption_seed,
-    )
-    .expect("HKDF expand for encryption seed failed");
-    encryption_seed
-}
-
 /// Encrypt device secrets with a PIN, producing an EncryptedDeviceKeys blob.
 /// This mirrors the logic in device_keys::generate_device_keys but for imported seeds.
 fn encrypt_secrets_with_pin(
@@ -1784,6 +1794,43 @@ mod v2_vector_tests {
     /// `CryptoError::code` is carried as the first word of the error string.
     fn code(err: &str) -> &str {
         err.split(':').next().unwrap_or(err)
+    }
+
+    /// hub-chain.json (#2963): every case through the `hub_chain_call` command,
+    /// the production reader the webview uses — each positive's head and state
+    /// hash, each negative's closed code.
+    #[test]
+    fn hub_chain_vectors_through_the_hub_chain_call_command() {
+        let f = load("hub-chain.json");
+        let chain = f["chain"].as_array().unwrap();
+        let input = |c: &serde_json::Value| {
+            let n = c["prefix"].as_u64().unwrap() as usize;
+            let mut links: Vec<serde_json::Value> = chain[..n].to_vec();
+            links.extend(c["append"].as_array().unwrap().iter().cloned());
+            let mut req =
+                serde_json::json!({"op": "verify", "links": links, "userChains": f["userChains"]});
+            if let Some(a) = c.get("anchor") {
+                req["anchor"] = a.clone();
+            }
+            req.to_string()
+        };
+        for p in f["positives"].as_array().unwrap() {
+            let v: serde_json::Value =
+                serde_json::from_str(&hub_chain_call(input(p)).unwrap()).unwrap();
+            assert_eq!(v["head"], p["expect"]["head"], "{}", p["name"]);
+            assert_eq!(v["stateHash"], p["expect"]["stateHash"], "{}", p["name"]);
+        }
+        let negatives = f["negatives"].as_array().unwrap();
+        assert_eq!(negatives.len(), 19);
+        for n in negatives {
+            let err = hub_chain_call(input(n)).unwrap_err();
+            assert_eq!(
+                code(&err),
+                n["expect"].as_str().unwrap(),
+                "{}: {err}",
+                n["name"]
+            );
+        }
     }
 
     /// device-binding.json (#2496): every case through the

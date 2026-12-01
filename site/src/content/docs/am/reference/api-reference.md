@@ -1290,12 +1290,12 @@ GET /api/hubs
 POST /api/hubs
 ```
 
-**Permission:** `system:manage-hubs`
+**Permission:** `system:manage-hubs` ወይም `system:create-hub`
 
 **Body:**
 
 ```json
-{ "name": "NYC Hub", "slug": "nyc", "description": "New York City operations", "phoneNumber": "+1234567890" }
+{ "id": "uuid", "genesis": "HubChainLink", "name": "NYC Hub", "slug": "nyc", "description": "New York City operations", "phoneNumber": "+1234567890" }
 ```
 
 ```
@@ -1313,22 +1313,40 @@ PATCH /api/hubs/:hubId
 ### Hub members
 
 ```
-POST /api/hubs/:hubId/members
+GET /api/hubs/:hubId/chain?from=1&limit=200
 ```
 
-**Permission:** `volunteers:manage-roles`
+**Auth:** Required (membership checked)
+
+```
+POST /api/hubs/:hubId/chain
+```
+
+**Auth:** Required (membership checked)
 
 **Body:**
 
 ```json
-{ "pubkey": "hex64", "roleIds": ["role-volunteer"] }
+{ "link": "HubChainLink" }
 ```
 
 ```
-DELETE /api/hubs/:hubId/members/:pubkey
+GET /api/hubs/:hubId/bundles
 ```
 
-**Permission:** `volunteers:manage-roles`
+**Auth:** Required (membership checked)
+
+```
+GET /api/hubs/:hubId/pending-members
+```
+
+**Permission:** `hubs:manage-members`
+
+```
+DELETE /api/hubs/:hubId/pending-members/:pubkey
+```
+
+**Permission:** `hubs:manage-members`
 
 ### Hub key management
 

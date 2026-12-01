@@ -1,7 +1,10 @@
 import { type Page, type APIRequestContext, expect } from '@playwright/test'
 import { devSurfaceSecret } from './dev-surface-secret'
 import { TestIds } from './test-ids'
-import { generateTestKeypair, redeemInviteViaApi } from './api-helpers'
+import { apiGet, generateTestKeypair, redeemInviteViaApi, seedHexToPubkey } from './api-helpers'
+import { admitPendingMemberViaChain, founderHead } from './hub-chain-helpers'
+import { newHubGenesisMock } from './mocks/hub-chain-mock'
+import type { HubFoundingResponse } from '@protocol/schemas/hub-chain'
 import type { z } from 'zod'
 import type { EncryptedDeviceKeys } from '../src/client/lib/platform'
 import type {
@@ -11,6 +14,7 @@ import type {
 import type { ConversationListResponse } from '@protocol/schemas/conversations'
 import type { HubKeyRecipientsResponse } from '@protocol/schemas/hubs'
 import type { HubIncidentListResponse } from '@protocol/schemas/incidents'
+import type { HubPendingMembersResponse } from '@protocol/schemas/invites'
 import type { ShiftStatus, shiftListResponseSchema } from '@protocol/schemas/shifts'
 import type { SimulatedTelephonyStatusResponse } from '@protocol/schemas/simulation'
 import type { UserListResponse } from '@protocol/schemas/users'
@@ -525,6 +529,12 @@ export async function inviteVolunteerAndJoin(
   const { seedHex } = generateTestKeypair()
   const { status, data } = await redeemInviteViaApi(page.request, code, seedHex)
   expect(status, `redeeming the invite for ${name}: ${JSON.stringify(data)}`).toBe(200)
+  // A pending member now (#3133). The admin's open app signs them in through
+  // its job runner on its own schedule; the harness does it at once, as the
+  // admin's device, so the list below does not wait on that interval.
+  const anchorHub = new URL(link).searchParams.get('anchor')?.split('.')[0]
+  if (!anchorHub) throw new Error(`invite link carries no anchor: ${link}`)
+  await admitPendingMemberViaChain(page.request, anchorHub, ADMIN_SEED, seedHexToPubkey(seedHex))
 
   await page.getByTestId(TestIds.DISMISS_INVITE).click()
   // The list was loaded before the volunteer existed. Re-enter the page (a
@@ -624,6 +634,15 @@ type BackgroundHubReads = {
    * Answered as a production host answers: simulation not available.
    */
   readonly 'simulated-telephony/status': SimulatedTelephonyStatusResponse
+  /**
+   * The admin-client job runner (src/client/lib/admin-jobs.ts, #3133) runs on
+   * every hub whose chain verifies with this device's user managing roles — and
+   * the synthetic chain (`mockSyntheticHubChain`) makes the test admin its
+   * founder, so the runner asks who is waiting to be signed in. Left to the real
+   * backend, that read answers `HUB_NOT_FOUND` and the client drops the pinned
+   * hub (#2855). A hub nobody has been invited into has nobody pending.
+   */
+  readonly 'pending-members': HubPendingMembersResponse
 }
 
 const BACKGROUND_HUB_READS: BackgroundHubReads = {
@@ -638,6 +657,7 @@ const BACKGROUND_HUB_READS: BackgroundHubReads = {
     generation: 0, envelopes: [], members: [], epoch: 0, rotation: null, rotationRequired: false,
   },
   'simulated-telephony/status': { available: false, enabled: false },
+  'pending-members': { members: [] },
 }
 
 /**
@@ -683,43 +703,33 @@ async function mockBackgroundHubReads(page: Page, hubId: string): Promise<void> 
 }
 
 /**
- * Answer `GET /api/hubs/<hubId>/permissions/me` for a SYNTHETIC hub (#1101).
+ * Serve a SYNTHETIC hub's authority chain (#1101, #3133).
  *
- * The UI gates every admin panel on the permissions the SERVER resolves for the
- * hub being browsed, and fails closed — nothing is offered until that hub has
- * answered. A synthetic hub is one the real backend has never heard of, so left
- * to reach it the read 404s ("Hub not found"), which is a real answer ("you hold
- * nothing here") and renders no admin panel at all.
+ * The UI gates every admin panel on the permissions the hub's VERIFIED CHAIN
+ * grants the signed-in user, and fails closed — nothing is offered until the
+ * chain has verified. A synthetic hub is one the real backend has never heard
+ * of, so its chain read 404s and the UI offers nothing at all.
  *
- * What this stands in for is the answer of a hub the signed-in admin belongs to:
- * the same permissions the backend itself reported for that admin on `/auth/me`
- * (captured off the page's own response — nothing is hardcoded here, so the set
- * moves with the real admin role). `/auth/me` is always read before the hub is
- * asked, because the hub read needs the signed-in pubkey; the route simply waits
- * on that response rather than on a clock.
+ * What this stands in for is the chain of a hub the test admin founded: a real
+ * genesis, signed by the admin's seed over the admin's real user-chain head
+ * (tests/mocks/hub-chain-mock, pinned to the crate), naming the founder bundles
+ * the server designates. The crate verifies it like any other; during the
+ * bootstrap the founder holds every permission — the admin-holds-everything
+ * answer the server used to give here.
  */
-async function mockHubPermissionsMe(page: Page, hubId: string): Promise<void> {
-  let admit: (permissions: string[]) => void = () => {}
-  let held = new Promise<string[]>((resolve) => { admit = resolve })
-  let known = false
-  page.on('response', async (res) => {
-    if (new URL(res.url()).pathname !== '/api/auth/me' || res.request().method() !== 'GET' || !res.ok()) return
-    const body = (await res.json()) as { permissions?: string[] }
-    const permissions = body.permissions ?? []
-    // A later /auth/me (a re-login in the same page) replaces the answer.
-    if (known) held = Promise.resolve(permissions)
-    else { known = true; admit(permissions) }
-  })
-  await page.route(new RegExp(`/api/hubs/${hubId}/permissions/me(\\?.*)?$`), async (route) => {
+async function mockSyntheticHubChain(page: Page, hubId: string): Promise<void> {
+  const head = await founderHead(page.request, ADMIN_SEED)
+  const founding = await apiGet<HubFoundingResponse>(page.request, '/hubs/founding', ADMIN_SEED)
+  const genesis = newHubGenesisMock(hubId, ADMIN_SEED, head, founding.data.bundles.map(b => b.bundle))
+  await page.route(new RegExp(`/api/hubs/${hubId}/chain(\\?.*)?$`), async (route) => {
     if (route.request().method() !== 'GET') {
       await route.fallback()
       return
     }
-    const permissions = await held
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ hubId, permissions }),
+      body: JSON.stringify({ hubId, links: [genesis], head: { seq: 1, hash: genesis.entryHash }, hasMore: false }),
     })
   })
 }
@@ -737,7 +747,7 @@ async function mockHubPermissionsMe(page: Page, hubId: string): Promise<void> {
  */
 export async function mockConfigWithHub(page: Page, hubId = 'test-hub-1'): Promise<void> {
   await mockBackgroundHubReads(page, hubId)
-  await mockHubPermissionsMe(page, hubId)
+  await mockSyntheticHubChain(page, hubId)
   const hub = {
     id: hubId, name: 'Test Hub', slug: 'test-hub', description: '', status: 'active',
     createdBy: 'test', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',

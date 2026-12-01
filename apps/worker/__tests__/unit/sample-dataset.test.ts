@@ -171,8 +171,8 @@ describe('seedSampleDataset', () => {
       identity: {
         getUserInternal: vi.fn(async (pubkey: string) => (users.has(pubkey) ? { pubkey } : null)),
         ensureSampleAccounts: track('identity.ensureSampleAccounts', undefined),
-        setHubRole: vi.fn(async () => ({})),
       },
+      devFixtures: { setHubRoles: vi.fn(async () => undefined) },
       shifts: { create: vi.fn(async () => ({ id: id() })) },
       calls: { recordHistoricalCall: vi.fn(async () => ({})) },
       records: { createNote: vi.fn(async () => ({ id: id() })) },

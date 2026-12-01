@@ -243,6 +243,31 @@ class WebSocketServiceTest {
 
     // ---- Hub membership gained while connected ----
 
+    /**
+     * CONNECTED is what screens re-read their state on, for the hubs this socket now
+     * hears from (#3133): an event the relay published before the subscription existed
+     * never arrives. So by the time CONNECTED is announced the subscribed hubs must be
+     * known, or the re-read covers the hubs of the socket before.
+     */
+    @Test
+    fun `the subscribed hubs are known by the time the socket announces it is connected`() = runBlocking {
+        val service = WebSocketService(
+            cryptoService = mockk<CryptoService>(relaxed = true),
+            keystoreService = mockk<KeyValueStore>(relaxed = true),
+            hubActivityService = HubActivityService(),
+            apiService = mockk<ApiService>(relaxed = true),
+        )
+        // Unconfined: the collector runs inside the assignment that announces CONNECTED.
+        val seenAtConnected = async(Dispatchers.Unconfined) {
+            service.connectionState.first { it == WebSocketService.ConnectionState.CONNECTED }
+            service.subscribedHubIds
+        }
+
+        service.handleServerMessage("""{"type":"authenticated","hubs":["hub-a","hub-b"]}""")
+
+        assertEquals(setOf("hub-a", "hub-b"), withTimeout(2_000) { seenAtConnected.await() })
+    }
+
     private fun authenticatedService(vararg hubs: String): WebSocketService {
         val service = WebSocketService(
             cryptoService = mockk<CryptoService>(relaxed = true),

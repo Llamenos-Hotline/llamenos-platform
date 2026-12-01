@@ -2,6 +2,34 @@ import Foundation
 import XCTest
 @testable import Llamenos
 
+/// A hub whose authority chain verifies (#2963): the crate's own positive vector
+/// (`packages/crypto/tests/fixtures/v2/hub-chain.json`), served as the server serves
+/// it. Sealing hub content requires this device to have VERIFIED the hub's chain in
+/// Rust (`HubAdminReaders.resolve` → `HubChainService.assertSealable`), so a reply
+/// can only be sealed in a hub that has one.
+private enum VerifiedHubFixture {
+    static let vector: [String: Any] = {
+        var dir = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { dir.deleteLastPathComponent() }   // Unit, Tests, ios, apps, <repo>
+        let url = dir.appendingPathComponent("packages/crypto/tests/fixtures/v2/hub-chain.json")
+        // swiftlint:disable:next force_try
+        return try! JSONSerialization.jsonObject(with: try! Data(contentsOf: url)) as! [String: Any]
+    }()
+    static var hubId: String { vector["hub"] as! String }
+    static var links: [Any] { vector["chain"] as! [Any] }
+
+    /// The user chain whose genesis names `user` as its device key, as `GET /api/users/:pubkey/sigchain` serves it.
+    static func userChain(_ user: String) -> [Any] {
+        for chain in vector["userChains"] as! [[[String: Any]]] {
+            guard let genesis = chain.first,
+                  let payload = try? JSONSerialization.jsonObject(with: Data((genesis["payloadJson"] as! String).utf8)) as? [String: Any],
+                  payload["devicePubkey"] as? String == user else { continue }
+            return chain
+        }
+        return []
+    }
+}
+
 /// A fake server that mirrors the worker's contract for `POST …/conversations/:id/messages`
 /// (apps/worker/routes/conversations.ts): an external-channel send without
 /// `plaintextForSending` is refused 422 and NOTHING is stored; a send with it is handed to
@@ -13,12 +41,19 @@ private final class ReplyServerStubURLProtocol: URLProtocol {
     private static var _stored: [[String: Any]] = []
     private static var _carrierOutcome = "sent"
     private static var _admins: [String] = []
+    private static var _servesChain = true
 
     /// `admins` is what `GET /api/hubs/:hubId/readers?purpose=admin` answers with: the
-    /// registered device key of every admin of the hub.
-    static func reset(carrierOutcome: String = "sent", admins: [String] = [String(repeating: "ab", count: 32)]) {
+    /// registered device key of every admin of the hub. `servesChain: false` is a hub
+    /// for which the server serves no authority chain.
+    static func reset(
+        carrierOutcome: String = "sent",
+        admins: [String] = [String(repeating: "ab", count: 32)],
+        servesChain: Bool = true
+    ) {
         lock.lock(); defer { lock.unlock() }
         _bodies = []; _handedToCarrier = []; _stored = []; _carrierOutcome = carrierOutcome; _admins = admins
+        _servesChain = servesChain
     }
     /// Every POST body the client sent, decoded.
     static var postBodies: [[String: Any]] { lock.lock(); defer { lock.unlock() }; return _bodies }
@@ -61,7 +96,15 @@ private final class ReplyServerStubURLProtocol: URLProtocol {
         let method = request.httpMethod ?? "GET"
         if path.hasSuffix("/readers") {
             Self.lock.lock(); let admins = Self._admins; Self.lock.unlock()
-            return respond(200, ["hubId": "hub-a", "purpose": "admin", "recipients": admins])
+            return respond(200, ["hubId": VerifiedHubFixture.hubId, "purpose": "admin", "recipients": admins])
+        }
+        if path == "/api/hubs/\(VerifiedHubFixture.hubId)/chain" {
+            Self.lock.lock(); let serves = Self._servesChain; Self.lock.unlock()
+            return respond(200, ["links": serves ? VerifiedHubFixture.links : [], "hasMore": false])
+        }
+        if path.hasPrefix("/api/users/"), path.hasSuffix("/sigchain") {
+            let user = path.split(separator: "/")[2]
+            return respond(200, ["links": VerifiedHubFixture.userChain(String(user))])
         }
         guard path.hasSuffix("/messages") else { return respond(404, ["error": "Not Found"]) }
 
@@ -106,6 +149,9 @@ private final class ReplyServerStubURLProtocol: URLProtocol {
 @MainActor
 final class ConversationReplyDeliveryTests: XCTestCase {
 
+    /// `APIService.hubChain` is weak, as `AppState` owns the service; the test owns it here.
+    private var hubChain: HubChainService?
+
     private func makeViewModel() async throws -> ConversationsViewModel {
         UserDefaults.standard.removeObject(forKey: "activeHubId")
         let configuration = URLSessionConfiguration.ephemeral
@@ -113,9 +159,15 @@ final class ConversationReplyDeliveryTests: XCTestCase {
         let crypto = CryptoService()
         _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: "12345678")
         let hubContext = HubContext()
-        hubContext.setActiveHub("hub-a")
+        hubContext.setActiveHub(VerifiedHubFixture.hubId)
         let api = APIService(cryptoService: crypto, hubContext: hubContext, sessionConfiguration: configuration)
         try api.configure(hubURLString: "https://reply-delivery.test")
+        // Wired as AppState wires it: sealing consults this device's verdict on the hub's chain.
+        let keychain = KeychainService()
+        keychain.delete(key: KeychainKey.hubChainAnchors)
+        let chain = HubChainService(apiService: api, cryptoService: crypto, keychainService: keychain)
+        api.hubChain = chain
+        hubChain = chain
         let vm = ConversationsViewModel(
             apiService: api,
             cryptoService: crypto,
@@ -129,6 +181,8 @@ final class ConversationReplyDeliveryTests: XCTestCase {
 
     override func tearDown() {
         UserDefaults.standard.removeObject(forKey: "activeHubId")
+        KeychainService().delete(key: KeychainKey.hubChainAnchors)
+        hubChain = nil
         super.tearDown()
     }
 
@@ -201,6 +255,20 @@ final class ConversationReplyDeliveryTests: XCTestCase {
         await vm.sendReply()
 
         XCTAssertTrue(ReplyServerStubURLProtocol.postBodies.isEmpty, "a reply no admin could read must not be sent")
+        XCTAssertEqual(vm.replyText, "We hear you.", "the text must stay in the field")
+        XCTAssertNotNil(vm.sendErrorMessage)
+    }
+
+    /// #2963: a hub whose authority chain this device has not verified gets no seal —
+    /// the reply is not sent and stays on screen, never sealed to readers nobody checked.
+    func testAReplyIsNotSealedInAHubWhoseChainIsUnverified() async throws {
+        ReplyServerStubURLProtocol.reset(servesChain: false)
+        let vm = try await makeViewModel()
+        vm.replyText = "We hear you."
+
+        await vm.sendReply()
+
+        XCTAssertTrue(ReplyServerStubURLProtocol.postBodies.isEmpty, "a reply must not be sealed in an unverified hub")
         XCTAssertEqual(vm.replyText, "We hear you.", "the text must stay in the field")
         XCTAssertNotNil(vm.sendErrorMessage)
     }

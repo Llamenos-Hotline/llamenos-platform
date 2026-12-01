@@ -42,11 +42,8 @@ final class AdminFlowUITests: BaseUITest {
             ["pubkey": pubkey, "name": name, "phone": "", "roleIds": ["role-volunteer"]],
             baseURL: testHubURL
         )
-        TestAdminAPI.send(
-            "POST", "/api/hubs/\(testHubId)/members",
-            ["pubkey": pubkey, "roleIds": ["role-volunteer"]],
-            baseURL: testHubURL
-        )
+        // A member is a signed role_grant on the hub's chain (#3133).
+        TestAdminAPI.setMemberBundles(pubkey: pubkey, hubId: testHubId, roleIds: ["role-volunteer"], baseURL: testHubURL)
     }
 
     /// Open one screen of the admin panel, failing the test if its link is missing.

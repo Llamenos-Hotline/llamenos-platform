@@ -7,7 +7,7 @@
  */
 import { expect } from '@playwright/test'
 import { Given, When, Then, Before, After, getState, setState } from './fixtures'
-import { apiGet, apiPost, apiDelete, uniqueName } from '../../api-helpers'
+import { apiGet, apiDelete, foundHubViaApi, uniqueName } from '../../api-helpers'
 import { getSharedState, setLastResponse } from './shared-state'
 import { hubNotFoundResponseSchema } from '@protocol/schemas/common'
 
@@ -42,11 +42,7 @@ After(async ({ request, world }) => {
 Given('the admin creates a hub via API', async ({ request, world }) => {
   const slug = uniqueName('bdd-hub')
   const name = `BDD Hub ${slug}`
-  const res = await apiPost<{ hub: { id: string; name: string; slug: string } }>(
-    request,
-    '/hubs',
-    { name, slug },
-  )
+  const res = await foundHubViaApi<{ hub: { id: string; name: string; slug: string } }>(request, { name, slug })
   expect([200, 201]).toContain(res.status)
   getHubManagementState(world).createdHub = res.data.hub
 })
@@ -80,11 +76,7 @@ When(
         }
       }
     }
-    const res = await apiPost<{ hub: { id: string; name: string; slug: string } }>(
-      request,
-      '/hubs',
-      { name, slug },
-    )
+    const res = await foundHubViaApi<{ hub: { id: string; name: string; slug: string } }>(request, { name, slug })
     setLastResponse(world, res)
     if (res.data?.hub) {
       getHubManagementState(world).createdHub = res.data.hub

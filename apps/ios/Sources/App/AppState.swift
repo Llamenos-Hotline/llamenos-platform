@@ -37,6 +37,10 @@ final class AppState {
     let wakeKeyService: WakeKeyService
     /// This device's sigchain identity: genesis/PUK if missing, then verification that the chain names its X-Wing key (#2496).
     let deviceIdentityService: DeviceIdentityService
+    /// Hub authority chain: verify on load, anchors, alerts, the sealing gate (#2963).
+    let hubChainService: HubChainService
+    /// The admin-client jobs (#3133): signing pending members in, on every member hub.
+    let adminJobRunner: AdminJobRunner
     let transcriptionService: TranscriptionService
     let crashReportingService: CrashReportingService
     let offlineQueue: OfflineQueue
@@ -126,6 +130,9 @@ final class AppState {
         self.webSocketService = ws
         self.wakeKeyService = wake
         self.deviceIdentityService = DeviceIdentityService(apiService: api, cryptoService: crypto, keychainService: keychain)
+        self.hubChainService = HubChainService(apiService: api, cryptoService: crypto, keychainService: keychain)
+        api.hubChain = self.hubChainService
+        self.adminJobRunner = AdminJobRunner(hubChain: self.hubChainService, apiService: api)
         self.transcriptionService = transcription
         self.crashReportingService = crashReporting
         self.offlineQueue = offline
@@ -274,9 +281,12 @@ final class AppState {
     /// Register this launch's device identity with the test server the way an admin
     /// adds a member in production: the well-known test admin — whose signing seed
     /// BaseUITest hands the app in `XCTEST_ADMIN_SECRET`, and whose pubkey the server
-    /// runs with as ADMIN_PUBKEY — creates the user through `POST /api/users` and adds
-    /// it to the test class's hub through `POST /api/hubs/{hubId}/members`. That hub
-    /// becomes the active hub, so hub-scoped screens browse the class's own hub.
+    /// runs with as ADMIN_PUBKEY — creates the user through `POST /api/users`; the device
+    /// then initialises its own user chain, as every unlock does; and the admin's device
+    /// signs it into the test class's hub with a `role_grant` on the hub's authority
+    /// chain (`TestAdminHubChain`, #3133 — the promotion path: there is no unsigned member
+    /// write). That hub becomes the active hub, so hub-scoped screens browse the class's
+    /// own hub.
     ///
     /// This replaces a one-shot `POST /api/auth/bootstrap`. `setMockIdentity()` makes a
     /// fresh key every launch and the test server always already has an admin, so the
@@ -316,16 +326,32 @@ final class AppState {
             ]
         )
 
+        // The device's own user chain (genesis + PUK), exactly as `didUnlock` brings it up
+        // to date — awaited, not in the background: this device signs hub links of its own
+        // (founding a hub, signing a member in), and the crate refuses a link whose signer
+        // has no chain.
+        do {
+            try await deviceIdentityService.ensureIdentity()
+        } catch {
+            fatalError("UI_TESTING: initialising this device's user chain failed: \(error)")
+        }
+
         if let hubId {
-            await sendAsTestAdmin(
-                baseURL: baseURL,
-                adminSecretHex: adminSecretHex,
-                path: "/api/hubs/\(hubId)/members",
-                body: [
-                    "pubkey": devicePubkey,
-                    "roleIds": [asAdmin ? "role-hub-admin" : "role-volunteer"],
-                ]
-            )
+            let bundle = asAdmin ? "role-hub-admin" : "role-volunteer"
+            let base = baseURL.absoluteString
+            // Blocking network calls: off the main actor.
+            let failure: String? = await Task.detached {
+                do {
+                    try TestAdminHubChain(seedHex: adminSecretHex, baseURL: base, timeout: 60)
+                        .setMemberBundles(pubkey: devicePubkey, hubId: hubId, roleIds: [bundle])
+                    return nil
+                } catch {
+                    return "\(error)"
+                }
+            }.value
+            if let failure {
+                fatalError("UI_TESTING: the test admin could not sign this device into hub \(hubId) as \(bundle): \(failure)")
+            }
             hubContext.setActiveHub(hubId)
             holdTestHubKey(hubId: hubId)
         }
@@ -556,11 +582,15 @@ final class AppState {
         }
         #endif
         membershipLoadTask?.cancel()
-        membershipLoadTask = Task { [hubMembershipService, incidentService] in
+        membershipLoadTask = Task { [hubMembershipService, incidentService, adminJobRunner, cryptoService] in
             await hubMembershipService.loadMembership()
             guard !Task.isCancelled else { return }
             // Incidents from every member hub, as soon as membership is known (rule V).
             await incidentService.refreshAll(hubs: hubMembershipService.memberHubs)
+            // The admin-client jobs, on every member hub (#3133).
+            if let signer = cryptoService.signingPubkeyHex {
+                await adminJobRunner.run(hubIds: hubMembershipService.memberHubs.map(\.id), signer: signer)
+            }
         }
     }
 

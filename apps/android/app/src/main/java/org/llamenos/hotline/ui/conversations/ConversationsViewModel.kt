@@ -7,6 +7,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -119,6 +120,15 @@ class ConversationsViewModel @Inject constructor(
     init {
         activeHubState.activeHubId
             .filterNotNull()
+            .onEach { loadConversations() }
+            .launchIn(viewModelScope)
+        // The list follows events, and an event the relay published while this socket was
+        // not subscribed never arrives: during a reconnect after a drop, or the
+        // re-authentication that subscribes to a hub just joined (`syncMemberHubs` — a
+        // volunteer an admin's device has just signed in, #3133, is assigned work at once).
+        // So the list is re-read each time the socket is connected again.
+        webSocketService.connectionState
+            .filter { it == WebSocketService.ConnectionState.CONNECTED }
             .onEach { loadConversations() }
             .launchIn(viewModelScope)
         subscribeToEvents()

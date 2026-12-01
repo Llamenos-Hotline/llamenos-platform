@@ -161,6 +161,30 @@ impl DeviceSecrets {
         }
     }
 
+    /// Secrets for an imported single-seed identity: the X25519 seed is derived
+    /// from the Ed25519 signing seed by HKDF-SHA256 (no salt, info
+    /// `LABEL_DEVICE_ENCRYPTION_SEED`), and the X-Wing seed is drawn fresh
+    /// ([`Self::with_fresh_kem_seed`]).
+    ///
+    /// ONLY for an identity that has no separate encryption seed to import —
+    /// the single seeds `scripts/bootstrap-admin.ts` and
+    /// `apps/worker/lib/demo-crypto.ts` publish an X25519 pubkey derived this
+    /// same way for. MUST NOT be used for device linking or anywhere a real
+    /// encryption seed exists: a device that re-derives its encryption key
+    /// instead of receiving it holds the wrong X25519 key and silently decrypts
+    /// nothing, and the derivation collapses PROTOCOL.md §2.11's independence
+    /// guarantee (holding the signing seed means holding the decryption key).
+    pub fn imported_from_signing_seed(signing_seed: &[u8; 32]) -> Self {
+        let hk = hkdf::Hkdf::<sha2::Sha256>::new(None, signing_seed);
+        let mut encryption_seed = zeroize::Zeroizing::new([0u8; 32]);
+        hk.expand(
+            crate::labels::LABEL_DEVICE_ENCRYPTION_SEED.as_bytes(),
+            encryption_seed.as_mut_slice(),
+        )
+        .expect("HKDF-SHA256 expands 32 bytes");
+        Self::with_fresh_kem_seed(signing_seed, &encryption_seed)
+    }
+
     /// A new device's secrets: all three seeds drawn from the OS RNG, each
     /// straight into its field.
     pub fn generate() -> Self {
@@ -556,6 +580,33 @@ mod tests {
         let b = DeviceSecrets::with_fresh_kem_seed(&[1u8; 32], &[2u8; 32]);
         assert_eq!(a.signing_seed, [1u8; 32]);
         assert_eq!(a.encryption_seed, [2u8; 32]);
+        assert_ne!(
+            a.kem_seed, b.kem_seed,
+            "the X-Wing seed is drawn, not derived"
+        );
+    }
+
+    /// The derivation is the one `scripts/bootstrap-admin.ts` publishes an
+    /// X25519 pubkey for: the fixed test admin's seed must give the key CI
+    /// configures as `TEST_ADMIN_DECRYPTION_PUBKEY`.
+    #[test]
+    fn imported_from_signing_seed_derives_the_published_x25519_key() {
+        let seed: [u8; 32] =
+            hex::decode("f54a5851e9372b87810a8e60cdd2e7cfd80b6e31c7af18188f7db106ceda8be7") // gitleaks:allow
+                .unwrap()
+                .try_into()
+                .unwrap();
+        let a = DeviceSecrets::imported_from_signing_seed(&seed);
+        let b = DeviceSecrets::imported_from_signing_seed(&seed);
+        assert_eq!(a.signing_seed, seed);
+        assert_eq!(
+            hex::encode(a.encryption_pubkey().to_bytes()),
+            "27f9c3be4b64aa793509386bc20da41a1ce70df8f360d574f20035a17726a177"
+        );
+        assert_eq!(
+            a.encryption_seed, b.encryption_seed,
+            "the X25519 seed is derived"
+        );
         assert_ne!(
             a.kem_seed, b.kem_seed,
             "the X-Wing seed is drawn, not derived"

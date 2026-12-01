@@ -759,9 +759,8 @@ pub fn mobile_sigchain_create_link(
 /// Verify a complete sigchain (stateless).
 #[uniffi::export]
 pub fn mobile_sigchain_verify(links_json: String) -> Result<SigchainVerifiedState, CryptoError> {
-    let links: Vec<SigchainLink> =
-        serde_json::from_str(&links_json).map_err(|e| CryptoError::InvalidInput(e.to_string()))?;
-    sigchain::verify_sigchain(&links)
+    // The crate's link shape or the server's record shape (#3133).
+    sigchain::verify_sigchain(&sigchain::links_from_json_any_shape(&links_json)?)
 }
 
 /// This device's genesis `user_init` payload JSON (spec
@@ -773,6 +772,24 @@ pub fn mobile_user_init_payload() -> Result<String, CryptoError> {
     with_secrets(|secrets, ds| sigchain::user_init_payload(secrets, &ds.device_id))
 }
 
+/// The identity initialisation (genesis, PUK generation-1 envelope, puk_epoch)
+/// of the imported identity whose Ed25519 signing seed is `signing_key_hex`,
+/// provided out-of-band rather than loaded in mobile state — the
+/// identity-initialisation counterpart of
+/// [`mobile_create_auth_token_from_signing_key`]
+/// (`sigchain::imported_identity_init`). Stateless: does NOT touch the loaded
+/// mobile device state. Used by the UI-test harness that gives the well-known
+/// test admin its user chain inside an app whose session holds its own key.
+#[uniffi::export]
+pub fn mobile_imported_identity_init(
+    signing_key_hex: String,
+    device_id: String,
+    timestamp: String,
+) -> Result<sigchain::ImportedIdentityInit, CryptoError> {
+    let signing_key_hex = Zeroizing::new(signing_key_hex);
+    sigchain::imported_identity_init(&signing_key_hex, &device_id, &timestamp)
+}
+
 /// Verify several users' chains together, refusing any key named by two
 /// users' chains (`chain_key_reused`). `chains_json` is a JSON array of link
 /// arrays.
@@ -780,8 +797,12 @@ pub fn mobile_user_init_payload() -> Result<String, CryptoError> {
 pub fn mobile_sigchain_verify_users(
     chains_json: String,
 ) -> Result<Vec<SigchainVerifiedState>, CryptoError> {
-    let chains: Vec<Vec<SigchainLink>> =
+    let chains: Vec<serde_json::Value> =
         serde_json::from_str(&chains_json).map_err(|e| CryptoError::InvalidInput(e.to_string()))?;
+    let chains = chains
+        .into_iter()
+        .map(|c| sigchain::links_from_json_any_shape(&c.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
     sigchain::verify_user_sigchains(&chains)
 }
 
@@ -794,6 +815,50 @@ pub fn mobile_sigchain_verify_link(
     let link: SigchainLink =
         serde_json::from_str(&link_json).map_err(|e| CryptoError::InvalidInput(e.to_string()))?;
     sigchain::verify_sigchain_link(&link, &expected_signer_pubkey)
+}
+
+// ── Hub authority chain (#2963; wire spec §5) ───────────────────────
+
+/// One stateless hub-chain operation, JSON in and JSON out
+/// (`hub_chain::call`): `{"op": "verify" | "signingMessage" | "assemble" |
+/// "permsHash" | "verifySigchain" | "approvalMessage", …}`. The app verifies
+/// every hub chain it is served through this, and never canonicalises, hashes
+/// or checks a link itself. A refusal is a `CryptoError` whose message starts
+/// with its closed rejection code.
+#[uniffi::export]
+pub fn mobile_hub_chain(request_json: String) -> Result<String, CryptoError> {
+    crate::hub_chain::call_json(&request_json)
+}
+
+/// Build and sign one hub-chain link from an intent (JSON
+/// `hub_chain::LinkIntentRequest`) with this device's key from mobile state;
+/// the answer is `{link, head}`. The crate derives every signed field: the app
+/// never assembles or parses one (#3133).
+#[uniffi::export]
+pub fn mobile_hub_chain_sign(request_json: String) -> Result<String, CryptoError> {
+    with_secrets(|secrets, _| crate::hub_chain::sign_intent_json(secrets, &request_json))
+}
+
+/// [`mobile_hub_chain_sign`] for a device whose Ed25519 signing seed is
+/// provided out-of-band (`signing_key_hex`) rather than loaded in mobile state —
+/// the hub-chain counterpart of [`mobile_create_auth_token_from_signing_key`].
+/// The crate builds and signs the link from the intent exactly as it does for
+/// the session device; the answer is `{link, head}`. Stateless: does NOT touch
+/// the loaded mobile device state. Used by the UI-test harness that acts as the
+/// well-known test admin's device inside an app whose session holds its own key.
+#[uniffi::export]
+pub fn mobile_hub_chain_sign_with_signing_key(
+    signing_key_hex: String,
+    request_json: String,
+) -> Result<String, CryptoError> {
+    let signing_key_hex = Zeroizing::new(signing_key_hex);
+    crate::hub_chain::sign_intent_with_signing_key_json(&signing_key_hex, &request_json)
+}
+
+/// Sign a recovery approval (JSON) with this holder device's key (D14).
+#[uniffi::export]
+pub fn mobile_recovery_approval_sign(approval_json: String) -> Result<String, CryptoError> {
+    with_secrets(|secrets, _| crate::hub_chain::sign_approval_json(secrets, &approval_json))
 }
 
 // ── Hub key + server event key management ───────────────────────────

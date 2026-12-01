@@ -1,5 +1,5 @@
 import type { RelayEventKey } from '@protocol/schemas'
-import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react'
 import { ensureDeviceRegistered, resetDeviceRegistrationCache } from '@/lib/device-registration'
 import { ensureDeviceIdentity } from '@/lib/user-identity'
 import { useTranslation } from 'react-i18next'
@@ -12,7 +12,7 @@ import {
 import * as keyManager from './key-manager'
 import { clearCallNoteDrafts } from './call-note-drafts'
 import { getMe, login, logout as apiLogout, updateMyAvailability, setOnAuthExpired, setOnApiActivity } from './api'
-import { permissionGranted } from '@shared/permissions'
+import { instancePermissions, permissionGranted } from '@shared/permissions'
 import { loginWithPasskey as webauthnLogin } from './webauthn'
 import { useConfig, forgetHubPreference } from './config'
 import { setErrorToastsSuppressed } from './toast'
@@ -24,6 +24,12 @@ const HUB_MEMBERSHIP_REFRESH_MS = 5 * 60_000
 interface AuthState {
   isKeyUnlocked: boolean
   publicKey: string | null
+  /**
+   * `/auth/me` has answered for this session. Not "holds a role": a pending
+   * member (#3133) is signed in with none until an admin device signs them
+   * into a hub, and must reach the waiting view, not the login screen.
+   */
+  profileLoaded: boolean
   roles: string[]
   /** The account-wide union from `/auth/me` — across every hub. Never hub-resolved. */
   accountPermissions: string[]
@@ -89,6 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({
     isKeyUnlocked: false,
     publicKey: null,
+    profileLoaded: false,
     roles: [],
     accountPermissions: [],
     primaryRoleName: null,
@@ -141,7 +148,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // gates on is the active hub's — not the account-wide union /auth/me returns.
   // `accountPermissions` is the revision: re-reading /auth/me revalidates the hub.
   const hubPermissions = useHubPermissions(state.publicKey, currentHubId, state.accountPermissions)
-  const permissions = currentHubId ? (hubPermissions ?? []) : state.accountPermissions
+  // Inside a hub, authority is what the hub's chain grants (#3133) PLUS what the
+  // account holds across the deployment, which no chain can grant: a chain bundle
+  // never carries an instance-level permission, so without it a super-admin lost
+  // `system:manage-hubs` — the Hubs page — in every hub. The server resolves hub
+  // context the same way (resolveHubPermissions: super-admin globals + the hub's).
+  // Memoised: consumers key effects on this array.
+  const permissions = useMemo(
+    () => (currentHubId ? [...(hubPermissions ?? []), ...instancePermissions(state.accountPermissions)] : state.accountPermissions),
+    [currentHubId, hubPermissions, state.accountPermissions],
+  )
 
   // Listen for key manager lock/unlock events
   useEffect(() => {
@@ -165,7 +181,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ...s,
         sessionExpired: true,
         sessionExpiring: false,
-        ...(s.isKeyUnlocked ? {} : { roles: [], accountPermissions: [], primaryRoleName: null, name: null }),
+        ...(s.isKeyUnlocked ? {} : { profileLoaded: false, roles: [], accountPermissions: [], primaryRoleName: null, name: null }),
       }))
     })
     return () => setOnAuthExpired(null)
@@ -229,7 +245,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // `isAuthenticated` exposes, so it reloads after a sign-in, a session
   // restore and a PIN unlock alike. The slow refresh picks up a hub the user
   // was added to or removed from without a relaunch.
-  const sessionUsable = (state.isKeyUnlocked || hasSessionToken) && state.roles.length > 0
+  const sessionUsable = (state.isKeyUnlocked || hasSessionToken) && state.profileLoaded
   useEffect(() => {
     if (!sessionUsable) {
       clearMemberHubs()
@@ -254,6 +270,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             isKeyUnlocked: keyManager.isUnlocked(),
             publicKey: me.pubkey,
             roles: me.roles || [],
+            profileLoaded: true,
             accountPermissions: me.permissions || [],
             primaryRoleName: me.primaryRole?.name || null,
             name: me.name,
@@ -294,6 +311,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             isKeyUnlocked: true,
             publicKey: me.pubkey,
             roles: me.roles || [],
+            profileLoaded: true,
             accountPermissions: me.permissions || [],
             primaryRoleName: me.primaryRole?.name || null,
             name: me.name,
@@ -352,6 +370,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isKeyUnlocked: true,
         publicKey: pubkeyHex,
         roles: me.roles || [],
+        profileLoaded: true,
         accountPermissions: me.permissions || [],
         primaryRoleName: me.primaryRole?.name || null,
         name: me.name,
@@ -400,6 +419,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isKeyUnlocked: true,
         publicKey: pubkeyHex,
         roles: me.roles || [],
+        profileLoaded: true,
         accountPermissions: me.permissions || [],
         primaryRoleName: me.primaryRole?.name || null,
         name: me.name,
@@ -442,6 +462,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isKeyUnlocked: true,
         publicKey: pubkey,
         roles: me.roles || [],
+        profileLoaded: true,
         accountPermissions: me.permissions || [],
         primaryRoleName: me.primaryRole?.name || null,
         name: me.name,
@@ -486,6 +507,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isKeyUnlocked: false, // No device key available — crypto locked
         publicKey: pubkey,
         roles: me.roles || [],
+        profileLoaded: true,
         accountPermissions: me.permissions || [],
         primaryRoleName: me.primaryRole?.name || null,
         name: me.name,
@@ -524,6 +546,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ...s,
         name: me.name,
         roles: me.roles || [],
+        profileLoaded: true,
         accountPermissions: me.permissions || [],
         primaryRoleName: me.primaryRole?.name || null,
         publicKey: me.pubkey,
@@ -556,6 +579,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ...s,
         name: me.name,
         roles: me.roles || [],
+        profileLoaded: true,
         accountPermissions: me.permissions || [],
         primaryRoleName: me.primaryRole?.name || null,
         publicKey: me.pubkey,
@@ -611,6 +635,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState({
       isKeyUnlocked: false,
       publicKey: null,
+      profileLoaded: false,
       roles: [],
       accountPermissions: [],
       primaryRoleName: null,

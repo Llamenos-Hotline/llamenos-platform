@@ -36,13 +36,13 @@ import { and, eq, inArray } from 'drizzle-orm'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import { hubs, hubKeys, users, notes, envelopeRevocationJobs } from '../../db/schema'
-import { IdentityService } from '../../services/identity'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
+import { revokeHubDepartureInTx } from '../../services/identity'
 
 const DATABASE_URL = requireDatabaseUrl()
 
 const db = createDatabase(DATABASE_URL)
-const identity = new IdentityService(db)
 
 const suite = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 const hubA = `hub-a-${suite}`
@@ -132,6 +132,22 @@ async function wrapsFor(pubkey: string, hubId: string) {
     .where(and(eq(hubKeys.recipientPubkey, pubkey), eq(hubKeys.hubId, hubId)))
 }
 
+/**
+ * A departure as the chain append makes it (HubChainService.appendInTx, #3133):
+ * the `hub_roles` cache drops the hub, then `revokeHubDepartureInTx` runs in the
+ * same transaction. WHO departs is the crate's state diff (a user the chain
+ * stops listing) — that half is hub-chain-append.test.ts's; this file pins what
+ * a departure revokes.
+ */
+async function depart(pubkey: string, hubId: string) {
+  await db.transaction(async (tx) => {
+    const [row] = await tx.select({ hubRoles: users.hubRoles }).from(users).where(eq(users.pubkey, pubkey)).for('update')
+    const hubRoles = ((row?.hubRoles as Array<{ hubId: string; roleIds: string[] }> | null) ?? []).filter(hr => hr.hubId !== hubId)
+    await tx.update(users).set({ hubRoles }).where(eq(users.pubkey, pubkey))
+    await revokeHubDepartureInTx(tx, hubId, pubkey)
+  })
+}
+
 describe('removing a member from a hub revokes their access to that hub (#1601)', () => {
   it('leaves nothing queued and no wrap revoked BEFORE the removal', async () => {
     expect(await jobsFor(departing, hubA)).toHaveLength(0)
@@ -140,7 +156,7 @@ describe('removing a member from a hub revokes their access to that hub (#1601)'
   })
 
   it('enqueues a user-scope envelope revocation job for the hub the member left', async () => {
-    await identity.removeHubRole({ pubkey: departing, hubId: hubA })
+    await depart(departing, hubA)
 
     const jobs = await jobsFor(departing, hubA)
     expect(jobs).toHaveLength(1)
@@ -171,28 +187,22 @@ describe('removing a member from a hub revokes their access to that hub (#1601)'
     expect(await wrapsFor(staying, hubA)).toHaveLength(1)
   })
 
-  it('does not enqueue a second job when the same removal is replayed', async () => {
-    // DELETE /hubs/:hubId/members/:pubkey is idempotent, and a retry must not
-    // pile up duplicate strips of the same (user, hub). Here there is nothing
-    // left to remove, so the removal short-circuits before the enqueue.
-    await identity.removeHubRole({ pubkey: departing, hubId: hubA })
+  it('does not enqueue a second job when the same departure is recorded twice', async () => {
+    // A retried append transaction must not pile up duplicate strips of the
+    // same (user, hub).
+    await depart(departing, hubA)
     expect(await jobsFor(departing, hubA)).toHaveLength(1)
   })
 
   it('does not enqueue a second job when a re-added member is removed again', async () => {
-    // The case the replay above cannot reach: the member really is a member
-    // again, so the removal runs its full body and the dedupe guard — not the
-    // "was never a member" short-circuit — is what stops the duplicate.
-    await identity.setHubRole({
-      pubkey: departing,
-      hubId: hubA,
-      roleIds: ['role-volunteer'],
-    })
+    // The member really is a member again (and holds a wrap again), so the
+    // dedupe guard is what stops the duplicate.
+    await devFixtureSetHubRoles(db, { pubkey: departing, hubId: hubA, roleIds: ['role-volunteer'] })
     await db
       .insert(hubKeys)
       .values({ hubId: hubA, recipientPubkey: departing, enc: 're-enc', ct: 're-ct' })
 
-    await identity.removeHubRole({ pubkey: departing, hubId: hubA })
+    await depart(departing, hubA)
 
     // The job queued by the first removal has not run yet and will strip every
     // envelope this member holds in hub A when it does, so a second job is
@@ -202,10 +212,5 @@ describe('removing a member from a hub revokes their access to that hub (#1601)'
     expect(jobs[0].status).toBe('queued')
     // ...and the re-issued wrap is revoked again.
     expect(await wrapsFor(departing, hubA)).toHaveLength(0)
-  })
-
-  it('does not enqueue for a user who was never a member of that hub', async () => {
-    await identity.removeHubRole({ pubkey: staying, hubId: hubB })
-    expect(await jobsFor(staying, hubB)).toHaveLength(0)
   })
 })

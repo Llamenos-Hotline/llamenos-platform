@@ -32,6 +32,8 @@ import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.ActiveHubState
 import java.util.Collections
+import org.llamenos.hotline.hub.InviteAnchorSource
+import org.llamenos.protocol.InviteAnchor
 
 /**
  * AdminViewModel's invite list/create calls, against a real [ApiService] and a
@@ -124,7 +126,7 @@ class AdminViewModelInvitesTest {
             it.client = OkHttpClient()
             it.ioDispatcher = UnconfinedTestDispatcher()
         }
-        return AdminViewModel(apiService, SavedStateHandle(), CryptoService())
+        return AdminViewModel(apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS)
     }
 
     private fun seen() = requests.map { "${it.method} ${it.path}" }
@@ -169,13 +171,17 @@ class AdminViewModelInvitesTest {
                 "role-volunteer",
                 json["roleIds"]!!.jsonArray.single().jsonPrimitive.content,
             )
+            // The inviting device's verified anchor for that hub rides along (#3133).
+            val anchor = json["anchor"]!!.jsonObject
+            assertEquals("hub-a", anchor["hub"]!!.jsonPrimitive.content)
+            assertEquals("c".repeat(64), anchor["hash"]!!.jsonPrimitive.content)
             // The response wraps the invite: {"invite": {...}}.
             assertEquals("11111111-2222-3333-4444-555555555555", vm.uiState.value.createdInviteCode)
             assertNull(vm.uiState.value.invitesError)
         }
 
     @Test
-    fun `invite creation omits hubId when no hub is active`() =
+    fun `invite creation with no active hub sends nothing — an invite carries its hub's anchor`() =
         runTest(UnconfinedTestDispatcher()) {
             hubFlow.value = null
             val vm = newViewModel()
@@ -185,9 +191,8 @@ class AdminViewModelInvitesTest {
             vm.createInvite("No Hub", "+15551234568", listOf("role-volunteer"))
             advanceUntilIdle()
 
-            val body = checkNotNull(bodies["POST /api/invites"]) { "no POST body recorded" }
-            val json = Json.parseToJsonElement(body).jsonObject
-            assertTrue("hubId must be omitted, not null, when no hub is active", "hubId" !in json)
+            assertNull("no invite may be created without a hub to anchor it in", bodies["POST /api/invites"])
+            assertTrue(vm.uiState.value.invitesError != null)
         }
 
     @Test
@@ -244,3 +249,6 @@ class AdminViewModelInvitesTest {
         }
     }
 }
+
+/** The invite anchor the view model asks for (#3133): the crate is not loaded on the JVM. */
+private val TEST_INVITE_ANCHORS = InviteAnchorSource { hubId, _ -> InviteAnchor(hash = "c".repeat(64), hub = hubId, seq = 1) }

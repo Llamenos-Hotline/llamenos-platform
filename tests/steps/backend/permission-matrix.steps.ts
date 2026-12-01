@@ -6,6 +6,10 @@
  * verifies expected HTTP status codes for each endpoint.
  */
 import { Given, When, Then, Before, getState, setState } from './fixtures'
+import { founderHead, inviteAnchorViaChain } from '../../hub-chain-helpers'
+import { newHubGenesisMock } from '../../mocks/hub-chain-mock'
+import type { HubFoundingResponse } from '@protocol/schemas/hub-chain'
+import { expect } from '@playwright/test'
 // Status assertions (Then) are in assertions.steps.ts
 import { getSharedState, setLastResponse } from './shared-state'
 import { getScenarioState } from './common.steps'
@@ -93,12 +97,22 @@ Given('test users exist for all default roles', async ({ request, world }) => {
   // unscoped rows of this matrix, which assert what a GLOBAL role carries, give
   // the same role globally the way an instance operator would: an explicit
   // super-admin edit of the account.
+  //
+  // Except a role no hub chain may carry: one with instance-level permissions
+  // (the super-admin's), which `GET /hubs/:hubId/bundles` does not offer
+  // (`hubGrantableRoleIds`, #2963). Its authority reaches every hub through the
+  // global role alone (`resolveHubPermissions`), so its holder is no hub member
+  // — exactly as a real super-admin is not.
   const hubId = getScenarioState(world).hubId
+  const grantable = await apiGet<HubFoundingResponse>(request, `/hubs/${hubId}/bundles`)
+  expect(grantable.status, 'the hub names its grantable bundles').toBe(200)
+  const inHub = new Set(grantable.data.bundles.map(b => b.bundle))
   for (const role of roles) {
+    const roleId = roleIdFromName(role)
     const vol = await createVolunteerViaApi(request, {
       name: `PM ${role} ${Date.now()}`,
-      roleIds: [roleIdFromName(role)],
-      hubId,
+      roleIds: [roleId],
+      ...(inHub.has(roleId) ? { hubId } : {}),
     })
     await updateUserViaApi(request, vol.pubkey, { roles: [roleIdFromName(role)] })
     getPermMatrixState(world).roleUsers[role] = { deviceKey: vol.deviceKey, pubkey: vol.pubkey, name: vol.name }
@@ -190,6 +204,8 @@ Given('a test invite exists', async ({ request, world, workerHub }) => {
     name: `PM Invite ${Date.now()}`,
     phone: uniquePhone(),
     roleIds: ['role-volunteer'],
+    // The inviting admin's verified chain head (#3133).
+    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
   })
   const d = data as Record<string, unknown> | null
   getPermMatrixState(world).testInviteCode = d?.code as string
@@ -358,6 +374,8 @@ When('the {string} user sends {string} to {string} with valid invite body', asyn
     name: uniqueName('PM Invite'),
     phone: uniquePhone(),
     roleIds: ['role-volunteer'],
+    // The inviting admin's verified chain head (#3133).
+    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
   }, user.deviceKey)
 })
 
@@ -494,7 +512,13 @@ When('the {string} user sends {string} to {string} with valid hub body', async (
   const user = getPermMatrixState(world).roleUsers[role]
   if (!user) throw new Error(`No test user for role "${role}"`)
 
+  // A real founder's body: this user's own device signs the genesis (#2963), so
+  // a refusal is the permission check's, never a malformed body's.
+  const id = crypto.randomUUID()
+  const genesis = newHubGenesisMock(id, user.deviceKey, await founderHead(request, user.deviceKey), ['role-hub-admin'])
   getSharedState(world).lastResponse = await apiPost(request, '/hubs', {
+    id,
+    genesis,
     name: uniqueName('PM Hub'),
     description: 'PM test hub',
   }, user.deviceKey)

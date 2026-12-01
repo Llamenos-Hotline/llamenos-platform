@@ -6,9 +6,12 @@
  */
 import { describe, it, expect } from 'vitest'
 import { DEFAULT_ROLES, HUB_ADMIN_PERMISSIONS, rolesConferHubAdmin } from '@shared/permissions'
-import { hubFounderRoleIds, type RoleCatalog } from '../../lib/hub-admin'
+import { HUB_FOUNDER_PERMISSIONS, hubFounderRoleIds, type RoleCatalog } from '../../lib/hub-admin'
+import vocabulary from '../../../../packages/protocol/hub-chain-permissions.json'
 
 const MIN = [...HUB_ADMIN_PERMISSIONS]
+/** What a founder candidate must grant: the admin minimum plus the chain's role management. */
+const FOUNDER = [...HUB_FOUNDER_PERMISSIONS]
 const role = (id: string, permissions: string[]) => ({ id, permissions })
 
 describe('hubFounderRoleIds', () => {
@@ -24,7 +27,7 @@ describe('hubFounderRoleIds', () => {
       // the operator edited the shipped admin role down to a non-admin bundle…
       role('role-hub-admin', ['users:read']),
       // …and the hub defined its own from a template, under an id of its own
-      role('role-9f2c-coordinator', ['settings:*', 'notes:*', 'users:*']),
+      role('role-9f2c-coordinator', ['settings:*', 'notes:*', 'users:*', 'hubs:*']),
       role('role-volunteer', ['calls:answer']),
     ]
     expect(hubFounderRoleIds(catalog)).toEqual(['role-9f2c-coordinator'])
@@ -35,8 +38,8 @@ describe('hubFounderRoleIds', () => {
     // catalogue, so without the ownership rule it would be chosen — and then
     // confer nothing in the new hub, which would be born with no admin.
     const catalog: RoleCatalog = [
-      { id: 'role-a-coordinator', permissions: MIN, hubId: 'hub-a' },
-      role('role-hub-admin', [...MIN, 'users:*']),
+      { id: 'role-a-coordinator', permissions: FOUNDER, hubId: 'hub-a' },
+      role('role-hub-admin', [...FOUNDER, 'users:*']),
     ]
     expect(hubFounderRoleIds(catalog)).toEqual(['role-hub-admin'])
   })
@@ -44,13 +47,31 @@ describe('hubFounderRoleIds', () => {
   it('grants the least authority that still administers the hub', () => {
     const catalog: RoleCatalog = [
       role('role-big', ['users:*', 'shifts:*', 'settings:*', 'notes:*', 'bans:*']),
-      role('role-small', MIN),
+      role('role-small', FOUNDER),
     ]
     expect(hubFounderRoleIds(catalog)).toEqual(['role-small'])
   })
 
+  it('never picks an admin role that cannot manage roles on the hub chain (#3133)', () => {
+    // The admin minimum alone is the smallest admin bundle, but its holder could
+    // sign no role link: as the chain's only member, the founder's first policy
+    // link would leave nobody able to manage roles and be refused
+    // (`chain_last_admin`), stranding every hub founded after the role appeared.
+    expect(MIN).not.toContain(vocabulary.roleManagement)
+    const catalog: RoleCatalog = [
+      role('role-minimum-admin', MIN),
+      role('role-hub-admin', [...FOUNDER, 'users:*']),
+    ]
+    expect(hubFounderRoleIds(catalog)).toEqual(['role-hub-admin'])
+  })
+
+  it('accepts role management through a domain wildcard', () => {
+    const catalog: RoleCatalog = [role('role-wild', [...MIN, 'hubs:*'])]
+    expect(hubFounderRoleIds(catalog)).toEqual(['role-wild'])
+  })
+
   it('is deterministic when roles tie', () => {
-    const catalog: RoleCatalog = [role('role-b', MIN), role('role-a', MIN)]
+    const catalog: RoleCatalog = [role('role-b', FOUNDER), role('role-a', FOUNDER)]
     expect(hubFounderRoleIds(catalog)).toEqual(['role-a'])
   })
 
@@ -67,15 +88,15 @@ describe('hubFounderRoleIds', () => {
       // A role planted in the shared catalog must not win the selection by being
       // small and then hand every future founder instance authority.
       const catalog: RoleCatalog = [
-        role('role-planted', [...MIN, instancePermission]),
-        role('role-honest', [...MIN, 'users:*', 'shifts:*', 'bans:*']),
+        role('role-planted', [...FOUNDER, instancePermission]),
+        role('role-honest', [...FOUNDER, 'users:*', 'shifts:*', 'bans:*']),
       ]
       expect(hubFounderRoleIds(catalog)).toEqual(['role-honest'])
     },
   )
 
   it('still accepts read-only system:view-* permissions, as the shipped admin role carries', () => {
-    const catalog: RoleCatalog = [role('role-viewer-admin', [...MIN, 'system:view-roles'])]
+    const catalog: RoleCatalog = [role('role-viewer-admin', [...FOUNDER, 'system:view-roles'])]
     expect(hubFounderRoleIds(catalog)).toEqual(['role-viewer-admin'])
   })
 

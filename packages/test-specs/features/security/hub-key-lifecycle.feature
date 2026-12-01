@@ -27,7 +27,7 @@ Feature: Hub Key Lifecycle
 
   # ── Key Rotation ─────────────────────────────────────────────────
 
-  # PROTOCOL.md §2.7 "Key Rotation": a real departure (DELETE /hubs/:id/members)
+  # PROTOCOL.md §2.7 "Key Rotation": a real departure (a signed role_revoke on the hub chain)
   # marks the key due; the rotation endpoint refuses a new key for the leaver
   # and refuses one that leaves a member out; a complete rotation installs the
   # new wraps, moves the epoch and clears the flag.

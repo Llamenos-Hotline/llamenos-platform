@@ -23,6 +23,7 @@
 
 import { type BrowserContext, type Page } from '@playwright/test'
 import { test as base, settleConsoleWatch, watchConsole, type ConsoleWatch } from '../console-guard'
+import { installHubChainBridge } from '../hub-chain-bridge'
 import { enterPin, TEST_PIN, Timeouts, completeProfileSetup } from '../helpers'
 import { TestIds } from '../test-ids'
 
@@ -54,6 +55,7 @@ async function createAuthenticatedPage(
   // Watched from the first request: a context made here is not the default
   // `context` fixture, so the guard in console-guard.ts would not see it.
   const watch = watchConsole(context)
+  await installHubChainBridge(context)
   const page = await context.newPage()
 
   await page.goto('/', { waitUntil: 'domcontentloaded' })

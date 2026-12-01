@@ -45,6 +45,7 @@ import notesRoutes from '../../routes/notes'
 import type { AppEnv } from '../../types'
 import { DEFAULT_ROLES, resolvePermissions, type Role } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -156,8 +157,8 @@ describe('who the envelope guard accepts is who the invariant counts', () => {
     const member = await makePerson('member', { hubRoles: [{ hubId, roleIds: ['role-volunteer'] }] })
 
     expect(await recipientsOf(hubId)).not.toContain(member.deviceKey)
-    // Invariant side: with only a volunteer left, removing the founder is refused.
-    const err = await refusal(() => identity.removeHubRole({ pubkey: founder.pubkey, hubId }))
+    // Invariant side: with only a volunteer left, deactivating the founder is refused.
+    const err = await refusal(() => identity.updateUser(founder.pubkey, { active: false }, true))
     expect(err.status).toBe(409)
   })
 
@@ -171,7 +172,7 @@ describe('who the envelope guard accepts is who the invariant counts', () => {
     // A record with no hub has no hub admins: only the escrow key reads it.
     expect(await recipientsOf(undefined)).toEqual([ESCROW])
     // Invariant side: the super-admin does not carry the hub, so the founder may not leave.
-    const err = await refusal(() => identity.removeHubRole({ pubkey: founder.pubkey, hubId }))
+    const err = await refusal(() => identity.updateUser(founder.pubkey, { active: false }, true))
     expect(err.status).toBe(409)
     expect((await refusal(() => guard(hubId, sealedTo(sup.deviceKey)))).status).toBe(422)
   })
@@ -185,7 +186,7 @@ describe('who the envelope guard accepts is who the invariant counts', () => {
     })
 
     expect(await recipientsOf(hubId)).not.toContain(sup.deviceKey)
-    expect((await refusal(() => identity.removeHubRole({ pubkey: founder.pubkey, hubId }))).status).toBe(409)
+    expect((await refusal(() => identity.updateUser(founder.pubkey, { active: false }, true))).status).toBe(409)
   })
 
   it('a super-admin who also holds an admin role IN the hub counts as that hub\'s admin, like anyone else', async () => {
@@ -197,8 +198,8 @@ describe('who the envelope guard accepts is who the invariant counts', () => {
     })
 
     expect(await recipientsOf(hubId)).toContain(sup.deviceKey)
-    await identity.removeHubRole({ pubkey: founder.pubkey, hubId })
-    expect((await refusal(() => identity.removeHubRole({ pubkey: sup.pubkey, hubId }))).status).toBe(409)
+    await identity.updateUser(founder.pubkey, { active: false }, true)
+    expect((await refusal(() => identity.updateUser(sup.pubkey, { active: false }, true))).status).toBe(409)
   })
 
   it.each([
@@ -212,7 +213,7 @@ describe('who the envelope guard accepts is who the invariant counts', () => {
 
     expect(await recipientsOf(hubId)).not.toContain(gone.deviceKey)
     // Invariant side: they do not satisfy "the hub keeps an admin".
-    expect((await refusal(() => identity.removeHubRole({ pubkey: founder.pubkey, hubId }))).status).toBe(409)
+    expect((await refusal(() => identity.updateUser(founder.pubkey, { active: false }, true))).status).toBe(409)
     await guard(hubId, sealedTo(founder.deviceKey)) // the founder still is
     expect((await refusal(() => guard(hubId, sealedTo(gone.deviceKey)))).status).toBe(422)
   })
@@ -230,7 +231,7 @@ describe('who the envelope guard accepts is who the invariant counts', () => {
     await db.insert(devices).values({ pubkey: revokedKey, platform: 'desktop', x25519Pubkey: revokedDevice })
 
     expect(await recipientsOf(hubId)).not.toContain(revokedDevice)
-    expect((await refusal(() => identity.removeHubRole({ pubkey: founder.pubkey, hubId }))).status).toBe(409)
+    expect((await refusal(() => identity.updateUser(founder.pubkey, { active: false }, true))).status).toBe(409)
   })
 
   it('an admin with an erasure in flight is neither a recipient nor counted', async () => {
@@ -246,7 +247,7 @@ describe('who the envelope guard accepts is who the invariant counts', () => {
     expect(await recipientsOf(hubId)).toContain(peer.deviceKey)
     // Invariant side, same exclusion: `peer` is the only admin that counts, so
     // they cannot leave even though `departing` still has the role on paper.
-    expect((await refusal(() => identity.removeHubRole({ pubkey: peer.pubkey, hubId }))).status).toBe(409)
+    expect((await refusal(() => identity.updateUser(peer.pubkey, { active: false }, true))).status).toBe(409)
   })
 })
 
@@ -255,8 +256,8 @@ describe('a note satisfying one definition but not the other is refused (it can 
     const founder = await makePerson('former-founder')
     const successor = await makePerson('former-successor')
     const hubId = await makeHub('former', founder)
-    await identity.setHubRole({ pubkey: successor.pubkey, hubId, roleIds: ['role-hub-admin'] })
-    await identity.removeHubRole({ pubkey: founder.pubkey, hubId })
+    await devFixtureSetHubRoles(db, { pubkey: successor.pubkey, hubId, roleIds: ['role-hub-admin'] })
+    await identity.updateUser(founder.pubkey, { active: false }, true)
 
     expect((await refusal(() => guard(hubId, sealedTo(founder.deviceKey)))).status).toBe(422)
     await guard(hubId, sealedTo(founder.deviceKey, successor.deviceKey))
@@ -286,7 +287,7 @@ describe('a note satisfying one definition but not the other is refused (it can 
     })
 
     // The founder is the hub's only admin; the super-admin member does not help.
-    expect((await refusal(() => identity.removeHubRole({ pubkey: founder.pubkey, hubId }))).status).toBe(409)
+    expect((await refusal(() => identity.updateUser(founder.pubkey, { active: false }, true))).status).toBe(409)
     expect((await refusal(() => identity.updateUser(founder.pubkey, { active: false }, true))).status).toBe(409)
     expect((await refusal(() => identity.deleteUser(founder.pubkey))).status).toBe(409)
 
@@ -297,8 +298,8 @@ describe('a note satisfying one definition but not the other is refused (it can 
 
     // A new hub admin takes over; now the founder may go.
     const successor = await makePerson('chain-successor')
-    await identity.setHubRole({ pubkey: successor.pubkey, hubId, roleIds: ['role-hub-admin'] })
-    await identity.removeHubRole({ pubkey: founder.pubkey, hubId })
+    await devFixtureSetHubRoles(db, { pubkey: successor.pubkey, hubId, roleIds: ['role-hub-admin'] })
+    await identity.updateUser(founder.pubkey, { active: false }, true)
     expect(await recipientsOf(hubId)).not.toContain(founder.deviceKey)
     expect(await recipientsOf(hubId)).toContain(successor.deviceKey)
   })

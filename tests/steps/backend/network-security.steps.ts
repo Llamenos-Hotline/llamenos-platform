@@ -6,6 +6,7 @@
  * security headers, SSRF protection, HMAC hashing, config exposure, and more.
  */
 import { expect } from '@playwright/test'
+import { inviteAnchorViaChain, signFounding } from '../../hub-chain-helpers'
 import { devSurfaceSecret } from '../../dev-surface-secret'
 import { Given, When, Then, Before, getState, setState } from './fixtures'
 import { setLastResponse } from './shared-state'
@@ -222,6 +223,8 @@ Given('an invite code exists', async ({ request, world, workerHub }) => {
     name: uniqueName('Sec Invite'),
     phone: uniquePhone(),
     roleIds: ['role-volunteer'],
+    // The inviting admin's verified chain head (#3133).
+    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
   })
   getNetworkSecState(world).inviteCode = (data as Record<string, unknown>)?.code as string
     ?? ((data as Record<string, unknown>)?.invite as Record<string, unknown>)?.code as string
@@ -436,6 +439,9 @@ When('they try to create an invite with admin role', async ({ request, world, wo
       name: uniqueName('Esc Invite'),
       phone: uniquePhone(),
       roleIds: ['role-super-admin'],
+      // A well-formed body — the hub chain's verified head (#3133) — so the
+      // refusal is the permission check's, never a malformed body's.
+      anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, []),
     },
     getNetworkSecState(world).volunteerDeviceKey!,
   )
@@ -551,7 +557,11 @@ When('a reset request is sent without the dev-surface secret', async ({ request,
 // ── Hub Slug Validation Steps ────────────────────────────────────
 
 When('creating a hub with slug {string}', async ({ request, world }, slug: string) => {
+  // A valid founding (#2963), so the only thing wrong with the body is the slug.
+  const founding = await signFounding(request, ADMIN_SEED)
   const res = await apiPost(request, '/hubs', {
+    id: founding.id,
+    genesis: founding.genesis,
     name: 'Test Hub',
     slug,
   })

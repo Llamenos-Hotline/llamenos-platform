@@ -32,6 +32,8 @@ import org.llamenos.hotline.screenshots.ScreenshotTestApp
 import org.llamenos.hotline.ui.theme.LlamenosTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.llamenos.hotline.hub.InviteAnchorSource
+import org.llamenos.protocol.InviteAnchor
 
 /**
  * #2540: the five admin deletes — remove a hub ban, remove a platform ban, delete a shift,
@@ -107,7 +109,7 @@ class AdminDeletionConfirmationTest {
         server.shutdown()
     }
 
-    private fun viewModel() = AdminViewModel(server.apiService, SavedStateHandle(), CryptoService())
+    private fun viewModel() = AdminViewModel(server.apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS)
 
     private fun deletesSent() = routes.seen().filter { it.startsWith("DELETE ") || it.startsWith("PUT ") }
 
@@ -329,7 +331,7 @@ class AdminDeletionConfirmationTest {
     @Test
     fun `one tap on delete category leaves the category in place and asks first`() {
         seedReportTypes()
-        val vm = AdminViewModel(server.apiService, SavedStateHandle(mapOf(AdminViewModel.SECTION_ARG to "report-types")), CryptoService())
+        val vm = AdminViewModel(server.apiService, SavedStateHandle(mapOf(AdminViewModel.SECTION_ARG to "report-types")), CryptoService(), TEST_INVITE_ANCHORS)
         setReportCategories(vm)
 
         composeRule.onNodeWithTag("delete-category-rt-1").performClick()
@@ -342,7 +344,7 @@ class AdminDeletionConfirmationTest {
     @Test
     fun `cancelling the delete category dialog keeps the category`() {
         seedReportTypes()
-        val vm = AdminViewModel(server.apiService, SavedStateHandle(mapOf(AdminViewModel.SECTION_ARG to "report-types")), CryptoService())
+        val vm = AdminViewModel(server.apiService, SavedStateHandle(mapOf(AdminViewModel.SECTION_ARG to "report-types")), CryptoService(), TEST_INVITE_ANCHORS)
         setReportCategories(vm)
 
         composeRule.onNodeWithTag("delete-category-rt-1").performClick()
@@ -356,7 +358,7 @@ class AdminDeletionConfirmationTest {
     @Test
     fun `confirming the delete category dialog archives it and the list drops it`() {
         seedReportTypes()
-        val vm = AdminViewModel(server.apiService, SavedStateHandle(mapOf(AdminViewModel.SECTION_ARG to "report-types")), CryptoService())
+        val vm = AdminViewModel(server.apiService, SavedStateHandle(mapOf(AdminViewModel.SECTION_ARG to "report-types")), CryptoService(), TEST_INVITE_ANCHORS)
         setReportCategories(vm)
 
         composeRule.onNodeWithTag("delete-category-rt-1").performClick()
@@ -413,3 +415,6 @@ class AdminDeletionConfirmationTest {
         assertTrue(deletesSent().isEmpty())
     }
 }
+
+/** The invite anchor the view model asks for (#3133): the crate is not loaded on the JVM. */
+private val TEST_INVITE_ANCHORS = InviteAnchorSource { hubId, _ -> InviteAnchor(hash = "c".repeat(64), hub = hubId, seq = 1) }

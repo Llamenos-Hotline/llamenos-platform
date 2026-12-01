@@ -58,6 +58,9 @@ import { banDigestBlind, banDigestFinalize } from './ban-digest-mock'
 import { decryptProvisioningBundle, newDeviceProvisioningSas } from './provisioning-mock'
 import { openCaseMock, sealCaseMock, type CaseCiphertextMock, type CasePurposeMock } from './case-record-mock'
 import { livenessPublicKey, signLivenessProof } from '../helpers/recovery-liveness'
+import { signHubLinkMock } from './hub-chain-mock'
+import { HUB_CHAIN_BRIDGE_BINDING, type HubChainBridge, type HubChainBridgeResponse } from './hub-chain-bridge'
+import type { UnsignedHubLink, UnsignedRecoveryApproval } from '@protocol/schemas/hub-chain'
 
 /** Mirrors `platform.ts` RECOVERY_SHARE_COMMITMENT_MISMATCH / crypto.rs. */
 const RECOVERY_SHARE_COMMITMENT_MISMATCH = 'Share does not match its commitment'
@@ -609,6 +612,44 @@ async function mockConfiguredOrigin(): Promise<URL | null> {
   }
 }
 
+/**
+ * Forward a hub-chain request to the dev server, which runs the crate's own
+ * `hub_chain::call`. Through the Node-side bridge when the test installed it
+ * (./hub-chain-bridge.ts — every context the shared fixtures create): the
+ * packaged app's call is in-process and cannot fail for want of a network, so
+ * a test that takes the page offline must not cut this stand-in off. A context
+ * a spec creates itself has no bridge, and sends from the page.
+ */
+async function forwardHubChainCall(requestJson: string): Promise<string> {
+  const configured = await mockConfiguredOrigin()
+  const path = '/api/test-crypto/hub-chain'
+  const target = new URL(configured ? `${configured.origin}${path}` : path, window.location.origin)
+  const request = {
+    url: target.toString(),
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Test-Secret': String(import.meta.env.PLAYWRIGHT_DEV_SECRET ?? ''),
+    },
+    body: requestJson,
+  }
+  const bridge = (window as unknown as Record<string, HubChainBridge | undefined>)[HUB_CHAIN_BRIDGE_BINDING]
+  const res: HubChainBridgeResponse = bridge
+    ? await bridge(request)
+    : await fetch(request.url, { method: 'POST', headers: request.headers, body: request.body, redirect: 'manual' })
+      .then(async r => ({ status: r.status, body: await r.text() }))
+  // The route answers a crate rejection as 400 `{error, code}`; anything else
+  // (a 429, a 5xx, a dropped connection) is the transport, which the packaged
+  // app's in-process `hub_chain_call` cannot have. It must not be dressed as a
+  // crate verdict, or a busy dev server reads as a chain nobody authorised.
+  if (res.status === 400) {
+    const body = JSON.parse(res.body) as { error: string; code: string }
+    // Same error shape as apps/desktop `crypto_err`: the closed code first.
+    throw new Error(body.error.startsWith(`${body.code}:`) ? body.error : `${body.code}: ${body.error}`)
+  }
+  if (res.status < 200 || res.status >= 300) throw new Error(`hub-chain call could not reach the crate (HTTP ${res.status})`)
+  return JSON.stringify(JSON.parse(res.body))
+}
+
 async function mockAllowedOrigin(): Promise<URL> {
   const configured = await mockConfiguredOrigin()
   if (!configured) throw new Error('no backend server configured')
@@ -960,6 +1001,38 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
   sigchain_verify_link: (a) => {
     const link = JSON.parse(a.linkJson as string) as MockSigchainLink
     return verifySigchainLinkMock(link, a.expectedSignerPubkey as string)
+  },
+
+  // --- Hub authority chain (#2963) ---
+  // `hub_chain_call` is NOT re-implemented here: it is forwarded to the dev
+  // server, which runs the crate's own `hub_chain::call` (apps/worker/routes/
+  // dev.ts `/test-crypto/hub-chain`). A JS verifier would be a second verifier
+  // the suite could pass against while the real one differs (#2104). Signing
+  // uses ./hub-chain-mock, pinned byte-for-byte to the crate.
+
+  hub_chain_call: (a) => forwardHubChainCall(a.requestJson as string),
+
+  // Building a link is the crate's (`build`, forwarded like every other op);
+  // only the signature over the crate's unsigned link is made here.
+  hub_chain_sign_from_state: async (a) => {
+    const secrets = requireSecrets()
+    const req = JSON.parse(a.requestJson as string) as Record<string, unknown>
+    const unsigned = JSON.parse(await forwardHubChainCall(JSON.stringify({ op: 'build', ...req }))) as UnsignedHubLink
+    const link = signHubLinkMock(unsigned, bytesToHex(secrets.signingSeed))
+    return JSON.stringify({ link, head: { seq: link.seq, hash: link.entryHash } })
+  },
+
+  recovery_approval_sign_from_state: async (a) => {
+    const secrets = requireSecrets()
+    const approval = JSON.parse(a.approvalJson as string) as UnsignedRecoveryApproval
+    const holderDevice = bytesToHex(ed25519.getPublicKey(secrets.signingSeed))
+    // The crate builds the message (canonical form + label); the mock only signs it.
+    const answer = await commands.hub_chain_call({
+      requestJson: JSON.stringify({ op: 'approvalMessage', approval, holderDevice }),
+    })
+    const { message } = JSON.parse(answer as string) as { message: string }
+    const sig = bytesToHex(ed25519.sign(hexToBytes(message), secrets.signingSeed))
+    return JSON.stringify({ type: 'recovery_approval', ...approval, holderDevice, sig })
   },
 
   // --- SFrame key derivation ---

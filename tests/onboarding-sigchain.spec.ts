@@ -27,12 +27,15 @@ import { apiGet, apiPost, ADMIN_SEED, createHubViaApi, seedHexToPubkey } from '.
 import { enterPin, TEST_PIN } from './helpers'
 import { expectInitialisedIdentity, toMockSigchainLink } from './identity-helpers'
 import { verifySigchainMock } from './mocks/sigchain-mock'
+import { inviteAnchorViaChain } from './hub-chain-helpers'
 import type { SigchainResponse } from '@protocol/schemas'
 
 test.describe('onboarding provisions sigchain genesis + PUK (#1050)', () => {
   test.describe.configure({ mode: 'serial' })
 
   let inviteCode: string
+  /** The invite link's `anchor` parameter: the inviter's verified head, `hub.seq.hash`. */
+  let inviteAnchor: string
 
   test.beforeAll(async ({ request }) => {
     // The suite runs fullyParallel alongside 200+ specs that create hubs, so
@@ -40,15 +43,19 @@ test.describe('onboarding provisions sigchain genesis + PUK (#1050)', () => {
     // the server to resolve an omitted hubId to — it would answer 400. Create
     // a dedicated hub and pass its id explicitly.
     const hubId = await createHubViaApi(request, `sigchain-gate-hub-${Date.now()}`)
+    // An invite carries the inviting admin's verified head of the hub chain
+    // (#3133, wire spec §5.7); the link hands it to the redeemer out of band.
+    const anchor = await inviteAnchorViaChain(request, hubId, ADMIN_SEED, ['role-volunteer'])
     const { status, data } = await apiPost<{ invite?: { code: string } }>(
       request,
       '/invites',
-      { name: `sigchain-gate-${Date.now()}`, phone: '+10000000000', roleIds: ['role-volunteer'], hubId },
+      { name: `sigchain-gate-${Date.now()}`, phone: '+10000000000', roleIds: ['role-volunteer'], hubId, anchor },
       ADMIN_SEED,
     )
     expect(status, 'POST /api/invites').toBe(201)
     inviteCode = data.invite?.code ?? ''
     expect(inviteCode, 'invite carries no code').toBeTruthy()
+    inviteAnchor = `${anchor.hub}.${anchor.seq}.${anchor.hash}`
   })
 
   test('a second client reads back the genesis link, puk_epoch link and PUK envelope', async ({ page, request }) => {
@@ -65,7 +72,7 @@ test.describe('onboarding provisions sigchain genesis + PUK (#1050)', () => {
     })
 
     // ── Drive the real onboarding UI ────────────────────────────────────
-    await page.goto(`/onboarding?code=${inviteCode}`)
+    await page.goto(`/onboarding?code=${inviteCode}&anchor=${inviteAnchor}`)
     await page.getByTestId('onboarding-get-started').click()
 
     await enterPin(page, TEST_PIN) // create

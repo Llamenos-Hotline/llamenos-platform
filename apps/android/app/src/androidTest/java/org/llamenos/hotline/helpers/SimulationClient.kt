@@ -4,10 +4,26 @@ import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
+import org.bouncycastle.crypto.signers.Ed25519Signer
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 import org.llamenos.core.mobileCreateAuthTokenFromSigningKey
+import org.llamenos.core.mobileHubChain
+import org.llamenos.core.mobileImportedIdentityInit
+import org.llamenos.core.SigchainLink
 
 /**
  * HTTP client for the test simulation endpoints defined in
@@ -203,20 +219,61 @@ object SimulationClient {
     // ─── Hub Membership ──────────────────────────────────────────
 
     /**
-     * Add a user as a member of a hub with a given role.
+     * Make [pubkey] a member of [hubId] holding [roleIds], as a hub admin's device
+     * does it: a signed `role_grant` per bundle on the hub's authority chain,
+     * signed by the test admin — the hub's founder (#3133). There is no unsigned
+     * membership write; the server validates each link through the crate and
+     * writes `hub_roles` from the chain.
      *
-     * Corresponds to `POST /api/test-add-hub-member`.
-     * Used by hub-switch tests to give the test user membership in specific hubs
-     * without promoting to super-admin (which would show ALL hubs).
+     * Bundles the chain has not defined yet get their `policy {kind: bundle}`
+     * link first. Throws on any refusal.
      *
      * [roleIds] has no default: the old default (`role-admin`) names a role that does not
      * exist (the hub admin is `role-hub-admin`), and a member with it cannot list any hub.
      */
-    fun addHubMember(pubkey: String, hubId: String, roleIds: List<String>): StatusResponse {
-        val roleIdsJson = roleIds.joinToString(",") { "\"${escapeJson(it)}\"" }
-        val body = """{"pubkey":"${escapeJson(pubkey)}","hubId":"${escapeJson(hubId)}","roleIds":[$roleIdsJson]}"""
-        val responseText = post("/api/test-add-hub-member", body)
-        return json.decodeFromString<StatusResponse>(responseText)
+    fun addHubMember(pubkey: String, hubId: String, roleIds: List<String>) {
+        val view = readChain(hubId)
+        val held = view.held[pubkey].orEmpty()
+        val intents = definePolicies(hubId, view, roleIds) +
+            roleIds.distinct().filter { it !in held }.sorted().map { bundle ->
+                buildJsonObject { put("type", "roleGrant"); put("user", pubkey); put("bundle", bundle) }
+            }
+        appendAsAdmin(hubId, view.head, intents)
+    }
+
+    /**
+     * The anchor an invite into [hubId] carries (#3133), as the inviting admin's
+     * device takes it: the chain head after defining whichever of [bundleIds] the
+     * chain lacks. Answers the `{"hub","seq","hash"}` JSON `POST /api/invites` takes.
+     */
+    fun inviteAnchor(hubId: String, bundleIds: List<String>): String {
+        var view = readChain(hubId)
+        val policies = definePolicies(hubId, view, bundleIds)
+        if (policies.isNotEmpty()) {
+            appendAsAdmin(hubId, view.head, policies)
+            view = readChain(hubId)
+        }
+        return buildJsonObject {
+            put("hub", hubId)
+            put("seq", view.head.getValue("seq"))
+            put("hash", view.head.getValue("hash"))
+        }.toString()
+    }
+
+    /**
+     * Sign a pending member in, as the admin-client job does (`AdminJobRunner`,
+     * src/client/lib/admin-jobs.ts): redeeming an invite makes [pubkey] a PENDING
+     * member of [hubId], holding nothing until an admin device signs a
+     * `role_grant` for each bundle the invite chose (#3133). Throws if they are
+     * not pending — a redemption that recorded nothing must not pass.
+     */
+    fun admitPendingMember(hubId: String, pubkey: String) {
+        val members = json.parseToJsonElement(authorizedGet("/api/hubs/$hubId/pending-members"))
+            .jsonObject.getValue("members").jsonArray.map { it.jsonObject }
+        val pending = checkNotNull(members.firstOrNull { it["pubkey"]?.jsonPrimitive?.content == pubkey }) {
+            "${pubkey.take(16)}… is not a pending member of $hubId; pending: ${members.map { it["pubkey"] }}"
+        }
+        addHubMember(pubkey, hubId, pending.getValue("bundles").jsonArray.map { it.jsonPrimitive.content })
     }
 
     // ─── Hub Management ───────────────────────────────────────────
@@ -244,6 +301,12 @@ object SimulationClient {
      */
     private const val ADMIN_SEED_HEX =
         "f54a5851e9372b87810a8e60cdd2e7cfd80b6e31c7af18188f7db106ceda8be7" // gitleaks:allow
+
+    /**
+     * The test admin's device id in its user chain — the one `tests/identity-helpers.ts`
+     * `testDevice(ADMIN_SEED)` names, so every harness that initialises it agrees.
+     */
+    private val adminDeviceId: String by lazy { "test-device-${adminPubkeyHex.take(12)}" }
 
     /**
      * Authorization header for an authenticated request, signed with the admin
@@ -309,13 +372,23 @@ object SimulationClient {
     }
 
     private fun authorizedRequest(method: String, path: String, jsonBody: String? = null): String {
+        val (code, text) = authorizedExchange(method, path, jsonBody)
+        if (code !in 200..299) {
+            throw IOException("$method $path -> HTTP $code: $text")
+        }
+        return text
+    }
+
+    /** [authorizedRequest] answering the status and body instead of throwing on a non-2xx. */
+    private fun authorizedExchange(method: String, path: String, jsonBody: String? = null): Pair<Int, String> {
         val url = URL("$hubUrl$path")
         val conn = url.openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = method
             conn.connectTimeout = CONNECT_TIMEOUT_MS
             conn.readTimeout = READ_TIMEOUT_MS
-            conn.setRequestProperty("Authorization", adminAuthHeader(method, path))
+            // The server verifies the token over the URL's pathname, never its query.
+            conn.setRequestProperty("Authorization", adminAuthHeader(method, path.substringBefore('?')))
             conn.setRequestProperty("X-Test-Secret", testSecret)
             if (jsonBody != null) {
                 conn.doOutput = true
@@ -325,10 +398,7 @@ object SimulationClient {
             val code = conn.responseCode
             val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
                 ?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code !in 200..299) {
-                throw IOException("$method $path -> HTTP $code: $text")
-            }
-            text
+            code to text
         } finally {
             conn.disconnect()
         }
@@ -400,17 +470,22 @@ object SimulationClient {
     }
 
     /**
-     * Create an isolated test hub through the route an operator uses.
+     * Found an isolated test hub through the route an operator uses, as the
+     * test admin's device founds one (#2963, #3133): a client-minted id and the
+     * founder's signed new-hub genesis, then a `policy {kind: bundle}` link for
+     * every bundle the hub can grant — so a scenario's invites and grants name
+     * defined bundles, and the app's own invite anchor needs no new link.
      *
-     * This posted to `/api/test-create-hub` with `X-Test-Secret`. `devGuard`
-     * (apps/worker/app.ts) answers 404 for every `/api/test-*` outside a
-     * development server, so the whole Android E2E suite could only ever run
-     * against a dev box (#1423).
+     * Links are built and hashed by the crate (`mobileHubChain` `build` /
+     * `signingMessage` / `assemble`, the ops for a signer whose key lives outside
+     * a crate session) and signed with the admin seed here. The crate refuses a
+     * genesis whose signer has no user chain, so the test admin is given one
+     * first, here, through the real API ([ensureAdminUserChain]).
      *
-     * `POST /api/hubs` also assigns its CREATOR hub membership, which the dev
-     * route did not. That creator is this admin identity, not the app's own
-     * device identity — so a scenario that needs the app to *see* the hub still
-     * promotes the device identity (see HubSwitchSteps.launchWithTwoHubs).
+     * `POST /api/hubs` makes its founder a member; that founder is this admin
+     * identity, not the app's own device identity — so a scenario that needs the
+     * app to *see* the hub still adds the device identity (see
+     * HubSwitchSteps.launchWithTwoHubs).
      *
      * Hub is NOT deleted after the scenario — stale hubs accumulate and are
      * purged periodically.
@@ -418,13 +493,235 @@ object SimulationClient {
     fun createTestHub(name: String? = null): HubResponse {
         ensureAdminDeviceRegistered()
         val hubName = name ?: "android-test-${System.currentTimeMillis()}"
-        val body = """{"name":"${escapeJson(hubName)}"}"""
+        val founding = json.parseToJsonElement(authorizedGet("/api/hubs/founding")).jsonObject
+        val founderBundles = founding.getValue("bundles").jsonArray.map { it.jsonObject.getValue("bundle").jsonPrimitive.content }
+        val id = UUID.randomUUID().toString()
+        val (genesis, head) = signAsAdmin(
+            hub = id,
+            prev = null,
+            intent = buildJsonObject {
+                put("type", "genesis")
+                put("bundles", buildJsonArray { founderBundles.sorted().forEach { add(JsonPrimitive(it)) } })
+            },
+        )
+        val body = buildJsonObject {
+            put("id", id)
+            put("name", hubName)
+            put("genesis", genesis)
+        }.toString()
         val path = "/api/hubs"
-        val responseText = post(path, body, authorization = adminAuthHeader("POST", path))
-        // POST /api/hubs answers 201 with `{"hub":{"id":...}}`; the dev route
-        // answered 200 with a bare `{"id":...}`.
-        return json.decodeFromString<HubEnvelope>(responseText).hub
+        val responseText = authorizedRequest("POST", path, body)
+        // POST /api/hubs answers 201 with `{"hub":{"id":...}}`.
+        val hub = json.decodeFromString<HubEnvelope>(responseText).hub
+        // Commit every grantable bundle: the founder's first (it ends the
+        // genesis bootstrap), then the rest the hub can grant.
+        val grantable = bundlesOf(id)
+        val ordered = founderBundles.sorted() + grantable.keys.filter { it !in founderBundles }.sorted()
+        appendAsAdmin(id, head, ordered.map { bundle -> bundlePolicyIntent(bundle, grantable) })
+        return hub
     }
+
+    // ─── Hub chain, signed as the test admin (#3133) ─────────────
+
+    /** The test admin's Ed25519 signing key — the device every harness link is signed by. */
+    private val adminSigningKey by lazy { Ed25519PrivateKeyParameters(ADMIN_SEED_HEX.hexToBytes(), 0) }
+
+    /** The test admin's user pubkey; its single device key is the same key. */
+    private val adminPubkeyHex: String by lazy { adminSigningKey.generatePublicKey().encoded.toHex() }
+
+    /** The crate's stateless hub-chain ops (`hub_chain::call_json`). */
+    private fun crate(op: String, request: JsonObject): JsonObject =
+        json.parseToJsonElement(mobileHubChain(JsonObject(request + ("op" to JsonPrimitive(op))).toString())).jsonObject
+
+    /** The test admin's user-chain head — the head every link it signs names. */
+    private fun adminUserHead(): JsonObject {
+        val links = ensureAdminUserChain()
+        val last = links.last().jsonObject
+        return buildJsonObject { put("seq", last.getValue("seqNo")); put("hash", last.getValue("hash")) }
+    }
+
+    private fun adminUserChain(): JsonArray =
+        json.parseToJsonElement(authorizedGet("/api/users/$adminPubkeyHex/sigchain")).jsonObject.getValue("links").jsonArray
+
+    /**
+     * The test admin's user chain, initialised first if it has none (#3133): a
+     * hub genesis names its founder's user-chain head, and the crate refuses one
+     * whose signing device is not active in that chain.
+     *
+     * The suite establishes this itself rather than relying on a step outside
+     * it, so a local run and a CI run start from the same state. It goes through
+     * the real API, as a first device does (DeviceRegistrationManager): the
+     * crate builds and signs the genesis, the PUK generation-1 envelope and the
+     * `puk_epoch` (`mobileImportedIdentityInit` — the admin's key lives outside
+     * the app's crate session), and the server validates every link.
+     *
+     * Idempotent: an admin that already has a chain is left alone — a second
+     * genesis would be a different first device (fresh X-Wing key, fresh PUK),
+     * and the server refuses it as a sequence mismatch. A genesis another
+     * instrumentation process appended first (shards sharing one backend)
+     * answers 409 here; the chain it made is then the one used.
+     */
+    @Synchronized
+    private fun ensureAdminUserChain(): JsonArray {
+        val existing = adminUserChain()
+        if (existing.isNotEmpty()) return existing
+        val init = mobileImportedIdentityInit(ADMIN_SEED_HEX, adminDeviceId, java.time.Instant.now().toString())
+        val sigchainPath = "/api/users/$adminPubkeyHex/sigchain"
+        val (code, text) = authorizedExchange("POST", sigchainPath, appendBody(init.genesis, "genesis").toString())
+        if (code == HttpURLConnection.HTTP_CONFLICT) {
+            val raced = adminUserChain()
+            check(raced.isNotEmpty()) { "POST $sigchainPath -> HTTP 409 with no chain to read: $text" }
+            Log.i(TAG, "test admin's user chain was initialised concurrently; using it")
+            return raced
+        }
+        if (code !in 200..299) throw IOException("POST $sigchainPath -> HTTP $code: $text")
+        // The envelope is stored BEFORE the chain claims the PUK (PROTOCOL.md §2.11).
+        authorizedRequest(
+            "POST",
+            "/api/puk/envelopes",
+            buildJsonObject {
+                put("envelopes", buildJsonArray {
+                    add(buildJsonObject {
+                        put("deviceId", adminDeviceId)
+                        put("generation", init.pukGeneration.toInt())
+                        put("envelope", buildJsonObject {
+                            put("enc", init.pukEnvelope.enc)
+                            put("ct", init.pukEnvelope.ct)
+                        })
+                    })
+                })
+            }.toString(),
+        )
+        authorizedRequest("POST", sigchainPath, appendBody(init.pukEpoch, "puk_epoch").toString())
+        Log.i(TAG, "initialised the test admin's user chain on $hubUrl")
+        return adminUserChain()
+    }
+
+    /** The `POST /users/:pubkey/sigchain` body for a crate-built [link]; its payload is sent as the object it hashed. */
+    private fun appendBody(link: SigchainLink, linkType: String): JsonObject = buildJsonObject {
+        put("seqNo", link.seq.toLong())
+        put("linkType", linkType)
+        put("payload", json.parseToJsonElement(link.payloadJson))
+        put("signature", link.signature)
+        link.prevHash?.let { put("prevHash", it) }
+        put("hash", link.entryHash)
+        put("signerDeviceId", link.signerDeviceId)
+        put("signerPubkey", link.signerPubkey)
+        put("timestamp", link.timestamp)
+    }
+
+    /**
+     * One link from [intent] on [prev] (null for a genesis), signed as the test
+     * admin: the crate builds the unsigned link and its signing message, the
+     * seed signs it, the crate assembles it. Answers the link and the head it makes.
+     */
+    private fun signAsAdmin(hub: String, prev: JsonObject?, intent: JsonObject, userHead: JsonObject = adminUserHead()): Pair<JsonObject, JsonObject> {
+        val unsigned = crate("build", buildJsonObject {
+            put("hub", hub)
+            put("prev", prev ?: JsonNull)
+            put("signerUser", adminPubkeyHex)
+            put("signerUserHead", userHead)
+            put("intent", intent)
+        })
+        val signing = crate("signingMessage", buildJsonObject {
+            put("unsigned", unsigned)
+            put("signerDevice", adminPubkeyHex)
+        })
+        val message = signing.getValue("message").jsonPrimitive.content.hexToBytes()
+        val signer = Ed25519Signer().apply { init(true, adminSigningKey); update(message, 0, message.size) }
+        val link = crate("assemble", buildJsonObject {
+            put("unsigned", unsigned)
+            put("signerDevice", adminPubkeyHex)
+            put("sig", signer.generateSignature().toHex())
+        })
+        val head = buildJsonObject { put("seq", unsigned.getValue("seq")); put("hash", signing.getValue("entryHash")) }
+        return link to head
+    }
+
+    /** Sign [intents] in order on [head] and append each; the server's answer is the next head. */
+    private fun appendAsAdmin(hubId: String, head: JsonObject, intents: List<JsonObject>) {
+        val userHead = adminUserHead()
+        var prev = head
+        for (intent in intents) {
+            val (link, _) = signAsAdmin(hubId, prev, intent, userHead)
+            val answer = authorizedRequest("POST", "/api/hubs/$hubId/chain", buildJsonObject { put("link", link) }.toString())
+            prev = json.parseToJsonElement(answer).jsonObject.getValue("head").jsonObject
+        }
+    }
+
+    /** The bundles [hubId] can grant, with their concrete permissions (`GET /hubs/:id/bundles`). */
+    private fun bundlesOf(hubId: String): Map<String, List<String>> =
+        json.parseToJsonElement(authorizedGet("/api/hubs/$hubId/bundles")).jsonObject.getValue("bundles").jsonArray
+            .associate { b ->
+                val o = b.jsonObject
+                o.getValue("bundle").jsonPrimitive.content to o.getValue("permissions").jsonArray.map { it.jsonPrimitive.content }
+            }
+
+    private fun bundlePolicyIntent(bundle: String, grantable: Map<String, List<String>>): JsonObject {
+        val permissions = checkNotNull(grantable[bundle]) { "bundle $bundle is not grantable" }
+        return buildJsonObject {
+            put("type", "bundlePolicy")
+            put("bundle", bundle)
+            put("permissions", buildJsonArray { permissions.sorted().forEach { add(JsonPrimitive(it)) } })
+        }
+    }
+
+    /** The policy intents defining whichever of [bundleIds] the chain lacks. */
+    private fun definePolicies(hubId: String, view: ChainView, bundleIds: List<String>): List<JsonObject> {
+        val missing = bundleIds.distinct().filter { it !in view.defined }.sorted()
+        if (missing.isEmpty()) return emptyList()
+        val grantable = bundlesOf(hubId)
+        return missing.map { bundlePolicyIntent(it, grantable) }
+    }
+
+    /** The harness's fold of a hub chain: its head, the bundles it defines, and each user's bundles. */
+    private class ChainView(val head: JsonObject, val defined: Set<String>, val held: Map<String, Set<String>>)
+
+    /**
+     * Read [hubId]'s whole chain as the test admin and fold its role links. A
+     * test-side view for deciding what to sign — the crate is the verifier, and
+     * the server re-validates every link this harness appends.
+     */
+    private fun readChain(hubId: String): ChainView {
+        val links = mutableListOf<JsonObject>()
+        while (true) {
+            val page = json.parseToJsonElement(authorizedGet("/api/hubs/$hubId/chain?from=${links.size + 1}")).jsonObject
+            val got = page.getValue("links").jsonArray.map { it.jsonObject }
+            links += got
+            val hasMore = page["hasMore"]?.jsonPrimitive?.content == "true"
+            if (!hasMore || got.isEmpty()) break
+        }
+        check(links.isNotEmpty()) { "hub $hubId has no authority chain" }
+        val defined = mutableSetOf<String>()
+        val held = mutableMapOf<String, MutableSet<String>>()
+        for (l in links) {
+            val b = l.getValue("body").jsonObject
+            when (b["type"]?.jsonPrimitive?.content) {
+                "genesis" -> for (m in (b.getValue("members") as JsonArray)) {
+                    val mo = m.jsonObject
+                    held[mo.getValue("user").jsonPrimitive.content] =
+                        mo.getValue("bundles").jsonArray.map { it.jsonPrimitive.content }.toMutableSet()
+                }
+                "policy" -> if (b["kind"]?.jsonPrimitive?.content == "bundle") defined += b.getValue("bundle").jsonPrimitive.content
+                ROLE_GRANT -> held.getOrPut(b.getValue("user").jsonPrimitive.content) { mutableSetOf() } += b.getValue("bundle").jsonPrimitive.content
+                ROLE_REVOKE -> held[b.getValue("user").jsonPrimitive.content]?.remove(b.getValue("bundle").jsonPrimitive.content)
+            }
+        }
+        val last = links.last()
+        return ChainView(
+            head = buildJsonObject { put("seq", last.getValue("seq")); put("hash", last.getValue(ENTRY_HASH)) },
+            defined = defined,
+            held = held,
+        )
+    }
+
+    private const val ROLE_GRANT = "role_grant"
+    private const val ROLE_REVOKE = "role_revoke"
+    private const val ENTRY_HASH = "entryHash"
+
+    private fun String.hexToBytes(): ByteArray = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
 
     /**
      * The X25519 key the test admin is addressed by (CI's `TEST_ADMIN_DECRYPTION_PUBKEY`),

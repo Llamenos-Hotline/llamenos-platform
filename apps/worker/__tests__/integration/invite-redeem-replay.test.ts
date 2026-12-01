@@ -13,8 +13,9 @@
  *  - the desktop client's Rust `create_auth_token` always signs a nonce, which
  *    the route dropped, so a nonce-signed redemption could never verify.
  *
- * Only the rate limiter is stubbed. Invite, user, auth-nonce and audit rows are
- * real: a successful redemption is audited as the redeemer's own act (#1231),
+ * Only the rate limiter is stubbed. Invite, user, pending-member, auth-nonce and
+ * audit rows are real: a successful redemption makes the redeemer a pending
+ * member of the invite's hub (#3133) and is audited as their own act (#1231),
  * so a replay that got past authentication would also leave a second entry.
  *
  * Requires postgres at DATABASE_URL (default: local dev postgres). Each run
@@ -100,11 +101,16 @@ function redeem(app: App, body: Record<string, unknown>) {
   })
 }
 
+/** The inviter's verified hub-chain head, recorded with the invite (#3133, wire spec §5.7). */
+const ANCHOR = { seq: 1, hash: 'a'.repeat(64) }
+
 async function seedInvite(): Promise<string> {
   const code = crypto.randomUUID()
   // An invite names the hub it admits into: with no hub to grant, redemption is
-  // refused rather than falling back to a global role (#2153). Replay protection
-  // is about the credential, so the invite is a well-formed one.
+  // refused rather than falling back to a global role (#2153). It also carries
+  // the hub-chain anchor the pending member verifies the chain against; one
+  // without it is refused with 409 (#3133). Replay protection is about the
+  // credential, so the invite is a well-formed one.
   await fresh.db
     .insert(schema.hubs)
     .values({ id: 'hub-replay', name: 'Replay hub', slug: 'hub-replay', createdBy: 'admin' })
@@ -117,6 +123,8 @@ async function seedInvite(): Promise<string> {
     hubId: 'hub-replay',
     createdBy: 'admin',
     expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    anchorSeq: ANCHOR.seq,
+    anchorHash: ANCHOR.hash,
   })
   return code
 }
@@ -130,12 +138,24 @@ const joinEntries = async (pubkey: string) =>
   `) as unknown as { hub_id: string | null }[]
 const userCount = async (pubkey: string) =>
   Number((await fresh.raw`SELECT count(*)::int AS n FROM users WHERE pubkey = ${pubkey}`)[0].n)
+/** What redemption admits: a pending member, with the invite's bundles and anchor (#3133). */
+const pendingRows = async (pubkey: string) =>
+  (await fresh.raw`
+    SELECT hub_id, bundles, anchor_seq, anchor_hash FROM hub_pending_members WHERE pubkey = ${pubkey}
+  `) as unknown as { hub_id: string; bundles: string[]; anchor_seq: number; anchor_hash: string }[]
+/** Redemption grants nothing itself: hub_roles is the chain's to write. */
+const hubRolesOf = async (pubkey: string) =>
+  ((await fresh.raw`SELECT hub_roles FROM users WHERE pubkey = ${pubkey}`)[0] as { hub_roles: unknown[] }).hub_roles
+const PENDING_IN_REPLAY_HUB = [
+  { hub_id: 'hub-replay', bundles: ['role-volunteer'], anchor_seq: ANCHOR.seq, anchor_hash: ANCHOR.hash },
+]
 
 beforeAll(fresh.setup, 180_000)
 afterAll(fresh.teardown, 60_000)
 
-// Per-test state: users, invites, nonces and audit entries. The hub is seeded
-// idempotently by seedInvite, and the role catalog (no FK to these) survives.
+// Per-test state: users (cascading to their pending memberships), invites,
+// nonces and audit entries. The hub is seeded idempotently by seedInvite, and
+// the role catalog (no FK to these) survives.
 beforeEach(async () => {
   await fresh.raw`TRUNCATE TABLE users, invite_codes, auth_nonces, audit_log CASCADE`
 })
@@ -149,8 +169,11 @@ describe('POST /api/invites/redeem — replay protection (#1367)', () => {
     const res = await redeem(app, { code, ...signRedemption(device, { nonce: true }) })
 
     expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, hubId: 'hub-replay', pending: true })
     expect((await inviteRow(code)).used_by).toBe(device.pubkey)
     expect(await userCount(device.pubkey)).toBe(1)
+    expect(await pendingRows(device.pubkey)).toEqual(PENDING_IN_REPLAY_HUB)
+    expect(await hubRolesOf(device.pubkey), 'redemption granted a hub role the chain never signed').toEqual([])
     expect(await joinEntries(device.pubkey)).toEqual([{ hub_id: 'hub-replay' }])
   })
 
@@ -182,6 +205,8 @@ describe('POST /api/invites/redeem — replay protection (#1367)', () => {
       expect(replay.status).toBe(401)
       expect(await replay.json()).toEqual({ error: 'Authentication failed' })
       expect(await userCount(device.pubkey)).toBe(1)
+      // Still the one pending membership the first redemption made.
+      expect(await pendingRows(device.pubkey)).toEqual(PENDING_IN_REPLAY_HUB)
       expect(await joinEntries(device.pubkey), 'a replay was audited as a second join').toHaveLength(1)
     })
 
@@ -202,6 +227,7 @@ describe('POST /api/invites/redeem — replay protection (#1367)', () => {
       expect(replay.status).toBe(401)
       expect((await inviteRow(target)).used_by).toBeNull()
       expect(await userCount(device.pubkey)).toBe(0)
+      expect(await pendingRows(device.pubkey)).toEqual([])
       expect(await joinEntries(device.pubkey)).toHaveLength(0)
     })
   }

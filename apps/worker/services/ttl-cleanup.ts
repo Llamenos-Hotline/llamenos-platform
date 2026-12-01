@@ -84,6 +84,11 @@ export class TtlCleanupService {
           async () => {
             const row = await getSettings(this.db)
             const overrides = (row.ttlOverrides as TTLOverrides) ?? {}
+            // The column is NOT NULL DEFAULT '{}', so a fresh or reset row holds
+            // `{}` — never null. The stored counts are merged over zeroes: with
+            // `{}` taken as the metrics, every `+=` below turned a missing count
+            // into NaN, stored as JSON null, and GET /settings/cleanup-metrics
+            // then answered a body its own schema rejects.
             const metrics = resolveCleanupMetrics(
               row.cleanupMetrics as Partial<CleanupMetrics> | null,
             )

@@ -4826,6 +4826,20 @@
     "signalAlert": "Alerte de la ligne — {{category}} : {{state}}. Ouvrez l'application pour les détails.",
     "title": "Incidents en cours"
   },
+  "hubChain": {
+    "alert": {
+      "forkTitle": "Le registre d'autorité de ce centre a été bifurqué",
+      "refusedTitle": "Le registre d'autorité de ce centre contient une modification que personne n'a autorisée",
+      "sealingStopped": "Rien de nouveau ne sera chiffré dans ce centre tant qu'un administrateur n'aura pas résolu le problème. Le serveur vous montre peut-être un historique différent de celui des autres membres.",
+      "staleSigner": "Une modification récente dans ce centre a été signée par un appareil que son propriétaire a depuis supprimé ({{count}}).",
+      "uncheckedTitle": "Impossible de vérifier le registre d'autorité de ce centre",
+      "uncheckedBody": "Rien de nouveau ne sera chiffré dans ce centre tant que la vérification n'aura pas réussi. Nouvelle tentative…"
+    },
+    "pending": {
+      "title": "En attente de la confirmation de votre accès par un administrateur",
+      "body": "Vous avez rejoint {{hub}}. L'appareil d'un administrateur confirmera votre accès ; d'ici là, vous ne pouvez rien voir ni rien faire dans ce hub."
+    }
+  },
   "_same_as_en": [
     "userProfile.channelTelegram"
   ],

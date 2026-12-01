@@ -31,6 +31,9 @@ import { ErrorBoundary } from '@/components/error-boundary'
 import { OfflineBanner } from '@/components/offline-banner'
 import { CapturePolicyNotice } from '@/components/capture-policy-notice'
 import { IncidentBanner } from '@/components/incident-banner'
+import { HubChainBanner } from '@/components/hub-chain-banner'
+import { PendingAccessNotice } from '@/components/pending-access-notice'
+import { AdminJobRunner } from '@/components/admin-job-runner'
 import { UpdateRequiredScreen } from '@/components/update-required-screen'
 import { HubSwitcher } from '@/components/hub-switcher'
 import { NoHubMembershipScreen, HubMembershipErrorScreen } from '@/components/hub-membership-screen'
@@ -532,6 +535,9 @@ function AuthenticatedLayout() {
         <UpdateChecker />
         <NotificationPromptBanner />
         <IncidentBanner />
+        <HubChainBanner />
+        <PendingAccessNotice />
+        <AdminJobRunner />
 
         {/* Mobile top bar */}
         <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-border bg-background px-4 py-3 md:hidden">

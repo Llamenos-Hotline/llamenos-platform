@@ -46,11 +46,19 @@ Given('an empty audit log', async ({ world }) => {
 })
 
 When('the first entry is added', async ({ request, world }) => {
-  // Trigger a hub-scoped audit event by creating a shift in this test's hub
+  // Trigger a hub-scoped audit event by creating a shift in this test's hub.
+  // It is not the hub log's first entry: founding the hub appended its chain
+  // links, and every append is audited (#3133). So read the whole log and
+  // walk its hash chain back from the newest entry to where it starts; a
+  // broken link stops the walk early, on an entry that names a predecessor.
   const hubId = getScenarioState(world).hubId
   await createShiftViaApi(request, { name: uniqueName('AuditFirst'), hubId })
-  const { entries } = await listAuditLogViaApi(request, { limit: 1, hubId })
-  getAdminTestState(world).auditEntries = entries
+  const { entries, total } = await listAuditLogViaApi(request, { limit: 100, hubId })
+  expect(entries.length, 'the whole hub log in one page').toBe(total)
+  const byHash = new Map(entries.filter(e => e.entryHash).map(e => [e.entryHash!, e]))
+  let first = [...entries].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+  for (let prev = first && byHash.get(first.previousEntryHash ?? ''); prev; prev = byHash.get(first.previousEntryHash ?? '')) first = prev
+  getAdminTestState(world).auditEntries = first ? [first] : []
 })
 
 Then('the entry hash should be computed', async ({ world }) => {

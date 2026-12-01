@@ -28,6 +28,7 @@ import { createSettingsDomain } from '../../services/settings-domain'
 import { administersHub, adminStateOf, listAdminPubkeys, loadRoleCatalog } from '../../lib/hub-admin'
 import { DEFAULT_ROLES } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import vocabulary from '../../../../packages/protocol/hub-chain-permissions.json'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -92,7 +93,10 @@ describe('POST /hubs founder role is resolved by permission', () => {
     await db.insert(roles).values({
       id: customId,
       slug: customId,
-      permissions: ['settings:manage', 'notes:read-all', 'users:read'],
+      // The admin minimum plus the chain's role management: a founder is the
+      // chain's only member, so its role must be able to sign role links
+      // (HUB_FOUNDER_PERMISSIONS, lib/hub-admin.ts).
+      permissions: ['settings:manage', 'notes:read-all', 'users:read', vocabulary.roleManagement],
       isDefault: false,
     })
     createdRoles.push(customId)

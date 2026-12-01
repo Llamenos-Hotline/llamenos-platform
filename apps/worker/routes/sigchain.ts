@@ -1,7 +1,8 @@
 /**
  * Sigchain API routes — Phase 6 key management.
  *
- * GET  /api/users/:targetPubkey/sigchain — Fetch full sigchain (admin or self).
+ * GET  /api/users/:targetPubkey/sigchain — Fetch full sigchain (self, super-admin, or a
+ *      user the caller's hubs' authority chains name — what a member device verifies).
  * POST /api/users/:targetPubkey/sigchain — Append a signed link (self only).
  */
 import { Hono } from 'hono'
@@ -9,6 +10,7 @@ import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
 import { checkPermission } from '../middleware/permission-guard'
+import { resolveHubPermissions } from '@shared/permissions'
 import { authErrors } from '../openapi/helpers'
 import { CryptoKeyError, findSigchainBreak } from '../services/crypto-keys'
 import {
@@ -27,7 +29,7 @@ sigchainRoutes.get('/',
   describeRoute({
     tags: ['Sigchain'],
     summary: 'Fetch full sigchain for a user',
-    description: 'Admins may fetch any user\'s sigchain. Volunteers may only fetch their own.',
+    description: 'Super-admins may fetch any user\'s sigchain. Anyone else may fetch their own, and the sigchain of each user their hubs\' authority chains name (each signer, each recovery holder): a member device verifies its hub\'s chain against those chains before it seals anything there. A hub the caller is pending in counts. Any other chain is 403.',
     responses: {
       200: {
         description: 'Sigchain links ordered by seqNo ascending',
@@ -41,7 +43,8 @@ sigchainRoutes.get('/',
     },
   }),
   // No requirePermission here — the route has inline access control:
-  // users may read their own sigchain, admins may read any sigchain.
+  // users may read their own sigchain, a super-admin any sigchain, and a hub
+  // member (or pending member) the chains their hub's authority chain names.
   async (c) => {
     const callerPubkey = c.get('pubkey')
     const permissions = c.get('permissions')
@@ -49,14 +52,25 @@ sigchainRoutes.get('/',
 
     if (!targetPubkey) return c.json({ error: 'Missing targetPubkey' }, 400)
 
-    // Admins (users:read-all permission via '*') can see any sigchain.
-    // Volunteers may only see their own.
-    const isAdmin = checkPermission(permissions, '*')
-    if (!isAdmin && callerPubkey !== targetPubkey) {
-      return c.json({ error: 'Forbidden' }, 403)
+    const services = c.get('services')
+    // Every member device verifies its hub's authority chain before sealing
+    // there (#3133, wire spec §5.7), and verification needs the user chain of
+    // each signer and recovery holder the hub chain names. Refusing those to a
+    // non-super-admin left every volunteer unable to verify, so unable to write
+    // a note at all. Nothing outside the caller's own hubs is served.
+    if (!checkPermission(permissions, '*') && callerPubkey !== targetPubkey) {
+      const user = c.get('user')
+      const allRoles = c.get('allRoles')
+      const hubRoles = user?.hubRoles ?? []
+      // A member is who `hubContext` admits: someone holding a permission in the hub.
+      const memberHubIds = hubRoles
+        .map(hr => hr.hubId)
+        .filter(hubId => resolveHubPermissions(user.roles, hubRoles, allRoles, hubId).length > 0)
+      if (!(await services.hubChain.namesUserForVerifier(callerPubkey, memberHubIds, targetPubkey))) {
+        return c.json({ error: 'Forbidden' }, 403)
+      }
     }
 
-    const services = c.get('services')
     const links = await services.cryptoKeys.getSigchain(targetPubkey)
     const integrityBreak = findSigchainBreak(links)
     return c.json({ links, integrityBreak })

@@ -10,6 +10,7 @@ Feature: Hub membership is the isolation boundary
 
   Background:
     Given hub "A" and hub "B" exist
+    # Redeeming makes her a pending member; the admin's device signs her in (#3133).
     And "Vera" is a volunteer invited to and registered in hub "A"
     And "Hugo" is an admin of hub "B" only
 
@@ -44,11 +45,43 @@ Feature: Hub membership is the isolation boundary
     When the admin creates a volunteer invite without a hub
     Then the response status should be 400
 
-  # #1700: a well-formed, authorised request naming a pubkey that was never
-  # enrolled used to be answered with an unlogged 500. The target user does
-  # not exist, so the answer is 404 — and the same holds for removal.
-  Scenario: Managing a never-registered pubkey answers 404, not 500
-    When the admin adds a never-registered pubkey to hub "A"
-    Then the response status should be 404
-    When the admin removes a never-registered pubkey from hub "A"
-    Then the response status should be 404
+  # #1700: a request naming a pubkey that was never enrolled used to be
+  # answered with an unlogged 500. Membership is now a signed link on the hub's
+  # chain (#3133), which holds identities, not accounts: granting a pubkey that
+  # has not registered is a valid link, revoking it likewise, and no account
+  # appears for it.
+  Scenario: A role link may name a never-registered pubkey, and creates no account
+    When the admin grants a role in hub "A" to a never-registered pubkey
+    Then the response status should be 201
+    When the admin revokes it again
+    Then the response status should be 201
+    And no account exists for the never-registered pubkey
+
+  # The grant to a never-registered pubkey is valid, so its grantee may register
+  # afterwards. The server's role cache — member lists, reader sets, routing,
+  # its own permission guards — must then follow the chain that already lists
+  # them, by whichever path the account is created (#3133).
+  Scenario: A role granted before its grantee registers is theirs once they redeem an invite
+    Given "Nadia" holds a key pair and no account
+    And the admin grants "Nadia" the hub-admin role in hub "A"
+    When "Nadia" redeems a hub-admin invite to hub "A"
+    Then the member list of hub "A" shows "Nadia" holding the hub-admin role
+    When "Nadia" lists the members of hub "A"
+    Then the response status should be 200
+
+  Scenario: A role granted before its grantee registers is theirs once an operator creates their account
+    Given "Omar" holds a key pair and no account
+    And the admin grants "Omar" the hub-admin role in hub "A"
+    When the admin creates an account for "Omar" in hub "A"
+    Then the member list of hub "A" shows "Omar" holding the hub-admin role
+    When "Omar" lists the members of hub "A"
+    Then the response status should be 200
+
+  # A hub nobody can sign a role link for is stranded, so the chain refuses the
+  # link that would leave it so — answered as the declared `chain_last_admin`
+  # 409, never as a 500 from a response its route did not declare (#3133).
+  Scenario: The only admin of a hub cannot revoke their own role
+    When the only admin of a hub of their own revokes their role there
+    Then the response status should be 409
+    And the response error code is "chain_last_admin"
+    And that hub's chain is unchanged

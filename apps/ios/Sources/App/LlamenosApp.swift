@@ -76,6 +76,12 @@ struct LlamenosApp: App {
                             PermissionsRefreshBanner(failure: failure)
                         }
 
+                        HubChainBanner(hubChain: appState.hubChainService, hubId: hubContext.activeHubId)
+
+                        if appState.authStatus == .unlocked {
+                            PendingAccessBanner(apiService: appState.apiService)
+                        }
+
                         ContentView()
                             .environment(appState)
                             .environment(router)

@@ -42,26 +42,45 @@ Feature: Invite Lifecycle
     Then the invite is not valid with error "already_used"
 
   @backend
-  Scenario: Redeeming an invite makes the volunteer a member of the hub it named
-    # Without the membership grant the volunteer is invisible to the operator:
-    # not in the hub user list, so not selectable for a shift or a ring group,
-    # so never rung. #1037.
+  Scenario: Redeeming an invite makes a pending member, whom the admin's device signs in
+    # Membership is a signed role_grant on the hub chain (#3133): redemption
+    # admits no one directly. Once the admin's device signs the invited bundle
+    # the volunteer is a member — in the hub user list, so selectable for a
+    # shift or a ring group (#1037).
     Given I am logged in as an admin
     And an invite exists for "Hub Member" with phone "+15551234590"
     And the invite has been redeemed by a user
+    Then the redeemed user is pending in the hub, holding no role there
+    When the admin's device signs the pending member in
     Then the redeemed user is a member of the hub
 
   @backend
+  Scenario: A pending member, then a member, can read the user chains their hub's chain names
+    # Every member device verifies its hub's authority chain before it seals
+    # anything there (#3133), which needs each signer's user chain. The server
+    # refused those to anyone but a super-admin, so no volunteer could verify a
+    # hub and none could write a note. Chains no hub of theirs names stay closed.
+    Given I am logged in as an admin
+    And an invite exists for "Chain Verifier" with phone "+15551234591"
+    And the invite has been redeemed by a user
+    Then the redeemed user can read the user chain of everyone the hub's chain names
+    When the admin's device signs the pending member in
+    Then the redeemed user can read the user chain of everyone the hub's chain names
+    And the redeemed user cannot read the user chain of a user no hub of theirs names
+
+  @backend
   Scenario: An existing user redeeming a second invite is admitted, not rejected
-    # Being invited again is not an error — the grant merges into the user's
-    # existing hub roles. It used to answer 409 and admit nobody.
+    # Being invited again is not an error: the user is pending again, and the
+    # admin's device signs them in. It used to answer 409 and admit nobody.
     Given I am logged in as an admin
     And an invite exists for "First Invite" with phone "+15551234580"
     And the invite has been redeemed by a user
     And an invite exists for "Second Invite" with phone "+15551234581"
     When the same user redeems the invite
     Then the response status is 200
-    And the redeemed user is a member of the hub
+    And the redeemed user is pending in the hub, holding no role there
+    When the admin's device signs the pending member in
+    Then the redeemed user is a member of the hub
     When the invite code is validated
     Then the invite is not valid with error "already_used"
 

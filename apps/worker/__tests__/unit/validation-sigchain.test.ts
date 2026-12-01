@@ -6,6 +6,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import sigchainRoutes from '../../routes/sigchain'
+import { appendSigchainLinkBodySchema } from '@protocol/schemas/sigchain'
 import {
   createTestApp,
   sendJSON,
@@ -151,6 +152,15 @@ describe('sigchain route validation', () => {
         ...VALID_LINK,
         prevHash: '',
       })
+      expect(res.status).not.toBe(400)
+    })
+
+    it('reads a genesis that omits prevHash as prevHash null — how both generated clients encode it', async () => {
+      // Swift's synthesised Codable and Kotlin's `explicitNulls = false` drop a nil
+      // optional, so the key is absent on every genesis a mobile client sends.
+      const { prevHash: _omitted, ...withoutPrevHash } = VALID_LINK
+      expect(appendSigchainLinkBodySchema.parse(withoutPrevHash).prevHash).toBeNull()
+      const res = await sendJSON(createApp(), SIGCHAIN_PATH, withoutPrevHash)
       expect(res.status).not.toBe(400)
     })
 

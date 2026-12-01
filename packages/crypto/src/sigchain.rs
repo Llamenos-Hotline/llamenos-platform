@@ -52,6 +52,55 @@ pub struct SigchainLink {
     pub payload_json: String,
 }
 
+/// One user-chain link, in the crate's [`SigchainLink`] shape or as the server
+/// serves it (`GET /users/:pubkey/sigchain`: `seqNo`, `hash`, `prevHash` with
+/// `""` for the genesis, `payload` as an object). Converting here means no host
+/// renames or re-encodes a signed field to hand a chain to the crate (#3133).
+pub fn link_from_any_shape(v: serde_json::Value) -> Result<SigchainLink, String> {
+    if v.get("seqNo").is_none() {
+        return serde_json::from_value(v).map_err(|e| e.to_string());
+    }
+    let str_of = |k: &str| -> Result<String, String> {
+        v.get(k)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| format!("server sigchain link has no string {k}"))
+    };
+    let seq = v
+        .get("seqNo")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("server sigchain link has no integer seqNo")?;
+    let prev_hash = match v.get("prevHash") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(h)) if h.is_empty() => None,
+        Some(serde_json::Value::String(h)) => Some(h.clone()),
+        Some(_) => return Err("server sigchain link prevHash is not a string".into()),
+    };
+    let payload = v
+        .get("payload")
+        .ok_or("server sigchain link has no payload")?;
+    Ok(SigchainLink {
+        id: str_of("id")?,
+        seq,
+        prev_hash,
+        entry_hash: str_of("hash")?,
+        signer_device_id: str_of("signerDeviceId")?,
+        signer_pubkey: str_of("signerPubkey")?,
+        signature: str_of("signature")?,
+        timestamp: str_of("timestamp")?,
+        payload_json: serde_json::to_string(payload).map_err(|e| e.to_string())?,
+    })
+}
+
+/// A JSON array of user-chain links in either shape [`link_from_any_shape`] accepts.
+pub fn links_from_json_any_shape(json: &str) -> Result<Vec<SigchainLink>, CryptoError> {
+    let vs: Vec<serde_json::Value> =
+        serde_json::from_str(json).map_err(|e| CryptoError::InvalidInput(e.to_string()))?;
+    vs.into_iter()
+        .map(|v| link_from_any_shape(v).map_err(CryptoError::InvalidInput))
+        .collect()
+}
+
 /// Compute the canonical hash for a sigchain entry.
 ///
 /// ## Canonicalization Algorithm (cross-platform specification)
@@ -256,7 +305,11 @@ fn put_lp(out: &mut Vec<u8>, b: &[u8]) -> Result<(), CryptoError> {
 }
 
 /// Lowercase hex of exactly `len` bytes, or `invalid_format`.
-fn decode_key_hex(hex_str: &str, len: usize, what: &str) -> Result<Vec<u8>, CryptoError> {
+pub(crate) fn decode_key_hex(
+    hex_str: &str,
+    len: usize,
+    what: &str,
+) -> Result<Vec<u8>, CryptoError> {
     if hex_str.len() != len * 2
         || !hex_str
             .bytes()
@@ -283,7 +336,10 @@ fn kem_public_key_len(format: u16) -> Result<usize, CryptoError> {
 
 /// Decode and validate a `format` encryption key: exact length, lowercase hex,
 /// and a well-formed key of the suite (an X-Wing key must parse as one).
-fn decode_kem_public_key(encryption_pk_hex: &str, format: u16) -> Result<Vec<u8>, CryptoError> {
+pub(crate) fn decode_kem_public_key(
+    encryption_pk_hex: &str,
+    format: u16,
+) -> Result<Vec<u8>, CryptoError> {
     let len = kem_public_key_len(format)?;
     let bytes = decode_key_hex(encryption_pk_hex, len, "encryptionPubkey")?;
     x_wing::EncapsulationKey::try_from(bytes.as_slice()).map_err(|_| {
@@ -399,6 +455,98 @@ pub fn user_init_payload(secrets: &DeviceSecrets, device_id: &str) -> Result<Str
     Ok(serde_json::to_string(&payload)?)
 }
 
+/// The identity initialisation (PROTOCOL.md §2.11) of an imported single-seed
+/// identity: its genesis link, its generation-1 PUK seed envelope sealed to
+/// the device, and the `puk_epoch` link claiming that PUK — everything a host
+/// uploads, in that order, built and signed here.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "mobile", derive(uniffi::Record))]
+pub struct ImportedIdentityInit {
+    /// seq 1: the `user_init` link authorising the device
+    pub genesis: SigchainLink,
+    /// The PUK generation the envelope and the epoch link carry (1)
+    pub puk_generation: u32,
+    /// The PUK seed, sealed to the device (`Shape::PukSeed`, bound to its id)
+    pub puk_envelope: crate::hpke_envelope::HpkeEnvelope,
+    /// seq 2: the `puk_epoch` link, chained on the genesis
+    pub puk_epoch: SigchainLink,
+}
+
+/// [`ImportedIdentityInit`] for the identity whose Ed25519 signing seed is
+/// `signing_key_hex`, provided out-of-band rather than held by a crate session
+/// — the identity-initialisation counterpart of
+/// [`crate::auth::create_auth_token_from_signing_key`]. Its device is
+/// [`DeviceSecrets::imported_from_signing_seed`]: the user's key is its
+/// signing key, as for every first device. Both links are signed by it at
+/// `timestamp`; the PUK seed is not returned, only its envelope.
+///
+/// A UI-test harness uses this to give the well-known test admin its user
+/// chain through the real API, inside an app whose session holds its own key.
+pub fn imported_identity_init(
+    signing_key_hex: &str,
+    device_id: &str,
+    timestamp: &str,
+) -> Result<ImportedIdentityInit, CryptoError> {
+    let key = crate::auth::signing_key_from_hex(signing_key_hex)?;
+    let secrets = DeviceSecrets::imported_from_signing_seed(key.as_bytes());
+
+    let genesis_payload = user_init_payload(&secrets, device_id)?;
+    let genesis = create_sigchain_link(
+        &secrets,
+        &random_link_id(),
+        device_id,
+        1,
+        None,
+        timestamp,
+        &genesis_payload,
+    )?;
+
+    let encryption_pubkey_hex = hex::encode(secrets.encryption_pubkey().to_bytes());
+    let (state, mut seed, puk_envelope) =
+        crate::puk::create_initial_puk(&encryption_pubkey_hex, device_id)?;
+    zeroize::Zeroize::zeroize(&mut seed);
+    let epoch_payload = serde_json::to_string(&serde_json::json!({
+        "type": "puk_epoch",
+        "generation": state.generation,
+        "signPubkey": state.sign_pubkey_hex,
+        "dhPubkey": state.dh_pubkey_hex,
+    }))?;
+    let puk_epoch = create_sigchain_link(
+        &secrets,
+        &random_link_id(),
+        device_id,
+        2,
+        Some(genesis.entry_hash.clone()),
+        timestamp,
+        &epoch_payload,
+    )?;
+
+    Ok(ImportedIdentityInit {
+        genesis,
+        puk_generation: state.generation,
+        puk_envelope,
+        puk_epoch,
+    })
+}
+
+/// A random v4 UUID for a link's `id` (not part of the signed entry).
+fn random_link_id() -> String {
+    let mut b = [0u8; 16];
+    getrandom::getrandom(&mut b).expect("getrandom failed");
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h = hex::encode(b);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    )
+}
+
 /// An active device's format-2 encryption key, as the `user_init` or
 /// `device_add` that named it says. Fixed for the device's life.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -500,6 +648,54 @@ impl NamedKeys {
 /// Returns the verified state including the set of active device pubkeys and
 /// their X-Wing keys.
 pub fn verify_sigchain(links: &[SigchainLink]) -> Result<SigchainVerifiedState, CryptoError> {
+    verify_sigchain_with(links, &NoRecoveryContext)
+}
+
+/// Verifies the evidence a `recovery_device_add` link carries (wire spec
+/// §5.8, D14). A recovery link is signed by the NEW device, which no earlier
+/// link authorised, so it is valid only on its approvals: at least `threshold`
+/// share holders of the hub's `recovery_group` as of `hubHead`. Checking them
+/// needs the hub's chain and the holders' user chains, which only the caller
+/// has; [`crate::hub_chain`] implements this over the chains it was given.
+pub trait RecoveryVerifier {
+    /// Accept `payload` (a `recovery_device_add`, already checked to be signed
+    /// by the device it names) for `user`, or refuse it with a closed code.
+    fn verify_recovery(
+        &self,
+        user: &str,
+        link: &SigchainLink,
+        payload: &serde_json::Value,
+    ) -> Result<(), CryptoError>;
+}
+
+/// The context of a verifier that holds no hub chain: every
+/// `recovery_device_add` is refused as `recovery_unverifiable`, never accepted
+/// on trust. A recovered user's chain is verified with the hub chains its
+/// recovery names ([`crate::hub_chain::verify_sigchain_in_context`]).
+pub struct NoRecoveryContext;
+
+impl RecoveryVerifier for NoRecoveryContext {
+    fn verify_recovery(
+        &self,
+        _user: &str,
+        link: &SigchainLink,
+        _payload: &serde_json::Value,
+    ) -> Result<(), CryptoError> {
+        Err(rejected(
+            "recovery_unverifiable",
+            format!(
+                "recovery_device_add at seq {} needs its hub chain and holders' chains to verify",
+                link.seq
+            ),
+        ))
+    }
+}
+
+/// [`verify_sigchain`], with `recovery` deciding each `recovery_device_add`.
+pub fn verify_sigchain_with(
+    links: &[SigchainLink],
+    recovery: &dyn RecoveryVerifier,
+) -> Result<SigchainVerifiedState, CryptoError> {
     if links.is_empty() {
         return Err(CryptoError::InvalidInput(
             "sigchain must have at least one link".into(),
@@ -598,8 +794,24 @@ pub fn verify_sigchain(links: &[SigchainLink]) -> Result<SigchainVerifiedState, 
             }
         }
 
-        // Signer must be in active device set
-        if !active_pubkeys.contains(&link.signer_pubkey) {
+        let payload: serde_json::Value =
+            serde_json::from_str(&link.payload_json).map_err(CryptoError::JsonError)?;
+        let is_recovery = str_field(&payload, "type") == Some("recovery_device_add");
+
+        // Signer must be in active device set — except a recovery link, which
+        // the new device signs itself and which stands on its approvals.
+        if is_recovery {
+            let device = required_str(&payload, "devicePubkey", link.seq)?;
+            if !ct_hex_eq(device, &link.signer_pubkey) {
+                return Err(rejected(
+                    "chain_unauthorised_signer",
+                    format!(
+                        "recovery_device_add at seq {} must be signed by the device it adds",
+                        link.seq
+                    ),
+                ));
+            }
+        } else if !active_pubkeys.contains(&link.signer_pubkey) {
             return Err(rejected(
                 "chain_unauthorised_signer",
                 format!(
@@ -615,9 +827,34 @@ pub fn verify_sigchain(links: &[SigchainLink]) -> Result<SigchainVerifiedState, 
         }
 
         // Process payload to update device set
-        let payload: serde_json::Value =
-            serde_json::from_str(&link.payload_json).map_err(CryptoError::JsonError)?;
         match str_field(&payload, "type") {
+            Some("recovery_device_add") => {
+                recovery.verify_recovery(&user_pubkey, link, &payload)?;
+                let device = required_str(&payload, "devicePubkey", link.seq)?;
+                let enc = required_str(&payload, "encryptionPubkey", link.seq)?;
+                let format = required_format(&payload, link.seq)?;
+                decode_kem_public_key(enc, format)?;
+                if named.0.contains_key(&device.to_ascii_lowercase()) {
+                    return Err(rejected(
+                        "chain_key_reused",
+                        format!(
+                            "recovery_device_add at seq {} names device {device}, already in this chain",
+                            link.seq
+                        ),
+                    ));
+                }
+                named.claim(device, device, link.seq)?;
+                named.claim(enc, device, link.seq)?;
+                active_pubkeys.push(device.to_string());
+                device_keys.insert(
+                    device.to_string(),
+                    ActiveDeviceKey {
+                        device_pubkey: device.to_string(),
+                        encryption_pubkey: enc.to_string(),
+                        format,
+                    },
+                );
+            }
             Some("device_add") => {
                 let device = required_str(&payload, "devicePubkey", link.seq)?;
                 let enc = required_str(&payload, "encryptionPubkey", link.seq)?;
@@ -1533,5 +1770,62 @@ mod tests {
         inner.extend_from_slice(&[1u8; 32]);
         inner.extend_from_slice(&[0, 3, 2, 2, 2, 0, 2]);
         assert_eq!(&msg[label.len() + 1..], Sha256::digest(&inner).as_slice());
+    }
+
+    /// The imported identity's init is exactly the chain a first device makes:
+    /// genesis + puk_epoch, verifying under `verify_sigchain`, authorising only
+    /// the seed's device under the X25519 key bootstrap-admin publishes, with a
+    /// PUK envelope that device's derived X25519 seed opens.
+    #[test]
+    fn imported_identity_init_is_a_verifying_first_device_chain() {
+        let seed_hex = "f54a5851e9372b87810a8e60cdd2e7cfd80b6e31c7af18188f7db106ceda8be7"; // gitleaks:allow
+        let init =
+            imported_identity_init(seed_hex, "test-device-admin", "2026-11-29T00:00:00Z").unwrap();
+        let verified = verify_sigchain(&[init.genesis.clone(), init.puk_epoch.clone()]).unwrap();
+        let user = hex::encode(
+            crate::auth::signing_key_from_hex(seed_hex)
+                .unwrap()
+                .verifying_key()
+                .to_bytes(),
+        );
+        assert_eq!(verified.user_pubkey, user);
+        assert_eq!(verified.active_device_pubkeys, vec![user.clone()]);
+        assert_eq!(verified.head_seq, 2);
+        assert_eq!(verified.head_hash, init.puk_epoch.entry_hash);
+        assert_eq!(
+            init.puk_epoch.prev_hash.as_deref(),
+            Some(init.genesis.entry_hash.as_str())
+        );
+
+        let genesis: serde_json::Value = serde_json::from_str(&init.genesis.payload_json).unwrap();
+        assert_eq!(genesis["type"], "user_init");
+        assert_eq!(genesis["deviceId"], "test-device-admin");
+        assert_eq!(
+            genesis["deviceEncryptionPubkey"],
+            "27f9c3be4b64aa793509386bc20da41a1ce70df8f360d574f20035a17726a177"
+        );
+        let epoch: serde_json::Value = serde_json::from_str(&init.puk_epoch.payload_json).unwrap();
+        assert_eq!(epoch["type"], "puk_epoch");
+        assert_eq!(epoch["generation"], 1);
+        assert_eq!(init.puk_generation, 1);
+
+        let key = crate::auth::signing_key_from_hex(seed_hex).unwrap();
+        let device = DeviceSecrets::imported_from_signing_seed(key.as_bytes());
+        let puk_seed = crate::shape::open_key_from(
+            &device.encryption_seed,
+            crate::shape::Shape::PukSeed,
+            &["test-device-admin".to_string()],
+            &init.puk_envelope,
+        )
+        .unwrap();
+        let state = crate::puk::derive_puk_subkeys(&puk_seed, 1);
+        assert_eq!(epoch["signPubkey"], state.sign_pubkey_hex);
+        assert_eq!(epoch["dhPubkey"], state.dh_pubkey_hex);
+
+        // Two inits are two different first devices' chains (fresh X-Wing key,
+        // fresh PUK): the host must not run it for a user that has a chain.
+        let again =
+            imported_identity_init(seed_hex, "test-device-admin", "2026-11-29T00:00:00Z").unwrap();
+        assert_ne!(again.genesis.entry_hash, init.genesis.entry_hash);
     }
 }

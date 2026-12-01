@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, runnerImport, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
@@ -7,6 +7,26 @@ import { readFileSync } from 'fs'
 
 // Test builds: mock Tauri IPC so Playwright can run in a regular browser
 const isTestBuild = !!process.env.PLAYWRIGHT_TEST
+
+/**
+ * The `/api/test-*` secret the test build's IPC mock presents (see the
+ * `PLAYWRIGHT_DEV_SECRET` define below), resolved by the harness's one helper,
+ * `tests/dev-surface-secret.ts`.
+ *
+ * Loaded at runtime and ONLY for a test build, never through a static
+ * `import`: Vite bundles this config before running it, and a static import
+ * (or a literal dynamic one, which the config bundle inlines) makes every
+ * build — the production one included — depend on test code. The image build
+ * (`Dockerfile.build`) copies no `tests/` at all, so that dependency failed it
+ * with UNRESOLVED_IMPORT. `runnerImport` is Vite's own loader for a TS module
+ * at config time, so this works under whichever runtime runs `vite`.
+ */
+async function testBuildDevSurfaceSecret(): Promise<string> {
+  const { module } = await runnerImport<typeof import('./tests/dev-surface-secret')>(
+    path.resolve(__dirname, 'tests/dev-surface-secret.ts'),
+  )
+  return module.devSurfaceSecret()
+}
 
 // Build-time constants for reproducible builds (Epic 79)
 // CI sets SOURCE_DATE_EPOCH from git commit timestamp; dev builds use current time
@@ -104,6 +124,10 @@ export default defineConfig({
     '__VERSION_FLOOR__': JSON.stringify(buildVersion),
     // Make PLAYWRIGHT_TEST available as import.meta.env.PLAYWRIGHT_TEST in the browser
     ...(isTestBuild ? { 'import.meta.env.PLAYWRIGHT_TEST': JSON.stringify('true') } : {}),
+    // The test build's IPC mock forwards the crate's stateless hub-chain ops to
+    // the dev server's /api/test-crypto/hub-chain (#2963), which, like every
+    // /test-* route, answers only a caller presenting the dev-surface secret.
+    ...(isTestBuild ? { 'import.meta.env.PLAYWRIGHT_DEV_SECRET': JSON.stringify(await testBuildDevSurfaceSecret()) } : {}),
   },
   build: {
     outDir: 'dist/client',

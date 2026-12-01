@@ -1290,12 +1290,12 @@ GET /api/hubs
 POST /api/hubs
 ```
 
-**İzin:** `system:manage-hubs`
+**İzin:** `system:manage-hubs` veya `system:create-hub`
 
 **Gövde:**
 
 ```json
-{ "name": "NYC Hub", "slug": "nyc", "description": "New York City operations", "phoneNumber": "+1234567890" }
+{ "id": "uuid", "genesis": "HubChainLink", "name": "NYC Hub", "slug": "nyc", "description": "New York City operations", "phoneNumber": "+1234567890" }
 ```
 
 ```
@@ -1313,22 +1313,40 @@ PATCH /api/hubs/:hubId
 ### Merkez üyeleri
 
 ```
-POST /api/hubs/:hubId/members
+GET /api/hubs/:hubId/chain?from=1&limit=200
 ```
 
-**İzin:** `volunteers:manage-roles`
+**Kimlik doğrulama:** Gerekli (üyelik kontrol edilir)
+
+```
+POST /api/hubs/:hubId/chain
+```
+
+**Kimlik doğrulama:** Gerekli (üyelik kontrol edilir)
 
 **Gövde:**
 
 ```json
-{ "pubkey": "hex64", "roleIds": ["role-volunteer"] }
+{ "link": "HubChainLink" }
 ```
 
 ```
-DELETE /api/hubs/:hubId/members/:pubkey
+GET /api/hubs/:hubId/bundles
 ```
 
-**İzin:** `volunteers:manage-roles`
+**Kimlik doğrulama:** Gerekli (üyelik kontrol edilir)
+
+```
+GET /api/hubs/:hubId/pending-members
+```
+
+**İzin:** `hubs:manage-members`
+
+```
+DELETE /api/hubs/:hubId/pending-members/:pubkey
+```
+
+**İzin:** `hubs:manage-members`
 
 ### Merkez anahtar yönetimi
 
