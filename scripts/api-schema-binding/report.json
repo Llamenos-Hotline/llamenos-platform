@@ -3007,6 +3007,114 @@
       }
     },
     {
+      "functionName": "getCurrentEpochs",
+      "file": "src/client/lib/api/group-keys.ts",
+      "line": 16,
+      "method": "GET",
+      "pathPattern": "/hubs/:param/keys/epochs",
+      "serverPath": "/api/hubs/:hubId/keys/epochs",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "CurrentEpochsResponse",
+        "schemaIdent": "currentEpochsResponseSchema",
+        "schemaTypeAlias": "CurrentEpochsResponse"
+      }
+    },
+    {
+      "functionName": "getMyGrants",
+      "file": "src/client/lib/api/group-keys.ts",
+      "line": 21,
+      "method": "GET",
+      "pathPattern": "/hubs/:param/keys/grants",
+      "serverPath": "/api/hubs/:hubId/keys/grants",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "GroupGrantsResponse",
+        "schemaIdent": "groupGrantsResponseSchema",
+        "schemaTypeAlias": "GroupGrantsResponse"
+      }
+    },
+    {
+      "functionName": "getGrantIndex",
+      "file": "src/client/lib/api/group-keys.ts",
+      "line": 26,
+      "method": "GET",
+      "pathPattern": "/hubs/:param/keys/grants/index",
+      "serverPath": "/api/hubs/:hubId/keys/grants/index",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "GroupGrantIndexResponse",
+        "schemaIdent": "groupGrantIndexResponseSchema",
+        "schemaTypeAlias": "GroupGrantIndexResponse"
+      }
+    },
+    {
+      "functionName": "postGrants",
+      "file": "src/client/lib/api/group-keys.ts",
+      "line": 31,
+      "method": "POST",
+      "pathPattern": "/hubs/:param/keys/grants",
+      "serverPath": "/api/hubs/:hubId/keys/grants",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "PostGroupGrantsBody",
+        "schemaIdent": "postGroupGrantsBodySchema",
+        "schemaTypeAlias": "PostGroupGrantsBody"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "PostGroupGrantsResponse",
+        "schemaIdent": "postGroupGrantsResponseSchema",
+        "schemaTypeAlias": "PostGroupGrantsResponse"
+      }
+    },
+    {
+      "functionName": "getStaleHeaders",
+      "file": "src/client/lib/api/group-keys.ts",
+      "line": 36,
+      "method": "GET",
+      "pathPattern": "/hubs/:param/keys/stale-headers",
+      "serverPath": "/api/hubs/:hubId/keys/stale-headers",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "StaleHeadersResponse",
+        "schemaIdent": "staleHeadersResponseSchema",
+        "schemaTypeAlias": "StaleHeadersResponse"
+      }
+    },
+    {
+      "functionName": "postRewrap",
+      "file": "src/client/lib/api/group-keys.ts",
+      "line": 41,
+      "method": "POST",
+      "pathPattern": "/hubs/:param/keys/headers/rewrap",
+      "serverPath": "/api/hubs/:hubId/keys/headers/rewrap",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "RewrapHeaderBody",
+        "schemaIdent": "rewrapHeaderBodySchema",
+        "schemaTypeAlias": "RewrapHeaderBody"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "RewrapHeaderResponse",
+        "schemaIdent": "rewrapHeaderResponseSchema",
+        "schemaTypeAlias": "RewrapHeaderResponse"
+      }
+    },
+    {
       "functionName": "getHubChainPage",
       "file": "src/client/lib/api/hub-chain.ts",
       "line": 15,

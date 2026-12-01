@@ -7,12 +7,12 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 
 | Verdict | Count |
 |---|---|
-| BOUND | 410 |
-| N/A | 229 |
+| BOUND | 418 |
+| N/A | 233 |
 | UNRESOLVED | 153 |
 | NO_SERVER_ROUTE | 2 |
 
-Client functions analyzed: **397**
+Client functions analyzed: **403**
 Server mount targets that could not be statically resolved: **0**
 
 ## Per-function bindings
@@ -194,6 +194,12 @@ Server mount targets that could not be statically resolved: **0**
 | `promoteHubBan` | src/client/lib/api/governance.ts:204 | POST | `/admin/bans/promote` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `getPlatformSettings` | src/client/lib/api/governance.ts:217 | GET | `/settings/platform` | N/A | BOUND |  |
 | `updatePlatformSettings` | src/client/lib/api/governance.ts:221 | PATCH | `/settings/platform` | BOUND | BOUND |  |
+| `getCurrentEpochs` | src/client/lib/api/group-keys.ts:16 | GET | `/hubs/:param/keys/epochs` | N/A | BOUND |  |
+| `getMyGrants` | src/client/lib/api/group-keys.ts:21 | GET | `/hubs/:param/keys/grants` | N/A | BOUND |  |
+| `getGrantIndex` | src/client/lib/api/group-keys.ts:26 | GET | `/hubs/:param/keys/grants/index` | N/A | BOUND |  |
+| `postGrants` | src/client/lib/api/group-keys.ts:31 | POST | `/hubs/:param/keys/grants` | BOUND | BOUND |  |
+| `getStaleHeaders` | src/client/lib/api/group-keys.ts:36 | GET | `/hubs/:param/keys/stale-headers` | N/A | BOUND |  |
+| `postRewrap` | src/client/lib/api/group-keys.ts:41 | POST | `/hubs/:param/keys/headers/rewrap` | BOUND | BOUND |  |
 | `getHubChainPage` | src/client/lib/api/hub-chain.ts:15 | GET | `/hubs/:param/chain` | N/A | BOUND |  |
 | `appendHubChainLink` | src/client/lib/api/hub-chain.ts:20 | POST | `/hubs/:param/chain` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `getHubFounding` | src/client/lib/api/hub-chain.ts:29 | GET | `/hubs/founding` | N/A | BOUND |  |
