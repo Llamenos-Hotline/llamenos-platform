@@ -73,9 +73,11 @@ export const asteriskProvider: ProviderCapabilityImpl = {
    * credentials; they go to the PBX and nowhere else.
    *
    * Carrier traffic is identified as the trunk by the `X-Llamenos-Trunk`
-   * header, never by source address. (pjsip.conf's `username` identifier can
-   * still select the trunk endpoint by From user — #3249, open.) Kamailio is the only way to this PBX's SIP listeners, so every
-   * request reaches it from Kamailio's address and the address says nothing.
+   * header and by nothing else: the trunk endpoint says `identify_by: header`,
+   * so pjsip.conf's `username` identifier, which every volunteer endpoint needs,
+   * cannot select it by a From user (#3249). Nor by source address: Kamailio is
+   * the only way to this PBX's SIP listeners, so every request reaches it from
+   * Kamailio's address and the address says nothing.
    * Kamailio strips that header from everything it receives and writes it back
    * only on a request from a source it has authenticated as the carrier — which
    * is why `inboundMatch`, the carrier's addresses, is the EDGE's allowlist
@@ -125,6 +127,11 @@ export const asteriskProvider: ProviderCapabilityImpl = {
       force_rport: 'yes',
       rewrite_contact: 'yes',
       dtmf_mode: 'rfc4733',
+      // The trunk has no inbound `auth`, so anything a client can write must
+      // never select it: not a From user named `trunk`, not an auth username.
+      // Only the identify object below, which matches the header the edge
+      // stamps, may. Asterisk's default for this option includes `username`.
+      identify_by: 'header',
       ...(trunk.auth && {
         outbound_auth: TRUNK_AUTH,
         from_user: trunk.auth.username,
@@ -142,10 +149,14 @@ export const asteriskProvider: ProviderCapabilityImpl = {
         client_uri: `sip:${trunk.auth.username}@${trunk.domain}`,
         contact_user: trunk.auth.username,
         retry_interval: '60',
-        // Calls the carrier sends to the registered contact carry this line
-        // parameter, which identifies them as the trunk's whatever their source.
-        line: 'yes',
-        endpoint: TRUNK,
+        // No `line`: that parameter is a second way to identify the trunk that
+        // bypasses the header, and a client can write it in a Request-URI.
+        // Calls from a carrier we register with are identified like any other
+        // carrier's — by the header the edge stamps on its source address — so
+        // outbound registration and outbound calls need nothing from it. Nor
+        // `endpoint`: Asterisk refuses one on a registration without `line`
+        // ("An endpoint has been specified on outbound registration without
+        // enabling line support"), and it exists only to name the line's endpoint.
       })
     }
 

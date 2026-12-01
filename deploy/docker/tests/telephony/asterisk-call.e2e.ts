@@ -95,6 +95,7 @@ interface CallRecord {
 
 interface AriChannel {
   id: string
+  name: string
   caller: { number: string }
   dialplan: { exten: string }
 }
@@ -115,10 +116,9 @@ function carrierCli(command: string): string {
  * carrier delivers it over the IP-authenticated trunk, or to the contact the
  * hotline registered when `via` is 'registration'.
  */
-function placeCall(caller: string, hotline: string, holdSeconds: number, via: 'ip' | 'registration' = 'ip'): void {
-  const context = via === 'ip' ? 'place-call' : 'place-call-registered'
+function placeCall(caller: string, hotline: string, holdSeconds: number): void {
   carrierCli(`dialplan set global CALLER_NUMBER ${caller}`)
-  carrierCli(`channel originate Local/${hotline}@${context} application Wait ${holdSeconds}`)
+  carrierCli(`channel originate Local/${hotline}@place-call application Wait ${holdSeconds}`)
 }
 
 /** Calls the carrier has finished, and calls it has in flight */
@@ -395,11 +395,16 @@ test('a registration trunk registers with the credentials the carrier issued, an
     .poll(() => carrierCli('pjsip show contacts'), { timeout: 30_000, message: 'the hotline registered with the carrier' })
     .toMatch(/Contact:\s+hotline-reg\/sip:hotline-reg@/)
 
-  // Inbound to the registered contact; outbound to the volunteer authenticates
-  // with the same credentials (the carrier challenges the hotline-reg endpoint).
+  // Inbound arrives the way every carrier call does: at the edge, from the
+  // carrier's address, stamped with the trunk header there. A registration trunk
+  // sets no `line` (#3249), so nothing else identifies it — and the contact it
+  // registered is the operator's SIP_EXTERNAL_ADDRESS, which is the edge's port
+  // in a deployment. This compose network has no such address, so the carrier is
+  // pointed at the edge directly. Outbound to the volunteer authenticates with
+  // the same credentials (the carrier challenges the hotline-reg endpoint).
   const caller = uniqueNumber('+1555781')
   carrierCli('dialplan set global VOLUNTEER_TALK_SECONDS 4')
-  placeCall(caller, hotline, 60, 'registration')
+  placeCall(caller, hotline, 60)
   await expectAnsweredAndCompleted(request, hubId, caller, volunteer.pubkey)
 })
 
@@ -554,10 +559,9 @@ test('an answered call is ended from either end through the edge: the carrier\'s
   await expect.poll(() => carrierCallerLegs().length, { timeout: 15_000, message: 'the PBX BYE did not reach the carrier through the edge' }).toBe(0)
 })
 
-// Scope: the HEADER path only. The From user below matches no endpoint, so the
-// header is the only thing that could identify this request. A From user of
-// `trunk` still reaches the trunk endpoint by username identification — that is
-// #3249, open, and deliberately not asserted here either way.
+// The HEADER path: the From user below matches no endpoint, so the header is
+// the only thing that could identify this request. A From user of `trunk` is
+// the next three tests (#3249).
 test('the trunk header a client writes over TLS 5061 does not survive the edge to identify it', async ({ request }) => {
   const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
   const since = await startPbxTrace()
@@ -585,6 +589,93 @@ test('the trunk header a client writes over TLS 5061 does not survive the edge t
   expect(outcome.finalStatus, `final status ${outcome.finalStatus} (all: ${outcome.statuses.join(',')})`).toBeGreaterThanOrEqual(400)
   expect(outcome.finalStatus).toBeLessThan(500)
   expect(await channelsFor(caller)).toHaveLength(0)
+})
+
+// ---- Nothing a client writes selects the trunk (#3249) ----
+//
+// The trunk endpoint has no inbound auth, so it is identifiable by the header the
+// edge stamps and by nothing else (`identify_by: header`). Before, pjsip.conf's
+// `username` identifier matched a From user of `trunk` to it: a TLS client was
+// answered 200 and got a PJSIP/trunk-… channel with no header at all.
+
+/** The names of the channels the trunk endpoint owns on the hotline PBX right now */
+async function trunkChannelNames(): Promise<string[]> {
+  return (await ari<AriChannel[]>('/channels')).map((ch) => ch.name).filter((name) => name.startsWith('PJSIP/trunk-')).sort()
+}
+
+/** Whatever else the request was, it was not accepted as the carrier's call, and it became no trunk channel */
+async function expectNotTheTrunk(outcome: { finalStatus: number | null; statuses: number[] }, before: string[]): Promise<void> {
+  expect(outcome.finalStatus, `final status ${outcome.finalStatus} (all: ${outcome.statuses.join(',')})`).not.toBeNull()
+  expect(outcome.finalStatus, `final status ${outcome.finalStatus}`).toBeGreaterThanOrEqual(300)
+  expect(await trunkChannelNames()).toEqual(before)
+  expect((await ari<AriChannel[]>('/channels')).filter((ch) => ch.caller.number === 'trunk')).toHaveLength(0)
+}
+
+test('a client on TLS 5061 cannot become the trunk by writing From: sip:trunk@ (#3249)', async ({ request }) => {
+  const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
+  const since = await startPbxTrace()
+  const before = await trunkChannelNames()
+
+  const outcome = await sendRawInvite({
+    host: SIP_EDGE_HOST,
+    port: SIP_EDGE_TLS_PORT,
+    transport: 'tls',
+    caPem: edgeTrustAnchor(),
+    fromUser: 'trunk',
+    toUser: hotline,
+    domain: 'kamailio',
+  })
+
+  // The edge relays a client's request, so the PBX saw this one — and, with no
+  // header and no matching identifier, refused it.
+  expect(pbxReceivedRequests(pbxSipTrace(since), outcome.callId).length, 'the PBX received the client request').toBeGreaterThan(0)
+  await expectNotTheTrunk(outcome, before)
+})
+
+test('a request on 5060 in dialog form with From: sip:trunk@ is not the trunk either (#3249)', async ({ request }) => {
+  const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
+  const since = await startPbxTrace()
+  const before = await trunkChannelNames()
+
+  const outcome = await sendRawInvite({
+    host: SIP_EDGE_HOST,
+    port: SIP_EDGE_PORT,
+    transport: 'udp',
+    fromUser: 'trunk',
+    toUser: hotline,
+    domain: 'asterisk',
+    toTag: 'forged-to-tag',
+    headers: ['Route: <sip:kamailio;lr>'],
+  })
+
+  // The edge refuses a dialog it never recorded (#3239), so this never reaches the PBX at all.
+  expect(outcome.finalStatus, `final status ${outcome.finalStatus} (all: ${outcome.statuses.join(',')})`).toBe(403)
+  expect(pbxReceivedRequests(pbxSipTrace(since), outcome.callId)).toHaveLength(0)
+  await expectNotTheTrunk(outcome, before)
+})
+
+test('a line parameter in a request-URI does not make a client the trunk (#3249)', async ({ request }) => {
+  const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
+  const since = await startPbxTrace()
+  const before = await trunkChannelNames()
+  const caller = uniqueNumber('+1555993')
+
+  // The `line` of a registration trunk is a value a client can write into any
+  // Request-URI; it identifies nothing, with or without a From user of `trunk`.
+  for (const fromUser of [caller, 'trunk']) {
+    const outcome = await sendRawInvite({
+      host: SIP_EDGE_HOST,
+      port: SIP_EDGE_TLS_PORT,
+      transport: 'tls',
+      caPem: edgeTrustAnchor(),
+      fromUser,
+      toUser: hotline,
+      domain: 'kamailio',
+      uriParams: ';line=0123456789abcdef',
+    })
+    expect(pbxReceivedRequests(pbxSipTrace(since), outcome.callId).length, 'the PBX received the client request').toBeGreaterThan(0)
+    await expectNotTheTrunk(outcome, before)
+  }
 })
 
 // ---- What the caller hears ----

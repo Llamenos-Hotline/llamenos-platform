@@ -26,6 +26,8 @@ export interface RawInviteOptions {
   /** The dialled number; the request-URI is `sip:<toUser>@<domain>`. */
   toUser: string
   domain: string
+  /** URI parameters appended to the request-URI, verbatim — e.g. `;line=abc123`, which a client can write there. */
+  uriParams?: string
   /** A To tag, making the request in-dialog: the edge relays one only for a dialog it recorded (#3239) */
   toTag?: string
   /** Extra header lines, verbatim — e.g. a forged `X-Llamenos-Trunk: trunk`. */
@@ -45,7 +47,7 @@ export interface RawInviteOutcome {
 
 function buildInvite(opts: RawInviteOptions, callId: string, via: string): string {
   return [
-    `INVITE sip:${opts.toUser}@${opts.domain} SIP/2.0`,
+    `INVITE sip:${opts.toUser}@${opts.domain}${opts.uriParams ?? ''} SIP/2.0`,
     `Via: SIP/2.0/${opts.transport.toUpperCase()} ${via};branch=z9hG4bK${randomBytes(8).toString('hex')};rport`,
     `From: <sip:${opts.fromUser}@${opts.domain}>;tag=${randomBytes(8).toString('hex')}`,
     `To: <sip:${opts.toUser}@${opts.domain}>${opts.toTag ? `;tag=${opts.toTag}` : ''}`,

@@ -71,6 +71,17 @@ describe('asteriskProvider.createSipTrunk', () => {
     expect(trunk).toEqual({ sipProvider: 'sip.carrier.example:5080', sipUsername: undefined })
   })
 
+  it('lets nothing a client writes select the trunk endpoint: identify_by is the header and nothing else (#3249)', async () => {
+    for (const request of [{ domain: 'sip.carrier.example' }, { domain: 'sip.carrier.example', username: 'acct-1234', password: CARRIER_PASSWORD }]) {
+      calls = []
+      await asteriskProvider.createSipTrunk(CREDENTIALS, request)
+      // The trunk has no inbound auth; Asterisk's default identify_by includes `username`,
+      // which would make a From user of `trunk` the carrier.
+      expect(put('endpoint/trunk')?.fields).toHaveProperty('identify_by', 'header')
+      expect(put('endpoint/trunk')?.fields).not.toHaveProperty('auth')
+    }
+  })
+
   it('never identifies the trunk by source address, whatever the operator lists', async () => {
     await asteriskProvider.createSipTrunk(CREDENTIALS, { domain: 'sip.carrier.example', inboundMatch: ['203.0.113.7', '198.51.100.0/24'] })
     const fields = put('identify/trunk')?.fields ?? {}
@@ -124,9 +135,11 @@ describe('asteriskProvider.createSipTrunk', () => {
       outbound_auth: 'trunk-auth',
       server_uri: 'sip:sip.carrier.example',
       client_uri: 'sip:acct-1234@sip.carrier.example',
-      line: 'yes',
-      endpoint: 'trunk',
     })
+    // No `line`: it is a second way to identify the trunk, outside the header (#3249).
+    // And no `endpoint`, which Asterisk refuses on a registration without `line`.
+    expect(put('registration/trunk')?.fields).not.toHaveProperty('line')
+    expect(put('registration/trunk')?.fields).not.toHaveProperty('endpoint')
     // The password reached the PBX's auth object and nothing else.
     expect(calls.filter((c) => JSON.stringify(c.fields ?? {}).includes(CARRIER_PASSWORD)).map((c) => c.object)).toEqual(['auth/trunk-auth'])
     expect(JSON.stringify(trunk)).not.toContain(CARRIER_PASSWORD)
