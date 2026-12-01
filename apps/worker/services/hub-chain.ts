@@ -14,6 +14,15 @@
  * `users.hub_roles` is a CACHE of the chain-derived roles, rewritten from the
  * crate's state on every append that changes them. It serves server-side
  * routing; no client relies on it for an authorisation decision.
+ *
+ * `cacheChainRoles` is the ONLY writer of a role grant into that cache (#3185):
+ * an append, a registration (`cacheChainRolesOfRegistrant`) and hub creation
+ * (a genesis is an append) all reach it, and `chainDerivedHubRoles` is the one
+ * definition of what the chain says a user holds. Removal-only writes (hub
+ * deletion, hub shred, erasure) and the dev fixture are the only other writes;
+ * unit/hub-roles-writers.test.ts fails on any other, and the chain-versus-cache
+ * check in the integration suite fails on a path that forgets to cache.
+ * Nothing reconciles the cache at runtime: drift is for tests to surface.
  */
 import { and, asc, desc, eq, gte, inArray, or, sql } from 'drizzle-orm'
 import { CryptoError, hubChainCall, type HubChainInput, type SigchainLink } from '@llamenos/crypto/ffi'
@@ -26,7 +35,7 @@ import { hubChainLinks, hubPendingMembers, hubs, users } from '../db/schema'
 import { loadCrateSigchain } from './crypto-keys'
 import { revokeHubDepartureInTx } from './identity'
 import { ServiceError } from './service-error'
-import { hubGrantableRoleIds, listActionablePubkeys, loadRoleCatalog, lockHubAdminSets, replaceHubRole, type HubRoleAssignment } from '../lib/hub-admin'
+import { hubGrantableRoleIds, listActionablePubkeys, loadRoleCatalog, lockHubAdminSets, replaceHubRole, type HubRoleAssignment, type RoleCatalog } from '../lib/hub-admin'
 import { createLogger } from '../lib/logger'
 
 const log = createLogger('services.hub-chain')
@@ -249,8 +258,8 @@ export class HubChainService {
     // The cache follows the chain for every user this link touched, and for
     // every pending member it admitted: an admitted member may have been
     // granted before they registered, when there was no row to cache into.
-    // (A genesis needs no cache write: hub creation already granted the
-    // founder the roles it checked, in this transaction.)
+    // A genesis caches the founder's roles through this same derivation: hub
+    // creation writes no grant of its own.
     await cacheChainRoles(tx, hubId, verified.state, [...usersTouchedBy(link, verified.state), ...admitted])
     const wasMember = new Set((before?.members ?? []).map(m => m.user))
     const isMember = new Set(verified.state.members.map(m => m.user))
@@ -387,13 +396,43 @@ async function admitPendingMembers(tx: Tx, hubId: string, state: HubChainState):
   return admitted
 }
 
-/** The users whose cached roles `link` can change: its grantee or revokee, or every member for a policy link. */
+/**
+ * The users whose cached roles `link` can change: its grantee or revokee, or
+ * every member for a policy link and for a genesis (whose members are the
+ * founder and the bundles the founder holds from the first link).
+ */
 function usersTouchedBy(link: HubChainLink, state: HubChainState): string[] {
   if ((link.body.type === 'role_grant' || link.body.type === 'role_revoke') && typeof link.body.user === 'string') {
     return [link.body.user]
   }
-  if (link.body.type === 'policy') return state.members.map(m => m.user)
+  if (link.body.type === 'policy' || link.body.type === 'genesis') return state.members.map(m => m.user)
   return []
+}
+
+/**
+ * THE derivation of `users.hub_roles` for one hub: each member's chain bundles
+ * that the server's catalog can safely resolve in `hubId` (`hubGrantableRoleIds`),
+ * keyed by pubkey. A pubkey absent from the result holds nothing in the hub.
+ *
+ * Every write that grants a role goes through this function
+ * ({@link cacheChainRoles}), and the chain-versus-cache invariant check in the
+ * integration suite calls it too, so there is one definition of "what the chain
+ * says a user holds".
+ *
+ * While the chain is in bootstrap (no bundle policy yet) the founder holds
+ * every permission and the chain declares no bundles, so the founder's genesis
+ * bundles are filtered by the catalog alone. Everyone else's bundles must be
+ * declared by the chain at least as widely as the catalog role confers.
+ */
+export function chainDerivedHubRoles(state: HubChainState, catalog: RoleCatalog, hubId: string): Map<string, string[]> {
+  const chainPermissions = new Map(state.bundles.map(b => [b.bundle, b.permissions]))
+  const derived = new Map<string, string[]>()
+  for (const member of state.members) {
+    const founderInBootstrap = state.bootstrap === 1 && member.user === state.founder
+    const roleIds = hubGrantableRoleIds(member.bundles, catalog, hubId, founderInBootstrap ? undefined : chainPermissions)
+    if (roleIds.length > 0) derived.set(member.user, roleIds)
+  }
+  return derived
 }
 
 /** Advisory-lock key serialising writes of one user's `hub_roles` cache. */
@@ -411,15 +450,15 @@ export function hubRolesCacheLockKey(pubkey: string): string {
  * lock before reading, so whichever runs second sees the other's commit: the
  * append sees the row, or the registration sees the link.
  */
-async function lockHubRolesCache(tx: Tx, pubkeys: Iterable<string>): Promise<void> {
+export async function lockHubRolesCache(tx: Tx, pubkeys: Iterable<string>): Promise<void> {
   for (const pubkey of [...new Set(pubkeys)].sort()) {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${hubRolesCacheLockKey(pubkey)}))`)
   }
 }
 
 /**
- * Rewrite the `hub_roles` cache of `pubkeys` in `hubId` from the verified
- * chain state: a member's hub roles become exactly their chain bundles that
+ * THE writer of a role grant into `users.hub_roles` (#3185): rewrite the cache
+ * of `pubkeys` in `hubId` from the verified chain state: a member's hub roles become exactly their chain bundles that
  * `hubGrantableRoleIds` lets the server resolve, and a user the chain does not
  * list loses the hub. Only users with a `users` row are cached — a grant may
  * name a user who has not registered yet, and {@link cacheChainRolesOfRegistrant}
@@ -435,13 +474,11 @@ async function cacheChainRoles(tx: Tx, hubId: string, state: HubChainState, pubk
     .for('update')
   // Only bundles the server's catalog can safely resolve in this hub reach the
   // cache: no instance-level authority, and no broader than the chain declares
-  // (hubGrantableRoleIds).
-  const catalog = await loadRoleCatalog(tx)
-  const chainPermissions = new Map(state.bundles.map(b => [b.bundle, b.permissions]))
-  const bundlesOf = new Map(state.members.map(m => [m.user, hubGrantableRoleIds(m.bundles, catalog, hubId, chainPermissions)]))
+  // (chainDerivedHubRoles).
+  const derived = chainDerivedHubRoles(state, await loadRoleCatalog(tx), hubId)
   for (const row of rows) {
     const prior = (row.hubRoles as HubRoleAssignment[] | null) ?? []
-    const bundles = bundlesOf.get(row.pubkey)
+    const bundles = derived.get(row.pubkey)
     const hubRoles = bundles && bundles.length > 0
       ? replaceHubRole(prior, hubId, bundles)
       : prior.filter(hr => hr.hubId !== hubId)

@@ -96,27 +96,6 @@ export function adminStateOf(row: Pick<typeof users.$inferSelect, 'active' | 'st
 /** A query surface that is either the database or a transaction on it. */
 type Executor = Pick<Database, 'select' | 'execute'>
 
-/**
- * Add a hub grant to a user's hubRoles, preserving every other hub.
- *
- * A second grant into a hub the user already belongs to unions the roles
- * rather than replacing them, so merging can never take a role away.
- */
-export function mergeHubRole(
-  hubRoles: readonly HubRoleAssignment[],
-  hubId: string,
-  roleIds: readonly string[],
-): HubRoleAssignment[] {
-  const merged = hubRoles.map(hr => ({ ...hr, roleIds: [...hr.roleIds] }))
-  const existing = merged.find(hr => hr.hubId === hubId)
-  if (existing) {
-    existing.roleIds = [...new Set([...existing.roleIds, ...roleIds])]
-  } else {
-    merged.push({ hubId, roleIds: [...roleIds] })
-  }
-  return merged
-}
-
 /** `hubRoles` with the assignment in `hubId` replaced by `roleIds` (added if absent); every other hub is untouched */
 export function replaceHubRole(hubRoles: readonly HubRoleAssignment[], hubId: string, roleIds: readonly string[]): HubRoleAssignment[] {
   return hubRoles.some(hr => hr.hubId === hubId)

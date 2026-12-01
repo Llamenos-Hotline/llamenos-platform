@@ -17,11 +17,16 @@ import { users } from '../db/schema'
 import { ServiceError } from '../services/service-error'
 import { replaceHubRole, type HubRoleAssignment } from './hub-admin'
 
+type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
+
+/** {@link devFixtureSetHubRoles} inside the caller's transaction. */
+export async function devFixtureSetHubRolesInTx(tx: Tx, data: { pubkey: string; hubId: string; roleIds: string[] }): Promise<void> {
+  const [row] = await tx.select({ hubRoles: users.hubRoles }).from(users).where(eq(users.pubkey, data.pubkey)).for('update').limit(1)
+  if (!row) throw new ServiceError(404, 'User not found')
+  const hubRoles = replaceHubRole((row.hubRoles as HubRoleAssignment[] | null) ?? [], data.hubId, data.roleIds)
+  await tx.update(users).set({ hubRoles, updatedAt: new Date() }).where(eq(users.pubkey, data.pubkey))
+}
+
 export async function devFixtureSetHubRoles(db: Database, data: { pubkey: string; hubId: string; roleIds: string[] }): Promise<void> {
-  await db.transaction(async (tx) => {
-    const [row] = await tx.select({ hubRoles: users.hubRoles }).from(users).where(eq(users.pubkey, data.pubkey)).for('update').limit(1)
-    if (!row) throw new ServiceError(404, 'User not found')
-    const hubRoles = replaceHubRole((row.hubRoles as HubRoleAssignment[] | null) ?? [], data.hubId, data.roleIds)
-    await tx.update(users).set({ hubRoles, updatedAt: new Date() }).where(eq(users.pubkey, data.pubkey))
-  })
+  await db.transaction(tx => devFixtureSetHubRolesInTx(tx, data))
 }

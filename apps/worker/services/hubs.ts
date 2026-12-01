@@ -8,7 +8,8 @@ import {
 import type { Database } from '../db'
 import type { HubChainLink } from '@protocol/schemas/hub-chain'
 import { hubIdSchema } from '@protocol/schemas/hubs'
-import { HubChainService } from './hub-chain'
+import { HubChainService, lockHubRolesCache } from './hub-chain'
+import { devFixtureSetHubRolesInTx } from '../lib/dev-hub-roles'
 import {
   hubs as hubsTable,
   hubSettings as hubSettingsTable,
@@ -55,7 +56,6 @@ import {
   hubGrantableRoleIds,
   loadRoleCatalog,
   lockHubAdminSets,
-  mergeHubRole,
   rolesConferHubAdmin,
   type HubRoleAssignment,
 } from '../lib/hub-admin'
@@ -164,8 +164,13 @@ export class HubService {
         throw new ServiceError(409, 'Hub slug already exists')
       }
 
+      // Lock order, as on every append: the hub's admin lock, then the founder's
+      // cache lock (a chain append's `cacheChainRoles` takes it before the row
+      // lock), then the founder's row.
+      await lockHubAdminSets(tx, [hub.id])
+      await lockHubRolesCache(tx, [founder.pubkey])
       const [founderRow] = await tx
-        .select({ active: users.active, status: users.status, hubRoles: users.hubRoles })
+        .select({ active: users.active, status: users.status })
         .from(users)
         .where(eq(users.pubkey, founder.pubkey))
         .for('update')
@@ -174,10 +179,10 @@ export class HubService {
       if (!founderRow.active || founderRow.status !== 'active') {
         throw new ServiceError(409, 'Hub founder is not an active user')
       }
-      // Lock before reading the catalog: a role edit that strips the founder's
-      // role must either finish first (and fail this check) or wait until the
-      // hub's admin is committed (and be counted by its own guard).
-      await lockHubAdminSets(tx, [hub.id])
+      // The admin lock (above) is held before the catalog is read: a role edit
+      // that strips the founder's role must either finish first (and fail this
+      // check) or wait until the hub's admin is committed (and be counted by
+      // its own guard).
       const catalog = await loadRoleCatalog(tx)
       if (genesisBundles && hubGrantableRoleIds(genesisBundles, catalog, hub.id).length !== genesisBundles.length) {
         throw new ServiceError(400, 'Every bundle a genesis gives its founder must be a hub role with no instance-level authority', 'chain_genesis')
@@ -211,15 +216,23 @@ export class HubService {
       const declared = hub.phoneNumbers ?? (hub.phoneNumber ? [hub.phoneNumber] : [])
       if (declared.length > 0) await replaceDeclaredNumbers(tx, hub.id, declared, 'platform')
 
-      await tx
-        .update(users)
-        .set({
-          hubRoles: mergeHubRole((founderRow.hubRoles as HubRoleAssignment[] | null) ?? [], hub.id, founderRoleIds),
-          updatedAt: now,
-        })
-        .where(eq(users.pubkey, founder.pubkey))
-
-      if (founder.genesis) await new HubChainService(this.db).appendInTx(tx, hub.id, founder.genesis, { genesis: true })
+      if (founder.genesis) {
+        // The founder's roles are written by the chain's derivation, from the
+        // genesis the crate just verified (#3185) — this method grants none of
+        // its own. The pre-check above bounds what the genesis may name; the
+        // derivation is the only writer, so check what it cached.
+        await new HubChainService(this.db).appendInTx(tx, hub.id, founder.genesis, { genesis: true })
+        const [cached] = await tx.select({ hubRoles: users.hubRoles }).from(users).where(eq(users.pubkey, founder.pubkey)).limit(1)
+        const held = ((cached?.hubRoles as HubRoleAssignment[] | null) ?? []).find(hr => hr.hubId === hub.id)?.roleIds ?? []
+        if (!rolesConferHubAdmin(held, catalog)) {
+          throw new ServiceError(400, 'The genesis must make its founder an admin of the hub', 'chain_genesis')
+        }
+      } else {
+        // A hub with no chain (the dev seeding route, service-level test
+        // fixtures) has nothing to derive from: the fixture writer is the
+        // allowlisted way to give its founder roles.
+        await devFixtureSetHubRolesInTx(tx, { pubkey: founder.pubkey, hubId: hub.id, roleIds: [...founderRoleIds] })
+      }
     })
 
     // What was stored, not what was typed: numbers come back in E.164.

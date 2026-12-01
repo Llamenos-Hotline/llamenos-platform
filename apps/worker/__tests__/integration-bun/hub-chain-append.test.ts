@@ -23,7 +23,7 @@
  *   bun run test:worker:integration-bun -- hub-chain-append
  * Requires DATABASE_URL with migrations applied (#2912).
  */
-import { afterAll, describe, expect, it } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { and, eq, inArray } from 'drizzle-orm'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
@@ -44,6 +44,8 @@ import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
 import { DEFAULT_ROLES, PERMISSION_CATALOG, expandPermissions, isInstanceLevel } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { revokedSigningKeys } from '../../lib/revoked-signing-keys'
+import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
+import { expectHubRolesMatchChain, hubRolesDrift } from '../helpers/hub-roles-invariant'
 
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
@@ -64,6 +66,14 @@ afterAll(async () => {
     await db.delete(users).where(inArray(users.pubkey, createdUsers))
   }
 })
+
+// The hub_roles invariant (#3185), after EVERY test in this file: each hub the
+// test created has the cache users.hub_roles equal to what its verified chain
+// grants, for every user. The tests below change membership by genesis, grant,
+// revoke, invite redemption, account creation and admission.
+let hubsBefore = 0
+beforeEach(() => { hubsBefore = createdHubs.length })
+afterEach(async () => { await expectHubRolesMatchChain(db, createdHubs.slice(hubsBefore)) })
 
 interface TestUser { seedHex: string; pubkey: string; head: ChainHead }
 
@@ -543,6 +553,75 @@ describe('hub chain: a grant made before the grantee registered (#3133)', () => 
     const cached = await hubRolesOf(grantee.pubkey)
     expect(cached).toContainEqual({ hubId: goodHub, roleIds: ['role-volunteer'] })
     expect(cached.find(hr => hr.hubId === badHub)).toBeUndefined()
+    // The invariant check refuses to pass over a chain it cannot verify, so the
+    // forged link goes before this test's afterEach walks the hubs it made.
+    await db.delete(hubChainLinks).where(and(eq(hubChainLinks.hubId, badHub), eq(hubChainLinks.seq, forged.seq)))
+  })
+})
+
+/** A fresh X25519 device key as the reader sets carry it. */
+function deviceKey(): ReturnType<typeof hpkeRecipientPubkey> & string {
+  const key = hpkeRecipientPubkey(bytesToHex(x25519.getPublicKey(randomBytes(32))))
+  if (!key) throw new Error('a generated X25519 key is a valid recipient key')
+  return key
+}
+
+describe('hub_roles invariant (#3185)', () => {
+  it('the check can fail: a cache entry the chain does not grant, and a member the cache misses, are both drift', async () => {
+    const founder = await makeUser('founder')
+    const stranger = await makeUser('stranger')
+    const { id } = await foundHub(founder)
+    expect(await hubRolesDrift(db, [id])).toEqual([])
+    // A grant the chain never made.
+    await devFixtureSetHubRoles(db, { pubkey: stranger.pubkey, hubId: id, roleIds: ['role-hub-admin'] })
+    expect(await hubRolesDrift(db, [id])).toEqual([{ hubId: id, pubkey: stranger.pubkey, expected: [], cached: ['role-hub-admin'] }])
+    await devFixtureSetHubRoles(db, { pubkey: stranger.pubkey, hubId: id, roleIds: [] })
+    // The founder's chain grant, missing from the cache.
+    await db.update(users).set({ hubRoles: [] }).where(eq(users.pubkey, founder.pubkey))
+    expect(await hubRolesDrift(db, [id])).toEqual([{ hubId: id, pubkey: founder.pubkey, expected: ['role-hub-admin'], cached: [] }])
+    await devFixtureSetHubRoles(db, { pubkey: founder.pubkey, hubId: id, roleIds: ['role-hub-admin'] })
+  })
+
+  it('a hub with no chain has nothing to compare, and is skipped', async () => {
+    const founder = await makeUser('founder')
+    const id = crypto.randomUUID()
+    const now = new Date().toISOString()
+    await settings.hubs.createHub(
+      { id, name: id, slug: `nochain-${id}`, status: 'active', timezone: 'UTC', createdBy: founder.pubkey, createdAt: now, updatedAt: now },
+      { pubkey: founder.pubkey, roleIds: ['role-hub-admin'] },
+    )
+    createdHubs.push(id)
+    expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+    expect(await hubRolesDrift(db, [id])).toEqual([])
+  })
+
+  it('the founder\'s roles at hub creation are the genesis bundles as the chain derives them, and they make the founder an admin reader', async () => {
+    const founder = await makeUser('founder')
+    const key = deviceKey()
+    await db.insert(devices).values({ pubkey: founder.pubkey, platform: 'desktop', x25519Pubkey: key })
+    const { id } = await foundHub(founder)
+    expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+    expect(await readersFor(db, id, 'admin')).toEqual([key])
+  })
+
+  it('a hub whose only admin is chain-granted has that admin in its admin reader set', async () => {
+    const outgoing = await makeUser('outgoing')
+    const incoming = await makeUser('incoming')
+    const outgoingKey = deviceKey()
+    const incomingKey = deviceKey()
+    await db.insert(devices).values([
+      { pubkey: outgoing.pubkey, platform: 'desktop', x25519Pubkey: outgoingKey },
+      { pubkey: incoming.pubkey, platform: 'desktop', x25519Pubkey: incomingKey },
+    ])
+    const { id, genesis } = await foundHub(outgoing)
+    const l2 = next(genesis, outgoing, bundle('role-hub-admin', ADMIN_PERMS))
+    const l3 = next(l2, outgoing, { type: 'role_grant', user: incoming.pubkey, bundle: 'role-hub-admin' })
+    for (const l of [l2, l3]) await chain.append(id, l)
+    expect((await readersFor(db, id, 'admin')).sort()).toEqual([incomingKey, outgoingKey].sort())
+    // The founder hands over: the one remaining admin is known to the server
+    // only through the chain, and is the whole admin reader set.
+    await chain.append(id, next(l3, outgoing, { type: 'role_revoke', user: outgoing.pubkey, bundle: 'role-hub-admin' }))
+    expect(await readersFor(db, id, 'admin')).toEqual([incomingKey])
   })
 })
 
