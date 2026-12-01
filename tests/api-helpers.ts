@@ -1034,6 +1034,20 @@ export async function createRoleViaApi(
 }
 
 /**
+ * The narrowest SEEDED deployment-wide role granting `permission`. A platform
+ * permission (`isInstanceLevel`) is granted only by a seeded platform role
+ * (#2961, #2177) — there is no custom platform role to make for a test.
+ */
+export async function seededRoleGranting(request: APIRequestContext, permission: string): Promise<RoleDefinition> {
+  const grants = (p: string) => p === permission || p === '*' || (p.endsWith(':*') && permission.startsWith(p.slice(0, -1)))
+  const role = (await listRolesViaApi(request))
+    .filter(r => !r.hubId && r.permissions.some(grants))
+    .sort((a, b) => a.permissions.length - b.permissions.length)[0]
+  if (!role) throw new Error(`no seeded platform role grants ${permission}`)
+  return role
+}
+
+/**
  * POST a custom role to `hubId` and return the server's answer as-is — for a
  * step that asserts on a refusal. The id is minted here (`role-<uuid>`, the
  * seal binds it) unless the step names one.
