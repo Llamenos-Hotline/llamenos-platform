@@ -15,6 +15,8 @@
 import { type APIRequestContext } from '@playwright/test'
 import { devSurfaceSecret, devSurfaceHeaders, harnessClientHeaders } from './dev-surface-secret'
 import { commitFounding, setHubMemberBundlesViaChain, signFounding } from './hub-chain-helpers'
+import { sealHubValueViaApi } from './v2-keyring-helpers'
+import { HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
 import { simulateCallForNote } from './simulation-helpers'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
@@ -1013,37 +1015,40 @@ export async function listRolesViaApi(
 }
 
 /**
- * Create a deployment-wide custom role. It has no name in the clear — that is
- * the point (#2780): a platform role's name lives only in per-admin
- * `envelopes`, and its slug is its id. Most tests need only the permission
- * bundle, so they pass `permissions` alone. A role a hub owns is created with
- * {@link createHubRoleViaApi}.
+ * Create a custom role in `hubId`, as an admin's device does (#2961): custom
+ * roles exist only inside a hub, and a role's `{ name, description }` is a
+ * `hub`-tier document sealed to that hub's `members` group through the real
+ * crate keyring (tests/v2-keyring-helpers.ts). Most tests need only the
+ * permission bundle, so `name` defaults to a unique one. Assign it in that hub
+ * ({@link addHubMemberViaApi}, or `createUserViaApi({ hubId, roleIds })`).
  */
 export async function createRoleViaApi(
   request: APIRequestContext,
-  opts: { permissions: string[]; envelopes?: Array<{ adminPubkey: string; encryptedName: string; encryptedDescription: string }> },
+  opts: { hubId: string; permissions: string[]; name?: string; description?: string },
 ): Promise<RoleDefinition> {
-  const { status, data } = await apiPost<RoleDefinition>(request, '/settings/roles', {
-    permissions: opts.permissions,
-    ...(opts.envelopes ? { envelopes: opts.envelopes } : {}),
-  })
+  const { status, role } = await createHubRoleViaApi(request, opts.hubId, opts)
   if (status !== 201) {
-    throw new Error(`Failed to create role: ${status} ${JSON.stringify(data)}`)
+    throw new Error(`Failed to create role in hub ${opts.hubId}: ${status} ${JSON.stringify(role)}`)
   }
-  return data
+  return role
 }
 
 /**
- * Create a role owned by `hubId`, its name and description already sealed
- * under that hub's key. The server stores the ciphertext as given; tests that
- * need a sealed value use `sealHubFieldForTest` from `tests/helpers`.
+ * POST a custom role to `hubId` and return the server's answer as-is — for a
+ * step that asserts on a refusal. The id is minted here (`role-<uuid>`, the
+ * seal binds it) unless the step names one.
  */
 export async function createHubRoleViaApi(
   request: APIRequestContext,
   hubId: string,
-  opts: { permissions: string[]; encryptedName: string; encryptedDescription?: string },
+  opts: { permissions: string[]; id?: string; name?: string; description?: string },
 ): Promise<{ status: number; role: RoleDefinition }> {
-  const { status, data } = await apiPost<RoleDefinition>(request, `/hubs/${hubId}/settings/roles`, opts)
+  const id = opts.id ?? `role-${crypto.randomUUID()}`
+  const sealed = await sealHubValueViaApi(request, hubId, HUB_VALUE_TYPE.role, id, {
+    name: opts.name ?? `Custom ${id.slice(5, 13)}`,
+    description: opts.description ?? '',
+  })
+  const { status, data } = await apiPost<RoleDefinition>(request, `/hubs/${hubId}/settings/roles`, { id, permissions: opts.permissions, sealed })
   return { status, role: data }
 }
 
@@ -1058,20 +1063,22 @@ export async function listHubRolesViaApi(
 
 export async function updateRoleViaApi(
   request: APIRequestContext,
+  hubId: string,
   id: string,
   updates: { permissions?: string[] },
 ): Promise<void> {
-  const { status } = await apiPatch(request, `/settings/roles/${id}`, updates)
+  const { status } = await apiPatch(request, `/hubs/${hubId}/settings/roles/${id}`, updates)
   if (status !== 200) throw new Error(`Failed to update role: ${status}`)
 }
 
 export async function deleteRoleViaApi(
   request: APIRequestContext,
+  hubId: string,
   id: string,
 ): Promise<{ status: number; data: unknown }> {
   // Returns status and body so callers can assert 403 for system roles and
   // surface the server's reason when a delete is refused
-  return apiDelete(request, `/settings/roles/${id}`)
+  return apiDelete(request, `/hubs/${hubId}/settings/roles/${id}`)
 }
 
 export async function getPermissionsCatalogViaApi(
