@@ -21,7 +21,9 @@ ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 
 PORT="${E2E_WORKER_PORT:-3931}"
-PROJECT=ll-telephony-e2e
+# E2E_PROJECT lets a second run (another worktree, a debugging session) own a stack beside one already up:
+# the runner tears down its OWN project before it starts, so a shared name would take the other run with it.
+PROJECT="${E2E_PROJECT:-ll-telephony-e2e}"
 KEEP=false
 [[ "${1:-}" == "--keep" ]] && { KEEP=true; shift; }
 

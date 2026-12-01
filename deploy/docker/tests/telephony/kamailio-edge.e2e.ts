@@ -35,7 +35,15 @@
  *   5. a call the PBX gives up on while it still rings (the leg that lost a
  *      parallel ring) reaches the client as CANCEL, so it stops ringing;
  *   6. a Path header a client writes itself never reaches the registrar: the
- *      only Route a call to that client carries is the edge's own.
+ *      only Route a call to that client carries is the edge's own;
+ *   7. an answered call is changed and ended from BOTH ends through the edge:
+ *      the PBX's re-INVITE and BYE reach the client, and the client's re-INVITE
+ *      reaches the PBX. The edge relays a request inside a dialog only if it
+ *      recorded that dialog (#3239), so this is the proof the check lets real
+ *      traffic through; asterisk-call.e2e.ts has the other side of it (a
+ *      request for a dialog the edge never saw is refused) and the carrier leg;
+ *   8. a request inside a dialog the edge never recorded is refused 403 over TLS
+ *      too — a client has no more say in where the edge sends SIP than a stranger.
  *
  * Run with run-register-e2e.sh, which boots the stack and exports the
  * E2E_SIP_EDGE_* / E2E_ARI_REST_URL environment below.
@@ -117,7 +125,7 @@ test('the edge is bound: UDP 5060, TCP 5060 and TLS 5061 all serve SIP', async (
 })
 
 /** The PJSIP objects for one registrable client, written the way the worker's registrar writes them. */
-async function provisionClient(id: string, secret: string): Promise<void> {
+async function provisionClient(id: string, secret: string, endpointExtra: Record<string, string> = {}): Promise<void> {
   for (const [type, fields] of [
     ['auth', { auth_type: 'userpass', username: id, password: secret }],
     // support_path + rewrite_contact=no: the contact stays the client's own and
@@ -133,6 +141,7 @@ async function provisionClient(id: string, secret: string): Promise<void> {
       rtp_symmetric: 'yes',
       force_rport: 'yes',
       rewrite_contact: 'no',
+      ...endpointExtra,
     }],
   ] as const) {
     const res = await ariConfigObject('PUT', type, id, fields)
@@ -236,6 +245,118 @@ test('a call the PBX places to a client registered through the edge is delivered
     await expect
       .poll(() => pbxCli('core show channels concise'), { message: 'the BYE did not end the call on the PBX', timeout: 15_000 })
       .not.toContain(`PJSIP/${id}`)
+  } finally {
+    ua?.close()
+    await deprovisionClient(id)
+  }
+})
+
+/**
+ * An ARI application of this test's own. A channel has to be in a Stasis
+ * application for ARI to act on it (hold answers 409 otherwise), and the
+ * Asterisk's real application belongs to the bridge, which would take the call.
+ * Resolves once Asterisk has the application registered, so a channel sent to
+ * it is not refused.
+ */
+async function connectAriApplication(app: string): Promise<WebSocket> {
+  const base = ARI_REST_URL.replace(/^http/, 'ws').replace(/\/ari\/?$/, '')
+  const ws = new WebSocket(`${base}/ari/events?app=${app}&api_key=${encodeURIComponent(ARI_USERNAME)}:${encodeURIComponent(ARI_PASSWORD)}`)
+  await new Promise<void>((resolve, reject) => {
+    ws.addEventListener('open', () => resolve(), { once: true })
+    ws.addEventListener('error', () => reject(new Error('the ARI application did not connect')), { once: true })
+  })
+  return ws
+}
+
+/** The ARI channel of the PBX leg dialling this client */
+async function pbxChannelFor(id: string): Promise<{ id: string; name: string }> {
+  const res = await fetch(`${ARI_REST_URL}/channels`, { headers: { Authorization: `Basic ${btoa(`${ARI_USERNAME}:${ARI_PASSWORD}`)}` } })
+  expect(res.status, 'ARI GET /channels').toBe(200)
+  const channel = ((await res.json()) as Array<{ id: string; name: string }>).find((c) => c.name.startsWith(`PJSIP/${id}-`))
+  if (!channel) throw new Error(`no PBX channel for ${id}`)
+  return channel
+}
+
+const HELD_SDP = ['v=0', 'o=- 1 2 IN IP4 127.0.0.1', 's=-', 'c=IN IP4 127.0.0.1', 't=0 0', 'm=audio 40000 RTP/AVP 0', 'a=sendonly', ''].join('\r\n')
+
+test('an answered call is changed and ended from both ends through the edge', async () => {
+  const id = `edge_dialog_${randomBytes(6).toString('hex')}`
+  const secret = randomBytes(24).toString('hex')
+  let ua: SipUa | undefined
+  let ariApp: WebSocket | undefined
+  try {
+    // moh_passthrough: a hold on the PBX side is signalled to the client as a
+    // re-INVITE, which is the request this test needs the PBX to originate.
+    await provisionClient(id, secret, { moh_passthrough: 'yes' })
+    ua = await SipUa.connect({
+      host: SIP_EDGE_HOST,
+      port: SIP_EDGE_TLS_PORT,
+      domain: REGISTRAR_DOMAIN,
+      username: id,
+      password: secret,
+      caPem: sipEdgeTrustAnchor(),
+    })
+    expect(await ua.register(), 'REGISTER through the edge').toBe(200)
+    ariApp = await connectAriApplication('edge_dialog')
+    pbxCli(`channel originate PJSIP/${id} application Stasis edge_dialog`)
+    const invite = await ua.waitForRequest('INVITE', 15_000)
+    expect(invite, 'the INVITE never arrived').not.toBeNull()
+    if (!invite) return
+    ua.answerInvite(
+      invite,
+      ['v=0', 'o=- 1 1 IN IP4 127.0.0.1', 's=-', 'c=IN IP4 127.0.0.1', 't=0 0', 'm=audio 40000 RTP/AVP 0', 'a=sendrecv', ''].join('\r\n'),
+    )
+    expect(await ua.waitForRequest('ACK', 15_000), 'the ACK for the 200 OK never reached the client').not.toBeNull()
+    const channel = await pbxChannelFor(id)
+
+    // PBX -> client: a re-INVITE. The edge recorded this dialog when it relayed
+    // the INVITE the PBX made, so the request is relayed on to the client.
+    const hold = await fetch(`${ARI_REST_URL}/channels/${encodeURIComponent(channel.id)}/hold`, {
+      method: 'POST',
+      headers: { Authorization: `Basic ${btoa(`${ARI_USERNAME}:${ARI_PASSWORD}`)}` },
+    })
+    expect(hold.status, 'ARI hold').toBe(204)
+    const reinvite = await ua.waitForRequest('INVITE', 15_000)
+    expect(reinvite, 'the PBX re-INVITE never reached the client').not.toBeNull()
+    expect(await ua.waitForRequest('ACK', 15_000), 'the PBX ACK for its re-INVITE never reached the client').not.toBeNull()
+
+    // client -> PBX: a re-INVITE. The PBX answers it, so its 200 coming back
+    // is the measurement that the request got there.
+    expect(await ua.reInvite(invite, HELD_SDP), 'the client re-INVITE through the edge').toBe(200)
+
+    // PBX -> client: the BYE that ends it. (The client's own BYE is the test above.)
+    pbxCli(`channel request hangup ${channel.name}`)
+    expect(await ua.waitForRequest('BYE', 15_000), 'the PBX BYE never reached the client').not.toBeNull()
+    await expect
+      .poll(() => pbxCli('core show channels concise'), { message: 'the call did not end on the PBX', timeout: 15_000 })
+      .not.toContain(`PJSIP/${id}`)
+  } finally {
+    ariApp?.close()
+    ua?.close()
+    await deprovisionClient(id)
+  }
+})
+
+test('a client cannot have the edge relay a request for a dialog it never recorded', async () => {
+  const id = `edge_nodialog_${randomBytes(6).toString('hex')}`
+  const secret = randomBytes(24).toString('hex')
+  let ua: SipUa | undefined
+  try {
+    await provisionClient(id, secret)
+    ua = await SipUa.connect({
+      host: SIP_EDGE_HOST,
+      port: SIP_EDGE_TLS_PORT,
+      domain: REGISTRAR_DOMAIN,
+      username: id,
+      password: secret,
+      caPem: sipEdgeTrustAnchor(),
+    })
+    expect(await ua.register(), 'REGISTER through the edge').toBe(200)
+    // An authenticated client's BYE for a call that does not exist, addressed to
+    // a host of its choosing and carrying the edge's own Route: the edge would
+    // have sent it there. It is refused at the edge instead.
+    const probe = await ua.sendUnknownDialogRequest('BYE', { target: 'sip:victim@203.0.113.9:5060', route: `<sip:${SIP_EDGE_HOST}:${SIP_EDGE_TLS_PORT};lr>` })
+    expect(probe, 'the edge refuses a request for a dialog it never recorded').toBe(403)
   } finally {
     ua?.close()
     await deprovisionClient(id)

@@ -291,6 +291,8 @@ test('an inbound SIP call rings the volunteer, bridges them to the caller, and i
     .toMatchObject({ answeredBy: volunteer.pubkey, status: 'completed' })
   // ...and the caller is released with them, not left alone in the bridge.
   await expect.poll(async () => (await channelsFor(caller)).length, { timeout: 15_000 }).toBe(0)
+  // The caller's leg ended at the CARRIER too: the PBX's BYE went out through the edge.
+  await expect.poll(() => carrierCallCounts().active, { timeout: 15_000, message: 'the PBX BYE reached the carrier' }).toBe(0)
 
   const actions = await auditActions(request, hubId)
   expect(actions).toContain('callAnswered')
@@ -484,33 +486,69 @@ test('a request on 5060 from a source that is not the carrier is refused by the 
   }
 })
 
-test('a stranger gains nothing by claiming an initial request is in-dialog, and is never the trunk', async ({ request }) => {
+test('a stranger cannot make the edge relay a request for a dialog it never recorded (#3239)', async ({ request }) => {
   const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
   const since = await startPbxTrace()
   const caller = uniqueNumber('+1555992')
 
-  // A To tag makes the request in-dialog, which the edge lets through to the PBX
-  // (it is also how the proxy's own second pass over a BYE looks). A Route naming
-  // the edge makes it relayable, to the PBX, by the edge's loose routing. It is
-  // unstamped — the strip took the forged header — so the PBX has no trunk to
-  // match it to, and no dialog either.
+  // A To tag makes the request in-dialog, and a Route naming the edge makes it
+  // relayable by the edge's loose routing, to whatever its request-URI says (here
+  // the PBX, so that the PBX's own trace is the witness; it could as well be any
+  // address). The edge never recorded this dialog, so it relays nothing: 403 from
+  // the edge itself, and the PBX's SIP trace has no sign of the request. The
+  // forged trunk header changes nothing — it is stripped, and nothing is relayed
+  // to carry it.
   const outcome = await sendRawInvite({
     host: SIP_EDGE_HOST,
     port: SIP_EDGE_PORT,
     transport: 'udp',
     fromUser: caller,
     toUser: hotline,
-    // The request-URI is where the edge relays an in-dialog request: the PBX.
     domain: 'asterisk',
     toTag: 'forged-to-tag',
     headers: ['Route: <sip:kamailio;lr>', 'X-Llamenos-Trunk: trunk'],
   })
-  const relayed = pbxReceivedRequests(pbxSipTrace(since), outcome.callId)
-  expect(relayed.length, 'the edge relays an in-dialog request to the PBX').toBeGreaterThan(0)
-  for (const block of relayed) expect(block.toLowerCase()).not.toContain('x-llamenos-trunk')
-  expect(outcome.finalStatus, `final status ${outcome.finalStatus} (all: ${outcome.statuses.join(',')})`).not.toBeNull()
-  expect(outcome.finalStatus).toBeGreaterThanOrEqual(400)
+  expect(outcome.finalStatus, `final status ${outcome.finalStatus} (all: ${outcome.statuses.join(',')})`).toBe(403)
+  expect(pbxReceivedRequests(pbxSipTrace(since), outcome.callId)).toHaveLength(0)
   expect(await channelsFor(caller)).toHaveLength(0)
+})
+
+test('an answered call is ended from either end through the edge: the carrier\'s BYE reaches the PBX and the PBX\'s reaches the carrier', async ({ request }) => {
+  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueNumber('+1555020'))
+
+  // The caller's leg is the dialog that runs through the edge (the carrier dials
+  // the edge, which relays to the PBX); the volunteer's leg is the PBX dialling
+  // the carrier, which does not. Two calls, one hung up from each end.
+  carrierCli('dialplan set global VOLUNTEER_TALK_SECONDS 60')
+  // The carrier's channel for the caller's leg is the one its Dial() made to the hotline (application
+  // AppDial); the volunteer's phone is a different channel the PBX dialled, in volunteer-phones.
+  const carrierCallerLegs = () =>
+    carrierCli('core show channels concise').split('\n').filter((l) => l.startsWith('PJSIP/hotline-') && l.includes('!AppDial!')).map((l) => l.split('!')[0])
+
+  // The carrier hangs up its leg to the hotline: its BYE comes in through the edge.
+  const first = uniqueNumber('+1555781')
+  placeCall(first, hotline, 90)
+  await expect
+    .poll(() => activeCall(request, hubId), { timeout: 30_000, message: 'call answered by the volunteer' })
+    .toMatchObject({ answeredBy: volunteer.pubkey, status: 'in-progress' })
+  const [leg] = carrierCallerLegs()
+  if (!leg) throw new Error('the carrier has no caller leg to the hotline')
+  carrierCli(`channel request hangup ${leg}`)
+  await expect.poll(async () => (await channelsFor(first)).length, { timeout: 15_000, message: 'the carrier BYE did not end the call on the PBX' }).toBe(0)
+  await expect.poll(() => historyCall(request, hubId), { timeout: 30_000 }).toMatchObject({ status: 'completed' })
+
+  // The PBX hangs up the caller's leg: its BYE goes out through the edge, and
+  // the carrier's leg ends because the carrier received it.
+  const second = uniqueNumber('+1555782')
+  placeCall(second, hotline, 90)
+  await expect.poll(() => activeCall(request, hubId), { timeout: 30_000, message: 'second call answered' }).toMatchObject({ status: 'in-progress' })
+  const callerLeg = (await channelsFor(second)).find((ch) => ch.dialplan.exten === hotline)
+  if (!callerLeg) throw new Error('the caller leg is not up on the hotline PBX')
+  expect(carrierCallerLegs()).toHaveLength(1)
+  const hangup = await fetch(`${ARI_REST_URL}/channels/${encodeURIComponent(callerLeg.id)}`, { method: 'DELETE', headers: ARI_AUTH })
+  await hangup.body?.cancel()
+  expect(hangup.status, 'ARI hangup of the caller leg').toBe(204)
+  await expect.poll(() => carrierCallerLegs().length, { timeout: 15_000, message: 'the PBX BYE did not reach the carrier through the edge' }).toBe(0)
 })
 
 // Scope: the HEADER path only. The From user below matches no endpoint, so the
