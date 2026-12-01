@@ -696,6 +696,11 @@ RustBuffer uniffi_llamenos_core_fn_func_mobile_user_init_payload(RustCallStatus 
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_V2
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_V2
+RustBuffer uniffi_llamenos_core_fn_func_mobile_v2(RustBuffer user, RustBuffer request_json, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_VERIFY_AUTH_TOKEN
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_VERIFY_AUTH_TOKEN
 int8_t uniffi_llamenos_core_fn_func_mobile_verify_auth_token(RustBuffer token, RustBuffer method, RustBuffer path, RustCallStatus *_Nonnull out_status
@@ -1486,6 +1491,12 @@ uint16_t uniffi_llamenos_core_checksum_func_mobile_unlock(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_USER_INIT_PAYLOAD
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_USER_INIT_PAYLOAD
 uint16_t uniffi_llamenos_core_checksum_func_mobile_user_init_payload(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_V2
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_V2
+uint16_t uniffi_llamenos_core_checksum_func_mobile_v2(void
     
 );
 #endif

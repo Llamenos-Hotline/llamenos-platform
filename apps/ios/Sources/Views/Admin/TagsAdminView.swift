@@ -134,7 +134,7 @@ struct TagsAdminView: View {
         if let existing = viewModelBox.value { return existing }
         let vm = TagsViewModel(
             tagsAPI: TagsAPIService(apiService: appState.apiService),
-            crypto: appState.cryptoService,
+            crypto: appState.hubChainService.groupKeys,
             hubIdProvider: { [hubContext = appState.hubContext] in hubContext.activeHubId }
         )
         viewModelBox.value = vm

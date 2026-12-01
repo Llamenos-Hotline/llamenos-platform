@@ -66,7 +66,7 @@ class DeviceWipeEffectTest {
 
             assertEquals("user-erasure", wipedReason)
             verify(exactly = 1) { keystore.wipeAll() }
-            verify(exactly = 1) { relay.crypto.clearHubKeys() }
+            verify(exactly = 1) { relay.crypto.clearServerEventKeys() }
             verify(exactly = 1) { relay.crypto.lock() }
         }
     }

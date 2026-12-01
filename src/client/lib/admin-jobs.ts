@@ -150,7 +150,22 @@ function report(message: string, err: unknown): void {
  * Run every applicable job in every hub of `hubIds`. One hub's or one job's
  * failure never stops the others; it is logged and retried on the next run.
  */
-export async function runAdminJobs(hubIds: readonly string[], signer: string, jobs: readonly AdminJob[] = ADMIN_JOBS): Promise<void> {
+export function runAdminJobs(hubIds: readonly string[], signer: string, jobs: readonly AdminJob[] = ADMIN_JOBS): Promise<void> {
+  const run = runAdminJobsNow(hubIds, signer, jobs)
+  running.add(run)
+  void run.finally(() => running.delete(run))
+  return run
+}
+
+/** The runs in flight: what {@link adminJobsSettled} waits on. */
+const running = new Set<Promise<void>>()
+
+/** Resolves once no admin-job run is in flight (a run that starts meanwhile is waited on too). */
+export async function adminJobsSettled(): Promise<void> {
+  while (running.size > 0) await Promise.allSettled([...running])
+}
+
+async function runAdminJobsNow(hubIds: readonly string[], signer: string, jobs: readonly AdminJob[]): Promise<void> {
   for (const hubId of hubIds) {
     // A chain that could not be checked runs no job: nothing is decided on an
     // unverified state.

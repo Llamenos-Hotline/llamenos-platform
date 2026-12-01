@@ -48,8 +48,9 @@ const VIA_CASE: HubScope = { via: 'parent', fk: 'case_id', parentTable: 'case_re
  *
  * `roles` holds the deployment-wide roles every hub assigns, beside the roles a
  * hub owns (`hub_id`, #2780). A hub's own roles need no target: their names are
- * sealed under the hub key, so Class A leaves them unreadable, and deleting the
- * hub row cascades them away. The deployment-wide rows a shred must not touch.
+ * sealed to the hub's `members` group, so Class A leaves them unreadable, and
+ * deleting the hub row cascades them away. The deployment-wide rows a shred
+ * must not touch.
  *
  * `puk_envelopes` is keyed (user_pubkey, device_id) and `user_role_envelopes`
  * (user_pubkey, role_id) with `role_id` usually a deployment-wide role — neither has a hub column, so
@@ -71,7 +72,6 @@ export const CROSS_HUB_TABLES = [
   'devices',
   'entity_type_templates',
   'messaging_suppression_identifiers',
-  'platform_role_envelopes',
   'provision_rooms',
   'puk_envelopes',
   'roles',
@@ -83,26 +83,36 @@ export const CROSS_HUB_TABLES = [
   'webauthn_credentials',
 ] as const
 
+/** The hub's format-2 key material: Class A, which no shred may leave a row of. */
+export const HUB_KEY_MATERIAL_TABLES = [
+  'sealed_document_headers',
+  'group_grants',
+  'index_key_wraps',
+  'thread_key_generations',
+] as const
+
 /**
  * Order matters for deletes: children before parents, so no statement is
  * refused by a foreign key that a later statement would have cleared.
  */
 export const HUB_SHRED_TARGETS: readonly HubShredTarget[] = [
-  // --- Class A: the hub key's own wraps -----------------------------------
-  // The hub key is 32 random bytes that exist nowhere else server-side.
-  // Deleting every wrap ends it. The executor also advances
-  // hubs.hub_key_generation, without which a replayed PUT /hubs/:id/key
-  // carrying cached envelopes would re-install the key this destroys.
+  // --- Class A: the hub's format-2 key material (#2961) -------------------
+  // Every format-2 document's DEK is wrapped only in its headers, and every
+  // group epoch's secret only in its grants: the server holds no other copy of
+  // either. Deleting them is the shred — each sealed blob stays, and no one,
+  // us included, can open it again. The hub's chain stays (public keys and
+  // signatures only), and a shredded hub refuses every new grant, header and
+  // generation (`GroupKeysService.chainInput`), so nothing can be re-granted.
   //
-  // Class A is also what covers fields sealed directly under the hub key with
-  // encryptHubField (tags, teams, hub-owned roles): no wrap of theirs exists to clear, so once
-  // the key is gone their columns are unreadable without a target entry here.
-  // ring_groups.encrypted_name and shifts.encrypted_name are NOT covered this
-  // way today — they hold raw plaintext (#1506) and survive a shred legibly.
-  // When #1506's client fix seals them under the hub key, Class A covers them
-  // with no change to this list; until then their names remain readable after
-  // a shred, and any "what does a shred destroy" analysis must say so.
-  { kind: 'delete-rows', table: 'hub_keys', scope: BY_HUB },
+  // Class A is what covers the hub vocabulary sealed to `members` (tags,
+  // teams, hub-owned roles): their blobs stay on their rows, unreadable once
+  // their headers are gone. ring_groups.encrypted_name and
+  // shifts.encrypted_name are NOT covered this way today — they hold raw
+  // plaintext (#1506) and survive a shred legibly. When they are sealed to
+  // `members`, Class A covers them with no change to this list; until then
+  // their names remain readable after a shred, and any "what does a shred
+  // destroy" analysis must say so.
+  ...HUB_KEY_MATERIAL_TABLES.map(table => ({ kind: 'delete-rows' as const, table, scope: BY_HUB })),
 
   // --- Class B: per-row recipient envelopes -------------------------------
   // There is no items_key table: each row's content key is HPKE-wrapped
@@ -216,7 +226,7 @@ export const HUB_SHRED_TARGETS: readonly HubShredTarget[] = [
   },
 
   // --- Class D: key-recovery paths ----------------------------------------
-  // Destroying hub_keys while leaving these behind is not a shred at all: a
+  // Destroying Class A while leaving these behind is not a shred at all: a
   // threshold of share holders reconstructs the hub recovery secret.
   // Outstanding liveness challenges (#2782) — would cascade from the share rows,
   // listed so the inventory names every hub-scoped recovery table itself.

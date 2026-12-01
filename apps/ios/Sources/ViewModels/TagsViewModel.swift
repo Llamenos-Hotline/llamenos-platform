@@ -1,24 +1,28 @@
 import Foundation
 
-// MARK: - HubFieldCrypting
+// MARK: - HubValueCrypting
 
-/// The hub-field seal/open surface the tag screens need. The hub key lives in
-/// Rust (`MobileState`) and is addressed by hub id — it never enters Swift.
-/// A protocol so tests can substitute the real `CryptoService` or a double
-/// without subclassing the final class.
-protocol HubFieldCrypting {
-    func hasHubKey(hubId: String) -> Bool
-    func encryptHubField(plaintext: String, hubId: String, label: String) throws -> String
-    func decryptHubField(ciphertextHex: String, hubId: String, label: String) -> String?
+/// The hub-vocabulary seal/open surface the tag screens need (#2961): a value is
+/// one `hub`-tier document sealed to the hub's `members` group, its epoch secrets
+/// held in Rust. A protocol so tests can substitute a double.
+protocol HubValueCrypting {
+    func sealHubValue<T: Encodable>(hubId: String, type: GroupKeysService.HubValueType, docId: String, value: T) throws -> HubTier
+    func openHubValue<T: Decodable>(_ type: T.Type, hubId: String, valueType: GroupKeysService.HubValueType, docId: String, sealed: StoredSealedTier) -> T?
 }
 
-extension CryptoService: HubFieldCrypting {}
+extension GroupKeysService: HubValueCrypting {}
+
+/// A tag's sealed value (`{ label, category }`), the shape desktop seals.
+struct TagValue: Codable, Sendable, Equatable {
+    let label: String
+    let category: String?
+}
 
 // MARK: - DecryptedTag
 
-/// A tag with its E2EE fields decrypted for display.
-/// Falls back to the raw stored value when the hub key is unavailable or the
-/// ciphertext does not open — matching the desktop `decryptTag` behavior.
+/// A tag with its sealed value opened for display. When this device holds no
+/// epoch that opens it yet ("waiting for an admin to finish setup"), the label
+/// is the tag's plaintext slug and `readable` is false.
 struct DecryptedTag: Identifiable, Sendable {
     let id: String
     /// URL-safe slug (server-visible identifier).
@@ -27,48 +31,16 @@ struct DecryptedTag: Identifiable, Sendable {
     let color: String
     let category: String?
     let createdAt: String
+    let readable: Bool
 
-    /// `decrypt` opens one stored field under the active hub's key, or is nil
-    /// when no hub is active.
-    init(tag: Tag, decrypt: ((String) -> String?)?) {
-        self.init(
-            id: tag.id,
-            name: tag.name,
-            encryptedLabel: tag.encryptedLabel,
-            color: tag.color,
-            encryptedCategory: tag.encryptedCategory,
-            createdAt: tag.createdAt,
-            decrypt: decrypt
-        )
-    }
-
-    init(tag: TagResponse, decrypt: ((String) -> String?)?) {
-        self.init(
-            id: tag.id,
-            name: tag.name,
-            encryptedLabel: tag.encryptedLabel,
-            color: tag.color,
-            encryptedCategory: tag.encryptedCategory,
-            createdAt: tag.createdAt,
-            decrypt: decrypt
-        )
-    }
-
-    private init(
-        id: String,
-        name: String,
-        encryptedLabel: String,
-        color: String,
-        encryptedCategory: String?,
-        createdAt: String,
-        decrypt: ((String) -> String?)?
-    ) {
+    init(id: String, name: String, color: String, createdAt: String, value: TagValue?) {
         self.id = id
         self.name = name
         self.color = color
         self.createdAt = createdAt
-        label = decrypt?(encryptedLabel) ?? encryptedLabel
-        category = encryptedCategory.flatMap { decrypt?($0) }
+        label = value?.label ?? name
+        category = value?.category
+        readable = value != nil
     }
 }
 
@@ -84,7 +56,7 @@ struct DecryptedTag: Identifiable, Sendable {
 @Observable
 final class TagsViewModel {
     private let tagsAPI: TagsAPIServiceProtocol
-    private let crypto: any HubFieldCrypting
+    private let crypto: any HubValueCrypting
     private let hubIdProvider: () -> String?
 
     var tags: [DecryptedTag] = []
@@ -93,7 +65,7 @@ final class TagsViewModel {
 
     init(
         tagsAPI: TagsAPIServiceProtocol,
-        crypto: any HubFieldCrypting,
+        crypto: any HubValueCrypting,
         hubIdProvider: @escaping () -> String?
     ) {
         self.tagsAPI = tagsAPI
@@ -101,16 +73,10 @@ final class TagsViewModel {
         self.hubIdProvider = hubIdProvider
     }
 
-    /// Decrypts one stored tag field under the active hub's key; nil when no hub is active.
-    private func fieldDecryptor() -> ((String) -> String?)? {
-        guard let hubId = hubIdProvider() else { return nil }
-        return { [crypto] ciphertextHex in
-            crypto.decryptHubField(
-                ciphertextHex: ciphertextHex,
-                hubId: hubId,
-                label: CryptoLabels.LABEL_TAG_ENCRYPT
-            )
-        }
+    /// Open one tag's sealed value in `hubId`.
+    private func decrypt(_ id: String, name: String, color: String, createdAt: String, sealed: StoredSealedTier, hubId: String) -> DecryptedTag {
+        let value = crypto.openHubValue(TagValue.self, hubId: hubId, valueType: .tag, docId: id, sealed: sealed)
+        return DecryptedTag(id: id, name: name, color: color, createdAt: createdAt, value: value)
     }
 
     /// Tags grouped by decrypted category for picker display.
@@ -139,8 +105,9 @@ final class TagsViewModel {
         isLoading = true
         errorMessage = nil
         do {
-            let decrypt = fieldDecryptor()
-            tags = try await tagsAPI.listTags(hubId: hubId).map { DecryptedTag(tag: $0, decrypt: decrypt) }
+            tags = try await tagsAPI.listTags(hubId: hubId).map {
+                decrypt($0.id, name: $0.name, color: $0.color, createdAt: $0.createdAt, sealed: $0.sealed, hubId: hubId)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -158,32 +125,20 @@ final class TagsViewModel {
 
     @discardableResult
     func createTag(label: String, color: String, category: String?) async throws -> DecryptedTag {
-        guard let hubId = hubIdProvider(), crypto.hasHubKey(hubId: hubId) else {
+        guard let hubId = hubIdProvider() else { throw TagsViewModelError.noActiveHub }
+        let trimmed = label.trimmingCharacters(in: .whitespaces)
+        let trimmedCategory = category?.trimmingCharacters(in: .whitespaces)
+        let value = TagValue(label: trimmed, category: trimmedCategory.flatMap { $0.isEmpty ? nil : $0 })
+        // Lowercase: the sealed value binds the id under the identifier profile (wire spec §2.1).
+        let id = UUID().uuidString.lowercased()
+        let sealed: HubTier
+        do {
+            sealed = try crypto.sealHubValue(hubId: hubId, type: .tag, docId: id, value: value)
+        } catch {
             throw TagsViewModelError.noHubKey
         }
-        let trimmed = label.trimmingCharacters(in: .whitespaces)
-        let encryptedLabel = try crypto.encryptHubField(
-            plaintext: trimmed,
-            hubId: hubId,
-            label: CryptoLabels.LABEL_TAG_ENCRYPT
-        )
-        let trimmedCategory = category?.trimmingCharacters(in: .whitespaces)
-        let encryptedCategory = try trimmedCategory.flatMap { raw in
-            raw.isEmpty ? nil : try crypto.encryptHubField(
-                plaintext: raw,
-                hubId: hubId,
-                label: CryptoLabels.LABEL_TAG_ENCRYPT
-            )
-        }
-        let created = try await tagsAPI.createTag(
-            hubId: hubId,
-            id: UUID().uuidString,
-            name: Self.slugify(trimmed),
-            encryptedLabel: encryptedLabel,
-            color: color,
-            encryptedCategory: encryptedCategory
-        )
-        let decrypted = DecryptedTag(tag: created, decrypt: fieldDecryptor())
+        let created = try await tagsAPI.createTag(hubId: hubId, id: id, name: Self.slugify(trimmed), color: color, sealed: sealed)
+        let decrypted = decrypt(created.id, name: created.name, color: created.color, createdAt: created.createdAt, sealed: created.sealed, hubId: hubId)
         tags.append(decrypted)
         tags.sort { $0.label < $1.label }
         return decrypted

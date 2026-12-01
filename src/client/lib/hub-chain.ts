@@ -163,6 +163,11 @@ export function loadHubChain(hubId: string): Promise<HubChainStatus> {
 
 const inFlight = new Map<string, Promise<HubChainStatus>>()
 
+/** Resolves once no chain verification (and the keyring sync it runs) is in flight. */
+export async function hubChainsSettled(): Promise<void> {
+  while (inFlight.size > 0) await Promise.allSettled([...inFlight.values()])
+}
+
 async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<HubChainStatus> {
   const links = await fetchChain(hubId, fetchPage)
   const anchor = await getHubChainAnchor(hubId)

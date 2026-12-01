@@ -1,0 +1,159 @@
+import Foundation
+
+/// Format-2 group keys on iOS (#2961; wire spec §2.7–§2.9) — the same model as
+/// desktop's `src/client/lib/group-keys.ts`.
+///
+/// The keyring lives in Rust (`CryptoService.v2Call`): epoch and thread-key
+/// secrets never enter Swift. This service keeps it in step with the hub chain:
+///
+/// - every verification of a hub's chain (`HubChainService.load`, the one entry
+///   point) loads that chain into the keyring and adopts the grants addressed to
+///   this device — in EVERY member hub, not only the one on screen (multi-hub
+///   axiom); a new epoch is adopted on the chain event, never at the next unlock
+///   (#2831);
+/// - each grant passes all four checks in the crate; a refused one is a visible
+///   alert, never a silent skip (#2961 A2);
+/// - sealing goes to the declared groups' CURRENT epochs per the chain, and a
+///   forked hub refuses (the crate's `chain_fork`).
+final class GroupKeysService: @unchecked Sendable {
+    /// A grant the crate refused, by its closed code (#2961 A2).
+    struct KeyAlert: Decodable, Sendable, Equatable {
+        let hub: String
+        let group: String
+        let epoch: Int
+        let code: String
+        let detail: String
+    }
+
+    /// The document types of the hub vocabulary sealed to `members` (`HUB_VALUE_TYPE`).
+    enum HubValueType: String, Sendable {
+        case tag
+        case team
+        case role = "hub-role"
+    }
+
+    /// The definition version hub-vocabulary documents are written under (`HUB_VALUE_SCHEMA_VERSION`).
+    static let hubValueSchemaVersion = 1
+    /// The `members` group: every user holding a role grant in the hub (#2961 decision 1).
+    static let members: [String: Any] = ["kind": "purpose", "subject": "members"]
+
+    private let apiService: APIService
+    private let cryptoService: CryptoService
+    private let lock = NSLock()
+    private var alerts: [String: [KeyAlert]] = [:]
+
+    init(apiService: APIService, cryptoService: CryptoService) {
+        self.apiService = apiService
+        self.cryptoService = cryptoService
+    }
+
+    /// The grant alerts of the last adoption in `hubId`.
+    func keyAlerts(hubId: String) -> [KeyAlert] {
+        lock.withLock { alerts[hubId] ?? [] }
+    }
+
+    /// One `(group, epoch)` this device holds.
+    struct HeldEpoch: Decodable, Sendable, Equatable {
+        let group: String
+        let epoch: Int
+    }
+
+    private struct Held: Decodable { let held: [HeldEpoch] }
+
+    /// The epochs this device holds in `hubId`. Empty = "waiting for an admin to
+    /// finish setup" (#2961 Model 5, #1105).
+    func heldEpochs(hubId: String) -> [HeldEpoch] {
+        guard let data = try? cryptoService.v2Call(["op": "heldEpochs", "hub": hubId]),
+              let held = try? JSONDecoder().decode(Held.self, from: data) else { return [] }
+        return held.held
+    }
+
+    private struct Adopted: Decodable { let alerts: [KeyAlert] }
+
+    /// Load a just-verified chain into the keyring and adopt this device's grants.
+    /// `chain` is exactly the input the crate verified (`links`, `userChains`,
+    /// `anchor`). Called by `HubChainService` inside the hub's serialised section.
+    func sync(hubId: String, chain: [String: Any]) async throws {
+        guard cryptoService.isUnlocked else { return }
+        _ = try cryptoService.v2Call(["op": "loadHub", "chain": chain])
+        let (status, body) = try await apiService.rawRequest(
+            method: "GET", path: APIService.hubPath(hubId, "/api/keys/grants"), body: nil
+        )
+        guard status == 200,
+              let response = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
+              let grants = response["grants"] as? [Any] else {
+            throw APIError.requestFailed(statusCode: status, body: body)
+        }
+        let adopted = try JSONDecoder().decode(
+            Adopted.self, from: try cryptoService.v2Call(["op": "adoptGrants", "hub": hubId, "grants": grants])
+        )
+        #if DEBUG
+        if !adopted.alerts.isEmpty {
+            print("[group-keys] hub \(hubId): \(adopted.alerts.count) grant(s) refused: \(adopted.alerts.map(\.code))")
+        }
+        #endif
+        lock.withLock { alerts[hubId] = adopted.alerts }
+    }
+
+    private static func doc(hubId: String, type: HubValueType, docId: String) -> [String: Any] {
+        ["hub": hubId, "typeRef": type.rawValue, "doc": docId, "schemaVersion": hubValueSchemaVersion]
+    }
+
+    private static func jsonObject<T: Encodable>(_ value: T) throws -> Any {
+        try JSONSerialization.jsonObject(with: try JSONEncoder().encode(value))
+    }
+
+    private static func hex(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func bytes(hex: String) -> Data? {
+        var data = Data(capacity: hex.count / 2)
+        var index = hex.startIndex
+        while index < hex.endIndex {
+            let next = hex.index(index, offsetBy: 2, limitedBy: hex.endIndex) ?? hex.endIndex
+            guard let byte = UInt8(hex[index..<next], radix: 16) else { return nil }
+            data.append(byte)
+            index = next
+        }
+        return data
+    }
+
+    private struct Opened: Decodable { let plaintextHex: String }
+
+    /// Seal a hub-vocabulary value as the `hub` tier of `(hub, type, docId)` to the
+    /// `members` group's current epoch: a fresh DEK every write (D5).
+    func sealHubValue<T: Encodable>(hubId: String, type: HubValueType, docId: String, value: T) throws -> HubTier {
+        let request: [String: Any] = [
+            "op": "sealTier",
+            "doc": Self.doc(hubId: hubId, type: type, docId: docId),
+            "tier": "hub",
+            "plaintextHex": Self.hex(try JSONEncoder().encode(value)),
+            "groups": [Self.members],
+        ]
+        return try JSONDecoder().decode(HubTier.self, from: try cryptoService.v2Call(request))
+    }
+
+    /// Open a hub-vocabulary value, or `nil` when this device holds no epoch that
+    /// opens it yet ("waiting for an admin to finish setup").
+    func openHubValue<T: Decodable>(_ type: T.Type, hubId: String, valueType: HubValueType, docId: String, sealed: StoredSealedTier) -> T? {
+        do {
+            let request: [String: Any] = [
+                "op": "openTier",
+                "format": sealed.format,
+                "doc": Self.doc(hubId: hubId, type: valueType, docId: docId),
+                "tier": "hub",
+                "blob": sealed.blob,
+                "headers": try Self.jsonObject(sealed.headers),
+            ]
+            let opened = try JSONDecoder().decode(Opened.self, from: try cryptoService.v2Call(request))
+            guard let plaintext = Self.bytes(hex: opened.plaintextHex) else { return nil }
+            return try JSONDecoder().decode(T.self, from: plaintext)
+        } catch {
+            #if DEBUG
+            print("[group-keys] hub \(hubId): \(valueType.rawValue) \(docId) is not readable on this device: \(error)")
+            #endif
+            return nil
+        }
+    }
+}

@@ -76,6 +76,28 @@ async function makeHub(label: string, founder: string, roleIds = ['role-hub-admi
   return id
 }
 
+/**
+ * A role `hubId` owns (#2177: custom roles exist only inside a hub). Its sealed
+ * value is a placeholder blob: this file pins the admin invariant, which reads
+ * permissions only.
+ */
+async function hubOwnedRole(hubId: string, label: string, permissions: string[]): Promise<string> {
+  const id = nextId(`role-${label}`)
+  await db.insert(roles).values({
+    id, slug: id, hubId, permissions, isDefault: false, isSystem: false, description: '', sealedBlob: '00',
+  })
+  createdRoles.push(id)
+  return id
+}
+
+/** A hub whose founder is its admin ONLY through a role the hub owns. */
+async function hubAdminVia(label: string, admin: string, permissions: string[]): Promise<{ hubId: string; roleId: string }> {
+  const hubId = await makeHub(label, admin)
+  const roleId = await hubOwnedRole(hubId, label, permissions)
+  await seedHubRolesCache(db, { pubkey: admin, hubId, roleIds: [roleId] })
+  return { hubId, roleId }
+}
+
 async function hubRolesOf(pubkey: string): Promise<Array<{ hubId: string; roleIds: string[] }>> {
   const [row] = await db.select({ hubRoles: users.hubRoles }).from(users).where(eq(users.pubkey, pubkey))
   return (row?.hubRoles as Array<{ hubId: string; roleIds: string[] }>) ?? []
@@ -182,13 +204,8 @@ describe('the last admin cannot be removed or demoted', () => {
   })
 
   it('counts a custom role that grants admin authority, and not one that does not', async () => {
-    const roleId = nextId('role-custom-admin')
-    await db.insert(roles).values({
-      id: roleId, slug: roleId, permissions: ['settings:manage', 'notes:read-all'], isDefault: false, isSystem: false, description: '',
-    })
-    createdRoles.push(roleId)
     const admin = await makeUser('custom-admin')
-    const hubId = await makeHub('custom', admin, [roleId])
+    const { hubId } = await hubAdminVia('custom', admin, ['settings:manage', 'notes:read-all'])
     expect(await listHubsWithoutAdmin(db, [hubId])).toEqual([])
     await expectRefused(() => identity.updateUser(admin, { active: false }, true))
   })
@@ -260,43 +277,29 @@ describe('GDPR erasure of the only admin', () => {
 })
 
 describe('changing a role definition cannot strip a hub of its last admin', () => {
-  it('updateRole refuses to drop admin authority from the role the only admin holds', async () => {
-    const roleId = nextId('role-edit')
-    await db.insert(roles).values({
-      id: roleId, slug: roleId, permissions: ['settings:manage', 'notes:read-all'], isDefault: false, isSystem: false, description: '',
-    })
-    createdRoles.push(roleId)
+  it('updateHubRole refuses to drop admin authority from the role the only admin holds', async () => {
     const admin = await makeUser('role-edit-admin')
-    const hubId = await makeHub('role-edit', admin, [roleId])
-    await expectRefused(() => settings.roles.updateRole(roleId, { permissions: ['notes:read-own'] }))
+    const { hubId, roleId } = await hubAdminVia('role-edit', admin, ['settings:manage', 'notes:read-all'])
+    await expectRefused(() => settings.roles.updateHubRole(hubId, roleId, { permissions: ['notes:read-own'] }))
     const [row] = await db.select({ permissions: roles.permissions }).from(roles).where(eq(roles.id, roleId))
     expect(row?.permissions).toContain('settings:manage')
     expect(await listHubsWithoutAdmin(db, [hubId])).toEqual([])
   })
 
-  it('deleteRole refuses to delete the role the only admin holds', async () => {
-    const roleId = nextId('role-del')
-    await db.insert(roles).values({
-      id: roleId, slug: roleId, permissions: ['settings:manage', 'notes:read-all'], isDefault: false, isSystem: false, description: '',
-    })
-    createdRoles.push(roleId)
+  it('deleteHubRole refuses to delete the role the only admin holds', async () => {
     const admin = await makeUser('role-del-admin')
-    await makeHub('role-del', admin, [roleId])
-    await expectRefused(() => settings.roles.deleteRole(roleId))
+    const { hubId, roleId } = await hubAdminVia('role-del', admin, ['settings:manage', 'notes:read-all'])
+    await expectRefused(() => settings.roles.deleteHubRole(hubId, roleId))
     expect(await db.select({ id: roles.id }).from(roles).where(eq(roles.id, roleId))).toHaveLength(1)
   })
 
   it('a role edit is allowed when the hub has another admin through a different role', async () => {
-    const roleId = nextId('role-edit-ok')
-    await db.insert(roles).values({
-      id: roleId, slug: roleId, permissions: ['settings:manage', 'notes:read-all'], isDefault: false, isSystem: false, description: '',
-    })
-    createdRoles.push(roleId)
     const founder = await makeUser('role-ok-founder')
     const hubId = await makeHub('role-ok', founder)
+    const roleId = await hubOwnedRole(hubId, 'edit-ok', ['settings:manage', 'notes:read-all'])
     const viaCustom = await makeUser('role-ok-custom')
     await seedHubRolesCache(db, { pubkey: viaCustom, hubId, roleIds: [roleId] })
-    await settings.roles.updateRole(roleId, { permissions: ['notes:read-own'] })
+    await settings.roles.updateHubRole(hubId, roleId, { permissions: ['notes:read-own'] })
     expect(await listHubsWithoutAdmin(db, [hubId])).toEqual([])
   })
 })
@@ -408,25 +411,15 @@ describe('the last role manager cannot be removed either (#3230)', () => {
 describe('concurrent role edits and admin removals cannot strand a hub', () => {
   const ADMIN_PERMISSIONS = ['settings:manage', 'notes:read-all']
 
-  async function adminRole(label: string): Promise<string> {
-    const id = nextId(`role-${label}`)
-    await db.insert(roles).values({
-      id, slug: id, permissions: ADMIN_PERMISSIONS, isDefault: false, isSystem: false, description: '',
-    })
-    createdRoles.push(id)
-    return id
-  }
-
   /**
    * A hub with two admins that are admins through DIFFERENT custom roles: X via
    * `roleX`, Y via `roleY`. Either alone is removable; both together are not.
    */
   async function twoAdminHub(label: string) {
-    const roleX = await adminRole(`${label}-x`)
-    const roleY = await adminRole(`${label}-y`)
     const x = await makeUser(`${label}-x`)
     const y = await makeUser(`${label}-y`)
-    const hubId = await makeHub(label, x, [roleX])
+    const { hubId, roleId: roleX } = await hubAdminVia(label, x, ADMIN_PERMISSIONS)
+    const roleY = await hubOwnedRole(hubId, `${label}-y`, ADMIN_PERMISSIONS)
     await seedHubRolesCache(db, { pubkey: y, hubId, roleIds: [roleY] })
     return { roleX, y, hubId }
   }
@@ -511,7 +504,7 @@ describe('concurrent role edits and admin removals cannot strand a hub', () => {
     await demotion.entered
 
     const outcome = settings.roles
-      .updateRole(roleX, { permissions: ['notes:read-own'] })
+      .updateHubRole(hubId, roleX, { permissions: ['notes:read-own'] })
       .then(() => 'committed' as const, (err: unknown) => err)
     try {
       await waitUntilBlocked([ROLE_CATALOG_LOCK_KEY, hubAdminLockKey(hubId)])
@@ -534,8 +527,8 @@ describe('concurrent role edits and admin removals cannot strand a hub', () => {
       // Alternate which role edit (update / delete) meets which removal
       // (deactivate / delete), and which side starts first.
       const strip = i % 2 === 0
-        ? () => settings.roles.updateRole(roleX, { permissions: ['notes:read-own'] })
-        : () => settings.roles.deleteRole(roleX)
+        ? () => settings.roles.updateHubRole(hubId, roleX, { permissions: ['notes:read-own'] })
+        : () => settings.roles.deleteHubRole(hubId, roleX)
       // (A demotion or removal is a signed chain link since #3133; it takes the
       // hub's admin lock in HubChainService.appendInTx — hub-chain-append.test.ts.)
       const removeY = [
@@ -612,20 +605,13 @@ describe('a role-definition guard decides from one view of the users', () => {
     // teardown) takes no role-catalog lock, so it can land between the guard's
     // "before" and "after" counts; a guard that counts the two from separate
     // reads then sees H lose its admin and blames the role.
-    const adminRoleId = nextId('role-purged-admin')
-    await db.insert(roles).values({
-      id: adminRoleId, slug: adminRoleId, permissions: ['settings:manage', 'notes:read-all'],
-      isDefault: false, isSystem: false, description: '',
-    })
-    createdRoles.push(adminRoleId)
-    const bystanderRoleId = nextId('role-bystander')
-    await db.insert(roles).values({
-      id: bystanderRoleId, slug: bystanderRoleId, permissions: ['notes:read-own', 'audit:read'],
-      isDefault: false, isSystem: false, description: '',
-    })
-    createdRoles.push(bystanderRoleId)
     const founder = await makeUser('purged-founder')
-    const hubId = await makeHub('purged', founder, [adminRoleId])
+    const { hubId } = await hubAdminVia('purged', founder, ['settings:manage', 'notes:read-all'])
+    // The bystander role belongs to another hub: the purge of H must not
+    // take it with it, or the guard below would have nothing to check.
+    const otherFounder = await makeUser('purged-other-founder')
+    const otherHub = await makeHub('purged-other', otherFounder)
+    const bystanderRoleId = await hubOwnedRole(otherHub, 'bystander', ['notes:read-own', 'audit:read'])
 
     const spy = { fired: () => false }
     await db.transaction(async tx => {
@@ -680,21 +666,20 @@ describe('migration 0059 repairs hubs that already have no admin', () => {
   })
 
   it('counts an admin whose authority is split across several roles, as the application does', async () => {
-    const settingsRole = nextId('role-legacy-settings')
-    const notesRole = nextId('role-legacy-notes')
-    for (const [id, permissions] of [[settingsRole, ['settings:manage']], [notesRole, ['notes:read-all']]] as const) {
-      await db.insert(roles).values({ id, slug: id, permissions: [...permissions], isDefault: false, isSystem: false, description: '' })
-      createdRoles.push(id)
-    }
     const creator = await makeUser('legacy-creator-bystander')
     const split = await makeUser('legacy-split-admin')
     const hubOneAssignment = await legacyHub('union-one-assignment', creator)
     const hubTwoAssignments = await legacyHub('union-two-assignments', creator)
+    // Each hub's own roles (#2177): one granting settings, one notes.
+    const settingsRole = await hubOwnedRole(hubOneAssignment, 'legacy-settings', ['settings:manage'])
+    const notesRole = await hubOwnedRole(hubOneAssignment, 'legacy-notes', ['notes:read-all'])
+    const settingsRole2 = await hubOwnedRole(hubTwoAssignments, 'legacy-settings-2', ['settings:manage'])
+    const notesRole2 = await hubOwnedRole(hubTwoAssignments, 'legacy-notes-2', ['notes:read-all'])
     await db.update(users).set({
       hubRoles: [
         { hubId: hubOneAssignment, roleIds: [settingsRole, notesRole] },
-        { hubId: hubTwoAssignments, roleIds: [settingsRole] },
-        { hubId: hubTwoAssignments, roleIds: [notesRole] },
+        { hubId: hubTwoAssignments, roleIds: [settingsRole2] },
+        { hubId: hubTwoAssignments, roleIds: [notesRole2] },
       ],
     }).where(eq(users.pubkey, split))
     // The application already considers both hubs healthy; the migration must agree.
@@ -705,17 +690,15 @@ describe('migration 0059 repairs hubs that already have no admin', () => {
     expect(await hubRolesOf(creator)).toEqual([])
     expect(await hubRolesOf(split)).toEqual([
       { hubId: hubOneAssignment, roleIds: [settingsRole, notesRole] },
-      { hubId: hubTwoAssignments, roleIds: [settingsRole] },
-      { hubId: hubTwoAssignments, roleIds: [notesRole] },
+      { hubId: hubTwoAssignments, roleIds: [settingsRole2] },
+      { hubId: hubTwoAssignments, roleIds: [notesRole2] },
     ])
   })
 
   it('still repairs a hub whose members hold only one half of the admin authority', async () => {
-    const settingsRole = nextId('role-legacy-half')
-    await db.insert(roles).values({ id: settingsRole, slug: settingsRole, permissions: ['settings:manage'], isDefault: false, isSystem: false, description: '' })
-    createdRoles.push(settingsRole)
     const creator = await makeUser('legacy-half-creator')
     const hubId = await legacyHub('half', creator)
+    const settingsRole = await hubOwnedRole(hubId, 'legacy-half', ['settings:manage'])
     await db.update(users).set({ hubRoles: [{ hubId, roleIds: [settingsRole] }] }).where(eq(users.pubkey, creator))
     expect(await listHubsWithoutAdmin(db, [hubId])).toEqual([hubId])
 

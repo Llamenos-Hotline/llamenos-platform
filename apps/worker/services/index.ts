@@ -183,6 +183,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
 
   const cryptoKeys = new CryptoKeysService(db)
   const hubChain = new HubChainService(db)
+  const groupKeys = new GroupKeysService(db)
 
   const services: Services = {
     identity,
@@ -208,7 +209,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
     ),
     cryptoKeys,
     hubChain,
-    groupKeys: new GroupKeysService(db),
+    groupKeys,
     devFixtures: new DevFixtureService(db, { hubs: settingsDomain.hubs, hubChain, cryptoKeys }),
     firehose,
     signalContacts,
@@ -245,8 +246,8 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
     shiftRequests: new ShiftRequestsService(db),
     recoveryGroup: new RecoveryGroupService(db, roles, audit),
     ivrSpeech: new IvrSpeechService(opts?.hmacSecret ?? ''),
-    teams: new TeamsService(db),
-    tags: new TagsService(db),
+    teams: new TeamsService(db, groupKeys),
+    tags: new TagsService(db, groupKeys),
     incidents,
   }
 

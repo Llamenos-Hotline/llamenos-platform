@@ -213,6 +213,15 @@ const REFERENCED_BY_NAME = new Set([
   // or adding a schema renamed it out from under the Android/iOS call screens. It is named
   // `CallRecordStatus` — its own schema's name — whatever holds it.
   'CallRecordStatus',
+  // #2961 — format-2 sealed values sit inline on tags, teams, hub roles, thread
+  // generations and notes exports. Deduplicated, they took names from whichever
+  // parent sorted first (`SharedSealed`, `SharedCreateHubRoleSealed`), so adding a
+  // ported type renamed them out from under the mobile clients. Each is named by
+  // its own schema.
+  'SealedHeader',
+  'SealedTier',
+  'HubTier',
+  'StoredSealedTier',
   // #2780 — `roleListResponseSchema.roles` holds exactly `roleResponseSchema`. It used to
   // differ (no `hubId`), so quicktype named the list item `RoleListResponseRole` and iOS
   // imported that. Once hub roles gained `hubId` the two became identical and the item was
@@ -222,18 +231,6 @@ const REFERENCED_BY_NAME = new Set([
   // identical `CallHistoryAccess`, and a bare `Access` is a Swift-module collision waiting.
   'CallHistoryAccess',
   'CallHistoryAccessScope',
-  // Hub key rotation (PROTOCOL.md §2.7) — `sealed` / `resealed` hold `tags`, `teams` and
-  // `roles` arrays, and an inline `tags` item beside the tag list's renamed iOS's `Tag` to
-  // `TagListResponseTag`. Each item is referenced by its own schema's name instead.
-  'HubSealedTag',
-  'HubSealedTeam',
-  'HubSealedRole',
-  'HubSealedValues',
-  'HubResealedTag',
-  'HubResealedTeam',
-  'HubResealedRole',
-  'HubResealedValues',
-  'HubKeyRotationStatement',
   // #2777 / #2778 — the sealed availability reason and override note are one shape.
   // Deduplicated, it was named after whichever property sorted first
   // (`SharedEncryptedReason`, even on the override's `encryptedNote`). It is

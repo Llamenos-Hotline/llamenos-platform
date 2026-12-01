@@ -69,6 +69,49 @@ export const sealedTierSchema = z.object({
 })
 export type SealedTier = z.infer<typeof sealedTierSchema>
 
+/**
+ * A `hub`-tier document as a write carries it (#2961 "The hub key today, and
+ * the move"): hub vocabulary — a tag, team, hub role or shift name — sealed
+ * to the `members` group's current epoch. The server's write guard refuses it
+ * unless a header exists for `members` at that epoch per the chain.
+ */
+export const hubTierSchema = sealedTierSchema.extend({ tier: z.number().int().min(4).max(4) })
+export type HubTier = z.infer<typeof hubTierSchema>
+
+/** A sealed document as a read returns it: its format, its blob and every header it holds. */
+export const storedSealedTierSchema = sealedTierSchema.extend({ format: format2Schema })
+export type StoredSealedTier = z.infer<typeof storedSealedTierSchema>
+
+/** The document type of each hub-vocabulary value: what its content AAD binds as `typeRef`. */
+export const HUB_VALUE_TYPE = {
+  tag: 'tag',
+  team: 'team',
+  role: 'hub-role',
+} as const
+export type HubValueType = (typeof HUB_VALUE_TYPE)[keyof typeof HUB_VALUE_TYPE]
+
+/** The definition version hub-vocabulary documents are written under (a re-wrap rebuilds the AAD from it). */
+export const HUB_VALUE_SCHEMA_VERSION = 1
+
+/** The `members` group (#2961 decision 1): every user holding a role grant in the hub. */
+export const MEMBERS_GROUP = { kind: 'purpose', subject: 'members' } as const
+/** The `admins` group: the `admin` reader purpose. */
+export const ADMINS_GROUP = { kind: 'purpose', subject: 'admin' } as const
+
+/** The document type of a notes export (#2961 decision 2): a personal artifact. */
+export const NOTES_EXPORT_TYPE = 'notes-export'
+
+/**
+ * A notes export file: the `export` tier sealed to the exporting user's own
+ * per-hub user group (#2961 decision 2), and the document it binds — what
+ * opening it again needs. Nothing in it is readable without that user's epoch.
+ */
+export const notesExportFileSchema = z.object({
+  doc: docRefSchema,
+  sealed: storedSealedTierSchema,
+})
+export type NotesExportFile = z.infer<typeof notesExportFileSchema>
+
 /** A grant row (§2.8). */
 export const groupGrantSchema = z.object({
   hub: idSchema,
