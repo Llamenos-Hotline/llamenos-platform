@@ -21,6 +21,7 @@
  * Run with run-call-e2e.sh (it starts the app and the PBX stack on one network).
  */
 import { execFileSync } from 'node:child_process'
+import { isIP } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { expect, test, type APIRequestContext } from '@playwright/test'
@@ -42,22 +43,35 @@ import {
 } from '../../../../tests/api-helpers'
 import { encodePcm16Wav, IVR_WAV_SAMPLE_RATE } from '../../../../src/client/lib/ivr-wav'
 import { findClip, wavSamples } from './audio-match'
+import { sendRawInvite } from './sip-raw'
 
 const CARRIER = process.env.E2E_CARRIER_CONTAINER ?? 'll-telephony-e2e-sip-carrier-1'
 const HOTLINE_PBX = process.env.E2E_ASTERISK_CONTAINER ?? 'll-telephony-e2e-asterisk-1'
+const KAMAILIO = process.env.E2E_KAMAILIO_CONTAINER ?? 'll-telephony-e2e-kamailio-1'
+/** The SIP edge, as a host-side client reaches it: UDP/TCP 5060 and TLS 5061 are published; the PBX publishes no SIP port */
+const SIP_EDGE_HOST = process.env.E2E_SIP_EDGE_HOST ?? '127.0.0.1'
+const SIP_EDGE_PORT = Number(process.env.E2E_SIP_EDGE_PORT ?? 5060)
+const SIP_EDGE_TLS_PORT = Number(process.env.E2E_SIP_EDGE_TLS_PORT ?? 5061)
 /** The carrier's SIP host, as the operator types it into the trunk form */
 const CARRIER_HOST = 'sip-carrier'
 /**
- * The SIP edge, as the PBX sees it. The carrier dials the edge (the only
- * published SIP listener; see carrier/pjsip.conf) and Kamailio relays the call
- * to Asterisk from its own address, so the carrier's address never reaches the
- * PBX. An IP-authenticated trunk is therefore identified by the edge: without
- * naming it in `inboundMatch` Asterisk answers the relayed INVITE with "No
- * matching endpoint found" and the call never reaches the bridge or the app.
+ * The carrier's own source address, as the SIP edge sees it: the address the
+ * operator lists as the trunk's `inboundMatch` (and the edge's allowlist,
+ * SIP_CARRIER_SOURCES). The carrier dials the edge — the only published SIP
+ * listener; see carrier/pjsip.conf — and Kamailio relays the call to Asterisk
+ * from its own address, so the PBX never sees the carrier's. The edge is where
+ * the carrier is authenticated: it stamps `X-Llamenos-Trunk` on a request from
+ * this address and on nothing else, and Asterisk identifies the trunk by that.
  */
-const SIP_EDGE_HOST = 'kamailio'
-/** An IP-authenticated trunk to the carrier, for a PBX that is reached through the edge */
-const IP_TRUNK: TrunkForm = { domain: CARRIER_HOST, inboundMatch: [SIP_EDGE_HOST] }
+function carrierAddress(): string {
+  const ip = execFileSync('docker', ['inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', CARRIER], { encoding: 'utf8' }).trim()
+  if (isIP(ip) !== 4) throw new Error(`could not resolve the carrier's address from ${CARRIER}`)
+  return ip
+}
+/** An IP-authenticated trunk to the carrier: its real address, never the edge's */
+function ipTrunk(): TrunkForm {
+  return { domain: CARRIER_HOST, inboundMatch: [carrierAddress()] }
+}
 /** The username/password the carrier issued for its registration trunk (carrier/pjsip.conf) */
 const CARRIER_ISSUED_USERNAME = 'hotline-reg'
 const CARRIER_ISSUED_PASSWORD = 'carrier-issued-e2e-only'
@@ -175,7 +189,7 @@ interface TrunkForm {
   domain: string
   username?: string
   password?: string
-  /** Addresses the PBX accepts inbound calls from; defaults to the carrier's host */
+  /** The carrier's source addresses — the SIP edge's allowlist, never the edge itself */
   inboundMatch?: string[]
 }
 
@@ -199,7 +213,7 @@ async function createTrunk(request: APIRequestContext, trunk: TrunkForm): Promis
 async function provisionHotline(
   request: APIRequestContext,
   volunteerPhone: string,
-  trunk: TrunkForm | null = IP_TRUNK,
+  trunk: TrunkForm | null = ipTrunk(),
   languages: string[] = ['en'],
 ) {
   const hotline = uniqueNumber('+1555010')
@@ -335,7 +349,7 @@ test('the carrier cannot reach the hotline until the operator provisions the SIP
   expect(await activeCall(request, hubId)).toBeUndefined()
 
   // The operator provisions the trunk; the carrier's next call reaches the hotline.
-  await createTrunk(request, IP_TRUNK)
+  await createTrunk(request, ipTrunk())
   const caller = uniqueNumber('+1555779')
   carrierCli('dialplan set global VOLUNTEER_TALK_SECONDS 4')
   placeCall(caller, hotline, 60)
@@ -382,6 +396,150 @@ test('a registration trunk registers with the credentials the carrier issued, an
   carrierCli('dialplan set global VOLUNTEER_TALK_SECONDS 4')
   placeCall(caller, hotline, 60, 'registration')
   await expectAnsweredAndCompleted(request, hubId, caller, volunteer.pubkey)
+})
+
+// ---- Who the PBX believes is the carrier ----
+//
+// Behind the edge the PBX sees every request from Kamailio's address, so the
+// carrier is authenticated at the edge and the PBX is told by a header only the
+// edge can write (`X-Llamenos-Trunk`). These pin both halves from the PBX's own
+// side: its SIP trace is the receiving end's account of what arrived, and its
+// channels are what the request became.
+
+function pbxCli(command: string): string {
+  return execFileSync('docker', ['exec', HOTLINE_PBX, 'asterisk', '-rx', command], { encoding: 'utf8' })
+}
+
+/** The PBX's SIP trace since `since`: every message it received or sent, as it saw it */
+function pbxSipTrace(since: string): string {
+  return execFileSync('docker', ['logs', '--since', since, HOTLINE_PBX], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 64 * 1024 * 1024,
+  })
+}
+
+/** The requests the PBX received for this Call-ID, each as one block of the trace */
+function pbxReceivedRequests(trace: string, callId: string): string[] {
+  return trace
+    .split('<--- Received SIP request')
+    .slice(1)
+    .map((block) => block.split(/<--- (?:Transmitting|Received) SIP/)[0])
+    .filter((block) => block.includes(`Call-ID: ${callId}`))
+}
+
+/** The edge's published trust anchor — a client verifies the edge against exactly this */
+function edgeTrustAnchor(): string {
+  return execFileSync('docker', ['exec', KAMAILIO, 'cat', '/var/lib/llamenos/sip-tls/kamailio.pem'], { encoding: 'utf8' })
+}
+
+/**
+ * Turn the PBX's SIP trace on and prove it shows what the edge relays: a "the PBX
+ * never saw it" assertion is vacuous with the logger off. The control is a client
+ * request over TLS — which the edge does relay — and the trace must show it.
+ * Returns the time to read the trace from.
+ */
+async function startPbxTrace(): Promise<string> {
+  pbxCli('pjsip set logger on')
+  const since = new Date().toISOString()
+  const control = await sendRawInvite({
+    host: SIP_EDGE_HOST,
+    port: SIP_EDGE_TLS_PORT,
+    transport: 'tls',
+    caPem: edgeTrustAnchor(),
+    fromUser: uniqueNumber('+1555989'),
+    toUser: '+15550100',
+    domain: 'kamailio',
+  })
+  await expect
+    .poll(() => pbxReceivedRequests(pbxSipTrace(since), control.callId).length, {
+      timeout: 15_000,
+      message: 'the PBX SIP trace shows a request the edge relayed to it',
+    })
+    .toBeGreaterThan(0)
+  return since
+}
+
+test('a request on 5060 from a source that is not the carrier is refused by the edge and never reaches the PBX', async ({ request }) => {
+  const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
+  const since = await startPbxTrace()
+
+  // A stranger on the published carrier-facing listener — once as what it is, and
+  // once claiming to be the trunk by writing the header itself.
+  for (const headers of [[], ['X-Llamenos-Trunk: trunk']]) {
+    const caller = uniqueNumber('+1555990')
+    const outcome = await sendRawInvite({
+      host: SIP_EDGE_HOST,
+      port: SIP_EDGE_PORT,
+      transport: 'udp',
+      fromUser: caller,
+      toUser: hotline,
+      domain: 'kamailio',
+      headers,
+    })
+    expect(outcome.finalStatus, `${headers.length ? 'forged header' : 'no header'}: ${outcome.statuses.join(',')}`).toBe(403)
+    // From the PBX's side: the request is nowhere in what it received, and it became no call.
+    expect(pbxReceivedRequests(pbxSipTrace(since), outcome.callId)).toHaveLength(0)
+    expect(await channelsFor(caller)).toHaveLength(0)
+  }
+})
+
+test('a stranger gains nothing by claiming an initial request is in-dialog, and is never the trunk', async ({ request }) => {
+  const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
+  const since = await startPbxTrace()
+  const caller = uniqueNumber('+1555992')
+
+  // A To tag makes the request in-dialog, which the edge lets through to the PBX
+  // (it is also how the proxy's own second pass over a BYE looks). A Route naming
+  // the edge makes it relayable, to the PBX, by the edge's loose routing. It is
+  // unstamped — the strip took the forged header — so the PBX has no trunk to
+  // match it to, and no dialog either.
+  const outcome = await sendRawInvite({
+    host: SIP_EDGE_HOST,
+    port: SIP_EDGE_PORT,
+    transport: 'udp',
+    fromUser: caller,
+    toUser: hotline,
+    // The request-URI is where the edge relays an in-dialog request: the PBX.
+    domain: 'asterisk',
+    toTag: 'forged-to-tag',
+    headers: ['Route: <sip:kamailio;lr>', 'X-Llamenos-Trunk: trunk'],
+  })
+  const relayed = pbxReceivedRequests(pbxSipTrace(since), outcome.callId)
+  expect(relayed.length, 'the edge relays an in-dialog request to the PBX').toBeGreaterThan(0)
+  for (const block of relayed) expect(block.toLowerCase()).not.toContain('x-llamenos-trunk')
+  expect(outcome.finalStatus, `final status ${outcome.finalStatus} (all: ${outcome.statuses.join(',')})`).not.toBeNull()
+  expect(outcome.finalStatus).toBeGreaterThanOrEqual(400)
+  expect(await channelsFor(caller)).toHaveLength(0)
+})
+
+test('a client on TLS 5061 cannot become the trunk by writing the trunk header', async ({ request }) => {
+  const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
+  const since = await startPbxTrace()
+  const caller = uniqueNumber('+1555991')
+
+  // A client over the verified TLS listener: not the carrier, so whatever it
+  // writes in the trunk header must not survive the edge. Both spellings, and a
+  // From user no endpoint is named after, so only the header could identify it.
+  const outcome = await sendRawInvite({
+    host: SIP_EDGE_HOST,
+    port: SIP_EDGE_TLS_PORT,
+    transport: 'tls',
+    caPem: edgeTrustAnchor(),
+    fromUser: caller,
+    toUser: hotline,
+    domain: 'kamailio',
+    headers: ['X-Llamenos-Trunk: trunk', 'x-llamenos-trunk: trunk'],
+  })
+
+  // The edge relays a client's request (the PBX authenticates it), so the PBX
+  // does receive this one — without the header, and refused as unidentified.
+  const received = pbxReceivedRequests(pbxSipTrace(since), outcome.callId)
+  expect(received.length, 'the PBX received the client request').toBeGreaterThan(0)
+  for (const block of received) expect(block.toLowerCase()).not.toContain('x-llamenos-trunk')
+  expect(outcome.finalStatus, `final status ${outcome.finalStatus} (all: ${outcome.statuses.join(',')})`).toBeGreaterThanOrEqual(400)
+  expect(outcome.finalStatus).toBeLessThan(500)
+  expect(await channelsFor(caller)).toHaveLength(0)
 })
 
 // ---- What the caller hears ----

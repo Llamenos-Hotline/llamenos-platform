@@ -13,10 +13,12 @@
  *   1. the Kamailio container is running, has never restarted, and answers
  *      on its management socket (kamcmd core.version) — "starting and
  *      STAYING up", not "the container exists";
- *   2. all three client-facing listeners are bound AND serving: a SIP
- *      OPTIONS over UDP 5060, TCP 5060 and TLS 5061 each gets a 200 from
- *      Kamailio itself (the TLS handshake is verified against the published
- *      trust anchor — verification is never switched off);
+ *   2. all three listeners are bound AND serving: a SIP OPTIONS over TLS
+ *      5061 gets a 200 from Kamailio itself (the handshake is verified against
+ *      the published trust anchor — verification is never switched off), and
+ *      over UDP 5060 and TCP 5060 — the PBX/carrier listener, where this host is
+ *      neither — it gets Kamailio's own 403: the edge authenticates the carrier
+ *      there, and answers a stranger with a refusal rather than a service;
  *   3. a real SIP client registers through the edge: a credential is
  *      provisioned on the PBX over ARI (the same dynamic-config mechanism
  *      the worker's registrar uses), a REGISTER over verified TLS gets the
@@ -99,6 +101,9 @@ test('the edge is up: container stable, management socket answering', () => {
 
 test('the edge is bound: UDP 5060, TCP 5060 and TLS 5061 all serve SIP', async () => {
   const caPem = sipEdgeTrustAnchor()
+  // 403 on 5060 is the edge refusing a source that is neither the PBX nor a
+  // carrier (route[CARRIER]): proof the listener is bound, served by Kamailio
+  // and enforcing, where a dead listener would time out.
   for (const [transport, port] of [['udp', SIP_EDGE_PORT], ['tcp', SIP_EDGE_PORT], ['tls', SIP_EDGE_TLS_PORT]] as const) {
     const probe = await probeOptions({
       host: SIP_EDGE_HOST,
@@ -107,7 +112,7 @@ test('the edge is bound: UDP 5060, TCP 5060 and TLS 5061 all serve SIP', async (
       domain: REGISTRAR_DOMAIN,
       ...(transport === 'tls' ? { caPem } : {}),
     })
-    expect(probe.status, `OPTIONS over ${transport}:${port}: ${probe.reason}`).toBe(200)
+    expect(probe.status, `OPTIONS over ${transport}:${port}: ${probe.reason}`).toBe(transport === 'tls' ? 200 : 403)
   }
 })
 

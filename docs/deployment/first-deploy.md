@@ -101,14 +101,29 @@ different legs with different trust roots:
    host firewall rather than bypassing it the way published Docker ports do.
    Behind 1:1 NAT (a cloud VM whose public address the host cannot see on an
    interface), also set `TURN_EXTERNAL_IP=public/private`.
-4. Open the **RTP range** too: UDP 10000–10199 (`RTP_MIN_PORT`/`RTP_MAX_PORT`).
+4. If your hotline takes calls from a **SIP trunk**, tell the edge who the carrier
+   is: set `SIP_CARRIER_SOURCES` (Ansible: `kamailio_carrier_sources`) to the
+   carrier's own signalling addresses — IPv4 addresses or CIDRs from your
+   carrier's documentation — and give the **same list** as `inboundMatch` when
+   you create the trunk (`POST /api/provider-setup/create-sip-trunk`). The edge
+   is where the carrier is authenticated: it relays an initial request on
+   UDP/TCP 5060 only from the carrier's addresses (and the PBX), refuses
+   everything else with `403`, and tells the PBX which calls are the trunk's with
+   a header only it can write. The PBX cannot do this itself — behind the edge it
+   only ever sees the edge's address. **Never list the edge, the PBX or a wide
+   network** (Kamailio refuses a prefix shorter than `/8`, and the API refuses
+   the edge and the PBX): that would make everyone who can reach port 5060 the
+   carrier. With the list empty, no carrier is accepted and the trunk takes no
+   call. A registration trunk is identified by its registration, but its calls
+   still arrive from the carrier, so list the carrier's addresses for it too.
+5. Open the **RTP range** too: UDP 10000–10199 (`RTP_MIN_PORT`/`RTP_MAX_PORT`).
    Signalling reaches the PBX through Kamailio, but **media does not** —
    Kamailio is a signalling proxy with no media relay, so RTP runs directly
    between the volunteer and the Asterisk container. `SIP_EXTERNAL_ADDRESS`
    (defaults to `DOMAIN`) is what makes Asterisk advertise an address a
    volunteer can route to; without it the call sets up and no audio arrives,
    with nothing in any log that looks like a failure.
-5. *Optionally*, serve a **Let's Encrypt** certificate on the SIP edge
+6. *Optionally*, serve a **Let's Encrypt** certificate on the SIP edge
    instead of the self-signed default. Caddy already holds an ISRG-chained one
    for `DOMAIN`, and the SIP edge can read it:
 
@@ -141,7 +156,7 @@ different legs with different trust roots:
    Encrypt needs neither an anchor nor client cooperation, but needs issuance
    reachability and the reload above.
 
-6. *If instead* you install some other real certificate, point
+7. *If instead* you install some other real certificate, point
    `KAMAILIO_TLS_ANCHOR_SOURCE` at its **issuing root**, not the leaf — pinning
    a leaf breaks at every renewal. Or set `SIP_TLS_CA_FILE=` (empty) to publish
    no anchor, which makes clients verify against their bundled CA set. That is

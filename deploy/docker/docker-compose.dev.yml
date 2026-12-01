@@ -343,6 +343,14 @@ services:
       - SIP_EDGE_ADVERTISE=${SIP_EDGE_ADVERTISE:-}
       - SIP_EDGE_TLS_PUBLISHED_PORT=${SIPS_PORT:-5061}
       - SIP_PBX_ADVERTISE=${SIP_PBX_ADVERTISE:-kamailio:5060}
+      # Who the edge accepts on UDP/TCP 5060 besides the PBX: the carrier's
+      # source addresses (IPv4, IPv4 CIDR or hostname), the same list the
+      # operator gives as `inboundMatch` when it creates the SIP trunk. The edge
+      # authenticates the carrier and tells the PBX which trunk a call is from;
+      # the PBX cannot, because it only ever sees the edge's address. Empty (the
+      # default) accepts no carrier, so the trunk takes no call. Never name the
+      # edge or the PBX here. See kamailio/kamailio-entrypoint.sh.
+      - SIP_CARRIER_SOURCES=${SIP_CARRIER_SOURCES:-}
     volumes:
       - ./kamailio/kamailio.cfg:/etc/kamailio/kamailio.cfg:ro
       - ./kamailio/tls.cfg.template:/usr/local/share/llamenos/tls.cfg.template:ro

@@ -129,7 +129,10 @@ const CreateSipTrunkRequestSchema = z.object({
   /** Carrier-issued credentials for a registration trunk (self-hosted PBX); both or neither */
   username: z.string().min(1).optional(),
   password: z.string().min(1).optional(),
-  /** Addresses the carrier sends calls from; defaults to the carrier host */
+  /**
+   * The CARRIER's own source addresses — the SIP edge's allowlist, not an identify match on the
+   * PBX (which sees only the edge). Never the edge or the PBX itself. See providers/asterisk.ts
+   */
   inboundMatch: z.array(z.string().min(1)).min(1).optional(),
   hubId: z.string().optional(),
 })

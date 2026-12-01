@@ -29,7 +29,6 @@
  * Run with run-inapp-ring-e2e.sh (it starts the app, SIP edge and PBX stack).
  */
 import { execFileSync } from 'node:child_process'
-import { isIP } from 'node:net'
 import { expect, test, type APIRequestContext } from '@playwright/test'
 import {
   apiGet,
@@ -96,26 +95,26 @@ function carrierCli(command: string): string {
   return execFileSync('docker', ['exec', CARRIER, 'asterisk', '-rx', command], { encoding: 'utf8' })
 }
 
-async function configureKamailioIngressForTest(): Promise<void> {
-  const kamailioIp = execFileSync(
-    'docker',
-    ['inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', KAMAILIO_CONTAINER],
-    { encoding: 'utf8' },
-  ).trim()
-  if (isIP(kamailioIp) !== 4) throw new Error('Could not resolve the test Kamailio container address')
-
+/**
+ * The carrier's calls identify as the trunk by the header the edge stamps on a
+ * request from the carrier's address (SIP_CARRIER_SOURCES, set by
+ * docker-compose.carrier.yml) — never by source address: the PBX sees every
+ * relayed request from Kamailio. This stands in for the trunk an operator
+ * provisions through the app, which asterisk-call.e2e.ts exercises.
+ */
+async function configureCarrierIngressForTest(): Promise<void> {
   for (const [type, fields] of [
     ['endpoint', {
       context: 'from-trunk',
       disallow: 'all',
       allow: 'ulaw,alaw',
       direct_media: 'no',
-      identify_by: 'ip',
+      identify_by: 'header',
     }],
-    ['identify', { endpoint: 'kamailio-ingress', match: kamailioIp }],
+    ['identify', { endpoint: 'carrier-ingress', match_header: 'X-Llamenos-Trunk: trunk' }],
   ] as const) {
     const response = await fetch(
-      `${ARI_REST_URL}/asterisk/config/dynamic/res_pjsip/${type}/kamailio-ingress`,
+      `${ARI_REST_URL}/asterisk/config/dynamic/res_pjsip/${type}/carrier-ingress`,
       {
         method: 'PUT',
         headers: { ...ARI_AUTH, 'Content-Type': 'application/json' },
@@ -276,7 +275,7 @@ test.beforeAll(async () => {
   // Every SIP message the PBX sends and receives, in its container log: the
   // receiving end's own account of the INVITE.
   pbxCli('pjsip set logger on')
-  await configureKamailioIngressForTest()
+  await configureCarrierIngressForTest()
 })
 
 test('a call INVITEs the volunteer\'s registered app, alongside their phone, and cancels the leg that loses', async ({ request }) => {

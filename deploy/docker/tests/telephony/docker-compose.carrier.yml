@@ -81,6 +81,17 @@ services:
       app:
         condition: service_healthy
 
+  kamailio:
+    environment:
+      # The simulated carrier is the one source the edge accepts on 5060 besides
+      # the PBX, and the one whose requests it stamps `X-Llamenos-Trunk` — the
+      # operator's `inboundMatch` for it, as the edge's allowlist. By name, which
+      # the edge resolves when it starts; the carrier is up first.
+      - SIP_CARRIER_SOURCES=sip-carrier
+    depends_on:
+      sip-carrier:
+        condition: service_started
+
   asterisk:
     depends_on:
       # The test provisions the trunk to this host through the app, and the

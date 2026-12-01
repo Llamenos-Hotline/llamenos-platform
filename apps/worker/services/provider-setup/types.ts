@@ -47,7 +47,12 @@ export interface SipTrunkRequest {
    */
   username?: string
   password?: string
-  /** Addresses the carrier sends calls from (IPs, CIDRs, hostnames); defaults to the carrier host */
+  /**
+   * The carrier's own source addresses (IPs, CIDRs of /8 or longer, hostnames). It is the SIP
+   * edge's allowlist — where the carrier is authenticated — and reaches no PBX object: behind the
+   * edge the PBX sees only the edge's address, and identifies the trunk by the header the edge
+   * stamps. Refused when it names the edge, the PBX, a loopback address or a wide network.
+   */
   inboundMatch?: string[]
 }
 
