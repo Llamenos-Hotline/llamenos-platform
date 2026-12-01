@@ -40,6 +40,28 @@ vi.mock('@worker/middleware/auth', () => ({
   auth: vi.fn().mockImplementation(async (_c: unknown, next: () => Promise<void>) => next()),
 }))
 
+// POST /invites names the code by its crate hash (`hubChainCall('inviteCodeHash')`).
+// In this tier the FFI is the Node mock, whose hub-chain ops run the real crate
+// in a `bun` subprocess that dlopens packages/crypto's server cdylib — an
+// artefact fleet/verify does not have and must not build: it would mean running
+// the commit under judgement's Rust build in the gate, or a `globalSetup` from
+// the export in vitest's main process, which owns the verdict (#3241). So the
+// one op the route calls is answered by `inviteCodeHashMock`, which
+// hub-chain-vectors.test.ts pins to the crate byte for byte against hub-invite.json,
+// and every other op is refused rather than silently answered. The route
+// end to end against the real crate is the backend BDD's (invite.steps.ts);
+// the record's verdict is `hubChain.verifyInvite`'s, stubbed per test below.
+vi.mock('@llamenos/crypto/ffi', async (importOriginal) => {
+  const { inviteCodeHashMock } = await import('../../../../tests/mocks/hub-chain-mock')
+  return {
+    ...(await importOriginal<typeof import('@llamenos/crypto/ffi')>()),
+    hubChainCall: (op: string, request: { code?: string }) => {
+      if (op === 'inviteCodeHash' && typeof request.code === 'string') return { inviteCodeHash: inviteCodeHashMock(request.code) }
+      throw new Error(`invites-routes.test.ts: the route made a hub-chain crate call this tier does not answer: ${op}`)
+    },
+  }
+})
+
 vi.mock('hono-openapi', () => ({
   describeRoute: () => async (_c: unknown, next: () => Promise<void>) => next(),
   resolver: (s: unknown) => s,
@@ -57,6 +79,7 @@ vi.mock('hono-openapi', () => ({
 import invitesRoutes from '@worker/routes/invites'
 import { HubNotFoundError, ServiceError, serviceErrorBody } from '@worker/services/service-error'
 import { HubChainRejectedError } from '@worker/services/hub-chain'
+import { inviteCodeHashMock } from '../../../../tests/mocks/hub-chain-mock'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -500,7 +523,8 @@ describe('invites routes', () => {
         inviter: 'creator-pk',
         ...signedBy.inviterSignature,
       })
-      expect(record.inviteCodeHash).toMatch(/^[0-9a-f]{64}$/)
+      // The hash of the code the body carried — the crate's (pinned: hub-chain-vectors.test.ts).
+      expect(record.inviteCodeHash).toBe(inviteCodeHashMock(signedBy.code))
       expect(services.identity.createInvite).toHaveBeenCalledWith(expect.objectContaining({ code: signedBy.code, signedInvite: record }))
     })
 
