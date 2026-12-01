@@ -43,7 +43,7 @@ import { toIvrWav } from './audio'
 import { EspeakNgEngine, type SpeechEngine } from './espeak'
 import { ESPEAK_NG_VOICES, espeakVoiceFor } from './voices'
 
-export { GENERATED_SPEECH_LOCALES, SPEECH_FALLBACK_LANGUAGE, speechLanguageFor } from './voices'
+export { GENERATED_SPEECH_LOCALES, speechLanguageFor } from './voices'
 export type { SpeechEngine } from './espeak'
 
 const logger = createLogger('ivr-speech')

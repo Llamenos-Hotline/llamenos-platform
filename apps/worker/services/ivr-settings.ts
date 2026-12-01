@@ -11,7 +11,6 @@ import type { IvrLanguageSettings } from '@protocol/schemas/settings'
 import { IVR_LANGUAGES, IVR_MENU_MAX_LANGUAGES, LANGUAGE_CODES } from '@shared/languages'
 import type { IvrVoiceCatalog } from '../telephony/ivr-menu'
 import { getIvrVoiceCatalogForProvider } from '../telephony/ivr-voice-catalogs'
-import { speechLanguageFor } from './ivr-speech/voices'
 import { ServiceError } from './service-error'
 import { SINGLETON_ID, getSettings } from './system-settings-row'
 import type { HubSettingsService } from './hub-settings'
@@ -30,14 +29,14 @@ export type IvrCatalogResolution =
 
 /**
  * On a self-hosted PBX every prompt nobody uploaded is generated speech
- * (IvrSpeechService), so a language with no offline voice is not just absent
- * from the menu: its callers are spoken to in another language. Say which, and
- * how to fix it, where the operator hits the limit.
+ * (IvrSpeechService), so a language with no offline voice cannot be offered at
+ * all: the PBX's catalog is exactly the locales generated speech speaks, and an
+ * upload cannot add to it. Say what its callers get instead, where the
+ * operator hits the limit.
  */
-function generatedSpeechGap(provider: string, unspeakable: string[]): string {
+function generatedSpeechGap(provider: string): string {
   if (provider !== 'asterisk' && provider !== 'freeswitch') return ''
-  const heard = unspeakable.map((code) => `${code} → ${speechLanguageFor(code)}`).join(', ')
-  return `. No offline voice exists for them: callers in these languages hear prompts in another language (${heard}) unless you upload recordings in their language.`
+  return `. No offline voice exists for them, so callers who would have been served in these languages are served in the hub's first speakable language instead.`
 }
 
 const VALID_PROMPT_TYPES = [
@@ -189,7 +188,7 @@ export class IvrSettingsService {
         throw new ServiceError(
           400,
           `The active telephony provider (${resolution.catalog.provider}) cannot speak: ${unspeakable.join(', ')}` +
-            generatedSpeechGap(resolution.catalog.provider, unspeakable),
+            generatedSpeechGap(resolution.catalog.provider),
         )
       }
     }
