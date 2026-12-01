@@ -114,8 +114,10 @@ different legs with different trust roots:
    network** (Kamailio refuses a prefix shorter than `/8`, and the API refuses
    the edge and the PBX): that would make everyone who can reach port 5060 the
    carrier. With the list empty, no carrier is accepted and the trunk takes no
-   call. A registration trunk is identified by its registration, but its calls
-   still arrive from the carrier, so list the carrier's addresses for it too.
+   call. A registration trunk is identified the same way — by that header, on a
+   call from a listed address, and by nothing else — so list the carrier's
+   addresses for it too. A carrier whose inbound signalling comes from addresses
+   you cannot list is not supported.
 5. Open the **RTP range** too: UDP 10000–10199 (`RTP_MIN_PORT`/`RTP_MAX_PORT`).
    Signalling reaches the PBX through Kamailio, but **media does not** —
    Kamailio is a signalling proxy with no media relay, so RTP runs directly
