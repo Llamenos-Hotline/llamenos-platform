@@ -4838,6 +4838,19 @@
     "pending": {
       "title": "관리자가 접근 권한을 확인하기를 기다리는 중",
       "body": "{{hub}}에 참여했습니다. 관리자의 기기가 접근 권한을 확인할 것입니다. 그때까지는 이 허브에서 아무것도 보거나 할 수 없습니다."
+    },
+    "pendingMembers": {
+      "title": "Pending members",
+      "description": "These people redeemed an invite. Your device signs in what their inviter signed for; anything stronger waits here for you.",
+      "needsApproval": "Needs your approval: the roles go beyond what is signed in automatically",
+      "unverified": "No valid inviter signature, so they cannot be signed in",
+      "roles": "Roles: {{roles}}",
+      "invitedBy": "Invited by {{inviter}}",
+      "approve": "Approve",
+      "reject": "Reject",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "failed": "Couldn't complete this. Try again."
     }
   },
   "_same_as_en": [

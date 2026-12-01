@@ -4836,6 +4836,19 @@
     "pending": {
       "title": "در انتظار تأیید دسترسی شما توسط یک مدیر",
       "body": "شما به {{hub}} پیوستید. دستگاه یک مدیر دسترسی شما را تأیید خواهد کرد؛ تا آن زمان نمی‌توانید در این مرکز چیزی ببینید یا کاری انجام دهید."
+    },
+    "pendingMembers": {
+      "title": "Pending members",
+      "description": "These people redeemed an invite. Your device signs in what their inviter signed for; anything stronger waits here for you.",
+      "needsApproval": "Needs your approval: the roles go beyond what is signed in automatically",
+      "unverified": "No valid inviter signature, so they cannot be signed in",
+      "roles": "Roles: {{roles}}",
+      "invitedBy": "Invited by {{inviter}}",
+      "approve": "Approve",
+      "reject": "Reject",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "failed": "Couldn't complete this. Try again."
     }
   },
   "_same_as_en": [

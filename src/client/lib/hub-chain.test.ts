@@ -23,6 +23,10 @@ const mocks = vi.hoisted(() => ({
   appended: [] as unknown[],
   appendFails: [] as unknown[],
   bundles: [] as { bundle: string; permissions: string[] }[],
+  invitesCreated: [] as unknown[],
+  templateRoles: [] as string[],
+  /** The crate's verdict per invite record, by `sig`: a record verifies unless listed. */
+  refusedInvites: new Set<string>(),
 }))
 
 vi.mock('./api', () => ({
@@ -30,9 +34,9 @@ vi.mock('./api', () => ({
     if (mocks.fetchFails) throw new Error('network down')
     return mocks.pages.shift() ?? { links: [], head: null, hasMore: false }
   }),
-  getSigchain: vi.fn(async () => {
+  getSigchain: vi.fn(async (user: string) => {
     if (mocks.sigchainFails) throw mocks.sigchainFails
-    return { links: [{ seqNo: 1 }] }
+    return { links: [{ seqNo: 1, signerPubkey: user }] }
   }),
   appendHubChainLink: vi.fn(async (_hub: string, link: unknown) => {
     const failure = mocks.appendFails.shift()
@@ -44,7 +48,8 @@ vi.mock('./api', () => ({
   getHubFounding: vi.fn(),
   getHubBundles: vi.fn(async () => ({ bundles: mocks.bundles })),
   getPendingHubChainPage: vi.fn(),
-  createInvite: vi.fn(),
+  createInvite: vi.fn(async (body: unknown) => { mocks.invitesCreated.push(body); return { invite: { code: (body as { code: string }).code } } }),
+  getInviteDefaultRoles: vi.fn(async () => ({ roleIds: mocks.templateRoles })),
   getActiveHub: vi.fn(),
 }))
 vi.mock('./platform', async importOriginal => ({
@@ -53,10 +58,20 @@ vi.mock('./platform', async importOriginal => ({
   setHubChainAnchor: vi.fn(async (hub: string, head: { seq: number; hash: string }) => { mocks.anchors.set(hub, head) }),
   hubChainCall: vi.fn(async (op: string, req: unknown) => {
     if (op === 'usersNamed') return { users: mocks.signers }
+    if (op === 'verifyInvite') {
+      const { invite } = req as { invite: { sig: string; inviter: string; bundles: string[] } }
+      if (mocks.refusedInvites.has(invite.sig)) throw new Error('invite_bad_signature: signature by inviterDevice does not verify')
+      return { hub: 'x', inviter: invite.inviter, inviteCodeHash: H(7), bundles: invite.bundles, anchor: { seq: 1, hash: H(1) } }
+    }
     if (op === 'verifySigchain') return { userPubkey: SIGNER, activeDevicePubkeys: [SIGNER], headSeq: 1, headHash: 'e'.repeat(64) }
     return mocks.verify(req)
   }),
   // The crate builds and signs: the stand-in only echoes the intent and the head it makes.
+  // The crate hashes the code and builds the record; the stand-in echoes the intent it was handed.
+  hubInviteSign: vi.fn(async (intent: { hub: string; code: string; bundles: string[]; anchor: unknown; inviter: string; inviterUserHead: unknown }) => ({
+    hub: intent.hub, inviteCodeHash: H(7), bundles: intent.bundles, anchor: intent.anchor, inviter: intent.inviter,
+    inviterUserHead: intent.inviterUserHead, inviterDevice: SIGNER, sig: 's'.repeat(128),
+  })),
   hubChainSign: vi.fn(async (req: { prev: { seq: number }; intent: unknown }) => ({
     link: { seq: req.prev.seq + 1, intent: req.intent },
     head: { seq: req.prev.seq + 1, hash: (req.prev.seq + 1).toString(16).padStart(64, '0') },
@@ -65,7 +80,7 @@ vi.mock('./platform', async importOriginal => ({
 }))
 vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
 
-const { assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined } = await import('./hub-chain')
+const { assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
 
 const H = (n: number) => n.toString(16).padStart(64, '0')
@@ -87,6 +102,9 @@ beforeEach(() => {
   mocks.appended = []
   mocks.appendFails = []
   mocks.bundles = []
+  mocks.invitesCreated = []
+  mocks.templateRoles = []
+  mocks.refusedInvites = new Set()
 })
 
 describe('loadHubChain', () => {
@@ -374,3 +392,70 @@ describe('role writes are signed links built from intent (#3133)', () => {
   })
 })
 
+
+describe('invites are signed by the inviter (#3142)', () => {
+  const chainWith = (hub: string, defined: string[]) => {
+    const page = { links: [link(hub, 1)], head: null, hasMore: false }
+    mocks.pages = [page, page, page, page]
+    mocks.verify.mockImplementation(() => ({
+      ...verified(hub, 4),
+      state: {
+        bootstrap: 0,
+        founder: SIGNER,
+        bundles: defined.map(b => ({ bundle: b, permissions: [], permsHash: H(1) })),
+        members: [{ user: SIGNER, bundles: ['role-hub-admin'], permissions: ['hubs:manage-members', 'invites:create'] }],
+      },
+    }))
+  }
+
+  it('signs the chosen roles at the verified head, with the code it chose, and sends the signature with the invite', async () => {
+    const hub = newHub()
+    chainWith(hub, ['role-volunteer'])
+    const invite = await createAnchoredInvite(SIGNER, { name: 'n', phone: '', roleIds: ['role-volunteer'], hubId: hub })
+    const body = mocks.invitesCreated[0] as { code: string; roleIds: string[]; anchor: { hub: string; seq: number; hash: string }; inviterSignature: Record<string, unknown> }
+    expect(invite.code).toBe(body.code)
+    expect(body.code).toMatch(/^[0-9a-f-]{36}$/)
+    expect(body.roleIds).toEqual(['role-volunteer'])
+    expect(body.anchor).toEqual({ hub, seq: 4, hash: H(4) })
+    expect(body.inviterSignature).toEqual({ inviterDevice: SIGNER, inviterUserHead: { seq: 1, hash: 'e'.repeat(64) }, sig: 's'.repeat(128) })
+  })
+
+  it('signs the hub template\'s default role when none is chosen, never an empty set', async () => {
+    const hub = newHub()
+    chainWith(hub, ['role-volunteer'])
+    mocks.templateRoles = ['role-volunteer']
+    await createAnchoredInvite(SIGNER, { name: 'n', phone: '', hubId: hub })
+    expect((mocks.invitesCreated[0] as { roleIds: string[] }).roleIds).toEqual(['role-volunteer'])
+  })
+
+  it('refuses to mint an invite naming no role at all', async () => {
+    const hub = newHub()
+    chainWith(hub, [])
+    await expect(createAnchoredInvite(SIGNER, { name: 'n', phone: '', hubId: hub })).rejects.toThrow(/Choose a role/)
+    expect(mocks.invitesCreated).toEqual([])
+  })
+
+  describe('verifyInviteRecords', () => {
+    const record = (inviter: string, sig: string) => ({ hub: 'h', inviteCodeHash: H(7), bundles: ['role-volunteer'], anchor: { seq: 1, hash: H(1) }, inviter, inviterUserHead: { seq: 1, hash: H(1) }, inviterDevice: inviter, sig })
+
+    it('asks the crate about each record, with the inviter\'s own user chain and this device\'s anchor, and reports each verdict in place', async () => {
+      const hub = newHub()
+      mocks.anchors.set(hub, { seq: 1, hash: H(1) })
+      mocks.pages = [{ links: [link(hub, 1)], head: null, hasMore: false }]
+      mocks.signers = [SIGNER]
+      mocks.refusedInvites = new Set(['bad'])
+      const verdicts = await verifyInviteRecords(hub, [record('c'.repeat(64), 'good'), record('c'.repeat(64), 'bad')])
+      expect(verdicts.map(v => v !== null)).toEqual([true, false])
+      const { getSigchain } = await import('./api')
+      // The chain's signers are fetched by the crate's own naming; the inviter, who signed no link, is fetched on top.
+      expect(vi.mocked(getSigchain).mock.calls.map(c => c[0])).toContain('c'.repeat(64))
+    })
+
+    it('rejects, not "refuses", when a user chain could not be fetched: that is not a verdict on the record', async () => {
+      const hub = newHub()
+      mocks.pages = [{ links: [link(hub, 1)], head: null, hasMore: false }]
+      mocks.sigchainFails = new Error('503')
+      await expect(verifyInviteRecords(hub, [record('c'.repeat(64), 'good')])).rejects.toThrow('503')
+    })
+  })
+})

@@ -4836,6 +4836,19 @@
     "pending": {
       "title": "Li benda pejirandina gihîştina te ji aliyê rêveberekî ve",
       "body": "Tu beşdarî {{hub}} bûyî. Amûra rêveberekî dê gihîştina te bipejirîne; heta wê demê tu nikarî di vê navendê de tiştekî bibînî an bikî."
+    },
+    "pendingMembers": {
+      "title": "Pending members",
+      "description": "These people redeemed an invite. Your device signs in what their inviter signed for; anything stronger waits here for you.",
+      "needsApproval": "Needs your approval: the roles go beyond what is signed in automatically",
+      "unverified": "No valid inviter signature, so they cannot be signed in",
+      "roles": "Roles: {{roles}}",
+      "invitedBy": "Invited by {{inviter}}",
+      "approve": "Approve",
+      "reject": "Reject",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "failed": "Couldn't complete this. Try again."
     }
   },
   "_same_as_en": [

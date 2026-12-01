@@ -4838,6 +4838,19 @@
     "pending": {
       "title": "正在等待管理员确认您的访问权限",
       "body": "您已加入 {{hub}}。管理员的设备将确认您的访问权限；在此之前，您无法在此中心查看或执行任何操作。"
+    },
+    "pendingMembers": {
+      "title": "Pending members",
+      "description": "These people redeemed an invite. Your device signs in what their inviter signed for; anything stronger waits here for you.",
+      "needsApproval": "Needs your approval: the roles go beyond what is signed in automatically",
+      "unverified": "No valid inviter signature, so they cannot be signed in",
+      "roles": "Roles: {{roles}}",
+      "invitedBy": "Invited by {{inviter}}",
+      "approve": "Approve",
+      "reject": "Reject",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "failed": "Couldn't complete this. Try again."
     }
   },
   "_same_as_en": [
