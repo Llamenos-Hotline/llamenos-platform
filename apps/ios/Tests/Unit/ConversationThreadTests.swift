@@ -79,8 +79,8 @@ struct ConversationThreadTests {
         let json: [String: Any] = [
             "record": [
                 "thread": "c1", "gen": 2, "format": 2, "pk": "00",
-                "signer": signed ? Self.device : NSNull(), "signerUser": signed ? Self.device : NSNull(),
-                "sig": signed ? String(repeating: "0", count: 128) : NSNull(),
+                "signer": signed ? Self.device as Any : NSNull(), "signerUser": signed ? Self.device as Any : NSNull(),
+                "sig": signed ? String(repeating: "0", count: 128) as Any : NSNull(),
             ],
             "sealed": [
                 "tier": 5, "blob": "00",
