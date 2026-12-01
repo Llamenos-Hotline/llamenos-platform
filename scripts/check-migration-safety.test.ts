@@ -35,6 +35,8 @@ import {
   lintContext,
   lintSql,
   parseAnnotations,
+  parseResetAnnotation,
+  RESET_RELEASES_ENABLED,
   builtSchema,
   parseBackupEntry,
   judge,
@@ -1059,5 +1061,286 @@ describe('constrain: a reviewed tightening of a column the previous release stil
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+// ── Reset releases (#3263, the decision in #3068) ───────────────────────────
+
+/**
+ * #3068: no real data until 2027, so a release that changes a data shape resets
+ * the deployment instead of migrating it. A file declares that with a reset
+ * annotation; the gate then stops asking whether the previous release can run
+ * against it, and nothing else. Each check below is shown to fail: the same
+ * file without the annotation, an ordering or history violation the annotation
+ * is held not to excuse, and the sunset switch.
+ */
+describe('reset releases', () => {
+  const RESET = '-- migration-safety: reset because #3068: hub keys move from format 1 to sealed envelopes\n'
+
+  test('the annotation parses, takes no object, and is read from the leading comment block only', () => {
+    expect(parseResetAnnotation(`${RESET}ALTER TABLE t DROP COLUMN c;`)).toEqual({
+      reasons: ['hub keys move from format 1 to sealed envelopes'],
+      problems: [],
+    })
+    // Blank lines and other comments may precede it.
+    expect(parseResetAnnotation(`-- header\n\n${RESET}SELECT 1;`).reasons).toHaveLength(1)
+    // Inside a statement it is not a licence, it is a failure.
+    const inBody = parseResetAnnotation(`SELECT 1;\n--> statement-breakpoint\n${RESET}SELECT 2;`)
+    expect(inBody.reasons).toEqual([])
+    expect(inBody.problems).toEqual([expect.stringContaining('not in the file\'s leading comment block')])
+    // A reason of a word or two, and a repeated declaration, are failures.
+    expect(parseResetAnnotation('-- migration-safety: reset because #3068: ok\nSELECT 1;').problems).toEqual([
+      expect.stringContaining('under 3 words'),
+    ])
+    expect(parseResetAnnotation(`${RESET}${RESET}SELECT 1;`).problems).toEqual([expect.stringContaining('more than once')])
+  })
+
+  test('a reset line is not an object annotation, and a malformed one is still reported', () => {
+    expect(parseAnnotations(`${RESET}SELECT 1`)).toEqual({ annotations: [], malformed: [] })
+    // Not the documented form: no `#3068:`, so it is neither reset nor an allow/constrain.
+    expect(parseAnnotations('-- migration-safety: reset because the schema changes\nSELECT 1').malformed).toHaveLength(1)
+    expect(parseAnnotations('-- migration-safety: reset\nSELECT 1').malformed).toHaveLength(1)
+    expect(parseResetAnnotation('-- migration-safety: reset because the schema changes\nSELECT 1').reasons).toEqual([])
+  })
+
+  test('GATE THE GATE: a DROP TABLE in a reset-annotated file passes --ci, and the same file without the annotation fails', () => {
+    withRepo((root, base) => {
+      addMigration(root, '9999_reset.sql', 'DROP TABLE "notes";')
+      const bare = runCi(root, base)
+      expect(bare.code).toBe(1)
+      expect(bare.out).toContain('9999_reset.sql statement 0: drop table public.notes')
+
+      addMigration(root, '9999_reset.sql', `${RESET}DROP TABLE "notes";`)
+      const reset = runCi(root, base)
+      expect(reset.out).toContain('9999_reset.sql drop table public.notes (statement 0) licensed by reset annotation: because #3068: hub keys move')
+      expect(reset.out).toContain('1 finding(s) licensed by reset annotations')
+      expect(reset.code).toBe(0)
+    })
+  })
+
+  test('it licenses every N-1 compatibility finding of its own file: drops, NOT NULL, constraints, retypes', () => {
+    withRepo((root, base) => {
+      addMigration(
+        root,
+        '9999_reset.sql',
+        RESET +
+          [
+            DROP_TEAM_ID,
+            'ALTER TABLE "active_calls" ALTER COLUMN "hub_id" SET NOT NULL;',
+            'ALTER TABLE "users" ADD CONSTRAINT "users_status_ck" CHECK ("status" <> \'\');',
+            'ALTER TABLE "users" ALTER COLUMN "display_name" SET DATA TYPE uuid USING display_name::uuid;',
+          ].join('\n--> statement-breakpoint\n'),
+      )
+      const r = runCi(root, base)
+      for (const f of ['drop-column column public.users.team_id', 'set-not-null column public.active_calls.hub_id', 'add-constraint-existing', 'alter-column-type column public.users.display_name']) {
+        expect(r.out).toContain(f)
+      }
+      expect(r.code).toBe(0)
+    })
+  })
+
+  test('it covers its own file and no other: a sibling file without the annotation still fails', () => {
+    withRepo((root, base) => {
+      addMigration(root, '9998_reset.sql', `${RESET}DROP TABLE "notes";`)
+      addMigration(root, '9999_plain.sql', DROP_TEAM_ID)
+      const r = runCi(root, base)
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('9999_plain.sql statement 0: drop-column column public.users.team_id')
+      expect(r.out).not.toContain('9998_reset.sql statement 0: drop table')
+    })
+  })
+
+  test('a reset annotation does not excuse a file that sorts before one it descends from', () => {
+    withRepo((root) => {
+      const b = addGenerated(root, '20261030120000', 'parent', 'CREATE TABLE parent_t (x text);')
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'parent lands')
+      const base = git(root, 'rev-parse', 'HEAD')
+      addGenerated(root, '20261030110000', 'child', `${RESET}CREATE TABLE child_t (x text);`, [b])
+      const r = runCi(root, base)
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('sorts before its own parent 20261030120000_snapshot.json')
+    })
+  })
+
+  test('a reset annotation does not excuse a numbered file named to sort among settled ones', () => {
+    withRepo((root, base) => {
+      addMigration(root, '0000_aaa_early.sql', `${RESET}CREATE TABLE early (x text);`)
+      const r = runCi(root, base)
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('sorts before')
+    })
+  })
+
+  test('a reset annotation does not excuse an edited or a deleted settled migration', () => {
+    const settled = '0024_ep03_teams_tags.sql'
+    withRepo((root, base) => {
+      writeFileSync(join(migrationsOf(root), settled), `${RESET}SELECT 1;`)
+      const edited = runCi(root, base)
+      expect(edited.code).toBe(1)
+      expect(edited.out).toContain('is edited here')
+    })
+    withRepo((root, base) => {
+      addMigration(root, '9999_reset.sql', `${RESET}DROP TABLE "notes";`)
+      rmSync(join(migrationsOf(root), settled))
+      const deleted = runCi(root, base)
+      expect(deleted.code).toBe(1)
+      expect(deleted.out).toContain('is deleted here')
+    })
+  })
+
+  test('a reset annotation does not excuse SQL the gate cannot parse or judge', () => {
+    withRepo((root, base) => {
+      for (const [sql, expected] of [
+        ['ALTER TABL users DROP COLUMN team_id;', 'parse-error'],
+        ["DO $$ BEGIN EXECUTE 'DROP TABLE notes'; END $$;", 'dynamic-sql'],
+        ["DO $$ BEGIN PERFORM 1; END $$ LANGUAGE plpython3u;", 'unjudgeable-do'],
+      ]) {
+        addMigration(root, '9999_reset.sql', RESET + sql)
+        const r = runCi(root, base)
+        expect(r.code, sql).toBe(1)
+        expect(r.out, sql).toContain(expected)
+      }
+    })
+  })
+
+  test('it does not weaken allow or constrain: a rejected allow in a reset file is still rejected', () => {
+    withRepo((root, base) => {
+      addMigration(root, '9999_reset.sql', RESET + allow('column public.users.team_id') + DROP_TEAM_ID)
+      const r = runCi(root, base)
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('the annotation for column public.users.team_id is rejected')
+    })
+  })
+
+  test('a misplaced, repeated or malformed reset annotation fails', () => {
+    withRepo((root, base) => {
+      const cases: [string, string][] = [
+        [`SELECT 1;\n--> statement-breakpoint\n${RESET}DROP TABLE "notes";`, "not in the file's leading comment block"],
+        [`${RESET}${RESET}DROP TABLE "notes";`, 'more than once'],
+        ['-- migration-safety: reset because #3068: ok\nDROP TABLE "notes";', 'under 3 words'],
+        ['-- migration-safety: reset because the data shape changes\nDROP TABLE "notes";', 'unreadable annotation'],
+      ]
+      for (const [sql, expected] of cases) {
+        addMigration(root, '9999_reset.sql', sql)
+        const r = runCi(root, base)
+        expect(r.code, sql).toBe(1)
+        expect(r.out, sql).toContain(expected)
+      }
+    })
+  })
+
+  test('the schema contract (part 3) is licensed by a reset file too, and refuses without one', () => {
+    withRepo((root, base) => {
+      const meta = join(migrationsOf(root), 'meta')
+      const latest = JSON.parse(readFileSync(join(meta, newestSnapshotFile(meta)), 'utf-8')) as DrizzleSnapshot & { id: string }
+      // The newest snapshot declares users.team_id as a type the replaced release does not.
+      latest.id = randomUUID()
+      latest.tables['public.users'].columns.team_id.type = 'uuid'
+      writeFileSync(join(meta, '9990_snapshot.json'), JSON.stringify(latest))
+      addMigration(root, '9990_retype.sql', '-- type changed in the drizzle schema only\nSELECT 1;')
+      const bare = runCi(root, base)
+      expect(bare.code).toBe(1)
+      expect(bare.out).toContain('column public.users.team_id changed type text → uuid')
+
+      addMigration(root, '9990_retype.sql', `${RESET}SELECT 1;`)
+      const reset = runCi(root, base)
+      expect(reset.out).toContain('schema contract: column public.users.team_id changed type text → uuid licensed by reset annotation')
+      expect(reset.code).toBe(0)
+    })
+  })
+
+  describe('the sunset switch', () => {
+    const input = (root: string, files: string[], extra: { resetReleasesEnabled?: boolean } = {}) => {
+      const migrations = migrationsOf(root)
+      const all = listMigrationFiles(migrations)
+      const settled = all.filter((f) => !files.includes(f))
+      const shipped = builtSchema(MigrationGraph.load(join(migrations, 'meta')), settled).snapshot
+      return { root, settled, pending: files, live: catalogOf(shipped), preflight: [], ...extra }
+    }
+
+    test('it is on while no deployment holds data that must survive an upgrade, and exported so one reviewed edit ends it', () => {
+      expect(RESET_RELEASES_ENABLED).toBe(true)
+    })
+
+    test('GATE THE GATE: with the switch off, a reset annotation is itself a failure, and licenses nothing', async () => {
+      const { root } = scratchRepo()
+      try {
+        addMigration(root, '9990_reset.sql', `${RESET}DROP TABLE "notes";`)
+        const on = await judge(input(root, ['9990_reset.sql']))
+        expect(on.violations).toEqual([])
+        expect(on.resetFiles).toEqual([{ file: '9990_reset.sql', reason: 'hub keys move from format 1 to sealed envelopes' }])
+
+        const off = await judge(input(root, ['9990_reset.sql'], { resetReleasesEnabled: false }))
+        expect(off.resetFiles).toEqual([])
+        expect(off.violations.map((v) => v.message)).toEqual([
+          expect.stringContaining('carries a reset annotation, but reset releases are switched off'),
+          expect.stringContaining('9990_reset.sql statement 0: drop table public.notes'),
+        ])
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    })
+  })
+
+  describe('--target: a reset release over a database that holds rows', () => {
+    const inputOver = (root: string, holdsRows: string | undefined, acknowledged: boolean) => {
+      addMigration(root, '9990_reset.sql', `${RESET}DROP TABLE "notes";`)
+      const migrations = migrationsOf(root)
+      const settled = listMigrationFiles(migrations).filter((f) => f !== '9990_reset.sql')
+      const shipped = builtSchema(MigrationGraph.load(join(migrations, 'meta')), settled).snapshot
+      return { root, settled, pending: ['9990_reset.sql'], live: catalogOf(shipped), preflight: [], resetDeploy: { holdsRows, acknowledged } }
+    }
+
+    test('is refused unacknowledged, names the release, and is acknowledged only by the explicit flag', async () => {
+      const { root } = scratchRepo()
+      try {
+        const refused = await judge(inputOver(root, 'public.users', false))
+        expect(refused.resetRequired).toBe(false)
+        expect(refused.violations.map((v) => v.message)).toEqual([
+          expect.stringMatching(/9990_reset\.sql declares a RESET RELEASE \(#3068\).*public\.users is not empty.*--reset-release/),
+        ])
+
+        const acknowledged = await judge(inputOver(root, 'public.users', true))
+        expect(acknowledged.violations).toEqual([])
+        expect(acknowledged.resetRequired).toBe(true)
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    })
+
+    test('a database with no application rows has nothing to lose: it migrates as usual, no acknowledgement needed', async () => {
+      const { root } = scratchRepo()
+      try {
+        const r = await judge(inputOver(root, undefined, false))
+        expect(r.violations).toEqual([])
+        expect(r.resetRequired).toBe(false)
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    })
+
+    test('an ordinary pending migration is never refused for holding rows', async () => {
+      const { root } = scratchRepo()
+      try {
+        addMigration(root, '9990_plain.sql', 'CREATE TABLE plain_addition (x text);')
+        const migrations = migrationsOf(root)
+        const settled = listMigrationFiles(migrations).filter((f) => f !== '9990_plain.sql')
+        const shipped = builtSchema(MigrationGraph.load(join(migrations, 'meta')), settled).snapshot
+        const r = await judge({
+          root, settled, pending: ['9990_plain.sql'], live: catalogOf(shipped), preflight: [],
+          resetDeploy: { holdsRows: 'public.users', acknowledged: false },
+        })
+        expect(r.violations).toEqual([])
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    })
+  })
+
+  test('--reset-release belongs to --target: --ci rejects it', () => {
+    const r = Bun.spawnSync([process.execPath, join(ROOT, 'scripts', 'check-migration-safety.ts'), '--ci', '--reset-release'], { stderr: 'pipe' })
+    expect(r.exitCode).toBe(2)
+    expect(r.stderr.toString()).toContain('belongs to --target')
   })
 })

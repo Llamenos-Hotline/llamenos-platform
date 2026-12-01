@@ -105,7 +105,7 @@ function backupEntry(at: Date): string {
   return `postgres|${s}|llamenos-postgres-${s}.dump.age|4096|${'0'.repeat(64)}|manual`
 }
 
-function gate(name: string, opts: { root?: string; backup?: string | null } = {}): Run {
+function gate(name: string, opts: { root?: string; backup?: string | null; resetRelease?: boolean } = {}): Run {
   // A backup "just taken": a second ahead, so the manifest's second-resolution
   // stamp never falls before an applied_at from the same second.
   const backup = opts.backup === undefined ? backupEntry(new Date(Date.now() + 1000)) : opts.backup
@@ -116,6 +116,7 @@ function gate(name: string, opts: { root?: string; backup?: string | null } = {}
       '--root',
       opts.root ?? REPO_ROOT,
       ...(backup === null ? [] : ['--backup', backup]),
+      ...(opts.resetRelease ? ['--reset-release'] : []),
     ],
     { DATABASE_URL: databaseUrlFor(name) },
   )
@@ -343,5 +344,105 @@ describe('migration safety gate --target', () => {
     const r = gate(db)
     expect(r.status).toBe(1)
     expect(r.output).toContain('0024_ep03_teams_tags.sql was applied with checksum tampered')
+  })
+
+  describe('a reset release (#3263, per #3068)', () => {
+    const RESET = '-- migration-safety: reset because #3068: team ids move to a sealed format\n'
+    const RESET_FILE = `${CONTRACT}_reset_team_id.sql`
+
+    /** Every application table emptied: what a deployment holds before anyone has used it. */
+    async function emptyApplicationTables(db: string): Promise<void> {
+      await withDb(db, async (sql) => {
+        const tables = await sql<{ name: string }[]>`
+          SELECT quote_ident(schemaname) || '.' || quote_ident(tablename) AS name
+            FROM pg_tables WHERE schemaname = 'public' AND tablename <> ${LEDGER}`
+        await sql.unsafe(`TRUNCATE ${tables.map((t) => t.name).join(', ')} CASCADE`)
+      })
+    }
+
+    it('GATE THE GATE: refuses a pending reset release over a database that holds rows, without the acknowledgement', async () => {
+      const db = await createDatabase(template)
+      await emptyApplicationTables(db)
+      await withDb(db, (sql) => sql`INSERT INTO active_calls (call_id, hub_id) VALUES ('live-call', NULL)`)
+      const root = scratchRoot()
+      addMigration(root, RESET_FILE, RESET + DROP_TEAM_ID)
+
+      const refused = gate(db, { root })
+      expect(refused.status).toBe(1)
+      expect(refused.output).toContain(`${RESET_FILE} declares a RESET RELEASE (#3068)`)
+      expect(refused.output).toContain('public.active_calls is not empty')
+      expect(refused.output).toContain('--reset-release')
+      expect(refused.output).not.toContain('reset-release: pending')
+
+      // The same file, acknowledged: the gate passes and tells the deploy to reset.
+      const acknowledged = gate(db, { root, resetRelease: true })
+      expect(acknowledged.output).toContain(`${RESET_FILE} drop-column column public.users.team_id (statement 0) licensed by reset annotation`)
+      expect(acknowledged.output).toContain(`reset-release: pending (${RESET_FILE})`)
+      expect(acknowledged.status).toBe(0)
+
+      // The gate only reads: the row is still there.
+      const kept = await withDb(db, (sql) => sql`SELECT 1 FROM active_calls WHERE call_id = 'live-call'`)
+      expect(kept).toHaveLength(1)
+    })
+
+    it('the acknowledgement does not waive the mandatory backup', async () => {
+      const db = await createDatabase(template)
+      const root = scratchRoot()
+      addMigration(root, RESET_FILE, RESET + DROP_TEAM_ID)
+      const r = gate(db, { root, backup: null, resetRelease: true })
+      expect(r.status).toBe(1)
+      expect(r.output).toContain('pre-upgrade backup: no --backup was given')
+    })
+
+    it('a database holding no application rows has nothing to reset: the release migrates as usual', async () => {
+      const db = await createDatabase(template)
+      await emptyApplicationTables(db)
+      const root = scratchRoot()
+      addMigration(root, RESET_FILE, RESET + DROP_TEAM_ID)
+      const r = gate(db, { root })
+      expect(r.output).toContain('licensed by reset annotation')
+      expect(r.output).not.toContain('reset-release: pending')
+      expect(r.status).toBe(0)
+
+      // Acknowledged on a database with nothing to lose: said so, nothing is reset.
+      const acked = gate(db, { root, resetRelease: true })
+      expect(acked.output).toContain('holds no application rows')
+      expect(acked.output).not.toContain('reset-release: pending')
+      expect(acked.status).toBe(0)
+    })
+
+    it('the acknowledgement alone resets nothing: no pending reset release, no reset', async () => {
+      const db = await createDatabase(template)
+      const root = scratchRoot()
+      addMigration(root, '9999_safe.sql', 'CREATE TABLE safe_addition (id text);')
+      const r = gate(db, { root, resetRelease: true })
+      expect(r.output).toContain('no pending migration declares a reset release')
+      expect(r.output).not.toContain('reset-release: pending')
+      expect(r.status).toBe(0)
+    })
+
+    it('an ordinary pending migration over a database that holds rows is not a reset release', async () => {
+      const db = await createDatabase(template)
+      await withDb(db, (sql) => sql`INSERT INTO active_calls (call_id, hub_id) VALUES ('live-call', NULL)`)
+      const root = scratchRoot()
+      addMigration(root, '9999_safe.sql', 'CREATE TABLE safe_addition (id text);')
+      expect(gate(db, { root }).status).toBe(0)
+    })
+
+    it('after the drop and recreate the deploy performs, the migrations apply from empty and the gate sees a fresh database', async () => {
+      const db = await createDatabase(template)
+      const root = scratchRoot()
+      addMigration(root, RESET_FILE, RESET + DROP_TEAM_ID)
+      // Exactly what migration-gate.yml runs between the gate and the migrate.
+      await withDb(db, (sql) => sql.unsafe('DROP SCHEMA public CASCADE; CREATE SCHEMA public;'))
+      expect(gate(db, { root, backup: null }).output).toContain('fresh database')
+      migrate(db, path.join(root, 'drizzle', 'migrations'))
+      const gone = await withDb(
+        db,
+        (sql) => sql`SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'team_id'`,
+      )
+      expect(gone).toHaveLength(0)
+      expect(gate(db, { root, backup: null }).output).toContain('nothing pending')
+    })
   })
 })
