@@ -23,6 +23,7 @@ services:
       # put it on one.
       - ./config/kamailio.cfg:/etc/kamailio/kamailio.cfg:ro
       - ./config/dispatcher.list:/etc/kamailio/dispatcher.list:ro
+      - ./config/carrier-addresses.list:/etc/kamailio/carrier-addresses.list:ro
       - ./config/tls.cfg:/etc/kamailio/tls.cfg:ro
 {% if kamailio_tls_enabled | default(true) | bool %}
       # The TLS material tls.cfg names. WITHOUT this mount the certificate is

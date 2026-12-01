@@ -206,7 +206,9 @@ export type ProbeTransport = 'udp' | 'tcp' | 'tls'
  * listener that is not bound fails the connect (or times the UDP wait out);
  * one that is bound but not SERVING never answers — both are the failure
  * modes of "the container is up but the edge is not" that #1688 is about.
- * Kamailio answers OPTIONS itself (route[REQINIT]), so a 200 proves the
+ * Kamailio answers OPTIONS itself (route[REQINIT]): a 200 on the client
+ * listener (TLS), and on UDP/TCP 5060 — where a source that is neither the PBX
+ * nor a carrier is refused (route[CARRIER]) — its own 403. Either proves the
  * listener and the request path without needing a provisioned credential.
  */
 export async function probeOptions(opts: {

@@ -71,17 +71,26 @@ export const asteriskProvider: ProviderCapabilityImpl = {
    * trunk already there. sorcery.conf backs these objects with astdb on a
    * volume, so the trunk survives an Asterisk restart. The carrier issues any
    * credentials; they go to the PBX and nowhere else.
+   *
+   * Carrier traffic is identified as the trunk by the `X-Llamenos-Trunk`
+   * header, never by source address. (pjsip.conf's `username` identifier can
+   * still select the trunk endpoint by From user — #3249, open.) Kamailio is the only way to this PBX's SIP listeners, so every
+   * request reaches it from Kamailio's address and the address says nothing.
+   * Kamailio strips that header from everything it receives and writes it back
+   * only on a request from a source it has authenticated as the carrier — which
+   * is why `inboundMatch`, the carrier's addresses, is the EDGE's allowlist
+   * (SIP_CARRIER_SOURCES / kamailio_carrier_sources) and reaches no object here.
    */
   async createSipTrunk(
     credentials: Record<string, unknown>,
     request: SipTrunkRequest,
   ): Promise<SipTrunkConfig> {
-    const trunk = parseTrunkRequest(request)
     const ariUrl = String(credentials.ariUrl ?? '')
     const ssrfError = validateExternalUrl(ariUrl, 'Asterisk ARI URL')
     if (ssrfError) {
       throw new ProviderApiError(ssrfError, 400, 'SSRF validation failed')
     }
+    const trunk = parseTrunkRequest(request, new URL(ariUrl).hostname)
     const ari = ariConfigClient(ariUrl, String(credentials.ariUsername ?? ''), String(credentials.ariPassword ?? ''))
 
     // Start from nothing: an update keeps every field it does not name, so a
@@ -124,7 +133,7 @@ export const asteriskProvider: ProviderCapabilityImpl = {
     })
     await ari.put('identify', TRUNK, {
       endpoint: TRUNK,
-      match: trunk.inboundMatch.join(','),
+      match_header: TRUNK_MATCH_HEADER,
     })
     if (trunk.auth) {
       await ari.put('registration', TRUNK, {
@@ -150,6 +159,14 @@ export const asteriskProvider: ProviderCapabilityImpl = {
  * [from-trunk]. In creation order — each object refers only to earlier ones.
  */
 const TRUNK = 'trunk'
+/**
+ * What identifies the trunk's calls: the header Kamailio stamps on a request
+ * from the carrier, with the trunk's id as its value. deploy/docker/kamailio
+ * and the Ansible kamailio role write it; pjsip.conf's
+ * `endpoint_identifier_order` lets it identify an endpoint.
+ */
+export const TRUNK_HEADER = 'X-Llamenos-Trunk'
+const TRUNK_MATCH_HEADER = `${TRUNK_HEADER}: ${TRUNK}`
 const TRUNK_AUTH = 'trunk-auth'
 /** Never presented: see the endpoint's `callerid` in createSipTrunk */
 const TRUNK_CALLERID_NAME = 'Carrier trunk'
@@ -162,20 +179,51 @@ const TRUNK_OBJECTS = [
 ] as const
 type TrunkObjectType = (typeof TRUNK_OBJECTS)[number][0]
 
-// A host[:port] (hostname or IPv4); a match entry may also be an IPv4 CIDR.
+// A host[:port] (hostname or IPv4); an inbound address may also be an IPv4 CIDR.
 const HOST_RE = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::\d{1,5})?$/
 const MATCH_RE = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?:\/\d{1,2})?$/
 // The user part of a SIP URI, restricted to what carriers actually issue.
 const SIP_USER_RE = /^[A-Za-z0-9._~+-]{1,64}$/
+/** Names of the SIP edge and the PBX on the compose network — never a carrier */
+const INTERNAL_SIP_HOSTS = new Set(['kamailio', 'asterisk', 'localhost'])
+/** Shorter than this is "every address", not a carrier's network */
+const MIN_INBOUND_PREFIX = 8
 
 interface TrunkSpec {
   domain: string
   host: string
-  inboundMatch: string[]
   auth?: { username: string; password: string }
 }
 
-function parseTrunkRequest(request: SipTrunkRequest): TrunkSpec {
+/**
+ * `inboundMatch` lists the CARRIER's source addresses. It is what the SIP edge
+ * must be configured to accept (it is where the carrier is authenticated), and
+ * it is refused when it names something that is not a carrier: the edge or the
+ * PBX, a loopback or unspecified address, or a network wide enough to be anyone.
+ * Naming the edge — the old way to make a trunk work behind it — would make
+ * every request the edge relays the carrier's.
+ */
+function validateInboundMatch(inboundMatch: string[], pbxHost: string): void {
+  const invalid = (reason: string) => new ProviderApiError(reason, 400, 'Invalid SIP trunk')
+  const entries = inboundMatch.map((m) => m.trim())
+  if (!entries.every((m) => MATCH_RE.test(m))) {
+    throw invalid('Inbound addresses must be hostnames, IPv4 addresses or IPv4 CIDRs')
+  }
+  for (const entry of entries) {
+    const [address, prefix] = entry.split('/')
+    const lower = address.toLowerCase()
+    if (INTERNAL_SIP_HOSTS.has(lower) || lower === pbxHost.toLowerCase() || /^(0|127)\./.test(address)) {
+      throw invalid(
+        `Inbound address ${entry} is the SIP edge, the PBX or this host, not the carrier. List the carrier's own source addresses`,
+      )
+    }
+    if (prefix !== undefined && Number(prefix) < MIN_INBOUND_PREFIX) {
+      throw invalid(`Inbound network ${entry} is too wide to be a carrier: use a prefix of /${MIN_INBOUND_PREFIX} or longer`)
+    }
+  }
+}
+
+function parseTrunkRequest(request: SipTrunkRequest, pbxHost: string): TrunkSpec {
   const invalid = (reason: string) => new ProviderApiError(reason, 400, 'Invalid SIP trunk')
   const domain = request.domain.trim()
   if (!HOST_RE.test(domain)) throw invalid('Carrier SIP host must be a hostname or IPv4 address, optionally with :port')
@@ -187,15 +235,14 @@ function parseTrunkRequest(request: SipTrunkRequest): TrunkSpec {
   }
   if (username && !SIP_USER_RE.test(username)) throw invalid('Carrier username contains characters a SIP URI cannot carry')
 
-  const inboundMatch = request.inboundMatch?.map((m) => m.trim()) ?? [host]
-  if (inboundMatch.length === 0 || !inboundMatch.every((m) => MATCH_RE.test(m))) {
-    throw invalid('Inbound addresses must be hostnames, IPv4 addresses or IPv4 CIDRs')
+  if (request.inboundMatch !== undefined) {
+    if (request.inboundMatch.length === 0) throw invalid('Inbound addresses must be hostnames, IPv4 addresses or IPv4 CIDRs')
+    validateInboundMatch(request.inboundMatch, pbxHost)
   }
 
   return {
     domain,
     host,
-    inboundMatch,
     auth: username && password ? { username, password } : undefined,
   }
 }

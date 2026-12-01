@@ -312,6 +312,17 @@ kamailio_enabled: false
 # and be on the certificate. Defaults to kamailio_sip_domain on kamailio_tls_port;
 # the role refuses a wildcard (#3013).
 # kamailio_edge_advertise_host: "sip.hotline.example.org"
+# The CARRIER's source addresses: IPv4 addresses or IPv4 CIDRs (prefix /8 or
+# longer). The edge authenticates the carrier — an initial request on UDP/TCP
+# 5060 is relayed to the PBX only from the PBX or from one of these, and a
+# request from one of these is stamped `X-Llamenos-Trunk`, which is how the PBX
+# identifies the SIP trunk (it only ever sees the edge's own address). List the
+# same addresses as `inboundMatch` when you create the trunk. Never the edge,
+# the PBX or a wide network; empty (the default) accepts no carrier, so the trunk
+# takes no call. A registration trunk's calls arrive from the carrier too.
+# kamailio_carrier_sources:
+#   - "203.0.113.10"
+#   - "198.51.100.0/24"
 
 # Where the app container sees the SIP edge's trust anchor. The HOST path is
 # kamailio_tls_dir (roles/kamailio); the mount is in both app compose templates.

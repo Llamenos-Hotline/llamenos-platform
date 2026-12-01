@@ -22,12 +22,22 @@ traffic to Kamailio, which dispatches it to Asterisk; no E2E client can connect
 directly to a host-published Asterisk SIP port.
 
 Because Kamailio relays the call, Asterisk sees it from Kamailio's address and
-never from the carrier's. The IP-authenticated trunk is therefore provisioned
-with `inboundMatch: ['kamailio']` — the edge, as the PBX sees the carrier. With
-the default (the carrier's own host) Asterisk answers the relayed INVITE with
-`No matching endpoint found`, and the call reaches neither the bridge nor the
-app. The registration trunk is identified by the registered contact's user
-instead, so it needs no `inboundMatch`.
+never from the carrier's — so the PBX cannot tell the carrier from anyone else by
+source address, and nothing in it tries to. **The edge authenticates the
+carrier**: Kamailio accepts an initial request on UDP/TCP 5060 only from the PBX
+or from an address in `SIP_CARRIER_SOURCES` (here the simulated carrier,
+`docker-compose.carrier.yml`), refuses everything else with `403` before it is
+relayed, strips any `X-Llamenos-Trunk` header a request arrives with, and stamps
+`X-Llamenos-Trunk: trunk` on a request from a carrier address. Asterisk
+identifies relayed carrier traffic as the trunk by that header
+(`endpoint_identifier_order = username,header`), never by address. (Username
+identification can still select the `trunk` endpoint by From user — #3249.) The IP-authenticated trunk is therefore
+provisioned with `inboundMatch: [<the carrier's own address>]` — the list the
+edge is configured to accept — and **never** with the edge in it: that would make
+everything the edge relays, which is everything that can reach its published
+port, the carrier. The registration trunk is identified by the registered
+contact's `line` parameter instead, but its calls still arrive from the
+carrier's address, so the carrier must be in the edge's allowlist too.
 
 1. **Answered call** — provisions a hub, the Asterisk provider, a volunteer and
    the trunk through the API; the carrier dials the hotline over SIP; the worker's IVR and
@@ -74,6 +84,23 @@ instead, so it needs no `inboundMatch`.
    the hub's first speakable language: the caller hears the Spanish greeting and
    hold message.
 
+10. **A stranger is not the carrier** — an INVITE on UDP 5060 from this host (neither
+   the PBX nor a carrier address), plain and with a forged `X-Llamenos-Trunk`
+   header, gets `403` from the edge; the PBX's own SIP trace never shows it and it
+   becomes no channel.
+11. **A stranger gains nothing by claiming to be in a dialog** — the edge refuses only
+   *initial* requests from a stranger (the PBX's own BYE comes back through the edge
+   from the edge's own address, so an in-dialog request cannot be refused). An
+   INVITE carrying a forged To tag and a Route naming the edge is relayed, without
+   the header, and the PBX has neither trunk nor dialog for it: refused (4xx), no
+   channel.
+12. **A client's trunk header does not survive the edge** — an INVITE over verified
+   TLS 5061 carrying `X-Llamenos-Trunk: trunk` (both spellings) from a From user no
+   endpoint is named after reaches the PBX *without* the header and is refused as
+   unidentified (401), becoming no channel. This covers the header path only: a
+   From user of `trunk` still reaches the trunk endpoint by username
+   identification (#3249, open).
+
 `audio-match.test.ts` proves the instrument itself: it finds a clip that was
 played through µ-law and rejects one that was not.
 
@@ -85,8 +112,9 @@ played through µ-law and rejects one that was not.
 `kamailio-edge.e2e.ts` (#1688) asserts the SIP edge is **actually up** —
 measured at the socket, never in file text: the Kamailio container is running
 with zero restarts and answers `kamcmd core.version`; a SIP OPTIONS over UDP
-5060, TCP 5060 and TLS 5061 each gets a 200 from Kamailio itself (TLS verified
-against the published trust anchor); and a REGISTER through the TLS listener
+TLS 5061 gets a 200 from Kamailio itself (verified against the published trust
+anchor), and UDP/TCP 5060 — where this host is neither the PBX nor a carrier —
+gets Kamailio's own `403`; and a REGISTER through the TLS listener
 with an ARI-provisioned credential gets 200 while a wrong secret gets 401.
 It replaces a test that asserted the compose file *contained certain strings*
 — an assertion a dead edge satisfies, which is how the edge spent its life

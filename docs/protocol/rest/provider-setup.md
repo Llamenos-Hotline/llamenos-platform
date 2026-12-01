@@ -64,8 +64,22 @@ Response: { "ok": true }
 
 POST /api/provider-setup/create-sip-trunk
 Permission: telephony:manage-providers
-Body: { "provider": string, "domain": string, "hubId"?: string }
+Body: { "provider": string, "domain": string, "username"?: string, "password"?: string, "inboundMatch"?: string[], "hubId"?: string }
 Response: { "sipProvider": string, "sipUsername": string, "credentialsStored": boolean, "trunkSid"?: string, "connectionId"?: string }
+```
+
+For a self-hosted Asterisk, `domain` is the carrier's SIP host and `username` + `password`
+(both or neither) make it a registration trunk. `inboundMatch` lists the **carrier's own
+source addresses** (IPv4, IPv4 CIDR with a prefix of `/8` or longer, or hostnames) and
+is **the SIP edge's allowlist**: the edge (Kamailio) is where the carrier is
+authenticated, so configure it with the same list (`SIP_CARRIER_SOURCES` /
+`kamailio_carrier_sources`). The PBX does not use it — it identifies the trunk by the
+`X-Llamenos-Trunk` header the edge stamps on a request from a listed address, never by
+source address. The server refuses an entry that names the edge or the PBX, a loopback
+or unspecified address, or a network wider than `/8`: listing any of them would make
+everything that reaches the edge the carrier.
+
+```
 
 // Signal Bridge Registration
 POST /api/provider-setup/signal/register

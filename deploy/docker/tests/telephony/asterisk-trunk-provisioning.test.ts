@@ -4,7 +4,7 @@
  * routes real calls; this pins the shape of what reaches the PBX.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asteriskProvider } from '../../../../apps/worker/services/provider-setup/providers/asterisk'
+import { asteriskProvider, TRUNK_HEADER } from '../../../../apps/worker/services/provider-setup/providers/asterisk'
 import { ProviderApiError } from '../../../../apps/worker/services/provider-setup/types'
 
 const CREDENTIALS = { ariUrl: 'http://asterisk:8088', ariUsername: 'llamenos', ariPassword: 'ari-pass' }
@@ -65,9 +65,28 @@ describe('asteriskProvider.createSipTrunk', () => {
     expect(put('aor/trunk')?.fields).toMatchObject({ contact: 'sip:sip.carrier.example:5080' })
     expect(put('endpoint/trunk')?.fields).toMatchObject({ context: 'from-trunk', aors: 'trunk' })
     expect(put('endpoint/trunk')?.fields).not.toHaveProperty('outbound_auth')
-    // The carrier is matched by host, never host:port.
-    expect(put('identify/trunk')?.fields).toEqual({ endpoint: 'trunk', match: 'sip.carrier.example' })
+    // The trunk is identified by the header the edge stamps on the carrier's
+    // requests, never by source address: the PBX only ever sees the edge's.
+    expect(put('identify/trunk')?.fields).toEqual({ endpoint: 'trunk', match_header: 'X-Llamenos-Trunk: trunk' })
     expect(trunk).toEqual({ sipProvider: 'sip.carrier.example:5080', sipUsername: undefined })
+  })
+
+  it('never identifies the trunk by source address, whatever the operator lists', async () => {
+    await asteriskProvider.createSipTrunk(CREDENTIALS, { domain: 'sip.carrier.example', inboundMatch: ['203.0.113.7', '198.51.100.0/24'] })
+    const fields = put('identify/trunk')?.fields ?? {}
+    // `match` is res_pjsip's source-address identification: behind the edge it
+    // would name the edge and make everything the edge relays the carrier.
+    expect(Object.keys(fields).sort()).toEqual(['endpoint', 'match_header'])
+    expect(fields.match_header).toBe(`${TRUNK_HEADER}: trunk`)
+  })
+
+  it('accepts the carrier\'s own addresses as the edge\'s allowlist', async () => {
+    await expect(
+      asteriskProvider.createSipTrunk(CREDENTIALS, {
+        domain: 'sip.carrier.example',
+        inboundMatch: ['203.0.113.7', '198.51.100.0/24', '10.0.0.0/8', 'sip2.carrier.example'],
+      }),
+    ).resolves.toBeDefined()
   })
 
   it('sets a caller ID with a name and no number, so astdb cannot turn it into the caller number "unknown"', async () => {
@@ -96,7 +115,11 @@ describe('asteriskProvider.createSipTrunk', () => {
       from_user: 'acct-1234',
       from_domain: 'sip.carrier.example',
     })
-    expect(put('identify/trunk')?.fields?.match).toBe('203.0.113.0/24,sip2.carrier.example')
+    // `inboundMatch` is the EDGE's allowlist of the carrier's addresses: it
+    // reaches no object on the PBX.
+    expect(put('identify/trunk')?.fields).toEqual({ endpoint: 'trunk', match_header: 'X-Llamenos-Trunk: trunk' })
+    expect(JSON.stringify(calls)).not.toContain('203.0.113.0/24')
+    expect(JSON.stringify(calls)).not.toContain('sip2.carrier.example')
     expect(put('registration/trunk')?.fields).toMatchObject({
       outbound_auth: 'trunk-auth',
       server_uri: 'sip:sip.carrier.example',
@@ -142,6 +165,19 @@ describe('asteriskProvider.createSipTrunk', () => {
     [{ domain: 'sip.carrier.example', username: 'a b', password: 'x' }, 'Carrier username'],
     [{ domain: 'sip.carrier.example', inboundMatch: [] }, 'Inbound addresses'],
     [{ domain: 'sip.carrier.example', inboundMatch: ['10.0.0.0/8,0.0.0.0/0'] }, 'Inbound addresses'],
+    // The edge and the PBX are never the carrier: naming either — the old way to
+    // make a trunk work behind the edge — makes everything the edge relays the trunk.
+    [{ domain: 'sip.carrier.example', inboundMatch: ['kamailio'] }, 'not the carrier'],
+    [{ domain: 'sip.carrier.example', inboundMatch: ['KAMAILIO'] }, 'not the carrier'],
+    [{ domain: 'sip.carrier.example', inboundMatch: ['203.0.113.7', 'asterisk'] }, 'not the carrier'],
+    // the PBX's own name, as the app reaches it (CREDENTIALS.ariUrl)
+    [{ domain: 'sip.carrier.example', inboundMatch: ['Asterisk'] }, 'not the carrier'],
+    [{ domain: 'sip.carrier.example', inboundMatch: ['localhost'] }, 'not the carrier'],
+    [{ domain: 'sip.carrier.example', inboundMatch: ['127.0.0.1'] }, 'not the carrier'],
+    [{ domain: 'sip.carrier.example', inboundMatch: ['0.0.0.0'] }, 'not the carrier'],
+    // a network wide enough to be everyone is not a carrier
+    [{ domain: 'sip.carrier.example', inboundMatch: ['0.0.0.0/0'] }, 'not the carrier'],
+    [{ domain: 'sip.carrier.example', inboundMatch: ['10.0.0.0/7'] }, 'too wide'],
   ])('refuses %j before touching the PBX', async (request, reason) => {
     const err = await asteriskProvider.createSipTrunk(CREDENTIALS, request).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(ProviderApiError)

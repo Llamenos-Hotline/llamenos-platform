@@ -85,6 +85,7 @@ loadmodule "xlog.so"
 loadmodule "sanity.so"
 loadmodule "ctl.so"
 loadmodule "dispatcher.so"
+loadmodule "permissions.so"
 loadmodule "htable.so"
 loadmodule "ipops.so"
 loadmodule "nathelper.so"
@@ -136,6 +137,13 @@ modparam("rr", "append_fromtag", 1)
 # loose_route() sends it on to `received`, over the client's own connection.
 modparam("path", "use_received", 1)
 
+# Permissions: the carriers the edge believes. The addresses an INITIAL request on
+# UDP/TCP 5060 may come from, besides the PBX (group 1) — rendered from
+# kamailio_carrier_sources, the same list the operator names as the carrier's
+# `inboundMatch` when it creates the SIP trunk. Empty = no carrier is accepted:
+# the edge fails closed, it never falls back to "everyone".
+modparam("permissions", "address_file", "/etc/kamailio/carrier-addresses.list")
+
 # Dispatcher (load balancer)
 modparam("dispatcher", "list_file", "/etc/kamailio/dispatcher.list")
 modparam("dispatcher", "flags", 2)
@@ -186,7 +194,21 @@ modparam("pike", "remove_latency", 4)
 
 # Main request route
 request_route {
-    # Per request initial checks
+    # This header is how the PBX identifies relayed carrier traffic as the
+    # carrier's trunk; source-address identification is gone (asterisk-config/
+    # pjsip.conf: endpoint_identifier_order = username,header). It is NOT the
+    # only way to the trunk: `username` still matches a From user of `trunk`
+    # to that endpoint — open, #3249. This header must be impossible for anyone
+    # but this proxy to put on a request.
+    # Strip it from EVERY request, on every listener, before anything else looks
+    # at the message — a client over TLS, a stranger on UDP 5060, and the PBX
+    # itself alike. remove_hf removes every header of that name, whatever its
+    # case, so a second copy cannot ride behind the first. route(CARRIER) is the
+    # only place that puts one back.
+    remove_hf("X-Llamenos-Trunk");
+
+    # Per request initial checks. route(CARRIER) is called from inside it, right
+    # after the sanity check and before anything is answered or relayed.
     route(REQINIT);
 
     # NAT detection
@@ -276,6 +298,10 @@ route[REQINIT] {
         exit;
     }
 
+    # Who may speak to the PBX through the carrier-facing listeners — before
+    # anything is answered or relayed.
+    route(CARRIER);
+
     # Max forwards
     if (!mf_process_maxfwd_header("70")) {
         sl_send_reply("483","Too Many Hops");
@@ -319,6 +345,52 @@ route[REQINIT] {
             route(DISPATCH);
         }
     }
+}
+
+# Authenticate the carrier here, where its real source address is still visible.
+#
+# Behind this proxy the PBX sees every relayed request from the proxy's own
+# address, so it cannot tell a carrier from a stranger by source IP — and it
+# must not try: identifying the proxy as the carrier would make everything that
+# can reach UDP/TCP 5060 (a published port, and Docker-published ports bypass
+# the host firewall) the carrier. The question is answered here instead, and
+# the answer is handed to the PBX in a header only this proxy can write.
+#
+#   TLS 5061   clients. Authenticated by the PBX's digest challenge, as before.
+#              Never stamped: a client is not a carrier.
+#   the PBX    requests it addresses to a registered client, and its own pings.
+#   a carrier  a source in the permissions address table (group 1): stamped
+#              `X-Llamenos-Trunk: trunk`, the id of the trunk
+#              apps/worker/services/provider-setup/providers/asterisk.ts
+#              provisions, which its `identify` matches on.
+#   anyone else on 5060: an INITIAL request is refused with 403 and not relayed.
+#              An in-dialog request (it carries a To tag) is let through
+#              UNSTAMPED, and the PBX matches it to a dialog, never to the
+#              trunk: a stranger's names a dialog that does not exist and gets
+#              481, and it cannot carry the header, which was stripped above.
+#              It cannot be refused here because the proxy's own second pass over
+#              a dialog's BYE arrives from the proxy's own address: Asterisk's
+#              `rewrite_contact` rewrites the Record-Route it was given to the
+#              proxy's raw interface address, which the proxy does not recognise
+#              as itself, so it relays the PBX's BYE to itself — and refusing
+#              that leaves the carrier's call up.
+route[CARRIER] {
+    if ($pr == "tls") {
+        return;
+    }
+    if (ds_is_from_list("1")) {
+        return;
+    }
+    if (allow_source_address("1")) {
+        append_hf("X-Llamenos-Trunk: trunk\r\n");
+        return;
+    }
+    if (has_totag()) {
+        return;
+    }
+    xlog("L_WARN", "refused $rm from $si:$sp: not the PBX and not a carrier\n");
+    sl_send_reply("403", "Forbidden");
+    exit;
 }
 
 # A client's registration is routable only if the registrar keeps the way back
