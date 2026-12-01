@@ -83,7 +83,7 @@ class HubChainService @Inject constructor(
     private val cryptoService: CryptoService,
     private val keyValueStore: KeyValueStore,
     /** The format-2 keyring, which follows every verification of every member hub (#2961). */
-    private val groupKeys: GroupKeysService,
+    val groupKeys: GroupKeysService,
 ) : InviteSigner {
     sealed interface Status {
         data class Verified(
@@ -347,6 +347,43 @@ class HubChainService @Inject constructor(
         }
     }
 
+    /**
+     * Append the `group_epoch` links [next] returns, one at a time, until it returns
+     * null (#2961). The crate's keyring builds and signs each one (`rotateGroup`) and
+     * keeps the fresh secret, so no host assembles a signed field. Each decision is
+     * made on the head this device has just verified. A lost head race (409)
+     * re-verifies and re-decides, as [appendIntents] does. The next verification
+     * advances the anchor to the new link and reloads the keyring, which keeps the new
+     * epoch's secret now that the chain signs it.
+     */
+    suspend fun appendKeyringLinks(hubId: String, next: suspend (HubChainVerified, ChainHead) -> JsonElement?): HubChainVerified {
+        val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
+        return serialised(hubId) {
+            var lost = 0
+            var appended = 0
+            var done: HubChainVerified? = null
+            while (done == null) {
+                val status = loadNow(hubId)
+                val verified = _verified.value[hubId]
+                if (status !is Status.Verified || verified == null) throw WriteRefusedException(hubId, status)
+                val link = next(verified, ownHead(signer))
+                if (link == null) {
+                    done = verified
+                    continue
+                }
+                // A decision that never converges must not grow the chain without bound.
+                check(appended < KEYRING_LINKS_PER_RUN) { "hub $hubId: more than $KEYRING_LINKS_PER_RUN keyring links in one run" }
+                try {
+                    apiService.request<JsonObject>("POST", apiService.hubPath(hubId, "/api/chain"), buildJsonObject { put("link", link) })
+                    appended++
+                } catch (e: ApiException) {
+                    if (e.code != 409 || ++lost >= APPEND_ATTEMPTS) throw e
+                }
+            }
+            done
+        }
+    }
+
     // ── Role writes (#3133): every one a signed link, built in the crate ──
 
     /** The permission ids the chain evaluates, from the crate — never restated here. */
@@ -532,6 +569,7 @@ class HubChainService @Inject constructor(
         private const val KEY_ANCHORS = "hub-chain-anchors"
         private const val VERIFIED_TTL_MS = 5 * 60 * 1000L
         private const val APPEND_ATTEMPTS = 3
+        private const val KEYRING_LINKS_PER_RUN = 32
 
         /** The crate's closed rejection code of an error (`chain_fork`, …). */
         fun rejectionCode(e: Throwable): String {
