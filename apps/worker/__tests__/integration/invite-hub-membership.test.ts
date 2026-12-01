@@ -222,8 +222,9 @@ describe('redeemInvite makes a pending member, never a member', () => {
     expect(await sql`SELECT code FROM invite_codes WHERE hub_id = ${hubId}`).toEqual([])
 
     // A roleless row that reached the table without createInvite: redemption
-    // refuses it, and the refusal rolls the whole transaction back — the claim
-    // included, so nothing is half-admitted.
+    // refuses it — before it reads the inviter's signed record (#3142), which
+    // still names the bundle — and the refusal rolls the whole transaction
+    // back, the claim included, so nothing is half-admitted.
     const code = await invite(hubId, ['role-volunteer'])
     await sql`UPDATE invite_codes SET role_ids = '{}' WHERE code = ${code}`
 

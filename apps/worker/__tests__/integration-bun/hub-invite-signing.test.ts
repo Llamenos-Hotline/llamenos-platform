@@ -114,7 +114,7 @@ async function hubWithMembers() {
   for (const body of [
     bundle('role-hub-admin', rolePerms('role-hub-admin')),
     bundle('role-volunteer', rolePerms('role-volunteer')),
-    { type: 'role_grant', user: member.pubkey, bundle: 'role-volunteer' },
+    { type: 'role_grant' as const, user: member.pubkey, bundle: 'role-volunteer' },
   ]) {
     head = next(head, founder, body)
     await chain.append(id, head)

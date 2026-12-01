@@ -14,8 +14,8 @@ export function storedInvite(
   bundles: readonly string[],
   anchor: { seq: number; hash: string },
   inviter: string,
+  code: string = crypto.randomUUID(),
 ): { code: string; signedInvite: SignedHubInvite } {
-  const code = crypto.randomUUID()
   return {
     code,
     signedInvite: {
