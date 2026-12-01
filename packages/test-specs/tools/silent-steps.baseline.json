@@ -31,7 +31,7 @@
     "android :: apps/android/app/src/androidTest/java/org/llamenos/hotline/steps/admin/RoleSteps.kt :: @Then(\"it should not have {string} permission\") :: empty-or-comment-only-body": 1,
     "android :: apps/android/app/src/androidTest/java/org/llamenos/hotline/steps/admin/RoleSteps.kt :: @Then(\"the {string} role should be a system role\") :: empty-or-comment-only-body": 1,
     "android :: apps/android/app/src/androidTest/java/org/llamenos/hotline/steps/admin/RoleSteps.kt :: @Then(\"the {string} role should be the default role\") :: empty-or-comment-only-body": 1,
-    "android :: apps/android/app/src/androidTest/java/org/llamenos/hotline/steps/admin/RoleSteps.kt :: @Then(\"the deletion should fail with a 403 error\") :: vacuous-assertion": 1,
+    "android :: apps/android/app/src/androidTest/java/org/llamenos/hotline/steps/admin/RoleSteps.kt :: @Then(\"the deletion should fail with a 404 error\") :: vacuous-assertion": 1,
     "android :: apps/android/app/src/androidTest/java/org/llamenos/hotline/steps/admin/RoleSteps.kt :: @Then(\"the role should be removed\") :: vacuous-assertion": 1,
     "android :: apps/android/app/src/androidTest/java/org/llamenos/hotline/steps/admin/RoleSteps.kt :: @When(\"I attempt to delete a role that does not exist\") :: empty-or-comment-only-body": 1,
     "android :: apps/android/app/src/androidTest/java/org/llamenos/hotline/steps/admin/RoleSteps.kt :: @When(\"I attempt to delete the {string} role\") :: empty-or-comment-only-body": 1,

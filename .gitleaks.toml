@@ -71,26 +71,6 @@ paths = ['''^packages/crypto/tests/fixtures/v2/server-event\.json$''']
 regexTarget = "match"
 regexes = ['''^(serverSecretHex|keyHex)": "[0-9a-f]{64}"$''']
 
-# index-key.json: the hub's seeded index key, whose D7 commitment and per-epoch
-# wrap every platform checks and opens (#2961).
-[[allowlists]]
-description = "v2 index-key vector: seeded hub index key (packages/crypto/src/v2_vectors.rs)"
-targetRules = ["generic-api-key"]
-condition = "AND"
-paths = ['''^packages/crypto/tests/fixtures/v2/index-key\.json$''']
-regexTarget = "match"
-regexes = ['''^indexKey": "[0-9a-f]{64}"$''']
-
-# group-grant.json: the seeded escrow secret that opens the vector's rkind-3
-# (escrow) grant on every platform (#2961).
-[[allowlists]]
-description = "v2 group-grant vector: seeded escrow secret (packages/crypto/src/v2_vectors.rs)"
-targetRules = ["generic-api-key"]
-condition = "AND"
-paths = ['''^packages/crypto/tests/fixtures/v2/group-grant\.json$''']
-regexTarget = "match"
-regexes = ['''^escrowSecret": "[0-9a-f]{64}"$''']
-
 # ---------------------------------------------------------------------------
 # Swift CryptoKit TYPE ANNOTATIONS (#3170).
 #
