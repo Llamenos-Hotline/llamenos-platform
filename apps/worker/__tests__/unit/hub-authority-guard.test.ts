@@ -272,7 +272,12 @@ function walk(dir: string, out: string[] = []): string[] {
  * with the reason it is not an authority-reducing write.
  */
 const UNGUARDED: ReadonlyArray<{ file: string; fn: string; kind: SiteKind; why: string }> = [
-  { file: 'apps/worker/services/hubs.ts', fn: 'createHub', kind: 'lock', why: 'founds a hub: takes the lock to add its founder, removes nobody' },
+  {
+    file: 'apps/worker/services/hubs.ts',
+    fn: 'insertHubWithFounder',
+    kind: 'lock',
+    why: 'founds a hub: takes the lock to add its founder, removes nobody. The one hub insert, shared by both entry points (createHub with a genesis, createHubWithoutChain for fixtures, #3237) — neither takes a lock of its own',
+  },
   {
     file: 'apps/worker/services/hubs.ts',
     fn: 'purgeHub',
