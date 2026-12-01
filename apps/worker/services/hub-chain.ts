@@ -26,11 +26,12 @@
  */
 import { and, asc, desc, eq, gte, inArray, or, sql } from 'drizzle-orm'
 import { CryptoError, hubChainCall, type HubChainInput, type SigchainLink } from '@llamenos/crypto/ffi'
-import type { ChainHead, HubChainLink, HubChainState, HubChainVerified } from '@protocol/schemas/hub-chain'
+import type { ChainHead, HubChainLink, HubChainState, HubChainVerified, SignedHubInvite } from '@protocol/schemas/hub-chain'
+import { signedHubInviteSchema } from '@protocol/schemas/hub-chain'
 import type { HubPendingMember, PendingHub } from '@protocol/schemas/invites'
 import { hubChainLinkSchema } from '@protocol/schemas/hub-chain'
 import type { Database } from '../db'
-import { hubChainLinks, hubPendingMembers, hubs, users } from '../db/schema'
+import { hubChainLinks, hubPendingInvites, hubPendingMembers, hubs, users } from '../db/schema'
 import { loadCrateSigchain } from './crypto-keys'
 import { revokeHubDepartureInTx } from './identity'
 import { ServiceError } from './service-error'
@@ -257,7 +258,40 @@ export class HubChainService {
       .from(hubPendingMembers)
       .where(eq(hubPendingMembers.hubId, hubId))
       .orderBy(asc(hubPendingMembers.createdAt))
-    return rows.map(r => ({ pubkey: r.pubkey, bundles: r.bundles, invitedBy: r.invitedBy, createdAt: r.createdAt.toISOString() }))
+    const records = await this.db
+      .select({ pubkey: hubPendingInvites.pubkey, record: hubPendingInvites.record })
+      .from(hubPendingInvites)
+      .where(eq(hubPendingInvites.hubId, hubId))
+      .orderBy(asc(hubPendingInvites.createdAt))
+    return rows.map(r => ({
+      pubkey: r.pubkey,
+      bundles: r.bundles,
+      invitedBy: r.invitedBy,
+      createdAt: r.createdAt.toISOString(),
+      invites: records.filter(i => i.pubkey === r.pubkey).map(i => signedHubInviteSchema.parse(i.record)),
+    }))
+  }
+
+  /**
+   * Verify an inviter-signed invite record through the crate against `hubId`'s
+   * stored chain (#3142): the signature, the inviter's authority at the anchor
+   * and now, and — with `code` — that it names that code. Refusal is a
+   * {@link HubChainRejectedError} carrying the crate's closed code.
+   */
+  async verifyInvite(hubId: string, invite: SignedHubInvite, code: string): Promise<void> {
+    const links = await this.allLinks(this.db, hubId)
+    if (links.length === 0) throw new HubChainRejectedError('chain_genesis', 'This hub has no authority chain')
+    const named = await this.userChainsFor(this.db, links)
+    const inviterChain = named.some(c => c[0]?.signerPubkey.toLowerCase() === invite.inviter)
+      ? []
+      : [await loadCrateSigchain(this.db, invite.inviter)]
+    const userChains = [...named, ...inviterChain.filter(c => c.length > 0)]
+    try {
+      hubChainCall('verifyInvite', { invite, links, userChains, code })
+    } catch (e) {
+      if (e instanceof CryptoError) throw new HubChainRejectedError(e.reason ?? 'invalid_input', e.message)
+      throw e
+    }
   }
 
   /** The hubs `pubkey` waits to be signed into. */
@@ -326,6 +360,20 @@ export class HubChainService {
     const inCallersHubs = memberHubIds.length > 0
       ? or(inArray(hubChainLinks.hubId, [...memberHubIds]), inArray(hubChainLinks.hubId, pendingHubs))
       : inArray(hubChainLinks.hubId, pendingHubs)
+    // The inviter of a pending invite in one of the caller's hubs: an admin
+    // device verifies each invite record against the inviter's user chain
+    // (#3142), and an inviter need not have signed any hub link.
+    const [inviter] = await this.db
+      .select({ hubId: hubPendingInvites.hubId })
+      .from(hubPendingInvites)
+      .where(and(
+        sql`${hubPendingInvites.record}->>'inviter' = ${target}`,
+        memberHubIds.length > 0
+          ? or(inArray(hubPendingInvites.hubId, [...memberHubIds]), inArray(hubPendingInvites.hubId, pendingHubs))
+          : inArray(hubPendingInvites.hubId, pendingHubs),
+      ))
+      .limit(1)
+    if (inviter !== undefined) return true
     const [row] = await this.db
       .select({ seq: hubChainLinks.seq })
       .from(hubChainLinks)

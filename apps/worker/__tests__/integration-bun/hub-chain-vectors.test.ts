@@ -19,8 +19,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { CryptoError, hubChainCall, type HubChainInput, type SigchainLink } from '@llamenos/crypto/ffi'
-import type { HubChainLink, HubChainVerified } from '@protocol/schemas/hub-chain'
-import { bundlePermsHashMock, hubLinkSigningMessageMock } from '../../../../tests/mocks/hub-chain-mock'
+import type { HubChainLink, HubChainVerified, HubInviteIntent, SignedHubInvite } from '@protocol/schemas/hub-chain'
+import { bundlePermsHashMock, hubInviteSigningMessageMock, hubLinkSigningMessageMock, inviteCodeHashMock, signHubInviteMock } from '../../../../tests/mocks/hub-chain-mock'
 
 const FIXTURES = join(import.meta.dir, '../../../../packages/crypto/tests/fixtures/v2')
 const load = (name: string) => JSON.parse(readFileSync(join(FIXTURES, name), 'utf8'))
@@ -116,6 +116,46 @@ describe('tests/mocks/hub-chain-mock.ts parity with the crate', () => {
   it('computes the crate\'s bundle permission hash', () => {
     for (const perms of [[], ['calls:answer'], ['calls:read-history', 'hubs:manage-members', 'notes:read-all']]) {
       expect(bundlePermsHashMock(perms)).toBe(hubChainCall('permsHash', { permissions: perms }).permsHash)
+    }
+  })
+})
+
+/** hub-invite.json (#3142): every signed invite record opens, or fails with its named code, through `verifyInvite`. */
+describe('hub-invite.json through ffi_hub_chain', () => {
+  interface InviteCase { name: string; invite: SignedHubInvite; code: string | null }
+  const f = load('hub-invite.json') as {
+    signingSeed: string
+    chain: HubChainLink[]
+    userChains: SigchainLink[][]
+    positives: Array<InviteCase & { intent: HubInviteIntent; inviterDevice: string; messageHex: string; expect: { inviter: string; bundles: string[]; inviteCodeHash: string } }>
+    negatives: Array<InviteCase & { expect: string }>
+  }
+  const verify = (c: InviteCase) =>
+    hubChainCall('verifyInvite', { invite: c.invite, links: f.chain, userChains: f.userChains, ...(c.code ? { code: c.code } : {}) })
+
+  it('opens every positive with its inviter, bundles and code hash', () => {
+    expect(f.positives.length).toBe(2)
+    for (const p of f.positives) {
+      const v = verify(p)
+      expect(v.inviter, p.name).toBe(p.expect.inviter)
+      expect(v.bundles, p.name).toEqual(p.expect.bundles)
+      expect(v.inviteCodeHash, p.name).toBe(p.expect.inviteCodeHash)
+    }
+  })
+
+  it('refuses every negative with its named code', () => {
+    expect(f.negatives.length).toBe(7)
+    for (const n of f.negatives) expect(codeOf(() => verify(n)), n.name).toBe(n.expect)
+  })
+
+  it('pins the test-side invite signer (tests/mocks/hub-chain-mock.ts) to the crate, byte for byte', () => {
+    for (const p of f.positives) {
+      expect(bytesToHex(hubInviteSigningMessageMock(p.intent, p.inviterDevice)), p.name).toBe(p.messageHex)
+      expect(hubChainCall('inviteMessage', { intent: p.intent, inviterDevice: p.inviterDevice }).message, p.name).toBe(p.messageHex)
+      expect(inviteCodeHashMock(p.intent.code), p.name).toBe(p.expect.inviteCodeHash)
+      expect(hubChainCall('inviteCodeHash', { code: p.intent.code }).inviteCodeHash, p.name).toBe(p.expect.inviteCodeHash)
+      // Ed25519 is deterministic: the mock reproduces the crate's whole record, signature included.
+      expect(signHubInviteMock(p.intent, f.signingSeed), p.name).toEqual(p.invite)
     }
   })
 })

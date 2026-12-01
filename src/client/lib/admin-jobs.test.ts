@@ -1,12 +1,15 @@
 /**
- * The admin-client job runner's first job (#3133): signing pending members in.
- * What is under test is the job's decision against the verified state; the
- * signing and the compare-and-set are appendIntents' (hub-chain.test.ts).
+ * The admin-client job runner's first job (#3133, #3142): signing pending
+ * members in. What is under test is the job's decision against the verified
+ * state and the inviter-signed records the crate verified; the signing and the
+ * compare-and-set are appendIntents' (hub-chain.test.ts), and the records'
+ * verdicts are the crate's (hub-invite.json vectors).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { HubChainState, LinkIntent } from '@protocol/schemas/hub-chain'
+import type { HubChainState, HubInviteVerified, LinkIntent, SignedHubInvite } from '@protocol/schemas/hub-chain'
 
 const ADMIN = 'a'.repeat(64)
+const INVITER = 'c'.repeat(64)
 const BUNDLE_PERMS: Record<string, string[]> = {
   'role-volunteer': ['calls:answer'],
   'role-reviewer': ['notes:read-own'],
@@ -15,8 +18,13 @@ const BUNDLE_PERMS: Record<string, string[]> = {
   'role-history': ['calls:read-history'],
 }
 const INVITEE = 'b'.repeat(64)
+
+type Pending = { pubkey: string; bundles: string[]; invitedBy: string | null; createdAt: string; invites: SignedHubInvite[] }
+
 const mocks = vi.hoisted(() => ({
-  pending: [] as { pubkey: string; bundles: string[]; invitedBy: string | null; createdAt: string }[],
+  pending: [] as unknown[],
+  /** Records the crate refuses, by `sig`. */
+  refused: new Set<string>(),
   state: undefined as unknown,
   decided: [] as unknown[],
   status: { kind: 'verified' } as { kind: string; verified?: unknown },
@@ -30,13 +38,36 @@ vi.mock('./hub-chain', async importOriginal => ({
     if (mocks.loadFails) throw mocks.loadFails
     return { ...mocks.status, verified: { state: mocks.state } }
   }),
+  // The crate's verdict on each record: a record verifies unless it is `refused`.
+  verifyInviteRecords: vi.fn(async (_hub: string, invites: readonly SignedHubInvite[]) =>
+    invites.map((i): HubInviteVerified | null => mocks.refused.has(i.sig)
+      ? null
+      : { hub: i.hub, inviter: i.inviter, inviteCodeHash: i.inviteCodeHash, bundles: i.bundles, anchor: i.anchor })),
   appendIntents: vi.fn(async (_hub: string, _signer: string, decide: (v: { state: HubChainState }) => LinkIntent[]) => {
     mocks.decided.push(await decide({ state: mocks.state as HubChainState }))
   }),
 }))
 
-const { runAdminJobs } = await import('./admin-jobs')
+const { runAdminJobs, approvePendingMember, reviewPendingMembers } = await import('./admin-jobs')
 const { ApiError, NetworkError, NoSessionError } = await import('./api/client')
+
+function record(bundles: string[], sig = `sig-${bundles.join('+')}`): SignedHubInvite {
+  return {
+    hub: 'hub-1',
+    inviteCodeHash: '1'.repeat(64),
+    bundles,
+    anchor: { seq: 4, hash: '2'.repeat(64) },
+    inviter: INVITER,
+    inviterUserHead: { seq: 1, hash: '3'.repeat(64) },
+    inviterDevice: INVITER,
+    sig,
+  }
+}
+
+/** A pending member the server lists with `bundles`, backed by one signed record per element of `records`. */
+function pendingOf(bundles: string[], records: SignedHubInvite[] = [record(bundles)]): Pending {
+  return { pubkey: INVITEE, bundles, invitedBy: INVITER, createdAt: '', invites: records }
+}
 
 function stateWith(opts: { adminPerms: string[]; defined: string[]; inviteeHolds?: string[] }): HubChainState {
   return {
@@ -50,15 +81,18 @@ function stateWith(opts: { adminPerms: string[]; defined: string[]; inviteeHolds
   } as unknown as HubChainState
 }
 
+const ALL = ['hubs:manage-members', 'notes:read-all', 'settings:manage', 'calls:answer', 'calls:read-history', 'notes:read-own']
+
 beforeEach(() => {
-  mocks.pending = [{ pubkey: INVITEE, bundles: ['role-volunteer', 'role-reviewer'], invitedBy: ADMIN, createdAt: '' }]
+  mocks.pending = [pendingOf(['role-volunteer', 'role-reviewer'])]
+  mocks.refused = new Set()
   mocks.decided = []
   mocks.status = { kind: 'verified' }
   mocks.loadFails = null
 })
 
 describe('signPendingMembers', () => {
-  it('a device that manages roles grants each invited bundle the chain defines and the invitee lacks', async () => {
+  it('a device that manages roles grants each bundle a verified record names that the chain defines and the invitee lacks', async () => {
     mocks.state = stateWith({ adminPerms: ['hubs:manage-members', 'calls:answer', 'notes:read-own'], defined: ['role-volunteer', 'role-reviewer'], inviteeHolds: ['role-reviewer'] })
     await runAdminJobs(['hub-1'], ADMIN)
     expect(mocks.decided).toEqual([[{ type: 'roleGrant', user: INVITEE, bundle: 'role-volunteer' }]])
@@ -67,25 +101,51 @@ describe('signPendingMembers', () => {
   it('grants nothing while an invited bundle is no longer defined', async () => {
     mocks.state = stateWith({ adminPerms: ['hubs:manage-members', 'calls:answer', 'notes:read-own'], defined: ['role-volunteer'] })
     await runAdminJobs(['hub-1'], ADMIN)
-    expect(mocks.decided).toEqual([[]])
+    expect(mocks.decided).toEqual([])
   })
 
-  it('never auto-grants role management or a reader-purpose permission: the pending list is the server\'s word', async () => {
-    const all = ['hubs:manage-members', 'notes:read-all', 'settings:manage', 'calls:answer', 'calls:read-history']
+  it('never signs unattended a member with no inviter signature, or one the crate refused', async () => {
+    mocks.state = stateWith({ adminPerms: ALL, defined: ['role-volunteer'] })
+    mocks.pending = [pendingOf(['role-volunteer'], [])]
+    await runAdminJobs(['hub-1'], ADMIN)
+    expect(mocks.decided, 'no record at all: a server fabricated the member').toEqual([])
+    mocks.pending = [pendingOf(['role-volunteer'])]
+    mocks.refused = new Set(['sig-role-volunteer'])
+    await runAdminJobs(['hub-1'], ADMIN)
+    expect(mocks.decided, 'a record the crate refused').toEqual([])
+  })
+
+  it('signs only what a verified record names: a bundle the server added to the list is not signed', async () => {
+    mocks.state = stateWith({ adminPerms: ALL, defined: ['role-volunteer', 'role-reviewer'] })
+    // The server's list says volunteer + reviewer; the inviter signed only volunteer.
+    mocks.pending = [pendingOf(['role-reviewer', 'role-volunteer'], [record(['role-volunteer'])])]
+    await runAdminJobs(['hub-1'], ADMIN)
+    expect(mocks.decided).toEqual([[{ type: 'roleGrant', user: INVITEE, bundle: 'role-volunteer' }]])
+  })
+
+  it('a member any of whose records the crate refused is unverified, whatever the others say', async () => {
+    mocks.state = stateWith({ adminPerms: ALL, defined: ['role-volunteer', 'role-reviewer'] })
+    mocks.pending = [pendingOf(['role-reviewer', 'role-volunteer'], [record(['role-volunteer']), record(['role-reviewer'])])]
+    mocks.refused = new Set(['sig-role-reviewer'])
+    await runAdminJobs(['hub-1'], ADMIN)
+    expect(mocks.decided).toEqual([])
+  })
+
+  it("never auto-grants role management or a reader-purpose permission, even on a verified record", async () => {
     for (const bundle of ['role-hub-admin', 'role-reader', 'role-history']) {
-      mocks.pending = [{ pubkey: INVITEE, bundles: [bundle], invitedBy: ADMIN, createdAt: '' }]
+      mocks.pending = [pendingOf([bundle])]
       mocks.decided = []
-      mocks.state = stateWith({ adminPerms: all, defined: [bundle] })
+      mocks.state = stateWith({ adminPerms: ALL, defined: [bundle] })
       await runAdminJobs(['hub-1'], ADMIN)
-      expect(mocks.decided, bundle).toEqual([[]])
+      expect(mocks.decided, bundle).toEqual([])
     }
   })
 
   it('never auto-grants a permission the signer does not hold', async () => {
-    mocks.pending = [{ pubkey: INVITEE, bundles: ['role-volunteer'], invitedBy: ADMIN, createdAt: '' }]
+    mocks.pending = [pendingOf(['role-volunteer'])]
     mocks.state = stateWith({ adminPerms: ['hubs:manage-members'], defined: ['role-volunteer'] })
     await runAdminJobs(['hub-1'], ADMIN)
-    expect(mocks.decided).toEqual([[]])
+    expect(mocks.decided).toEqual([])
   })
 
   it('does not run at all on a device whose user does not manage roles', async () => {
@@ -99,6 +159,47 @@ describe('signPendingMembers', () => {
     mocks.status = { kind: 'fork' }
     await runAdminJobs(['hub-1'], ADMIN)
     expect(mocks.decided).toEqual([])
+  })
+})
+
+describe('reviewPendingMembers', () => {
+  it('sorts each pending member into unattended, approval or unverified, naming the inviters behind a verdict', async () => {
+    mocks.state = stateWith({ adminPerms: ALL, defined: ['role-volunteer', 'role-hub-admin'] })
+    mocks.pending = [
+      pendingOf(['role-volunteer']),
+      { ...pendingOf(['role-hub-admin']), pubkey: 'd'.repeat(64) },
+      { ...pendingOf(['role-volunteer'], []), pubkey: 'e'.repeat(64) },
+    ]
+    const reviews = await reviewPendingMembers('hub-1', mocks.state as HubChainState, ADMIN)
+    expect(reviews.map(r => r.decision.kind)).toEqual(['unattended', 'approval', 'unverified'])
+    expect(reviews[1].inviters).toEqual([INVITER])
+    expect(reviews[2].inviters).toEqual([])
+  })
+})
+
+describe('approvePendingMember', () => {
+  it('signs the stronger bundles the job would not, for a member whose records verify', async () => {
+    mocks.state = stateWith({ adminPerms: ALL, defined: ['role-hub-admin', 'role-volunteer'] })
+    mocks.pending = [pendingOf(['role-hub-admin', 'role-volunteer'])]
+    await approvePendingMember('hub-1', ADMIN, INVITEE)
+    expect(mocks.decided).toEqual([[
+      { type: 'roleGrant', user: INVITEE, bundle: 'role-hub-admin' },
+      { type: 'roleGrant', user: INVITEE, bundle: 'role-volunteer' },
+    ]])
+  })
+
+  it('refuses a member with no valid inviter signature, and a hub that is not pending', async () => {
+    mocks.state = stateWith({ adminPerms: ALL, defined: ['role-hub-admin'] })
+    mocks.pending = [pendingOf(['role-hub-admin'], [])]
+    await expect(approvePendingMember('hub-1', ADMIN, INVITEE)).rejects.toThrow('no valid inviter signature')
+    await expect(approvePendingMember('hub-1', ADMIN, 'f'.repeat(64))).rejects.toThrow('Not a pending member')
+    expect(mocks.decided).toEqual([])
+  })
+
+  it('refuses when the chain did not verify', async () => {
+    mocks.state = stateWith({ adminPerms: ALL, defined: ['role-hub-admin'] })
+    mocks.status = { kind: 'fork' }
+    await expect(approvePendingMember('hub-1', ADMIN, INVITEE)).rejects.toThrow('not verified')
   })
 })
 

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { pubkeySchema } from './common'
+import { signedHubInviteSchema } from './hub-chain'
 
 /**
  * A trusted hub-chain anchor `{hub, seq, hash}` (wire spec §5.7): the inviter's
@@ -60,6 +61,11 @@ export const inviteListResponseSchema = z.object({
 })
 export type InviteListResponse = z.infer<typeof inviteListResponseSchema>
 
+/** `GET /invites/default-roles?hubId=`: what an invite names when its inviter chooses no role. */
+export const inviteDefaultRolesQuerySchema = z.object({ hubId: z.string().min(1) })
+export const inviteDefaultRolesResponseSchema = z.object({ roleIds: z.array(z.string()) })
+export type InviteDefaultRolesResponse = z.infer<typeof inviteDefaultRolesResponseSchema>
+
 // --- Input schemas ---
 
 export const redeemInviteBodySchema = z.object({
@@ -71,6 +77,16 @@ export const redeemInviteBodySchema = z.object({
   nonce: z.string().optional(),
 })
 
+/**
+ * What the inviter's device adds to a signed invite (#3142): the device, the
+ * user-chain head it signed under, and the signature. The server rebuilds the
+ * rest of the record from the body — hub, `code`, `roleIds`, `anchor` and the
+ * authenticated creator — and refuses the invite unless the crate verifies the
+ * whole record against the hub chain.
+ */
+export const inviterSignatureSchema = signedHubInviteSchema.pick({ inviterDevice: true, inviterUserHead: true, sig: true })
+export type InviterSignature = z.infer<typeof inviterSignatureSchema>
+
 export const createInviteBodySchema = z.object({
   name: z.string().min(1).max(200),
   phone: z.string().max(20),
@@ -80,6 +96,9 @@ export const createInviteBodySchema = z.object({
    * `resolveTemplateDefaultMemberRoles`. When the template names none either,
    * the invite is refused (400): an invite names the role it grants (#2194),
    * and a member silently acquiring one is what #1446 forbids.
+   *
+   * The roles the invite finally names must be exactly the bundles
+   * `inviterSignature` signs (#3142), so a client always sends them.
    */
   roleIds: z.array(z.string()).optional().default([]),
   /**
@@ -94,6 +113,13 @@ export const createInviteBodySchema = z.object({
    * chain against it, and `anchor.hub` must be the invite's hub.
    */
   anchor: inviteAnchorSchema,
+  /**
+   * The invite code, chosen by the inviter's device because it signs the code's
+   * hash (#3142): a UUID, as the server used to mint. A code already in use is 409.
+   */
+  code: z.uuid(),
+  /** The inviter's device signature over the invite record (#3142). */
+  inviterSignature: inviterSignatureSchema,
 })
 
 /**
@@ -138,6 +164,12 @@ export const hubPendingMemberSchema = z.object({
   bundles: z.array(z.string()),
   invitedBy: z.string().nullable(),
   createdAt: z.string(),
+  /**
+   * The inviter-signed records behind `bundles` (#3142): one per invite this
+   * member redeemed into the hub. `bundles` is the server's own union and is
+   * advisory; an admin device signs only what a record it verified names.
+   */
+  invites: z.array(signedHubInviteSchema),
 })
 export type HubPendingMember = z.infer<typeof hubPendingMemberSchema>
 

@@ -1,7 +1,7 @@
 import { request, getActiveHub, ApiError, NetworkError, REQUEST_TIMEOUT_MS } from './client'
 import { getApiUrl } from '../api-config'
 import { netFetch } from '../net'
-import type { CreateInviteBody, CreateInviteResponse, InviteCode, InviteListResponse, OkResponse, RedeemInviteResponse } from '@protocol/schemas'
+import type { CreateInviteBody, CreateInviteResponse, InviteCode, InviteDefaultRolesResponse, InviteListResponse, OkResponse, RedeemInviteResponse } from '@protocol/schemas'
 
 export type { InviteCode }
 
@@ -23,6 +23,11 @@ export async function createInvite(data: CreateInviteBody) {
     method: 'POST',
     body: JSON.stringify({ ...data, ...(hubId ? { hubId } : {}) }),
   })
+}
+
+/** The roles the hub template designates for a new member — what an invite names when its inviter picks none (#3142). */
+export async function getInviteDefaultRoles(hubId: string) {
+  return request<InviteDefaultRolesResponse>(`/invites/default-roles?hubId=${encodeURIComponent(hubId)}`)
 }
 
 export async function revokeInvite(code: string) {

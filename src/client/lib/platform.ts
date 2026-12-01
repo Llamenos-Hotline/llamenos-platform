@@ -18,7 +18,9 @@ import type { AdminHpkeRecipient } from './admin-recipient'
 import type {
   CrateSigchainLink,
   HubChainOps,
+  HubInviteIntent,
   LinkIntentRequest,
+  SignedHubInvite,
   SignedIntent,
   RecoveryApproval,
   SigchainVerifiedState,
@@ -82,6 +84,7 @@ export type TauriIpcCommand =
   | 'hub_chain_call'
   | 'hub_chain_sign_from_state'
   | 'recovery_approval_sign_from_state'
+  | 'hub_invite_sign_from_state'
   | 'sframe_derive_key'
   | 'hpke_unwrap_and_set_hub_key'
   | 'generate_hub_key_in_state'
@@ -554,6 +557,16 @@ export async function hubChainCall<Op extends keyof HubChainOps>(
 export async function hubChainSign(request: LinkIntentRequest): Promise<SignedIntent> {
   const signed = await tauriInvoke<string>('hub_chain_sign_from_state', { requestJson: JSON.stringify(request) })
   return JSON.parse(signed) as SignedIntent
+}
+
+/**
+ * Sign an invite record with this device's key, held in Rust (#3142). The crate
+ * hashes the code and builds every signed field; the answer is the record the
+ * server stores with the invite.
+ */
+export async function hubInviteSign(intent: HubInviteIntent): Promise<SignedHubInvite> {
+  const signed = await tauriInvoke<string>('hub_invite_sign_from_state', { intentJson: JSON.stringify(intent) })
+  return JSON.parse(signed) as SignedHubInvite
 }
 
 /** Sign a recovery approval with this holder device's key, held in Rust (D14). */

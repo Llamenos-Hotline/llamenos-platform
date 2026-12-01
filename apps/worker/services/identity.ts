@@ -16,6 +16,7 @@ import { clearHubEscrowKey, contactReadersFor, getHubEscrowKey, readersFor, setH
 import { hpkeRecipientPubkey } from '../lib/hpke-recipient'
 import type { ReaderPurpose } from '@protocol/schemas/hubs'
 import type { Database } from '../db'
+import { signedHubInviteSchema, type SignedHubInvite } from '@protocol/schemas/hub-chain'
 import {
   users,
   roles as roleDefinitions,
@@ -33,6 +34,7 @@ import {
   envelopeRevocationJobs,
   deviceKeyClaims,
   hubPendingMembers,
+  hubPendingInvites,
 } from '../db/schema'
 import type {
   User,
@@ -908,10 +910,14 @@ export class IdentityService {
     hubId: string
     /** The inviter's verified head of `hubId`'s chain (#3133); the caller checked it is in the stored chain. */
     anchor: { seq: number; hash: string }
+    /** The code the inviter's device signed the hash of (#3142); the caller checked the record names it. */
+    code: string
+    /** The inviter's signed invite record, which the caller verified through the crate (#3142). */
+    signedInvite: SignedHubInvite
     createdBy: string
   }): Promise<{ invite: InviteCode }> {
     refuseRolelessAdmission(data.roleIds)
-    const code = crypto.randomUUID()
+    const code = data.code
     const now = new Date()
     const expiresAt = new Date(now.getTime() + INVITE_EXPIRY_MS)
 
@@ -926,9 +932,11 @@ export class IdentityService {
       hubId: data.hubId,
       anchorSeq: data.anchor.seq,
       anchorHash: data.anchor.hash,
+      signedInvite: data.signedInvite,
       createdAt: now,
       expiresAt,
-    }).returning()
+    }).onConflictDoNothing({ target: inviteCodes.code }).returning()
+    if (!row) throw new ServiceError(409, 'This invite code is already in use')
 
     return { invite: rowToInvite(row) }
   }
@@ -1010,6 +1018,12 @@ export class IdentityService {
       // pending for good, rung by nothing. createInvite refuses to mint one;
       // this refuses a row that reached the table some other way.
       refuseRolelessAdmission(grantedRoleIds)
+      // Nor can an invite its inviter did not sign (#3142): an admin device
+      // signs a pending member in only against such a record.
+      const signedInvite = signedHubInviteSchema.safeParse(invite.signedInvite)
+      if (!signedInvite.success) {
+        throw new ServiceError(409, 'This invite carries no inviter signature — ask for a new invite')
+      }
       const admission = { hubId, roleIds: grantedRoleIds, invitedBy: invite.createdBy }
 
       // An already-registered pubkey is a person being invited into a SECOND
@@ -1072,6 +1086,14 @@ export class IdentityService {
           anchorHash: invite.anchorHash,
         },
       })
+
+      // The inviter-signed record behind it; the admin device verifies it.
+      await tx.insert(hubPendingInvites).values({
+        hubId,
+        pubkey: data.pubkey,
+        inviteCodeHash: signedInvite.data.inviteCodeHash,
+        record: signedInvite.data,
+      }).onConflictDoNothing()
 
       // A chain may already grant this pubkey a role — granted before they
       // registered, with no row to cache into (#1700). Derive their cache from
