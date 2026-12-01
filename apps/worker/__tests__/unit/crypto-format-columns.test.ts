@@ -37,18 +37,20 @@ describe('crypto_format on sealed-row tables (#2964)', () => {
 
   it('detects the known sealed tables', () => {
     const names = sealed.map((c) => c.name)
-    for (const expected of ['notes', 'case_records', 'messages', 'hub_keys', 'call_records', 'files']) {
+    for (const expected of ['notes', 'case_records', 'messages', 'hub_keys', 'call_records', 'files', 'group_grants', 'sealed_document_headers', 'index_key_wraps']) {
       expect(names).toContain(expected)
     }
   })
 
   for (const cfg of sealed) {
     if (cfg.name in EXEMPT) continue
-    it(`${cfg.name} has crypto_format NOT NULL DEFAULT current, and its CHECK`, () => {
+    it(`${cfg.name} has crypto_format NOT NULL DEFAULT <a known format>, and its CHECK`, () => {
       const col = cfg.columns.find((c) => c.name === 'crypto_format')
       expect(col, `${cfg.name} stores ciphertext but has no crypto_format column`).toBeDefined()
       expect(col?.notNull).toBe(true)
-      expect(col?.default).toBe(CRYPTO_FORMAT_CURRENT)
+      // Each table names the format its writers produce (1 until its type is
+      // ported, 2 after, #2961); never a value outside `known`.
+      expect(isKnownCryptoFormat(col?.default), `${cfg.name} defaults to ${String(col?.default)}`).toBe(true)
       expect(cfg.checks.map((c) => c.name)).toContain(`${cfg.name}_crypto_format_known`)
     })
   }
@@ -61,6 +63,6 @@ describe('crypto_format on sealed-row tables (#2964)', () => {
   it('readers accept only the known formats', () => {
     expect(CRYPTO_FORMATS_KNOWN).toContain(CRYPTO_FORMAT_CURRENT)
     for (const f of CRYPTO_FORMATS_KNOWN) expect(isKnownCryptoFormat(f)).toBe(true)
-    for (const f of [0, 2, '1', null, undefined, 1.5]) expect(isKnownCryptoFormat(f)).toBe(false)
+    for (const f of [0, 3, '1', '2', null, undefined, 1.5]) expect(isKnownCryptoFormat(f)).toBe(false)
   })
 })

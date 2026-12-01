@@ -1,7 +1,7 @@
 import { pgTable, text, timestamp, index } from 'drizzle-orm/pg-core'
 import type { RecipientEnvelope } from '@protocol/schemas/common'
 import { jsonb } from '../bun-jsonb'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 import { hubs } from './settings'
 
 export const userAvailabilityBlocks = pgTable('user_availability_blocks', {
@@ -16,7 +16,7 @@ export const userAvailabilityBlocks = pgTable('user_availability_blocks', {
   encryptedReason: text('encrypted_reason'),
   reasonEnvelopes: jsonb('reason_envelopes').$type<RecipientEnvelope[]>(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  cryptoFormat: cryptoFormatColumn(),
+  cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
 }, (table) => [
   cryptoFormatCheck('user_availability_blocks', table.cryptoFormat),
   index('availability_blocks_hub_user_idx').on(table.hubId, table.userPubkey),
