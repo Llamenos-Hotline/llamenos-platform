@@ -25,7 +25,8 @@ import type { HubChainState, HubInviteVerified, LinkIntent } from '@protocol/sch
 import type { HubPendingMember } from '@protocol/schemas/invites'
 import { getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
-import { appendIntents, chainPermissionsFor, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, verifyInviteRecords } from './hub-chain'
+import { appendIntents, appendKeyringLinks, chainPermissionsFor, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, verifyInviteRecords } from './hub-chain'
+import { grantPendingEpochs, missingRotationPolicies, nextGroupEpochLink, nextOwnUserGroupLink, rewrapStaleHeaders } from './group-keys'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
 export interface AdminJob {
@@ -181,7 +182,70 @@ export async function approvePendingMember(hubId: string, signer: string, pubkey
   await appendIntents(hubId, signer, ({ state }) => grantsFor(state, signer, pubkey, bundles))
 }
 
-export const ADMIN_JOBS: readonly AdminJob[] = [signPendingMembers]
+
+/** Whether `signer` holds a role grant in the verified state: a member of the hub. */
+function isMember(state: HubChainState, signer: string): boolean {
+  return state.members.some(m => m.user === signer && m.bundles.length > 0)
+}
+
+/**
+ * Keep the hub's groups current (#2961 Model 3, A3): create every missing
+ * reader-purpose group, rotate every group a departed member can still read,
+ * and declare the weekly rotation of `admin` and `members` (decision 4). Each
+ * `group_epoch` is built and signed by the crate's keyring, which keeps the
+ * fresh secret; the pending-grant job then hands it out.
+ */
+export const maintainGroups: AdminJob = {
+  id: 'maintain-groups',
+  applies: (state, signer) => managesRoles(state, signer),
+  async run(hubId, signer) {
+    await appendKeyringLinks(hubId, signer, ({ state }, head) => (managesRoles(state, signer) ? nextGroupEpochLink(hubId, state, head) : Promise.resolve(null)))
+    await appendIntents(hubId, signer, ({ state }) => (managesRoles(state, signer) ? missingRotationPolicies(state) : []))
+  },
+}
+
+/**
+ * Create this member's own user group (§5.6: only its subject's device signs
+ * its epochs). Every member runs it; it is the one job that needs no role.
+ */
+export const createOwnUserGroup: AdminJob = {
+  id: 'create-own-user-group',
+  applies: isMember,
+  async run(hubId, signer) {
+    await appendKeyringLinks(hubId, signer, ({ state }, head) => nextOwnUserGroupLink(hubId, state, head))
+  },
+}
+
+/**
+ * Grant every epoch this device holds and may grant to every member device
+ * (and the escrow key) that has none (#2961 Model 5): an admin grants the
+ * purpose groups, and every member its own user group — the crate decides
+ * which epochs this signer may grant. Who it cannot reach is listed for the
+ * admin: "waiting for an admin to finish setup" (#1105).
+ */
+export const grantPendingEpochsJob: AdminJob = {
+  id: 'grant-pending-epochs',
+  applies: isMember,
+  async run(hubId) {
+    await grantPendingEpochs(hubId)
+  },
+}
+
+/** Move headers below their group's current epoch up to it, keeping each DEK (#2961 A4). */
+export const rewrapStaleHeadersJob: AdminJob = {
+  id: 'rewrap-stale-headers',
+  applies: (state, signer) => managesRoles(state, signer),
+  async run(hubId) {
+    await rewrapStaleHeaders(hubId)
+  },
+}
+
+/**
+ * In order: members first (a member must exist before a grant can reach it),
+ * then groups (an epoch must exist before it is granted), then grants, then
+ * the re-wrap (which needs the new epoch held).
+ */
+export const ADMIN_JOBS: readonly AdminJob[] = [signPendingMembers, maintainGroups, createOwnUserGroup, grantPendingEpochsJob, rewrapStaleHeadersJob]
 
 /**
  * Log a failure the next run retries. A request the server never answered
