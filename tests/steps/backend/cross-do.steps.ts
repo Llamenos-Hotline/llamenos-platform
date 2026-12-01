@@ -31,6 +31,7 @@ import {
   simulateVoicemail,
   simulateIncomingMessage,
   uniqueCallerNumber,
+  ensureThreadReaders,
 } from '../../simulation-helpers'
 import { ALWAYS_ON_SHIFT } from '@shared/shifts'
 import type { CallRecord } from '@protocol/schemas/calls'
@@ -236,6 +237,8 @@ When('the volunteer claims the conversation', async ({ request, world }) => {
   const volPubkey = getScenarioState(world).volunteers[0]?.pubkey ?? getCrossDoState(world).volunteerPubkey
   if (volPubkey && getCrossDoState(world).conversationId) {
     const volDeviceKey = getScenarioState(world).volunteers[0]?.deviceKey ?? getCrossDoState(world).volunteerDeviceKey
+    // The claimant reads the claimed thread through their own user group, which their app creates (#2961 §2.7).
+    await ensureThreadReaders(request, { hubId: getScenarioState(world).hubId, memberSeeds: [volDeviceKey!] })
     const claimPath = `/hubs/${getScenarioState(world).hubId}/conversations/${getCrossDoState(world).conversationId}/claim`
     const { status } = await apiPost(request, claimPath, {
       pubkey: volPubkey,
@@ -261,6 +264,8 @@ When('the admin assigns the conversation to the volunteer', async ({ request, wo
   const volPubkey = getScenarioState(world).volunteers[0]?.pubkey
   expect(conversationId, 'a conversation arrived').toBeTruthy()
   expect(volPubkey, 'a volunteer is on shift').toBeTruthy()
+  // The assignee reads the thread through their own user group, which their app creates (#2961 §2.7).
+  await ensureThreadReaders(request, { hubId: getScenarioState(world).hubId, memberSeeds: [getScenarioState(world).volunteers[0]!.deviceKey] })
   const { status } = await apiPatch(
     request,
     `/hubs/${getScenarioState(world).hubId}/conversations/${conversationId}`,
