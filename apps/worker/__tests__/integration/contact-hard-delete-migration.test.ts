@@ -91,11 +91,19 @@ function migrate(name: string, dir: string): void {
   if (r.status !== 0) throw new Error(`migrations failed (exit ${r.status}):\n${r.stdout}${r.stderr}`)
 }
 
-/** Run TARGET (as `targetSql`) on a copy of the seeded pre-migration database. */
-async function applyTarget(targetSql: string): Promise<string> {
+/**
+ * Run TARGET (as `targetSql`) on a copy of the seeded pre-migration database and read it with
+ * `inspect`. The copy is dropped as soon as it has been read, so teardown never has a backlog.
+ */
+async function afterTarget<T>(targetSql: string, inspect: (sql: postgres.Sql) => Promise<T>): Promise<T> {
   const db = await newDatabase(template)
-  migrate(db, migrationsDir(targetSql))
-  return db
+  try {
+    migrate(db, migrationsDir(targetSql))
+    return await withDb(db, inspect)
+  } finally {
+    await admin((sql) => sql.unsafe(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`))
+    databases.splice(databases.indexOf(db), 1)
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -206,8 +214,7 @@ afterAll(async () => {
 
 describe('migration 20261201114623: a soft-deleted contact is hard-deleted with what hangs off it', () => {
   it('leaves no relationship, group membership or case link naming a contact that is not live', async () => {
-    const db = await applyTarget(TARGET_SQL)
-    await withDb(db, async (sql) => {
+    await afterTarget(TARGET_SQL, async (sql) => {
       expect(await rowsNamingNoLiveContact(sql)).toEqual(NONE)
 
       const contacts = (await sql`SELECT id FROM contacts ORDER BY id`).map((r) => r.id)
@@ -224,8 +231,7 @@ describe('migration 20261201114623: a soft-deleted contact is hard-deleted with 
   }, TIMEOUT_MS)
 
   it("hands a merged contact's case links to the live contact it was merged into, as mergeContacts does", async () => {
-    const db = await applyTarget(TARGET_SQL)
-    await withDb(db, async (sql) => {
+    await afterTarget(TARGET_SQL, async (sql) => {
       const links = await sql`SELECT case_id, contact_id FROM case_contacts ORDER BY case_id, contact_id`
       expect(links.map((l) => `${l.case_id}:${l.contact_id}`)).toEqual([
         `case-both:${LIVE_1}`, // already named the survivor: one link, not two
@@ -251,8 +257,7 @@ describe('migration 20261201114623: a soft-deleted contact is hard-deleted with 
       const index = statements.findIndex((s) => s.includes(`DELETE FROM "${table}"`))
       expect(index, `the migration has no delete for ${table}`).toBeGreaterThan(-1)
       const mutated = statements.filter((_, i) => i !== index).join(BREAKPOINT)
-      const db = await applyTarget(mutated)
-      const left = await withDb(db, rowsNamingNoLiveContact)
+      const left = await afterTarget(mutated, rowsNamingNoLiveContact)
       expect(left[table], `dropping the ${table} delete went unnoticed`).toBeGreaterThan(0)
     }
   }, TIMEOUT_MS)
