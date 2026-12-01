@@ -436,8 +436,8 @@ async function refuseUnreadableInbound(
   bodyText: string,
 ): Promise<Response> {
   logger.error(
-    `Inbound ${channel} message REFUSED: hub has no admin reader (no hub admin has a registered device and the hub has no escrow key). ` +
-    'A hub admin must sign in on a device, or set the hub escrow key.',
+    `Inbound ${channel} message REFUSED: hub has no admin reader (no hub admin has a registered device). ` +
+    'A hub admin must sign in on a device.',
     { hubId, channel },
   )
   try {

@@ -4952,5 +4952,20 @@
       "not-a-simulated-call": "Sa a se pa yon apèl simile.",
       "unknown-hub": "Hub sa a pa egziste."
     }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "A key for this hub was refused ({{count}})",
+      "grantRefusedBody": "This device did not accept a key it was handed, because it failed a check ({{codes}}). An admin should look into it: the server may have offered a key the hub's record does not sign."
+    },
+    "waiting": {
+      "title": "Waiting for an admin to finish setup",
+      "body": "An admin's device has not yet given this device the keys for this hub. Until it does, you can't read what is encrypted here."
+    },
+    "admin": {
+      "unreachable": "Members waiting for an admin to finish setup: {{count}}. They need to sign in on a device that supports the current encryption.",
+      "rotationPending": "Key rotation pending for {{count}} group(s): someone who left can still read them until an admin's device rotates the keys.",
+      "rewrapPending": "Re-wrap pending for {{count}} item(s): they will move to the current keys the next time an admin's device runs."
+    }
   }
 }

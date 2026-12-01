@@ -71,7 +71,7 @@ export class InboundUnreadableError extends ServiceError {
   constructor(readonly hubId: string) {
     super(
       503,
-      "Inbound message refused: this hub has no admin able to read it. A hub admin must register a device or set the hub's escrow key",
+      'Inbound message refused: this hub has no admin able to read it. A hub admin must register a device',
     )
     this.name = 'InboundUnreadableError'
   }

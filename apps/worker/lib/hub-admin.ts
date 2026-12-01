@@ -1,7 +1,7 @@
 /**
  * The admin invariant (#2126, #2190): every hub always has at least one admin
  * who can read its records, and a client-sealed record is only accepted if one
- * of those admins (or the escrow key) can open it.
+ * of those admins can open it.
  *
  * ONE DEFINITION, TWO ENFORCEMENT POINTS. {@link administersHub} is the single
  * predicate for "an admin of hub H". The last-admin guards below use it to count
@@ -24,8 +24,7 @@
  * only "admin" is a super-admin therefore has no admin, and the guards refuse
  * to let its real hub admin leave.
  *
- * The admin readers of a hub are these admins' devices plus the hub's own
- * optional escrow key (`hubs.escrow_pubkey`) — the `admin` row of the reader
+ * The format-1 admin readers of a hub are these admins' devices — the `admin` row of the reader
  * sets in `lib/readers.ts` (PROTOCOL §2.4.2), built on {@link holdsInHub}. The
  * instance-wide `ADMIN_DECRYPTION_PUBKEY` is in no hub's reader set; the write
  * guard still accepts it only as a transitional recipient, because clients
@@ -230,7 +229,7 @@ function hubsWhereHubAdmin(state: AdminState, catalog: RoleCatalog): string[] {
  * True when `state` holds, IN `hubId` (its `hubRoles` there, never its global
  * roles), every permission in `required`. The general form of
  * {@link administersHub}: `holdsInHub(state, hubId, HUB_ADMIN_PERMISSIONS, c)`
- * is the same answer. Reader sets and hub-controlled settings (the escrow key)
+ * is the same answer. Reader sets and hub-controlled settings
  * use it so that a global super-admin gains nothing in a hub it has no role in.
  */
 export function holdsInHub(state: AdminState, hubId: string, required: readonly string[], catalog: RoleCatalog): boolean {
@@ -469,8 +468,7 @@ export function strandsHub(before: EffectiveAuthority | null, after: EffectiveAu
 
 /**
  * The pubkeys (Ed25519 auth keys) of every admin of `hubId`; none when `hubId`
- * is undefined (a record with no hub has no hub admins, so only the escrow key
- * can read it).
+ * is undefined (a record with no hub has no hub admins).
  *
  * This is the envelope guard's source of recipients, so it is the same
  * predicate the last-admin guards count with. It takes no locks: it answers
