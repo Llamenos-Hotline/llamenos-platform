@@ -32,6 +32,7 @@ import { ServiceError } from './service-error'
 import type { AuditService } from './audit'
 import type { ProviderMediaEraser } from './provider-recordings'
 import type { DeletionService } from './deletion'
+import { hardDeleteContacts } from './contacts'
 import {
   RETENTION_CATEGORIES,
   retentionCategorySchema,
@@ -700,10 +701,7 @@ export class RetentionService {
         AND NOT EXISTS (SELECT 1 FROM case_contacts cc WHERE cc.contact_id = c.id)
     `)) as unknown as { id: string }[]
     for (const batch of batches(contactRows.map((c) => c.id))) {
-      const ids_ = list(batch)
-      await this.db.execute(sql`DELETE FROM contact_relationships WHERE hub_id = ${hubId} AND (contact_id_a IN (${ids_}) OR contact_id_b IN (${ids_}))`)
-      await this.db.execute(sql`DELETE FROM group_members WHERE contact_id IN (${ids_})`)
-      await this.db.execute(sql`DELETE FROM contacts WHERE hub_id = ${hubId} AND id IN (${ids_})`)
+      await this.db.transaction((tx) => hardDeleteContacts(tx, hubId, batch))
     }
 
     return {

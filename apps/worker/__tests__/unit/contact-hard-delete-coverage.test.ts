@@ -7,10 +7,11 @@
  * row is gone nothing can attribute them to it. Two places define a hard delete — the
  * service's `hardDeleteContacts` and the migration that turned the soft-deleted rows into hard
  * deletes — and this test holds both to one list, derived from the schema, so neither can
- * drift from it or from the other.
+ * drift from it or from the other. Every other contact delete in the worker (single, bulk, merge,
+ * retention purge) must call the service's helper rather than write its own.
  */
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { is } from 'drizzle-orm'
 import { getTableConfig, PgTable } from 'drizzle-orm/pg-core'
@@ -53,6 +54,31 @@ function serviceDeletes(): string[] {
   return [...source.slice(start, end).matchAll(/\.delete\((\w+)\)/g)].map((m) => byIdentifier.get(m[1]) ?? m[1])
 }
 
+const WORKER_ROOT = path.resolve(__dirname, '../..')
+
+/** Every statement in the worker's own source that deletes contact rows, as `file:function`. */
+function contactDeletesInWorker(): string[] {
+  const out: string[] = []
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === '__tests__' || entry.name === 'node_modules') continue
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.name.endsWith('.ts')) {
+        const source = readFileSync(full, 'utf8')
+        for (const m of source.matchAll(/\.delete\(contacts\)|DELETE FROM "?contacts"?(?!_)\b/g)) {
+          // The nearest enclosing named function or method above the match.
+          const before = source.slice(0, m.index)
+          const fns = [...before.matchAll(/(?:async\s+function\s+|^\s+async\s+)(\w+)\s*\(/gm)]
+          out.push(`${path.relative(WORKER_ROOT, full)}:${fns.at(-1)?.[1] ?? '?'}`)
+        }
+      }
+    }
+  }
+  walk(WORKER_ROOT)
+  return out.sort()
+}
+
 /** The tables the migration deletes from, in statement order. */
 function migrationDeletes(): string[] {
   const sql = readFileSync(MIGRATION, 'utf8').replace(/--[^\n]*/g, '')
@@ -66,6 +92,11 @@ describe('a contact hard delete reaches every table that names the contact', () 
 
   it('hardDeleteContacts deletes each of them, in order, and then the contact', () => {
     expect(serviceDeletes()).toEqual([...CONTACT_DEPENDENT_TABLES, 'contacts'])
+  })
+
+  it('nothing else deletes contact rows: every delete goes through hardDeleteContacts, except purgeHub', () => {
+    // purgeHub removes a whole hub, and hub-purge-coverage.test.ts holds it to every hub table.
+    expect(contactDeletesInWorker()).toEqual(['services/contacts.ts:hardDeleteContacts', 'services/hubs.ts:purgeHub'])
   })
 
   it('the migration deletes the same tables in the same order, and then the contacts', () => {

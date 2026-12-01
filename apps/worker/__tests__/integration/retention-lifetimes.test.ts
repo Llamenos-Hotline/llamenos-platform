@@ -418,6 +418,31 @@ describe('no soft deletes: a deleted contact leaves no row', () => {
     await expectHardDeleted(seeded)
   })
 
+  it('the records purge deletes a stale contact with its relationships and group memberships', async () => {
+    const hubId = await createHub()
+    const stale = (await fresh.db.insert(schema.contacts).values({
+      hubId, encryptedSummary: 'sealed', summaryEnvelopes: [], identifierHashes: ['h'],
+      lastInteractionAt: ago(RETENTION_STARTING_LIMITS.records.maxDays + 30),
+    }).returning())[0].id
+    const live = await seedContact(hubId)
+    const [rel] = await fresh.db.insert(schema.contactRelationships).values({
+      hubId, contactIdA: live, contactIdB: stale, relationshipType: 'family', createdBy: 'x',
+    } as never).returning()
+    const [group] = await fresh.db.insert(schema.affinityGroups).values({
+      hubId, encryptedDetails: 'sealed', memberCount: 2, createdBy: 'x',
+    }).returning()
+    await fresh.db.insert(schema.groupMembers).values([{ groupId: group.id, contactId: stale }, { groupId: group.id, contactId: live }])
+
+    await build(new ListableStore()).retention.executePurge(fresh.audit, noProviderMedia)
+
+    expect(await rowCount('contacts', `id = '${stale}'`)).toBe(0)
+    expect(await rowCount('contacts', `id = '${live}'`)).toBe(1)
+    expect(await rowCount('contact_relationships', `id = '${rel.id}'`)).toBe(0)
+    expect(await rowCount('group_members', `group_id = '${group.id}'`)).toBe(1)
+    const [after] = await fresh.db.select().from(schema.affinityGroups).where(eq(schema.affinityGroups.id, group.id))
+    expect(after.memberCount).toBe(1)
+  })
+
   it('a merge deletes the secondary, and a case or group that named both keeps one link and counts one', async () => {
     const hubId = await createHub()
     const seeded = await seedContactWithDependents(hubId)

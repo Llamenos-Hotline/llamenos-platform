@@ -67,9 +67,10 @@ export const CONTACT_DEPENDENT_TABLES = ['contact_relationships', 'group_members
  * `removeGroupMember` and `CasesService.unlinkContact` drop them for a single row.
  *
  * Runs inside the caller's transaction, so the contact never outlives what hangs off it or
- * the other way round.
+ * the other way round. Every contact delete goes through here except `purgeHub`, which removes
+ * a whole hub and everything in it.
  */
-async function hardDeleteContacts(tx: Tx, hubId: string, ids: string[]): Promise<void> {
+export async function hardDeleteContacts(tx: Tx, hubId: string, ids: string[]): Promise<void> {
   if (ids.length === 0) return
   const now = new Date()
 
@@ -835,8 +836,8 @@ export class ContactsService {
 
       // 5. Delete the secondary. A merge is a delete, not a flag: the row, its
       // sealed summary and PII and its index tokens leave the database (spec §5.2).
-      // Team assignments cascade with it.
-      await tx.delete(contacts).where(eq(contacts.id, secondaryId))
+      // Everything that named it now names the primary, so nothing else goes with it.
+      await hardDeleteContacts(tx, hubId, [secondaryId])
     })
 
     return { primaryId, secondaryId, mergedAt: mergedAt.toISOString() }
