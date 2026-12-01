@@ -63,6 +63,9 @@ export const sealedDocumentHeaders = pgTable(
       .notNull()
       .references(() => hubs.id, { onDelete: 'cascade' }),
     docId: text('doc_id').notNull(),
+    /** The document's type and definition version: with `doc_id` and the hub, what the content AAD binds — a re-wrap rebuilds the header AAD from them. */
+    typeRef: text('type_ref').notNull(),
+    schemaVersion: integer('schema_version').notNull(),
     /** The crate's closed tier enum (summary 1 … export 7). */
     tier: smallint('tier').notNull(),
     /** 1 group epoch, 2 thread key. */
