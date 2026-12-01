@@ -251,14 +251,22 @@ describe('migration 20261201114623: a soft-deleted contact is hard-deleted with 
     })
   }, TIMEOUT_MS)
 
-  it('needs every one of its child deletes: dropping any one leaves rows the check above catches', async () => {
-    const statements = TARGET_SQL.split(BREAKPOINT)
-    for (const table of CONTACT_DEPENDENT_TABLES) {
+  // One test per child delete: each runs the migration once, like every other test in this file,
+  // so each mutation has the whole budget and a failure names the delete it was about.
+  it.each([...CONTACT_DEPENDENT_TABLES])(
+    'needs its %s delete: dropping it leaves rows the check above catches',
+    async (table) => {
+      const statements = TARGET_SQL.split(BREAKPOINT)
       const index = statements.findIndex((s) => s.includes(`DELETE FROM "${table}"`))
       expect(index, `the migration has no delete for ${table}`).toBeGreaterThan(-1)
       const mutated = statements.filter((_, i) => i !== index).join(BREAKPOINT)
       const left = await afterTarget(mutated, rowsNamingNoLiveContact)
       expect(left[table], `dropping the ${table} delete went unnoticed`).toBeGreaterThan(0)
-    }
-  }, TIMEOUT_MS)
+    },
+    TIMEOUT_MS,
+  )
+
+  it('has at least one child delete to mutate (an empty list would collect no test above)', () => {
+    expect(CONTACT_DEPENDENT_TABLES.length).toBeGreaterThan(0)
+  })
 })
