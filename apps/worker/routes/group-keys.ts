@@ -15,15 +15,18 @@
  */
 import { Hono } from 'hono'
 import { describeRoute, resolver } from 'hono-openapi'
-import { z } from 'zod'
 import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
 import { authErrors } from '../openapi/helpers'
 import {
+  currentEpochsResponseSchema,
   groupGrantIndexResponseSchema,
   groupGrantsResponseSchema,
   postGroupGrantsBodySchema,
-  sealedHeaderSchema,
+  postGroupGrantsResponseSchema,
+  rewrapHeaderBodySchema,
+  rewrapHeaderResponseSchema,
+  staleHeadersResponseSchema,
 } from '@protocol/schemas/sealed'
 import { errorResponseSchema } from '@protocol/schemas/common'
 import { requirePermission } from '../middleware/permission-guard'
@@ -49,7 +52,7 @@ routes.get('/epochs',
   describeRoute({
     tags: ['Hubs'],
     summary: "Every group's current epoch, per the hub chain",
-    responses: { 200: { description: 'The head and each group' }, ...authErrors },
+    responses: { 200: { description: 'The head and each group', content: { 'application/json': { schema: resolver(currentEpochsResponseSchema) } } }, ...authErrors },
   }),
   async (c) => {
     const hubId = c.get('hubId') as string
@@ -92,7 +95,7 @@ routes.post('/grants',
     tags: ['Hubs'],
     summary: 'Store grants this device made (each passes checks 1–3 against the chain)',
     responses: {
-      201: { description: 'Stored; how many were new' },
+      201: { description: 'Stored; how many were new', content: { 'application/json': { schema: resolver(postGroupGrantsResponseSchema) } } },
       ...authErrors,
       ...rejected,
     },
@@ -118,7 +121,7 @@ routes.get('/stale-headers',
   describeRoute({
     tags: ['Hubs'],
     summary: "Headers below their group's current epoch: the re-wrap job's queue",
-    responses: { 200: { description: 'Stale headers' }, ...authErrors },
+    responses: { 200: { description: 'Stale headers', content: { 'application/json': { schema: resolver(staleHeadersResponseSchema) } } }, ...authErrors },
   }),
   requirePermission('hubs:manage-members'),
   async (c) => {
@@ -127,20 +130,14 @@ routes.get('/stale-headers',
   },
 )
 
-const rewrapBodySchema = z.object({
-  docId: z.string().min(1).max(128),
-  from: z.object({ tier: z.number().int(), rk: z.number().int(), rid: z.string(), epoch: z.number().int() }),
-  to: sealedHeaderSchema,
-})
-
 routes.post('/headers/rewrap',
   describeRoute({
     tags: ['Hubs'],
     summary: 'Replace one header with its re-wrap to the current epoch (compare-and-set)',
-    responses: { 200: { description: 'Whether the header was replaced' }, ...authErrors, ...rejected },
+    responses: { 200: { description: 'Whether the header was replaced', content: { 'application/json': { schema: resolver(rewrapHeaderResponseSchema) } } }, ...authErrors, ...rejected },
   }),
   requirePermission('hubs:manage-members'),
-  validator('json', rewrapBodySchema),
+  validator('json', rewrapHeaderBodySchema),
   async (c) => {
     const hubId = c.get('hubId') as string
     const services = c.get('services')
