@@ -136,6 +136,10 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   hub_numbers: owned('hub'),
   hub_onboarding_state: owned('hub'),
   hub_pending_members: owned('hub'),
+  // The inviter-signed records behind a pending member (#3142): FK-cascaded from
+  // hub_pending_members, so they go when the member is signed in, the user is
+  // deleted, or the hub is purged.
+  hub_pending_invites: child('hub_pending_members'),
   hub_recovery_groups: owned('hub'),
   hub_recovery_group_shares: child('hub_recovery_groups'),
   hub_storage_credentials: owned('hub'),
