@@ -64,7 +64,7 @@ const noProviderMedia: ProviderMediaEraser = {
 let hubCounter = 0
 async function createHub(): Promise<string> {
   const id = `hub-ret-${++hubCounter}-${Math.random().toString(36).slice(2, 8)}`
-  await fresh.hubs.createHub({
+  await fresh.hubs.createHubWithoutChain({
     id, name: id, slug: id, status: 'active', createdBy: 'integration-test',
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
   } as never, await insertHubFounder(fresh.db))
