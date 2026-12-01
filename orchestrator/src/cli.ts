@@ -66,6 +66,7 @@ import { claimReentry, linkTrustedModules } from './reverify.js'
 import type { WorkItem } from './source.js'
 import { renderDigest, resumeCommand, waitingOnHuman, type DigestInput, type LaneStatus } from './digest.js'
 import { salvageLine, summarizeSalvage } from './salvage-report.js'
+import { sweepLeftovers } from './leftovers.js'
 import { deriveItemStatus, renderItemStatus, type PrFacts, type PrState } from './status.js'
 import { runBoard, fetchBoardFacts } from './board.js'
 import { runMissingChecks } from './missing-checks.js'
@@ -1190,6 +1191,7 @@ async function runTick(): Promise<number> {
     log,
   }
   const salvageNote = await maintainSalvage()
+  await maintainLeftovers()
   const r = await tick(deps)
   log(JSON.stringify(r))
 
@@ -1249,6 +1251,21 @@ async function maintainSalvage(): Promise<string> {
   } catch (e) {
     log(`salvage: inventory failed: ${errMsg(e)}`)
     return ''
+  }
+}
+
+/**
+ * Issue #3256: the per-pass reaper for what a killed worker leaves running — an
+ * orphaned dev server or watcher, an abandoned compose stack (each with its own
+ * PostgreSQL). `settle()` covers a worker the fleet finished; this covers one
+ * that was killed (wall clock, OOM) before any pass could settle it. Best-effort:
+ * never throws, and a failure here must never cost the dispatch pass.
+ */
+async function maintainLeftovers(): Promise<void> {
+  try {
+    for (const line of await sweepLeftovers(REPO_ROOT)) log(`leftovers: ${line}`)
+  } catch (e) {
+    log(`leftovers: sweep failed: ${errMsg(e)}`)
   }
 }
 
@@ -2564,6 +2581,15 @@ const HANDLERS: Record<string, CommandHandler> = {
     const outcomes = await unstickStalledReviews(defaultUnstickDeps(log, fetchBoardFacts, { commentReview: true }))
     process.stdout.write(`review-unstick: ${outcomes.length} stalled PR(s) considered\n`)
     return outcomes.some((o) => o.kind === 'failed' || o.kind === 'exhausted') ? 1 : 0
+  },
+  // #3256: reap what killed workers left running — orphaned dev servers and
+  // watchers, and compose stacks whose worktree is gone or empty. Provenance
+  // only (cwd + session leader + compose working-dir label), fleet worktrees
+  // only. `--dry-run` prints what it would do and changes nothing.
+  'sweep-leftovers': async (rest) => {
+    const lines = await sweepLeftovers(REPO_ROOT, { dryRun: rest.includes('--dry-run') })
+    process.stdout.write(lines.length === 0 ? 'sweep-leftovers: nothing to reap\n' : `${lines.join('\n')}\n`)
+    return 0
   },
   'queue-feed': async () => {
     const result = await runQueueFeedWith(defaultQueueFeedDeps(REPO_ROOT, enableAutoMerge, log))
