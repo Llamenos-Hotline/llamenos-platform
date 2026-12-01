@@ -1289,7 +1289,12 @@ pub extern "C" fn ffi_hub_chain(
 /// `crate::group_keys::server_call`. The server holds no epoch secret: every
 /// seal is to a chain-signed public key, and `mintThreadGen1` returns no secret.
 #[no_mangle]
-pub extern "C" fn ffi_v2(request: *const u8, request_len: usize, out: *mut u8, out_len: usize) -> i32 {
+pub extern "C" fn ffi_v2(
+    request: *const u8,
+    request_len: usize,
+    out: *mut u8,
+    out_len: usize,
+) -> i32 {
     clear_error();
     check_null!(request, out);
     check_input_size!(request_len);

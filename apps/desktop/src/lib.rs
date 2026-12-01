@@ -261,6 +261,7 @@ pub fn run() {
             crypto::sigchain_verify_users,
             crypto::hub_chain_call,
             crypto::hub_chain_sign_from_state,
+            crypto::v2_call,
             crypto::recovery_approval_sign_from_state,
             crypto::hub_invite_sign_from_state,
             crypto::user_init_payload_from_state,

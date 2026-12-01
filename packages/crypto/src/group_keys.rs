@@ -121,6 +121,8 @@ pub type Adopted = (Vec<(String, u64)>, Vec<KeyAlert>);
 #[derive(Default)]
 struct HubKeys {
     ctx: Option<HubContext>,
+    /// The chain input the context was verified from (for [`Snapshot`]).
+    input: Option<HubChainInput>,
     forked: bool,
     epochs: BTreeMap<(String, u64), Zeroizing<[u8; 32]>>,
     threads: BTreeMap<(String, u32), Zeroizing<[u8; 32]>>,
@@ -209,6 +211,7 @@ impl Keyring {
             })
         });
         entry.ctx = Some(ctx);
+        entry.input = Some(input.clone());
         Ok(head)
     }
 
@@ -733,6 +736,146 @@ impl Keyring {
     }
 }
 
+// ── Snapshot (the desktop test build's mock only) ──
+
+/// A keyring carried by its caller between stateless calls: the Playwright
+/// Tauri-IPC mock runs in a plain browser, holds its test device's seeds in JS
+/// already, and forwards each `v2_call` to the dev server's crate with the
+/// keyring it holds (`server_call` op `mockClientCall`). The snapshot holds
+/// nothing the caller did not give the crate; a production client never
+/// serialises its keyring.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Snapshot {
+    hubs: Vec<SnapshotHub>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SnapshotHub {
+    hub: String,
+    #[serde(default)]
+    chain: Option<HubChainInput>,
+    forked: bool,
+    epochs: Vec<(String, u64, String)>,
+    threads: Vec<(String, u32, String)>,
+}
+
+impl Keyring {
+    fn to_snapshot(&self) -> Snapshot {
+        Snapshot {
+            hubs: self
+                .hubs
+                .iter()
+                .map(|(hub, k)| SnapshotHub {
+                    hub: hub.clone(),
+                    chain: k.input.clone(),
+                    forked: k.forked,
+                    epochs: k
+                        .epochs
+                        .iter()
+                        .map(|((g, e), sk)| (g.clone(), *e, hex::encode(&sk[..])))
+                        .collect(),
+                    threads: k
+                        .threads
+                        .iter()
+                        .map(|((t, g), sk)| (t.clone(), *g, hex::encode(&sk[..])))
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
+    fn from_snapshot(s: Snapshot) -> Result<Self, CryptoError> {
+        let key = |h: &str| -> Result<Zeroizing<[u8; 32]>, CryptoError> {
+            let b = Zeroizing::new(crate::hpke_envelope::decode_hex_exact(
+                "snapshot key",
+                h,
+                32,
+            )?);
+            let mut k = Zeroizing::new([0u8; 32]);
+            k.copy_from_slice(&b);
+            Ok(k)
+        };
+        let mut kr = Keyring::new();
+        for h in s.hubs {
+            let mut entry = HubKeys {
+                forked: h.forked,
+                ..HubKeys::default()
+            };
+            if let Some(input) = h.chain {
+                entry.ctx = Some(HubContext::verify(&input)?);
+                entry.input = Some(input);
+            }
+            for (g, e, sk) in h.epochs {
+                entry.epochs.insert((g, e), key(&sk)?);
+            }
+            for (t, g, sk) in h.threads {
+                entry.threads.insert((t, g), key(&sk)?);
+            }
+            kr.hubs.insert(h.hub, entry);
+        }
+        Ok(kr)
+    }
+}
+
+/// One mock-client step: `{device: {signingSeed, encryptionSeed, kemSeed},
+/// user, snapshot, request}` → `{answer}` or `{error, code}`, with the keyring
+/// after the step either way.
+fn mock_client_call(request: Value) -> Result<Value, CryptoError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Seeds {
+        signing_seed: String,
+        encryption_seed: String,
+        kem_seed: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct R {
+        device: Seeds,
+        user: String,
+        #[serde(default)]
+        snapshot: Snapshot,
+        request: Value,
+    }
+    let r: R = parse(request, "mockClientCall")?;
+    let seed = |h: &str| -> Result<[u8; 32], CryptoError> {
+        let b = crate::hpke_envelope::decode_hex_exact("seed", h, 32)?;
+        let mut k = [0u8; 32];
+        k.copy_from_slice(&b);
+        Ok(k)
+    };
+    let device = DeviceSecrets {
+        signing_seed: seed(&r.device.signing_seed)?,
+        encryption_seed: seed(&r.device.encryption_seed)?,
+        kem_seed: seed(&r.device.kem_seed)?,
+    };
+    let mut kr = Keyring::from_snapshot(r.snapshot)?;
+    let (op, rest) = match r.request {
+        Value::Object(mut o) => {
+            let op = o
+                .remove("op")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .ok_or_else(|| CryptoError::InvalidFormat("v2 request has no op".into()))?;
+            (op, Value::Object(o))
+        }
+        _ => {
+            return Err(CryptoError::InvalidFormat(
+                "v2 request is not an object".into(),
+            ))
+        }
+    };
+    let result = call(&mut kr, &device, &r.user, &op, rest);
+    let snapshot = serde_json::to_value(kr.to_snapshot())?;
+    Ok(match result {
+        Ok(answer) => json!({"answer": answer, "snapshot": snapshot}),
+        Err(e) => {
+            json!({"error": format!("{}: {e}", e.code()), "code": e.code(), "snapshot": snapshot})
+        }
+    })
+}
+
 // ── JSON surface (clients) ──
 
 fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, CryptoError> {
@@ -989,6 +1132,7 @@ fn split_op(request_json: &str) -> Result<(String, Value), CryptoError> {
 /// | `verifyThreadRecord` | `{chain, record}` | `{ok: true}` |
 /// | `threadRid` | `{hub, thread}` | `{rid}` |
 /// | `rkeyId` | `{format, rkey}` | `{rkeyId}` |
+/// | `mockClientCall` | `{device, user, snapshot, request}` | `{answer, snapshot}` or `{error, code, snapshot}` — the desktop test build's IPC mock only |
 pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -1114,6 +1258,7 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
             let r: R = parse(request, op)?;
             json!({"rkeyId": grants::rkey_id(r.format, &r.rkey)?})
         }
+        "mockClientCall" => mock_client_call(request)?,
         other => {
             return Err(CryptoError::InvalidInput(format!(
                 "unknown v2 server op {other}"
