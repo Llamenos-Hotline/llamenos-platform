@@ -115,6 +115,59 @@ final class GroupKeysService: @unchecked Sendable {
         }
     }
 
+    /// The next `group_epoch` link that creates THIS user's own user group, or nil once
+    /// it exists. A user group's epochs are signed by its subject's own device (§5.6),
+    /// so every member's client runs this, not an admin's. A claim or a transfer seals a
+    /// thread to the assignee's user group. Until it exists, the server refuses one to
+    /// this user (`assignee_has_no_user_group`).
+    func nextOwnUserGroupLink(hubId: String, state: HubChainState, signerUserHead: HubChainService.Head) throws -> Any? {
+        guard let me = cryptoService.signingPubkeyHex else { return nil }
+        if state.groups.contains(where: { $0.kind.rawValue == "user" && $0.subject == me }) { return nil }
+        return try JSONSerialization.jsonObject(with: try cryptoService.v2Call([
+            "op": "rotateGroup",
+            "hub": hubId,
+            "signerUserHead": ["seq": signerUserHead.seq, "hash": signerUserHead.hash],
+            "target": ["kind": "user", "subject": me],
+            "reason": "create",
+        ]))
+    }
+
+    /// The route takes at most this many grants a request.
+    private static let grantBatch = 500
+
+    /// The pending-grant job (#2961 Model 5): grant every epoch this device holds and
+    /// may grant to every member device (and the escrow key) that has none. An admin
+    /// grants the purpose groups, and every member grants its own user group. The crate
+    /// decides which epochs this signer may grant. Returns how many the server stored.
+    @discardableResult
+    func grantPendingEpochs(hubId: String) async throws -> Int {
+        let (status, body) = try await apiService.rawRequest(
+            method: "GET", path: APIService.hubPath(hubId, "/api/keys/grants/index"), body: nil
+        )
+        guard status == 200,
+              let index = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] else {
+            throw APIError.requestFailed(statusCode: status, body: body)
+        }
+        let answer = try JSONSerialization.jsonObject(with: try cryptoService.v2Call([
+            "op": "pendingGrants", "hub": hubId, "existing": index["existing"] ?? [Any](),
+        ])) as? [String: Any]
+        let grants = answer?["grants"] as? [Any] ?? []
+        var stored = 0
+        var start = 0
+        while start < grants.count {
+            let batch = Array(grants[start..<min(start + Self.grantBatch, grants.count)])
+            start += Self.grantBatch
+            let (code, reply) = try await apiService.rawRequest(
+                method: "POST", path: APIService.hubPath(hubId, "/api/keys/grants"),
+                body: String(decoding: try JSONSerialization.data(withJSONObject: ["grants": batch]), as: UTF8.self)
+            )
+            guard (200..<300).contains(code) else { throw APIError.requestFailed(statusCode: code, body: reply) }
+            let response = try JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any]
+            stored += response?["stored"] as? Int ?? 0
+        }
+        return stored
+    }
+
     private static func doc(hubId: String, type: HubValueType, docId: String) -> [String: Any] {
         ["hub": hubId, "typeRef": type.rawValue, "doc": docId, "schemaVersion": hubValueSchemaVersion]
     }

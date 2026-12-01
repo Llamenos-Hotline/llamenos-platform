@@ -372,6 +372,51 @@ final class HubChainService: @unchecked Sendable {
 
     static let appendAttempts = 3
 
+    /// The most links one ``appendKeyringLinks(hubId:next:)`` run may append.
+    static let keyringLinksPerRun = 32
+
+    /// A keyring decision that kept asking for links: it never converged.
+    struct KeyringLinksUnbounded: Error { let hubId: String }
+
+    /// Append the `group_epoch` links `next` returns, one at a time, until it returns
+    /// nil (#2961). The crate's keyring builds and signs each one (`rotateGroup`) and
+    /// keeps the fresh secret, so no host assembles a signed field. Each decision is
+    /// made on the head this device has just verified. A lost head race (409)
+    /// re-verifies and re-decides, as ``appendIntents(hubId:intents:)`` does. The next
+    /// verification advances the anchor to the new link and reloads the keyring,
+    /// which keeps the new epoch's secret now that the chain signs it.
+    @discardableResult
+    func appendKeyringLinks(
+        hubId: String,
+        next: @escaping @Sendable (HubChainVerified, Head) async throws -> Any?
+    ) async throws -> HubChainVerified {
+        guard let signer = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
+        return try await serialised(hubId) {
+            var lost = 0
+            var appended = 0
+            while true {
+                let status = try await self.loadNow(hubId: hubId)
+                guard case .verified = status, let verified = self.verified(hubId: hubId) else {
+                    throw WriteRefused(hubId: hubId, status: status)
+                }
+                guard let link = try await next(verified, try await self.ownHead(user: signer)) else { return verified }
+                // A decision that never converges must not grow the chain without bound.
+                guard appended < Self.keyringLinksPerRun else { throw KeyringLinksUnbounded(hubId: hubId) }
+                let (code, body) = try await self.apiService.rawRequest(
+                    method: "POST", path: APIService.hubPath(hubId, "/api/chain"),
+                    body: String(decoding: try JSONSerialization.data(withJSONObject: ["link": link]), as: UTF8.self)
+                )
+                if code == 201 {
+                    appended += 1
+                    continue
+                }
+                lost += 1
+                if code == 409 && lost < Self.appendAttempts { continue }
+                throw APIError.requestFailed(statusCode: code, body: body)
+            }
+        }
+    }
+
     // MARK: - Role writes (#3133): every one a signed link, built in the crate
 
     /// The permission ids the chain evaluates, from the crate — never restated here.
