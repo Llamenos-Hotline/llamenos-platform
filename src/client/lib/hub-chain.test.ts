@@ -451,6 +451,17 @@ describe('invites are signed by the inviter (#3142)', () => {
       expect(vi.mocked(getSigchain).mock.calls.map(c => c[0])).toContain('c'.repeat(64))
     })
 
+    it('fetches each inviter\'s user chain once, whatever the case of the pubkey a record names it by', async () => {
+      const hub = newHub()
+      mocks.pages = [{ links: [link(hub, 1)], head: null, hasMore: false }]
+      mocks.signers = [SIGNER]
+      const { getSigchain } = await import('./api')
+      vi.mocked(getSigchain).mockClear()
+      // SIGNER signed a hub link, so its chain is fetched already; 'c' signed none.
+      await verifyInviteRecords(hub, [record(SIGNER.toUpperCase(), 'one'), record('c'.repeat(64), 'two'), record('C'.repeat(64), 'three')])
+      expect(vi.mocked(getSigchain).mock.calls.map(c => c[0]).sort()).toEqual([SIGNER, 'c'.repeat(64)])
+    })
+
     it('rejects, not "refuses", when a user chain could not be fetched: that is not a verdict on the record', async () => {
       const hub = newHub()
       mocks.pages = [{ links: [link(hub, 1)], head: null, hasMore: false }]

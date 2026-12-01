@@ -579,7 +579,7 @@ export async function verifyInviteRecords(hubId: string, invites: readonly Signe
   const have = new Set(named.map(c => c[0].signerPubkey.toLowerCase()))
   // An inviter need not have signed any hub link, so the chain's own signers
   // do not cover them: fetch each remaining inviter's user chain.
-  const inviters = [...new Set(invites.map(i => i.inviter))].filter(u => !have.has(u))
+  const inviters = [...new Set(invites.map(i => i.inviter.toLowerCase()))].filter(u => !have.has(u))
   const extra = await Promise.all(inviters.map(async u => (await getSigchain(u)).links.map(toCryptoSigchainLink)))
   const userChains = [...named, ...extra.filter(c => c.length > 0)]
   return Promise.all(invites.map(async invite => {
