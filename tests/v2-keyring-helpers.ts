@@ -29,6 +29,7 @@ import {
   type GroupGrantsResponse,
   type HubTier,
   type SealedTier,
+  type ThreadGeneration,
   type ThreadGenerationsResponse,
   type V2ClientOps,
   messageDocRef,
@@ -192,8 +193,12 @@ export async function openHubValueViaApi<T>(
 }
 
 
-/** `seed:thread:gen` of every generation a test keyring minted and the server stored. */
-const mintedByKeyring = new Set<string>()
+/**
+ * Per `seed:hub:thread`, the last generation a test keyring minted and the
+ * server stored: the record AND the headers it produced, so its readers are
+ * known without trusting anything served.
+ */
+const mintedByKeyring = new Map<string, ThreadGeneration>()
 
 /**
  * Seal a conversation message as `seedHex`'s app does (#2961, wire §2.7;
@@ -223,19 +228,22 @@ export async function sealThreadMessageViaApi(
     const epochs = await apiGet<CurrentEpochsResponse>(request, `/hubs/${hubId}/keys/epochs`, seedHex)
     const current = res.data.generations.at(-1)
     const want = readers.map(r => epochs.data.groups.find(g => g.kind === r.kind && g.subject === r.subject))
-    const fresh = current !== undefined && current.record.signer !== null && want.every(g => g !== undefined) &&
-      current.sealed.headers.length === want.length &&
-      want.every(g => current.sealed.headers.some(h => h.rk === 1 && h.rid === g!.group && h.epoch === g!.epoch))
-    // Seal only to a generation this keyring minted (its reader set is the one it
-    // chose; served headers are metadata the server could rewrite), else mint.
-    const ours = current !== undefined && mintedByKeyring.has(`${seedHex}:${conversation.id}:${current.record.gen}`)
-    let record = current?.record
-    if (!fresh || !ours) {
+    // Seal only to the generation this keyring minted — its own record and
+    // headers — while it is still the thread's latest (same generation, same
+    // key) and still sealed to the rule's groups at their current epochs.
+    // Served headers are metadata the server could rewrite; they never decide.
+    const own = mintedByKeyring.get(`${seedHex}:${hubId}:${conversation.id}`)
+    const ownFresh = own !== undefined && current !== undefined &&
+      own.record.gen === current.record.gen && own.record.pk === current.record.pk &&
+      want.every(g => g !== undefined) && own.sealed.headers.length === want.length &&
+      want.every(g => own.sealed.headers.some(h => h.rk === 1 && h.rid === g!.group && h.epoch === g!.epoch))
+    let record = ownFresh ? own.record : undefined
+    if (!record) {
       const next = await v2CallViaApi(request, seedHex, 'mintThread', { hub: hubId, thread: conversation.id, gen: (current?.record.gen ?? 0) + 1, readers })
       const posted = await apiPost(request, path, { generation: next }, seedHex)
       if (posted.status === 409) continue
       if (posted.status !== 201) throw new Error(`POST ${path} failed: ${posted.status} ${JSON.stringify(posted.data)}`)
-      mintedByKeyring.add(`${seedHex}:${conversation.id}:${next.record.gen}`)
+      mintedByKeyring.set(`${seedHex}:${hubId}:${conversation.id}`, next)
       record = next.record
     }
     const id = crypto.randomUUID()
@@ -243,7 +251,7 @@ export async function sealThreadMessageViaApi(
       doc: messageDocRef(hubId, id),
       tier: 'message',
       plaintextHex: bytesToHex(utf8ToBytes(text)),
-      threads: [record!],
+      threads: [record],
     })
     return { id, sealed }
   }

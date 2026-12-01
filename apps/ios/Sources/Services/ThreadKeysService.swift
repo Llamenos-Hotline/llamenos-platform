@@ -51,8 +51,13 @@ final class ThreadKeysService: ConversationThreadKeys {
     private let cryptoService: CryptoService
     private let hubChain: HubChainService
 
-    /// `thread:gen` of every generation this device minted and the server stored, this session.
-    private var mintedHere: Set<String> = []
+    /// Per `hub:thread`, the last generation this device minted and the server stored,
+    /// this session: the record AND the headers this device produced, so its readers are
+    /// known without trusting anything served.
+    private var mintedHere: [String: ThreadGeneration] = [:]
+
+    /// Forget what this device minted: on lock, sign-out or identity change.
+    func forgetMinted() { mintedHere.removeAll() }
 
     init(apiService: APIService, cryptoService: CryptoService, hubChain: HubChainService) {
         self.apiService = apiService
@@ -138,8 +143,16 @@ final class ThreadKeysService: ConversationThreadKeys {
             guard let state = hubChain.verified(hubId: hubId)?.state else { throw HubChainService.ChainError.sealingStopped(hubId: hubId) }
             let generations = try await adopt(hubId: hubId, conversationId: conversation.id)
             let current = generations.last
-            if let current, Self.isFresh(current, readers: readers, groups: state.groups),
-               !mine || mintedHere.contains("\(conversation.id):\(current.record.gen)") {
+            if mine {
+                // Seal to the generation this device minted — its own record and headers —
+                // while it is still the thread's latest (same generation, same key) and still
+                // sealed to the rule's groups at their current epochs.
+                if let own = mintedHere["\(hubId):\(conversation.id)"], let current,
+                   own.record.gen == current.record.gen, own.record.pk == current.record.pk,
+                   Self.isFresh(own, readers: readers, groups: state.groups) {
+                    return own.record
+                }
+            } else if let current, Self.isFresh(current, readers: readers, groups: state.groups) {
                 return current.record
             }
             let minted = try JSONDecoder().decode(ThreadGeneration.self, from: try cryptoService.v2Call([
@@ -155,7 +168,7 @@ final class ThreadKeysService: ConversationThreadKeys {
                 body: String(decoding: try JSONEncoder().encode(PostGeneration(generation: minted)), as: UTF8.self)
             )
             if status == 201 {
-                mintedHere.insert("\(conversation.id):\(minted.record.gen)")
+                mintedHere["\(hubId):\(conversation.id)"] = minted
                 return minted.record
             }
             if status == 409 { continue }

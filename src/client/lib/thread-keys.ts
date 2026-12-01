@@ -47,10 +47,14 @@ export interface ThreadConversation {
   assignedTo?: string | null
 }
 
-/** `thread:gen` of every generation this device minted and the server stored, this session. */
-const mintedHere = new Set<string>()
+/**
+ * Per `hub:thread`, the last generation this device minted and the server
+ * stored, this session: the record AND the headers this device produced, so
+ * its readers are known without trusting anything served.
+ */
+const mintedHere = new Map<string, ThreadGeneration>()
 onLock(() => mintedHere.clear())
-const generationKey = (thread: string, gen: number) => `${thread}:${gen}`
+const threadKey = (hubId: string, thread: string) => `${hubId}:${thread}`
 
 /** A message as the server serves it: its format, its blob and its headers. */
 export interface StoredThreadMessage {
@@ -140,8 +144,17 @@ export async function freshGeneration(hubId: string, conv: ThreadConversation, m
     const state = await verifiedState(hubId)
     const { generations } = await adoptThread(hubId, conv.id)
     const current = generations.at(-1)
-    const ours = current !== undefined && mintedHere.has(generationKey(conv.id, current.record.gen))
-    if (current && generationIsFresh(current, conv, state) && (ours || !mine)) return current.record
+    if (mine) {
+      // Seal to the generation this device minted — its own record and headers —
+      // while it is still the thread's latest (same generation, same key) and
+      // still sealed to the rule's groups at their current epochs.
+      const own = mintedHere.get(threadKey(hubId, conv.id))
+      if (own && current && own.record.gen === current.record.gen && own.record.pk === current.record.pk && generationIsFresh(own, conv, state)) {
+        return own.record
+      }
+    } else if (current && generationIsFresh(current, conv, state)) {
+      return current.record
+    }
     const next = await v2Call(me, 'mintThread', {
       hub: hubId,
       thread: conv.id,
@@ -150,7 +163,7 @@ export async function freshGeneration(hubId: string, conv: ThreadConversation, m
     })
     try {
       await postThreadGeneration(hubId, conv.id, { generation: next })
-      mintedHere.add(generationKey(conv.id, next.record.gen))
+      mintedHere.set(threadKey(hubId, conv.id), next)
       return next.record
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && getApiErrorCode(err) === 'thread_generation_conflict') continue
