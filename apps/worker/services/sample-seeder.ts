@@ -40,6 +40,7 @@ import type { Hub } from '@shared/types'
 import type { MessagingChannelType } from '@protocol/schemas/settings'
 import { DEFAULT_HUB_TIMEZONE } from '@protocol/schemas/common'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
+import { ADMINS_GROUP, respondersGroup } from '@protocol/schemas/sealed'
 
 const HOUR_MS = 3_600_000
 
@@ -142,9 +143,6 @@ export async function seedSampleDataset(
     const roleIds = account.roleIds.includes('role-super-admin') ? ['role-hub-admin'] : account.roleIds
     await services.devFixtures.setMemberBundles(hubId, adminSeed, account.pubkey, roleIds)
   }
-  // The reader groups the admin's and each member's app would create on first
-  // open (#2961): conversations below are threads, sealed to them.
-  await services.devFixtures.ensureReaderGroups(hubId, adminSeed, accounts.map(a => a.seedHex))
   await services.hubSettings.setCaseManagementEnabled({ enabled: true }, hubId)
 
   // ── Shifts: a recurring 7-day schedule ────────────────────────────────────
@@ -313,6 +311,14 @@ export async function seedSampleDataset(
   // ── One conversation per configured messaging channel ────────────────────
   const enabled = await services.messagingConfig.getEnabledChannels(env)
   const channels = (Object.keys(SAMPLE_CONVERSATIONS) as MessagingChannelType[]).filter(c => enabled[c])
+  // Each is a thread (#2961 §2.7), sealed to its readers' groups: `admins`,
+  // the channel's responders and its assignee's user group — created as the
+  // admin's and the assignee's apps create them. The admin's app creates the
+  // hub's other groups on first open.
+  const assigneeSeeds = [...new Set(channels.map(c => reader(SAMPLE_CONVERSATIONS[c].assignedTo).pubkey))]
+    .map(pubkey => accounts.find(a => a.pubkey === pubkey)?.seedHex)
+    .filter((seed): seed is string => seed !== undefined)
+  await services.devFixtures.ensureReaderGroups(hubId, adminSeed, assigneeSeeds, [ADMINS_GROUP, ...channels.map(respondersGroup)])
   for (const channel of channels) {
     const sample = SAMPLE_CONVERSATIONS[channel]
     const assignee = reader(sample.assignedTo)
