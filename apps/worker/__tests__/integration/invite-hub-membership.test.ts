@@ -33,6 +33,7 @@ import { createSettingsDomain, type SettingsDomainServices } from '../../service
 import { IdentityService } from '../../services/identity'
 import { HubChainService } from '../../services/hub-chain'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { storedInvite } from '../helpers/signed-invite'
 
 const REPO_ROOT = path.resolve(__dirname, '../../../..')
 const DATABASE_URL = requireDatabaseUrl()
@@ -79,6 +80,7 @@ async function invite(hubId: string, roleIds: string[]): Promise<string> {
     hubId,
     // The service stores it; the route checks it names a link of the chain.
     anchor: { seq: 1, hash: 'a'.repeat(64) },
+    ...storedInvite(hubId, roleIds, { seq: 1, hash: 'a'.repeat(64) }, 'operator-pk'),
     createdBy: 'operator-pk',
   })
   return created.code

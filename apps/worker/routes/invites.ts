@@ -261,7 +261,7 @@ invites.post('/',
     // wants the hub template's default reads it from `GET /invites/default-roles`
     // and signs it. An invite names the role it grants (#2194): a member with
     // none can do nothing and is picked up by no shift or ring group.
-    const roleIds = body.roleIds
+    const roleIds = body.roleIds ?? []
     if (roleIds.length === 0) {
       return c.json({ error: 'Choose a role for this invite: name one, or read the hub template\'s from /invites/default-roles' }, 400)
     }

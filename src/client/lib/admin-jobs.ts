@@ -82,11 +82,19 @@ export async function reviewPendingMembers(hubId: string, state: HubChainState, 
   const records = members.flatMap(m => m.invites)
   const verdicts = await verifyInviteRecords(hubId, records)
   const verdictOf = new Map(records.map((r, i) => [r, verdicts[i]]))
+  // An invite code is single-use, so its record belongs to exactly one redeemer.
+  // One record listed under two members is a server replaying it: neither is
+  // signed in. (A record the server replays AFTER its member was signed in is
+  // the bearer-token residual: the record is not bound to the redeemer, whom
+  // the inviter did not know when signing.)
+  const holders = new Map<string, number>()
+  for (const m of members) for (const h of new Set(m.invites.map(r => r.inviteCodeHash))) holders.set(h, (holders.get(h) ?? 0) + 1)
   return members.map(member => {
     const verified = member.invites.map(r => verdictOf.get(r) ?? null)
+    const replayed = member.invites.some(r => (holders.get(r.inviteCodeHash) ?? 0) > 1)
     // A member with no record, or any record the crate refused, is unverified:
     // the server cannot be trusted to have left the bad one out of what it lists.
-    if (verified.length === 0 || verified.some(v => v === null)) return { member, decision: { kind: 'unverified' as const }, inviters: [] }
+    if (verified.length === 0 || verified.some(v => v === null) || replayed) return { member, decision: { kind: 'unverified' as const }, inviters: [] }
     const ok = verified.filter((v): v is HubInviteVerified => v !== null)
     const bundles = [...new Set(ok.flatMap(v => v.bundles))].sort()
     const decision = bundles.every(b => autoGrantable(state, signer, b))

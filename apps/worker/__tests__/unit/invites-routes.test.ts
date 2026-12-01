@@ -44,8 +44,11 @@ vi.mock('hono-openapi', () => ({
   describeRoute: () => async (_c: unknown, next: () => Promise<void>) => next(),
   resolver: (s: unknown) => s,
   validator: (_type: string, _schema: unknown) => {
-    return async (c: { req: { json: () => Promise<unknown>; valid: (t: string) => unknown } }, next: () => Promise<void>) => {
-      try { const body = await c.req.json(); const orig = c.req.valid.bind(c.req); c.req.valid = (t: string) => t === 'json' ? body : orig(t) } catch {}
+    return async (c: { req: { url: string; json: () => Promise<unknown>; valid: (t: string) => unknown } }, next: () => Promise<void>) => {
+      const orig = c.req.valid.bind(c.req)
+      const query = Object.fromEntries(new URL(c.req.url).searchParams)
+      c.req.valid = (t: string) => t === 'query' ? query : orig(t)
+      try { const body = await c.req.json(); const prior = c.req.valid.bind(c.req); c.req.valid = (t: string) => t === 'json' ? body : prior(t) } catch {}
       await next()
     }
   },
@@ -53,6 +56,7 @@ vi.mock('hono-openapi', () => ({
 
 import invitesRoutes from '@worker/routes/invites'
 import { HubNotFoundError, ServiceError, serviceErrorBody } from '@worker/services/service-error'
+import { HubChainRejectedError } from '@worker/services/hub-chain'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -109,8 +113,8 @@ function createApp(
       getRoles: vi.fn().mockResolvedValue({ roles: allRoles }),
     },
     audit: {},
-    // The anchor a create names must be a link of the hub's stored chain (#3133).
-    hubChain: { holdsLink: vi.fn().mockResolvedValue(true) },
+    // The inviter-signed record must verify against the hub's stored chain (#3133, #3142).
+    hubChain: { verifyInvite: vi.fn().mockResolvedValue(undefined) },
   }
 
   app.use('*', async (c, next) => {
@@ -128,6 +132,12 @@ function createApp(
 }
 
 const defaultEnv = { HMAC_SECRET: 'test' } as never
+
+/** What the inviter's device adds to an invite (#3142); the crate's verdict on it is `hubChain.verifyInvite`'s. */
+const signedBy = {
+  code: '0b8f4d0e-6c1e-4a52-9d77-2d4a3f0c9a11',
+  inviterSignature: { inviterDevice: 'd'.repeat(64), inviterUserHead: { seq: 1, hash: 'e'.repeat(64) }, sig: 'f'.repeat(128) },
+}
 
 /** The inviter's verified head of `hub` (#3133). */
 const anchorOf = (hub: string) => ({ hub, seq: 2, hash: 'c'.repeat(64) })
@@ -287,7 +297,7 @@ describe('invites routes', () => {
       const res = await app.request('/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Invite', anchor: anchorOf('hub-1') }),
+        body: JSON.stringify({ name: 'New Invite', anchor: anchorOf('hub-1'), ...signedBy }),
       }, defaultEnv)
 
       expect(res.status).toBe(400)
@@ -303,7 +313,7 @@ describe('invites routes', () => {
       const res = await app.request('/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Invite', roleIds: ['role-volunteer'], anchor: anchorOf('hub-1') }),
+        body: JSON.stringify({ name: 'New Invite', roleIds: ['role-volunteer'], anchor: anchorOf('hub-1'), ...signedBy }),
       }, defaultEnv)
 
       expect(res.status).toBe(201)
@@ -321,7 +331,7 @@ describe('invites routes', () => {
       const res = await app.request('/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Invite', roleIds: ['role-volunteer'], anchor: anchorOf('hub-1') }),
+        body: JSON.stringify({ name: 'New Invite', roleIds: ['role-volunteer'], anchor: anchorOf('hub-1'), ...signedBy }),
       }, defaultEnv)
 
       expect(res.status).toBe(400)
@@ -341,7 +351,7 @@ describe('invites routes', () => {
       const res = await app.request('/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Invite', roleIds: ['role-volunteer'], anchor: anchorOf('hub-b') }),
+        body: JSON.stringify({ name: 'New Invite', roleIds: ['role-volunteer'], anchor: anchorOf('hub-b'), ...signedBy }),
       }, defaultEnv)
 
       expect(res.status).toBe(201)
@@ -360,7 +370,7 @@ describe('invites routes', () => {
       const res = await app.request('/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Invite', roleIds: ['role-volunteer'], anchor: anchorOf('hub-1') }),
+        body: JSON.stringify({ name: 'New Invite', roleIds: ['role-volunteer'], anchor: anchorOf('hub-1'), ...signedBy }),
       }, defaultEnv)
 
       expect(res.status).toBe(409)
@@ -378,7 +388,7 @@ describe('invites routes', () => {
       const res = await app.request('/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Invite', roleIds: ['role-volunteer'], hubId: 'hub-b', anchor: anchorOf('hub-b') }),
+        body: JSON.stringify({ name: 'New Invite', roleIds: ['role-volunteer'], hubId: 'hub-b', anchor: anchorOf('hub-b'), ...signedBy }),
       }, defaultEnv)
 
       expect(res.status).toBe(201)
@@ -394,7 +404,7 @@ describe('invites routes', () => {
       const res = await app.request('/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Invite', roleIds: ['role-volunteer'], hubId: 'hub-nope', anchor: anchorOf('hub-nope') }),
+        body: JSON.stringify({ name: 'New Invite', roleIds: ['role-volunteer'], hubId: 'hub-nope', anchor: anchorOf('hub-nope'), ...signedBy }),
       }, defaultEnv)
 
       expect(res.status).toBe(404)
@@ -408,7 +418,7 @@ describe('invites routes', () => {
       const res = await app.request('/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Invite', roleIds: ['role-volunteer'], anchor: anchorOf('hub-1') }),
+        body: JSON.stringify({ name: 'New Invite', roleIds: ['role-volunteer'], anchor: anchorOf('hub-1'), ...signedBy }),
       }, defaultEnv)
 
       expect(res.status).toBe(403)
@@ -424,7 +434,7 @@ describe('invites routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: 'Escalation Attempt',
-          anchor: anchorOf('hub-1'),
+          anchor: anchorOf('hub-1'), ...signedBy,
           roleIds: ['role-super-admin'],
         }),
       }, defaultEnv)
@@ -439,7 +449,7 @@ describe('invites routes', () => {
       const res = await app.request('/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Invite', phone: '', roleIds: ['role-volunteer'], hubId: 'hub-1', anchor: anchorOf('hub-other') }),
+        body: JSON.stringify({ name: 'New Invite', phone: '', roleIds: ['role-volunteer'], hubId: 'hub-1', anchor: anchorOf('hub-other'), ...signedBy }),
       }, defaultEnv)
       expect(res.status).toBe(400)
       expect((await res.json()).code).toBe('chain_hub_mismatch')
@@ -448,15 +458,14 @@ describe('invites routes', () => {
 
     it('refuses an anchor that is not a link of the hub\'s stored chain (#3133)', async () => {
       const { app, services } = createApp(['*'])
-      services.hubChain.holdsLink.mockResolvedValue(false)
+      services.hubChain.verifyInvite.mockRejectedValue(new HubChainRejectedError('chain_fork', 'the served chain has a different link at the trusted seq 2'))
       const res = await app.request('/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Invite', phone: '', roleIds: ['role-volunteer'], hubId: 'hub-1', anchor: anchorOf('hub-1') }),
+        body: JSON.stringify({ name: 'New Invite', phone: '', roleIds: ['role-volunteer'], hubId: 'hub-1', anchor: anchorOf('hub-1'), ...signedBy }),
       }, defaultEnv)
       expect(res.status).toBe(400)
       expect((await res.json()).code).toBe('chain_fork')
-      expect(services.hubChain.holdsLink).toHaveBeenCalledWith('hub-1', 2, 'c'.repeat(64))
       expect(services.identity.createInvite).not.toHaveBeenCalled()
     })
 
@@ -465,10 +474,47 @@ describe('invites routes', () => {
       const res = await app.request('/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Invite', phone: '', roleIds: ['role-volunteer'], hubId: 'hub-1', anchor: anchorOf('hub-1') }),
+        body: JSON.stringify({ name: 'New Invite', phone: '', roleIds: ['role-volunteer'], hubId: 'hub-1', anchor: anchorOf('hub-1'), ...signedBy }),
       }, defaultEnv)
       expect(res.status).toBe(201)
       expect(services.identity.createInvite).toHaveBeenCalledWith(expect.objectContaining({ anchor: { seq: 2, hash: 'c'.repeat(64) } }))
+    })
+
+    it('rebuilds the signed record from what the server resolved, and stores it only after the crate verifies it (#3142)', async () => {
+      const { app, services } = createApp(['*'])
+      const res = await app.request('/invites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'New Invite', phone: '', roleIds: ['role-volunteer', 'role-volunteer'], hubId: 'hub-1', anchor: anchorOf('hub-1'), ...signedBy }),
+      }, defaultEnv)
+      expect(res.status).toBe(201)
+      // The record names the hub, the roles the invite finally names (a sorted set),
+      // the anchor and the AUTHENTICATED creator — never a field the body chose.
+      const [hub, record, code] = services.hubChain.verifyInvite.mock.calls[0]
+      expect(hub).toBe('hub-1')
+      expect(code).toBe(signedBy.code)
+      expect(record).toMatchObject({
+        hub: 'hub-1',
+        bundles: ['role-volunteer'],
+        anchor: { seq: 2, hash: 'c'.repeat(64) },
+        inviter: 'creator-pk',
+        ...signedBy.inviterSignature,
+      })
+      expect(record.inviteCodeHash).toMatch(/^[0-9a-f]{64}$/)
+      expect(services.identity.createInvite).toHaveBeenCalledWith(expect.objectContaining({ code: signedBy.code, signedInvite: record }))
+    })
+
+    it('mints nothing when the crate refuses the record — a forged, widened or unauthorised invite (#3142)', async () => {
+      const { app, services } = createApp(['*'])
+      services.hubChain.verifyInvite.mockRejectedValue(new HubChainRejectedError('invite_bad_signature', 'signature by inviterDevice does not verify'))
+      const res = await app.request('/invites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'New Invite', phone: '', roleIds: ['role-volunteer'], hubId: 'hub-1', anchor: anchorOf('hub-1'), ...signedBy }),
+      }, defaultEnv)
+      expect(res.status).toBe(400)
+      expect((await res.json()).code).toBe('invite_bad_signature')
+      expect(services.identity.createInvite).not.toHaveBeenCalled()
     })
 
     it('super admin can grant any role', async () => {
@@ -479,7 +525,7 @@ describe('invites routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: 'Admin Invite',
-          anchor: anchorOf('hub-1'),
+          anchor: anchorOf('hub-1'), ...signedBy,
           roleIds: ['role-super-admin'],
         }),
       }, defaultEnv)
@@ -495,7 +541,7 @@ describe('invites routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: 'Bad Invite',
-          anchor: anchorOf('hub-1'),
+          anchor: anchorOf('hub-1'), ...signedBy,
           roleIds: ['role-nonexistent'],
         }),
       }, defaultEnv)
@@ -503,6 +549,21 @@ describe('invites routes', () => {
       expect(res.status).toBe(400)
       const body = await res.json()
       expect(body.error).toContain('Unknown role')
+    })
+  })
+
+  describe('GET /invites/default-roles', () => {
+    it('answers the roles the hub template designates, for a caller who may invite into the hub', async () => {
+      const { app, services } = createApp()
+      services.templateState.getAppliedTemplates.mockResolvedValue({ appliedTemplates: [] })
+      const res = await app.request('/invites/default-roles?hubId=hub-1', {}, defaultEnv)
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ roleIds: [] })
+    })
+
+    it('refuses a caller with no invite authority in the named hub', async () => {
+      const { app } = createApp([], { pubkey: 'vol-pk', roles: ['role-volunteer'], hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }] })
+      expect((await app.request('/invites/default-roles?hubId=hub-1', {}, defaultEnv)).status).toBe(403)
     })
   })
 
@@ -550,7 +611,7 @@ describe('invites routes', () => {
       const res = await app.request('/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New', roleIds: ['role-volunteer'], anchor: anchorOf('hub-1') }),
+        body: JSON.stringify({ name: 'New', roleIds: ['role-volunteer'], anchor: anchorOf('hub-1'), ...signedBy }),
       }, defaultEnv)
 
       expect(res.status).toBe(201)
@@ -564,7 +625,7 @@ describe('invites routes', () => {
       const res = await app.request('/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New', roleIds: ['role-volunteer'], anchor: anchorOf('hub-1') }),
+        body: JSON.stringify({ name: 'New', roleIds: ['role-volunteer'], anchor: anchorOf('hub-1'), ...signedBy }),
       }, defaultEnv)
 
       expect(res.status).toBe(409)

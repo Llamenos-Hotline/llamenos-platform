@@ -51,10 +51,12 @@ vi.mock('./hub-chain', async importOriginal => ({
 const { runAdminJobs, approvePendingMember, reviewPendingMembers } = await import('./admin-jobs')
 const { ApiError, NetworkError, NoSessionError } = await import('./api/client')
 
+let codes = 0
+/** A record for a code of its own: a code has one redeemer, so no two fixtures share a hash. */
 function record(bundles: string[], sig = `sig-${bundles.join('+')}`): SignedHubInvite {
   return {
     hub: 'hub-1',
-    inviteCodeHash: '1'.repeat(64),
+    inviteCodeHash: String(++codes).padStart(64, '0'),
     bundles,
     anchor: { seq: 4, hash: '2'.repeat(64) },
     inviter: INVITER,
@@ -127,6 +129,14 @@ describe('signPendingMembers', () => {
     mocks.state = stateWith({ adminPerms: ALL, defined: ['role-volunteer', 'role-reviewer'] })
     mocks.pending = [pendingOf(['role-reviewer', 'role-volunteer'], [record(['role-volunteer']), record(['role-reviewer'])])]
     mocks.refused = new Set(['sig-role-reviewer'])
+    await runAdminJobs(['hub-1'], ADMIN)
+    expect(mocks.decided).toEqual([])
+  })
+
+  it('signs neither of two members whose pending lists carry the same invite record: a code has one redeemer', async () => {
+    mocks.state = stateWith({ adminPerms: ALL, defined: ['role-volunteer'] })
+    const shared = record(['role-volunteer'])
+    mocks.pending = [pendingOf(['role-volunteer'], [shared]), { ...pendingOf(['role-volunteer'], [shared]), pubkey: 'd'.repeat(64) }]
     await runAdminJobs(['hub-1'], ADMIN)
     expect(mocks.decided).toEqual([])
   })
