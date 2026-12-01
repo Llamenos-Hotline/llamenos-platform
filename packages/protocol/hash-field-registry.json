@@ -168,6 +168,14 @@
         }
       ]
     },
+    "inviteCodeHash": {
+      "derivation": "H(lp(L_HUB_INVITE_SIG) ‖ lp(invite code)), computed by the crate (invite_code_hash). The inviter's device signs it in the invite record so the bearer code is named without being disclosed; the server rebuilds it through the `inviteCodeHash` op and compares.",
+      "producer": {
+        "kind": "digest",
+        "file": "packages/crypto/src/hub_chain.rs",
+        "symbol": "invite_code_hash"
+      }
+    },
     "ipHash": {
       "derivation": "HMAC-SHA256 of the client IP under HMAC_SECRET (hashIP).",
       "producer": {
