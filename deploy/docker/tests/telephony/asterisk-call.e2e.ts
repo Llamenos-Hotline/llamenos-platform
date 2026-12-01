@@ -663,10 +663,11 @@ test('a line parameter in a request-URI does not make a client the trunk, even t
     username: CARRIER_ISSUED_USERNAME,
     password: CARRIER_ISSUED_PASSWORD,
   })
-  await expect
-    .poll(() => carrierCli('pjsip show contacts'), { timeout: 30_000, message: 'the hotline registered with the carrier' })
-    .toMatch(/Contact:\s+hotline-reg\/sip:hotline-reg@/)
-  const registered = carrierCli('pjsip show contacts').match(/Contact:\s+hotline-reg\/(\S+)/)?.[1] ?? ''
+  // `pjsip show contacts` truncates the URI (it cut `;line=…` to `;li`), so read
+  // the contact whole from the AOR.
+  const registeredContact = () => carrierCli('pjsip show aor hotline-reg').match(/^\s*contact\s*:\s*(sip:hotline-reg@\S+)/m)?.[1]
+  await expect.poll(registeredContact, { timeout: 30_000, message: 'the hotline registered with the carrier' }).toBeDefined()
+  const registered = registeredContact() ?? ''
   // The value a client would write: the registration's own, if it advertised
   // one, so the request below is the strongest a client could send.
   const line = registered.match(/;line=([^;>\s]+)/)?.[1] ?? '0123456789abcdef'
