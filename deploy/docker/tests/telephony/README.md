@@ -29,8 +29,9 @@ or from an address in `SIP_CARRIER_SOURCES` (here the simulated carrier,
 `docker-compose.carrier.yml`), refuses everything else with `403` before it is
 relayed, strips any `X-Llamenos-Trunk` header a request arrives with, and stamps
 `X-Llamenos-Trunk: trunk` on a request from a carrier address. Asterisk
-identifies the trunk by that header (`endpoint_identifier_order =
-username,header`), never by address. The IP-authenticated trunk is therefore
+identifies relayed carrier traffic as the trunk by that header
+(`endpoint_identifier_order = username,header`), never by address. (Username
+identification can still select the `trunk` endpoint by From user — #3249.) The IP-authenticated trunk is therefore
 provisioned with `inboundMatch: [<the carrier's own address>]` — the list the
 edge is configured to accept — and **never** with the edge in it: that would make
 everything the edge relays, which is everything that can reach its published
@@ -93,10 +94,12 @@ carrier's address, so the carrier must be in the edge's allowlist too.
    INVITE carrying a forged To tag and a Route naming the edge is relayed, without
    the header, and the PBX has neither trunk nor dialog for it: refused (4xx), no
    channel.
-12. **A client cannot write the trunk header** — an INVITE over verified TLS 5061
-   carrying `X-Llamenos-Trunk: trunk` (both spellings) from a From user no
+12. **A client's trunk header does not survive the edge** — an INVITE over verified
+   TLS 5061 carrying `X-Llamenos-Trunk: trunk` (both spellings) from a From user no
    endpoint is named after reaches the PBX *without* the header and is refused as
-   unidentified (401), becoming no channel.
+   unidentified (401), becoming no channel. This covers the header path only: a
+   From user of `trunk` still reaches the trunk endpoint by username
+   identification (#3249, open).
 
 `audio-match.test.ts` proves the instrument itself: it finds a clip that was
 played through µ-law and rejects one that was not.

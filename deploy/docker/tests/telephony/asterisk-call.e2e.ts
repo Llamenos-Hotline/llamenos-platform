@@ -513,7 +513,11 @@ test('a stranger gains nothing by claiming an initial request is in-dialog, and 
   expect(await channelsFor(caller)).toHaveLength(0)
 })
 
-test('a client on TLS 5061 cannot become the trunk by writing the trunk header', async ({ request }) => {
+// Scope: the HEADER path only. The From user below matches no endpoint, so the
+// header is the only thing that could identify this request. A From user of
+// `trunk` still reaches the trunk endpoint by username identification — that is
+// #3249, open, and deliberately not asserted here either way.
+test('the trunk header a client writes over TLS 5061 does not survive the edge to identify it', async ({ request }) => {
   const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
   const since = await startPbxTrace()
   const caller = uniqueNumber('+1555991')

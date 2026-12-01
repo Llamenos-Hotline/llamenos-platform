@@ -72,8 +72,9 @@ export const asteriskProvider: ProviderCapabilityImpl = {
    * volume, so the trunk survives an Asterisk restart. The carrier issues any
    * credentials; they go to the PBX and nowhere else.
    *
-   * The trunk is identified by the `X-Llamenos-Trunk` header, never by source
-   * address. Kamailio is the only way to this PBX's SIP listeners, so every
+   * Carrier traffic is identified as the trunk by the `X-Llamenos-Trunk`
+   * header, never by source address. (pjsip.conf's `username` identifier can
+   * still select the trunk endpoint by From user — #3249, open.) Kamailio is the only way to this PBX's SIP listeners, so every
    * request reaches it from Kamailio's address and the address says nothing.
    * Kamailio strips that header from everything it receives and writes it back
    * only on a request from a source it has authenticated as the carrier — which
