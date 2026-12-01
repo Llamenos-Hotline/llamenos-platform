@@ -4935,17 +4935,17 @@
   },
   "groupKeys": {
     "alert": {
-      "grantRefusedTitle": "A key for this hub was refused ({{count}})",
-      "grantRefusedBody": "This device did not accept a key it was handed, because it failed a check ({{codes}}). An admin should look into it: the server may have offered a key the hub's record does not sign."
+      "grantRefusedTitle": "Một khóa của trung tâm này đã bị từ chối ({{count}})",
+      "grantRefusedBody": "Thiết bị này đã không chấp nhận một khóa được trao cho nó vì khóa đó không vượt qua một bước kiểm tra ({{codes}}). Quản trị viên nên xem xét: máy chủ có thể đã đưa ra một khóa mà hồ sơ của trung tâm không ký."
     },
     "waiting": {
-      "title": "Waiting for an admin to finish setup",
-      "body": "An admin's device has not yet given this device the keys for this hub. Until it does, you can't read what is encrypted here."
+      "title": "Đang chờ quản trị viên hoàn tất thiết lập",
+      "body": "Thiết bị của quản trị viên chưa trao cho thiết bị này các khóa của trung tâm này. Cho đến khi đó, bạn không thể đọc những gì được mã hóa ở đây."
     },
     "admin": {
-      "unreachable": "Members waiting for an admin to finish setup: {{count}}. They need to sign in on a device that supports the current encryption.",
-      "rotationPending": "Key rotation pending for {{count}} group(s): someone who left can still read them until an admin's device rotates the keys.",
-      "rewrapPending": "Re-wrap pending for {{count}} item(s): they will move to the current keys the next time an admin's device runs."
+      "unreachable": "Thành viên đang chờ quản trị viên hoàn tất thiết lập: {{count}}. Họ cần đăng nhập trên thiết bị hỗ trợ mã hóa hiện tại.",
+      "rotationPending": "Đang chờ xoay vòng khóa cho {{count}} nhóm: người đã rời đi vẫn có thể đọc chúng cho đến khi thiết bị của quản trị viên xoay vòng khóa.",
+      "rewrapPending": "Đang chờ bọc lại cho {{count}} mục: chúng sẽ chuyển sang các khóa hiện tại vào lần tới thiết bị của quản trị viên chạy."
     }
   }
 }

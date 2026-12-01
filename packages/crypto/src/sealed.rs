@@ -609,7 +609,10 @@ pub(crate) mod tests {
     fn v2_aads_never_equal_v1_aads() {
         let c = content_aad(2, &doc(), Tier::Summary).unwrap();
         assert_eq!(c[0], 0x00);
-        assert!(!c.starts_with(b"llamenos:"));
+        // A v1 AAD starts with its label; no registered label starts with this byte.
+        assert!(crate::labels::LABEL_REGISTRY
+            .iter()
+            .all(|label| label.as_bytes().first() != Some(&c[0])));
     }
 
     #[test]
