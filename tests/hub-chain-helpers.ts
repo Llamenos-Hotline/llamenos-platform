@@ -14,9 +14,10 @@ import type { APIRequestContext } from '@playwright/test'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import type { ChainHead, HubChainLink, HubFoundingResponse } from '@protocol/schemas/hub-chain'
+import type { InviterSignature } from '@protocol/schemas/invites'
 import { apiGet, apiPost } from './api-helpers'
 import { getSigchainViaApi, initializeIdentityViaApi, testDevice } from './identity-helpers'
-import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from './mocks/hub-chain-mock'
+import { bundlePermsHashMock, newHubGenesisMock, signHubInviteMock, signHubLinkMock } from './mocks/hub-chain-mock'
 
 /**
  * The founder's user-chain head, initialising the founder's identity (genesis
@@ -184,6 +185,43 @@ export async function inviteAnchorViaChain(
   bundleIds: readonly string[],
 ): Promise<{ hub: string; seq: number; hash: string }> {
   await appendBodiesViaApi(request, hubId, signerSeedHex, view => missingPolicies(request, hubId, signerSeedHex, view, bundleIds))
+  const { links } = await readChainViaApi(request, hubId, signerSeedHex)
+  const head = links[links.length - 1]
+  return { hub: hubId, seq: head.seq, hash: head.entryHash }
+}
+
+/**
+ * The fields an invite body carries beyond its name, phone and roles (#3133,
+ * #3142), as the inviting admin's client produces them: the anchor (this
+ * signer's verified head after defining `bundleIds`), the code the inviter chose
+ * and the inviter's device signature over `{hub, inviteCodeHash, bundles,
+ * anchor, inviter}`. `define: false` signs without first defining the bundles
+ * in the chain — for a test whose invite is refused before the server verifies it.
+ */
+export async function inviteFieldsViaChain(
+  request: APIRequestContext,
+  hubId: string,
+  signerSeedHex: string,
+  bundleIds: readonly string[],
+  opts: { define?: boolean } = {},
+): Promise<{ anchor: { hub: string; seq: number; hash: string }; code: string; inviterSignature: InviterSignature }> {
+  const anchor = opts.define === false
+    ? await currentAnchor(request, hubId, signerSeedHex)
+    : await inviteAnchorViaChain(request, hubId, signerSeedHex, bundleIds)
+  const inviter = bytesToHex(ed25519.getPublicKey(hexToBytes(signerSeedHex)))
+  const code = crypto.randomUUID()
+  const signed = signHubInviteMock({
+    hub: hubId,
+    code,
+    bundles: [...bundleIds],
+    anchor: { seq: anchor.seq, hash: anchor.hash },
+    inviter,
+    inviterUserHead: await founderHead(request, signerSeedHex),
+  }, signerSeedHex)
+  return { anchor, code, inviterSignature: { inviterDevice: signed.inviterDevice, inviterUserHead: signed.inviterUserHead, sig: signed.sig } }
+}
+
+async function currentAnchor(request: APIRequestContext, hubId: string, signerSeedHex: string): Promise<{ hub: string; seq: number; hash: string }> {
   const { links } = await readChainViaApi(request, hubId, signerSeedHex)
   const head = links[links.length - 1]
   return { hub: hubId, seq: head.seq, hash: head.entryHash }

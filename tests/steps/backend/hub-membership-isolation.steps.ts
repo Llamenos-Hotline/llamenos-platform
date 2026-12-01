@@ -21,7 +21,7 @@ import {
   uniquePhone,
   ADMIN_SEED,
 } from '../../api-helpers'
-import { admitPendingMemberViaChain, founderHead, inviteAnchorViaChain, readChainViaApi, setHubMemberBundlesViaChain, signAndAppendViaApi } from '../../hub-chain-helpers'
+import { admitPendingMemberViaChain, founderHead, inviteFieldsViaChain, readChainViaApi, setHubMemberBundlesViaChain, signAndAppendViaApi } from '../../hub-chain-helpers'
 import { signHubLinkMock } from '../../mocks/hub-chain-mock'
 
 interface Actor {
@@ -101,9 +101,9 @@ async function createHubInvite(
   // Every invite names its hub in the body (#1037); invites are created on the
   // unscoped /invites route, not per-hub.
   // ...carrying the inviting admin's verified chain head (#3133).
-  const anchor = await inviteAnchorViaChain(request, hubId, ADMIN_SEED, ['role-volunteer'])
+  const fields = await inviteFieldsViaChain(request, hubId, ADMIN_SEED, ['role-volunteer'])
   const res = await apiPost<{ invite: { code: string } }>(request, '/invites', {
-    name, phone, roleIds: ['role-volunteer'], hubId, anchor,
+    name, phone, roleIds: ['role-volunteer'], hubId, ...fields,
   }, ADMIN_SEED)
   expect(res.status, `creating an invite in hub ${hubId}`).toBe(201)
   return res.data.invite.code
@@ -176,9 +176,9 @@ When('the admin removes {string} from hub {string}', async ({ request, world }, 
 When('the admin creates a volunteer invite without a hub', async ({ request, world }) => {
   // A well-formed body (anchor included, #3133) that names no hub: the refusal
   // must be for the missing hub, not for a missing field.
-  const anchor = await inviteAnchorViaChain(request, hub(world, 'A'), ADMIN_SEED, ['role-volunteer'])
+  const fields = await inviteFieldsViaChain(request, hub(world, 'A'), ADMIN_SEED, ['role-volunteer'])
   setLastResponse(world, await apiPost(request, '/invites', {
-    name: 'Hubless Volunteer', phone: uniquePhone(), roleIds: ['role-volunteer'], anchor,
+    name: 'Hubless Volunteer', phone: uniquePhone(), roleIds: ['role-volunteer'], ...fields,
   }, ADMIN_SEED))
 })
 
@@ -239,9 +239,9 @@ Given('the admin grants {string} the hub-admin role in hub {string}', async ({ r
 
 When('{string} redeems a hub-admin invite to hub {string}', async ({ request, world }, name: string, hubLabel: string) => {
   const hubId = hub(world, hubLabel)
-  const anchor = await inviteAnchorViaChain(request, hubId, ADMIN_SEED, ['role-hub-admin'])
+  const fields = await inviteFieldsViaChain(request, hubId, ADMIN_SEED, ['role-hub-admin'])
   const res = await apiPost<{ invite: { code: string } }>(request, '/invites', {
-    name, phone: actor(world, name).phone, roleIds: ['role-hub-admin'], hubId, anchor,
+    name, phone: actor(world, name).phone, roleIds: ['role-hub-admin'], hubId, ...fields,
   }, ADMIN_SEED)
   expect(res.status, `creating ${name}'s invite`).toBe(201)
   expect(await redeemInvite(request, res.data.invite.code, actor(world, name).seedHex, getS(world).ip), `${name} redeeming`).toBe(200)
