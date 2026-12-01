@@ -77,8 +77,7 @@ teams.post('/',
     const team = await services.teams.createTeam({
       id: body.id,
       hubId,
-      encryptedName: body.encryptedName,
-      encryptedDescription: body.encryptedDescription,
+      sealed: body.sealed,
       createdBy: pubkey,
     })
 

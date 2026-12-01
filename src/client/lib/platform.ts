@@ -622,71 +622,6 @@ export async function sigchainVerifyLink(
 
 // ── Hub event decryption (H2 hardening) ────────────────────────────
 
-// Every hub key operation names its hub. CryptoState holds one key per hub the
-// device belongs to — never a single "current" key, which would seal one hub's
-// data under another hub's key whenever the UI had moved on (multi-hub axiom).
-
-/** A hub-key wrap as the server stores it: hex `enc`/`ct` (PROTOCOL.md §2.7). */
-export interface HubKeyWrap {
-  enc: string
-  ct: string
-}
-
-/**
- * Open this device's wrap of `hubId`'s key into Rust CryptoState. The label and
- * AAD are fixed by the crate (`Shape::HubKey`); the webview passes the wire form
- * only.
- * The hub key NEVER enters JavaScript.
- */
-export async function hpkeUnwrapAndSetHubKey(hubId: string, wrap: HubKeyWrap): Promise<void> {
-  if (useTauri) {
-    await tauriInvoke<void>('hpke_unwrap_and_set_hub_key', { hubId, enc: wrap.enc, ct: wrap.ct })
-    return
-  }
-  throw new Error('WASM hpke_unwrap_and_set_hub_key not yet implemented')
-}
-
-/**
- * Generate a random 32-byte key for `hubId` and store it in Rust CryptoState.
- * The key NEVER enters JavaScript — only wrapped envelopes leave Rust.
- */
-export async function generateHubKeyInState(hubId: string): Promise<void> {
-  if (useTauri) {
-    await tauriInvoke<void>('generate_hub_key_in_state', { hubId })
-    return
-  }
-  throw new Error('WASM generate_hub_key_in_state not yet implemented')
-}
-
-/** Whether Rust CryptoState holds a key for `hubId`. */
-export async function hasHubKey(hubId: string): Promise<boolean> {
-  if (useTauri) {
-    return tauriInvoke<boolean>('has_hub_key', { hubId })
-  }
-  throw new Error('WASM has_hub_key not yet implemented')
-}
-
-/** Drop the key Rust CryptoState holds for `hubId`, if any. */
-export async function forgetHubKey(hubId: string): Promise<void> {
-  if (useTauri) {
-    await tauriInvoke<void>('forget_hub_key', { hubId })
-    return
-  }
-  throw new Error('WASM forget_hub_key not yet implemented')
-}
-
-/**
- * Wrap `hubId`'s key, held in CryptoState, for one device's X25519 key. Returns
- * the wire form (hex). Label and AAD are the crate's, never the caller's.
- * The hub key NEVER enters JavaScript.
- */
-export async function wrapHubKeyForMember(hubId: string, recipientPubkeyHex: string): Promise<HubKeyWrap> {
-  if (useTauri) {
-    return tauriInvoke<HubKeyWrap>('wrap_hub_key_for_member', { hubId, recipientPubkeyHex })
-  }
-  throw new Error('WASM wrap_hub_key_for_member not yet implemented')
-}
-
 /**
  * Replace the relay-event keys held in Rust CryptoState with the server's list —
  * one per (hub, epoch) for the hubs this user belongs to (`GET /api/auth/me`,
@@ -698,35 +633,6 @@ export async function setServerEventKeys(keys: readonly RelayEventKey[]): Promis
     return
   }
   throw new Error('set_server_event_keys requires the Tauri runtime')
-}
-
-/**
- * Encrypt a plaintext string with `hubId`'s key using label as AAD (domain separation).
- * Returns hex-encoded nonce(12) + ciphertext (AES-256-GCM). Throws `Hub key not
- * loaded` when this device holds no key for the hub — callers that may run before
- * the key is loaded go through `hub-key-manager.ts`'s `encryptForHub`, which loads it.
- */
-export async function encryptHubField(hubId: string, plaintext: string, label: string): Promise<string> {
-  if (useTauri) {
-    return tauriInvoke<string>('encrypt_hub_field', { hubId, plaintext, label })
-  }
-  throw new Error('WASM encrypt_hub_field not yet implemented')
-}
-
-/**
- * Decrypt a field sealed under `hubId`'s key, using label as AAD.
- * Input: hex-encoded nonce(12) + ciphertext (AES-256-GCM).
- * Returns null on failure (hub key not loaded, wrong label, or corrupted data).
- */
-export async function decryptHubField(hubId: string, ciphertextHex: string, label: string): Promise<string | null> {
-  if (useTauri) {
-    try {
-      return await tauriInvoke<string>('decrypt_hub_field', { hubId, ciphertextHex, label })
-    } catch {
-      return null
-    }
-  }
-  throw new Error('WASM decrypt_hub_field not yet implemented')
 }
 
 /**
@@ -1588,13 +1494,6 @@ export async function rewrapFileKey(
   return hpkeWrapKey(keyHex, newRecipientPubkeyHex, 'file-key')
 }
 
-/** @deprecated Use hpkeUnwrapAndSetHubKey — hub key stays in Rust CryptoState. */
-export async function unwrapHubKey(
-  envelope: KeyEnvelope,
-): Promise<string> {
-  void envelope
-  throw new Error('unwrapHubKey removed — use hpkeUnwrapAndSetHubKey (hub key stays in Rust)')
-}
 
 /**
  * Generate a fresh recovery key to display to the user.

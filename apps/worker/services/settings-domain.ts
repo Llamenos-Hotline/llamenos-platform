@@ -10,7 +10,7 @@ import type { Database } from '../db'
 import { SettingsBootstrapService } from './settings-bootstrap'
 import { HubSettingsService } from './hub-settings'
 import { HubService } from './hubs'
-import { HubKeyService } from './hub-keys'
+import { GroupKeysService } from './group-keys'
 import { HubStorageService } from './hub-storage'
 import { RolesService } from './roles'
 import { SpamSettingsService } from './spam-settings'
@@ -32,7 +32,6 @@ export interface SettingsDomainServices {
   settingsBootstrap: SettingsBootstrapService
   hubSettings: HubSettingsService
   hubs: HubService
-  hubKeys: HubKeyService
   hubStorage: HubStorageService
   roles: RolesService
   spamSettings: SpamSettingsService
@@ -58,9 +57,8 @@ export function createSettingsDomain(db: Database, serverKek?: string): Settings
     settingsBootstrap: new SettingsBootstrapService(db),
     hubSettings,
     hubs: new HubService(db),
-    hubKeys: new HubKeyService(db),
     hubStorage: new HubStorageService(db),
-    roles: new RolesService(db),
+    roles: new RolesService(db, new GroupKeysService(db)),
     spamSettings: new SpamSettingsService(db, hubSettings),
     rateLimits: new RateLimitService(db),
     captcha: new CaptchaService(db),

@@ -8,6 +8,7 @@
  */
 
 import type { ReaderPurpose, SubjectReaderPurpose } from '@protocol/schemas/hubs'
+import type { StoredSealedTier } from '@protocol/schemas/sealed'
 
 // --- Permission Catalog ---
 
@@ -268,16 +269,15 @@ export interface Role {
   id: string
   /**
    * Plaintext only for the seeded {@link DEFAULT_ROLES}, whose names are public
-   * constants shipped in this file. Every custom role is `null` here: a hub
-   * role's name is sealed under its hub key (`encryptedName`,
-   * `LABEL_HUB_ROLE_ENCRYPT`), a platform role's in per-admin `envelopes`. A
-   * role vocabulary describes what an organisation does and who does it, so it
-   * is never stored in the clear (#2780).
+   * constants shipped in this file. Every custom role is a hub role and `null`
+   * here: its `{ name, description }` is `sealed` to the hub's `members` group
+   * (#2961). A role vocabulary describes what an organisation does and who
+   * does it, so it is never stored in the clear (#2780).
    */
   name: string | null
   /**
    * The hub that owns this role, or null/absent for a deployment-wide role
-   * (the seeded defaults and platform roles). A hub-owned role is assignable
+   * (only the seeded ones: custom roles exist only inside a hub, #2177). A hub-owned role is assignable
    * only inside its hub — see {@link roleUsableIn}.
    */
   hubId?: string | null
@@ -292,9 +292,8 @@ export interface Role {
   isDefault: boolean   // ships with system
   isSystem: boolean    // can't be modified at all (super-admin)
   description: string
-  encryptedName?: string | null
-  encryptedDescription?: string | null
-  envelopes?: Array<{ adminPubkey: string; encryptedName: string; encryptedDescription: string }>
+  /** A hub role's sealed `{ name, description }` (type `hub-role`); null for a seeded role. */
+  sealed?: StoredSealedTier | null
   assignedUserCount?: number
   createdAt: string
   updatedAt: string

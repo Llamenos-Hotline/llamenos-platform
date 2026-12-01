@@ -511,7 +511,7 @@ When('I call POST \\/api\\/account\\/lockdown', async ({ request, world }) => {
 })
 
 When('I call POST \\/api\\/account\\/lockdown\\/complete with valid completion payload', async ({ request, world }) => {
-  await callWithCurrentAuth(request, world, '/account/lockdown/complete', { pukRotated: true, hubKeysRotated: [] })
+  await callWithCurrentAuth(request, world, '/account/lockdown/complete', { pukRotated: true, groupsRotated: [] })
 })
 
 Then('the error code is {string}', ({ world }, code: string) => {

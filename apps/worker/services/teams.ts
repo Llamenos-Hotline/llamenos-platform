@@ -1,12 +1,17 @@
 /**
- * TeamsService — hub-scoped team CRUD with encrypted names and member management.
+ * TeamsService — hub-scoped team CRUD with sealed names and member management.
  *
- * Team names and descriptions are stored as HPKE-encrypted blobs — the server
- * never sees plaintext. Contact–team assignments are also stored here.
+ * A team's `{ name, description }` is one `hub`-tier document (type `team`,
+ * format 2) sealed by a member's device to the hub's `members` group (#2961);
+ * the server never sees plaintext, and every write passes the group-keys write
+ * guard. Contact–team assignments are also stored here.
  */
 import { eq, and, count, inArray } from 'drizzle-orm'
 import type { Database } from '../db'
 import { teams, teamMembers, contactTeamAssignments, contacts } from '../db/schema'
+import type { HubTier, StoredSealedTier } from '@protocol/schemas/sealed'
+import { HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
+import type { GroupKeysService } from './group-keys'
 import { ServiceError } from './service-error'
 
 // ---------------------------------------------------------------------------
@@ -24,17 +29,17 @@ type ContactTeamAssignmentRow = typeof contactTeamAssignments.$inferSelect
 export interface CreateTeamInput {
   id: string
   hubId: string
-  encryptedName: string
-  encryptedDescription?: string
+  sealed: HubTier
   createdBy: string
 }
 
 export interface UpdateTeamInput {
-  encryptedName?: string
-  encryptedDescription?: string | null
+  sealed: HubTier
 }
 
-export interface TeamWithCounts extends TeamRow {
+/** A team as the routes return it: the row without its raw blob, its sealed value and its counts. */
+export interface TeamWithCounts extends Omit<TeamRow, 'sealedBlob'> {
+  sealed: StoredSealedTier
   memberCount: number
   contactCount: number
 }
@@ -44,21 +49,24 @@ export interface TeamWithCounts extends TeamRow {
 // ---------------------------------------------------------------------------
 
 export class TeamsService {
-  constructor(protected db: Database) {}
+  constructor(protected db: Database, private readonly groupKeys: GroupKeysService) {}
 
   async createTeam(input: CreateTeamInput): Promise<TeamWithCounts> {
-    const [team] = await this.db
-      .insert(teams)
-      .values({
+    await this.db.transaction(async (tx) => {
+      await tx.insert(teams).values({
         id: input.id,
         hubId: input.hubId,
-        encryptedName: input.encryptedName,
-        encryptedDescription: input.encryptedDescription ?? null,
+        sealedBlob: input.sealed.blob,
         createdBy: input.createdBy,
       })
-      .returning()
+      await this.groupKeys.putHubValue(tx, input.hubId, HUB_VALUE_TYPE.team, input.id, input.sealed)
+    })
+    return this.getTeam(input.id, input.hubId)
+  }
 
-    return { ...team, memberCount: 0, contactCount: 0 }
+  private async withSealed<T extends { id: string; sealedBlob: string }>(rows: T[]): Promise<(Omit<T, 'sealedBlob'> & { sealed: StoredSealedTier })[]> {
+    const sealed = await this.groupKeys.hubValues(rows)
+    return rows.map(({ sealedBlob: _blob, ...row }) => ({ ...row, sealed: sealed.get(row.id)! }))
   }
 
   async getTeam(id: string, hubId: string): Promise<TeamWithCounts> {
@@ -80,8 +88,9 @@ export class TeamsService {
         .where(eq(contactTeamAssignments.teamId, id)),
     ])
 
+    const [withSealed] = await this.withSealed([team])
     return {
-      ...team,
+      ...withSealed!,
       memberCount: Number(memberCount),
       contactCount: Number(contactCount),
     }
@@ -114,7 +123,7 @@ export class TeamsService {
     const memberCountMap = new Map(memberCounts.map((r) => [r.teamId, Number(r.cnt)]))
     const contactCountMap = new Map(contactCounts.map((r) => [r.teamId, Number(r.cnt)]))
 
-    return rows.map((t) => ({
+    return (await this.withSealed(rows)).map((t) => ({
       ...t,
       memberCount: memberCountMap.get(t.id) ?? 0,
       contactCount: contactCountMap.get(t.id) ?? 0,
@@ -122,30 +131,29 @@ export class TeamsService {
   }
 
   async updateTeam(id: string, hubId: string, input: UpdateTeamInput): Promise<TeamWithCounts> {
-    const updates: Partial<typeof teams.$inferInsert> = {
-      updatedAt: new Date(),
-    }
-    if (input.encryptedName !== undefined) updates.encryptedName = input.encryptedName
-    if (input.encryptedDescription !== undefined) updates.encryptedDescription = input.encryptedDescription
-
-    const [updated] = await this.db
-      .update(teams)
-      .set(updates)
-      .where(and(eq(teams.id, id), eq(teams.hubId, hubId)))
-      .returning()
-
-    if (!updated) throw new ServiceError(404, 'Team not found')
+    await this.db.transaction(async (tx) => {
+      const updated = await tx
+        .update(teams)
+        .set({ sealedBlob: input.sealed.blob, updatedAt: new Date() })
+        .where(and(eq(teams.id, id), eq(teams.hubId, hubId)))
+        .returning({ id: teams.id })
+      if (updated.length === 0) throw new ServiceError(404, 'Team not found')
+      await this.groupKeys.putHubValue(tx, hubId, HUB_VALUE_TYPE.team, id, input.sealed)
+    })
 
     return this.getTeam(id, hubId)
   }
 
   async deleteTeam(id: string, hubId: string): Promise<void> {
-    const result = await this.db
-      .delete(teams)
-      .where(and(eq(teams.id, id), eq(teams.hubId, hubId)))
-      .returning({ id: teams.id })
-
-    if (result.length === 0) throw new ServiceError(404, 'Team not found')
+    await this.db.transaction(async (tx) => {
+      const result = await tx
+        .delete(teams)
+        .where(and(eq(teams.id, id), eq(teams.hubId, hubId)))
+        .returning({ id: teams.id })
+      if (result.length === 0) throw new ServiceError(404, 'Team not found')
+      // No header outlives its document.
+      await this.groupKeys.deleteHeaders(tx, [id])
+    })
   }
 
   // -------------------------------------------------------------------------

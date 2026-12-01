@@ -49,8 +49,8 @@ private fun wipeLocalState(
     SensitiveClipboard.of(context).clearHeld()
     // Clear ALL encrypted storage and AndroidKeyStore keys
     keystoreService.wipeAll()
-    // Zeroize Rust crypto state (hub keys, server event keys, device keys)
-    cryptoService.clearHubKeys()
+    // Zeroize Rust crypto state (server event keys; lock() zeroes device keys and the keyring)
+    cryptoService.clearServerEventKeys()
     cryptoService.lock()
     // Clear transcription preferences (separate SharedPreferences instance)
     context.getSharedPreferences("transcription_prefs", Context.MODE_PRIVATE)

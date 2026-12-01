@@ -11,7 +11,7 @@ import {
   type TemplateSummary,
 } from '@/lib/api'
 import { getActiveHub, NoActiveHubError } from '@/lib/api/client'
-import { readableRoles, sealHubRoleField } from '@/lib/role-vocabulary'
+import { newHubRoleId, readableRoles, sealHubRoleValue } from '@/lib/role-vocabulary'
 import {
   Dialog,
   DialogContent,
@@ -109,10 +109,11 @@ export function HubRolesSection() {
       for (const role of rolesToImport) {
         const key = role.name.trim().toLowerCase()
         if (taken.has(key)) continue
+        const id = newHubRoleId()
         await createHubRole(hubId, {
+          id,
           permissions: role.permissions,
-          encryptedName: await sealHubRoleField(hubId, role.name),
-          ...(role.description ? { encryptedDescription: await sealHubRoleField(hubId, role.description) } : {}),
+          sealed: await sealHubRoleValue(hubId, id, role.name, role.description ?? ''),
         })
         taken.add(key)
         count++

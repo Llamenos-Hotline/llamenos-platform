@@ -59,7 +59,7 @@ describe('HUB_SHRED_TARGETS', () => {
     expect([...CROSS_HUB_TABLES].sort()).toEqual([
       'audit_user_keys', 'devices', 'entity_type_templates',
       'messaging_suppression_identifiers',
-      'platform_role_envelopes', 'provision_rooms', 'puk_envelopes',
+      'provision_rooms', 'puk_envelopes',
       'roles', 'sessions', 'sigchain_links', 'user_role_envelopes',
       'user_signal_contacts', 'users', 'webauthn_credentials',
     ])
@@ -110,8 +110,8 @@ describe('HUB_SHRED_TARGETS', () => {
   it('covers every class in spec §4', () => {
     const named = new Set(namedTables)
     for (const required of [
-      // A — the hub key's own wraps
-      'hub_keys',
+      // A — the hub's format-2 key material (#2961): headers, grants, index-key wraps, thread keys
+      'sealed_document_headers', 'group_grants', 'index_key_wraps', 'thread_key_generations',
       // B — per-row recipient envelopes
       'notes', 'note_replies', 'call_records', 'messages', 'files',
       'contact_identifiers', 'case_records', 'case_interactions', 'evidence',

@@ -7,7 +7,6 @@ import Testing
 /// Closure-based mock conforming to HubAPIServiceProtocol.
 /// APIService is final, so we use the narrow protocol for injection.
 final class MockHubAPIService: HubAPIServiceProtocol {
-    var hubKeyResult: Result<HubKeyEnvelopeResponse, Error>?
     /// Stub for request<T> — set to a closure returning any Decodable for loadHubs/createHub tests.
     var requestStub: ((String, String) throws -> Any)?
     /// Every path passed to request<T>, in arrival order — used to assert hub-scoped routing.
@@ -31,25 +30,6 @@ final class MockHubAPIService: HubAPIServiceProtocol {
     /// Active hub ID used by hp() to prefix paths.
     var activeHubId: String?
 
-    func getHubKey(_ hubId: String) async throws -> HubKeyEnvelopeResponse {
-        switch hubKeyResult {
-        case .success(let response):
-            return response
-        case .failure(let error):
-            throw error
-        case nil:
-            // Return a valid stub envelope by default
-            // HubKeyEnvelopeResponse is generated in packages/protocol/generated/swift/Types.swift
-            return HubKeyEnvelopeResponse(
-                envelope: SharedAdminEnvelope(
-                    ct: "ddeeff",
-                    enc: "112233",
-                    pubkey: "aabbcc"
-                )
-            )
-        }
-    }
-
     func hp(_ path: String) -> String {
         guard let hubId = activeHubId else { return path }
         return APIService.hubPath(hubId, path)
@@ -67,21 +47,6 @@ final class MockHubAPIService: HubAPIServiceProtocol {
             return result
         }
         throw URLError(.unsupportedURL)
-    }
-}
-
-/// State-tracking mock conforming to HubCryptoServiceProtocol.
-/// CryptoService is final, so we use the narrow protocol for injection.
-final class MockHubCryptoService: HubCryptoServiceProtocol {
-    var hasHubKeyResult: Bool = true
-    var loadedHubKeyId: String?
-    var loadHubKeyError: Error?
-
-    func hasHubKey(hubId: String) -> Bool { hasHubKeyResult }
-
-    func loadHubKey(hubId: String, envelope: HubKeyEnvelopeResponse) throws {
-        if let error = loadHubKeyError { throw error }
-        loadedHubKeyId = hubId
     }
 }
 
@@ -115,7 +80,6 @@ struct HubManagementViewModelTests {
         ctx.setActiveHub("hub-uuid-001")
         let vm = HubManagementViewModel(
             apiService: MockHubAPIService(),
-            cryptoService: MockHubCryptoService(),
             hubContext: ctx
         )
         let hub = makeHub(id: "hub-uuid-001", slug: "hub-a")
@@ -128,7 +92,6 @@ struct HubManagementViewModelTests {
         ctx.setActiveHub("hub-uuid-001")
         let vm = HubManagementViewModel(
             apiService: MockHubAPIService(),
-            cryptoService: MockHubCryptoService(),
             hubContext: ctx
         )
         let hub = makeHub(id: "hub-uuid-002", slug: "hub-b")
@@ -136,85 +99,28 @@ struct HubManagementViewModelTests {
         UserDefaults.standard.removeObject(forKey: "activeHubId")
     }
 
-    // MARK: switchHub — success path
-
-    @Test func switchHubUpdatesHubContextOnSuccess() async {
-        let ctx = HubContext()
-        let mockAPI = MockHubAPIService()
-        let mockCrypto = MockHubCryptoService()
-        mockCrypto.hasHubKeyResult = false   // force key fetch
-
-        let vm = HubManagementViewModel(
-            apiService: mockAPI,
-            cryptoService: mockCrypto,
-            hubContext: ctx
-        )
-        let hub = makeHub(id: "hub-uuid-002", slug: "new-hub")
-        await vm.switchHub(to: hub)
-
-        #expect(ctx.activeHubId == "hub-uuid-002")
-        #expect(mockCrypto.loadedHubKeyId == "hub-uuid-002")
-        #expect(vm.isSwitching == false)
-        #expect(vm.error == nil)
-        UserDefaults.standard.removeObject(forKey: "activeHubId")
-    }
-
-    // MARK: switchHub — missing hub key
+    // MARK: switchHub
 
     /// The active hub is browsing context, not a decryption credential: a hub
-    /// whose key cannot be fetched is still switched to (#1262). The missing key
-    /// is recorded so the list can say so — it never becomes a blocking error.
-    @Test func switchHubUpdatesContextEvenWhenKeyFetchFails() async {
+    /// this device holds no epoch in is still switched to (#1262). With no chain
+    /// to verify, nothing opens there, which is recorded so the list can say so
+    /// ("waiting for an admin to finish setup") — never a blocking error.
+    @Test func switchHubUpdatesContextAndFetchesNoHubKey() async {
         let ctx = HubContext()
         ctx.setActiveHub("hub-uuid-001")
-
         let mockAPI = MockHubAPIService()
-        mockAPI.hubKeyResult = .failure(URLError(.badServerResponse))
-
-        let mockCrypto = MockHubCryptoService()
-        mockCrypto.hasHubKeyResult = false  // force key fetch so the failure triggers
 
         let vm = HubManagementViewModel(
             apiService: mockAPI,
-            cryptoService: mockCrypto,
             hubContext: ctx
         )
         let hub = makeHub(id: "hub-uuid-002", slug: "new-hub")
         await vm.switchHub(to: hub)
 
         #expect(ctx.activeHubId == "hub-uuid-002")
-        #expect(mockCrypto.loadedHubKeyId == nil)
         #expect(vm.isSwitching == false)
         #expect(vm.error == nil)
-        #expect(vm.hubKeysUnavailable.contains("hub-uuid-002"))
-        #expect(vm.hasKey(hub) == false)
-        UserDefaults.standard.removeObject(forKey: "activeHubId")
-    }
-
-    /// A 404 for one hub must not mark the others unreadable, and a later
-    /// successful fetch must clear the mark.
-    @Test func hubKeyAvailabilityIsPerHubAndClearsOnSuccess() async {
-        let ctx = HubContext()
-        let mockAPI = MockHubAPIService()
-        mockAPI.hubKeyResult = .failure(URLError(.badServerResponse))
-        let mockCrypto = MockHubCryptoService()
-        mockCrypto.hasHubKeyResult = false
-
-        let vm = HubManagementViewModel(
-            apiService: mockAPI,
-            cryptoService: mockCrypto,
-            hubContext: ctx
-        )
-        let keyless = makeHub(id: "hub-uuid-002", slug: "keyless")
-        let keyed = makeHub(id: "hub-uuid-003", slug: "keyed")
-
-        await vm.eagerLoadHubKeys(for: [keyless])
-        #expect(vm.hasKey(keyless) == false)
-        #expect(vm.hasKey(keyed) == true)
-
-        mockAPI.hubKeyResult = nil  // the envelope now exists
-        await vm.eagerLoadHubKeys(for: [keyless])
-        #expect(vm.hasKey(keyless) == true)
+        #expect(!mockAPI.requestedPaths.contains { $0.hasSuffix("/key") })
         UserDefaults.standard.removeObject(forKey: "activeHubId")
     }
 }

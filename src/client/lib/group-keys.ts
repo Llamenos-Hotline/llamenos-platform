@@ -15,7 +15,12 @@
  */
 import type { ChainHead, HubChainInput, HubChainLink, HubChainState } from '@protocol/schemas/hub-chain'
 import {
+  ADMINS_GROUP,
+  HUB_VALUE_SCHEMA_VERSION,
+  MEMBERS_GROUP,
+  NOTES_EXPORT_TYPE,
   SEALED_TIER_NUMBER,
+  type NotesExportFile,
   type DocRef,
   type SealedHeader,
   type SealedTier,
@@ -123,9 +128,9 @@ export async function syncKeyring(hubId: string, input: HubChainInput): Promise<
 }
 
 /** The members group: every user holding a role grant in the hub (#2961 decision 1). */
-export const MEMBERS = { kind: 'purpose', subject: 'members' } as const
+export const MEMBERS = MEMBERS_GROUP
 /** The admins group. */
-export const ADMINS = { kind: 'purpose', subject: 'admin' } as const
+export const ADMINS = ADMINS_GROUP
 
 /**
  * Seal a hub-vocabulary value (a tag, team, role bundle or shift name) as the
@@ -153,6 +158,21 @@ export async function openHubValue<T>(hubId: string, typeRef: string, docId: str
   return JSON.parse(bytesToUtf8(hexToBytes(plaintextHex))) as T
 }
 
+/**
+ * Open a hub-vocabulary value, or `null` when this device holds no epoch that
+ * opens it yet — a member whose grant an admin's device has not made
+ * ("waiting for an admin to finish setup"). The failure is logged with the
+ * crate's code; any other failure is a real fault and still reported.
+ */
+export async function openHubValueOrNull<T>(hubId: string, typeRef: string, docId: string, sealed: { format: number; blob: string; headers: SealedHeader[] }): Promise<T | null> {
+  try {
+    return await openHubValue<T>(hubId, typeRef, docId, sealed)
+  } catch (err) {
+    console.warn(`[group-keys] hub ${hubId}: ${typeRef} ${docId} is not readable on this device`, err)
+    return null
+  }
+}
+
 /** Seal any tier to the given groups' current epochs. */
 export async function sealTier(doc: DocRef, tier: SealedTierName, plaintext: Uint8Array, groups: { kind: string; subject: string }[], sensitive = false): Promise<SealedTier> {
   return v2Call(user(), 'sealTier', {
@@ -164,14 +184,28 @@ export async function sealTier(doc: DocRef, tier: SealedTierName, plaintext: Uin
   })
 }
 
+/**
+ * Seal a notes export (#2961 decision 2): the `export` tier, at format 2, to
+ * the exporting user's own user group in `hubId` — a personal artifact only
+ * that user's devices open. Throws when the user group has no epoch yet.
+ */
+export async function sealNotesExport(hubId: string, plaintext: Uint8Array): Promise<NotesExportFile> {
+  const me = user()
+  const doc: DocRef = { hub: hubId, typeRef: NOTES_EXPORT_TYPE, doc: crypto.randomUUID(), schemaVersion: HUB_VALUE_SCHEMA_VERSION }
+  const tier = await sealTier(doc, 'export', plaintext, [{ kind: 'user', subject: me }])
+  return { doc, sealed: { ...tier, format: CRYPTO_FORMAT_V2 } }
+}
+
+/** Open a notes export sealed by {@link sealNotesExport} on one of its user's devices. */
+export async function openNotesExport(file: NotesExportFile): Promise<Uint8Array> {
+  return openTier(file.doc, 'export', file.sealed)
+}
+
 /** Open any tier with whichever epoch or thread secret this device holds. */
 export async function openTier(doc: DocRef, tier: SealedTierName, sealed: { format: number; blob: string; headers: SealedHeader[] }): Promise<Uint8Array> {
   const { plaintextHex } = await v2Call(user(), 'openTier', { format: sealed.format, doc, tier, blob: sealed.blob, headers: sealed.headers })
   return hexToBytes(plaintextHex)
 }
-
-/** The definition version hub-vocabulary documents are written under. */
-export const HUB_VALUE_SCHEMA_VERSION = 1
 
 function hubDoc(hubId: string, typeRef: string, docId: string): DocRef {
   return { hub: hubId, typeRef, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION }

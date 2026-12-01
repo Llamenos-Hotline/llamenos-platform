@@ -12,9 +12,9 @@ import {
   unassignTeamContact,
 } from '@/lib/api'
 import type { TeamResponse, TeamMemberResponse, ContactTeamAssignmentResponse } from '@protocol/schemas'
+import { HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
 import { getActiveHub, NoActiveHubError } from '@/lib/api/client'
-import { encryptForHub, decryptFromHub } from '@/lib/hub-key-manager'
-import { LABEL_TEAM_ENCRYPT } from '@shared/crypto-labels'
+import { openHubValueOrNull, sealHubValue } from '@/lib/group-keys'
 
 export const teamKeys = {
   all: ['teams'] as const,
@@ -28,24 +28,27 @@ export const teamKeys = {
 // Decrypted types
 // ---------------------------------------------------------------------------
 
-export interface DecryptedTeam extends Omit<TeamResponse, 'encryptedName' | 'encryptedDescription'> {
+/** A team's sealed value: one `hub`-tier document sealed to `members` (#2961). */
+interface TeamValue {
   name: string
   description: string | null
-  encryptedName: string
-  encryptedDescription: string | null
+}
+
+export interface DecryptedTeam extends Omit<TeamResponse, 'sealed'> {
+  name: string
+  description: string | null
+  /** False when this device holds no epoch that opens the team yet ("waiting for an admin to finish setup"). */
+  readable: boolean
 }
 
 async function decryptTeam(team: TeamResponse): Promise<DecryptedTeam> {
-  const [name, description] = await Promise.all([
-    decryptFromHub(team.hubId, team.encryptedName, LABEL_TEAM_ENCRYPT),
-    team.encryptedDescription
-      ? decryptFromHub(team.hubId, team.encryptedDescription, LABEL_TEAM_ENCRYPT)
-      : Promise.resolve(null),
-  ])
+  const { sealed, ...rest } = team
+  const value = await openHubValueOrNull<TeamValue>(team.hubId, HUB_VALUE_TYPE.team, team.id, sealed)
   return {
-    ...team,
-    name: name ?? team.encryptedName,
-    description: description,
+    ...rest,
+    name: value?.name ?? '',
+    description: value?.description ?? null,
+    readable: value !== null,
   }
 }
 
@@ -99,15 +102,9 @@ export function useCreateTeam() {
       // Sealed under the hub the request is about to be scoped to.
       const hubId = getActiveHub()
       if (!hubId) throw new NoActiveHubError('/teams')
-      const encryptedName = await encryptForHub(hubId, name, LABEL_TEAM_ENCRYPT)
-      const encryptedDescription = description
-        ? await encryptForHub(hubId, description, LABEL_TEAM_ENCRYPT)
-        : undefined
-      return createTeam({
-        id: crypto.randomUUID(),
-        encryptedName,
-        encryptedDescription,
-      })
+      const id = crypto.randomUUID()
+      const value: TeamValue = { name, description: description ?? null }
+      return createTeam({ id, sealed: await sealHubValue(hubId, HUB_VALUE_TYPE.team, id, value) })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: teamKeys.list() })
@@ -124,21 +121,14 @@ export function useUpdateTeam() {
       description,
     }: {
       id: string
-      name?: string
-      description?: string | null
+      name: string
+      description: string | null
     }) => {
       const hubId = getActiveHub()
       if (!hubId) throw new NoActiveHubError(`/teams/${id}`)
-      const encryptedName = name !== undefined
-        ? await encryptForHub(hubId, name, LABEL_TEAM_ENCRYPT)
-        : undefined
-      const encryptedDescription =
-        description === null
-          ? null
-          : description !== undefined
-            ? await encryptForHub(hubId, description, LABEL_TEAM_ENCRYPT)
-            : undefined
-      return updateTeam(id, { encryptedName, encryptedDescription })
+      // The whole value, under a fresh DEK (D5): a tier is never patched.
+      const value: TeamValue = { name, description }
+      return updateTeam(id, { sealed: await sealHubValue(hubId, HUB_VALUE_TYPE.team, id, value) })
     },
     onSuccess: (_data, { id }) => {
       queryClient.invalidateQueries({ queryKey: teamKeys.list() })

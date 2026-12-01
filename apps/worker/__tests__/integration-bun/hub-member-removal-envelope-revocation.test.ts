@@ -21,21 +21,22 @@
  *      from a broken one — it silently makes the broken binding form work. A
  *      test for this defect class that lives in that tier proves nothing.
  *
- * Scope note: this file asserts that removal ENQUEUES the strip and REVOKES the
- * server-held hub-key wrap. It deliberately does not assert that
+ * Scope note: this file asserts that removal ENQUEUES the strip. Format-2
+ * groups rotate on removal through the admin-client job (#2961 Model 3,
+ * group-keys.test.ts). It deliberately does not assert that
  * `processEnvelopeRevocationJob` then removes the envelopes: that is the predicate
  * defect tracked by #1600, open at the time of writing, and asserting it here
  * would make this file red for a reason that is not #1601.
  *
  * Requires postgres at DATABASE_URL with migrations applied
  * (`bun scripts/worktree-db.ts use-isolated`). Rows created here are deleted on
- * teardown; hub deletion cascades hub_keys.
+ * teardown.
  */
 import { describe, it, expect, afterAll, beforeAll } from 'bun:test'
 import { and, eq, inArray } from 'drizzle-orm'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { hubs, hubKeys, users, notes, envelopeRevocationJobs } from '../../db/schema'
+import { hubs, users, notes, envelopeRevocationJobs } from '../../db/schema'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { seedHubRolesCache } from '../helpers/hub-roles-cache'
 import { revokeHubDepartureInTx } from '../../services/identity'
@@ -80,13 +81,6 @@ beforeAll(async () => {
     },
   ])
 
-  // Server-held hub-key wraps: the departing member holds one in each hub.
-  await db.insert(hubKeys).values([
-    { hubId: hubA, recipientPubkey: departing, enc: 'enc-a-dep', ct: 'ct-a-dep' },
-    { hubId: hubA, recipientPubkey: staying, enc: 'enc-a-stay', ct: 'ct-a-stay' },
-    { hubId: hubB, recipientPubkey: departing, enc: 'enc-b-dep', ct: 'ct-b-dep' },
-  ])
-
   // One note per hub carrying an envelope copy for the departing member — the
   // content they could still decrypt after removal.
   await db.insert(notes).values([
@@ -123,13 +117,6 @@ async function jobsFor(pubkey: string, hubId: string) {
     .where(and(eq(envelopeRevocationJobs.userId, pubkey), eq(envelopeRevocationJobs.hubId, hubId)))
 }
 
-async function wrapsFor(pubkey: string, hubId: string) {
-  return db
-    .select()
-    .from(hubKeys)
-    .where(and(eq(hubKeys.recipientPubkey, pubkey), eq(hubKeys.hubId, hubId)))
-}
-
 /**
  * A departure as the chain append makes it (HubChainService.appendInTx, #3133):
  * the `hub_roles` cache drops the hub, then `revokeHubDepartureInTx` runs in the
@@ -147,10 +134,8 @@ async function depart(pubkey: string, hubId: string) {
 }
 
 describe('removing a member from a hub revokes their access to that hub (#1601)', () => {
-  it('leaves nothing queued and no wrap revoked BEFORE the removal', async () => {
+  it('leaves nothing queued BEFORE the removal', async () => {
     expect(await jobsFor(departing, hubA)).toHaveLength(0)
-    expect(await wrapsFor(departing, hubA)).toHaveLength(1)
-    expect(await wrapsFor(departing, hubB)).toHaveLength(1)
   })
 
   it('enqueues a user-scope envelope revocation job for the hub the member left', async () => {
@@ -174,17 +159,6 @@ describe('removing a member from a hub revokes their access to that hub (#1601)'
     expect(hubRoles.map(hr => hr.hubId)).toEqual([hubB])
   })
 
-  it('revokes the departed member\'s server-held hub-key wrap for that hub only', async () => {
-    // Left behind, the wrap keeps the departed member on the hub's key-recipient
-    // roster: `getHubKeyEnvelopes` still serves it, the erasure cascade still
-    // reads them as a hub member, and the next admin rotation would re-wrap the
-    // new key for someone who is no longer a member.
-    expect(await wrapsFor(departing, hubA)).toHaveLength(0)
-    expect(await wrapsFor(departing, hubB)).toHaveLength(1)
-    // Remaining members keep theirs.
-    expect(await wrapsFor(staying, hubA)).toHaveLength(1)
-  })
-
   it('does not enqueue a second job when the same departure is recorded twice', async () => {
     // A retried append transaction must not pile up duplicate strips of the
     // same (user, hub).
@@ -193,12 +167,9 @@ describe('removing a member from a hub revokes their access to that hub (#1601)'
   })
 
   it('does not enqueue a second job when a re-added member is removed again', async () => {
-    // The member really is a member again (and holds a wrap again), so the
-    // dedupe guard is what stops the duplicate.
+    // The member really is a member again, so the dedupe guard is what stops
+    // the duplicate.
     await seedHubRolesCache(db, { pubkey: departing, hubId: hubA, roleIds: ['role-volunteer'] })
-    await db
-      .insert(hubKeys)
-      .values({ hubId: hubA, recipientPubkey: departing, enc: 're-enc', ct: 're-ct' })
 
     await depart(departing, hubA)
 
@@ -208,7 +179,5 @@ describe('removing a member from a hub revokes their access to that hub (#1601)'
     const jobs = await jobsFor(departing, hubA)
     expect(jobs).toHaveLength(1)
     expect(jobs[0].status).toBe('queued')
-    // ...and the re-issued wrap is revoked again.
-    expect(await wrapsFor(departing, hubA)).toHaveLength(0)
   })
 })

@@ -21,6 +21,8 @@ import type {
   GroupGrant,
   GroupGrantIndex,
   GroupRef,
+  HubTier,
+  HubValueType,
   MintedGeneration1,
   SealedHeader,
   SealedTier,
@@ -28,9 +30,10 @@ import type {
   ThreadGeneration,
   ThreadGenerationRecord,
 } from '@protocol/schemas/sealed'
-import { SEALED_TIER_NUMBER } from '@protocol/schemas/sealed'
+import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
+import { HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, SEALED_TIER_NUMBER, type StoredSealedTier } from '@protocol/schemas/sealed'
 import type { Database } from '../db'
-import { groupGrants, sealedDocumentHeaders, threadKeyGenerations } from '../db/schema'
+import { groupGrants, hubs, sealedDocumentHeaders, threadKeyGenerations } from '../db/schema'
 import { allHubLinks, userChainsFor } from './hub-chain'
 import { ServiceError } from './service-error'
 
@@ -66,6 +69,10 @@ export class GroupKeysService {
 
   /** The stored chain and its signers' user chains: the input every check verifies. */
   async chainInput(db: Reader, hubId: string): Promise<HubChainInput> {
+    // A shredded hub's key material is destroyed: nothing may be granted,
+    // sealed or minted against its chain again (the shred's replay guard).
+    const [hub] = await db.select({ status: hubs.status }).from(hubs).where(eq(hubs.id, hubId))
+    if (hub?.status === 'shredded') throw new ServiceError(409, 'Hub is shredded — its keys are destroyed', 'hub_shredded')
     const links = await allHubLinks(db, hubId)
     if (links.length === 0) throw new ServiceError(409, 'This hub has no authority chain yet', 'no_hub_chain')
     return { links, userChains: await userChainsFor(db, links) }
@@ -237,6 +244,33 @@ export class GroupKeysService {
       }
     }
     return out.slice(0, limit)
+  }
+
+  // --- Hub vocabulary (#2961 "The hub key today, and the move") ---
+
+  /**
+   * Store a hub-vocabulary value's headers — a tag, team or hub role, sealed
+   * by a member's device to `members` — after the write guard: its one tier is
+   * `hub`, and it carries a header for `members` at that group's current epoch
+   * per the chain. Run it in the transaction that writes the row's blob.
+   */
+  async putHubValue(tx: Tx, hubId: string, type: HubValueType, docId: string, sealed: HubTier): Promise<void> {
+    if (sealed.headers.some(h => h.tier !== SEALED_TIER_NUMBER.hub)) {
+      throw new V2RejectedError('tier_mismatch', 'Every header of a hub value is at the hub tier')
+    }
+    await this.assertHeadersCurrent(hubId, [{ tier: 'hub', headers: sealed.headers }], [{ tier: 'hub', groups: [MEMBERS_GROUP] }], tx)
+    await this.putHeaders(tx, { hub: hubId, typeRef: type, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION }, [sealed])
+  }
+
+  /** Each hub value's stored tier, by document id, as a read returns it. */
+  async hubValues(rows: readonly { id: string; sealedBlob: string }[], db: Reader = this.db): Promise<Map<string, StoredSealedTier>> {
+    const headers = await this.headersOf(rows.map(r => r.id), db)
+    return new Map(rows.map(r => [r.id, {
+      format: CRYPTO_FORMAT_V2,
+      tier: SEALED_TIER_NUMBER.hub,
+      blob: r.sealedBlob,
+      headers: (headers.get(r.id) ?? []).filter(h => h.tier === SEALED_TIER_NUMBER.hub),
+    }]))
   }
 
   // --- sealFor (§2.7 "Server-written headers") ---

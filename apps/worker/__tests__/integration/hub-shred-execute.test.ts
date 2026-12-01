@@ -89,16 +89,31 @@ describe('HubShredService.execute', () => {
     expect(await fresh.shred.verifyShredded(hubId)).toEqual({ complete: true })
   })
 
-  it('marks the hub shredded and advances the key generation', async () => {
+  it('marks the hub shredded and destroys its format-2 key material', async () => {
     const hubId = await createHub()
     await seedReadableNote(fresh.db, hubId)
-    const [before] = await fresh.db.select().from(schema.hubs).where(eq(schema.hubs.id, hubId))
+    const grant = {
+      hubId, groupId: '00'.repeat(16), epoch: 1, rkind: 1, rkeyId: '11'.repeat(32), ownerUser: 'aa'.repeat(32),
+      enc: 'e', ct: 'c', granterUser: 'aa'.repeat(32), granterDevice: '22'.repeat(32), granterHeadSeq: 1,
+      granterHeadHash: '33'.repeat(32), sig: '44'.repeat(64),
+    }
+    await fresh.db.insert(schema.groupGrants).values(grant)
+    await fresh.db.insert(schema.sealedDocumentHeaders).values({
+      hubId, docId: `doc-${hubId}`, typeRef: 'tag', schemaVersion: 1, tier: 4, rk: 1, rid: '00'.repeat(16),
+      epoch: 1, headSeq: 1, headHash: '33'.repeat(32), enc: 'e', ct: 'c',
+    })
+    await fresh.db.insert(schema.indexKeyWraps).values({ hubId, groupId: '00'.repeat(16), version: 1, epoch: 1, enc: 'e', ct: 'c' })
+    await fresh.db.insert(schema.threadKeyGenerations).values({ hubId, threadId: `thread-${hubId}`, gen: 1, pk: 'p', sealed: {} })
 
     await fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia)
 
     const [after] = await fresh.db.select().from(schema.hubs).where(eq(schema.hubs.id, hubId))
     expect(after!.status).toBe('shredded')
-    expect(after!.hubKeyGeneration).toBe(before!.hubKeyGeneration + 1)
+    expect(await fresh.db.select().from(schema.groupGrants).where(eq(schema.groupGrants.hubId, hubId))).toEqual([])
+    expect(await fresh.db.select().from(schema.sealedDocumentHeaders).where(eq(schema.sealedDocumentHeaders.hubId, hubId))).toEqual([])
+    expect(await fresh.db.select().from(schema.indexKeyWraps).where(eq(schema.indexKeyWraps.hubId, hubId))).toEqual([])
+    expect(await fresh.db.select().from(schema.threadKeyGenerations).where(eq(schema.threadKeyGenerations.hubId, hubId))).toEqual([])
+    expect(await fresh.shred.verifyShredded(hubId)).toEqual({ complete: true })
   })
 
   it('destroys the message content key reached through its conversation', async () => {

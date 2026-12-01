@@ -244,22 +244,6 @@ final class CryptoServiceTests: XCTestCase {
         XCTAssertThrowsError(try service.openCase(purpose: .summary, encryptedContent: "aa", envelopes: []))
     }
 
-    // MARK: - Hub Key Cache
-
-    func testHubKeyCacheStartsEmpty() {
-        let service = CryptoService()
-        XCTAssertFalse(service.hasHubKey(hubId: "any"))
-    }
-
-    func testHubKeyCacheStoreAndClear() {
-        let service = CryptoService()
-        service.storeHubKeyForTesting(hubId: "hub1", keyHex: String(repeating: "a", count: 64))
-        XCTAssertTrue(service.hasHubKey(hubId: "hub1"))
-
-        service.clearHubKeys()
-        XCTAssertFalse(service.hasHubKey(hubId: "hub1"))
-    }
-
     // MARK: - Sigchain
 
     func testSigchainLinkCreationRequiresUnlocked() throws {

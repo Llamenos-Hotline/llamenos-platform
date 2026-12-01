@@ -36,7 +36,7 @@ describe('crypto_format on sealed-row tables (#2964)', () => {
 
   it('detects the known sealed tables', () => {
     const names = sealed.map((c) => c.name)
-    for (const expected of ['notes', 'case_records', 'messages', 'hub_keys', 'call_records', 'files', 'group_grants', 'sealed_document_headers', 'index_key_wraps']) {
+    for (const expected of ['notes', 'case_records', 'messages', 'tags', 'call_records', 'files', 'group_grants', 'sealed_document_headers', 'index_key_wraps']) {
       expect(names).toContain(expected)
     }
   })

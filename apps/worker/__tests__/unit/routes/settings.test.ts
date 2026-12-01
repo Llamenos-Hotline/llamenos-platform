@@ -852,81 +852,7 @@ describe('settings route', () => {
       expect(res.status).toBe(403)
     })
 
-    it('POST /roles requires system:manage-roles', async () => {
-      const app = createTestApp({ permissions: ['system:view-roles'] })
-      const res = await app.request('/roles', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'New Role' }),
-      })
-      expect(res.status).toBe(403)
-    })
-
-    it('POST /roles creates a platform role from its permissions and envelopes alone', async () => {
-      const createSpy = vi.fn().mockResolvedValue({ id: 'role-new', name: null })
-      const app = createTestApp({
-        permissions: ['system:manage-roles'],
-        services: { roles: { createRole: createSpy } },
-      })
-      const res = await app.request('/roles', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ permissions: ['settings:read'] }),
-      })
-      expect(res.status).toBe(201)
-      expect(createSpy).toHaveBeenCalledWith({ permissions: ['settings:read'] })
-    })
-
-    it.each([
-      ['name', { name: 'Legal observer' }],
-      ['slug', { slug: 'legal-observer' }],
-      ['description', { description: 'Observes arrests' }],
-    ])('POST /roles refuses a plaintext %s rather than dropping it (#2780)', async (_field, extra) => {
-      const createSpy = vi.fn()
-      const app = createTestApp({
-        permissions: ['system:manage-roles'],
-        services: { roles: { createRole: createSpy } },
-      })
-      const res = await app.request('/roles', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ permissions: ['settings:read'], ...extra }),
-      })
-      expect(res.status).toBe(400)
-      expect(createSpy).not.toHaveBeenCalled()
-    })
-
-    it('PATCH /roles/:id updates permissions with permission', async () => {
-      const updateSpy = vi.fn().mockResolvedValue({ id: 'role-1', name: null })
-      const app = createTestApp({
-        permissions: ['system:manage-roles'],
-        services: { roles: { updateRole: updateSpy } },
-      })
-      const res = await app.request('/roles/role-1', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ permissions: ['settings:read'] }),
-      })
-      expect(res.status).toBe(200)
-      expect(updateSpy).toHaveBeenCalledWith('role-1', { permissions: ['settings:read'] })
-    })
-
-    it('PATCH /roles/:id refuses a plaintext name', async () => {
-      const updateSpy = vi.fn()
-      const app = createTestApp({
-        permissions: ['system:manage-roles'],
-        services: { roles: { updateRole: updateSpy } },
-      })
-      const res = await app.request('/roles/role-1', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Updated' }),
-      })
-      expect(res.status).toBe(400)
-      expect(updateSpy).not.toHaveBeenCalled()
-    })
-
-    it('GET /roles lists the deployment-wide roles only', async () => {
+    it('GET /roles lists the deployment-wide (seeded) roles only', async () => {
       const listSpy = vi.fn().mockResolvedValue({ roles: [] })
       const app = createTestApp({ services: { roles: { listRoles: listSpy } } })
       const res = await app.request('/roles')
@@ -934,20 +860,33 @@ describe('settings route', () => {
       expect(listSpy).toHaveBeenCalledWith(null)
     })
 
-    it('DELETE /roles/:id removes with permission', async () => {
-      const deleteSpy = vi.fn().mockResolvedValue({ ok: true })
-      const app = createTestApp({
-        permissions: ['system:manage-roles'],
-        services: { roles: { deleteRole: deleteSpy } },
+    it.each([
+      ['POST', '/roles'],
+      ['PATCH', '/roles/role-1'],
+      ['DELETE', '/roles/role-1'],
+      ['POST', '/roles/role-1/envelopes'],
+    ])('%s %s does not exist: custom roles exist only inside a hub (#2177)', async (method, path) => {
+      const app = createTestApp({ permissions: ['*'] })
+      const res = await app.request(path, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: method === 'DELETE' ? undefined : JSON.stringify({ permissions: ['settings:read'] }),
       })
-      const res = await app.request('/roles/role-1', { method: 'DELETE' })
-      expect(res.status).toBe(200)
-      expect(deleteSpy).toHaveBeenCalledWith('role-1')
+      expect(res.status).toBe(404)
     })
   })
 
   describe('hub-owned roles (#2780)', () => {
-    const SEALED = 'ab'.repeat(40)
+    const ID = 'role-00000000-0000-4000-8000-000000000001'
+    /** A well-formed `hub` tier: its shape is all the route checks; the write guard is the service's. */
+    const SEALED = {
+      tier: 4,
+      blob: 'ab'.repeat(542),
+      headers: [{
+        tier: 4, rk: 1, rid: '00'.repeat(16), epoch: 1, head: { seq: 1, hash: '11'.repeat(32) },
+        enc: '22'.repeat(1120), ct: '33'.repeat(48),
+      }],
+    }
 
     it('GET /roles under a hub lists the deployment-wide roles and that hub\'s own', async () => {
       const listSpy = vi.fn().mockResolvedValue({ roles: [] })
@@ -957,22 +896,24 @@ describe('settings route', () => {
       expect(listSpy).toHaveBeenCalledWith('hub-a')
     })
 
-    it('POST /roles under a hub stores the sealed name for that hub', async () => {
-      const createSpy = vi.fn().mockResolvedValue({ id: 'role-x', name: null, hubId: 'hub-a' })
+    it('POST /roles under a hub stores the sealed value for that hub', async () => {
+      const createSpy = vi.fn().mockResolvedValue({ id: ID, name: null, hubId: 'hub-a' })
       const app = createTestApp({ hubMount: true, hubId: 'hub-a', services: { roles: { createHubRole: createSpy } } })
       const res = await app.request('/roles', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ permissions: ['calls:answer'], encryptedName: SEALED }),
+        body: JSON.stringify({ id: ID, permissions: ['calls:answer'], sealed: SEALED }),
       })
       expect(res.status).toBe(201)
-      expect(createSpy).toHaveBeenCalledWith('hub-a', { permissions: ['calls:answer'], encryptedName: SEALED })
+      expect(createSpy).toHaveBeenCalledWith('hub-a', { id: ID, permissions: ['calls:answer'], sealed: SEALED })
     })
 
     it.each([
-      ['a plaintext name beside the sealed one', { permissions: ['calls:answer'], encryptedName: SEALED, name: 'Legal observer' }],
-      ['a name that is not ciphertext', { permissions: ['calls:answer'], encryptedName: 'Legal observer' }],
-      ['no sealed name at all', { permissions: ['calls:answer'] }],
+      ['a plaintext name beside the sealed value', { id: ID, permissions: ['calls:answer'], sealed: SEALED, name: 'Legal observer' }],
+      ['a value that is not a hub tier', { id: ID, permissions: ['calls:answer'], sealed: { ...SEALED, tier: 2 } }],
+      ['a value with no header', { id: ID, permissions: ['calls:answer'], sealed: { ...SEALED, headers: [] } }],
+      ['an id that is not role-<uuid>', { id: 'legal-observer', permissions: ['calls:answer'], sealed: SEALED }],
+      ['no sealed value at all', { id: ID, permissions: ['calls:answer'] }],
     ])('POST /roles under a hub refuses %s', async (_case, body) => {
       const createSpy = vi.fn()
       const app = createTestApp({ hubMount: true, hubId: 'hub-a', services: { roles: { createHubRole: createSpy } } })
@@ -996,7 +937,7 @@ describe('settings route', () => {
       const res = await app.request('/roles', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ permissions: ['calls:answer', 'notes:read-all'], encryptedName: SEALED }),
+        body: JSON.stringify({ id: ID, permissions: ['calls:answer', 'notes:read-all'], sealed: SEALED }),
       })
       expect(res.status).toBe(403)
       expect(createSpy).not.toHaveBeenCalled()
@@ -1013,10 +954,10 @@ describe('settings route', () => {
       const patch = await app.request('/roles/role-x', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ encryptedDescription: null }),
+        body: JSON.stringify({ sealed: SEALED }),
       })
       expect(patch.status).toBe(200)
-      expect(updateSpy).toHaveBeenCalledWith('hub-a', 'role-x', { encryptedDescription: null })
+      expect(updateSpy).toHaveBeenCalledWith('hub-a', 'role-x', { sealed: SEALED })
       const del = await app.request('/roles/role-x', { method: 'DELETE' })
       expect(del.status).toBe(200)
       expect(deleteSpy).toHaveBeenCalledWith('hub-a', 'role-x')

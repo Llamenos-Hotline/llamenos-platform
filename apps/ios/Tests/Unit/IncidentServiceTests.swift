@@ -189,7 +189,6 @@ private final class LogoutDuringFetchAPI: HubAPIServiceProtocol, @unchecked Send
     var onRequest: (@MainActor () -> Void)?
     private(set) var requestCount = 0
 
-    func getHubKey(_ hubId: String) async throws -> HubKeyEnvelopeResponse { throw URLError(.unsupportedURL) }
     func hp(_ path: String) -> String { path }
     func activeHubPath(_ path: String) throws -> String { throw APIError.noActiveHub }
 
