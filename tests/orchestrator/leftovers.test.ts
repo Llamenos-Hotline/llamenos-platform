@@ -136,6 +136,9 @@ describe('processesOfWorktree', () => {
       proc({ pid: 4, ppid: 2, cwd: '/tmp', cmdline: 'sleep 9' }),
       proc({ pid: 5, cwd: PRIMARY, cmdline: 'bun --watch src/server/index.ts' }),
       proc({ pid: 6, cwd: `${WT}-other`, cmdline: 'sleep 1' }),
+      // The directory that HOLDS the worktree is not inside it: a shell there
+      // (or the primary checkout's parent) belongs to nobody's worktree.
+      proc({ pid: 9, cwd: ROOT, cmdline: 'bash' }),
     ]
     expect(processesOfWorktree(procs, WT, new Set()).map((p) => p.pid).sort()).toEqual([2, 3, 4])
   })

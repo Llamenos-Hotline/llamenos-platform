@@ -984,6 +984,7 @@ describe('a running worker is never torn down (#3250)', () => {
       ['only a leftover server is left', [server], false],
       ['the worker is a zombie', [worker({ state: 'Z' }), server], false],
       ['the worker runs in a sibling whose name shares a prefix', [worker({ cwd: `${W}0` }), server], false],
+      ['the worker runs in the directory that holds the worktree', [worker({ cwd: '/work' }), server], false],
       ['only the tmux server sits in it', [{ pid: 70, ppid: 1, sid: 70, startTicks: 1, state: 'S', cwd: W, cmdline: 'tmux: server' }, server], false],
     ]
     for (const [label, procs, live] of cases) {
