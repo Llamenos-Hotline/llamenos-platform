@@ -210,6 +210,9 @@ scripts/db-generate.ts              @rhonda-rodododo
 scripts/image-smoke.sh              @rhonda-rodododo
 scripts/verify-runtime.ts           @rhonda-rodododo
 scripts/run-migrations.ts           @rhonda-rodododo
+# Erases the application schema for a reset release (#3068, #3263). Ships in the
+# image beside run-migrations.ts and is the one script that deletes every row.
+scripts/reset-app-database.ts       @rhonda-rodododo
 # Test runners: exit 0 from any of these is a PASS someone acts on.
 # test-backend-bdd.sh is CI's backend-bdd job (`bun run test:backend:bdd`);
 # test-orchestrator.sh is `test:all`, which aggregates the per-platform

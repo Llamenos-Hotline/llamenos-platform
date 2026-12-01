@@ -13,6 +13,9 @@ places:
 | CI, the `migration-drift` job | `--ci` | the migrations this change **adds** (git diff against the base) | no database: every object the change does not create is presumed to exist and be read by N-1 | — |
 | Every deploy, before the new image starts (`deploy/ansible`) | `--target` | the migrations the database's **ledger has not applied** | the live catalog of the database about to be migrated, and the release it is actually running | required whenever anything is pending |
 
+A release that resets the deployment instead of migrating it (#3068) declares
+that and is judged differently: see [Reset releases](#reset-releases-3068).
+
 Both modes run the same `judge()`. They differ only in where its inputs come
 from, so CI and the deploy can never disagree about what a rule means. CI is
 the early, conservative read; the deploy check is the authoritative one,
@@ -310,6 +313,86 @@ assertion**, and the gate holds it to these rules:
   serving. Use `NOT VALID` plus a later `VALIDATE CONSTRAINT` to separate
   enforcement on new writes from the check of old rows.
 
+## Reset releases (#3068)
+
+Everything above assumes a deployment holds data that must survive an upgrade.
+Until 2027 it does not: #3068 (operator, 2026-11-26) says a stage that changes a
+data shape **does not migrate**. The deployment is reset and seeded again, and
+each type's format-1 reader and writer are deleted in that type's own port PR,
+with no dual-format period. Rewriting such a change as expand/contract would
+build the dual-format period #3068 removed. So a release can declare itself a
+**reset release**, and then the deploy has to reset.
+
+**Declaring it** goes in the migration file, reviewed with it, in the file's
+leading comment block (above the first statement), naming what changes shape:
+
+```sql
+-- migration-safety: reset because #3068: hub keys move from format 1 to sealed envelopes
+ALTER TABLE "hubs" DROP COLUMN "hub_key_wrapped";
+```
+
+- It is **file-level**: no object, and no statement it is attached to. A line
+  anywhere but the leading comment block, a second one in the same file, a
+  reason under three words, or one that does not read exactly
+  `reset because #3068: <reason>` fails the gate.
+- It licenses the previous-release compatibility findings (parts 2 and 3
+  above) for **that file**: drops, renames, retypes, `SET NOT NULL`, new
+  constraints, unique indexes, the schema contract. The part 3 contract is a
+  comparison of snapshots, which hold every pending file's changes together, so
+  it is licensed whenever any pending file declares a reset; the statements of a
+  file without the annotation are still judged on their own in part 2.
+- It **never** licenses ordering (part 1), a statement the gate cannot parse
+  (a parse error, `EXECUTE`, a non-plpgsql `DO`), or an edit to or deletion of
+  a settled migration or snapshot. It does not weaken `allow` or `constrain`:
+  an annotation of those that is rejected is still rejected inside a reset file.
+- The gate prints every finding it licensed, with the file's reason, and in CI
+  as a notice on the file, so the reviewer reads what the release resets.
+- There is no CLI, environment-variable, branch-name or blanket form.
+
+**Enforcement at deploy (fail closed).** `--target` refuses a pending reset
+release against a database that holds application rows (any row in any table
+but the migration ledger, counted exactly), unless the deploy is a reset
+deploy. The acknowledgement is `--reset-release` on the gate, and for the
+Ansible deploy path the operator variable:
+
+```bash
+ansible-playbook playbooks/update.yml --ask-vault-pass -e llamenos_reset_release=true
+```
+
+Without it, the deploy stops before the new image starts and the refusal names
+the reset release and the table that holds rows. With it, and only when the
+gate then reports a pending reset release
+(`[migration-safety] reset-release: pending`),
+`roles/llamenos-app/tasks/migration-gate.yml`:
+
+1. relies on the **mandatory backup** the gate has already verified (the
+   acknowledgement does not waive it: no backup, no reset) as the only copy of
+   the data;
+2. stops the app container;
+3. drops and recreates the app schema (`scripts/reset-app-database.ts`, shipped
+   in the image, refuses without `--erase-all-application-data` and refuses when
+   any other schema holds tables);
+4. applies every migration from empty (`scripts/run-migrations.ts`);
+5. lets the app start, whose own boot seeds the default settings and roles and
+   the configured platform admin (`src/server/index.ts`, `ensureInit` and
+   `ensurePlatformAdmin`). There is no separate seed script.
+
+Setting the variable for a deploy that holds no reset release resets nothing,
+and a database with no application rows migrates as usual. **A reset cannot be
+rolled back by starting the previous image**: the previous release's data is
+gone from the database. Roll back by restoring the pre-upgrade backup
+(`playbooks/restore.yml`).
+
+**Sunset: one switch.** `RESET_RELEASES_ENABLED` in
+`scripts/check-migration-safety.ts` is the only thing that turns reset releases
+on. It is tied to #3068, not to a milestone or a date: nothing reads either. The
+PR that takes a deployment live with data worth keeping flips it to `false` in a
+reviewed diff. From then on a reset annotation is itself a gate failure in both
+modes (the message says reset releases are switched off), every migration is
+judged as expand/contract only, and an annotation left over in a not-yet-shipped
+migration has to be rewritten as one. Flip it before the first real data exists,
+not after.
+
 ## Deploying: the pre-deploy check and the mandatory backup
 
 Migrations run from the image entrypoint on every container start
@@ -359,6 +442,7 @@ kubectl run llamenos-migration-gate --rm -i --restart=Never --image=<new image> 
 bun run migration:safety --ci                    # diff-only, against origin/main's merge-base; no database
 bun run migration:safety --ci --base <rev>       # against an explicit base
 DATABASE_URL=… bun scripts/check-migration-safety.ts --target --backup '<entry>'   # against a real database
+DATABASE_URL=… bun scripts/check-migration-safety.ts --target --backup '<entry>' --reset-release   # …acknowledging a reset release
 bun test scripts/check-migration-safety.test.ts  # rails for both modes' logic (bun:test, no database)
 bunx vitest run --config vitest.integration.config.ts \
   apps/worker/__tests__/integration/migration-safety-target.test.ts   # --target against a real Postgres

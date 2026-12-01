@@ -434,7 +434,8 @@ describe('migration safety gate --target', () => {
       const root = scratchRoot()
       addMigration(root, RESET_FILE, RESET + DROP_TEAM_ID)
       // Exactly what migration-gate.yml runs between the gate and the migrate.
-      await withDb(db, (sql) => sql.unsafe('DROP SCHEMA public CASCADE; CREATE SCHEMA public;'))
+      const reset = run(['scripts/reset-app-database.ts', '--erase-all-application-data'], { DATABASE_URL: databaseUrlFor(db) })
+      expect(reset.status).toBe(0)
       expect(gate(db, { root, backup: null }).output).toContain('fresh database')
       migrate(db, path.join(root, 'drizzle', 'migrations'))
       const gone = await withDb(
@@ -443,6 +444,23 @@ describe('migration safety gate --target', () => {
       )
       expect(gone).toHaveLength(0)
       expect(gate(db, { root, backup: null }).output).toContain('nothing pending')
+    })
+
+    it('the reset script refuses without its flag, and when another schema would keep rows it was meant to erase', async () => {
+      const db = await createDatabase(template)
+      const url = { DATABASE_URL: databaseUrlFor(db) }
+      const bare = run(['scripts/reset-app-database.ts'], url)
+      expect(bare.status).toBe(2)
+      expect(bare.output).toContain('--erase-all-application-data')
+      const kept = await withDb(db, (sql) => sql`SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public'`)
+      expect(kept[0].n).toBeGreaterThan(0)
+
+      await withDb(db, (sql) => sql.unsafe('CREATE SCHEMA other_app; CREATE TABLE other_app.rows (id text); INSERT INTO other_app.rows VALUES (\'kept\')'))
+      const blocked = run(['scripts/reset-app-database.ts', '--erase-all-application-data'], url)
+      expect(blocked.status).toBe(1)
+      expect(blocked.output).toContain('other_app')
+      const stillThere = await withDb(db, (sql) => sql`SELECT 1 FROM public.users LIMIT 0`)
+      expect(stillThere).toHaveLength(0) // the public schema is untouched: the query ran
     })
   })
 })
