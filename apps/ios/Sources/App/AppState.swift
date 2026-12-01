@@ -41,6 +41,9 @@ final class AppState {
     let hubChainService: HubChainService
     /// The admin-client jobs (#3133): signing pending members in, on every member hub.
     let adminJobRunner: AdminJobRunner
+    /// Conversation thread keys (#2961): one per app, so the generation this device
+    /// minted outlives a view, and is forgotten on lock, wipe and logout.
+    let threadKeysService: ThreadKeysService
     let transcriptionService: TranscriptionService
     let crashReportingService: CrashReportingService
     let offlineQueue: OfflineQueue
@@ -133,6 +136,7 @@ final class AppState {
         self.hubChainService = HubChainService(apiService: api, cryptoService: crypto, keychainService: keychain)
         api.hubChain = self.hubChainService
         self.adminJobRunner = AdminJobRunner(hubChain: self.hubChainService, apiService: api)
+        self.threadKeysService = ThreadKeysService(apiService: api, cryptoService: crypto, hubChain: self.hubChainService)
         self.transcriptionService = transcription
         self.crashReportingService = crashReporting
         self.offlineQueue = offline
@@ -426,6 +430,7 @@ final class AppState {
     func lockApp() {
         wakeKeyService.cancelRegistration()
         cancelRoleFetch()
+        threadKeysService.reset()
         authService.lock()
         isLocked = true
         authStatus = .locked
@@ -491,6 +496,7 @@ final class AppState {
     /// Handle a device wipe command from the server.
     func handleDeviceWipe(reason: String) {
         wipeService.wipeAll()
+        threadKeysService.reset()
         shiftClockService.reset()
         inviteEnrollment.reset()
         deviceWipeReason = reason
@@ -536,6 +542,7 @@ final class AppState {
         membershipLoadTask = nil
         hubMembershipService.reset()
         incidentService.reset()
+        threadKeysService.reset()
         shiftClockService.reset()
         inviteEnrollment.reset()
         authService.logout()

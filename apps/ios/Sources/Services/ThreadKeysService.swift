@@ -56,8 +56,8 @@ final class ThreadKeysService: ConversationThreadKeys {
     /// known without trusting anything served.
     private var mintedHere: [String: ThreadGeneration] = [:]
 
-    /// Forget what this device minted: on lock, sign-out or identity change.
-    func forgetMinted() { mintedHere.removeAll() }
+    /// Forget what this device minted: on lock, wipe and logout (`AppState`).
+    func reset() { mintedHere.removeAll() }
 
     init(apiService: APIService, cryptoService: CryptoService, hubChain: HubChainService) {
         self.apiService = apiService
