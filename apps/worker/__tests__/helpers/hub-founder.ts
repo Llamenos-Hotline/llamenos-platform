@@ -1,5 +1,10 @@
+import { ed25519 } from '@noble/curves/ed25519.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
+import { ADMINS_GROUP, RESPONDER_GROUPS } from '@protocol/schemas/sealed'
+import type { Hub } from '@shared/types'
 import { devices, users } from '../../db/schema'
 import type { Database } from '../../db'
+import type { DevFixtureService } from '../../services/dev-fixtures'
 
 const randomHex32 = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('')
 
@@ -12,14 +17,36 @@ const randomHex32 = () => Array.from(crypto.getRandomValues(new Uint8Array(32)),
  *
  * The founder has a registered device key, as every real founder does: the
  * setup wizard refuses to found a hub for an admin without one, and the desktop
- * registers its device on unlock. That key is what makes the founder the hub's
- * admin READER (#1034) — a hub without one refuses inbound messages, since no
- * admin could read them. A test about a hub with no admin reader builds that
- * state itself.
+ * registers its device on unlock. The hub it founds has no chain and so no reader
+ * group: a test whose hub takes conversations uses {@link foundThreadHub}.
  */
 export async function insertHubFounder(db: Database): Promise<{ pubkey: string; roleIds: string[] }> {
   const pubkey = randomHex32()
   await db.insert(users).values({ pubkey, displayName: 'Hub founder' })
   await db.insert(devices).values({ pubkey, platform: 'desktop', x25519Pubkey: randomHex32() })
   return { pubkey, roleIds: ['role-hub-admin'] }
+}
+
+/**
+ * Found `hub` as a hub that can take conversations (#2961, wire §2.7): a
+ * founder with a real Ed25519 identity signs its genesis, and the admin's app
+ * creates the groups a thread is sealed to, `admins` and every channel's
+ * responders. The fixture plays that app with the crate's own client keyring
+ * (`DevFixtureService.ensureReaderGroups`). A hub with no reader group refuses
+ * an inbound message, because nobody could open it (#1034). A test about that
+ * refusal builds that hub itself. Returns the founder, whose seed signs any
+ * later chain change.
+ */
+export async function foundThreadHub(
+  db: Database,
+  devFixtures: Pick<DevFixtureService, 'foundHub' | 'ensureReaderGroups'>,
+  hub: Hub,
+): Promise<{ seedHex: string; pubkey: string }> {
+  const seed = crypto.getRandomValues(new Uint8Array(32))
+  const seedHex = Array.from(seed, b => b.toString(16).padStart(2, '0')).join('')
+  const pubkey = bytesToHex(ed25519.getPublicKey(seed))
+  await db.insert(users).values({ pubkey, displayName: 'Hub founder' })
+  await devFixtures.foundHub(hub, seedHex)
+  await devFixtures.ensureReaderGroups(hub.id, seedHex, [], [ADMINS_GROUP, ...RESPONDER_GROUPS])
+  return { seedHex, pubkey }
 }
