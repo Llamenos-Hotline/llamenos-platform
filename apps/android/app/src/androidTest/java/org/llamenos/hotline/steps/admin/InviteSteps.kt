@@ -3,6 +3,9 @@ package org.llamenos.hotline.steps.admin
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -17,6 +20,7 @@ import org.llamenos.hotline.LlamenosApp
 import org.llamenos.hotline.di.CryptoEntryPoint
 import org.llamenos.hotline.helpers.SimulationClient
 import org.llamenos.hotline.steps.BaseSteps
+import org.llamenos.hotline.steps.ScenarioHooks
 import org.llamenos.hotline.steps.common.InviteLinkHarness
 
 /**
@@ -48,6 +52,7 @@ class InviteSteps : BaseSteps() {
     @When("I create an invite for a new volunteer")
     fun iCreateAnInviteForANewVolunteer() {
         val name = "E2E Invite ${System.currentTimeMillis()}"
+        makeCurrentIdentityAnInvitingHubAdmin(ScenarioHooks.currentHubId)
         navigateToAdminTab("invites")
         waitForNode("create-invite-fab")
         onNodeWithTag("create-invite-fab").performClick()
@@ -81,7 +86,19 @@ class InviteSteps : BaseSteps() {
     @Then("the volunteer name should appear in the pending invites list")
     fun theVolunteerNameShouldAppearInThePendingInvitesList() {
         val name = checkNotNull(createdInviteName) { "No invite was created in this scenario" }
-        waitForNode("invites-list", 10_000)
+        // A refused create renders `invites-error` and never the list: fail with what
+        // the app said rather than a bare timeout on a list that cannot appear.
+        composeRule.waitUntil(10_000) {
+            onAllNodesWithTag("invites-list").fetchSemanticsNodes().isNotEmpty() ||
+                onAllNodesWithTag("invites-error").fetchSemanticsNodes().isNotEmpty()
+        }
+        val refused = onAllNodes(hasAnyAncestor(hasTestTag("invites-error")))
+            .fetchSemanticsNodes()
+            .flatMap { node -> runCatching { node.config[SemanticsProperties.Text] }.getOrNull().orEmpty() }
+            .joinToString(" ") { it.text }
+        check(onAllNodesWithTag("invites-error").fetchSemanticsNodes().isEmpty()) {
+            "Creating the invite failed in the app: $refused"
+        }
         composeRule.waitUntil(10_000) {
             runCatching {
                 onAllNodes(hasTestTagPrefix("invite-name-"))
