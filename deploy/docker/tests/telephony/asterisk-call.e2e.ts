@@ -279,11 +279,14 @@ test('an inbound SIP call rings the volunteer, bridges them to the caller, and i
   // On the PBX: the caller and the volunteer's leg share one mixing bridge.
   const callerLeg = (await channelsFor(caller)).find((ch) => ch.dialplan.exten === hotline)
   if (!callerLeg) throw new Error('the caller leg is not up on the hotline PBX')
-  const bridges = await ari<Array<{ bridge_type: string; channels: string[] }>>('/bridges')
-  const bridge = bridges.find((b) => b.channels.includes(callerLeg.id))
-  if (!bridge) throw new Error('the caller is not in a bridge')
-  expect(bridge.bridge_type).toBe('mixing')
-  expect(bridge.channels).toHaveLength(2)
+  // The worker records the pickup the moment the volunteer answers; the bridge
+  // is built a moment later, once the sip-bridge has the answer, so wait for it.
+  const bridgeOfCaller = async () =>
+    (await ari<Array<{ bridge_type: string; channels: string[] }>>('/bridges')).find((b) => b.channels.includes(callerLeg.id))
+  await expect
+    .poll(async () => (await bridgeOfCaller())?.channels.length, { timeout: 15_000, message: 'the caller and the volunteer are bridged' })
+    .toBe(2)
+  expect((await bridgeOfCaller())?.bridge_type).toBe('mixing')
 
   // The volunteer hangs up: their leg's `completed` status ends the call...
   await expect
