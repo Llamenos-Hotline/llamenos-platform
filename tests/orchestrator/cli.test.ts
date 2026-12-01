@@ -683,6 +683,14 @@ describe('settleTargetFor', () => {
 })
 
 describe('ensureClosesLine', () => {
+  it('never appends Closes under a Part of for the same issue (#3219)', () => {
+    expect(ensureClosesLine('iOS half.\n\nPart of #12\nRemainder: Android #13', '12')).toBeNull()
+  })
+
+  it('a Part of for a DIFFERENT issue does not stand in for the claim', () => {
+    expect(ensureClosesLine('Part of #99', '12')).toBe('Part of #99\n\nCloses #12')
+  })
+
   // GitHub closes the linked issue only when a MERGED PR body carries this
   // line, so a missing one means the work lands on main and the issue stays
   // open with nothing saying why.
