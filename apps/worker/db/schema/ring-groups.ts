@@ -1,12 +1,12 @@
 import { pgTable, text, timestamp, primaryKey, index } from 'drizzle-orm/pg-core'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 
 export const ringGroups = pgTable('ring_groups', {
   id: text('id').primaryKey(),
   hubId: text('hub_id').notNull(),
   encryptedName: text('encrypted_name').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  cryptoFormat: cryptoFormatColumn(),
+  cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
 }, (table) => [
   cryptoFormatCheck('ring_groups', table.cryptoFormat),
   index('ring_groups_hub_idx').on(table.hubId),

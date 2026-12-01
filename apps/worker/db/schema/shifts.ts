@@ -10,7 +10,7 @@ import {
   timestamp,
 } from 'drizzle-orm/pg-core'
 import { ringGroups } from './ring-groups'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // shifts
@@ -45,7 +45,7 @@ export const shifts = pgTable('shifts', {
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
-  cryptoFormat: cryptoFormatColumn(),
+  cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
 }, (table) => [cryptoFormatCheck('shifts', table.cryptoFormat)])
 
 // ---------------------------------------------------------------------------

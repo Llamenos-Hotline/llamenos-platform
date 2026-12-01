@@ -14,7 +14,7 @@ import {
 import { contacts } from './contacts'
 import { hubs } from './settings'
 import { users } from './users'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // teams
@@ -36,7 +36,7 @@ export const teams = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('teams', table.cryptoFormat),

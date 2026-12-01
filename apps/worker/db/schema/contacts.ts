@@ -13,7 +13,7 @@ import {
   timestamp,
 } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // contacts
@@ -59,7 +59,7 @@ export const contacts = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('contacts', table.cryptoFormat),
@@ -96,7 +96,7 @@ export const contactRelationships = pgTable(
       .notNull()
       .defaultNow(),
     createdBy: text('created_by').notNull(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('contact_relationships', table.cryptoFormat),
@@ -124,7 +124,7 @@ export const affinityGroups = pgTable('affinity_groups', {
     .notNull()
     .defaultNow(),
   createdBy: text('created_by').notNull(),
-  cryptoFormat: cryptoFormatColumn(),
+  cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
 }, (table) => [cryptoFormatCheck('affinity_groups', table.cryptoFormat)])
 
 // ---------------------------------------------------------------------------
