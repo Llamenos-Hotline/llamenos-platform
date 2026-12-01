@@ -17,7 +17,7 @@ Feature: CMS Advanced Operations (EP06-A4)
     Given two contacts exist in the directory
     When I merge the secondary contact into the primary contact with re-encrypted merged data
     Then the merge response includes the primary and secondary IDs and a mergedAt timestamp
-    And the secondary contact is soft-deleted with a mergedIntoId
+    And the secondary contact no longer exists
     And the primary contact has the merged encrypted summary
 
   Scenario: Merged-away contact no longer appears in the directory

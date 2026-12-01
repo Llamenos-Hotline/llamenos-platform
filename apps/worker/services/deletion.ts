@@ -29,6 +29,7 @@ import type { Database } from '../db'
 import { deletionPending, files } from '../db/schema'
 import type { BlobListPage, BlobStorage } from '../types'
 import { ServiceError } from './service-error'
+import type { SealedRecordingEraser } from './call-recordings'
 import type { IncidentService } from './incidents'
 import { createLogger } from '../lib/logger'
 
@@ -288,6 +289,36 @@ export class DeletionService {
         .where(and(eq(deletionPending.scope, scope), eq(deletionPending.hubId, hubId), eq(deletionPending.step, step)))
     } catch (err) {
       logger.error('Could not raise the deletion-pending incident', { scope, hubId, step, error: err })
+    }
+  }
+}
+
+/**
+ * Every blob a hub holds, deleted before the rows that name them go (§5.1 step 2,
+ * issue #1620 gap 2): the server's sealed call recordings AND the ciphertext of
+ * every file. Handed to `HubService.deleteHub` / `purgeHub` as the eraser they
+ * already require, so a path that drops a hub cannot omit it.
+ *
+ * Throws a 502 naming a COUNT, with nothing deleted from the database, when the
+ * store will not delete a file: the file rows are what name those blobs, so
+ * dropping them first would orphan the ciphertext for good.
+ */
+export class HubBlobEraser implements SealedRecordingEraser {
+  constructor(
+    private readonly db: Database,
+    private readonly deletion: DeletionService,
+    private readonly recordings: SealedRecordingEraser,
+  ) {}
+
+  async eraseForHub(hubId: string): Promise<void> {
+    await this.recordings.eraseForHub(hubId)
+    const rows = await this.db.select({ id: files.id }).from(files).where(eq(files.hubId, hubId))
+    const failed = await this.deletion.deleteFileBlobs(rows.map((r) => r.id))
+    if (failed.length > 0) {
+      throw new ServiceError(
+        502,
+        `${failed.length} stored file(s) could not be deleted, so nothing was removed — the object store refused or is unavailable`,
+      )
     }
   }
 }

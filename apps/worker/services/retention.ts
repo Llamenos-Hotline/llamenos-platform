@@ -90,10 +90,12 @@ export const RETENTION_PURGE_TABLES: Record<RetentionCategory, readonly string[]
 
 /**
  * Categories whose rows carry no hub (a security event, a device belong to a
- * user, who may sit in several hubs). They are purged ONCE per run, at the
- * SHORTEST window any hub has chosen: the privacy-preferring reading, and the
- * only one that does not let a hub that chose to keep longer override one that
- * chose to keep less.
+ * user, who may sit in several hubs). No hub owns them, so no hub chooses their
+ * window: they are purged ONCE per run, at the platform's own default for the
+ * category, which only the platform operator sets. A hub admin's setting must
+ * never decide when another hub's members' rows are deleted, so a hub cannot
+ * write these categories (`upsertSettings` refuses) and the purge ignores the
+ * per-hub rows the hub was given for them.
  */
 const HUBLESS_CATEGORIES: ReadonlySet<RetentionCategory> = new Set(['security', 'devices'])
 
@@ -171,6 +173,12 @@ export class RetentionService {
 
     const limits = await this.getLimits()
     for (const s of settings) {
+      if (HUBLESS_CATEGORIES.has(s.category as RetentionCategory)) {
+        throw new ServiceError(
+          400,
+          `Retention for ${s.category} applies to every hub's members at once, so only the platform operator sets it`,
+        )
+      }
       const l = limits[s.category as RetentionCategory]
       if (s.retentionDays < l.floorDays) {
         throw new ServiceError(
@@ -342,18 +350,18 @@ export class RetentionService {
 
     /** What a run of one category in one hub (or, for a hub-less one, the platform) resolved to. */
     const jobs: { hubId: string; category: RetentionCategory; days: number }[] = []
-    const shortest = new Map<RetentionCategory, number>()
     for (const setting of allSettings) {
-      if (!isValidCategory(setting.category)) continue
+      if (!isValidCategory(setting.category) || HUBLESS_CATEGORIES.has(setting.category)) continue
       // The effective window: the hub's choice, inside the platform's range.
-      const days = clampToLimits(setting.retentionDays, limits[setting.category])
-      if (HUBLESS_CATEGORIES.has(setting.category)) {
-        shortest.set(setting.category, Math.min(days, shortest.get(setting.category) ?? days))
-      } else {
-        jobs.push({ hubId: setting.hubId, category: setting.category, days })
-      }
+      jobs.push({
+        hubId: setting.hubId,
+        category: setting.category,
+        days: clampToLimits(setting.retentionDays, limits[setting.category]),
+      })
     }
-    for (const [category, days] of shortest) jobs.push({ hubId: '', category, days })
+    for (const category of HUBLESS_CATEGORIES) {
+      jobs.push({ hubId: '', category, days: limits[category].defaultDays })
+    }
 
     for (const job of jobs) {
       const ctx: PurgeContext = {
@@ -559,7 +567,7 @@ export class RetentionService {
     `)) as unknown as { id: string; conversation_id: string; attachment_ids: string[] | null }[]
     const byId = new Map(old.map((m) => [m.id, m]))
 
-    const outcome = await this.deletion.execute('retention:messages', hubId, old.map((m) => m.id), [
+    const outcome = await this.deletion.execute('retention:messages:aged-messages', hubId, old.map((m) => m.id), [
       {
         step: 'blobs',
         run: async (ids) => {

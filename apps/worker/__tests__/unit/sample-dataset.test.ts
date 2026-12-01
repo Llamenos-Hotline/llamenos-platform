@@ -188,7 +188,7 @@ describe('seedSampleDataset', () => {
         addMessage: vi.fn(async () => ({})),
       },
       audit: { log: vi.fn(async (..._args: unknown[]) => ({})) },
-      callRecordings: { eraseForHub: vi.fn(async () => undefined) },
+      hubBlobs: { eraseForHub: vi.fn(async () => undefined) },
     }
     return { services: services as unknown as Services, stubs: services, calls }
   }
@@ -200,7 +200,7 @@ describe('seedSampleDataset', () => {
     await seedSampleDataset(services, ENV, NOW)
     // The replace must hand purgeHub the recordings eraser: it is what keeps the
     // previous sample hub's sealed audio from outliving the rows that name it (#2338).
-    expect(stubs.hubs.purgeHub).toHaveBeenCalledWith(SAMPLE_HUB.id, services.callRecordings)
+    expect(stubs.hubs.purgeHub).toHaveBeenCalledWith(SAMPLE_HUB.id, services.hubBlobs)
     expect(calls.indexOf('settings.purgeHub')).toBeLessThan(calls.indexOf('settings.createHub'))
     // accounts removed by the purge are restored before memberships are assigned
     expect(calls.indexOf('identity.ensureSampleAccounts')).toBeGreaterThan(calls.indexOf('settings.purgeHub'))

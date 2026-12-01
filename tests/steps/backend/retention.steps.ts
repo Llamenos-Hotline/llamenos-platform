@@ -5,9 +5,11 @@
 import { expect } from '@playwright/test'
 import { Given, When, Then, Before, getState, setState } from './fixtures'
 import { setLastResponse, getSharedState, setActingAdmin } from './shared-state'
+import { RETENTION_CATEGORIES } from '@protocol/schemas/retention'
 import {
   apiGet,
   apiPatch,
+  apiPost,
   createUserViaApi,
 } from '../../api-helpers'
 
@@ -72,17 +74,6 @@ When('the retention admin GETs {string}', async ({ request, world }, path: strin
   setLastResponse(world, res)
 })
 
-When('the admin PATCHes {string} with call_records {int} days', async ({ request, world }, path: string, days: number) => {
-  const s = getS(world)
-  const user = s.superAdmin ?? s.hubAdmin
-  expect(user).toBeDefined()
-  const resolvedPath = s.hubId ? path.replace('test-hub', s.hubId) : path
-  const res = await apiPatch(request, resolvedPath, {
-    settings: [{ category: 'call_records', retentionDays: days }],
-  }, user!.deviceKey)
-  setLastResponse(world, res)
-})
-
 When('the admin PATCHes {string} with notes {int} days and messages {int} days', async ({ request, world }, path: string, noteDays: number, msgDays: number) => {
   const s = getS(world)
   const user = s.superAdmin ?? s.hubAdmin
@@ -126,23 +117,70 @@ When('the non-admin GETs {string}', async ({ request, world }, path: string) => 
 
 // ── Then ───────────────────────────────────────────────────────────
 
-Then('the response should contain an empty settings list', ({ world }) => {
-  const state = getSharedState(world)
-  const body = state.lastResponse?.data as { settings?: unknown[] }
-  expect(Array.isArray(body?.settings)).toBe(true)
+function expectEveryCategory(world: Record<string, unknown>) {
+  const body = getSharedState(world).lastResponse?.data as { settings?: Array<{ category: string }> }
+  expect((body?.settings ?? []).map((s) => s.category).sort()).toEqual([...RETENTION_CATEGORIES].sort())
+}
+
+Then('the response should contain a setting for every retention category', ({ world }) => {
+  expectEveryCategory(world)
 })
 
-Then('the settings should show call_records with retentionDays {int}', ({ world }, days: number) => {
-  const state = getSharedState(world)
-  const body = state.lastResponse?.data as { settings?: Array<{ category: string; retentionDays: number }> }
-  const setting = body?.settings?.find((s) => s.category === 'call_records')
-  expect(setting?.retentionDays).toBe(days)
+Then('the settings should still contain a setting for every retention category', ({ world }) => {
+  expectEveryCategory(world)
 })
 
-Then('the settings should contain {int} categories', ({ world }, count: number) => {
-  const state = getSharedState(world)
-  const body = state.lastResponse?.data as { settings?: unknown[] }
-  expect(body?.settings?.length).toBe(count)
+Then('the settings should show {word} with retentionDays {int}', ({ world }, category: string, days: number) => {
+  const body = getSharedState(world).lastResponse?.data as { settings?: Array<{ category: string; retentionDays: number }> }
+  expect(body?.settings?.find((s) => s.category === category)?.retentionDays).toBe(days)
+})
+
+When('the admin PATCHes {string} with {word} {int} days', async ({ request, world }, path: string, category: string, days: number) => {
+  const s = getS(world)
+  const user = s.superAdmin ?? s.hubAdmin
+  expect(user).toBeDefined()
+  const resolvedPath = s.hubId ? path.replace('test-hub', s.hubId) : path
+  const res = await apiPatch(request, resolvedPath, { settings: [{ category, retentionDays: days }] }, user!.deviceKey)
+  setLastResponse(world, res)
+})
+
+When('the admin PATCHes {string} with bans default {int} days and minimum {int} days', async ({ request, world }, path: string, def: number, min: number) => {
+  const s = getS(world)
+  expect(s.superAdmin).toBeDefined()
+  const res = await apiPatch(request, path, {
+    floors: [{ category: 'bans', defaultRetentionDays: def, minRetentionDays: min }],
+  }, s.superAdmin!.deviceKey)
+  setLastResponse(world, res)
+})
+
+When('the super admin confirms deleting {int} orphans', async ({ request, world }, expected: number) => {
+  const s = getS(world)
+  expect(s.superAdmin).toBeDefined()
+  const res = await apiPost(request, '/retention/orphans/delete', { expectedDeletableCount: expected }, s.superAdmin!.deviceKey)
+  setLastResponse(world, res)
+})
+
+Then('the response should contain error about platform maximum', ({ world }) => {
+  const body = getSharedState(world).lastResponse?.data as { error?: string }
+  expect(body?.error).toContain('platform maximum')
+})
+
+Then('every retention category has a floor, a default and a maximum in order', ({ world }) => {
+  const body = getSharedState(world).lastResponse?.data as {
+    floors?: Array<{ category: string; minRetentionDays: number; defaultRetentionDays: number; maxRetentionDays: number }>
+  }
+  expect((body?.floors ?? []).map((f) => f.category).sort()).toEqual([...RETENTION_CATEGORIES].sort())
+  for (const f of body.floors ?? []) {
+    expect(f.minRetentionDays).toBeLessThanOrEqual(f.defaultRetentionDays)
+    expect(f.defaultRetentionDays).toBeLessThanOrEqual(f.maxRetentionDays)
+  }
+})
+
+Then('the orphan report states counts and bytes only', ({ world }) => {
+  const body = getSharedState(world).lastResponse?.data as Record<string, unknown>
+  for (const key of ['orphanCount', 'orphanBytes', 'deletableCount', 'scanned']) expect(typeof body[key]).toBe('number')
+  // No key names, only counts: nothing in the answer identifies a file.
+  expect(Object.keys(body).sort().filter((k) => !['nextCursor'].includes(k))).toEqual(['deletableCount', 'orphanBytes', 'orphanCount', 'scanned'])
 })
 
 Then('the response should contain error about platform floor', ({ world }) => {

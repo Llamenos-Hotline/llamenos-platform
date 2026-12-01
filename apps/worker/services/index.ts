@@ -36,7 +36,7 @@ import { HubOnboardService } from './provider-setup/hub-onboard'
 import { ErasureService, erasureDeadlineCheck, erasureFailedCheck } from './erasure'
 import { routingIncidentChecks } from './routing-readiness'
 import { RetentionService } from './retention'
-import { DeletionService } from './deletion'
+import { DeletionService, HubBlobEraser } from './deletion'
 import { HubShredService } from './hub-shred'
 import { ProviderRecordingsService } from './provider-recordings'
 import { CallRecordingsService } from './call-recordings'
@@ -94,6 +94,8 @@ export interface Services extends SettingsDomainServices {
   erasure: ErasureService
   retention: RetentionService
   deletion: DeletionService
+  /** Everything a hub's blobs are: sealed call recordings and file ciphertext. What hub deletion is handed. */
+  hubBlobs: HubBlobEraser
   /** The hub crypto-shred executor (spec §4). Takes the blob-storage binding at construction. */
   hubShred: HubShredService
   /** Caller audio the telephony provider still holds, until the provider confirms deleting it (#2297). */
@@ -232,6 +234,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
     hubOnboard: new HubOnboardService(db, providerSetup, hubSettings),
     erasure,
     deletion,
+    hubBlobs: new HubBlobEraser(db, deletion, callRecordings),
     retention: new RetentionService(db, deletion),
     hubShred,
     providerRecordings: new ProviderRecordingsService(db, audit, callRecordings, incidents),

@@ -9,7 +9,7 @@
  * under it (that would leave the audio at the provider with nothing left to
  * find it by).
  */
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { insertHubFounder } from '../helpers/hub-founder'
 import * as schema from '../../db/schema'
@@ -302,7 +302,8 @@ describe('RetentionService.executePurge — call records', () => {
       // #2309: the server's own sealed copy, the playback source.
       await fresh.callRecordings.copyFromProvider(provider().adapter, { hubId, callId, recordingSid: `RE-${callId}` })
     }
-    await fresh.db.insert(schema.retentionSettings).values({ hubId, category: 'call_records', retentionDays: 30, updatedBy: 'test' })
+    // A hub has its row from creation (#2186); the test only shortens the window.
+    await fresh.db.update(schema.retentionSettings).set({ retentionDays: 30 }).where(and(eq(schema.retentionSettings.hubId, hubId), eq(schema.retentionSettings.category, 'call_records')))
 
     const { deleted, resolve } = provider(['RE-purge-stuck'])
     const results = await new RetentionService(fresh.db, new DeletionService(fresh.db)).executePurge(fresh.audit, fresh.recordings.eraser(resolve))
@@ -345,7 +346,8 @@ describe('RetentionService.executePurge — call records', () => {
       hasVoicemail: true,
     })
     await fresh.recordings.trackUnaddressable({ hubId, callId: 'purge-unaddressable', kind: 'voicemail', adapter: ACCOUNT })
-    await fresh.db.insert(schema.retentionSettings).values({ hubId, category: 'call_records', retentionDays: 30, updatedBy: 'test' })
+    // A hub has its row from creation (#2186); the test only shortens the window.
+    await fresh.db.update(schema.retentionSettings).set({ retentionDays: 30 }).where(and(eq(schema.retentionSettings.hubId, hubId), eq(schema.retentionSettings.category, 'call_records')))
 
     const { resolve } = provider()
     const results = await new RetentionService(fresh.db, new DeletionService(fresh.db)).executePurge(fresh.audit, fresh.recordings.eraser(resolve))
