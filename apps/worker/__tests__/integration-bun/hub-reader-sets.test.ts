@@ -16,9 +16,9 @@
  *    super-admin is in no hub's set unless it holds a role there (D1).
  *  - The instance-wide ADMIN_DECRYPTION_PUBKEY is in NO reader set; the write
  *    guard accepts it only as the transitional recipient (D1).
- *  - The hub escrow key is in every purpose's set (A7), and only someone who
- *    already reads every purpose, in the hub's own roles, may set it.
- *  - Removing the escrow key may not empty the hub's admin reader set (A8).
+ *  - No escrow key is a format-1 reader any more: escrow is an `rkind` 3
+ *    grant of every format-2 group epoch to the chain's `escrow_set` key
+ *    (#2961 Model 7).
  */
 import { describe, it, expect, afterAll } from 'bun:test'
 import { inArray } from 'drizzle-orm'
@@ -28,15 +28,12 @@ import { createDatabase } from '../../db'
 import { devices, hubs, roles, users } from '../../db/schema'
 import { AuditService } from '../../services/audit'
 import { IdentityService } from '../../services/identity'
-import { ServiceError } from '../../services/service-error'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { assertAdminCanRead } from '../../lib/admin-envelopes'
 import { hpkeRecipientPubkey, type HpkeRecipientPubkey } from '../../lib/hpke-recipient'
-import { assertMayManageHubEscrow, HUB_ESCROW_MANAGE_PERMISSIONS } from '../../lib/readers'
 import hubsRoutes from '../../routes/hubs'
 import type { AppEnv } from '../../types'
 import { DEFAULT_ROLES, READER_PURPOSE_PERMISSIONS, resolvePermissions, type Role } from '@shared/permissions'
-import { HUB_NOT_FOUND_CODE } from '@protocol/schemas/common'
 import { hubReadersResponseSchema, type ReaderPurpose } from '@protocol/schemas/hubs'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { seedHubRolesCache } from '../helpers/hub-roles-cache'
@@ -93,16 +90,6 @@ async function makeRole(permissions: string[]): Promise<string> {
   await db.insert(roles).values({ id, slug: id, permissions, isDefault: false, isSystem: false, description: '' })
   createdRoles.push(id)
   return id
-}
-
-async function refusal(fn: () => Promise<unknown> | unknown): Promise<ServiceError> {
-  try {
-    await fn()
-  } catch (err) {
-    expect(err).toBeInstanceOf(ServiceError)
-    return err as ServiceError
-  }
-  throw new Error('expected a refusal, but the call succeeded')
 }
 
 /** The reader set as plain strings, so fixtures' unbranded keys compare against it. */
@@ -208,124 +195,6 @@ describe('readersFor: who is in a purpose\'s reader set', () => {
   })
 })
 
-describe('the hub escrow key (D1, A7)', () => {
-  it('answers HUB_NOT_FOUND for a hub that does not exist, on every path that looks the hub up', async () => {
-    const missing = crypto.randomUUID()
-    for (const read of [
-      () => identity.getHubEscrowKey(missing),
-      () => identity.setHubEscrowKey(missing, x25519('ee'), undefined),
-      () => identity.clearHubEscrowKey(missing),
-    ]) {
-      const err = await refusal(read)
-      expect(err.status).toBe(404)
-      expect(err.code).toBe(HUB_NOT_FOUND_CODE)
-    }
-  })
-
-  it('is a member of every purpose\'s set, and an escrow-only note is accepted', async () => {
-    const founder = await makePerson('esc-founder')
-    const hubId = await makeHub('esc', founder)
-    const escrow = x25519('ec')
-    await identity.setHubEscrowKey(hubId, escrow, INSTANCE_KEY)
-
-    expect(await identity.getHubEscrowKey(hubId)).toBe(escrow)
-    for (const purpose of ['admin', 'call-history'] as const) {
-      expect(await readersOf(hubId, purpose)).toContain(escrow)
-    }
-    // No transitional key configured at all: the hub's own set suffices.
-    await assertAdminCanRead(services, {}, hubId, sealedTo(escrow), 'A note')
-  })
-
-  it('a hub with no admin device but an escrow key accepts writes instead of 503ing', async () => {
-    const founder = await makePerson('esc-nodev', {}, false)
-    const hubId = await makeHub('esc-nodev', founder)
-    expect(await readersOf(hubId, 'admin')).toEqual([])
-    const before = await refusal(() => assertAdminCanRead(services, {}, hubId, sealedTo(hexKey('aa')), 'A note'))
-    expect(before.status).toBe(503)
-
-    const escrow = x25519('ed')
-    await identity.setHubEscrowKey(hubId, escrow, undefined)
-    await assertAdminCanRead(services, {}, hubId, sealedTo(escrow), 'A note')
-  })
-
-  it('rotates: the new key replaces the old one in the set', async () => {
-    const founder = await makePerson('esc-rot')
-    const hubId = await makeHub('esc-rot', founder)
-    const first = x25519('f1')
-    const second = x25519('f2')
-    await identity.setHubEscrowKey(hubId, first, undefined)
-    await identity.setHubEscrowKey(hubId, second, undefined)
-    const readers = await readersOf(hubId, 'admin')
-    expect(readers).toContain(second)
-    expect(readers).not.toContain(first)
-  })
-
-  it('refuses (409) a registered device key, an Ed25519 identity key, and the instance key', async () => {
-    const founder = await makePerson('esc-bad')
-    const hubId = await makeHub('esc-bad', founder)
-    const deviceKey = hpkeRecipientPubkey(founder.deviceKey)!
-    expect((await refusal(() => identity.setHubEscrowKey(hubId, deviceKey, INSTANCE_KEY))).status).toBe(409)
-    expect((await refusal(() => identity.setHubEscrowKey(hubId, INSTANCE_KEY, INSTANCE_KEY))).status).toBe(409)
-    const identityKey = hpkeRecipientPubkey(founder.pubkey)!
-    expect((await refusal(() => identity.setHubEscrowKey(hubId, identityKey, INSTANCE_KEY))).status).toBe(409)
-    expect(await identity.getHubEscrowKey(hubId)).toBeUndefined()
-  })
-
-  it('may not be removed when it is the hub\'s only admin reader (A8); may be once an admin has a device', async () => {
-    const founder = await makePerson('esc-only', {}, false)
-    const hubId = await makeHub('esc-only', founder)
-    const escrow = x25519('ee')
-    await identity.setHubEscrowKey(hubId, escrow, undefined)
-
-    expect((await refusal(() => identity.clearHubEscrowKey(hubId))).status).toBe(409)
-    expect(await identity.getHubEscrowKey(hubId)).toBe(escrow)
-
-    await db.insert(devices).values({ pubkey: founder.pubkey, platform: 'desktop', x25519Pubkey: hexKey('d2') })
-    await identity.clearHubEscrowKey(hubId)
-    expect(await identity.getHubEscrowKey(hubId)).toBeUndefined()
-  })
-
-  describe('who may manage it', () => {
-    const catalog = () => db.select({ id: roles.id, permissions: roles.permissions }).from(roles)
-
-    it('a hub admin of THAT hub may', async () => {
-      const founder = await makePerson('esc-who')
-      const hubId = await makeHub('esc-who', founder)
-      assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId, roleIds: ['role-hub-admin'] }] }, hubId, await catalog())
-    })
-
-    it('a global super-admin with no role in the hub may NOT (D1)', async () => {
-      const founder = await makePerson('esc-sa')
-      const hubId = await makeHub('esc-sa', founder)
-      const roleCatalog = await catalog()
-      const err = await refusal(() => assertMayManageHubEscrow({ active: true, hubRoles: [] }, hubId, roleCatalog))
-      expect(err.status).toBe(403)
-    })
-
-    it('a custom role with only hubs:manage-keys may NOT: it would confer read access it does not hold', async () => {
-      const founder = await makePerson('esc-keys')
-      const hubId = await makeHub('esc-keys', founder)
-      const keysOnly = await makeRole(['hubs:manage-keys'])
-      const roleCatalog = await catalog()
-      const err = await refusal(() => assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId, roleIds: [keysOnly] }] }, hubId, roleCatalog))
-      expect(err.status).toBe(403)
-      expect(HUB_ESCROW_MANAGE_PERMISSIONS).toEqual(expect.arrayContaining([
-        'hubs:manage-keys', ...READER_PURPOSE_PERMISSIONS.admin, ...READER_PURPOSE_PERMISSIONS['call-history'],
-      ]))
-    })
-
-    it('an admin of ANOTHER hub may NOT', async () => {
-      const founderA = await makePerson('esc-other-a')
-      const hubA = await makeHub('esc-other-a', founderA)
-      const founderB = await makePerson('esc-other-b')
-      const hubB = await makeHub('esc-other-b', founderB)
-      const roleCatalog = await catalog()
-      const err = await refusal(() => assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId: hubA, roleIds: ['role-hub-admin'] }] }, hubB, roleCatalog))
-      expect(err.status).toBe(403)
-    })
-  })
-})
-
 describe('the routes, end to end', () => {
   const ALL_ROLES: Role[] = DEFAULT_ROLES.map(r => ({ ...r, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }))
 
@@ -366,29 +235,4 @@ describe('the routes, end to end', () => {
     expect((await app.request(`/api/hubs/${hubId}/readers?purpose=admin`, {}, env)).status).toBe(403)
   })
 
-  it('PUT /escrow-key: the hub admin sets it; a super-admin without a hub role is refused', async () => {
-    const founder = await makePerson('rt-esc-founder')
-    const hubId = await makeHub('rt-esc', founder)
-    const superAdmin = await makePerson('rt-esc-sa', { roles: ['role-super-admin'] })
-    const escrow = x25519('ef')
-    const put = (app: Hono<AppEnv>, key: string) => app.request(`/api/hubs/${hubId}/escrow-key`, {
-      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ escrowPubkey: key }),
-    }, env)
-
-    const saRes = await put(appAs(superAdmin.pubkey, { roles: ['role-super-admin'], hubRoles: [] }), escrow)
-    expect(saRes.status).toBe(403)
-    expect(await identity.getHubEscrowKey(hubId)).toBeUndefined()
-
-    const adminApp = appAs(founder.pubkey, { roles: [], hubRoles: [{ hubId, roleIds: ['role-hub-admin'] }] })
-    expect((await put(adminApp, INSTANCE_KEY)).status).toBe(409)
-    expect((await put(adminApp, escrow)).status).toBe(200)
-
-    const got = await adminApp.request(`/api/hubs/${hubId}/escrow-key`, {}, env)
-    expect(await got.json()).toEqual({ escrowPubkey: escrow })
-    const readers = await adminApp.request(`/api/hubs/${hubId}/readers?purpose=call-history`, {}, env)
-    expect(((await readers.json()) as { recipients: string[] }).recipients).toContain(escrow)
-
-    expect((await adminApp.request(`/api/hubs/${hubId}/escrow-key`, { method: 'DELETE' }, env)).status).toBe(200)
-    expect(await identity.getHubEscrowKey(hubId)).toBeUndefined()
-  })
 })

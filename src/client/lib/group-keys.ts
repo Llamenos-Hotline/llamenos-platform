@@ -92,6 +92,11 @@ export function groupKeyAlerts(hubId: string): readonly V2KeyAlert[] {
   return alerts.get(hubId) ?? []
 }
 
+/** Whether the keyring has loaded `hubId` since unlock — before that, holding nothing says nothing. */
+export function keyringLoaded(hubId: string): boolean {
+  return held.has(hubId)
+}
+
 /** The epochs this device holds in `hubId`. Empty = "waiting for an admin to finish setup". */
 export function heldEpochs(hubId: string): readonly { group: string; epoch: number }[] {
   return held.get(hubId) ?? []
@@ -223,7 +228,8 @@ export const SCHEDULED_ROTATION = { subjects: ['admin', 'members'], periodDays: 
  * The next `group_epoch` link this device should sign in a hub whose chain it
  * has just verified, or `null`: first a missing reader-purpose group
  * (reason `create`), then a group a departed member can still read (reason
- * `removal`, #2961 Model 3). The crate's keyring builds and signs the link and
+ * `removal`, #2961 Model 3), then a group whose declared rotation period has
+ * passed (reason `schedule`, decision 4). The crate's keyring builds and signs the link and
  * keeps the fresh secret; the caller appends it ({@link appendKeyringLinks}).
  */
 export async function nextGroupEpochLink(hubId: string, state: HubChainState, signerUserHead: ChainHead): Promise<HubChainLink | null> {
@@ -235,8 +241,44 @@ export async function nextGroupEpochLink(hubId: string, state: HubChainState, si
   const { pending } = await v2Call(signer, 'rotationPending', { hub: hubId })
   notePending(hubId, { rotationPending: pending })
   const first = pending[0]
-  if (!first) return null
-  return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: first.group }, reason: 'removal' })
+  if (first) {
+    return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: first.group }, reason: 'removal' })
+  }
+  const scheduled = scheduledRotationDue(hubId, state, Date.now())
+  if (scheduled === null) return null
+  return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: scheduled }, reason: 'schedule' })
+}
+
+/** Where a device records when it first saw a group epoch: what the schedule is measured from. */
+export interface EpochClock {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * The first purpose group whose declared rotation period (a `policy {kind:
+ * rotation}` link, #2961 decision 4) has passed since THIS device first saw
+ * its current epoch, or `null`. Chain links carry no signed time, so the
+ * schedule is measured on the device's own clock rather than on a time the
+ * server serves: a server can delay no rotation by more than one period after
+ * an admin device first sees the epoch. Several admin devices may all find it
+ * due; the first append wins and the rest re-decide against the new epoch.
+ */
+export function scheduledRotationDue(hubId: string, state: HubChainState, now: number, clock: EpochClock = localStorage): string | null {
+  for (const policy of state.rotations) {
+    const group = state.groups.find(g => g.group === policy.group && g.kind === 'purpose')
+    if (!group || policy.periodDays <= 0) continue
+    const key = `llamenos:epoch-first-seen:${hubId}:${group.group}:${group.epoch}`
+    const seen = Number(clock.getItem(key))
+    if (!Number.isFinite(seen) || seen <= 0) {
+      clock.setItem(key, String(now))
+      continue
+    }
+    if (now - seen >= policy.periodDays * DAY_MS) return group.group
+  }
+  return null
 }
 
 /**

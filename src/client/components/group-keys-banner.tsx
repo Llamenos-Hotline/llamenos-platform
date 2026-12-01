@@ -1,0 +1,84 @@
+import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { KeyRound } from 'lucide-react'
+import { useConfig } from '@/lib/config'
+import {
+  groupKeyAlerts,
+  groupKeysPendingWork,
+  heldEpochs,
+  keyringLoaded,
+  onGroupKeysChange,
+} from '@/lib/group-keys'
+
+/**
+ * The active hub's format-2 keyring, as its user needs to see it (#2961):
+ *
+ * - **refused grants** (A2): a grant this device was handed failed one of the
+ *   crate's four checks — shown by its closed code, never skipped silently;
+ * - **waiting for an admin to finish setup** (Model 5, #1105): this device
+ *   holds no epoch in the hub yet, so nothing sealed there opens here;
+ * - for an admin, the jobs' outstanding work: members the pending-grant job
+ *   could not reach, groups whose rotation is pending, headers still to be
+ *   re-wrapped.
+ *
+ * Browsing context only: the keyring itself follows every member hub's chain
+ * (`lib/group-keys.ts`), whatever hub is on screen.
+ */
+export function GroupKeysBanner() {
+  const { t } = useTranslation()
+  const { currentHubId } = useConfig()
+  const [, setVersion] = useState(0)
+
+  useEffect(() => onGroupKeysChange((hubId) => {
+    if (hubId === currentHubId) setVersion(v => v + 1)
+  }), [currentHubId])
+
+  if (!currentHubId) return null
+  const alerts = groupKeyAlerts(currentHubId)
+  const waiting = keyringLoaded(currentHubId) && heldEpochs(currentHubId).length === 0
+  const work = groupKeysPendingWork(currentHubId)
+  const adminLines = work
+    ? [
+        work.unreachable.length > 0 ? t('groupKeys.admin.unreachable', { count: new Set(work.unreachable.map(u => u.user)).size }) : null,
+        work.rotationPending.length > 0 ? t('groupKeys.admin.rotationPending', { count: work.rotationPending.length }) : null,
+        work.rewrapPending > 0 ? t('groupKeys.admin.rewrapPending', { count: work.rewrapPending }) : null,
+      ].filter((line): line is string => line !== null)
+    : []
+
+  if (alerts.length > 0) {
+    return (
+      <div
+        role="alert"
+        data-testid="group-keys-alert"
+        data-alert-kind="grant-refused"
+        className="flex items-start gap-2 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive"
+      >
+        <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
+        <div>
+          <p className="font-medium">{t('groupKeys.alert.grantRefusedTitle', { count: alerts.length })}</p>
+          <p>{t('groupKeys.alert.grantRefusedBody', { codes: [...new Set(alerts.map(a => a.code))].join(', ') })}</p>
+        </div>
+      </div>
+    )
+  }
+  if (!waiting && adminLines.length === 0) return null
+  return (
+    <div
+      role="status"
+      data-testid="group-keys-alert"
+      data-alert-kind={waiting ? 'waiting-for-admin' : 'admin-pending'}
+      className="flex items-start gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm"
+    >
+      <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
+      <div>
+        {waiting && (
+          <>
+            <p className="font-medium">{t('groupKeys.waiting.title')}</p>
+            <p>{t('groupKeys.waiting.body')}</p>
+          </>
+        )}
+        {adminLines.map(line => <p key={line}>{line}</p>)}
+      </div>
+    </div>
+  )
+}
