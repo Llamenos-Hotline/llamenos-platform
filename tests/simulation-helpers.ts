@@ -10,7 +10,6 @@
  */
 
 import type { APIRequestContext } from '@playwright/test'
-import type { RecipientEnvelope } from '@shared/types'
 import { devSurfaceSecret } from './dev-surface-secret'
 
 // Resolved in ONE place for the whole harness — see tests/dev-surface-secret.ts
@@ -102,9 +101,8 @@ export interface SimulateIncomingMessageOptions {
 export interface SimulateOutboundMessageOptions {
   /** A claimed (assigned) conversation. */
   conversationId: string
-  /** The reply, sealed client-side for its readers. */
-  encryptedContent: string
-  readerEnvelopes: RecipientEnvelope[]
+  /** The reply's text: the server seals it to the thread's readers, as it seals a carrier copy. */
+  body: string
 }
 
 export interface SimulateDeliveryStatusOptions {
@@ -343,8 +341,7 @@ export async function simulateOutboundMessage(
     'outbound-message',
     {
       conversationId: options.conversationId,
-      encryptedContent: options.encryptedContent,
-      readerEnvelopes: options.readerEnvelopes,
+      body: options.body,
     },
   )
 }

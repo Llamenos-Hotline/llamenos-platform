@@ -190,10 +190,6 @@ const REFERENCED_BY_NAME = new Set([
   // #2999 — `serverEventKeys` items would otherwise be named `ServerEventKey`,
   // which is the crate's UniFFI record of the same shape: a Swift-module collision.
   'RelayEventKey',
-  // #2046 — assignee re-wrap: `messages` / `envelopes` items
-  'AssigneeEnvelopeGap',
-  'AssigneeRecipient',
-  'AssigneeEnvelopeEntry',
   // #1641 — `{ reply }` would otherwise mint a second, identical `Reply` type,
   // and a bare `Reply` is one Swift-module name away from a collision.
   'NoteReplyResponse',

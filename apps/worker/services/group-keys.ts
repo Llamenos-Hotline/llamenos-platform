@@ -164,6 +164,22 @@ export class GroupKeysService {
     }
   }
 
+  /**
+   * {@link assertHeadersCurrent}, and no header beyond the declared groups: a
+   * tier whose readers are a rule (a thread key) must not carry one more. A
+   * thread key sealed to the responders as well as the assignee would let
+   * every responder read what was written after the claim.
+   */
+  async assertHeadersExactly(hubId: string, tier: SealedTierName, headers: SealedHeader[], groups: GroupRef[], db: Reader = this.db): Promise<void> {
+    // A reader outside the set is the graver fault, and named first: a stale
+    // epoch is a client one rotation behind; an extra reader is a wider audience.
+    const { groups: current } = await this.currentEpochs(hubId, db)
+    const allowed = new Set(groups.map(ref => resolveGroup(current, ref)?.group).filter((g): g is string => g !== undefined))
+    const extra = headers.find(h => h.rk !== 1 || !allowed.has(h.rid) || h.tier !== SEALED_TIER_NUMBER[tier])
+    if (extra) throw new V2RejectedError('reader_not_declared', `The ${tier} tier has a header for a reader outside its declared set (rk ${extra.rk}, ${extra.rid})`)
+    await this.assertHeadersCurrent(hubId, [{ tier, headers }], [{ tier, groups }], db)
+  }
+
   /** Store a document's headers, replacing any it had (a write is a fresh DEK, D5). */
   async putHeaders(db: Writer, doc: DocRef, tiers: SealedTier[]): Promise<void> {
     await db.delete(sealedDocumentHeaders).where(eq(sealedDocumentHeaders.docId, doc.doc))
@@ -311,6 +327,53 @@ export class GroupKeysService {
   }
 
   /**
+   * Whether `threadId`'s current generation still serves its readers: its
+   * thread-key tier is sealed to exactly `readers`, each at its current epoch
+   * per the chain. A claim changes the readers, and a removal rotates a
+   * group; either leaves the generation stale until a client mints the next.
+   */
+  async currentGenerationIfFresh(hubId: string, threadId: string, readers: GroupRef[], db: Reader = this.db): Promise<ThreadGenerationRecord | null> {
+    const [r] = await db.select().from(threadKeyGenerations).where(eq(threadKeyGenerations.threadId, threadId)).orderBy(desc(threadKeyGenerations.gen)).limit(1)
+    if (!r) return null
+    try {
+      await this.assertHeadersExactly(hubId, 'thread-key', (r.sealed as SealedTier).headers, readers, db)
+    } catch (err) {
+      if (err instanceof V2RejectedError) return null
+      throw err
+    }
+    return { thread: r.threadId, gen: r.gen, format: r.cryptoFormat, pk: r.pk, signer: r.signer, signerUser: r.signerUser, sig: r.sig }
+  }
+
+  /**
+   * Seal server-written content of a thread (an inbound message, the carrier
+   * copy of an outbound one): to the thread's current generation while it is
+   * fresh, and otherwise straight to `readers` at their current epochs. A
+   * stale generation is still held by whoever could read it before — a
+   * departed member whose group has since rotated, or the responders of a
+   * thread now claimed — so nothing new is sealed to it; the header names the
+   * groups instead until a client mints the next generation.
+   */
+  async sealToThread(hubId: string, threadId: string, doc: DocRef, plaintext: Uint8Array, readers: GroupRef[], db: Reader = this.db): Promise<SealedTier> {
+    const fresh = await this.currentGenerationIfFresh(hubId, threadId, readers, db)
+    return this.sealFor(hubId, doc, 'message', plaintext, fresh ? { threads: [fresh] } : { groups: readers }, db)
+  }
+
+  /**
+   * Refuse a client-sealed `message` tier unless its one header is the
+   * thread's current generation and that generation is fresh: a client seals
+   * only to a generation it can verify (`thread_unsigned_seal` refuses
+   * generation 1 in the crate), and never to one its readers have outgrown.
+   */
+  async assertSealedToFreshThread(hubId: string, threadId: string, sealed: SealedTier, readers: GroupRef[], db: Reader = this.db): Promise<void> {
+    if (sealed.tier !== SEALED_TIER_NUMBER.message) throw new V2RejectedError('tier_mismatch', 'A message is the message tier')
+    const fresh = await this.currentGenerationIfFresh(hubId, threadId, readers, db)
+    if (!fresh) throw new V2RejectedError('thread_stale', 'The thread has no fresh generation: mint the next one, then seal to it')
+    const { rid } = crate(() => v2ServerCall('threadRid', { hub: hubId, thread: threadId }))
+    const ok = sealed.headers.length === 1 && sealed.headers.every(h => h.rk === 2 && h.rid === rid && h.epoch === fresh.gen && h.tier === SEALED_TIER_NUMBER.message)
+    if (!ok) throw new V2RejectedError('thread_stale', `A message is sealed to the thread's current generation ${fresh.gen} and nothing else`)
+  }
+
+  /**
    * Mint generation 1 for a new thread (rule 1): the crate mints, seals the
    * secret to `readers` and wipes it in one call; only the public key, the
    * record and the sealed tier come back.
@@ -334,14 +397,18 @@ export class GroupKeysService {
 
   /**
    * Store a client-minted generation (rules 3, 4): its record verifies against
-   * the chain, it is the next generation, and its signer is the caller. A
-   * racing mint loses on `(thread_id, gen)` with a 409; the loser re-reads.
+   * the chain, it is the next generation, its signer is the caller, and its
+   * thread-key tier is sealed to exactly `readers` at their current epochs.
+   * A racing mint loses on `(thread_id, gen)` with a 409; the loser re-reads.
+   * Run it in the transaction that holds the thread's row, so the readers
+   * cannot change between the check and the write.
    */
-  async putGeneration(hubId: string, caller: string, threadId: string, generation: ThreadGeneration): Promise<void> {
+  async putGeneration(tx: Tx, hubId: string, caller: string, threadId: string, generation: ThreadGeneration, readers: GroupRef[]): Promise<void> {
     const { record } = generation
     if (record.thread !== threadId) throw new V2RejectedError('thread_mismatch', 'The generation names another thread')
     if (record.signerUser !== caller) throw new ServiceError(403, 'A generation is uploaded by its signer')
-    await this.db.transaction(async (tx) => {
+    await this.assertHeadersExactly(hubId, 'thread-key', generation.sealed.headers, readers, tx)
+    {
       const chain = await this.chainInput(tx, hubId)
       crate(() => v2ServerCall('verifyThreadRecord', { chain, record }))
       const current = await this.currentGeneration(threadId, tx)
@@ -360,7 +427,7 @@ export class GroupKeysService {
         sealed: generation.sealed,
       }).onConflictDoNothing().returning({ g: threadKeyGenerations.gen })
       if (inserted.length === 0) throw new ServiceError(409, `Generation ${record.gen} already exists`, 'thread_generation_conflict')
-    })
+    }
   }
 }
 

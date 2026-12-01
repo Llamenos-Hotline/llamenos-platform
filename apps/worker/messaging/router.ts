@@ -269,17 +269,6 @@ messaging.post('/:channel/webhook',
   // adapter hashes, so there is no second value that could disagree with it.
   const senderHash = messagingContactHash(incoming.senderIdentifier, hubId, c.env.MESSAGING_HASH_KEY)
 
-  // Who can read it, resolved before anything acts on the message (#1034): the
-  // hub's own admin readers — its admins' registered devices and its escrow
-  // key. With none, the message is refused here, ahead of every side effect,
-  // rather than stored where no admin could ever open it. A STOP is still
-  // honoured, exactly as on a switched-off channel.
-  const adminReaders = await services.identity.readersFor(hubId, 'admin')
-  if (adminReaders.length === 0) {
-    if (isOptOut(incoming.body)) await recordOptOut(services, incoming, hubId, c.env.MESSAGING_HASH_KEY)
-    return refuseUnreadableInbound(c, channel, hubId, bodyText)
-  }
-
   // Identity trust tracking: record/refresh the sender's Signal identity on
   // first (and every subsequent) contact. SignalIdentityService.recordIdentity
   // already existed with full trust-level logic (TOFU/auto/manual) and a
@@ -359,14 +348,15 @@ messaging.post('/:channel/webhook',
   // conversation was created with `hub_id = NULL`, and
   // `GET /hubs/:hubId/conversations` filters on `eq(conversations.hubId, hubId)`.
   //
-  // The reader set re-checked inside `handleIncoming` can only be empty here if
-  // the hub's last readable admin lost their device between the check above and
-  // this call; it is refused the same way.
+  // A hub whose chain does not yet carry the thread's reader groups (the
+  // channel's responders and `admins`) cannot seal it: `handleIncoming`
+  // refuses inside its transaction, before anything is written. A STOP was
+  // already recorded above, so it is honoured even then.
   let convResult: Awaited<ReturnType<typeof services.conversations.handleIncoming>>
   try {
-    convResult = await services.conversations.handleIncoming(incoming, senderHash, adminReaders, hubId)
+    convResult = await services.conversations.handleIncoming(incoming, senderHash, hubId)
   } catch (err) {
-    if (err instanceof InboundUnreadableError) return refuseUnreadableInbound(c, channel, hubId, bodyText)
+    if (err instanceof InboundUnreadableError) return refuseUnreadableInbound(c, channel, hubId, bodyText, err.reason)
     throw err
   }
 
@@ -434,11 +424,12 @@ async function refuseUnreadableInbound(
   channel: string,
   hubId: string,
   bodyText: string,
+  reason: string,
 ): Promise<Response> {
   logger.error(
-    `Inbound ${channel} message REFUSED: hub has no admin reader (no hub admin has a registered device). ` +
-    'A hub admin must sign in on a device.',
-    { hubId, channel },
+    `Inbound ${channel} message REFUSED: the hub's chain has no reader group to seal it to (${reason}). ` +
+    'A hub admin must open the app so it creates the hub\'s reader groups.',
+    { hubId, channel, reason },
   )
   try {
     await releaseWebhookReplay(getDb(), channel, bodyText)
@@ -450,7 +441,7 @@ async function refuseUnreadableInbound(
     })
   }
   c.header('Retry-After', '60')
-  return c.json({ error: 'No admin of this hub can read inbound messages yet' }, 503)
+  return c.json({ error: 'No reader of this hub can open inbound messages yet', code: 'inbound_unreadable' }, 503)
 }
 
 /** Every identifier this message itself carries for its sender. */

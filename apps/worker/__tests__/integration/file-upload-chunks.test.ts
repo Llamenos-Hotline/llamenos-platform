@@ -23,6 +23,7 @@ import * as schema from '../../db/schema'
 import { ConversationsService } from '../../services/conversations'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { createSchemaTables, insertTestHub } from '../helpers/schema-ddl'
+import { CRYPTO_FORMAT_V1 } from '@protocol/crypto-format'
 
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
 
@@ -58,7 +59,9 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await testSql`TRUNCATE TABLE messages, files, conversations CASCADE`
-  await testSql`INSERT INTO conversations (id, hub_id, channel_type, status) VALUES (${CONV}, ${HUB}, 'web', 'active'), (${OTHER_CONV}, ${HUB}, 'web', 'active')`
+  // Reports: their messages are format 1, so the attachment rules below need no
+  // hub chain. A thread's message attaches files through the same statement.
+  await testSql`INSERT INTO conversations (id, hub_id, channel_type, status, metadata) VALUES (${CONV}, ${HUB}, 'web', 'active', '{"type":"report"}'::jsonb), (${OTHER_CONV}, ${HUB}, 'web', 'active', '{"type":"report"}'::jsonb)`
 })
 
 async function newUpload(id: string, totalChunks: number, conversationId = CONV): Promise<void> {
@@ -157,8 +160,7 @@ describe('addMessage attachments (#3004)', () => {
       conversationId,
       direction: 'outbound',
       authorPubkey: 'author',
-      encryptedContent: 'x',
-      readerEnvelopes: [ENVELOPE],
+      content: { format: CRYPTO_FORMAT_V1, encryptedContent: 'x', readerEnvelopes: [ENVELOPE] },
       hasAttachments: attachmentIds.length > 0,
       attachmentIds,
     })

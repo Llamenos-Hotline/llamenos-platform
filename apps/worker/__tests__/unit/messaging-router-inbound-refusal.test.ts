@@ -1,0 +1,160 @@
+/**
+ * The inbound messaging webhook hands a message to the thread it belongs to,
+ * and refuses — visibly and recoverably — one no reader could open (#1034).
+ *
+ * Who can open what is decided by the hub's chain, not by the router: an
+ * inbound message is sealed by `ConversationsService.handleIncoming` to the
+ * thread's key generation or reader groups (#2961, wire §2.7), and
+ * `conversation-thread-keys.test.ts` opens it with the crate's real client
+ * keyring. What the router owns, and what this file pins, is:
+ *
+ * - it resolves no reader itself — no env key (`ADMIN_DECRYPTION_PUBKEY`,
+ *   `ADMIN_PUBKEY`) reaches the seal; the platform operator is not a hub
+ *   reader (D1);
+ * - a message no group could open is REFUSED with 503 and `Retry-After`, the
+ *   replay slot handed back so the provider's redelivery is processed —
+ *   never a contentless record behind a 200;
+ * - a STOP is honoured even when the message itself is refused.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { Hono } from 'hono'
+import type { AppEnv } from '@worker/types'
+import type { Services } from '@worker/services'
+import type { MessagingAdapter, IncomingMessage } from '@worker/messaging/adapter'
+import { InboundUnreadableError } from '@worker/services/conversations'
+// The real ffi.ts uses bun:ffi to load a native .so — unavailable in the Vitest environment.
+import '@worker/__tests__/mocks/llamenos-crypto-ffi'
+
+vi.mock('@worker/lib/service-factories')
+vi.mock('@worker/services/webhook-replay', () => ({
+  checkWebhookReplay: vi.fn().mockResolvedValue(true),
+  releaseWebhookReplay: vi.fn().mockResolvedValue(undefined),
+}))
+vi.mock('@worker/db', () => ({
+  getDb: vi.fn().mockReturnValue({}),
+}))
+vi.mock('@worker/lib/ws-events', () => ({
+  publishEvent: vi.fn(),
+}))
+import { getMessagingAdapterFromService } from '@worker/lib/service-factories'
+import { releaseWebhookReplay } from '@worker/services/webhook-replay'
+
+const HUB = 'hub-test'
+
+function incomingWith(body: string): IncomingMessage {
+  return {
+    channelType: 'sms',
+    externalId: `SM-${crypto.randomUUID()}`,
+    senderIdentifier: '+15551112283',
+    body,
+    timestamp: '2026-09-29T00:00:00.000Z',
+  }
+}
+
+function setup(handleIncoming: ReturnType<typeof vi.fn>) {
+  const services = {
+    audit: { log: vi.fn().mockResolvedValue(undefined) },
+    hubs: { getHub: vi.fn().mockResolvedValue({ hub: { id: HUB } }) },
+    messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(null) },
+    blasts: {
+      handleSubscriberKeyword: vi.fn().mockResolvedValue(undefined),
+      getBlastSettings: vi.fn().mockResolvedValue({ subscribeKeyword: 'JOIN' }),
+    },
+    messagingSuppression: { clear: vi.fn().mockResolvedValue(true), suppress: vi.fn().mockResolvedValue(undefined) },
+    signalIdentity: {
+      getIdentityByUuid: vi.fn().mockResolvedValue(null),
+      recordIdentity: vi.fn().mockResolvedValue({ isNew: false, keyChanged: false }),
+    },
+    firehose: {},
+    conversations: {
+      handleIncoming,
+      getById: vi.fn().mockResolvedValue({ id: 'conv-1', assignedTo: null, channelType: 'sms' }),
+    },
+  } as unknown as Services
+  return services
+}
+
+async function createApp(services: Services) {
+  const { default: messaging } = await import('@worker/messaging/router')
+  const app = new Hono<AppEnv>()
+  app.use('*', async (c, next) => {
+    c.set('services', services as unknown as AppEnv['Variables']['services'])
+    c.env = {
+      // Both set, to show neither reaches the seal.
+      ADMIN_PUBKEY: 'ad'.repeat(32),
+      ADMIN_DECRYPTION_PUBKEY: 'de'.repeat(32),
+      HMAC_SECRET: 'b'.repeat(64),
+      MESSAGING_HASH_KEY: 'f'.repeat(64),
+    } as unknown as AppEnv['Bindings']
+    await next()
+  })
+  app.route('/api/messaging', messaging)
+  return app
+}
+
+function post(app: Hono<AppEnv>) {
+  return app.request(`/api/messaging/sms/webhook?hub=${HUB}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'SM' }),
+  })
+}
+
+function adapterReturning(incoming: IncomingMessage) {
+  vi.mocked(getMessagingAdapterFromService).mockResolvedValue({
+    validateWebhook: vi.fn().mockResolvedValue(true),
+    parseIncomingMessage: vi.fn().mockResolvedValue(incoming),
+  } as unknown as MessagingAdapter)
+}
+
+describe('inbound messaging webhook — the thread seals it, the router refuses what nobody could open (#1034, #2961)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('hands the message to its hub\'s thread with no reader list of its own: no env key is ever a reader (D1)', async () => {
+    const handleIncoming = vi.fn().mockResolvedValue({ conversationId: 'conv-1', messageId: 'msg-1', isNew: true, status: 'waiting' })
+    const app = await createApp(setup(handleIncoming))
+    adapterReturning(incomingWith('I need help tonight'))
+
+    const res = await post(app)
+
+    expect(res.status).toBe(200)
+    expect(handleIncoming).toHaveBeenCalledTimes(1)
+    const args = handleIncoming.mock.calls[0]!
+    expect(args).toHaveLength(3)
+    expect(args[2]).toBe(HUB)
+    expect(JSON.stringify(args)).not.toContain('de'.repeat(32))
+    expect(JSON.stringify(args)).not.toContain('ad'.repeat(32))
+  })
+
+  it('REFUSES with 503 — never a contentless record behind a 200 — when no group of the hub could open it', async () => {
+    // Before #1034's fix this answered 200 and stored the message with empty
+    // content and no reader: the provider believed it delivered and the text
+    // was gone. Now nothing is stored, the provider is told to retry, and the
+    // replay slot is handed back so that retry is processed, not deduplicated.
+    const handleIncoming = vi.fn().mockRejectedValue(new InboundUnreadableError(HUB, 'unknown_group'))
+    const app = await createApp(setup(handleIncoming))
+    adapterReturning(incomingWith('I need help tonight'))
+
+    const res = await post(app)
+
+    expect(res.status).toBe(503)
+    expect(res.headers.get('Retry-After')).toBe('60')
+    expect(await res.json()).toMatchObject({ code: 'inbound_unreadable' })
+    expect(releaseWebhookReplay).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(releaseWebhookReplay).mock.calls[0]![1]).toBe('sms')
+  })
+
+  it('honours a STOP even when the message itself is refused', async () => {
+    const handleIncoming = vi.fn().mockRejectedValue(new InboundUnreadableError(HUB, 'no_hub_chain'))
+    const services = setup(handleIncoming)
+    const app = await createApp(services)
+    adapterReturning(incomingWith('STOP'))
+
+    const res = await post(app)
+
+    expect(res.status).toBe(503)
+    expect(services.blasts.handleSubscriberKeyword).toHaveBeenCalledTimes(1)
+  })
+})

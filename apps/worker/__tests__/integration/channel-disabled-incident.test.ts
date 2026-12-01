@@ -147,7 +147,7 @@ describe('an inbound SMS to a hub that has switched SMS off', () => {
     await postSms(on)
 
     expect(handleIncoming).toHaveBeenCalledTimes(1)
-    expect(handleIncoming.mock.calls[0]![3]).toBe(on)
+    expect(handleIncoming.mock.calls[0]![2]).toBe(on)
     expect(await openIncidents(on)).toEqual([])
   })
 

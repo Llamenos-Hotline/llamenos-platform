@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { AppEnv } from '../types'
-import type { Hub, MessagingChannelType, RecipientEnvelope } from '@shared/types'
+import type { Hub, MessagingChannelType } from '@shared/types'
 import { ALWAYS_ON_SHIFT } from '@shared/shifts'
 import { DEFAULT_HUB_TIMEZONE } from '@protocol/schemas/common'
 import { callBanLookup, sealCallerNumber } from '../lib/crypto'
@@ -38,6 +38,7 @@ import { SeedOutcome, type SeedResultBody } from '../lib/test-seed-result'
 import { devSurfacesEnabled, devSurfaceSecretPresented, type DevSurfacesEnv } from '../lib/dev-surfaces'
 import { CryptoError, ed25519PubkeyFromSeed, hubChainCallJson, v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
+import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 
 /**
  * Decode a pubkey (hex only — npub1 bech32 encoding is no longer supported).
@@ -783,9 +784,8 @@ interface SimulateIncomingMessageBody {
 
 interface SimulateOutboundMessageBody {
   conversationId: string
-  /** Client-sealed content, exactly as the send route stores it. */
-  encryptedContent: string
-  readerEnvelopes: RecipientEnvelope[]
+  /** The reply's text, sealed by the server to the thread's readers exactly as the send route seals a carrier copy. */
+  body: string
 }
 
 interface SimulateDeliveryStatusBody {
@@ -1012,8 +1012,8 @@ dev.post('/test-simulate/outbound-message', async (c) => {
   if (denied) return denied
 
   const body = await c.req.json() as SimulateOutboundMessageBody
-  if (!body.conversationId || !body.encryptedContent || !Array.isArray(body.readerEnvelopes) || body.readerEnvelopes.length === 0) {
-    return c.json({ error: 'conversationId, encryptedContent and readerEnvelopes are required' }, 400)
+  if (!body.conversationId || typeof body.body !== 'string' || body.body.length === 0) {
+    return c.json({ error: 'conversationId and body are required' }, 400)
   }
 
   const services = c.get('services')
@@ -1027,8 +1027,7 @@ dev.post('/test-simulate/outbound-message', async (c) => {
     conversationId: conversation.id,
     direction: 'outbound',
     authorPubkey: conversation.assignedTo,
-    encryptedContent: body.encryptedContent,
-    readerEnvelopes: body.readerEnvelopes,
+    content: { format: CRYPTO_FORMAT_V2, plaintext: body.body },
     externalId: `sim-${crypto.randomUUID()}`,
     status: 'sent',
   })

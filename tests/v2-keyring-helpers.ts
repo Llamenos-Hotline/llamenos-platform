@@ -22,6 +22,7 @@ import type { HubChainInput, HubChainLink } from '@protocol/schemas/hub-chain'
 import {
   HUB_VALUE_SCHEMA_VERSION,
   MEMBERS_GROUP,
+  RESPONDER_GROUPS,
   type CurrentEpochsResponse,
   type GroupGrant,
   type GroupGrantIndexResponse,
@@ -36,11 +37,15 @@ import { founderHead, readChainViaApi } from './hub-chain-helpers'
 import { getSigchainViaApi, testDevice } from './identity-helpers'
 
 /**
- * Every reader purpose a hub keeps a group for, as the admin client creates
- * them (the client reads hub-chain-permissions.json `readerPurposes`, which
- * this table is pinned to by hub-chain-permissions-vocabulary.test.ts).
+ * Every purpose group a hub keeps, as the admin client creates them: the
+ * reader purposes (the client reads hub-chain-permissions.json
+ * `readerPurposes`, which this table is pinned to by
+ * hub-chain-permissions-vocabulary.test.ts), then each channel's responders.
  */
-const READER_PURPOSES: readonly string[] = Object.keys(READER_PURPOSE_PERMISSIONS).sort()
+const HUB_PURPOSE_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: string }> = [
+  ...Object.keys(READER_PURPOSE_PERMISSIONS).sort().map(subject => ({ kind: 'purpose' as const, subject })),
+  ...RESPONDER_GROUPS,
+]
 
 /** Each device's keyring snapshot, by signing seed: the crate's own state, carried between calls. */
 const snapshots = new Map<string, unknown>()
@@ -115,13 +120,13 @@ export async function ensureHubGroupsViaApi(request: APIRequestContext, hubId: s
   for (;;) {
     const epochs = await apiGet<CurrentEpochsResponse>(request, `/hubs/${hubId}/keys/epochs`, seedHex)
     if (epochs.status !== 200) throw new Error(`GET /hubs/${hubId}/keys/epochs failed: ${epochs.status} ${JSON.stringify(epochs.data)}`)
-    const missing = READER_PURPOSES.find(subject => !epochs.data.groups.some(g => g.kind === 'purpose' && g.subject === subject))
+    const missing = HUB_PURPOSE_GROUPS.find(t => !epochs.data.groups.some(g => g.kind === t.kind && g.subject === t.subject))
     if (missing === undefined) break
     const link: HubChainLink = await v2CallViaApi(request, seedHex, 'rotateGroup', {
-      hub: hubId, signerUserHead, target: { kind: 'purpose', subject: missing }, reason: 'create',
+      hub: hubId, signerUserHead, target: missing, reason: 'create',
     })
     const appended = await apiPost(request, `/hubs/${hubId}/chain`, { link }, seedHex)
-    if (appended.status !== 201) throw new Error(`appending the ${missing} group to ${hubId} failed: ${appended.status} ${JSON.stringify(appended.data)}`)
+    if (appended.status !== 201) throw new Error(`appending the ${missing.subject} group to ${hubId} failed: ${appended.status} ${JSON.stringify(appended.data)}`)
     await loadHubKeyringViaApi(request, hubId, seedHex)
   }
   await grantPendingEpochsViaApi(request, hubId, seedHex)

@@ -8,6 +8,7 @@
 import { Hono } from 'hono'
 import { vi } from 'vitest'
 import type { AppEnv } from '../../types'
+import { ServiceError, serviceErrorBody } from '../../services/service-error'
 
 // ---------------------------------------------------------------------------
 // Valid test data constants — reused across validation test files
@@ -114,6 +115,15 @@ export function createTestApp(opts: TestAppOptions) {
   } = opts
 
   const app = new Hono<AppEnv>()
+
+  // The production error mapping (app.ts): a ServiceError answers with its own
+  // status and code, anything else is a 500.
+  app.onError((err, c) => {
+    if (err instanceof ServiceError) {
+      return c.json(serviceErrorBody(err), err.status as 400 | 401 | 403 | 404 | 409 | 410 | 422 | 429 | 500)
+    }
+    return c.json({ error: 'Internal server error' }, 500)
+  })
 
   // Inject env bindings and context variables that middleware normally sets
   app.use('*', async (c, next) => {
