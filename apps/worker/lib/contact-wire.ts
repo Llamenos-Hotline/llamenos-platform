@@ -5,7 +5,7 @@
  * names its PII column `encryptedPii`; the contract (and every generated client) names it
  * `encryptedPII`, so returning the row made a contact written as `encryptedPII` read back as
  * `encryptedPii` and no client could ever open the PII tier. The row also carries columns the
- * contract does not declare (`deletedAt`, `mergedIntoId`, `needsReencryption`, `cryptoFormat`)
+ * contract does not declare (`needsReencryption`, `cryptoFormat`)
  * that must not leave the server.
  *
  * An explicit mapping rather than `contactSchema.parse(row)`: parse would silently strip a

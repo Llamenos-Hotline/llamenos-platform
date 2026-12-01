@@ -1,37 +1,107 @@
 /**
- * RetentionService — manages data retention configuration and purge execution.
+ * RetentionService — per-hub retention windows, the platform's limits on them,
+ * and the daily purge that enforces both (spec 2026-11-25-v2-retention-and-
+ * deletion R2/R3/R4, issue #2186).
  *
- * Per-hub retention settings with platform-enforced minimums.
- * Daily purge deletes records older than the configured retention period.
+ * Nothing is opt-in. Every hub has one `retention_settings` row per category
+ * from the moment it exists (hub creation inserts them; the purge inserts any a
+ * hub predates), each inside the platform's [floor, maximum]. The purge reads
+ * the EFFECTIVE window — the hub's choice clamped into the platform's range — so
+ * lowering a maximum takes effect on the next run even before the clamp lands.
+ *
+ * A category is a closed list (RETENTION_CATEGORIES). Every table the server
+ * holds is either one of a category's, a child of one, bounded by its own TTL, or
+ * config that lives with its owner: `retention-lifetimes.ts` says which, and a
+ * test fails for a table that says nothing.
+ *
+ * Deletion goes through DeletionService (§5.1): provider media, then our blobs,
+ * then rows. A subject a step cannot delete keeps all its rows, is counted, and
+ * is retried on the next run.
  */
-import { eq, and, sql, lt, inArray, notInArray } from 'drizzle-orm'
+import { eq, and, sql, lt, inArray, count } from 'drizzle-orm'
 import type { Database } from '../db'
 import {
   retentionSettings,
   retentionPlatformFloors,
   callRecords,
+  callTokens,
   notes,
   auditLog,
 } from '../db/schema'
 import { ServiceError } from './service-error'
 import type { AuditService } from './audit'
 import type { ProviderMediaEraser } from './provider-recordings'
+import type { DeletionService } from './deletion'
+import {
+  RETENTION_CATEGORIES,
+  retentionCategorySchema,
+  type RetentionCategory,
+} from '@protocol/schemas/retention'
+import {
+  clampToLimits,
+  limitsAreOrdered,
+  resolveAllLimits,
+  type RetentionLimits,
+  insertDefaultRetentionRows,
+} from './retention-limits'
 import { createLogger } from '../lib/logger'
 
 const logger = createLogger('services.retention')
 
-const VALID_CATEGORIES = ['call_records', 'notes', 'messages', 'audit_log'] as const
-type RetentionCategory = (typeof VALID_CATEGORIES)[number]
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** Rows of one SQL `IN (...)` / parameter list, to stay far inside the driver's parameter limit. */
+const BATCH = 1000
 
 function isValidCategory(cat: string): cat is RetentionCategory {
-  return (VALID_CATEGORIES as readonly string[]).includes(cat)
+  return retentionCategorySchema.safeParse(cat).success
+}
+
+function* batches<T>(items: readonly T[], size = BATCH): Generator<T[]> {
+  for (let i = 0; i < items.length; i += size) yield items.slice(i, i + size)
+}
+
+/** A SQL list of text params: `a, b, c`. Callers batch with {@link batches}. */
+const list = (ids: readonly string[]) => sql.join(ids.map((id) => sql`${id}`), sql`, `)
+
+/**
+ * The tables each category's purge deletes from or clears, children included.
+ * `retention-coverage.test.ts` checks every table `TABLE_LIFETIMES` assigns to a
+ * category appears here, so a declared lifetime cannot name a purge that does
+ * not exist. Hub-less categories (`security`, `devices`) are marked below.
+ */
+export const RETENTION_PURGE_TABLES: Record<RetentionCategory, readonly string[]> = {
+  call_records: ['call_records', 'call_tokens', 'provider_recordings'],
+  notes: ['notes', 'note_replies'],
+  messages: ['conversations', 'messages', 'contact_identifiers', 'files', 'signal_message_queue'],
+  audit_log: ['audit_log'],
+  records: [
+    'case_records', 'events', 'contacts', 'case_contacts', 'case_events', 'case_interactions',
+    'evidence', 'custody_entries', 'report_cases', 'report_events', 'contact_relationships',
+    'contact_team_assignments', 'group_members', 'files',
+  ],
+  identities: ['signal_identities', 'subscribers', 'blast_deliveries'],
+  bans: ['bans', 'ban_reentries'],
+  broadcasts: ['blasts'],
+  security: ['security_events', 'push_reminders_sent'],
+  devices: ['devices'],
+  scheduling: ['shift_join_requests', 'user_availability_blocks', 'shift_overrides'],
 }
 
 /**
+ * Categories whose rows carry no hub (a security event, a device belong to a
+ * user, who may sit in several hubs). They are purged ONCE per run, at the
+ * SHORTEST window any hub has chosen: the privacy-preferring reading, and the
+ * only one that does not let a hub that chose to keep longer override one that
+ * chose to keep less.
+ */
+const HUBLESS_CATEGORIES: ReadonlySet<RetentionCategory> = new Set(['security', 'devices'])
+
+/**
  * One category's purge in one hub. `keptCount` and `providerRecordingsRemaining`
- * are what the purge left behind on purpose — expired call records kept because
- * the provider still holds their audio, and the provider recordings it could not
- * delete. Counts only, never ids (operator decision B6).
+ * are what the purge left behind on purpose — expired subjects whose deletion
+ * stopped at a failed step (their blobs, or the provider still holds their
+ * audio). Counts only, never ids (operator decision B6).
  */
 export interface RetentionPurgeResult {
   hubId: string
@@ -42,8 +112,40 @@ export interface RetentionPurgeResult {
   providerRecordingsRemaining: number
 }
 
+interface PurgeOutcome {
+  deleted: number
+  kept: number
+  providerRecordingsDeleted?: number
+  providerRecordingsRemaining?: number
+}
+
+interface PurgeContext {
+  /** '' for a hub-less category. */
+  hubId: string
+  cutoff: Date
+  providerMedia: ProviderMediaEraser
+}
+
+export interface LimitsChange {
+  category: string
+  minRetentionDays?: number
+  defaultRetentionDays?: number
+  maxRetentionDays?: number
+}
+
+/** A hub's choice the platform moved: what it was and what it is now. */
+export interface ClampedSetting {
+  hubId: string
+  category: string
+  from: number
+  to: number
+}
+
 export class RetentionService {
-  constructor(protected db: Database) {}
+  constructor(
+    protected db: Database,
+    private readonly deletion: DeletionService,
+  ) {}
 
   // ---------------------------------------------------------------------------
   // Hub retention settings
@@ -67,13 +169,19 @@ export class RetentionService {
       }
     }
 
-    const floors = await this.getFloors()
+    const limits = await this.getLimits()
     for (const s of settings) {
-      const floor = floors.find((f) => f.category === s.category)
-      if (floor && s.retentionDays < floor.minRetentionDays) {
+      const l = limits[s.category as RetentionCategory]
+      if (s.retentionDays < l.floorDays) {
         throw new ServiceError(
           400,
-          `Retention for ${s.category} cannot be less than platform floor (${floor.minRetentionDays} days)`,
+          `Retention for ${s.category} cannot be less than platform floor (${l.floorDays} days)`,
+        )
+      }
+      if (s.retentionDays > l.maxDays) {
+        throw new ServiceError(
+          400,
+          `Retention for ${s.category} cannot be more than the platform maximum (${l.maxDays} days)`,
         )
       }
     }
@@ -100,43 +208,121 @@ export class RetentionService {
   }
 
   // ---------------------------------------------------------------------------
-  // Platform floors
+  // Platform limits (floor / default / maximum)
   // ---------------------------------------------------------------------------
 
+  /** The platform's rows as stored: only the categories an operator has set a limit for. */
   async getFloors(): Promise<(typeof retentionPlatformFloors.$inferSelect)[]> {
     return this.db.select().from(retentionPlatformFloors)
   }
 
-  async upsertFloors(
-    floors: { category: string; minRetentionDays: number }[],
-    updatedBy: string,
-  ): Promise<void> {
-    for (const f of floors) {
-      if (!isValidCategory(f.category)) {
-        throw new ServiceError(400, `Invalid retention category: ${f.category}`)
+  /** Every category's effective limits: the operator's row where set, the starting value elsewhere. */
+  async getLimits(): Promise<Record<RetentionCategory, RetentionLimits>> {
+    return resolveAllLimits(await this.getFloors())
+  }
+
+  /**
+   * Change the platform's limits for one or more categories. Only the limits
+   * named change; the result must stay ordered (floor <= default <= max) or
+   * the whole request is refused.
+   *
+   * A hub's choice that the new range no longer contains is CLAMPED into it at
+   * once: lowering a maximum below what a hub chose shortens that hub's window,
+   * raising a floor above it lengthens it. The caller audits each clamp in the
+   * hub it happened in, which is where that hub's admins are told (their audit
+   * log is theirs to read).
+   */
+  async upsertLimits(changes: LimitsChange[], updatedBy: string): Promise<ClampedSetting[]> {
+    for (const c of changes) {
+      if (!isValidCategory(c.category)) {
+        throw new ServiceError(400, `Invalid retention category: ${c.category}`)
       }
-      await this.db
-        .insert(retentionPlatformFloors)
-        .values({
-          category: f.category,
-          minRetentionDays: f.minRetentionDays,
-          updatedAt: new Date(),
-          updatedBy,
-        })
-        .onConflictDoUpdate({
-          target: retentionPlatformFloors.category,
-          set: {
-            minRetentionDays: f.minRetentionDays,
+    }
+    return this.db.transaction(async (tx) => {
+      const current = resolveAllLimits(await tx.select().from(retentionPlatformFloors))
+      const clamped: ClampedSetting[] = []
+      for (const c of changes) {
+        const category = c.category as RetentionCategory
+        const before = current[category]
+        const next: RetentionLimits = {
+          floorDays: c.minRetentionDays ?? before.floorDays,
+          defaultDays: c.defaultRetentionDays ?? before.defaultDays,
+          maxDays: c.maxRetentionDays ?? before.maxDays,
+        }
+        if (!limitsAreOrdered(next)) {
+          throw new ServiceError(
+            400,
+            `Retention limits for ${category} must satisfy floor (${next.floorDays}) <= default (${next.defaultDays}) <= maximum (${next.maxDays})`,
+          )
+        }
+        await tx
+          .insert(retentionPlatformFloors)
+          .values({
+            category,
+            minRetentionDays: next.floorDays,
+            defaultRetentionDays: next.defaultDays,
+            maxRetentionDays: next.maxDays,
             updatedAt: new Date(),
             updatedBy,
-          },
-        })
-    }
+          })
+          .onConflictDoUpdate({
+            target: retentionPlatformFloors.category,
+            set: {
+              minRetentionDays: next.floorDays,
+              defaultRetentionDays: next.defaultDays,
+              maxRetentionDays: next.maxDays,
+              updatedAt: new Date(),
+              updatedBy,
+            },
+          })
+
+        const outside = await tx
+          .select()
+          .from(retentionSettings)
+          .where(
+            and(
+              eq(retentionSettings.category, category),
+              sql`(${retentionSettings.retentionDays} > ${next.maxDays} OR ${retentionSettings.retentionDays} < ${next.floorDays})`,
+            ),
+          )
+        for (const row of outside) {
+          const to = clampToLimits(row.retentionDays, next)
+          await tx
+            .update(retentionSettings)
+            .set({ retentionDays: to, updatedAt: new Date(), updatedBy })
+            .where(and(eq(retentionSettings.hubId, row.hubId), eq(retentionSettings.category, category)))
+          clamped.push({ hubId: row.hubId, category, from: row.retentionDays, to })
+        }
+      }
+      return clamped
+    })
   }
 
   // ---------------------------------------------------------------------------
   // Purge execution
   // ---------------------------------------------------------------------------
+
+  /**
+   * Give every hub that lacks one a row per category, at the platform default.
+   * New hubs get theirs at creation; this covers a hub that predates that and
+   * any row an operator-driven reset removed, so "nothing is ever purged" cannot
+   * come back through a hub that was missed.
+   */
+  async ensureDefaultSettings(): Promise<number> {
+    const hubRows = await this.db.execute<{ id: string }>(sql`SELECT id FROM hubs`)
+    let hubsFilled = 0
+    for (const hub of hubRows as unknown as { id: string }[]) {
+      const [{ n }] = await this.db
+        .select({ n: count() })
+        .from(retentionSettings)
+        .where(eq(retentionSettings.hubId, hub.id))
+      if (n < RETENTION_CATEGORIES.length) {
+        await insertDefaultRetentionRows(this.db, hub.id, 'system')
+        hubsFilled++
+      }
+    }
+    return hubsFilled
+  }
 
   /**
    * @param providerMedia deletes, at the telephony provider, the recordings of
@@ -148,120 +334,471 @@ export class RetentionService {
     auditService: AuditService,
     providerMedia: ProviderMediaEraser,
   ): Promise<RetentionPurgeResult[]> {
+    await this.ensureDefaultSettings()
+
+    const limits = await this.getLimits()
     const allSettings = await this.db.select().from(retentionSettings)
     const results: RetentionPurgeResult[] = []
 
+    /** What a run of one category in one hub (or, for a hub-less one, the platform) resolved to. */
+    const jobs: { hubId: string; category: RetentionCategory; days: number }[] = []
+    const shortest = new Map<RetentionCategory, number>()
     for (const setting of allSettings) {
-      const cutoff = new Date(
-        Date.now() - setting.retentionDays * 24 * 60 * 60 * 1000,
-      )
+      if (!isValidCategory(setting.category)) continue
+      // The effective window: the hub's choice, inside the platform's range.
+      const days = clampToLimits(setting.retentionDays, limits[setting.category])
+      if (HUBLESS_CATEGORIES.has(setting.category)) {
+        shortest.set(setting.category, Math.min(days, shortest.get(setting.category) ?? days))
+      } else {
+        jobs.push({ hubId: setting.hubId, category: setting.category, days })
+      }
+    }
+    for (const [category, days] of shortest) jobs.push({ hubId: '', category, days })
 
-      let deletedCount = 0
-      let keptCount = 0
-      let providerRecordingsDeleted = 0
-      let providerRecordingsRemaining = 0
-
-      switch (setting.category) {
-        case 'call_records': {
-          // Only purge terminal-state records — never delete active/ringing calls
-          const TERMINAL_STATUSES = ['ended', 'missed', 'no-answer', 'rejected']
-          const expired = and(
-            eq(callRecords.hubId, setting.hubId),
-            lt(callRecords.createdAt, cutoff),
-            inArray(callRecords.status, TERMINAL_STATUSES),
-          )
-          // The provider's copies go first. A call whose recording the
-          // provider would not delete keeps its record — and with it the
-          // handle — so the next purge retries instead of orphaning the audio.
-          const candidates = await this.db.select({ callId: callRecords.callId }).from(callRecords).where(expired)
-          const media = await providerMedia.deleteForCalls(setting.hubId, candidates.map(r => r.callId))
-          const kept = [...new Set(media.failed.map(f => f.callId))]
-          keptCount = kept.length
-          providerRecordingsDeleted = media.deleted
-          providerRecordingsRemaining = media.failed.length
-          if (kept.length > 0) {
-            logger.error('Retention purge kept call records whose provider recordings could not be deleted', {
-              hubId: setting.hubId,
-              kept: kept.length,
-            })
-          }
-          const result = await this.db
-            .delete(callRecords)
-            .where(kept.length > 0 ? and(expired, notInArray(callRecords.callId, kept)) : expired)
-            .returning()
-          deletedCount = result.length
-          break
-        }
-        case 'notes': {
-          const result = await this.db
-            .delete(notes)
-            .where(
-              and(
-                eq(notes.hubId, setting.hubId),
-                lt(notes.createdAt, cutoff),
-              ),
-            )
-            .returning()
-          deletedCount = result.length
-          break
-        }
-        case 'messages': {
-          const result = await this.db.execute(sql`
-            DELETE FROM messages
-            WHERE conversation_id IN (
-              SELECT id FROM conversations WHERE hub_id = ${setting.hubId}
-            )
-            AND created_at < ${cutoff.toISOString()}::timestamptz
-            RETURNING id
-          `)
-          deletedCount = (result as unknown[]).length
-          break
-        }
-        case 'audit_log': {
-          const result = await this.db
-            .delete(auditLog)
-            .where(
-              and(
-                eq(auditLog.hubId, setting.hubId),
-                lt(auditLog.createdAt, cutoff),
-              ),
-            )
-            .returning()
-          deletedCount = result.length
-          break
-        }
+    for (const job of jobs) {
+      const ctx: PurgeContext = {
+        hubId: job.hubId,
+        cutoff: new Date(Date.now() - job.days * DAY_MS),
+        providerMedia,
+      }
+      let outcome: PurgeOutcome
+      try {
+        outcome = await this.purgeCategory(job.category, ctx)
+      } catch (err) {
+        // One category failing must not stop the others: that would turn one
+        // stuck table into every table's retention stopping.
+        logger.error('Retention purge failed for a category', { hubId: job.hubId, category: job.category, error: err })
+        continue
       }
 
       // A run that only KEPT records is still reported: an audit that showed
       // nothing would read as "nothing expired" while caller audio sat at the
       // provider and its records outlived their retention period.
-      if (deletedCount > 0 || keptCount > 0 || providerRecordingsDeleted > 0 || providerRecordingsRemaining > 0) {
+      if (
+        outcome.deleted > 0 || outcome.kept > 0 ||
+        (outcome.providerRecordingsDeleted ?? 0) > 0 || (outcome.providerRecordingsRemaining ?? 0) > 0
+      ) {
         const result: RetentionPurgeResult = {
-          hubId: setting.hubId,
-          category: setting.category,
-          deletedCount,
-          keptCount,
-          providerRecordingsDeleted,
-          providerRecordingsRemaining,
+          hubId: job.hubId,
+          category: job.category,
+          deletedCount: outcome.deleted,
+          keptCount: outcome.kept,
+          providerRecordingsDeleted: outcome.providerRecordingsDeleted ?? 0,
+          providerRecordingsRemaining: outcome.providerRecordingsRemaining ?? 0,
         }
         results.push(result)
 
         await auditService.log(
           'retentionPurgeExecuted',
           'system',
-          { ...result, retentionDays: setting.retentionDays },
-          setting.hubId,
+          { ...result, retentionDays: job.days },
+          job.hubId || undefined,
         )
       }
     }
 
     logger.info('Retention purge complete', {
-      hubsProcessed: allSettings.length,
+      jobs: jobs.length,
       totalDeleted: results.reduce((sum, r) => sum + r.deletedCount, 0),
       totalKept: results.reduce((sum, r) => sum + r.keptCount, 0),
       providerRecordingsRemaining: results.reduce((sum, r) => sum + r.providerRecordingsRemaining, 0),
     })
 
     return results
+  }
+
+  private purgeCategory(category: RetentionCategory, ctx: PurgeContext): Promise<PurgeOutcome> {
+    switch (category) {
+      case 'call_records': return this.purgeCallRecords(ctx)
+      case 'notes': return this.purgeNotes(ctx)
+      case 'messages': return this.purgeConversations(ctx)
+      case 'audit_log': return this.purgeAuditLog(ctx)
+      case 'records': return this.purgeRecords(ctx)
+      case 'identities': return this.purgeIdentities(ctx)
+      case 'bans': return this.purgeBans(ctx)
+      case 'broadcasts': return this.purgeBroadcasts(ctx)
+      case 'security': return this.purgeSecurity(ctx)
+      case 'devices': return this.purgeDevices(ctx)
+      case 'scheduling': return this.purgeScheduling(ctx)
+    }
+  }
+
+  // --- calls ----------------------------------------------------------------
+
+  private async purgeCallRecords({ hubId, cutoff, providerMedia }: PurgeContext): Promise<PurgeOutcome> {
+    // Only purge terminal-state records — never delete active/ringing calls
+    const TERMINAL_STATUSES = ['ended', 'missed', 'no-answer', 'rejected']
+    const candidates = await this.db
+      .select({ callId: callRecords.callId })
+      .from(callRecords)
+      .where(and(
+        eq(callRecords.hubId, hubId),
+        lt(callRecords.createdAt, cutoff),
+        inArray(callRecords.status, TERMINAL_STATUSES),
+      ))
+
+    let providerDeleted = 0
+    let providerRemaining = 0
+    const outcome = await this.deletion.execute('retention:call_records', hubId, candidates.map((r) => r.callId), [
+      {
+        // The provider's copies go first. A call whose recording the provider
+        // would not delete keeps its record — and with it the handle — so the
+        // next purge retries instead of orphaning the audio.
+        step: 'provider-media',
+        run: async (ids) => {
+          const media = await providerMedia.deleteForCalls(hubId, [...ids])
+          providerDeleted += media.deleted
+          providerRemaining += media.failed.length
+          return [...new Set(media.failed.map((f) => f.callId))]
+        },
+      },
+      {
+        step: 'rows',
+        run: async (ids) => {
+          for (const batch of batches(ids)) {
+            await this.db.delete(callRecords).where(and(eq(callRecords.hubId, hubId), inArray(callRecords.callId, batch)))
+          }
+          return []
+        },
+      },
+    ])
+    if (outcome.held['provider-media']) {
+      logger.error('Retention purge kept call records whose provider recordings could not be deleted', {
+        hubId,
+        kept: outcome.held['provider-media'],
+      })
+    }
+
+    // A call token is single-call dispatch state: nothing outlives its call by a retention window.
+    await this.db.delete(callTokens).where(and(eq(callTokens.hubId, hubId), lt(callTokens.createdAt, cutoff)))
+
+    return {
+      deleted: outcome.deleted.length,
+      kept: Object.values(outcome.held).reduce((a, b) => a + b, 0),
+      providerRecordingsDeleted: providerDeleted,
+      providerRecordingsRemaining: providerRemaining,
+    }
+  }
+
+  // --- notes ----------------------------------------------------------------
+
+  private async purgeNotes({ hubId, cutoff }: PurgeContext): Promise<PurgeOutcome> {
+    const result = await this.db
+      .delete(notes)
+      .where(and(eq(notes.hubId, hubId), lt(notes.createdAt, cutoff)))
+      .returning({ id: notes.id })
+    return { deleted: result.length, kept: 0 }
+  }
+
+  // --- conversations: the whole skeleton goes together ------------------------
+
+  /**
+   * A conversation is its skeleton: the row (who, when, how often), its messages,
+   * its contact identifiers and its files. They go TOGETHER, on the conversation's
+   * last activity. The messages purge used to delete message rows and leave the
+   * conversation, which kept exactly the "who texted, when, how often" record the
+   * purge was meant to remove (#2186).
+   *
+   * A conversation still active keeps its recent messages; its messages older
+   * than the window go on their own, with the files they carry.
+   */
+  private async purgeConversations({ hubId, cutoff }: PurgeContext): Promise<PurgeOutcome> {
+    const expired = await this.db.execute<{ id: string }>(sql`
+      SELECT id FROM conversations
+      WHERE hub_id = ${hubId} AND COALESCE(last_message_at, created_at) < ${cutoff.toISOString()}::timestamptz
+    `)
+    const convIds = (expired as unknown as { id: string }[]).map((r) => r.id)
+
+    const whole = await this.deletion.execute('retention:messages', hubId, convIds, [
+      {
+        step: 'blobs',
+        run: async (ids) => {
+          const failedConvs = new Set<string>()
+          for (const batch of batches(ids)) {
+            const fileRows = (await this.db.execute<{ id: string; conversation_id: string }>(sql`
+              SELECT id, conversation_id FROM files
+              WHERE hub_id = ${hubId} AND conversation_id IN (${list(batch)})
+            `)) as unknown as { id: string; conversation_id: string }[]
+            const failedFiles = new Set(await this.deletion.deleteFileBlobs(fileRows.map((f) => f.id)))
+            for (const f of fileRows) if (failedFiles.has(f.id)) failedConvs.add(f.conversation_id)
+          }
+          return [...failedConvs]
+        },
+      },
+      {
+        step: 'rows',
+        run: async (ids) => {
+          for (const batch of batches(ids)) {
+            // The Signal queue names its conversation without a foreign key.
+            await this.db.execute(sql`
+              DELETE FROM signal_message_queue WHERE hub_id = ${hubId} AND conversation_id IN (${list(batch)})
+            `)
+            // messages, contact_identifiers and files follow by foreign-key cascade.
+            await this.db.execute(sql`DELETE FROM conversations WHERE hub_id = ${hubId} AND id IN (${list(batch)})`)
+          }
+          return []
+        },
+      },
+    ])
+
+    const oldMessages = await this.purgeOldMessages(hubId, cutoff)
+
+    return {
+      deleted: whole.deleted.length + oldMessages.deleted,
+      kept: Object.values(whole.held).reduce((a, b) => a + b, 0) + oldMessages.kept,
+    }
+  }
+
+  /** Messages older than the window in a conversation that is still live, and the files they carry. */
+  private async purgeOldMessages(hubId: string, cutoff: Date): Promise<PurgeOutcome> {
+    const old = (await this.db.execute<{ id: string; conversation_id: string; attachment_ids: string[] | null }>(sql`
+      SELECT m.id, m.conversation_id, m.attachment_ids
+      FROM messages m
+      JOIN conversations c ON c.id = m.conversation_id
+      WHERE c.hub_id = ${hubId} AND m.created_at < ${cutoff.toISOString()}::timestamptz
+    `)) as unknown as { id: string; conversation_id: string; attachment_ids: string[] | null }[]
+    const byId = new Map(old.map((m) => [m.id, m]))
+
+    const outcome = await this.deletion.execute('retention:messages', hubId, old.map((m) => m.id), [
+      {
+        step: 'blobs',
+        run: async (ids) => {
+          const fileToMessage = new Map<string, string>()
+          for (const id of ids) for (const f of byId.get(id)?.attachment_ids ?? []) fileToMessage.set(f, id)
+          const failedFiles = await this.deletion.deleteFileBlobs([...fileToMessage.keys()])
+          return [...new Set(failedFiles.map((f) => fileToMessage.get(f)!))]
+        },
+      },
+      {
+        step: 'rows',
+        run: async (ids) => {
+          const touched = new Set<string>()
+          for (const batch of batches(ids)) {
+            const attachments = batch.flatMap((id) => byId.get(id)?.attachment_ids ?? [])
+            for (const fileBatch of batches(attachments)) {
+              await this.db.execute(sql`DELETE FROM files WHERE hub_id = ${hubId} AND id IN (${list(fileBatch)})`)
+            }
+            await this.db.execute(sql`DELETE FROM messages WHERE id IN (${list(batch)})`)
+            for (const id of batch) touched.add(byId.get(id)!.conversation_id)
+          }
+          for (const batch of batches([...touched])) {
+            await this.db.execute(sql`
+              UPDATE conversations c
+              SET message_count = (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id)
+              WHERE c.id IN (${list(batch)})
+            `)
+          }
+          return []
+        },
+      },
+    ])
+    return { deleted: outcome.deleted.length, kept: Object.values(outcome.held).reduce((a, b) => a + b, 0) }
+  }
+
+  // --- audit ----------------------------------------------------------------
+
+  private async purgeAuditLog({ hubId, cutoff }: PurgeContext): Promise<PurgeOutcome> {
+    const result = await this.db
+      .delete(auditLog)
+      .where(and(eq(auditLog.hubId, hubId), lt(auditLog.createdAt, cutoff)))
+      .returning({ id: auditLog.id })
+    return { deleted: result.length, kept: 0 }
+  }
+
+  // --- records ----------------------------------------------------------------
+
+  /**
+   * Case records are kept for the window AFTER they close; an open one is never
+   * purged. Events and contacts follow their last activity, and only once no case
+   * still refers to them. A purged case takes its children and its files (blobs
+   * first) with it.
+   */
+  private async purgeRecords({ hubId, cutoff }: PurgeContext): Promise<PurgeOutcome> {
+    const at = cutoff.toISOString()
+    const cases = (await this.db.execute<{ id: string }>(sql`
+      SELECT id FROM case_records WHERE hub_id = ${hubId} AND closed_at IS NOT NULL AND closed_at < ${at}::timestamptz
+    `)) as unknown as { id: string }[]
+
+    const caseOutcome = await this.deletion.execute('retention:records', hubId, cases.map((c) => c.id), [
+      {
+        step: 'blobs',
+        run: async (ids) => {
+          const failedCases = new Set<string>()
+          for (const batch of batches(ids)) {
+            const fileRows = (await this.db.execute<{ id: string; case_record_id: string }>(sql`
+              SELECT id, case_record_id FROM files WHERE hub_id = ${hubId} AND case_record_id IN (${list(batch)})
+            `)) as unknown as { id: string; case_record_id: string }[]
+            const failedFiles = new Set(await this.deletion.deleteFileBlobs(fileRows.map((f) => f.id)))
+            for (const f of fileRows) if (failedFiles.has(f.id)) failedCases.add(f.case_record_id)
+          }
+          return [...failedCases]
+        },
+      },
+      {
+        step: 'rows',
+        run: async (ids) => {
+          for (const batch of batches(ids)) {
+            const ids_ = list(batch)
+            // Contacts that lose a case link recount it below.
+            const linked = (await this.db.execute<{ contact_id: string }>(sql`
+              SELECT DISTINCT contact_id FROM case_contacts WHERE case_id IN (${ids_})
+            `)) as unknown as { contact_id: string }[]
+            await this.db.execute(sql`DELETE FROM custody_entries WHERE evidence_id IN (SELECT id FROM evidence WHERE case_id IN (${ids_}))`)
+            await this.db.execute(sql`DELETE FROM evidence WHERE case_id IN (${ids_})`)
+            await this.db.execute(sql`DELETE FROM case_interactions WHERE case_id IN (${ids_})`)
+            await this.db.execute(sql`DELETE FROM case_contacts WHERE case_id IN (${ids_})`)
+            await this.db.execute(sql`DELETE FROM case_events WHERE case_id IN (${ids_})`)
+            await this.db.execute(sql`DELETE FROM report_events WHERE report_id IN (${ids_})`)
+            await this.db.execute(sql`DELETE FROM report_cases WHERE report_id IN (${ids_}) OR case_id IN (${ids_})`)
+            await this.db.execute(sql`DELETE FROM files WHERE hub_id = ${hubId} AND case_record_id IN (${ids_})`)
+            await this.db.execute(sql`DELETE FROM case_records WHERE hub_id = ${hubId} AND id IN (${ids_})`)
+            for (const contacts of batches(linked.map((l) => l.contact_id))) {
+              await this.db.execute(sql`
+                UPDATE contacts c
+                SET case_count = (SELECT COUNT(*) FROM case_contacts cc WHERE cc.contact_id = c.id)
+                WHERE c.id IN (${list(contacts)})
+              `)
+            }
+          }
+          return []
+        },
+      },
+    ])
+
+    // Events: untouched for the window, linked to no case or report, and with no sub-event still alive.
+    const events = (await this.db.execute<{ id: string }>(sql`
+      DELETE FROM events e
+      WHERE e.hub_id = ${hubId} AND e.updated_at < ${at}::timestamptz
+        AND NOT EXISTS (SELECT 1 FROM case_events ce WHERE ce.event_id = e.id)
+        AND NOT EXISTS (SELECT 1 FROM report_events re WHERE re.event_id = e.id)
+        AND NOT EXISTS (SELECT 1 FROM events sub WHERE sub.parent_event_id = e.id)
+      RETURNING e.id
+    `)) as unknown as { id: string }[]
+
+    // Contacts: no interaction for the window and no case that still names them.
+    const contactRows = (await this.db.execute<{ id: string }>(sql`
+      SELECT c.id FROM contacts c
+      WHERE c.hub_id = ${hubId} AND COALESCE(c.last_interaction_at, c.updated_at) < ${at}::timestamptz
+        AND NOT EXISTS (SELECT 1 FROM case_contacts cc WHERE cc.contact_id = c.id)
+    `)) as unknown as { id: string }[]
+    for (const batch of batches(contactRows.map((c) => c.id))) {
+      const ids_ = list(batch)
+      await this.db.execute(sql`DELETE FROM contact_relationships WHERE hub_id = ${hubId} AND (contact_id_a IN (${ids_}) OR contact_id_b IN (${ids_}))`)
+      await this.db.execute(sql`DELETE FROM group_members WHERE contact_id IN (${ids_})`)
+      await this.db.execute(sql`DELETE FROM contacts WHERE hub_id = ${hubId} AND id IN (${ids_})`)
+    }
+
+    return {
+      deleted: caseOutcome.deleted.length + events.length + contactRows.length,
+      kept: Object.values(caseOutcome.held).reduce((a, b) => a + b, 0),
+    }
+  }
+
+  // --- identities -------------------------------------------------------------
+
+  private async purgeIdentities({ hubId, cutoff }: PurgeContext): Promise<PurgeOutcome> {
+    const at = cutoff.toISOString()
+    const signal = (await this.db.execute<{ id: string }>(sql`
+      DELETE FROM signal_identities
+      WHERE hub_id = ${hubId} AND COALESCE(last_seen_at, first_seen_at) < ${at}::timestamptz
+      RETURNING id
+    `)) as unknown as { id: string }[]
+    // A subscriber's last activity is the later of subscribing and their latest delivery (blast_deliveries cascade).
+    const subscribers = (await this.db.execute<{ id: string }>(sql`
+      DELETE FROM subscribers s
+      WHERE s.hub_id = ${hubId}
+        AND GREATEST(
+          s.subscribed_at,
+          COALESCE((SELECT MAX(d.created_at) FROM blast_deliveries d WHERE d.subscriber_id = s.id), s.subscribed_at)
+        ) < ${at}::timestamptz
+      RETURNING s.id
+    `)) as unknown as { id: string }[]
+    return { deleted: signal.length + subscribers.length, kept: 0 }
+  }
+
+  // --- bans -------------------------------------------------------------------
+
+  /** A ban lapses unless renewed (spec §4): a digest and a free-text reason, kept for the window and no longer. */
+  private async purgeBans({ hubId, cutoff }: PurgeContext): Promise<PurgeOutcome> {
+    const at = cutoff.toISOString()
+    const bans = (await this.db.execute<{ id: string }>(sql`
+      DELETE FROM bans WHERE hub_id = ${hubId} AND banned_at < ${at}::timestamptz RETURNING id
+    `)) as unknown as { id: string }[]
+    const reentries = (await this.db.execute<{ id: string }>(sql`
+      DELETE FROM ban_reentries WHERE hub_id = ${hubId} AND banned_at < ${at}::timestamptz RETURNING id
+    `)) as unknown as { id: string }[]
+    return { deleted: bans.length + reentries.length, kept: 0 }
+  }
+
+  // --- broadcasts ---------------------------------------------------------------
+
+  /**
+   * The plaintext of a broadcast is cleared once it has been delivered and the
+   * window has passed; the delivery counts stay. A draft nobody finished is
+   * cleared on its last edit. A scheduled or sending blast is never touched.
+   */
+  private async purgeBroadcasts({ hubId, cutoff }: PurgeContext): Promise<PurgeOutcome> {
+    const at = cutoff.toISOString()
+    const cleared = (await this.db.execute<{ id: string }>(sql`
+      UPDATE blasts
+      SET content = '{}'::jsonb, updated_at = NOW()
+      WHERE hub_id = ${hubId} AND content <> '{}'::jsonb
+        AND (
+          (status IN ('sent', 'failed', 'cancelled')
+            AND COALESCE(completed_at, sent_at, cancelled_at, updated_at) < ${at}::timestamptz)
+          OR (status = 'draft' AND updated_at < ${at}::timestamptz)
+        )
+      RETURNING id
+    `)) as unknown as { id: string }[]
+    return { deleted: cleared.length, kept: 0 }
+  }
+
+  // --- security (hub-less) --------------------------------------------------------
+
+  private async purgeSecurity({ cutoff }: PurgeContext): Promise<PurgeOutcome> {
+    const at = cutoff.toISOString()
+    const events = (await this.db.execute<{ id: string }>(sql`
+      DELETE FROM security_events WHERE created_at < ${at}::timestamptz RETURNING id
+    `)) as unknown as { id: string }[]
+    const reminders = (await this.db.execute<{ shift_id: string }>(sql`
+      DELETE FROM push_reminders_sent WHERE sent_at < ${at}::timestamptz RETURNING shift_id
+    `)) as unknown as { shift_id: string }[]
+    return { deleted: events.length + reminders.length, kept: 0 }
+  }
+
+  // --- devices (hub-less) ------------------------------------------------------------
+
+  /**
+   * An inactive device keeps its row — it is the authorised key a member's
+   * envelopes are sealed to — but loses everything that reaches or fingerprints
+   * the person behind it: the push and VoIP tokens, the wake key and the IP hash.
+   */
+  private async purgeDevices({ cutoff }: PurgeContext): Promise<PurgeOutcome> {
+    const scrubbed = (await this.db.execute<{ id: string }>(sql`
+      UPDATE devices
+      SET push_token = NULL, voip_token = NULL, wake_key_public = NULL, last_ip_hash = NULL
+      WHERE COALESCE(last_seen_at, registered_at) < ${cutoff.toISOString()}::timestamptz
+        AND (push_token IS NOT NULL OR voip_token IS NOT NULL OR wake_key_public IS NOT NULL OR last_ip_hash IS NOT NULL)
+      RETURNING id
+    `)) as unknown as { id: string }[]
+    return { deleted: scrubbed.length, kept: 0 }
+  }
+
+  // --- scheduling ----------------------------------------------------------------------
+
+  private async purgeScheduling({ hubId, cutoff }: PurgeContext): Promise<PurgeOutcome> {
+    const at = cutoff.toISOString()
+    // Blocks and overrides carry a plain `YYYY-MM-DD` date, compared as text.
+    const day = at.slice(0, 10)
+    const requests = (await this.db.execute<{ id: string }>(sql`
+      DELETE FROM shift_join_requests WHERE hub_id = ${hubId} AND created_at < ${at}::timestamptz RETURNING id
+    `)) as unknown as { id: string }[]
+    const blocks = (await this.db.execute<{ id: string }>(sql`
+      DELETE FROM user_availability_blocks WHERE hub_id = ${hubId} AND end_date < ${day} RETURNING id
+    `)) as unknown as { id: string }[]
+    const overrides = (await this.db.execute<{ id: string }>(sql`
+      DELETE FROM shift_overrides WHERE hub_id = ${hubId} AND date < ${day} RETURNING id
+    `)) as unknown as { id: string }[]
+    return { deleted: requests.length + blocks.length + overrides.length, kept: 0 }
   }
 }

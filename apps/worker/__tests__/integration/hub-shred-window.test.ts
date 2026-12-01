@@ -15,6 +15,7 @@ import { bytesToHex, utf8ToBytes } from '@shared/encoding'
 import { LABEL_ERASURE_OVERRIDE_SIG } from '@shared/crypto-labels'
 import * as schema from '../../db/schema'
 import { RetentionService } from '../../services/retention'
+import { DeletionService } from '../../services/deletion'
 import { encryptCallRecordForStorage } from '../../lib/crypto'
 import { processExpiredRequest } from '../../lib/erasure-expiry-worker'
 
@@ -299,8 +300,8 @@ describe('the co-approved force override', () => {
 
 describe('platform retention floors', () => {
   it('refuses to shred inside a floor without an override', async () => {
-    const retention = new RetentionService(fresh.db)
-    await retention.upsertFloors(
+    const retention = new RetentionService(fresh.db, new DeletionService(fresh.db))
+    await retention.upsertLimits(
       [{ category: 'call_records', minRetentionDays: 90 }],
       PLATFORM_ADMIN,
     )
@@ -335,8 +336,8 @@ describe('platform retention floors', () => {
   })
 
   it('shreds inside a floor when the request carries a co-approved override', async () => {
-    const retention = new RetentionService(fresh.db)
-    await retention.upsertFloors(
+    const retention = new RetentionService(fresh.db, new DeletionService(fresh.db))
+    await retention.upsertLimits(
       [{ category: 'call_records', minRetentionDays: 90 }],
       PLATFORM_ADMIN,
     )

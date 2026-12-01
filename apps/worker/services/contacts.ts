@@ -11,13 +11,14 @@
  * - tag_hashes GIN index         -> replaces idx:tag:{hash}:{id}
  */
 import { clearTables } from '../db/reset-tables'
-import { eq, and, desc, sql, or, count, inArray, isNull } from 'drizzle-orm'
+import { eq, and, desc, sql, or, count, inArray } from 'drizzle-orm'
 import type { Database } from '../db'
 import {
   contacts,
   contactRelationships,
   affinityGroups,
   groupMembers,
+  caseContacts,
 } from '../db/schema'
 import { createLogger } from '../lib/logger'
 
@@ -96,7 +97,7 @@ export class ContactsService {
     const rows = await this.db
       .select()
       .from(contacts)
-      .where(and(eq(contacts.id, id), isNull(contacts.deletedAt)))
+      .where(eq(contacts.id, id))
 
     if (rows.length === 0) {
       throw new ServiceError(404, 'Contact not found')
@@ -196,7 +197,7 @@ export class ContactsService {
     const limit = Math.min(input.limit ?? 20, 100)
     const offset = (page - 1) * limit
 
-    const conditions = [eq(contacts.hubId, input.hubId), isNull(contacts.deletedAt)]
+    const conditions = [eq(contacts.hubId, input.hubId)]
 
     const where = and(...conditions)
 
@@ -771,17 +772,19 @@ export class ContactsService {
         .set({ contactId: primaryId })
         .where(eq(groupMembers.contactId, secondaryId))
 
-      // 4. Soft-delete secondary with merge pointer
-      await tx.update(contacts)
-        .set({
-          mergedIntoId: primaryId,
-          deletedAt: mergedAt,
-          identifierHashes: [],
-          tagHashes: [],
-          trigramTokens: [],
-          nameHash: null,
-        })
-        .where(eq(contacts.id, secondaryId))
+      // 4. Case links follow the contact: a case that named the secondary names the primary
+      // (one that named both keeps its single link).
+      await tx.execute(sql`
+        DELETE FROM case_contacts
+        WHERE contact_id = ${secondaryId}
+          AND case_id IN (SELECT case_id FROM case_contacts WHERE contact_id = ${primaryId})
+      `)
+      await tx.execute(sql`UPDATE case_contacts SET contact_id = ${primaryId} WHERE contact_id = ${secondaryId}`)
+
+      // 5. Delete the secondary. A merge is a delete, not a flag: the row, its
+      // sealed summary and PII and its index tokens leave the database (spec §5.2).
+      // Team assignments cascade with it.
+      await tx.delete(contacts).where(eq(contacts.id, secondaryId))
     })
 
     return { primaryId, secondaryId, mergedAt: mergedAt.toISOString() }
@@ -797,20 +800,29 @@ export class ContactsService {
   ): Promise<{ affected: number; action: string }> {
     const { action, contactIds } = body
 
-    // Verify all contacts belong to this hub and are not deleted
+    // Verify all contacts belong to this hub
     const existing = await this.db.select({ id: contacts.id })
       .from(contacts)
       .where(and(
         inArray(contacts.id, contactIds),
         eq(contacts.hubId, hubId),
-        isNull(contacts.deletedAt),
       ))
     const validIds = existing.map(r => r.id)
 
     if (action === 'delete') {
-      await this.db.update(contacts)
-        .set({ deletedAt: new Date() })
-        .where(inArray(contacts.id, validIds))
+      // A hard delete (spec §5.2): the contact, what hangs off it and its case links go,
+      // in one transaction, scoped to the hub the ids were verified against.
+      if (validIds.length > 0) {
+        await this.db.transaction(async (tx) => {
+          await tx.delete(contactRelationships).where(and(
+            eq(contactRelationships.hubId, hubId),
+            or(inArray(contactRelationships.contactIdA, validIds), inArray(contactRelationships.contactIdB, validIds)),
+          ))
+          await tx.delete(groupMembers).where(inArray(groupMembers.contactId, validIds))
+          await tx.delete(caseContacts).where(inArray(caseContacts.contactId, validIds))
+          await tx.delete(contacts).where(and(eq(contacts.hubId, hubId), inArray(contacts.id, validIds)))
+        })
+      }
       return { affected: validIds.length, action }
     }
 

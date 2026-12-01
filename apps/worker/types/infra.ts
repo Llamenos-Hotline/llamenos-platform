@@ -21,11 +21,24 @@ export type { WebAuthnSettings } from '@protocol/schemas/settings'
 // Platform service interfaces (structural typing)
 // ---------------------------------------------------------------------------
 
+/** One page of a prefix listing: the objects, and where the next page starts. */
+export interface BlobListPage {
+  objects: Array<{ key: string; size: number; lastModified: Date }>
+  /** Opaque; pass it back as `cursor`. Absent when the listing is complete. */
+  nextCursor?: string
+}
+
 /** Blob storage interface (RustFS/S3-compatible). */
 export interface BlobStorage {
   put(key: string, body: ReadableStream | ArrayBuffer | Uint8Array | string): Promise<void>
   get(key: string): Promise<{ body: ReadableStream; size: number; arrayBuffer(): Promise<ArrayBuffer> } | null>
   delete(key: string): Promise<void>
+  /**
+   * Bounded, paginated listing under `prefix`. A deletion that has to find every
+   * blob a record owns, and the orphan report, enumerate with this: a key the
+   * database no longer names can only be found by asking the store (#2364 gap 2).
+   */
+  list(prefix: string, opts?: { cursor?: string; limit?: number }): Promise<BlobListPage>
 }
 
 /** Transcription service interface (Whisper). */

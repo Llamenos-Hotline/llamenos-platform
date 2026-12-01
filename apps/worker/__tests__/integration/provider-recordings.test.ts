@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { insertHubFounder } from '../helpers/hub-founder'
 import * as schema from '../../db/schema'
 import { RetentionService } from '../../services/retention'
+import { DeletionService } from '../../services/deletion'
 import type { TelephonyAdapter } from '../../telephony/adapter'
 
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
@@ -304,7 +305,7 @@ describe('RetentionService.executePurge — call records', () => {
     await fresh.db.insert(schema.retentionSettings).values({ hubId, category: 'call_records', retentionDays: 30, updatedBy: 'test' })
 
     const { deleted, resolve } = provider(['RE-purge-stuck'])
-    const results = await new RetentionService(fresh.db).executePurge(fresh.audit, fresh.recordings.eraser(resolve))
+    const results = await new RetentionService(fresh.db, new DeletionService(fresh.db)).executePurge(fresh.audit, fresh.recordings.eraser(resolve))
 
     expect(deleted).toEqual(['RE-purge-ok'])
     expect(results.find(r => r.hubId === hubId)).toMatchObject({ category: 'call_records', deletedCount: 1 })
@@ -347,7 +348,7 @@ describe('RetentionService.executePurge — call records', () => {
     await fresh.db.insert(schema.retentionSettings).values({ hubId, category: 'call_records', retentionDays: 30, updatedBy: 'test' })
 
     const { resolve } = provider()
-    const results = await new RetentionService(fresh.db).executePurge(fresh.audit, fresh.recordings.eraser(resolve))
+    const results = await new RetentionService(fresh.db, new DeletionService(fresh.db)).executePurge(fresh.audit, fresh.recordings.eraser(resolve))
 
     expect(results.find(r => r.hubId === hubId)).toEqual({
       hubId,
