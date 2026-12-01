@@ -161,6 +161,10 @@ pub struct CryptoState {
     /// PUK (Per-User Key) seed — stored in Rust to avoid exposing it to JavaScript.
     /// Set by puk_create_from_state or puk_unwrap_seed_from_state, consumed by puk_rotate_from_state.
     puk_seed: Mutex<Option<[u8; 32]>>,
+    /// Format-2 group epoch and thread-key secrets, per hub, with each hub's
+    /// verified chain (#2961). Every hub the user belongs to, never only the
+    /// one on screen (the multi-hub axiom). Cleared on lock; never reaches JS.
+    keyring: Mutex<llamenos_core::group_keys::Keyring>,
 }
 
 impl CryptoState {
@@ -173,6 +177,7 @@ impl CryptoState {
             recovery_group_key: Mutex::new(None),
             provisioning_ephemeral: Mutex::new(None),
             puk_seed: Mutex::new(None),
+            keyring: Mutex::new(llamenos_core::group_keys::Keyring::new()),
         }
     }
 
@@ -193,6 +198,10 @@ impl CryptoState {
             .unwrap_or_else(|e| e.into_inner())
             .clear();
         *self.event_keys.lock().unwrap_or_else(|e| e.into_inner()) = EventKeyring::default();
+        self.keyring
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         *self
             .recovery_group_key
             .lock()
@@ -979,6 +988,34 @@ pub fn hub_chain_sign_from_state(
     state.with_secrets(|secrets| {
         llamenos_core::hub_chain::sign_intent_json(secrets, &request_json).map_err(crypto_err)
     })
+}
+
+// ── Format 2: group keys, sealed documents, thread keys (#2961) ──────
+
+/// One format-2 operation on this device's keyring (`group_keys::call`): the
+/// request is `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
+/// "rotationPending" | "sealTier" | "openTier" | "rewrap" | "rotateGroup" |
+/// "pendingGrants" | "mintThread" | "adoptThread" | "threadRid" |
+/// "openIndexKey", …}`; `user` is this device's user. Epoch and thread
+/// secrets stay in CryptoState; the webview sees only public material and
+/// plaintext it asked to open.
+#[tauri::command]
+pub fn v2_call(
+    state: tauri::State<'_, CryptoState>,
+    user: String,
+    request_json: String,
+) -> Result<String, String> {
+    v2_call_on(&state, &user, &request_json)
+}
+
+fn v2_call_on(state: &CryptoState, user: &str, request_json: &str) -> Result<String, String> {
+    let secrets = lock_mutex(&state.secrets)?;
+    let secrets = secrets
+        .as_ref()
+        .ok_or_else(|| "Device key is locked. Enter PIN to unlock.".to_string())?;
+    let mut keyring = lock_mutex(&state.keyring)?;
+    llamenos_core::group_keys::call_json(&mut keyring, secrets, user, request_json)
+        .map_err(crypto_err)
 }
 
 /// Sign a recovery approval (JSON) with this holder device's key (D14).
@@ -1985,6 +2022,61 @@ mod v2_vector_tests {
     /// `CryptoError::code` is carried as the first word of the error string.
     fn code(err: &str) -> &str {
         err.split(':').next().unwrap_or(err)
+    }
+
+    /// The format-2 vectors (#2961, wire spec §6.1 "desktop: a Tauri-command
+    /// test in Rust"): every step through `v2_call`'s body on a CryptoState
+    /// holding the fixture device — each exact answer, each closed code.
+    #[test]
+    fn v2_vectors_through_the_v2_call_command() {
+        for name in ["sealed-document", "group-grant", "index-key", "thread-key"] {
+            let f = load(&format!("{name}.json"));
+            let seed = |k: &str| -> [u8; 32] {
+                hex::decode(f["device"][k].as_str().unwrap()).unwrap().try_into().unwrap()
+            };
+            let state = CryptoState::new();
+            *state.secrets.lock().unwrap() = Some(device_keys::DeviceSecrets {
+                signing_seed: seed("signingSeed"),
+                encryption_seed: seed("encryptionSeed"),
+                kem_seed: seed("kemSeed"),
+            });
+            let user = f["user"].as_str().unwrap();
+            let steps = f["steps"].as_array().unwrap();
+            assert!(steps.len() > 2, "{name} carries its steps");
+            for s in steps {
+                let mut req = s["request"].as_object().unwrap().clone();
+                for v in req.values_mut() {
+                    if let Some(chain) = v.as_str().and_then(|x| x.strip_prefix('$')) {
+                        *v = f[chain].clone();
+                    }
+                }
+                req.insert("op".into(), s["op"].clone());
+                let got = v2_call_on(&state, user, &serde_json::Value::Object(req).to_string());
+                match (s.get("expect"), s.get("expectCode")) {
+                    (Some(want), None) => {
+                        let mut got: serde_json::Value = serde_json::from_str(
+                            &got.unwrap_or_else(|e| panic!("{name}: {}: {e}", s["name"])),
+                        )
+                        .unwrap();
+                        let mut want = want.clone();
+                        for v in [&mut got, &mut want] {
+                            if let Some(alerts) = v.get_mut("alerts").and_then(|a| a.as_array_mut()) {
+                                for a in alerts {
+                                    a["detail"] = serde_json::json!("");
+                                }
+                            }
+                        }
+                        assert_eq!(got, want, "{name}: {}", s["name"]);
+                    }
+                    (None, Some(want)) => {
+                        let err = got.expect_err(&format!("{name}: {} must fail", s["name"]));
+                        assert_eq!(code(&err), want.as_str().unwrap(), "{name}: {}: {err}", s["name"]);
+                    }
+                    _ => panic!("a step has expect or expectCode"),
+                }
+            }
+            state.lock();
+        }
     }
 
     /// hub-chain.json (#2963): every case through the `hub_chain_call` command,

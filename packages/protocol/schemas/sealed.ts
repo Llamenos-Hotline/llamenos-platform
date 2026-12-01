@@ -11,7 +11,7 @@
  */
 import { z } from 'zod'
 import { hexBytes, hexBytesMin, hpkeKeyWrapCtSchema, kemEnc, kemPk } from './common'
-import { chainHeadSchema, type HubChainInput } from './hub-chain'
+import { chainHeadSchema, type HubChainInput, type HubChainLink } from './hub-chain'
 
 const hex16Schema = hexBytes(16)
 const hex32Schema = hexBytes(32)
@@ -188,4 +188,54 @@ export interface V2ServerOps {
   verifyThreadRecord: { request: { chain: HubChainInput; record: ThreadGenerationRecord }; answer: { ok: true } }
   threadRid: { request: { hub: string; thread: string }; answer: { rid: string } }
   rkeyId: { request: { format: number; rkey: string }; answer: { rkeyId: string } }
+}
+
+/** An alert from adopting a grant or generation: the closed code, shown to the user (#2961 A2). */
+export interface V2KeyAlert {
+  hub: string
+  group: string
+  epoch: number
+  code: string
+  detail: string
+}
+
+/** A group whose current epoch a departed member still holds ("rotation pending"). */
+export interface V2RotationPending {
+  group: string
+  epoch: number
+  departed: string[]
+}
+
+/** A member a pending-grant job could not reach (no format-2 device key, #1105). */
+export interface V2Unreachable {
+  group: string
+  user: string
+  reason: string
+}
+
+/**
+ * The request and answer of each `group_keys::call` op — the client's one
+ * format-2 entry point (desktop `v2_call`, mobile `mobileV2`). Epoch and
+ * thread secrets never leave the crate.
+ */
+export interface V2ClientOps {
+  loadHub: { request: { chain: HubChainInput }; answer: { head: { seq: number; hash: string } } }
+  adoptGrants: { request: { hub: string; grants: GroupGrant[] }; answer: { adopted: { group: string; epoch: number }[]; alerts: V2KeyAlert[] } }
+  heldEpochs: { request: { hub: string }; answer: { held: { group: string; epoch: number }[]; forked: boolean } }
+  rotationPending: { request: { hub: string }; answer: { pending: V2RotationPending[] } }
+  sealTier: {
+    request: { doc: DocRef; tier: SealedTierName; plaintextHex: string; groups?: GroupRef[]; threads?: ThreadGenerationRecord[]; sensitive?: boolean }
+    answer: SealedTier
+  }
+  openTier: { request: { format: number; doc: DocRef; tier: SealedTierName; blob: string; headers: SealedHeader[] }; answer: { plaintextHex: string } }
+  rewrap: { request: { format: number; doc: DocRef; tier: SealedTierName; header: SealedHeader; to: GroupRef }; answer: SealedHeader }
+  rotateGroup: {
+    request: { hub: string; signerUserHead: { seq: number; hash: string }; target: Partial<{ group: string; kind: string; subject: string }>; reason: 'create' | 'removal' | 'schedule' | 'device' }
+    answer: HubChainLink
+  }
+  pendingGrants: { request: { hub: string; existing: GroupGrantIndex[] }; answer: { grants: GroupGrant[]; unreachable: V2Unreachable[] } }
+  mintThread: { request: { hub: string; thread: string; gen: number; readers: GroupRef[] }; answer: ThreadGeneration }
+  adoptThread: { request: { hub: string; generation: ThreadGeneration }; answer: { gen: number } }
+  threadRid: { request: { hub: string; thread: string }; answer: { rid: string } }
+  openIndexKey: { request: { wrap: IndexKeyWrap }; answer: { commitVerified: true; version: number } }
 }
