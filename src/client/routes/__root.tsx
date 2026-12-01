@@ -33,6 +33,7 @@ import { OfflineBanner } from '@/components/offline-banner'
 import { CapturePolicyNotice } from '@/components/capture-policy-notice'
 import { IncidentBanner } from '@/components/incident-banner'
 import { HubChainBanner } from '@/components/hub-chain-banner'
+import { GroupKeysBanner } from '@/components/group-keys-banner'
 import { PendingAccessNotice } from '@/components/pending-access-notice'
 import { AdminJobRunner } from '@/components/admin-job-runner'
 import { UpdateRequiredScreen } from '@/components/update-required-screen'
@@ -538,6 +539,7 @@ function AuthenticatedLayout() {
         <NotificationPromptBanner />
         <IncidentBanner />
         <HubChainBanner />
+        <GroupKeysBanner />
         <PendingAccessNotice />
         <AdminJobRunner />
 

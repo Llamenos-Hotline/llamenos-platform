@@ -99,6 +99,61 @@ describe('nextGroupEpochLink', () => {
   })
 })
 
+describe('scheduledRotationDue (decision 4)', () => {
+  const DAY = 24 * 60 * 60 * 1000
+  const clock = () => {
+    const seen = new Map<string, string>()
+    return { seen, getItem: (k: string) => seen.get(k) ?? null, setItem: (k: string, v: string) => { seen.set(k, v) } }
+  }
+  const weekly = state({ groups: [purpose('admin')], rotations: [{ group: GROUP, periodDays: 7 }] })
+
+  it('starts the clock the first time this device sees an epoch, and rotates nothing yet', () => {
+    const c = clock()
+    expect(gk.scheduledRotationDue('hub-1', weekly, 1_000, c)).toBeNull()
+    expect([...c.seen.values()]).toEqual(['1000'])
+  })
+
+  it('is due once the declared period has passed on this device', () => {
+    const c = clock()
+    gk.scheduledRotationDue('hub-1', weekly, 1_000, c)
+    expect(gk.scheduledRotationDue('hub-1', weekly, 1_000 + 7 * DAY - 1, c)).toBeNull()
+    expect(gk.scheduledRotationDue('hub-1', weekly, 1_000 + 7 * DAY, c)).toBe(GROUP)
+  })
+
+  it('measures a new epoch from when it is first seen, not from the epoch it replaced', () => {
+    const c = clock()
+    gk.scheduledRotationDue('hub-1', weekly, 1_000, c)
+    const rotated = state({ groups: [{ ...purpose('admin'), epoch: 2 }], rotations: [{ group: GROUP, periodDays: 7 }] })
+    expect(gk.scheduledRotationDue('hub-1', rotated, 1_000 + 8 * DAY, c)).toBeNull()
+  })
+
+  it('never schedules a group with no policy, or a user group', () => {
+    const c = clock()
+    const none = state({ groups: [purpose('admin')], rotations: [] })
+    expect(gk.scheduledRotationDue('hub-1', none, 1_000, c)).toBeNull()
+    const user = state({ groups: [{ ...purpose('x'), kind: 'user' as const }], rotations: [{ group: GROUP, periodDays: 7 }] })
+    gk.scheduledRotationDue('hub-1', user, 1_000, c)
+    expect(gk.scheduledRotationDue('hub-1', user, 1_000 + 30 * DAY, c)).toBeNull()
+  })
+
+  it('makes nextGroupEpochLink rotate with reason schedule once nothing else is pending', async () => {
+    mocks.answers.rotationPending = { pending: [] }
+    mocks.answers.rotateGroup = { seq: 12 }
+    const have = state({
+      groups: gk.READER_PURPOSES.map((s, i) => purpose(s, i === 0 ? GROUP : String(i).repeat(32))),
+      rotations: [{ group: GROUP, periodDays: 7 }],
+    })
+    const key = `llamenos:epoch-first-seen:hub-sched:${GROUP}:1`
+    localStorage.setItem(key, String(Date.now() - 8 * DAY))
+    try {
+      expect(await gk.nextGroupEpochLink('hub-sched', have, HEAD)).toEqual({ seq: 12 })
+      expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-sched', signerUserHead: HEAD, target: { group: GROUP }, reason: 'schedule' } })
+    } finally {
+      localStorage.removeItem(key)
+    }
+  })
+})
+
 describe('nextOwnUserGroupLink', () => {
   it("creates this user's own user group, signed by its own device", async () => {
     mocks.answers.rotateGroup = { seq: 2 }

@@ -1,0 +1,1 @@
+ALTER TABLE "hubs" DROP COLUMN "escrow_pubkey";

@@ -4932,5 +4932,20 @@
       "not-a-simulated-call": "Ce n'est pas un appel simulé.",
       "unknown-hub": "Ce hub n'existe pas."
     }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Une clé pour ce hub a été refusée ({{count}})",
+      "grantRefusedBody": "Cet appareil n'a pas accepté une clé qui lui a été remise, car elle a échoué à une vérification ({{codes}}). Un administrateur devrait examiner la situation : le serveur a peut-être proposé une clé que le registre du hub ne signe pas."
+    },
+    "waiting": {
+      "title": "En attente qu'un administrateur termine la configuration",
+      "body": "L'appareil d'un administrateur n'a pas encore donné à cet appareil les clés de ce hub. D'ici là, vous ne pouvez pas lire ce qui est chiffré ici."
+    },
+    "admin": {
+      "unreachable": "Membres en attente qu'un administrateur termine la configuration : {{count}}. Ils doivent se connecter sur un appareil compatible avec le chiffrement actuel.",
+      "rotationPending": "Rotation des clés en attente pour {{count}} groupe(s) : une personne partie peut encore les lire jusqu'à ce que l'appareil d'un administrateur renouvelle les clés.",
+      "rewrapPending": "Réenveloppement en attente pour {{count}} élément(s) : ils passeront aux clés actuelles lors de la prochaine exécution sur l'appareil d'un administrateur."
+    }
   }
 }

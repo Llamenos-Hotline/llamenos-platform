@@ -152,7 +152,6 @@ readersFor(hub, purpose) =
                         u's roles IN hub (users.hub_roles for hub, never the
                           global users.roles) together grant every permission
                           in READER_PURPOSE_PERMISSIONS[purpose] }
-  ∪ { hub.escrow_pubkey }   if the hub has one
 ```
 
 | Purpose        | Permissions held in the hub                | Operator decision |
@@ -167,8 +166,7 @@ they are *about*. A subject reader purpose maps to permissions in
 reader set is the subject's own registered X25519 device keys, present only
 when the subject holds those permissions through their roles in the record's
 hub (same candidate filter as above). It is never a set of all holders, so it
-is not a value of `GET /api/hubs/:hubId/readers?purpose=`, and it is not part of
-the escrow-setter requirement. It only ever ADDS to a hub-wide set; it does not
+is not a value of `GET /api/hubs/:hubId/readers?purpose=`. It only ever ADDS to a hub-wide set; it does not
 replace one.
 
 | Subject purpose    | Subject                          | Permissions held in the hub | Operator decision |
@@ -196,21 +194,16 @@ Rules:
   now all seal to the reader set; the write guard (§4.7) still *accepts* an
   envelope addressed to it, as a separately named transitional recipient, only
   until that guard is removed. It is never returned by `readersFor`.
-- **The escrow key** is an optional X25519 public key whose secret the hub's
-  admins hold offline (D1: "an optional per-hub escrow/recovery key controlled
-  by the hub"). It reads every purpose (A7). It is set, rotated and removed
-  only by a member holding, in that hub's own role assignments,
-  `hubs:manage-keys` **and** every purpose's permissions — nobody may confer
-  read access they do not hold (`PUT`/`DELETE /api/hubs/:hubId/escrow-key`,
-  §4.15). It may not equal any registered device key, any user's Ed25519
-  identity key, or `ADMIN_DECRYPTION_PUBKEY`. Rotation does not re-seal history.
-- **Only X25519 keys.** Every entry is a device encryption key or the escrow
-  key, never an Ed25519 `users.pubkey` (#1021, #1283).
+- **The escrow key is not a format-1 reader.** A hub's escrow (recovery) key
+  is named only by its chain: an `escrow_set` link, and an `rkind` 3 grant of
+  every format-2 group epoch to that key (§2.7, #2961 Model 7). The
+  `hubs.escrow_pubkey` column and the `/api/hubs/:hubId/escrow-key` routes are
+  gone, so a format-1 reader set never contains it.
+- **Only X25519 keys.** Every entry is a device encryption key, never an Ed25519 `users.pubkey` (#1021, #1283).
 - **Zero readers is an invariant violation, never a fallback** (A8: "a write
   with zero readers must never be possible ... refuse, alert the operator, and
   log loudly. Do NOT add a quarantine or 'store unreadable' fallback."). A
-  writer that finds an empty set refuses the write; the server refuses the
-  escrow removal that would empty a hub's `admin` set.
+  writer that finds an empty set refuses the write.
 - **Readers are fixed at write time.** A reader added later (a new admin, a new
   device) does not gain earlier records; §2.4.1 describes the one re-wrap that
   exists.

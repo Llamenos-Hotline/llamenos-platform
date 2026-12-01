@@ -10,7 +10,7 @@ import { eq, and, or, lt, sql, inArray, asc, type SQL } from 'drizzle-orm'
 import { timingSafeCompare } from '../lib/timing-safe'
 import { isHubMember } from '../lib/hub-membership'
 import { buildReaderPubkeys, resolveEncryptionPubkeys } from '../lib/encryption-keys'
-import { clearHubEscrowKey, contactReadersFor, getHubEscrowKey, readersFor, setHubEscrowKey, subjectReadersFor, type ContactReaders } from '../lib/readers'
+import { contactReadersFor, readersFor, subjectReadersFor, type ContactReaders } from '../lib/readers'
 import { hpkeRecipientPubkey } from '../lib/hpke-recipient'
 import type { ReaderPurpose } from '@protocol/schemas/hubs'
 import type { Database } from '../db'
@@ -422,8 +422,8 @@ export class IdentityService {
 
   /**
    * The reader set of `hubId` for `purpose` (PROTOCOL §2.4.2): the device X25519
-   * keys of every member holding the purpose's permissions in that hub, plus the
-   * hub's escrow key. See `lib/readers.ts`.
+   * keys of every member holding the purpose's permissions in that hub. See
+   * `lib/readers.ts`.
    */
   async readersFor(hubId: string, purpose: ReaderPurpose): Promise<HpkeRecipientPubkey[]> {
     return readersFor(this.db, hubId, purpose)
@@ -437,24 +437,9 @@ export class IdentityService {
     return contactReadersFor(this.db, hubId)
   }
 
-  /** The hub's escrow key, or `undefined` when it has none (404 for an unknown hub). */
-  async getHubEscrowKey(hubId: string): Promise<HpkeRecipientPubkey | undefined> {
-    return getHubEscrowKey(this.db, hubId)
-  }
-
-  /** Install or rotate the hub's escrow key. See `lib/readers.ts` for what is refused. */
-  async setHubEscrowKey(hubId: string, escrowPubkey: HpkeRecipientPubkey, instanceKey: HpkeRecipientPubkey | undefined): Promise<void> {
-    return setHubEscrowKey(this.db, hubId, escrowPubkey, instanceKey)
-  }
-
-  /** Remove the hub's escrow key, unless it is the hub's only admin reader. */
-  async clearHubEscrowKey(hubId: string): Promise<void> {
-    return clearHubEscrowKey(this.db, hubId)
-  }
-
   /**
    * Every key an admin envelope may be addressed to for a record of `hubId`:
-   * the hub's `admin` reader set (its admins' devices and its escrow key, see
+   * the hub's `admin` reader set (its admins' devices, see
    * {@link readersFor}), plus `transitionalInstanceKey`.
    *
    * `transitionalInstanceKey` is the instance-wide `ADMIN_DECRYPTION_PUBKEY`.

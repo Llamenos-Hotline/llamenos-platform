@@ -172,16 +172,3 @@ export const hubReadersResponseSchema = z.object({
 
 export type HubReadersResponse = z.infer<typeof hubReadersResponseSchema>
 
-/**
- * The hub's optional escrow (recovery) key: an X25519 public key whose secret
- * the hub's admins hold offline. A member of every purpose's reader set (A7).
- * Absent when the hub has none.
- */
-export const hubEscrowKeyResponseSchema = z.object({
-  escrowPubkey: pubkeySchema.optional(),
-})
-
-/** `PUT /api/hubs/:hubId/escrow-key` body: install or rotate the escrow key. */
-export const setHubEscrowKeyBodySchema = z.object({
-  escrowPubkey: pubkeySchema,
-})

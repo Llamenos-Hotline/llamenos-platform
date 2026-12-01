@@ -4932,5 +4932,20 @@
       "not-a-simulated-call": "Das ist kein simulierter Anruf.",
       "unknown-hub": "Dieser Hub existiert nicht."
     }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Ein Schlüssel für diesen Hub wurde abgelehnt ({{count}})",
+      "grantRefusedBody": "Dieses Gerät hat einen erhaltenen Schlüssel nicht angenommen, weil er eine Prüfung nicht bestanden hat ({{codes}}). Ein Admin sollte das prüfen: Der Server hat womöglich einen Schlüssel angeboten, den die Hub-Aufzeichnung nicht signiert."
+    },
+    "waiting": {
+      "title": "Warten, bis ein Admin die Einrichtung abschließt",
+      "body": "Das Gerät eines Admins hat diesem Gerät die Schlüssel für diesen Hub noch nicht gegeben. Bis dahin kannst du nicht lesen, was hier verschlüsselt ist."
+    },
+    "admin": {
+      "unreachable": "Mitglieder, die warten, bis ein Admin die Einrichtung abschließt: {{count}}. Sie müssen sich auf einem Gerät anmelden, das die aktuelle Verschlüsselung unterstützt.",
+      "rotationPending": "Schlüsselrotation ausstehend für {{count}} Gruppe(n): Wer gegangen ist, kann sie noch lesen, bis das Gerät eines Admins die Schlüssel rotiert.",
+      "rewrapPending": "Neu-Verpackung ausstehend für {{count}} Eintrag/Einträge: Sie wechseln beim nächsten Lauf auf dem Gerät eines Admins zu den aktuellen Schlüsseln."
+    }
   }
 }
