@@ -374,8 +374,9 @@ When('the {string} user sends {string} to {string} with valid invite body', asyn
     name: uniqueName('PM Invite'),
     phone: uniquePhone(),
     roleIds: ['role-volunteer'],
-    // The inviting admin's verified chain head (#3133).
-    ...(await inviteFieldsViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer'])),
+    // The invite is signed by the user who makes it (#3133, #3142): the role is
+    // one the hub's chain already defines for its members, so nothing is defined here.
+    ...(await inviteFieldsViaChain(request, workerHub, user.deviceKey, ['role-volunteer'], { define: false })),
   }, user.deviceKey)
 })
 
