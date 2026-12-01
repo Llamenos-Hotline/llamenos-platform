@@ -30,8 +30,9 @@ import {
   classifyWorktreeChanges, parsePorcelainPaths, findWedgedWorktrees, resolveWedgeForDispatch,
   salvageInventory, salvagedFleetBranch, describeRunFailure, SALVAGE_PUSH_TIMEOUT_MS,
   retireObsoleteSalvage, isSalvageBranchObsolete, salvageItemId,
-  isWorkerProcess, checkLiveWorker, teardownRefusal, listProcesses, salvageCommitMessage, SALVAGE_TRUST_TRAILER,
+  checkLiveWorker, teardownRefusal, salvageCommitMessage, SALVAGE_TRUST_TRAILER,
 } from '../../orchestrator/src/worktree.js'
+import { findOrphans, isWorkerProcess, liveWorktrees, readProcesses, type ProcFacts } from '../../orchestrator/src/leftovers.js'
 import { HUMAN_ACT_HEADER } from '../../orchestrator/src/hold-labels.js'
 
 const mockExecFile = execFile as unknown as ReturnType<typeof vi.fn>
@@ -769,8 +770,9 @@ describe('settle', () => {
 // written a terminal status mid-run; the tick read that as "done" and settle()
 // tore the tree down under it. A live worker's worktree must be unsalvageable.
 describe('a running worker is never torn down (#3250)', () => {
-  const ps = (pid: number, ...args: string[]) => ({ pid, args })
-  const liveList = (name: string) => () => [
+  const ps = (pid: number, ...args: string[]): ProcFacts =>
+    ({ pid, ppid: 1, sid: pid, startTicks: 100, state: 'S', cwd: undefined, cmdline: args.join(' ') })
+  const liveList = (name: string) => (): ProcFacts[] => [
     ps(10, 'bash', '/tmp/launch-x.sh'),
     ps(11, 'setsid', 'timeout', '3600s', 'claude', '--print', '--model', 'opus', '--name', name),
     ps(12, 'claude', '--print', '--model', 'opus', '--name', name),
@@ -797,23 +799,45 @@ describe('a running worker is never torn down (#3250)', () => {
 
   describe('checkLiveWorker', () => {
     it('reports every pid of the worker, wrapper included', () => {
-      expect(checkLiveWorker('fleet-backend-3229', { list: liveList('fleet-backend-3229'), selfPid: 1 }))
+      expect(checkLiveWorker({ name: 'fleet-backend-3229' }, { read: liveList('fleet-backend-3229'), selfPid: 1 }))
         .toEqual({ state: 'live', pids: [11, 12] })
     })
 
     it('reports none when no process carries the name', () => {
-      expect(checkLiveWorker('fleet-backend-3229', { list: liveList('fleet-ios-1'), selfPid: 1 })).toEqual({ state: 'none' })
+      expect(checkLiveWorker({ name: 'fleet-backend-3229' }, { read: liveList('fleet-ios-1'), selfPid: 1 })).toEqual({ state: 'none' })
     })
 
     it('never counts the orchestrator itself', () => {
-      expect(checkLiveWorker('fleet-backend-3229', { list: liveList('fleet-backend-3229'), selfPid: 11 }))
+      expect(checkLiveWorker({ name: 'fleet-backend-3229' }, { read: liveList('fleet-backend-3229'), selfPid: 11 }))
         .toEqual({ state: 'live', pids: [12] })
     })
 
+    it('finds a worker by the worktree it runs in, whatever name it was launched under', () => {
+      // A worker dispatched by hand on the fleet's branch: the fleet asks about
+      // `fleet-backend-3229`, the worker is `--name k3229x`, in that worktree.
+      const procs = (): ProcFacts[] => [{ ...ps(21, 'claude', '--print', '--name', 'k3229x'), cwd: '/work/wt-3229/apps/worker' }]
+      expect(checkLiveWorker({ name: 'fleet-backend-3229', worktree: '/work/wt-3229' }, { read: procs, selfPid: 1 }))
+        .toEqual({ state: 'live', pids: [21] })
+      expect(checkLiveWorker({ name: 'fleet-backend-3229', worktree: '/work/wt-3229-other' }, { read: procs, selfPid: 1 }))
+        .toEqual({ state: 'none' })
+    })
+
+    it('a process in the worktree that is not a worker (a leftover dev server) does not hold the teardown', () => {
+      const procs = (): ProcFacts[] => [{ ...ps(22, 'bun', '--watch', 'src/server/index.ts'), cwd: '/work/wt-3229' }]
+      expect(checkLiveWorker({ name: 'fleet-backend-3229', worktree: '/work/wt-3229' }, { read: procs, selfPid: 1 }))
+        .toEqual({ state: 'none' })
+    })
+
+    it('a zombie worker is not running', () => {
+      const procs = (): ProcFacts[] => [{ ...ps(23, 'claude', '--name', 'fleet-backend-3229'), cwd: '/work/wt-3229', state: 'Z' }]
+      expect(checkLiveWorker({ name: 'fleet-backend-3229', worktree: '/work/wt-3229' }, { read: procs, selfPid: 1 }))
+        .toEqual({ state: 'none' })
+    })
+
     it('says UNKNOWN — never none — when the process table cannot be read', () => {
-      const r = checkLiveWorker('fleet-backend-3229', { list: () => { throw new Error('EACCES: /proc') } })
+      const r = checkLiveWorker({ name: 'fleet-backend-3229' }, { read: () => { throw new Error('EACCES: /proc') } })
       expect(r.state).toBe('unknown')
-      expect(teardownRefusal('fleet-backend-3229', { list: () => { throw new Error('EACCES: /proc') } })).toMatch(/cannot tell/)
+      expect(teardownRefusal({ name: 'fleet-backend-3229' }, { read: () => { throw new Error('EACCES: /proc') } })).toMatch(/cannot tell/)
     })
   })
 
@@ -831,13 +855,13 @@ describe('a running worker is never torn down (#3250)', () => {
       const name = `fleet-test-${process.pid}-${Date.now()}`
       const c = spawnWorker(name)
       expect(c.pid).toBeDefined()
-      expect(listProcesses().some((p) => p.pid === c.pid)).toBe(true)
-      expect(checkLiveWorker(name)).toEqual({ state: 'live', pids: [c.pid] })
+      expect(readProcesses().some((p) => p.pid === c.pid)).toBe(true)
+      expect(checkLiveWorker({ name })).toEqual({ state: 'live', pids: [c.pid] })
 
       const exited = new Promise((r) => c.once('exit', r))
       c.kill('SIGKILL')
       await exited
-      expect(checkLiveWorker(name)).toEqual({ state: 'none' })
+      expect(checkLiveWorker({ name })).toEqual({ state: 'none' })
     })
 
     it('resolveWedgeForDispatch refuses to clear a wedge whose worker is running', async () => {
@@ -864,7 +888,7 @@ describe('a running worker is never torn down (#3250)', () => {
       await settle(
         { name: 'fleet-backend-3229', itemId: '3229', outcome: 'UNVERIFIED' as never, worktree: f.worktree, branch: f.branch },
         log,
-        { liveWorker: { list: liveList('fleet-backend-3229'), selfPid: 1 } },
+        { liveWorker: { read: liveList('fleet-backend-3229'), selfPid: 1 } },
       )
 
       expect(existsSync(f.worktree)).toBe(true)
@@ -876,6 +900,25 @@ describe('a running worker is never torn down (#3250)', () => {
       expect(log).toHaveBeenCalledWith(expect.stringMatching(/NOT tearing down.*still running \(pid 11, 12\)/))
     })
 
+    it('leaves the worktree alone when a worker under ANOTHER name is running in it', async () => {
+      const f = makeFixture()
+      writeFileSync(join(f.worktree, 'file.txt'), 'a hand-dispatched worker is mid-edit\n')
+      const log = vi.fn()
+      const procs = (): ProcFacts[] => [{ ...ps(31, 'claude', '--print', '--name', 'k3229x'), cwd: f.worktree }]
+
+      await settle(
+        { name: 'fleet-backend-3229', itemId: '3229', outcome: 'FAILED', worktree: f.worktree, branch: f.branch },
+        log,
+        { liveWorker: { read: procs, selfPid: 1 } },
+      )
+
+      expect(existsSync(f.worktree)).toBe(true)
+      expect(execSync('git status --porcelain', { cwd: f.worktree }).toString()).toContain('file.txt')
+      expect(execSync('git branch --list "salvage/*"', { cwd: f.mainRepo }).toString().trim()).toBe('')
+      expect(mockExecFile).not.toHaveBeenCalled()
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/NOT tearing down.*still running \(pid 31\)/))
+    })
+
     it('leaves the worktree alone when it cannot tell whether the worker is running', async () => {
       const f = makeFixture()
       writeFileSync(join(f.worktree, 'file.txt'), 'edited\n')
@@ -884,7 +927,7 @@ describe('a running worker is never torn down (#3250)', () => {
       await settle(
         { name: 'fleet-backend-3229', itemId: '3229', outcome: 'FAILED', worktree: f.worktree, branch: f.branch },
         log,
-        { liveWorker: { list: () => { throw new Error('EACCES') }, selfPid: 1 } },
+        { liveWorker: { read: () => { throw new Error('EACCES') }, selfPid: 1 } },
       )
 
       expect(existsSync(f.worktree)).toBe(true)
@@ -897,7 +940,7 @@ describe('a running worker is never torn down (#3250)', () => {
       await settle(
         { name: 'fleet-backend-3229', itemId: '3229', outcome: 'SUCCESS', worktree: f.worktree, branch: f.branch, humanAct: 'review PR 3248' },
         () => {},
-        { liveWorker: { list: liveList('fleet-backend-3229'), selfPid: 1 } },
+        { liveWorker: { read: liveList('fleet-backend-3229'), selfPid: 1 } },
       )
       expect(existsSync(f.worktree)).toBe(true)
       const ghCalls = mockExecFile.mock.calls.filter((c) => c[0] === 'gh').map((c) => c[1] as string[])
@@ -915,13 +958,42 @@ describe('a running worker is never torn down (#3250)', () => {
       await settle(
         { name: 'fleet-backend-3229', itemId: '3229', outcome: 'TIMEOUT', worktree: f.worktree, branch: f.branch },
         log,
-        { liveWorker: { list: liveList('fleet-ios-1'), selfPid: 1 } },
+        { liveWorker: { read: liveList('fleet-ios-1'), selfPid: 1 } },
       )
 
       expect(existsSync(f.worktree)).toBe(false)
       expect(execSync('git ls-remote --heads origin "salvage/*"', { cwd: f.mainRepo }).toString()).toContain('salvage/work-1-')
       expect(log).toHaveBeenCalledWith(expect.stringContaining('salvaged uncommitted work'))
     })
+  })
+
+  // The leftovers sweep (#3256) and this guard both decide whether a worktree
+  // may be touched. They must give ONE answer to "is a worker running in it":
+  // the guard refuses exactly when the sweep treats the worktree as live and
+  // leaves its leaderless processes alone, in every case below.
+  describe('the teardown guard and the leftovers sweep agree on "is this worktree live"', () => {
+    const W = '/work/llamenos-fleet-backend-3229'
+    // A leaderless process in W: what a worker's `bun run dev:server &` looks
+    // like once the shell call that started it has returned (its own session).
+    const server: ProcFacts = { pid: 50, ppid: 1, sid: 49, startTicks: 300, state: 'S', cwd: W, cmdline: 'bun --watch src/server/index.ts' }
+    const worker = (over: Partial<ProcFacts> = {}): ProcFacts =>
+      ({ pid: 60, ppid: 1, sid: 60, startTicks: 100, state: 'S', cwd: W, cmdline: 'claude --print --name k3229x', ...over })
+    const cases: Array<[string, ProcFacts[], boolean]> = [
+      ['a worker runs in it', [worker(), server], true],
+      ['a worker under the fleet name runs in a subdirectory', [worker({ cwd: `${W}/apps/worker`, cmdline: 'timeout 3600s claude --name fleet-backend-3229' }), server], true],
+      ['only a leftover server is left', [server], false],
+      ['the worker is a zombie', [worker({ state: 'Z' }), server], false],
+      ['the worker runs in a sibling whose name shares a prefix', [worker({ cwd: `${W}0` }), server], false],
+      ['only the tmux server sits in it', [{ pid: 70, ppid: 1, sid: 70, startTicks: 1, state: 'S', cwd: W, cmdline: 'tmux: server' }, server], false],
+    ]
+    for (const [label, procs, live] of cases) {
+      it(`${label} → ${live ? 'live: guard refuses, sweep reaps nothing' : 'not live: guard allows, sweep reaps the leftover'}`, () => {
+        const refusal = teardownRefusal({ worktree: W }, { read: () => procs, selfPid: 1 })
+        expect(refusal !== undefined).toBe(live)
+        expect(liveWorktrees(procs, [W], 1).has(W)).toBe(live)
+        expect(findOrphans(procs, [W], new Set(), 1).map((o) => o.proc.pid)).toEqual(live ? [] : [50])
+      })
+    }
   })
 
   describe('a salvage branch says what it cannot know', () => {

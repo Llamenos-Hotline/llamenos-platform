@@ -28,9 +28,11 @@ const execFileAsync = promisify(execFile)
  *
  * Teardown at settle uses (1): the worker is finished, so everything in its
  * worktree goes. The sweep uses (1) AND (2): a process in a fleet worktree whose
- * session leader no longer exists is an orphan — a live worker's processes have a
- * live leader and are never touched. The sweep is the safety net for a pass that
- * never reached `settle()`.
+ * session leader no longer exists is an orphan — unless a worker is still running
+ * in that worktree (`liveWorkerPids`, the same answer settle() refuses on, #3250):
+ * a live worker's tool calls run in sessions of their own, so its background dev
+ * server can be leaderless while it is very much in use. The sweep is the safety
+ * net for a pass that never reached `settle()`.
  *
  * Compose stacks are proven the same way scripts/worktree-db.ts proves a database
  * abandoned: from provenance Docker recorded at `up` time (the compose project's
@@ -123,15 +125,16 @@ export function parseStat(stat: string): { state: string; ppid: number; sid: num
   return { state: f[0] ?? '?', ppid, sid, startTicks }
 }
 
+/**
+ * Every process in the table. THROWS when the table itself cannot be listed:
+ * an empty answer would read as "nothing is running", and every caller acts on
+ * that — settle() would tear down a live worker's worktree, the sweep would take
+ * every fleet worktree for unoccupied. "Cannot tell" has to stay distinguishable
+ * from "no", so each caller decides what not knowing means for it.
+ */
 export function readProcesses(procRoot = '/proc'): ProcFacts[] {
   const out: ProcFacts[] = []
-  let names: string[]
-  try {
-    names = readdirSync(procRoot)
-  } catch {
-    return out
-  }
-  for (const name of names) {
+  for (const name of readdirSync(procRoot)) {
     if (!/^\d+$/.test(name)) continue
     const pid = Number(name)
     try {
@@ -217,6 +220,89 @@ export function processesOfWorktree(
   return procs.filter((p) => all.has(p.pid) && !protectedPids.has(p.pid) && !isInfrastructure(p))
 }
 
+// ── Worker liveness ──────────────────────────────────────────────────────────
+//
+// ONE answer to "is a worker running in this worktree", shared by every path
+// that may touch one: settle() and the wedge path in worktree.ts (refuse to tear
+// a live worktree down, #3250) and the sweep below (never reap inside a live
+// worktree). Two answers would let one path destroy what the other protects.
+//
+// Why a session leader is NOT that answer: a worker's own tool calls run in
+// sessions of their own (the agent runtime starts each shell with setsid), so
+// `bun run dev:server &` from a RUNNING worker outlives the shell call that
+// started it and has no session leader minutes later — while the worker it
+// serves is alive and about to run tests against it. Leaderless means orphaned
+// only once no worker is left in the worktree.
+
+/** Flags the launcher (`dispatch-one.sh`) names a worker with: claude, copilot and glm take `--name`, opencode `--title`. */
+const WORKER_NAME_FLAGS: readonly string[] = ['--name', '--title']
+
+/** The worker names `args` carries (`--name X`, `--name=X`, `--title X`, `--title=X`). */
+export function workerNamesOf(args: readonly string[]): string[] {
+  const names: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string
+    const next = args[i + 1]
+    if (WORKER_NAME_FLAGS.includes(a) && next !== undefined && next !== '') names.push(next)
+    for (const flag of WORKER_NAME_FLAGS) {
+      if (a.startsWith(`${flag}=`) && a.length > flag.length + 1) names.push(a.slice(flag.length + 1))
+    }
+  }
+  return names
+}
+
+/**
+ * Whether `args` is a worker launched under the session name `name`. The
+ * launcher starts every worker as `setsid timeout <n>s <runtime> … --name <name>`
+ * (or `--title <name>`), so the name is on the argv of the worker AND of its
+ * `timeout` wrapper. Exact value only: `fleet-backend-3229` never matches
+ * `fleet-backend-32290`.
+ */
+export function isWorkerProcess(args: readonly string[], name: string): boolean {
+  return workerNamesOf(args).includes(name)
+}
+
+/** argv from the space-joined cmdline. Worker names never contain spaces. */
+function argvOf(p: ProcFacts): string[] {
+  return p.cmdline.split(' ').filter((a) => a.length > 0)
+}
+
+/** What a liveness question is about: a worker's name, the worktree it runs in, or both. */
+export interface WorkerTarget {
+  name?: string
+  worktree?: string
+}
+
+/**
+ * Pids of every running worker that owns `target`: a process carrying a worker
+ * name that is either `target.name` (wherever it runs) or ANY worker name with
+ * its working directory inside `target.worktree`. The second form is what the
+ * sweep can ask (it knows worktrees, not names), and it also catches a worker
+ * dispatched by hand under a name the fleet did not choose. A zombie is not
+ * running; `selfPid` (the orchestrator) is never counted.
+ */
+export function liveWorkerPids(procs: readonly ProcFacts[], target: WorkerTarget, selfPid = process.pid): number[] {
+  const root = target.worktree !== undefined ? realOrSelf(target.worktree) : undefined
+  const pids: number[] = []
+  for (const p of procs) {
+    if (p.pid === selfPid || p.state === 'Z' || p.state === 'X') continue
+    const names = workerNamesOf(argvOf(p))
+    if (names.length === 0) continue
+    const byName = target.name !== undefined && names.includes(target.name)
+    const byWorktree =
+      root !== undefined &&
+      p.cwd !== undefined &&
+      (isInside(p.cwd, root) || isInside(p.cwd, target.worktree as string))
+    if (byName || byWorktree) pids.push(p.pid)
+  }
+  return pids
+}
+
+/** The worktrees (of `roots`) a worker is running in — `liveWorkerPids` per worktree, nothing else. */
+export function liveWorktrees(procs: readonly ProcFacts[], roots: readonly string[], selfPid = process.pid): Set<string> {
+  return new Set(roots.filter((r) => liveWorkerPids(procs, { worktree: r }, selfPid).length > 0))
+}
+
 /**
  * Whether the session `p` belongs to still has its leader. The leader is the
  * process whose pid is the session id. A pid that was reused by something that
@@ -237,23 +323,28 @@ export interface Orphan {
 }
 
 /**
- * Processes in a fleet worktree whose session has no leader. A worker that is
- * alive has one (the launcher's `setsid`), so none of its processes can match; a
- * human's shell in a worktree has one too. Nothing outside a fleet worktree is
- * ever considered, and neither is the caller or its ancestry.
+ * Processes in a fleet worktree that no worker is running in, whose session has
+ * no leader. Both conditions: a live worker's own background processes can be
+ * leaderless (see "Worker liveness"), so a worktree with a worker in it is never
+ * swept, whatever its sessions look like; and a process whose session still has
+ * a leader (a human's shell, a self-daemonised server) is not proven abandoned.
+ * Nothing outside a fleet worktree is ever considered, and neither is the caller
+ * or its ancestry.
  */
 export function findOrphans(
   procs: readonly ProcFacts[],
   fleetWorktrees: readonly string[],
   protectedPids: ReadonlySet<number>,
+  selfPid = process.pid,
 ): Orphan[] {
   const byPid = new Map(procs.map((p) => [p.pid, p]))
   const roots = fleetWorktrees.map(realOrSelf)
+  const live = liveWorktrees(procs, roots, selfPid)
   const found: Orphan[] = []
   for (const p of procs) {
     if (protectedPids.has(p.pid) || isInfrastructure(p) || p.cwd === undefined || p.state === 'Z') continue
     const worktree = roots.find((r) => isInside(p.cwd as string, r))
-    if (worktree === undefined) continue
+    if (worktree === undefined || live.has(worktree)) continue
     if (!sessionHasLeader(p, byPid)) found.push({ proc: p, worktree })
   }
   return found
@@ -501,6 +592,8 @@ export interface SweepOptions {
   now?: Date
   terminator?: Terminator
   docker?: boolean
+  /** Where the process table is read from (tests point it somewhere unreadable). */
+  procRoot?: string
 }
 
 /** Stacks younger than this are left alone even when nobody is in the worktree. */
@@ -516,7 +609,16 @@ export async function sweepLeftovers(repoRoot: string, opts: SweepOptions = {}):
   const say = opts.dryRun === true ? 'would reap' : 'reaped'
   const fleet = (await gitWorktrees(repoRoot)).filter(isFleetWorktree)
   const roots = fleet.map((w) => realOrSelf(w.path))
-  const procs = readProcesses()
+  let procs: ProcFacts[]
+  try {
+    procs = readProcesses(opts.procRoot)
+  } catch (e) {
+    // Not knowing who is in a worktree is not "nobody": without the table no
+    // orphan can be told from a live worker's process and no worktree can be
+    // shown to be empty, so neither processes nor stacks are touched this pass.
+    notes.push(`process table unreadable (${e instanceof Error ? e.message : String(e)}) — swept nothing`)
+    return notes
+  }
   const protectedPids = selfAndAncestors(procs)
   const orphans = findOrphans(procs, roots, protectedPids)
 

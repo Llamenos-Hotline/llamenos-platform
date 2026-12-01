@@ -9,6 +9,8 @@ import {
   groupStacks,
   isFleetWorktree,
   isInfrastructure,
+  isWorkerProcess,
+  liveWorktrees,
   occupiedWorktrees,
   parseStat,
   parseWorktreeList,
@@ -98,10 +100,31 @@ describe('findOrphans', () => {
     expect(isInfrastructure(tmux)).toBe(true)
     expect(findOrphans([tmux], [WT], new Set())).toEqual([])
   })
+  // #3250 composed with #3256: a running worker's tool calls get sessions of
+  // their own, so its background server is leaderless while it is in use.
+  it('never flags a leaderless process while a worker is running in the same worktree', () => {
+    const worker = proc({ pid: 50, cwd: WT, cmdline: 'timeout 3600s claude --print --name k3256x' })
+    expect(findOrphans([worker, orphan], [WT], new Set())).toEqual([])
+    expect(liveWorktrees([worker, orphan], [WT])).toEqual(new Set([WT]))
+  })
+  it('a worker in ANOTHER worktree, or a zombie worker, does not protect this one', () => {
+    const elsewhereWorker = proc({ pid: 51, cwd: PRIMARY, cmdline: 'claude --name k1' })
+    const zombieWorker = proc({ pid: 52, cwd: WT, state: 'Z', cmdline: 'claude --name k2' })
+    expect(findOrphans([elsewhereWorker, zombieWorker, orphan], [WT], new Set()).map((o) => o.proc.pid)).toEqual([21])
+  })
   it('reports a worktree occupied while a non-orphan stays in it', () => {
     const procs = [live, orphan]
     expect(occupiedWorktrees(procs, [WT], new Set([21]))).toEqual(new Set([WT]))
     expect(occupiedWorktrees([orphan], [WT], new Set([21]))).toEqual(new Set())
+  })
+})
+
+describe('isWorkerProcess', () => {
+  it('matches --name / --title in both spellings, by exact value only', () => {
+    expect(isWorkerProcess(['claude', '--name', 'k1'], 'k1')).toBe(true)
+    expect(isWorkerProcess(['opencode', 'run', '--title=k1'], 'k1')).toBe(true)
+    expect(isWorkerProcess(['claude', '--name', 'k10'], 'k1')).toBe(false)
+    expect(isWorkerProcess(['claude', '--name='], '')).toBe(false)
   })
 })
 
@@ -253,6 +276,56 @@ describe('sweepLeftovers against real processes', () => {
     await waitFor(() => !isAlive(mine.watcher))
     expect(isAlive(theirs.watcher)).toBe(true)
   }, 30_000)
+
+  it('spares a RUNNING worker\'s leaderless background server, then reaps it once the worker is gone', async () => {
+    // The shape a live agent leaves: the worker process (named, in the
+    // worktree) and a server started by a shell call that has since returned,
+    // so the server's own session has no leader.
+    const dir = fleetDir()
+    const worker = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)', '--', '--print', '--name', `k-sweep-${process.pid}`], {
+      cwd: dir, stdio: 'ignore', detached: true,
+    })
+    spawned.push(worker)
+    const call = spawn('bash', ['-c', 'sleep 600 & echo $!'], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'], detached: true })
+    const server = await new Promise<number>((resolve) => call.stdout?.once('data', (b: Buffer) => resolve(Number(b.toString().trim()))))
+    await waitFor(() => !isAlive(call.pid as number) || readProcesses().find((p) => p.pid === call.pid)?.state === 'Z')
+    await waitFor(() => readProcesses().some((p) => p.pid === worker.pid && p.cmdline.includes('--name')))
+    const procs = (): ProcFacts[] => readProcesses()
+    const own = (): Set<number> => selfAndAncestors(procs())
+
+    try {
+      const leader = procs().find((p) => p.pid === server)
+      expect(leader !== undefined && !sessionHasLeader(leader, new Map(procs().map((p) => [p.pid, p])))).toBe(true)
+      expect(findOrphans(procs(), [dir], own())).toEqual([])
+
+      process.kill(worker.pid as number, 'SIGKILL')
+      await waitFor(() => !isAlive(worker.pid as number) || procs().find((p) => p.pid === worker.pid)?.state === 'Z')
+      expect(findOrphans(procs(), [dir], own()).map((o) => o.proc.pid)).toContain(server)
+    } finally {
+      try {
+        process.kill(server, 'SIGKILL')
+      } catch {
+        /* gone */
+      }
+    }
+  }, 30_000)
+
+  it('sweepLeftovers touches nothing when the process table cannot be read', async () => {
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), 'leftovers-noproc-')))
+    scratch.push(parent)
+    const repo = join(parent, 'repo')
+    mkdirSync(repo)
+    const git = (...a: string[]): void => {
+      const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8' })
+      expect(r.status, r.stderr).toBe(0)
+    }
+    git('init', '-q', '-b', 'main')
+    git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init')
+    // docker left ON: an unreadable table must stop the stack pass too, not only the process pass.
+    const notes = await sweepLeftovers(repo, { procRoot: join(parent, 'no-such-proc') })
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toMatch(/process table unreadable .* swept nothing/)
+  })
 
   it('sweepLeftovers --dry-run reports an orphan and kills nothing', async () => {
     // A real git worktree on a fleet/ branch, so the sweep's own discovery is exercised.
