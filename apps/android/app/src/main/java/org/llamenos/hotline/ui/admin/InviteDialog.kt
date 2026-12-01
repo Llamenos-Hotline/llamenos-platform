@@ -119,6 +119,8 @@ fun InvitesTab(
                 .fillMaxSize()
                 .padding(paddingValues),
         ) {
+            // Members the admin job will not sign in on its own (#3142).
+            PendingMembersSection()
             when {
                 uiState.isLoadingInvites -> {
                     Box(
