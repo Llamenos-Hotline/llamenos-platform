@@ -8,7 +8,7 @@ import { launchWorker } from '../../orchestrator/src/engines.js'
 import { DISPATCH_SCRIPT } from '../../orchestrator/src/paths.js'
 import {
   ISOLATE_SCRIPT, classifyTmuxOwner, dispatchGuard, isolatedLaunch, ownershipWarning,
-  probeTmuxOwnership, readCgroup, type OwnershipFacts, type TmuxOwnership,
+  probeTmuxOwnership, readCgroup, tmuxSessionAlive, type OwnershipFacts, type TmuxOwnership,
 } from '../../orchestrator/src/tmux-isolation.js'
 
 /**
@@ -240,6 +240,32 @@ describe.skipIf(!systemdUserAvailable)('a dispatch cannot place the tmux server 
   it('no server on a socket nobody started is "no-server", not an error', () => {
     const dir = tmp('iso-none-')
     expect(probeTmuxOwnership({ socket: join(dir, 'sock') }).serverRunning).toBe(false)
+  })
+})
+
+// ── tmuxSessionAlive: the quiescence probe dispatch() waits on (#3252) ─────
+
+const tmuxAvailable = ((): boolean => {
+  try { execFileSync('tmux', ['-V'], { stdio: 'ignore', timeout: 10_000 }); return true } catch { return false }
+})()
+
+describe.skipIf(!tmuxAvailable)('tmuxSessionAlive (scratch socket, $TMUX scrubbed — see the file header)', () => {
+  it('true for a live session, false for a missing one, false again once the server is gone', () => {
+    const dir = tmp('alive-')
+    const socket = join(dir, 'sock')
+    // No server on the socket at all: the probe says dead (false), never
+    // errors — a dispatch after the launcher footer ran sees exactly this.
+    expect(tmuxSessionAlive('w1', { socket })).toBe(false)
+    spawnSync('tmux', ['-S', socket, 'new-session', '-d', '-s', 'w1', 'sleep 120'], { env: scrubbedEnv(), stdio: 'ignore' })
+    try {
+      expect(tmuxSessionAlive('w1', { socket })).toBe(true)
+      // A different name on the SAME server is dead: name matching is exact,
+      // so a look-alike session never reads as the worker still running.
+      expect(tmuxSessionAlive('w2', { socket })).toBe(false)
+    } finally {
+      spawnSync('tmux', ['-S', socket, 'kill-server'], { env: scrubbedEnv(), stdio: 'ignore' })
+    }
+    expect(tmuxSessionAlive('w1', { socket })).toBe(false)
   })
 })
 

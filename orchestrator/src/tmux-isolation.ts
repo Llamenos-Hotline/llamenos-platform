@@ -245,3 +245,37 @@ export function probeTmuxGlobalEnv(name: string, opts: ProbeOptions = {}): TmuxG
     return parseGlobalEnv(name, { stdout: '', stderr, failed: true })
   }
 }
+
+/**
+ * Is a tmux session with exactly this name still alive? `dispatch()` asks
+ * this after the status file reads terminal — the session is the quiescence
+ * ground truth the status file cannot be: it dies only when the worker
+ * process AND the launcher footer have both exited, so a worker re-woken by
+ * an `asyncRewake` Stop hook after writing its terminal status (the observed
+ * security-guidance-plugin case behind the verifier-tamper halt on PR 3259,
+ * issue #3252 case 2) is still visible here, where its status file already
+ * claims it is done.
+ *
+ * Three answers, never silently two: `true` (the session exists), `false`
+ * (it provably does not — the server answers "can't find session", or no
+ * server is running on the socket at all), `undefined` (the probe itself
+ * failed in a way that says nothing about the session). A caller must not
+ * treat `undefined` as death: an unanswerable probe is not quiescence, and
+ * the one thing worse than racing a live worker is stalling a lane for its
+ * full dispatch timeout behind a broken tmux call.
+ */
+export function tmuxSessionAlive(name: string, opts: ProbeOptions = {}): boolean | undefined {
+  const args = [...(opts.socket !== undefined ? ['-S', opts.socket] : []), 'has-session', '-t', name]
+  try {
+    execFileSync('tmux', args, {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000, env: tmuxEnv(opts),
+    })
+    return true
+  } catch (e) {
+    const stderr = (e as { stderr?: Buffer | string }).stderr?.toString() ?? ''
+    if (/can't find session|no server running|error connecting to|No such file or directory/i.test(stderr)) {
+      return false
+    }
+    return undefined
+  }
+}
