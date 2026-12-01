@@ -210,7 +210,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
     cryptoKeys,
     hubChain,
     groupKeys,
-    devFixtures: new DevFixtureService(db, { hubs: settingsDomain.hubs, hubChain, cryptoKeys }),
+    devFixtures: new DevFixtureService(db, { hubs: settingsDomain.hubs, hubChain, cryptoKeys, groupKeys }),
     firehose,
     signalContacts,
     signalIdentity: new SignalIdentityService(db),

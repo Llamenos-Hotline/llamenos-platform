@@ -78,8 +78,24 @@ export const messages = pgTable(
     direction: text('direction').notNull(),
     authorPubkey: text('author_pubkey'),
     externalId: text('external_id'),
+    /**
+     * Format 2 (a messaging thread, #2961 §2.7): the `message` tier's blob,
+     * `hex(u16be(2) ‖ nonce ‖ ct ‖ tag)`, sealed to one thread-key generation.
+     * Format 1 (a report's messages, until reports are ported): the
+     * `message-key` ciphertext opened through `reader_envelopes`.
+     */
     encryptedContent: text('encrypted_content').notNull(),
+    /** Format 1 only: one HPKE envelope per reader. Empty at format 2. */
     readerEnvelopes: jsonb('reader_envelopes')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    /**
+     * Format 2 only: the `message` tier's headers (`rk = 2`, the thread's rid,
+     * the generation as `epoch`). Kept on the row, like a generation's sealed
+     * tier in `thread_key_generations`: a thread header is never re-wrapped, and
+     * it is deleted with its message. Empty at format 1.
+     */
+    headers: jsonb('headers')
       .notNull()
       .default(sql`'[]'::jsonb`),
     hasAttachments: boolean('has_attachments').default(false),
@@ -96,6 +112,12 @@ export const messages = pgTable(
   },
   (table) => [
     cryptoFormatCheck('messages', table.cryptoFormat),
+    // One reader shape per format: a format-2 row carries headers and no
+    // envelopes, a format-1 row the reverse. A row can never be both.
+    check(
+      'messages_reader_shape_matches_format',
+      sql`(${table.cryptoFormat} = 1 AND ${table.headers} = '[]'::jsonb) OR (${table.cryptoFormat} = 2 AND ${table.readerEnvelopes} = '[]'::jsonb AND jsonb_array_length(${table.headers}) >= 1)`,
+    ),
     index('messages_conversation_created_idx').on(
       table.conversationId,
       table.createdAt,

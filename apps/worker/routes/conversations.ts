@@ -5,7 +5,9 @@ import type { AppEnv, EncryptedMessage } from '../types'
 import type { MessagingChannelType } from '@shared/types'
 import { routeOutboundMessage } from '../messaging/delivery-router'
 import { checkPermission, requirePermission } from '../middleware/permission-guard'
-import { listConversationsQuerySchema, sendMessageBodySchema, updateConversationBodySchema, conversationResponseSchema, messageResponseSchema, conversationListResponseSchema, messageListResponseSchema, conversationStatsResponseSchema, volunteerLoadResponseSchema, assigneeEnvelopeGapsResponseSchema, addAssigneeEnvelopesBodySchema, addAssigneeEnvelopesResponseSchema, type ConversationListResponse, type MessageListResponse } from '@protocol/schemas/conversations'
+import { listConversationsQuerySchema, sendMessageBodySchema, updateConversationBodySchema, conversationResponseSchema, messageResponseSchema, conversationListResponseSchema, messageListResponseSchema, conversationStatsResponseSchema, volunteerLoadResponseSchema, type ConversationListResponse, type MessageListResponse } from '@protocol/schemas/conversations'
+import { postThreadGenerationBodySchema, threadGenerationsResponseSchema, type ThreadGenerationsResponse } from '@protocol/schemas/sealed'
+import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import { paginationSchema } from '@protocol/schemas/common'
 import { authErrors, notFoundError } from '../openapi/helpers'
 import { audit } from '../services/audit'
@@ -19,13 +21,10 @@ import { getCircuitBreaker, CircuitOpenError } from '../lib/circuit-breaker'
 import { incCounter } from './metrics'
 import type { Services } from '../services'
 import { createLogger } from '../lib/logger'
-import { encryptMessageForStorage } from '../lib/crypto'
-import { messageReaders } from '../lib/device-recipients'
 import { resourceInPathHub } from '../lib/hub-scope'
-import { assertAdminCanRead } from '../lib/admin-envelopes'
 import { devSurfacesEnabled } from '../lib/dev-surfaces'
 import { ServiceError } from '../services/service-error'
-import { toConversationResponse, toMessageResponse } from '../services/conversations'
+import { toConversationResponse, toMessageResponse, type MessageContent } from '../services/conversations'
 
 const logger = createLogger('routes.conversations')
 
@@ -238,6 +237,79 @@ conversations.get('/:id',
 )
 
 /**
+ * Whether the caller may read a conversation: `conversations:read-all`, its
+ * assignee, or — while it waits — a responder on its channel. The same set the
+ * thread key is sealed to (`threadReadersFor`), so the route never serves a
+ * thread its own keys would not open for the caller.
+ */
+function mayReadConversation(c: Context<AppEnv>, conv: { assignedTo: string | null; status: string; channelType: string }): boolean {
+  const permissions = c.get('permissions')
+  if (checkPermission(permissions, 'conversations:read-all')) return true
+  if (conv.assignedTo === c.get('pubkey')) return true
+  return conv.status === 'waiting' && visibleWaitingChannels(permissions, c.get('user')).includes(conv.channelType)
+}
+
+/**
+ * GET /conversations/:id/thread-keys — every thread-key generation (wire §2.7).
+ * A client adopts each one its groups open, and mints the next when the
+ * current one no longer serves the thread's readers.
+ */
+conversations.get('/:id/thread-keys',
+  describeRoute({
+    tags: ['Conversations'],
+    summary: 'List a conversation\'s thread-key generations',
+    responses: {
+      200: { description: 'Every generation, in order', content: { 'application/json': { schema: resolver(threadGenerationsResponseSchema) } } },
+      ...authErrors,
+      ...notFoundError,
+    },
+  }),
+  async (c) => {
+    const services = c.get('services')
+    const id = c.req.param('id')
+    const conv = await services.conversations.getByIdForHub(id, requireHubId(c))
+    if (!mayReadConversation(c, conv)) return c.json({ error: 'Forbidden' }, 403)
+    return c.json({ generations: await services.conversations.threadGenerations(id) } satisfies ThreadGenerationsResponse)
+  },
+)
+
+/**
+ * POST /conversations/:id/thread-keys — a client-minted generation (rules 3, 4):
+ * the first opening client's generation 2, or the next one after a claim,
+ * a transfer or a rotation of a reader group. 409 if another client won the
+ * race; the loser re-reads and adopts the winner's.
+ */
+conversations.post('/:id/thread-keys',
+  describeRoute({
+    tags: ['Conversations'],
+    summary: 'Publish the next thread-key generation',
+    responses: {
+      201: { description: 'Stored (a 400 names the crate\'s or the reader rule\'s closed refusal code)' },
+      409: { description: 'Another generation won the race (code thread_generation_conflict)' },
+      ...authErrors,
+      ...notFoundError,
+    },
+  }),
+  validator('json', postThreadGenerationBodySchema),
+  async (c) => {
+    const services = c.get('services')
+    const id = c.req.param('id')
+    const conv = await services.conversations.getByIdForHub(id, requireHubId(c))
+    if (!mayReadConversation(c, conv)) return c.json({ error: 'Forbidden' }, 403)
+    const { generation } = c.req.valid('json')
+    await services.conversations.putThreadGeneration(id, c.get('pubkey'), generation)
+    // Open threads re-read their keys now, not on their next refresh. The
+    // event names the thread and generation only — never key material.
+    publishEvent(c.env, KIND_CONVERSATION_ASSIGNED, {
+      type: 'conversation:thread-key',
+      conversationId: id,
+      gen: generation.record.gen,
+    }, conv.hubId)
+    return c.json({ ok: true }, 201)
+  },
+)
+
+/**
  * GET /conversations/:id/messages — paginated messages
  */
 conversations.get('/:id/messages',
@@ -261,14 +333,11 @@ conversations.get('/:id/messages',
   async (c) => {
     const services = c.get('services')
     const id = c.req.param('id')
-    const pubkey = c.get('pubkey')
-    const permissions = c.get('permissions')
-    const canReadAll = checkPermission(permissions, 'conversations:read-all')
     const query = c.req.valid('query')
 
     // Verify access
     const conv = await services.conversations.getByIdForHub(id, requireHubId(c))
-    if (!canReadAll && conv.assignedTo !== pubkey && conv.status !== 'waiting') {
+    if (!mayReadConversation(c, conv)) {
       return c.json({ error: 'Forbidden' }, 403)
     }
 
@@ -288,7 +357,7 @@ conversations.get('/:id/messages',
 
 /**
  * POST /conversations/:id/messages — send outbound message
- * Body: { encryptedContent, readerEnvelopes, plaintextForSending }
+ * Body: { id, sealed, plaintextForSending }
  * On an external channel (SMS/WhatsApp/Signal/RCS) `plaintextForSending` is REQUIRED:
  * it is what the carrier transmits, and the server keeps no plaintext to rebuild it
  * from. It is handed to the messaging adapter and then discarded — never stored or
@@ -344,7 +413,7 @@ conversations.post('/:id/messages',
       logger.warn('outbound message REFUSED: external-channel send carries no plaintextForSending, so no carrier could transmit it', {
         conversationId: id,
         channel: conv.channelType,
-        hadSealedCopy: Boolean(body.encryptedContent),
+        hadSealedCopy: Boolean(body.sealed),
       })
       return c.json({
         error: 'plaintextForSending is required to send on an external channel: the sealed copy is for the hub\'s readers, the carrier transmits the plaintext',
@@ -352,69 +421,27 @@ conversations.post('/:id/messages',
       }, 422)
     }
 
-    // Determine encrypted content + envelopes for storage.
-    // If the client provided pre-encrypted content (web channel E2EE), use it directly.
-    // Otherwise, encrypt server-side before storing — plaintext must NEVER be stored.
-    let encryptedContent: string
-    let readerEnvelopes = body.readerEnvelopes ?? []
-    if (body.encryptedContent) {
-      encryptedContent = body.encryptedContent
-    } else if (plaintextForSending) {
-      // Sealed to the hub's admin readers (`readersFor`, the hub admins'
-      // registered devices and its escrow key) and the author's own devices.
-      // Never the instance-wide `ADMIN_DECRYPTION_PUBKEY`: the platform
-      // operator is not a reader of hub content (D1, #1034).
-      //
-      // #1140 follow-on: `pubkey` is `c.get('pubkey')`, the caller's Ed25519
-      // *identity* key — not an HPKE recipient. Sealing to it produced a
-      // permanently unopenable envelope (#1283). The author's readable copy
-      // comes from the X25519 keys of the devices they registered.
-      const adminReaders = await services.identity.readersFor(conv.hubId, 'admin')
-      const authorRecipients = await services.identity.getHpkeRecipients(pubkey)
-      if (authorRecipients.length === 0) {
-        // Loud, but the message still goes: an author who cannot re-read their
-        // own sent copy is bad; a hotline that refuses to send the reply is
-        // worse. Never silent, and never a substituted key.
-        logger.error('author has no registered X25519 device key; their own copy of this message will not be readable', {
-          conversationId: id,
-        })
-      }
-      const readerPubkeys = messageReaders(adminReaders, authorRecipients)
-
-      // An EMPTY reader list — no hub admin reader AND the author has no
-      // registered device — means the stored copy can have no reader. The
-      // reply still goes to the contact: refusing would drop a crisis reply
-      // entirely, and unlike an inbound message there is nobody to redeliver
-      // it. No plaintext is stored: the record carries no content.
-      if (readerPubkeys.length === 0) {
-        logger.error('no HPKE recipient for outbound message (no hub admin reader, author has no registered device) — sending and storing an unreadable record rather than dropping the reply', {
-          conversationId: id,
-        })
-        encryptedContent = ''
-        readerEnvelopes = []
-      } else {
-        const encrypted = encryptMessageForStorage(plaintextForSending, readerPubkeys)
-        encryptedContent = encrypted.encryptedContent
-        readerEnvelopes = encrypted.readerEnvelopes
-      }
-    } else {
-      encryptedContent = ''
+    // What the hub's readers keep (#2961 §2.7). A client-sealed message is
+    // the `message` tier, sealed to the thread's current generation; the
+    // server checks it reaches exactly the thread's readers. Without one, the
+    // server seals the plaintext it must hand the carrier anyway, to the same
+    // readers, and discards it. Plaintext is never stored.
+    if (conv.channelType === 'web' && !body.sealed) {
+      return c.json({ error: 'A web-channel message is sealed by the client: sealed is required', code: 'sealed_required' }, 400)
     }
-
-    // Web channel requires real E2EE envelope
-    if (conv.channelType === 'web' && (!body.encryptedContent || !body.readerEnvelopes?.length)) {
-      return c.json({ error: 'encryptedContent and readerEnvelopes are required for web channel' }, 400)
+    if (body.sealed && !body.id) {
+      return c.json({ error: 'A client-sealed message names its id: the content AAD binds it', code: 'id_required' }, 400)
     }
-
-    // A client-sealed message is readable by exactly the envelopes it brought.
-    // Server-sealed ones (the branch above) include the hub's admin readers, so
-    // only the client-supplied set can leave the admins out (#2113).
-    if (body.encryptedContent) {
-      await assertAdminCanRead(services, c.env, conv.hubId, body.readerEnvelopes, 'A message', { conversationId: id })
-    }
+    const content: MessageContent = body.sealed
+      ? { format: CRYPTO_FORMAT_V2, sealed: body.sealed }
+      : { format: CRYPTO_FORMAT_V2, plaintext: plaintextForSending ?? '' }
+    const messageId = body.id ?? crypto.randomUUID()
+    // Checked before the carrier sees anything: a reply the hub could not
+    // store readably is refused whole, not sent and then lost. `addMessage`
+    // checks again under the row lock.
+    await services.conversations.checkMessageContent(id, messageId, content)
 
     // Build the message with initial pending status
-    const messageId = crypto.randomUUID()
     let status: EncryptedMessage['status'] = 'pending'
     let externalId: string | undefined
     let failureReason: string | undefined
@@ -517,8 +544,7 @@ conversations.post('/:id/messages',
       conversationId: id,
       direction: 'outbound',
       authorPubkey: pubkey,
-      encryptedContent,
-      readerEnvelopes,
+      content,
       externalId,
       status,
       failureReason,
@@ -590,100 +616,6 @@ conversations.patch('/:id',
     }, undefined, conv.hubId)
 
     return c.json(toConversationResponse(updated))
-  },
-)
-
-// --- Assignee re-wrap (#1512) ---
-//
-// Claiming (or reassigning) a conversation cannot make the messages already in
-// it readable by the new assignee: their content keys were wrapped for the
-// readers known at write time and the server holds no key that opens them.
-// A client that CAN open them (an admin holding the admin decryption key)
-// re-wraps each content key for the assignee's devices on its own machine and
-// submits the envelopes here. Admin clients learn a re-wrap is due from the
-// `conversation:assigned` event `POST /:id/claim` and `PATCH /:id` publish.
-// The server never sees a content key or plaintext on this path.
-
-/**
- * GET /conversations/:id/assignee-envelopes — messages the current assignee
- * cannot yet open, and the device keys to wrap them for. Paged: the re-wrapping
- * client posts the envelopes and asks again until `messages` is empty.
- */
-conversations.get('/:id/assignee-envelopes',
-  describeRoute({
-    tags: ['Conversations'],
-    summary: 'List messages missing an envelope for the assignee',
-    responses: {
-      200: {
-        description: 'Assignee envelope gaps',
-        content: { 'application/json': { schema: resolver(assigneeEnvelopeGapsResponseSchema) } },
-      },
-      ...authErrors,
-      ...notFoundError,
-    },
-  }),
-  requirePermission('conversations:read-all'),
-  async (c) => {
-    const services = c.get('services')
-    const id = c.req.param('id')
-    // A conversation of another hub is a 404, the same as a missing one.
-    await services.conversations.getByIdForHub(id, requireHubId(c))
-
-    const gaps = await services.conversations.listAssigneeEnvelopeGaps(id)
-    return c.json(gaps)
-  },
-)
-
-/**
- * POST /conversations/:id/assignee-envelopes — append client-re-wrapped
- * envelopes for the current assignee. Append-only; never replaces a reader.
- */
-conversations.post('/:id/assignee-envelopes',
-  describeRoute({
-    tags: ['Conversations'],
-    summary: 'Add re-wrapped message envelopes for the assignee',
-    responses: {
-      200: {
-        description: 'Envelopes appended',
-        content: { 'application/json': { schema: resolver(addAssigneeEnvelopesResponseSchema) } },
-      },
-      409: { description: 'Conversation has no assignee, or a message has no readers' },
-      ...authErrors,
-      ...notFoundError,
-    },
-  }),
-  // read-all: the caller must be someone who can open the messages at all.
-  // update: adding a reader to a conversation is a write, the same class of
-  // authority as reassigning it.
-  requirePermission('conversations:read-all', 'conversations:update'),
-  validator('json', addAssigneeEnvelopesBodySchema),
-  async (c) => {
-    const services = c.get('services')
-    const id = c.req.param('id')
-    const body = c.req.valid('json')
-    const conv = await services.conversations.getByIdForHub(id, requireHubId(c))
-
-    const { added, assignedTo } = await services.conversations.addAssigneeEnvelopes(id, body.envelopes)
-
-    if (added > 0) {
-      audit(services.audit, 'conversationAssigneeEnvelopesAdded', c.get('pubkey'), {
-        conversationId: id,
-        assignedTo,
-        added,
-      }, undefined, conv.hubId)
-
-      // Tell the assignee's open client its messages changed, so the thread
-      // re-reads them now instead of on its next background refresh. The
-      // event carries ids and a count only — never key material.
-      publishEvent(c.env, KIND_CONVERSATION_ASSIGNED, {
-        type: 'conversation:envelopes-added',
-        conversationId: id,
-        assignedTo,
-        added,
-      }, conv.hubId)
-    }
-
-    return c.json({ added })
   },
 )
 

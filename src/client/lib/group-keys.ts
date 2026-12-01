@@ -19,6 +19,7 @@ import {
   HUB_VALUE_SCHEMA_VERSION,
   MEMBERS_GROUP,
   NOTES_EXPORT_TYPE,
+  RESPONDER_GROUPS,
   SEALED_TIER_NUMBER,
   type NotesExportFile,
   type DocRef,
@@ -221,22 +222,32 @@ function hubDoc(hubId: string, typeRef: string, docId: string): DocRef {
 /** Every reader purpose the hub keeps a group for (`hub-chain-permissions.json` `readerPurposes`). */
 export const READER_PURPOSES: readonly string[] = Object.keys(vocabulary.readerPurposes).sort()
 
+/**
+ * Every purpose group an admin's app keeps in a hub: the reader purposes, then
+ * each channel's responders (`perm:conversations:claim-<channel>`), which a
+ * waiting conversation's thread key is sealed to (#2961 decision 1, §2.7).
+ */
+export const HUB_PURPOSE_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: string }> = [
+  ...READER_PURPOSES.map(subject => ({ kind: 'purpose' as const, subject })),
+  ...RESPONDER_GROUPS,
+]
+
 /** The groups a scheduled rotation is declared for at creation, and its period (#2961 decision 4). */
 export const SCHEDULED_ROTATION = { subjects: ['admin', 'members'], periodDays: 7 } as const
 
 /**
  * The next `group_epoch` link this device should sign in a hub whose chain it
- * has just verified, or `null`: first a missing reader-purpose group
- * (reason `create`), then a group a departed member can still read (reason
+ * has just verified, or `null`: first a missing purpose group — a reader
+ * purpose or a channel's responders (reason `create`), then a group a departed member can still read (reason
  * `removal`, #2961 Model 3), then a group whose declared rotation period has
  * passed (reason `schedule`, decision 4). The crate's keyring builds and signs the link and
  * keeps the fresh secret; the caller appends it ({@link appendKeyringLinks}).
  */
 export async function nextGroupEpochLink(hubId: string, state: HubChainState, signerUserHead: ChainHead): Promise<HubChainLink | null> {
   const signer = user()
-  const missing = READER_PURPOSES.find(subject => !state.groups.some(g => g.kind === 'purpose' && g.subject === subject))
+  const missing = HUB_PURPOSE_GROUPS.find(target => !state.groups.some(g => g.kind === target.kind && g.subject === target.subject))
   if (missing !== undefined) {
-    return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { kind: 'purpose', subject: missing }, reason: 'create' })
+    return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: missing, reason: 'create' })
   }
   const { pending } = await v2Call(signer, 'rotationPending', { hub: hubId })
   notePending(hubId, { rotationPending: pending })

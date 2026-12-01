@@ -268,12 +268,15 @@ describe('sealFor and thread keys (§2.7)', () => {
 
     // The first opener mints generation 2; a racing second generation 2 loses with 409.
     const g2 = vol.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 2, readers })
-    await keys.putGeneration(hubId, vol.pubkey, thread, g2)
+    await db.transaction(tx => keys.putGeneration(tx, hubId, vol.pubkey, thread, g2, readers))
     expect((await keys.currentGeneration(thread))!.gen).toBe(2)
     const racer = admin.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 2, readers })
-    await expect(keys.putGeneration(hubId, admin.pubkey, thread, racer)).rejects.toMatchObject({ status: 409 })
+    await expect(db.transaction(tx => keys.putGeneration(tx, hubId, admin.pubkey, thread, racer, readers))).rejects.toMatchObject({ status: 409 })
     // An unsigned generation after 1 is refused by name.
     const unsigned = { ...g2, record: { ...g2.record, gen: 3, signer: null, signerUser: vol.pubkey, sig: null } }
-    expect(((await keys.putGeneration(hubId, vol.pubkey, thread, unsigned).catch(e => e)) as V2RejectedError).reason).toBe('thread_unsigned_generation')
+    expect(((await db.transaction(tx => keys.putGeneration(tx, hubId, vol.pubkey, thread, unsigned, readers)).catch(e => e)) as V2RejectedError).reason).toBe('thread_unsigned_generation')
+    // A generation sealed to a reader set the thread does not declare is refused by name.
+    const wider = vol.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 3, readers })
+    expect(((await db.transaction(tx => keys.putGeneration(tx, hubId, vol.pubkey, thread, wider, [{ kind: 'purpose', subject: 'admin' }])).catch(e => e)) as V2RejectedError).reason).toBe('reader_not_declared')
   })
 })

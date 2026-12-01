@@ -39,6 +39,7 @@ import { messagingContactHash } from '../lib/messaging-contact-hash'
 import type { Hub } from '@shared/types'
 import type { MessagingChannelType } from '@protocol/schemas/settings'
 import { DEFAULT_HUB_TIMEZONE } from '@protocol/schemas/common'
+import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 
 const HOUR_MS = 3_600_000
 
@@ -141,6 +142,9 @@ export async function seedSampleDataset(
     const roleIds = account.roleIds.includes('role-super-admin') ? ['role-hub-admin'] : account.roleIds
     await services.devFixtures.setMemberBundles(hubId, adminSeed, account.pubkey, roleIds)
   }
+  // The reader groups the admin's and each member's app would create on first
+  // open (#2961): conversations below are threads, sealed to them.
+  await services.devFixtures.ensureReaderGroups(hubId, adminSeed, accounts.map(a => a.seedHex))
   await services.hubSettings.setCaseManagementEnabled({ enabled: true }, hubId)
 
   // ── Shifts: a recurring 7-day schedule ────────────────────────────────────
@@ -325,13 +329,14 @@ export async function seedSampleDataset(
     )
     summary.conversations++
     for (const message of sample.messages) {
-      const sealed = sealForReaders(message.text, [cast.admin, assignee], 'message-key')
+      // Sealed by the server to the thread's readers (the assignee's user
+      // group and `admins`), exactly as it seals an inbound message or the
+      // carrier copy of a reply.
       await services.conversations.addMessage({
         conversationId: conversation.id,
         direction: message.direction,
         authorPubkey: message.direction === 'inbound' ? 'system:inbound' : assignee.pubkey,
-        encryptedContent: sealed.encryptedContent,
-        readerEnvelopes: sealed.envelopes,
+        content: { format: CRYPTO_FORMAT_V2, plaintext: message.text },
         status: message.direction === 'outbound' ? 'delivered' : 'sent',
       })
       summary.messages++

@@ -171,8 +171,13 @@ describe('seedSampleDataset', () => {
         getUserInternal: vi.fn(async (pubkey: string) => (users.has(pubkey) ? { pubkey } : null)),
         ensureSampleAccounts: track('identity.ensureSampleAccounts', undefined),
       },
-      // The hub is founded, and its members signed in, by the admin's seed on the chain (#3139).
-      devFixtures: { foundHub: track('settings.createHub', undefined), setMemberBundles: vi.fn(async () => undefined) },
+      // The hub is founded, and its members signed in, by the admin's seed on the chain (#3139);
+      // its reader groups are created as the apps' group jobs create them (#2961).
+      devFixtures: {
+        foundHub: track('settings.createHub', undefined),
+        setMemberBundles: vi.fn(async () => undefined),
+        ensureReaderGroups: track('devFixtures.ensureReaderGroups', undefined),
+      },
       shifts: { create: vi.fn(async () => ({ id: id() })) },
       calls: { recordHistoricalCall: vi.fn(async () => ({})) },
       records: { createNote: vi.fn(async () => ({ id: id() })) },
@@ -213,6 +218,13 @@ describe('seedSampleDataset', () => {
     expect(summary).toMatchObject({ hubId: SAMPLE_HUB.id, shifts: 3, calls: 12, notes: SAMPLE_CALLS.filter(c => c.note).length, contacts: 8, cases: 2, conversations: 2 })
     expect(stubs.calls.recordHistoricalCall).toHaveBeenCalledTimes(12)
     expect(stubs.conversations.create).toHaveBeenCalledTimes(2) // sms + signal enabled
+    // Conversations are threads: their readers' groups exist before the first is created,
+    // and every message is the server's format-2 seal of its text, never a stored plaintext column.
+    expect(stubs.devFixtures.ensureReaderGroups).toHaveBeenCalledTimes(1)
+    for (const [input] of stubs.conversations.addMessage.mock.calls as unknown as Array<[{ content: { format: number; plaintext: string } }]>) {
+      expect(input.content.format).toBe(2)
+      expect(typeof input.content.plaintext).toBe('string')
+    }
     expect(summary.auditEntries).toBe(stubs.audit.log.mock.calls.length)
   })
 
