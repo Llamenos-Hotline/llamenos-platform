@@ -26,7 +26,7 @@ import {
   userSignalContacts,
 } from '../db/schema'
 import { HubNotFoundError, ServiceError } from './service-error'
-import { adminStateOf, assertHubsKeepAnAdmin, listAdminPubkeys, type HubRoleAssignment } from '../lib/hub-admin'
+import { adminStateOf, assertHubsKeepEffectiveAuthority, listAdminPubkeys, type HubRoleAssignment } from '../lib/hub-admin'
 import { markHubKeyRotationDue } from '../lib/hub-key'
 import { createLogger } from '../lib/logger'
 import { ERASED_ACTOR, type AuditService } from './audit'
@@ -330,7 +330,7 @@ export class ErasureService {
    * retries. The refusal says so, because erasure is a legal obligation and a
    * bare "no" would leave the person with no route to it.
    *
-   * The subject is never counted as their own replacement: `assertHubsKeepAnAdmin`
+   * The subject is never counted as their own replacement: `assertHubsKeepEffectiveAuthority`
    * counts the hub's admins excluding them, and its candidate filter (the one
    * `listAdminPubkeys` uses) already drops anyone with an erasure in flight.
    */
@@ -340,7 +340,7 @@ export class ErasureService {
     const [current] = await tx.select().from(users).where(eq(users.pubkey, userId)).for('update').limit(1)
     if (!current) return
     try {
-      await assertHubsKeepAnAdmin(
+      await assertHubsKeepEffectiveAuthority(
         tx,
         userId,
         adminStateOf(current),

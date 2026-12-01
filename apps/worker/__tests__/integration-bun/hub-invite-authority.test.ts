@@ -156,6 +156,14 @@ describe('a hub admin whose grant lives in hubRoles only', () => {
     expect((res.json.invite as { hubId: string }).hubId).toBe(HUB_A)
   })
 
+  // An authority check that passes over nothing establishes nothing (#3229): an
+  // invite that grants no bundle has no use the chain can verify, so the route
+  // refuses it rather than store an invite whose "every invited bundle" is vacuous.
+  it('refuses an invite that would grant no role: neither the request nor the hub template names one', async () => {
+    const res = await call(ADMIN_A, 'POST', '/api/invites', { name: 'Nobody', phone: '', roleIds: [], hubId: HUB_A, anchor: anchorIn(HUB_A) })
+    expect(res.status).toBe(400)
+  })
+
   it('lists their hub\'s invites and not another hub\'s', async () => {
     const mine = await mintInvite(HUB_A)
     const res = await call(ADMIN_A, 'GET', '/api/invites')

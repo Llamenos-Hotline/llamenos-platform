@@ -59,7 +59,7 @@ import {
   type Role,
 } from '@shared/permissions'
 import { getCircuitBreaker } from '../lib/circuit-breaker'
-import { adminStateOf, assertHubsKeepAnAdmin } from '../lib/hub-admin'
+import { adminStateOf, assertHubsKeepEffectiveAuthority } from '../lib/hub-admin'
 
 const log = createLogger('services.identity')
 
@@ -829,7 +829,7 @@ export class IdentityService {
       ? await this.db.transaction(async (tx) => {
           const [current] = await tx.select().from(users).where(eq(users.pubkey, pubkey)).for('update').limit(1)
           if (!current) throw new ServiceError(404, 'Not found')
-          await assertHubsKeepAnAdmin(
+          await assertHubsKeepEffectiveAuthority(
             tx,
             pubkey,
             adminStateOf(current),
@@ -855,7 +855,7 @@ export class IdentityService {
     await this.db.transaction(async (tx) => {
       const [current] = await tx.select().from(users).where(eq(users.pubkey, pubkey)).for('update').limit(1)
       if (!current) return
-      await assertHubsKeepAnAdmin(tx, pubkey, adminStateOf(current), null, 'delete this user')
+      await assertHubsKeepEffectiveAuthority(tx, pubkey, adminStateOf(current), null, 'delete this user')
       await tx.delete(users).where(eq(users.pubkey, pubkey))
     })
   }
