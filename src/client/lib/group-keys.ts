@@ -238,7 +238,7 @@ export async function grantPendingEpochs(hubId: string): Promise<number> {
   let stored = 0
   // The route takes at most 500 grants a request.
   for (let i = 0; i < grants.length; i += GRANT_BATCH) {
-    stored += (await postGrants(hubId, grants.slice(i, i + GRANT_BATCH))).stored
+    stored += (await postGrants(hubId, { grants: grants.slice(i, i + GRANT_BATCH) })).stored
   }
   return stored
 }
