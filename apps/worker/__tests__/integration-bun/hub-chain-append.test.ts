@@ -366,12 +366,14 @@ describe('hub chain: membership is the chain\'s (#3133)', () => {
   // to open its own records: the cache no longer names an admin (#3229). The
   // chain's own role-manager guard cannot see it — that is the cache's notion.
   it('refuses a role_revoke after which no admin could open the hub\'s records, though a role manager remains (chain_last_admin)', async () => {
-    const managerRole = `role-manager-only-${crypto.randomUUID()}`
-    await db.insert(roles).values({ id: managerRole, slug: managerRole, permissions: ['hubs:manage-members'], isDefault: false, isSystem: false, description: '' })
-    createdRoles.push(managerRole)
     const founder = await makeUser('founder')
     const manager = await makeUser('manager')
     const { id, genesis } = await foundHub(founder)
+    // A custom role exists only inside a hub (#2177); its sealed value is a
+    // placeholder, since this test reads permissions only.
+    const managerRole = `role-manager-only-${crypto.randomUUID()}`
+    await db.insert(roles).values({ id: managerRole, slug: managerRole, hubId: id, permissions: ['hubs:manage-members'], isDefault: false, isSystem: false, description: '', sealedBlob: '00' })
+    createdRoles.push(managerRole)
     const l2 = next(genesis, founder, bundle('role-hub-admin', ADMIN_PERMS))
     const l3 = next(l2, founder, bundle(managerRole, ['hubs:manage-members']))
     const l4 = next(l3, founder, { type: 'role_grant', user: manager.pubkey, bundle: managerRole })

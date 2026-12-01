@@ -315,15 +315,9 @@ describe('the last role manager cannot be removed either (#3230)', () => {
 
   /** A hub with one admin reader who cannot manage roles, and one role manager who is not an admin. */
   async function splitHub(label: string) {
-    const adminRole = nextId('role-split-admin')
-    const managerRole = nextId('role-split-manager')
-    await db.insert(roles).values([
-      { id: adminRole, slug: adminRole, permissions: ['settings:manage', 'notes:read-all'], isDefault: false, isSystem: false, description: '' },
-      { id: managerRole, slug: managerRole, permissions: [MANAGE_ROLES], isDefault: false, isSystem: false, description: '' },
-    ])
-    createdRoles.push(adminRole, managerRole)
     const admin = await makeUser(`${label}-admin`)
-    const hubId = await makeHub(label, admin, [adminRole])
+    const { hubId, roleId: adminRole } = await hubAdminVia(`${label}-split-admin`, admin, ['settings:manage', 'notes:read-all'])
+    const managerRole = await hubOwnedRole(hubId, `${label}-split-manager`, [MANAGE_ROLES])
     const manager = await makeUser(`${label}-manager`)
     await seedHubRolesCache(db, { pubkey: manager, hubId, roleIds: [managerRole] })
     return { admin, manager, hubId, adminRole, managerRole }
@@ -387,10 +381,10 @@ describe('the last role manager cannot be removed either (#3230)', () => {
     expect(await stillAdminOf(admin, hubId)).toBe(true)
   })
 
-  it('updateRole refuses to take role management from the only role the manager holds, and deleteRole to delete it', async () => {
+  it('updateHubRole refuses to take role management from the only role the manager holds, and deleteHubRole to delete it', async () => {
     const { hubId, managerRole } = await splitHub('mgr-role-edit')
-    expectNamesTheHub(await expectRefused(() => settings.roles.updateRole(managerRole, { permissions: ['notes:read-own'] })), hubId)
-    expectNamesTheHub(await expectRefused(() => settings.roles.deleteRole(managerRole)), hubId)
+    expectNamesTheHub(await expectRefused(() => settings.roles.updateHubRole(hubId, managerRole, { permissions: ['notes:read-own'] })), hubId)
+    expectNamesTheHub(await expectRefused(() => settings.roles.deleteHubRole(hubId, managerRole)), hubId)
     const [row] = await db.select({ permissions: roles.permissions }).from(roles).where(eq(roles.id, managerRole))
     expect(row?.permissions).toContain(MANAGE_ROLES)
   })
