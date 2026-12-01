@@ -301,6 +301,102 @@ describe('changing a role definition cannot strip a hub of its last admin', () =
   })
 })
 
+// A hub keeps TWO capabilities in hands that can use them (#3229, #3230): an
+// admin who can open its records, and a role manager who can sign a role link.
+// The catalog may split them — one role grants `settings:manage` +
+// `notes:read-all`, another `hubs:manage-members` — and then the admin guard
+// alone lets a deactivation, a deletion or an erasure strand the hub's role
+// management while an admin remains. These hubs are built that way on purpose.
+describe('the last role manager cannot be removed either (#3230)', () => {
+  const MANAGE_ROLES = 'hubs:manage-members'
+
+  /** A hub with one admin reader who cannot manage roles, and one role manager who is not an admin. */
+  async function splitHub(label: string) {
+    const adminRole = nextId('role-split-admin')
+    const managerRole = nextId('role-split-manager')
+    await db.insert(roles).values([
+      { id: adminRole, slug: adminRole, permissions: ['settings:manage', 'notes:read-all'], isDefault: false, isSystem: false, description: '' },
+      { id: managerRole, slug: managerRole, permissions: [MANAGE_ROLES], isDefault: false, isSystem: false, description: '' },
+    ])
+    createdRoles.push(adminRole, managerRole)
+    const admin = await makeUser(`${label}-admin`)
+    const hubId = await makeHub(label, admin, [adminRole])
+    const manager = await makeUser(`${label}-manager`)
+    await seedHubRolesCache(db, { pubkey: manager, hubId, roleIds: [managerRole] })
+    return { admin, manager, hubId, adminRole, managerRole }
+  }
+
+  /** The refusal names the hub and says what to do, in the vocabulary of roles. */
+  const expectNamesTheHub = (message: string, hubId: string) => {
+    expect(message).toContain(hubId)
+    expect(message).toContain('manage roles')
+  }
+
+  it('updateUser refuses to deactivate the only role manager, though an admin remains', async () => {
+    const { manager, hubId } = await splitHub('mgr-deactivate')
+    expectNamesTheHub(await expectRefused(() => identity.updateUser(manager, { active: false }, true)), hubId)
+    const [row] = await db.select({ active: users.active }).from(users).where(eq(users.pubkey, manager))
+    expect(row?.active).toBe(true)
+  })
+
+  it('deleteUser refuses to delete the only role manager', async () => {
+    const { manager, hubId } = await splitHub('mgr-delete')
+    expectNamesTheHub(await expectRefused(() => identity.deleteUser(manager)), hubId)
+    expect(await db.select({ pubkey: users.pubkey }).from(users).where(eq(users.pubkey, manager))).toHaveLength(1)
+  })
+
+  it('refuses a self-erasure request of the only role manager, and keeps erasure deferred rather than denied', async () => {
+    const { manager, hubId } = await splitHub('mgr-erase')
+    const message = await expectRefused(() => erasure.createSelfRequest(manager, hubId, 'please erase me'))
+    expectNamesTheHub(message, hubId)
+    expect(message).toContain('request it again')
+    expect(await erasure.getMyRequest(manager)).toBeNull()
+  })
+
+  it('refuses immediate erasure of the only role manager and erases nothing', async () => {
+    const { manager } = await splitHub('mgr-erase-exec')
+    await expectRefused(() => erasure.executeErasure(manager, 'system', 'erase', audit))
+    const [row] = await db.select({ status: users.status, active: users.active }).from(users).where(eq(users.pubkey, manager))
+    expect(row).toEqual({ status: 'active', active: true })
+  })
+
+  it('counts only role managers who can act: a deactivated peer is no successor', async () => {
+    const { manager, hubId, managerRole } = await splitHub('mgr-inactive-peer')
+    await makeUser('mgr-inactive-peer', { active: false, hubRoles: [{ hubId, roleIds: [managerRole] }] })
+    expectNamesTheHub(await expectRefused(() => identity.deleteUser(manager)), hubId)
+  })
+
+  it('a role manager can leave once another who can act remains', async () => {
+    const { manager, hubId, managerRole } = await splitHub('mgr-ok')
+    const successor = await makeUser('mgr-ok-successor')
+    await seedHubRolesCache(db, { pubkey: successor, hubId, roleIds: [managerRole] })
+    await identity.updateUser(manager, { active: false }, true)
+    const [row] = await db.select({ active: users.active }).from(users).where(eq(users.pubkey, manager))
+    expect(row?.active).toBe(false)
+  })
+
+  it('a hub that already lost its role managers outside the chain does not wedge an unrelated edit', async () => {
+    const { admin, manager, hubId } = await splitHub('mgr-already-broken')
+    await db.update(users).set({ active: false }).where(eq(users.pubkey, manager))
+    // `admin` was never a role manager, so deactivating a bystander must not be refused for a loss they did not cause.
+    const bystander = await makeUser('mgr-bystander')
+    await identity.updateUser(bystander, { active: false }, true)
+    expect(await stillAdminOf(admin, hubId)).toBe(true)
+  })
+
+  it('updateRole refuses to take role management from the only role the manager holds, and deleteRole to delete it', async () => {
+    const { hubId, managerRole } = await splitHub('mgr-role-edit')
+    expectNamesTheHub(await expectRefused(() => settings.roles.updateRole(managerRole, { permissions: ['notes:read-own'] })), hubId)
+    expectNamesTheHub(await expectRefused(() => settings.roles.deleteRole(managerRole)), hubId)
+    const [row] = await db.select({ permissions: roles.permissions }).from(roles).where(eq(roles.id, managerRole))
+    expect(row?.permissions).toContain(MANAGE_ROLES)
+  })
+
+  async function stillAdminOf(pubkey: string, hubId: string): Promise<boolean> {
+    return (await hubRolesOf(pubkey)).some(hr => hr.hubId === hubId)
+  }
+})
+
 /**
  * The lock protocol itself (#2131). The guards count admins from two inputs —
  * user assignments and role definitions — so a change to EITHER, made while a

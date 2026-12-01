@@ -38,9 +38,22 @@
  * other admin is mid-erasure is one step from none.
  *
  * Every path that can take an admin away funnels through
- * {@link assertHubsKeepAnAdmin}, which serialises concurrent changes to a hub's
- * admin set with a per-hub advisory lock: two admins demoting each other at
- * once cannot both pass.
+ * {@link assertHubsKeepEffectiveAuthority}, which serialises concurrent changes
+ * to a hub's admin set with a per-hub advisory lock: two admins demoting each
+ * other at once cannot both pass.
+ *
+ * CLAIMED VERSUS EFFECTIVE (#3229). A hub must keep two capabilities in hands
+ * that can use them — the admin reader and the role manager ({@link CAPABILITIES})
+ * — and each can be asked in two senses that must never be confused. The CLAIMED
+ * holders ({@link ClaimedAuthority}) are who the signed chain, or the cache that
+ * mirrors it, says holds the permissions. The EFFECTIVE holders
+ * ({@link EffectiveAuthority}) are the claimed ones the server will honour:
+ * {@link loadActionableUsers}. The chain cannot carry that second fact — erasure
+ * must be removable from a structure that is append-only, and a revoked key is
+ * revoked because its holder can sign anything, including its own continued
+ * validity — so the asymmetry is permanent. The two are distinct, branded types
+ * and {@link effectiveAuthority} is the only way from one to the other; every
+ * guard takes the effective type, so passing the claimed one does not compile.
  *
  * The count is a function of TWO inputs — the users' hub assignments and the
  * role definitions that say which roles are admin — so both must be held still
@@ -63,6 +76,7 @@ import { DEFAULT_ROLES, HUB_ADMIN_PERMISSIONS, expandPermissions, isInstanceLeve
 import { ServiceError } from '../services/service-error'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 import { isRevokedSigningKey } from './revoked-signing-keys'
+import type { HubChainState } from '@protocol/schemas/hub-chain'
 
 // The permission minimum and the pure "do these roles confer admin" predicate
 // live in @shared/permissions so the client's admin badge calls the very same
@@ -193,9 +207,13 @@ function canAct(state: AdminState): boolean {
  * super-admin's `*` reaches no hub. Empty for a user who is inactive or erased.
  */
 function hubsWhereGranted(state: AdminState, catalog: RoleCatalog, required: readonly string[]): string[] {
-  if (!canAct(state)) return []
+  return canAct(state) ? hubsWhereRolesGrant(state.hubRoles, catalog, required) : []
+}
+
+/** {@link hubsWhereGranted} for roles alone: whether the user can act is a separate, server-side fact. */
+function hubsWhereRolesGrant(hubRoles: readonly HubRoleAssignment[], catalog: RoleCatalog, required: readonly string[]): string[] {
   const roleIdsByHub = new Map<string, string[]>()
-  for (const { hubId, roleIds } of state.hubRoles) {
+  for (const { hubId, roleIds } of hubRoles) {
     // Same backstop as resolveHubRoleIds: another hub's role confers nothing here.
     const usable = roleIds.filter(id => roleUsableIn(id, catalog, hubId))
     roleIdsByHub.set(hubId, [...(roleIdsByHub.get(hubId) ?? []), ...usable])
@@ -304,35 +322,149 @@ async function loadCandidateAdmins(
   return (await loadActionableUsers(db, inScope)).map(row => ({ pubkey: row.pubkey, ...adminStateOf(row) }))
 }
 
+// ---------------------------------------------------------------------------
+// Claimed versus effective authority (#3229)
+// ---------------------------------------------------------------------------
+
 /**
- * Admin counts per hub among `candidates`, under `catalog`, for the listed hubs.
- * A hub with no admin is absent from the map. Pure: counting twice from the same
- * `candidates` can only differ by the catalog.
+ * What a hub must always keep in hands that can use it. Each capability is a
+ * set of permissions from the vocabulary, never a role name or id: roles are
+ * permission bundles and nothing branches on which bundle holds them.
+ *
+ *  - `adminReader`: the admin minimum (`HUB_ADMIN_PERMISSIONS`) — someone who
+ *    can open the hub's records (#2126);
+ *  - `roleManager`: the hub chain's role management — someone who can sign a
+ *    role link, without whom no role can ever be granted or revoked (#3133).
  */
-function countAdmins(
-  candidates: readonly Candidate[],
-  catalog: RoleCatalog,
-  hubIds: readonly string[],
-  excluding?: string,
-): Map<string, number> {
-  const counts = new Map<string, number>()
-  for (const candidate of candidates) {
-    if (candidate.pubkey === excluding) continue
-    for (const hubId of hubsAdministered(candidate, catalog, hubIds)) {
-      counts.set(hubId, (counts.get(hubId) ?? 0) + 1)
-    }
-  }
-  return counts
+export const CAPABILITIES = {
+  adminReader: HUB_ADMIN_PERMISSIONS,
+  roleManager: [vocabulary.roleManagement],
+} as const satisfies Record<string, readonly string[]>
+
+export type Capability = keyof typeof CAPABILITIES
+const CAPABILITY_NAMES = Object.keys(CAPABILITIES) as Capability[]
+
+// Module-private brands: no other file can name these symbols, so no other file
+// can write an object literal that satisfies either interface. The only ways to
+// obtain one are the minting functions below.
+declare const claimedBrand: unique symbol
+declare const effectiveBrand: unique symbol
+
+/**
+ * Who a hub's chain — or the cache that mirrors it (#3185) — says holds a
+ * capability in `hubId`. Verifiable offline, and exactly what a client sees. It
+ * says nothing about whether the server will honour them: a holder may be
+ * deactivated, erased, mid-erasure or hold a revoked key, none of which the
+ * chain can record. Minted only by {@link claimedFromChain} and
+ * {@link claimedFromMembers}.
+ */
+export interface ClaimedAuthority {
+  readonly [claimedBrand]: true
+  readonly hubId: string
+  readonly capability: Capability
+  readonly holders: readonly string[]
 }
 
-/** {@link countAdmins} over a fresh read of the users. */
-async function countAdminsByHub(
-  db: Executor,
+/**
+ * The claimed holders the server will honour: those {@link loadActionableUsers}
+ * accepts. Minted only by {@link effectiveAuthority}, and the only type a guard
+ * accepts.
+ */
+export interface EffectiveAuthority {
+  readonly [effectiveBrand]: true
+  readonly hubId: string
+  readonly capability: Capability
+  readonly holders: readonly string[]
+}
+
+function claim(hubId: string, capability: Capability, holders: Iterable<string>): ClaimedAuthority {
+  return { hubId, capability, holders: [...new Set(holders)] } as unknown as ClaimedAuthority
+}
+
+/**
+ * The holders of `capability` the verified chain `state` lists: every member
+ * whose bundles' permissions cover it, and the founder while the chain is in
+ * bootstrap (they hold every permission until the first bundle policy link).
+ */
+export function claimedFromChain(state: HubChainState, capability: Capability): ClaimedAuthority {
+  const holders = state.members.filter(m => CAPABILITIES[capability].every(p => m.permissions.includes(p))).map(m => m.user)
+  if (state.bootstrap === 1) holders.push(state.founder)
+  return claim(state.hub, capability, holders)
+}
+
+/** A user as the cache lists them: their pubkey and `hub_roles`, whether or not they can act. */
+export interface HubMember {
+  pubkey: string
+  hubRoles: readonly HubRoleAssignment[]
+}
+
+/**
+ * The holders of every capability in each of `hubIds` among `members`, by the
+ * roles the cache gives them resolved against `catalog`: one claim per hub and
+ * capability, `hubIds`-major. The cache is proven equal to the chain (#3185),
+ * so this is a claim of the same kind as {@link claimedFromChain}; `excluding`
+ * leaves one user out, to ask who would remain without them.
+ *
+ * One pass over the members whatever the number of hubs: each member's grants
+ * are resolved once per capability, not once per hub.
+ */
+export function claimedFromMembers(
+  members: readonly HubMember[],
   catalog: RoleCatalog,
   hubIds: readonly string[],
   excluding?: string,
-): Promise<Map<string, number>> {
-  return countAdmins(await loadCandidateAdmins(db, hubIds), catalog, hubIds, excluding)
+): ClaimedAuthority[] {
+  const holders = new Map<string, string[]>()
+  for (const member of members) {
+    if (member.pubkey === excluding) continue
+    for (const capability of CAPABILITY_NAMES) {
+      for (const hubId of hubsWhereRolesGrant(member.hubRoles, catalog, CAPABILITIES[capability])) {
+        const key = `${hubId}\u0000${capability}`
+        holders.set(key, [...(holders.get(key) ?? []), member.pubkey])
+      }
+    }
+  }
+  return hubIds.flatMap(hubId => CAPABILITY_NAMES.map(capability => claim(hubId, capability, holders.get(`${hubId}\u0000${capability}`) ?? [])))
+}
+
+/** Every user holding any role in one of `hubIds`, able to act or not. */
+export async function loadHubMembers(db: Executor, hubIds: readonly string[]): Promise<HubMember[]> {
+  if (hubIds.length === 0) return []
+  const rows = await db
+    .select({ pubkey: users.pubkey, hubRoles: users.hubRoles })
+    .from(users)
+    .where(sql`EXISTS (SELECT 1 FROM jsonb_array_elements(${users.hubRoles}) AS a WHERE a->>'hubId' IN (${sql.join(hubIds.map(id => sql`${id}`), sql`, `)}))`)
+  return rows.map(row => ({ pubkey: row.pubkey, hubRoles: (row.hubRoles as HubRoleAssignment[] | null) ?? [] }))
+}
+
+/**
+ * THE intersection: the holders in each of `claims` the server will honour.
+ * The only function that produces an {@link EffectiveAuthority}; it reads users
+ * through {@link loadActionableUsers}, the one definition of "can act", in one
+ * query however many claims it is given. A holder with no user row — granted on
+ * a chain before it registered — is claimed and not effective.
+ */
+export async function effectiveAuthorities(db: Executor, claims: readonly ClaimedAuthority[]): Promise<EffectiveAuthority[]> {
+  const actionable = new Set(await listActionablePubkeys(db, [...new Set(claims.flatMap(c => c.holders))]))
+  return claims.map(c => ({ hubId: c.hubId, capability: c.capability, holders: c.holders.filter(h => actionable.has(h)) }) as unknown as EffectiveAuthority)
+}
+
+export async function effectiveAuthority(db: Executor, claimed: ClaimedAuthority): Promise<EffectiveAuthority> {
+  return (await effectiveAuthorities(db, [claimed]))[0]
+}
+
+/**
+ * Whether going from `before` to `after` strands the hub: it ends with nobody
+ * the server will honour, having had somebody. `before` is `null` when there is
+ * no earlier state to excuse the loss — the capability must simply be held.
+ *
+ * A hub that already had nobody is not stranded by a change that leaves it with
+ * nobody: refusing would wedge every unrelated edit, the repair of the hub
+ * included. Stricter than that, never looser: a change that leaves anyone is
+ * never refused, and one that takes away the last is always refused.
+ */
+export function strandsHub(before: EffectiveAuthority | null, after: EffectiveAuthority): boolean {
+  return after.holders.length === 0 && (before === null || before.holders.length > 0)
 }
 
 /**
@@ -375,8 +507,10 @@ export async function listHolderPubkeys(
 export async function listHubsWithoutAdmin(db: Executor, hubIds?: readonly string[]): Promise<string[]> {
   const candidates = hubIds ?? (await listHubIds(db))
   if (candidates.length === 0) return []
-  const counts = await countAdminsByHub(db, await loadRoleCatalog(db), candidates)
-  return candidates.filter(hubId => !counts.has(hubId))
+  const catalog = await loadRoleCatalog(db)
+  const members = await loadHubMembers(db, candidates)
+  const effective = await effectiveAuthorities(db, claimedFromMembers(members, catalog, candidates))
+  return effective.filter(e => e.capability === 'adminReader' && e.holders.length === 0).map(e => e.hubId)
 }
 
 // ---------------------------------------------------------------------------
@@ -418,22 +552,46 @@ async function lockRoleCatalog(tx: Executor): Promise<void> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${ROLE_CATALOG_LOCK_KEY}))`)
 }
 
+/** What each capability's refusal tells the person who triggered it. */
+const STRANDED_HINT: Record<Capability, { lacks: string; remedy: string }> = {
+  adminReader: { lacks: 'no admin', remedy: 'Make another active member an admin of the hub first.' },
+  roleManager: {
+    lacks: 'no member who can manage roles',
+    remedy: 'Give another active member a role that can manage the hub\'s roles first.',
+  },
+}
+
+const strandedMessage = (reason: string, stranded: ReadonlyArray<{ hubId: string; capability: Capability }>): string => {
+  const parts = CAPABILITY_NAMES.flatMap(capability => {
+    const hubIds = stranded.filter(s => s.capability === capability).map(s => s.hubId)
+    return hubIds.length > 0 ? [{ capability, hubIds }] : []
+  })
+  const lacks = parts.map(p => `hub ${p.hubIds.join(', ')} with ${STRANDED_HINT[p.capability].lacks}`).join(' and ')
+  return `Cannot ${reason}: this would leave ${lacks}. ${parts.map(p => STRANDED_HINT[p.capability].remedy).join(' ')}`
+}
+
 /**
- * Refuse a change to `pubkey` that would leave a hub with no admin.
+ * Refuse a change to `pubkey` that would leave a hub with no EFFECTIVE holder of
+ * a capability it needs ({@link CAPABILITIES}): the admin reader and the role
+ * manager. The one guard of every write that can take a user's authority away —
+ * deactivation, deletion, erasure — so a capability added to the list is
+ * protected on every path at once.
  *
  * Takes the admin-set locks first and reads the role catalog second. Which hubs
- * the user administers depends on the catalog, so the locks cover every hub
- * they hold ANY role in — a superset that needs no catalog to compute.
+ * the user holds a capability in depends on the catalog, so the locks cover
+ * every hub they hold ANY role in — a superset that needs no catalog to compute.
  *
  * `before` is the user's state as stored (read under a row lock by the caller)
  * and `after` the state the change would produce; `null` means the user ceases
- * to exist. A hub is checked only if the user administers it before and not
- * after — a change that does not touch their admin authority never fails here,
- * so an already-broken hub does not wedge unrelated edits.
+ * to exist. A capability in a hub is checked only if the user holds it before
+ * and not after — a change that does not touch their authority never fails
+ * here, so an already-broken hub does not wedge unrelated edits. Who would
+ * remain is the cached roles of everyone else, intersected with who can act
+ * ({@link effectiveAuthority}).
  *
  * `reason` completes "Cannot <reason>" in the 409 message.
  */
-export async function assertHubsKeepAnAdmin(
+export async function assertHubsKeepEffectiveAuthority(
   tx: Executor,
   pubkey: string,
   before: AdminState,
@@ -443,25 +601,29 @@ export async function assertHubsKeepAnAdmin(
   const scope = [...new Set(before.hubRoles.map(hr => hr.hubId))]
   await lockHubAdminSets(tx, scope)
   const catalog = await loadRoleCatalog(tx)
-  const stillAdministered = new Set(after ? hubsAdministered(after, catalog, scope) : [])
-  const lost = hubsAdministered(before, catalog, scope).filter(hubId => !stillAdministered.has(hubId))
+  const lost = CAPABILITY_NAMES.flatMap(capability => {
+    const required = CAPABILITIES[capability]
+    const stillHeld = new Set(after ? hubsWhereGranted(after, catalog, required).filter(h => scope.includes(h)) : [])
+    return hubsWhereGranted(before, catalog, required)
+      .filter(hubId => scope.includes(hubId) && !stillHeld.has(hubId))
+      .map(hubId => ({ hubId, capability }))
+  })
   if (lost.length === 0) return
 
-  const remaining = await countAdminsByHub(tx, catalog, lost, pubkey)
-  const stranded = lost.filter(hubId => !remaining.has(hubId))
+  const lostHubs = [...new Set(lost.map(l => l.hubId))]
+  const claims = claimedFromMembers(await loadHubMembers(tx, lostHubs), catalog, lostHubs, pubkey)
+    .filter(c => lost.some(l => l.hubId === c.hubId && l.capability === c.capability))
+  const stranded = (await effectiveAuthorities(tx, claims)).filter(r => strandsHub(null, r))
   if (stranded.length === 0) return
 
-  throw new ServiceError(
-    409,
-    `Cannot ${reason}: this would leave hub ${stranded.join(', ')} with no admin. ` +
-      'Make another active member an admin of the hub first.',
-  )
+  throw new ServiceError(409, strandedMessage(reason, stranded))
 }
 
 /**
  * Refuse a role-definition change (`permissions` replaced, or `null` for
- * deletion) that would strip a hub of its last admin. Roles are shared, so one
- * edit can reach every hub that assigns the role.
+ * deletion) that would strip a hub of its last effective holder of a
+ * capability. Roles are shared, so one edit can reach every hub that assigns
+ * the role.
  *
  * Takes the role-catalog lock exclusively before reading anything, so the
  * catalog it edits and the assignments it counts are the committed state that
@@ -477,7 +639,7 @@ export async function assertRoleChangeKeepsAdmins(
   const current = await loadRoleCatalog(tx)
   const next: RoleCatalog = permissions === null
     ? current.filter(r => r.id !== roleId)
-    : current.map(r => (r.id === roleId ? { id: r.id, permissions: [...permissions] } : r))
+    : current.map(r => (r.id === roleId ? { ...r, permissions: [...permissions] } : r))
 
   // ONE read of the users, counted under both catalogs. The catalog lock holds
   // role edits and user-side guards still, but not everything that changes an
@@ -485,17 +647,79 @@ export async function assertRoleChangeKeepsAdmins(
   // transaction is READ COMMITTED. Two reads would let such a commit land
   // between them and read as the role edit stripping that hub of its admin —
   // refusing, with a 409, the deletion of a role that confers no admin authority.
+  // The claims under both catalogs are therefore intersected with ONE actionable
+  // read, so a user who vanishes mid-guard vanishes from both sides alike.
   const everyHub = await listHubIds(tx)
-  const candidates = await loadCandidateAdmins(tx, everyHub)
-  const before = countAdmins(candidates, current, everyHub)
-  if (before.size === 0) return
-  const after = countAdmins(candidates, next, [...before.keys()])
-  const stranded = [...before.keys()].filter(hubId => !after.has(hubId))
+  const members = await loadHubMembers(tx, everyHub)
+  const claimsBefore = claimedFromMembers(members, current, everyHub)
+  const claimsAfter = claimedFromMembers(members, next, everyHub)
+  const effective = await effectiveAuthorities(tx, [...claimsBefore, ...claimsAfter])
+  const effectiveBefore = effective.slice(0, claimsBefore.length)
+  const effectiveAfter = effective.slice(claimsBefore.length)
+  const stranded = effectiveBefore
+    .map((b, i) => ({ before: b, after: effectiveAfter[i] }))
+    .filter(({ before, after }) => before.holders.length > 0 && strandsHub(before, after))
+    .map(({ before }) => ({ hubId: before.hubId, capability: before.capability }))
   if (stranded.length === 0) return
 
-  throw new ServiceError(
-    409,
-    `Cannot ${permissions === null ? 'delete' : 'change'} this role: it would leave hub ${stranded.join(', ')} with no admin. ` +
-      'Give another member of the hub an admin role first.',
-  )
+  throw new ServiceError(409, strandedMessage(`${permissions === null ? 'delete' : 'change'} this role`, stranded))
+}
+
+/**
+ * Refuse a hub chain link that would strand the hub's role management: after
+ * it, no one the server will honour could sign a role link again. Two
+ * conditions, both required of the state after the link:
+ *
+ *  1. the chain lists a role manager at all;
+ *  2. one of them is effective ({@link effectiveAuthority}). A chain-listed
+ *     manager who was deactivated or erased, or whose key is revoked, signs
+ *     nothing, and the chain cannot say so.
+ *
+ * The second refuses only a link that takes the last effective manager away
+ * ({@link strandsHub}): a hub whose every listed manager stopped being able to
+ * act OUTSIDE the chain already has none, so a link that leaves it with none
+ * takes nothing away — refusing it would wedge every further append, the
+ * recovery that could repair the hub included. A genesis has no "before", so
+ * its founder must be able to act.
+ *
+ * Runs under the hub's admin lock (taken by the append). Deactivating, deleting
+ * or erasing a user takes the same lock for every hub their cached `hub_roles`
+ * names ({@link assertHubsKeepEffectiveAuthority}), so a registered manager
+ * cannot stop being able to act between this read and the link's commit.
+ */
+export async function assertChainKeepsRoleManagers(tx: Executor, before: HubChainState | null, after: HubChainState): Promise<void> {
+  const refuse = (message: string) => new ServiceError(409, message, 'chain_last_admin')
+  const claimedAfter = claimedFromChain(after, 'roleManager')
+  if (claimedAfter.holders.length === 0) throw refuse('After this link no member of the hub could manage roles')
+  const effectiveAfter = await effectiveAuthority(tx, claimedAfter)
+  if (effectiveAfter.holders.length > 0) return
+  const effectiveBefore = before === null ? null : await effectiveAuthority(tx, claimedFromChain(before, 'roleManager'))
+  if (strandsHub(effectiveBefore, effectiveAfter)) {
+    throw refuse('After this link no member of the hub who can act could manage roles: every remaining role manager is deactivated, erased, mid-erasure or holds a revoked key')
+  }
+}
+
+/**
+ * Who can open `hubId`'s records right now, as the cache has it: claimed from
+ * the cached roles, intersected with who can act. Read before and after an
+ * append's cache write so {@link assertAppendKeepsAdminReaders} can compare.
+ */
+export async function effectiveAdminReaders(tx: Executor, hubId: string): Promise<EffectiveAuthority> {
+  const catalog = await loadRoleCatalog(tx)
+  const claims = claimedFromMembers(await loadHubMembers(tx, [hubId]), catalog, [hubId])
+  const [adminReaders] = claims.filter(c => c.capability === 'adminReader')
+  return effectiveAuthority(tx, adminReaders)
+}
+
+/**
+ * Refuse a chain append whose cache write left the hub with no effective admin
+ * reader, having had one. Admin authority is the cache's notion (the role
+ * catalog resolves a cached role id), which a chain link changes only through
+ * the cache write, so this runs after it, in the same transaction: the refusal
+ * rolls the link back with it.
+ */
+export function assertAppendKeepsAdminReaders(before: EffectiveAuthority, after: EffectiveAuthority): void {
+  if (strandsHub(before, after)) {
+    throw new ServiceError(409, `After this link hub ${after.hubId} would have no admin who can open its records`, 'chain_last_admin')
+  }
 }

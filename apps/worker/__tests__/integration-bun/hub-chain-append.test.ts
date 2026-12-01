@@ -30,7 +30,7 @@ import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { devices, envelopeRevocationJobs, erasureRequests, hubChainLinks, hubKeys, hubPendingMembers, hubs, inviteCodes, sigchainLinks, users } from '../../db/schema'
+import { devices, envelopeRevocationJobs, erasureRequests, hubChainLinks, hubKeys, hubPendingMembers, hubs, inviteCodes, roles, sigchainLinks, users } from '../../db/schema'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainConflictError, HubChainRejectedError, HubChainService } from '../../services/hub-chain'
 import { IdentityService } from '../../services/identity'
@@ -54,9 +54,11 @@ const identity = new IdentityService(db)
 
 const createdUsers: string[] = []
 const createdHubs: string[] = []
+const createdRoles: string[] = []
 
 afterAll(async () => {
   if (createdUsers.length > 0) await db.delete(erasureRequests).where(inArray(erasureRequests.userId, createdUsers))
+  if (createdRoles.length > 0) await db.delete(roles).where(inArray(roles.id, createdRoles))
   if (createdHubs.length > 0) {
     await db.delete(inviteCodes).where(inArray(inviteCodes.hubId, createdHubs))
     await db.delete(hubs).where(inArray(hubs.id, createdHubs))
@@ -357,6 +359,35 @@ describe('hub chain: membership is the chain\'s (#3133)', () => {
     const strand = next(l3, founder, { type: 'role_revoke', user: founder.pubkey, bundle: 'role-hub-admin' })
     expect(await chain.append(id, strand).catch(e => e)).toMatchObject({ status: 409, code: 'chain_last_admin' })
     expect((await chain.read(id, 1, 10)).links).toEqual([genesis, l2, l3])
+  })
+
+  // The chain lists a role manager who is NOT an admin reader. A link that
+  // revokes the last admin reader leaves the hub able to sign roles and unable
+  // to open its own records: the cache no longer names an admin (#3229). The
+  // chain's own role-manager guard cannot see it — that is the cache's notion.
+  it('refuses a role_revoke after which no admin could open the hub\'s records, though a role manager remains (chain_last_admin)', async () => {
+    const managerRole = `role-manager-only-${crypto.randomUUID()}`
+    await db.insert(roles).values({ id: managerRole, slug: managerRole, permissions: ['hubs:manage-members'], isDefault: false, isSystem: false, description: '' })
+    createdRoles.push(managerRole)
+    const founder = await makeUser('founder')
+    const manager = await makeUser('manager')
+    const { id, genesis } = await foundHub(founder)
+    const l2 = next(genesis, founder, bundle('role-hub-admin', ADMIN_PERMS))
+    const l3 = next(l2, founder, bundle(managerRole, ['hubs:manage-members']))
+    const l4 = next(l3, founder, { type: 'role_grant', user: manager.pubkey, bundle: managerRole })
+    for (const l of [l2, l3, l4]) await chain.append(id, l)
+    const strand = next(l4, founder, { type: 'role_revoke', user: founder.pubkey, bundle: 'role-hub-admin' })
+    const refused = await chain.append(id, strand).catch(e => e)
+    expect(refused).toMatchObject({ status: 409, code: 'chain_last_admin' })
+    expect(refused.message).toContain(id)
+    expect((await chain.read(id, 1, 10)).links).toEqual([genesis, l2, l3, l4])
+    expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+
+    // Paired: once the manager is also an admin reader the same revoke goes through.
+    const l5 = next(l4, founder, { type: 'role_grant', user: manager.pubkey, bundle: 'role-hub-admin' })
+    const l6 = next(l5, founder, { type: 'role_revoke', user: founder.pubkey, bundle: 'role-hub-admin' })
+    for (const l of [l5, l6]) await chain.append(id, l)
+    expect(await hubRolesOf(manager.pubkey)).toContainEqual({ hubId: id, roleIds: expect.arrayContaining(['role-hub-admin', managerRole]) })
   })
 
   it('a handover: the successor is granted, then the outgoing admin may revoke themselves', async () => {

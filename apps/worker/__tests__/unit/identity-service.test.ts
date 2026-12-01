@@ -90,6 +90,9 @@ function makeInviteRow(overrides: Partial<{
   expiresAt: Date
   usedAt: Date | null
   usedBy: string | null
+  hubId: string | null
+  anchorSeq: number | null
+  anchorHash: string | null
 }> = {}) {
   return {
     code: 'inv-1',
@@ -101,6 +104,9 @@ function makeInviteRow(overrides: Partial<{
     expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
     usedAt: null,
     usedBy: null,
+    hubId: 'hub-1',
+    anchorSeq: 4,
+    anchorHash: 'anchor-hash',
     ...overrides,
   }
 }
@@ -599,6 +605,63 @@ describe('IdentityService — Invites', () => {
       const result = await svc.validateInvite('inv-expired')
       expect(result.valid).toBe(false)
       expect(result.error).toBe('expired')
+    })
+  })
+
+  // The route resolves an empty request to the hub template's default and
+  // refuses when that is empty too; these are the writers behind it, called
+  // directly as any other caller would. Each db below completes the write when
+  // the guard is absent — mutated away, the call RESOLVES and the test fails on
+  // the resolution, not on a missing mock.
+  describe('an empty role list is refused at the writer', () => {
+    it('createInvite refuses to mint an invite that grants no role', async () => {
+      const values = vi.fn().mockReturnValue({ returning: vi.fn().mockResolvedValue([makeInviteRow({ roleIds: [] })]) })
+      const db = { insert: vi.fn().mockReturnValue({ values }) }
+      const svc = new IdentityService(db as never)
+
+      const attempt = svc.createInvite({
+        name: 'Invited Person',
+        phone: '+15559999999',
+        roleIds: [],
+        hubId: 'hub-1',
+        anchor: { seq: 4, hash: 'anchor-hash' },
+        createdBy: 'admin-pk',
+      })
+
+      await expect(attempt).rejects.toBeInstanceOf(ServiceError)
+      await expect(attempt).rejects.toMatchObject({ status: 400 })
+      expect(db.insert).not.toHaveBeenCalled()
+    })
+
+    it('redeemInvite refuses to admit a pending member with no bundle, rolling back the claim', async () => {
+      // A claimable invite row that grants nothing, redeemed by an
+      // already-registered pubkey (the second-hub path: no users insert).
+      const pendingInsert = vi.fn().mockReturnValue({ onConflictDoUpdate: vi.fn().mockResolvedValue(undefined) })
+      const tx = {
+        update: vi.fn().mockReturnValue({
+          set: vi.fn().mockReturnValue({
+            where: vi.fn().mockReturnValue({
+              returning: vi.fn().mockResolvedValue([makeInviteRow({ roleIds: [] })]),
+            }),
+          }),
+        }),
+        select: vi.fn().mockReturnValue({
+          from: vi.fn().mockReturnValue({
+            where: vi.fn().mockReturnValue({
+              for: vi.fn().mockReturnValue({ limit: vi.fn().mockResolvedValue([makeUserRow({ pubkey: 'pk-redeemer' })]) }),
+            }),
+          }),
+        }),
+        insert: vi.fn().mockReturnValue({ values: pendingInsert }),
+      }
+      const db = { transaction: vi.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)) }
+      const svc = new IdentityService(db as never)
+
+      const attempt = svc.redeemInvite({ code: 'inv-1', pubkey: 'pk-redeemer' })
+
+      await expect(attempt).rejects.toBeInstanceOf(ServiceError)
+      await expect(attempt).rejects.toMatchObject({ status: 400 })
+      expect(tx.insert).not.toHaveBeenCalled()
     })
   })
 })
