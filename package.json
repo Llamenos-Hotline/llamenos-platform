@@ -245,6 +245,7 @@
     "sharp": ">=0.35.5 <0.36",
     "@modelcontextprotocol/sdk": ">=1.31.0 <2",
     "body-parser": ">=2.4.0 <3",
+    "cross-spawn": ">=7.1.0 <8",
     "zod": "^4.6.7",
     "happy-dom": "^21.0.4"
   }
