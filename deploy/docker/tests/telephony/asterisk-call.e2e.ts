@@ -654,14 +654,26 @@ test('a request on 5060 in dialog form with From: sip:trunk@ is not the trunk ei
   await expectNotTheTrunk(outcome, before)
 })
 
-test('a line parameter in a request-URI does not make a client the trunk (#3249)', async ({ request }) => {
-  const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
+test('a line parameter in a request-URI does not make a client the trunk, even the one the trunk registered (#3249)', async ({ request }) => {
+  // A registration trunk: the PBX registers with the carrier, and the contact it
+  // registers is what a `line` would travel in — readable by the carrier, and by
+  // anyone who can see the REGISTER.
+  const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'), {
+    domain: CARRIER_HOST,
+    username: CARRIER_ISSUED_USERNAME,
+    password: CARRIER_ISSUED_PASSWORD,
+  })
+  await expect
+    .poll(() => carrierCli('pjsip show contacts'), { timeout: 30_000, message: 'the hotline registered with the carrier' })
+    .toMatch(/Contact:\s+hotline-reg\/sip:hotline-reg@/)
+  const registered = carrierCli('pjsip show contacts').match(/Contact:\s+hotline-reg\/(\S+)/)?.[1] ?? ''
+  // The value a client would write: the registration's own, if it advertised
+  // one, so the request below is the strongest a client could send.
+  const line = registered.match(/;line=([^;>\s]+)/)?.[1] ?? '0123456789abcdef'
+
   const since = await startPbxTrace()
   const before = await trunkChannelNames()
   const caller = uniqueNumber('+1555993')
-
-  // The `line` of a registration trunk is a value a client can write into any
-  // Request-URI; it identifies nothing, with or without a From user of `trunk`.
   for (const fromUser of [caller, 'trunk']) {
     const outcome = await sendRawInvite({
       host: SIP_EDGE_HOST,
@@ -671,11 +683,13 @@ test('a line parameter in a request-URI does not make a client the trunk (#3249)
       fromUser,
       toUser: hotline,
       domain: 'kamailio',
-      uriParams: ';line=0123456789abcdef',
+      uriParams: `;line=${line}`,
     })
     expect(pbxReceivedRequests(pbxSipTrace(since), outcome.callId).length, 'the PBX received the client request').toBeGreaterThan(0)
     await expectNotTheTrunk(outcome, before)
   }
+  // And the registration advertises no line for anyone to copy.
+  expect(registered, 'the registered contact').not.toMatch(/;line=/)
 })
 
 // ---- What the caller hears ----
