@@ -16,7 +16,8 @@ import {
   simulatedClientIp,
   ADMIN_SEED,
 } from '../../api-helpers'
-import { admitPendingMemberViaChain, inviteAnchorViaChain, readChainViaApi } from '../../hub-chain-helpers'
+import { admitPendingMemberViaChain, founderHead, inviteFieldsViaChain, readChainViaApi } from '../../hub-chain-helpers'
+import { signHubInviteMock } from '../../mocks/hub-chain-mock'
 import { harnessClientHeaders } from '../../dev-surface-secret'
 
 // ── State ──────────────────────────────────────────────────────────���
@@ -70,7 +71,7 @@ Given('an invite exists for {string} with phone {string}', async ({ request, wor
     hubId: workerHub,
     name, phone, roleIds: ['role-volunteer'],
     // The inviting admin's verified chain head (#3133).
-    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
+    ...(await inviteFieldsViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer'])),
   }, ADMIN_SEED)
   expect(res.status).toBe(201)
   s.inviteCode = res.data.invite.code
@@ -98,7 +99,7 @@ When('the admin creates an invite for {string} with phone {string}', async ({ re
     hubId: workerHub,
     name, phone, roleIds: ['role-volunteer'],
     // The inviting admin's verified chain head (#3133).
-    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
+    ...(await inviteFieldsViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer'])),
   }, ADMIN_SEED)
   setLastResponse(world, res)
   if (res.status === 201 && (res.data as Record<string, unknown>)?.invite) {
@@ -227,7 +228,7 @@ When('the volunteer tries to create an invite', async ({ request, world, workerH
     name: 'Unauthorized Invite', phone: '+15559999999', roleIds: ['role-volunteer'],
     // A well-formed body — the inviting admin's verified chain head (#3133) —
     // so the refusal is the permission check's, never a malformed body's.
-    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
+    ...(await inviteFieldsViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer'])),
   }, s.volunteerDeviceKey!))
 })
 
@@ -250,6 +251,59 @@ Then('the redeemed user is pending in the hub, holding no role there', async ({ 
   // The redeemer sees the hub they wait in.
   const mine = await apiGet<{ pending: Array<{ hubId: string }> }>(request, '/hubs/pending', s.redeemerSeedHex!)
   expect(mine.data.pending.map(p => p.hubId)).toContain(workerHub)
+})
+
+Then("the redeemed user's pending record is signed by the admin for the volunteer bundle", async ({ request, world, workerHub }) => {
+  const s = getS(world)
+  const pubkey = seedHexToPubkey(s.redeemerSeedHex!)
+  const pending = await apiGet<{ members: Array<{ pubkey: string; invites: Array<{ inviter: string; bundles: string[]; hub: string; inviterDevice: string }> }> }>(request, `/hubs/${workerHub}/pending-members`, ADMIN_SEED)
+  expect(pending.status).toBe(200)
+  const records = pending.data.members.find(m => m.pubkey === pubkey)?.invites ?? []
+  expect(records).toHaveLength(1)
+  expect(records[0]).toMatchObject({ hub: workerHub, inviter: seedHexToPubkey(ADMIN_SEED), bundles: ['role-volunteer'] })
+})
+
+/** An invite body whose fields are the admin's own, then `change`d. */
+async function inviteBody<Changed extends Record<string, unknown>>(
+  request: Parameters<typeof apiGet>[0],
+  hubId: string,
+  change: (fields: Awaited<ReturnType<typeof inviteFieldsViaChain>>) => Changed,
+) {
+  const fields = await inviteFieldsViaChain(request, hubId, ADMIN_SEED, ['role-volunteer'])
+  return { hubId, name: 'Refused', phone: '+15551234599', roleIds: ['role-volunteer'], ...change(fields) }
+}
+
+When('the admin creates an invite carrying no inviter signature', async ({ request, world, workerHub }) => {
+  const body = await inviteBody(request, workerHub, ({ anchor, code }) => ({ anchor, code }))
+  setLastResponse(world, await apiPost(request, '/invites', body, ADMIN_SEED))
+})
+
+When('the admin creates an invite for the hub-admin role signed for the volunteer role', async ({ request, world, workerHub }) => {
+  // The server resolves the roles itself; the inviter's signature covers the volunteer bundle only.
+  const body = await inviteBody(request, workerHub, f => ({ ...f, roleIds: ['role-hub-admin'] }))
+  setLastResponse(world, await apiPost(request, '/invites', body, ADMIN_SEED))
+})
+
+When('the admin creates an invite signed by another key', async ({ request, world, workerHub }) => {
+  const other = generateTestKeypair()
+  const body = await inviteBody(request, workerHub, ({ anchor, code }) => {
+    // A record that names the admin as the inviter, signed by a device the admin's chain never authorised.
+    return { anchor, code }
+  })
+  const head = await founderHead(request, ADMIN_SEED)
+  const forged = signHubInviteMock({
+    hub: workerHub, code: body.code, bundles: ['role-volunteer'],
+    anchor: { seq: body.anchor.seq, hash: body.anchor.hash },
+    inviter: seedHexToPubkey(ADMIN_SEED), inviterUserHead: head,
+  }, other.seedHex)
+  setLastResponse(world, await apiPost(request, '/invites', {
+    ...body,
+    inviterSignature: { inviterDevice: forged.inviterDevice, inviterUserHead: forged.inviterUserHead, sig: forged.sig },
+  }, ADMIN_SEED))
+})
+
+Then('the refusal names the code {string}', async ({ world }, code: string) => {
+  expect((getSharedState(world).lastResponse?.data as { code?: string } | undefined)?.code).toBe(code)
 })
 
 When('the admin\'s device signs the pending member in', async ({ request, world, workerHub }) => {

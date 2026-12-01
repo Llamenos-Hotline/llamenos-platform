@@ -41,12 +41,17 @@ import type { AppEnv } from '../../types'
 import { DEFAULT_ROLES, resolvePermissions, type Role } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { seedHubRolesCache } from '../helpers/hub-roles-cache'
+import { storedInvite } from '../helpers/signed-invite'
 
 const DATABASE_URL = requireDatabaseUrl()
 
 const db = createDatabase(DATABASE_URL)
 const identity = new IdentityService(db)
-const svc = { identity, ...createSettingsDomain(db), audit: new AuditService(db), hubChain: new HubChainService(db) }
+// This file is about WHO may invite. The crate's verdict on the inviter's signed
+// record is hub-invite-signing.test.ts's, against a real chain; the chains here
+// are one fabricated link, so `verifyInvite` is the one method left out.
+const hubChain = Object.create(new HubChainService(db), { verifyInvite: { value: async () => undefined } }) as HubChainService
+const svc = { identity, ...createSettingsDomain(db), audit: new AuditService(db), hubChain }
 
 const ALL_ROLES: Role[] = DEFAULT_ROLES.map(r => ({
   ...r,
@@ -108,11 +113,18 @@ async function call(as: string, method: string, path: string, body?: unknown) {
   return { status: res.status, json }
 }
 
+/** What the inviter's device adds to an invite body (#3142): a fresh code and a well-formed signature. */
+const signed = () => ({
+  code: crypto.randomUUID(),
+  inviterSignature: { inviterDevice: 'd'.repeat(64), inviterUserHead: { seq: 1, hash: 'e'.repeat(64) }, sig: 'f'.repeat(128) },
+})
+
 const ANCHOR_HASH = 'a'.repeat(64)
 const anchorIn = (hub: string) => ({ hub, seq: 1, hash: ANCHOR_HASH })
 
 async function mintInvite(hubId: string, roleIds: string[] = ['role-volunteer']): Promise<string> {
-  const { invite } = await identity.createInvite({ name: 'seeded', phone: '', roleIds, hubId, anchor: { seq: 1, hash: 'a'.repeat(64) }, createdBy: SUPER })
+  const anchor = { seq: 1, hash: 'a'.repeat(64) }
+  const { invite } = await identity.createInvite({ name: 'seeded', phone: '', roleIds, hubId, anchor, ...storedInvite(hubId, roleIds, anchor, SUPER), createdBy: SUPER })
   return invite.code
 }
 
@@ -151,7 +163,7 @@ describe('a hub admin whose grant lives in hubRoles only', () => {
   })
 
   it('creates an invite for their hub — the hub is named, the invite is stamped with it', async () => {
-    const res = await call(ADMIN_A, 'POST', '/api/invites', { name: 'Newcomer', phone: '', roleIds: ['role-volunteer'], hubId: HUB_A, anchor: anchorIn(HUB_A) })
+    const res = await call(ADMIN_A, 'POST', '/api/invites', { name: 'Newcomer', phone: '', roleIds: ['role-volunteer'], hubId: HUB_A, anchor: anchorIn(HUB_A), ...signed() })
     expect(res.status).toBe(201)
     expect((res.json.invite as { hubId: string }).hubId).toBe(HUB_A)
   })
@@ -179,7 +191,7 @@ describe('a hub admin whose grant lives in hubRoles only', () => {
   })
 
   it('cannot create an invite for another hub', async () => {
-    const res = await call(ADMIN_A, 'POST', '/api/invites', { name: 'Intruder', phone: '', roleIds: ['role-volunteer'], hubId: HUB_B, anchor: anchorIn(HUB_B) })
+    const res = await call(ADMIN_A, 'POST', '/api/invites', { name: 'Intruder', phone: '', roleIds: ['role-volunteer'], hubId: HUB_B, anchor: anchorIn(HUB_B), ...signed() })
     expect(res.status).toBe(403)
     expect((await identity.getInvites(HUB_B)).invites.map(i => i.code)).toEqual([inviteB])
   })
@@ -193,14 +205,14 @@ describe('a hub admin whose grant lives in hubRoles only', () => {
   })
 
   it('cannot invite with a role broader than their own', async () => {
-    const res = await call(ADMIN_A, 'POST', '/api/invites', { name: 'Escalate', phone: '', roleIds: ['role-super-admin'], hubId: HUB_A, anchor: anchorIn(HUB_A) })
+    const res = await call(ADMIN_A, 'POST', '/api/invites', { name: 'Escalate', phone: '', roleIds: ['role-super-admin'], hubId: HUB_A, anchor: anchorIn(HUB_A), ...signed() })
     expect(res.status).toBe(403)
   })
 })
 
 describe('a member without invite permission in their hub', () => {
   it('cannot create, list or revoke', async () => {
-    expect((await call(VOL_A, 'POST', '/api/invites', { name: 'x', phone: '', roleIds: [], hubId: HUB_A, anchor: anchorIn(HUB_A) })).status).toBe(403)
+    expect((await call(VOL_A, 'POST', '/api/invites', { name: 'x', phone: '', roleIds: [], hubId: HUB_A, anchor: anchorIn(HUB_A), ...signed() })).status).toBe(403)
     expect((await call(VOL_A, 'GET', '/api/invites')).status).toBe(403)
     const mine = await mintInvite(HUB_A)
     expect((await call(VOL_A, 'DELETE', `/api/invites/${mine}`)).status).toBe(403)

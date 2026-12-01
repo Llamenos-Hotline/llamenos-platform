@@ -46,6 +46,7 @@ import { requireDatabaseUrl } from '../helpers/database-url'
 import { revokedSigningKeys } from '../../lib/revoked-signing-keys'
 import { seedHubRolesCache } from '../helpers/hub-roles-cache'
 import { expectHubRolesMatchChain, hubRolesDrift } from '../helpers/hub-roles-invariant'
+import { storedInvite } from '../helpers/signed-invite'
 
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
@@ -505,6 +506,7 @@ describe('hub chain: a grant made before the grantee registered (#3133)', () => 
   async function redeem(hubId: string, inviter: TestUser, head: HubChainLink, pubkey: string, roleIds: string[]) {
     const { invite } = await identity.createInvite({
       name: 'invitee', phone: '', roleIds, hubId, anchor: { seq: head.seq, hash: head.entryHash }, createdBy: inviter.pubkey,
+      ...storedInvite(hubId, roleIds, { seq: head.seq, hash: head.entryHash }, inviter.pubkey),
     })
     return identity.redeemInvite({ code: invite.code, pubkey })
   }

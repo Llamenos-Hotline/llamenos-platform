@@ -27,7 +27,7 @@ import { apiGet, apiPost, ADMIN_SEED, createHubViaApi, seedHexToPubkey } from '.
 import { enterPin, TEST_PIN } from './helpers'
 import { expectInitialisedIdentity, toMockSigchainLink } from './identity-helpers'
 import { verifySigchainMock } from './mocks/sigchain-mock'
-import { inviteAnchorViaChain } from './hub-chain-helpers'
+import { inviteFieldsViaChain } from './hub-chain-helpers'
 import type { SigchainResponse } from '@protocol/schemas'
 
 test.describe('onboarding provisions sigchain genesis + PUK (#1050)', () => {
@@ -45,11 +45,11 @@ test.describe('onboarding provisions sigchain genesis + PUK (#1050)', () => {
     const hubId = await createHubViaApi(request, `sigchain-gate-hub-${Date.now()}`)
     // An invite carries the inviting admin's verified head of the hub chain
     // (#3133, wire spec §5.7); the link hands it to the redeemer out of band.
-    const anchor = await inviteAnchorViaChain(request, hubId, ADMIN_SEED, ['role-volunteer'])
+    const { anchor, ...signedFields } = await inviteFieldsViaChain(request, hubId, ADMIN_SEED, ['role-volunteer'])
     const { status, data } = await apiPost<{ invite?: { code: string } }>(
       request,
       '/invites',
-      { name: `sigchain-gate-${Date.now()}`, phone: '+10000000000', roleIds: ['role-volunteer'], hubId, anchor },
+      { name: `sigchain-gate-${Date.now()}`, phone: '+10000000000', roleIds: ['role-volunteer'], hubId, anchor, ...signedFields },
       ADMIN_SEED,
     )
     expect(status, 'POST /api/invites').toBe(201)

@@ -20,8 +20,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
 import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.runBlocking
 import org.llamenos.hotline.LlamenosApp
 import org.llamenos.hotline.di.CryptoEntryPoint
+import org.llamenos.hotline.di.DeviceRegistrationEntryPoint
 import org.llamenos.hotline.helpers.SimulationClient
 
 /**
@@ -131,6 +133,38 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
         val result = SimulationClient.promoteToAdmin(pubkey)
         check(result.ok) { "test-promote-admin failed for ${pubkey.take(16)}…: ${result.error ?: result.detail}" }
         Log.d(TAG, "Promoted ${pubkey.take(16)}… to admin")
+    }
+
+    /**
+     * Give the app's (promoted) identity the standing an admin who invites into
+     * [hubId] has in the product (#3142): the app signs an invite with this device,
+     * naming its user-chain head, and the crate accepts it only from an inviter who
+     * holds `invites:create` and every invited bundle in the hub's chain. A
+     * promotion writes neither — it is a database role, not a chain grant.
+     *
+     * - The user chain: the app initialises it itself once the server knows the
+     *   identity (`DeviceRegistrationManager.ensureIdentity`, on redemption or
+     *   unlock). Promotion is that moment here, so run the app's own code for it.
+     * - The chain grant: `role-hub-admin`, signed by the hub's founder, as a real
+     *   hub admin holds it.
+     */
+    protected fun makeCurrentIdentityAnInvitingHubAdmin(hubId: String) {
+        val registration = EntryPointAccessors
+            .fromApplication(LlamenosApp.instance, DeviceRegistrationEntryPoint::class.java)
+            .deviceRegistrationManager()
+        // On the test thread, not the main one: both are network calls.
+        runBlocking {
+            registration.register()
+                .getOrElse { throw AssertionError("The device could not register its keys", it) }
+            registration.ensureIdentity()
+                .getOrElse { throw AssertionError("The device could not initialise its user sigchain", it) }
+        }
+        val pubkey = checkNotNull(
+            EntryPointAccessors.fromApplication(LlamenosApp.instance, CryptoEntryPoint::class.java)
+                .cryptoService().signingPubkeyHex,
+        ) { "No device identity — navigateToMainScreen() must run first" }
+        SimulationClient.addHubMember(pubkey, hubId, listOf("role-hub-admin"))
+        Log.d(TAG, "${pubkey.take(16)}… holds role-hub-admin in $hubId's chain")
     }
 
     /**

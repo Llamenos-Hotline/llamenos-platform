@@ -22,7 +22,7 @@ import {
   sealedNoteFields,
   ADMIN_SEED,
 } from '../../api-helpers'
-import { inviteAnchorViaChain } from '../../hub-chain-helpers'
+import { inviteFieldsViaChain } from '../../hub-chain-helpers'
 import {
   simulateIncomingCall,
   simulateIncomingCallResponse,
@@ -306,7 +306,7 @@ When('an admin creates an invite', async ({ request, world, workerHub }) => {
     phone: uniquePhone(),
     roleIds: ['role-volunteer'],
     // The inviting admin's verified chain head (#3133).
-    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
+    ...(await inviteFieldsViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer'])),
   })
   getCrossDoState(world).inviteCode = (data as Record<string, unknown>)?.code as string
     ?? ((data as Record<string, unknown>)?.invite as Record<string, unknown>)?.code as string

@@ -55,6 +55,36 @@ Feature: Invite Lifecycle
     Then the redeemed user is a member of the hub
 
   @backend
+  Scenario: The pending member's record is the inviter's signature, naming the bundles the inviter chose
+    # The server cannot fabricate a pending member or widen one's bundles
+    # (#3142): an admin device signs a member in only against a record its
+    # inviter signed, which it verifies in the crate against the hub chain.
+    Given I am logged in as an admin
+    And an invite exists for "Signed Member" with phone "+15551234592"
+    And the invite has been redeemed by a user
+    Then the redeemed user's pending record is signed by the admin for the volunteer bundle
+
+  @backend
+  Scenario: An invite its inviter did not sign is refused
+    Given I am logged in as an admin
+    When the admin creates an invite carrying no inviter signature
+    Then the response status is 400
+
+  @backend
+  Scenario: An invite whose roles differ from what the inviter signed is refused
+    Given I am logged in as an admin
+    When the admin creates an invite for the hub-admin role signed for the volunteer role
+    Then the response status is 400
+    And the refusal names the code "invite_bad_signature"
+
+  @backend
+  Scenario: An invite signed by a device that is not the creator's is refused
+    Given I am logged in as an admin
+    When the admin creates an invite signed by another key
+    Then the response status is 400
+    And the refusal names the code "invite_unauthorised_inviter"
+
+  @backend
   Scenario: A pending member, then a member, can read the user chains their hub's chain names
     # Every member device verifies its hub's authority chain before it seals
     # anything there (#3133), which needs each signer's user chain. The server

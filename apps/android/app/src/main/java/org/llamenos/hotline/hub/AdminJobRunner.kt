@@ -6,7 +6,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.llamenos.hotline.api.ApiService
+import kotlinx.serialization.json.JsonObject
 import org.llamenos.protocol.HubChainState
+import org.llamenos.protocol.HubPendingMember
 import org.llamenos.protocol.HubPendingMembersResponse
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -28,7 +30,7 @@ class AdminJobRunner @Inject constructor(
     class Job(
         val id: String,
         val applies: suspend (HubChainService, HubChainState, String) -> Boolean,
-        val run: suspend (HubChainService, ApiService, String, String) -> Unit,
+        val run: suspend (HubChainService, ApiService, String, String, HubChainState) -> Unit,
     )
 
     private val jobs: List<Job> = listOf(SIGN_PENDING_MEMBERS)
@@ -44,7 +46,7 @@ class AdminJobRunner @Inject constructor(
                 if (status !is HubChainService.Status.Verified || verified == null) continue
                 for (job in jobs) {
                     if (!runCatching { job.applies(hubChain, verified.state, signer) }.getOrDefault(false)) continue
-                    runCatching { job.run(hubChain, apiService, hubId, signer) }
+                    runCatching { job.run(hubChain, apiService, hubId, signer, verified.state) }
                         .onFailure { Log.w(TAG, "${job.id} in hub $hubId failed", it) }
                 }
             }
@@ -71,27 +73,114 @@ class AdminJobRunner @Inject constructor(
             return def.permissions.none { it == vocabulary.roleManagement || it in readers }
         }
 
-        /** The first job: sign pending members in, a `role_grant` per invited bundle, only when each is [autoGrantable]. */
+        /**
+         * What an admin device may do with one pending member, decided from inviter
+         * signatures it verified in the crate — never from the server's say-so.
+         */
+        sealed interface Decision {
+            /** Every bundle a verified record names is [autoGrantable]. */
+            data class Unattended(val bundles: List<String>) : Decision
+
+            /**
+             * Verified, but a bundle is stronger (or undefined here, or beyond this
+             * device's own permissions): signed only on an explicit [approve].
+             */
+            data class Approval(val bundles: List<String>) : Decision
+
+            /** No inviter signature, or one the crate refused: never signed in; the admin may reject. */
+            data object Unverified : Decision
+        }
+
+        class Review(val member: HubPendingMember, val decision: Decision, val inviters: List<String>)
+
+        /**
+         * The pure decision for one member: [verdicts] is the crate's answer for each
+         * of `member.invites`, in order (`null` = refused); [holders] counts, across
+         * every pending member, how many list each invite code hash.
+         */
+        fun decide(
+            state: HubChainState,
+            signer: String,
+            vocabulary: HubChainService.Vocabulary,
+            member: HubPendingMember,
+            verdicts: List<HubChainService.InviteVerified?>,
+            holders: Map<String, Int>,
+        ): Review {
+            val ok = verdicts.filterNotNull()
+            // A code has one redeemer: a record listed under two members is a server
+            // replaying it, and neither is signed in.
+            val replayed = ok.any { (holders[it.inviteCodeHash] ?: 0) > 1 }
+            if (verdicts.isEmpty() || ok.size != verdicts.size || replayed) return Review(member, Decision.Unverified, emptyList())
+            val bundles = ok.flatMap { it.bundles }.toSortedSet().toList()
+            val strong = bundles.any { !autoGrantable(state, signer, it, vocabulary) }
+            return Review(member, if (strong) Decision.Approval(bundles) else Decision.Unattended(bundles), ok.map { it.inviter }.toSortedSet().toList())
+        }
+
+        /** Decide every pending member of [hubId] against the verified [state]. */
+        suspend fun review(hubChain: HubChainService, apiService: ApiService, hubId: String, signer: String, state: HubChainState): List<Review> {
+            val response = apiService.request<HubPendingMembersResponse>("GET", apiService.hubPath(hubId, "/api/pending-members"))
+            val vocabulary = hubChain.vocabulary()
+            val verdicts = hubChain.verifyInviteRecords(hubId, response.members.flatMap { it.invites })
+            // Each member's verdicts are the slice of the flattened answer at their own
+            // position — never matched by a field the server chose.
+            var offset = 0
+            val perMember = response.members.map { m -> verdicts.subList(offset, offset + m.invites.size).also { offset += m.invites.size } }
+            // How many members list each code, by the hash the crate verified (a refused
+            // record is counted by the hash the server sent: it makes its member unverified anyway).
+            val holders = mutableMapOf<String, Int>()
+            response.members.forEachIndexed { i, m ->
+                m.invites.mapIndexed { j, r -> perMember[i][j]?.inviteCodeHash ?: r.inviteCodeHash }.toSet()
+                    .forEach { holders[it] = (holders[it] ?: 0) + 1 }
+            }
+            return response.members.mapIndexed { i, m -> decide(state, signer, vocabulary, m, perMember[i], holders) }
+        }
+
+        /** The `role_grant`s that sign [pubkey] into [bundles], from the verified [state]. */
+        private suspend fun grants(hubChain: HubChainService, state: HubChainState, signer: String, pubkey: String, bundles: List<String>): List<JsonObject> {
+            if (!hubChain.managesRoles(state, signer)) return emptyList()
+            val held = state.members.firstOrNull { it.user == pubkey }?.bundles?.toSet() ?: emptySet()
+            return bundles.filter { it !in held }.sorted().map { bundle ->
+                buildJsonObject { put("type", "roleGrant"); put("user", pubkey); put("bundle", bundle) }
+            }
+        }
+
+        /** The verified bundles are no longer the ones the admin approved. */
+        class ApprovalChangedException :
+            IllegalStateException("The bundles this pending member would receive changed since you looked: review them again")
+
+        /**
+         * An admin's explicit approval of a pending member the job will not sign
+         * unattended: sign the bundles their verified records name, stronger ones
+         * included — but exactly [approved], the set the admin saw. Re-reviews first,
+         * so what is signed is what is verified NOW; a changed set is refused.
+         */
+        suspend fun approve(hubChain: HubChainService, apiService: ApiService, hubId: String, signer: String, pubkey: String, approved: List<String>) {
+            val status = hubChain.load(hubId)
+            val verified = hubChain.verified.value[hubId]
+            check(status is HubChainService.Status.Verified && verified != null) { "Hub $hubId's chain is not verified" }
+            val found = review(hubChain, apiService, hubId, signer, verified.state).firstOrNull { it.member.pubkey == pubkey }
+                ?: error("Not a pending member of this hub")
+            val bundles = when (val d = found.decision) {
+                is Decision.Unverified -> error("This pending member has no valid inviter signature")
+                is Decision.Unattended -> d.bundles
+                is Decision.Approval -> d.bundles
+            }
+            if (bundles != approved.toSortedSet().toList()) throw ApprovalChangedException()
+            hubChain.appendIntents(hubId) { current -> grants(hubChain, current.state, signer, pubkey, bundles) }
+        }
+
+        /**
+         * The first job: sign pending members in — a `role_grant` per bundle a
+         * verified inviter record names, only when every one is [autoGrantable].
+         * Anything else stays pending for [approve] or a rejection.
+         */
         val SIGN_PENDING_MEMBERS = Job(
             id = "sign-pending-members",
             applies = { hubChain, state, signer -> hubChain.managesRoles(state, signer) },
-            run = { hubChain, apiService, hubId, signer ->
-                val response = apiService.request<HubPendingMembersResponse>("GET", apiService.hubPath(hubId, "/api/pending-members"))
-                val vocabulary = hubChain.vocabulary()
-                for (pending in response.members) {
-                    hubChain.appendIntents(hubId) { verified ->
-                        val state = verified.state
-                        if (!hubChain.managesRoles(state, signer) || pending.bundles.isEmpty() ||
-                            !pending.bundles.all { autoGrantable(state, signer, it, vocabulary) }
-                        ) {
-                            emptyList()
-                        } else {
-                            val held = state.members.firstOrNull { it.user == pending.pubkey }?.bundles?.toSet() ?: emptySet()
-                            pending.bundles.filter { it !in held }.sorted().map { bundle ->
-                                buildJsonObject { put("type", "roleGrant"); put("user", pending.pubkey); put("bundle", bundle) }
-                            }
-                        }
-                    }
+            run = { hubChain, apiService, hubId, signer, state ->
+                for (item in review(hubChain, apiService, hubId, signer, state)) {
+                    val decision = item.decision as? Decision.Unattended ?: continue
+                    hubChain.appendIntents(hubId) { current -> grants(hubChain, current.state, signer, item.member.pubkey, decision.bundles) }
                 }
             },
         )

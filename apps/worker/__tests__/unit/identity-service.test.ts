@@ -3,6 +3,7 @@ import { getTableName, type Table } from 'drizzle-orm'
 import { IdentityService } from '../../services/identity'
 import { ServiceError } from '../../services/service-error'
 import { cacheChainRolesOfRegistrant } from '../../services/hub-chain'
+import { storedInvite } from '../helpers/signed-invite'
 
 // Deriving a registrant's cached hub roles from the verified chains (#3133) is
 // covered against real PostgreSQL in integration-bun/hub-chain-append.test.ts;
@@ -625,6 +626,7 @@ describe('IdentityService — Invites', () => {
         roleIds: [],
         hubId: 'hub-1',
         anchor: { seq: 4, hash: 'anchor-hash' },
+        ...storedInvite('hub-1', [], { seq: 4, hash: 'anchor-hash' }, 'admin-pk'),
         createdBy: 'admin-pk',
       })
 

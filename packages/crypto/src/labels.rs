@@ -499,6 +499,12 @@ pub const LABEL_HUB_BUNDLE_PERMS: &str = "llamenos:hub-bundle-perms:v1";
 /// signs `L_RECOVERY_APPROVAL ‖ 0x00 ‖ H(canonical(approval without sig))`.
 pub const LABEL_RECOVERY_APPROVAL: &str = "llamenos:recovery-approval:v1";
 
+/// Hub invite record signature (wire spec §5.7, #3142): the inviter's device
+/// signs `L_HUB_INVITE_SIG ‖ 0x00 ‖ H(canonical(invite record without sig))`.
+/// The same label opens `H(lp(L_HUB_INVITE_SIG) ‖ lp(code))`, the invite code
+/// hash the record names.
+pub const LABEL_HUB_INVITE_SIG: &str = "llamenos:hub-invite-sig:v1";
+
 // =============================================================================
 // LABEL REGISTRY — maps numeric IDs (u8) to label strings.
 //
@@ -700,6 +706,8 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_HUB_BUNDLE_PERMS, // 114
     // 115: Recovery approval signature (#2963, wire spec §5.8)
     LABEL_RECOVERY_APPROVAL, // 115
+    // 116: Hub invite record signature (#3142, wire spec §5.7)
+    LABEL_HUB_INVITE_SIG, // 116
 ];
 
 /// Look up a label string by its numeric ID.

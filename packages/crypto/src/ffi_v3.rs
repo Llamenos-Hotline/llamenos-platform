@@ -861,6 +861,27 @@ pub fn mobile_recovery_approval_sign(approval_json: String) -> Result<String, Cr
     with_secrets(|secrets, _| crate::hub_chain::sign_approval_json(secrets, &approval_json))
 }
 
+/// Sign a hub invite record (JSON `hub_chain::HubInviteIntent`) with this
+/// device's key from mobile state (#3142); the answer is the signed record
+/// the server stores with the invite. The crate hashes the code and builds
+/// every signed field: the app never assembles one.
+#[uniffi::export]
+pub fn mobile_hub_invite_sign(intent_json: String) -> Result<String, CryptoError> {
+    with_secrets(|secrets, _| crate::hub_chain::sign_invite_json(secrets, &intent_json))
+}
+
+/// [`mobile_hub_invite_sign`] for a device whose Ed25519 signing seed is
+/// provided out-of-band, as [`mobile_hub_chain_sign_with_signing_key`] does for
+/// links. Stateless: the loaded mobile device state is untouched.
+#[uniffi::export]
+pub fn mobile_hub_invite_sign_with_signing_key(
+    signing_key_hex: String,
+    intent_json: String,
+) -> Result<String, CryptoError> {
+    let signing_key_hex = Zeroizing::new(signing_key_hex);
+    crate::hub_chain::sign_invite_with_signing_key_json(&signing_key_hex, &intent_json)
+}
+
 // ── Hub key + server event key management ───────────────────────────
 
 /// Store a hub symmetric key in Rust memory (never exposed to Swift/Kotlin).

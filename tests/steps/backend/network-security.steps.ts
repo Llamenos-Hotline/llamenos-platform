@@ -6,7 +6,7 @@
  * security headers, SSRF protection, HMAC hashing, config exposure, and more.
  */
 import { expect } from '@playwright/test'
-import { inviteAnchorViaChain, signFounding } from '../../hub-chain-helpers'
+import { inviteFieldsViaChain, signFounding } from '../../hub-chain-helpers'
 import { devSurfaceSecret } from '../../dev-surface-secret'
 import { Given, When, Then, Before, getState, setState } from './fixtures'
 import { setLastResponse } from './shared-state'
@@ -224,7 +224,7 @@ Given('an invite code exists', async ({ request, world, workerHub }) => {
     phone: uniquePhone(),
     roleIds: ['role-volunteer'],
     // The inviting admin's verified chain head (#3133).
-    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
+    ...(await inviteFieldsViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer'])),
   })
   getNetworkSecState(world).inviteCode = (data as Record<string, unknown>)?.code as string
     ?? ((data as Record<string, unknown>)?.invite as Record<string, unknown>)?.code as string
@@ -441,7 +441,7 @@ When('they try to create an invite with admin role', async ({ request, world, wo
       roleIds: ['role-super-admin'],
       // A well-formed body — the hub chain's verified head (#3133) — so the
       // refusal is the permission check's, never a malformed body's.
-      anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, []),
+      ...(await inviteFieldsViaChain(request, workerHub, ADMIN_SEED, ['role-super-admin'], { define: false })),
     },
     getNetworkSecState(world).volunteerDeviceKey!,
   )

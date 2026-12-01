@@ -104,4 +104,35 @@ class HubChainVectorTest {
             assertEquals(n.getValue("name").toString(), n.getValue("expect").jsonPrimitive.content, code)
         }
     }
+
+    /**
+     * `hub-invite.json` (#3142): every signed invite record opens, or fails with its
+     * closed code, through `verifyInvite` — the call [HubChainService.verifyInviteRecords]
+     * makes.
+     */
+    @Test
+    fun hubInviteVectorsOpenAndFailByCode() = runBlocking {
+        val invite = load("hub-invite.json")
+        fun request(c: JsonObject) = buildJsonObject {
+            put("op", "verifyInvite")
+            put("invite", c.getValue("invite"))
+            put("links", invite.getValue("chain"))
+            put("userChains", invite.getValue("userChains"))
+            c["code"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.let { put("code", it) }
+        }.toString()
+        val positives = invite.getValue("positives").jsonArray
+        assertEquals(2, positives.size)
+        for (p in positives.map { it.jsonObject }) {
+            val answer = Json.parseToJsonElement(CryptoService().hubChainCall(request(p))).jsonObject
+            val expect = p.getValue("expect").jsonObject
+            assertEquals(p.getValue("name").toString(), expect.getValue("inviter"), answer.getValue("inviter"))
+            assertEquals(p.getValue("name").toString(), expect.getValue("bundles"), answer.getValue("bundles"))
+            assertEquals(p.getValue("name").toString(), expect.getValue("inviteCodeHash"), answer.getValue("inviteCodeHash"))
+        }
+        val negatives = invite.getValue("negatives").jsonArray
+        assertEquals(7, negatives.size)
+        for (n in negatives.map { it.jsonObject }) {
+            assertEquals(n.getValue("name").toString(), n.getValue("expect").jsonPrimitive.content, codeOf(request(n)))
+        }
+    }
 }

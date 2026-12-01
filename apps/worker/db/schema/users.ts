@@ -114,6 +114,14 @@ export const inviteCodes = pgTable('invite_codes', {
    */
   anchorSeq: integer('anchor_seq'),
   anchorHash: text('anchor_hash'),
+  /**
+   * The inviter's signed invite record (#3142, wire spec §5.7: `SignedHubInvite`),
+   * which the crate verified against the hub chain when the invite was made.
+   * Nullable only because a previous-release pod writes invites without one;
+   * this release refuses to create one without it, and refuses to redeem one
+   * that has none — a pending member needs an inviter's signature.
+   */
+  signedInvite: jsonb('signed_invite'),
 })
 
 // ---------------------------------------------------------------------------

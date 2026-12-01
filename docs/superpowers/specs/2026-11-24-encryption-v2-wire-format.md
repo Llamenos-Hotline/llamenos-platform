@@ -929,6 +929,64 @@ other jobs to the same runner). Until a client holds an anchor from a trusted de
 anchors are K-E's), trust on first use from the client's own genesis or verification stands.
 *Accepted on the condition that no `hub_roles` row is written except from `state_after`.*
 
+*Amended by #3142.* **The invite record.** The anchor and the bundles above came from the server's
+say-so: a server could name anyone a pending member, with any bundle. The inviter's device now signs
+the invite, and an admin device signs a pending member in only against a record it has verified.
+
+```json
+{
+  "type": "hub_invite",
+  "hub": "<hub_id>",
+  "inviteCodeHash": "<hex 32 B>",
+  "bundles": ["<bundle id>", "…"],
+  "anchor": { "seq": 0, "hash": "<hex>" },
+  "inviter": "<user pubkey>",
+  "inviterUserHead": { "seq": 0, "hash": "<hex>" },
+  "inviterDevice": "<device ed25519 pubkey>",
+  "sig": "<hex 64 B>"
+}
+```
+
+```
+inviteCodeHash = H(lp(utf8(L_HUB_INVITE_SIG)) ‖ lp(utf8(code)))
+sig = Ed25519(inviterDevice, utf8(L_HUB_INVITE_SIG) ‖ 0x00 ‖ H(utf8(canonical(record without sig))))
+```
+
+The record uses the canonical profile of §5.2 (`bundles` a sorted set, at least one). `L_HUB_INVITE_SIG`
+is `llamenos:hub-invite-sig:v1`, **labelId 116**, appended to `LABEL_REGISTRY`. The record is the
+issue's `{hub, inviteCodeHash, bundles, anchor, inviter}` plus the two facts every hub link also
+carries, `inviterDevice` and `inviterUserHead`, so the signature is tied to a device that was
+authorised for the inviter. The code is chosen by the inviter's device, because its hash is what is
+signed; the server stores the record with the invite and, at redemption, with the pending row.
+
+*Verification* (the crate's `verifyInvite`, run by the server when the invite is created and by every
+admin device before it signs a member in). Refusal is a closed code:
+
+1. the hub names the chain, the bundles are a non-empty sorted set, and — with a code — the hash
+   matches it (`invite_hub_mismatch`, `invite_bundles`, `invite_code_mismatch`);
+2. `sig` verifies under `inviterDevice` (`invite_bad_signature`);
+3. the served chain contains `anchor` (and this verifier's own trusted anchor): a fork is `chain_fork`;
+4. `inviterDevice` is active in `inviter`'s user chain at `inviterUserHead`, **and still is in the whole
+   chain supplied** (`invite_unauthorised_inviter`, `invite_device_removed`);
+5. in the state at `anchor`, **and in the state at the chain's head**, the inviter is a member holding
+   `invites:create`, every named bundle is defined (`invite_unknown_bundle`), and the inviter holds
+   every permission of every bundle (`invite_exceeds_inviter`). An inviter demoted since leaves a record
+   nobody signs in.
+
+*What an admin device does with it.* It signs a `role_grant` only for the union of the bundles of
+verified records. A member with no record, any refused record, or a record also listed under another
+pending member (a code has one redeemer) is **unverified** and is never signed in; the admin may reject
+them. Bundles the job grants unattended are unchanged from #3133 (defined, within the signer's own
+permissions, never role management or a reader-purpose permission); stronger ones wait for an explicit
+approval, which signs exactly the set the admin looked at and is refused if it changed.
+
+*Residual.* The code is a bearer token: a server that has seen a real code can redeem it, and the
+record is not bound to a redeemer (the inviter did not know one when signing). The most it gets is the
+bundles the inviter chose, never wider and never for an invite nobody made. A server that withholds a
+later link of the inviter's user chain can hide a device removal from step 4; no verifier can tell a
+withheld link from one that never existed. *Accepted on the condition that no `hub_roles` row is
+written for a pending member before the chain lists them.*
+
 *Amended by #3133.* **Fetching from seq 1 and replaying is accepted.** It is correct under this
 section, and chains stay small. Fetching forward from a persisted head is an optimisation and is
 never allowed to stand in for verification: the chain-derived state is never persisted. *Accepted
@@ -1094,6 +1152,7 @@ the strings are fixed in that PR.
 | `LABEL_HUB_CHAIN_SIG` | hub-chain link signature (§5.3) |
 | `LABEL_HUB_BUNDLE_PERMS` | bundle permission hash (§5.5) |
 | `LABEL_RECOVERY_APPROVAL` | recovery approval signature (§5.8) |
+| `LABEL_HUB_INVITE_SIG` | hub invite record signature, and the invite code hash (§5.7) |
 
 Once the last format-1 row and the hub key are gone, the labels for the format-1 shapes become
 unused, and stay in the registry as they are. Tombstoning them is a wire change with no benefit

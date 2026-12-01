@@ -4836,6 +4836,19 @@
     "pending": {
       "title": "Erişiminizin bir yönetici tarafından onaylanması bekleniyor",
       "body": "{{hub}} merkezine katıldınız. Bir yöneticinin cihazı erişiminizi onaylayacak; o zamana kadar bu merkezde hiçbir şey göremez veya yapamazsınız."
+    },
+    "pendingMembers": {
+      "title": "Bekleyen üyeler",
+      "description": "Bu kişiler bir davet kullandı. Cihazınız, onları davet eden kişinin imzaladığını otomatik olarak onaylar; bunun ötesindeki her şey burada sizi bekler.",
+      "needsApproval": "Onayınız gerekiyor: roller otomatik olarak onaylananın ötesinde",
+      "unverified": "Davet edenin geçerli bir imzası yok, bu yüzden onaylanamazlar",
+      "roles": "Roller: {{roles}}",
+      "invitedBy": "Davet eden: {{inviter}}",
+      "approve": "Onayla",
+      "reject": "Reddet",
+      "approved": "Onaylandı",
+      "rejected": "Reddedildi",
+      "failed": "Bu tamamlanamadı. Tekrar deneyin."
     }
   },
   "_same_as_en": [

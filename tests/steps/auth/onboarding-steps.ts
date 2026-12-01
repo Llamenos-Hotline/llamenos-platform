@@ -20,7 +20,7 @@ import { Given, When, Then } from '../fixtures'
 import { TestIds } from '../../test-ids'
 import { Timeouts, enterPin, TEST_PIN } from '../../helpers'
 import { ADMIN_SEED, apiPost, getUserViaApi, listUsersViaApi, simulatedClientIp, uniqueName, uniquePhone } from '../../api-helpers'
-import { admitPendingMemberViaChain, inviteAnchorViaChain } from '../../hub-chain-helpers'
+import { admitPendingMemberViaChain, inviteFieldsViaChain } from '../../hub-chain-helpers'
 import { harnessClientHeaders } from '../../dev-surface-secret'
 
 interface InviteWorld {
@@ -88,7 +88,7 @@ Given('an admin has created an invite for a new volunteer', async ({ page, backe
   const res = await apiPost<{ invite: { code: string } }>(backendRequest, '/invites', {
     name, phone: uniquePhone(), roleIds: ['role-volunteer'], hubId: workerHub,
     // The inviting admin's verified chain head (#3133).
-    anchor: await inviteAnchorViaChain(backendRequest, workerHub, ADMIN_SEED, ['role-volunteer']),
+    ...(await inviteFieldsViaChain(backendRequest, workerHub, ADMIN_SEED, ['role-volunteer'])),
   })
   expect(res.status).toBe(201)
   const clientHeaders = harnessClientHeaders(simulatedClientIp())
@@ -227,7 +227,7 @@ When('I create my PIN', async ({ page }) => {
 When('a deep link for a second invite arrives', async ({ page, backendRequest, workerHub }) => {
   const res = await apiPost<{ invite: { code: string } }>(backendRequest, '/invites', {
     name: uniqueName('SecondInvite'), phone: uniquePhone(), roleIds: ['role-volunteer'], hubId: workerHub,
-    anchor: await inviteAnchorViaChain(backendRequest, workerHub, ADMIN_SEED, ['role-volunteer']),
+    ...(await inviteFieldsViaChain(backendRequest, workerHub, ADMIN_SEED, ['role-volunteer'])),
   })
   expect(res.status).toBe(201)
   const second = res.data.invite.code

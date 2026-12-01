@@ -6,6 +6,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { IdentityService } from '@worker/services/identity'
 import { createMockDb } from './mock-db'
+import { storedInvite } from '../helpers/signed-invite'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -235,6 +236,7 @@ describe('IdentityService.createInvite', () => {
       roleIds: ['role-volunteer'],
       hubId: 'hub-1',
       anchor: { seq: 1, hash: 'a'.repeat(64) },
+      ...storedInvite('hub-1', ['role-volunteer'], { seq: 1, hash: 'a'.repeat(64) }, 'admin-pk'),
       createdBy: 'admin-pk',
     })
     expect(result.invite.name).toBe('Bob Volunteer') // from mock row

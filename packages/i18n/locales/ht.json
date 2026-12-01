@@ -4838,6 +4838,19 @@
     "pending": {
       "title": "N ap tann yon administratè konfime aksè ou",
       "body": "Ou te rantre nan {{hub}}. Aparèy yon administratè ap konfime aksè ou; jiskaske sa fèt, ou pa ka wè ni fè anyen nan hub sa a."
+    },
+    "pendingMembers": {
+      "title": "Manm k ap tann",
+      "description": "Moun sa yo te itilize yon envitasyon. Aparèy ou konfime otomatikman sa moun ki te envite yo a te siyen; nenpòt bagay ki pi laj ap tann ou isit la.",
+      "needsApproval": "Bezwen apwobasyon ou: wòl yo depase sa ki konfime otomatikman",
+      "unverified": "Pa gen yon siyati valab moun ki te envite a, kidonk yo pa ka konfime",
+      "roles": "Wòl: {{roles}}",
+      "invitedBy": "Envite pa {{inviter}}",
+      "approve": "Apwouve",
+      "reject": "Rejte",
+      "approved": "Apwouve",
+      "rejected": "Rejte",
+      "failed": "Nou pa t ka fini sa. Eseye ankò."
     }
   },
   "_same_as_en": [

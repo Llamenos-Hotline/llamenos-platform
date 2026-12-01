@@ -138,7 +138,7 @@ export interface BlobMirrorDeleter {
 }
 
 /** Advisory-lock key text guarding one user's audit key (creation, appends, shred). */
-function auditKeyLockKey(userPubkey: string): string {
+export function auditKeyLockKey(userPubkey: string): string {
   return `auditkey:${userPubkey}`
 }
 

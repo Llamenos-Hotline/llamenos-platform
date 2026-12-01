@@ -6,7 +6,7 @@
  * verifies expected HTTP status codes for each endpoint.
  */
 import { Given, When, Then, Before, getState, setState } from './fixtures'
-import { founderHead, inviteAnchorViaChain } from '../../hub-chain-helpers'
+import { founderHead, inviteFieldsViaChain } from '../../hub-chain-helpers'
 import { newHubGenesisMock } from '../../mocks/hub-chain-mock'
 import type { HubFoundingResponse } from '@protocol/schemas/hub-chain'
 import { expect } from '@playwright/test'
@@ -205,7 +205,7 @@ Given('a test invite exists', async ({ request, world, workerHub }) => {
     phone: uniquePhone(),
     roleIds: ['role-volunteer'],
     // The inviting admin's verified chain head (#3133).
-    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
+    ...(await inviteFieldsViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer'])),
   })
   const d = data as Record<string, unknown> | null
   getPermMatrixState(world).testInviteCode = d?.code as string
@@ -374,8 +374,9 @@ When('the {string} user sends {string} to {string} with valid invite body', asyn
     name: uniqueName('PM Invite'),
     phone: uniquePhone(),
     roleIds: ['role-volunteer'],
-    // The inviting admin's verified chain head (#3133).
-    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
+    // The invite is signed by the user who makes it (#3133, #3142): the role is
+    // one the hub's chain already defines for its members, so nothing is defined here.
+    ...(await inviteFieldsViaChain(request, workerHub, user.deviceKey, ['role-volunteer'], { define: false })),
   }, user.deviceKey)
 })
 

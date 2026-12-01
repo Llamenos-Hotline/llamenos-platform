@@ -19,8 +19,8 @@
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js'
-import { LABEL_HUB_BUNDLE_PERMS, LABEL_HUB_CHAIN_SIG } from '@shared/crypto-labels'
-import type { ChainHead, HubChainLink, UnsignedHubLink } from '@protocol/schemas/hub-chain'
+import { LABEL_HUB_BUNDLE_PERMS, LABEL_HUB_CHAIN_SIG, LABEL_HUB_INVITE_SIG } from '@shared/crypto-labels'
+import type { ChainHead, HubChainLink, HubInviteIntent, SignedHubInvite, UnsignedHubLink } from '@protocol/schemas/hub-chain'
 
 type Json = null | number | string | Json[] | { [k: string]: Json }
 
@@ -76,6 +76,51 @@ export function bundlePermsHashMock(permissions: readonly string[]): string {
     o += 2 + p.length
   }
   return bytesToHex(sha256(out))
+}
+
+function lp(b: Uint8Array): Uint8Array {
+  const out = new Uint8Array(2 + b.length)
+  out[0] = b.length >> 8
+  out[1] = b.length & 0xff
+  out.set(b, 2)
+  return out
+}
+
+/** `hub_chain::invite_code_hash`: H(lp(L_HUB_INVITE_SIG) ‖ lp(code)). */
+export function inviteCodeHashMock(code: string): string {
+  const a = lp(utf8ToBytes(LABEL_HUB_INVITE_SIG))
+  const b = lp(utf8ToBytes(code))
+  const out = new Uint8Array(a.length + b.length)
+  out.set(a, 0)
+  out.set(b, a.length)
+  return bytesToHex(sha256(out))
+}
+
+/** The invite record `hub_chain::invite_value` builds: bundles a sorted set, type-tagged, without `sig`. */
+function inviteRecordMock(intent: HubInviteIntent, inviterDevice: string): Omit<SignedHubInvite, 'sig'> & { type: 'hub_invite' } {
+  return {
+    type: 'hub_invite',
+    hub: intent.hub,
+    inviteCodeHash: inviteCodeHashMock(intent.code),
+    bundles: [...new Set(intent.bundles)].sort(),
+    anchor: intent.anchor,
+    inviter: intent.inviter,
+    inviterUserHead: intent.inviterUserHead,
+    inviterDevice,
+  }
+}
+
+/** The bytes `inviterDevice` signs for `intent` — `hub_chain::hub_invite_signing_message`. */
+export function hubInviteSigningMessageMock(intent: HubInviteIntent, inviterDevice: string): Uint8Array {
+  return labelled(LABEL_HUB_INVITE_SIG, sha256(utf8ToBytes(canonicalHubJson(inviteRecordMock(intent, inviterDevice)))))
+}
+
+/** Sign an invite with the device whose Ed25519 seed is `signingSeedHex` — `hub_chain::sign_hub_invite`. */
+export function signHubInviteMock(intent: HubInviteIntent, signingSeedHex: string): SignedHubInvite {
+  const seed = hexToBytes(signingSeedHex)
+  const inviterDevice = bytesToHex(ed25519.getPublicKey(seed))
+  const { type: _type, ...record } = inviteRecordMock(intent, inviterDevice)
+  return { ...record, sig: bytesToHex(ed25519.sign(hubInviteSigningMessageMock(intent, inviterDevice), seed)) }
 }
 
 /** A new-hub genesis (§5.6): the founder alone, holding `bundles`, `migration: 0`. */

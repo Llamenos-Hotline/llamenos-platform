@@ -27,11 +27,13 @@ import type {
   HubChainLink,
   HubChainState,
   HubChainVerified,
+  HubInviteVerified,
   LinkIntent,
+  SignedHubInvite,
   SignedIntent,
 } from '@protocol/schemas/hub-chain'
-import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getPendingHubChainPage, getSigchain } from './api'
-import { getDevicePubkeys, getHubChainAnchor, hubChainCall, hubChainSign, setHubChainAnchor } from './platform'
+import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getInviteDefaultRoles, getPendingHubChainPage, getSigchain } from './api'
+import { getDevicePubkeys, getHubChainAnchor, hubChainCall, hubChainSign, hubInviteSign, setHubChainAnchor } from './platform'
 import { ApiError, getApiErrorCode } from './api/client'
 import { assertExtendsVerifiedHead, initializeUserIdentity, recordVerifiedHead, toCryptoSigchainLink } from './user-identity'
 import type { Hub } from '@shared/types'
@@ -524,7 +526,12 @@ export function loadPendingHubChain(hubId: string): Promise<HubChainStatus> {
 /**
  * Create an invite into a hub (this device's active hub unless `hubId` names
  * one) carrying this device's verified anchor for it, after defining the
- * bundles it chooses (#3133). The anchor goes into the invite link too.
+ * bundles it chooses (#3133), and signed by this device (#3142): the crate
+ * signs `{hub, inviteCodeHash, bundles, anchor, inviter}`, which the server
+ * stores and an admin device verifies before it signs the redeemer in. The
+ * code is chosen here because its hash is what is signed; the anchor goes into
+ * the invite link too. With no role chosen, the hub template's default is read
+ * from the server and signed — the server never fills one in unsigned.
  */
 export async function createAnchoredInvite(
   signer: string,
@@ -532,8 +539,56 @@ export async function createAnchoredInvite(
 ): Promise<InviteCode> {
   const hubId = data.hubId ?? getActiveHub()
   if (!hubId) throw new Error('No hub to invite into')
-  const anchor = await inviteAnchorFor(hubId, signer, data.roleIds ?? [])
-  const { invite } = await createInvite({ ...data, hubId, anchor })
+  const chosen = data.roleIds ?? []
+  const roleIds = chosen.length > 0 ? chosen : (await getInviteDefaultRoles(hubId)).roleIds
+  if (roleIds.length === 0) throw new Error('Choose a role for this invite: the hub template names none')
+  const anchor = await inviteAnchorFor(hubId, signer, roleIds)
+  const code = crypto.randomUUID()
+  const signed = await hubInviteSign({
+    hub: hubId,
+    code,
+    bundles: roleIds,
+    anchor: { seq: anchor.seq, hash: anchor.hash },
+    inviter: signer,
+    inviterUserHead: await ownHead(signer),
+  })
+  const { invite } = await createInvite({
+    ...data,
+    roleIds,
+    hubId,
+    anchor,
+    code,
+    inviterSignature: { inviterDevice: signed.inviterDevice, inviterUserHead: signed.inviterUserHead, sig: signed.sig },
+  })
   return invite
 }
 
+/**
+ * Verify inviter-signed invite records against `hubId`'s chain, in the crate
+ * (#3142): each record's signature, the inviter's authority at its anchor and
+ * now, and this device's own trusted anchor. A record the crate refuses is
+ * `null` at its position — a pending member whose record fails is never signed
+ * in. REJECTS when the chain or a user chain could not be fetched, or on an
+ * IPC failure: that is "could not check", not a verdict on the record.
+ */
+export async function verifyInviteRecords(hubId: string, invites: readonly SignedHubInvite[]): Promise<(HubInviteVerified | null)[]> {
+  if (invites.length === 0) return []
+  const links = await fetchChain(hubId)
+  const anchor = await getHubChainAnchor(hubId)
+  const named = await userChainsFor(links)
+  const have = new Set(named.map(c => c[0].signerPubkey.toLowerCase()))
+  // An inviter need not have signed any hub link, so the chain's own signers
+  // do not cover them: fetch each remaining inviter's user chain.
+  const inviters = [...new Set(invites.map(i => i.inviter.toLowerCase()))].filter(u => !have.has(u))
+  const extra = await Promise.all(inviters.map(async u => (await getSigchain(u)).links.map(toCryptoSigchainLink)))
+  const userChains = [...named, ...extra.filter(c => c.length > 0)]
+  return Promise.all(invites.map(async invite => {
+    try {
+      return await hubChainCall('verifyInvite', { invite, links, userChains, ...(anchor ? { anchor } : {}) })
+    } catch (err) {
+      // No closed code: an IPC failure, not the crate's verdict on the record.
+      if (rejectionCode(err) === undefined) throw err
+      return null
+    }
+  }))
+}

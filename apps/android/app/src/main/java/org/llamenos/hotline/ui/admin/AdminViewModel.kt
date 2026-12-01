@@ -57,7 +57,7 @@ import org.llamenos.protocol.SearchBansEvaluateResponse
 import org.llamenos.protocol.SearchBansResponse
 import org.llamenos.protocol.SearchBansResponseBan
 import org.llamenos.hotline.crypto.CryptoService
-import org.llamenos.hotline.hub.InviteAnchorSource
+import org.llamenos.hotline.hub.InviteSigner
 import org.llamenos.hotline.model.Member
 import org.llamenos.hotline.model.MemberDirectory
 import javax.inject.Inject
@@ -311,7 +311,7 @@ class AdminViewModel @Inject constructor(
     private val apiService: ApiService,
     savedStateHandle: SavedStateHandle,
     private val cryptoService: CryptoService,
-    private val inviteAnchors: InviteAnchorSource,
+    private val inviteSigner: InviteSigner,
 ) : ViewModel() {
 
     companion object {
@@ -597,8 +597,14 @@ class AdminViewModel @Inject constructor(
                 // ...and it carries this device's verified anchor for the hub, after
                 // the invite's bundles are defined on the chain (#3133, wire spec §5.7).
                 val hubId = apiService.activeHubIdOrNull() ?: error("No hub selected")
+                // ...and the invite is signed by this device (#3142): the crate signs
+                // {hub, inviteCodeHash, bundles, anchor, inviter} under the code this
+                // device chose, so a server can neither fabricate nor widen it.
+                val signed = inviteSigner.signInvite(hubId, roleIds)
                 val request = CreateInviteBody(
-                    anchor = inviteAnchors.inviteAnchor(hubId, roleIds),
+                    anchor = signed.anchor,
+                    code = signed.code,
+                    inviterSignature = signed.signature,
                     name = name,
                     phone = phone,
                     hubID = hubId,

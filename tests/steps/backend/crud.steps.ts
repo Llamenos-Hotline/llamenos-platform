@@ -46,7 +46,7 @@ import {
   validNoteBody,
   ADMIN_SEED,
 } from '../../api-helpers'
-import { inviteAnchorViaChain } from '../../hub-chain-helpers'
+import { inviteFieldsViaChain } from '../../hub-chain-helpers'
 
 // ── State ───────────────────────────────────────────────────────────
 
@@ -406,7 +406,7 @@ When('an admin creates an invite for {string}', async ({ request, world, workerH
     phone: uniquePhone(),
     roleIds: ['role-volunteer'],
     // The inviting admin's verified chain head (#3133).
-    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
+    ...(await inviteFieldsViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer'])),
   })
   expect(status).toBeLessThan(300)
   getCrudState(world).inviteCode = (data as Record<string, unknown>)?.code as string
