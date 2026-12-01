@@ -104,6 +104,9 @@ beforeAll(async () => {
     messagingHashKey: MESSAGING_HASH_KEY,
     env: { ENVIRONMENT: 'test', SERVER_SECRET: 'ab'.repeat(32) },
   })
+  // Every hub the suite writes to, founded with its reader groups up front: each
+  // is a signed genesis plus a group per reader, every append verified by the crate.
+  for (const hubId of [HUB_A, HUB_B, HUB_X, HUB_Y]) await ensureHub(hubId)
 }, 180_000)
 
 afterAll(async () => {
@@ -126,6 +129,8 @@ const ADMIN_DECRYPTION_PUBKEY = bytesToHex(x25519.getPublicKey(x25519.utils.rand
 
 const HUB_A = '9f2c1b64-0000-4000-8000-0000000000aa'
 const HUB_B = '9f2c1b64-0000-4000-8000-0000000000bb'
+const HUB_X = '9f2c1b64-0000-4000-8000-0000000000d1'
+const HUB_Y = '9f2c1b64-0000-4000-8000-0000000000d2'
 const SENDER = '+15550100707'
 const IMPORTED_SENDER = '+15550100909'
 
@@ -458,8 +463,6 @@ describe('a STOP carrying one identifier shape unsubscribes the person filed und
 })
 
 describe('an opt-out is a fact about the identifier, not a subscriber row (#2286)', () => {
-  const HUB_X = '9f2c1b64-0000-4000-8000-0000000000d1'
-  const HUB_Y = '9f2c1b64-0000-4000-8000-0000000000d2'
   const SIGNAL_UUID = '6a1d0c3e-2222-4333-8444-555566667777'
 
   const subscriberFor = async (hubId: string, identifier: string) =>
