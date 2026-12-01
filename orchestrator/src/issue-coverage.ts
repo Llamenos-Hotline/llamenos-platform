@@ -37,9 +37,15 @@ import { extractPaths, onTree, type TreeIndex } from './route.js'
  * - It needs two or more required trees to say anything at all. One tree is
  *   one deliverable however many files are cited.
  * - Citations that are plainly not targets are discounted (`targetCitations`):
- *   anything under a must-not / context heading, and any line that cites a
- *   path in passing ("found at", "mirror", "do not touch", …). A path counts
- *   if ANY citation of it is in target position.
+ *   anything under a must-not / context heading or a line's own must-not /
+ *   context label (`**Must not:** …`, `Out of scope: …`, a bold lead-in such
+ *   as `**One file is off-limits to this lane.**`), every path in a clause a
+ *   must-not governs ("do not touch A, B or C", "A and B must not change",
+ *   "leave A alone"), and a path a reference cue introduces ("found at",
+ *   "mirror the pattern in", "e.g."). A path counts if ANY citation of it is
+ *   in target position. A must-not path counted as a target is the failure
+ *   this guards hardest against: it turns "do not touch the iOS tree" into
+ *   "this PR must touch the iOS tree".
  * - The discount is deliberately lenient. Prose parsing is fragile, so a miss
  *   lands on the side of letting the PR through, never on refusing a
  *   legitimate close. Tree granularity is the primary signal; the prose
@@ -101,17 +107,59 @@ export function claimsOf(prBody: string): IssueClaims {
 // What the issue asks for
 // ---------------------------------------------------------------------------
 
-/** A heading whose section lists things that are NOT targets. */
+/** A heading (or an inline label / bold lead-in) whose scope lists things
+ *  that are NOT targets. */
 const NON_TARGET_HEADING =
-  /\b(must\s+not|do\s+not|don'?t|never|out\s+of\s+scope|not\s+in\s+scope|non-?goals?|context|background|prior\s+art|references?|related|ruled\s+out|leave\s+alone)\b/i
+  /\b(must\s+not|do\s+not|don['’]?t|never|out\s+of\s+scope|not\s+in\s+scope|off[-\s]limits|not\s+a\s+target|non-?goals?|context|background|prior\s+art|references?|related|ruled\s+out|leave\s+alone)\b/i
 
-/** Wording BEFORE a citation that marks it as passing, not a target. Narrow on
- *  purpose: every cue added here is a way for a real target to be discounted. */
-const CUE_BEFORE =
-  /(?:found\s+(?:at|in)|mirror(?:s|ed|ing)?|pattern\s+in|(?:do\s+not|don'?t|never|must\s+not)\s+(?:touch|edit|change|modify|rewrite)|for\s+reference|reference\s+implementation|e\.g\.|for\s+example)[^.;]*$/i
+/** A verb that edits a file, as a stem: `touch`, `changes`, `modified`, … */
+const EDIT_VERB = String.raw`(?:touch|edit|chang|modif|rewrit|writ|alter|regress)\w*`
 
-/** Wording AFTER a citation, before the next one, that does the same. */
-const CUE_AFTER = /^[^.;]*?(?:leave\s+(?:\w+\s+)?(?:alone|untouched)|must\s+not\s+be\s+touched|out\s+of\s+scope)/i
+/** A negation in front of an edit verb: `do not`, `don’t`, `must not`,
+ *  `never`, `cannot`, `without`, `instead of`. */
+const NEGATED_EDIT = String.raw`(?:(?:(?:do|does|must|should|may|can|need)\s+not|(?:don|doesn|mustn|shouldn|can)['’]?t|never|cannot)\s+(?:be\s+)?${EDIT_VERB}|(?:without|instead\s+of)\s+${EDIT_VERB})`
+
+/** A must-not BEFORE a citation, anywhere earlier in the same clause. It
+ *  scopes every citation after it up to the end of the clause — `do not touch
+ *  A, B or the runner in C` discounts all three, not just A. */
+const MUST_NOT_BEFORE = new RegExp(
+  String.raw`(?:${NEGATED_EDIT}|off[-\s]limits|out\s+of\s+scope|not\s+in\s+scope)`,
+  'i',
+)
+
+/** A reference cue immediately BEFORE a citation ("found at", "mirror the
+ *  pattern in", "e.g."). Unlike a must-not it reaches only the citation it
+ *  introduces (and a bare list chained to it), so `mirror the pattern in A
+ *  when fixing B` still counts B. Narrow on purpose: every cue added here is a
+ *  way for a real target to be discounted. */
+const REFERENCE_BEFORE =
+  /(?:found\s+(?:at|in)|mirror(?:s|ed|ing)?|pattern\s+in|for\s+(?:context|reference)|as\s+context|reference\s+implementation|e_g_|for\s+example)/i
+
+/** What may stand between two citations for the second to share the first's
+ *  standing: list punctuation and conjunctions only (`A, B and C`). */
+const LIST_JOIN = /^(?:[\s,\x60'"*_()/]|\b(?:and|or|nor)\b)*$/i
+
+/** Wording AFTER a citation that does the same — `A and B must not change`,
+ *  `A is off-limits`, `A (context only)`. It applies to a citation only when
+ *  nothing but further citations and list connectors stand between the two,
+ *  so `fix A so that B must not change` still counts A. */
+const CUE_AFTER = new RegExp(
+  String.raw`^(?:[\s,\x60'"*_()\u0000:—–-]|\b(?:and|or|nor|both|either|neither)\b)*` +
+  String.raw`(?:(?:is|are)\s+)?(?:(?:must|should|may|can|need)\s+not|(?:mustn|shouldn|can)['’]?t|cannot)\s+(?:be\s+)?${EDIT_VERB}` +
+  String.raw`|^(?:[\s,\x60'"*_()\u0000:—–-]|\b(?:and|or|nor|both|either|neither)\b)*` +
+  String.raw`(?:(?:is|are)\s+(?:not\s+to\s+be\s+\w+|context\b|unrelated\b)|(?:(?:is|are)\s+)?(?:off[-\s]limits|out\s+of\s+scope|not\s+in\s+scope|untouched\b|read[-\s]only\b)|(?:stays?|remains?)\s+(?:untouched|unchanged|as[-\s]is|alone)\b|(?:for\s+)?(?:context|reference)\s+only\b|(?:\(\s*)?for\s+(?:context|reference)\b)`,
+  'i',
+)
+
+/** `leave A alone` / `leave A and B untouched` — the cue is split around the
+ *  citations, so neither half alone discounts. */
+const LEAVE_BEFORE = /\bleave\b/i
+const LEAVE_AFTER = /\b(?:alone|untouched|unchanged|as[-\s]is)\b/i
+
+/** Where a clause starts: a sentence end, a semicolon, or a contrast word.
+ *  A cue never reaches across one — `do not touch A; fix B` and `do not touch
+ *  A but fix B` both still count B. */
+const CLAUSE_BREAK = /[.;!?](?=\s|$)|\b(?:but|however|whereas|although)\b/gi
 
 /** A line that is a heading: a markdown heading, or a whole-line bold label,
  *  or a short line ending in a colon. */
@@ -121,6 +169,20 @@ function headingText(line: string): string | undefined {
   const bold = /^\s*\*\*([^*]+)\*\*:?\s*$/.exec(line)
   if (bold !== null) return bold[1]
   const colon = /^\s*([A-Za-z][^:]{0,60}):\s*$/.exec(line)
+  if (colon !== null) return colon[1]
+  return undefined
+}
+
+/** The label a line OPENS with, when the line carries its own content: an
+ *  inline label (`Must not: touch A`, `**Context:** seen in A`, `- Out of
+ *  scope: A`) or a bold lead-in sentence (`**One file is off-limits to this
+ *  lane.** The runner A …`). Such a label scopes the whole line, the way a
+ *  heading scopes its section. */
+function leadLabel(line: string): string | undefined {
+  const body = line.replace(/^\s*(?:>\s*)*(?:[-*+]\s+|\d+[.)]\s+)?/, '')
+  const bold = /^\*\*([^*]{1,120})\*\*/.exec(body)
+  if (bold !== null) return bold[1]
+  const colon = /^([A-Za-z][^:`]{0,60}):\s+\S/.exec(body)
   if (colon !== null) return colon[1]
   return undefined
 }
@@ -137,13 +199,63 @@ function citationsIn(line: string): { path: string; start: number; end: number }
 }
 
 /**
+ * The line with every citation blanked to `\u0000` (so a path's own dots are
+ * never read as a sentence end) and `e.g.`/`i.e.` written dotless for the
+ * same reason. Same length as the line, so citation offsets still index it.
+ */
+function maskLine(line: string, cites: readonly { start: number; end: number }[]): string {
+  const masked = line.replace(/\b(?:e\.g|i\.e)\./gi, (m) => m.replace(/\./g, '_')).split('')
+  for (const c of cites) for (let i = c.start; i < c.end; i += 1) masked[i] = '\u0000'
+  return masked.join('')
+}
+
+/** The start of the clause that contains offset `at`. */
+function clauseStart(masked: string, at: number): number {
+  let start = 0
+  for (const m of masked.slice(0, at).matchAll(CLAUSE_BREAK)) start = m.index + m[0].length
+  return start
+}
+
+/** The end of the clause that starts at or after offset `from`. */
+function clauseEnd(masked: string, from: number): number {
+  const re = new RegExp(CLAUSE_BREAK.source, 'gi')
+  re.lastIndex = from
+  const m = re.exec(masked)
+  return m === null ? masked.length : m.index
+}
+
+/** Which citations on a line are passing mentions (context or a must-not)
+ *  rather than targets, each judged from its own clause. */
+function passingFlags(masked: string, cites: readonly { start: number; end: number }[]): boolean[] {
+  const flags: boolean[] = []
+  cites.forEach((c, i) => {
+    const prev = cites[i - 1]
+    const clause = clauseStart(masked, c.start)
+    const before = masked.slice(clause, c.start)
+    const sincePrev = masked.slice(Math.max(clause, prev?.end ?? 0), c.start)
+    const after = masked.slice(c.end, clauseEnd(masked, c.end))
+    flags.push(
+      MUST_NOT_BEFORE.test(before) ||
+      REFERENCE_BEFORE.test(sincePrev) ||
+      CUE_AFTER.test(after) ||
+      (LEAVE_BEFORE.test(before) && LEAVE_AFTER.test(after)) ||
+      (prev !== undefined && flags[i - 1] === true && LIST_JOIN.test(masked.slice(prev.end, c.start))),
+    )
+  })
+  return flags
+}
+
+/**
  * The paths the issue cites as TARGETS (not context), resolved against the
  * tracked tree. A path is a target if at least one of its citations is in
- * target position: outside a non-target section, and not introduced by a
- * passing-citation cue ("found at", "mirror the pattern in", "do not touch")
- * or followed by one ("leave it alone") before the next citation. The cue is
- * judged per citation, so a line that names the defect's file and then where
- * it was found still counts the first.
+ * target position: outside a non-target section (a heading's, or a line's own
+ * inline label or bold lead-in), and not inside a clause that marks it as
+ * passing — introduced by a cue ("found at", "mirror the pattern in", "do not
+ * touch", "without changing") or followed by one ("must not change", "is
+ * off-limits", "leave … alone"). A cue scopes its whole clause, so a list of
+ * must-nots discounts every path in it; it never crosses a sentence end, a
+ * semicolon or a contrast word, so a line that names the defect's file and
+ * then, in its own clause, where it was found still counts the first.
  */
 export function targetCitations(issueBody: string, tree: TreeIndex | undefined): string[] {
   const targets = new Set<string>()
@@ -155,11 +267,12 @@ export function targetCitations(issueBody: string, tree: TreeIndex | undefined):
       continue
     }
     if (nonTargetSection) continue
+    const label = leadLabel(line)
+    if (label !== undefined && NON_TARGET_HEADING.test(label)) continue
     const cites = citationsIn(line)
+    const passing = passingFlags(maskLine(line, cites), cites)
     cites.forEach((c, i) => {
-      const before = line.slice(cites[i - 1]?.end ?? 0, c.start)
-      const after = line.slice(c.end, cites[i + 1]?.start ?? line.length)
-      if (CUE_BEFORE.test(before) || CUE_AFTER.test(after)) return
+      if (passing[i]) return
       // A slashless citation is the root anchor (`/deny.toml`) and names a root FILE.
       if (tree === undefined || (c.path.includes('/') ? onTree(c.path, tree) : tree.files.has(c.path))) targets.add(c.path)
     })

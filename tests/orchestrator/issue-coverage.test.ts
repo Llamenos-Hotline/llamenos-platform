@@ -85,6 +85,74 @@ describe('targetCitations', () => {
   })
 })
 
+// Security-supervisor's objection to #3219, demonstrated live on #3224: a
+// rule that counts path-shaped tokens must discount a path named as a
+// must-not or as context, or "do not touch the iOS tree" becomes "this PR
+// must touch the iOS tree". Every must-not phrasing below is one an issue in
+// this repo has used or would plausibly use; every one must yield NO target.
+describe('targetCitations — a must-not or context citation is never a target', () => {
+  const IOS = 'apps/ios/Sources/App/ClipboardGuard.swift'
+  const AND = 'apps/android/app/src/main/java/org/llamenos/ClipboardGuard.kt'
+  const WKR = 'apps/worker/routes/hubs.ts'
+  const NOT_TARGETS: [string, string][] = [
+    ['inline bold must-not label', `**Must not:** touch \`${IOS}\``],
+    ['inline plain must-not label', `Must not: \`${IOS}\``],
+    ['inline do-not-touch label', `**Do not touch:** \`${IOS}\``],
+    ['list item out-of-scope label', `- Out of scope: \`${IOS}\``],
+    ['inline context label', `Context: the bug was first seen in \`${IOS}\``],
+    ['bold context label', `**Context:** seen in \`${IOS}\``],
+    ['bold lead-in sentence (the #3224 shape)', `**One file is off-limits to this lane.** The runner \`${IOS}\` may only be written by its owning lane.`],
+    ['second path of a comma must-not list', `Do not touch \`${IOS}\`, \`${AND}\``],
+    ['second path of an and/or must-not list', `Must not change \`${IOS}\` or \`${AND}\`.`],
+    ['must-not reaching past prose to a later path', `Do not touch the runner in \`${IOS}\` or the spec in \`${AND}\`.`],
+    ['curly apostrophe', `Don’t touch \`${IOS}\``],
+    ['uppercase never', `NEVER edit \`${IOS}\``],
+    ['without touching', `Without touching \`${IOS}\``],
+    ['trailing must-not', `\`${IOS}\` must not change`],
+    ['trailing must-not over a list', `\`${IOS}\` and \`${AND}\` must not be touched`],
+    ['trailing not-to-be', `\`${IOS}\` is not to be touched`],
+    ['trailing off-limits', `- \`${IOS}\` is off-limits to this lane`],
+    ['leave ... alone', `Leave \`${IOS}\` alone.`],
+    ['e.g. list', `e.g. \`${IOS}\`, \`${AND}\``],
+  ]
+  for (const [name, line] of NOT_TARGETS) {
+    it(`${name}: ${line}`, () => {
+      expect(targetCitations(line, TREE)).toEqual([])
+    })
+  }
+
+  // The discount must not over-reach: a cue never crosses a sentence end, a
+  // semicolon or a contrast word, and a trailing cue needs nothing but list
+  // joins between it and the path. Each of these names a real target.
+  const TARGETS: [string, string, string[]][] = [
+    ['target, then a must-not sentence', `Fix \`${WKR}\`. Do not touch \`${IOS}\`.`, [WKR]],
+    ['target; must-not clause', `Fix \`${WKR}\`; do not touch \`${IOS}\``, [WKR]],
+    ['must-not, but a target', `Do not touch \`${IOS}\` but fix \`${AND}\``, [AND]],
+    ['target so that another must not change', `Fix \`${WKR}\` so that \`${IOS}\` must not change`, [WKR]],
+    ['reference cue reaches only its own citation', `Mirror the pattern in \`${IOS}\` when fixing \`${AND}\``, [AND]],
+    ['a plain target list', `Change \`${IOS}\`, \`${AND}\` and \`${WKR}\`.`, [IOS, AND, WKR]],
+    ['leave without alone is not a cue', `Leave the fallback but fix \`${IOS}\``, [IOS]],
+  ]
+  for (const [name, line, want] of TARGETS) {
+    it(`still a target — ${name}: ${line}`, () => {
+      expect(targetCitations(line, TREE).sort()).toEqual([...want].sort())
+    })
+  }
+
+  it('judgeCoverage: a one-line must-not list naming two other trees does not refuse a single-tree Closes', () => {
+    const issue = [
+      '## Paths a fix would write',
+      `- \`${WKR}\``,
+      '',
+      `**Two files are off-limits to this lane.** Do not touch \`${IOS}\` or \`${AND}\`; they belong to the client lanes.`,
+      `Do not touch \`${IOS}\`, \`${AND}\` either.`,
+    ].join('\n')
+    expect(requiredTrees(issue, TREE)).toEqual(['worker'])
+    const v = judgeCoverage({ prBody: 'Closes #3224', changedFiles: [WKR], tree: TREE, issues: issues({ 3224: open(issue) }) })
+    expect(v).toMatchObject({ ok: true, reasons: [] })
+  })
+})
+
 describe('judgeCoverage — the three mutation cases (#3219)', () => {
   // The #3168 shape: an issue citing Android and desktop as targets, a PR that
   // is the iOS half.
