@@ -50,7 +50,7 @@ function seedApp() {
       roles,
       settingsBootstrap: { ensureInit: vi.fn(async () => undefined) },
       hubSettings: { setCaseManagementEnabled: caseManagement },
-      devFixtures: { setHubRoles: setHubRole },
+      devFixtures: { setMemberBundles: setHubRole },
     } as never)
     await next()
   })
@@ -85,7 +85,7 @@ describe('test-seed leaves deployment-wide roles alone (#3082, #3083)', () => {
     })
 
     expect(res.status).toBe(200)
-    expect(setHubRole).toHaveBeenCalledWith({ pubkey: MEMBER, hubId: HUB_ID, roleIds: ['role-volunteer'] })
+    expect(setHubRole).toHaveBeenCalledWith(HUB_ID, ADMIN_SEED, MEMBER, ['role-volunteer'])
     expect(roleCalls).toEqual([])
   })
 

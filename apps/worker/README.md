@@ -42,7 +42,7 @@ lib/             # Auth, crypto wrappers, WebAuthn utilities
 - **Schemas**: All Zod schemas live in `packages/protocol/schemas/` — import from `@protocol/schemas`, not from a local `schemas/` directory
 - **JSONB**: Always import `jsonb` from `../db/bun-jsonb` (never from `drizzle-orm/pg-core`) — Drizzle's built-in JSONB calls `JSON.stringify()` but Bun SQL already serializes objects, causing double-serialization
 - **Hono route ordering**: Mount specific paths (e.g., `/settings/cms`) before catch-all paths (e.g., `/settings`)
-- **Test isolation**: `POST /api/test-create-hub`, `GET/DELETE /api/test-push-log`, `POST /api/test-simulate/push-dispatch` are available in dev for BDD test isolation
+- **Test isolation**: `POST /api/test-create-hub` (founds the hub with the admin's signed genesis, so the body carries `adminSeed`, not a pubkey), `GET/DELETE /api/test-push-log`, `POST /api/test-simulate/push-dispatch` are available in dev for BDD test isolation
 
 ## Testing
 

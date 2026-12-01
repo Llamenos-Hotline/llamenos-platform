@@ -44,10 +44,13 @@ class ScenarioHooks {
             private set
 
         /**
-         * Admin seed for test seeding (used in SeedSpec.adminSeed).
-         * 64-char hex — matches ADMIN_SEED in tests/api-helpers.ts.
+         * The test admin's Ed25519 signing seed, sent as SeedSpec.adminSeed.
+         * `POST /api/test-seed` signs the spec's members into the hub's chain with it
+         * (#3139), as the hub's founder — so it must be the real admin's seed, the one
+         * the hubs under test are founded with (SimulationClient, `tests/api-helpers.ts`
+         * ADMIN_SEED). It used to be a placeholder, because nothing signed with it.
          */
-        const val ADMIN_SEED = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        const val ADMIN_SEED = "f54a5851e9372b87810a8e60cdd2e7cfd80b6e31c7af18188f7db106ceda8be7" // gitleaks:allow
 
         @Volatile
         var apiClient: TestApiClient? = null

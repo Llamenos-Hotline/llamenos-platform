@@ -148,6 +148,15 @@ const lib = dlopen(LIB_PATH, {
     ],
     returns: FFIType.i32,
   },
+  ffi_imported_identity_init: {
+    args: [
+      FFIType.ptr, FFIType.u64, // 32-byte Ed25519 signing seed
+      FFIType.ptr, FFIType.u64, // device id (UTF-8)
+      FFIType.ptr, FFIType.u64, // link timestamp (UTF-8)
+      FFIType.ptr, FFIType.u64, // out (ImportedIdentityInit JSON)
+    ],
+    returns: FFIType.i32,
+  },
   ffi_hub_chain: {
     args: [
       FFIType.ptr, FFIType.u64, // request JSON ({op, ...})
@@ -563,6 +572,47 @@ export function sigchainVerify(links: readonly SigchainLink[]): SigchainVerified
   }
   if (written < 0) checkResult(written)
   return JSON.parse(new TextDecoder().decode(out.subarray(0, written))) as SigchainVerifiedState
+}
+
+/**
+ * `sigchain::ImportedIdentityInit`: a single-seed identity's `user_init`
+ * genesis, the generation-1 PUK seed envelope sealed to its device, and the
+ * `puk_epoch` link chained on the genesis — everything a host uploads, in that
+ * order.
+ */
+export interface ImportedIdentityInit {
+  genesis: SigchainLink
+  pukGeneration: number
+  pukEnvelope: HpkeEnvelope
+  pukEpoch: SigchainLink
+}
+
+/**
+ * Build and sign the identity initialisation of the identity whose Ed25519
+ * signing seed is `seed` (`packages/crypto` `sigchain::imported_identity_init`):
+ * the chain a hub founder needs before it can sign a hub link. For the dev
+ * surface and sample seeder, whose fixtures hold seeds the server could not
+ * otherwise give a user chain (#3139); no production route calls it. The PUK
+ * seed is not returned, only its envelope.
+ */
+export function importedIdentityInit(seed: Uint8Array, deviceId: string, timestamp: string): ImportedIdentityInit {
+  const device = new TextEncoder().encode(deviceId)
+  const time = new TextEncoder().encode(timestamp)
+  let out = new Uint8Array(16384)
+  let written = lib.symbols.ffi_imported_identity_init(
+    ptr(seed), seed.length, ptr(device), device.length, ptr(time), time.length, ptr(out), out.length,
+  )
+  if (written === OUTPUT_TOO_SMALL) {
+    const message = getLastError()
+    const need = /need (\d+)/.exec(message)
+    if (!need) throw new CryptoError(written, message)
+    out = new Uint8Array(Number(need[1]))
+    written = lib.symbols.ffi_imported_identity_init(
+      ptr(seed), seed.length, ptr(device), device.length, ptr(time), time.length, ptr(out), out.length,
+    )
+  }
+  if (written < 0) checkResult(written)
+  return JSON.parse(new TextDecoder().decode(out.subarray(0, written))) as ImportedIdentityInit
 }
 
 /**

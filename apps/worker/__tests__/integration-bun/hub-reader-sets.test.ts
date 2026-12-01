@@ -39,7 +39,7 @@ import { DEFAULT_ROLES, READER_PURPOSE_PERMISSIONS, resolvePermissions, type Rol
 import { HUB_NOT_FOUND_CODE } from '@protocol/schemas/common'
 import { hubReadersResponseSchema, type ReaderPurpose } from '@protocol/schemas/hubs'
 import { requireDatabaseUrl } from '../helpers/database-url'
-import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
+import { seedHubRolesCache } from '../helpers/hub-roles-cache'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -141,7 +141,7 @@ describe('readersFor: who is in a purpose\'s reader set', () => {
       expect(await readersOf(hubId, purpose)).not.toContain(superAdmin.deviceKey)
     }
 
-    await devFixtureSetHubRoles(db, { pubkey: superAdmin.pubkey, hubId, roleIds: ['role-hub-admin'] })
+    await seedHubRolesCache(db, { pubkey: superAdmin.pubkey, hubId, roleIds: ['role-hub-admin'] })
     expect(await readersOf(hubId, 'admin')).toContain(superAdmin.deviceKey)
   })
 

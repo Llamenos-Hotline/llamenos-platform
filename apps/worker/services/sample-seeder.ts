@@ -129,11 +129,17 @@ export async function seedSampleDataset(
     createdAt: ago(24 * 14).toISOString(),
     updatedAt: now.toISOString(),
   }
-  await services.hubs.createHub(hub, { pubkey: cast.admin.pubkey, roleIds: ['role-hub-admin'] })
+  // Founded as its admin's client does (#2963): the admin signs the genesis,
+  // and signs each other account in with a role_grant (#3139) — the sample
+  // identities' seeds live in this process, so the chain is real, not a cache
+  // row no client would recognise.
+  const adminSeed = accounts.find(a => a.name === SAMPLE_CAST.admin)?.seedHex
+  if (!adminSeed) throw new Error(`Sample account "${SAMPLE_CAST.admin}" missing from SAMPLE_ACCOUNTS`)
+  await services.devFixtures.foundHub(hub, adminSeed)
   for (const account of accounts) {
+    if (account.pubkey === cast.admin.pubkey) continue
     const roleIds = account.roleIds.includes('role-super-admin') ? ['role-hub-admin'] : account.roleIds
-    // A fixture hub with no chain: see lib/dev-hub-roles.ts (#3139).
-    await services.devFixtures.setHubRoles({ pubkey: account.pubkey, hubId, roleIds })
+    await services.devFixtures.setMemberBundles(hubId, adminSeed, account.pubkey, roleIds)
   }
   await services.hubSettings.setCaseManagementEnabled({ enabled: true }, hubId)
 

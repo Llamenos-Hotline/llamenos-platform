@@ -36,7 +36,8 @@ import type { SignalConfig } from '@shared/types'
 import type { BridgeHealthStatus } from '../messaging/signal/health'
 import { SeedOutcome, type SeedResultBody } from '../lib/test-seed-result'
 import { devSurfacesEnabled, devSurfaceSecretPresented, type DevSurfacesEnv } from '../lib/dev-surfaces'
-import { CryptoError, hubChainCallJson } from '@llamenos/crypto/ffi'
+import { CryptoError, ed25519PubkeyFromSeed, hubChainCallJson } from '@llamenos/crypto/ffi'
+import { bytesToHex, hexToBytes } from '@shared/encoding'
 
 /**
  * Decode a pubkey (hex only — npub1 bech32 encoding is no longer supported).
@@ -371,54 +372,6 @@ dev.post('/test-promote-admin', async (c) => {
   return c.json({ ok: true, pubkey })
 })
 
-// ─── Hub Membership (E2E test helpers) ─────────────────────────────────────
-// Adds a user as a member of a hub with a given role.
-// Needed by hub-switch E2E tests so the test user can see specific hubs
-// without being promoted to super-admin (which would show ALL hubs).
-
-dev.post('/test-add-hub-member', async (c) => {
-  const denied = devRouteDenied(c)
-  if (denied) return denied
-  const body = await c.req.json().catch(() => ({})) as { pubkey?: string; hubId?: string; roleIds?: string[] }
-  if (!body.pubkey) {
-    return c.json({ error: 'pubkey is required' }, 400)
-  }
-  if (!body.hubId) {
-    return c.json({ error: 'hubId is required' }, 400)
-  }
-  let pubkey: string
-  try {
-    pubkey = decodePubkey(body.pubkey)
-  } catch (e) {
-    return c.json({ error: `Invalid pubkey: ${e instanceof Error ? e.message : String(e)}` }, 400)
-  }
-  const services = c.get('services')
-  const roleIds = body.roleIds ?? ['role-admin']
-  // Determine the correct global roles for user creation.
-  // If the pubkey matches ADMIN_PUBKEY, the user MUST get role-super-admin
-  // to avoid silently downgrading the admin to role-volunteer.
-  const isAdminPubkey = pubkey === c.env.ADMIN_PUBKEY
-  const globalRoleIds = isAdminPubkey ? ['role-super-admin'] : roleIds
-  try {
-    await services.devFixtures.setHubRoles({ pubkey, hubId: body.hubId, roleIds })
-  } catch {
-    // User may not exist yet — create with the correct global role
-    try {
-      await services.identity.createUser({
-        pubkey,
-        name: isAdminPubkey ? 'Admin' : 'BDD Test User',
-        phone: isAdminPubkey ? '' : '+15550000002',
-        roleIds: globalRoleIds,
-        encryptedSecretKey: '',
-      })
-      await services.devFixtures.setHubRoles({ pubkey, hubId: body.hubId, roleIds })
-    } catch (e2) {
-      return c.json({ error: `devFixtureSetHubRoles failed: ${e2 instanceof Error ? e2.message : String(e2)}` }, 500)
-    }
-  }
-  return c.json({ ok: true, pubkey, hubId: body.hubId })
-})
-
 // ─── Shift Creation (E2E test helpers) ──────────────────────────────────────
 // Creates a shift covering the current time with a specific volunteer on it.
 // Active call simulation requires on-shift volunteers for call routing.
@@ -582,7 +535,7 @@ dev.post('/test-seed', async (c) => {
   const memberIds: Array<{ pubkey: string }> = []
   for (const m of spec.members) {
     const assigned = await outcome.run(`member ${m.pubkey.slice(0, 8)}...`, async () => {
-      await services.devFixtures.setHubRoles({ pubkey: m.pubkey, hubId, roleIds: m.roleIds })
+      await services.devFixtures.setMemberBundles(hubId, adminSeed, m.pubkey, m.roleIds)
       return true
     })
     if (assigned) memberIds.push({ pubkey: m.pubkey })
@@ -1574,18 +1527,17 @@ dev.post('/test-create-hub', async (c) => {
     updatedAt: new Date().toISOString(),
   }
 
-  // The admin founds the hub — it is a member of the new hub so WS relay
-  // subscribe works in tests, and CRITICAL for E2E: without hub membership all
-  // hub-scoped API calls return 403 and the frontend fails to render hub pages.
-  // A hub is never created without an admin (#2126), so one must be nameable.
-  // Accept adminPubkey from request body as fallback — local dev may not have
-  // ADMIN_PUBKEY set in env, but the test helper knows the admin pubkey.
-  const bodyAdminPubkey = typeof rawBody === 'object' && rawBody !== null && 'adminPubkey' in rawBody && typeof rawBody.adminPubkey === 'string'
-    ? rawBody.adminPubkey : undefined
-  const adminPubkey = (c.env?.ADMIN_PUBKEY as string | undefined) || bodyAdminPubkey
-  if (!adminPubkey) {
-    return c.json({ error: 'adminPubkey is required: a hub cannot be created without an admin' }, 400)
+  // The admin founds the hub with a signed genesis, as its device does through
+  // `POST /api/hubs` (#2963, #3139): a hub with no chain has no members any
+  // client would recognise, and a hub is never created without an admin
+  // (#2126). The route holds the admin's SEED because the genesis must be
+  // signed; a bare pubkey cannot found anything.
+  const adminSeed = typeof rawBody === 'object' && rawBody !== null && 'adminSeed' in rawBody && typeof rawBody.adminSeed === 'string'
+    ? rawBody.adminSeed : undefined
+  if (!adminSeed || !/^[0-9a-f]{64}$/.test(adminSeed)) {
+    return c.json({ error: 'adminSeed is required: a hub is founded by its admin\'s signed genesis' }, 400)
   }
+  const adminPubkey = bytesToHex(ed25519PubkeyFromSeed(hexToBytes(adminSeed)))
 
   // Retry up to 3 times — during parallel test startup test-create-hub can race
   // with test-reset/ensureInit, so the admin row may not exist yet or may
@@ -1596,7 +1548,7 @@ dev.post('/test-create-hub', async (c) => {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       await services.identity.ensureInit(adminPubkey)
-      await services.hubs.createHub(hub, { pubkey: adminPubkey, roleIds: ['role-super-admin'] })
+      await services.devFixtures.foundHub(hub, adminSeed)
       return c.json({ id: hub.id, name: hub.name })
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err)

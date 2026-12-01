@@ -40,7 +40,7 @@ import { createSettingsDomain } from '../../services/settings-domain'
 import type { AppEnv } from '../../types'
 import { DEFAULT_ROLES, resolvePermissions, type Role } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
-import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
+import { seedHubRolesCache } from '../helpers/hub-roles-cache'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -134,7 +134,7 @@ beforeAll(async () => {
     [HUB_A, VOL_A, ['role-volunteer']],
   ] as const) {
     await identity.createUser({ pubkey, name: pubkey.slice(0, 4), phone: '+15550000000', encryptedSecretKey: '' })
-    await devFixtureSetHubRoles(db, { pubkey, hubId, roleIds: [...roleIds] })
+    await seedHubRolesCache(db, { pubkey, hubId, roleIds: [...roleIds] })
   }
   inviteB = await mintInvite(HUB_B)
 })

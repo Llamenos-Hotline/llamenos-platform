@@ -48,7 +48,7 @@ import usersRoutes from '../../routes/users'
 import type { AppEnv } from '../../types'
 import { DEFAULT_ROLES, resolvePermissions, type Role } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
-import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
+import { seedHubRolesCache } from '../helpers/hub-roles-cache'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -158,9 +158,9 @@ beforeAll(async () => {
   ] as const) {
     const res = await call(SUPER, 'POST', `/api/hubs/${hubId}/users`, createBody(pubkey, `user-${pubkey.slice(0, 4)}`, []))
     expect(res.status).toBe(201)
-    await devFixtureSetHubRoles(db, { pubkey, hubId, roleIds: [...roleIds] })
+    await seedHubRolesCache(db, { pubkey, hubId, roleIds: [...roleIds] })
   }
-  await devFixtureSetHubRoles(db, { pubkey: BOTH, hubId: HUB_B, roleIds: ['role-volunteer'] })
+  await seedHubRolesCache(db, { pubkey: BOTH, hubId: HUB_B, roleIds: ['role-volunteer'] })
 })
 
 afterAll(async () => {
@@ -181,7 +181,7 @@ describe('adding a member to a hub writes the hub grant only', () => {
     expect(r.roles, 'a hub create wrote the account-wide roles column').toEqual([])
     expect(r.hubRoles).toEqual([])
     // The admin's client then signs the role_grant; its cache write:
-    await devFixtureSetHubRoles(db, { pubkey: NEW_ADMIN_A, hubId: HUB_A, roleIds: ['role-hub-admin'] })
+    await seedHubRolesCache(db, { pubkey: NEW_ADMIN_A, hubId: HUB_A, roleIds: ['role-hub-admin'] })
   })
 
   it('every seeded hub member holds no global role', async () => {
@@ -315,7 +315,7 @@ describe('through hub A\'s own mount, hub A\'s admin sees and edits only hub A',
     // A global role other than super-admin carries no authority inside a hub, but
     // the account still reaches beyond it — its routing fields are not hub A's.
     expect((await call(SUPER, 'POST', '/api/users', createBody(GLOBAL_VOL, 'global vol', ['role-volunteer']))).status).toBe(201)
-    await devFixtureSetHubRoles(db, { pubkey: GLOBAL_VOL, hubId: HUB_A, roleIds: ['role-volunteer'] })
+    await seedHubRolesCache(db, { pubkey: GLOBAL_VOL, hubId: HUB_A, roleIds: ['role-volunteer'] })
 
     expect((await call(ADMIN_A, 'PATCH', `/api/hubs/${HUB_A}/users/${GLOBAL_VOL}`, { phone: '+15559999999' })).status).toBe(409)
     expect((await call(ADMIN_A, 'PATCH', `/api/hubs/${HUB_A}/users/${GLOBAL_VOL}`, { name: 'renamed' })).status).toBe(200)

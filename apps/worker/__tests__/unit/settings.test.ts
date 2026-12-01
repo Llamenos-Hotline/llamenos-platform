@@ -397,9 +397,8 @@ describe('HubService.createHub', () => {
   }
 
   const founder = { pubkey: 'admin-pk', roleIds: ['role-hub-admin'] }
-  const founderRow = { active: true, status: 'active' }
-  // A hub with no chain gets its founder's roles from the dev fixture writer, which reads the row first.
-  const fixtureRow = { hubRoles: [] }
+  // A hub with no chain gets its founder's roles from the founder row createHub locks and reads.
+  const founderRow = { active: true, status: 'active', hubRoles: [] }
 
   it('throws 409 when slug already exists', async () => {
     const { db, service } = setup()
@@ -414,9 +413,9 @@ describe('HubService.createHub', () => {
 
   it('creates hub when slug is unique', async () => {
     const { db, service } = setup()
-    // Selects in order: slug check (none), founder row, role catalog, the
-    // founder's hub_roles (fixture writer), then the read-back (hub row, its numbers)
-    db.$setSelectResults([[], [founderRow], [], [fixtureRow], [makeHub({ id: 'hub-new' })], []])
+    // Selects in order: slug check (none), founder row, role catalog, then the
+    // read-back (hub row, its numbers)
+    db.$setSelectResults([[], [founderRow], [], [makeHub({ id: 'hub-new' })], []])
     db.$setInsertResult([])
 
     const result = await service.hubs.createHub(validHub, founder)
@@ -426,7 +425,7 @@ describe('HubService.createHub', () => {
 
   it('creates hub_settings row after creating hub', async () => {
     const { db, service } = setup()
-    db.$setSelectResults([[], [founderRow], [], [fixtureRow], [makeHub({ id: 'hub-new' })], []])
+    db.$setSelectResults([[], [founderRow], [], [makeHub({ id: 'hub-new' })], []])
     db.$setInsertResult([])
 
     await service.hubs.createHub(validHub, founder)
@@ -436,7 +435,7 @@ describe('HubService.createHub', () => {
 
   it('grants the founder their admin role in the same transaction as the hub (#2126)', async () => {
     const { db, service } = setup()
-    db.$setSelectResults([[], [founderRow], [], [fixtureRow], [makeHub({ id: 'hub-new' })], []])
+    db.$setSelectResults([[], [founderRow], [], [makeHub({ id: 'hub-new' })], []])
     db.$setInsertResult([])
 
     await service.hubs.createHub(validHub, founder)

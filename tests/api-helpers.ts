@@ -426,7 +426,7 @@ export async function ensureAdminRole(
  * Verify that the admin user has membership in the given hub.
  * Makes an authenticated API call to a hub-scoped endpoint and checks
  * the response is not 403 (Access denied). If membership is missing,
- * retries by re-adding the admin via the test-create-hub membership path.
+ * retries by signing the admin back in on the hub's chain.
  *
  * Also ensures the admin has the correct global role (role-super-admin)
  * before checking hub access — a downgraded global role causes 403s on
@@ -452,38 +452,15 @@ export async function verifyHubMembership(
     console.warn(
       `[verifyHubMembership] Admin denied on hub ${hubId} — body: ${JSON.stringify(data)}`,
     )
-    // The AUTHENTICATED route first. It works everywhere; the dev route below
-    // is 404 outside a development server, so trying it first made this path
-    // fail on a deployment for a reason that had nothing to do with hub
-    // membership (#1423).
-    // A hub role is a signed link on the hub's chain (#3133).
+    // A hub role is a signed link on the hub's chain (#3133), written through the
+    // authenticated route every client uses, which works on a deployment as well
+    // as a development server (#1423). There is no unsigned dev route to fall back
+    // to (#3139).
     const addStatus = await setHubMemberBundlesViaChain(request, hubId, ADMIN_SEED, seedHexToPubkey(ADMIN_SEED), ['role-hub-admin'])
       .then(() => 201, (err: unknown) => {
         console.warn(`[verifyHubMembership] signing the admin into ${hubId} failed: ${err instanceof Error ? err.message : String(err)}`)
         return 0
       })
-    // Declared out here, not inside the branch: the final diagnostic below
-    // reports it too, and it stays `null` when the real route succeeded —
-    // which is itself the useful signal that no fallback was needed.
-    let devStatus: number | null = null
-    if (addStatus !== 200 && addStatus !== 201 && addStatus !== 204 && addStatus !== 409) {
-      // Dev-only fallback: bypasses auth entirely, for the case where the
-      // admin's own permissions are what is broken. 404 here means a
-      // deployment, where this route does not exist by design.
-      ;({ status: devStatus } = await devPost(request, '/test-add-hub-member', {
-        hubId,
-        pubkey: seedHexToPubkey(ADMIN_SEED),
-        roleIds: ['role-super-admin'],
-      }))
-      // Only now is it genuinely unrecoverable: the real route failed AND the
-      // dev bypass either failed or does not exist on this server.
-      if (devStatus !== 200) {
-        throw new Error(
-          `Failed to ensure admin hub membership for hub ${hubId}: ` +
-          `notes returned ${status}, add-member returned ${addStatus}, dev-add returned ${devStatus}`
-        )
-      }
-    }
     // Brief delay for DB commit propagation, then verify
     await new Promise(r => setTimeout(r, 100))
     const { status: retryStatus } = await apiGet<unknown>(request, `/hubs/${hubId}/notes?limit=1`)
@@ -507,8 +484,7 @@ export async function verifyHubMembership(
         )
         throw new Error(
           `Admin still lacks hub membership after re-add for hub ${hubId} ` +
-          `(status: ${finalStatus}, add-member: ${addStatus}, ` +
-          `dev-add: ${devStatus ?? 'not attempted'}, body: ${JSON.stringify(finalData)})`
+          `(status: ${finalStatus}, add-member: ${addStatus}, body: ${JSON.stringify(finalData)})`
         )
       }
     }

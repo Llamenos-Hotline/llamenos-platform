@@ -12,8 +12,9 @@
  *
  * The expected side is `chainDerivedHubRoles` over the chain as the crate
  * verifies it, so a hub whose stored chain no longer verifies throws here
- * rather than passing vacuously. A hub with NO chain (dev and service-level
- * fixtures) has nothing to compare and is skipped.
+ * rather than passing vacuously. A hub with NO chain (service-level test
+ * fixtures only — dev-surface and sample hubs have one, #3139) has nothing to
+ * compare and is skipped.
  */
 import { sql } from 'drizzle-orm'
 import type { Database } from '../../db'

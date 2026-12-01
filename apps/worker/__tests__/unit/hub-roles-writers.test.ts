@@ -24,10 +24,13 @@
  *  - the removal-only sites (hub deletion, hub shred, erasure): each writes `[]`
  *    or a statement that can only filter entries OUT of the existing array,
  *    checked below by shape rather than by trust;
- *  - the dev fixture, lib/dev-hub-roles.ts, reachable only through the dev
- *    surface (#3139 replaces it with chain-signed fixtures).
+ *  - the chainless-hub founder grant in `HubService.createHub`, pinned by its
+ *    exact text below: a hub created with no genesis has no chain to derive
+ *    from. No route reaches it — the client paths, the dev surface and the
+ *    sample seeder all found hubs with a signed genesis and sign members in
+ *    (#3139, services/dev-fixtures.ts) — only service-level test fixtures do.
  *
- * To add a site, it must be one of those three kinds — never a new grant path.
+ * To add a site, it must be one of those kinds — never a new grant path.
  * A new grant goes through the chain: sign a link, append it, let
  * `cacheChainRoles` derive the cache.
  */
@@ -39,7 +42,7 @@ import { describe, expect, it } from 'vitest'
 const REPO = resolve(__dirname, '../../../..')
 const SCANNED_ROOTS = ['apps/worker', 'src/server']
 
-type Kind = 'derivation' | 'removal' | 'fixture'
+type Kind = 'derivation' | 'removal'
 
 interface Site {
   file: string
@@ -160,9 +163,22 @@ const ALLOWED: Record<string, { kind: Kind; sites: number }> = {
   'apps/worker/services/hub-shred.ts': { kind: 'removal', sites: 1 },
   // Erasure anonymises the user row: hub_roles becomes [].
   'apps/worker/services/erasure.ts': { kind: 'removal', sites: 1 },
-  // The dev-surface fixture: bypasses the chain on purpose, only behind the dev gate.
-  'apps/worker/lib/dev-hub-roles.ts': { kind: 'fixture', sites: 1 },
 }
+
+/**
+ * The one grant outside the derivation, allowed by exact file and text, each
+ * entry exactly once: `HubService.createHub` giving a CHAINLESS hub's founder
+ * the roles it validated confer admin (`founderRoleIds`), for this hub only.
+ * Only service-level test fixtures create a hub without a genesis (#3139).
+ * Any other write in services/hubs.ts must still prove itself a removal.
+ */
+const FIXTURE_SITES: ReadonlyArray<{ file: string; text: string }> = [
+  {
+    file: 'apps/worker/services/hubs.ts',
+    text: 'replaceHubRole((founderRow.hubRoles as HubRoleAssignment[] | null) ?? [], hub.id, founderRoleIds)',
+  },
+]
+const isFixtureSite = (s: Site) => s.kind === 'property' && FIXTURE_SITES.some(f => f.file === s.file && f.text === s.text)
 
 /**
  * Users writes whose values are not an inline literal, allowed by exact text.
@@ -178,14 +194,22 @@ const OPAQUE_ALLOWED: ReadonlyArray<{ file: string; text: string }> = [
 ]
 
 describe('users.hub_roles has one grant writer (#3185)', () => {
-  const sites = SCANNED_ROOTS.flatMap(root => walk(join(REPO, root)))
+  const scanned = SCANNED_ROOTS.flatMap(root => walk(join(REPO, root)))
     .flatMap(path => scanSource(relative(REPO, path), readFileSync(path, 'utf8')))
     .filter(s => !(s.kind === 'opaque-values' && OPAQUE_ALLOWED.some(a => a.file === s.file && a.text === s.text)))
+  const sites = scanned.filter(s => !isFixtureSite(s))
 
   it('scans the production source, and finds the writers the allowlist names', () => {
     // A scan that finds nothing proves nothing: every allowlisted file must be seen.
     const seen = new Set(sites.map(s => s.file))
     for (const file of Object.keys(ALLOWED)) expect(seen.has(file), `${file} holds no scanned write: the allowlist is stale`).toBe(true)
+  })
+
+  it('the chainless-hub founder grant is found exactly once, as pinned', () => {
+    // Stale (the text drifted or the site is gone) and duplicated both fail.
+    for (const f of FIXTURE_SITES) {
+      expect(scanned.filter(s => s.kind === 'property' && s.file === f.file && s.text === f.text), `${f.file}: ${f.text}`).toHaveLength(1)
+    }
   })
 
   it('every write to hub_roles is on the allowlist, within its site count', () => {
@@ -196,7 +220,7 @@ describe('users.hub_roles has one grant writer (#3185)', () => {
     }
   })
 
-  it('a removal-only site can only remove, and the fixture and derivation are the only other writers', () => {
+  it('a removal-only site can only remove, and the pinned fixture and the derivation are the only other writers', () => {
     for (const site of sites) {
       const { kind } = ALLOWED[site.file] ?? { kind: undefined }
       if (kind === 'removal') expect(isRemoval(site), `${site.file} is on the removal list but does not provably only remove: ${site.text}`).toBe(true)
@@ -236,6 +260,15 @@ describe('users.hub_roles has one grant writer (#3185)', () => {
       expect(scan(`adminStateOf({ active: true, status: 'active', hubRoles: current.hubRoles })`)).toEqual([])
       expect(scan(`await db.update(users).set({ displayName: 'x', active: false }).where(w)`)).toEqual([])
       expect(scan('await tx.execute(sql`SELECT 1 FROM users u, jsonb_array_elements(u.hub_roles) AS hr WHERE hr->>\'hubId\' = ${h}`)')).toEqual([])
+    })
+
+    it('accepts the chainless-hub founder grant only by its exact text and file', () => {
+      const pinned = `await tx.update(users).set({ hubRoles: ${FIXTURE_SITES[0].text}, updatedAt: now })`
+      expect(scanSource(FIXTURE_SITES[0].file, pinned).filter(isFixtureSite)).toHaveLength(1)
+      expect(scanSource('apps/worker/services/roles.ts', pinned).filter(isFixtureSite)).toEqual([])
+      const widened = scanSource(FIXTURE_SITES[0].file, `await tx.update(users).set({ hubRoles: replaceHubRole(current, hub.id, ['role-hub-admin']) })`)
+      expect(widened.filter(isFixtureSite)).toEqual([])
+      expect(isRemoval(widened[0])).toBe(false)
     })
 
     it('does not accept a statement that could grant as a removal', () => {
