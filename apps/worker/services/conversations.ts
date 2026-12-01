@@ -486,6 +486,12 @@ export class ConversationsService {
 
   async update(id: string, input: UpdateConversationInput): Promise<ConversationRow> {
     const current = await this.getById(id) // throws 404 if not found
+    // A conversation's type is fixed when it is created: a thread made a
+    // "report" would take format-1 writes to readers its author names, and the
+    // thread key's reader rule would no longer apply to it.
+    if (input.metadata?.type !== undefined) {
+      throw new ServiceError(400, 'A conversation\'s type is fixed at creation', 'conversation_type_immutable')
+    }
     if (input.assignedTo && input.assignedTo !== current.assignedTo && isThread(current)) {
       await this.assertAssigneeCanHoldThread(current.hubId, input.assignedTo)
     }
@@ -850,6 +856,8 @@ export class ConversationsService {
           eq(conversations.channelType, incoming.channelType),
           eq(conversations.contactIdentifierHash, contactHash),
           sql`${conversations.status} IN ('active', 'waiting', 'closed')`,
+          // A report is never a carrier thread: inbound content is never filed in one.
+          sql`(${conversations.metadata} IS NULL OR ${conversations.metadata}->>'type' IS DISTINCT FROM 'report')`,
         ))
         .orderBy(desc(conversations.updatedAt))
         .limit(1)

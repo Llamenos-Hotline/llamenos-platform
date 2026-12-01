@@ -110,6 +110,13 @@ describe('ConversationsService', () => {
   })
 
   describe('update', () => {
+    it('refuses to change a conversation\'s type: a thread never becomes a report', async () => {
+      const { db, service } = setup()
+      db.$setSelectResult([makeConv()])
+
+      await expect(service.update('conv-1', { metadata: { type: 'report' } })).rejects.toMatchObject({ status: 400, code: 'conversation_type_immutable' })
+    })
+
     it('refuses a transfer to someone whose app has not created their user group', async () => {
       const { db, service } = setup([])
       db.$setSelectResult([makeConv()])
