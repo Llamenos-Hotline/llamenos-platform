@@ -1281,6 +1281,37 @@ pub extern "C" fn ffi_hub_chain(
     json.len() as i32
 }
 
+// ── Format 2 (`crate::group_keys::server_call`, #2961) ─────────────────
+
+/// One stateless format-2 server operation, JSON in and JSON out:
+/// `{"op": "verifyGrant" | "currentEpochs" | "sealFor" | "mintThreadGen1" |
+/// "verifyThreadRecord" | "threadRid" | "rkeyId", …}` — see
+/// `crate::group_keys::server_call`. The server holds no epoch secret: every
+/// seal is to a chain-signed public key, and `mintThreadGen1` returns no secret.
+#[no_mangle]
+pub extern "C" fn ffi_v2(request: *const u8, request_len: usize, out: *mut u8, out_len: usize) -> i32 {
+    clear_error();
+    check_null!(request, out);
+    check_input_size!(request_len);
+    let slice = unsafe { std::slice::from_raw_parts(request, request_len) };
+    let text = match std::str::from_utf8(slice) {
+        Ok(t) => t,
+        Err(_) => {
+            return set_crypto_error(&crate::errors::CryptoError::InvalidFormat(
+                "v2 request is not UTF-8".into(),
+            ))
+        }
+    };
+    let json = match crate::group_keys::server_call_json(text) {
+        Ok(j) => j.into_bytes(),
+        Err(e) => return set_crypto_error(&e),
+    };
+    check_output_size!(out_len, json.len());
+    let out_slice = unsafe { std::slice::from_raw_parts_mut(out, json.len()) };
+    out_slice.copy_from_slice(&json);
+    json.len() as i32
+}
+
 // ── Ban digest (RFC 9497 OPRF, `crate::ban_digest`) ────────────────────
 
 /// Read the 32-byte BAN_HASH_KEY, a UTF-8 scope string, and a UTF-8 phone/element argument.

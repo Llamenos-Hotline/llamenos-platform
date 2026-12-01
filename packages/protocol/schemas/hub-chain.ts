@@ -200,6 +200,10 @@ export const linkIntentSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('bundlePolicy'), bundle: z.string(), permissions: z.array(z.string()) }),
   z.object({ type: z.literal('roleGrant'), user: hex32Schema, bundle: z.string() }),
   z.object({ type: z.literal('roleRevoke'), user: hex32Schema, bundle: z.string() }),
+  /** `escrow_set {format, pk}`; both absent removes the escrow key. */
+  z.object({ type: z.literal('escrowSet'), format: z.number().int().min(2).max(2).optional(), pk: lowerHexSchema.optional() }),
+  /** `policy {kind: rotation, group, periodDays}` (#2961 decision 4). */
+  z.object({ type: z.literal('rotationPolicy'), group: z.string().regex(/^[0-9a-f]{32}$/), periodDays: z.number().int().min(1) }),
 ])
 export type LinkIntent = z.infer<typeof linkIntentSchema>
 

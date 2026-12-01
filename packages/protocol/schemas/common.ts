@@ -27,6 +27,24 @@ export function hexBytesMin(n: number) {
 /** The HPKE encapsulated key of the X25519 suite: 32 bytes, lowercase hex. */
 export const hpkeEncSchema = hexBytes(32)
 
+/**
+ * The KEM sizes of each format's suite (wire spec D16): the row's
+ * `crypto_format` selects the suite, so a format-2 shape uses these and never
+ * a length range that admits both suites. Pinned to the crate (`kem.rs`) by
+ * `apps/worker/__tests__/unit/v2-wire-schemas.test.ts`.
+ */
+const KEM_SIZES = { 2: { enc: 1120, pk: 1216 } } as const
+
+/** A KEM `enc` of `format`'s suite (X-Wing under format 2: 1120 bytes). */
+export function kemEnc(format: keyof typeof KEM_SIZES) {
+  return hexBytes(KEM_SIZES[format].enc)
+}
+
+/** A KEM public key of `format`'s suite (X-Wing under format 2: 1216 bytes). */
+export function kemPk(format: keyof typeof KEM_SIZES) {
+  return hexBytes(KEM_SIZES[format].pk)
+}
+
 /** A 32-byte key HPKE-wrapped: the key plus the 16-byte AES-GCM tag, lowercase hex. */
 export const hpkeKeyWrapCtSchema = hexBytes(48)
 
