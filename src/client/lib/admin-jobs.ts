@@ -11,6 +11,10 @@
  *
  * A job decides from the VERIFIED chain state and writes only through
  * `appendIntents` (crate-signed links, compare-and-set on the verified head).
+ * Every check that gates a write is made INSIDE the decide callback, against
+ * the state that callback is handed — the head the links are signed on, which
+ * a lost head race re-reads — never only against the state the job started
+ * from: a policy link landing in between can widen a bundle.
  * The pending list is the server's answer, so a job also decides only from
  * inviter-signed invite records it verified in the crate (#3142): a server
  * cannot fabricate a pending member or widen one's bundles. It can still
@@ -114,11 +118,28 @@ function grantsFor(state: HubChainState, signer: string, pubkey: string, bundles
 }
 
 /**
+ * The grants that sign `pubkey` into `bundles` WITHOUT an admin looking: none
+ * unless every bundle is {@link autoGrantable} in `state`. Called inside the
+ * decide callback, so `state` is the head the grants are signed on.
+ */
+function unattendedGrantsFor(state: HubChainState, signer: string, pubkey: string, bundles: readonly string[]): LinkIntent[] {
+  if (!bundles.every(b => autoGrantable(state, signer, b))) return []
+  return grantsFor(state, signer, pubkey, bundles)
+}
+
+/**
  * Sign pending members in: for each member whose inviter-signed records this
  * device verified, a `role_grant` per invited bundle, signed on its own
  * authority — only when every bundle is one this device may grant unattended
  * ({@link autoGrantable}). Anything else stays pending for an explicit
  * decision ({@link approvePendingMember}) or a rejection.
+ *
+ * The review sorts members from the state the job started with; that only
+ * picks the candidates. Whether a bundle is auto-grantable is decided again
+ * inside the decide callback ({@link unattendedGrantsFor}), against the head
+ * the grants are signed on — including each head a lost race re-reads — so a
+ * bundle a policy link widened to role management or a reader purpose after
+ * the review is not signed unattended.
  */
 export const signPendingMembers: AdminJob = {
   id: 'sign-pending-members',
@@ -126,7 +147,7 @@ export const signPendingMembers: AdminJob = {
   async run(hubId, signer, state) {
     for (const { member, decision } of await reviewPendingMembers(hubId, state, signer)) {
       if (decision.kind !== 'unattended') continue
-      await appendIntents(hubId, signer, ({ state }) => grantsFor(state, signer, member.pubkey, decision.bundles))
+      await appendIntents(hubId, signer, ({ state }) => unattendedGrantsFor(state, signer, member.pubkey, decision.bundles))
     }
   },
 }

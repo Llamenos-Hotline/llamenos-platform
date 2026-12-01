@@ -29,6 +29,12 @@ const mocks = vi.hoisted(() => ({
   decided: [] as unknown[],
   status: { kind: 'verified' } as { kind: string; verified?: unknown },
   loadFails: null as Error | null,
+  /**
+   * The heads appendIntents re-reads after the job started, in order — each a
+   * lost head race but the last. Empty: the head did not move, and the decide
+   * callback sees `state`, the one the job reviewed.
+   */
+  heads: [] as unknown[],
 }))
 
 vi.mock('./api', () => ({ getPendingMembers: vi.fn(async () => ({ members: mocks.pending })) }))
@@ -43,8 +49,13 @@ vi.mock('./hub-chain', async importOriginal => ({
     invites.map((i): HubInviteVerified | null => mocks.refused.has(i.sig)
       ? null
       : { hub: i.hub, inviter: i.inviter, inviteCodeHash: i.inviteCodeHash, bundles: i.bundles, anchor: i.anchor })),
+  // Like the real one, every attempt re-reads the head and decides afresh; what
+  // the LAST attempt decides is what is signed.
   appendIntents: vi.fn(async (_hub: string, _signer: string, decide: (v: { state: HubChainState }) => LinkIntent[]) => {
-    mocks.decided.push(await decide({ state: mocks.state as HubChainState }))
+    const heads = mocks.heads.length > 0 ? mocks.heads : [mocks.state]
+    let signed: LinkIntent[] = []
+    for (const state of heads) signed = await decide({ state: state as HubChainState })
+    mocks.decided.push(signed)
   }),
 }))
 
@@ -91,6 +102,7 @@ beforeEach(() => {
   mocks.decided = []
   mocks.status = { kind: 'verified' }
   mocks.loadFails = null
+  mocks.heads = []
 })
 
 describe('signPendingMembers', () => {
@@ -149,6 +161,42 @@ describe('signPendingMembers', () => {
       await runAdminJobs(['hub-1'], ADMIN)
       expect(mocks.decided, bundle).toEqual([])
     }
+  })
+
+  // The review sorts the member from the state the job started with; a policy
+  // link can land before the grant is signed. The decision must be made again
+  // on the head the grant is signed on — not carried over from the review.
+  it('signs nothing unattended when a bundle is widened to a reader purpose or role management between the review and the append', async () => {
+    for (const widened of [['calls:answer', 'notes:read-all'], ['calls:answer', 'hubs:manage-members']]) {
+      mocks.pending = [pendingOf(['role-volunteer'])]
+      mocks.decided = []
+      mocks.state = stateWith({ adminPerms: ALL, defined: ['role-volunteer'] })
+      const atAppend = stateWith({ adminPerms: ALL, defined: ['role-volunteer'] })
+      atAppend.bundles[0].permissions = widened
+      // Reviewed narrow; the head the grant would be signed on has it widened.
+      mocks.heads = [atAppend]
+      await runAdminJobs(['hub-1'], ADMIN)
+      expect(mocks.decided, widened.join('+')).toEqual([[]])
+    }
+  })
+
+  it('re-decides on every head a lost race re-reads: a widening that lands during the retries is not signed', async () => {
+    mocks.pending = [pendingOf(['role-volunteer'])]
+    mocks.state = stateWith({ adminPerms: ALL, defined: ['role-volunteer'] })
+    const widened = stateWith({ adminPerms: ALL, defined: ['role-volunteer'] })
+    widened.bundles[0].permissions = ['calls:answer', 'calls:read-history']
+    // First attempt: still narrow, and loses the head race. The retry reads the widened head.
+    mocks.heads = [mocks.state, widened]
+    await runAdminJobs(['hub-1'], ADMIN)
+    expect(mocks.decided).toEqual([[]])
+  })
+
+  it('still signs unattended when the head moved but the bundle stayed narrow', async () => {
+    mocks.pending = [pendingOf(['role-volunteer'])]
+    mocks.state = stateWith({ adminPerms: ALL, defined: ['role-volunteer'] })
+    mocks.heads = [mocks.state, stateWith({ adminPerms: ALL, defined: ['role-volunteer', 'role-reviewer'] })]
+    await runAdminJobs(['hub-1'], ADMIN)
+    expect(mocks.decided).toEqual([[{ type: 'roleGrant', user: INVITEE, bundle: 'role-volunteer' }]])
   })
 
   it('never auto-grants a permission the signer does not hold', async () => {
