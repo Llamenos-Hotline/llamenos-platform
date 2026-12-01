@@ -35,8 +35,10 @@ import {
   linkContactToRecordViaApi,
   listBansViaApi,
   sealBanReasonForTest,
-  addHubMemberViaApi
+  addHubMemberViaApi,
+  seededRoleGranting,
 } from '../../api-helpers'
+import { isInstanceLevel } from '@shared/permissions'
 import { TestDB } from '../../db-helpers'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
@@ -754,6 +756,14 @@ When('I call GET \\/api\\/test-push-log with correct X-Test-Secret', async ({ re
 Given('I am authenticated as an admin with {string} permission', async ({ request, world }, permission: string) => {
   const s = getS(world)
   const hubId = await createHubViaApi(request, `epic-e-${slugify(permission)}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`)
+  if (isInstanceLevel(permission)) {
+    // A platform permission comes only from a seeded platform role (#2961, #2177).
+    const user = await createUserViaApi(request, { roleIds: [(await seededRoleGranting(request, permission)).id] })
+    await addHubMemberViaApi(request, hubId, user.pubkey, ['role-volunteer'])
+    s.currentActorSeed = user.seedHex
+    s.currentHubId = hubId
+    return
+  }
   const roleId = await scopedRole(request, hubId, permission)
   const user = await createUserViaApi(request, { roleIds: [] })
   await addHubMemberViaApi(request, hubId, user.pubkey, [roleId])
