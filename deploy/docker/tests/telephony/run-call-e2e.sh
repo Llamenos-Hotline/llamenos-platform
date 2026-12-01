@@ -94,8 +94,18 @@ if [[ -n "${E2E_ARI_DEBUG:-}" ]]; then
   docker exec "$PROJECT-asterisk-1" asterisk -rx "ari set debug llamenos on"
 fi
 
+# The config's testMatch is every *.e2e.ts here, and the others (kamailio-edge,
+# asterisk-register) look for the ll-telephony-register-e2e-* containers, not
+# this stack's. So run this suite's own spec unless the caller names one.
+specs=()
+named_spec=false
+for arg in "$@"; do
+  [[ "$arg" == *.e2e.ts ]] && named_spec=true
+done
+[[ "$named_spec" == false ]] && specs=(asterisk-call.e2e.ts)
+
 status=0
-bunx playwright test --config deploy/docker/tests/telephony/playwright.config.ts "$@" || status=$?
+bunx playwright test --config deploy/docker/tests/telephony/playwright.config.ts ${specs[@]+"${specs[@]}"} "$@" || status=$?
 
 if [[ $status -ne 0 ]]; then
   for service in sip-bridge app; do

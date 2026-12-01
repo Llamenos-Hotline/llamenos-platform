@@ -21,6 +21,14 @@ ARI (astdb, on the `asterisk-db` volume). The simulated caller sends SIP
 traffic to Kamailio, which dispatches it to Asterisk; no E2E client can connect
 directly to a host-published Asterisk SIP port.
 
+Because Kamailio relays the call, Asterisk sees it from Kamailio's address and
+never from the carrier's. The IP-authenticated trunk is therefore provisioned
+with `inboundMatch: ['kamailio']` — the edge, as the PBX sees the carrier. With
+the default (the carrier's own host) Asterisk answers the relayed INVITE with
+`No matching endpoint found`, and the call reaches neither the bridge nor the
+app. The registration trunk is identified by the registered contact's user
+instead, so it needs no `inboundMatch`.
+
 1. **Answered call** — provisions a hub, the Asterisk provider, a volunteer and
    the trunk through the API; the carrier dials the hotline over SIP; the worker's IVR and
    queue run over the bridge; the bridge rings the volunteer's number through
@@ -28,8 +36,10 @@ directly to a host-published Asterisk SIP port.
    the bridge puts both legs in an ARI mixing bridge. Asserts the call is
    `in-progress` and answered by the volunteer, the PBX bridge holds exactly the
    two legs, the call ends `completed` when the volunteer hangs up (and the
-   caller is released), the audit log has `callAnswered`/`callEnded`, and the
-   worker's own `AsteriskAdapter` fetches a real WAV recording of the call.
+   caller is released), the audit log has `callAnswered`/`callEnded`, and, for a
+   hub that opted in to recording, the app serves a real WAV recording of the
+   call (the worker copies it off the PBX into its own store and deletes the
+   PBX's copy, #2309).
 2. **Caller hangs up while ringing** — the volunteer's phone never answers; the
    caller hangs up; asserts the call ends `unanswered` with `callMissed`, and no
    volunteer leg is left ringing on either PBX.
@@ -59,9 +69,10 @@ directly to a host-published Asterisk SIP port.
    French greeting and hold message — each found by normalised cross-correlation
    (`audio-match.ts`) with the exact clip the app serves for it
    (`fetch-speech.ts`, which mints the same signed URL the worker hands the PBX).
-9. **Fallback language (#1347)** — the same, from a Philippine number: Tagalog
-   has no offline voice, so the caller hears the English greeting and hold
-   message.
+9. **Unspeakable language (#679)** — the same, from a Philippine number:
+   Tagalog has no offline voice, so the call is not assigned it and proceeds in
+   the hub's first speakable language: the caller hears the Spanish greeting and
+   hold message.
 
 `audio-match.test.ts` proves the instrument itself: it finds a clip that was
 played through µ-law and rejects one that was not.

@@ -33,6 +33,7 @@ import {
   apiGet,
   apiPatch,
   apiPost,
+  authHeaders,
   createUserViaApi,
   foundHubViaApi,
   listAuditLogViaApi,
@@ -46,6 +47,17 @@ const CARRIER = process.env.E2E_CARRIER_CONTAINER ?? 'll-telephony-e2e-sip-carri
 const HOTLINE_PBX = process.env.E2E_ASTERISK_CONTAINER ?? 'll-telephony-e2e-asterisk-1'
 /** The carrier's SIP host, as the operator types it into the trunk form */
 const CARRIER_HOST = 'sip-carrier'
+/**
+ * The SIP edge, as the PBX sees it. The carrier dials the edge (the only
+ * published SIP listener; see carrier/pjsip.conf) and Kamailio relays the call
+ * to Asterisk from its own address, so the carrier's address never reaches the
+ * PBX. An IP-authenticated trunk is therefore identified by the edge: without
+ * naming it in `inboundMatch` Asterisk answers the relayed INVITE with "No
+ * matching endpoint found" and the call never reaches the bridge or the app.
+ */
+const SIP_EDGE_HOST = 'kamailio'
+/** An IP-authenticated trunk to the carrier, for a PBX that is reached through the edge */
+const IP_TRUNK: TrunkForm = { domain: CARRIER_HOST, inboundMatch: [SIP_EDGE_HOST] }
 /** The username/password the carrier issued for its registration trunk (carrier/pjsip.conf) */
 const CARRIER_ISSUED_USERNAME = 'hotline-reg'
 const CARRIER_ISSUED_PASSWORD = 'carrier-issued-e2e-only'
@@ -64,6 +76,7 @@ interface CallRecord {
   id: string
   answeredBy?: string | null
   status?: string
+  hasRecording?: boolean
 }
 
 interface AriChannel {
@@ -101,11 +114,13 @@ function carrierCallCounts(): { processed: number; active: number } {
   return { processed: count(/^(\d+) calls? processed/m), active: count(/^(\d+) active calls?/m) }
 }
 
-/** The recording as the worker's AsteriskAdapter fetches it (see fetch-recording.ts) */
-function fetchRecording(callSid: string): { byteLength: number; magic: string } | null {
-  const out = execFileSync('bun', [fileURLToPath(new URL('fetch-recording.ts', import.meta.url)), callSid], { encoding: 'utf8' })
-  const lastLine = out.trim().split('\n').pop() ?? 'null'
-  return JSON.parse(lastLine) as { byteLength: number; magic: string } | null
+/** The call's recording as the app serves it to an admin */
+async function fetchRecording(request: APIRequestContext, hubId: string, callId: string): Promise<{ byteLength: number; magic: string }> {
+  const path = `/api/hubs/${hubId}/calls/${callId}/recording`
+  const res = await request.get(path, { headers: authHeaders(ADMIN_SEED, 'GET', path) })
+  expect(res.status(), `GET ${path}`).toBe(200)
+  const audio = await res.body()
+  return { byteLength: audio.byteLength, magic: audio.subarray(0, 4).toString('latin1') }
 }
 
 const ARI_AUTH = { Authorization: `Basic ${btoa(`${ARI_USERNAME}:${ARI_PASSWORD}`)}` }
@@ -160,6 +175,8 @@ interface TrunkForm {
   domain: string
   username?: string
   password?: string
+  /** Addresses the PBX accepts inbound calls from; defaults to the carrier's host */
+  inboundMatch?: string[]
 }
 
 /** The operator provisions the PBX's SIP trunk to their carrier, through the app */
@@ -182,7 +199,7 @@ async function createTrunk(request: APIRequestContext, trunk: TrunkForm): Promis
 async function provisionHotline(
   request: APIRequestContext,
   volunteerPhone: string,
-  trunk: TrunkForm | null = { domain: CARRIER_HOST },
+  trunk: TrunkForm | null = IP_TRUNK,
   languages: string[] = ['en'],
 ) {
   const hotline = uniqueNumber('+1555010')
@@ -229,6 +246,11 @@ async function expectAnsweredAndCompleted(request: APIRequestContext, hubId: str
 
 test('an inbound SIP call rings the volunteer, bridges them to the caller, and is recorded', async ({ request }) => {
   const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueNumber('+1555020'))
+  // A hub records answered calls only when it has opted in (#1505); the caller is
+  // told so in the greeting before they are connected.
+  const optedIn = await apiPatch<{ recordCalls: boolean }>(request, `/hubs/${hubId}/settings/call`, { recordCalls: true })
+  expect(optedIn.status, JSON.stringify(optedIn.data)).toBe(200)
+  expect(optedIn.data.recordCalls).toBe(true)
   const caller = uniqueNumber('+1555777')
 
   carrierCli('dialplan set global VOLUNTEER_TALK_SECONDS 12')
@@ -260,13 +282,13 @@ test('an inbound SIP call rings the volunteer, bridges them to the caller, and i
   expect(actions).toContain('callAnswered')
   expect(actions).toContain('callEnded')
 
-  // The bridged call was recorded, and the worker's own adapter can fetch the
-  // audio from the bridge by call SID.
+  // The bridged call was recorded. The worker copies the recording off the PBX
+  // into its own sealed store and deletes the PBX's copy (#2309), so it is played
+  // back the way a user plays it: from the app, by the call's id.
   await expect
-    .poll(() => fetchRecording(callerLeg.id), { timeout: 15_000, message: 'call recording available' })
-    .not.toBeNull()
-  const recording = fetchRecording(callerLeg.id)
-  if (!recording) throw new Error('the call recording disappeared')
+    .poll(async () => (await historyCall(request, hubId))?.hasRecording, { timeout: 30_000, message: 'the worker kept the call recording' })
+    .toBe(true)
+  const recording = await fetchRecording(request, hubId, (await historyCall(request, hubId))!.id)
   expect(recording.magic).toBe('RIFF')
   // 12 s of 8 kHz 16-bit mono is ~190 KB; anything near the header size means nothing was captured.
   expect(recording.byteLength).toBeGreaterThan(50_000)
@@ -313,7 +335,7 @@ test('the carrier cannot reach the hotline until the operator provisions the SIP
   expect(await activeCall(request, hubId)).toBeUndefined()
 
   // The operator provisions the trunk; the carrier's next call reaches the hotline.
-  await createTrunk(request, { domain: CARRIER_HOST })
+  await createTrunk(request, IP_TRUNK)
   const caller = uniqueNumber('+1555779')
   carrierCli('dialplan set global VOLUNTEER_TALK_SECONDS 4')
   placeCall(caller, hotline, 60)
@@ -583,13 +605,16 @@ test('a caller in a language nobody recorded hears the menu and every prompt, ge
   ])
 })
 
-test('a caller whose language no offline voice speaks is spoken to in the declared fallback, not in noise (#1347)', async ({ request }) => {
+test('a caller whose language no offline voice speaks is spoken to in the hub\'s first speakable language, not in noise (#679)', async ({ request }) => {
   const { hotline, hubId } = await provisionHotline(request, uniqueNumber(UNANSWERED_PREFIX), undefined, ['es', 'fr'])
-  // A Philippine number: Tagalog, which espeak-ng cannot speak — so English (SPEECH_FALLBACK_LANGUAGE).
+  // A Philippine number: Tagalog, which espeak-ng cannot speak. The PBX's voice
+  // catalog holds only languages generated speech speaks, so the call is not
+  // assigned Tagalog (#679); it proceeds in the hub's first speakable language,
+  // Spanish — not English, which the hub does not offer.
   const audio = await callThroughMenu(request, hubId, uniqueNumber('+6391'), hotline)
 
   expectHeard(audio, [
-    generatedSpeech('en', 'prompt:greeting'),
-    generatedSpeech('en', 'prompt:pleaseHold'),
+    generatedSpeech('es', 'prompt:greeting'),
+    generatedSpeech('es', 'prompt:pleaseHold'),
   ])
 })

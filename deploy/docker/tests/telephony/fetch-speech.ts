@@ -3,8 +3,8 @@
  * through the same signed URL the worker hands the PBX — and print it as
  * base64 WAV. The URL names the engine build, so the version is read from the
  * app container's own espeak-ng. The worker is Bun code, and the prompt texts
- * come from the locale files, so asterisk-call.e2e.ts runs this with bun (as
- * it does fetch-recording.ts).
+ * come from the locale files, so asterisk-call.e2e.ts runs this with bun
+ * rather than importing the worker into Playwright's Node runtime.
  *
  *   bun fetch-speech.ts <locale> prompt:<key>   a voice prompt (the greeting names the hotline)
  *   bun fetch-speech.ts <locale> menu:<digit>   the language menu's option for <locale>
