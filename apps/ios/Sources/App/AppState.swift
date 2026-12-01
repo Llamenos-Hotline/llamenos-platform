@@ -425,6 +425,7 @@ final class AppState {
         wakeKeyService.cancelRegistration()
         cancelRoleFetch()
         threadKeysService.reset()
+        hubChainService.groupKeys.reset()
         authService.lock()
         isLocked = true
         authStatus = .locked
@@ -491,6 +492,7 @@ final class AppState {
     func handleDeviceWipe(reason: String) {
         wipeService.wipeAll()
         threadKeysService.reset()
+        hubChainService.groupKeys.reset()
         shiftClockService.reset()
         inviteEnrollment.reset()
         deviceWipeReason = reason
@@ -537,6 +539,7 @@ final class AppState {
         hubMembershipService.reset()
         incidentService.reset()
         threadKeysService.reset()
+        hubChainService.groupKeys.reset()
         shiftClockService.reset()
         inviteEnrollment.reset()
         authService.logout()
