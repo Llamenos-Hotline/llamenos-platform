@@ -148,14 +148,21 @@ routes.post('/headers/rewrap',
     if (to.tier !== from.tier || to.rk !== from.rk || to.rid !== from.rid || to.epoch <= from.epoch) {
       return c.json({ error: 'A re-wrap keeps the tier and recipient and moves to a later epoch', code: 'invalid_rewrap' }, 400)
     }
+    // Thread-key headers never move by re-wrap: a claim or transfer mints a
+    // new generation (§2.7). Only group headers are re-wrapped.
+    if (to.rk !== 1) {
+      return c.json({ error: 'Only group-epoch headers are re-wrapped; a thread moves by a new generation', code: 'invalid_rewrap' }, 400)
+    }
     try {
       // A re-wrap moves a header to its group's CURRENT epoch, never anywhere else.
-      if (to.rk === 1) {
-        const { groups } = await services.groupKeys.currentEpochs(hubId)
-        const g = groups.find(x => x.group === to.rid)
-        if (!g || g.epoch !== to.epoch) {
-          return c.json({ error: "A re-wrap moves a header to its group's current epoch", code: 'stale_epoch' }, 400)
-        }
+      // The server cannot open a header, so it cannot tell a faithful re-wrap
+      // from a wrap of another key: a wrong DEK only fails to open (the blob's
+      // AEAD binds the DEK), it never forges content, and the route is a role
+      // manager's alone.
+      const { groups } = await services.groupKeys.currentEpochs(hubId)
+      const g = groups.find(x => x.group === to.rid)
+      if (!g || g.epoch !== to.epoch) {
+        return c.json({ error: "A re-wrap moves a header to its group's current epoch", code: 'stale_epoch' }, 400)
       }
       const replaced = await services.groupKeys.replaceHeader(hubId, docId, from, to)
       return c.json({ replaced })

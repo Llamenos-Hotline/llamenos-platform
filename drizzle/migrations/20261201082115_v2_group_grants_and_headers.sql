@@ -36,6 +36,8 @@ CREATE TABLE "index_key_wraps" (
 CREATE TABLE "sealed_document_headers" (
 	"hub_id" text NOT NULL,
 	"doc_id" text NOT NULL,
+	"type_ref" text NOT NULL,
+	"schema_version" integer NOT NULL,
 	"tier" smallint NOT NULL,
 	"rk" smallint NOT NULL,
 	"rid" text NOT NULL,

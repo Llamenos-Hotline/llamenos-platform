@@ -158,11 +158,13 @@ export class GroupKeysService {
   }
 
   /** Store a document's headers, replacing any it had (a write is a fresh DEK, D5). */
-  async putHeaders(db: Writer, hubId: string, docId: string, tiers: SealedTier[]): Promise<void> {
-    await db.delete(sealedDocumentHeaders).where(eq(sealedDocumentHeaders.docId, docId))
+  async putHeaders(db: Writer, doc: DocRef, tiers: SealedTier[]): Promise<void> {
+    await db.delete(sealedDocumentHeaders).where(eq(sealedDocumentHeaders.docId, doc.doc))
     const rows = tiers.flatMap(t => t.headers.map(h => ({
-      hubId,
-      docId,
+      hubId: doc.hub,
+      docId: doc.doc,
+      typeRef: doc.typeRef,
+      schemaVersion: doc.schemaVersion,
       tier: h.tier,
       rk: h.rk,
       rid: h.rid,
@@ -207,10 +209,11 @@ export class GroupKeysService {
           eq(sealedDocumentHeaders.rid, from.rid),
           eq(sealedDocumentHeaders.epoch, from.epoch),
         ))
-        .returning({ d: sealedDocumentHeaders.docId })
+        .returning({ typeRef: sealedDocumentHeaders.typeRef, schemaVersion: sealedDocumentHeaders.schemaVersion })
       if (deleted.length === 0) return 0
       await tx.insert(sealedDocumentHeaders).values({
-        hubId, docId, tier: to.tier, rk: to.rk, rid: to.rid, epoch: to.epoch,
+        hubId, docId, typeRef: deleted[0]!.typeRef, schemaVersion: deleted[0]!.schemaVersion,
+        tier: to.tier, rk: to.rk, rid: to.rid, epoch: to.epoch,
         headSeq: to.head.seq, headHash: to.head.hash, enc: to.enc, ct: to.ct,
       }).onConflictDoNothing()
       return deleted.length
@@ -218,10 +221,10 @@ export class GroupKeysService {
     return rows > 0
   }
 
-  /** Headers at an epoch older than their group's current one: the re-wrap job's queue. */
-  async staleHeaders(hubId: string, limit = 200): Promise<{ docId: string; header: SealedHeader }[]> {
+  /** Headers at an epoch older than their group's current one: the re-wrap job's queue, each with the document it seals. */
+  async staleHeaders(hubId: string, limit = 200): Promise<{ doc: DocRef; header: SealedHeader }[]> {
     const { groups } = await this.currentEpochs(hubId)
-    const out: { docId: string; header: SealedHeader }[] = []
+    const out: { doc: DocRef; header: SealedHeader }[] = []
     for (const g of groups) {
       const rows = await this.db
         .select()
@@ -230,7 +233,7 @@ export class GroupKeysService {
         .limit(limit)
       for (const r of rows) {
         if (r.epoch >= g.epoch) continue
-        out.push({ docId: r.docId, header: { tier: r.tier, rk: r.rk, rid: r.rid, epoch: r.epoch, head: { seq: r.headSeq, hash: r.headHash }, enc: r.enc, ct: r.ct } })
+        out.push({ doc: { hub: r.hubId, typeRef: r.typeRef, doc: r.docId, schemaVersion: r.schemaVersion }, header: { tier: r.tier, rk: r.rk, rid: r.rid, epoch: r.epoch, head: { seq: r.headSeq, hash: r.headHash }, enc: r.enc, ct: r.ct } })
       }
     }
     return out.slice(0, limit)
