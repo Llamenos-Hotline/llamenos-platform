@@ -573,7 +573,17 @@ export class RetentionService {
         run: async (ids) => {
           const fileToMessage = new Map<string, string>()
           for (const id of ids) for (const f of byId.get(id)?.attachment_ids ?? []) fileToMessage.set(f, id)
-          const failedFiles = await this.deletion.deleteFileBlobs([...fileToMessage.keys()])
+          // A message names its attachments by id, and nothing proves they are this hub's:
+          // only files the hub owns are deleted (the row delete below is scoped the same way).
+          const named = [...fileToMessage.keys()]
+          const owned = new Set<string>()
+          for (const batch of batches(named)) {
+            const rows = (await this.db.execute<{ id: string }>(sql`
+              SELECT id FROM files WHERE hub_id = ${hubId} AND id IN (${list(batch)})
+            `)) as unknown as { id: string }[]
+            for (const r of rows) owned.add(r.id)
+          }
+          const failedFiles = await this.deletion.deleteFileBlobs(named.filter((f) => owned.has(f)))
           return [...new Set(failedFiles.map((f) => fileToMessage.get(f)!))]
         },
       },

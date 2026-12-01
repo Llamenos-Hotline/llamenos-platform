@@ -179,6 +179,25 @@ describe('the conversation skeleton goes together, blobs included', () => {
     expect(await rowCount('files', `id = '${live.fileId}'`)).toBe(1)
   })
 
+  it('never deletes the blobs of a file another hub owns, even when a message names it', async () => {
+    const hubId = await createHub()
+    const otherHub = await createHub()
+    const store = new ListableStore()
+    const { retention } = build(store)
+    const live = await seedConversation(store, hubId, ago(1))
+    const foreign = await seedConversation(store, otherHub, ago(1))
+    await fresh.db.insert(schema.messages).values({
+      conversationId: live.convId, direction: 'inbound', encryptedContent: 'old', createdAt: ago(400),
+      hasAttachments: true, attachmentIds: [foreign.fileId],
+    })
+
+    await retention.executePurge(fresh.audit, noProviderMedia)
+
+    expect(await rowCount('messages', `conversation_id = '${live.convId}' AND encrypted_content = 'old'`)).toBe(0)
+    expect(await rowCount('files', `id = '${foreign.fileId}'`)).toBe(1)
+    expect(store.keysUnder(`files/${foreign.fileId}/`)).toHaveLength(4)
+  })
+
   it('holds a conversation whose blob the store will not delete, records it, and finishes on the next run', async () => {
     const hubId = await createHub()
     const store = new ListableStore()
