@@ -1,0 +1,95 @@
+/**
+ * Every foreign key to `users.pubkey` needs an erasure decision (#3261).
+ *
+ * Erasure shreds the users row in place and never deletes it, so an
+ * `ON DELETE CASCADE` onto it is inert: nothing fires, and the dependent rows
+ * survive with the erased pubkey on them. A new table with
+ * `references(() => users.pubkey, { onDelete: 'cascade' })` looks self-cleaning
+ * in review. This test is what makes it not so: it reads the live drizzle
+ * schema, finds every foreign key into `users`, and refuses any that
+ * USER_REFERENCE_DECISIONS does not name.
+ */
+import { describe, expect, it } from 'vitest'
+import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core'
+import * as schema from '../../db/schema'
+import { USER_REFERENCE_DECISIONS } from '../../services/erasure-user-references'
+
+interface UserForeignKey {
+  table: string
+  column: string
+  onDelete: string
+}
+
+/** `table.column` for every foreign key whose target is `users.pubkey`, read from the schema. */
+function userForeignKeys(): UserForeignKey[] {
+  const found: UserForeignKey[] = []
+  for (const value of Object.values(schema)) {
+    let config: ReturnType<typeof getTableConfig>
+    try {
+      config = getTableConfig(value as PgTable)
+    } catch {
+      continue // not a pg table export
+    }
+    for (const fk of config.foreignKeys) {
+      const { columns, foreignTable, foreignColumns } = fk.reference()
+      if (getTableConfig(foreignTable).name !== 'users') continue
+      columns.forEach((column, i) => {
+        if (foreignColumns[i]?.name !== 'pubkey') return
+        found.push({ table: config.name, column: column.name, onDelete: fk.onDelete ?? 'no action' })
+      })
+    }
+  }
+  return found
+}
+
+const key = (t: string, c: string) => `${t}.${c}`
+const decided = new Map(
+  USER_REFERENCE_DECISIONS.map(d => [key(getTableConfig(d.table).name, d.column.name), d]),
+)
+
+describe('USER_REFERENCE_DECISIONS', () => {
+  const foreignKeys = userForeignKeys()
+
+  it('finds the foreign keys it is meant to guard', () => {
+    // A guard that reads zero foreign keys passes everything. #3261 counted 10 cascades.
+    expect(foreignKeys.filter(fk => fk.onDelete === 'cascade').length).toBeGreaterThanOrEqual(10)
+  })
+
+  it('decides every foreign key to users.pubkey', () => {
+    for (const fk of foreignKeys) {
+      if (fk.table === 'users') continue // the self-reference belongs to the row being shredded
+      expect(
+        decided.has(key(fk.table, fk.column)),
+        `${fk.table}.${fk.column} references users.pubkey (on delete ${fk.onDelete}) but erasure has no decision ` +
+          `for it. Erasure shreds the users row in place, so the cascade never fires: add it to ` +
+          `USER_REFERENCE_DECISIONS in services/erasure-user-references.ts as 'delete' or, with a reason, 'keep'.`,
+      ).toBe(true)
+    }
+  })
+
+  it('names no foreign key that does not exist', () => {
+    const real = new Set(foreignKeys.map(fk => key(fk.table, fk.column)))
+    for (const d of USER_REFERENCE_DECISIONS) {
+      const k = key(getTableConfig(d.table).name, d.column.name)
+      expect(real.has(k), `${k} is decided but is not a foreign key to users.pubkey — a stale entry deletes nothing`).toBe(true)
+    }
+  })
+
+  it('names each column once', () => {
+    expect(decided.size).toBe(USER_REFERENCE_DECISIONS.length)
+  })
+
+  it('gives every decision a reason, and every keep a substantial one', () => {
+    for (const d of USER_REFERENCE_DECISIONS) {
+      expect(d.reason.trim().length, `${d.column.name} has no reason`).toBeGreaterThan(0)
+      if (d.decision === 'keep') expect(d.reason.length, `a keep on ${d.column.name} must say why`).toBeGreaterThan(80)
+    }
+  })
+
+  it('keeps only the sigchain', () => {
+    // Anything added here is a row that outlives an erasure: it needs a reviewer's eye on the diff.
+    expect(
+      USER_REFERENCE_DECISIONS.filter(d => d.decision === 'keep').map(d => getTableConfig(d.table).name),
+    ).toEqual(['sigchain_links'])
+  })
+})

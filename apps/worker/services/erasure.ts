@@ -14,17 +14,13 @@ import {
   auditUserKeys,
   users,
   auditLog,
-  webauthnCredentials,
   provisionRooms,
-  pukEnvelopes,
-  sessions,
-  devices,
   hubKeys,
   hubs,
   retentionPlatformFloors,
   securityEvents,
-  userSignalContacts,
 } from '../db/schema'
+import { deleteErasedUserRows, scrubErasedUserFromOtherRows } from './erasure-user-references'
 import { HubNotFoundError, ServiceError } from './service-error'
 import { adminStateOf, assertHubsKeepEffectiveAuthority, listAdminPubkeys, type HubRoleAssignment } from '../lib/hub-admin'
 import { markHubKeyRotationDue } from '../lib/hub-key'
@@ -698,8 +694,15 @@ export class ErasureService {
 
       // Phase 2: Server-side cleanup
 
-      // Delete WebAuthn credentials
-      await tx.delete(webauthnCredentials).where(eq(webauthnCredentials.pubkey, userId))
+      // Every table that holds a foreign key to users.pubkey. An anonymising
+      // erasure shreds this row in place and never deletes it, so no ON DELETE
+      // CASCADE fires: each such table is decided in USER_REFERENCE_DECISIONS
+      // and deleted from here, in both modes (#3261) — sessions, passkeys,
+      // devices, PUK and role envelopes, Signal contact and prefs, team
+      // memberships and pending hub memberships.
+      await deleteErasedUserRows(tx, userId)
+      // And the rows that name this user with no foreign key at all.
+      await scrubErasedUserFromOtherRows(tx, userId)
 
       // Delete provision rooms where user is a participant
       await tx.delete(provisionRooms).where(eq(provisionRooms.primaryPubkey, userId))
@@ -711,12 +714,6 @@ export class ErasureService {
         WHERE ${userId} = ANY(user_pubkeys)
       `)
 
-      // Delete sessions
-      await tx.delete(sessions).where(eq(sessions.pubkey, userId))
-
-      // Delete PUK envelopes addressed to the user
-      await tx.delete(pukEnvelopes).where(eq(pukEnvelopes.userPubkey, userId))
-
       // Delete hub key envelopes addressed to the user. Each hub whose key the
       // user could open has to rotate it (PROTOCOL.md §2.7).
       const revokedWraps = await tx
@@ -725,16 +722,7 @@ export class ErasureService {
         .returning({ hubId: hubKeys.hubId })
       await markHubKeyRotationDue(tx, revokedWraps.map(w => w.hubId))
 
-      // Delete devices
-      await tx.delete(devices).where(eq(devices.pubkey, userId))
-
-      if (mode === 'delete') {
-        // An administrator's delete is this same cascade followed by removing the row (#1620
-        // gap 3). It used to be a bare `DELETE FROM users`, which skipped the hub-key wraps
-        // (no foreign key to users), the audit-key destruction and the envelope revocation,
-        // and left the account's wraps addressed to a pubkey with no row.
-        await tx.delete(users).where(eq(users.pubkey, userId))
-      } else {
+      if (mode === 'anonymize') {
         // Anonymize user row. The pubkey stays (it is the primary key other rows
         // reference), so everything that would let it be read as a person — roles,
         // hub membership, languages and preferences — goes. Without this the erased
@@ -764,11 +752,21 @@ export class ErasureService {
           .where(eq(users.pubkey, userId))
       }
 
-      // The Signal contact is a sealed phone number or username, recoverable by
-      // anyone who can open its envelope — a person's identifier, not a setting.
-      await tx.delete(userSignalContacts).where(eq(userSignalContacts.userPubkey, userId))
-
       await this.scrubSecurityEvents(tx, userId)
+
+      if (mode === 'delete') {
+        // An administrator's delete is this same cascade followed by removing the row (#1620
+        // gap 3). It used to be a bare `DELETE FROM users`, which skipped the hub-key wraps
+        // (no foreign key to users), the audit-key destruction and the envelope revocation,
+        // and left the account's wraps addressed to a pubkey with no row.
+        //
+        // Removed only after scrubSecurityEvents: security_events.user_pubkey is ON DELETE
+        // SET NULL, so deleting the row first detaches every event from the pubkey the
+        // scrub matches on, and the user's login and device events survive unattributed.
+        // What else this DELETE's cascades reach is decided per foreign key in
+        // USER_REFERENCE_DECISIONS (`whenRowDeleted`).
+        await tx.delete(users).where(eq(users.pubkey, userId))
+      }
 
       // Phase 3: Crypto-shredding
 
