@@ -23,7 +23,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.llamenos.hotline.api.AnalyticsRepository
-import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.AuthInterceptor
 import org.llamenos.hotline.api.RetryInterceptor
@@ -168,8 +167,7 @@ class DashboardInitialHubSelectionTest {
             coEvery { repoApi.getHubs() } returns
                 HubsListResponse(listOf(makeHub("hub-first"), makeHub("hub-second")))
             // switchHub always refreshes the hub key; a 404 here only means "no key for you".
-            coEvery { repoApi.getHubKey(any()) } throws ApiException(404, "no envelope")
-            val hubRepository = HubRepository(repoApi, mockk<CryptoService>(relaxed = true), state, mockk(relaxed = true))
+            val hubRepository = HubRepository(repoApi, state, mockk(relaxed = true))
 
             DashboardViewModel(
                 mockk<CryptoService>(relaxed = true),

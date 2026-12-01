@@ -45,6 +45,8 @@ final class HubChainService: @unchecked Sendable {
     private let apiService: APIService
     private let cryptoService: CryptoService
     private let keychainService: KeychainService
+    /// The format-2 keyring, which follows every verification of every member hub (#2961).
+    let groupKeys: GroupKeysService
     private let lock = NSLock()
     private var statuses: [String: Status] = [:]
 
@@ -52,6 +54,7 @@ final class HubChainService: @unchecked Sendable {
         self.apiService = apiService
         self.cryptoService = cryptoService
         self.keychainService = keychainService
+        self.groupKeys = GroupKeysService(apiService: apiService, cryptoService: cryptoService)
     }
 
     func status(hubId: String) -> Status? {
@@ -223,8 +226,10 @@ final class HubChainService: @unchecked Sendable {
         if links.isEmpty {
             return record(hubId, anchor.map { .fork("the server serves no chain, but this device verified seq \($0.seq)") } ?? .none)
         }
-        var request: [String: Any] = ["op": "verify", "links": links, "userChains": try await userChains(for: links)]
-        if let anchor { request["anchor"] = ["seq": anchor.seq, "hash": anchor.hash] }
+        var chain: [String: Any] = ["links": links, "userChains": try await userChains(for: links)]
+        if let anchor { chain["anchor"] = ["seq": anchor.seq, "hash": anchor.hash] }
+        var request = chain
+        request["op"] = "verify"
         do {
             let verified = try JSONDecoder().decode(HubChainVerified.self, from: try crate(request))
             // A valid chain of ANOTHER hub, served for this one, is refused.
@@ -234,6 +239,15 @@ final class HubChainService: @unchecked Sendable {
             let head = Head(seq: verified.head.seq, hash: verified.head.hash)
             try advanceAnchor(hubId: hubId, head: head)
             lock.withLock { verifiedStates[hubId] = verified }
+            // The keyring follows every verification: a new epoch is adopted on the
+            // chain event, not at the next unlock (#2831). A key failure is logged and
+            // retried on the next verification; it never turns a verified chain into a
+            // refused one.
+            do { try await groupKeys.sync(hubId: hubId, chain: chain) } catch {
+                #if DEBUG
+                print("[group-keys] hub \(hubId): the keyring did not load this verification: \(error)")
+                #endif
+            }
             return record(hubId, .verified(head: head, staleSigners: verified.alerts.count))
         } catch let fork as AnchorFork {
             return record(hubId, .fork(fork.description))

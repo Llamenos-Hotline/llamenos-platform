@@ -6,7 +6,7 @@ final class MockTagsAPIService: TagsAPIServiceProtocol {
     var listTagsResult: Result<[Llamenos.Tag], Error> = .success([])
     var createTagResult: Result<TagResponse, Error>?
     var deleteTagResult: Result<TagDeleteResponse, Error> = .success(TagDeleteResponse(removedFromContacts: 0))
-    var lastCreateArgs: (id: String, name: String, encryptedLabel: String, color: String, encryptedCategory: String?)?
+    var lastCreateArgs: (id: String, name: String, color: String, sealed: HubTier)?
     var lastDeletedTagId: String?
     var lastHubIds: [String] = []
 
@@ -18,9 +18,9 @@ final class MockTagsAPIService: TagsAPIServiceProtocol {
         }
     }
 
-    func createTag(hubId: String, id: String, name: String, encryptedLabel: String, color: String, encryptedCategory: String?) async throws -> TagResponse {
+    func createTag(hubId: String, id: String, name: String, color: String, sealed: HubTier) async throws -> TagResponse {
         lastHubIds.append(hubId)
-        lastCreateArgs = (id: id, name: name, encryptedLabel: encryptedLabel, color: color, encryptedCategory: encryptedCategory)
+        lastCreateArgs = (id: id, name: name, color: color, sealed: sealed)
         if let result = createTagResult {
             switch result {
             case .success(let response): return response
@@ -30,7 +30,7 @@ final class MockTagsAPIService: TagsAPIServiceProtocol {
         throw URLError(.unsupportedURL)
     }
 
-    func updateTag(hubId: String, tagId: String, encryptedLabel: String?, color: String?, encryptedCategory: String?) async throws -> TagResponse {
+    func updateTag(hubId: String, tagId: String, color: String?, sealed: HubTier?) async throws -> TagResponse {
         throw URLError(.unsupportedURL)
     }
 
@@ -47,91 +47,56 @@ final class MockTagsAPIService: TagsAPIServiceProtocol {
 @MainActor
 struct TagsViewModelTests {
 
-    // key = 0x42×32 reproduces the desktop-produced ciphertext below
-    // (nonce 0x07×12, AAD = LABEL_TAG_ENCRYPT) — it decrypts to "Urgent".
-    private static let hubKeyHex = String(repeating: "42", count: 32)
-    private static let urgentCiphertext = "0707070707070707070707072d903ac9db856df12c7b9e44a64e237900b1010e005d"
-
-    /// A real `CryptoService` holding the hub key for `hubId` in Rust. Each test uses its own hub id: the
-    /// Rust key table is process-global, so tests must not clear it.
-    private func makeCrypto(hubId: String?) -> CryptoService {
-        let crypto = CryptoService()
-        if let hubId { crypto.storeHubKeyForTesting(hubId: hubId, keyHex: Self.hubKeyHex) }
-        return crypto
-    }
+    private static let stored = StoredSealedTier(blob: String(repeating: "ab", count: 542), format: 2, headers: [], tier: 4)
 
     private func makeViewModel(
-        _ mock: MockTagsAPIService, crypto: CryptoService, activeHubId: String?
+        _ mock: MockTagsAPIService, crypto: StubHubValueCrypto, activeHubId: String?
     ) -> TagsViewModel {
         TagsViewModel(tagsAPI: mock, crypto: crypto, hubIdProvider: { activeHubId })
     }
 
-    private func makeTag(
-        id: String = "tag-1",
-        name: String = "urgent",
-        encryptedLabel: String = "deadbeef",
-        color: String = "#ef4444",
-        encryptedCategory: String? = nil
-    ) -> Llamenos.Tag {
-        Llamenos.Tag(
-            color: color,
-            createdAt: "2026-01-01T00:00:00Z",
-            createdBy: "admin",
-            encryptedCategory: encryptedCategory,
-            encryptedLabel: encryptedLabel,
-            hubID: "hub-1",
-            id: id,
-            name: name
-        )
+    private func makeTag(id: String = "tag-1", name: String = "urgent", color: String = "#ef4444") -> Llamenos.Tag {
+        Llamenos.Tag(color: color, createdAt: "2026-01-01T00:00:00Z", createdBy: "admin", hubID: "hub-1", id: id, name: name, sealed: Self.stored)
     }
 
-    private func makeTagResponse(
-        id: String = "tag-1",
-        name: String = "urgent",
-        encryptedLabel: String = "deadbeef",
-        color: String = "#ef4444",
-        encryptedCategory: String? = nil
-    ) -> TagResponse {
-        TagResponse(
-            color: color,
-            createdAt: "2026-01-01T00:00:00Z",
-            createdBy: "admin",
-            encryptedCategory: encryptedCategory,
-            encryptedLabel: encryptedLabel,
-            hubID: "hub-1",
-            id: id,
-            name: name
-        )
+    private func makeTagResponse(id: String = "tag-1", name: String = "urgent", color: String = "#ef4444") -> TagResponse {
+        TagResponse(color: color, createdAt: "2026-01-01T00:00:00Z", createdBy: "admin", hubID: "hub-1", id: id, name: name, sealed: Self.stored)
     }
 
-    @Test func loadTagsDecryptsLabelsUnderTheActiveHubKey() async {
-        let crypto = makeCrypto(hubId: "tags-load")
+    @Test func loadTagsOpensEachTagAsATagDocumentOfTheActiveHub() async {
+        let crypto = StubHubValueCrypto()
+        crypto.opened = TagValue(label: "Urgent", category: "Care")
         let mock = MockTagsAPIService()
-        mock.listTagsResult = .success([makeTag(encryptedLabel: Self.urgentCiphertext)])
+        mock.listTagsResult = .success([makeTag()])
         let vm = makeViewModel(mock, crypto: crypto, activeHubId: "tags-load")
         await vm.loadTags()
         #expect(vm.tags.count == 1)
         #expect(vm.tags[0].id == "tag-1")
         #expect(vm.tags[0].label == "Urgent")
+        #expect(vm.tags[0].category == "Care")
+        #expect(vm.tags[0].readable)
         #expect(vm.isLoading == false)
         #expect(mock.lastHubIds == ["tags-load"])
+        #expect(crypto.openedRequests == ["tags-load/tag/tag-1"])
     }
 
-    @Test func loadTagsFallsBackToTheStoredValueWithoutAKey() async {
+    @Test func loadTagsShowsTheSlugWhenThisDeviceHoldsNoEpoch() async {
         let mock = MockTagsAPIService()
-        mock.listTagsResult = .success([makeTag(encryptedLabel: Self.urgentCiphertext)])
-        // An active hub that holds no key shows the raw value.
-        let vm = makeViewModel(mock, crypto: makeCrypto(hubId: nil), activeHubId: "tags-no-key")
+        mock.listTagsResult = .success([makeTag()])
+        // "Waiting for an admin to finish setup": the slug, never the sealed blob.
+        let vm = makeViewModel(mock, crypto: StubHubValueCrypto(), activeHubId: "tags-no-key")
         await vm.loadTags()
-        #expect(vm.tags[0].label == Self.urgentCiphertext)
+        #expect(vm.tags[0].label == "urgent")
+        #expect(vm.tags[0].label != Self.stored.blob)
         #expect(vm.tags[0].category == nil)
+        #expect(vm.tags[0].readable == false)
     }
 
     @Test func tagsAreHubScopedSoNoActiveHubSendsNothing() async {
         // Tags are mounted only at /api/hubs/:hubId/tags: with no hub there is no valid path.
         let mock = MockTagsAPIService()
         mock.listTagsResult = .success([makeTag()])
-        let vm = makeViewModel(mock, crypto: makeCrypto(hubId: nil), activeHubId: nil)
+        let vm = makeViewModel(mock, crypto: StubHubValueCrypto(), activeHubId: nil)
         await vm.loadTags()
         #expect(vm.errorMessage != nil)
         #expect(vm.tags.isEmpty)
@@ -147,8 +112,8 @@ struct TagsViewModelTests {
         #expect(TagsViewModel.slugify("Suivi médical") == "suivi-mdical")
     }
 
-    @Test func createTagSealsTheLabelInRustAndTrimsTheSlug() async throws {
-        let crypto = makeCrypto(hubId: "tags-create")
+    @Test func createTagSealsTheWholeValueUnderALowercaseIdAndTrimsTheSlug() async throws {
+        let crypto = StubHubValueCrypto()
         let mock = MockTagsAPIService()
         mock.createTagResult = .success(makeTagResponse(id: "tag-new", name: "padded"))
         let vm = makeViewModel(mock, crypto: crypto, activeHubId: "tags-create")
@@ -158,23 +123,25 @@ struct TagsViewModelTests {
         #expect(result.id == "tag-new")
         let args = try #require(mock.lastCreateArgs)
         #expect(args.name == "padded")
-        #expect(args.encryptedLabel != "Padded")
-        #expect(crypto.decryptHubField(
-            ciphertextHex: args.encryptedLabel, hubId: "tags-create", label: CryptoLabels.LABEL_TAG_ENCRYPT
-        ) == "Padded")
-        let encryptedCategory = try #require(args.encryptedCategory)
-        #expect(crypto.decryptHubField(
-            ciphertextHex: encryptedCategory, hubId: "tags-create", label: CryptoLabels.LABEL_TAG_ENCRYPT
-        ) == "Care")
+        // The id the seal binds is the id the body carries, in the identifier profile.
+        #expect(args.id == args.id.lowercased())
+        let seal = try #require(crypto.sealed.first)
+        #expect(seal.hubId == "tags-create")
+        #expect(seal.type == .tag)
+        #expect(seal.docId == args.id)
+        #expect(try JSONDecoder().decode(TagValue.self, from: seal.json) == TagValue(label: "Padded", category: "Care"))
+        #expect(args.sealed.blob == StubHubValueCrypto.tier.blob)
         #expect(vm.tags.count == 1)
         #expect(mock.lastHubIds == ["tags-create"])
     }
 
-    @Test func createTagThrowsWithoutAHubKey() async {
+    @Test func createTagThrowsWhenItCannotBeSealed() async {
         let mock = MockTagsAPIService()
-        // No active hub, and an active hub whose key is not loaded.
+        let crypto = StubHubValueCrypto()
+        crypto.sealFails = true
+        // No active hub, and an active hub whose `members` epoch this device does not hold.
         for activeHubId in [nil, "tags-no-key"] as [String?] {
-            let vm = makeViewModel(mock, crypto: makeCrypto(hubId: nil), activeHubId: activeHubId)
+            let vm = makeViewModel(mock, crypto: crypto, activeHubId: activeHubId)
             await #expect(throws: TagsViewModelError.self) {
                 try await vm.createTag(label: "Test", color: "#000", category: nil)
             }
@@ -185,7 +152,7 @@ struct TagsViewModelTests {
     @Test func loadTagsSetsErrorOnFailure() async {
         let mock = MockTagsAPIService()
         mock.listTagsResult = .failure(URLError(.notConnectedToInternet))
-        let vm = makeViewModel(mock, crypto: makeCrypto(hubId: nil), activeHubId: "tags-fail")
+        let vm = makeViewModel(mock, crypto: StubHubValueCrypto(), activeHubId: "tags-fail")
         await vm.loadTags()
         #expect(vm.errorMessage != nil)
         #expect(vm.tags.isEmpty)
@@ -194,7 +161,7 @@ struct TagsViewModelTests {
     @Test func deleteTagRemovesItFromTheList() async throws {
         let mock = MockTagsAPIService()
         mock.listTagsResult = .success([makeTag()])
-        let vm = makeViewModel(mock, crypto: makeCrypto(hubId: nil), activeHubId: "tags-delete")
+        let vm = makeViewModel(mock, crypto: StubHubValueCrypto(), activeHubId: "tags-delete")
         await vm.loadTags()
         #expect(vm.tags.count == 1)
         try await vm.deleteTag("tag-1")

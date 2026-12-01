@@ -17,7 +17,6 @@ import { useShiftHeartbeat } from '@/lib/shift-heartbeat'
 import { useVoiceRegistrationSync } from '@/lib/voice'
 import { IncomingCallAnnouncer } from '@/components/call/incoming-call-announcer'
 import { useAssigneeRewrap } from '@/lib/assignee-rewrap'
-import { useHubKeys } from '@/lib/hub-key-manager'
 import { CommandPalette, triggerCommandPalette } from '@/components/command-palette'
 import { KeyboardShortcutsDialog } from '@/components/keyboard-shortcuts-dialog'
 import { NoteSheet } from '@/components/note-sheet'
@@ -316,9 +315,6 @@ function AuthenticatedLayout() {
   // (#2046). Lives here, not on the conversations page: an assignment must be
   // served whatever screen the admin is on.
   useAssigneeRewrap()
-  // Load every member hub's key, and where this user manages a hub, share its
-  // key with members who lack it (#1042). Here for the same reason.
-  useHubKeys()
   useKeyboardShortcuts()
 
   // Close sidebar on navigation

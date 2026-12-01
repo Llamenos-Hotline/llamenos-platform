@@ -140,7 +140,6 @@ struct CreateHubView: View {
     CreateHubView(
         viewModel: HubManagementViewModel(
             apiService: APIService(cryptoService: CryptoService(), hubContext: ctx),
-            cryptoService: CryptoService(),
             hubContext: ctx
         ),
         onDismiss: {}

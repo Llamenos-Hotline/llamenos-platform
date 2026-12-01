@@ -41,7 +41,6 @@ import org.llamenos.protocol.DistributePukEnvelopesResponse
 import org.llamenos.protocol.HubIncidentListResponse
 import org.llamenos.protocol.SigchainLinkRecord
 import org.llamenos.protocol.SigchainResponse
-import org.llamenos.protocol.HubKeyEnvelopeResponse
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -455,15 +454,6 @@ class ApiService @Inject constructor(
      */
     suspend fun registerVoipToken(body: VoipTokenRequest): Unit =
         requestNoContent("POST", "/api/devices/voip-token", body)
-
-    /**
-     * Fetch the E2EE key envelope for a specific hub.
-     * Used during hub selection to decrypt the hub key.
-     * Returns HubKeyEnvelopeResponse wrapping the HPKE envelope fields.
-     */
-    suspend fun getHubKey(hubId: String): HubKeyEnvelopeResponse {
-        return request("GET", "/api/hubs/$hubId/key")
-    }
 
     /**
      * Hubs visible to the current user: the hubs they are a member of (a super admin sees

@@ -57,5 +57,4 @@ typealias AppHubResponse = HubDetailResponse
 // `status`). A create body carries the founder's signed genesis, a raw crate
 // link, so it is built as JSON by `HubChainService.foundHub` (#2963).
 
-// HubKeyEnvelopeResponse and HubKeyEnvelopeResponseEnvelope are generated from
-// packages/protocol/generated/swift/Types.swift — do not redefine here.
+

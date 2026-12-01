@@ -13,8 +13,9 @@ import os
 ///   - no active hub: `ShiftsViewModel.clockIn` refused with "No hub selected"
 ///     and every hub-scoped read fell back to the unscoped path, which the
 ///     server resolves to hub "" (the #1241 failure shape); and
-///   - no hub keys: nothing had ever called the (dead) `AppState.loadAllHubKeys`,
-///     so all E2EE hub content stayed undecryptable.
+///   - no member hubs to load keys for: the keyring follows each member hub's
+///     chain verification (#2961), which the admin-job runner runs over this
+///     list once it is loaded.
 ///
 /// The relay path did NOT share the defect — `WebSocketService` subscribes from
 /// the server-authoritative membership in its `authenticated` reply — but the
@@ -37,7 +38,6 @@ import os
 @Observable
 final class HubMembershipService {
     private let apiService: any HubAPIServiceProtocol
-    private let cryptoService: any HubCryptoServiceProtocol
     private let hubContext: HubContext
     private let logger = Logger(subsystem: "org.llamenos.hotline", category: "HubMembership")
 
@@ -54,19 +54,17 @@ final class HubMembershipService {
 
     init(
         apiService: any HubAPIServiceProtocol,
-        cryptoService: any HubCryptoServiceProtocol,
         hubContext: HubContext
     ) {
         self.apiService = apiService
-        self.cryptoService = cryptoService
         self.hubContext = hubContext
     }
 
     // MARK: - Loading
 
     /// Fetch the user's hubs from the authenticated API and make the session
-    /// hub-aware: reconcile the active hub against current membership, then
-    /// eager-load hub keys so encrypted content is decryptable without visiting
+    /// hub-aware: reconcile the active hub against current membership, so the
+    /// keyring can follow every member hub's chain without visiting
     /// Settings → Hubs first.
     ///
     /// Non-fatal on failure: a network error at unlock leaves the persisted
@@ -102,7 +100,6 @@ final class HubMembershipService {
         hasLoaded = true
         hubContext.recordMembershipLoad(failure: nil)
         reconcileActiveHub(hubs: hubs)
-        await eagerLoadHubKeys(for: hubs)
         return true
     }
 
@@ -126,27 +123,6 @@ final class HubMembershipService {
             hubContext.setActiveHub(first.id)
         } else {
             hubContext.clearActiveHub()
-        }
-    }
-
-    // MARK: - Eager Hub Key Loading
-
-    /// Pre-fetch and cache hub keys for all member hubs in parallel. A failure
-    /// on one hub never fails the load or blocks the others — partial key
-    /// loading is better than blocking the session, and operations that need a
-    /// missing key fail with their own error at the point of use.
-    private func eagerLoadHubKeys(for hubs: [SharedHub]) async {
-        await withTaskGroup(of: Void.self) { group in
-            for hub in hubs where !cryptoService.hasHubKey(hubId: hub.id) {
-                group.addTask { [apiService, cryptoService, logger] in
-                    do {
-                        let envelope = try await apiService.getHubKey(hub.id)
-                        try cryptoService.loadHubKey(hubId: hub.id, envelope: envelope)
-                    } catch {
-                        logger.debug("No key loaded for hub \(hub.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                    }
-                }
-            }
         }
     }
 }

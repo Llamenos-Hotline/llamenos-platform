@@ -146,7 +146,7 @@ struct ContactFormFields: View {
         if let existing = tagsBox.value { return existing }
         let tagsVM = TagsViewModel(
             tagsAPI: TagsAPIService(apiService: appState.apiService),
-            crypto: appState.cryptoService,
+            crypto: appState.hubChainService.groupKeys,
             hubIdProvider: { [hubContext = appState.hubContext] in hubContext.activeHubId }
         )
         tagsBox.value = tagsVM

@@ -249,12 +249,6 @@ export const adminNavConfig: AdminNavConfig = {
           testid: 'admin-sidebar-item-hubs',
         },
         {
-          slug: 'platform-roles',
-          labelKey: 'adminNav.items.platformRoles',
-          requiredPermissions: ['system:manage-roles'],
-          testid: 'admin-sidebar-item-platform-roles',
-        },
-        {
           slug: 'platform-bans',
           labelKey: 'adminNav.items.platformBans',
           requiredPermissions: ['system:view-bans'],

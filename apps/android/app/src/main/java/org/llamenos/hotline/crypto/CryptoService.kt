@@ -9,10 +9,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import org.llamenos.hotline.model.NotePayload
 import org.llamenos.protocol.CryptoLabels
-import org.llamenos.protocol.HubKeyEnvelopeResponse
 import org.llamenos.protocol.RecipientEnvelope
 import java.security.SecureRandom
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -362,14 +360,13 @@ class CryptoService @Inject constructor() {
 
     /**
      * Lock by zeroizing device secrets in Rust memory.
-     * Hub keys and server event keys are also zeroized in Rust.
+     * Server event keys and the format-2 keyring are also zeroized in Rust.
      * Public keys are retained for locked-state display ("Locked as ...").
      */
     fun lock() {
         if (nativeLibLoaded) {
             try { org.llamenos.core.mobileLock() } catch (_: Exception) {}
         }
-        testHubKeys.clear()
         _unlockedState.value = false
     }
 
@@ -1103,58 +1100,12 @@ class CryptoService @Inject constructor() {
         }
     }
 
-    // ---- Hub Key Management ----
-    // Hub keys are stored exclusively in Rust memory — NEVER in JVM/Kotlin memory.
-    // The Kotlin-side ConcurrentHashMap is only used as a fallback for JVM tests
-    // where the native library is unavailable.
+    // ---- Key material cleared on wipe ----
 
-    private val testHubKeys: MutableMap<String, String> = ConcurrentHashMap()
-
-    fun hasHubKey(hubId: String): Boolean =
-        if (nativeLibLoaded) org.llamenos.core.mobileHasHubKey(hubId)
-        else testHubKeys.containsKey(hubId)
-
-    fun clearHubKeys() {
-        if (nativeLibLoaded) {
-            org.llamenos.core.mobileClearHubKeys()
-            org.llamenos.core.mobileClearServerEventKeys()
-        }
-        testHubKeys.clear()
+    /** Zeroize the relay-event keys held in Rust (a wipe or sign-out). */
+    fun clearServerEventKeys() {
+        if (nativeLibLoaded) org.llamenos.core.mobileClearServerEventKeys()
     }
-
-    /**
-     * Zeroize every cached hub key, leaving the server event keys in place.
-     *
-     * The Rust store has no per-hub removal, so evicting one hub's key means
-     * clearing all of them and reloading the rest — see `HubRepository`.
-     */
-    fun clearHubKeysOnly() {
-        if (nativeLibLoaded) org.llamenos.core.mobileClearHubKeys()
-        testHubKeys.clear()
-    }
-
-    /**
-     * Unwrap and cache the hub key using HPKE from a server-provided envelope.
-     *
-     * The unwrapped key is stored in Rust memory — it never enters JVM memory.
-     * Envelope version and label ID are constructed by Rust from the label registry,
-     * so Kotlin never hardcodes protocol constants.
-     */
-    suspend fun loadHubKey(hubId: String, envelope: HubKeyEnvelopeResponse): Unit =
-        withContext(computeDispatcher) {
-            NativeCryptoLibrary.require()
-            if (!isUnlocked) throw CryptoException("No key loaded")
-
-            try {
-                org.llamenos.core.mobileLoadHubKey(
-                    hubId = hubId,
-                    enc = envelope.envelope.enc,
-                    ct = envelope.envelope.ct,
-                )
-            } catch (e: org.llamenos.core.CryptoException) {
-                throw CryptoException("Hub key decryption failed for hub $hubId: ${e.message}", e)
-            }
-        }
 
     // ---- Shamir Secret Sharing ----
 
@@ -1519,14 +1470,6 @@ class CryptoService @Inject constructor() {
     }
 
     // ---- Test Support ----
-
-    internal fun injectHubKeyForTest(hubId: String, keyHex: String) {
-        if (nativeLibLoaded) {
-            org.llamenos.core.mobileSetHubKey(hubId, keyHex)
-        } else {
-            testHubKeys[hubId] = keyHex
-        }
-    }
 
     /**
      * Set up test key state without native library calls.

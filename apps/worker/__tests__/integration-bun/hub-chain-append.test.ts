@@ -30,7 +30,7 @@ import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { devices, envelopeRevocationJobs, erasureRequests, hubChainLinks, hubKeys, hubPendingMembers, hubs, inviteCodes, roles, sigchainLinks, users } from '../../db/schema'
+import { devices, envelopeRevocationJobs, erasureRequests, hubChainLinks, hubPendingMembers, hubs, inviteCodes, roles, sigchainLinks, users } from '../../db/schema'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainConflictError, HubChainRejectedError, HubChainService } from '../../services/hub-chain'
 import { IdentityService } from '../../services/identity'
@@ -405,7 +405,7 @@ describe('hub chain: membership is the chain\'s (#3133)', () => {
     expect(await hubRolesOf(incoming.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
   })
 
-  it('a departure revokes the hub-key wrap and queues the envelope strip, in the append\'s transaction', async () => {
+  it('a departure queues the envelope strip, in the append\'s transaction', async () => {
     const founder = await makeUser('founder')
     const volunteer = await makeUser('volunteer')
     const { id, genesis } = await foundHub(founder)
@@ -414,10 +414,8 @@ describe('hub chain: membership is the chain\'s (#3133)', () => {
     const l4 = next(l3, founder, { type: 'role_grant', user: volunteer.pubkey, bundle: 'role-volunteer' })
     for (const l of [l2, l3]) await chain.append(id, l)
     expect((await chain.append(id, l4)).joined).toEqual([volunteer.pubkey])
-    await db.insert(hubKeys).values({ hubId: id, recipientPubkey: volunteer.pubkey, enc: 'e', ct: 'c' })
     const l5 = next(l4, founder, { type: 'role_revoke', user: volunteer.pubkey, bundle: 'role-volunteer' })
     expect((await chain.append(id, l5)).departed).toEqual([volunteer.pubkey])
-    expect(await db.select().from(hubKeys).where(and(eq(hubKeys.hubId, id), eq(hubKeys.recipientPubkey, volunteer.pubkey)))).toEqual([])
     const jobs = await db.select().from(envelopeRevocationJobs).where(and(eq(envelopeRevocationJobs.hubId, id), eq(envelopeRevocationJobs.userId, volunteer.pubkey)))
     expect(jobs.map(j => j.status)).toEqual(['queued'])
     await db.delete(envelopeRevocationJobs).where(eq(envelopeRevocationJobs.hubId, id))

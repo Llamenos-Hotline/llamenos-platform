@@ -15,7 +15,7 @@ import {
   users,
   auditLog,
   provisionRooms,
-  hubKeys,
+  groupGrants,
   hubs,
   retentionPlatformFloors,
   securityEvents,
@@ -23,7 +23,6 @@ import {
 import { anonymiseUserRow, deleteErasedUserRows, removeUserRow, scrubErasedUserFromOtherRows } from './erasure-user-references'
 import { HubNotFoundError, ServiceError } from './service-error'
 import { adminStateOf, assertHubsKeepEffectiveAuthority, listAdminPubkeys, type HubRoleAssignment } from '../lib/hub-admin'
-import { markHubKeyRotationDue } from '../lib/hub-key'
 import { createLogger } from '../lib/logger'
 import { ERASED_ACTOR, type AuditService } from './audit'
 import { SIP_REVOCATION_EVENT } from '../telephony/registrar'
@@ -634,7 +633,7 @@ export class ErasureService {
   /**
    * Every existing hub an erasure of `userId` reaches: where they hold a role,
    * and — the same sources `executeErasure` cascades through — where they hold
-   * a hub key or have authored a note. A former member's residue in a hub
+   * a group-epoch grant or have authored a note. A former member's residue in a hub
    * counts: that hub's admin must have a say before it is destroyed.
    */
   async hubsOfUser(userId: string): Promise<string[]> {
@@ -642,7 +641,7 @@ export class ErasureService {
       SELECT h.id FROM hubs h WHERE h.id IN (
         SELECT hr->>'hubId' FROM users u, jsonb_array_elements(u.hub_roles) AS hr WHERE u.pubkey = ${userId}
         UNION
-        SELECT hub_id FROM hub_keys WHERE recipient_pubkey = ${userId}
+        SELECT hub_id FROM group_grants WHERE owner_user = ${userId}
         UNION
         SELECT hub_id FROM notes WHERE author_pubkey = ${userId}
       )
@@ -669,9 +668,9 @@ export class ErasureService {
     mode: ErasureMode = 'anonymize',
   ): Promise<{ envelopeRevocationJobIds: string[] }> {
     // CRIT-5: Fetch hub memberships BEFORE the transaction so we still have
-    // hub_keys rows available. hub_keys are deleted inside the transaction.
+    // the grant rows available. They are deleted inside the transaction.
     const hubMembershipsRows = await this.db.execute(sql`
-      SELECT DISTINCT hub_id FROM hub_keys WHERE recipient_pubkey = ${userId}
+      SELECT DISTINCT hub_id FROM group_grants WHERE owner_user = ${userId}
       UNION
       SELECT DISTINCT hub_id FROM notes WHERE author_pubkey = ${userId}
     `)
@@ -715,13 +714,11 @@ export class ErasureService {
         WHERE ${userId} = ANY(user_pubkeys)
       `)
 
-      // Delete hub key envelopes addressed to the user. Each hub whose key the
-      // user could open has to rotate it (PROTOCOL.md §2.7).
-      const revokedWraps = await tx
-        .delete(hubKeys)
-        .where(eq(hubKeys.recipientPubkey, userId))
-        .returning({ hubId: hubKeys.hubId })
-      await markHubKeyRotationDue(tx, revokedWraps.map(w => w.hubId))
+      // Delete the group-epoch grants addressed to the user's devices. The
+      // epochs they held stay known to them, so each group they read rotates:
+      // the chain no longer lists them, and an admin device's removal job
+      // sees the group as "rotation pending" (#2961 Model 3).
+      await tx.delete(groupGrants).where(eq(groupGrants.ownerUser, userId))
 
       if (mode === 'anonymize') {
         // The pubkey stays (it is the primary key other rows reference); everything that

@@ -813,6 +813,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_user_init_payload(
     ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_v2(
+    ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_verify_auth_token(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_wake_key_pubkey(
@@ -1007,6 +1009,8 @@ external fun uniffi_llamenos_core_fn_func_mobile_sign(`messageHex`: RustBuffer.B
 external fun uniffi_llamenos_core_fn_func_mobile_unlock(`data`: RustBuffer.ByValue,`pin`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_user_init_payload(uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_v2(`user`: RustBuffer.ByValue,`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_verify_auth_token(`token`: RustBuffer.ByValue,`method`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
@@ -1396,6 +1400,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_user_init_payload() != 55107.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_v2() != 63642.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_verify_auth_token() != 22646.toShort()) {
@@ -3126,6 +3133,14 @@ sealed class CryptoException(message: String): kotlin.Exception(message) {
         class BackupMissingXwingSeed(message: String) : CryptoException(message)
         
     /**
+     * A format-2 object (sealed document, header, grant, index key, thread key)
+     * refused by one of its closed rules (wire spec §2, §6.2): `format_mismatch`,
+     * `unknown_format`, `grant_pk_mismatch`, `thread_unsigned_seal`, …; see
+     * [`crate::sealed`], [`crate::grants`], [`crate::thread_key`].
+     */
+        class V2Rejected(message: String) : CryptoException(message)
+        
+    /**
      * The hub has no admin reader to seal to. See [`crate::readers`].
      */
         class NoAdminReader(message: String) : CryptoException(message)
@@ -3168,7 +3183,8 @@ public object FfiConverterTypeCryptoError : FfiConverterRustBuffer<CryptoExcepti
             23 -> CryptoException.SigchainRejected(FfiConverterString.read(buf))
             24 -> CryptoException.HubChainRejected(FfiConverterString.read(buf))
             25 -> CryptoException.BackupMissingXwingSeed(FfiConverterString.read(buf))
-            26 -> CryptoException.NoAdminReader(FfiConverterString.read(buf))
+            26 -> CryptoException.V2Rejected(FfiConverterString.read(buf))
+            27 -> CryptoException.NoAdminReader(FfiConverterString.read(buf))
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
         
@@ -3280,8 +3296,12 @@ public object FfiConverterTypeCryptoError : FfiConverterRustBuffer<CryptoExcepti
                 buf.putInt(25)
                 Unit
             }
-            is CryptoException.NoAdminReader -> {
+            is CryptoException.V2Rejected -> {
                 buf.putInt(26)
+                Unit
+            }
+            is CryptoException.NoAdminReader -> {
+                buf.putInt(27)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -5057,6 +5077,26 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_user_init_payload(
     
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * One format-2 operation on this device's keyring (`group_keys::call`), JSON
+         * in and JSON out: `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
+         * "rotationPending" | "sealTier" | "openTier" | "rewrap" | "rotateGroup" |
+         * "pendingGrants" | "mintThread" | "adoptThread" | "threadRid" |
+         * "openIndexKey", …}`. `user` is this device's user (its user chain's
+         * genesis key). Epoch and thread secrets stay in Rust; a refusal is a
+         * `CryptoError` whose message starts with its closed rejection code.
+         */
+    @Throws(CryptoException::class) fun `mobileV2`(`user`: kotlin.String, `requestJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_v2(
+    
+        FfiConverterString.lower(`user`),FfiConverterString.lower(`requestJson`),_status)
 }
     )
     }

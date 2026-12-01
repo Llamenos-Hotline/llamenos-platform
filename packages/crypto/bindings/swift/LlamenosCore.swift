@@ -2567,6 +2567,14 @@ public enum CryptoError: Swift.Error, Equatable, Hashable, Foundation.LocalizedE
     case BackupMissingXwingSeed(message: String)
     
     /**
+     * A format-2 object (sealed document, header, grant, index key, thread key)
+     * refused by one of its closed rules (wire spec §2, §6.2): `format_mismatch`,
+     * `unknown_format`, `grant_pk_mismatch`, `thread_unsigned_seal`, …; see
+     * [`crate::sealed`], [`crate::grants`], [`crate::thread_key`].
+     */
+    case V2Rejected(message: String)
+    
+    /**
      * The hub has no admin reader to seal to. See [`crate::readers`].
      */
     case NoAdminReader(message: String)
@@ -2700,7 +2708,11 @@ public struct FfiConverterTypeCryptoError: FfiConverterRustBuffer {
             message: try FfiConverterString.read(from: &buf)
         )
         
-        case 26: return .NoAdminReader(
+        case 26: return .V2Rejected(
+            message: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 27: return .NoAdminReader(
             message: try FfiConverterString.read(from: &buf)
         )
         
@@ -2765,8 +2777,10 @@ public struct FfiConverterTypeCryptoError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(24))
         case .BackupMissingXwingSeed(_ /* message is ignored*/):
             writeInt(&buf, Int32(25))
-        case .NoAdminReader(_ /* message is ignored*/):
+        case .V2Rejected(_ /* message is ignored*/):
             writeInt(&buf, Int32(26))
+        case .NoAdminReader(_ /* message is ignored*/):
+            writeInt(&buf, Int32(27))
 
         
         }
@@ -4424,6 +4438,23 @@ public func mobileUserInitPayload()throws  -> String  {
 })
 }
 /**
+ * One format-2 operation on this device's keyring (`group_keys::call`), JSON
+ * in and JSON out: `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
+ * "rotationPending" | "sealTier" | "openTier" | "rewrap" | "rotateGroup" |
+ * "pendingGrants" | "mintThread" | "adoptThread" | "threadRid" |
+ * "openIndexKey", …}`. `user` is this device's user (its user chain's
+ * genesis key). Epoch and thread secrets stay in Rust; a refusal is a
+ * `CryptoError` whose message starts with its closed rejection code.
+ */
+public func mobileV2(user: String, requestJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_v2(
+        FfiConverterString.lower(user),
+        FfiConverterString.lower(requestJson),$0
+    )
+})
+}
+/**
  * Verify an Ed25519 auth token (stateless).
  *
  * Exposed so platform tests can assert the domain-separation property
@@ -4729,6 +4760,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_user_init_payload() != 55107) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_func_mobile_v2() != 63642) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_verify_auth_token() != 22646) {
