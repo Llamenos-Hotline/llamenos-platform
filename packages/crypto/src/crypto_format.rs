@@ -102,7 +102,11 @@ mod tests {
     fn suite_table_closed() {
         assert_eq!(suite(CRYPTO_FORMAT_V2).unwrap(), Suite::XWing);
         for format in [0, CRYPTO_FORMAT_V1, 3, 4, 258, u32::MAX] {
-            assert_eq!(suite(format).unwrap_err().code(), "unknown_format", "{format}");
+            assert_eq!(
+                suite(format).unwrap_err().code(),
+                "unknown_format",
+                "{format}"
+            );
         }
         for &format in CRYPTO_FORMATS_KNOWN {
             if format != CRYPTO_FORMAT_V1 {

@@ -93,6 +93,16 @@ pub mod kem;
 
 pub mod sealed;
 
+pub mod hub_context;
+
+pub mod grants;
+
+pub mod index_key;
+
+pub mod thread_key;
+
+pub mod group_keys;
+
 // === Erasure override + device wipe signatures ===
 pub mod erasure;
 
