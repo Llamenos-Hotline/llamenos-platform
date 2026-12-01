@@ -13,6 +13,9 @@
  *  - `POST /test-create-hub`, the declarative `POST /test-seed` members and
  *    `seedSampleDataset` all end with hubs whose chain lists their members;
  *  - `POST /test-add-hub-member` is gone.
+ *  - `ensureReaderGroups` grants a device that joins after the hub's reader
+ *    groups exist (#2961): a mobile app's own device, enrolled after a scenario
+ *    hub's groups were created.
  *
  * MUST run under `bun test` (bun:ffi, bun-jsonb):
  *   bun run test:worker:integration-bun -- dev-fixtures
@@ -21,8 +24,13 @@
 import { afterAll, describe, expect, it } from 'bun:test'
 import { eq, inArray } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { ed25519 } from '@noble/curves/ed25519.js'
+import { ed25519, x25519 } from '@noble/curves/ed25519.js'
+import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
+import { v2ServerCallJson } from '@llamenos/crypto/ffi'
+import { ADMINS_GROUP, respondersGroup } from '@protocol/schemas/sealed'
+import { appendValidatedSigchainLink } from '../../services/crypto-keys'
+import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import { hubs, sigchainLinks, users } from '../../db/schema'
@@ -158,6 +166,65 @@ describe('DevFixtureService', () => {
     await expect(services.devFixtures.setMemberBundles(hub.id, founder.seedHex, member.pubkey, ['role-super-admin'])).rejects.toThrow()
     expect((await services.hubChain.allLinks(db, hub.id)).length).toBe(before)
   })
+})
+
+/** A user with one device on its chain whose X-Wing key the test holds: an app's own device. */
+async function makeDevice(name: string) {
+  const signingSeed = randomBytes(32)
+  const encryptionSeed = randomBytes(32)
+  const kemSeed = randomBytes(32)
+  const pubkey = bytesToHex(ed25519.getPublicKey(signingSeed))
+  await db.insert(users).values({ pubkey, displayName: name })
+  createdUsers.push(pubkey)
+  const payloadJson = userInitPayloadMock(
+    signingSeed, `${name}-dev`, bytesToHex(x25519.getPublicKey(encryptionSeed)), bytesToHex(ml_kem768_x25519.keygen(kemSeed).publicKey),
+  )
+  const timestamp = new Date().toISOString()
+  const link = createSigchainLinkMock(signingSeed, crypto.randomUUID(), `${name}-dev`, 1, null, timestamp, payloadJson)
+  await db.transaction(tx => appendValidatedSigchainLink(tx, pubkey, {
+    seqNo: 1, linkType: 'genesis', payload: JSON.parse(payloadJson), signature: link.signature, prevHash: null,
+    hash: link.entryHash, signerDeviceId: link.signerDeviceId, signerPubkey: link.signerPubkey, timestamp,
+  }))
+  let snapshot: unknown = { hubs: [] }
+  const call = <T>(op: string, request: Record<string, unknown>): T => {
+    const step = JSON.parse(v2ServerCallJson(JSON.stringify({
+      op: 'mockClientCall',
+      device: { signingSeed: bytesToHex(signingSeed), encryptionSeed: bytesToHex(encryptionSeed), kemSeed: bytesToHex(kemSeed) },
+      user: pubkey, snapshot, request: { op, ...request },
+    }))) as { answer?: T; error?: string; snapshot: unknown }
+    snapshot = step.snapshot
+    if (step.error !== undefined) throw new Error(step.error)
+    return step.answer as T
+  }
+  return { pubkey, call }
+}
+
+describe('DevFixtureService.ensureReaderGroups', () => {
+  it('grants the epochs of groups it created earlier to a device that joins later', async () => {
+    const founder = await makeIdentity('fixture-readers-admin')
+    const hub = hubRow('fixture-readers')
+    await services.devFixtures.foundHub(hub, founder.seedHex)
+    const purposes = [ADMINS_GROUP, respondersGroup('sms')]
+    await services.devFixtures.ensureReaderGroups(hub.id, founder.seedHex, [], purposes)
+    const created = await services.groupKeys.currentEpochs(hub.id)
+    const responders = created.groups.find(g => g.kind === 'purpose' && g.subject === respondersGroup('sms').subject)!
+    expect(responders).toBeDefined()
+
+    // The app's device enrols after the groups exist, as a responder.
+    const app = await makeDevice('fixture-readers-app')
+    await services.devFixtures.setMemberBundles(hub.id, founder.seedHex, app.pubkey, ['role-volunteer'])
+    await services.devFixtures.ensureReaderGroups(hub.id, founder.seedHex, [], purposes)
+
+    // Nothing was rotated to reach it: the epoch is the one created first.
+    const after = await services.groupKeys.currentEpochs(hub.id)
+    expect(after.groups.find(g => g.group === responders.group)!.epoch).toBe(responders.epoch)
+    // Its own keyring adopts the grant and holds that epoch.
+    app.call('loadHub', { chain: await services.groupKeys.chainInput(db, hub.id) })
+    const { alerts } = app.call<{ alerts: unknown[] }>('adoptGrants', { hub: hub.id, grants: await services.groupKeys.grantsFor(hub.id, app.pubkey) })
+    expect(alerts).toEqual([])
+    const { held } = app.call<{ held: Array<{ group: string; epoch: number }> }>('heldEpochs', { hub: hub.id })
+    expect(held).toContainEqual({ group: responders.group, epoch: responders.epoch })
+  }, 20_000)
 })
 
 function devApp() {
