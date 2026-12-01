@@ -24,6 +24,7 @@ import type {
   SigchainVerifiedState,
   UnsignedRecoveryApproval,
 } from '@protocol/schemas/hub-chain'
+import type { V2ClientOps } from '@protocol/schemas/sealed'
 import type { KeyEnvelope, RelayEventKey } from '@protocol/schemas'
 
 export type { KeyEnvelope, RelayEventKey, Shape }
@@ -81,6 +82,7 @@ export type TauriIpcCommand =
   | 'sigchain_verify_link'
   | 'hub_chain_call'
   | 'hub_chain_sign_from_state'
+  | 'v2_call'
   | 'recovery_approval_sign_from_state'
   | 'sframe_derive_key'
   | 'hpke_unwrap_and_set_hub_key'
@@ -554,6 +556,24 @@ export async function hubChainCall<Op extends keyof HubChainOps>(
 export async function hubChainSign(request: LinkIntentRequest): Promise<SignedIntent> {
   const signed = await tauriInvoke<string>('hub_chain_sign_from_state', { requestJson: JSON.stringify(request) })
   return JSON.parse(signed) as SignedIntent
+}
+
+// ── Format 2: group keys, sealed documents, thread keys (#2961) ──────
+
+/**
+ * One format-2 operation on this device's keyring in Rust (`group_keys::call`):
+ * load and verify a hub's chain, adopt grants, seal and open tiers, rotate
+ * groups, make pending grants, mint and adopt thread keys. Epoch and thread
+ * secrets never enter the webview. A refusal rejects with an Error whose
+ * message starts with the crate's closed rejection code (`grant_pk_mismatch: …`).
+ */
+export async function v2Call<Op extends keyof V2ClientOps>(
+  user: string,
+  op: Op,
+  request: V2ClientOps[Op]['request'],
+): Promise<V2ClientOps[Op]['answer']> {
+  const answer = await tauriInvoke<string>('v2_call', { user, requestJson: JSON.stringify({ op, ...request }) })
+  return JSON.parse(answer) as V2ClientOps[Op]['answer']
 }
 
 /** Sign a recovery approval with this holder device's key, held in Rust (D14). */

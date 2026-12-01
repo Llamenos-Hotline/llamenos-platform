@@ -621,8 +621,19 @@ async function mockConfiguredOrigin(): Promise<URL | null> {
  * a spec creates itself has no bridge, and sends from the page.
  */
 async function forwardHubChainCall(requestJson: string): Promise<string> {
+  return forwardCrateCall('/api/test-crypto/hub-chain', requestJson)
+}
+
+/**
+ * The desktop keyring for `v2_call` (#2961), carried between calls as the
+ * crate's own snapshot: each call runs the REAL `group_keys::call` on the dev
+ * server (`mockClientCall`) with this mock device's seeds, which the mock
+ * already holds. No format-2 crypto is re-implemented here.
+ */
+let mockV2Snapshot: unknown = { hubs: [] }
+
+async function forwardCrateCall(path: string, requestJson: string): Promise<string> {
   const configured = await mockConfiguredOrigin()
-  const path = '/api/test-crypto/hub-chain'
   const target = new URL(configured ? `${configured.origin}${path}` : path, window.location.origin)
   const request = {
     url: target.toString(),
@@ -646,7 +657,7 @@ async function forwardHubChainCall(requestJson: string): Promise<string> {
     // Same error shape as apps/desktop `crypto_err`: the closed code first.
     throw new Error(body.error.startsWith(`${body.code}:`) ? body.error : `${body.code}: ${body.error}`)
   }
-  if (res.status < 200 || res.status >= 300) throw new Error(`hub-chain call could not reach the crate (HTTP ${res.status})`)
+  if (res.status < 200 || res.status >= 300) throw new Error(`${path} could not reach the crate (HTTP ${res.status})`)
   return JSON.stringify(JSON.parse(res.body))
 }
 
@@ -832,6 +843,7 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
   lock_crypto: () => {
     mockSecrets = null
     mockDeviceState = null
+    mockV2Snapshot = { hubs: [] }
     mockHubKeys.clear()
     mockServerEventKeys = []
     mockRecoveryGroupKey = null
@@ -1020,6 +1032,25 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     const unsigned = JSON.parse(await forwardHubChainCall(JSON.stringify({ op: 'build', ...req }))) as UnsignedHubLink
     const link = signHubLinkMock(unsigned, bytesToHex(secrets.signingSeed))
     return JSON.stringify({ link, head: { seq: link.seq, hash: link.entryHash } })
+  },
+
+  v2_call: async (a) => {
+    const secrets = requireSecrets()
+    const step = JSON.parse(await forwardCrateCall('/api/test-crypto/v2', JSON.stringify({
+      op: 'mockClientCall',
+      device: {
+        signingSeed: bytesToHex(secrets.signingSeed),
+        encryptionSeed: bytesToHex(secrets.encryptionSeed),
+        kemSeed: bytesToHex(secrets.kemSeed),
+      },
+      user: a.user as string,
+      snapshot: mockV2Snapshot,
+      request: JSON.parse(a.requestJson as string) as unknown,
+    }))) as { answer?: unknown; error?: string; snapshot: unknown }
+    mockV2Snapshot = step.snapshot
+    // Same error shape as apps/desktop `crypto_err`: the closed code first.
+    if (step.error !== undefined) throw new Error(step.error)
+    return JSON.stringify(step.answer)
   },
 
   recovery_approval_sign_from_state: async (a) => {

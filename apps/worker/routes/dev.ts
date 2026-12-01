@@ -36,7 +36,7 @@ import type { SignalConfig } from '@shared/types'
 import type { BridgeHealthStatus } from '../messaging/signal/health'
 import { SeedOutcome, type SeedResultBody } from '../lib/test-seed-result'
 import { devSurfacesEnabled, devSurfaceSecretPresented, type DevSurfacesEnv } from '../lib/dev-surfaces'
-import { CryptoError, ed25519PubkeyFromSeed, hubChainCallJson } from '@llamenos/crypto/ffi'
+import { CryptoError, ed25519PubkeyFromSeed, hubChainCallJson, v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
 
 /**
@@ -102,6 +102,24 @@ dev.post('/test-crypto/hub-chain', async (c) => {
   const request = await c.req.text()
   try {
     return c.json(JSON.parse(hubChainCallJson(request)))
+  } catch (e) {
+    if (e instanceof CryptoError) return c.json({ error: e.message, code: e.reason ?? 'invalid_input' }, 400)
+    throw e
+  }
+})
+
+// The crate's format-2 operations for the same mock (#2961): the desktop
+// keyring's `v2_call` runs the real `group_keys::call` here (`mockClientCall`,
+// with the mock device's own seeds and the keyring snapshot it carries). Only
+// that op is forwarded; compute only, it reads and writes nothing.
+dev.post('/test-crypto/v2', async (c) => {
+  const denied = devRouteDenied(c)
+  if (denied) return denied
+  const request = await c.req.text()
+  const op = (JSON.parse(request) as { op?: unknown }).op
+  if (op !== 'mockClientCall') return c.json({ error: 'only mockClientCall is forwarded', code: 'invalid_input' }, 400)
+  try {
+    return c.json(JSON.parse(v2ServerCallJson(request)))
   } catch (e) {
     if (e instanceof CryptoError) return c.json({ error: e.message, code: e.reason ?? 'invalid_input' }, 400)
     throw e

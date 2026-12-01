@@ -42,6 +42,9 @@ struct MobileState {
     hub_keys: HashMap<String, Zeroizing<[u8; 32]>>,
     /// Relay-event keys, per `(hub, epoch)` (#2999). Replaced whole on every set.
     event_keys: EventKeyring,
+    /// Format-2 group epoch and thread-key secrets, per hub, with each hub's
+    /// verified chain (#2961). Cleared on lock; never crosses to Swift/Kotlin.
+    keyring: crate::group_keys::Keyring,
     /// Ephemeral X25519 secret for device-linking ECDH. Zeroized after use.
     ephemeral_secret: Option<Zeroizing<[u8; 32]>>,
     /// Wake key X25519 secret for push notification decryption.
@@ -56,6 +59,7 @@ impl MobileState {
             device_state: None,
             hub_keys: HashMap::new(),
             event_keys: EventKeyring::default(),
+            keyring: crate::group_keys::Keyring::new(),
             ephemeral_secret: None,
             wake_key_secret: None,
         }
@@ -222,6 +226,7 @@ pub fn mobile_lock() {
     // dropping them wipes them.
     guard.hub_keys.clear();
     guard.event_keys = EventKeyring::default();
+    guard.keyring.clear();
     guard.ephemeral_secret = None;
     // NOTE: wake_key_secret intentionally NOT cleared on lock —
     // it must remain available for push notification decryption without PIN.
@@ -859,6 +864,27 @@ pub fn mobile_hub_chain_sign_with_signing_key(
 #[uniffi::export]
 pub fn mobile_recovery_approval_sign(approval_json: String) -> Result<String, CryptoError> {
     with_secrets(|secrets, _| crate::hub_chain::sign_approval_json(secrets, &approval_json))
+}
+
+// ── Format 2: group keys, sealed documents, thread keys (#2961) ──────
+
+/// One format-2 operation on this device's keyring (`group_keys::call`), JSON
+/// in and JSON out: `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
+/// "rotationPending" | "sealTier" | "openTier" | "rewrap" | "rotateGroup" |
+/// "pendingGrants" | "mintThread" | "adoptThread" | "threadRid" |
+/// "openIndexKey", …}`. `user` is this device's user (its user chain's
+/// genesis key). Epoch and thread secrets stay in Rust; a refusal is a
+/// `CryptoError` whose message starts with its closed rejection code.
+#[uniffi::export]
+pub fn mobile_v2(user: String, request_json: String) -> Result<String, CryptoError> {
+    let mut guard = state().lock().unwrap();
+    let MobileState {
+        secrets, keyring, ..
+    } = &mut *guard;
+    let secrets = secrets.as_ref().ok_or_else(|| {
+        CryptoError::InvalidInput("Device is locked. Enter PIN to unlock.".into())
+    })?;
+    crate::group_keys::call_json(keyring, secrets, &user, &request_json)
 }
 
 // ── Hub key + server event key management ───────────────────────────
@@ -2516,5 +2542,79 @@ mod v2_vector_tests {
             assert_eq!(err.code(), n["expect"].as_str().unwrap(), "{}", n["name"]);
         }
         mobile_lock();
+    }
+
+    /// The format-2 vectors through `mobile_v2`, the entry point Swift and
+    /// Kotlin call (#2961; wire spec §6.1): each step's exact answer, or its
+    /// closed rejection code. The device is the fixture's, installed as the
+    /// unlocked session device.
+    #[test]
+    fn v2_vectors_open_through_mobile_v2() {
+        for name in ["sealed-document", "group-grant", "index-key", "thread-key"] {
+            let path = format!(
+                "{}/tests/fixtures/v2/{name}.json",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let f: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+            let seed = |k: &str| -> [u8; 32] {
+                hex::decode(f["device"][k].as_str().unwrap())
+                    .unwrap()
+                    .try_into()
+                    .unwrap()
+            };
+            let secrets = DeviceSecrets {
+                signing_seed: seed("signingSeed"),
+                encryption_seed: seed("encryptionSeed"),
+                kem_seed: seed("kemSeed"),
+            };
+            {
+                let mut guard = state().lock().unwrap();
+                guard.device_state = Some(DeviceKeyState::of("v2-vector", &secrets));
+                guard.secrets = Some(secrets);
+            }
+            let user = f["user"].as_str().unwrap().to_string();
+            let steps = f["steps"].as_array().unwrap();
+            assert!(steps.len() > 2, "{name} carries its steps");
+            for s in steps {
+                let mut req = s["request"].as_object().unwrap().clone();
+                for v in req.values_mut() {
+                    if let Some(chain) = v.as_str().and_then(|x| x.strip_prefix('$')) {
+                        *v = f[chain].clone();
+                    }
+                }
+                req.insert("op".into(), s["op"].clone());
+                let got = mobile_v2(user.clone(), serde_json::Value::Object(req).to_string());
+                match (s.get("expect"), s.get("expectCode")) {
+                    (Some(want), None) => {
+                        let mut got: serde_json::Value = serde_json::from_str(
+                            &got.unwrap_or_else(|e| panic!("{}: {e}", s["name"])),
+                        )
+                        .unwrap();
+                        let mut want = want.clone();
+                        for v in [&mut got, &mut want] {
+                            if let Some(alerts) = v.get_mut("alerts").and_then(|a| a.as_array_mut())
+                            {
+                                for a in alerts {
+                                    a["detail"] = serde_json::json!("");
+                                }
+                            }
+                        }
+                        assert_eq!(got, want, "{name}: {}", s["name"]);
+                    }
+                    (None, Some(code)) => {
+                        let e = got.expect_err(&format!("{name}: {} must fail", s["name"]));
+                        assert_eq!(
+                            e.code(),
+                            code.as_str().unwrap(),
+                            "{name}: {}: {e}",
+                            s["name"]
+                        );
+                    }
+                    _ => panic!("a step has expect or expectCode"),
+                }
+            }
+            mobile_lock();
+        }
     }
 }
