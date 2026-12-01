@@ -16,7 +16,6 @@ import {
   createRoleViaApi,
   createUserViaApi,
   deleteHubViaApi,
-  deleteRoleViaApi,
   ADMIN_SEED,
 } from '../../api-helpers'
 import { simulateIncomingMessage, uniqueCallerNumber } from '../../simulation-helpers'
@@ -31,7 +30,6 @@ interface ConversationScopeState {
   /** Hub label → the waiting conversation seeded in it */
   waiting: Record<string, Seeded>
   actors: Record<string, string>
-  roleIds: string[]
   last?: { status: number; data: unknown }
 }
 
@@ -78,14 +76,14 @@ function record(world: Record<string, unknown>, res: { status: number; data: unk
 }
 
 Before(async ({ world }) => {
-  setState<ConversationScopeState>(world, STATE_KEY, { hubs: {}, waiting: {}, actors: {}, roleIds: [] })
+  setState<ConversationScopeState>(world, STATE_KEY, { hubs: {}, waiting: {}, actors: {} })
 })
 
 After(async ({ request, world }) => {
   const state = s(world)
   if (!state) return
   for (const hubId of Object.values(state.hubs)) await deleteHubViaApi(request, hubId)
-  for (const roleId of state.roleIds) await deleteRoleViaApi(request, roleId)
+  // A hub's own roles go with the hub.
 })
 
 // ── Given ───────────────────────────────────────────────────────────
@@ -120,8 +118,7 @@ Given('hub {string} has a waiting {string} conversation', async ({ request, worl
 Given('{string} is a member of hub {string} with no conversation permission', async ({ request, world }, name: string, label: string) => {
   // A real hub membership, holding a permission that is not a conversation
   // one: past hubContext (which admits any member), but with nothing to claim.
-  const role = await createRoleViaApi(request, { permissions: ['notes:read-own'] })
-  s(world).roleIds.push(role.id)
+  const role = await createRoleViaApi(request, { hubId: hub(world, label), permissions: ['notes:read-own'] })
   const user = await createUserViaApi(request, { name, roleIds: [role.id], hubId: hub(world, label) })
   s(world).actors[name] = user.seedHex
 })

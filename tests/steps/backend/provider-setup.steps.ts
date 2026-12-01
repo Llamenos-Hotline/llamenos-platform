@@ -80,13 +80,16 @@ Given('I am a provider setup volunteer', async ({ request, world }) => {
   setState(world, KEY, state)
 })
 
-Given('I am a volunteer with telephony:view-providers permission', async ({ request, world }) => {
+Given('I am a volunteer with telephony:view-providers permission', async ({ request, world, workerHub }) => {
+  // Custom roles exist only in a hub (#2961): the permission is held in the worker hub.
   const role = await createRoleViaApi(request, {
+    hubId: workerHub,
     permissions: ['telephony:view-providers', 'telephony:view-numbers'],
   })
   const vol = await createUserViaApi(request, {
     name: uniqueName('ps-view-vol'),
     roleIds: [role.id],
+    hubId: workerHub,
   })
   const state = getPS(world)
   state.volunteerSeed = vol.seedHex

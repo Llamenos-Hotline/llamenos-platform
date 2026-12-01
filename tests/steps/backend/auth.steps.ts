@@ -241,8 +241,9 @@ Then('they should fail permission checks for {string}', async ({request, world, 
   }
 })
 
-Given('a role with {string} permission', async ({request, world}, permission: string) => {
+Given('a role with {string} permission', async ({request, world, workerHub}, permission: string) => {
   const role = await createRoleViaApi(request, {
+    hubId: workerHub,
     permissions: [permission],
   })
   getAuthTestState(world).roleIds.push(role.id)
@@ -291,8 +292,10 @@ Then('they should only have admin access to their assigned hub', async ({request
   }
 })
 
-Given('a custom role with {string} and {string} permissions', async ({request, world}, perm1: string, perm2: string) => {
+Given('a custom role with {string} and {string} permissions', async ({request, world, workerHub}, perm1: string, perm2: string) => {
+  // Custom roles exist only in a hub (#2961): the role is the worker hub's, held there.
   const role = await createRoleViaApi(request, {
+    hubId: workerHub,
     permissions: [perm1, perm2],
   })
   getAuthTestState(world).roleIds.push(role.id)
@@ -300,6 +303,7 @@ Given('a custom role with {string} and {string} permissions', async ({request, w
   const vol = await createVolunteerViaApi(request, {
     name: `Custom Role User ${Date.now()}`,
     roleIds: [role.id],
+    hubId: workerHub,
   })
   getAuthTestState(world).volunteerSeedHex = vol.seedHex
   getAuthTestState(world).volunteerPubkey = vol.pubkey
