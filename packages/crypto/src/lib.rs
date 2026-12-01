@@ -86,6 +86,10 @@ pub mod backup;
 // === crypto_format of a sealed row: readers refuse unknown formats (#2964) ===
 pub mod crypto_format;
 
+pub mod kem;
+
+pub mod sealed;
+
 // === Erasure override + device wipe signatures ===
 pub mod erasure;
 
