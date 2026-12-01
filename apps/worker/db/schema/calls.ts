@@ -13,7 +13,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import { jsonb } from '../bun-jsonb'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // active_calls
@@ -65,7 +65,7 @@ export const activeCalls = pgTable(
     answeredAt: timestamp('answered_at', { withTimezone: true }),
     endedAt: timestamp('ended_at', { withTimezone: true }),
     duration: integer('duration'),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('active_calls', table.cryptoFormat),
@@ -103,7 +103,7 @@ export const callRecords = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('call_records', table.cryptoFormat),

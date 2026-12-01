@@ -9,7 +9,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
 import { hubs } from './settings'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 
 export const providerConfigs = pgTable('provider_configs', {
   id: text('id').primaryKey(),
@@ -29,7 +29,7 @@ export const providerConfigs = pgTable('provider_configs', {
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
-  cryptoFormat: cryptoFormatColumn(),
+  cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
 }, (table) => [cryptoFormatCheck('provider_configs', table.cryptoFormat)])
 
 export const oauthStates = pgTable('oauth_states', {

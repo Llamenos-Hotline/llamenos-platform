@@ -560,6 +560,9 @@ export const READER_PURPOSE_PERMISSIONS = {
   admin: HUB_ADMIN_PERMISSIONS,
   'call-history': ['calls:read-history'],
   'shift-overrides': ['shifts:manage-overrides'],
+  // Every user holding a role grant in the hub: no permission is needed, and
+  // none (platform permissions included) adds anyone (#2961 stage 2).
+  members: [],
 } as const satisfies Record<ReaderPurpose, readonly Permission[]>
 
 /**
