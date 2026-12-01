@@ -131,19 +131,32 @@ export const signPendingMembers: AdminJob = {
   },
 }
 
+/** The pending member's verified bundles are no longer the ones the admin approved. */
+export class PendingApprovalChangedError extends Error {
+  constructor() {
+    super('The bundles this pending member would receive changed since you looked: review them again')
+    this.name = 'PendingApprovalChangedError'
+  }
+}
+
 /**
  * An admin's explicit approval of a pending member the job will not sign
- * unattended (#3142): sign every bundle their verified invite records name,
- * stronger ones included. Re-reviews first, so the approval is for what is
- * verified NOW; a member with no valid inviter signature is refused.
+ * unattended (#3142): sign the bundles their verified invite records name,
+ * stronger ones included — but only exactly `approved`, the set the admin saw.
+ * Re-reviews first, so what is signed is what is verified NOW, and a record
+ * that changed between the admin's look and their click (another invite
+ * redeemed, a different bundle) is refused rather than signed unseen. A member
+ * with no valid inviter signature is refused.
  */
-export async function approvePendingMember(hubId: string, signer: string, pubkey: string): Promise<void> {
+export async function approvePendingMember(hubId: string, signer: string, pubkey: string, approved: readonly string[]): Promise<void> {
   const status = await loadHubChain(hubId)
   if (status.kind !== 'verified') throw new Error(`Hub ${hubId}'s chain is not verified`)
   const review = (await reviewPendingMembers(hubId, status.verified.state, signer)).find(r => r.member.pubkey === pubkey)
   if (!review) throw new Error('Not a pending member of this hub')
   if (review.decision.kind === 'unverified') throw new Error('This pending member has no valid inviter signature')
   const { bundles } = review.decision
+  const seen = [...new Set(approved)].sort()
+  if (bundles.length !== seen.length || bundles.some((b, i) => b !== seen[i])) throw new PendingApprovalChangedError()
   await appendIntents(hubId, signer, ({ state }) => grantsFor(state, signer, pubkey, bundles))
 }
 

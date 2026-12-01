@@ -108,7 +108,7 @@ export function PendingMembersReview() {
                     size="sm"
                     data-testid="pending-member-approve"
                     disabled={busy === member.pubkey}
-                    onClick={() => void act(member.pubkey, () => approvePendingMember(hubId, publicKey, member.pubkey), 'hubChain.pendingMembers.approved')}
+                    onClick={() => void act(member.pubkey, () => approvePendingMember(hubId, publicKey, member.pubkey, decision.bundles), 'hubChain.pendingMembers.approved')}
                   >
                     {t('hubChain.pendingMembers.approve')}
                   </Button>

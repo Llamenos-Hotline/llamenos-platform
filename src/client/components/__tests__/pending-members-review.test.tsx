@@ -71,7 +71,7 @@ describe('PendingMembersReview', () => {
     await show([review('b'.repeat(64), { kind: 'approval', bundles: ['role-hub-admin'] })])
     mocks.reviews = []
     fireEvent.click(screen.getByTestId('pending-member-approve'))
-    await waitFor(() => expect(mocks.approve).toHaveBeenCalledWith(HUB, ME, 'b'.repeat(64)))
+    await waitFor(() => expect(mocks.approve).toHaveBeenCalledWith(HUB, ME, 'b'.repeat(64), ['role-hub-admin']))
     await waitFor(() => expect(screen.queryByTestId('pending-members-review')).toBeNull())
     expect(mocks.toast).toHaveBeenCalledWith(expect.stringMatching(/./), 'success')
   })

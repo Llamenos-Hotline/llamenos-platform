@@ -191,25 +191,35 @@ describe('approvePendingMember', () => {
   it('signs the stronger bundles the job would not, for a member whose records verify', async () => {
     mocks.state = stateWith({ adminPerms: ALL, defined: ['role-hub-admin', 'role-volunteer'] })
     mocks.pending = [pendingOf(['role-hub-admin', 'role-volunteer'])]
-    await approvePendingMember('hub-1', ADMIN, INVITEE)
+    await approvePendingMember('hub-1', ADMIN, INVITEE, ['role-volunteer', 'role-hub-admin'])
     expect(mocks.decided).toEqual([[
       { type: 'roleGrant', user: INVITEE, bundle: 'role-hub-admin' },
       { type: 'roleGrant', user: INVITEE, bundle: 'role-volunteer' },
     ]])
   })
 
+  it('signs nothing when the verified bundles are no longer the ones the admin looked at', async () => {
+    mocks.state = stateWith({ adminPerms: ALL, defined: ['role-hub-admin', 'role-volunteer'] })
+    // The admin saw role-hub-admin alone; a second invite since added role-volunteer.
+    mocks.pending = [pendingOf(['role-hub-admin', 'role-volunteer'])]
+    await expect(approvePendingMember('hub-1', ADMIN, INVITEE, ['role-hub-admin'])).rejects.toThrow('changed since you looked')
+    // ...and one that shrank is refused too.
+    await expect(approvePendingMember('hub-1', ADMIN, INVITEE, ['role-hub-admin', 'role-reader', 'role-volunteer'])).rejects.toThrow('changed since you looked')
+    expect(mocks.decided).toEqual([])
+  })
+
   it('refuses a member with no valid inviter signature, and a hub that is not pending', async () => {
     mocks.state = stateWith({ adminPerms: ALL, defined: ['role-hub-admin'] })
     mocks.pending = [pendingOf(['role-hub-admin'], [])]
-    await expect(approvePendingMember('hub-1', ADMIN, INVITEE)).rejects.toThrow('no valid inviter signature')
-    await expect(approvePendingMember('hub-1', ADMIN, 'f'.repeat(64))).rejects.toThrow('Not a pending member')
+    await expect(approvePendingMember('hub-1', ADMIN, INVITEE, ['role-hub-admin'])).rejects.toThrow('no valid inviter signature')
+    await expect(approvePendingMember('hub-1', ADMIN, 'f'.repeat(64), [])).rejects.toThrow('Not a pending member')
     expect(mocks.decided).toEqual([])
   })
 
   it('refuses when the chain did not verify', async () => {
     mocks.state = stateWith({ adminPerms: ALL, defined: ['role-hub-admin'] })
     mocks.status = { kind: 'fork' }
-    await expect(approvePendingMember('hub-1', ADMIN, INVITEE)).rejects.toThrow('not verified')
+    await expect(approvePendingMember('hub-1', ADMIN, INVITEE, ['role-hub-admin'])).rejects.toThrow('not verified')
   })
 })
 
