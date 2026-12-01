@@ -117,9 +117,9 @@ enum HubEventType: String, Sendable {
     case conversationNew = "conversation:new"
     case conversationAssigned = "conversation:assigned"
     case conversationClosed = "conversation:closed"
-    /// An admin device re-sealed a conversation's content keys to the assignee's registered
-    /// device keys (`POST /conversations/:id/assignee-envelopes`, #1512). Ids and a count only.
-    case conversationEnvelopesAdded = "conversation:envelopes-added"
+    /// A conversation's thread key moved to a new generation (#2961, wire §2.7): a first
+    /// open, a claim, a transfer or a rotation of a reader group. Ids only, never key material.
+    case conversationThreadKey = "conversation:thread-key"
     case deviceWipe = "device:wipe"
     /// A hub incident opened, updated or closed (`KIND_HUB_INCIDENT`, 1050). A DOORBELL:
     /// the wire payload is exactly `{incidentId, state}` with no `type` field, so it is
