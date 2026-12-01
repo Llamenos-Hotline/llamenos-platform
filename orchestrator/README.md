@@ -1352,11 +1352,18 @@ processes per server; both inherit the cwd, which is why the cwd is the key.)
   abandonment from provenance, the way `scripts/worktree-db.ts` proves a database
   is, and keeps anything it cannot prove:
   - a process is an **orphan** only if its cwd is in a *fleet* worktree (branch
-    `fleet/...` or directory `llamenos-fleet-...`) AND its session has no leader.
-    The launcher runs the worker under `setsid`, so everything it starts shares the
-    session id, which is the leader's pid; a live worker's processes have a live
-    leader and are never touched. A zombie leader, or a leader pid reused by a
-    younger process, counts as no leader.
+    `fleet/...` or directory `llamenos-fleet-...`), NO worker is running in that
+    worktree, AND its session has no leader. A session leader alone does not prove
+    a worker live: the agent runtime starts each tool call's shell with `setsid`,
+    so `bun run dev:server &` from a RUNNING worker is leaderless as soon as that
+    call returns. "A worker is running in it" is `liveWorkerPids` — a process
+    carrying the launcher's `--name`/`--title` with its cwd in the worktree — the
+    same predicate `settle()` and the wedge path refuse a teardown on (#3250), so
+    the sweep and the teardown cannot disagree about whether a worktree is live. A
+    zombie leader, or a leader pid reused by a younger process, counts as no
+    leader.
+  - an unreadable process table sweeps **nothing** that pass (neither processes
+    nor stacks): without it no worktree can be shown to be empty.
   - a compose project is **abandoned** only if every container recorded the same
     `com.docker.compose.project.working_dir`, that is inside a fleet worktree, and
     the worktree is provably deleted (parent present, not registered in git) — or
