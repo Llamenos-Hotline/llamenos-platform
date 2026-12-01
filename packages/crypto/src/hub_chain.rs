@@ -2008,12 +2008,15 @@ pub struct HubInviteVerified {
 }
 
 /// Verify an invite record (#3142): the inviter's device signed it; that device
-/// was active in the inviter's user chain at `inviterUserHead`; the hub chain
-/// holds the anchor; and in the state at the anchor the inviter held
-/// `invites:create`, every named bundle is defined, and the inviter held every
-/// permission of every bundle (an inviter cannot invite above themselves).
+/// was active in the inviter's user chain at `inviterUserHead` and still is in
+/// the whole chain supplied; the hub chain holds the anchor; and in the state
+/// at the anchor AND at the chain's head the inviter holds `invites:create`,
+/// every named bundle is defined, and the inviter holds every permission of
+/// every bundle (an inviter cannot invite above themselves).
 /// Nothing the server says is trusted: a record it fabricated or widened fails
-/// the signature or the permission check.
+/// the signature or the permission check. Residual: a server that withholds a
+/// later link of the inviter's user chain hides a device removal from this
+/// check; no verifier can tell a withheld link from one that never existed.
 pub fn verify_hub_invite(input: &HubInviteInput) -> Result<HubInviteVerified, CryptoError> {
     let inv = &input.invite;
     let first = input
@@ -2085,33 +2088,52 @@ pub fn verify_hub_invite(input: &HubInviteInput) -> Result<HubInviteVerified, Cr
         ));
     }
 
-    // What the inviter held at the anchor.
-    let founder_in_bootstrap = st.bootstrap && inv.inviter == st.founder;
-    if !(st.is_member(&inv.inviter) || founder_in_bootstrap)
-        || !st.has_all(&inv.inviter, &[INVITE_PERMISSION.to_string()])
-    {
-        return Err(rej(
-            "invite_unauthorised_inviter",
-            format!(
-                "the inviter did not hold {INVITE_PERMISSION} at seq {}",
-                inv.anchor.seq
-            ),
-        ));
-    }
-    for bundle in &inv.bundles {
-        let Some(perms) = st.bundles.get(bundle) else {
+    // What the inviter held at the anchor, and — because a record is acted on
+    // later, by a device that has the whole chain — still holds at its head:
+    // an inviter demoted since (or whose device was removed from their user
+    // chain, say because it was stolen) leaves a record nobody should sign in.
+    let current = replay(&input.links, &ctx, &mut Vec::new())?;
+    for (at, state) in [
+        (inv.anchor.seq, &st),
+        (current.head.as_ref().map_or(0, |h| h.seq), &current),
+    ] {
+        let founder_in_bootstrap = state.bootstrap && inv.inviter == state.founder;
+        if !(state.is_member(&inv.inviter) || founder_in_bootstrap)
+            || !state.has_all(&inv.inviter, &[INVITE_PERMISSION.to_string()])
+        {
             return Err(rej(
-                "invite_unknown_bundle",
-                format!("bundle {bundle} was not defined at seq {}", inv.anchor.seq),
-            ));
-        };
-        let perms: Vec<String> = perms.iter().cloned().collect();
-        if !st.has_all(&inv.inviter, &perms) {
-            return Err(rej(
-                "invite_exceeds_inviter",
-                format!("the inviter did not hold every permission of bundle {bundle}"),
+                "invite_unauthorised_inviter",
+                format!("the inviter did not hold {INVITE_PERMISSION} at seq {at}"),
             ));
         }
+        for bundle in &inv.bundles {
+            let Some(perms) = state.bundles.get(bundle) else {
+                return Err(rej(
+                    "invite_unknown_bundle",
+                    format!("bundle {bundle} was not defined at seq {at}"),
+                ));
+            };
+            let perms: Vec<String> = perms.iter().cloned().collect();
+            if !state.has_all(&inv.inviter, &perms) {
+                return Err(rej(
+                    "invite_exceeds_inviter",
+                    format!(
+                        "the inviter did not hold every permission of bundle {bundle} at seq {at}"
+                    ),
+                ));
+            }
+        }
+    }
+    if !ctx
+        .user_state(&inv.inviter)?
+        .active_device_pubkeys
+        .iter()
+        .any(|d| crate::ct_hex_eq(d, &inv.inviter_device))
+    {
+        return Err(rej(
+            "invite_device_removed",
+            "inviterDevice has since been removed from the inviter's user chain",
+        ));
     }
     Ok(HubInviteVerified {
         hub: inv.hub.clone(),
@@ -3168,6 +3190,39 @@ mod invite_tests {
         let mut missing = input(&f, ok);
         missing.user_chains = vec![f.chain_b.clone()];
         assert_eq!(code_of(verify_hub_invite(&missing)), "chain_user_unknown");
+    }
+
+    #[test]
+    fn an_inviter_demoted_since_leaves_a_record_nobody_signs_in() {
+        let mut f = fixture();
+        let ha = head_of(&f.chain_a);
+        let signed = sign_hub_invite(&f.alice, &intent(&f, &f.a, &ha, &["b-vol"], 5)).unwrap();
+        assert!(verify_hub_invite(&input(&f, signed.clone())).is_ok());
+        // Alice revokes her own admin bundle after the anchor.
+        let last = f.links.last().unwrap();
+        let prev = ChainHead {
+            seq: last.seq,
+            hash: last.entry_hash.clone(),
+        };
+        let revoke = sign_intent(
+            &f.alice,
+            &LinkIntentRequest {
+                hub: "hub-invite".into(),
+                prev: Some(prev),
+                signer_user: f.a.clone(),
+                signer_user_head: ha,
+                intent: LinkIntent::RoleRevoke {
+                    user: f.a.clone(),
+                    bundle: "b-admin".into(),
+                },
+            },
+        )
+        .unwrap();
+        f.links.push(revoke.link);
+        assert_eq!(
+            code_of(verify_hub_invite(&input(&f, signed))),
+            "invite_unauthorised_inviter"
+        );
     }
 
     #[test]
