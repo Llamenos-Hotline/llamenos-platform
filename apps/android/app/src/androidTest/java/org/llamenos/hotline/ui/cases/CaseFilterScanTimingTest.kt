@@ -40,6 +40,7 @@ import org.llamenos.hotline.crypto.KeyValueStore
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.ActiveHubState
 import org.llamenos.hotline.hub.HubChainService
+import org.llamenos.hotline.hub.GroupKeysService
 import org.llamenos.hotline.model.EntityTypesResponse
 import org.llamenos.hotline.model.RecordsListResponse
 import org.llamenos.protocol.Record
@@ -154,7 +155,7 @@ class CaseFilterScanTimingTest {
 
         // The production session, behind the production hub-chain gate (#2963) — the same graph
         // Hilt builds, so nothing on the scan path is stubbed.
-        val sessionState = SessionState(store, HubChainService(apiService, crypto, store))
+        val sessionState = SessionState(store, HubChainService(apiService, crypto, store, GroupKeysService(apiService, crypto)))
         instrumentation.runOnMainSync {
             viewModel = CaseManagementViewModel(apiService, crypto, sessionState, activeHubState)
         }

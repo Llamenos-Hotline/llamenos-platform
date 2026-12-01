@@ -897,6 +897,25 @@ class CryptoService @Inject constructor() {
         }
 
     /**
+     * One format-2 operation on this device's keyring in Rust (`group_keys::call`,
+     * #2961), JSON in and JSON out — the same entry point as desktop's `v2_call` and
+     * iOS's `v2Call`. Epoch and thread secrets stay in Rust; a refusal is a
+     * [CryptoException] whose cause's message starts `v2 rejected (<code>)`. The
+     * keyring's user is this device's user (its user chain's genesis key).
+     */
+    suspend fun v2Call(requestJson: String): String =
+        withContext(computeDispatcher) {
+            NativeCryptoLibrary.require()
+            val user = signingPubkeyHex
+            check(isUnlocked && user != null) { "Device is locked" }
+            try {
+                org.llamenos.core.mobileV2(user, requestJson)
+            } catch (e: org.llamenos.core.CryptoException) {
+                throw CryptoException("Keyring refused: ${e.message}", e)
+            }
+        }
+
+    /**
      * Build and sign one hub-chain link from an intent (JSON
      * `hub_chain::LinkIntentRequest`) with this device's key, held in Rust. The
      * answer is `{link, head}`; the crate derives every signed field (#3133).

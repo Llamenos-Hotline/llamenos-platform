@@ -60,6 +60,7 @@ class HubActivityService @Inject constructor() {
                 is LlamenosEvent.CallUpdate,
                 is LlamenosEvent.NoteCreated,
                 is LlamenosEvent.ConversationNew,
+                is LlamenosEvent.ConversationThreadKey,
                 is LlamenosEvent.PresenceSummary,
                 is LlamenosEvent.PresenceDetail,
                 is LlamenosEvent.MessageStatus,
