@@ -21,11 +21,22 @@ const mocks = vi.hoisted(() => ({
   decided: [] as unknown[],
   status: { kind: 'verified' } as { kind: string; verified?: unknown },
   loadFails: null as Error | null,
+  ran: [] as string[],
 }))
 
 vi.mock('./api', () => ({ getPendingMembers: vi.fn(async () => ({ members: mocks.pending })) }))
+vi.mock('./group-keys', () => ({
+  grantPendingEpochs: vi.fn(async (hub: string) => { mocks.ran.push(`grant:${hub}`); return 0 }),
+  rewrapStaleHeaders: vi.fn(async (hub: string) => { mocks.ran.push(`rewrap:${hub}`); return { replaced: 0, pending: 0 } }),
+  nextGroupEpochLink: vi.fn(async () => { mocks.ran.push('nextGroupEpochLink'); return null }),
+  nextOwnUserGroupLink: vi.fn(async () => { mocks.ran.push('nextOwnUserGroupLink'); return null }),
+  missingRotationPolicies: vi.fn(() => [{ type: 'rotationPolicy', group: 'c'.repeat(32), periodDays: 7 }]),
+}))
 vi.mock('./hub-chain', async importOriginal => ({
   ...(await importOriginal<typeof import('./hub-chain')>()),
+  appendKeyringLinks: vi.fn(async (_hub: string, _signer: string, next: (v: { state: HubChainState }, head: unknown) => Promise<unknown>) => {
+    await next({ state: mocks.state as HubChainState }, { seq: 1, hash: '0'.repeat(64) })
+  }),
   loadHubChain: vi.fn(async () => {
     if (mocks.loadFails) throw mocks.loadFails
     return { ...mocks.status, verified: { state: mocks.state } }
@@ -35,7 +46,9 @@ vi.mock('./hub-chain', async importOriginal => ({
   }),
 }))
 
-const { runAdminJobs } = await import('./admin-jobs')
+const { ADMIN_JOBS, createOwnUserGroup, grantPendingEpochsJob, maintainGroups, rewrapStaleHeadersJob, runAdminJobs: runAll, signPendingMembers } = await import('./admin-jobs')
+/** The signPendingMembers tests run that job alone; the stage-2 jobs have their own below. */
+const runAdminJobs = (hubs: string[], signer: string) => runAll(hubs, signer, [signPendingMembers])
 const { ApiError, NetworkError, NoSessionError } = await import('./api/client')
 
 function stateWith(opts: { adminPerms: string[]; defined: string[]; inviteeHolds?: string[] }): HubChainState {
@@ -55,6 +68,7 @@ beforeEach(() => {
   mocks.decided = []
   mocks.status = { kind: 'verified' }
   mocks.loadFails = null
+  mocks.ran = []
 })
 
 describe('signPendingMembers', () => {
@@ -99,6 +113,52 @@ describe('signPendingMembers', () => {
     mocks.status = { kind: 'fork' }
     await runAdminJobs(['hub-1'], ADMIN)
     expect(mocks.decided).toEqual([])
+  })
+})
+
+describe('the stage-2 jobs (#2961)', () => {
+  const MEMBER = 'd'.repeat(64)
+  function stateFor(perms: string[], inHub = true): HubChainState {
+    return {
+      bootstrap: 0,
+      founder: ADMIN,
+      bundles: [],
+      members: inHub ? [{ user: MEMBER, bundles: ['role-x'], permissions: perms }] : [],
+      groups: [],
+      rotations: [],
+    } as unknown as HubChainState
+  }
+
+  it('run in dependency order: members, then groups, then grants, then the re-wrap', () => {
+    expect(ADMIN_JOBS.map(j => j.id)).toEqual([
+      signPendingMembers.id, maintainGroups.id, createOwnUserGroup.id, grantPendingEpochsJob.id, rewrapStaleHeadersJob.id,
+    ])
+  })
+
+  it('a role manager keeps the groups current, declares the scheduled rotations, grants and re-wraps', async () => {
+    mocks.state = stateFor(['hubs:manage-members'])
+    await runAll(['hub-1'], MEMBER, [maintainGroups, grantPendingEpochsJob, rewrapStaleHeadersJob])
+    expect(mocks.ran).toEqual(['nextGroupEpochLink', 'grant:hub-1', 'rewrap:hub-1'])
+    expect(mocks.decided).toEqual([[{ type: 'rotationPolicy', group: 'c'.repeat(32), periodDays: 7 }]])
+  })
+
+  it('a member without role management creates only its own user group and grants only what it may', async () => {
+    mocks.state = stateFor(['calls:answer'])
+    await runAll(['hub-1'], MEMBER, ADMIN_JOBS.filter(j => j.id !== signPendingMembers.id))
+    expect(mocks.ran).toEqual(['nextOwnUserGroupLink', 'grant:hub-1'])
+    expect(mocks.decided).toEqual([])
+  })
+
+  it('a device whose user is not a member of the hub runs none of them', async () => {
+    mocks.state = stateFor([], false)
+    await runAll(['hub-1'], MEMBER, ADMIN_JOBS.filter(j => j.id !== signPendingMembers.id))
+    expect(mocks.ran).toEqual([])
+  })
+
+  it('runs in every member hub, not only the active one (multi-hub axiom)', async () => {
+    mocks.state = stateFor(['hubs:manage-members'])
+    await runAll(['hub-1', 'hub-2'], MEMBER, [grantPendingEpochsJob])
+    expect(mocks.ran).toEqual(['grant:hub-1', 'grant:hub-2'])
   })
 })
 
