@@ -258,11 +258,50 @@ class BaseUITest: XCTestCase {
         hubId: String? = nil
     ) -> (conversationId: String, messageId: String) {
         // Default to the class hub; a test that needs a hub of its own passes it.
+        let hub = hubId ?? testHubId
+        ensureThreadReaders(hubId: hub, channel: channel)
         return simulationRequest(
             endpoint: "incoming-message",
-            body: ["senderNumber": senderNumber, "body": body, "channel": channel, "hubId": hubId ?? testHubId],
+            body: ["senderNumber": senderNumber, "body": body, "channel": channel, "hubId": hub],
             extractKeys: ("conversationId", "messageId")
         )
+    }
+
+    /// Give `hubId` the reader groups a conversation thread is sealed to (#2961, wire §2.7):
+    /// `admins` and the channel's responders, with their epochs granted to every member
+    /// device, as the hub admin's app does. The test admin plays that app. Without them the
+    /// server refuses a simulated inbound message, since nobody could open it. Idempotent.
+    func ensureThreadReaders(hubId: String, channel: String) {
+        guard let url = URL(string: "\(testHubURL)/api/test-simulate/thread-readers") else {
+            XCTFail("Invalid thread-readers URL")
+            return
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue(testSecret, forHTTPHeaderField: "X-Test-Secret")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = Self.eventBackstop
+        let body: [String: Any] = ["hubId": hubId, "adminSeed": TestAdminAPI.seedHex, "channels": [channel]]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else {
+            XCTFail("Failed to serialize the thread-readers body")
+            return
+        }
+        request.httpBody = data
+        let semaphore = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            defer { semaphore.signal() }
+            if let error {
+                XCTFail("thread-readers failed: \(error.localizedDescription)")
+                return
+            }
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            if !(200...299).contains(code) {
+                XCTFail("thread-readers returned \(code): \(data.map { String(decoding: $0, as: UTF8.self) } ?? "")")
+            }
+        }.resume()
+        if semaphore.wait(timeout: .now() + Self.eventBackstop + 5) == .timedOut {
+            XCTFail("thread-readers got no answer within \(Self.eventBackstop)s")
+        }
     }
 
     /// Generic simulation request helper using synchronous URLSession + DispatchSemaphore.

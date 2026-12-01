@@ -1049,10 +1049,14 @@ class M1CapabilityProbe {
 
     /**
      * An inbound message through the messaging simulator (BACKDOOR: no client sends one). The
-     * admin is made a reader first, so the server has a key to seal it to — see [ensureAdminReady].
+     * admin is made a reader first — see [ensureAdminReady] — and the hub is given the reader
+     * groups a thread is sealed to, `admins` and the channel's responders, with their epochs
+     * granted to every member device, as the hub admin's app does (#2961, wire §2.7). Without
+     * them the server refuses the message: nobody could open it.
      */
     private fun inboundMessage(flow: String, hub: String, sender: String, text: String): String {
         ensureAdminReady(flow)
+        backdoor(flow, "test-simulate/thread-readers", """{"hubId":"$hub","adminSeed":"$ADMIN_SEED","channels":["sms"]}""")
         return backdoor(flow, "test-simulate/incoming-message", """{"senderNumber":"$sender","body":"$text","channel":"sms","hubId":"$hub"}""")
     }
 
