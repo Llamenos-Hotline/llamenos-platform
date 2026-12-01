@@ -1021,7 +1021,6 @@ export class IdentityService {
           // No hub_roles from the invite: membership is the chain's (#3133).
           // A grant the chain already holds for this pubkey is cached below,
           // from the verified chain; the rest when an admin device signs them.
-          hubRoles: [],
           encryptedSecretKey: '',
           transcriptionEnabled: true,
           spokenLanguages: ['en'],
