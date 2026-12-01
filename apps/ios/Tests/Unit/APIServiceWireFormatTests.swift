@@ -219,12 +219,25 @@ final class APIServiceWireFormatTests: XCTestCase {
                 interactionTypeHash: nil
             )),
 
-            // POST /api/conversations/:id/messages — sendMessageBodySchema. The ciphertext,
-            // the envelopes and `plaintextForSending` are all `.optional()` here, which is
-            // exactly why a drop of any of them is invisible to the validator (#2500).
+            // POST /api/conversations/:id/messages — sendMessageBodySchema. The id, the
+            // sealed `message` tier and `plaintextForSending` are all `.optional()` here,
+            // which is exactly why a drop of any of them is invisible to the validator
+            // (#2500). The tier is the thread's (#2961, wire §2.7): shape only, never opened.
             ("sendMessage", SendMessageRequest(
-                encryptedContent: Self.ct,
-                readerEnvelopes: [Self.recipient],
+                id: "44444444-4444-4444-8444-444444444444",
+                sealed: SealedTier(
+                    blob: "0002" + String(repeating: "ab", count: 12 + 512 + 16),
+                    headers: [SealedHeader(
+                        ct: String(repeating: "22", count: 48),
+                        enc: String(repeating: "11", count: 1120),
+                        epoch: 2,
+                        head: ChainHead(hash: String(repeating: "ef", count: 32), seq: 7),
+                        rid: String(repeating: "cd", count: 16),
+                        rk: 2,
+                        tier: 6
+                    )],
+                    tier: 6
+                ),
                 plaintextForSending: "We hear you. Help is on the way."
             )),
 

@@ -1,0 +1,200 @@
+import Foundation
+
+/// Conversation thread keys on iOS (#2961; wire spec §2.7) — the same model as
+/// desktop's `src/client/lib/thread-keys.ts`.
+///
+/// Every message of a conversation is the `message` tier of its own document,
+/// sealed to the thread's current key generation (or, while that generation is
+/// stale, straight to the thread's reader groups — the server does this for
+/// what it writes). Generation secrets live in the Rust keyring with the epoch
+/// secrets; Swift sees public records and plaintext only.
+///
+/// The thread's readers are a rule, never a list this client picks
+/// (`threadReaders`): the channel's responders and `admins` while the
+/// conversation waits, the assignee's own user group and `admins` once it is
+/// claimed or transferred. Whichever client next touches a thread whose current
+/// generation no longer matches that rule — generation 1 (server-minted, which
+/// no client seals to), a claim, a transfer, a rotation of a reader group —
+/// mints the next generation. The server refuses any other reader set; a lost
+/// race (409) re-reads and adopts the winner's generation.
+@MainActor
+protocol ConversationThreadKeys: AnyObject {
+    /// Bring the thread's key generation current, minting the next one if it is stale.
+    func bringCurrent(hubId: String, conversation: AppConversation) async throws
+    /// Open each message with this device's generation or epoch secrets.
+    func open(hubId: String, conversationId: String, messages: [ConversationMessage]) async -> [String: ThreadOpenOutcome]
+    /// Seal a reply as the `message` tier of a fresh message id, to the thread's fresh generation.
+    func seal(hubId: String, conversation: AppConversation, text: String) async throws -> (id: String, sealed: SealedTier)
+}
+
+/// What opening one message came to.
+enum ThreadOpenOutcome: Sendable, Equatable {
+    case opened(String)
+    /// This device holds no secret for any of the message's readers: it was
+    /// sealed before this device was granted, or to a generation of readers it
+    /// is not among (the responders' generation, for a later assignee's device).
+    case noKeyForThisDevice
+    /// A secret this device holds did not open it.
+    case failed(code: String)
+}
+
+final class ThreadKeysService: ConversationThreadKeys {
+    private let apiService: APIService
+    private let cryptoService: CryptoService
+    private let hubChain: HubChainService
+
+    init(apiService: APIService, cryptoService: CryptoService, hubChain: HubChainService) {
+        self.apiService = apiService
+        self.cryptoService = cryptoService
+        self.hubChain = hubChain
+    }
+
+    /// The `message` documents of a thread: their type and definition version, as the content AAD binds them.
+    static let messageDocType = "message"
+    static let messageSchemaVersion = 1
+
+    static func messageDoc(hubId: String, messageId: String) -> [String: Any] {
+        ["hub": hubId, "typeRef": messageDocType, "doc": messageId, "schemaVersion": messageSchemaVersion]
+    }
+
+    /// Who a conversation's thread key is sealed to (`threadReadersFor`, packages/protocol/schemas/sealed.ts).
+    static func threadReaders(channelType: String, assignedTo: String?) -> [(kind: String, subject: String)] {
+        if let assignee = assignedTo { return [("user", assignee), ("purpose", "admin")] }
+        return [("purpose", "perm:conversations:claim-\(channelType)"), ("purpose", "admin")]
+    }
+
+    /// Whether `generation` serves the thread's readers now: signed (generation 1 is
+    /// the server's, and clients seal nothing to it), and sealed to exactly the
+    /// rule's groups, each at its current epoch per this device's verified chain.
+    static func isFresh(_ generation: ThreadGeneration, readers: [(kind: String, subject: String)], groups: [HubChainGroup]) -> Bool {
+        guard generation.record.signer != nil else { return false }
+        let wanted = readers.map { reader in groups.first { $0.kind.rawValue == reader.kind && $0.subject == reader.subject } }
+        guard wanted.allSatisfy({ $0 != nil }) else { return false }
+        let headers = generation.sealed.headers
+        return headers.count == wanted.count && wanted.allSatisfy { group in
+            headers.contains { $0.rk == 1 && $0.rid == group!.group && $0.epoch == group!.epoch }
+        }
+    }
+
+    /// The crate's closed rejection code of a v2 error (`no_held_epoch`, …).
+    static func rejectionCode(_ error: Error) -> String {
+        let message = String(describing: error)
+        if let open = message.range(of: "v2 rejected ("),
+           let close = message[open.upperBound...].firstIndex(of: ")") {
+            return String(message[open.upperBound..<close])
+        }
+        return HubChainService.rejectionCode(error)
+    }
+
+    private struct Generations: Decodable { let generations: [ThreadGeneration] }
+
+    private func threadKeysPath(_ hubId: String, _ conversationId: String) -> String {
+        APIService.hubPath(hubId, "/api/conversations/\(conversationId)/thread-keys")
+    }
+
+    private static func jsonObject<T: Encodable>(_ value: T) throws -> Any {
+        try JSONSerialization.jsonObject(with: try JSONEncoder().encode(value))
+    }
+
+    /// Adopt every generation of the thread this device's groups open. A
+    /// generation sealed to groups this device is not in is `no_held_epoch` —
+    /// "not yours", not a fault; any other refusal is logged by its code.
+    @discardableResult
+    func adopt(hubId: String, conversationId: String) async throws -> [ThreadGeneration] {
+        let generations: Generations = try await apiService.request(method: "GET", path: threadKeysPath(hubId, conversationId))
+        for generation in generations.generations {
+            do {
+                _ = try cryptoService.v2Call(["op": "adoptThread", "hub": hubId, "generation": try Self.jsonObject(generation)])
+            } catch {
+                let code = Self.rejectionCode(error)
+                if code == "no_held_epoch" { continue }
+                #if DEBUG
+                print("[thread-keys] conversation \(conversationId): generation \(generation.record.gen) refused: \(code)")
+                #endif
+            }
+        }
+        return generations.generations
+    }
+
+    private struct PostGeneration: Encodable { let generation: ThreadGeneration }
+
+    /// The thread's fresh generation, minting the next one first when the current one is stale.
+    private func freshGeneration(hubId: String, conversation: AppConversation) async throws -> SharedRecord {
+        let readers = Self.threadReaders(channelType: conversation.channelType, assignedTo: conversation.assignedVolunteerPubkey)
+        for _ in 1...3 {
+            _ = try await hubChain.load(hubId: hubId)
+            try await hubChain.assertSealable(hubId: hubId)
+            guard let state = hubChain.verified(hubId: hubId)?.state else { throw HubChainService.ChainError.sealingStopped(hubId: hubId) }
+            let generations = try await adopt(hubId: hubId, conversationId: conversation.id)
+            let current = generations.last
+            if let current, Self.isFresh(current, readers: readers, groups: state.groups) { return current.record }
+            let minted = try JSONDecoder().decode(ThreadGeneration.self, from: try cryptoService.v2Call([
+                "op": "mintThread",
+                "hub": hubId,
+                "thread": conversation.id,
+                "gen": (current?.record.gen ?? 0) + 1,
+                "readers": readers.map { ["kind": $0.kind, "subject": $0.subject] },
+            ]))
+            let (status, body) = try await apiService.rawRequest(
+                method: "POST",
+                path: threadKeysPath(hubId, conversation.id),
+                body: String(decoding: try JSONEncoder().encode(PostGeneration(generation: minted)), as: UTF8.self)
+            )
+            if status == 201 { return minted.record }
+            if status == 409 { continue }
+            throw APIError.requestFailed(statusCode: status, body: body)
+        }
+        throw APIError.requestFailed(statusCode: 409, body: "the thread's generation kept moving")
+    }
+
+    func bringCurrent(hubId: String, conversation: AppConversation) async throws {
+        _ = try await freshGeneration(hubId: hubId, conversation: conversation)
+    }
+
+    private struct Opened: Decodable { let plaintextHex: String }
+
+    func open(hubId: String, conversationId: String, messages: [ConversationMessage]) async -> [String: ThreadOpenOutcome] {
+        do {
+            try await adopt(hubId: hubId, conversationId: conversationId)
+        } catch {
+            #if DEBUG
+            print("[thread-keys] conversation \(conversationId): generations could not be loaded: \(error)")
+            #endif
+        }
+        var outcomes: [String: ThreadOpenOutcome] = [:]
+        for message in messages {
+            do {
+                let opened = try JSONDecoder().decode(Opened.self, from: try cryptoService.v2Call([
+                    "op": "openTier",
+                    "format": message.cryptoFormat,
+                    "doc": Self.messageDoc(hubId: hubId, messageId: message.id),
+                    "tier": "message",
+                    "blob": message.encryptedContent,
+                    "headers": try Self.jsonObject(message.headers),
+                ]))
+                guard let bytes = Data(hexString: opened.plaintextHex), let text = String(data: bytes, encoding: .utf8) else {
+                    outcomes[message.id] = .failed(code: "invalid_utf8")
+                    continue
+                }
+                outcomes[message.id] = .opened(text)
+            } catch {
+                let code = Self.rejectionCode(error)
+                outcomes[message.id] = code == "no_held_epoch" ? .noKeyForThisDevice : .failed(code: code)
+            }
+        }
+        return outcomes
+    }
+
+    func seal(hubId: String, conversation: AppConversation, text: String) async throws -> (id: String, sealed: SealedTier) {
+        let record = try await freshGeneration(hubId: hubId, conversation: conversation)
+        let id = UUID().uuidString.lowercased()
+        let sealed = try JSONDecoder().decode(SealedTier.self, from: try cryptoService.v2Call([
+            "op": "sealTier",
+            "doc": Self.messageDoc(hubId: hubId, messageId: id),
+            "tier": "message",
+            "plaintextHex": Data(text.utf8).map { String(format: "%02x", $0) }.joined(),
+            "threads": [try Self.jsonObject(record)],
+        ]))
+        return (id, sealed)
+    }
+}
