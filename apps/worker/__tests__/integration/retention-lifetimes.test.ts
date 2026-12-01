@@ -367,22 +367,71 @@ describe('no soft deletes: a deleted contact leaves no row', () => {
     return c.id
   }
 
-  it('bulk delete removes the row, its relationships and its case links', async () => {
-    const hubId = await createHub()
-    const contacts = new ContactsService(fresh.db)
+  /** A contact with a relationship, a group membership and a case link, each with a live neighbour. */
+  async function seedContactWithDependents(hubId: string) {
     const a = await seedContact(hubId)
     const b = await seedContact(hubId)
     const [rel] = await fresh.db.insert(schema.contactRelationships).values({
       hubId, contactIdA: a, contactIdB: b, relationshipType: 'family', createdBy: 'x',
     } as never).returning()
-    await fresh.db.insert(schema.caseContacts).values({ caseId: 'case-x', contactId: a, addedBy: 'x' })
+    const [group] = await fresh.db.insert(schema.affinityGroups).values({
+      hubId, encryptedDetails: 'sealed', memberCount: 2, createdBy: 'x',
+    }).returning()
+    await fresh.db.insert(schema.groupMembers).values([{ groupId: group.id, contactId: a }, { groupId: group.id, contactId: b }])
+    const [kase] = await fresh.db.insert(schema.caseRecords).values({
+      hubId, encryptedSummary: 'sealed', summaryEnvelopes: [], contactCount: 2, createdBy: 'x',
+    } as never).returning()
+    await fresh.db.insert(schema.caseContacts).values([
+      { caseId: kase.id, contactId: a, addedBy: 'x' },
+      { caseId: kase.id, contactId: b, addedBy: 'x' },
+    ])
+    return { a, b, relId: rel.id, groupId: group.id, caseId: kase.id }
+  }
 
-    const result = await contacts.bulkAction(hubId, { action: 'delete', contactIds: [a] } as never)
+  /** Nothing names `a` any more; `b` and what it hangs off are untouched, and the counters agree. */
+  async function expectHardDeleted(s: Awaited<ReturnType<typeof seedContactWithDependents>>) {
+    expect(await rowCount('contacts', `id = '${s.a}'`)).toBe(0)
+    expect(await rowCount('contacts', `id = '${s.b}'`)).toBe(1)
+    expect(await rowCount('contact_relationships', `id = '${s.relId}'`)).toBe(0)
+    expect(await rowCount('group_members', `contact_id = '${s.a}'`)).toBe(0)
+    expect(await rowCount('group_members', `contact_id = '${s.b}'`)).toBe(1)
+    expect(await rowCount('case_contacts', `contact_id = '${s.a}'`)).toBe(0)
+    expect(await rowCount('case_contacts', `contact_id = '${s.b}'`)).toBe(1)
+    const [group] = await fresh.db.select().from(schema.affinityGroups).where(eq(schema.affinityGroups.id, s.groupId))
+    expect(group.memberCount).toBe(1)
+    const [kase] = await fresh.db.select().from(schema.caseRecords).where(eq(schema.caseRecords.id, s.caseId))
+    expect(kase.contactCount).toBe(1)
+  }
+
+  it('bulk delete removes the row, its relationships, its group memberships and its case links', async () => {
+    const hubId = await createHub()
+    const seeded = await seedContactWithDependents(hubId)
+    const result = await new ContactsService(fresh.db).bulkAction(hubId, { action: 'delete', contactIds: [seeded.a] } as never)
     expect(result.affected).toBe(1)
-    expect(await rowCount('contacts', `id = '${a}'`)).toBe(0)
-    expect(await rowCount('contacts', `id = '${b}'`)).toBe(1)
-    expect(await rowCount('contact_relationships', `id = '${rel.id}'`)).toBe(0)
-    expect(await rowCount('case_contacts', `contact_id = '${a}'`)).toBe(0)
+    await expectHardDeleted(seeded)
+  })
+
+  it('a single delete removes exactly what a bulk delete does', async () => {
+    const hubId = await createHub()
+    const seeded = await seedContactWithDependents(hubId)
+    await new ContactsService(fresh.db).delete(seeded.a)
+    await expectHardDeleted(seeded)
+  })
+
+  it('a merge deletes the secondary, and a case or group that named both keeps one link and counts one', async () => {
+    const hubId = await createHub()
+    const seeded = await seedContactWithDependents(hubId)
+    await new ContactsService(fresh.db).mergeContacts(hubId, {
+      primaryId: seeded.b, secondaryId: seeded.a, mergedEncryptedSummary: 'sealed', mergedSummaryEnvelopes: [],
+      mergedBlindIndexes: { identifierHashes: [], tagHashes: [] }, mergedTrigramTokens: [],
+    })
+    expect(await rowCount('contacts', `id = '${seeded.a}'`)).toBe(0)
+    expect(await rowCount('case_contacts', `case_id = '${seeded.caseId}'`)).toBe(1)
+    const [kase] = await fresh.db.select().from(schema.caseRecords).where(eq(schema.caseRecords.id, seeded.caseId))
+    expect(kase.contactCount).toBe(1)
+    expect(await rowCount('group_members', `group_id = '${seeded.groupId}'`)).toBe(1)
+    const [group] = await fresh.db.select().from(schema.affinityGroups).where(eq(schema.affinityGroups.id, seeded.groupId))
+    expect(group.memberCount).toBe(1)
   })
 })
 
