@@ -30,14 +30,15 @@ or from an address in `SIP_CARRIER_SOURCES` (here the simulated carrier,
 relayed, strips any `X-Llamenos-Trunk` header a request arrives with, and stamps
 `X-Llamenos-Trunk: trunk` on a request from a carrier address. Asterisk
 identifies relayed carrier traffic as the trunk by that header
-(`endpoint_identifier_order = username,header`), never by address. (Username
-identification can still select the `trunk` endpoint by From user — #3249.) The IP-authenticated trunk is therefore
+(`endpoint_identifier_order = username,header`), never by address. The trunk endpoint is identifiable by that header and nothing
+else (`identify_by = header`), so a From user of `trunk` selects nothing (#3249).
+The IP-authenticated trunk is therefore
 provisioned with `inboundMatch: [<the carrier's own address>]` — the list the
 edge is configured to accept — and **never** with the edge in it: that would make
 everything the edge relays, which is everything that can reach its published
-port, the carrier. The registration trunk is identified by the registered
-contact's `line` parameter instead, but its calls still arrive from the
-carrier's address, so the carrier must be in the edge's allowlist too.
+port, the carrier. The registration trunk is identified the same way (it sets
+no `line` parameter, which would be a second way in), so its calls must arrive
+from an address in the edge's allowlist too.
 
 1. **Answered call** — provisions a hub, the Asterisk provider, a volunteer and
    the trunk through the API; the carrier dials the hotline over SIP; the worker's IVR and
@@ -61,8 +62,8 @@ carrier's address, so the carrier must be in the edge's allowlist too.
    trunk written before the restart. (Fails if the trunk store is `memory`.)
 5. **Registration trunk** — provisions with the username/password the carrier
    issued (`carrier/pjsip.conf`); asserts the carrier holds the hotline's
-   registration, then routes a call in to the registered contact and out to the
-   volunteer with digest authentication.
+   registration, then routes a call in through the edge (identified by the header,
+   like any carrier's) and out to the volunteer with digest authentication.
 6. **The caller hears the uploaded prompt** — the hub rate-limits to one call a
    minute; the caller's second call is turned away and, with no prompt
    uploaded, hears the generated rate-limit message. The operator's WebM upload

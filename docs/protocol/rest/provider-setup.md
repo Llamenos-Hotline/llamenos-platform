@@ -74,8 +74,10 @@ source addresses** (IPv4, IPv4 CIDR with a prefix of `/8` or longer, or hostname
 is **the SIP edge's allowlist**: the edge (Kamailio) is where the carrier is
 authenticated, so configure it with the same list (`SIP_CARRIER_SOURCES` /
 `kamailio_carrier_sources`). The PBX does not use it — it identifies the trunk by the
-`X-Llamenos-Trunk` header the edge stamps on a request from a listed address, never by
-source address. The server refuses an entry that names the edge or the PBX, a loopback
+`X-Llamenos-Trunk` header the edge stamps on a request from a listed address, and by
+nothing else — not by source address, not by a From user, and not by a registration's
+`line` (a registration trunk sets none; its calls are identified like any carrier's, so
+the edge must list the carrier's addresses for a registration trunk too). The server refuses an entry that names the edge or the PBX, a loopback
 or unspecified address, or a network wider than `/8`: listing any of them would make
 everything that reaches the edge the carrier.
 
