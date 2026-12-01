@@ -164,6 +164,13 @@ const lib = dlopen(LIB_PATH, {
     ],
     returns: FFIType.i32,
   },
+  ffi_v2: {
+    args: [
+      FFIType.ptr, FFIType.u64, // request JSON ({op, ...})
+      FFIType.ptr, FFIType.u64, // out (answer JSON)
+    ],
+    returns: FFIType.i32,
+  },
   ffi_build_auth_message: {
     args: [
       FFIType.ptr, FFIType.u64, // pubkey_hex
@@ -543,6 +550,8 @@ export type {
 } from '../protocol/schemas/hub-chain'
 import type { CrateSigchainLink as SigchainLink, HubChainOps, SigchainVerifiedState } from '../protocol/schemas/hub-chain'
 export type { HubAnchor, HubChainInput, HubChainOps } from '../protocol/schemas/hub-chain'
+import type { V2ServerOps } from '../protocol/schemas/sealed'
+export type { V2ServerOps } from '../protocol/schemas/sealed'
 
 /** `check_output_size!` in ffi_server.rs: the buffer was too small; the message names the size needed. */
 const OUTPUT_TOO_SMALL = -2
@@ -642,6 +651,37 @@ export function hubChainCallJson(requestJson: string): string {
     if (!need) throw new CryptoError(written, message)
     out = new Uint8Array(Number(need[1]))
     written = lib.symbols.ffi_hub_chain(ptr(input), input.length, ptr(out), out.length)
+  }
+  if (written < 0) checkResult(written)
+  return new TextDecoder().decode(out.subarray(0, written))
+}
+
+/**
+ * One stateless format-2 server operation through `packages/crypto`
+ * `group_keys::server_call` (#2961, wire spec §2.7–§2.9): grant checks 1–3,
+ * the chain's current epochs, `sealFor` to chain-signed keys, the thread-key
+ * generation-1 mint (which returns no secret) and generation-record checks. A
+ * refusal throws a `CryptoError` whose `reason` is the closed rejection code
+ * (`grant_not_member`, `thread_unsigned_generation`, `format_mismatch`, …).
+ */
+export function v2ServerCall<Op extends keyof V2ServerOps>(
+  op: Op,
+  request: V2ServerOps[Op]['request'],
+): V2ServerOps[Op]['answer'] {
+  return JSON.parse(v2ServerCallJson(JSON.stringify({ op, ...request }))) as V2ServerOps[Op]['answer']
+}
+
+/** {@link v2ServerCall} over a raw `{"op": …}` request; the answer as JSON text. */
+export function v2ServerCallJson(requestJson: string): string {
+  const input = new TextEncoder().encode(requestJson)
+  let out = new Uint8Array(input.length * 2 + 65536)
+  let written = lib.symbols.ffi_v2(ptr(input), input.length, ptr(out), out.length)
+  if (written === OUTPUT_TOO_SMALL) {
+    const message = getLastError()
+    const need = /need (\d+)/.exec(message)
+    if (!need) throw new CryptoError(written, message)
+    out = new Uint8Array(Number(need[1]))
+    written = lib.symbols.ffi_v2(ptr(input), input.length, ptr(out), out.length)
   }
   if (written < 0) checkResult(written)
   return new TextDecoder().decode(out.subarray(0, written))
