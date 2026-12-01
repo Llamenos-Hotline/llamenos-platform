@@ -771,6 +771,19 @@ fn envelope(v: &Value) -> HpkeEnvelope {
     serde_json::from_value(v.clone()).unwrap()
 }
 
+/// Every format-2 fixture replays through the production op surfaces.
+#[test]
+fn v2_fixtures_replay_through_the_op_surfaces() {
+    for path in [
+        crate::v2_vectors::SEALED_DOCUMENT_PATH,
+        crate::v2_vectors::GROUP_GRANT_PATH,
+        crate::v2_vectors::INDEX_KEY_PATH,
+        crate::v2_vectors::THREAD_KEY_PATH,
+    ] {
+        crate::v2_vectors::replay(&load(path));
+    }
+}
+
 #[test]
 fn vectors_are_generated_by_this_crate() {
     check_or_write(HPKE_WRAP_PATH, &generate_hpke_wrap());
@@ -787,6 +800,22 @@ fn vectors_are_generated_by_this_crate() {
     check_or_write(
         crate::hub_chain_vectors::INVITE_PATH,
         &crate::hub_chain_vectors::generate_hub_invite(),
+    );
+    check_or_write(
+        crate::v2_vectors::SEALED_DOCUMENT_PATH,
+        &crate::v2_vectors::generate_sealed_document(),
+    );
+    check_or_write(
+        crate::v2_vectors::GROUP_GRANT_PATH,
+        &crate::v2_vectors::generate_group_grant(),
+    );
+    check_or_write(
+        crate::v2_vectors::INDEX_KEY_PATH,
+        &crate::v2_vectors::generate_index_key(),
+    );
+    check_or_write(
+        crate::v2_vectors::THREAD_KEY_PATH,
+        &crate::v2_vectors::generate_thread_key(),
     );
     // Production Argon2id only (see generate_fixture_reader_devices).
     if !cfg!(feature = "test-kdf") {
