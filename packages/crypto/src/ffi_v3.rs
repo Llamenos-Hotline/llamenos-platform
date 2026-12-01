@@ -16,7 +16,6 @@
 //! Stateless functions (HPKE seal, sigchain verify, ed25519 verify) do NOT
 //! access the static state and can be called without unlocking.
 
-use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crate::auth;
@@ -39,7 +38,6 @@ struct MobileState {
     /// `Zeroizing`, so replacing an entry, removing it, clearing the map and
     /// dropping the whole state all wipe the bytes — a bare `[u8; 32]` is `Copy`
     /// and would leave every overwritten key behind in the freed heap (#1107).
-    hub_keys: HashMap<String, Zeroizing<[u8; 32]>>,
     /// Relay-event keys, per `(hub, epoch)` (#2999). Replaced whole on every set.
     event_keys: EventKeyring,
     /// Format-2 group epoch and thread-key secrets, per hub, with each hub's
@@ -57,7 +55,6 @@ impl MobileState {
         Self {
             secrets: None,
             device_state: None,
-            hub_keys: HashMap::new(),
             event_keys: EventKeyring::default(),
             keyring: crate::group_keys::Keyring::new(),
             ephemeral_secret: None,
@@ -222,9 +219,8 @@ pub fn mobile_lock() {
     // DeviceSecrets implements Zeroize on drop
     guard.secrets = None;
     guard.device_state = None;
-    // Hub keys, server event keys and the ephemeral key are all `Zeroizing`:
-    // dropping them wipes them.
-    guard.hub_keys.clear();
+    // Server event keys, the keyring's secrets and the ephemeral key are all
+    // `Zeroizing`: dropping them wipes them.
     guard.event_keys = EventKeyring::default();
     guard.keyring.clear();
     guard.ephemeral_secret = None;
@@ -910,30 +906,6 @@ pub fn mobile_v2(user: String, request_json: String) -> Result<String, CryptoErr
 
 // ── Hub key + server event key management ───────────────────────────
 
-/// Store a hub symmetric key in Rust memory (never exposed to Swift/Kotlin).
-#[uniffi::export]
-pub fn mobile_set_hub_key(hub_id: String, key_hex: String) -> Result<(), CryptoError> {
-    // The by-value argument is the caller's only copy of the hex; wipe it.
-    let key_hex = Zeroizing::new(key_hex);
-    let key = crate::encryption::secret_from_hex(&key_hex)?;
-    let mut guard = state().lock().unwrap();
-    // Replacing an entry drops (and so wipes) the key it replaces.
-    guard.hub_keys.insert(hub_id, key);
-    Ok(())
-}
-
-/// Check if a hub key is stored.
-#[uniffi::export]
-pub fn mobile_has_hub_key(hub_id: String) -> bool {
-    state().lock().unwrap().hub_keys.contains_key(&hub_id)
-}
-
-/// Clear all hub keys from Rust memory.
-#[uniffi::export]
-pub fn mobile_clear_hub_keys() {
-    state().lock().unwrap().hub_keys.clear();
-}
-
 /// Replace the relay-event keys held in Rust with the server's list (one entry per
 /// hub the user belongs to and epoch it hands out, `GET /api/auth/me`). The keys
 /// never come back out (#2999).
@@ -1014,70 +986,6 @@ pub fn get_public_key(secret_key_hex: String) -> Result<String, CryptoError> {
     Ok(hex::encode(public_key.as_bytes()))
 }
 
-/// Encrypt a draft using the stored hub key for the given hub.
-/// The hub key is looked up from MOBILE_STATE and passed to `encrypt_draft`.
-#[uniffi::export]
-pub fn mobile_encrypt_draft(plaintext: String, hub_id: String) -> Result<String, CryptoError> {
-    let guard_ = state().lock().unwrap();
-    let key = guard_
-        .hub_keys
-        .get(&hub_id)
-        .ok_or_else(|| CryptoError::InvalidInput(format!("No hub key for hub: {hub_id}")))?;
-    let key_hex = Zeroizing::new(hex::encode(**key));
-    drop(guard_);
-    crate::encryption::encrypt_draft(&plaintext, &key_hex)
-}
-
-/// Decrypt a draft using the stored hub key for the given hub.
-/// The hub key is looked up from MOBILE_STATE and passed to `decrypt_draft`.
-#[uniffi::export]
-pub fn mobile_decrypt_draft(packed_hex: String, hub_id: String) -> Result<String, CryptoError> {
-    let guard_ = state().lock().unwrap();
-    let key = guard_
-        .hub_keys
-        .get(&hub_id)
-        .ok_or_else(|| CryptoError::InvalidInput(format!("No hub key for hub: {hub_id}")))?;
-    let key_hex = Zeroizing::new(hex::encode(**key));
-    drop(guard_);
-    crate::encryption::decrypt_draft(&packed_hex, &key_hex)
-}
-
-/// Copy the stored hub key out under the lock so the lock is not held across
-/// the AEAD call. The copy is zeroized on drop.
-fn hub_key_copy(hub_id: &str) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
-    let guard = state().lock().unwrap();
-    guard
-        .hub_keys
-        .get(hub_id)
-        .map(|key| Zeroizing::new(**key))
-        .ok_or_else(|| CryptoError::InvalidInput(format!("No hub key for hub: {hub_id}")))
-}
-
-/// Seal a small hub-scoped field (tag label, tag category, team name) under the
-/// stored hub key. `label` is bound as AAD and must be a registered
-/// domain-separation label. The hub key never leaves Rust.
-#[uniffi::export]
-pub fn mobile_encrypt_hub_field(
-    plaintext: String,
-    hub_id: String,
-    label: String,
-) -> Result<String, CryptoError> {
-    let key = hub_key_copy(&hub_id)?;
-    crate::encryption::encrypt_hub_field(&plaintext, &key, &label)
-}
-
-/// Open a field sealed by `mobile_encrypt_hub_field` (or the desktop
-/// `encrypt_hub_field`) under the stored hub key.
-#[uniffi::export]
-pub fn mobile_decrypt_hub_field(
-    packed_hex: String,
-    hub_id: String,
-    label: String,
-) -> Result<String, CryptoError> {
-    let key = hub_key_copy(&hub_id)?;
-    crate::encryption::decrypt_hub_field(&packed_hex, &key, &label)
-}
-
 /// Clear the relay-event keys from Rust memory.
 #[uniffi::export]
 pub fn mobile_clear_server_event_keys() {
@@ -1148,32 +1056,6 @@ pub fn mobile_clear_ephemeral_key() {
     let mut guard = state().lock().unwrap();
     // Zeroizing<[u8; 32]> handles zeroization on drop
     guard.ephemeral_secret = None;
-}
-
-// ── A4: Hub key loading with Rust-side envelope construction ─────────
-
-/// Unwrap a hub key from the server's stored wrap and hold it in state, per hub.
-///
-/// `enc` and `ct` are the wrap exactly as `GET /api/hubs/:hubId/key` returns it:
-/// lowercase **hex**, the one wire encoding (spec D2; base64url and uppercase are
-/// refused as `invalid_format`, never normalised). The label and AAD are the
-/// hub-key shape's, fixed by the crate (spec D1) — the same shape the desktop
-/// loader opens — so no client names a protocol constant.
-#[uniffi::export]
-pub fn mobile_load_hub_key(hub_id: String, enc: String, ct: String) -> Result<(), CryptoError> {
-    let key = with_secrets(|secrets, _| {
-        shape::open_key_from(
-            &secrets.encryption_seed,
-            Shape::HubKey,
-            &[],
-            &HpkeEnvelope { enc, ct },
-        )
-    })?;
-
-    let mut guard = state().lock().unwrap();
-    guard.hub_keys.insert(hub_id, key);
-
-    Ok(())
 }
 
 // ── A5: Wake key held in Rust state ──────────────────────────────────
@@ -1419,7 +1301,6 @@ mod tests {
             // Every entry point that wipes state, fired inside the window the
             // flake hit.
             mobile_lock();
-            mobile_clear_hub_keys();
             mobile_clear_server_event_keys();
             mobile_clear_ephemeral_key();
             assert!(
@@ -1431,7 +1312,6 @@ mod tests {
 
         let _encrypted = mobile_generate_and_load("iso-dev".into(), "19283746".into()).unwrap();
         let ds = mobile_get_device_state().unwrap();
-        mobile_set_hub_key("iso-hub".into(), hex::encode([0x11u8; 32])).unwrap();
 
         loaded.wait();
         cleared.wait();
@@ -1439,10 +1319,6 @@ mod tests {
         assert!(
             mobile_is_unlocked(),
             "another thread's mobile_lock() must not lock this test's device"
-        );
-        assert!(
-            mobile_has_hub_key("iso-hub".into()),
-            "another thread's mobile_clear_hub_keys() must not reach this test's hub key"
         );
         assert_eq!(
             mobile_get_device_state().unwrap().device_id,
@@ -1786,250 +1662,15 @@ mod tests {
         mobile_lock();
     }
 
-    /// The hub-key envelope's AAD, on the path Android actually takes.
-    ///
-    /// `mobile_load_hub_key` is Android's only hub-key reader
-    /// (`HubRepository` -> `CryptoService.loadHubKey`), and it passed `&[]`
-    /// until #1631 while PROTOCOL.md §2.7, `crate::encryption::hpke_wrap_key`
-    /// and the interop vectors all bound
-    /// `UTF-8("llamenos:hub-key-wrap:key-wrap")`. Three clients agreeing on
-    /// the empty AAD made it unanimous, not correct.
-    ///
-    /// Verified by breaking it: the empty-AAD wrap every pre-#1631 client
-    /// wrote must now fail (the accepted wire break), and a wrap sealed under
-    /// a *different* label's key-wrap AAD must fail too — otherwise the AAD
-    /// is being passed without binding anything.
+    /// #1107: `[u8; 32]` is `Copy`, so a secret stored bare is never wiped when
+    /// it is replaced or dropped with the state. Pin the stored value types so
+    /// reverting to a bare array fails to compile.
     #[test]
-    fn hub_key_load_binds_the_key_wrap_aad() {
-        let label = crate::labels::LABEL_HUB_KEY_WRAP;
-        let composite = crate::envelope_aad::key_wrap_aad(label);
-        // The bytes §2.7 names, pinned here so a drift in the derivation is a
-        // failure rather than a consistent-but-wrong AAD on every platform.
-        assert_eq!(composite, b"llamenos:hub-key-wrap:key-wrap".to_vec());
-
-        mobile_lock();
-        let _ = mobile_generate_and_load("hub-aad-dev".into(), "12345678".into()).unwrap();
-        let ds = mobile_get_device_state().unwrap();
-        let mut hub_key = [0u8; 32];
-        getrandom::getrandom(&mut hub_key).unwrap();
-
-        // Sealed with an explicit AAD (to prove it binds), then put in the
-        // wire encoding the server stores and `mobile_load_hub_key` reads: hex.
-        let seal = |aad: &[u8]| {
-            hpke_envelope::hpke_seal_key(&hub_key, &ds.encryption_pubkey_hex, label, aad).unwrap()
-        };
-
-        // 0. What a client actually stores — the hub-key shape's hex — opens.
-        let wire = shape::seal_to(&ds.encryption_pubkey_hex, Shape::HubKey, &[], &hub_key).unwrap();
-        mobile_load_hub_key("hub-wire".into(), wire.enc.clone(), wire.ct.clone()).unwrap();
-        assert!(mobile_has_hub_key("hub-wire".into()));
-        // ...and base64url or uppercase are not a wire form (D2): refused, not normalised.
-        let b64 = |h: &str| {
-            use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-            URL_SAFE_NO_PAD.encode(hex::decode(h).unwrap())
-        };
-        for (enc, ct) in [
-            (b64(&wire.enc), b64(&wire.ct)),
-            (wire.enc.clone(), b64(&wire.ct)),
-            (wire.enc.to_uppercase(), wire.ct.clone()),
-        ] {
-            assert_eq!(
-                mobile_load_hub_key("hub-bad".into(), enc, ct)
-                    .unwrap_err()
-                    .code(),
-                "invalid_format"
-            );
-        }
-
-        // 1. Composite AAD round-trips.
-        let good = seal(&composite);
-        mobile_load_hub_key("hub-composite".into(), good.enc, good.ct).unwrap();
-        assert!(mobile_has_hub_key("hub-composite".into()));
-
-        // 2. The wire break: an empty-AAD wrap no longer opens.
-        let empty = seal(&[]);
-        assert!(
-            mobile_load_hub_key("hub-empty".into(), empty.enc, empty.ct).is_err(),
-            "a hub key sealed with an empty AAD still opened — the #1631 break \
-             is not actually in force"
-        );
-        assert!(!mobile_has_hub_key("hub-empty".into()));
-
-        // 3. The AAD binds: another label's key-wrap AAD is well-formed and
-        //    must still fail.
-        let other = seal(&crate::envelope_aad::key_wrap_aad(
-            crate::labels::LABEL_NOTE_KEY,
-        ));
-        assert!(
-            mobile_load_hub_key("hub-other-label".into(), other.enc, other.ct).is_err(),
-            "hub key opened under another label's key-wrap AAD — the AAD is \
-             being passed but not bound"
-        );
-        assert!(!mobile_has_hub_key("hub-other-label".into()));
-
-        // 4. The content AAD of the same label must not be interchangeable
-        //    with its key-wrap AAD; that separation is the whole point of the
-        //    suffix, since the HPKE `info` is the same label either way.
-        let content = seal(&crate::envelope_aad::content_aad(label));
-        assert!(
-            mobile_load_hub_key("hub-content-aad".into(), content.enc, content.ct).is_err(),
-            "hub key opened under the content AAD of its own label"
-        );
-
-        mobile_clear_hub_keys();
-        mobile_lock();
-    }
-
-    /// A hub-key rotation (#1042) from the survivor's and the departed member's
-    /// side, over the wire encoding the server stores (#1090). Loading a second
-    /// key for the same hub id REPLACES the first, and a device the rotation
-    /// excluded opens neither the survivor's K2 envelope nor K2 content.
-    #[test]
-    fn survivor_reads_post_rotation_fields_only_after_reloading_the_hub_key() {
-        let label = crate::labels::LABEL_TAG_ENCRYPT;
-
-        mobile_lock();
-        let _ = mobile_generate_and_load("rot-survivor".into(), "12345678".into()).unwrap();
-        let survivor = mobile_get_device_state().unwrap();
-        let (departed_secret, _) = hpke_envelope::generate_x25519_keypair();
-
-        let mut k1 = [0u8; 32];
-        let mut k2 = [0u8; 32];
-        getrandom::getrandom(&mut k1).unwrap();
-        getrandom::getrandom(&mut k2).unwrap();
-        let wrap = |k: &[u8; 32]| {
-            shape::seal_to(&survivor.encryption_pubkey_hex, Shape::HubKey, &[], k).unwrap()
-        };
-
-        let k1_for_survivor = wrap(&k1);
-        mobile_load_hub_key("hub-rot".into(), k1_for_survivor.enc, k1_for_survivor.ct).unwrap();
-        let before = crate::encryption::encrypt_hub_field("before", &k1, label).unwrap();
-        assert_eq!(
-            mobile_decrypt_hub_field(before, "hub-rot".into(), label.into()).unwrap(),
-            "before"
-        );
-
-        let after = crate::encryption::encrypt_hub_field("after", &k2, label).unwrap();
-        let k2_for_survivor = wrap(&k2);
-        assert!(
-            mobile_decrypt_hub_field(after.clone(), "hub-rot".into(), label.into()).is_err(),
-            "a stale K1 opened K2 content"
-        );
-
-        mobile_load_hub_key(
-            "hub-rot".into(),
-            k2_for_survivor.enc.clone(),
-            k2_for_survivor.ct.clone(),
-        )
-        .unwrap();
-        assert_eq!(
-            mobile_decrypt_hub_field(after.clone(), "hub-rot".into(), label.into()).unwrap(),
-            "after"
-        );
-
-        assert!(
-            shape::open_from_hex(&departed_secret, Shape::HubKey, &[], &k2_for_survivor).is_err(),
-            "a device excluded from the rotation opened the survivor's K2 envelope"
-        );
-        assert!(
-            crate::encryption::decrypt_hub_field(&after, &k1, label).is_err(),
-            "the departed member's K1 opened K2 content"
-        );
-
-        mobile_clear_hub_keys();
-        mobile_lock();
-    }
-
-    /// The iOS tag screens seal and open through these two exports; the hub key
-    /// must come from MobileState by hub id, and a hub with no key must fail
-    /// rather than seal under some default.
-    #[test]
-    fn hub_field_uses_the_stored_hub_key_by_hub_id() {
-        let label = crate::labels::LABEL_TAG_ENCRYPT.to_string();
-        let vector = "0707070707070707070707072d903ac9db856df12c7b9e44a64e237900b1010e005d";
-
-        assert!(
-            mobile_encrypt_hub_field("x".into(), "hf-no-key".into(), label.clone()).is_err(),
-            "no key stored for the hub"
-        );
-        assert!(
-            mobile_decrypt_hub_field(vector.into(), "hf-no-key".into(), label.clone()).is_err()
-        );
-
-        mobile_set_hub_key("hf-hub".into(), hex::encode([0x42u8; 32])).unwrap();
-        mobile_set_hub_key("hf-other-hub".into(), hex::encode([0x43u8; 32])).unwrap();
-
-        // Opens the desktop-produced vector under the right hub's key only.
-        assert_eq!(
-            mobile_decrypt_hub_field(vector.into(), "hf-hub".into(), label.clone()).unwrap(),
-            "Urgent"
-        );
-        assert!(
-            mobile_decrypt_hub_field(vector.into(), "hf-other-hub".into(), label.clone()).is_err(),
-            "another hub's key must not open this hub's field"
-        );
-
-        let sealed =
-            mobile_encrypt_hub_field("Suivi médical".into(), "hf-hub".into(), label.clone())
-                .unwrap();
-        assert_eq!(
-            mobile_decrypt_hub_field(sealed, "hf-hub".into(), label).unwrap(),
-            "Suivi médical"
-        );
-        assert!(
-            mobile_encrypt_hub_field("x".into(), "hf-hub".into(), "wrong-label:v1".into()).is_err(),
-            "an unregistered label must not seal"
-        );
-        mobile_clear_hub_keys();
-    }
-
-    /// #1107: `[u8; 32]` is `Copy`, so a hub key stored bare in the map is never
-    /// wiped when its entry is replaced, removed or dropped with the state.
-    /// Pin the stored value types so reverting to a bare array fails to compile.
-    #[test]
-    fn stored_hub_and_event_keys_are_zeroized_on_drop() {
-        fn assert_map_values_zeroize_on_drop<K, V: zeroize::ZeroizeOnDrop>(_: &HashMap<K, V>) {}
+    fn stored_secrets_are_zeroized_on_drop() {
         fn assert_option_zeroize_on_drop<V: zeroize::ZeroizeOnDrop>(_: &Option<V>) {}
         let st = MobileState::new();
-        assert_map_values_zeroize_on_drop(&st.hub_keys);
         assert_option_zeroize_on_drop(&st.ephemeral_secret);
         assert_option_zeroize_on_drop(&st.wake_key_secret);
-    }
-
-    /// Replacing a hub key's entry keeps exactly the new key (and drops — wipes —
-    /// the old one): the map holds one entry per hub, decrypting with the new key.
-    #[test]
-    fn replacing_a_hub_key_uses_the_new_key() {
-        let _iso = ();
-        let hub = "replace-hub";
-        mobile_set_hub_key(hub.into(), hex::encode([0x21u8; 32])).unwrap();
-        let sealed_old = mobile_encrypt_hub_field(
-            "old".into(),
-            hub.into(),
-            crate::labels::LABEL_TAG_ENCRYPT.into(),
-        )
-        .unwrap();
-        mobile_set_hub_key(hub.into(), hex::encode([0x22u8; 32])).unwrap();
-        assert!(
-            mobile_decrypt_hub_field(
-                sealed_old,
-                hub.into(),
-                crate::labels::LABEL_TAG_ENCRYPT.into()
-            )
-            .is_err(),
-            "the replaced key must be gone, not kept alongside the new one"
-        );
-        mobile_clear_hub_keys();
-    }
-
-    #[test]
-    fn hub_key_set_has_and_clear() {
-        let hub_id = "test-hub-1";
-        mobile_set_hub_key(hub_id.into(), hex::encode([7u8; 32])).unwrap();
-        assert!(mobile_has_hub_key(hub_id.into()));
-        assert!(!mobile_has_hub_key("other-hub".into()));
-        mobile_clear_hub_keys();
-        assert!(!mobile_has_hub_key(hub_id.into()));
     }
 
     /// The keyring opens only the hubs and epochs it was handed (#2999), and is
@@ -2087,46 +1728,20 @@ mod tests {
     }
 
     #[test]
-    fn draft_encrypt_decrypt_with_hub_key() {
-        let mut key = [0u8; 32];
-        getrandom::getrandom(&mut key).unwrap();
-        let key_hex = hex::encode(key);
-        let hub_id = "draft-hub-1";
-
-        mobile_set_hub_key(hub_id.into(), key_hex).unwrap();
-
-        let plaintext = "My draft note content";
-        let encrypted = mobile_encrypt_draft(plaintext.into(), hub_id.into()).unwrap();
-        assert!(!encrypted.is_empty());
-        assert_ne!(encrypted, hex::encode(plaintext.as_bytes()));
-
-        let decrypted = mobile_decrypt_draft(encrypted, hub_id.into()).unwrap();
-        assert_eq!(decrypted, plaintext);
-
-        // Wrong hub fails
-        assert!(mobile_decrypt_draft("aabbccdd".into(), "wrong-hub".into()).is_err());
-
-        mobile_clear_hub_keys();
-    }
-
-    #[test]
-    fn lock_clears_hub_and_server_keys() {
+    fn lock_clears_server_keys() {
         let mut key_bytes = [0u8; 32];
         getrandom::getrandom(&mut key_bytes).unwrap();
         let key = hex::encode(key_bytes);
-        mobile_set_hub_key("hub-lock-test".into(), key.clone()).unwrap();
         mobile_set_server_event_keys(vec![ServerEventKey {
             hub_id: "hub-lock-test".into(),
             epoch: 1,
             key_hex: key,
         }])
         .unwrap();
-        assert!(mobile_has_hub_key("hub-lock-test".into()));
         assert!(!state().lock().unwrap().event_keys.is_empty());
 
         mobile_lock();
 
-        assert!(!mobile_has_hub_key("hub-lock-test".into()));
         assert!(state().lock().unwrap().event_keys.is_empty());
     }
 

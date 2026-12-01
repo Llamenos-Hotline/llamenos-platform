@@ -182,15 +182,6 @@ private func ffiMobileRecoveryGroupGenerateKeypair() -> RecoveryGroupKeypair {
     mobileRecoveryGroupGenerateKeypair()
 }
 
-// V3 Draft encryption (hub-key-based, secrets stay in Rust)
-private func ffiMobileEncryptDraft(plaintext: String, hubId: String) throws -> String {
-    try mobileEncryptDraft(plaintext: plaintext, hubId: hubId)
-}
-
-private func ffiMobileDecryptDraft(packedHex: String, hubId: String) throws -> String {
-    try mobileDecryptDraft(packedHex: packedHex, hubId: hubId)
-}
-
 // V3 Ed25519 signing (stateful — uses device signing key)
 private func ffiMobileSign(messageHex: String) throws -> String {
     try mobileSign(messageHex: messageHex)
@@ -807,22 +798,6 @@ final class CryptoService: @unchecked Sendable {
             throw CryptoServiceError.decryptionFailed("Failed to convert decrypted hex to Data")
         }
         return data
-    }
-
-    // MARK: - Draft Encryption (hub-key-based)
-
-    /// Encrypt a draft note using the hub key stored in Rust.
-    /// The hub key never leaves Rust memory.
-    func encryptDraft(plaintext: String, hubId: String) throws -> String {
-        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
-        return try ffiMobileEncryptDraft(plaintext: plaintext, hubId: hubId)
-    }
-
-    /// Decrypt a draft note using the hub key stored in Rust.
-    /// The hub key never leaves Rust memory.
-    func decryptDraft(packedHex: String, hubId: String) throws -> String {
-        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
-        return try ffiMobileDecryptDraft(packedHex: packedHex, hubId: hubId)
     }
 
     // MARK: - Hex Utility

@@ -3631,14 +3631,6 @@ public func mobileClearEphemeralKey()  {try! rustCall() {
 }
 }
 /**
- * Clear all hub keys from Rust memory.
- */
-public func mobileClearHubKeys()  {try! rustCall() {
-    uniffi_llamenos_core_fn_func_mobile_clear_hub_keys($0
-    )
-}
-}
-/**
  * Clear the relay-event keys from Rust memory.
  */
 public func mobileClearServerEventKeys()  {try! rustCall() {
@@ -3752,31 +3744,6 @@ public func mobileDecryptCallMetadata(encryptedContent: String, envelopes: [Reci
 })
 }
 /**
- * Decrypt a draft using the stored hub key for the given hub.
- * The hub key is looked up from MOBILE_STATE and passed to `decrypt_draft`.
- */
-public func mobileDecryptDraft(packedHex: String, hubId: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
-    uniffi_llamenos_core_fn_func_mobile_decrypt_draft(
-        FfiConverterString.lower(packedHex),
-        FfiConverterString.lower(hubId),$0
-    )
-})
-}
-/**
- * Open a field sealed by `mobile_encrypt_hub_field` (or the desktop
- * `encrypt_hub_field`) under the stored hub key.
- */
-public func mobileDecryptHubField(packedHex: String, hubId: String, label: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
-    uniffi_llamenos_core_fn_func_mobile_decrypt_hub_field(
-        FfiConverterString.lower(packedHex),
-        FfiConverterString.lower(hubId),
-        FfiConverterString.lower(label),$0
-    )
-})
-}
-/**
  * Decrypt a conversation message (`LABEL_MESSAGE`) as this device, whether a
  * client or the server sealed it. Takes all of the message's reader envelopes.
  */
@@ -3809,32 +3776,6 @@ public func mobileEd25519Verify(messageHex: String, signatureHex: String, pubkey
         FfiConverterString.lower(messageHex),
         FfiConverterString.lower(signatureHex),
         FfiConverterString.lower(pubkeyHex),$0
-    )
-})
-}
-/**
- * Encrypt a draft using the stored hub key for the given hub.
- * The hub key is looked up from MOBILE_STATE and passed to `encrypt_draft`.
- */
-public func mobileEncryptDraft(plaintext: String, hubId: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
-    uniffi_llamenos_core_fn_func_mobile_encrypt_draft(
-        FfiConverterString.lower(plaintext),
-        FfiConverterString.lower(hubId),$0
-    )
-})
-}
-/**
- * Seal a small hub-scoped field (tag label, tag category, team name) under the
- * stored hub key. `label` is bound as AAD and must be a registered
- * domain-separation label. The hub key never leaves Rust.
- */
-public func mobileEncryptHubField(plaintext: String, hubId: String, label: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
-    uniffi_llamenos_core_fn_func_mobile_encrypt_hub_field(
-        FfiConverterString.lower(plaintext),
-        FfiConverterString.lower(hubId),
-        FfiConverterString.lower(label),$0
     )
 })
 }
@@ -3920,16 +3861,6 @@ public func mobileGenerateWakeKey()throws  -> String  {
 public func mobileGetDeviceState()throws  -> DeviceKeyState  {
     return try  FfiConverterTypeDeviceKeyState_lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
     uniffi_llamenos_core_fn_func_mobile_get_device_state($0
-    )
-})
-}
-/**
- * Check if a hub key is stored.
- */
-public func mobileHasHubKey(hubId: String) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_llamenos_core_fn_func_mobile_has_hub_key(
-        FfiConverterString.lower(hubId),$0
     )
 })
 }
@@ -4050,23 +3981,6 @@ public func mobileIsValidPin(pin: String) -> Bool  {
         FfiConverterString.lower(pin),$0
     )
 })
-}
-/**
- * Unwrap a hub key from the server's stored wrap and hold it in state, per hub.
- *
- * `enc` and `ct` are the wrap exactly as `GET /api/hubs/:hubId/key` returns it:
- * lowercase **hex**, the one wire encoding (spec D2; base64url and uppercase are
- * refused as `invalid_format`, never normalised). The label and AAD are the
- * hub-key shape's, fixed by the crate (spec D1) — the same shape the desktop
- * loader opens — so no client names a protocol constant.
- */
-public func mobileLoadHubKey(hubId: String, enc: String, ct: String)throws   {try rustCallWithError(FfiConverterTypeCryptoError_lift) {
-    uniffi_llamenos_core_fn_func_mobile_load_hub_key(
-        FfiConverterString.lower(hubId),
-        FfiConverterString.lower(enc),
-        FfiConverterString.lower(ct),$0
-    )
-}
 }
 /**
  * Load a wake key secret into Rust state from encrypted storage.
@@ -4293,16 +4207,6 @@ public func mobileSealShiftField(purpose: ShiftFieldPurpose, plaintext: String, 
         FfiConverterSequenceString.lower(readerPubkeys),$0
     )
 })
-}
-/**
- * Store a hub symmetric key in Rust memory (never exposed to Swift/Kotlin).
- */
-public func mobileSetHubKey(hubId: String, keyHex: String)throws   {try rustCallWithError(FfiConverterTypeCryptoError_lift) {
-    uniffi_llamenos_core_fn_func_mobile_set_hub_key(
-        FfiConverterString.lower(hubId),
-        FfiConverterString.lower(keyHex),$0
-    )
-}
 }
 /**
  * Replace the relay-event keys held in Rust with the server's list (one entry per
@@ -4570,9 +4474,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_clear_ephemeral_key() != 9718) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_clear_hub_keys() != 49932) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_llamenos_core_checksum_func_mobile_clear_server_event_keys() != 4711) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4600,12 +4501,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_decrypt_call_metadata() != 6684) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_decrypt_draft() != 61700) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_llamenos_core_checksum_func_mobile_decrypt_hub_field() != 13981) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_llamenos_core_checksum_func_mobile_decrypt_message() != 49000) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4613,12 +4508,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_ed25519_verify() != 35261) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_llamenos_core_checksum_func_mobile_encrypt_draft() != 30232) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_llamenos_core_checksum_func_mobile_encrypt_hub_field() != 34062) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_encrypt_message() != 47681) {
@@ -4640,9 +4529,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_get_device_state() != 13863) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_llamenos_core_checksum_func_mobile_has_hub_key() != 39831) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_has_wake_key() != 11945) {
@@ -4670,9 +4556,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_is_valid_pin() != 59853) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_llamenos_core_checksum_func_mobile_load_hub_key() != 59873) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_load_wake_key() != 41647) {
@@ -4724,9 +4607,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_seal_shift_field() != 23967) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_llamenos_core_checksum_func_mobile_set_hub_key() != 25956) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_set_server_event_keys() != 43749) {

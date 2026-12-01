@@ -1421,39 +1421,6 @@ class CryptoService @Inject constructor() {
         }
     }
 
-    // ---- Draft Encryption ----
-
-    /**
-     * Encrypt a draft using the hub key for the given hub.
-     * Uses HKDF with HKDF_CONTEXT_DRAFTS to derive a draft-specific key from the hub key.
-     * Returns hex-encoded encrypted draft.
-     */
-    suspend fun encryptDraft(plaintext: String, hubId: String): String =
-        withContext(computeDispatcher) {
-            NativeCryptoLibrary.require()
-            if (!isUnlocked) throw CryptoException("No key loaded")
-            try {
-                org.llamenos.core.mobileEncryptDraft(plaintext = plaintext, hubId = hubId)
-            } catch (e: org.llamenos.core.CryptoException) {
-                throw CryptoException("Draft encryption failed: ${e.message}", e)
-            }
-        }
-
-    /**
-     * Decrypt a draft using the hub key for the given hub.
-     * Returns the plaintext string.
-     */
-    suspend fun decryptDraft(packedHex: String, hubId: String): String =
-        withContext(computeDispatcher) {
-            NativeCryptoLibrary.require()
-            if (!isUnlocked) throw CryptoException("No key loaded")
-            try {
-                org.llamenos.core.mobileDecryptDraft(packedHex = packedHex, hubId = hubId)
-            } catch (e: org.llamenos.core.CryptoException) {
-                throw CryptoException("Draft decryption failed: ${e.message}", e)
-            }
-        }
-
     // ---- Hex Utility ----
 
     private fun randomNonce(): String {
