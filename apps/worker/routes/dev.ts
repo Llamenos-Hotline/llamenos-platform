@@ -39,6 +39,7 @@ import { devSurfacesEnabled, devSurfaceSecretPresented, type DevSurfacesEnv } fr
 import { CryptoError, ed25519PubkeyFromSeed, hubChainCallJson, v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
+import { ADMINS_GROUP, THREAD_CHANNELS, respondersGroup } from '@protocol/schemas/sealed'
 
 /**
  * Decode a pubkey (hex only — npub1 bech32 encoding is no longer supported).
@@ -993,6 +994,36 @@ dev.post('/test-simulate/incoming-message', async (c) => {
   if (!result.ok) return c.json({ error: 'Unknown hub' }, result.status)
 
   return c.json({ ok: true, conversationId: result.conversationId, messageId: result.messageId })
+})
+
+// 5a. The reader groups a thread is sealed to (#2961, wire §2.7)
+//
+// A hub can seal a conversation only once its chain carries the thread's
+// reader groups — `admins`, the channel's responders, and an assignee's own
+// user group — which the admin's and each member's apps create on first open
+// (src/client/lib/group-keys.ts). A simulation has no app open, so this plays
+// those jobs through the crate's own client keyring
+// (DevFixtureService.ensureReaderGroups), with the seeds the harness holds.
+// Idempotent: an existing group is left as it is. Never called by the
+// simulated webhook itself, so a hub without them is still refused (#1034).
+dev.post('/test-simulate/thread-readers', async (c) => {
+  const denied = simulationGuard(c)
+  if (denied) return denied
+  const body = await c.req.json().catch(() => ({})) as { hubId?: unknown; adminSeed?: unknown; memberSeeds?: unknown; channels?: unknown }
+  const seedRe = /^[0-9a-f]{64}$/
+  if (typeof body.hubId !== 'string' || typeof body.adminSeed !== 'string' || !seedRe.test(body.adminSeed)) {
+    return c.json({ error: 'hubId and adminSeed (64 hex) are required' }, 400)
+  }
+  const memberSeeds = Array.isArray(body.memberSeeds) ? body.memberSeeds : []
+  const channels = Array.isArray(body.channels) ? body.channels : []
+  if (!memberSeeds.every((x): x is string => typeof x === 'string' && seedRe.test(x))) {
+    return c.json({ error: 'memberSeeds are 64-hex seeds' }, 400)
+  }
+  if (!channels.every((x): x is string => typeof x === 'string' && (THREAD_CHANNELS as readonly string[]).includes(x))) {
+    return c.json({ error: `channels are among ${THREAD_CHANNELS.join(', ')}` }, 400)
+  }
+  await c.get('services').devFixtures.ensureReaderGroups(body.hubId, body.adminSeed, memberSeeds, [ADMINS_GROUP, ...channels.map(respondersGroup)])
+  return c.json({ ok: true })
 })
 
 // 5b. Simulate a provider-accepted outbound message

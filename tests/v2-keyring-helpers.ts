@@ -28,7 +28,11 @@ import {
   type GroupGrantIndexResponse,
   type GroupGrantsResponse,
   type HubTier,
+  type SealedTier,
+  type ThreadGenerationsResponse,
   type V2ClientOps,
+  messageDocRef,
+  threadReadersFor,
 } from '@protocol/schemas/sealed'
 import type { SigchainLinkRecord } from '@protocol/schemas/sigchain'
 import { READER_PURPOSE_PERMISSIONS } from '@shared/permissions'
@@ -187,3 +191,79 @@ export async function openHubValueViaApi<T>(
   return JSON.parse(new TextDecoder().decode(hexToBytes(plaintextHex))) as T
 }
 
+
+/**
+ * Seal a conversation message as `seedHex`'s app does (#2961, wire §2.7;
+ * src/client/lib/thread-keys.ts): adopt the thread's generations its groups
+ * open, mint the next generation when the current one no longer serves the
+ * thread's readers (generation 1, a claim, a transfer, a rotation), then seal
+ * the `message` tier of a fresh message id to it. Returns the send body.
+ */
+export async function sealThreadMessageViaApi(
+  request: APIRequestContext,
+  hubId: string,
+  conversation: { id: string; channelType: string; assignedTo?: string | null },
+  text: string,
+  seedHex: string = ADMIN_SEED,
+): Promise<{ id: string; sealed: SealedTier }> {
+  await loadHubKeyringViaApi(request, hubId, seedHex)
+  const readers = threadReadersFor(conversation.channelType, conversation.assignedTo)
+  const path = `/hubs/${hubId}/conversations/${conversation.id}/thread-keys`
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const res = await apiGet<ThreadGenerationsResponse>(request, path, seedHex)
+    if (res.status !== 200) throw new Error(`GET ${path} failed: ${res.status} ${JSON.stringify(res.data)}`)
+    for (const generation of res.data.generations) {
+      await v2CallViaApi(request, seedHex, 'adoptThread', { hub: hubId, generation }).catch((err: Error) => {
+        if (!err.message.startsWith('no_held_epoch')) throw err
+      })
+    }
+    const epochs = await apiGet<CurrentEpochsResponse>(request, `/hubs/${hubId}/keys/epochs`, seedHex)
+    const current = res.data.generations.at(-1)
+    const want = readers.map(r => epochs.data.groups.find(g => g.kind === r.kind && g.subject === r.subject))
+    const fresh = current !== undefined && current.record.signer !== null && want.every(g => g !== undefined) &&
+      current.sealed.headers.length === want.length &&
+      want.every(g => current.sealed.headers.some(h => h.rk === 1 && h.rid === g!.group && h.epoch === g!.epoch))
+    let record = current?.record
+    if (!fresh) {
+      const next = await v2CallViaApi(request, seedHex, 'mintThread', { hub: hubId, thread: conversation.id, gen: (current?.record.gen ?? 0) + 1, readers })
+      const posted = await apiPost(request, path, { generation: next }, seedHex)
+      if (posted.status === 409) continue
+      if (posted.status !== 201) throw new Error(`POST ${path} failed: ${posted.status} ${JSON.stringify(posted.data)}`)
+      record = next.record
+    }
+    const id = crypto.randomUUID()
+    const sealed = await v2CallViaApi(request, seedHex, 'sealTier', {
+      doc: messageDocRef(hubId, id),
+      tier: 'message',
+      plaintextHex: bytesToHex(utf8ToBytes(text)),
+      threads: [record!],
+    })
+    return { id, sealed }
+  }
+  throw new Error(`conversation ${conversation.id}: its thread generation kept moving`)
+}
+
+/** Open a stored conversation message with `seedHex`'s keyring, adopting the thread's generations first. */
+export async function openThreadMessageViaApi(
+  request: APIRequestContext,
+  hubId: string,
+  message: { id: string; conversationId: string; cryptoFormat: number; encryptedContent: string; headers: SealedTier['headers'] },
+  seedHex: string = ADMIN_SEED,
+): Promise<string> {
+  await loadHubKeyringViaApi(request, hubId, seedHex)
+  const res = await apiGet<ThreadGenerationsResponse>(request, `/hubs/${hubId}/conversations/${message.conversationId}/thread-keys`, seedHex)
+  if (res.status !== 200) throw new Error(`GET thread-keys failed: ${res.status} ${JSON.stringify(res.data)}`)
+  for (const generation of res.data.generations) {
+    await v2CallViaApi(request, seedHex, 'adoptThread', { hub: hubId, generation }).catch((err: Error) => {
+      if (!err.message.startsWith('no_held_epoch')) throw err
+    })
+  }
+  const { plaintextHex } = await v2CallViaApi(request, seedHex, 'openTier', {
+    format: message.cryptoFormat,
+    doc: messageDocRef(hubId, message.id),
+    tier: 'message',
+    blob: message.encryptedContent,
+    headers: message.headers,
+  })
+  return new TextDecoder().decode(hexToBytes(plaintextHex))
+}

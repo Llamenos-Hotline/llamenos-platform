@@ -11,6 +11,7 @@
 
 import type { APIRequestContext } from '@playwright/test'
 import { devSurfaceSecret } from './dev-surface-secret'
+import { ADMIN_SIGNING_SEED } from './crypto-helpers'
 
 // Resolved in ONE place for the whole harness — see tests/dev-surface-secret.ts
 // for the 404s a second resolution caused.
@@ -96,6 +97,12 @@ export interface SimulateIncomingMessageOptions {
    * `?hub=` (#2395, #2459): there is no hubless conversation.
    */
   hubId: string
+  /**
+   * `false` sends it to a hub left without the thread's reader groups (no
+   * admin's app has opened it): the webhook refuses it, 503 (#1034). By
+   * default the hub has them ({@link ensureThreadReaders}).
+   */
+  readerGroups?: boolean
 }
 
 export interface SimulateOutboundMessageOptions {
@@ -312,6 +319,12 @@ export async function simulateIncomingMessage(
   request: APIRequestContext,
   options: SimulateIncomingMessageOptions,
 ): Promise<SimulateIncomingMessageResult> {
+  // A thread is sealed to its channel's responders and `admins` (#2961 §2.7):
+  // the hub has them once its admin's app has opened it. A scenario about a
+  // hub with no reader group at all opts out and gets the webhook's refusal.
+  if (options.readerGroups !== false) {
+    await ensureThreadReaders(request, { hubId: options.hubId, channels: [options.channel ?? 'sms'] })
+  }
   return postSimulation<SimulateIncomingMessageResult>(
     request,
     'incoming-message',
@@ -322,6 +335,36 @@ export async function simulateIncomingMessage(
       hubId: options.hubId,
     },
   )
+}
+
+/**
+ * Give `hubId` the reader groups a conversation thread is sealed to (#2961,
+ * wire §2.7), as the hub admin's and its members' apps create them on first
+ * open: `admins`, each of `channels`' responders, and the user group of every
+ * seed in `memberSeeds` (a claimant or assignee reads through it). Idempotent.
+ * `adminSeed` must hold role management in the hub; the default is the test admin.
+ */
+export async function ensureThreadReaders(
+  request: APIRequestContext,
+  options: { hubId: string; channels?: string[]; memberSeeds?: string[]; adminSeed?: string },
+): Promise<void> {
+  // A member's grants are sealed to the X-Wing key of the devices on their
+  // user chain. A harness identity with no chain yet gets the one its own app
+  // would make — the test device the harness can open grants with
+  // (`testDevice`) — never one the fixture invents and nobody holds.
+  const { getSigchainViaApi, initializeIdentityViaApi, testDevice } = await import('./identity-helpers')
+  for (const seed of [options.adminSeed ?? ADMIN_SIGNING_SEED, ...(options.memberSeeds ?? [])]) {
+    const device = testDevice(seed)
+    if ((await getSigchainViaApi(request, device.signingPubkeyHex, seed)).length === 0) {
+      await initializeIdentityViaApi(request, device.signingPubkeyHex, device)
+    }
+  }
+  await postSimulation<{ ok: true }>(request, 'thread-readers', {
+    hubId: options.hubId,
+    adminSeed: options.adminSeed ?? ADMIN_SIGNING_SEED,
+    memberSeeds: options.memberSeeds ?? [],
+    channels: options.channels ?? ['sms'],
+  })
 }
 
 /**
