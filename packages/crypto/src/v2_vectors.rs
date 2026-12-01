@@ -1058,33 +1058,34 @@ fn resolve(f: &Value, mut request: Value) -> Value {
     request
 }
 
+/// One op surface a fixture step runs through: `(op, request) -> answer`.
+type OpExec<'a> = Box<dyn FnMut(&str, Value) -> Result<Value, crate::CryptoError> + 'a>;
+
 /// Replay a fixture's steps through the client and server op surfaces.
 pub(crate) fn replay(f: &Value) {
     let device = device_from(&f["device"]);
     let user = f["user"].as_str().unwrap();
     let mut kr = Keyring::new();
-    let run =
-        |steps: &Value,
-         mut exec: Box<dyn FnMut(&str, Value) -> Result<Value, crate::CryptoError> + '_>| {
-            for s in steps.as_array().into_iter().flatten() {
-                let op = s["op"].as_str().unwrap();
-                let got = exec(op, resolve(f, s["request"].clone()));
-                match (&s.get("expect"), &s.get("expectCode")) {
-                    (Some(want), None) => {
-                        let mut got = got.unwrap_or_else(|e| panic!("{}: {e}", s["name"]));
-                        strip_detail(&mut got);
-                        let mut want = (*want).clone();
-                        strip_detail(&mut want);
-                        assert_eq!(got, want, "{}", s["name"]);
-                    }
-                    (None, Some(code)) => {
-                        let e = got.expect_err(&format!("{} must fail", s["name"]));
-                        assert_eq!(e.code(), code.as_str().unwrap(), "{}: {e}", s["name"]);
-                    }
-                    _ => panic!("a step has expect or expectCode"),
+    let run = |steps: &Value, mut exec: OpExec<'_>| {
+        for s in steps.as_array().into_iter().flatten() {
+            let op = s["op"].as_str().unwrap();
+            let got = exec(op, resolve(f, s["request"].clone()));
+            match (&s.get("expect"), &s.get("expectCode")) {
+                (Some(want), None) => {
+                    let mut got = got.unwrap_or_else(|e| panic!("{}: {e}", s["name"]));
+                    strip_detail(&mut got);
+                    let mut want = (*want).clone();
+                    strip_detail(&mut want);
+                    assert_eq!(got, want, "{}", s["name"]);
                 }
+                (None, Some(code)) => {
+                    let e = got.expect_err(&format!("{} must fail", s["name"]));
+                    assert_eq!(e.code(), code.as_str().unwrap(), "{}: {e}", s["name"]);
+                }
+                _ => panic!("a step has expect or expectCode"),
             }
-        };
+        }
+    };
     run(
         &f["steps"],
         Box::new(|op, req| call(&mut kr, &device, user, op, req)),
