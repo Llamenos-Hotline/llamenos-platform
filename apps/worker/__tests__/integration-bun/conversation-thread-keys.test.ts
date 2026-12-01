@@ -368,6 +368,21 @@ describe('the removal gate, server half (#2974 stage 2)', () => {
     expect(await vol2.read(hubId, before.conversationId, after.messageId)).toBe('refused:no_held_epoch')
     expect(await vol1.read(hubId, before.conversationId, after.messageId)).toBe('after the removal')
 
+    // A client brings the waiting thread current. A generation that also
+    // carries a header to the responders' OLD epoch — which vol2 still holds —
+    // is refused by name: exactly one header per reader, at its current epoch.
+    await vol1.sync(hubId)
+    const [g1] = await keys.generations(before.conversationId)
+    const honest = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: before.conversationId, gen: 2, readers: [SMS, ADMINS] })
+    const oldSms = g1!.sealed.headers.find(h => h.rid === (honest.sealed.headers.find(x => x.epoch > 1)?.rid))!
+    const smuggled = { ...honest, sealed: { ...honest.sealed, headers: [...honest.sealed.headers, oldSms] } }
+    expect(((await service.putThreadGeneration(before.conversationId, vol1.pubkey, smuggled).catch(e => e)) as V2RejectedError).reason).toBe('stale_epoch')
+    await service.putThreadGeneration(before.conversationId, vol1.pubkey, honest)
+    const later = await receive(hubId, contact, 'on the new generation')
+    expect((await headersOf(before.conversationId, later.messageId))[0]).toMatchObject({ rk: 2, epoch: 2 })
+    expect(await vol2.read(hubId, before.conversationId, later.messageId)).toBe('refused:no_held_epoch')
+    expect(await vol1.read(hubId, before.conversationId, later.messageId)).toBe('on the new generation')
+
     // A new thread's generation 1 is sealed to the new epoch.
     const fresh = await receive(hubId, sender(), 'a new texter')
     expect(await vol2.read(hubId, fresh.conversationId, fresh.messageId)).toBe('refused:no_held_epoch')
