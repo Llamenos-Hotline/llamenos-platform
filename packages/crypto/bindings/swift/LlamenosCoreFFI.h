@@ -372,12 +372,6 @@ void uniffi_llamenos_core_fn_func_mobile_clear_ephemeral_key(RustCallStatus *_No
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_CLEAR_HUB_KEYS
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_CLEAR_HUB_KEYS
-void uniffi_llamenos_core_fn_func_mobile_clear_hub_keys(RustCallStatus *_Nonnull out_status
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_CLEAR_SERVER_EVENT_KEYS
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_CLEAR_SERVER_EVENT_KEYS
 void uniffi_llamenos_core_fn_func_mobile_clear_server_event_keys(RustCallStatus *_Nonnull out_status
@@ -425,16 +419,6 @@ RustBuffer uniffi_llamenos_core_fn_func_mobile_create_backup(RustBuffer pin, Rus
 RustBuffer uniffi_llamenos_core_fn_func_mobile_decrypt_call_metadata(RustBuffer encrypted_content, RustBuffer envelopes, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_DECRYPT_DRAFT
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_DECRYPT_DRAFT
-RustBuffer uniffi_llamenos_core_fn_func_mobile_decrypt_draft(RustBuffer packed_hex, RustBuffer hub_id, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_DECRYPT_HUB_FIELD
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_DECRYPT_HUB_FIELD
-RustBuffer uniffi_llamenos_core_fn_func_mobile_decrypt_hub_field(RustBuffer packed_hex, RustBuffer hub_id, RustBuffer label, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_DECRYPT_MESSAGE
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_DECRYPT_MESSAGE
 RustBuffer uniffi_llamenos_core_fn_func_mobile_decrypt_message(RustBuffer encrypted_content, RustBuffer envelopes, RustCallStatus *_Nonnull out_status
@@ -448,16 +432,6 @@ RustBuffer uniffi_llamenos_core_fn_func_mobile_ecdh_complete(RustBuffer their_pu
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_ED25519_VERIFY
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_ED25519_VERIFY
 int8_t uniffi_llamenos_core_fn_func_mobile_ed25519_verify(RustBuffer message_hex, RustBuffer signature_hex, RustBuffer pubkey_hex, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_ENCRYPT_DRAFT
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_ENCRYPT_DRAFT
-RustBuffer uniffi_llamenos_core_fn_func_mobile_encrypt_draft(RustBuffer plaintext, RustBuffer hub_id, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_ENCRYPT_HUB_FIELD
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_ENCRYPT_HUB_FIELD
-RustBuffer uniffi_llamenos_core_fn_func_mobile_encrypt_hub_field(RustBuffer plaintext, RustBuffer hub_id, RustBuffer label, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_ENCRYPT_MESSAGE
@@ -500,11 +474,6 @@ RustBuffer uniffi_llamenos_core_fn_func_mobile_get_device_state(RustCallStatus *
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_HAS_HUB_KEY
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_HAS_HUB_KEY
-int8_t uniffi_llamenos_core_fn_func_mobile_has_hub_key(RustBuffer hub_id, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_HAS_WAKE_KEY
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_HAS_WAKE_KEY
 int8_t uniffi_llamenos_core_fn_func_mobile_has_wake_key(RustCallStatus *_Nonnull out_status
@@ -540,11 +509,6 @@ int8_t uniffi_llamenos_core_fn_func_mobile_is_unlocked(RustCallStatus *_Nonnull 
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_IS_VALID_PIN
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_IS_VALID_PIN
 int8_t uniffi_llamenos_core_fn_func_mobile_is_valid_pin(RustBuffer pin, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_LOAD_HUB_KEY
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_LOAD_HUB_KEY
-void uniffi_llamenos_core_fn_func_mobile_load_hub_key(RustBuffer hub_id, RustBuffer enc, RustBuffer ct, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_LOAD_WAKE_KEY
@@ -633,11 +597,6 @@ RustBuffer uniffi_llamenos_core_fn_func_mobile_seal_case(RustBuffer purpose, Rus
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_SEAL_SHIFT_FIELD
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_SEAL_SHIFT_FIELD
 RustBuffer uniffi_llamenos_core_fn_func_mobile_seal_shift_field(RustBuffer purpose, RustBuffer plaintext, RustBuffer reader_pubkeys, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_SET_HUB_KEY
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_SET_HUB_KEY
-void uniffi_llamenos_core_fn_func_mobile_set_hub_key(RustBuffer hub_id, RustBuffer key_hex, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_SET_SERVER_EVENT_KEYS
@@ -1122,12 +1081,6 @@ uint16_t uniffi_llamenos_core_checksum_func_mobile_clear_ephemeral_key(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_CLEAR_HUB_KEYS
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_CLEAR_HUB_KEYS
-uint16_t uniffi_llamenos_core_checksum_func_mobile_clear_hub_keys(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_CLEAR_SERVER_EVENT_KEYS
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_CLEAR_SERVER_EVENT_KEYS
 uint16_t uniffi_llamenos_core_checksum_func_mobile_clear_server_event_keys(void
@@ -1182,18 +1135,6 @@ uint16_t uniffi_llamenos_core_checksum_func_mobile_decrypt_call_metadata(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_DECRYPT_DRAFT
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_DECRYPT_DRAFT
-uint16_t uniffi_llamenos_core_checksum_func_mobile_decrypt_draft(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_DECRYPT_HUB_FIELD
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_DECRYPT_HUB_FIELD
-uint16_t uniffi_llamenos_core_checksum_func_mobile_decrypt_hub_field(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_DECRYPT_MESSAGE
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_DECRYPT_MESSAGE
 uint16_t uniffi_llamenos_core_checksum_func_mobile_decrypt_message(void
@@ -1209,18 +1150,6 @@ uint16_t uniffi_llamenos_core_checksum_func_mobile_ecdh_complete(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_ED25519_VERIFY
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_ED25519_VERIFY
 uint16_t uniffi_llamenos_core_checksum_func_mobile_ed25519_verify(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_ENCRYPT_DRAFT
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_ENCRYPT_DRAFT
-uint16_t uniffi_llamenos_core_checksum_func_mobile_encrypt_draft(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_ENCRYPT_HUB_FIELD
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_ENCRYPT_HUB_FIELD
-uint16_t uniffi_llamenos_core_checksum_func_mobile_encrypt_hub_field(void
     
 );
 #endif
@@ -1266,12 +1195,6 @@ uint16_t uniffi_llamenos_core_checksum_func_mobile_get_device_state(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_HAS_HUB_KEY
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_HAS_HUB_KEY
-uint16_t uniffi_llamenos_core_checksum_func_mobile_has_hub_key(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_HAS_WAKE_KEY
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_HAS_WAKE_KEY
 uint16_t uniffi_llamenos_core_checksum_func_mobile_has_wake_key(void
@@ -1311,12 +1234,6 @@ uint16_t uniffi_llamenos_core_checksum_func_mobile_is_unlocked(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_IS_VALID_PIN
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_IS_VALID_PIN
 uint16_t uniffi_llamenos_core_checksum_func_mobile_is_valid_pin(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_LOAD_HUB_KEY
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_LOAD_HUB_KEY
-uint16_t uniffi_llamenos_core_checksum_func_mobile_load_hub_key(void
     
 );
 #endif
@@ -1419,12 +1336,6 @@ uint16_t uniffi_llamenos_core_checksum_func_mobile_seal_case(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_SEAL_SHIFT_FIELD
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_SEAL_SHIFT_FIELD
 uint16_t uniffi_llamenos_core_checksum_func_mobile_seal_shift_field(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_SET_HUB_KEY
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_SET_HUB_KEY
-uint16_t uniffi_llamenos_core_checksum_func_mobile_set_hub_key(void
     
 );
 #endif

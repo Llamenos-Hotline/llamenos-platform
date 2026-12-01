@@ -52,10 +52,11 @@ describe('offline queue across a restart, with no hub key', () => {
     )
     first.keyManager.markUnlocked(encrypted.state.signingPubkeyHex)
 
-    // The state every desktop client is in: no hub key at all.
+    // There is no hub key at all any more (#2961): the device-local seal below
+    // cannot be leaning on one.
     await expect(
       first.invoke('encrypt_hub_field', { hubId: 'hub-1', plaintext: 'x', label: 'llamenos:drafts' }),
-    ).rejects.toThrow('Hub key not loaded')
+    ).rejects.toThrow('Unknown Tauri command: encrypt_hub_field')
 
     const ids = [
       await first.offlineQueue.enqueue('/notes', 'POST', '{"encryptedContent":"note-body"}'),
