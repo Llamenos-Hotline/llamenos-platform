@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 
 use crate::crypto_format::{suite, Suite};
 use crate::errors::CryptoError;
-use crate::hpke_envelope::{decode_hex_exact, decode_hex_min, HpkeEnvelope, OsRng, TAG_LEN};
+use crate::hpke_envelope::{decode_hex_exact, decode_hex_min, HpkeEnvelope, TAG_LEN};
 
 /// The secret length of every suite (X-Wing's secret key is a seed).
 pub const SECRET_LEN: usize = 32;
@@ -82,18 +82,8 @@ pub fn decode_pk(format: u32, pk_hex: &str) -> Result<Vec<u8>, CryptoError> {
     decode_hex_exact("public key", pk_hex, pk_len(format)?)
 }
 
-/// Seal `plaintext` to `pk_hex` under `format`'s suite.
-pub(crate) fn seal(
-    format: u32,
-    pk_hex: &str,
-    info: &str,
-    aad: &[u8],
-    plaintext: &[u8],
-) -> Result<HpkeEnvelope, CryptoError> {
-    seal_with_rng(format, pk_hex, info, aad, plaintext, &mut OsRng)
-}
-
-/// [`seal`] with an explicit RNG (vectors only use a seeded one).
+/// Seal `plaintext` to `pk_hex` under `format`'s suite, drawing the KEM
+/// randomness from `rng` (production: [`OsRng`]; vectors: a seeded one).
 pub(crate) fn seal_with_rng<R: hpke::rand_core::CryptoRng>(
     format: u32,
     pk_hex: &str,
@@ -139,8 +129,9 @@ pub(crate) fn open(
         Suite::XWing => {
             let sk = <XWing as KemTrait>::PrivateKey::from_bytes(sk)
                 .map_err(|_| CryptoError::DecryptionFailed)?;
-            let enc = <XWing as KemTrait>::EncappedKey::from_bytes(&enc)
-                .map_err(|_| CryptoError::InvalidFormat("enc is not an X-Wing ciphertext".into()))?;
+            let enc = <XWing as KemTrait>::EncappedKey::from_bytes(&enc).map_err(|_| {
+                CryptoError::InvalidFormat("enc is not an X-Wing ciphertext".into())
+            })?;
             let pt = hpke::single_shot_open::<AesGcm256, HkdfSha256, XWing>(
                 &OpModeR::Base,
                 &sk,
@@ -172,6 +163,7 @@ pub(crate) fn open_key(
 mod tests {
     use super::*;
     use crate::crypto_format::{CRYPTO_FORMAT_V1, CRYPTO_FORMAT_V2};
+    use crate::hpke_envelope::OsRng;
     use crate::labels::LABEL_V2_DEK_WRAP;
 
     #[test]
@@ -179,7 +171,15 @@ mod tests {
         let (sk, pk) = generate(CRYPTO_FORMAT_V2).unwrap();
         assert_eq!(pk.len(), 2 * 1216);
         assert_eq!(kem_id(CRYPTO_FORMAT_V2).unwrap(), 0x647a);
-        let env = seal(CRYPTO_FORMAT_V2, &pk, LABEL_V2_DEK_WRAP, b"aad", &[7u8; 32]).unwrap();
+        let env = seal_with_rng(
+            CRYPTO_FORMAT_V2,
+            &pk,
+            LABEL_V2_DEK_WRAP,
+            b"aad",
+            &[7u8; 32],
+            &mut OsRng,
+        )
+        .unwrap();
         assert_eq!(env.enc.len(), 2 * 1120);
         assert_eq!(env.ct.len(), 2 * 48);
         let key = open_key(CRYPTO_FORMAT_V2, &sk, LABEL_V2_DEK_WRAP, b"aad", &env).unwrap();
