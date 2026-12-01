@@ -104,10 +104,12 @@ describe.each([
   })
 
   it('relays a PBX request to the client instead of dispatching it back, and only for the PBX', () => {
-    // The destination Path's `received` sets is honoured from the PBX alone:
-    // a client could otherwise name any address in a Route it sends.
+    // The destination Path's `received` sets is honoured from the PBX alone, and
+    // only for an initial request: a client could otherwise name any address in
+    // a Route it sends. A request inside a dialog is addressed by its request-URI
+    // whoever sent it (sip-carrier-auth.test.ts pins that: the dialog check).
     expect(cfg).toMatch(/if \(ds_is_from_list\("1"\)\) \{\s*loose_route\(\);\s*if \(\$du == \$null\) \{/)
-    expect(cfg).toMatch(/if \(!ds_is_from_list\("1"\)\) \{\s*\$du = \$null;/)
+    expect(cfg).toMatch(/if \(loose_route\(\)\) \{\s*\$du = \$null;\s*(?:route\(RELAY\);)/)
   })
 
   it('reaches a NATed client for the rest of the dialog', () => {

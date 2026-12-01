@@ -26,7 +26,7 @@ export interface RawInviteOptions {
   /** The dialled number; the request-URI is `sip:<toUser>@<domain>`. */
   toUser: string
   domain: string
-  /** A To tag, making the request in-dialog (the edge refuses only INITIAL requests from a stranger) */
+  /** A To tag, making the request in-dialog: the edge relays one only for a dialog it recorded (#3239) */
   toTag?: string
   /** Extra header lines, verbatim — e.g. a forged `X-Llamenos-Trunk: trunk`. */
   headers?: string[]
