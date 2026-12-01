@@ -6,7 +6,7 @@
  * `hubChainCallJson` deliberately does NOT re-implement the hub chain — a JS
  * verifier would be a second verifier a test could pass against while the
  * crate differs (#2104). It runs the real crate in a `bun` subprocess
- * (apps/worker/__tests__/mocks/hub-chain-crate.ts), and that subprocess loads
+ * (./hub-chain-crate.ts, beside this file), and that subprocess loads
  * packages/crypto/ffi.ts, which `dlopen`s the cdylib at module scope. Without
  * the library every chain-verifying test fails at `dlopen` (#3241).
  *
@@ -24,7 +24,9 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 
-const CRATE_DIR = path.resolve(__dirname, 'packages/crypto')
+// apps/worker/__tests__/mocks → repo root, the same walk the mock's own
+// `../../../../tests/mocks/sigchain-mock` import makes.
+const CRATE_DIR = path.resolve(__dirname, '../../../../packages/crypto')
 const BUILD_SCRIPT = path.join(CRATE_DIR, 'scripts/build-server.sh')
 
 /** The library packages/crypto/ffi.ts will `dlopen` — the same resolution it uses. */
