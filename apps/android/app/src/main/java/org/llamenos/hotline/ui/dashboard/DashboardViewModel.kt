@@ -213,7 +213,8 @@ class DashboardViewModel @Inject constructor(
                 // Conversations list will refresh via its own ViewModel
             }
             is LlamenosEvent.ConversationAssigned,
-            is LlamenosEvent.ConversationClosed -> {
+            is LlamenosEvent.ConversationClosed,
+            is LlamenosEvent.ConversationThreadKey -> {
                 // Conversations list will refresh via its own ViewModel
             }
             is LlamenosEvent.VoicemailNew -> {

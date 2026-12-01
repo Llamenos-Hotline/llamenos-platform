@@ -27,9 +27,7 @@ import org.llamenos.hotline.MountedRoutes
 import org.llamenos.hotline.MountedRoutes.Companion.json
 import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
-import org.llamenos.hotline.api.SessionState
 import org.llamenos.hotline.api.WebSocketService
-import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.ui.theme.LlamenosTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -99,10 +97,9 @@ class ConversationsLoadFailureTest {
         every { webSocketService.connectionState } returns connection
         return ConversationsViewModel(
             apiService = server.apiService,
-            cryptoService = mockk<CryptoService>(relaxed = true),
             webSocketService = webSocketService,
-            sessionState = mockk<SessionState>(relaxed = true),
             activeHubState = server.activeHubState,
+            threadKeys = FakeThreadKeys(),
         )
     }
 
