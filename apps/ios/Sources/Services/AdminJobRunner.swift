@@ -91,11 +91,11 @@ final class AdminJobRunner: @unchecked Sendable {
     ) -> Review {
         // A code has one redeemer: a record listed under two members is a server
         // replaying it, and neither is signed in.
-        let replayed = member.invites.contains { (holders[$0.inviteCodeHash] ?? 0) > 1 }
-        guard !verdicts.isEmpty, !verdicts.contains(where: { $0 == nil }), !replayed else {
+        let ok = verdicts.compactMap { $0 }
+        let replayed = ok.contains { (holders[$0.inviteCodeHash] ?? 0) > 1 }
+        guard !verdicts.isEmpty, ok.count == verdicts.count, !replayed else {
             return Review(member: member, decision: .unverified, inviters: [])
         }
-        let ok = verdicts.compactMap { $0 }
         let bundles = Array(Set(ok.flatMap(\.bundles))).sorted()
         let strong = bundles.contains { !autoGrantable(state, signer: signer, bundle: $0, vocabulary: vocabulary) }
         return Review(
@@ -113,17 +113,23 @@ final class AdminJobRunner: @unchecked Sendable {
         let vocabulary = try hubChain.vocabulary()
         let records = response.members.flatMap(\.invites)
         let verdicts = try await hubChain.verifyInviteRecords(hubId: hubId, invites: records)
-        var verdictByRecord: [String: HubChainService.InviteVerified?] = [:]
-        for (record, verdict) in zip(records, verdicts) { verdictByRecord[record.sig] = .some(verdict) }
-        var holders: [String: Int] = [:]
+        // Each member's verdicts are the slice of the flattened answer at their own
+        // position — never matched by a field the server chose.
+        var perMember: [[HubChainService.InviteVerified?]] = []
+        var offset = 0
         for member in response.members {
-            for hash in Set(member.invites.map(\.inviteCodeHash)) { holders[hash, default: 0] += 1 }
+            perMember.append(Array(verdicts[offset..<offset + member.invites.count]))
+            offset += member.invites.count
         }
-        return response.members.map { member in
-            decide(
-                state: state, signer: signer, vocabulary: vocabulary, member: member,
-                verdicts: member.invites.map { verdictByRecord[$0.sig] ?? nil }, holders: holders
-            )
+        // How many members list each code, by the hash the crate verified (a refused
+        // record is counted by the hash the server sent: it makes its member unverified anyway).
+        var holders: [String: Int] = [:]
+        for (member, memberVerdicts) in zip(response.members, perMember) {
+            let hashes = Set(zip(member.invites, memberVerdicts).map { $1?.inviteCodeHash ?? $0.inviteCodeHash })
+            for hash in hashes { holders[hash, default: 0] += 1 }
+        }
+        return zip(response.members, perMember).map { member, memberVerdicts in
+            decide(state: state, signer: signer, vocabulary: vocabulary, member: member, verdicts: memberVerdicts, holders: holders)
         }
     }
 
