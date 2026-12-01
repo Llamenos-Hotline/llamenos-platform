@@ -2335,7 +2335,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, Crypto
 /// | `inviteMessage` | `{intent, inviterDevice}` ([`HubInviteIntent`]) | `{message}` (hex) |
 /// | `verifyInvite` | [`HubInviteInput`] | [`HubInviteVerified`] |
 /// | `build` | [`LinkIntentRequest`] | [`UnsignedHubLink`] (for hosts whose key is outside a crate session) |
-/// | `usersNamed` | `{links}` | `{users}`: every user whose chain a verifier of `links` needs (each signer, each recovery holder), sorted |
+/// | `usersNamed` | `{links}` | `{users}`: every user whose chain a verifier of `links` needs (each signer, each recovery holder, each user a role link names), sorted |
 /// | `vocabulary` | `{}` | `{roleManagement, readerPurposes}`: the permission ids the chain evaluates, so no host restates them |
 pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
     Ok(match op {
@@ -2421,10 +2421,12 @@ pub fn call_json(request_json: &str) -> Result<String, CryptoError> {
     Ok(serde_json::to_string(&call(&op, v)?)?)
 }
 
-/// Every user a verifier of `links` needs the user chain of — each signer and
-/// each recovery holder — sorted and unique. Hosts ask this instead of reading
-/// link fields themselves; a malformed link names nothing and is refused by
-/// `verify` on its own terms.
+/// Every user whose chain a verifier of `links` needs — each signer, each
+/// recovery holder, and every user a role link names (the genesis members and
+/// each `role_grant` / `role_revoke` user, whose devices format-2 grants are
+/// made to and checked against, §2.8 check 1) — sorted and unique. Hosts ask
+/// this instead of reading link fields themselves; a malformed link names
+/// nothing and is refused by `verify` on its own terms.
 pub fn users_named(links: &[Value]) -> Vec<String> {
     let mut named = BTreeSet::new();
     for l in links {
@@ -2432,6 +2434,26 @@ pub fn users_named(links: &[Value]) -> Vec<String> {
             named.insert(u.to_string());
         }
         let body = l.get("body");
+        match body.and_then(|b| b.get("type")).and_then(Value::as_str) {
+            Some("role_grant") | Some("role_revoke") => {
+                if let Some(u) = body.and_then(|b| b.get("user")).and_then(Value::as_str) {
+                    named.insert(u.to_string());
+                }
+            }
+            Some("genesis") => {
+                for m in body
+                    .and_then(|b| b.get("members"))
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(u) = m.get("user").and_then(Value::as_str) {
+                        named.insert(u.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
         if body.and_then(|b| b.get("type")).and_then(Value::as_str) == Some("recovery_group") {
             if let Some(hs) = body
                 .and_then(|b| b.get("holders"))
