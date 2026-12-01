@@ -16,6 +16,13 @@
  * mints the next generation to the rule's groups at their current epochs. The
  * server refuses any other reader set, and a racing mint loses with a 409 and
  * adopts the winner's.
+ *
+ * A generation's signature covers its record, not its headers: who its secret
+ * was sealed to is metadata the server serves. So a client SEALS only to a
+ * fresh generation it minted itself this session — the one reader set it
+ * chose — and otherwise mints its own. Judging freshness by served headers
+ * alone would let a server present an old generation, whose secret a removed
+ * member still holds, as sealed to today's epochs.
  */
 import {
   messageDocRef,
@@ -29,7 +36,7 @@ import { getThreadGenerations, postThreadGeneration } from './api'
 import { ApiError, getApiErrorCode } from './api/client'
 import { loadHubChain } from './hub-chain'
 import { openTier } from './group-keys'
-import { getPublicKeyHex, isUnlocked, KeyLockedError } from './key-manager'
+import { getPublicKeyHex, isUnlocked, KeyLockedError, onLock } from './key-manager'
 import { v2Call } from './platform'
 import { bytesToHex, bytesToUtf8, utf8ToBytes } from '@shared/encoding'
 
@@ -39,6 +46,11 @@ export interface ThreadConversation {
   channelType: string
   assignedTo?: string | null
 }
+
+/** `thread:gen` of every generation this device minted and the server stored, this session. */
+const mintedHere = new Set<string>()
+onLock(() => mintedHere.clear())
+const generationKey = (thread: string, gen: number) => `${thread}:${gen}`
 
 /** A message as the server serves it: its format, its blob and its headers. */
 export interface StoredThreadMessage {
@@ -116,17 +128,20 @@ export async function adoptThread(hubId: string, conversationId: string): Promis
 
 /**
  * The thread's current generation, minting the next one first when the
- * current one is stale (rule 3; a claim, transfer or rotation). The keyring
- * holds the new secret as soon as the crate mints it. A lost race re-reads
- * and adopts the winner's generation.
+ * current one is stale (rule 3; a claim, transfer or rotation) — or, with
+ * `mine`, when this device did not mint it this session (see the module
+ * comment: only a reader set this device chose is one it may seal to). The
+ * keyring holds the new secret as soon as the crate mints it. A lost race
+ * re-reads and adopts the winner's generation.
  */
-export async function freshGeneration(hubId: string, conv: ThreadConversation): Promise<ThreadGenerationRecord> {
+export async function freshGeneration(hubId: string, conv: ThreadConversation, mine = false): Promise<ThreadGenerationRecord> {
   const me = signer()
   for (let attempt = 1; attempt <= 3; attempt++) {
     const state = await verifiedState(hubId)
     const { generations } = await adoptThread(hubId, conv.id)
     const current = generations.at(-1)
-    if (current && generationIsFresh(current, conv, state)) return current.record
+    const ours = current !== undefined && mintedHere.has(generationKey(conv.id, current.record.gen))
+    if (current && generationIsFresh(current, conv, state) && (ours || !mine)) return current.record
     const next = await v2Call(me, 'mintThread', {
       hub: hubId,
       thread: conv.id,
@@ -135,6 +150,7 @@ export async function freshGeneration(hubId: string, conv: ThreadConversation): 
     })
     try {
       await postThreadGeneration(hubId, conv.id, { generation: next })
+      mintedHere.add(generationKey(conv.id, next.record.gen))
       return next.record
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && getApiErrorCode(err) === 'thread_generation_conflict') continue
@@ -146,7 +162,7 @@ export async function freshGeneration(hubId: string, conv: ThreadConversation): 
 
 /** Seal a message this user writes as the `message` tier of `messageId`, to the thread's fresh generation. */
 export async function sealThreadMessage(hubId: string, conv: ThreadConversation, messageId: string, text: string) {
-  const generation = await freshGeneration(hubId, conv)
+  const generation = await freshGeneration(hubId, conv, true)
   return v2Call(signer(), 'sealTier', {
     doc: messageDocRef(hubId, messageId),
     tier: 'message',

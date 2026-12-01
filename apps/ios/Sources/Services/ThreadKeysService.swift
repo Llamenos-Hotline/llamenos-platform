@@ -17,6 +17,13 @@ import Foundation
 /// no client seals to), a claim, a transfer, a rotation of a reader group —
 /// mints the next generation. The server refuses any other reader set; a lost
 /// race (409) re-reads and adopts the winner's generation.
+///
+/// A generation's signature covers its record, not its headers: who its secret was
+/// sealed to is metadata the server serves. So a reply is SEALED only to a fresh
+/// generation this device minted itself this session — the one reader set it chose —
+/// and otherwise this device mints its own. Judging by served headers alone would let a
+/// server present an old generation, whose secret a removed member still holds, as
+/// sealed to today's epochs.
 @MainActor
 protocol ConversationThreadKeys: AnyObject {
     /// Bring the thread's key generation current, minting the next one if it is stale.
@@ -38,10 +45,14 @@ enum ThreadOpenOutcome: Sendable, Equatable {
     case failed(code: String)
 }
 
+@MainActor
 final class ThreadKeysService: ConversationThreadKeys {
     private let apiService: APIService
     private let cryptoService: CryptoService
     private let hubChain: HubChainService
+
+    /// `thread:gen` of every generation this device minted and the server stored, this session.
+    private var mintedHere: Set<String> = []
 
     init(apiService: APIService, cryptoService: CryptoService, hubChain: HubChainService) {
         self.apiService = apiService
@@ -119,7 +130,7 @@ final class ThreadKeysService: ConversationThreadKeys {
     private struct PostGeneration: Encodable { let generation: ThreadGeneration }
 
     /// The thread's fresh generation, minting the next one first when the current one is stale.
-    private func freshGeneration(hubId: String, conversation: AppConversation) async throws -> SharedRecord {
+    private func freshGeneration(hubId: String, conversation: AppConversation, mine: Bool) async throws -> SharedRecord {
         let readers = Self.threadReaders(channelType: conversation.channelType, assignedTo: conversation.assignedVolunteerPubkey)
         for _ in 1...3 {
             _ = try await hubChain.load(hubId: hubId)
@@ -127,7 +138,10 @@ final class ThreadKeysService: ConversationThreadKeys {
             guard let state = hubChain.verified(hubId: hubId)?.state else { throw HubChainService.ChainError.sealingStopped(hubId: hubId) }
             let generations = try await adopt(hubId: hubId, conversationId: conversation.id)
             let current = generations.last
-            if let current, Self.isFresh(current, readers: readers, groups: state.groups) { return current.record }
+            if let current, Self.isFresh(current, readers: readers, groups: state.groups),
+               !mine || mintedHere.contains("\(conversation.id):\(current.record.gen)") {
+                return current.record
+            }
             let minted = try JSONDecoder().decode(ThreadGeneration.self, from: try cryptoService.v2Call([
                 "op": "mintThread",
                 "hub": hubId,
@@ -140,7 +154,10 @@ final class ThreadKeysService: ConversationThreadKeys {
                 path: threadKeysPath(hubId, conversation.id),
                 body: String(decoding: try JSONEncoder().encode(PostGeneration(generation: minted)), as: UTF8.self)
             )
-            if status == 201 { return minted.record }
+            if status == 201 {
+                mintedHere.insert("\(conversation.id):\(minted.record.gen)")
+                return minted.record
+            }
             if status == 409 { continue }
             throw APIError.requestFailed(statusCode: status, body: body)
         }
@@ -148,7 +165,7 @@ final class ThreadKeysService: ConversationThreadKeys {
     }
 
     func bringCurrent(hubId: String, conversation: AppConversation) async throws {
-        _ = try await freshGeneration(hubId: hubId, conversation: conversation)
+        _ = try await freshGeneration(hubId: hubId, conversation: conversation, mine: false)
     }
 
     private struct Opened: Decodable { let plaintextHex: String }
@@ -186,7 +203,7 @@ final class ThreadKeysService: ConversationThreadKeys {
     }
 
     func seal(hubId: String, conversation: AppConversation, text: String) async throws -> (id: String, sealed: SealedTier) {
-        let record = try await freshGeneration(hubId: hubId, conversation: conversation)
+        let record = try await freshGeneration(hubId: hubId, conversation: conversation, mine: true)
         let id = UUID().uuidString.lowercased()
         let sealed = try JSONDecoder().decode(SealedTier.self, from: try cryptoService.v2Call([
             "op": "sealTier",

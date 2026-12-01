@@ -192,6 +192,9 @@ export async function openHubValueViaApi<T>(
 }
 
 
+/** `seed:thread:gen` of every generation a test keyring minted and the server stored. */
+const mintedByKeyring = new Set<string>()
+
 /**
  * Seal a conversation message as `seedHex`'s app does (#2961, wire §2.7;
  * src/client/lib/thread-keys.ts): adopt the thread's generations its groups
@@ -223,12 +226,16 @@ export async function sealThreadMessageViaApi(
     const fresh = current !== undefined && current.record.signer !== null && want.every(g => g !== undefined) &&
       current.sealed.headers.length === want.length &&
       want.every(g => current.sealed.headers.some(h => h.rk === 1 && h.rid === g!.group && h.epoch === g!.epoch))
+    // Seal only to a generation this keyring minted (its reader set is the one it
+    // chose; served headers are metadata the server could rewrite), else mint.
+    const ours = current !== undefined && mintedByKeyring.has(`${seedHex}:${conversation.id}:${current.record.gen}`)
     let record = current?.record
-    if (!fresh) {
+    if (!fresh || !ours) {
       const next = await v2CallViaApi(request, seedHex, 'mintThread', { hub: hubId, thread: conversation.id, gen: (current?.record.gen ?? 0) + 1, readers })
       const posted = await apiPost(request, path, { generation: next }, seedHex)
       if (posted.status === 409) continue
       if (posted.status !== 201) throw new Error(`POST ${path} failed: ${posted.status} ${JSON.stringify(posted.data)}`)
+      mintedByKeyring.add(`${seedHex}:${conversation.id}:${next.record.gen}`)
       record = next.record
     }
     const id = crypto.randomUUID()
