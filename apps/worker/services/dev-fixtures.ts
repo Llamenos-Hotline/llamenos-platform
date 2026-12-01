@@ -22,9 +22,9 @@
 import { eq } from 'drizzle-orm'
 import { ed25519PubkeyFromSeed, ed25519Sign, hubChainCall, importedIdentityInit, v2ServerCallJson } from '@llamenos/crypto/ffi'
 import type { ChainHead, HubChainLink, LinkIntent, UnsignedHubLink } from '@protocol/schemas/hub-chain'
-import { RESPONDER_GROUPS, type GroupGrant, type GroupRef, type V2ClientOps } from '@protocol/schemas/sealed'
+import type { GroupGrant, GroupRef, V2ClientOps } from '@protocol/schemas/sealed'
 import type { Hub } from '@shared/types'
-import { DEFAULT_ROLES, expandPermissions, READER_PURPOSE_PERMISSIONS } from '@shared/permissions'
+import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
 import type { Database } from '../db'
 import { users } from '../db/schema'
@@ -180,21 +180,21 @@ export class DevFixtureService {
    */
   /**
    * Play the group jobs the apps run (#2961; `src/client/lib/group-keys.ts`),
-   * through the real crate keyring: the hub admin `adminSeedHex` creates every
-   * missing reader-purpose and responders group, each member in
-   * `memberSeedHexes` creates their own user group, and each grants what its
-   * keyring holds to every member device that lacks it. A fixture hub is then
-   * readable exactly as one whose admin had opened the app.
+   * through the real crate keyring, for the groups a fixture seals content to:
+   * the hub admin `adminSeedHex` creates each missing purpose group in
+   * `purposes`, each member in `memberSeedHexes` creates their own user group,
+   * and each grants what its keyring holds to every member device that lacks
+   * it. Purpose groups the fixture does not seal to are left to the admin's
+   * app, which creates every one it is missing on first open (`maintain-groups`)
+   * — each group here is a signed, server-verified chain append.
    */
-  async ensureReaderGroups(hubId: string, adminSeedHex: string, memberSeedHexes: readonly string[]): Promise<void> {
+  async ensureReaderGroups(hubId: string, adminSeedHex: string, memberSeedHexes: readonly string[], purposes: readonly GroupRef[]): Promise<void> {
     const keyring = new FixtureKeyring(adminSeedHex)
-    const purposes: GroupRef[] = [
-      ...Object.keys(READER_PURPOSE_PERMISSIONS).sort().map(subject => ({ kind: 'purpose' as const, subject })),
-      ...RESPONDER_GROUPS,
-    ]
     const adminHead = await this.ensureUserChain(adminSeedHex)
+    const existing = (await this.parts.groupKeys.currentEpochs(hubId)).groups
+    const has = (ref: GroupRef) => existing.some(g => 'group' in ref ? g.group === ref.group : g.kind === ref.kind && g.subject === ref.subject)
     for (const target of purposes) {
-      if (await this.hasGroup(hubId, target)) continue
+      if (has(target)) continue
       await this.appendKeyringLink(hubId, keyring, adminHead, target)
     }
     const members = [...new Set([adminSeedHex, ...memberSeedHexes])]
@@ -203,20 +203,15 @@ export class DevFixtureService {
       const own = memberKeyrings.get(seed) ?? new FixtureKeyring(seed)
       memberKeyrings.set(seed, own)
       const target: GroupRef = { kind: 'user', subject: own.user }
-      if (await this.hasGroup(hubId, target)) continue
+      if (has(target)) continue
       await this.appendKeyringLink(hubId, own, await this.ensureUserChain(seed), target)
     }
     for (const own of memberKeyrings.values()) {
       own.call('loadHub', { chain: await this.parts.groupKeys.chainInput(this.db, hubId) })
-      const existing = await this.parts.groupKeys.grantIndex(hubId)
-      const { grants } = own.call('pendingGrants', { hub: hubId, existing })
+      const index = await this.parts.groupKeys.grantIndex(hubId)
+      const { grants } = own.call('pendingGrants', { hub: hubId, existing: index })
       if (grants.length > 0) await this.parts.groupKeys.putGrants(hubId, own.user, grants as GroupGrant[])
     }
-  }
-
-  private async hasGroup(hubId: string, ref: GroupRef): Promise<boolean> {
-    const { groups } = await this.parts.groupKeys.currentEpochs(hubId)
-    return groups.some(g => 'group' in ref ? g.group === ref.group : g.kind === ref.kind && g.subject === ref.subject)
   }
 
   /** `rotateGroup` with reason `create` in `keyring`, appended; the keyring keeps the fresh secret. */
