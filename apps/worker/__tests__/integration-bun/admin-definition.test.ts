@@ -45,7 +45,7 @@ import notesRoutes from '../../routes/notes'
 import type { AppEnv } from '../../types'
 import { DEFAULT_ROLES, resolvePermissions, type Role } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
-import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
+import { seedHubRolesCache } from '../helpers/hub-roles-cache'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -256,7 +256,7 @@ describe('a note satisfying one definition but not the other is refused (it can 
     const founder = await makePerson('former-founder')
     const successor = await makePerson('former-successor')
     const hubId = await makeHub('former', founder)
-    await devFixtureSetHubRoles(db, { pubkey: successor.pubkey, hubId, roleIds: ['role-hub-admin'] })
+    await seedHubRolesCache(db, { pubkey: successor.pubkey, hubId, roleIds: ['role-hub-admin'] })
     await identity.updateUser(founder.pubkey, { active: false }, true)
 
     expect((await refusal(() => guard(hubId, sealedTo(founder.deviceKey)))).status).toBe(422)
@@ -298,7 +298,7 @@ describe('a note satisfying one definition but not the other is refused (it can 
 
     // A new hub admin takes over; now the founder may go.
     const successor = await makePerson('chain-successor')
-    await devFixtureSetHubRoles(db, { pubkey: successor.pubkey, hubId, roleIds: ['role-hub-admin'] })
+    await seedHubRolesCache(db, { pubkey: successor.pubkey, hubId, roleIds: ['role-hub-admin'] })
     await identity.updateUser(founder.pubkey, { active: false }, true)
     expect(await recipientsOf(hubId)).not.toContain(founder.deviceKey)
     expect(await recipientsOf(hubId)).toContain(successor.deviceKey)

@@ -65,6 +65,15 @@ export function ed25519PubkeyFromSeed(seed: Uint8Array): Uint8Array {
   return ed25519.getPublicKey(seed)
 }
 
+/**
+ * Not re-implemented: it builds the user chain's genesis and PUK, which only
+ * the crate does (the dev-fixture path that calls it runs under bun:ffi in
+ * `__tests__/integration-bun/`).
+ */
+export function importedIdentityInit(_seed: Uint8Array, _deviceId: string, _timestamp: string): never {
+  throw new Error('importedIdentityInit needs the crate: run it under bun:ffi (integration-bun)')
+}
+
 // ---------------------------------------------------------------------------
 // HPKE envelopes, by shape — a stand-in, NOT the crate's wire format
 // ---------------------------------------------------------------------------

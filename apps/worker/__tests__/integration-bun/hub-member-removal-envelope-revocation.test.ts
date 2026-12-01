@@ -37,7 +37,7 @@ import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import { hubs, hubKeys, users, notes, envelopeRevocationJobs } from '../../db/schema'
 import { requireDatabaseUrl } from '../helpers/database-url'
-import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
+import { seedHubRolesCache } from '../helpers/hub-roles-cache'
 import { revokeHubDepartureInTx } from '../../services/identity'
 
 const DATABASE_URL = requireDatabaseUrl()
@@ -197,7 +197,7 @@ describe('removing a member from a hub revokes their access to that hub (#1601)'
   it('does not enqueue a second job when a re-added member is removed again', async () => {
     // The member really is a member again (and holds a wrap again), so the
     // dedupe guard is what stops the duplicate.
-    await devFixtureSetHubRoles(db, { pubkey: departing, hubId: hubA, roleIds: ['role-volunteer'] })
+    await seedHubRolesCache(db, { pubkey: departing, hubId: hubA, roleIds: ['role-volunteer'] })
     await db
       .insert(hubKeys)
       .values({ hubId: hubA, recipientPubkey: departing, enc: 're-enc', ct: 're-ct' })

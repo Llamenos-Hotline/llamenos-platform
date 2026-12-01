@@ -53,7 +53,7 @@ import { resolveRingableVolunteers } from '../../services/ringing'
 import callsRoutes from '../../routes/calls'
 import type { AppEnv } from '../../types'
 import { requireDatabaseUrl } from '../helpers/database-url'
-import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
+import { seedHubRolesCache } from '../helpers/hub-roles-cache'
 
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
 
@@ -115,7 +115,7 @@ async function createVolunteer(
     encryptedSecretKey: 'not-used-here',
   })
   // A member of this hub (fixture: the chain's role_grant is not under test here).
-  await devFixtureSetHubRoles(db, { pubkey, hubId, roleIds: ['role-volunteer'] })
+  await seedHubRolesCache(db, { pubkey, hubId, roleIds: ['role-volunteer'] })
   const updates: Record<string, unknown> = {}
   if (opts.onBreak) updates.onBreak = true
   if (opts.active === false) updates.active = false

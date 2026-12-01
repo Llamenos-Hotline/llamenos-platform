@@ -93,7 +93,7 @@ test.describe('deployment readiness', () => {
     // dev_reset_secret — docs/deploy/E2E_AGAINST_A_DEPLOYMENT.md) WILL fail
     // this test, correctly: it is a dev-surfaced host and not a hotline. Point
     // this suite at the deployment that takes calls, not at the test target.
-    for (const path of ['/api/test-create-hub', '/api/test-reset', '/api/test-add-hub-member']) {
+    for (const path of ['/api/test-create-hub', '/api/test-reset']) {
       const res = await request.post(path, {
         headers: { 'Content-Type': 'application/json' },
         data: { name: 'readiness-probe' },

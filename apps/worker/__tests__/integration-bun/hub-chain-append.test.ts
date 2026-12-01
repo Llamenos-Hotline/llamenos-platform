@@ -44,7 +44,7 @@ import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
 import { DEFAULT_ROLES, PERMISSION_CATALOG, expandPermissions, isInstanceLevel } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { revokedSigningKeys } from '../../lib/revoked-signing-keys'
-import { devFixtureSetHubRoles } from '../../lib/dev-hub-roles'
+import { seedHubRolesCache } from '../helpers/hub-roles-cache'
 import { expectHubRolesMatchChain, hubRolesDrift } from '../helpers/hub-roles-invariant'
 
 const db = createDatabase(requireDatabaseUrl())
@@ -573,13 +573,13 @@ describe('hub_roles invariant (#3185)', () => {
     const { id } = await foundHub(founder)
     expect(await hubRolesDrift(db, [id])).toEqual([])
     // A grant the chain never made.
-    await devFixtureSetHubRoles(db, { pubkey: stranger.pubkey, hubId: id, roleIds: ['role-hub-admin'] })
+    await seedHubRolesCache(db, { pubkey: stranger.pubkey, hubId: id, roleIds: ['role-hub-admin'] })
     expect(await hubRolesDrift(db, [id])).toEqual([{ hubId: id, pubkey: stranger.pubkey, expected: [], cached: ['role-hub-admin'] }])
-    await devFixtureSetHubRoles(db, { pubkey: stranger.pubkey, hubId: id, roleIds: [] })
+    await seedHubRolesCache(db, { pubkey: stranger.pubkey, hubId: id, roleIds: [] })
     // The founder's chain grant, missing from the cache.
     await db.update(users).set({ hubRoles: [] }).where(eq(users.pubkey, founder.pubkey))
     expect(await hubRolesDrift(db, [id])).toEqual([{ hubId: id, pubkey: founder.pubkey, expected: ['role-hub-admin'], cached: [] }])
-    await devFixtureSetHubRoles(db, { pubkey: founder.pubkey, hubId: id, roleIds: ['role-hub-admin'] })
+    await seedHubRolesCache(db, { pubkey: founder.pubkey, hubId: id, roleIds: ['role-hub-admin'] })
   })
 
   it('a hub with no chain has nothing to compare, and is skipped', async () => {

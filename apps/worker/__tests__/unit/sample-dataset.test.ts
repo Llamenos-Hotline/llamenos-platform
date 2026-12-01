@@ -156,7 +156,6 @@ describe('seedSampleDataset', () => {
       },
       hubs: {
         purgeHub: track('settings.purgeHub', { ok: true }),
-        createHub: track('settings.createHub', undefined),
       },
       hubSettings: {
         setCaseManagementEnabled: track('settings.setCaseManagementEnabled', undefined),
@@ -172,7 +171,8 @@ describe('seedSampleDataset', () => {
         getUserInternal: vi.fn(async (pubkey: string) => (users.has(pubkey) ? { pubkey } : null)),
         ensureSampleAccounts: track('identity.ensureSampleAccounts', undefined),
       },
-      devFixtures: { setHubRoles: vi.fn(async () => undefined) },
+      // The hub is founded, and its members signed in, by the admin's seed on the chain (#3139).
+      devFixtures: { foundHub: track('settings.createHub', undefined), setMemberBundles: vi.fn(async () => undefined) },
       shifts: { create: vi.fn(async () => ({ id: id() })) },
       calls: { recordHistoricalCall: vi.fn(async () => ({})) },
       records: { createNote: vi.fn(async () => ({ id: id() })) },

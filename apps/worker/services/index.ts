@@ -51,7 +51,7 @@ import { IvrSpeechService } from './ivr-speech'
 import { IncidentService } from './incidents'
 import { parseSignalQueueRetentionDays } from '../messaging/signal/queue'
 import { webhookOrigin } from '../lib/provider-webhook-urls'
-import { devFixtureSetHubRoles } from '../lib/dev-hub-roles'
+import { DevFixtureService } from './dev-fixtures'
 
 export interface Services extends SettingsDomainServices {
   identity: IdentityService
@@ -71,10 +71,12 @@ export interface Services extends SettingsDomainServices {
   /** Hub authority chain storage, validated append and read (#2963) */
   hubChain: HubChainService
   /**
-   * TEST FIXTURES for the `/api/test-*` surface and the sample seeder only
-   * (lib/dev-hub-roles.ts): no production route reaches them (#3133, #3139).
+   * TEST FIXTURES for the `/api/test-*` surface and the sample seeder only:
+   * hubs founded and members signed in on the hub chain by identities whose
+   * seeds the fixture holds (services/dev-fixtures.ts, #3139). No production
+   * route reaches them.
    */
-  devFixtures: { setHubRoles(data: { pubkey: string; hubId: string; roleIds: string[] }): Promise<void> }
+  devFixtures: DevFixtureService
   firehose: FirehoseService
   firehoseAgent?: FirehoseAgentService
   signalContacts: SignalContactsService
@@ -176,6 +178,9 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
   const messagingSuppression = new MessagingSuppressionService(db, opts?.messagingHashKey)
   const providerSetup = new ProviderSetup(db, opts?.serverKek ?? '', webhookOrigin(opts?.env ?? {}))
 
+  const cryptoKeys = new CryptoKeysService(db)
+  const hubChain = new HubChainService(db)
+
   const services: Services = {
     identity,
     ...settingsDomain,
@@ -198,9 +203,9 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
       opts?.serverKek ?? '',
       parseSignalQueueRetentionDays(opts?.env?.SIGNAL_QUEUE_RETENTION_DAYS),
     ),
-    cryptoKeys: new CryptoKeysService(db),
-    hubChain: new HubChainService(db),
-    devFixtures: { setHubRoles: data => devFixtureSetHubRoles(db, data) },
+    cryptoKeys,
+    hubChain,
+    devFixtures: new DevFixtureService(db, { hubs: settingsDomain.hubs, hubChain, cryptoKeys }),
     firehose,
     signalContacts,
     signalIdentity: new SignalIdentityService(db),

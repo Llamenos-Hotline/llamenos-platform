@@ -4,8 +4,8 @@
  *
  * This is the only suite that exercises invitation and clock-in against a real
  * deployment. The same flows exist in the backend BDD suite, but that runs
- * against a development server with `DEV_ROUTES_ENABLED=true`, seeds its
- * users through `/api/test-add-hub-member`, and resets between scenarios.
+ * against a development server with `DEV_ROUTES_ENABLED=true`, signs its
+ * users into the hub's chain with the test admin's seed, and resets between scenarios.
  * None of those three things is available here, and #1423 is the record of
  * that difference hiding real defects — so every step below goes through a
  * route a shipped client calls.

@@ -1194,6 +1194,57 @@ pub extern "C" fn ffi_sigchain_verify(
     json.len() as i32
 }
 
+/// The identity initialisation of an imported single-seed identity
+/// (`crate::sigchain::imported_identity_init`): the `user_init` genesis link,
+/// the generation-1 PUK seed envelope sealed to its device, and the
+/// `puk_epoch` link, built and signed from the Ed25519 signing seed.
+///
+/// For the dev surface and the sample seeder, whose fixtures hold identity
+/// seeds the server could not otherwise give a user chain: a hub founded or
+/// signed into by such an identity needs one (#3139). No production route
+/// calls it. `seed` is the 32-byte signing seed; `device_id` and `timestamp`
+/// are UTF-8. Writes the `ImportedIdentityInit` as JSON (camelCase) to `out`
+/// and returns the byte count; the PUK seed itself is not returned.
+#[no_mangle]
+pub extern "C" fn ffi_imported_identity_init(
+    seed: *const u8,
+    seed_len: usize,
+    device_id: *const u8,
+    device_id_len: usize,
+    timestamp: *const u8,
+    timestamp_len: usize,
+    out: *mut u8,
+    out_len: usize,
+) -> i32 {
+    clear_error();
+    check_null!(seed, device_id, timestamp, out);
+    if seed_len != 32 {
+        set_error("signing seed must be 32 bytes");
+        return -5;
+    }
+    let seed_slice = unsafe { std::slice::from_raw_parts(seed, seed_len) };
+    let seed_hex = zeroize::Zeroizing::new(hex::encode(seed_slice));
+    let (Ok(device_id), Ok(timestamp)) = (
+        std::str::from_utf8(unsafe { std::slice::from_raw_parts(device_id, device_id_len) }),
+        std::str::from_utf8(unsafe { std::slice::from_raw_parts(timestamp, timestamp_len) }),
+    ) else {
+        set_error("device id and timestamp must be valid UTF-8");
+        return -5;
+    };
+    let init = match crate::sigchain::imported_identity_init(&seed_hex, device_id, timestamp) {
+        Ok(i) => i,
+        Err(e) => return set_crypto_error(&e),
+    };
+    let json = match serde_json::to_vec(&init) {
+        Ok(j) => j,
+        Err(e) => return set_crypto_error(&crate::errors::CryptoError::JsonError(e)),
+    };
+    check_output_size!(out_len, json.len());
+    let out_slice = unsafe { std::slice::from_raw_parts_mut(out, json.len()) };
+    out_slice.copy_from_slice(&json);
+    json.len() as i32
+}
+
 // ── Hub authority chain (`crate::hub_chain`, #2963) ─────────────────────
 
 /// One stateless hub-chain operation, JSON in and JSON out:
@@ -1344,6 +1395,56 @@ mod tests {
         assert_eq!(ret, 0);
         // Extremely unlikely to be all zeros
         assert_ne!(buf, [0u8; 32]);
+    }
+
+    #[test]
+    fn test_imported_identity_init_builds_a_chain_the_verifier_accepts() {
+        let seed = [7u8; 32];
+        let (device, ts) = ("fixture-device", "2026-12-01T00:00:00.000Z");
+        let mut out = vec![0u8; 16384];
+        let n = ffi_imported_identity_init(
+            seed.as_ptr(),
+            seed.len(),
+            device.as_ptr(),
+            device.len(),
+            ts.as_ptr(),
+            ts.len(),
+            out.as_mut_ptr(),
+            out.len(),
+        );
+        assert!(n > 0, "ffi_imported_identity_init returned {n}");
+        let init: crate::sigchain::ImportedIdentityInit =
+            serde_json::from_slice(&out[..n as usize])
+                .expect("answer is ImportedIdentityInit JSON");
+        // The links the server stores, in upload order, are one chain the
+        // crate's verifier accepts, owned by the seed's own key.
+        let state =
+            crate::sigchain::verify_sigchain(&[init.genesis.clone(), init.puk_epoch.clone()])
+                .expect("the init chain verifies");
+        let key = crate::auth::signing_key_from_hex(&hex::encode(seed)).unwrap();
+        assert_eq!(
+            state.user_pubkey,
+            hex::encode(key.verifying_key().to_bytes())
+        );
+        assert_eq!(state.verified_count, 2);
+    }
+
+    #[test]
+    fn test_imported_identity_init_rejects_a_short_seed() {
+        let seed = [7u8; 16];
+        let (device, ts) = ("d", "2026-12-01T00:00:00.000Z");
+        let mut out = vec![0u8; 16384];
+        let n = ffi_imported_identity_init(
+            seed.as_ptr(),
+            seed.len(),
+            device.as_ptr(),
+            device.len(),
+            ts.as_ptr(),
+            ts.len(),
+            out.as_mut_ptr(),
+            out.len(),
+        );
+        assert_eq!(n, -5);
     }
 
     #[test]

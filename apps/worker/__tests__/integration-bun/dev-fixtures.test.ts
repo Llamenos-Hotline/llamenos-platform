@@ -1,0 +1,224 @@
+/**
+ * #3139 — the dev surface and the sample seeder found hubs with a signed
+ * genesis and sign their members in on the hub's chain.
+ *
+ * A fixture hub used to be built with no chain and its members written straight
+ * into `users.hub_roles`: a member no client that verifies the chain would
+ * recognise. Each case here reads the CHAIN (verified by the crate) and not the
+ * cache, because the cache agreeing with itself proves nothing:
+ *  - `DevFixtureService.foundHub` stores the founder's genesis as seq 1 and the
+ *    founder bundles' policy links, and gives a seed with no user chain its own;
+ *  - `setMemberBundles` grants and revokes through signed `role_grant` /
+ *    `role_revoke` links;
+ *  - `POST /test-create-hub`, the declarative `POST /test-seed` members and
+ *    `seedSampleDataset` all end with hubs whose chain lists their members;
+ *  - `POST /test-add-hub-member` is gone.
+ *
+ * MUST run under `bun test` (bun:ffi, bun-jsonb):
+ *   bun run test:worker:integration-bun -- dev-fixtures
+ * Requires DATABASE_URL with migrations applied (#2912).
+ */
+import { afterAll, describe, expect, it } from 'bun:test'
+import { eq, inArray } from 'drizzle-orm'
+import { Hono } from 'hono'
+import { ed25519 } from '@noble/curves/ed25519.js'
+import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
+import '../../db/pg-array-patch'
+import { createDatabase } from '../../db'
+import { hubs, sigchainLinks, users } from '../../db/schema'
+import { createServices } from '../../services'
+import { seedSampleDataset } from '../../services/sample-seeder'
+import { sampleIdentities } from '../../lib/sample-identities'
+import { SAMPLE_HUB } from '../../lib/sample-dataset'
+import dev from '../../routes/dev'
+import type { AppEnv } from '../../types'
+import { requireDatabaseUrl } from '../helpers/database-url'
+
+const db = createDatabase(requireDatabaseUrl())
+
+const SECRET = 'dev-fixtures-test-secret-0123456789abcdef'
+const ENV = {
+  ENVIRONMENT: 'development',
+  DEV_ROUTES_ENABLED: 'true',
+  DEV_RESET_SECRET: SECRET,
+  MESSAGING_HASH_KEY: 'ab'.repeat(32),
+  SERVER_KEK: 'ef'.repeat(32),
+}
+const services = createServices(db, {
+  hmacSecret: 'cd'.repeat(32),
+  serverKek: ENV.SERVER_KEK,
+  messagingHashKey: ENV.MESSAGING_HASH_KEY,
+  env: ENV,
+})
+
+const createdUsers: string[] = []
+const createdHubs: string[] = []
+
+afterAll(async () => {
+  if (createdHubs.length > 0) await db.delete(hubs).where(inArray(hubs.id, createdHubs))
+  if (createdUsers.length > 0) {
+    await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, createdUsers))
+    await db.delete(users).where(inArray(users.pubkey, createdUsers))
+  }
+})
+
+interface Identity { seedHex: string; pubkey: string }
+
+/** A registered user whose Ed25519 seed the fixture holds, and who has NO user chain yet. */
+async function makeIdentity(name: string): Promise<Identity> {
+  const seed = randomBytes(32)
+  const pubkey = bytesToHex(ed25519.getPublicKey(seed))
+  await db.insert(users).values({ pubkey, displayName: name })
+  createdUsers.push(pubkey)
+  return { seedHex: bytesToHex(seed), pubkey }
+}
+
+function hubRow(name: string) {
+  const id = crypto.randomUUID()
+  createdHubs.push(id)
+  return {
+    id,
+    name: `${name}-${id.slice(0, 8)}`,
+    slug: `${name}-${id.slice(0, 8)}`,
+    status: 'active' as const,
+    timezone: 'UTC',
+    createdBy: 'test',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+}
+
+/** The members the crate says the hub's chain lists, and the bundles each holds. */
+async function chainMembers(hubId: string): Promise<Map<string, string[]>> {
+  const state = await services.hubChain.state(hubId)
+  if (!state) throw new Error(`hub ${hubId} has no chain`)
+  return new Map(state.members.map(m => [m.user, [...m.bundles].sort()]))
+}
+
+async function cachedRoles(pubkey: string, hubId: string): Promise<string[]> {
+  const [row] = await db.select({ hubRoles: users.hubRoles }).from(users).where(eq(users.pubkey, pubkey))
+  const entry = (row?.hubRoles as Array<{ hubId: string; roleIds: string[] }> | null)?.find(h => h.hubId === hubId)
+  return [...(entry?.roleIds ?? [])].sort()
+}
+
+describe('DevFixtureService', () => {
+  it('gives a seed with no user chain its genesis and PUK epoch, once', async () => {
+    const who = await makeIdentity('fixture-chainless')
+    const head = await services.devFixtures.ensureUserChain(who.seedHex)
+    expect(head.seq).toBe(2)
+    const links = await db.select().from(sigchainLinks).where(eq(sigchainLinks.userPubkey, who.pubkey))
+    expect(links.map(l => l.linkType).sort()).toEqual(['genesis', 'puk_epoch'])
+    expect(await services.devFixtures.ensureUserChain(who.seedHex)).toEqual(head)
+  })
+
+  it('founds a hub with the founder\'s signed genesis and commits the founder bundle\'s policy', async () => {
+    const founder = await makeIdentity('fixture-founder')
+    const hub = hubRow('fixture-found')
+    await services.devFixtures.foundHub(hub, founder.seedHex)
+
+    const links = await services.hubChain.allLinks(db, hub.id)
+    expect(links[0].seq).toBe(1)
+    expect(links[0].body.type).toBe('genesis')
+    expect(links[0].signerUser).toBe(founder.pubkey)
+    expect(links.slice(1).every(l => l.body.type === 'policy')).toBe(true)
+    expect([...(await chainMembers(hub.id)).get(founder.pubkey) ?? []].length).toBeGreaterThan(0)
+    expect((await cachedRoles(founder.pubkey, hub.id)).length).toBeGreaterThan(0)
+  })
+
+  it('signs a member in with a role_grant and out with a role_revoke', async () => {
+    const founder = await makeIdentity('fixture-admin')
+    const member = await makeIdentity('fixture-member')
+    const hub = hubRow('fixture-member')
+    await services.devFixtures.foundHub(hub, founder.seedHex)
+
+    await services.devFixtures.setMemberBundles(hub.id, founder.seedHex, member.pubkey, ['role-volunteer'])
+    expect((await chainMembers(hub.id)).get(member.pubkey)).toEqual(['role-volunteer'])
+    expect(await cachedRoles(member.pubkey, hub.id)).toEqual(['role-volunteer'])
+
+    await services.devFixtures.setMemberBundles(hub.id, founder.seedHex, member.pubkey, ['role-reporter'])
+    expect((await chainMembers(hub.id)).get(member.pubkey)).toEqual(['role-reporter'])
+
+    await services.devFixtures.setMemberBundles(hub.id, founder.seedHex, member.pubkey, [])
+    expect((await chainMembers(hub.id)).has(member.pubkey)).toBe(false)
+    expect(await cachedRoles(member.pubkey, hub.id)).toEqual([])
+  })
+
+  it('refuses a bundle the hub may not grant, signing nothing', async () => {
+    const founder = await makeIdentity('fixture-refuse')
+    const member = await makeIdentity('fixture-refused')
+    const hub = hubRow('fixture-refuse')
+    await services.devFixtures.foundHub(hub, founder.seedHex)
+    const before = (await services.hubChain.allLinks(db, hub.id)).length
+    // role-super-admin carries instance-level authority: no hub chain may name it.
+    await expect(services.devFixtures.setMemberBundles(hub.id, founder.seedHex, member.pubkey, ['role-super-admin'])).rejects.toThrow()
+    expect((await services.hubChain.allLinks(db, hub.id)).length).toBe(before)
+  })
+})
+
+function devApp() {
+  const app = new Hono<AppEnv>()
+  app.use('*', async (c, next) => { c.set('services', services); await next() })
+  app.route('/', dev)
+  return app
+}
+
+const headers = { 'content-type': 'application/json', 'X-Test-Secret': SECRET }
+
+describe('the dev surface', () => {
+  it('POST /test-create-hub founds the hub with its admin\'s signed genesis', async () => {
+    const admin = await makeIdentity('fixture-route-admin')
+    const res = await devApp().request('/test-create-hub', {
+      method: 'POST', headers, body: JSON.stringify({ name: `route-${Date.now()}`, adminSeed: admin.seedHex }),
+    }, ENV)
+    expect(res.status).toBe(200)
+    const { id } = await res.json() as { id: string }
+    createdHubs.push(id)
+    const links = await services.hubChain.allLinks(db, id)
+    expect(links[0].body.type).toBe('genesis')
+    expect((await chainMembers(id)).has(admin.pubkey)).toBe(true)
+  })
+
+  it('POST /test-create-hub refuses a body with no admin seed: a pubkey cannot sign a genesis', async () => {
+    const res = await devApp().request('/test-create-hub', {
+      method: 'POST', headers, body: JSON.stringify({ name: `route-${Date.now()}`, adminPubkey: 'ab'.repeat(32) }),
+    }, ENV)
+    expect(res.status).toBe(400)
+  })
+
+  it('POST /test-seed signs its members into the hub\'s chain', async () => {
+    const admin = await makeIdentity('fixture-seed-admin')
+    const member = await makeIdentity('fixture-seed-member')
+    const hub = hubRow('fixture-seed')
+    await services.devFixtures.foundHub(hub, admin.seedHex)
+    const res = await devApp().request('/test-seed', {
+      method: 'POST', headers,
+      body: JSON.stringify({ hubId: hub.id, adminSeed: admin.seedHex, members: [{ pubkey: member.pubkey, roleIds: ['role-volunteer'] }] }),
+    }, ENV)
+    expect(res.status).toBe(200)
+    expect((await res.json() as { ok: boolean }).ok).toBe(true)
+    expect((await chainMembers(hub.id)).get(member.pubkey)).toEqual(['role-volunteer'])
+  })
+
+  it('has no unsigned way to add a hub member: POST /test-add-hub-member is gone', async () => {
+    const res = await devApp().request('/test-add-hub-member', {
+      method: 'POST', headers, body: JSON.stringify({ pubkey: 'ab'.repeat(32), hubId: crypto.randomUUID() }),
+    }, ENV)
+    expect(res.status).toBe(404)
+  })
+})
+
+describe('seedSampleDataset', () => {
+  it('founds the sample hub on a chain that lists every sample account with its bundles', async () => {
+    await services.identity.ensureSampleAccounts(sampleIdentities(ENV))
+    await seedSampleDataset(services, { ...ENV, ENVIRONMENT: 'development' })
+    const members = await chainMembers(SAMPLE_HUB.id)
+    const accounts = sampleIdentities(ENV)
+    for (const account of accounts) {
+      expect(members.has(account.pubkey)).toBe(true)
+      expect((await cachedRoles(account.pubkey, SAMPLE_HUB.id)).length).toBeGreaterThan(0)
+    }
+    const links = await services.hubChain.allLinks(db, SAMPLE_HUB.id)
+    expect(links[0].body.type).toBe('genesis')
+    await services.hubs.purgeHub(SAMPLE_HUB.id, services.callRecordings)
+  })
+})

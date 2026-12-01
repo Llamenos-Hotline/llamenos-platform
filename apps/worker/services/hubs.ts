@@ -9,7 +9,6 @@ import type { Database } from '../db'
 import type { HubChainLink } from '@protocol/schemas/hub-chain'
 import { hubIdSchema } from '@protocol/schemas/hubs'
 import { HubChainService, lockHubRolesCache } from './hub-chain'
-import { devFixtureSetHubRolesInTx } from '../lib/dev-hub-roles'
 import {
   hubs as hubsTable,
   hubSettings as hubSettingsTable,
@@ -56,6 +55,7 @@ import {
   hubGrantableRoleIds,
   loadRoleCatalog,
   lockHubAdminSets,
+  replaceHubRole,
   rolesConferHubAdmin,
   type HubRoleAssignment,
 } from '../lib/hub-admin'
@@ -141,8 +141,9 @@ export class HubService {
        * The founder's signed new-hub genesis (#2963, wire spec §5.6). When
        * given, it is the hub chain's first link, stored in this transaction
        * after the crate validates it, and the founder's roles ARE its bundles.
-       * Every client-facing create path requires one; only the dev seeding
-       * route and service-level test fixtures create a hub without a chain.
+       * Every client-facing create path requires one, and so do the dev
+       * surface and the sample seeder (#3139, services/dev-fixtures.ts); only
+       * service-level test fixtures create a hub without a chain.
        */
       genesis?: HubChainLink
     },
@@ -170,7 +171,7 @@ export class HubService {
       await lockHubAdminSets(tx, [hub.id])
       await lockHubRolesCache(tx, [founder.pubkey])
       const [founderRow] = await tx
-        .select({ active: users.active, status: users.status })
+        .select({ active: users.active, status: users.status, hubRoles: users.hubRoles })
         .from(users)
         .where(eq(users.pubkey, founder.pubkey))
         .for('update')
@@ -228,10 +229,16 @@ export class HubService {
           throw new ServiceError(400, 'The genesis must make its founder an admin of the hub', 'chain_genesis')
         }
       } else {
-        // A hub with no chain (the dev seeding route, service-level test
-        // fixtures) has nothing to derive from: the fixture writer is the
-        // allowlisted way to give its founder roles.
-        await devFixtureSetHubRolesInTx(tx, { pubkey: founder.pubkey, hubId: hub.id, roleIds: [...founderRoleIds] })
+        // A hub with no chain has nothing to derive from. No route reaches this
+        // branch — every client-facing path, the dev surface and the sample
+        // seeder found their hub with a genesis (#3139) — only service-level
+        // test fixtures do, over pseudo-pubkeys with no key to sign with. This
+        // is the one grant of hub_roles outside the chain's derivation, pinned
+        // by its exact text in unit/hub-roles-writers.test.ts (#3185).
+        await tx
+          .update(users)
+          .set({ hubRoles: replaceHubRole((founderRow.hubRoles as HubRoleAssignment[] | null) ?? [], hub.id, founderRoleIds), updatedAt: now })
+          .where(eq(users.pubkey, founder.pubkey))
       }
     })
 
