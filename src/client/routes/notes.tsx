@@ -26,13 +26,15 @@ import { RecordingPlayer } from '@/components/recording-player'
 import { ConversationThread } from '@/components/ConversationThread'
 import { CustomFieldBadges } from '@/components/notes/custom-field-badges'
 import { Textarea } from '@/components/ui/textarea'
+import { CRYPTO_FORMAT_V1 } from '@protocol/crypto-format'
 
 type NotesSearch = { page: number; callId: string; search: string }
 
 /** A note reply, shaped for the shared message thread: the note is the thread's "conversation". */
 function replyAsThreadMessage(reply: NoteReply): ConversationMessage {
   const { noteId, ...message } = reply
-  return { ...message, conversationId: noteId }
+  // A note reply is a format-1 note (until #1597), opened through its envelopes.
+  return { ...message, conversationId: noteId, cryptoFormat: CRYPTO_FORMAT_V1, headers: [] }
 }
 
 export const Route = createFileRoute('/notes')({

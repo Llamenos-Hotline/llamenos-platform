@@ -98,6 +98,42 @@ export const MEMBERS_GROUP = { kind: 'purpose', subject: 'members' } as const
 /** The `admins` group: the `admin` reader purpose. */
 export const ADMINS_GROUP = { kind: 'purpose', subject: 'admin' } as const
 
+/** The type and definition version a thread's `message` documents are sealed under (the content AAD binds both). */
+export const MESSAGE_DOC_TYPE = 'message'
+export const MESSAGE_SCHEMA_VERSION = 1
+
+/** The `message` document `messageId` of a thread in `hub`. */
+export function messageDocRef(hub: string, messageId: string): DocRef {
+  return { hub, typeRef: MESSAGE_DOC_TYPE, doc: messageId, schemaVersion: MESSAGE_SCHEMA_VERSION }
+}
+
+/**
+ * The responders of a channel (#2961 decision 1): the holders of
+ * `conversations:claim-<channel>` in the hub, as a `perm:` purpose group.
+ */
+export function respondersGroup(channel: string): { kind: 'purpose'; subject: string } {
+  return { kind: 'purpose', subject: `perm:conversations:claim-${channel}` }
+}
+
+/** The channels a conversation thread runs on: each has its own responders group. */
+export const THREAD_CHANNELS = ['sms', 'whatsapp', 'signal', 'rcs', 'web'] as const
+
+/** Every responders group a hub keeps, one per channel; an admin's app creates them with the reader purposes. */
+export const RESPONDER_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: string }> = THREAD_CHANNELS.map(respondersGroup)
+
+/**
+ * Who a conversation's thread key is sealed to (wire §2.7): the channel's
+ * responders and `admins` while it waits — responders may read before claim —
+ * and the assignee's own user group and `admins` once it is claimed or
+ * transferred. The server refuses a generation sealed to any other set, and
+ * every client checks the set it is asked to seal to against this rule.
+ */
+export function threadReadersFor(channel: string, assignedTo: string | null | undefined): Array<{ kind: 'purpose' | 'user'; subject: string }> {
+  return assignedTo
+    ? [{ kind: 'user', subject: assignedTo }, ADMINS_GROUP]
+    : [respondersGroup(channel), ADMINS_GROUP]
+}
+
 /** The document type of a notes export (#2961 decision 2): a personal artifact. */
 export const NOTES_EXPORT_TYPE = 'notes-export'
 

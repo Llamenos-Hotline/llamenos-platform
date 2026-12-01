@@ -1,36 +1,31 @@
 /**
- * The messaging paths must never seal a message to an Ed25519 *identity* key.
+ * A format-1 `message-key` envelope must never be sealed to an Ed25519
+ * *identity* key (#1283).
  *
  * DHKEM(X25519) accepts any 32 bytes as a recipient public key, so sealing to an
  * Ed25519 signing key produces a well-formed envelope that no secret key on
  * earth can open — silently. `apps/worker/lib/hpke-recipient.ts` exists to make
- * that a compile error; it stopped #1283 at the admin key but both messaging
- * sites still pushed a user's Ed25519 identity pubkey into the same list:
+ * that a compile error for every caller of `encryptMessageForStorage` that
+ * remains (voicemail and transcription notes, until #1597; reports).
  *
- *   - `services/conversations.ts` handleIncoming — `readerPubkeys.push(conv.assignedTo)`
- *   - `routes/conversations.ts` POST /:id/messages — `readerPubkeys.push(pubkey)`
+ * Conversation messages are no longer sealed to device keys at all: they are
+ * sealed to the thread's key generation or reader groups, public keys the hub
+ * chain signs (#2961, wire §2.7). That their readers open them — and that an
+ * inbound message no group could open is refused before anything is written
+ * (#1034) — is pinned against the real crate in
+ * `integration-bun/conversation-thread-keys.test.ts`.
  *
- * `conversations.assignedTo` and `c.get('pubkey')` are both Ed25519 identity
- * keys (the ones that sign auth tokens). The key that *can* receive an envelope
- * is `devices.x25519_pubkey`, which clients now populate on unlock, and
- * `apps/worker/lib/device-recipients.ts` is the only path from a user id to it.
- * Where a user has no such device the honest behaviour is still to omit the
- * envelope, not to write one that claims a reader who can never read.
- *
- * These tests use the real @noble crypto (see the FFI mock), so the
+ * This test uses the real @noble crypto (see the FFI mock), so the
  * unopenability below is demonstrated, not asserted by comment.
  */
 import { describe, it, expect } from 'vitest'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { hkdf } from '@noble/hashes/hkdf.js'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { ConversationsService, InboundUnreadableError } from '@worker/services/conversations'
 import { encryptMessageForStorage } from '@worker/lib/crypto'
 import { contentOpen, shapeOpen } from '@llamenos/crypto/ffi'
 import { bytesToHex, hexToBytes, utf8ToBytes, bytesToUtf8 } from '@shared/encoding'
 import { LABEL_DEVICE_ENCRYPTION_SEED } from '@shared/crypto-labels'
-import { hpkeRecipientPubkey } from '@worker/lib/hpke-recipient'
-import { createMockDb } from './mock-db'
 
 /** A volunteer's two keys, derived the way a real device derives them. */
 function volunteerKeys(seedHex: string) {
@@ -46,7 +41,6 @@ function volunteerKeys(seedHex: string) {
 }
 
 const VOL = volunteerKeys('11'.repeat(32))
-const ADMIN_X25519 = hpkeRecipientPubkey('ab'.repeat(32))!
 
 // Stored-record format (#1393): the label is HPKE info, and there is no AAD.
 
@@ -66,153 +60,5 @@ describe('Ed25519 identity keys are not HPKE recipients', () => {
     // so the failure above is the key type, not the harness.
     const good = encryptMessageForStorage('secret', [VOL.encryptionPubkey])
     expect(openWith(VOL.encryptionSecret, good.encryptedContent, good.readerEnvelopes[0])).toBe('secret')
-  })
-
-  it('handleIncoming does not seal an inbound message to the assignee Ed25519 identity key', async () => {
-    const { db } = createMockDb(['conversations', 'messages', 'files', 'contactIdentifiers'])
-
-    // Capture what actually reaches `insert(...).values(...)`.
-    const insertedValues: Array<Record<string, unknown>> = []
-    const realInsert = db.insert as unknown as (...a: unknown[]) => { values: (v: unknown) => unknown }
-    ;(db as unknown as { insert: unknown }).insert = (...args: unknown[]) => {
-      const chain = realInsert(...args)
-      const realValues = chain.values.bind(chain)
-      return {
-        ...chain,
-        values: (v: unknown) => {
-          insertedValues.push(v as Record<string, unknown>)
-          return realValues(v)
-        },
-      }
-    }
-
-    const service = new ConversationsService(db as any, 'hmac-secret', 'admin-pubkey')
-
-    // An existing, already-claimed conversation: assignedTo holds the Ed25519
-    // identity pubkey that `POST /conversations/:id/claim` stores.
-    const conv = {
-      id: 'conv-1', hubId: 'hub-1', channelType: 'sms',
-      contactIdentifierHash: 'hash1',
-      assignedTo: VOL.identityPubkey, status: 'active',
-      metadata: null, messageCount: 1,
-      lastMessageAt: new Date(), createdAt: new Date(), updatedAt: new Date(),
-    }
-    // handleIncoming's conversation lookup, the assignee's device lookup, then
-    // addMessage's getById.
-    db.$setSelectResults([[conv], [{ x25519Pubkey: VOL.encryptionPubkey }], [conv]])
-    db.$setInsertResult([{ id: 'msg-1', conversationId: 'conv-1' }])
-
-    await service.handleIncoming({
-      channelType: 'sms',
-      externalId: 'SM-1',
-      senderIdentifier: '+15551110000',
-      body: 'inbound body',
-      timestamp: new Date().toISOString(),
-    }, 'hash1', [ADMIN_X25519], 'hub-1')
-
-    const msg = insertedValues.find(v => v.direction === 'inbound')
-    expect(msg).toBeDefined()
-    const envelopes = msg!.readerEnvelopes as Array<{ pubkey: string; enc: string; ct: string }>
-    const recipients = envelopes.map(e => e.pubkey)
-
-    // The admin, who does hold an X25519 secret, must still be a reader.
-    expect(recipients).toContain(ADMIN_X25519)
-    // The assignee's Ed25519 identity key must not be, because the resulting
-    // envelope is unopenable by them or anyone.
-    expect(recipients).not.toContain(VOL.identityPubkey)
-    // Their registered X25519 device key must be, and the envelope must really
-    // open with the matching secret — the whole point of resolving it.
-    expect(recipients).toContain(VOL.encryptionPubkey)
-    const mine = envelopes.find(e => e.pubkey === VOL.encryptionPubkey)!
-    expect(openWith(VOL.encryptionSecret, msg!.encryptedContent as string, mine)).toBe('inbound body')
-  })
-
-  it('omits the assignee envelope entirely when they have registered no device', async () => {
-    const { db } = createMockDb(['conversations', 'messages', 'files', 'contactIdentifiers'])
-
-    const insertedValues: Array<Record<string, unknown>> = []
-    const realInsert = db.insert as unknown as (...a: unknown[]) => { values: (v: unknown) => unknown }
-    ;(db as unknown as { insert: unknown }).insert = (...args: unknown[]) => {
-      const chain = realInsert(...args)
-      const realValues = chain.values.bind(chain)
-      return {
-        ...chain,
-        values: (v: unknown) => {
-          insertedValues.push(v as Record<string, unknown>)
-          return realValues(v)
-        },
-      }
-    }
-
-    const service = new ConversationsService(db as any, 'hmac-secret', 'admin-pubkey')
-    const conv = {
-      id: 'conv-2', hubId: 'hub-1', channelType: 'sms',
-      contactIdentifierHash: 'hash2',
-      assignedTo: VOL.identityPubkey, status: 'active',
-      metadata: null, messageCount: 1,
-      lastMessageAt: new Date(), createdAt: new Date(), updatedAt: new Date(),
-    }
-    // No device row for the assignee: the lookup returns nothing.
-    db.$setSelectResults([[conv], [], [conv]])
-    db.$setInsertResult([{ id: 'msg-2', conversationId: 'conv-2' }])
-
-    await service.handleIncoming({
-      channelType: 'sms',
-      externalId: 'SM-2',
-      senderIdentifier: '+15551110000',
-      body: 'inbound body',
-      timestamp: new Date().toISOString(),
-    }, 'hash2', [ADMIN_X25519], 'hub-1')
-
-    const msg = insertedValues.find(v => v.direction === 'inbound')
-    const recipients = (msg!.readerEnvelopes as Array<{ pubkey: string }>).map(e => e.pubkey)
-    // One reader, and it is the admin. No substituted key, and no envelope
-    // claiming a reader who cannot read — the message is still stored.
-    expect(recipients).toEqual([ADMIN_X25519])
-  })
-
-  it('refuses an inbound message no hub admin can read, before writing anything (#1034)', async () => {
-    const { db } = createMockDb(['conversations', 'messages', 'files', 'contactIdentifiers'])
-
-    const insertedValues: Array<Record<string, unknown>> = []
-    const realInsert = db.insert as unknown as (...a: unknown[]) => { values: (v: unknown) => unknown }
-    ;(db as unknown as { insert: unknown }).insert = (...args: unknown[]) => {
-      const chain = realInsert(...args)
-      const realValues = chain.values.bind(chain)
-      return {
-        ...chain,
-        values: (v: unknown) => {
-          insertedValues.push(v as Record<string, unknown>)
-          return realValues(v)
-        },
-      }
-    }
-
-    const service = new ConversationsService(db as any, 'hmac-secret', 'admin-pubkey')
-    const conv = {
-      id: 'conv-3', hubId: 'hub-1', channelType: 'sms',
-      contactIdentifierHash: 'hash3',
-      assignedTo: null, status: 'waiting',
-      metadata: null, messageCount: 0,
-      lastMessageAt: new Date(), createdAt: new Date(), updatedAt: new Date(),
-    }
-    db.$setSelectResults([[], [conv]])
-    db.$setInsertResult([{ id: 'msg-3', conversationId: 'conv-3' }])
-
-    // The previous contract was "loud but stored": an empty content, no
-    // envelope, and a 200 — the text was gone while the provider believed it
-    // delivered. The hub's admin reader set being empty is now a refusal the
-    // webhook answers with a 503 and a released replay slot, so the message
-    // survives at the provider and a redelivery is processed.
-    await expect(service.handleIncoming({
-      channelType: 'sms',
-      externalId: 'SM-3',
-      senderIdentifier: '+15551110000',
-      body: 'crisis inbound body',
-      timestamp: new Date().toISOString(),
-    }, 'hash3', [], 'hub-1')).rejects.toBeInstanceOf(InboundUnreadableError)
-
-    // Nothing written: no conversation stub, no contact identifier, no empty row.
-    expect(insertedValues).toEqual([])
   })
 })

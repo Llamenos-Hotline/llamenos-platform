@@ -16,7 +16,6 @@ import { CallsProvider, useCalls } from '@/lib/calls-context'
 import { useShiftHeartbeat } from '@/lib/shift-heartbeat'
 import { useVoiceRegistrationSync } from '@/lib/voice'
 import { IncomingCallAnnouncer } from '@/components/call/incoming-call-announcer'
-import { useAssigneeRewrap } from '@/lib/assignee-rewrap'
 import { CommandPalette, triggerCommandPalette } from '@/components/command-palette'
 import { KeyboardShortcutsDialog } from '@/components/keyboard-shortcuts-dialog'
 import { NoteSheet } from '@/components/note-sheet'
@@ -315,7 +314,6 @@ function AuthenticatedLayout() {
   // Admin clients re-wrap pre-claim messages for a conversation's new assignee
   // (#2046). Lives here, not on the conversations page: an assignment must be
   // served whatever screen the admin is on.
-  useAssigneeRewrap()
   useKeyboardShortcuts()
 
   // Close sidebar on navigation
