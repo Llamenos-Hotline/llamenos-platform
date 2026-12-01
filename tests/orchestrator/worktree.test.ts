@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { execSync } from 'node:child_process'
+import { execSync, spawn, type ChildProcess } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,6 +30,7 @@ import {
   classifyWorktreeChanges, parsePorcelainPaths, findWedgedWorktrees, resolveWedgeForDispatch,
   salvageInventory, salvagedFleetBranch, describeRunFailure, SALVAGE_PUSH_TIMEOUT_MS,
   retireObsoleteSalvage, isSalvageBranchObsolete, salvageItemId,
+  isWorkerProcess, checkLiveWorker, teardownRefusal, listProcesses, salvageCommitMessage, SALVAGE_TRUST_TRAILER,
 } from '../../orchestrator/src/worktree.js'
 import { HUMAN_ACT_HEADER } from '../../orchestrator/src/hold-labels.js'
 
@@ -760,5 +761,186 @@ describe('settle', () => {
     await settle({ name: 'fleet-ios-1', itemId: '1', outcome: 'SUCCESS', humanAct: 'review PR 9 from scratch' }, log)
     const ghCalls = mockExecFile.mock.calls.filter((c) => c[0] === 'gh').map((c) => c[1] as string[])
     expect(ghCalls.some((a) => a.includes('--add-label') && a.includes('needs-human'))).toBe(true)
+  })
+})
+
+// #3250: fleet salvage deleted a RUNNING worker's worktree and published a
+// snapshot of its mutation run as `salvage/fleet/backend/3229-…`. The worker had
+// written a terminal status mid-run; the tick read that as "done" and settle()
+// tore the tree down under it. A live worker's worktree must be unsalvageable.
+describe('a running worker is never torn down (#3250)', () => {
+  const ps = (pid: number, ...args: string[]) => ({ pid, args })
+  const liveList = (name: string) => () => [
+    ps(10, 'bash', '/tmp/launch-x.sh'),
+    ps(11, 'setsid', 'timeout', '3600s', 'claude', '--print', '--model', 'opus', '--name', name),
+    ps(12, 'claude', '--print', '--model', 'opus', '--name', name),
+  ]
+
+  describe('isWorkerProcess', () => {
+    it('matches --name / --title in both spellings, by exact value', () => {
+      expect(isWorkerProcess(['claude', '--print', '--name', 'fleet-backend-3229'], 'fleet-backend-3229')).toBe(true)
+      expect(isWorkerProcess(['copilot', '--name=fleet-backend-3229'], 'fleet-backend-3229')).toBe(true)
+      expect(isWorkerProcess(['opencode', 'run', '--title', 'fleet-backend-3229'], 'fleet-backend-3229')).toBe(true)
+      expect(isWorkerProcess(['opencode', 'run', '--title=fleet-backend-3229'], 'fleet-backend-3229')).toBe(true)
+    })
+
+    it('never matches a different worker whose name merely shares a prefix', () => {
+      expect(isWorkerProcess(['claude', '--name', 'fleet-backend-32290'], 'fleet-backend-3229')).toBe(false)
+      expect(isWorkerProcess(['claude', '--name', 'fleet-backend-322'], 'fleet-backend-3229')).toBe(false)
+    })
+
+    it('does not match a process that only mentions the name in some other argument', () => {
+      expect(isWorkerProcess(['tail', '-f', '/tmp/fleet-backend-3229.log'], 'fleet-backend-3229')).toBe(false)
+      expect(isWorkerProcess(['claude', '--print', 'fleet-backend-3229'], 'fleet-backend-3229')).toBe(false)
+    })
+  })
+
+  describe('checkLiveWorker', () => {
+    it('reports every pid of the worker, wrapper included', () => {
+      expect(checkLiveWorker('fleet-backend-3229', { list: liveList('fleet-backend-3229'), selfPid: 1 }))
+        .toEqual({ state: 'live', pids: [11, 12] })
+    })
+
+    it('reports none when no process carries the name', () => {
+      expect(checkLiveWorker('fleet-backend-3229', { list: liveList('fleet-ios-1'), selfPid: 1 })).toEqual({ state: 'none' })
+    })
+
+    it('never counts the orchestrator itself', () => {
+      expect(checkLiveWorker('fleet-backend-3229', { list: liveList('fleet-backend-3229'), selfPid: 11 }))
+        .toEqual({ state: 'live', pids: [12] })
+    })
+
+    it('says UNKNOWN — never none — when the process table cannot be read', () => {
+      const r = checkLiveWorker('fleet-backend-3229', { list: () => { throw new Error('EACCES: /proc') } })
+      expect(r.state).toBe('unknown')
+      expect(teardownRefusal('fleet-backend-3229', { list: () => { throw new Error('EACCES: /proc') } })).toMatch(/cannot tell/)
+    })
+  })
+
+  describe('against the real process table', () => {
+    let child: ChildProcess | undefined
+    afterEach(() => { child?.kill('SIGKILL'); child = undefined })
+
+    function spawnWorker(name: string): ChildProcess {
+      // Same argv shape the launcher gives a worker: the name follows `--name`.
+      child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)', '--', '--print', '--name', name], { stdio: 'ignore' })
+      return child
+    }
+
+    it('finds a live process by its --name, and stops finding it once it has exited', async () => {
+      const name = `fleet-test-${process.pid}-${Date.now()}`
+      const c = spawnWorker(name)
+      expect(c.pid).toBeDefined()
+      expect(listProcesses().some((p) => p.pid === c.pid)).toBe(true)
+      expect(checkLiveWorker(name)).toEqual({ state: 'live', pids: [c.pid] })
+
+      const exited = new Promise((r) => c.once('exit', r))
+      c.kill('SIGKILL')
+      await exited
+      expect(checkLiveWorker(name)).toEqual({ state: 'none' })
+    })
+
+    it('resolveWedgeForDispatch refuses to clear a wedge whose worker is running', async () => {
+      const f = makeFixture()
+      execSync(`git checkout -q -b salvage/${f.branch}-1790000000000`, { cwd: f.worktree })
+      stageIgnoredArtifact(f.worktree)
+      execSync('git commit -q -m salvage', { cwd: f.worktree })
+      spawnWorker(f.branch)
+
+      const r = await resolveWedgeForDispatch(f.mainRepo, f.branch)
+      expect(r.kind).toBe('blocked')
+      expect(r.kind === 'blocked' && r.reason).toMatch(/still running/)
+      expect(existsSync(f.worktree)).toBe(true)
+    })
+  })
+
+  describe('settle', () => {
+    it('leaves a running worker\'s dirty worktree exactly as it was: no salvage branch, no delete, no session stop, no kill', async () => {
+      const f = makeFixture()
+      // The mutation run: a guard removed on purpose, uncommitted.
+      writeFileSync(join(f.worktree, 'file.txt'), 'hello\n// guard removed on purpose\n')
+      const log = vi.fn()
+
+      await settle(
+        { name: 'fleet-backend-3229', itemId: '3229', outcome: 'UNVERIFIED' as never, worktree: f.worktree, branch: f.branch },
+        log,
+        { liveWorker: { list: liveList('fleet-backend-3229'), selfPid: 1 } },
+      )
+
+      expect(existsSync(f.worktree)).toBe(true)
+      expect(execSync('git status --porcelain', { cwd: f.worktree }).toString()).toContain('file.txt')
+      expect(execSync('git rev-parse --abbrev-ref HEAD', { cwd: f.worktree }).toString().trim()).toBe(f.branch)
+      expect(execSync('git branch --list "salvage/*"', { cwd: f.mainRepo }).toString().trim()).toBe('')
+      expect(execSync('git ls-remote --heads origin "salvage/*"', { cwd: f.mainRepo }).toString().trim()).toBe('')
+      expect(mockExecFile).not.toHaveBeenCalled() // no tmux kill-session, no pkill, no gh
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/NOT tearing down.*still running \(pid 11, 12\)/))
+    })
+
+    it('leaves the worktree alone when it cannot tell whether the worker is running', async () => {
+      const f = makeFixture()
+      writeFileSync(join(f.worktree, 'file.txt'), 'edited\n')
+      const log = vi.fn()
+
+      await settle(
+        { name: 'fleet-backend-3229', itemId: '3229', outcome: 'FAILED', worktree: f.worktree, branch: f.branch },
+        log,
+        { liveWorker: { list: () => { throw new Error('EACCES') }, selfPid: 1 } },
+      )
+
+      expect(existsSync(f.worktree)).toBe(true)
+      expect(execSync('git branch --list "salvage/*"', { cwd: f.mainRepo }).toString().trim()).toBe('')
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('cannot tell whether a worker'))
+    })
+
+    it('still states the human act for the outcome while it leaves the worktree alone', async () => {
+      const f = makeFixture()
+      await settle(
+        { name: 'fleet-backend-3229', itemId: '3229', outcome: 'SUCCESS', worktree: f.worktree, branch: f.branch, humanAct: 'review PR 3248' },
+        () => {},
+        { liveWorker: { list: liveList('fleet-backend-3229'), selfPid: 1 } },
+      )
+      expect(existsSync(f.worktree)).toBe(true)
+      const ghCalls = mockExecFile.mock.calls.filter((c) => c[0] === 'gh').map((c) => c[1] as string[])
+      expect(ghCalls.some((a) => a.includes('--add-label') && a.includes('needs-human'))).toBe(true)
+      expect(mockExecFile.mock.calls.some((c) => c[0] === 'tmux' || c[0] === 'pkill')).toBe(false)
+    })
+
+    // The other half of the contract: the guard must not make salvage do LESS
+    // when a worker really has died. Same dirty worktree, no process.
+    it('still salvages and destroys when the worker has really died (guard does not weaken salvage)', async () => {
+      const f = makeFixture()
+      writeFileSync(join(f.worktree, 'uncommitted.txt'), 'real work from a worker killed at rc=124\n')
+      const log = vi.fn()
+
+      await settle(
+        { name: 'fleet-backend-3229', itemId: '3229', outcome: 'TIMEOUT', worktree: f.worktree, branch: f.branch },
+        log,
+        { liveWorker: { list: liveList('fleet-ios-1'), selfPid: 1 } },
+      )
+
+      expect(existsSync(f.worktree)).toBe(false)
+      expect(execSync('git ls-remote --heads origin "salvage/*"', { cwd: f.mainRepo }).toString()).toContain('salvage/work-1-')
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('salvaged uncommitted work'))
+    })
+  })
+
+  describe('a salvage branch says what it cannot know', () => {
+    it('salvageCommitMessage carries an UNVERIFIED trust trailer and the cause', () => {
+      const msg = salvageCommitMessage('fleet/backend/3229', 'because')
+      expect(msg.split('\n')[0]).toBe('salvage: uncommitted work from fleet/backend/3229')
+      expect(msg).toContain(SALVAGE_TRUST_TRAILER)
+      expect(msg).toContain('mutation run')
+      expect(msg).toContain('Salvage-Cause: because')
+    })
+
+    it('the commit on a real salvage branch carries it', async () => {
+      const f = makeFixture()
+      writeFileSync(join(f.worktree, 'uncommitted.txt'), 'x\n')
+      const r = await salvageUncommittedWork(f.worktree, f.branch)
+      expect(r.salvaged).toBe(true)
+      const body = execSync(`git log -1 --format=%B ${r.branch}`, { cwd: f.worktree }).toString()
+      expect(body).toContain('Salvage-Trust: UNVERIFIED')
+      expect(body).toContain('Salvage-Cause:')
+    })
   })
 })

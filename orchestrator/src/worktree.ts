@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { isAbsolute, resolve as resolvePath } from 'node:path'
+import { readdirSync, readFileSync } from 'node:fs'
+import { isAbsolute, join, resolve as resolvePath } from 'node:path'
 import { promisify } from 'node:util'
 import { gh } from './gh.js'
 import type { Outcome } from './ledger.js'
@@ -89,6 +90,109 @@ export async function stopSession(name: string): Promise<void> {
  */
 export async function killWorktreeProcesses(worktree: string): Promise<string[]> {
   return reapWorktree(worktree)
+}
+
+/** One running process, as `listProcesses` reports it. */
+export interface ProcessInfo {
+  pid: number
+  args: string[]
+}
+
+/**
+ * Every running process and its argv, read from `/proc` (the fleet host is
+ * Linux). Throws when `/proc` cannot be read — the caller must treat that as
+ * "cannot tell", never as "nothing is running".
+ */
+export function listProcesses(procRoot = '/proc'): ProcessInfo[] {
+  const out: ProcessInfo[] = []
+  for (const entry of readdirSync(procRoot)) {
+    if (!/^\d+$/.test(entry)) continue
+    let raw: string
+    try {
+      raw = readFileSync(join(procRoot, entry, 'cmdline'), 'utf8')
+    } catch {
+      continue // exited between readdir and read — it is not running
+    }
+    if (raw.length === 0) continue // kernel thread / zombie: no argv
+    out.push({ pid: Number(entry), args: raw.split('\0').filter((a) => a.length > 0) })
+  }
+  return out
+}
+
+/**
+ * Whether `args` is a worker launched under the session name `name`. The
+ * launcher (`dispatch-one.sh`) starts every worker as
+ * `setsid timeout <n>s <runtime> … --name <name>` (claude, copilot, glm) or
+ * `… --title <name>` (opencode), so the NAME is on the argv of the worker and
+ * of its `timeout` wrapper — the one handle that survives the things that make
+ * a worker's liveness otherwise invisible: the worker's argv never names its
+ * worktree (so `pkill -f <worktree>` misses it), and `setsid` puts it in its
+ * own process group (so `tmux kill-session` does not reach it either).
+ */
+export function isWorkerProcess(args: string[], name: string): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if ((a === '--name' || a === '--title') && args[i + 1] === name) return true
+    if (a === `--name=${name}` || a === `--title=${name}`) return true
+  }
+  return false
+}
+
+export type LiveWorkerCheck =
+  | { state: 'none' }
+  | { state: 'live'; pids: number[] }
+  | { state: 'unknown'; reason: string }
+
+/**
+ * Is a worker for `name` still running? Three answers, because the third
+ * matters: when the process table cannot be read the fleet does NOT know, and
+ * "I do not know" must never be spelled "no".
+ *
+ * #3250: this is what stands between the fleet's cleanup and a running
+ * worker's worktree. A worker had written a terminal status mid-run (while it
+ * was still mutation-testing, i.e. holding deliberately broken code in the
+ * tree); the tick took the status as "the worker is done", and `settle()`
+ * salvaged the live worktree as a `salvage/*` branch and deleted it.
+ */
+export function checkLiveWorker(
+  name: string,
+  deps: { list?: () => ProcessInfo[]; selfPid?: number } = {},
+): LiveWorkerCheck {
+  let procs: ProcessInfo[]
+  try {
+    procs = (deps.list ?? (() => listProcesses()))()
+  } catch (e) {
+    return { state: 'unknown', reason: `process table unreadable: ${errMsg(e)}` }
+  }
+  const self = deps.selfPid ?? process.pid
+  const pids = procs.filter((p) => p.pid !== self && isWorkerProcess(p.args, name)).map((p) => p.pid)
+  return pids.length > 0 ? { state: 'live', pids } : { state: 'none' }
+}
+
+/**
+ * The reason a teardown must leave `name`'s worktree alone, or `undefined`
+ * when it may proceed. The single policy, written down once:
+ *
+ *  - a worker is RUNNING  → leave everything (session, processes, worktree,
+ *    uncommitted files) exactly as it is. A running worker's tree is
+ *    in-progress by definition — it may be holding a deliberate mutation, a
+ *    half-applied edit, anything — and the fleet cannot tell finished work
+ *    from that. The next pass tries again once the worker has exited.
+ *  - the process table is UNREADABLE → treated the same way. Not knowing is
+ *    not permission: the cost of waiting is a worktree that lingers one more
+ *    pass, the cost of guessing wrong is a live worker's work destroyed.
+ *  - no worker → proceed. A worker that really died (wall clock, crash) is
+ *    exactly what salvage exists for, and this guard does not touch that path.
+ */
+export function teardownRefusal(name: string, deps?: Parameters<typeof checkLiveWorker>[1]): string | undefined {
+  const check = checkLiveWorker(name, deps)
+  if (check.state === 'live') {
+    return `a worker for ${name} is still running (pid ${check.pids.join(', ')})`
+  }
+  if (check.state === 'unknown') {
+    return `cannot tell whether a worker for ${name} is still running (${check.reason})`
+  }
+  return undefined
 }
 
 export interface SalvageResult {
@@ -196,6 +300,30 @@ async function unstageArtifacts(worktree: string, paths: string[]): Promise<void
 }
 
 /**
+ * The salvage commit's message. #3250: a salvage branch used to say only
+ * "salvage", which everywhere else in this system means RECOVERABLE WORK — and
+ * one held a snapshot of a worker's deliberate mutation run (a guard removed on
+ * purpose to prove a test catches it). The fleet cannot tell finished work from
+ * an experiment, so the message says exactly that, in a trailer a human or a
+ * tool can match, rather than letting the branch name imply a trust it cannot
+ * back. If a future pass can positively establish the contents are good, that
+ * is a different trailer value — this one never claims it.
+ */
+export const SALVAGE_TRUST_TRAILER = 'Salvage-Trust: UNVERIFIED'
+
+export function salvageCommitMessage(branchHint: string, cause: string): string {
+  return [
+    `salvage: uncommitted work from ${branchHint}`,
+    '',
+    SALVAGE_TRUST_TRAILER,
+    'Salvage-Warning: this is a raw snapshot of a worktree, NOT reviewed work. The fleet cannot tell finished',
+    '  work from an in-progress experiment (a mutation run leaves deliberately broken code in the tree).',
+    '  Read the diff before restoring any of it; never replay this branch automatically.',
+    `Salvage-Cause: ${cause}`,
+  ].join('\n')
+}
+
+/**
  * Commits and pushes any uncommitted work in `worktree` to a fresh, clearly
  * named branch — BEFORE the worktree is destroyed. This is the fix for the
  * loss the spec calls out by name: a worker killed mid-flight (a timeout, a
@@ -217,7 +345,11 @@ async function unstageArtifacts(worktree: string, paths: string[]): Promise<void
  * losing work is unchanged: one genuinely modified source file still
  * triggers a full commit+push salvage.
  */
-export async function salvageUncommittedWork(worktree: string, branchHint: string): Promise<SalvageResult> {
+export async function salvageUncommittedWork(
+  worktree: string,
+  branchHint: string,
+  cause = 'the fleet salvaged this worktree during teardown',
+): Promise<SalvageResult> {
   const { real, artifacts } = await classifyWorktreeChanges(worktree)
   if (real.length === 0 && artifacts.length === 0) return { salvaged: false }
 
@@ -240,7 +372,7 @@ export async function salvageUncommittedWork(worktree: string, branchHint: strin
   // worktree's hook environment could not even start vitest or eslint
   // (system node predates `util.styleText`), every salvage commit failed,
   // and the lane stayed wedged on real work, pass after pass.
-  await run('git', ['-C', worktree, 'commit', '--no-verify', '-m', `salvage: uncommitted work from ${branchHint}`])
+  await run('git', ['-C', worktree, 'commit', '--no-verify', '-m', salvageCommitMessage(branchHint, cause)])
   // Deliberately NO `--no-verify` here, unlike the commit above: the repo's
   // standing rule is that checks are fixed or reported, never bypassed, and
   // skipping pre-push hooks is the operator's call, not this function's. A
@@ -378,7 +510,26 @@ export interface SettleTarget {
  * destroying an already-salvaged worktree, since skipping that is exactly
  * how a worktree leaks.
  */
-export async function settle(target: SettleTarget, log: (msg: string) => void): Promise<void> {
+export async function settle(
+  target: SettleTarget,
+  log: (msg: string) => void,
+  deps: { liveWorker?: Parameters<typeof checkLiveWorker>[1] } = {},
+): Promise<void> {
+  // #3250: step 0 — a RUNNING worker's worktree is not ours to tear down. See
+  // `teardownRefusal` for the policy (running or unknowable → hands off).
+  // Everything destructive below is skipped, including stopping the session and
+  // killing processes; only the human hand-off (a statement about the OUTCOME,
+  // not the worktree) still happens.
+  const refusal = teardownRefusal(target.name, deps.liveWorker)
+  if (refusal !== undefined) {
+    log(
+      `settle: issue ${target.itemId} — NOT tearing down${target.worktree !== undefined ? ` ${target.worktree}` : ''}: ` +
+      `${refusal}. Session, processes, uncommitted files and worktree are untouched; no salvage branch is cut.`,
+    )
+    if (target.humanAct !== undefined) await handOffToHuman(target.itemId, target.humanAct, log)
+    return
+  }
+
   await stopSession(target.name)
 
   if (target.worktree !== undefined) {
@@ -386,7 +537,11 @@ export async function settle(target: SettleTarget, log: (msg: string) => void): 
 
     let safeToDestroy = true
     try {
-      const result = await salvageUncommittedWork(target.worktree, target.branch ?? target.name)
+      const result = await salvageUncommittedWork(
+        target.worktree,
+        target.branch ?? target.name,
+        `settle() after outcome ${target.outcome} for issue ${target.itemId}; no worker process was found for ${target.name}`,
+      )
       if (result.salvaged) log(`salvaged uncommitted work for issue ${target.itemId} to ${result.branch}`)
     } catch (e) {
       safeToDestroy = false
@@ -649,6 +804,17 @@ export async function resolveWedgeForDispatch(repoRoot: string, fleetBranch: str
   if (wedges.length === 0) return { kind: 'none' }
 
   let cleared: { worktree: string; salvageBranch: string } | undefined
+  // #3250: the same hands-off rule as settle(). This path also deletes a
+  // worktree (the artifact-only wedge), and a running worker's tree can look
+  // exactly like one for the instant before its first edit. The worker's name
+  // is its fleet branch with the slashes dashed (`fleet/backend/3229` →
+  // `fleet-backend-3229`), which is how `nameFor` (cli.ts) builds it.
+  const liveRefusal = teardownRefusal(fleetBranch.replaceAll('/', '-'))
+  const wedge0 = wedges[0]
+  if (liveRefusal !== undefined && wedge0 !== undefined) {
+    return { kind: 'blocked', worktree: wedge0.worktree, salvageBranch: wedge0.salvageBranch, reason: liveRefusal }
+  }
+
   for (const wedge of wedges) {
     const uncommitted = await classifyWorktreeChanges(wedge.worktree)
     const committed = await salvageBranchContent(repoRoot, wedge.salvageBranch)
