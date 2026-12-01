@@ -17,8 +17,8 @@ services:
       - "127.0.0.1:${E2E_SIP_EDGE_PORT:?set by the runner}:5060/udp"
       - "127.0.0.1:${E2E_SIP_EDGE_PORT:?set by the runner}:5060/tcp"
       - "127.0.0.1:${E2E_SIP_EDGE_TLS_PORT:?set by the runner}:5061/tcp"
-  # fetch-recording.ts reaches the bridge from the host, so it stays published
-  # — just not on the dev stack's port.
+  # The bridge stays published for a host-side probe of it (a --keep'd stack),
+  # just not on the dev stack's port.
   sip-bridge:
     ports: !override
       - "127.0.0.1:${E2E_BRIDGE_PORT:?set by the runner}:3000"
