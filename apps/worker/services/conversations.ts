@@ -284,6 +284,21 @@ export function toMessageResponse(row: MessageRow): ConversationMessage {
 }
 
 /**
+ * SQL: the row is a report. Drizzle's bun-sql driver can store a jsonb object
+ * as its JSON text (`jsonb_typeof = 'string'`), so both encodings are read —
+ * one predicate for every query that tells reports from threads.
+ */
+function isReportSql() {
+  return sql`(COALESCE(
+    ${conversations.metadata}->>'type',
+    CASE WHEN jsonb_typeof(${conversations.metadata}) = 'string'
+      THEN (${conversations.metadata} #>> '{}')::jsonb->>'type'
+      ELSE NULL
+    END
+  ) IS NOT DISTINCT FROM 'report')`
+}
+
+/**
  * Whether a conversation is a thread — every messaging conversation — rather
  * than a report, whose messages stay format 1 until reports are ported.
  */
@@ -439,27 +454,10 @@ export class ConversationsService {
     // Use a helper that handles both forms: try ->>'type' first (proper JSONB),
     // then fall back to parsing the string value (double-serialized).
     if (filters.type === 'report') {
-      conditions.push(sql`COALESCE(
-        ${conversations.metadata}->>'type',
-        CASE WHEN jsonb_typeof(${conversations.metadata}) = 'string'
-          THEN (${conversations.metadata} #>> '{}')::jsonb->>'type'
-          ELSE NULL
-        END
-      ) = 'report'`)
+      conditions.push(isReportSql())
     } else {
       // `type: 'conversation'` and the default both exclude reports
-      conditions.push(
-        sql`(
-          ${conversations.metadata} IS NULL
-          OR COALESCE(
-            ${conversations.metadata}->>'type',
-            CASE WHEN jsonb_typeof(${conversations.metadata}) = 'string'
-              THEN (${conversations.metadata} #>> '{}')::jsonb->>'type'
-              ELSE NULL
-            END
-          ) IS DISTINCT FROM 'report'
-        )`,
-      )
+      conditions.push(sql`NOT ${isReportSql()}`)
     }
 
     const where = conditions.length > 0 ? and(...conditions) : undefined
@@ -857,7 +855,7 @@ export class ConversationsService {
           eq(conversations.contactIdentifierHash, contactHash),
           sql`${conversations.status} IN ('active', 'waiting', 'closed')`,
           // A report is never a carrier thread: inbound content is never filed in one.
-          sql`(${conversations.metadata} IS NULL OR ${conversations.metadata}->>'type' IS DISTINCT FROM 'report')`,
+          sql`NOT ${isReportSql()}`,
         ))
         .orderBy(desc(conversations.updatedAt))
         .limit(1)
