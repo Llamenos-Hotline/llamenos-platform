@@ -28,7 +28,12 @@ import {
 // (a session leader that is killed, a watcher it left behind) in a scratch
 // directory named like a fleet worktree and prove the sweep ends exactly those.
 
-const WT = '/work/llamenos-fleet-backend-1'
+// Every constructed path sits under one neutral root: the classifier cares
+// about the SHAPE (a fleet/ branch, a llamenos-fleet- directory, a path inside
+// one), never whose home directory holds it.
+const ROOT = '/work'
+const WT = `${ROOT}/llamenos-fleet-backend-1`
+const PRIMARY = `${ROOT}/llamenos`
 
 function proc(over: Partial<ProcFacts> & { pid: number }): ProcFacts {
   return { ppid: 1, sid: over.pid, startTicks: 100, state: 'S', cwd: undefined, cmdline: 'x', ...over }
@@ -46,14 +51,14 @@ describe('parseStat', () => {
 
 describe('parseWorktreeList / isFleetWorktree', () => {
   const porcelain = [
-    'worktree /home/r/llamenos\nHEAD aaa\nbranch refs/heads/main',
-    'worktree /home/r/llamenos-k3232c\nHEAD bbb\nbranch refs/heads/fleet/infra/3232',
-    'worktree /home/r/llamenos-fleet-runtime-fleet-backend-3256\nHEAD ccc\nbranch refs/heads/other',
-    'worktree /home/r/llamenos-scratch\nHEAD ddd\nbranch refs/heads/feature/x',
+    `worktree ${PRIMARY}\nHEAD aaa\nbranch refs/heads/main`,
+    `worktree ${ROOT}/llamenos-k3232c\nHEAD bbb\nbranch refs/heads/fleet/infra/3232`,
+    `worktree ${ROOT}/llamenos-fleet-runtime-fleet-backend-3256\nHEAD ccc\nbranch refs/heads/other`,
+    `worktree ${ROOT}/llamenos-scratch\nHEAD ddd\nbranch refs/heads/feature/x`,
   ].join('\n\n')
   it('treats a fleet/ branch or a llamenos-fleet- directory as a fleet worktree, nothing else', () => {
     const fleet = parseWorktreeList(porcelain).filter(isFleetWorktree).map((w) => w.path)
-    expect(fleet).toEqual(['/home/r/llamenos-k3232c', '/home/r/llamenos-fleet-runtime-fleet-backend-3256'])
+    expect(fleet).toEqual([`${ROOT}/llamenos-k3232c`, `${ROOT}/llamenos-fleet-runtime-fleet-backend-3256`])
   })
 })
 
@@ -78,7 +83,7 @@ describe('findOrphans', () => {
   const live = proc({ pid: 10, cwd: WT, cmdline: 'timeout 5400s claude' })
   const liveChild = proc({ pid: 11, sid: 10, startTicks: 200, cwd: WT, cmdline: 'bun --watch src/server/index.ts' })
   const orphan = proc({ pid: 21, sid: 20, startTicks: 200, cwd: `${WT}/apps/worker`, cmdline: 'bun --watch src/server/index.ts' })
-  const elsewhere = proc({ pid: 31, sid: 30, cwd: '/home/r/llamenos', cmdline: 'bun --watch src/server/index.ts' })
+  const elsewhere = proc({ pid: 31, sid: 30, cwd: PRIMARY, cmdline: 'bun --watch src/server/index.ts' })
 
   it('flags only a fleet-worktree process whose session has no leader', () => {
     const procs = [live, liveChild, orphan, elsewhere]
@@ -106,7 +111,7 @@ describe('processesOfWorktree', () => {
       proc({ pid: 2, cwd: WT, cmdline: 'bun --watch src/server/index.ts' }),
       proc({ pid: 3, cwd: '/elsewhere', cmdline: `bun ${WT}/scripts/x.ts` }),
       proc({ pid: 4, ppid: 2, cwd: '/tmp', cmdline: 'sleep 9' }),
-      proc({ pid: 5, cwd: '/home/r/llamenos', cmdline: 'bun --watch src/server/index.ts' }),
+      proc({ pid: 5, cwd: PRIMARY, cmdline: 'bun --watch src/server/index.ts' }),
       proc({ pid: 6, cwd: `${WT}-other`, cmdline: 'sleep 1' }),
     ]
     expect(processesOfWorktree(procs, WT, new Set()).map((p) => p.pid).sort()).toEqual([2, 3, 4])
@@ -145,17 +150,17 @@ describe('classifyStack', () => {
     expect(v.action).toBe('keep')
   })
   it('keeps a stack started from the primary checkout', () => {
-    expect(classifyStack('p', [c('/home/r/llamenos/deploy/docker')], fleet, new Set(), probes(), now, grace).action).toBe('keep')
+    expect(classifyStack('p', [c(`${PRIMARY}/deploy/docker`)], fleet, new Set(), probes(), now, grace).action).toBe('keep')
   })
   it('keeps a stack whose containers disagree about where they came from', () => {
-    expect(classifyStack('p', [c(`${WT}/a`), c('/home/r/llamenos/b')], fleet, new Set(), probes(), now, grace).action).toBe('keep')
+    expect(classifyStack('p', [c(`${WT}/a`), c(`${PRIMARY}/b`)], fleet, new Set(), probes(), now, grace).action).toBe('keep')
   })
   it('removes a stack of a fleet worktree that is provably deleted', () => {
-    const dir = '/work/llamenos-fleet-gone/deploy/docker'
+    const dir = `${ROOT}/llamenos-fleet-gone/deploy/docker`
     expect(classifyStack('p', [c(dir)], fleet, new Set(), { pathState: (p) => (p.endsWith('llamenos-fleet-gone') ? 'absent' : 'present'), registered: () => false }, now, grace).action).toBe('remove')
   })
   it('keeps it when the directory cannot be stat-ed, or its parent is missing too (unmounted volume)', () => {
-    const dir = '/work/llamenos-fleet-gone/deploy/docker'
+    const dir = `${ROOT}/llamenos-fleet-gone/deploy/docker`
     expect(classifyStack('p', [c(dir)], fleet, new Set(), probes('unknown'), now, grace).action).toBe('keep')
     expect(classifyStack('p', [c(dir)], fleet, new Set(), probes('absent'), now, grace).action).toBe('keep')
   })
