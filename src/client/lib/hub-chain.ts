@@ -19,6 +19,7 @@
  * Nothing here canonicalises, hashes or checks a link: every such step is the
  * crate's. This module only fetches, calls the crate and remembers verdicts.
  */
+import { syncKeyring } from './group-keys'
 import type {
   ChainHead,
   CrateSigchainLink,
@@ -185,6 +186,13 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<
       return refused(hubId, 'chain_hub_mismatch', `the served chain is hub ${verified.hub}'s, not ${hubId}'s`)
     }
     await advanceHubAnchor(hubId, verified.head)
+    // The keyring follows every verification: a new epoch is adopted on the
+    // chain event, not at the next unlock (#2831). A key failure is logged and
+    // retried on the next verification; it never turns a verified chain into
+    // a refused one.
+    await syncKeyring(hubId, { links, userChains, ...(anchor ? { anchor } : {}) }).catch((err: unknown) => {
+      console.error(`[group-keys] hub ${hubId}: the keyring did not load this verification`, err)
+    })
     return record(hubId, { kind: 'verified', verified, alerts: verified.alerts, at: Date.now() })
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err)

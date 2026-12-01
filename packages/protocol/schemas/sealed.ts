@@ -97,6 +97,25 @@ export type PostGroupGrantsBody = z.infer<typeof postGroupGrantsBodySchema>
 export const groupGrantsResponseSchema = z.object({ grants: z.array(groupGrantSchema) })
 export type GroupGrantsResponse = z.infer<typeof groupGrantsResponseSchema>
 
+/** `POST /api/hubs/:hubId/keys/grants`: how many of the grants were new. */
+export const postGroupGrantsResponseSchema = z.object({ stored: z.number().int().min(0) })
+export type PostGroupGrantsResponse = z.infer<typeof postGroupGrantsResponseSchema>
+
+/** One group as the chain's current state names it. */
+export const currentEpochGroupSchema = z.object({
+  group: hex16Schema,
+  kind: z.enum(['purpose', 'user', 'connector']),
+  subject: z.string(),
+  epoch: z.number().int().min(1),
+  format: z.number().int(),
+  members: z.array(z.string()),
+})
+export type CurrentEpochGroup = z.infer<typeof currentEpochGroupSchema>
+
+/** `GET /api/hubs/:hubId/keys/epochs`: every group's current epoch, per the chain. */
+export const currentEpochsResponseSchema = z.object({ head: chainHeadSchema, groups: z.array(currentEpochGroupSchema) })
+export type CurrentEpochsResponse = z.infer<typeof currentEpochsResponseSchema>
+
 /** One existing grant, as the pending-grant job needs it. */
 export const groupGrantIndexSchema = z.object({ group: hex16Schema, epoch: z.number().int().min(1), rkeyId: hex32Schema })
 export type GroupGrantIndex = z.infer<typeof groupGrantIndexSchema>
@@ -134,6 +153,21 @@ export const threadGenerationSchema = z.object({
 })
 export type ThreadGeneration = z.infer<typeof threadGenerationSchema>
 
+/** `GET /api/hubs/:hubId/keys/stale-headers`: headers below their group's current epoch, with their documents. */
+export const staleHeadersResponseSchema = z.object({ stale: z.array(z.object({ doc: docRefSchema, header: sealedHeaderSchema })) })
+export type StaleHeadersResponse = z.infer<typeof staleHeadersResponseSchema>
+
+/** `POST /api/hubs/:hubId/keys/headers/rewrap`: one header moved to its group's current epoch. */
+export const rewrapHeaderBodySchema = z.object({
+  docId: z.string().min(1).max(128),
+  from: z.object({ tier: z.number().int(), rk: z.number().int(), rid: hex16Schema, epoch: z.number().int() }),
+  to: sealedHeaderSchema,
+})
+export type RewrapHeaderBody = z.infer<typeof rewrapHeaderBodySchema>
+
+export const rewrapHeaderResponseSchema = z.object({ replaced: z.boolean() })
+export type RewrapHeaderResponse = z.infer<typeof rewrapHeaderResponseSchema>
+
 /** `GET /api/conversations/:id/thread-keys`: every generation, in order. */
 export const threadGenerationsResponseSchema = z.object({ generations: z.array(threadGenerationSchema) })
 export type ThreadGenerationsResponse = z.infer<typeof threadGenerationsResponseSchema>
@@ -156,23 +190,13 @@ export interface MintedGeneration1 {
   sealed: SealedTier
 }
 
-/** A group as the chain's current state names it. */
-export interface CurrentEpochGroup {
-  group: string
-  kind: 'purpose' | 'user' | 'connector'
-  subject: string
-  epoch: number
-  format: number
-  members: string[]
-}
-
 /**
  * The request and answer of each `group_keys::server_call` op — the server's
  * one format-2 entry point (`ffi_v2`). The server holds no epoch secret.
  */
 export interface V2ServerOps {
   verifyGrant: { request: { chain: HubChainInput; grant: GroupGrant }; answer: { ok: true } }
-  currentEpochs: { request: { chain: HubChainInput }; answer: { head: { seq: number; hash: string }; groups: CurrentEpochGroup[] } }
+  currentEpochs: { request: { chain: HubChainInput }; answer: CurrentEpochsResponse }
   sealFor: {
     request: {
       chain: HubChainInput
