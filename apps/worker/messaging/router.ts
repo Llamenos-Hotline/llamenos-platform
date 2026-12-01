@@ -75,9 +75,15 @@ messaging.get('/rcs/webhook', async (c) => {
  * webhookAuth provides content-type enforcement, IP allowlisting, and replay protection.
  * Each adapter additionally validates its own provider-specific webhook signature.
  */
+/**
+ * The replay-ledger key `webhookAuth` claims a messaging delivery under. The
+ * router claims a second slot under the channel. A refusal hands both back.
+ */
+const MESSAGING_WEBHOOK_PROVIDER = 'messaging'
+
 messaging.post('/:channel/webhook',
   webhookAuth({
-    provider: 'messaging',
+    provider: MESSAGING_WEBHOOK_PROVIDER,
     // Twilio, SignalWire and Plivo deliver SMS form-encoded (their adapters
     // read `formData()`); JSON alone 415'd every one of those messages at a
     // URL the provider had accepted, so inbound SMS was lost silently (#2068).
@@ -432,6 +438,10 @@ async function refuseUnreadableInbound(
     { hubId, channel, reason },
   )
   try {
+    // Both slots this delivery claimed: webhookAuth's and the router's own.
+    // Either one left claimed answers the provider's redelivery as a duplicate
+    // 200, and the provider stops retrying a message that was never stored.
+    await releaseWebhookReplay(getDb(), MESSAGING_WEBHOOK_PROVIDER, bodyText)
     await releaseWebhookReplay(getDb(), channel, bodyText)
   } catch (err) {
     logger.error('Could not release the replay slot of a refused inbound message; a redelivery will be answered as a duplicate', {
