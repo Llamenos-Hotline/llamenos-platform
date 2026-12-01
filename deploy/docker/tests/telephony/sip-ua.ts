@@ -91,6 +91,10 @@ export class SipUa {
   private readonly fromTag = randomBytes(8).toString('hex')
   private readonly toTag = randomBytes(8).toString('hex')
   private cseq = 0
+  /** CSeq of this UA's own requests inside the dialog it answered (RFC 3261 §12.2.1.1: it only has to increase) */
+  private dialogCseq = 0
+  /** The SDP this UA answered the call with: what it says again to a re-INVITE */
+  private answerSdp = ''
   private closed = false
 
   /** TCP gives no message boundaries: headers end at the blank line, the body is Content-Length bytes. */
@@ -292,6 +296,15 @@ export class SipUa {
         this.respond(request, 200, 'OK')
         break
       case 'INVITE':
+        if (/;\s*tag=/.test(request.headers['to'] ?? '')) {
+          // A re-INVITE inside the dialog this UA answered (a hold, a media
+          // change): accepted as it stands, with the media it already agreed.
+          this.respond(request, 200, 'OK', {
+            extra: [`Contact: ${this.contact}`, 'Content-Type: application/sdp'],
+            body: this.answerSdp,
+          })
+          break
+        }
         // What a ringing device sends. The call is then declined rather than
         // answered (declineInvite): answering needs DTLS-SRTP, #1188.
         this.respond(request, 100, 'Trying')
@@ -323,6 +336,7 @@ export class SipUa {
    * its ACK takes) and this UA's contact.
    */
   answerInvite(invite: SipRequest, sdp: string): void {
+    this.answerSdp = sdp
     this.respond(invite, 200, 'OK', {
       extra: [
         ...invite.recordRoutes.map((route) => `Record-Route: ${route}`),
@@ -342,21 +356,82 @@ export class SipUa {
    * in them is a BYE that never leaves the machine.
    */
   hangUp(invite: SipRequest): void {
+    this.sendInDialog('BYE', invite, this.nextDialogCseq())
+  }
+
+  /**
+   * Change the call from this side: a re-INVITE inside the dialog, addressed
+   * as `hangUp` addresses a BYE, held (`a=sendonly`) so the PBX has something to
+   * accept. Resolves with the PBX's final status (200 = it reached the PBX and the
+   * PBX took it) and acknowledges a 2xx, completing the exchange.
+   */
+  async reInvite(invite: SipRequest, sdp: string): Promise<number> {
+    const cseq = this.nextDialogCseq()
+    this.sendInDialog('INVITE', invite, cseq, {
+      extra: [`Contact: ${this.contact}`, 'Content-Type: application/sdp'],
+      body: sdp,
+    })
+    for (;;) {
+      const response = await this.nextResponse(10_000)
+      if (response.status < 200) continue
+      if (response.status < 300) this.sendInDialog('ACK', invite, cseq)
+      return response.status
+    }
+  }
+
+  /**
+   * A request that claims a dialog nobody made: a fresh Call-ID and tags, a
+   * request-URI the sender picked and a Route naming `route`. Resolves with the
+   * final status it gets — what the edge does with a request it cannot tie to a
+   * dialog it recorded.
+   */
+  async sendUnknownDialogRequest(method: string, options: { target: string; route: string }): Promise<number> {
+    const callId = `${randomBytes(16).toString('hex')}@llamenos-ua-e2e`
+    this.send(
+      [
+        `${method} ${options.target} SIP/2.0`,
+        `Via: SIP/2.0/TLS ${this.socket.localAddress}:${this.socket.localPort};branch=z9hG4bK${randomBytes(8).toString('hex')};rport`,
+        `Route: ${options.route}`,
+        `From: <sip:${this.opts.username}@${this.opts.domain}>;tag=${randomBytes(8).toString('hex')}`,
+        `To: <sip:victim@${this.opts.domain}>;tag=${randomBytes(8).toString('hex')}`,
+        `Call-ID: ${callId}`,
+        `CSeq: 1 ${method}`,
+        'Max-Forwards: 70',
+        'Content-Length: 0',
+        '',
+        '',
+      ].join('\r\n'),
+    )
+    for (;;) {
+      const response = await this.nextResponse(10_000)
+      if (response.status >= 200) return response.status
+    }
+  }
+
+  private nextDialogCseq(): number {
+    this.dialogCseq += 1
+    return this.dialogCseq
+  }
+
+  /** One request inside the dialog `invite` formed, as the UAS that answered it sends it */
+  private sendInDialog(method: string, invite: SipRequest, cseq: number, options: { extra?: string[]; body?: string } = {}): void {
     const callerContact = /<([^>]+)>/.exec(invite.headers['contact'] ?? '')?.[1]
-    if (!callerContact) throw new Error('the INVITE carried no Contact to send a BYE to')
+    if (!callerContact) throw new Error(`the INVITE carried no Contact to send a ${method} to`)
     const to = invite.headers['to'] ?? ''
+    const body = options.body ?? ''
     const lines = [
-      `BYE ${callerContact} SIP/2.0`,
+      `${method} ${callerContact} SIP/2.0`,
       `Via: SIP/2.0/TLS ${this.socket.localAddress}:${this.socket.localPort};branch=z9hG4bK${randomBytes(8).toString('hex')};rport`,
       ...invite.recordRoutes.map((route) => `Route: ${route}`),
       `From: ${to.includes('tag=') ? to : `${to};tag=${this.toTag}`}`,
       `To: ${invite.headers['from'] ?? ''}`,
       `Call-ID: ${invite.headers['call-id'] ?? ''}`,
-      'CSeq: 1 BYE',
+      `CSeq: ${cseq} ${method}`,
       'Max-Forwards: 70',
-      'Content-Length: 0',
+      ...(options.extra ?? []),
+      `Content-Length: ${Buffer.byteLength(body)}`,
     ]
-    this.send(lines.join('\r\n') + '\r\n\r\n')
+    this.send(lines.join('\r\n') + '\r\n\r\n' + body)
   }
 
   private respond(

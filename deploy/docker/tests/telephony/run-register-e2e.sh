@@ -27,7 +27,8 @@ ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 
 PORT="${E2E_WORKER_PORT:-3932}"
-PROJECT=ll-telephony-register-e2e
+# E2E_PROJECT: as in run-call-e2e.sh — the runner tears down its own project first, so a second run needs its own name.
+PROJECT="${E2E_PROJECT:-ll-telephony-register-e2e}"
 KEEP=false
 [[ "${1:-}" == "--keep" ]] && { KEEP=true; shift; }
 

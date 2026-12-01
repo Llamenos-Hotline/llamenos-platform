@@ -88,13 +88,22 @@ carrier's address, so the carrier must be in the edge's allowlist too.
    the PBX nor a carrier address), plain and with a forged `X-Llamenos-Trunk`
    header, gets `403` from the edge; the PBX's own SIP trace never shows it and it
    becomes no channel.
-11. **A stranger gains nothing by claiming to be in a dialog** — the edge refuses only
-   *initial* requests from a stranger (the PBX's own BYE comes back through the edge
-   from the edge's own address, so an in-dialog request cannot be refused). An
-   INVITE carrying a forged To tag and a Route naming the edge is relayed, without
-   the header, and the PBX has neither trunk nor dialog for it: refused (4xx), no
-   channel.
-12. **A client's trunk header does not survive the edge** — an INVITE over verified
+11. **A stranger cannot make the edge relay a request for a dialog it never recorded
+   (#3239)** — an INVITE carrying a forged To tag and a Route naming the edge, whose
+   request-URI is the PBX, gets `403` from the edge, and the PBX's own SIP trace
+   never shows it. The edge relays a request inside a dialog to the request-URI its
+   *sender* chose, so it relays one only for a dialog it recorded itself (the
+   dialog module, every INVITE it relays in either direction); the PBX is the one
+   source believed without that. `kamailio-edge.e2e.ts` has the same refusal over
+   verified TLS, from an authenticated client.
+12. **An answered call is ended from either end through the edge** — the caller's
+   leg is the dialog that runs through the edge: the carrier hangs it up and the
+   PBX's channel ends; on a second call the PBX hangs it up and the carrier's
+   channel ends, so the PBX's BYE reached the carrier. This is what a source-address
+   check on the second pass of that BYE broke, and what a stricter dialog check
+   would break. (The re-INVITE halves are in `kamailio-edge.e2e.ts`, whose client
+   leg the spec drives from both ends.)
+13. **A client's trunk header does not survive the edge** — an INVITE over verified
    TLS 5061 carrying `X-Llamenos-Trunk: trunk` (both spellings) from a From user no
    endpoint is named after reaches the PBX *without* the header and is refused as
    unidentified (401), becoming no channel. This covers the header path only: a
@@ -130,7 +139,14 @@ back to the PBX); its `Record-Route` names the address clients dial —
 `SIP_EDGE_ADVERTISE`, which the runner sets to the published port — and never
 `0.0.0.0`; the PBX's ACK reaches the client, and the client's own BYE, addressed
 by that route set, ends the call on the PBX. A second case drops the call while
-it rings and expects the CANCEL at the client. The test client (`sip-ua.ts`)
+it rings and expects the CANCEL at the client. A third answers the call and
+changes and ends it from BOTH ends (#3239): the PBX holds it (a re-INVITE the
+client receives and acknowledges), the client re-INVITEs (the PBX answers 200),
+and the PBX hangs it up (a BYE the client receives). The edge relays a request
+inside a dialog only if it recorded the dialog, so this is what proves the check
+lets real traffic through; a fourth has an authenticated client send a BYE for a
+dialog that does not exist, to an address of its choosing, and expects `403`. The
+test client (`sip-ua.ts`)
 answers with every `Via` it was sent, as a real client must: a response naming
 only the PBX's is dropped by the edge.
 

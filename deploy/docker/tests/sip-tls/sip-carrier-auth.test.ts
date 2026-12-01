@@ -14,9 +14,13 @@
  *   3. a request from a carrier address is stamped `X-Llamenos-Trunk: trunk`;
  *   4. Asterisk identifies the trunk by that header, never by source address;
  *   5. the header is believable only because Asterisk's SIP listeners are
- *      reachable from the edge alone: nothing may publish them.
+ *      reachable from the edge alone: nothing may publish them;
+ *   6. a request inside a dialog is relayed to the request-URI its sender chose,
+ *      so it is relayed only for a dialog the edge itself recorded (#3239) — and
+ *      the Route's `received` is never honoured for it, which is what keeps the
+ *      proxy from sending the PBX's BYE to itself.
  *
- * asterisk-call.e2e.ts measures 2 and 3 against a real stack, from the PBX's
+ * asterisk-call.e2e.ts measures 2, 3 and 6 against a real stack, from the PBX's
  * side. It needs Docker and runs from a script, so these pin the same facts at
  * the source, and — what an e2e on one config cannot — that the docker config and
  * the Ansible template, which are two separate files, say the same thing.
@@ -79,8 +83,8 @@ describe.each(Object.entries(CONFIGS))('%s Kamailio config: the carrier is authe
     const body = normalise(routeBody(cfg, 'route[CARRIER]'))
     // In order: clients (TLS) pass unstamped, the PBX passes unstamped, a
     // carrier is stamped, an in-dialog request from anyone else passes UNSTAMPED
-    // (the PBX matches it to its dialog; it is also the proxy's own second pass
-    // over a BYE), and any other initial request is refused and not relayed.
+    // (to the dialog check, which relays it only for a dialog the edge recorded),
+    // and any other initial request is refused and not relayed.
     expect(body).toMatch(
       /^if \(\$pr == "tls"\) \{ return; \} if \(ds_is_from_list\("1"\)\) \{ return; \} if \(allow_source_address\("1"\)\) \{ append_hf\("X-Llamenos-Trunk: trunk\\r\\n"\); return; \} if \(has_totag\(\)\) \{ return; \} xlog\([^)]*\); sl_send_reply\("403", "Forbidden"\); exit;$/,
     )
@@ -116,11 +120,51 @@ describe('the docker config and the Ansible template agree', () => {
     expect(normalise(routeBody(CONFIGS.docker, 'route[CARRIER]'))).toBe(normalise(routeBody(CONFIGS.ansible, 'route[CARRIER]')))
   })
 
+  it('both load the dialog module with the same parameters', () => {
+    const dialog = (cfg: string) => cfg.match(/(?:loadmodule "dialog\.so"|modparam\("dialog"[^)]*\))/g)
+    expect(dialog(CONFIGS.docker)).toEqual(dialog(CONFIGS.ansible))
+    expect(dialog(CONFIGS.docker)).toHaveLength(2)
+  })
+
   it('both strip first and gate inside REQINIT, with the same permissions parameters', () => {
     const permissions = (cfg: string) => cfg.match(/(?:loadmodule "permissions\.so"|modparam\("permissions"[^)]*\))/g)
     expect(permissions(CONFIGS.docker)).toEqual(permissions(CONFIGS.ansible))
     for (const cfg of Object.values(CONFIGS)) {
       expect(normalise(routeBody(cfg, 'request_route')).startsWith(`remove_hf("${TRUNK_HEADER}"); route(REQINIT);`)).toBe(true)
+    }
+  })
+})
+
+describe.each(Object.entries(CONFIGS))('%s Kamailio config: a request inside a dialog is relayed only for a dialog the edge recorded (#3239)', (name, cfg) => {
+  // The docker config does it in route[WITHINDLG], called from request_route; the
+  // Ansible template inside route[REQINIT]. The statements are the same.
+  const where = name === 'docker' ? 'route[WITHINDLG]' : 'route[REQINIT]'
+  const body = () => normalise(routeBody(cfg, where))
+
+  it('loads the dialog module, in memory, matching by Call-ID and tags without the cookie', () => {
+    expect(cfg).toContain('loadmodule "dialog.so"')
+    expect(cfg).toContain('modparam("dialog", "dlg_match_mode", 1)')
+    expect(cfg).not.toMatch(/modparam\("dialog", "db_(?:url|mode)"/)
+  })
+
+  it('refuses a request it has no dialog for, unless the PBX sent it, before it routes anything', () => {
+    expect(body()).toContain(
+      'if (has_totag()) { if (!ds_is_from_list("1") && !is_known_dlg()) { xlog("L_WARN", "refused in-dialog $rm from $si:$sp: no dialog this edge recorded\\n"); if (!is_method("ACK")) { sl_send_reply("403", "Forbidden"); } exit; } if (loose_route()) {',
+    )
+  })
+
+  it('relays an in-dialog request to its request-URI, never to a Route\'s received address, whoever sent it', () => {
+    expect(body()).toContain('if (loose_route()) { $du = $null; route(RELAY); }')
+    // Not conditional on the source: for the PBX's BYE it is what stops a second pass through the proxy.
+  })
+
+  it('records the dialog before anything relays or record-routes a request', () => {
+    const request = normalise(routeBody(cfg, name === 'docker' ? 'request_route' : 'route[REQINIT]'))
+    const recorded = request.indexOf('dlg_manage();')
+    expect(recorded, 'dlg_manage() is called').toBeGreaterThanOrEqual(0)
+    for (const later of name === 'docker' ? ['route(WITHINDLG)', 'record_route(', 'route(DISPATCH)', 'route(TOCLIENT)'] : ['loose_route(', 'route(RELAY)']) {
+      const at = request.indexOf(later)
+      expect(at === -1 || at > recorded, `dlg_manage() comes before ${later}`).toBe(true)
     }
   })
 })
