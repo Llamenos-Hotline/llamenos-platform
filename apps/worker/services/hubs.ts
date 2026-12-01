@@ -127,26 +127,51 @@ export class HubService {
    * the hub and then granted the creator's role in a separate step whose
    * failure was only logged, which left a hub nobody could administer.
    *
+   * The founder's roles ARE the bundles of their signed genesis, which is the
+   * hub chain's first link (#2963, wire spec §5.6): the `genesis` is REQUIRED,
+   * so a call site that forgets it does not compile, and a hub is never founded
+   * on an authority the chain did not give. A hub with no chain is a different
+   * act with a different entry point, {@link createHubWithoutChain}.
+   */
+  async createHub(
+    hub: Hub,
+    founder: { pubkey: string; genesis: HubChainLink },
+  ): Promise<{ hub: Hub }> {
+    return this.insertHubWithFounder(hub, founder)
+  }
+
+  /**
+   * Create a hub together with its first admin and NO hub chain: the founder's
+   * roles are written straight to `users.hub_roles`, the one grant of that
+   * column outside the chain's derivation (pinned by exact text in
+   * unit/hub-roles-writers.test.ts, #3185).
+   *
+   * FOR SERVICE-LEVEL TEST FIXTURES ONLY, which create hubs over pseudo-pubkeys
+   * with no key to sign a genesis with. No production source may call this:
+   * unit/hub-founder-entry-points.test.ts scans apps/worker and src/server and
+   * fails on any reference outside this declaration (#3237).
+   *
    * `founder.roleIds` names the roles to grant; omitted, the founder gets the
    * role the live catalog designates for it BY PERMISSION ({@link hubFounderRoleIds}),
    * resolved inside the transaction so a concurrent role edit cannot change it
    * between the choice and the grant.
    */
-  async createHub(
+  async createHubWithoutChain(
     hub: Hub,
-    founder: {
-      pubkey: string
-      roleIds?: readonly string[]
-      /**
-       * The founder's signed new-hub genesis (#2963, wire spec §5.6). When
-       * given, it is the hub chain's first link, stored in this transaction
-       * after the crate validates it, and the founder's roles ARE its bundles.
-       * Every client-facing create path requires one, and so do the dev
-       * surface and the sample seeder (#3139, services/dev-fixtures.ts); only
-       * service-level test fixtures create a hub without a chain.
-       */
-      genesis?: HubChainLink
-    },
+    founder: { pubkey: string; roleIds?: readonly string[] },
+  ): Promise<{ hub: Hub }> {
+    return this.insertHubWithFounder(hub, founder)
+  }
+
+  /**
+   * The one insert of a hub row, shared by the two entry points above. Private
+   * on purpose: its optional `genesis` is what the public signatures refuse to
+   * expose, so the chainless branch is reachable only through
+   * {@link createHubWithoutChain}.
+   */
+  private async insertHubWithFounder(
+    hub: Hub,
+    founder: { pubkey: string; roleIds?: readonly string[]; genesis?: HubChainLink },
   ): Promise<{ hub: Hub }> {
     // The identifier profile (wire spec §2.1, `hub-id-profile`): a hub id
     // enters AADs and hub-chain links, and the crate refuses one outside it.
@@ -229,10 +254,9 @@ export class HubService {
           throw new ServiceError(400, 'The genesis must make its founder an admin of the hub', 'chain_genesis')
         }
       } else {
-        // A hub with no chain has nothing to derive from. No route reaches this
-        // branch — every client-facing path, the dev surface and the sample
-        // seeder found their hub with a genesis (#3139) — only service-level
-        // test fixtures do, over pseudo-pubkeys with no key to sign with. This
+        // A hub with no chain has nothing to derive from. Only
+        // `createHubWithoutChain` gets here — `createHub` requires a genesis in
+        // its type — and nothing in production source calls that (#3237). This
         // is the one grant of hub_roles outside the chain's derivation, pinned
         // by its exact text in unit/hub-roles-writers.test.ts (#3185).
         await tx

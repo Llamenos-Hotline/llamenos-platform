@@ -405,7 +405,7 @@ describe('HubService.createHub', () => {
     // Slug check returns existing hub
     db.$setSelectResult([makeHub({ slug: 'new-hub' })])
 
-    await expect(service.hubs.createHub(validHub, founder)).rejects.toMatchObject({
+    await expect(service.hubs.createHubWithoutChain(validHub, founder)).rejects.toMatchObject({
       status: 409,
       message: 'Hub slug already exists',
     })
@@ -418,7 +418,7 @@ describe('HubService.createHub', () => {
     db.$setSelectResults([[], [founderRow], [], [makeHub({ id: 'hub-new' })], []])
     db.$setInsertResult([])
 
-    const result = await service.hubs.createHub(validHub, founder)
+    const result = await service.hubs.createHubWithoutChain(validHub, founder)
     expect(result.hub.id).toBe('hub-new')
     expect(db.insert).toHaveBeenCalled()
   })
@@ -428,7 +428,7 @@ describe('HubService.createHub', () => {
     db.$setSelectResults([[], [founderRow], [], [makeHub({ id: 'hub-new' })], []])
     db.$setInsertResult([])
 
-    await service.hubs.createHub(validHub, founder)
+    await service.hubs.createHubWithoutChain(validHub, founder)
     // insert should be called twice: once for hub, once for hub_settings
     expect(db.insert).toHaveBeenCalledTimes(2)
   })
@@ -438,7 +438,7 @@ describe('HubService.createHub', () => {
     db.$setSelectResults([[], [founderRow], [], [makeHub({ id: 'hub-new' })], []])
     db.$setInsertResult([])
 
-    await service.hubs.createHub(validHub, founder)
+    await service.hubs.createHubWithoutChain(validHub, founder)
     expect(db.transaction).toHaveBeenCalledTimes(1)
     expect(db.update).toHaveBeenCalledTimes(1)
   })
@@ -447,7 +447,7 @@ describe('HubService.createHub', () => {
     const { db, service } = setup()
     db.$setSelectResults([[], []])
 
-    await expect(service.hubs.createHub(validHub, founder)).rejects.toMatchObject({ status: 404 })
+    await expect(service.hubs.createHubWithoutChain(validHub, founder)).rejects.toMatchObject({ status: 404 })
     expect(db.insert).not.toHaveBeenCalled()
   })
 
@@ -455,7 +455,7 @@ describe('HubService.createHub', () => {
     const { db, service } = setup()
     db.$setSelectResults([[], [{ ...founderRow, active: false }]])
 
-    await expect(service.hubs.createHub(validHub, founder)).rejects.toMatchObject({ status: 409 })
+    await expect(service.hubs.createHubWithoutChain(validHub, founder)).rejects.toMatchObject({ status: 409 })
     expect(db.insert).not.toHaveBeenCalled()
   })
 
@@ -463,7 +463,7 @@ describe('HubService.createHub', () => {
     const { db, service } = setup()
     db.$setSelectResults([[], [founderRow], []])
 
-    await expect(service.hubs.createHub(validHub, { pubkey: 'admin-pk', roleIds: ['role-volunteer'] }))
+    await expect(service.hubs.createHubWithoutChain(validHub, { pubkey: 'admin-pk', roleIds: ['role-volunteer'] }))
       .rejects.toMatchObject({ status: 400 })
     expect(db.insert).not.toHaveBeenCalled()
   })

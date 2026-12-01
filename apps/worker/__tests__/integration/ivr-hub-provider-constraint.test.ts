@@ -73,7 +73,7 @@ async function configureProvider(providerType: string, hubId: string | null): Pr
 }
 
 async function createHub(id: string): Promise<void> {
-  await settings.hubs.createHub({
+  await settings.hubs.createHubWithoutChain({
     id,
     name: `Hub ${id}`,
     slug: id,

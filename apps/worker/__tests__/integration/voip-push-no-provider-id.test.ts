@@ -205,7 +205,7 @@ function scannableWire(): string {
 
 async function createHub(): Promise<string> {
   const id = `hub-${nextId()}`
-  await services.hubs.createHub({
+  await services.hubs.createHubWithoutChain({
     id, name: `Hub ${id}`, slug: id, status: 'active', createdBy: 'integration-test',
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
   } as never, await insertHubFounder(db))

@@ -82,7 +82,7 @@ let services: Services
 let hubCounter = 0
 async function createHub(): Promise<string> {
   const id = `hub-${++hubCounter}-${Math.random().toString(36).slice(2, 8)}`
-  await services.hubs.createHub({
+  await services.hubs.createHubWithoutChain({
     id,
     name: `Hub ${id}`,
     slug: id,

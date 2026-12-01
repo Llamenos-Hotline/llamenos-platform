@@ -83,7 +83,7 @@ function freshPubkey(): string {
 
 async function createHub(): Promise<string> {
   const id = `hub-${nextId()}`
-  await services.hubs.createHub({
+  await services.hubs.createHubWithoutChain({
     id,
     name: `Hub ${id}`,
     slug: id,

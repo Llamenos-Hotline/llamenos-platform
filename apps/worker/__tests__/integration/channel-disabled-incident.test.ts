@@ -67,7 +67,7 @@ beforeEach(async () => {
 let hubCounter = 0
 async function createHub(channels?: Record<string, boolean>): Promise<string> {
   const id = `hub-cd-${++hubCounter}-${Math.random().toString(36).slice(2, 8)}`
-  await services.hubs.createHub({
+  await services.hubs.createHubWithoutChain({
     id,
     name: `Hub ${id}`,
     slug: id,
@@ -262,7 +262,7 @@ describe('a hub that has switched voice off is not a ring target', () => {
     // coverage. Asked of every registered L1 check, not of one category, so a
     // coverage check added later that forgets the voice switch fails here.
     const id = `hub-cd-${++hubCounter}-${Math.random().toString(36).slice(2, 8)}`
-    await services.hubs.createHub({
+    await services.hubs.createHubWithoutChain({
       id,
       name: `Hub ${id}`,
       slug: id,

@@ -56,7 +56,7 @@ async function hubWithAdminDevice(withDevice: boolean) {
   const deviceKey = bytesToHex(x25519.getPublicKey(secret))
   if (withDevice) await db.insert(devices).values({ pubkey, platform: 'desktop', x25519Pubkey: deviceKey })
   const id = `hub-1034-${suite}-${counter++}`
-  await settings.hubs.createHub(
+  await settings.hubs.createHubWithoutChain(
     {
       id, name: id, slug: id, status: 'active', timezone: 'UTC', createdBy: pubkey,
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),

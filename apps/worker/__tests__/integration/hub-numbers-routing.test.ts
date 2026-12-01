@@ -47,7 +47,7 @@ afterEach(() => {
 let hubCounter = 0
 async function createHub(opts: { phoneNumber?: string; phoneNumbers?: string[]; status?: 'active' | 'suspended' } = {}): Promise<string> {
   const id = `hub-numbers-${++hubCounter}-${Math.random().toString(36).slice(2, 8)}`
-  await services.hubs.createHub({
+  await services.hubs.createHubWithoutChain({
     id, name: `Hub ${id}`, slug: id, status: opts.status ?? 'active',
     phoneNumber: opts.phoneNumber, phoneNumbers: opts.phoneNumbers,
     createdBy: 'integration-test', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),

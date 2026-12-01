@@ -80,7 +80,7 @@ let numberCounter = 0
 async function createHub(opts: { phone?: boolean } = {}): Promise<{ id: string; phone: string | undefined }> {
   const id = `hub-rt-${++hubCounter}-${Math.random().toString(36).slice(2, 8)}`
   const phone = opts.phone === false ? undefined : `+1555${String(7000000 + ++numberCounter)}`
-  await services.hubs.createHub({
+  await services.hubs.createHubWithoutChain({
     id,
     name: `Hub ${id}`,
     slug: id,

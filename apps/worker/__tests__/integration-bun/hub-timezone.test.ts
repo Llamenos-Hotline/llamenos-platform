@@ -56,7 +56,7 @@ async function foundHub(body: { timezone?: string }): Promise<string> {
   // genesis and client-minted id #2963 added are the founding path's concern.
   const parsed = createHubBodySchema.pick({ name: true, slug: true, timezone: true }).parse({ name: id, slug: id, ...body })
   const now = new Date().toISOString()
-  await settings.hubs.createHub(
+  await settings.hubs.createHubWithoutChain(
     { id, name: parsed.name, slug: id, status: 'active', timezone: parsed.timezone, createdBy: founder, createdAt: now, updatedAt: now },
     { pubkey: founder },
   )

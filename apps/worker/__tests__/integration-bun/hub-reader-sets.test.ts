@@ -77,7 +77,7 @@ async function makePerson(label: string, extra: Partial<typeof users.$inferInser
 
 async function makeHub(label: string, founder: Person): Promise<string> {
   const id = nextId(`hub-${label}`)
-  await settings.hubs.createHub(
+  await settings.hubs.createHubWithoutChain(
     {
       id, name: label, slug: id, status: 'active', timezone: 'UTC', createdBy: founder.pubkey,
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),

@@ -617,7 +617,7 @@ describe('hub_roles invariant (#3185)', () => {
     const founder = await makeUser('founder')
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
-    await settings.hubs.createHub(
+    await settings.hubs.createHubWithoutChain(
       { id, name: id, slug: `nochain-${id}`, status: 'active', timezone: 'UTC', createdBy: founder.pubkey, createdAt: now, updatedAt: now },
       { pubkey: founder.pubkey, roleIds: ['role-hub-admin'] },
     )
@@ -661,7 +661,7 @@ describe('hub-id-profile', () => {
     const founder = await makeUser('founder')
     const now = new Date().toISOString()
     for (const id of ['Hub-Upper', 'hub_underscore', '-leading', 'z'.repeat(65)]) {
-      const outcome = await settings.hubs.createHub(
+      const outcome = await settings.hubs.createHubWithoutChain(
         { id, name: id, slug: `bad-${bytesToHex(randomBytes(6))}`, status: 'active', timezone: 'UTC', createdBy: founder.pubkey, createdAt: now, updatedAt: now },
         { pubkey: founder.pubkey, roleIds: ['role-hub-admin'] },
       ).then(() => 'created', (e: unknown) => (e as { code?: string }).code)
