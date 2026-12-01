@@ -54,6 +54,11 @@ function rawSql(): postgres.Sql {
   if (!client) {
     client = postgres(requireDatabaseUrl(), {
       connect_timeout: 10,
+      // Every test process holds this pool for its whole run, on the ONE dev
+      // PostgreSQL every worktree shares (max_connections=100). Idle connections go
+      // back after 30s instead of never (#3251) — the same default the dev server's
+      // pool takes (DEV_IDLE_TIMEOUT_SECONDS in apps/worker/db/index.ts).
+      idle_timeout: 30,
       onnotice: () => {},
     })
   }
