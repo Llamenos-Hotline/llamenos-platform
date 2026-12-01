@@ -443,6 +443,17 @@ describe('no soft deletes: a deleted contact leaves no row', () => {
     expect(after.memberCount).toBe(1)
   })
 
+  it('refuses to merge a contact into itself, which would delete it', async () => {
+    const hubId = await createHub()
+    const seeded = await seedContactWithDependents(hubId)
+    await expect(new ContactsService(fresh.db).mergeContacts(hubId, {
+      primaryId: seeded.a, secondaryId: seeded.a, mergedEncryptedSummary: 'sealed', mergedSummaryEnvelopes: [],
+      mergedBlindIndexes: { identifierHashes: [], tagHashes: [] }, mergedTrigramTokens: [],
+    })).rejects.toMatchObject({ status: 400 })
+    expect(await rowCount('contacts', `id = '${seeded.a}'`)).toBe(1)
+    expect(await rowCount('case_contacts', `contact_id = '${seeded.a}'`)).toBe(1)
+  })
+
   it('a merge deletes the secondary, and a case or group that named both keeps one link and counts one', async () => {
     const hubId = await createHub()
     const seeded = await seedContactWithDependents(hubId)

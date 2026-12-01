@@ -758,6 +758,9 @@ export class ContactsService {
     const { primaryId, secondaryId, mergedEncryptedSummary, mergedSummaryEnvelopes,
       mergedBlindIndexes, mergedTrigramTokens, mergedNameHash } = body
 
+    // The secondary is deleted: merging a contact into itself would delete the contact.
+    if (primaryId === secondaryId) throw new ServiceError(400, 'cannot merge a contact into itself')
+
     const [primary, secondary] = await Promise.all([
       this.db.select().from(contacts).where(
         and(eq(contacts.id, primaryId), eq(contacts.hubId, hubId))
