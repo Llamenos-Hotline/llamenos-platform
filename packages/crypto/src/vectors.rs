@@ -784,6 +784,10 @@ fn vectors_are_generated_by_this_crate() {
         crate::hub_chain_vectors::RECOVERY_PATH,
         &crate::hub_chain_vectors::generate_recovery(),
     );
+    check_or_write(
+        crate::hub_chain_vectors::INVITE_PATH,
+        &crate::hub_chain_vectors::generate_hub_invite(),
+    );
     // Production Argon2id only (see generate_fixture_reader_devices).
     if !cfg!(feature = "test-kdf") {
         check_or_write(FIXTURE_DEVICES_PATH, &generate_fixture_reader_devices());

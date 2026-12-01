@@ -1,0 +1,395 @@
+{
+  "chain": [
+    {
+      "body": {
+        "founder": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "members": [
+          {
+            "bundles": [
+              "role-hub-admin"
+            ],
+            "user": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341"
+          }
+        ],
+        "migration": 0,
+        "type": "genesis"
+      },
+      "entryHash": "18d1543a7e1be8882351c96608b84860814c4cac2beac6eb2bdc5e36b43c7f07",
+      "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+      "prevHash": null,
+      "seq": 1,
+      "sig": "5cc027086df5d653b3a4c100f3ae92c4e40bc48d3d21714efdeff3b797b2ddadc9844ce1c5c68ce02a173850247e06445d4414a5ca3b0353a5a3c5f3d6813f07",
+      "signerDevice": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+      "signerUser": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+      "signerUserHead": {
+        "hash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+        "seq": 1
+      }
+    },
+    {
+      "body": {
+        "bundle": "role-hub-admin",
+        "kind": "bundle",
+        "permissions": [
+          "calls:answer",
+          "calls:read-history",
+          "hubs:manage-members",
+          "invites:create",
+          "notes:read-all",
+          "settings:manage",
+          "shifts:manage-overrides"
+        ],
+        "permsHash": "a00e687148a5c3bef7f1f32ca66669249cae8f15c0490a47f9d5f76ee49e0710",
+        "type": "policy"
+      },
+      "entryHash": "e162e7d9d25712b1f72cbc1a5b7c9009ebf23ba04ae3ccf173eda69e2f372332",
+      "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+      "prevHash": "18d1543a7e1be8882351c96608b84860814c4cac2beac6eb2bdc5e36b43c7f07",
+      "seq": 2,
+      "sig": "d92e56273ab3d60ada733d807b1676b0d42bdef100e8120b7659a36cf50841304a525d23b24d4879879c6c60cdebebd2a25b2a2184180425c8cb99af566f2100",
+      "signerDevice": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+      "signerUser": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+      "signerUserHead": {
+        "hash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+        "seq": 1
+      }
+    },
+    {
+      "body": {
+        "bundle": "role-volunteer",
+        "kind": "bundle",
+        "permissions": [
+          "calls:answer"
+        ],
+        "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750",
+        "type": "policy"
+      },
+      "entryHash": "35109976026366f724345ad86b3368fc11c6169c307cdf3110765ffbe2ead462",
+      "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+      "prevHash": "e162e7d9d25712b1f72cbc1a5b7c9009ebf23ba04ae3ccf173eda69e2f372332",
+      "seq": 3,
+      "sig": "a1e4f36e4a25310523c40e8d2f62b22ae3e69bf27faf6c5fb38ee771eb03862f06ac63404ff175347da0f901c5fb584b883d69d9f6739e1d80a0dfe83341560d",
+      "signerDevice": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+      "signerUser": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+      "signerUserHead": {
+        "hash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+        "seq": 1
+      }
+    },
+    {
+      "body": {
+        "bundle": "role-volunteer",
+        "type": "role_grant",
+        "user": "c8e2be35a4e3c3cf69296e3c264f72aaf9f244241b61d856753dda43a44f2c24"
+      },
+      "entryHash": "6203320b6ceb5bb0ef71438facdcf4228debdf07f545e22cdf5a7bd8b23b5db2",
+      "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+      "prevHash": "35109976026366f724345ad86b3368fc11c6169c307cdf3110765ffbe2ead462",
+      "seq": 4,
+      "sig": "160bc0fbeafd4408691237ff2a82de19bef3d8ac1f3d52aaf0e0ff0cf227ee41417f9aadf978344d30733ed8a1a38fd21ed93b8d0fe0337c607c3801176d490e",
+      "signerDevice": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+      "signerUser": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+      "signerUserHead": {
+        "hash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+        "seq": 1
+      }
+    }
+  ],
+  "description": "Signed hub invite records (#3142, wire spec §5.7). A case is a HubInviteInput: the case's `invite` (with `code`, if given) over the file's `chain` and `userChains`. A positive expects `expect`; a negative its closed rejection code. A positive's `messageHex` is the exact message `inviterDevice` signed under L_HUB_INVITE_SIG, and `signingSeed` is the inviter's Ed25519 seed (a test key) so a host that signs outside the crate can be pinned to it.",
+  "format": 2,
+  "generator": "packages/crypto/src/hub_chain_vectors.rs (seeded ChaCha20; LLAMENOS_WRITE_VECTORS=1 cargo test --lib vectors)",
+  "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+  "negatives": [
+    {
+      "code": null,
+      "expect": "invite_bad_signature",
+      "invite": {
+        "anchor": {
+          "hash": "6203320b6ceb5bb0ef71438facdcf4228debdf07f545e22cdf5a7bd8b23b5db2",
+          "seq": 4
+        },
+        "bundles": [
+          "role-hub-admin",
+          "role-volunteer"
+        ],
+        "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+        "inviteCodeHash": "847f5d671badf3cf6eb5ec1b2f5f59384c2cbb8ef07e9fe00fde296567fa1738",
+        "inviter": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterDevice": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterUserHead": {
+          "hash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+          "seq": 1
+        },
+        "sig": "83385eae559ceba9c11b5547b856df4fefd15ce7b2b40157c77631f922a2c4834118f79263e7e8a9603d2a21d3b4a03adb9f4aea347771de241097fd40bf7505"
+      },
+      "name": "the server widens the bundles"
+    },
+    {
+      "code": null,
+      "expect": "invite_bad_signature",
+      "invite": {
+        "anchor": {
+          "hash": "35109976026366f724345ad86b3368fc11c6169c307cdf3110765ffbe2ead462",
+          "seq": 3
+        },
+        "bundles": [
+          "role-volunteer"
+        ],
+        "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+        "inviteCodeHash": "847f5d671badf3cf6eb5ec1b2f5f59384c2cbb8ef07e9fe00fde296567fa1738",
+        "inviter": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterDevice": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterUserHead": {
+          "hash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+          "seq": 1
+        },
+        "sig": "83385eae559ceba9c11b5547b856df4fefd15ce7b2b40157c77631f922a2c4834118f79263e7e8a9603d2a21d3b4a03adb9f4aea347771de241097fd40bf7505"
+      },
+      "name": "the server re-points the anchor"
+    },
+    {
+      "code": null,
+      "expect": "invite_hub_mismatch",
+      "invite": {
+        "anchor": {
+          "hash": "6203320b6ceb5bb0ef71438facdcf4228debdf07f545e22cdf5a7bd8b23b5db2",
+          "seq": 4
+        },
+        "bundles": [
+          "role-volunteer"
+        ],
+        "hub": "other-hub",
+        "inviteCodeHash": "847f5d671badf3cf6eb5ec1b2f5f59384c2cbb8ef07e9fe00fde296567fa1738",
+        "inviter": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterDevice": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterUserHead": {
+          "hash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+          "seq": 1
+        },
+        "sig": "83385eae559ceba9c11b5547b856df4fefd15ce7b2b40157c77631f922a2c4834118f79263e7e8a9603d2a21d3b4a03adb9f4aea347771de241097fd40bf7505"
+      },
+      "name": "the record names another hub"
+    },
+    {
+      "code": "another-code",
+      "expect": "invite_code_mismatch",
+      "invite": {
+        "anchor": {
+          "hash": "6203320b6ceb5bb0ef71438facdcf4228debdf07f545e22cdf5a7bd8b23b5db2",
+          "seq": 4
+        },
+        "bundles": [
+          "role-volunteer"
+        ],
+        "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+        "inviteCodeHash": "847f5d671badf3cf6eb5ec1b2f5f59384c2cbb8ef07e9fe00fde296567fa1738",
+        "inviter": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterDevice": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterUserHead": {
+          "hash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+          "seq": 1
+        },
+        "sig": "83385eae559ceba9c11b5547b856df4fefd15ce7b2b40157c77631f922a2c4834118f79263e7e8a9603d2a21d3b4a03adb9f4aea347771de241097fd40bf7505"
+      },
+      "name": "a record for another code"
+    },
+    {
+      "code": null,
+      "expect": "invite_unauthorised_inviter",
+      "invite": {
+        "anchor": {
+          "hash": "6203320b6ceb5bb0ef71438facdcf4228debdf07f545e22cdf5a7bd8b23b5db2",
+          "seq": 4
+        },
+        "bundles": [
+          "role-volunteer"
+        ],
+        "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+        "inviteCodeHash": "847f5d671badf3cf6eb5ec1b2f5f59384c2cbb8ef07e9fe00fde296567fa1738",
+        "inviter": "c8e2be35a4e3c3cf69296e3c264f72aaf9f244241b61d856753dda43a44f2c24",
+        "inviterDevice": "c8e2be35a4e3c3cf69296e3c264f72aaf9f244241b61d856753dda43a44f2c24",
+        "inviterUserHead": {
+          "hash": "2f1d27aaff69f039b2ca23186b4191cc67a7f2a9de4c3f964fdde8ca35e83219",
+          "seq": 1
+        },
+        "sig": "76aec342af7ebbafeb107b00f2c20a0428db23b020e1d5b18e99fa58d28e99a398c730495f7dac6758cab6438782f5255f93684db3cb59aebbdf16f6b9d9c00e"
+      },
+      "name": "a member without invites:create"
+    },
+    {
+      "code": null,
+      "expect": "invite_unknown_bundle",
+      "invite": {
+        "anchor": {
+          "hash": "e162e7d9d25712b1f72cbc1a5b7c9009ebf23ba04ae3ccf173eda69e2f372332",
+          "seq": 2
+        },
+        "bundles": [
+          "role-volunteer"
+        ],
+        "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+        "inviteCodeHash": "847f5d671badf3cf6eb5ec1b2f5f59384c2cbb8ef07e9fe00fde296567fa1738",
+        "inviter": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterDevice": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterUserHead": {
+          "hash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+          "seq": 1
+        },
+        "sig": "f45912e13b269b330255c637e5d635b1eb889f644f7cd071f12157618c9f3e50d7d495ac8c9fc26d0e783263e37f225213906fe2905299690c8836e8e0eadb0b"
+      },
+      "name": "a bundle not yet defined at the anchor"
+    },
+    {
+      "code": null,
+      "expect": "invite_bad_signature",
+      "invite": {
+        "anchor": {
+          "hash": "0000000000000000000000000000000000000000000000000000000000000000",
+          "seq": 4
+        },
+        "bundles": [
+          "role-volunteer"
+        ],
+        "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+        "inviteCodeHash": "847f5d671badf3cf6eb5ec1b2f5f59384c2cbb8ef07e9fe00fde296567fa1738",
+        "inviter": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterDevice": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterUserHead": {
+          "hash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+          "seq": 1
+        },
+        "sig": "83385eae559ceba9c11b5547b856df4fefd15ce7b2b40157c77631f922a2c4834118f79263e7e8a9603d2a21d3b4a03adb9f4aea347771de241097fd40bf7505"
+      },
+      "name": "the server edits the anchor hash"
+    }
+  ],
+  "positives": [
+    {
+      "code": "5c1f8e0a-3b7d-4a9e-8f21-6d4b0c7e9a35",
+      "expect": {
+        "bundles": [
+          "role-volunteer"
+        ],
+        "inviteCodeHash": "847f5d671badf3cf6eb5ec1b2f5f59384c2cbb8ef07e9fe00fde296567fa1738",
+        "inviter": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341"
+      },
+      "intent": {
+        "anchor": {
+          "hash": "6203320b6ceb5bb0ef71438facdcf4228debdf07f545e22cdf5a7bd8b23b5db2",
+          "seq": 4
+        },
+        "bundles": [
+          "role-volunteer"
+        ],
+        "code": "5c1f8e0a-3b7d-4a9e-8f21-6d4b0c7e9a35",
+        "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+        "inviter": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterUserHead": {
+          "hash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+          "seq": 1
+        }
+      },
+      "invite": {
+        "anchor": {
+          "hash": "6203320b6ceb5bb0ef71438facdcf4228debdf07f545e22cdf5a7bd8b23b5db2",
+          "seq": 4
+        },
+        "bundles": [
+          "role-volunteer"
+        ],
+        "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+        "inviteCodeHash": "847f5d671badf3cf6eb5ec1b2f5f59384c2cbb8ef07e9fe00fde296567fa1738",
+        "inviter": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterDevice": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterUserHead": {
+          "hash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+          "seq": 1
+        },
+        "sig": "83385eae559ceba9c11b5547b856df4fefd15ce7b2b40157c77631f922a2c4834118f79263e7e8a9603d2a21d3b4a03adb9f4aea347771de241097fd40bf7505"
+      },
+      "inviterDevice": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+      "messageHex": "6c6c616d656e6f733a6875622d696e766974652d7369673a7631001751e3c2c923a0ee03c76711b0e1436e2d1770c63e16d62d65764141533bf2c9",
+      "name": "alice invites a volunteer"
+    },
+    {
+      "code": "5c1f8e0a-3b7d-4a9e-8f21-6d4b0c7e9a35",
+      "expect": {
+        "bundles": [
+          "role-hub-admin",
+          "role-volunteer"
+        ],
+        "inviteCodeHash": "847f5d671badf3cf6eb5ec1b2f5f59384c2cbb8ef07e9fe00fde296567fa1738",
+        "inviter": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341"
+      },
+      "intent": {
+        "anchor": {
+          "hash": "6203320b6ceb5bb0ef71438facdcf4228debdf07f545e22cdf5a7bd8b23b5db2",
+          "seq": 4
+        },
+        "bundles": [
+          "role-volunteer",
+          "role-hub-admin",
+          "role-volunteer"
+        ],
+        "code": "5c1f8e0a-3b7d-4a9e-8f21-6d4b0c7e9a35",
+        "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+        "inviter": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterUserHead": {
+          "hash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+          "seq": 1
+        }
+      },
+      "invite": {
+        "anchor": {
+          "hash": "6203320b6ceb5bb0ef71438facdcf4228debdf07f545e22cdf5a7bd8b23b5db2",
+          "seq": 4
+        },
+        "bundles": [
+          "role-hub-admin",
+          "role-volunteer"
+        ],
+        "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+        "inviteCodeHash": "847f5d671badf3cf6eb5ec1b2f5f59384c2cbb8ef07e9fe00fde296567fa1738",
+        "inviter": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterDevice": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "inviterUserHead": {
+          "hash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+          "seq": 1
+        },
+        "sig": "e9000e63dfaf8cdef178d2831bc7ffc10b8d4ed01500b8a05e01af65d02315b3f1295e2e5611148aff0b347afbcc86ff1065775f9af74a753d47328a94fd0b0f"
+      },
+      "inviterDevice": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+      "messageHex": "6c6c616d656e6f733a6875622d696e766974652d7369673a763100df12ee37ba0d26a296cc0485583f4927dd6061715391ed7fa7fe952cdff7b0b5",
+      "name": "alice invites an admin and a volunteer (an unsorted, repeated set is signed sorted)"
+    }
+  ],
+  "signingSeed": "872bdce6c81d5f40bdd1cc77aa89f53b2f033a879640bec23a9fdced30848a16",
+  "userChains": [
+    [
+      {
+        "entryHash": "ee6abc464e807826280da93c8bee006b51162c332d5476e47d5a39442107d8b4",
+        "id": "alice-1-1",
+        "payloadJson": "{\"deviceEncryptionPubkey\":\"9bbe5665b93ec0743c3a12ddad004c3ff684669156b4147516e48b7930397c30\",\"deviceId\":\"alice-1\",\"devicePubkey\":\"f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341\",\"encryptionPubkey\":\"e328ca6ad5b6ba50c562888d865518d56b6c0fa2c37bd7c94d2abbbeb412fbd06840d4732c47cf14ea164241cc30a08b127286b59894a290032440caaa481c54880ea3529263eb3450887b070b243877a364a044980936d3c989905671259b601c2a4772b4134fc27ec1895f8513a69c010fb03605907a21766b9ee9107a260600b2cb6c37d6c5001458654b6491d819bdac6d19d4637754af85fa3019a925804a795b99c9d0822509e4018ab9515139290bd47faf842733a98ae3f398501944b6bb5e08619d933498469ca5a0279df923accbb29ab47c7b48275d7ac97bb4e223ebb8a042519684f9105cd71d8d8499d4b52c9ea2190e66ac2f4b501c98a62c82c45b4859716a1ca95b25b22b41b8aa944f9426394472425047bb051e29b674e4543c46f93032f7933c24af84fc8458420030c3ad39a32a9b95b4cae56342e365483a22f143647c03d0d96063d93abcbcf1bf5dc81a8e1783ca96498fcb35f8f25314034d3d422924e0a71809641489993fd331ad9508720600e4098c2c29afa6796e091716198941dd4339f3e44a4df3334231afe6e6ac2d3286beabc933945b31a48b4b715ec2c8462b15728f2b6575f3635639412edc4439d506ee1c014d9c99620601644462a327a33c8a1cd841c026d140ca110aa42c6ab6711e937a10936a4fb8890578a5aa4c1b9cce711fb6a213a974b86337201dfc4fbf284cb5ca0c24d074cfaa8ebb8988765cbd40cc0ee2a14b481054c81061380a0a0d74b92b8ba90b3ab8a7042ebb31470466b87ca05528262416a53493485f719847c29c4bc0e2c8c4f2abd535a8b8165de1549043407311f439a75a31f3191a660b36b94aafc168461f5921ba5240f71c2691c61858a06ede560dcee91dc413a380636a78c281b7bb23c9c3c4af3951e3d23685d8553d03021205c1a864cf0072ba15076bc76c28d422b86a3437af3caad4e035e382c69138bc57a380d7cb4736e0a068d1061f73c20830574e48234907b7f7a76b9c8c9b66c68610801416f810bc8a58a8913b8ef0cf76a98e06b2afc70350c351723b8b8a318c81a75b4a10d2af40881f7f5ac3cc6702eb0a75fccc1e4397a963f0832d48073a571ab1ba15b3d0b60a21b203964c8d298fe4f83b17577dc1eb4c51b4726c600fb7982bcd1a2475f465d393407d18271c97a6fdd60e3af719b441002b89ca86930bbef4b1c5610bfbe4472409aef8f80b8f390066b45f5810838bb55588922c16dc18dc27ac76887e72846cbad89c7452782c8095c0337b13c09cbb7045ca64a430f19a1b300493b1a5afa531852c8f345175576529a72832d38b316429529c07065a003e95e9af338c4a9a2588d8739d63f2bd2b3277ad19807607b3f6662cb575aa8773023b48b65ba74dd14b5ecb035273c3b750f5a78117aa5771a6e2665b1e2937a6da294700072895595df53313b05b16538a538318b4768bb97401abb240bba73ccec65ef1a71802e744f2fc4c807953cfc46ad0e66991d844009c8446c6838e19c3a0766eac395360859d8551b7e7f352bb8078d1759b957724d3974cb3b5036a665399db4b2ff1b2c5d30bcd180c8f707afc5abb24d3406ef4537e522b4f417b4c0a9d4ad191901b6db16f633dc58e1f12997051710bf68d2aba46054903d40136dc07c809c4c5409c805b5d22b8350485686c6f8fb3a03bc1971ad5c71a372f1ece2cc41d61\",\"format\":2,\"pop\":\"8fbbb467f1422b4c63357efccfd493128618199d5014a7bce0cae3254f4581881ea672726079aa3570d51fc93113dea9f672e9831876b50f6bf3e2938db7b709\",\"type\":\"user_init\"}",
+        "prevHash": null,
+        "seq": 1,
+        "signature": "4c9971866ed1fadaaa43e7a0f12520413a6aa0dab1ddbace77383e9f0d8ec0e9425fb4cd4fbbdfd04f9e076ce58923c1ac3205d77486a13995235a617d283f00",
+        "signerDeviceId": "alice-1",
+        "signerPubkey": "f8e7c43f513beaab3b005de403762e7bf14bc30ce719f69d33d1fa619ebe2341",
+        "timestamp": "2026-11-28T00:00:00Z"
+      }
+    ],
+    [
+      {
+        "entryHash": "2f1d27aaff69f039b2ca23186b4191cc67a7f2a9de4c3f964fdde8ca35e83219",
+        "id": "bob-1-1",
+        "payloadJson": "{\"deviceEncryptionPubkey\":\"f7d7813eb112e4323050617e984c3f197fc301a1ae76eb34822c36f8ae686f18\",\"deviceId\":\"bob-1\",\"devicePubkey\":\"c8e2be35a4e3c3cf69296e3c264f72aaf9f244241b61d856753dda43a44f2c24\",\"encryptionPubkey\":\"da75c6048a8d472a1a4f36b7ab1118ef656024009b569a0467e0a60e372ff11b4d8001be9dc19284d93eae786148b03e971783493849643159812a4ee499c82782266624be3894a19b174f354a8cd2716648b754564ab09ec02f4b952c6a316300122f19848e47447da0f0756e07a1c26aa6d0f29b72086c4dc47442d85bc1e5a175c28bf4d20342985a1af2c0048ab4437a7650126bb72a8869951b4e3a0d8c50b5b0d28b36ba955d408373275a2e24a363b37f9ea6328a5727b0864b0ae67d28dab1786752eed9ba90669b4ac00dea578537f40e63aa1307f6254b1a0ac59552c80a57b5d04f16036ac86361ec937b38da20eb80046dc73c42006de786b9414cbabc47c2cd293331c05632fb040149adb53ab19141aac3a5b5bbd266fb951f0a271061b38a50098f4a1789f446b22da533910728a3ccc404243743414dc255437bf6427f989f8531cc17499f1908102ef5c9c9e2630eaa1de720569400004ed44f7ab428ec0788cb7b8f2e587320166118ba002725ba8d65801f512c5c00a3faa47b89c13c3bd8749950456f920a700b992987068f746d065369ffb597a5460cd817c611297e36ab60597842532566628461d36ca6a80a54d6c503a8982f058959b5418fb83435c4084cade43b51c9a876d101f101532b2c1d89c699cd88286929779dd59c09084726562702e42bb62968b93c61c59893f105221c389c988a67049c1a3c0b01a5044c0844b8ab135799f03817a73f26e5760a41017b288284a9cfd6c00ac7fac9bf1017691b1549d130d48517c8ea59ef485b9e425ce9a0bf167a32a2e24235bab316c4cc42243a97dbadb2bba73ab427e2395a813b0d13d30b4f31ae85f3c0a2692b034314efe18518d581bb98172a68c12683a45e0acd89b6a0d6e95d1c733c9d7023f36c0de674090278cce18c5feae64b2468bbb94157e87b9cafc7b36eb0672b4b8061a42d4f9cc673e53c55f7608b94cfcb3a8b6aac9ec4aa0481f3c460524cd2d26fe7937251b5b0004b3f78022c580b1f0970b1e58516e730b0181458947877050abc167a1dcf9c11c723ba75f55db128ae91bc3564726f227631683c15e18a1648741139e2ca96c19e2a666fa1237dae078c6b477548880dfef9521eec7e7f2c9c369bc8a4ec1e3166bbe552800c930751d6209ec552010508ac63c27a618767350d543246cae95f74cab809c8066d0b79989122f4b55e5a47cc95286cd1f4c965373d6942083ff96e5e117fab3483625944b2c48d077350dad3a23d2277e6898d44112582988b7db2abf0287884129eac5b8da3334db9dc99a6dc4681b5af95598f1759021af259349c7e50b748300bb45b46897b0b5aa52941f20469ab5a16864090ec70610a653180166a9869c95d62ae2d5597d754b57077ab7bb489fdc19fc737841a9c1fb258cac9911ab3c0753b10228734623f17317b9869e02c2edf288e2f3a6bfa0972c63b1bce9151b60450e9384fa6c679d4d4c5d7c89070e15037d872471722b2571bb087b2d16b2cf7da15c74bc8b923428f47019ab91fd7582a83512608361015f4acfab172dd1067a5fa4d5fe0581b15b3e739a756277db3020077f55c3fd05fae2352706a1b12627a388492061a6b26119ae3e4a53a7193708489afd9267ba3a344c7d61e00925d609b9ffe02b7b0e74807f0c7aae7b25f9bdf15ae25bbc113c6276c9839201ff736f1432a\",\"format\":2,\"pop\":\"219263f4f4b52113c573ee1a547b28e710da9a38464723ce66229ff017b548d3b4f9d348a93f0fe8eaa0021c346196da17935159f7c89fc37253a58fe4e4400f\",\"type\":\"user_init\"}",
+        "prevHash": null,
+        "seq": 1,
+        "signature": "09a1ee2a8a2562512055a2a99f15cca17d1e9e5d78dcb946cb7b95fc61cf8e002778ee6deb7b19575c7ee5c7715b44d0712aa830459918250fed71e478fadb02",
+        "signerDeviceId": "bob-1",
+        "signerPubkey": "c8e2be35a4e3c3cf69296e3c264f72aaf9f244241b61d856753dda43a44f2c24",
+        "timestamp": "2026-11-28T00:00:00Z"
+      }
+    ]
+  ]
+}

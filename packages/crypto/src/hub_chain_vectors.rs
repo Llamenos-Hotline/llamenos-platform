@@ -24,6 +24,7 @@ use crate::vectors::{bytes32, load, rng};
 
 pub(crate) const HUB_CHAIN_PATH: &str = "tests/fixtures/v2/hub-chain.json";
 pub(crate) const RECOVERY_PATH: &str = "tests/fixtures/v2/recovery.json";
+pub(crate) const INVITE_PATH: &str = "tests/fixtures/v2/hub-invite.json";
 
 const HUB: &str = "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b";
 
@@ -788,6 +789,161 @@ pub(crate) fn generate_recovery() -> Value {
     })
 }
 
+/// `hub-invite.json` (#3142): signed invite records over a small hub, every
+/// positive with the exact message its signer signed (so a host that signs
+/// elsewhere, like the test mock, can be pinned to the crate), every negative
+/// with its closed rejection code. A case is a `HubInviteInput` made of the
+/// case's `invite` (and `code`, `anchor`) plus the file's `chain` and `userChains`.
+pub(crate) fn generate_hub_invite() -> Value {
+    use crate::hub_chain::{HubInviteIntent, SignedHubInvite};
+    let mut r = rng("llamenos v2 vectors: hub-invite");
+    let (alice, bob) = (dev(&mut r), dev(&mut r));
+    let ca = UserChain::init(&alice, "alice-1");
+    let cb = UserChain::init(&bob, "bob-1");
+    let mut admin_perms: Vec<&str> = ADMIN_PERMS.to_vec();
+    admin_perms.push("invites:create");
+    admin_perms.push("calls:answer");
+    admin_perms.sort_unstable();
+    let mut c = Builder::new(HUB);
+    c.push(&alice, ca.head(), genesis_body(&pk(&alice)))
+        .push(
+            &alice,
+            ca.head(),
+            bundle_body("role-hub-admin", &admin_perms),
+        )
+        .push(
+            &alice,
+            ca.head(),
+            bundle_body("role-volunteer", &["calls:answer"]),
+        )
+        .push(
+            &alice,
+            ca.head(),
+            json!({"type": "role_grant", "user": pk(&bob), "bundle": "role-volunteer"}),
+        );
+    let anchor_at = |seq: u64| ChainHead {
+        seq,
+        hash: c.links[seq as usize - 1].entry_hash.clone(),
+    };
+    let code = "5c1f8e0a-3b7d-4a9e-8f21-6d4b0c7e9a35";
+    let intent =
+        |who: &DeviceSecrets, head: ChainHead, bundles: &[&str], seq: u64| HubInviteIntent {
+            hub: HUB.into(),
+            code: code.into(),
+            bundles: bundles.iter().map(|b| b.to_string()).collect(),
+            anchor: anchor_at(seq),
+            inviter: pk(who),
+            inviter_user_head: head,
+        };
+    let sign = |who: &DeviceSecrets, i: &HubInviteIntent| -> (SignedHubInvite, String) {
+        let signed = hub_chain::sign_hub_invite(who, i).unwrap();
+        let msg = hex::encode(hub_chain::hub_invite_signing_message(i, &pk(who)).unwrap());
+        (signed, msg)
+    };
+    let positive =
+        |name: &str, who: &DeviceSecrets, head: ChainHead, bundles: &[&str], seq: u64| {
+            let i = intent(who, head, bundles, seq);
+            let (signed, msg) = sign(who, &i);
+            json!({
+                "name": name,
+                "intent": i,
+                "inviterDevice": pk(who),
+                "messageHex": msg,
+                "invite": signed,
+                "code": code,
+                "expect": {
+                    "inviter": pk(who),
+                    "bundles": signed.bundles,
+                    "inviteCodeHash": signed.invite_code_hash,
+                },
+            })
+        };
+    let negative = |name: &str, invite: SignedHubInvite, expect: &str, code_arg: Option<&str>| json!({"name": name, "invite": invite, "code": code_arg, "expect": expect});
+
+    let ok = hub_chain::sign_hub_invite(&alice, &intent(&alice, ca.head(), &["role-volunteer"], 4))
+        .unwrap();
+    let mut widened = ok.clone();
+    widened.bundles = vec!["role-hub-admin".into(), "role-volunteer".into()];
+    let mut re_anchored = ok.clone();
+    re_anchored.anchor = anchor_at(3);
+    let by_bob =
+        hub_chain::sign_hub_invite(&bob, &intent(&bob, cb.head(), &["role-volunteer"], 4)).unwrap();
+    let before_defined =
+        hub_chain::sign_hub_invite(&alice, &intent(&alice, ca.head(), &["role-volunteer"], 2))
+            .unwrap();
+    let mut forked = ok.clone();
+    forked.anchor.hash = "0".repeat(64);
+    let mut other_hub = ok.clone();
+    other_hub.hub = "other-hub".into();
+
+    let positives =
+        vec![
+        positive("alice invites a volunteer", &alice, ca.head(), &["role-volunteer"], 4),
+        positive(
+            "alice invites an admin and a volunteer (an unsorted, repeated set is signed sorted)",
+            &alice,
+            ca.head(),
+            &["role-volunteer", "role-hub-admin", "role-volunteer"],
+            4,
+        ),
+    ];
+    let negatives = vec![
+        negative(
+            "the server widens the bundles",
+            widened,
+            "invite_bad_signature",
+            None,
+        ),
+        negative(
+            "the server re-points the anchor",
+            re_anchored,
+            "invite_bad_signature",
+            None,
+        ),
+        negative(
+            "the record names another hub",
+            other_hub,
+            "invite_hub_mismatch",
+            None,
+        ),
+        negative(
+            "a record for another code",
+            ok.clone(),
+            "invite_code_mismatch",
+            Some("another-code"),
+        ),
+        negative(
+            "a member without invites:create",
+            by_bob,
+            "invite_unauthorised_inviter",
+            None,
+        ),
+        negative(
+            "a bundle not yet defined at the anchor",
+            before_defined,
+            "invite_unknown_bundle",
+            None,
+        ),
+        negative(
+            "the server edits the anchor hash",
+            forked,
+            "invite_bad_signature",
+            None,
+        ),
+    ];
+    json!({
+        "description": "Signed hub invite records (#3142, wire spec §5.7). A case is a HubInviteInput: the case's `invite` (with `code`, if given) over the file's `chain` and `userChains`. A positive expects `expect`; a negative its closed rejection code. A positive's `messageHex` is the exact message `inviterDevice` signed under L_HUB_INVITE_SIG, and `signingSeed` is the inviter's Ed25519 seed (a test key) so a host that signs outside the crate can be pinned to it.",
+        "format": 2,
+        "generator": "packages/crypto/src/hub_chain_vectors.rs (seeded ChaCha20; LLAMENOS_WRITE_VECTORS=1 cargo test --lib vectors)",
+        "hub": HUB,
+        "signingSeed": hex::encode(alice.signing_seed),
+        "userChains": vec![ca.0.clone(), cb.0.clone()],
+        "chain": c.links,
+        "positives": positives,
+        "negatives": negatives,
+    })
+}
+
 fn ok_chain_clone(positives: &[Value]) -> Vec<SigchainLink> {
     serde_json::from_value(positives[0]["chain"].clone()).unwrap()
 }
@@ -897,4 +1053,60 @@ fn recovery_vectors_open_through_verify_sigchain_in_context() {
         crate::sigchain::verify_sigchain(&chain).unwrap_err().code(),
         "recovery_unverifiable"
     );
+}
+
+#[test]
+fn hub_invite_vectors_open_through_verify_hub_invite() {
+    use crate::hub_chain::{HubInviteInput, SignedHubInvite};
+    let f = load(INVITE_PATH);
+    let case = |c: &Value| HubInviteInput {
+        invite: serde_json::from_value::<SignedHubInvite>(c["invite"].clone()).unwrap(),
+        links: serde_json::from_value(f["chain"].clone()).unwrap(),
+        user_chains: serde_json::from_value(f["userChains"].clone()).unwrap(),
+        code: c["code"].as_str().map(str::to_string),
+        anchor: None,
+    };
+    let positives = f["positives"].as_array().unwrap();
+    assert_eq!(positives.len(), 2);
+    for p in positives {
+        let v = hub_chain::verify_hub_invite(&case(p)).unwrap();
+        assert_eq!(
+            serde_json::to_value(&v.bundles).unwrap(),
+            p["expect"]["bundles"],
+            "{}",
+            p["name"]
+        );
+        assert_eq!(
+            v.inviter,
+            p["expect"]["inviter"].as_str().unwrap(),
+            "{}",
+            p["name"]
+        );
+        assert_eq!(
+            v.invite_code_hash,
+            p["expect"]["inviteCodeHash"].as_str().unwrap(),
+            "{}",
+            p["name"]
+        );
+        let i: hub_chain::HubInviteIntent = serde_json::from_value(p["intent"].clone()).unwrap();
+        let msg = hub_chain::hub_invite_signing_message(&i, p["inviterDevice"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(
+            hex::encode(msg),
+            p["messageHex"].as_str().unwrap(),
+            "{}",
+            p["name"]
+        );
+    }
+    let negatives = f["negatives"].as_array().unwrap();
+    assert_eq!(negatives.len(), 7);
+    for n in negatives {
+        let err = hub_chain::verify_hub_invite(&case(n)).expect_err(n["name"].as_str().unwrap());
+        assert_eq!(
+            err.code(),
+            n["expect"].as_str().unwrap(),
+            "{}: {err}",
+            n["name"]
+        );
+    }
 }

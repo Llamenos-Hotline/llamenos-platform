@@ -904,6 +904,19 @@ pub fn recovery_approval_sign_from_state(
     })
 }
 
+/// Sign a hub invite record (JSON `hub_chain::HubInviteIntent`) with this
+/// device's key (#3142). Returns the signed record; the webview never builds
+/// or hashes one.
+#[tauri::command]
+pub fn hub_invite_sign_from_state(
+    state: tauri::State<'_, CryptoState>,
+    intent_json: String,
+) -> Result<String, String> {
+    state.with_secrets(|secrets| {
+        llamenos_core::hub_chain::sign_invite_json(secrets, &intent_json).map_err(crypto_err)
+    })
+}
+
 /// Verify a sigchain (stateless — no secrets needed).
 #[tauri::command]
 pub fn sigchain_verify(links_json: String) -> Result<serde_json::Value, String> {
