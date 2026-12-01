@@ -111,9 +111,12 @@ class Client {
     return adopted
   }
 
-  /** Open a stored message, or the crate's closed code when this device cannot. */
+  /**
+   * Open a stored message, or the crate's closed code when this device cannot.
+   * Like the apps, the keyring follows the chain on a chain change ({@link sync}),
+   * not on every read; a read adopts the thread's generations.
+   */
   async read(hubId: string, conversationId: string, messageId: string): Promise<string> {
-    await this.sync(hubId)
     await this.adoptThread(hubId, conversationId)
     const { messages } = await service.listMessages(conversationId)
     const m = messages.find(x => x.id === messageId)!
@@ -183,6 +186,15 @@ async function grantPending(hubId: string, granter: Client): Promise<void> {
   if (grants.length > 0) await keys.putGrants(hubId, granter.pubkey, grants)
 }
 
+/**
+ * Each scenario builds its own hub through 11 signed chain appends (each
+ * verified by the server) and drives up to five real crate keyrings through a
+ * thread's whole life: about 1.7 s of fixture and 1–2 s of scenario on an idle
+ * host. That is more work than bun's generic 5 s default is sized for, so the
+ * budget is declared, as the repo's other multi-step integration tests do.
+ */
+const SCENARIO_MS = 20_000
+
 const SMS = respondersGroup('sms')
 const ADMINS: GroupRef = { kind: 'purpose', subject: 'admin' }
 
@@ -211,6 +223,7 @@ async function hub(groups: boolean) {
     await rotate(hubId, vol1, { kind: 'user', subject: vol1.pubkey }, 'create')
     await grantPending(hubId, admin)
     await grantPending(hubId, vol1)
+    for (const c of [admin, vol1, vol2, observer]) await c.sync(hubId)
   }
   return { hubId, admin, vol1, vol2, observer }
 }
@@ -240,7 +253,7 @@ describe('an inbound message (#1034, wire §2.7 rule 1)', () => {
     const { hubId } = await hub(false)
     await expect(receive(hubId, sender(), 'I need help tonight')).rejects.toBeInstanceOf(InboundUnreadableError)
     expect(await db.select({ id: conversations.id }).from(conversations).where(eq(conversations.hubId, hubId))).toEqual([])
-  })
+  }, SCENARIO_MS)
 
   it('opens a thread born with generation 1, sealed to the responders and admins, who read it before any claim', async () => {
     const { hubId, admin, vol1, vol2, observer } = await hub(true)
@@ -263,7 +276,7 @@ describe('an inbound message (#1034, wire §2.7 rule 1)', () => {
     expect(await vol2.read(hubId, r.conversationId, r.messageId)).toBe('I need help tonight')
     // A member who is no responder opens nothing.
     expect(await observer.read(hubId, r.conversationId, r.messageId)).toBe('refused:no_held_epoch')
-  })
+  }, SCENARIO_MS)
 })
 
 describe('the thread key follows the conversation\'s readers (wire §2.7 rules 2–4)', () => {
@@ -336,14 +349,14 @@ describe('the thread key follows the conversation\'s readers (wire §2.7 rules 2
     expect((await headersOf(conv, fourth.messageId))[0]).toMatchObject({ rk: 2, epoch: 3 })
     expect(await vol1.read(hubId, conv, fourth.messageId)).toBe('thank you')
     expect(await vol2.read(hubId, conv, fourth.messageId)).toBe('refused:no_held_epoch')
-  })
+  }, SCENARIO_MS)
 
   it('a transfer to someone with no user group is refused before anything changes', async () => {
     const { hubId, vol2 } = await hub(true)
     const r = await receive(hubId, sender(), 'hello')
     expect(await service.update(r.conversationId, { assignedTo: vol2.pubkey }).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
     expect((await service.getById(r.conversationId)).assignedTo).toBeNull()
-  })
+  }, SCENARIO_MS)
 })
 
 describe('the removal gate, server half (#2974 stage 2)', () => {
@@ -360,6 +373,8 @@ describe('the removal gate, server half (#2974 stage 2)', () => {
     expect(pending.length).toBeGreaterThan(0)
     for (const p of pending) await rotate(hubId, admin, { group: p.group }, 'removal')
     await grantPending(hubId, admin)
+    // Every device follows the chain event: the removed one keeps what it held.
+    for (const c of [admin, vol1, vol2]) await c.sync(hubId)
 
     // The waiting thread's generation 1 is sealed to the old responders epoch:
     // stale, so the server seals straight to the current epochs.
@@ -390,5 +405,5 @@ describe('the removal gate, server half (#2974 stage 2)', () => {
     expect(await admin.read(hubId, fresh.conversationId, fresh.messageId)).toBe('a new texter')
     // What vol2 could read before stays readable to them: removal is forward-only.
     expect(await vol2.read(hubId, before.conversationId, before.messageId)).toBe('before the removal')
-  })
+  }, SCENARIO_MS)
 })
