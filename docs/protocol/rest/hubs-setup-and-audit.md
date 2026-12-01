@@ -71,8 +71,11 @@ Response: { "bundles": [{ "bundle": string, "permissions": string[] }] }
 
 GET /api/hubs/:hubId/pending-members
 Permission: hubs:manage-members
-Response: { "members": [{ "pubkey", "bundles": string[], "invitedBy": string | null, "createdAt" }] }
-// Users who redeemed an invite and wait for an admin device to sign their role_grants.
+Response: { "members": [{ "pubkey", "bundles": string[], "invitedBy": string | null, "createdAt",
+                          "invites": SignedHubInvite[] }] }
+// Users who redeemed an invite and wait for an admin device to sign their role_grants. `invites` holds
+// one inviter-signed record per invite they redeemed (#3142); an admin device signs only the bundles of
+// records it verified in the crate. `bundles` is the server's own union and is advisory.
 
 DELETE /api/hubs/:hubId/pending-members/:pubkey
 Permission: hubs:manage-members

@@ -380,7 +380,7 @@ POST /api/invites
 **Laş:**
 
 ```json
-{ "name": "Jane Doe", "phone": "+1234567890", "roleIds": ["role-volunteer"] }
+{ "name": "Jane Doe", "phone": "+1234567890", "roleIds": ["role-volunteer"], "anchor": { "hub": "…", "seq": 7, "hash": "…" }, "code": "…", "inviterSignature": { "inviterDevice": "…", "inviterUserHead": { "seq": 1, "hash": "…" }, "sig": "…" } }
 ```
 
 ```
