@@ -189,7 +189,7 @@ export class DevFixtureService {
    * — each group here is a signed, server-verified chain append.
    */
   async ensureReaderGroups(hubId: string, adminSeedHex: string, memberSeedHexes: readonly string[], purposes: readonly GroupRef[]): Promise<void> {
-    const keyring = this.keyringFor(adminSeedHex)
+    const keyring = this.keyringFor(hubId, adminSeedHex)
     const adminHead = await this.ensureUserChain(adminSeedHex)
     const existing = (await this.parts.groupKeys.currentEpochs(hubId)).groups
     const has = (ref: GroupRef) => existing.some(g => 'group' in ref ? g.group === ref.group : g.kind === ref.kind && g.subject === ref.subject)
@@ -200,7 +200,7 @@ export class DevFixtureService {
     const members = [...new Set([adminSeedHex, ...memberSeedHexes])]
     const memberKeyrings = new Map<string, FixtureKeyring>([[adminSeedHex, keyring]])
     for (const seed of members) {
-      const own = memberKeyrings.get(seed) ?? this.keyringFor(seed)
+      const own = memberKeyrings.get(seed) ?? this.keyringFor(hubId, seed)
       memberKeyrings.set(seed, own)
       const target: GroupRef = { kind: 'user', subject: own.user }
       if (has(target)) continue
@@ -215,20 +215,25 @@ export class DevFixtureService {
   }
 
   /**
-   * Each seed's fixture keyring, kept for the life of this process, as an app keeps
-   * its keyring for its session. An epoch a keyring created is held by it alone (no
-   * fixture device is on a user chain, so none is granted to it). A keyring made
-   * fresh per call would forget every epoch an earlier call created, and could never
-   * grant them to a device that joins later: a mobile app's own device, enrolled
-   * after a scenario hub's groups exist.
+   * Each seed's fixture keyring for each hub, kept for the life of this process,
+   * as an app keeps its keyring for its session. An epoch a keyring created is held
+   * by it alone (no fixture device is on a user chain, so none is granted to it). A
+   * keyring made fresh per call would forget every epoch an earlier call created,
+   * and could never grant them to a device that joins later: a mobile app's own
+   * device, enrolled after a scenario hub's groups exist.
+   *
+   * One keyring per hub, not per seed: a keyring's snapshot carries every hub it
+   * has loaded and crosses the crate boundary on every call, so a seed shared by
+   * every scenario (the test admin) would slow each call as the run's hubs piled up.
    */
   private readonly keyrings = new Map<string, FixtureKeyring>()
 
-  private keyringFor(seedHex: string): FixtureKeyring {
-    let keyring = this.keyrings.get(seedHex)
+  private keyringFor(hubId: string, seedHex: string): FixtureKeyring {
+    const key = `${hubId}:${seedHex}`
+    let keyring = this.keyrings.get(key)
     if (!keyring) {
       keyring = new FixtureKeyring(seedHex)
-      this.keyrings.set(seedHex, keyring)
+      this.keyrings.set(key, keyring)
     }
     return keyring
   }
