@@ -41,7 +41,7 @@ import { hexToBytes, utf8ToBytes } from '@shared/encoding'
 import { LABEL_AUDIT_DETAILS } from '@shared/crypto-labels'
 import * as schema from '../../db/schema'
 import { AuditService, computeEntryHash } from '../../services/audit'
-import { ErasureService } from '../../services/erasure'
+import { auditKeyLockKey, ErasureService } from '../../services/erasure'
 import { freshHubDb, reader } from './hub-shred-helpers'
 
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
@@ -413,6 +413,8 @@ describe('per-user audit key — wired', () => {
     // user as active, and has written its row but not committed.
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
+    let held!: () => void
+    const holding = new Promise<void>((resolve) => { held = resolve })
     let sawErased: boolean | undefined
     const racingId = crypto.randomUUID()
     const append = fresh.db.transaction(async (tx) => {
@@ -426,25 +428,49 @@ describe('per-user audit key — wired', () => {
         previousEntryHash: null,
         entryHash: '0'.repeat(64),
       })
+      held()
       await gate
     })
 
     let erasureDone = false
-    const erasing = erasure
-      .executeErasure(user, admin.pubkey, 'race', audit)
-      .then(() => { erasureDone = true })
+    let erasing: Promise<void> | undefined
+    try {
+      // The erasure starts only once the append HOLDS the lock — the state this
+      // test is about. Started together, the erasure can take the lock first on
+      // a slow round trip, and the test would be about the other ordering (#3241).
+      await Promise.race([holding, append])
+      expect(sawErased).toBe(false)
 
-    // The erasure must be parked on the audit-key lock, not past it.
-    await expect.poll(async () => {
-      const [row] = await fresh.db.execute<{ waiting: number }>(
-        sql`SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`,
-      )
-      return row?.waiting ?? 0
-    }, { timeout: 15_000 }).toBeGreaterThan(0)
-    expect(erasureDone).toBe(false)
-    expect(sawErased).toBe(false)
+      erasing = erasure
+        .executeErasure(user, admin.pubkey, 'race', audit)
+        .then(() => { erasureDone = true })
 
-    release()
+      // The erasure must be parked on THIS user's audit-key lock, not past it.
+      // pg_locks is cluster-wide and other databases hold advisory locks of
+      // their own (in CI, every concurrently running integration file), so the
+      // waiter counted is the exclusive one on this key in this database — a
+      // bare count passed on a stranger's lock before the erasure had reached
+      // this one (#3241). bigint advisory keys are split across classid (high
+      // 32 bits) and objid (low 32 bits).
+      const key = auditKeyLockKey(user)
+      await expect.poll(async () => {
+        const [row] = await fresh.db.execute<{ waiting: number }>(sql`
+          SELECT count(*)::int AS waiting FROM pg_locks
+          WHERE locktype = 'advisory' AND NOT granted AND mode = 'ExclusiveLock'
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+            AND objsubid = 1
+            AND classid::bigint = ((hashtext(${key})::bigint >> 32) & 4294967295)
+            AND objid::bigint = (hashtext(${key})::bigint & 4294967295)
+        `)
+        return row?.waiting ?? 0
+      }, { timeout: 15_000 }).toBe(1)
+      expect(erasureDone).toBe(false)
+    } finally {
+      // A failed expectation above must not leave the append holding the lock
+      // and its connection open past the test: teardown would wait on it.
+      release()
+    }
+
     await append
     await erasing
 
