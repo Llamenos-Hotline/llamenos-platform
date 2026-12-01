@@ -264,10 +264,10 @@ Then("the redeemed user's pending record is signed by the admin for the voluntee
 })
 
 /** An invite body whose fields are the admin's own, then `change`d. */
-async function inviteBody(
+async function inviteBody<Changed extends Record<string, unknown>>(
   request: Parameters<typeof apiGet>[0],
   hubId: string,
-  change: (fields: Awaited<ReturnType<typeof inviteFieldsViaChain>>) => Record<string, unknown>,
+  change: (fields: Awaited<ReturnType<typeof inviteFieldsViaChain>>) => Changed,
 ) {
   const fields = await inviteFieldsViaChain(request, hubId, ADMIN_SEED, ['role-volunteer'])
   return { hubId, name: 'Refused', phone: '+15551234599', roleIds: ['role-volunteer'], ...change(fields) }
@@ -292,8 +292,8 @@ When('the admin creates an invite signed by another key', async ({ request, worl
   })
   const head = await founderHead(request, ADMIN_SEED)
   const forged = signHubInviteMock({
-    hub: workerHub, code: body.code as string, bundles: ['role-volunteer'],
-    anchor: { seq: (body.anchor as { seq: number }).seq, hash: (body.anchor as { hash: string }).hash },
+    hub: workerHub, code: body.code, bundles: ['role-volunteer'],
+    anchor: { seq: body.anchor.seq, hash: body.anchor.hash },
     inviter: seedHexToPubkey(ADMIN_SEED), inviterUserHead: head,
   }, other.seedHex)
   setLastResponse(world, await apiPost(request, '/invites', {
