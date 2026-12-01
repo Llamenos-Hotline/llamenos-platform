@@ -37,7 +37,7 @@ vi.mock('@worker/lib/ws-events', () => ({
   publishEvent: vi.fn(),
 }))
 import { getMessagingAdapterFromService } from '@worker/lib/service-factories'
-import { releaseWebhookReplay } from '@worker/services/webhook-replay'
+import { checkWebhookReplay, releaseWebhookReplay } from '@worker/services/webhook-replay'
 
 const HUB = 'hub-test'
 
@@ -142,8 +142,11 @@ describe('inbound messaging webhook — the thread seals it, the router refuses 
     expect(res.status).toBe(503)
     expect(res.headers.get('Retry-After')).toBe('60')
     expect(await res.json()).toMatchObject({ code: 'inbound_unreadable' })
-    expect(releaseWebhookReplay).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(releaseWebhookReplay).mock.calls[0]![1]).toBe('sms')
+    // EVERY slot this delivery claimed is handed back: webhookAuth's and the
+    // router's own. One left claimed answers the redelivery as a duplicate 200.
+    const claimed = vi.mocked(checkWebhookReplay).mock.calls.map(c => c[1]).sort()
+    expect(claimed).toEqual(['messaging', 'sms'])
+    expect(vi.mocked(releaseWebhookReplay).mock.calls.map(c => c[1]).sort()).toEqual(claimed)
   })
 
   it('honours a STOP even when the message itself is refused', async () => {
