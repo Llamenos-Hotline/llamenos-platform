@@ -174,10 +174,22 @@ export class GroupKeysService {
     // A reader outside the set is the graver fault, and named first: a stale
     // epoch is a client one rotation behind; an extra reader is a wider audience.
     const { groups: current } = await this.currentEpochs(hubId, db)
-    const allowed = new Set(groups.map(ref => resolveGroup(current, ref)?.group).filter((g): g is string => g !== undefined))
-    const extra = headers.find(h => h.rk !== 1 || !allowed.has(h.rid) || h.tier !== SEALED_TIER_NUMBER[tier])
+    const declared = new Map<string, number>()
+    for (const ref of groups) {
+      const g = resolveGroup(current, ref)
+      if (g) declared.set(g.group, g.epoch)
+    }
+    const extra = headers.find(h => h.rk !== 1 || !declared.has(h.rid) || h.tier !== SEALED_TIER_NUMBER[tier])
     if (extra) throw new V2RejectedError('reader_not_declared', `The ${tier} tier has a header for a reader outside its declared set (rk ${extra.rk}, ${extra.rid})`)
     await this.assertHeadersCurrent(hubId, [{ tier, headers }], [{ tier, groups }], db)
+    // Exactly one header per declared group, at its current epoch: a second
+    // header for the same group at an OLD epoch would open the tier to every
+    // member that epoch had — a member since removed among them.
+    const stale = headers.find(h => h.epoch !== declared.get(h.rid))
+    if (stale) throw new V2RejectedError('stale_epoch', `The ${tier} tier has a header for group ${stale.rid} at epoch ${stale.epoch}, not its current epoch ${declared.get(stale.rid)}`)
+    if (new Set(headers.map(h => h.rid)).size !== headers.length) {
+      throw new V2RejectedError('reader_not_declared', `The ${tier} tier has more than one header for a group`)
+    }
   }
 
   /** Store a document's headers, replacing any it had (a write is a fresh DEK, D5). */
