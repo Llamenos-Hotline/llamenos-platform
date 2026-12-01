@@ -10,7 +10,10 @@ OUT_DIR="$CRATE_DIR/dist/server"
 mkdir -p "$OUT_DIR"
 
 echo "Building libllamenoscore.so (server FFI)..."
-cargo build --release --manifest-path "$CRATE_DIR/Cargo.toml" --features server
+# Run from inside the crate: rustup picks the toolchain from the working
+# directory, so only here does packages/crypto/rust-toolchain.toml apply
+# (--manifest-path from elsewhere would use the host default toolchain).
+(cd "$CRATE_DIR" && cargo build --release --features server)
 
 # Determine library filename by platform (Cargo uses underscores in lib names)
 case "$(uname -s)" in
