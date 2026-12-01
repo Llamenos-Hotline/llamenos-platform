@@ -41,6 +41,8 @@ final class GroupKeysService: @unchecked Sendable {
     private let cryptoService: CryptoService
     private let lock = NSLock()
     private var alerts: [String: [KeyAlert]] = [:]
+    /// The hubs whose chain the keyring has loaded this session.
+    private var loaded: Set<String> = []
 
     init(apiService: APIService, cryptoService: CryptoService) {
         self.apiService = apiService
@@ -50,6 +52,21 @@ final class GroupKeysService: @unchecked Sendable {
     /// The grant alerts of the last adoption in `hubId`.
     func keyAlerts(hubId: String) -> [KeyAlert] {
         lock.withLock { alerts[hubId] ?? [] }
+    }
+
+    /// Whether the keyring has loaded `hubId`'s chain this session. A hub it has not
+    /// loaded yet is not a hub without keys.
+    func isLoaded(hubId: String) -> Bool {
+        lock.withLock { loaded.contains(hubId) }
+    }
+
+    /// Forget every hub's alerts and loaded state. Called on lock, wipe and logout
+    /// (`AppState`): locking zeroizes the keyring in Rust, so what is kept here goes too.
+    func reset() {
+        lock.withLock {
+            alerts.removeAll()
+            loaded.removeAll()
+        }
     }
 
     /// One `(group, epoch)` this device holds.
@@ -92,7 +109,10 @@ final class GroupKeysService: @unchecked Sendable {
             print("[group-keys] hub \(hubId): \(adopted.alerts.count) grant(s) refused: \(adopted.alerts.map(\.code))")
         }
         #endif
-        lock.withLock { alerts[hubId] = adopted.alerts }
+        lock.withLock {
+            alerts[hubId] = adopted.alerts
+            loaded.insert(hubId)
+        }
     }
 
     private static func doc(hubId: String, type: HubValueType, docId: String) -> [String: Any] {
