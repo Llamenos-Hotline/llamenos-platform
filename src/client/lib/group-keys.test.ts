@@ -40,7 +40,7 @@ vi.mock('./platform', () => ({
 vi.mock('./api', () => ({
   getMyGrants: vi.fn(async () => ({ grants: [] })),
   getGrantIndex: vi.fn(async () => ({ existing: [{ group: GROUP, epoch: 1, rkeyId: 'c'.repeat(64) }] })),
-  postGrants: vi.fn(async (_hub: string, grants: unknown[]) => { mocks.posted.push(grants); return { stored: grants.length } }),
+  postGrants: vi.fn(async (_hub: string, body: { grants: unknown[] }) => { mocks.posted.push(body.grants); return { stored: body.grants.length } }),
   getStaleHeaders: vi.fn(async () => ({ stale: mocks.stale })),
   postRewrap: vi.fn(async (_hub: string, body: unknown) => { mocks.rewraps.push(body); return { replaced: mocks.replaced } }),
 }))
