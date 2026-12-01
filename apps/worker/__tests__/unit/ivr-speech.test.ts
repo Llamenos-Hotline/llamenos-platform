@@ -7,7 +7,7 @@
  * that writes what espeak-ng writes to a pipe — 22.05 kHz, streaming header.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { LANGUAGE_CODES } from '@shared/languages'
+import { DEFAULT_LANGUAGE, LANGUAGE_CODES } from '@shared/languages'
 import { IVR_PROMPTS } from '@shared/voice-prompts'
 import { ivrAudioFormatError } from '@worker/lib/helpers'
 import { ivrMediaKeyedName, signIvrMediaPath, verifyIvrMediaPath } from '@worker/lib/ivr-media-url'
@@ -16,7 +16,6 @@ import { readPcm16Wav, resample, toIvrWav, writePcm16Wav } from '@worker/service
 import {
   ESPEAK_NG_VOICES,
   GENERATED_SPEECH_LOCALES,
-  SPEECH_FALLBACK_LANGUAGE,
   espeakVoiceFor,
   speechLanguageFor,
 } from '@worker/services/ivr-speech/voices'
@@ -94,11 +93,9 @@ describe('generated speech audio', () => {
 })
 
 describe('generated speech voices', () => {
-  it('every shipped locale is either spoken or has a declared fallback — never silence', () => {
+  it('the default language is voiced, so a locale without a voice is never silent', () => {
+    expect(GENERATED_SPEECH_LOCALES).toContain(DEFAULT_LANGUAGE)
     for (const code of LANGUAGE_CODES) {
-      const voiced = GENERATED_SPEECH_LOCALES.includes(code)
-      const fallback = SPEECH_FALLBACK_LANGUAGE[code]
-      expect(voiced !== (fallback !== undefined), `${code}: voiced xor declared fallback`).toBe(true)
       expect(GENERATED_SPEECH_LOCALES, `${code} is generated in a spoken language`).toContain(speechLanguageFor(code))
     }
   })
@@ -106,20 +103,26 @@ describe('generated speech voices', () => {
   it('declares only shipped locales, once each, each with an IVR self-announcement', () => {
     const locales = ESPEAK_NG_VOICES.map(([locale]) => locale)
     expect(new Set(locales).size).toBe(locales.length)
-    for (const locale of [...locales, ...Object.keys(SPEECH_FALLBACK_LANGUAGE)]) expect(LANGUAGE_CODES).toContain(locale)
+    for (const locale of locales) expect(LANGUAGE_CODES).toContain(locale)
     for (const locale of locales) expect(IVR_PROMPTS[locale], locale).toBeTruthy()
   })
 
-  it('speaks a caller in their own language when it can, else in the declared fallback', () => {
+  it('speaks a locale in its own voice when it has one, else in the default language', () => {
     expect(speechLanguageFor('ht')).toBe('ht')
-    expect(speechLanguageFor('tl')).toBe('en')
-    expect(speechLanguageFor('mix')).toBe('es')
-    // espeak-ng has an Arabic voice, but unvowelled Arabic text comes out unintelligible.
-    expect(speechLanguageFor('ar')).toBe('en')
-    // Unverified languages fall back until measured, rather than risk noise.
-    expect(speechLanguageFor('my')).toBe('en')
-    expect(speechLanguageFor('quc')).toBe('es')
-    expect(speechLanguageFor('xx')).toBe('en')
+    expect(speechLanguageFor('es')).toBe('es')
+    // No voice — tl, mix, ar (unvowelled text is unintelligible), my and quc are
+    // unmeasured or failed (#1355). They are not reached by a call (the call
+    // path resolves against the PBX catalog); this is the defence if one arrives.
+    for (const code of ['tl', 'so', 'mix', 'ar', 'am', 'my', 'ku', 'quc', 'xx']) {
+      expect(speechLanguageFor(code), code).toBe(DEFAULT_LANGUAGE)
+    }
+  })
+
+  it('a prompt for a voiceless locale, resolved through speechLanguageFor, is still minted and spoken', async () => {
+    const service = new IvrSpeechService(SECRET, fakeEngine())
+    const build = await service.urlBuilder('https://app.example')
+    const url = new URL(build('Please hold.', speechLanguageFor('tl')))
+    expect(url.pathname).toMatch(/^\/api\/ivr-speech\/[0-9a-f]{12}\/en\//)
   })
 })
 

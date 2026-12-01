@@ -6,6 +6,8 @@ import { AsteriskAdapter } from '@worker/telephony/asterisk'
 import type { Services } from '@worker/services'
 import { ServiceError } from '@worker/services/service-error'
 import { getIvrVoiceCatalogForProvider } from '@worker/telephony/ivr-voice-catalogs'
+import { GENERATED_SPEECH_LOCALES } from '@worker/services/ivr-speech'
+import { LANGUAGE_CODES } from '@shared/languages'
 // Ensure the crypto FFI mock is loaded before any code that imports @llamenos/crypto/ffi.
 // The real ffi.ts uses bun:ffi to load a native .so — unavailable in the Vitest environment.
 import '@worker/__tests__/mocks/llamenos-crypto-ffi'
@@ -714,7 +716,7 @@ describe('Telephony routes', () => {
     describe('caller language is constrained to what the provider can speak (#679)', () => {
       const FILIPINO_CALLER = '%2B639171234567'
       const callerLanguageFor = async (
-        provider: 'twilio' | 'telnyx',
+        provider: 'twilio' | 'telnyx' | 'asterisk' | 'freeswitch',
         query: string,
         digits = '',
         hubLanguages = ['en', 'es'],
@@ -759,6 +761,31 @@ describe('Telephony routes', () => {
 
       it('keeps a pressed digit the provider speaks, over the phone-prefix guess', async () => {
         expect(await callerLanguageFor('telnyx', '', '2', ['en', 'es'])).toBe('es')
+      })
+
+      // The self-hosted PBXs speak only what generated speech has a voice for.
+      // A caller can therefore never proceed in a locale without one, whichever
+      // way it was reached — which is why the speech layer needs no per-locale
+      // substitute (ivr-speech/voices.ts) and why no caller hears silence.
+      describe.each(['asterisk', 'freeswitch'] as const)('on %s, a caller is never in a language generated speech cannot speak', (provider) => {
+        const VOICELESS = LANGUAGE_CODES.filter((code) => !GENERATED_SPEECH_LOCALES.includes(code))
+
+        it('has locales without a voice to test (the premise of this block)', () => {
+          expect(VOICELESS).toContain('tl')
+        })
+
+        it('replaces a phone-prefix language with no voice', async () => {
+          expect(await callerLanguageFor(provider, '&auto=1')).toBe('en')
+          expect(await callerLanguageFor(provider, '&auto=1', '', ['ht', 'en'])).toBe('ht')
+        })
+
+        it.each(VOICELESS)('replaces forced %s', async (code) => {
+          expect(await callerLanguageFor(provider, `&forceLang=${code}`)).toBe('en')
+        })
+
+        it('falls past a pressed digit whose language has no voice', async () => {
+          expect(await callerLanguageFor(provider, '', '2', ['en', 'tl'])).toBe('en')
+        })
       })
     })
 

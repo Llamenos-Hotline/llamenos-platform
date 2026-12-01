@@ -15,12 +15,17 @@
  *
  * A language is spoken only once it is known to be understood: a caller in
  * crisis who picks their language and hears noise shaped like speech takes it
- * as "this line is not for me". Unmeasured and failed languages fall back
- * (SPEECH_FALLBACK_LANGUAGE) until measured (#1355).
+ * as "this line is not for me". Unmeasured and failed languages (tl, so, mix,
+ * ar, am, my, ku, quc) have no entry here until measured (#1355), so
+ * ASTERISK_VOICES / FREESWITCH_VOICES never offer them: the call path resolves
+ * a caller's language against that catalog (resolveCallerLanguage, #679), so
+ * the language a self-hosted call proceeds in always has a voice. Reading a
+ * locale's text with another language's voice produces sounds, not words, so
+ * there is deliberately no per-locale substitute table.
  */
 import { DEFAULT_LANGUAGE } from '@shared/languages'
 
-/** Shipped locale code → espeak-ng voice. Absent locales have no voice (see SPEECH_FALLBACK_LANGUAGE). */
+/** Shipped locale code → espeak-ng voice. Absent locales have no voice. */
 export const ESPEAK_NG_VOICES: ReadonlyArray<readonly [locale: string, voice: string]> = [
   ['en', 'en-us'],
   // Latin American Spanish: the hotline's Spanish-speaking callers are overwhelmingly from the Americas
@@ -40,40 +45,6 @@ export const ESPEAK_NG_VOICES: ReadonlyArray<readonly [locale: string, voice: st
   ['tr', 'tr'],
 ]
 
-/**
- * What a caller hears when no offline engine has a voice for their language
- * and the operator has uploaded no recording for it: the prompts in the
- * language they are most likely to understand. No offline engine is known to speak these
- * locales intelligibly; reading their text with another language's voice
- * produces sounds, not words.
- *
- * - Tagalog → English: an official language of the Philippines.
- * - Mixtec → Spanish: Mixtec communities, in Mexico and the US, are served in Spanish.
- * - Somali → English: no second language is shared widely enough to be better.
- * - Arabic → English: espeak-ng has a voice, but Arabic text carries no
- *   vowels and it cannot restore them — measured unintelligible, even after
- *   automatic diacritisation. Arabic speakers need an upload or a neural voice.
- *
- * UNVERIFIED — espeak-ng has a voice, but no ASR model judges these languages
- * validly, and its Burmese output was judged garbled on inspection. They fall
- * back until someone who speaks them has listened (#1355); the espeak-ng
- * voices are am, my, ku (Kurmanji, matching our Latin-script `ku` locale) and quc.
- * - Amharic, Burmese, Kurdish → English.
- * - K'iche' → Spanish: K'iche' communities, in Guatemala and the US, are served in Spanish.
- *
- * Every shipped locale must be voiced or listed here (ivr-speech tests).
- */
-export const SPEECH_FALLBACK_LANGUAGE: Readonly<Record<string, string>> = {
-  tl: DEFAULT_LANGUAGE,
-  so: DEFAULT_LANGUAGE,
-  mix: 'es',
-  ar: DEFAULT_LANGUAGE,
-  am: DEFAULT_LANGUAGE,
-  my: DEFAULT_LANGUAGE,
-  ku: DEFAULT_LANGUAGE,
-  quc: 'es',
-}
-
 const VOICES: ReadonlyMap<string, string> = new Map(ESPEAK_NG_VOICES)
 
 /** The espeak-ng voice for a locale, or undefined when there is none */
@@ -85,11 +56,11 @@ export function espeakVoiceFor(locale: string): string | undefined {
 export const GENERATED_SPEECH_LOCALES: readonly string[] = ESPEAK_NG_VOICES.map(([locale]) => locale)
 
 /**
- * The language a caller's prompts are generated in: their own when it has a
- * voice, else the declared fallback, else the default language.
+ * The language a prompt is generated in: the locale's own when it has a voice,
+ * else the default language (which always has one). The call path never hands
+ * this a voiceless locale (see the header); this is the last line of defence
+ * that keeps a caller from hearing silence if one ever arrives.
  */
 export function speechLanguageFor(locale: string): string {
-  if (VOICES.has(locale)) return locale
-  const fallback = SPEECH_FALLBACK_LANGUAGE[locale]
-  return fallback && VOICES.has(fallback) ? fallback : DEFAULT_LANGUAGE
+  return VOICES.has(locale) ? locale : DEFAULT_LANGUAGE
 }
