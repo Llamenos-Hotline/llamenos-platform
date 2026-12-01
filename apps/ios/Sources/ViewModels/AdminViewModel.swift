@@ -587,6 +587,74 @@ final class AdminViewModel {
         isLoadingInvites = false
     }
 
+    // MARK: - Pending members (#3142)
+
+    /// The pending members the admin job will not sign in on its own: ones whose
+    /// inviter signed for bundles stronger than it grants unattended, and ones with
+    /// no valid inviter signature. Decided from records this device verified in the crate.
+    var pendingReviews: [AdminJobRunner.Review] = []
+
+    /// The pubkey being approved or rejected, so its buttons disable.
+    var pendingBusy: String?
+
+    /// Set when approving or rejecting failed; the sheet shows it.
+    var pendingError: String?
+
+    /// Reload the members awaiting a decision in the browsed hub.
+    func loadPendingReviews() async {
+        guard let hubChain = apiService.hubChain, let signer = cryptoService.signingPubkeyHex,
+              let hubId = try? apiService.activeHubIdOrThrow() else { return }
+        guard case .verified? = try? await hubChain.load(hubId: hubId),
+              let verified = hubChain.verified(hubId: hubId),
+              (try? hubChain.managesRoles(verified.state, user: signer)) == true else {
+            pendingReviews = []
+            return
+        }
+        // Could not ask or check: keep what was shown.
+        guard let reviews = try? await AdminJobRunner.review(
+            hubChain: hubChain, apiService: apiService, hubId: hubId, signer: signer, state: verified.state
+        ) else { return }
+        pendingReviews = reviews.filter { if case .unattended = $0.decision { return false } else { return true } }
+    }
+
+    /// Approve a pending member: sign exactly the bundles the admin looked at.
+    func approvePending(_ review: AdminJobRunner.Review) async {
+        guard case .approval(let bundles) = review.decision,
+              let hubChain = apiService.hubChain, let signer = cryptoService.signingPubkeyHex,
+              let hubId = try? apiService.activeHubIdOrThrow() else { return }
+        pendingBusy = review.member.pubkey
+        pendingError = nil
+        do {
+            try await AdminJobRunner.approve(
+                hubChain: hubChain, apiService: apiService, hubId: hubId, signer: signer,
+                pubkey: review.member.pubkey, approved: bundles
+            )
+        } catch {
+            pendingError = NSLocalizedString("hub_chain_pending_members_failed", comment: "Couldn't complete this. Try again.")
+        }
+        pendingBusy = nil
+        await loadPendingReviews()
+    }
+
+    /// Reject a pending member: their invite is void and no admin device will sign them in.
+    func rejectPending(_ review: AdminJobRunner.Review) async {
+        guard let hubId = try? apiService.activeHubIdOrThrow() else { return }
+        pendingBusy = review.member.pubkey
+        pendingError = nil
+        do {
+            let (status, body) = try await apiService.rawRequest(
+                method: "DELETE",
+                path: APIService.hubPath(hubId, "/api/pending-members/\(review.member.pubkey)"),
+                body: nil
+            )
+            guard status == 200 else { throw APIError.requestFailed(statusCode: status, body: body) }
+        } catch {
+            pendingError = NSLocalizedString("hub_chain_pending_members_failed", comment: "Couldn't complete this. Try again.")
+        }
+        pendingBusy = nil
+        await loadPendingReviews()
+    }
+
     /// Generate a new invite code.
     func createInvite() async {
         errorMessage = nil
@@ -600,9 +668,15 @@ final class AdminViewModel {
             // the invite's bundle is defined on the chain (#3133, wire spec §5.7).
             guard let hubChain = apiService.hubChain else { throw HubChainService.ChainError.sealingStopped(hubId: "") }
             let hubId = try apiService.activeHubIdOrThrow()
+            // ...and the invite is signed by this device (#3142): the crate signs
+            // {hub, inviteCodeHash, bundles, anchor, inviter} under the code this
+            // device chose, so a server can neither fabricate nor widen it.
+            let signed = try await hubChain.signInvite(hubId: hubId, bundleIds: [newInviteRole.roleId])
             let request = CreateInviteBody(
-                anchor: try await hubChain.inviteAnchor(hubId: hubId, bundleIds: [newInviteRole.roleId]),
+                anchor: signed.anchor,
+                code: signed.code,
                 hubID: hubId,
+                inviterSignature: signed.signature,
                 name: newInviteName.trimmingCharacters(in: .whitespacesAndNewlines),
                 phone: newInvitePhone.trimmingCharacters(in: .whitespacesAndNewlines),
                 roleIDS: [newInviteRole.roleId]

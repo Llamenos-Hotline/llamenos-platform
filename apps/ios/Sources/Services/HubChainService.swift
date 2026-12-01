@@ -173,15 +173,21 @@ final class HubChainService: @unchecked Sendable {
         let named = try JSONDecoder().decode(UsersNamed.self, from: try crate(["op": "usersNamed", "links": links]))
         var chains: [Any] = []
         for user in named.users {
-            let (status, body) = try await apiService.rawRequest(method: "GET", path: "/api/users/\(user)/sigchain", body: nil)
-            guard status == 200,
-                  let response = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
-                  let served = response["links"] as? [Any] else {
-                throw APIError.requestFailed(statusCode: status, body: body)
-            }
+            let served = try await userChain(of: user)
             if !served.isEmpty { chains.append(served) }
         }
         return chains
+    }
+
+    /// One user's chain, as the server serves it.
+    private func userChain(of user: String) async throws -> [Any] {
+        let (status, body) = try await apiService.rawRequest(method: "GET", path: "/api/users/\(user)/sigchain", body: nil)
+        guard status == 200,
+              let response = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
+              let served = response["links"] as? [Any] else {
+            throw APIError.requestFailed(statusCode: status, body: body)
+        }
+        return served
     }
 
     private var verifiedStates: [String: HubChainVerified] = [:]
@@ -432,6 +438,77 @@ final class HubChainService: @unchecked Sendable {
             try await self.missingBundlePolicies(hubId: hubId, signer: signer, state: verified.state, bundleIds: bundleIds)
         }
         return InviteAnchor(hash: verified.head.hash, hub: hubId, seq: verified.head.seq)
+    }
+
+    // MARK: - Invite records (#3142, wire spec §5.7)
+
+    /// What creating an invite takes beyond its name, phone and roles: the anchor,
+    /// the code this device chose (its hash is what is signed) and the signature.
+    struct SignedInviteFields: Sendable {
+        let anchor: InviteAnchor
+        let code: String
+        let signature: InviterSignature
+    }
+
+    /// Define `bundleIds` in the chain, take this device's verified head as the
+    /// invite's anchor, and sign the invite record with this device. The crate
+    /// builds the record from the intent and hashes the code; nothing is assembled here.
+    func signInvite(hubId: String, bundleIds: [String]) async throws -> SignedInviteFields {
+        guard let signer = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
+        let anchor = try await inviteAnchor(hubId: hubId, bundleIds: bundleIds)
+        let code = UUID().uuidString.lowercased()
+        let head = try await ownHead(user: signer)
+        let intent: [String: Any] = [
+            "hub": hubId,
+            "code": code,
+            "bundles": bundleIds,
+            "anchor": ["seq": anchor.seq, "hash": anchor.hash],
+            "inviter": signer,
+            "inviterUserHead": ["seq": head.seq, "hash": head.hash],
+        ]
+        let answer = try cryptoService.signHubInvite(
+            intentJson: String(decoding: try JSONSerialization.data(withJSONObject: intent), as: UTF8.self)
+        )
+        let signed = try JSONDecoder().decode(SignedHubInvite.self, from: Data(answer.utf8))
+        return SignedInviteFields(
+            anchor: anchor,
+            code: code,
+            signature: InviterSignature(inviterDevice: signed.inviterDevice, inviterUserHead: signed.inviterUserHead, sig: signed.sig)
+        )
+    }
+
+    /// A verified invite record (`hub_chain::HubInviteVerified`): what the crate says it holds.
+    struct InviteVerified: Decodable, Equatable, Sendable {
+        let hub: String
+        let inviter: String
+        let inviteCodeHash: String
+        let bundles: [String]
+    }
+
+    /// Verify inviter-signed invite records against `hubId`'s chain in the crate:
+    /// each record's signature, the inviter's authority at its anchor and now,
+    /// and this device's own trusted anchor. A record the crate refused is `nil`
+    /// at its position. THROWS when the chain or a user chain could not be
+    /// fetched: that is "could not check", never a verdict on the record.
+    func verifyInviteRecords(hubId: String, invites: [SignedHubInvite]) async throws -> [InviteVerified?] {
+        if invites.isEmpty { return [] }
+        let links = try await fetchLinks(hubId: hubId)
+        let anchor = try anchor(hubId: hubId)
+        var chains = try await userChains(for: links)
+        // An inviter need not have signed any hub link, so the chain's own signers
+        // do not cover them: fetch each remaining inviter's user chain.
+        let have = Set(chains.compactMap { ($0 as? [[String: Any]])?.first?["signerPubkey"] as? String })
+        for inviter in Set(invites.map(\.inviter)).subtracting(have).sorted() {
+            let served = try await userChain(of: inviter)
+            if !served.isEmpty { chains.append(served) }
+        }
+        return try invites.map { invite in
+            let record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(invite))
+            var request: [String: Any] = ["op": "verifyInvite", "invite": record, "links": links, "userChains": chains]
+            if let anchor { request["anchor"] = ["seq": anchor.seq, "hash": anchor.hash] }
+            // The crate's only failure here is its verdict on the record.
+            return try? JSONDecoder().decode(InviteVerified.self, from: try crate(request))
+        }
     }
 
     /// Take an invite link's anchor as this device's trusted anchor for its hub
