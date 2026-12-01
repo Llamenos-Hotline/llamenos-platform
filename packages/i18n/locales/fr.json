@@ -4840,17 +4840,17 @@
       "body": "Vous avez rejoint {{hub}}. L'appareil d'un administrateur confirmera votre accès ; d'ici là, vous ne pouvez rien voir ni rien faire dans ce hub."
     },
     "pendingMembers": {
-      "title": "Pending members",
-      "description": "These people redeemed an invite. Your device signs in what their inviter signed for; anything stronger waits here for you.",
-      "needsApproval": "Needs your approval: the roles go beyond what is signed in automatically",
-      "unverified": "No valid inviter signature, so they cannot be signed in",
-      "roles": "Roles: {{roles}}",
-      "invitedBy": "Invited by {{inviter}}",
-      "approve": "Approve",
-      "reject": "Reject",
-      "approved": "Approved",
-      "rejected": "Rejected",
-      "failed": "Couldn't complete this. Try again."
+      "title": "Membres en attente",
+      "description": "Ces personnes ont utilisé une invitation. Votre appareil confirme automatiquement ce que la personne qui les a invitées a signé ; tout ce qui va au-delà vous attend ici.",
+      "needsApproval": "Nécessite votre approbation : les rôles vont au-delà de ce qui est confirmé automatiquement",
+      "unverified": "Aucune signature valide de la personne invitante : impossible de les confirmer",
+      "roles": "Rôles : {{roles}}",
+      "invitedBy": "Invité par {{inviter}}",
+      "approve": "Approuver",
+      "reject": "Rejeter",
+      "approved": "Approuvé",
+      "rejected": "Rejeté",
+      "failed": "Impossible de terminer l'opération. Réessayez."
     }
   },
   "_same_as_en": [

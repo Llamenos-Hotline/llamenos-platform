@@ -4840,17 +4840,17 @@
       "body": "Sumali ka sa {{hub}}. Kukumpirmahin ng device ng isang admin ang iyong access; hanggang doon, wala kang makikita o magagawa sa hub na ito."
     },
     "pendingMembers": {
-      "title": "Pending members",
-      "description": "These people redeemed an invite. Your device signs in what their inviter signed for; anything stronger waits here for you.",
-      "needsApproval": "Needs your approval: the roles go beyond what is signed in automatically",
-      "unverified": "No valid inviter signature, so they cannot be signed in",
-      "roles": "Roles: {{roles}}",
-      "invitedBy": "Invited by {{inviter}}",
-      "approve": "Approve",
-      "reject": "Reject",
-      "approved": "Approved",
-      "rejected": "Rejected",
-      "failed": "Couldn't complete this. Try again."
+      "title": "Mga nakabinbing miyembro",
+      "description": "Gumamit ang mga taong ito ng imbitasyon. Awtomatikong kinukumpirma ng iyong device ang pinirmahan ng nag-imbita sa kanila; anumang lampas doon ay naghihintay sa iyo rito.",
+      "needsApproval": "Kailangan ng iyong pag-apruba: lampas ang mga tungkulin sa awtomatikong kinukumpirma",
+      "unverified": "Walang wastong pirma ng nag-imbita, kaya hindi sila makukumpirma",
+      "roles": "Mga tungkulin: {{roles}}",
+      "invitedBy": "Inimbitahan ni {{inviter}}",
+      "approve": "Aprubahan",
+      "reject": "Tanggihan",
+      "approved": "Naaprubahan",
+      "rejected": "Tinanggihan",
+      "failed": "Hindi ito natapos. Subukang muli."
     }
   },
   "_same_as_en": [

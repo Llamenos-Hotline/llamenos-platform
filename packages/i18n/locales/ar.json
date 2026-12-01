@@ -4840,17 +4840,17 @@
       "body": "لقد انضممت إلى {{hub}}. سيؤكد جهاز أحد المشرفين وصولك؛ وحتى ذلك الحين لا يمكنك رؤية أي شيء أو القيام بأي شيء في هذا المركز."
     },
     "pendingMembers": {
-      "title": "Pending members",
-      "description": "These people redeemed an invite. Your device signs in what their inviter signed for; anything stronger waits here for you.",
-      "needsApproval": "Needs your approval: the roles go beyond what is signed in automatically",
-      "unverified": "No valid inviter signature, so they cannot be signed in",
-      "roles": "Roles: {{roles}}",
-      "invitedBy": "Invited by {{inviter}}",
-      "approve": "Approve",
-      "reject": "Reject",
-      "approved": "Approved",
-      "rejected": "Rejected",
-      "failed": "Couldn't complete this. Try again."
+      "title": "الأعضاء المعلّقون",
+      "description": "استخدم هؤلاء الأشخاص دعوة. يؤكد جهازك تلقائيًا ما وقّع عليه الشخص الذي دعاهم؛ وأي صلاحيات أوسع تنتظر موافقتك هنا.",
+      "needsApproval": "يحتاج إلى موافقتك: الأدوار تتجاوز ما يُؤكَّد تلقائيًا",
+      "unverified": "لا يوجد توقيع صالح من الداعي، لذا لا يمكن تأكيدهم",
+      "roles": "الأدوار: {{roles}}",
+      "invitedBy": "دعاه {{inviter}}",
+      "approve": "موافقة",
+      "reject": "رفض",
+      "approved": "تمت الموافقة",
+      "rejected": "مرفوض",
+      "failed": "تعذّر إكمال ذلك. حاول مرة أخرى."
     }
   },
   "_same_as_en": [

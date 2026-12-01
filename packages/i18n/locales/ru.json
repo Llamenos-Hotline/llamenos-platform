@@ -4840,17 +4840,17 @@
       "body": "Вы присоединились к {{hub}}. Устройство администратора подтвердит ваш доступ; до тех пор вы ничего не можете видеть или делать в этом хабе."
     },
     "pendingMembers": {
-      "title": "Pending members",
-      "description": "These people redeemed an invite. Your device signs in what their inviter signed for; anything stronger waits here for you.",
-      "needsApproval": "Needs your approval: the roles go beyond what is signed in automatically",
-      "unverified": "No valid inviter signature, so they cannot be signed in",
-      "roles": "Roles: {{roles}}",
-      "invitedBy": "Invited by {{inviter}}",
-      "approve": "Approve",
-      "reject": "Reject",
-      "approved": "Approved",
-      "rejected": "Rejected",
-      "failed": "Couldn't complete this. Try again."
+      "title": "Ожидающие участники",
+      "description": "Эти люди воспользовались приглашением. Ваше устройство автоматически подтверждает то, что подписал пригласивший их; всё, что выходит за эти рамки, ждёт вас здесь.",
+      "needsApproval": "Требуется ваше одобрение: роли выходят за рамки автоматического подтверждения",
+      "unverified": "Нет действительной подписи пригласившего, поэтому подтвердить их нельзя",
+      "roles": "Роли: {{roles}}",
+      "invitedBy": "Пригласил(а): {{inviter}}",
+      "approve": "Одобрить",
+      "reject": "Отклонить",
+      "approved": "Одобрено",
+      "rejected": "Отклонено",
+      "failed": "Не удалось завершить. Попробуйте ещё раз."
     }
   },
   "_same_as_en": [

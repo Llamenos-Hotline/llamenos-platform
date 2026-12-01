@@ -4838,17 +4838,17 @@
       "body": "Ви приєдналися до {{hub}}. Пристрій адміністратора підтвердить ваш доступ; доти ви нічого не можете бачити чи робити в цьому хабі."
     },
     "pendingMembers": {
-      "title": "Pending members",
-      "description": "These people redeemed an invite. Your device signs in what their inviter signed for; anything stronger waits here for you.",
-      "needsApproval": "Needs your approval: the roles go beyond what is signed in automatically",
-      "unverified": "No valid inviter signature, so they cannot be signed in",
-      "roles": "Roles: {{roles}}",
-      "invitedBy": "Invited by {{inviter}}",
-      "approve": "Approve",
-      "reject": "Reject",
-      "approved": "Approved",
-      "rejected": "Rejected",
-      "failed": "Couldn't complete this. Try again."
+      "title": "Учасники в очікуванні",
+      "description": "Ці люди скористалися запрошенням. Ваш пристрій автоматично підтверджує те, що підписав той, хто їх запросив; усе, що виходить за ці межі, чекає на вас тут.",
+      "needsApproval": "Потрібне ваше схвалення: ролі виходять за межі автоматичного підтвердження",
+      "unverified": "Немає дійсного підпису того, хто запросив, тому їх неможливо підтвердити",
+      "roles": "Ролі: {{roles}}",
+      "invitedBy": "Запросив(ла): {{inviter}}",
+      "approve": "Схвалити",
+      "reject": "Відхилити",
+      "approved": "Схвалено",
+      "rejected": "Відхилено",
+      "failed": "Не вдалося завершити. Спробуйте ще раз."
     }
   },
   "_same_as_en": [

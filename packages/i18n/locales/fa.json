@@ -4838,17 +4838,17 @@
       "body": "شما به {{hub}} پیوستید. دستگاه یک مدیر دسترسی شما را تأیید خواهد کرد؛ تا آن زمان نمی‌توانید در این مرکز چیزی ببینید یا کاری انجام دهید."
     },
     "pendingMembers": {
-      "title": "Pending members",
-      "description": "These people redeemed an invite. Your device signs in what their inviter signed for; anything stronger waits here for you.",
-      "needsApproval": "Needs your approval: the roles go beyond what is signed in automatically",
-      "unverified": "No valid inviter signature, so they cannot be signed in",
-      "roles": "Roles: {{roles}}",
-      "invitedBy": "Invited by {{inviter}}",
-      "approve": "Approve",
-      "reject": "Reject",
-      "approved": "Approved",
-      "rejected": "Rejected",
-      "failed": "Couldn't complete this. Try again."
+      "title": "اعضای در انتظار",
+      "description": "این افراد از یک دعوت‌نامه استفاده کرده‌اند. دستگاه شما آنچه را دعوت‌کننده‌شان امضا کرده به‌طور خودکار تأیید می‌کند؛ هر چیز بیشتر از آن اینجا منتظر شماست.",
+      "needsApproval": "نیازمند تأیید شما: نقش‌ها فراتر از چیزی است که به‌طور خودکار تأیید می‌شود",
+      "unverified": "امضای معتبری از دعوت‌کننده وجود ندارد، بنابراین نمی‌توان آن‌ها را تأیید کرد",
+      "roles": "نقش‌ها: {{roles}}",
+      "invitedBy": "دعوت‌شده توسط {{inviter}}",
+      "approve": "تأیید",
+      "reject": "رد",
+      "approved": "تأیید شد",
+      "rejected": "رد شد",
+      "failed": "انجام این کار ممکن نشد. دوباره تلاش کنید."
     }
   },
   "_same_as_en": [

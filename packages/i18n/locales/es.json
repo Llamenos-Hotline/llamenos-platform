@@ -4840,20 +4840,21 @@
       "body": "Te uniste a {{hub}}. El dispositivo de un administrador confirmará tu acceso; hasta entonces no puedes ver ni hacer nada en este hub."
     },
     "pendingMembers": {
-      "title": "Pending members",
-      "description": "These people redeemed an invite. Your device signs in what their inviter signed for; anything stronger waits here for you.",
-      "needsApproval": "Needs your approval: the roles go beyond what is signed in automatically",
-      "unverified": "No valid inviter signature, so they cannot be signed in",
+      "title": "Miembros pendientes",
+      "description": "Estas personas usaron una invitación. Tu dispositivo confirma automáticamente lo que firmó quien las invitó; cualquier cosa más amplia te espera aquí.",
+      "needsApproval": "Necesita tu aprobación: los roles van más allá de lo que se confirma automáticamente",
+      "unverified": "No hay una firma válida de quien invitó, así que no se pueden confirmar",
       "roles": "Roles: {{roles}}",
-      "invitedBy": "Invited by {{inviter}}",
-      "approve": "Approve",
-      "reject": "Reject",
-      "approved": "Approved",
-      "rejected": "Rejected",
-      "failed": "Couldn't complete this. Try again."
+      "invitedBy": "Invitado por {{inviter}}",
+      "approve": "Aprobar",
+      "reject": "Rechazar",
+      "approved": "Aprobado",
+      "rejected": "Rechazado",
+      "failed": "No se pudo completar. Inténtalo de nuevo."
     }
   },
   "_same_as_en": [
+    "hubChain.pendingMembers.roles",
     "userProfile.channelTelegram"
   ],
   "testTools": {

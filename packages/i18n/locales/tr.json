@@ -4838,17 +4838,17 @@
       "body": "{{hub}} merkezine katıldınız. Bir yöneticinin cihazı erişiminizi onaylayacak; o zamana kadar bu merkezde hiçbir şey göremez veya yapamazsınız."
     },
     "pendingMembers": {
-      "title": "Pending members",
-      "description": "These people redeemed an invite. Your device signs in what their inviter signed for; anything stronger waits here for you.",
-      "needsApproval": "Needs your approval: the roles go beyond what is signed in automatically",
-      "unverified": "No valid inviter signature, so they cannot be signed in",
-      "roles": "Roles: {{roles}}",
-      "invitedBy": "Invited by {{inviter}}",
-      "approve": "Approve",
-      "reject": "Reject",
-      "approved": "Approved",
-      "rejected": "Rejected",
-      "failed": "Couldn't complete this. Try again."
+      "title": "Bekleyen üyeler",
+      "description": "Bu kişiler bir davet kullandı. Cihazınız, onları davet eden kişinin imzaladığını otomatik olarak onaylar; bunun ötesindeki her şey burada sizi bekler.",
+      "needsApproval": "Onayınız gerekiyor: roller otomatik olarak onaylananın ötesinde",
+      "unverified": "Davet edenin geçerli bir imzası yok, bu yüzden onaylanamazlar",
+      "roles": "Roller: {{roles}}",
+      "invitedBy": "Davet eden: {{inviter}}",
+      "approve": "Onayla",
+      "reject": "Reddet",
+      "approved": "Onaylandı",
+      "rejected": "Reddedildi",
+      "failed": "Bu tamamlanamadı. Tekrar deneyin."
     }
   },
   "_same_as_en": [
