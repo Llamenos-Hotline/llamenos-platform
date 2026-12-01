@@ -643,8 +643,9 @@ Feature: Permission Matrix
       | volunteer    | denied    | 403    |
       | reporter     | denied    | 403    |
 
+  # Custom roles exist only in a hub (#2961): created under the hub's own path.
   Scenario Outline: <role> <expected> access to create custom role
-    When the "<role>" user sends "POST" to "/api/settings/roles" with valid role body
+    When the "<role>" user sends "POST" to "/api/hubs/:hubId/settings/roles" with valid role body
     Then the response status should be <status>
 
     Examples:

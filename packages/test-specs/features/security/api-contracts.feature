@@ -81,7 +81,7 @@ Feature: API Contract Validation
     Then the response status should be 400
 
   Scenario: Create role rejects missing permissions
-    When an admin sends "POST" to "/api/settings/roles" with body:
+    When an admin sends "POST" to "/api/hubs/:hubId/settings/roles" with body:
       | name | Test Role |
       | slug | test-role |
     Then the response status should be 400
@@ -100,8 +100,10 @@ Feature: API Contract Validation
       | phone  | +15551234567                                                   |
     Then the response status should be 400
 
+  # Custom roles exist only in a hub, under an id the client mints (#2961):
+  # a body naming its own slug, name or description in the clear is refused.
   Scenario: Create role rejects empty slug
-    When an admin sends "POST" to "/api/settings/roles" with body:
+    When an admin sends "POST" to "/api/hubs/:hubId/settings/roles" with body:
       | name        | Test        |
       | slug        |             |
       | permissions | ["notes:read-own"] |
@@ -109,7 +111,7 @@ Feature: API Contract Validation
     Then the response status should be 400
 
   Scenario: Role slug rejects special characters
-    When an admin sends "POST" to "/api/settings/roles" with body:
+    When an admin sends "POST" to "/api/hubs/:hubId/settings/roles" with body:
       | name        | Test         |
       | slug        | Test Role!   |
       | permissions | ["notes:read-own"] |

@@ -5,6 +5,8 @@
  * across all API endpoints. Creates one user per default role and
  * verifies expected HTTP status codes for each endpoint.
  */
+import { sealHubValueViaApi } from '../../v2-keyring-helpers'
+import { HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
 import { Given, When, Then, Before, getState, setState } from './fixtures'
 import { founderHead, inviteAnchorViaChain } from '../../hub-chain-helpers'
 import { newHubGenesisMock } from '../../mocks/hub-chain-mock'
@@ -479,14 +481,20 @@ When('the {string} user sends {string} to {string} with report type body', async
   }, user.deviceKey)
 })
 
-When('the {string} user sends {string} to {string} with valid role body', async ({ request, world }, role: string, _method: string, _path: string) => {
+When('the {string} user sends {string} to {string} with valid role body', async ({ request, world }, role: string, _method: string, path: string) => {
   const user = getPermMatrixState(world).roleUsers[role]
   if (!user) throw new Error(`No test user for role "${role}"`)
 
-  // A valid body carries no plaintext name, slug or description (#2780): a platform
-  // role's name exists only in per-admin envelopes.
-  getSharedState(world).lastResponse = await apiPost(request, '/settings/roles', {
+  // A valid body (#2961): a client-minted id and the role's {name, description}
+  // sealed to the hub's members group — never a plaintext name (#2780). Whether
+  // it is admitted is then the sender's authority in that hub, and nothing else.
+  const id = `role-${crypto.randomUUID()}`
+  const hubId = getScenarioState(world).hubId
+  const sealed = await sealHubValueViaApi(request, hubId, HUB_VALUE_TYPE.role, id, { name: 'Matrix role', description: '' })
+  getSharedState(world).lastResponse = await apiPost(request, path.replace(/^\/api/, '').replaceAll(':hubId', hubId), {
+    id,
     permissions: ['notes:read-own'],
+    sealed,
   }, user.deviceKey)
 })
 

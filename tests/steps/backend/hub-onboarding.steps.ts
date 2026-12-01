@@ -22,7 +22,7 @@ import {
   createRoleViaApi,
   generateTestKeypair,
   uniqueName,
-  listRolesViaApi,
+  seededRoleGranting,
 } from '../../api-helpers'
 import { founderHead } from '../../hub-chain-helpers'
 import { newHubGenesisMock } from '../../mocks/hub-chain-mock'
@@ -128,13 +128,8 @@ Given('onboarding is complete for hub {string}', async ({ request, world }) => {
 
 Given('I have permission {string}', async ({ request, world }, perm: string) => {
   const state = getOB(world)
-  // A platform permission is granted only by a seeded platform role (#2961,
-  // #2177) — there are no custom deployment-wide roles. Hold the narrowest
-  // seeded role that grants it.
-  const role = (await listRolesViaApi(request))
-    .filter(r => !r.hubId && r.permissions.some(p => p === perm || p === '*' || (p.endsWith(':*') && perm.startsWith(p.slice(0, -1)))))
-    .sort((a, b) => a.permissions.length - b.permissions.length)[0]
-  if (!role) throw new Error(`no seeded platform role grants ${perm}`)
+  // A platform permission is granted only by a seeded platform role (#2961, #2177).
+  const role = await seededRoleGranting(request, perm)
   const user = await createUserViaApi(request, {
     name: uniqueName('onboard-user'),
     roleIds: [role.id],
