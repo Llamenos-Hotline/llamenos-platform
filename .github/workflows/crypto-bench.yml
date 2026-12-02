@@ -175,33 +175,45 @@ jobs:
       - name: Instruction gate
         run: bash .github/scripts/bench-gate-ci.sh
 
-      # What this runner ACTUALLY measured, whatever the verdict: the snapshot
-      # `update` would write, as a diff against the committed one. An empty diff
-      # (other than the header) is the proof that the runner reproduces #3285.
+      # What this runner ACTUALLY measured, whatever the verdict: `update`
+      # twice (are two runs on one VM identical?), each compared with the
+      # committed snapshot count by count. An all-zero delta is the proof that
+      # the runner reproduces #3285; anything else is the measured variance the
+      # tolerance has to be justified by. The CPU is recorded because valgrind
+      # reports the host's cpuid, and crypto dependencies dispatch on it.
       - name: Measured counts vs the committed snapshot
         if: always()
         run: |
           snapshot=packages/crypto/benches/instructions.snapshot
-          if bun packages/crypto/scripts/bench-gate.ts update > /tmp/update.log 2>&1; then
-            {
-              echo "### Measured vs committed snapshot (this run, \`update\` diff)"
-              echo '```diff'
-              git diff --no-color -U0 -- "$snapshot" | tail -n +5
-              echo '```'
-              echo "Lines that differ: $(git diff --no-color -U0 -- "$snapshot" | grep -c '^[-+][^-+#]' || true)"
-            } >> "$GITHUB_STEP_SUMMARY"
-            cp "$snapshot" /tmp/measured.snapshot
-            git checkout -- "$snapshot"
-          else
-            tail -n 25 /tmp/update.log
-            echo "### Measured counts: could not run \`update\`" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          mkdir -p measured
+          cpu=$(grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //')
+          for n in 1 2; do
+            if bun packages/crypto/scripts/bench-gate.ts update > "/tmp/update-$n.log" 2>&1; then
+              cp "$snapshot" "measured/run-$n.snapshot"
+              git checkout -- "$snapshot"
+            else
+              tail -n 25 "/tmp/update-$n.log"
+              echo "### Measured counts: could not run \`update\` (run $n)" >> "$GITHUB_STEP_SUMMARY"
+              exit 2
+            fi
+          done
+          {
+            echo "CPU: $cpu"
+            bun .github/scripts/bench-snapshot-delta.ts "$snapshot" measured/run-1.snapshot measured/run-2.snapshot
+          } | tee measured/delta.txt
+          {
+            echo "### Measured vs committed snapshot"
+            echo "CPU: \`$cpu\`"
+            echo '```'
+            tail -n 3 measured/delta.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload measured snapshot
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: measured-instructions-snapshot
-          path: /tmp/measured.snapshot
+          path: measured/
           if-no-files-found: ignore
           retention-days: 14
