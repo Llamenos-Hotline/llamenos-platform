@@ -16,6 +16,9 @@
  *  - `ensureReaderGroups` grants a device that joins after the hub's reader
  *    groups exist (#2961): a mobile app's own device, enrolled after a scenario
  *    hub's groups were created.
+ *  - `POST /test-simulate/hub-value` seals a hub-vocabulary value to the
+ *    `members` group that an enrolled app device opens, and opens what such a
+ *    device sealed (the iOS UI tests' tag scenarios, #2961).
  *
  * MUST run under `bun test` (bun:ffi, bun-jsonb):
  *   bun run test:worker:integration-bun -- dev-fixtures
@@ -28,7 +31,7 @@ import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
 import { v2ServerCallJson } from '@llamenos/crypto/ffi'
-import { ADMINS_GROUP, respondersGroup } from '@protocol/schemas/sealed'
+import { ADMINS_GROUP, HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE, MEMBERS_GROUP, respondersGroup, type HubTier } from '@protocol/schemas/sealed'
 import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import '../../db/pg-array-patch'
@@ -274,6 +277,83 @@ describe('the dev surface', () => {
   it('has no unsigned way to add a hub member: POST /test-add-hub-member is gone', async () => {
     const res = await devApp().request('/test-add-hub-member', {
       method: 'POST', headers, body: JSON.stringify({ pubkey: 'ab'.repeat(32), hubId: crypto.randomUUID() }),
+    }, ENV)
+    expect(res.status).toBe(404)
+  })
+})
+
+describe('POST /test-simulate/hub-value', () => {
+  const post = (body: Record<string, unknown>) => devApp().request('/test-simulate/hub-value', {
+    method: 'POST', headers, body: JSON.stringify(body),
+  }, ENV)
+
+  /** A founded hub with an app device signed in as a member, whose keyring the test holds. */
+  async function hubWithApp(name: string) {
+    const founder = await makeIdentity(`${name}-admin`)
+    const hub = hubRow(name)
+    await services.devFixtures.foundHub(hub, founder.seedHex)
+    const app = await makeDevice(`${name}-app`)
+    await services.devFixtures.setMemberBundles(hub.id, founder.seedHex, app.pubkey, ['role-volunteer'])
+    return { founder, hubId: hub.id, app }
+  }
+
+  const tagDoc = (hub: string, doc: string) => ({ hub, typeRef: HUB_VALUE_TYPE.tag, doc, schemaVersion: HUB_VALUE_SCHEMA_VERSION })
+
+  it('seals a value to the members group that a member app device, granted by the same call, opens', async () => {
+    const { founder, hubId, app } = await hubWithApp('fixture-hubvalue-seal')
+    const docId = crypto.randomUUID()
+    const res = await post({ hubId, adminSeed: founder.seedHex, op: 'seal', typeRef: 'tag', docId, value: { label: 'Urgent', category: null } })
+    expect(res.status).toBe(200)
+    const { sealed } = await res.json() as { sealed: HubTier }
+
+    const members = (await services.groupKeys.currentEpochs(hubId)).groups.find(g => g.kind === 'purpose' && g.subject === 'members')!
+    expect(members).toBeDefined()
+    expect(sealed.tier).toBe(4)
+    expect(sealed.headers.map(h => [h.rk, h.rid, h.epoch])).toEqual([[1, members.group, members.epoch]])
+
+    app.call('loadHub', { chain: await services.groupKeys.chainInput(db, hubId) })
+    const { alerts } = app.call<{ alerts: unknown[] }>('adoptGrants', { hub: hubId, grants: await services.groupKeys.grantsFor(hubId, app.pubkey) })
+    expect(alerts).toEqual([])
+    const { plaintextHex } = app.call<{ plaintextHex: string }>('openTier', {
+      format: 2, doc: tagDoc(hubId, docId), tier: 'hub', blob: sealed.blob, headers: sealed.headers,
+    })
+    expect(JSON.parse(Buffer.from(plaintextHex, 'hex').toString('utf8'))).toEqual({ label: 'Urgent', category: null })
+  }, 30_000)
+
+  it('opens a value a member app device sealed, as another member would, and refuses one bound to another document', async () => {
+    const { founder, hubId, app } = await hubWithApp('fixture-hubvalue-open')
+    const granted = await post({ hubId, adminSeed: founder.seedHex, op: 'readers' })
+    expect(granted.status).toBe(200)
+    app.call('loadHub', { chain: await services.groupKeys.chainInput(db, hubId) })
+    app.call('adoptGrants', { hub: hubId, grants: await services.groupKeys.grantsFor(hubId, app.pubkey) })
+    const docId = crypto.randomUUID()
+    const sealed = app.call<HubTier>('sealTier', {
+      doc: tagDoc(hubId, docId), tier: 'hub',
+      plaintextHex: Buffer.from(JSON.stringify({ label: 'Made on iOS' }), 'utf8').toString('hex'), groups: [MEMBERS_GROUP],
+    })
+
+    const opened = await post({ hubId, adminSeed: founder.seedHex, op: 'open', typeRef: 'tag', docId, sealed: { ...sealed, format: 2 } })
+    expect(opened.status).toBe(200)
+    expect((await opened.json() as { value: unknown }).value).toEqual({ label: 'Made on iOS' })
+
+    // The content AAD binds the document: the same tier read as another tag does not open.
+    const other = await post({ hubId, adminSeed: founder.seedHex, op: 'open', typeRef: 'tag', docId: crypto.randomUUID(), sealed: { ...sealed, format: 2 } })
+    expect(other.status).not.toBe(200)
+  }, 30_000)
+
+  it('refuses a body it cannot act on', async () => {
+    const admin = await makeIdentity('fixture-hubvalue-refuse')
+    const hubId = crypto.randomUUID()
+    expect((await post({ hubId, adminSeed: 'nothex', op: 'readers' })).status).toBe(400)
+    expect((await post({ hubId, adminSeed: admin.seedHex, op: 'seal', typeRef: 'not-a-type', docId: 'd', value: {} })).status).toBe(400)
+    expect((await post({ hubId, adminSeed: admin.seedHex, op: 'seal', typeRef: 'tag', docId: 'd' })).status).toBe(400)
+    expect((await post({ hubId, adminSeed: admin.seedHex, op: 'open', typeRef: 'tag', docId: 'd', sealed: { blob: 'ab' } })).status).toBe(400)
+    expect((await post({ hubId, adminSeed: admin.seedHex, op: 'unknown', typeRef: 'tag', docId: 'd' })).status).toBe(400)
+  })
+
+  it('is not served without the test secret', async () => {
+    const res = await devApp().request('/test-simulate/hub-value', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'readers' }),
     }, ENV)
     expect(res.status).toBe(404)
   })
