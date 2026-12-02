@@ -1,0 +1,148 @@
+#!/usr/bin/env bun
+/**
+ * The crate's instruction-count gate: the ONE entry point CI calls for crate
+ * performance (#3014 stage 2, spec §4.2).
+ *
+ *   bun packages/crypto/scripts/bench-gate.ts            # check (the gate)
+ *   bun packages/crypto/scripts/bench-gate.ts update     # rewrite the snapshot
+ *
+ *   --tolerance=<percent>   default 2 (spec §4.2)
+ *   --from=<file>           read gungraun's `--output-format=json` output
+ *                           from a file instead of running the benches
+ *
+ * `check` runs `cargo bench --bench instructions` under callgrind at production
+ * Argon2id parameters and compares every operation's instruction count with
+ * `packages/crypto/benches/instructions.snapshot`. It fails (exit 1) when an
+ * operation is more than the tolerance away in EITHER direction, or when an
+ * operation was added or removed without the snapshot changing.
+ *
+ * Exit codes: 0 pass · 1 the gate failed (a performance change the PR did not
+ * record) · 2 the gate could not run (no valgrind, no runner, a build error).
+ * Exit 2 is never a pass: a gate that cannot measure must not look green.
+ *
+ * Requirements, all Linux: `valgrind` (>= 3.22) and `gungraun-runner` at the
+ * version of the `gungraun` dev-dependency on PATH.
+ *   cargo install gungraun-runner --version <that version> --locked
+ * Nothing here runs on the iOS CI Mac (spec P1, P2).
+ */
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  compare,
+  DEFAULT_TOLERANCE_PERCENT,
+  parseCallgrindJson,
+  parseSnapshot,
+  renderSnapshot,
+  report,
+} from './bench-gate-lib';
+
+const CRATE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const SNAPSHOT = join(CRATE_DIR, 'benches', 'instructions.snapshot');
+
+function run(cmd: string[], what: string): { stdout: string; stderr: string } {
+  let proc;
+  try {
+    proc = Bun.spawnSync(cmd, { cwd: CRATE_DIR, stdout: 'pipe', stderr: 'pipe', env: process.env });
+  } catch (error) {
+    throw new Error(`${what}: could not start \`${cmd[0]}\` (${(error as Error).message})`);
+  }
+  if (proc.exitCode !== 0) {
+    throw new Error(
+      `${what} failed (exit ${proc.exitCode}):\n${proc.stderr.toString().trimEnd().split('\n').slice(-25).join('\n')}`,
+    );
+  }
+  return { stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
+}
+
+function version(cmd: string[], what: string): string {
+  return run(cmd, what).stdout.trim().split('\n')[0] ?? '';
+}
+
+/** The version Cargo.lock pins; the installed runner must be exactly this one. */
+function lockedVersion(crate: string): string {
+  const lock = readFileSync(join(CRATE_DIR, 'Cargo.lock'), 'utf8');
+  const match = new RegExp(`name = "${crate}"\\nversion = "([^"]+)"`).exec(lock);
+  const found = match?.[1];
+  if (found === undefined) throw new Error(`${crate} is not in packages/crypto/Cargo.lock`);
+  return found;
+}
+
+/** What the counts depend on: recorded in the snapshot, compared on `check`. */
+function environment(): Record<string, string> {
+  return {
+    valgrind: version(['valgrind', '--version'], 'valgrind'),
+    gungraun: lockedVersion('gungraun'),
+    rustc: version(['rustc', '--version'], 'rustc'),
+    arch: `${process.arch}-${process.platform}`,
+  };
+}
+
+function benchmark(): Map<string, number> {
+  if (!Bun.which('gungraun-runner')) {
+    throw new Error(
+      `gungraun-runner is not on PATH: cargo install gungraun-runner --version ${lockedVersion('gungraun')} --locked`,
+    );
+  }
+  // Production parameters, by construction: no `--features`, the shipped release
+  // profile. The bench binary also asserts the Argon2id constants at start-up,
+  // and `kdf_params.rs` refuses to compile `test-kdf` into a release-profile build.
+  const { stdout } = run(
+    ['cargo', 'bench', '--bench', 'instructions', '--', '--output-format=json'],
+    'cargo bench --bench instructions',
+  );
+  return parseCallgrindJson(stdout);
+}
+
+function argValue(args: string[], flag: string): string | undefined {
+  const hit = args.find((a) => a.startsWith(`${flag}=`));
+  return hit?.slice(flag.length + 1);
+}
+
+function main(): number {
+  const args = process.argv.slice(2);
+  const command = args.find((a) => !a.startsWith('--')) ?? 'check';
+  if (command !== 'check' && command !== 'update') {
+    console.error(`unknown command "${command}": use \`check\` or \`update\``);
+    return 2;
+  }
+  const tolerance = Number(argValue(args, '--tolerance') ?? DEFAULT_TOLERANCE_PERCENT);
+  const from = argValue(args, '--from');
+
+  const actual = from ? parseCallgrindJson(readFileSync(from, 'utf8')) : benchmark();
+
+  if (command === 'update') {
+    const env = from ? { source: from } : environment();
+    writeFileSync(SNAPSHOT, renderSnapshot(actual, env));
+    console.log(`wrote ${actual.size} operation(s) to packages/crypto/benches/instructions.snapshot`);
+    return 0;
+  }
+
+  if (!existsSync(SNAPSHOT)) {
+    console.error('packages/crypto/benches/instructions.snapshot does not exist: run `update` and commit it');
+    return 2;
+  }
+  const snapshot = parseSnapshot(readFileSync(SNAPSHOT, 'utf8'));
+  if (!from) {
+    const now = environment();
+    for (const key of ['valgrind', 'gungraun', 'rustc'] as const) {
+      const was = snapshot.environment.get(key);
+      if (was !== undefined && was !== now[key]) {
+        console.warn(
+          `note: ${key} differs from the snapshot's (${was} -> ${now[key]}). Counts can move with it; ` +
+            'if the gate fails only for that reason, re-record with `update` in a PR that says so.',
+        );
+      }
+    }
+  }
+  const comparison = compare(snapshot.counts, actual, tolerance);
+  console.log(report(comparison, tolerance));
+  return comparison.pass ? 0 : 1;
+}
+
+try {
+  process.exit(main());
+} catch (error) {
+  console.error(`instruction gate could not run: ${(error as Error).message}`);
+  process.exit(2);
+}

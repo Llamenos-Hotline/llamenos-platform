@@ -4,5 +4,10 @@
   "private": true,
   "exports": {
     "./ffi": "./ffi.ts"
+  },
+  "scripts": {
+    "bench:gate": "bun scripts/bench-gate.ts",
+    "bench:gate:update": "bun scripts/bench-gate.ts update",
+    "bench:gate:test": "bun test scripts/bench-gate.test.ts"
   }
 }
