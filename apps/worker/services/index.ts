@@ -36,6 +36,7 @@ import { HubOnboardService } from './provider-setup/hub-onboard'
 import { ErasureService, erasureDeadlineCheck, erasureFailedCheck } from './erasure'
 import { routingIncidentChecks } from './routing-readiness'
 import { RetentionService } from './retention'
+import { DeletionService, HubBlobEraser } from './deletion'
 import { HubShredService } from './hub-shred'
 import { ProviderRecordingsService } from './provider-recordings'
 import { CallRecordingsService } from './call-recordings'
@@ -92,6 +93,9 @@ export interface Services extends SettingsDomainServices {
   hubOnboard: HubOnboardService
   erasure: ErasureService
   retention: RetentionService
+  deletion: DeletionService
+  /** Everything a hub's blobs are: sealed call recordings and file ciphertext. What hub deletion is handed. */
+  hubBlobs: HubBlobEraser
   /** The hub crypto-shred executor (spec §4). Takes the blob-storage binding at construction. */
   hubShred: HubShredService
   /** Caller audio the telephony provider still holds, until the provider confirms deleting it (#2297). */
@@ -129,7 +133,7 @@ export interface ServicesOpts {
    * destroy file envelope mirrors, and to hold the server's sealed copy of a
    * call recording (#2309). Wired by the server entrypoint.
    */
-  blobStorage?: Pick<BlobStorage, 'put' | 'get' | 'delete'>
+  blobStorage?: Pick<BlobStorage, 'put' | 'get' | 'delete' | 'list'>
 }
 
 export function createServices(db: Database, opts?: ServicesOpts): Services {
@@ -164,6 +168,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
       }
     : undefined)
   const incidents = new IncidentService(db, audit)
+  const deletion = new DeletionService(db, { blobs: opts?.blobStorage, incidents })
 
   const conversations = new ConversationsService(db, opts?.serverKek)
   const firehose = new FirehoseService(db)
@@ -228,7 +233,9 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
     providerTemplates: new ProviderTemplateService(db),
     hubOnboard: new HubOnboardService(db, providerSetup, hubSettings),
     erasure,
-    retention: new RetentionService(db),
+    deletion,
+    hubBlobs: new HubBlobEraser(db, deletion, callRecordings),
+    retention: new RetentionService(db, deletion),
     hubShred,
     providerRecordings: new ProviderRecordingsService(db, audit, callRecordings, incidents),
     callRecordings,

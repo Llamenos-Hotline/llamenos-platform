@@ -721,7 +721,7 @@ dev.delete('/test-seed-sample', async (c) => {
   const denied = devRouteDenied(c)
   if (denied) return denied
   const services = c.get('services')
-  await services.hubs.purgeHub(SAMPLE_HUB.id, services.callRecordings)
+  await services.hubs.purgeHub(SAMPLE_HUB.id, services.hubBlobs)
   for (const account of sampleIdentities(c.env)) {
     await services.identity.deleteUser(account.pubkey).catch(() => {})
   }

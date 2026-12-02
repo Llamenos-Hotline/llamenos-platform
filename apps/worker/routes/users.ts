@@ -341,7 +341,15 @@ users.delete('/:targetPubkey',
     // Revoke all sessions before deletion — proceed even if this fails
     // (orphaned sessions will expire naturally via TTL)
     await services.identity.revokeAllSessions(targetPubkey).catch(() => {})
-    await services.identity.deleteUser(targetPubkey)
+    // The GDPR erasure cascade, ending in the row's removal: hub-key wraps, audit key,
+    // envelope revocation and all (#1620 gap 3) — never a bare row delete.
+    await services.erasure.executeErasure(
+      targetPubkey,
+      pubkey,
+      'account deleted by an administrator',
+      services.audit,
+      'delete',
+    )
     // Best-effort: strip any per-volunteer SIP identity provisioned on our own
     // PBX (a no-op for vendor providers — nothing was ever issued there).
     await revokeVolunteerSipIdentity(services, c.env.SERVER_KEK, targetPubkey)

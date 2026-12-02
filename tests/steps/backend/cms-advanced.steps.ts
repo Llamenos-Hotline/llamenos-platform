@@ -19,6 +19,7 @@ import {
   apiGet,
   uniqueName,
   adminPlaceholderEnvelopes,
+  hubOwnedPath,
 } from '../../api-helpers'
 
 interface CmsAdvancedState {
@@ -310,8 +311,12 @@ Then('the merge response includes the primary and secondary IDs and a mergedAt t
   expect(typeof res.mergedAt).toBe('string')
 })
 
-Then('the secondary contact is soft-deleted with a mergedIntoId', ({ world }) => {
+Then('the secondary contact no longer exists', async ({ world, request }) => {
   expect(getAdv(world).lastStatusCode).toBe(200)
+  // A merge is a delete (spec §5.2): the row is gone, not hidden — asking for it by id is a 404.
+  const [, secondaryId] = getAdv(world).contactIds
+  const { status } = await apiGet(request, hubOwnedPath(`/directory/${secondaryId}`, getScenarioState(world).hubId))
+  expect(status).toBe(404)
 })
 
 Then('the primary contact has the merged encrypted summary', ({ world }) => {

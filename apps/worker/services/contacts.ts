@@ -11,13 +11,15 @@
  * - tag_hashes GIN index         -> replaces idx:tag:{hash}:{id}
  */
 import { clearTables } from '../db/reset-tables'
-import { eq, and, desc, sql, or, count, inArray, isNull } from 'drizzle-orm'
+import { eq, and, desc, sql, or, count, inArray } from 'drizzle-orm'
 import type { Database } from '../db'
 import {
   contacts,
   contactRelationships,
   affinityGroups,
   groupMembers,
+  caseContacts,
+  caseRecords,
 } from '../db/schema'
 import { createLogger } from '../lib/logger'
 
@@ -43,6 +45,70 @@ type ContactRow = typeof contacts.$inferSelect
 type RelationshipRow = typeof contactRelationships.$inferSelect
 type AffinityGroupRow = typeof affinityGroups.$inferSelect
 type GroupMemberRow = typeof groupMembers.$inferSelect
+type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
+
+/**
+ * The tables that name a contact with no foreign key to it, so nothing cascades from a
+ * contact delete: a hard delete (spec 2026-11-25 §5.2) removes the contact's rows from each,
+ * in this order, and then the contact. `contact_team_assignments` is not here because its
+ * foreign key cascades.
+ *
+ * `hardDeleteContacts` deletes exactly these, and so does the migration that turned the
+ * soft-deleted rows into hard deletes (20261201114623). `__tests__/unit/contact-hard-delete-coverage.test.ts`
+ * derives the set from the schema and fails if a table naming a contact is missing here, or if
+ * the migration's deletes drift from this order.
+ */
+export const CONTACT_DEPENDENT_TABLES = ['contact_relationships', 'group_members', 'case_contacts'] as const
+
+/**
+ * Hard-delete contacts that the caller has already verified belong to `hubId`: every row in
+ * CONTACT_DEPENDENT_TABLES that names one of them, then the contacts. The counters those rows
+ * fed (`affinity_groups.member_count`, `case_records.contact_count`) drop with them, as
+ * `removeGroupMember` and `CasesService.unlinkContact` drop them for a single row.
+ *
+ * Runs inside the caller's transaction, so the contact never outlives what hangs off it or
+ * the other way round. Every contact delete goes through here except `purgeHub`, which removes
+ * a whole hub and everything in it.
+ */
+export async function hardDeleteContacts(tx: Tx, hubId: string, ids: string[]): Promise<void> {
+  if (ids.length === 0) return
+  const now = new Date()
+
+  // 1. contact_relationships: either side names the contact.
+  await tx.delete(contactRelationships).where(or(
+    inArray(contactRelationships.contactIdA, ids),
+    inArray(contactRelationships.contactIdB, ids),
+  ))
+
+  // 2. group_members, and each group's member count.
+  const memberships = await tx.delete(groupMembers)
+    .where(inArray(groupMembers.contactId, ids))
+    .returning({ groupId: groupMembers.groupId })
+  for (const [groupId, removed] of tally(memberships.map((m) => m.groupId))) {
+    await tx.update(affinityGroups)
+      .set({ memberCount: sql`GREATEST(0, ${affinityGroups.memberCount} - ${removed})`, updatedAt: now })
+      .where(eq(affinityGroups.id, groupId))
+  }
+
+  // 3. case_contacts, and each case's contact count.
+  const links = await tx.delete(caseContacts)
+    .where(inArray(caseContacts.contactId, ids))
+    .returning({ caseId: caseContacts.caseId })
+  for (const [caseId, removed] of tally(links.map((l) => l.caseId))) {
+    await tx.update(caseRecords)
+      .set({ contactCount: sql`GREATEST(0, ${caseRecords.contactCount} - ${removed})`, updatedAt: now })
+      .where(eq(caseRecords.id, caseId))
+  }
+
+  // 4. The contacts themselves. Team assignments cascade.
+  await tx.delete(contacts).where(and(eq(contacts.hubId, hubId), inArray(contacts.id, ids)))
+}
+
+function tally(keys: string[]): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const k of keys) counts.set(k, (counts.get(k) ?? 0) + 1)
+  return counts
+}
 
 // ---------------------------------------------------------------------------
 // Input types
@@ -96,7 +162,7 @@ export class ContactsService {
     const rows = await this.db
       .select()
       .from(contacts)
-      .where(and(eq(contacts.id, id), isNull(contacts.deletedAt)))
+      .where(eq(contacts.id, id))
 
     if (rows.length === 0) {
       throw new ServiceError(404, 'Contact not found')
@@ -144,45 +210,14 @@ export class ContactsService {
 
   async delete(id: string): Promise<void> {
     const existing = await this.db
-      .select({ id: contacts.id })
+      .select({ id: contacts.id, hubId: contacts.hubId })
       .from(contacts)
       .where(eq(contacts.id, id))
     if (existing.length === 0) {
       throw new ServiceError(404, 'Contact not found')
     }
 
-    // Clean up relationships where this contact is either side
-    await this.db
-      .delete(contactRelationships)
-      .where(
-        or(
-          eq(contactRelationships.contactIdA, id),
-          eq(contactRelationships.contactIdB, id),
-        ),
-      )
-
-    // Clean up group memberships and decrement member counts
-    const memberships = await this.db
-      .select({ groupId: groupMembers.groupId })
-      .from(groupMembers)
-      .where(eq(groupMembers.contactId, id))
-
-    for (const { groupId } of memberships) {
-      await this.db
-        .update(affinityGroups)
-        .set({
-          memberCount: sql`GREATEST(0, ${affinityGroups.memberCount} - 1)`,
-          updatedAt: new Date(),
-        })
-        .where(eq(affinityGroups.id, groupId))
-    }
-
-    await this.db
-      .delete(groupMembers)
-      .where(eq(groupMembers.contactId, id))
-
-    // Delete the contact
-    await this.db.delete(contacts).where(eq(contacts.id, id))
+    await this.db.transaction((tx) => hardDeleteContacts(tx, existing[0].hubId, [id]))
   }
 
   async list(input: ListContactsInput): Promise<{
@@ -196,7 +231,7 @@ export class ContactsService {
     const limit = Math.min(input.limit ?? 20, 100)
     const offset = (page - 1) * limit
 
-    const conditions = [eq(contacts.hubId, input.hubId), isNull(contacts.deletedAt)]
+    const conditions = [eq(contacts.hubId, input.hubId)]
 
     const where = and(...conditions)
 
@@ -723,6 +758,9 @@ export class ContactsService {
     const { primaryId, secondaryId, mergedEncryptedSummary, mergedSummaryEnvelopes,
       mergedBlindIndexes, mergedTrigramTokens, mergedNameHash } = body
 
+    // The secondary is deleted: merging a contact into itself would delete the contact.
+    if (primaryId === secondaryId) throw new ServiceError(400, 'cannot merge a contact into itself')
+
     const [primary, secondary] = await Promise.all([
       this.db.select().from(contacts).where(
         and(eq(contacts.id, primaryId), eq(contacts.hubId, hubId))
@@ -766,22 +804,43 @@ export class ContactsService {
           eq(contactRelationships.hubId, hubId),
         ))
 
-      // 3. Relink group memberships
+      // 3. Relink group memberships. A group that already has the primary keeps its one
+      // membership and counts one member fewer.
+      await tx.execute(sql`
+        WITH dropped AS (
+          DELETE FROM group_members
+          WHERE contact_id = ${secondaryId}
+            AND group_id IN (SELECT group_id FROM group_members WHERE contact_id = ${primaryId})
+          RETURNING group_id
+        )
+        UPDATE affinity_groups
+        SET member_count = GREATEST(0, member_count - 1), updated_at = now()
+        WHERE id IN (SELECT group_id FROM dropped)
+      `)
       await tx.update(groupMembers)
         .set({ contactId: primaryId })
         .where(eq(groupMembers.contactId, secondaryId))
 
-      // 4. Soft-delete secondary with merge pointer
-      await tx.update(contacts)
-        .set({
-          mergedIntoId: primaryId,
-          deletedAt: mergedAt,
-          identifierHashes: [],
-          tagHashes: [],
-          trigramTokens: [],
-          nameHash: null,
-        })
-        .where(eq(contacts.id, secondaryId))
+      // 4. Case links follow the contact: a case that named the secondary names the primary
+      // (one that named both keeps its single link).
+      // A case that loses its duplicate link counts one contact fewer.
+      await tx.execute(sql`
+        WITH dropped AS (
+          DELETE FROM case_contacts
+          WHERE contact_id = ${secondaryId}
+            AND case_id IN (SELECT case_id FROM case_contacts WHERE contact_id = ${primaryId})
+          RETURNING case_id
+        )
+        UPDATE case_records
+        SET contact_count = GREATEST(0, contact_count - 1), updated_at = now()
+        WHERE id IN (SELECT case_id FROM dropped)
+      `)
+      await tx.execute(sql`UPDATE case_contacts SET contact_id = ${primaryId} WHERE contact_id = ${secondaryId}`)
+
+      // 5. Delete the secondary. A merge is a delete, not a flag: the row, its
+      // sealed summary and PII and its index tokens leave the database (spec §5.2).
+      // Everything that named it now names the primary, so nothing else goes with it.
+      await hardDeleteContacts(tx, hubId, [secondaryId])
     })
 
     return { primaryId, secondaryId, mergedAt: mergedAt.toISOString() }
@@ -797,20 +856,20 @@ export class ContactsService {
   ): Promise<{ affected: number; action: string }> {
     const { action, contactIds } = body
 
-    // Verify all contacts belong to this hub and are not deleted
+    // Verify all contacts belong to this hub
     const existing = await this.db.select({ id: contacts.id })
       .from(contacts)
       .where(and(
         inArray(contacts.id, contactIds),
         eq(contacts.hubId, hubId),
-        isNull(contacts.deletedAt),
       ))
     const validIds = existing.map(r => r.id)
 
     if (action === 'delete') {
-      await this.db.update(contacts)
-        .set({ deletedAt: new Date() })
-        .where(inArray(contacts.id, validIds))
+      // A hard delete (spec §5.2), scoped to the hub the ids were verified against.
+      if (validIds.length > 0) {
+        await this.db.transaction((tx) => hardDeleteContacts(tx, hubId, validIds))
+      }
       return { affected: validIds.length, action }
     }
 

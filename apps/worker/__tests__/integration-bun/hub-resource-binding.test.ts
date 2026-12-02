@@ -358,7 +358,6 @@ describe('hub A admin, through hub A, cannot reach hub B resources', () => {
 
     const [contact] = await db.select().from(contacts).where(eq(contacts.id, data.B.contactId))
     expect(contact.encryptedSummary).toBe('contact-ciphertext')
-    expect(contact.deletedAt).toBeNull()
     const [group] = await db.select().from(affinityGroups).where(eq(affinityGroups.id, data.B.groupId))
     expect(group.encryptedDetails).toBe('group-ciphertext')
 

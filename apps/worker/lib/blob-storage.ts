@@ -9,8 +9,9 @@ import {
   DeleteObjectCommand,
   CreateBucketCommand,
   HeadBucketCommand,
+  ListObjectsV2Command,
 } from '@aws-sdk/client-s3'
-import type { BlobStorage } from '../types'
+import type { BlobListPage, BlobStorage } from '../types'
 
 export function createBlobStorage(opts?: {
   endpoint?: string
@@ -125,6 +126,22 @@ export function createBlobStorage(opts?: {
         Bucket: bucket,
         Key: key,
       }))
+    },
+
+    async list(prefix: string, listOpts?: { cursor?: string; limit?: number }): Promise<BlobListPage> {
+      await ensureBucket()
+      const result = await client.send(new ListObjectsV2Command({
+        Bucket: bucket,
+        Prefix: prefix,
+        ContinuationToken: listOpts?.cursor,
+        MaxKeys: Math.min(listOpts?.limit ?? 1000, 1000),
+      }))
+      return {
+        objects: (result.Contents ?? []).flatMap((o) =>
+          o.Key ? [{ key: o.Key, size: o.Size ?? 0, lastModified: o.LastModified ?? new Date(0) }] : [],
+        ),
+        nextCursor: result.IsTruncated ? result.NextContinuationToken : undefined,
+      }
     },
   }
 }

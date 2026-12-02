@@ -61,7 +61,7 @@ function createTestApp(opts: {
     audit: mockAuditService,
     // Hub deletion erases our sealed call recordings first (#2338); a test of
     // another route never reaches it.
-    callRecordings: serviceMock.callRecordings || { eraseForHub: vi.fn().mockResolvedValue(undefined) },
+    hubBlobs: serviceMock.hubBlobs || { eraseForHub: vi.fn().mockResolvedValue(undefined) },
     incidents: serviceMock.incidents || { signal: vi.fn().mockResolvedValue(undefined) },
     // Hub deletion asks the provider to delete caller audio first (#2364).
     providerRecordings: serviceMock.providerRecordings ?? { eraser: vi.fn().mockReturnValue(noProviderMedia) },
@@ -663,7 +663,7 @@ describe('hubs routes', () => {
     it('deletes a hub', async () => {
       const deleteHubSpy = vi.fn().mockResolvedValue(undefined)
       const getHubStorageCredentialsSpy = vi.fn().mockResolvedValue(undefined)
-      const callRecordings = { eraseForHub: vi.fn().mockResolvedValue(undefined) }
+      const hubBlobs = { eraseForHub: vi.fn().mockResolvedValue(undefined) }
       const { app } = createTestApp({
         permissions: ['system:manage-hubs'],
         serviceMock: {
@@ -674,13 +674,13 @@ describe('hubs routes', () => {
             getHubStorageCredentials: getHubStorageCredentialsSpy,
           },
           identity: { getUsers: vi.fn().mockResolvedValue({ users: [] }) },
-          callRecordings,
+          hubBlobs,
         },
       })
 
       const res = await app.request('/hubs/hub-1', { method: 'DELETE' })
       expect(res.status).toBe(200)
-      expect(deleteHubSpy).toHaveBeenCalledWith('hub-1', callRecordings, noProviderMedia, { beforeDrop: expect.any(Function) })
+      expect(deleteHubSpy).toHaveBeenCalledWith('hub-1', hubBlobs, noProviderMedia, { beforeDrop: expect.any(Function) })
     })
 
     // #2338: the sealed recordings are deleted before ANYTHING is destroyed, and
@@ -695,7 +695,7 @@ describe('hubs routes', () => {
         serviceMock: {
           hubs: { deleteHub: deleteHubSpy }, hubStorage: { getHubStorageCredentials: getHubStorageCredentialsSpy },
           identity: { getUsers: vi.fn().mockResolvedValue({ users: [] }) },
-          callRecordings: {
+          hubBlobs: {
             eraseForHub: vi.fn().mockRejectedValue(new SealedRecordingDeleteError('hub-1', [
               { callId: 'call-1', error: 'the server\'s copy of the recording could not be deleted: store down' },
             ])),

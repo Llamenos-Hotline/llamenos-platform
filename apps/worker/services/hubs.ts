@@ -60,6 +60,7 @@ import {
   type HubRoleAssignment,
 } from '../lib/hub-admin'
 import { HubNotFoundError, ServiceError } from './service-error'
+import { insertDefaultRetentionRows } from './retention-limits'
 import {
   findRoutableNumber,
   loadHubNumbers,
@@ -103,6 +104,32 @@ function genesisFounderBundles(genesis: HubChainLink, hubId: string, founderPubk
   if (bundles.length === 0) throw new ServiceError(400, 'The genesis names the founder\'s bundles', 'chain_genesis')
   return bundles
 }
+
+/**
+ * Hub-scoped tables that carry a plain `hub_id` with no foreign key to `hubs`, and
+ * that `purgeHub` does not delete by name above: the cascade from the hub row cannot
+ * reach them, so they are deleted here, children first (`ring_groups` after `shifts`,
+ * which `purgeHub` has already removed). `hub-purge-coverage.test.ts` fails for a
+ * table that has a `hub_id` and is neither cascaded from `hubs`, deleted by name in
+ * `purgeHub`, nor listed here — the way the original list went stale (#1620).
+ */
+export const PURGE_HUB_NO_FK_TABLES = [
+  'call_tokens',
+  'invite_codes',
+  'active_shifts',
+  'ring_groups',
+  'user_availability_blocks',
+  'mls_pending_messages',
+  'provider_recordings',
+  'erasure_config',
+  'erasure_requests',
+  'envelope_revocation_jobs',
+  'recovery_sessions',
+  'hub_recovery_groups',
+  'firehose_connections',
+  'retention_settings',
+  'deletion_pending',
+] as const
 
 /**
  * The hub registry (`hubs`): listing, creation with its first admin, lifecycle (archive, delete,
@@ -236,6 +263,10 @@ export class HubService {
         .insert(hubSettingsTable)
         .values({ hubId: hub.id, settings: {} })
         .onConflictDoNothing()
+
+      // One retention row per category, at the platform default, before anything
+      // else can write to the hub: a hub is never without a lifetime (#2186).
+      await insertDefaultRetentionRows(tx, hub.id, hub.createdBy ?? 'system')
 
       // The numbers it answers on — in the same transaction, so a number another
       // hub holds fails the whole creation rather than leaving a hub with none.
@@ -516,6 +547,12 @@ export class HubService {
       // 12. Storage credentials and settings
       await tx.delete(hubStorageCredentials).where(eq(hubStorageCredentials.hubId, id))
       await tx.delete(hubStorageSettings).where(eq(hubStorageSettings.hubId, id))
+
+      // 12b. Hub-scoped tables with no foreign key to `hubs`: the hub row's cascade
+      // never reaches them, and the hub shred does (#1620 gap 2). Children first.
+      for (const table of PURGE_HUB_NO_FK_TABLES) {
+        await tx.execute(sql`DELETE FROM ${sql.identifier(table)} WHERE hub_id = ${id}`)
+      }
 
       // 13. Delete hub (hub_settings and hub_keys cascade via FK)
       await tx.delete(hubsTable).where(eq(hubsTable.id, id))

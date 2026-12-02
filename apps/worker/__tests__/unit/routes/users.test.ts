@@ -44,6 +44,8 @@ function createTestApp(opts: {
     identity: serviceMock.identity || {},
     settings: serviceMock.settings || {},
     cases: serviceMock.cases || {},
+    // An admin's delete runs the erasure cascade (#1620 gap 3).
+    erasure: serviceMock.erasure || {},
     audit: mockAuditService,
   }
 
@@ -339,45 +341,45 @@ describe('users routes', () => {
 
   describe('DELETE /users/:targetPubkey', () => {
     it('deletes a user and revokes sessions', async () => {
-      const deleteUserSpy = vi.fn().mockResolvedValue(undefined)
+      const executeErasureSpy = vi.fn().mockResolvedValue({ envelopeRevocationJobIds: [] })
       const revokeAllSessionsSpy = vi.fn().mockResolvedValue(undefined)
       const { app, auditLogSpy } = createTestApp({
         permissions: ['users:delete'],
         serviceMock: {
           identity: {
-            deleteUser: deleteUserSpy,
             revokeAllSessions: revokeAllSessionsSpy,
             getUsers: vi.fn(),
             getUser: vi.fn(),
           },
+          erasure: { executeErasure: executeErasureSpy },
         },
       })
 
       const res = await app.request('/users/u1', { method: 'DELETE' })
       expect(res.status).toBe(200)
       expect(revokeAllSessionsSpy).toHaveBeenCalledWith('u1')
-      expect(deleteUserSpy).toHaveBeenCalledWith('u1')
+      expect(executeErasureSpy).toHaveBeenCalledWith('u1', expect.any(String), expect.any(String), expect.anything(), 'delete')
       expect(auditLogSpy).toHaveBeenCalledOnce()
     })
 
     it('proceeds with deletion even if session revocation fails', async () => {
-      const deleteUserSpy = vi.fn().mockResolvedValue(undefined)
+      const executeErasureSpy = vi.fn().mockResolvedValue({ envelopeRevocationJobIds: [] })
       const revokeAllSessionsSpy = vi.fn().mockRejectedValue(new Error('Session error'))
       const { app } = createTestApp({
         permissions: ['users:delete'],
         serviceMock: {
           identity: {
-            deleteUser: deleteUserSpy,
             revokeAllSessions: revokeAllSessionsSpy,
             getUsers: vi.fn(),
             getUser: vi.fn(),
           },
+          erasure: { executeErasure: executeErasureSpy },
         },
       })
 
       const res = await app.request('/users/u1', { method: 'DELETE' })
       expect(res.status).toBe(200)
-      expect(deleteUserSpy).toHaveBeenCalledWith('u1')
+      expect(executeErasureSpy).toHaveBeenCalledWith('u1', expect.any(String), expect.any(String), expect.anything(), 'delete')
     })
 
     it('returns 403 without users:delete permission', async () => {
@@ -639,7 +641,7 @@ describe('users routes', () => {
       ['DELETE', undefined],
       ['PATCH', JSON.stringify({ active: false })],
     ])('refuses %s of an account that also belongs to another hub', async (method, body) => {
-      const deleteUserSpy = vi.fn()
+      const executeErasureSpy = vi.fn()
       const updateUserSpy = vi.fn()
       const { app } = createTestApp({
         permissions: hubAdminPerms,
@@ -652,10 +654,10 @@ describe('users routes', () => {
               pubkey: 'u1', roles: [],
               hubRoles: [{ hubId: 'hub-a', roleIds: ['role-volunteer'] }, { hubId: 'hub-b', roleIds: ['role-volunteer'] }],
             }),
-            deleteUser: deleteUserSpy,
             updateUser: updateUserSpy,
             revokeAllSessions: vi.fn(),
           },
+          erasure: { executeErasure: executeErasureSpy },
         },
       })
 
@@ -665,7 +667,7 @@ describe('users routes', () => {
         ...(body ? { body } : {}),
       })
       expect(res.status).toBe(409)
-      expect(deleteUserSpy).not.toHaveBeenCalled()
+      expect(executeErasureSpy).not.toHaveBeenCalled()
       expect(updateUserSpy).not.toHaveBeenCalled()
     })
 

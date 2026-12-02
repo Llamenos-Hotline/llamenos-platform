@@ -413,9 +413,9 @@ describe('HubService.createHub', () => {
 
   it('creates hub when slug is unique', async () => {
     const { db, service } = setup()
-    // Selects in order: slug check (none), founder row, role catalog, then the
-    // read-back (hub row, its numbers)
-    db.$setSelectResults([[], [founderRow], [], [makeHub({ id: 'hub-new' })], []])
+    // Selects in order: slug check (none), founder row, role catalog, the platform
+    // retention limits, then the read-back (hub row, its numbers)
+    db.$setSelectResults([[], [founderRow], [], [], [makeHub({ id: 'hub-new' })], []])
     db.$setInsertResult([])
 
     const result = await service.hubs.createHubWithoutChain(validHub, founder)
@@ -425,17 +425,17 @@ describe('HubService.createHub', () => {
 
   it('creates hub_settings row after creating hub', async () => {
     const { db, service } = setup()
-    db.$setSelectResults([[], [founderRow], [], [makeHub({ id: 'hub-new' })], []])
+    db.$setSelectResults([[], [founderRow], [], [], [makeHub({ id: 'hub-new' })], []])
     db.$setInsertResult([])
 
     await service.hubs.createHubWithoutChain(validHub, founder)
-    // insert should be called twice: once for hub, once for hub_settings
-    expect(db.insert).toHaveBeenCalledTimes(2)
+    // insert is called three times: the hub, its retention rows (one per category, #2186), hub_settings
+    expect(db.insert).toHaveBeenCalledTimes(3)
   })
 
   it('grants the founder their admin role in the same transaction as the hub (#2126)', async () => {
     const { db, service } = setup()
-    db.$setSelectResults([[], [founderRow], [], [makeHub({ id: 'hub-new' })], []])
+    db.$setSelectResults([[], [founderRow], [], [], [makeHub({ id: 'hub-new' })], []])
     db.$setInsertResult([])
 
     await service.hubs.createHubWithoutChain(validHub, founder)
