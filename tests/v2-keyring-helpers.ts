@@ -55,6 +55,18 @@ const HUB_PURPOSE_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: string }> = 
 /** Each device's keyring snapshot, by signing seed: the crate's own state, carried between calls. */
 const snapshots = new Map<string, unknown>()
 
+/**
+ * A linked device's user — the genesis signing key of the user chain whose
+ * `device_add` names it — by the device's signing seed. A first device IS its
+ * user's genesis key, so it needs no entry.
+ */
+const linkedUsers = new Map<string, string>()
+
+/** Record that `seedHex`'s device is a linked device of `userPubkey` (its keyring's user from now on). */
+export function registerLinkedDevice(seedHex: string, userPubkey: string): void {
+  linkedUsers.set(seedHex, userPubkey)
+}
+
 /** One `group_keys::call` on `seedHex`'s device keyring. Throws `code: message` like the apps' bindings. */
 export async function v2CallViaApi<K extends keyof V2ClientOps>(
   request: APIRequestContext,
@@ -70,7 +82,7 @@ export async function v2CallViaApi<K extends keyof V2ClientOps>(
       encryptionSeed: bytesToHex(device.encryptionSeed),
       kemSeed: bytesToHex(device.kemSeed),
     },
-    user: device.signingPubkeyHex,
+    user: linkedUsers.get(seedHex) ?? device.signingPubkeyHex,
     snapshot: snapshots.get(seedHex) ?? { hubs: [] },
     request: { op, ...req },
   })
@@ -105,10 +117,17 @@ async function chainInputViaApi(request: APIRequestContext, hubId: string, seedH
   return { links, userChains } as HubChainInput
 }
 
-/** Load `hubId`'s chain into `seedHex`'s keyring and adopt the grants addressed to its devices. */
-export async function loadHubKeyringViaApi(request: APIRequestContext, hubId: string, seedHex: string = ADMIN_SEED): Promise<void> {
-  await v2CallViaApi(request, seedHex, 'loadHub', { chain: await chainInputViaApi(request, hubId, seedHex) })
-  const res = await apiGet<GroupGrantsResponse>(request, `/hubs/${hubId}/keys/grants`, seedHex)
+/**
+ * Load `hubId`'s chain into `seedHex`'s keyring and adopt the grants addressed
+ * to its device. `authSeed` signs the requests: the device itself, except for
+ * a linked device, which the server cannot authenticate until device linking
+ * lands (K-E, #2975) — its user's first device fetches for it. What is fetched
+ * is public chain state and per-user grants; the crate adopts only the grants
+ * addressed to this device's own X-Wing key, each through all four checks.
+ */
+export async function loadHubKeyringViaApi(request: APIRequestContext, hubId: string, seedHex: string = ADMIN_SEED, authSeed: string = seedHex): Promise<void> {
+  await v2CallViaApi(request, seedHex, 'loadHub', { chain: await chainInputViaApi(request, hubId, authSeed) })
+  const res = await apiGet<GroupGrantsResponse>(request, `/hubs/${hubId}/keys/grants`, authSeed)
   if (res.status !== 200) throw new Error(`GET /hubs/${hubId}/keys/grants failed: ${res.status} ${JSON.stringify(res.data)}`)
   const { alerts } = await v2CallViaApi(request, seedHex, 'adoptGrants', { hub: hubId, grants: res.data.grants })
   if (alerts.length > 0) throw new Error(`hub ${hubId}: grants refused: ${alerts.map(a => a.code).join(', ')}`)

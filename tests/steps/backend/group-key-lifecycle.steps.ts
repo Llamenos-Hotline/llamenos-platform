@@ -15,9 +15,11 @@ import {
   ensureHubGroupsViaApi,
   grantPendingEpochsViaApi,
   loadHubKeyringViaApi,
+  registerLinkedDevice,
   sealHubValueViaApi,
   v2CallViaApi,
 } from '../../v2-keyring-helpers'
+import { buildSigchainLink, deviceAddPayload, getSigchainViaApi, randomTestDevice, testDevice } from '../../identity-helpers'
 import { HUB_VALUE_SCHEMA_VERSION, type CurrentEpochsResponse, type GroupGrantsResponse, type HubTier } from '@protocol/schemas/sealed'
 import type { HubChainLink } from '@protocol/schemas/hub-chain'
 
@@ -26,6 +28,8 @@ import type { HubChainLink } from '@protocol/schemas/hub-chain'
 interface HubMember {
   seedHex: string
   pubkey: string
+  /** A device this member linked later (`device_add` in their user chain). */
+  secondDeviceSeedHex?: string
 }
 
 interface GroupKeyState {
@@ -34,6 +38,8 @@ interface GroupKeyState {
   /** The members group's epoch before the latest rotation. */
   previousEpoch?: number
   sealed?: { docId: string; value: string; tier: HubTier }
+  /** Every hub value sealed in the scenario, in order. */
+  sealedAll: { docId: string; value: string; tier: HubTier }[]
   nonMemberSeedHex?: string
   lastStatus?: number
 }
@@ -44,7 +50,7 @@ const TAG_TYPE = 'tag'
 function st(world: Record<string, unknown>): GroupKeyState {
   const existing = getState<GroupKeyState>(world, STATE_KEY)
   if (existing) return existing
-  const fresh: GroupKeyState = { members: new Map() }
+  const fresh: GroupKeyState = { members: new Map(), sealedAll: [] }
   setState(world, STATE_KEY, fresh)
   return fresh
 }
@@ -208,6 +214,7 @@ async function sealTag(request: import('@playwright/test').APIRequestContext, wo
   const value = `tag ${docId.slice(0, 8)}`
   const tier = await sealHubValueViaApi(request, hubId, TAG_TYPE, docId, { name: value })
   st(world).sealed = { docId, value, tier }
+  st(world).sealedAll.push({ docId, value, tier })
 }
 
 When('the admin seals a hub value after the rotation', async ({ request, world }) => {
@@ -237,6 +244,61 @@ Then('{string} should not be able to open the hub value', async ({ request, worl
   await expect(v2CallViaApi(request, member.seedHex, 'openTier', {
     format: 2, doc: tagDoc(hubId, sealed.docId), tier: 'hub', blob: sealed.tier.blob, headers: sealed.tier.headers,
   })).rejects.toThrow()
+})
+
+// ── A remaining member's second device ─────────────────────────────
+
+When('{string} links a second device', async ({ request, world }, name: string) => {
+  const member = memberOf(world, name)
+  // The member's first device signs the new device's device_add, carrying the
+  // new device's X-Wing key and its possession signature (spec 2026-11-25 §6).
+  const second = randomTestDevice(`second-${crypto.randomUUID()}`)
+  const links = await getSigchainViaApi(request, member.pubkey, member.seedHex)
+  const head = links.at(-1)
+  if (!head) throw new Error(`${name} has no user chain`)
+  const res = await apiPost(request, `/users/${member.pubkey}/sigchain`,
+    buildSigchainLink(testDevice(member.seedHex), head, 'device_add', deviceAddPayload(second, member.pubkey)), member.seedHex)
+  expect(res.status, `device_add: ${JSON.stringify(res.data)}`).toBe(201)
+  registerLinkedDevice(second.signingSeedHex, member.pubkey)
+  member.secondDeviceSeedHex = second.signingSeedHex
+})
+
+When("the admin's device grants the pending epochs", async ({ request, world }) => {
+  const hubId = hubIdOf(world)
+  // The job reads the user chains afresh, so it sees the device just linked.
+  await loadHubKeyringViaApi(request, hubId)
+  const grants = await grantPendingEpochsViaApi(request, hubId)
+  expect(grants.length).toBeGreaterThan(0)
+})
+
+function secondDeviceOf(world: Record<string, unknown>, name: string): { member: HubMember; seedHex: string } {
+  const member = memberOf(world, name)
+  if (!member.secondDeviceSeedHex) throw new Error(`${name} has linked no second device`)
+  return { member, seedHex: member.secondDeviceSeedHex }
+}
+
+Then("{string}'s second device should hold every members epoch", async ({ request, world }, name: string) => {
+  const hubId = hubIdOf(world)
+  const { member, seedHex } = secondDeviceOf(world, name)
+  await loadHubKeyringViaApi(request, hubId, seedHex, member.seedHex)
+  const { group, epoch } = await membersGroup(request, hubId)
+  expect(epoch).toBeGreaterThan(1)
+  const held = await heldEpochs(request, hubId, seedHex)
+  for (let e = 1; e <= epoch; e++) expect(held, `the second device holds members epoch ${e}`).toContainEqual({ group, epoch: e })
+})
+
+Then("{string}'s second device should open every hub value sealed in this scenario", async ({ request, world }, name: string) => {
+  const hubId = hubIdOf(world)
+  const { member, seedHex } = secondDeviceOf(world, name)
+  await loadHubKeyringViaApi(request, hubId, seedHex, member.seedHex)
+  const all = st(world).sealedAll
+  expect(new Set(all.map(s => s.tier.headers[0]?.epoch)).size, 'values sealed at more than one epoch').toBeGreaterThan(1)
+  for (const sealed of all) {
+    const { plaintextHex } = await v2CallViaApi(request, seedHex, 'openTier', {
+      format: 2, doc: tagDoc(hubId, sealed.docId), tier: 'hub', blob: sealed.tier.blob, headers: sealed.tier.headers,
+    })
+    expect(JSON.parse(Buffer.from(plaintextHex, 'hex').toString('utf8'))).toEqual({ name: sealed.value })
+  }
 })
 
 // ── Auth guards ────────────────────────────────────────────────────
