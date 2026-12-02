@@ -126,6 +126,11 @@ enum HubEventType: String, Sendable {
     /// recognised by its envelope kind and given this client-side tag. Nothing is taken
     /// from it — the subscriber re-reads the permission-filtered incident GET.
     case hubIncident = "hub:incident"
+    /// A hub's chain gained a link, or grants were stored for it (`KIND_HUB_KEYS`, 1060,
+    /// #2961). A DOORBELL: the wire payload is exactly `{change}`, recognised by its
+    /// envelope kind. The subscriber re-verifies that hub's chain, which re-adopts this
+    /// device's grants — a rotation's new epoch is held mid-session (#2831).
+    case hubKeys = "hub:keys"
     case unknown
 }
 
@@ -668,11 +673,32 @@ final class WebSocketService {
             }
             return AttributedHubEvent(hubId: hubId, event: .hubIncident)
         }
+        if kind == Self.kindHubKeys {
+            guard Self.isHubKeysDoorbell(json) else {
+                logger.warning("Dropped a hub keys event that does not match its schema")
+                return nil
+            }
+            return AttributedHubEvent(hubId: hubId, event: .hubKeys)
+        }
         return Self.parseHubEvent(json, hubId: hubId)
     }
 
     /// `KIND_HUB_INCIDENT` (packages/shared/event-kinds.ts).
     static let kindHubIncident = 1050
+
+    /// `KIND_HUB_KEYS` (packages/shared/event-kinds.ts): a hub's chain or grants changed (#2961).
+    static let kindHubKeys = 1060
+
+    /// Strict check of the hub-keys doorbell: exactly `{change}` (the server's `.strict()`
+    /// schema). Anything more is a contract break and is dropped.
+    static func isHubKeysDoorbell(_ json: String) -> Bool {
+        guard
+            let data = json.data(using: .utf8),
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            Set(obj.keys) == ["change"]
+        else { return false }
+        return (try? JSONDecoder().decode(HubKeysRelayEvent.self, from: data)) != nil
+    }
 
     /// Strict check of the doorbell's shape: exactly `{incidentId, state}` (the server's
     /// `.strict()` schema). Anything more is a contract break and is dropped, never shown.

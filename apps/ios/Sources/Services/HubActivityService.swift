@@ -87,7 +87,7 @@ final class HubActivityService {
             // A thread's key generation moved — no new conversation or message.
             break
 
-        case .noteCreated, .voicemailNew, .presenceSummary, .presenceDetail, .deviceWipe, .hubIncident, .unknown:
+        case .noteCreated, .voicemailNew, .presenceSummary, .presenceDetail, .deviceWipe, .hubIncident, .hubKeys, .unknown:
             break
         }
 
