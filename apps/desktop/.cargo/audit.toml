@@ -58,9 +58,37 @@
 # executed, and our own identity keys are Ed25519/X25519 inside llamenos-core
 # (which does not depend on k256 or crypto-bigint at all).
 #
-# REVISIT by 2026-12-01 (same dated reason as /deny.toml): `cargo update -p
-# tauri-plugin-stronghold -p iota-crypto`, then
-# `cargo update -p crypto-bigint --precise 0.7.6`.
+# RE-VERIFIED 2026-12-02 (#3293), after the 2026-12-01 expiry lapsed:
+#   * Upgrade: still none. crates.io latest: iota-crypto 0.23.2 (2024-08-14, its
+#     only k256 requirement is `^0.13`), iota_stronghold 2.1.0 (2024-05-13),
+#     tauri-plugin-stronghold 2.4.0 / 3.0.0-alpha.3 (both still `iota-crypto ^0.23`
+#     and `iota_stronghold ^2`). k256 0.14.0 and crypto-bigint 0.7.11 exist but
+#     nothing reaches them.
+#   * `cargo tree -i crypto-bigint@0.5.5` (apps/desktop, normal edges): the ONLY
+#     path is elliptic-curve 0.13.8 <- ecdsa/k256 0.13.4 <- iota-crypto 0.23.2 <-
+#     the Stronghold crates. packages/crypto/Cargo.lock has no crypto-bigint or k256.
+#   * Reachability, from source (tauri-plugin-stronghold 2.3.1, the locked version).
+#     `stronghold:default` DOES grant `allow-execute-procedure` to the webview, so the
+#     claim rests on what that command accepts: `ProcedureDto` is a closed enum
+#     (SLIP10Generate, SLIP10Derive, BIP39Recover, BIP39Generate, PublicKey,
+#     Ed25519Sign). SLIP10Derive hardcodes `Curve::Ed25519`, and `KeyType`
+#     deserialises only "ed25519" / "x25519". No DTO can name a secp256k1 curve,
+#     key type or sign flavor, so the Secp256k1EcdsaSign / GenerateKey procedures in
+#     iota_stronghold 2.1.0 cannot be requested through the IPC. Our own code calls
+#     no procedure at all: lib.rs only builds the plugin, platform.ts uses
+#     getStore()/insert/get/remove, and a search for execute_procedure, Slip10 and
+#     Secp256k1 across src/client, apps/desktop/src finds nothing.
+#
+# FOLLOW-UP (not done here, outside this fix): `stronghold:default` is broader than
+# the vault needs; the explicit allow-* list in apps/desktop/capabilities/default.json
+# already covers every command platform.ts calls, so dropping `stronghold:default`
+# would remove allow-execute-procedure from the webview and make this entry
+# independent of the DTO shape. Removal of the whole family is #3207.
+#
+# REVISIT by 2026-12-31 with the other Stronghold entries (renewed from 2026-12-01
+# only because it was re-verified above, not because the date was bumped). Retire
+# with #3207; until then, `cargo update -p tauri-plugin-stronghold -p iota-crypto`
+# and `cargo update -p crypto-bigint --precise 0.7.6` on any new iota-crypto release.
 #
 # ── curve25519-dalek 4.1.3 (RUSTSEC-2026-0620) ────────────────────────────────
 #
@@ -93,7 +121,7 @@
 #
 [advisories]
 ignore = [
-  "RUSTSEC-2026-0387", # crypto-bigint 0.5.5 timing variability; no release reaches >=0.7.6 (iota-crypto -> k256 0.13 pin), secp256k1 never invoked, tracked with #1956 [expires 2026-12-01]
+  "RUSTSEC-2026-0387", # crypto-bigint 0.5.5 timing variability; no release reaches >=0.7.6 (iota-crypto/iota_stronghold/tauri-plugin-stronghold still pin k256 ^0.13, re-checked 2026-12-02); secp256k1 unreachable: tauri-plugin-stronghold's procedure DTO has no secp256k1 variant (SLIP10 fixed to Ed25519, KeyType ed25519/x25519 only) and the app calls no procedure, removal in #3207, tracked with #1956 [expires 2026-12-31]
   "RUSTSEC-2026-0620", # curve25519-dalek 4.1.3 AVX-512 (IFMA) backend wrong result, via tauri-plugin-stronghold -> iota_stronghold -> iota-crypto 0.23.2 (^4.1.3 pin, no fixed 4.x); backend is nightly-only in 4.1.x and CI proves stable + no avx512ifma (check-dalek-backend.ts), removal in #3207 [expires 2026-12-31]
   "RUSTSEC-2026-0367", # zip 8.6.0 keeps SUID/SGID bits on extract; only via the libsodium-sys-stable build script, which extracts a minisign-verified archive only, no release on zip 9, tracked in #1956 [expires 2026-12-31]
   "RUSTSEC-2026-0368", # zip 8.6.0 extract() follows attacker symlinks; same minisign-verified-only libsodium-sys-stable build-script call site as RUSTSEC-2026-0367, tracked in #1956 [expires 2026-12-31]
