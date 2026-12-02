@@ -1,0 +1,43 @@
+# Crate instruction-count snapshot (#3014 stage 2): instructions executed by
+# each operation of packages/crypto/benches/instructions.rs under callgrind,
+# at PRODUCTION parameters.
+#
+# This is the PR gate for crate performance. `bun packages/crypto/scripts/bench-gate.ts`
+# runs the benches and fails when any line is more than the tolerance away from
+# the number below, in either direction. A change here is a PERFORMANCE CHANGE:
+# say why in the PR. Never regenerate it to make the gate pass without knowing
+# which operation moved and why.
+#
+# Each line is `<group>::<operation>.<case>\t<instructions>`.
+# The counts depend on the toolchain and valgrind that produced them; the
+# environment is recorded so a mismatch is visible:
+#
+# valgrind: valgrind-3.22.0
+# gungraun: 0.20.1
+# rustc: rustc 1.99.1 (58cf8f9c3 2026-10-13)
+# arch: x64-linux
+
+chains::hub_chain_verify.links_100	362410577
+chains::hub_chain_verify.links_470	1703053718
+chains::sigchain_verify.links_10	5289647
+chains::sigchain_verify.links_100	44958512
+chains::sigchain_verify.links_1000	441581285
+primitives::aes256gcm_open.kib_1	15638
+primitives::aes256gcm_open.kib_64	884815
+primitives::aes256gcm_open.mib_1	13176390
+primitives::aes256gcm_seal.kib_1	10711
+primitives::aes256gcm_seal.kib_64	598743
+primitives::aes256gcm_seal.mib_1	7631941
+primitives::ed25519_sign.msg32	425707
+primitives::ed25519_verify.msg32	375059
+primitives::hkdf_sha256_expand32.expand32	28375
+primitives::hpke_x25519_open_dek.dek	969971
+primitives::hpke_x25519_seal_dek.dek	1228909
+primitives::pad_to_bucket.bytes_1400	2939
+primitives::sha256_1mib.mib_1	56168113
+primitives::xwing_decapsulate.dek	2069330
+primitives::xwing_encapsulate.dek	1380343
+primitives::xwing_keygen_from_seed.seed	769668
+records::open_case_summaries.records_50	50479744
+records::open_case_summaries.records_500	505400828
+records::seal_case_fields.fields_1400_two_readers	2514172

@@ -1,0 +1,29 @@
+# Wire payload sizes, in bytes, per record type (#3014 stage 2, spec §3.4).
+#
+# Built through packages/crypto at fixed plaintext lengths and serialised as a host
+# sends it (serde_json of the crate's wire struct). Checked by
+# packages/crypto/tests/payload_sizes.rs: a PR that changes any size must change
+# this file, so the change is reviewed. Do not edit by hand.
+#
+#   UPDATE_PAYLOAD_SIZES=1 cargo test --manifest-path packages/crypto/Cargo.toml --test payload_sizes
+#
+# Columns: <shape>, x25519 (crypto_format 1), xwing (crypto_format 2), xwing source.
+#   built = the crate builds the shape under X-Wing.
+#   model = the crate builds the format-1 shape; every HPKE enc is swapped for a real
+#           X-Wing ciphertext (1120 B). The v2 header shapes are #2961.
+#   -     = no such shape under that suite.
+# Not yet buildable, so not listed: v2 header, grant row, thread-key record, file
+# segment F2 (1 MiB + 16 B).
+
+envelope.one_reader	254	2430	model
+case_record.summary_180B.2_readers	969	5321	model
+case_record.fields_1400B.2_readers	3409	7761	model
+case_record.comment_250B.2_readers	1109	5461	model
+case_record.3_tiers.2_readers	5491	18547	model
+message.300B.2_readers	1209	5561	model
+note.2KB.author_and_2_admins	4900	11428	model
+case_list_page.50_summaries_180B.2_readers	48501	266101	model
+sigchain.user_init_link	-	3275	built
+hub_chain.genesis_link	-	756	built
+hub_chain.escrow_set_link	-	3064	built
+hub_chain.group_epoch_link	-	3247	built

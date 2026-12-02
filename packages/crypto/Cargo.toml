@@ -99,11 +99,45 @@ serde_json = "1"
 # it implements hpke's rand_core 0.10 so every ephemeral key, nonce and padding
 # byte in `tests/fixtures/v2/` is reproducible. Never a normal dependency.
 rand_chacha = "0.10"
+# Performance measurement (#3014 stage 2, spec §3.1). Both are dev-dependencies
+# only: nothing here ships in a client or the server cdylib.
+#   criterion      — wall clock. It REPORTS and never gates (spec §4.2: two
+#                    back-to-back runs differ by up to 7%).
+#   gungraun       — instruction counts under callgrind. It GATES
+#                    (benches/instructions.snapshot, scripts/bench-gate.ts).
+#                    gungraun is iai-callgrind under its new name, same authors and
+#                    API. It is used instead of iai-callgrind 0.16 because that one's
+#                    proc-macro crate depends on `proc-macro-error2`, which is
+#                    RUSTSEC-2026-0173 (unmaintained) and fails `cargo deny`;
+#                    gungraun moved to `proc-macro-error3`.
+# criterion's HTML/plot and rayon features are off: no plotting stack, and the
+# gate never reads its output.
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+gungraun = "0.20"
+
+# Benchmarks. `cargo bench` always builds with `[profile.bench]`, which inherits
+# `[profile.release]` (lto, codegen-units = 1) — the shipped build profile — so
+# the numbers are for the code that ships. Both targets refuse to run unless the
+# Argon2id constants are the production ones (benches/common/mod.rs).
+[[bench]]
+name = "wall_clock"
+harness = false
+
+[[bench]]
+name = "instructions"
+harness = false
 
 [profile.release]
 lto = true
 codegen-units = 1
 strip = true
+
+# `cargo bench` builds with this profile. It is `[profile.release]` (lto, codegen-units = 1,
+# the shipped optimisation) with symbols kept: iai-callgrind finds the function to measure
+# by name, so a stripped binary reports 0 instructions for everything.
+[profile.bench]
+inherits = "release"
+strip = false
 
 # UniFFI bindgen needs unstripped binary to read metadata symbols.
 # Use this profile when generating bindings: cargo build --profile release-bindgen

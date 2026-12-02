@@ -63,6 +63,10 @@ bun run crypto:fmt           # cargo fmt --check
 #   dist/android/jniLibs-release/ — production (arm64-v8a + armeabi-v7a)
 ```
 
+## Performance gates
+
+`benches/README.md`. `bun packages/crypto/scripts/bench-gate.ts` is the instruction-count gate (snapshot: `benches/instructions.snapshot`); `cargo test --test payload_sizes` is the payload-size gate (snapshot: `../protocol/payload-sizes.snapshot`). Both change only by an explicit, reviewed snapshot diff. Benches run at production Argon2id cost and refuse `test-kdf`.
+
 ## Feature Flags
 
 - `mobile` — Enable UniFFI scaffolding for iOS/Android. Required for library builds targeting mobile. Without it, the static archive has zero UniFFI symbols.
