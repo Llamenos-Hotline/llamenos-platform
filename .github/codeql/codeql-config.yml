@@ -61,5 +61,9 @@ paths-ignore:
   - deploy/docker/tests
   # Rust integration tests (their own crate targets, not #[cfg(test)] modules)
   - packages/crypto/tests
+  # Dev-only `[[bench]]` targets: fixed fixture seeds (X-Wing / ML-KEM) that must
+  # stay constant so instruction-count snapshots are deterministic. They never
+  # reach the lib or the cdylib. This path only; src/ stays scanned.
+  - packages/crypto/benches
   # pytest modules
   - '**/test_*.py'

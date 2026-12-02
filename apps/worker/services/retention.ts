@@ -33,6 +33,7 @@ import type { AuditService } from './audit'
 import type { ProviderMediaEraser } from './provider-recordings'
 import type { DeletionService } from './deletion'
 import { hardDeleteContacts } from './contacts'
+import { SIP_REVOCATION_EVENT } from '../telephony/registrar'
 import {
   RETENTION_CATEGORIES,
   retentionCategorySchema,
@@ -775,15 +776,40 @@ export class RetentionService {
 
   // --- security (hub-less) --------------------------------------------------------
 
+  /**
+   * Every security event ages out EXCEPT `sipIdentityRevoked`. A volunteer's SIP
+   * credential epoch is the COUNT of those rows (`sipCredentialEpoch`), so deleting
+   * one rewinds the epoch and makes a deliberately revoked credential valid again.
+   * `ErasureService.scrubSecurityEvents` keeps them for the same reason. What ages
+   * out of a revocation is everything but the fact of it: the device and the IP hash
+   * go, the pubkey stays — it is the key the count is read by.
+   */
   private async purgeSecurity({ cutoff }: PurgeContext): Promise<PurgeOutcome> {
     const at = cutoff.toISOString()
     const events = (await this.db.execute<{ id: string }>(sql`
-      DELETE FROM security_events WHERE created_at < ${at}::timestamptz RETURNING id
+      DELETE FROM security_events
+      WHERE created_at < ${at}::timestamptz AND event_type <> ${SIP_REVOCATION_EVENT}
+      RETURNING id
     `)) as unknown as { id: string }[]
+    await this.db.execute(sql`
+      UPDATE security_events
+      SET device_id = NULL, ip_hash = NULL,
+          metadata = CASE WHEN metadata->>'pubkey' IS NULL THEN '{}'::jsonb
+                          ELSE jsonb_build_object('pubkey', metadata->>'pubkey') END
+      WHERE created_at < ${at}::timestamptz AND event_type = ${SIP_REVOCATION_EVENT}
+        AND (device_id IS NOT NULL OR ip_hash IS NOT NULL
+             OR metadata IS DISTINCT FROM
+                (CASE WHEN metadata->>'pubkey' IS NULL THEN '{}'::jsonb
+                      ELSE jsonb_build_object('pubkey', metadata->>'pubkey') END))
+    `)
+    const [revocations] = (await this.db.execute<{ n: number }>(sql`
+      SELECT count(*)::int AS n FROM security_events
+      WHERE created_at < ${at}::timestamptz AND event_type = ${SIP_REVOCATION_EVENT}
+    `)) as unknown as { n: number }[]
     const reminders = (await this.db.execute<{ shift_id: string }>(sql`
       DELETE FROM push_reminders_sent WHERE sent_at < ${at}::timestamptz RETURNING shift_id
     `)) as unknown as { shift_id: string }[]
-    return { deleted: events.length + reminders.length, kept: 0 }
+    return { deleted: events.length + reminders.length, kept: revocations?.n ?? 0 }
   }
 
   // --- devices (hub-less) ------------------------------------------------------------
