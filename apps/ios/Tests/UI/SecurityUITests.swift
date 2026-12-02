@@ -37,7 +37,17 @@ final class SecurityUITests: BaseUITest {
                 find("dictation-notice-message").waitForExistence(timeout: 10),
                 "First unlock should show the dictation privacy notice"
             )
-            XCTAssertTrue(find("main-tab-view").exists, "The notice must not replace or cover the app")
+            XCTAssertTrue(find("main-tab-view").exists, "The notice must not replace the app")
+            // Not covering the app means what is under it still takes a tap: the dashboard
+            // header (title and Lock) once sat beneath the notice, so the volunteer could not
+            // lock the app until they had dismissed it.
+            let lock = find("lock-app")
+            XCTAssertTrue(lock.waitForExistence(timeout: 5), "The dashboard should offer Lock")
+            XCTAssertTrue(lock.isHittable, "The notice must not cover the Lock button")
+            XCTAssertFalse(
+                find("dictation-notice-message").frame.intersects(lock.frame),
+                "The notice must be laid out above the tabs, not drawn over them"
+            )
         }
         when("I dismiss it") {
             let dismiss = find("dismiss-dictation-notice")
