@@ -24,7 +24,7 @@ import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import {
   auditLog, envelopeRevocationJobs, erasureRequests, hubPendingInvites, hubPendingMembers, hubs, inviteCodes,
-  sessions, sigchainLinks, users,
+  securityEvents, sessions, sigchainLinks, users,
 } from '../../db/schema'
 import { ErasureService, type ErasureMode } from '../../services/erasure'
 import { AuditService } from '../../services/audit'
@@ -212,7 +212,10 @@ describe('an erased admin who signed a hub link and invited a pending member', (
 
   it('identity.deleteUser keeps a chain-holder\'s shredded row too', async () => {
     const user = await makeUser('identity-delete')
+    await db.insert(securityEvents).values({ userPubkey: user.pubkey, eventType: 'loginSuccess', metadata: {} })
     await identity.deleteUser(user.pubkey)
+    // The SET NULL a real DELETE would have fired: the event no longer names the shredded row.
+    expect(await db.select().from(securityEvents).where(eq(securityEvents.userPubkey, user.pubkey))).toHaveLength(0)
     const [row] = await db.select().from(users).where(eq(users.pubkey, user.pubkey))
     expect(row?.status).toBe('erased')
     expect(row?.displayName).toBeNull()

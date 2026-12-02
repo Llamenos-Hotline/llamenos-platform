@@ -271,6 +271,10 @@ export async function removeUserRow(
     return 'deleted'
   }
   await deleteErasedUserRows(tx, userPubkey)
+  // What `security_events.user_pubkey`'s ON DELETE SET NULL would have done to the events the
+  // erasure scrub keeps (and to every event, for a caller that ran no scrub): they stop naming
+  // a row that no longer says who it was.
+  await tx.update(securityEvents).set({ userPubkey: null }).where(eq(securityEvents.userPubkey, userPubkey))
   await anonymiseUserRow(tx, userPubkey)
   return 'kept'
 }
