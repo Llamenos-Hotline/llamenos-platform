@@ -21,7 +21,7 @@
  * shallow with no tags. The tag lookup is proven in repositories this file
  * builds, with exactly the tags each assertion is about.
  */
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { isReleaseCandidate, previousReleaseTag, runReleaseCheck } from './trust-snapshot-cli'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -34,6 +34,17 @@ import {
 } from './trust-snapshot'
 
 const REAL = resolve(import.meta.dir, '..', '..', '..')
+
+/**
+ * Every test below does real work in real git repositories: a trust snapshot is extracted from two trees per
+ * verdict (~0.45s each on an idle host), so the sign-off test alone costs ~2.6s before any contention. Bun's
+ * implicit per-test limit is 5s, which is a wall-clock guess about the host and not a property asserted here:
+ * on a loaded CI runner that one test crossed it (#3274 — `this test timed out after 5000ms`, twice in a day,
+ * once evicting a merge-group entry) while its siblings, which each declare their own bound, never did. The
+ * limit is declared once for the file so no test can fall back to the implicit one; it bounds a HANG, and
+ * nothing here waits on a clock, a sleep or a retry.
+ */
+setDefaultTimeout(120_000)
 
 /** A git runner bound to one directory, with an identity so commits work on any host. */
 function gitIn(dir: string): (...a: string[]) => string {
