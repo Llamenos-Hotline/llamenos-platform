@@ -1,0 +1,210 @@
+/**
+ * What erasure does about every table that holds a foreign key to `users.pubkey`
+ * (#3261).
+ *
+ * `executeErasure` runs in one of two `ErasureMode`s. In `anonymize` (a person's
+ * own erasure request) the `users` row is shredded in place and never deleted:
+ * the pubkey is the anchor an append-only sigchain, the audit trail and other
+ * users' rows hang off. A foreign key's `ON DELETE CASCADE` only fires on a
+ * DELETE, so for that erasure it is decoration — a reader sees `onDelete:
+ * 'cascade'`, concludes the data goes away, and the erasure service never
+ * mentions the table. Every row guarded only by such a cascade survived.
+ *
+ * In `delete` (an administrator deleting an account, #3259) the same cascade
+ * runs and the row is then removed, so each foreign key's own `ON DELETE`
+ * action fires on whatever the steps below left behind.
+ *
+ * This is the one place those tables are decided, for both modes:
+ *  - `delete` entries are what the erasure executes (`deleteErasedUserRows`) in
+ *    either mode — declaring one IS implementing it, so a decision cannot drift
+ *    from the code. Nothing is left for the row removal's cascade to reach.
+ *  - `scrub` entries are handled by a dedicated step in `executeErasure`, named
+ *    in the reason; `whenRowDeleted` is what the row removal then does to the
+ *    rows that step kept.
+ *  - `keep` entries name why a row survives an anonymising erasure;
+ *    `whenRowDeleted` is what an administrator's delete does to it.
+ * `whenRowDeleted` must equal the foreign key's declared `ON DELETE` action —
+ * a `no action` there would make every administrator delete fail — and the
+ * test checks that it does.
+ *
+ * `erasure-user-references.test.ts` reads the live drizzle schema and fails when
+ * a foreign key to `users` has no entry here, so adding a table with
+ * `references(() => users.pubkey, …)` forces this decision in the same diff.
+ */
+import { and, eq, isNull, type SQL } from 'drizzle-orm'
+import type { PgColumn, PgTable } from 'drizzle-orm/pg-core'
+import type { Database } from '../db'
+import { ERASED_ACTOR } from './audit'
+import {
+  devices,
+  hubPendingMembers,
+  inviteCodes,
+  pukEnvelopes,
+  securityEvents,
+  sessions,
+  sigchainLinks,
+  teamMembers,
+  userRoleEnvelopes,
+  userSecurityPrefs,
+  userSignalContacts,
+  webauthnCredentials,
+} from '../db/schema'
+
+interface Decided {
+  /** The table holding the foreign key. */
+  table: PgTable
+  /** The column that references `users.pubkey`. */
+  column: PgColumn
+}
+
+/** The `ON DELETE` actions a row an erasure leaves behind may carry. */
+export type RowDeletedAction = 'cascade' | 'set null'
+
+export type UserReferenceDecision =
+  | (Decided & {
+      /** Deleted by `deleteErasedUserRows`, in both modes. */
+      decision: 'delete'
+      /** What the row is, and why an erased user's copy must not survive. */
+      reason: string
+    })
+  | (Decided & {
+      /** Handled by its own step in `executeErasure` (named in `reason`) rather than a plain delete. */
+      decision: 'scrub'
+      reason: string
+      /** What an administrator's delete then does to the rows the scrub kept. */
+      whenRowDeleted: RowDeletedAction
+    })
+  | (Decided & {
+      /** Survives an anonymising erasure. */
+      decision: 'keep'
+      /** Why the row survives erasure — it must hold no personal data of its own. */
+      reason: string
+      /** What an administrator's delete does to it. */
+      whenRowDeleted: RowDeletedAction
+    })
+
+export const USER_REFERENCE_DECISIONS: readonly UserReferenceDecision[] = [
+  {
+    table: sessions,
+    column: sessions.pubkey,
+    decision: 'delete',
+    reason: 'A live bearer credential for the erased account.',
+  },
+  {
+    table: webauthnCredentials,
+    column: webauthnCredentials.pubkey,
+    decision: 'delete',
+    reason: 'A passkey: a stable hardware-bound identifier for the person.',
+  },
+  {
+    table: devices,
+    column: devices.pubkey,
+    decision: 'delete',
+    reason: 'Push and wake tokens that locate the person’s physical devices.',
+  },
+  {
+    table: pukEnvelopes,
+    column: pukEnvelopes.userPubkey,
+    decision: 'delete',
+    reason: 'Key material sealed for the erased user; nobody is left to open it.',
+  },
+  {
+    table: userRoleEnvelopes,
+    column: userRoleEnvelopes.userPubkey,
+    decision: 'delete',
+    reason: 'The permissions sealed for the erased user: what role they held, in ciphertext only they could open.',
+  },
+  {
+    table: userSignalContacts,
+    column: userSignalContacts.userPubkey,
+    decision: 'delete',
+    reason: 'A sealed phone number or Signal username — a person’s identifier.',
+  },
+  {
+    table: userSecurityPrefs,
+    column: userSecurityPrefs.userPubkey,
+    decision: 'delete',
+    reason: 'Per-person alert preferences; they describe how this person wanted to be reached.',
+  },
+  {
+    table: teamMembers,
+    column: teamMembers.userPubkey,
+    decision: 'delete',
+    reason: 'Which teams the person belonged to, a membership list that names the erased pubkey.',
+  },
+  {
+    table: hubPendingMembers,
+    column: hubPendingMembers.pubkey,
+    decision: 'delete',
+    reason:
+      'The erased pubkey, the hub they were joining, the inviter and the anchor they were invited under: ' +
+      'joined together that is who invited whom into where. Its invited_by is also scrubbed for the OTHER side.',
+  },
+  {
+    table: securityEvents,
+    column: securityEvents.userPubkey,
+    decision: 'scrub',
+    reason:
+      'ON DELETE SET NULL would never fire either. ErasureService.scrubSecurityEvents deletes the events ' +
+      'attributed to the user and those naming them in metadata, and keeps only sipIdentityRevoked, whose ' +
+      'COUNT is the SIP credential epoch. An administrator’s delete then sets their user_pubkey to NULL; ' +
+      'the count still finds them by the pubkey the scrub leaves in metadata.',
+    whenRowDeleted: 'set null',
+  },
+  {
+    table: sigchainLinks,
+    column: sigchainLinks.userPubkey,
+    decision: 'keep',
+    reason:
+      'The sigchain is append-only and hash-linked, and every client verifies hub-chain links by walking it: ' +
+      'deleting a link breaks verification of everything the erased user’s devices ever signed. A link carries ' +
+      'device and signing PUBLIC keys and ids, no name, phone or role (sigchain payload schemas), and ' +
+      'device_key_claims keeps those keys claimed permanently by design. The anchor row they hang off stays too. ' +
+      'An administrator’s delete removes the users row, and this cascade removes the chain with it (open question: #3278).',
+    whenRowDeleted: 'cascade',
+  },
+]
+
+/**
+ * Delete every row the decisions above name for `userPubkey`. Runs inside the
+ * erasure transaction, in both modes, before the users row is touched.
+ */
+export async function deleteErasedUserRows(
+  tx: Pick<Database, 'delete'>,
+  userPubkey: string,
+): Promise<void> {
+  for (const entry of USER_REFERENCE_DECISIONS) {
+    if (entry.decision !== 'delete') continue
+    const where: SQL = eq(entry.column, userPubkey)
+    await tx.delete(entry.table).where(where)
+  }
+}
+
+/**
+ * Rows that name an erased user WITHOUT a foreign key, so neither a cascade nor
+ * the list above would ever reach them. Two kinds:
+ *
+ *  - rows belonging to the erased user alone (an invite they redeemed carries
+ *    the name and phone the inviter typed for them) — deleted;
+ *  - rows that belong to ANOTHER user but record a relationship to the erased
+ *    one (`hub_pending_members.invited_by`, `team_members.added_by`, an invite
+ *    they minted for someone else) — the other user's row stays, the erased
+ *    pubkey is taken out of it.
+ *
+ * Runs inside the erasure transaction.
+ */
+export async function scrubErasedUserFromOtherRows(
+  tx: Pick<Database, 'delete' | 'update'>,
+  userPubkey: string,
+): Promise<void> {
+  // Redeemed by the erased user: the invite holds the name and phone the inviter entered for them.
+  await tx.delete(inviteCodes).where(eq(inviteCodes.usedBy, userPubkey))
+  // Minted by the erased user and never redeemed: a live bearer code issued by an account that no longer exists.
+  await tx.delete(inviteCodes).where(and(eq(inviteCodes.createdBy, userPubkey), isNull(inviteCodes.usedAt)))
+  // Minted by them and redeemed by someone else: that redemption stays; who issued it does not.
+  await tx.update(inviteCodes).set({ createdBy: null }).where(eq(inviteCodes.createdBy, userPubkey))
+
+  await tx.update(hubPendingMembers).set({ invitedBy: null }).where(eq(hubPendingMembers.invitedBy, userPubkey))
+  // `added_by` is NOT NULL; the sentinel audit entries already use says "a removed account".
+  await tx.update(teamMembers).set({ addedBy: ERASED_ACTOR }).where(eq(teamMembers.addedBy, userPubkey))
+}
