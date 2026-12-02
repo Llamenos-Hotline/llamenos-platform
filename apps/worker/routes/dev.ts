@@ -39,7 +39,7 @@ import { devSurfacesEnabled, devSurfaceSecretPresented, type DevSurfacesEnv } fr
 import { CryptoError, ed25519PubkeyFromSeed, hubChainCallJson, v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
-import { ADMINS_GROUP, THREAD_CHANNELS, respondersGroup } from '@protocol/schemas/sealed'
+import { ADMINS_GROUP, HUB_VALUE_TYPE, MEMBERS_GROUP, THREAD_CHANNELS, respondersGroup, storedSealedTierSchema, type HubValueType } from '@protocol/schemas/sealed'
 
 /**
  * Decode a pubkey (hex only — npub1 bech32 encoding is no longer supported).
@@ -1024,6 +1024,49 @@ dev.post('/test-simulate/thread-readers', async (c) => {
   }
   await c.get('services').devFixtures.ensureReaderGroups(body.hubId, body.adminSeed, memberSeeds, [ADMINS_GROUP, ...channels.map(respondersGroup)])
   return c.json({ ok: true })
+})
+
+// 5a'. A hub-vocabulary value sealed and opened by the hub admin's app (#2961)
+//
+// A tag, team or hub role is sealed to the hub's `members` group, which the
+// admin's app creates and grants to every member device (src/client/lib/
+// group-keys.ts). A harness that cannot run the crate in-process — the iOS UI
+// tests — plays that app here, through the same crate client keyring
+// (DevFixtureService), with the admin seed it holds:
+//   `op: 'seal'` ensures the `members` group (granting it to every member
+//     device, a just-launched app's included) and returns `value` sealed as the
+//     `hub` tier of `(hubId, typeRef, docId)` — for the harness to store
+//     through the real route, as the app does;
+//   `op: 'open'` opens a stored tier the way another member would, so a test
+//     can read back what an app under test sealed.
+// `op: 'readers'` only ensures the group and its grants.
+dev.post('/test-simulate/hub-value', async (c) => {
+  const denied = simulationGuard(c)
+  if (denied) return denied
+  const body = await c.req.json().catch(() => ({})) as { hubId?: unknown; adminSeed?: unknown; op?: unknown; typeRef?: unknown; docId?: unknown; value?: unknown; sealed?: unknown }
+  if (typeof body.hubId !== 'string' || typeof body.adminSeed !== 'string' || !/^[0-9a-f]{64}$/.test(body.adminSeed)) {
+    return c.json({ error: 'hubId and adminSeed (64 hex) are required' }, 400)
+  }
+  const fixtures = c.get('services').devFixtures
+  if (body.op === 'readers') {
+    await fixtures.ensureReaderGroups(body.hubId, body.adminSeed, [], [MEMBERS_GROUP])
+    return c.json({ ok: true })
+  }
+  const typeRefs: readonly string[] = Object.values(HUB_VALUE_TYPE)
+  if (typeof body.typeRef !== 'string' || !typeRefs.includes(body.typeRef) || typeof body.docId !== 'string' || body.docId.length === 0) {
+    return c.json({ error: `typeRef (one of ${typeRefs.join(', ')}) and docId are required` }, 400)
+  }
+  const typeRef = body.typeRef as HubValueType
+  if (body.op === 'seal') {
+    if (body.value === undefined) return c.json({ error: 'value is required' }, 400)
+    return c.json({ sealed: await fixtures.sealHubValue(body.hubId, body.adminSeed, typeRef, body.docId, body.value) })
+  }
+  if (body.op === 'open') {
+    const sealed = storedSealedTierSchema.safeParse(body.sealed)
+    if (!sealed.success) return c.json({ error: 'sealed is not a stored sealed tier' }, 400)
+    return c.json({ value: await fixtures.openHubValue(body.hubId, body.adminSeed, typeRef, body.docId, sealed.data) })
+  }
+  return c.json({ error: "op is one of 'readers', 'seal', 'open'" }, 400)
 })
 
 // 5b. Simulate a provider-accepted outbound message
