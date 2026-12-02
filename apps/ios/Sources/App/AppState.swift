@@ -660,8 +660,8 @@ final class AppState {
     }
 
     /// Relay event kinds subscribed on every member hub: call ring/update/voicemail,
-    /// new message, conversation assigned, hub incident, presence. Mirrors the desktop client.
-    static let relayEventKinds = [1000, 1001, 1002, 1010, 1011, WebSocketService.kindHubIncident, 20000]
+    /// new message, conversation assigned, hub incident, hub keys, presence. Mirrors the desktop client.
+    static let relayEventKinds = [1000, 1001, 1002, 1010, 1011, WebSocketService.kindHubIncident, WebSocketService.kindHubKeys, 20000]
 
     /// Connect WebSocket to the relay if a hub URL is configured.
     ///
@@ -682,6 +682,10 @@ final class AppState {
                 hubActivityService.handle(attributed)
                 // Off the event loop: a ring must never wait behind an incident fetch.
                 Task { await incidentService.handle(attributed) }
+                // Every member hub's key doorbell re-verifies that hub (multi-hub axiom).
+                if attributed.event == .hubKeys {
+                    Task { await hubChainService.reload(hubId: attributed.hubId) }
+                }
             }
         }
 

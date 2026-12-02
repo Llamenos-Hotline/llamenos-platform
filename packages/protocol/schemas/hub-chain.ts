@@ -229,8 +229,11 @@ export type SignedIntent = z.infer<typeof signedIntentSchema>
  * by re-verifying the chain and re-adopting its own grants (a doorbell).
  * `.strict()` so a field added here by mistake fails validation loudly.
  */
+export const hubKeysChangeSchema = z.enum(['chain', 'grants'])
+export type HubKeysChange = z.infer<typeof hubKeysChangeSchema>
+
 export const hubKeysRelayEventSchema = z
-  .object({ change: z.enum(['chain', 'grants']) })
+  .object({ change: hubKeysChangeSchema })
   .strict()
 export type HubKeysRelayEvent = z.infer<typeof hubKeysRelayEventSchema>
 
