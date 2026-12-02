@@ -254,7 +254,8 @@ describe('seedSampleDataset', () => {
     expect(await chain()).toEqual(chainBefore)
     expect((await chainMembers(SAMPLE_HUB.id)).has(admin.pubkey)).toBe(true)
     await services.hubs.purgeHub(SAMPLE_HUB.id, services.callRecordings)
-  })
+    // Two full seeds of the fixed dataset and a teardown: ~3s alone, more beside the rest of the tier.
+  }, 30_000)
 
   it('leaves a live sample account exactly as it is', async () => {
     const accounts = sampleIdentities(ENV)
