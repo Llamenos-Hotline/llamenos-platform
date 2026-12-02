@@ -251,7 +251,18 @@ RUN bun run build
 # (curl/c-ares/libcrypto3/libssl3 CVEs) under the same 2.11.4 tag — same Caddy
 # version, no behavior change. See the `static` stage below for the matching bump.
 FROM caddy:2.11.9-builder-alpine@sha256:86e132d1d6db8850352b2dbc15f82a4cb25363ac305ee41e11405873e5931f37 AS caddy-builder
-RUN xcaddy build --with github.com/mholt/caddy-ratelimit
+# Module floor (#3270, 2026-12-01): Caddy 2.11.9 resolves golang.org/x/net
+# v0.60.0, which carries CVE-2026-78661 (HIGH, x/net/html DoS via crafted HTML
+# input; fixed in 0.62.0). No Caddy release resolves >= 0.62.0 yet, so the build
+# replaces the module. Trivy reads the replacement from the binary's build info
+# (`usr/bin/caddy (gobinary)` reports 0 with --ignore-unfixed). Validated with
+# `caddy validate` against Caddyfile.production and `caddy list-modules`
+# showing http.handlers.rate_limit. Drop the --replace once the builder image's
+# Caddy resolves golang.org/x/net >= 0.62.0.
+# Still open: github.com/go-jose/go-jose/v3 v3.0.5 (CVE-2026-116587, HIGH) has
+# no fixed upstream version, so --ignore-unfixed does not report it.
+RUN xcaddy build --with github.com/mholt/caddy-ratelimit \
+      --replace golang.org/x/net=golang.org/x/net@v0.62.0
 
 # Stage 7 (`static`): Caddy image serving the built SPA. Matches the
 # `caddy:2.11.4-alpine` base pinned in docker-compose.yml, with the custom
@@ -259,10 +270,9 @@ RUN xcaddy build --with github.com/mholt/caddy-ratelimit
 # Digest bump (issue #650, 2026-09-20): see caddy-builder stage above — same
 # tag, refreshed Alpine layer. Trivy re-scan of this stage went from 23 fixable
 # HIGH (curl/c-ares/libcrypto3/libssl3) to 0 on the OS layer; the xcaddy-built
-# binary's own Go-module HIGH findings (golang.org/x/*, grpc) are unaffected by
-# this bump — they come from the Caddy 2.11.4 release's resolved dependency set,
-# not the Alpine base, and need a Caddy version bump to clear (follow-up, needs
-# Caddyfile.production + caddy-ratelimit plugin compat validation first).
+# binary's own Go-module findings are unaffected by an Alpine digest bump — they
+# come from Caddy's resolved dependency set, not the Alpine base. See the
+# caddy-builder stage for the module floor that clears them.
 #
 # Patched-package floors (#3266, 2026-12-01). When the newest published
 # caddy:*-alpine image still ships a package with a fixable HIGH/CRITICAL

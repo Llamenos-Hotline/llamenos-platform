@@ -387,11 +387,10 @@ jobs:
       #     which is outside this workflow file's ownership; tracked by the
       #     "bun audit" issue referenced in #650.
       #   - Go-module layer (`static` target, our xcaddy-built caddy binary):
-      #     6 fixable HIGH (golang.org/x/crypto, x/net, x/text, grpc) baked
-      #     into the Caddy 2.11.4 release's resolved dependency set — a digest
-      #     bump can't reach these, only an actual Caddy version bump can, and
-      #     that needs Caddyfile.production + caddy-ratelimit plugin compat
-      #     validation first. Left as a follow-up.
+      #     a digest bump can't reach these. golang.org/x/net is raised by an
+      #     xcaddy `--replace` in the Dockerfile's caddy-builder stage (#3270);
+      #     with it, `trivy --ignore-unfixed` reports 0 for usr/bin/caddy.
+      #     go-jose/v3 (CVE-2026-116587) has no upstream fix yet.
       # Scoping this gate to `vuln-type: os` hard-fails the moment a *fixable*
       # OS-package HIGH/CRITICAL appears (e.g. a base-image bump regresses)
       # without blocking on the Node/Go-module findings this workflow can't
