@@ -404,6 +404,9 @@ describe('a claim inside a code block is documentation (#3297)', () => {
     ['a fence inside a blockquote', '> ```\n> Closes #3168\n> ```'],
     ['a fence inside an HTML block (raw HTML text to GitHub)', '<details>\n```\nCloses #3168\n```\n</details>'],
     ['a fence inside an HTML comment', '<!--\n```\n-->\nCloses #3168\n```'],
+    // A tag-like line that is NOT an HTML block (inline HTML in a paragraph) must not
+    // shift fence pairing so that the prose between two fences is discounted.
+    ['prose between fences when a tag-like line skews pairing', 'Text\n<br>\n```\nx\n\n```\nCloses #3168\n```\n'],
     ['indented text inside an HTML block', '<div>\n\n    Closes #3168'.replace('\n\n', '\n')],
     ['an inline code span (GitHub closes on it: #3220 closed #3168)', 'The example `Closes #3168` is here.'],
     ['quotation marks', 'This PR says "Closes #3168" now.'],

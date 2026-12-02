@@ -172,11 +172,28 @@ function indentOf(line: string): number {
  * only after a blank line, and only outside a list: inside a list the same
  * indentation is a continuation paragraph, and so is a lazy line after one.
  * Blank means spaces and tabs only, and a lone CR ends a line as CRLF and LF
- * do. Fences inside a blockquote or an HTML block (`<details>`, `<!-- … -->`)
- * are not recognised, so their contents are read.
+ * do. Fences inside a blockquote are not recognised, so their contents are
+ * read.
+ *
+ * HTML blocks (`<details>`, `<!-- … -->`) are the one place where guessing
+ * wrong in EITHER direction could hide a claim. Inside a real HTML block a
+ * fence is raw text, and if the scanner misses the block it discounts that
+ * text. If the scanner wrongly sees a block, it skips a real opening fence,
+ * pairs the closing run with a later one, and discounts the prose between them.
+ * So the body is scanned twice, once taking every tag-like line as an HTML
+ * block and once taking none as one, and a line is discounted only if BOTH
+ * scans call it code. Whichever reading GitHub uses, a discounted line is code
+ * under it.
  */
 export function codeBlockLines(body: string): Set<number> {
   const lines = body.split(LINE_END)
+  const asHtml = scanCodeLines(lines, true)
+  return new Set([...scanCodeLines(lines, false)].filter((i) => asHtml.has(i)))
+}
+
+/** One reading of the body: `readHtml` decides whether tag-like lines open
+ *  HTML blocks. See `codeBlockLines` for why both readings are taken. */
+function scanCodeLines(lines: readonly string[], readHtml: boolean): Set<number> {
   const code = new Set<number>()
   // `counted` is false for a fence opened inside a list: it is still tracked,
   // so its closing run is not mistaken for an opener that would swallow the
@@ -218,7 +235,7 @@ export function codeBlockLines(body: string): Set<number> {
       // straight after list content does not.
       else if (prevBlank && indentOf(line) === 0) inList = false
     }
-    const htmlEnd = htmlBlockEnd(line)
+    const htmlEnd = readHtml ? htmlBlockEnd(line) : undefined
     if (htmlEnd !== undefined) {
       // A marker-ended block may close on its own opening line.
       html = htmlEnd !== 'blank' && htmlEnd.test(line.slice(line.indexOf('<') + 1)) ? undefined : htmlEnd
