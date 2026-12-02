@@ -1,6 +1,6 @@
 # Performance: what to measure, where, and what to improve first (epic #3014, stage 1)
 
-**Status:** PROPOSAL, held as a draft pending operator sign-off. Part of #3014.
+**Status:** SIGNED OFF by the operator on 2026-12-01 (§9). Part of #3014.
 **Base:** `main` @ `e99e7b27c` (2026-11-24). Wire format: #2996 (D1–D16, signed off). Files: #3007
 (F1–F8, draft).
 **Measured:** 2026-11-25 02:39–02:45 UTC on one Linux workstation, **under concurrent load. Every
@@ -21,12 +21,12 @@ It is described in §5.1 so that stage 2 can rebuild it properly, and none of it
 
 ## 0. Decisions at a glance
 
-| # | Decision | Recommendation | § |
+| # | Decision | Ruling (operator, 2026-12-01, §9) | § |
 |---|---|---|---|
 | P1 | Where benchmarks gate PRs | Only **deterministic** metrics gate: instruction counts (callgrind) for the crate, and exact byte sizes for payloads. Wall-clock numbers only report. Nothing runs on the iOS Mac | 4 |
 | P2 | Where wall-clock numbers come from | A scheduled run on a quiet Linux host (x86_64 and arm64), plus physical phones run by hand before each release. Never simulators, never the CI Mac, never a shared runner during the day | 4.3 |
 | P3 | Where baselines live | Deterministic baselines are committed snapshot files, changed only by an explicit diff in a PR (the `label-registry.wire.snapshot` pattern). Wall-clock series are workflow artifacts. No third-party performance SaaS | 4.1 |
-| P4 | **D2 amendment: binary encoding** | **OPERATOR DECISION.** Measurements in §6.4. This spec does not recommend an option | 6.4 |
+| P4 | **D2 amendment: binary encoding** | **Declined for M2.** Sealed documents keep lowercase hex in JSON (D2 unchanged), and stage 3 takes C6, not C5. Measurements kept in §6.4 as the record | 6.4 |
 | P5 | Compression before encryption | **Rejected** under constraint 5. It adds a length leak, and its only gains are at sizes where that leak is worst | 7.1 |
 | P6 | First improvements to build | C1 (cache the expanded X-Wing key, −37% per decapsulation), C2 (parallel Argon2id lanes, −38% unlock, identical output), C3 (one batched, parallel crate call per list) | 6 |
 
@@ -175,7 +175,7 @@ frame. Hotline calls are hop-by-hop DTLS-SRTP, so the PBX side is measurable wit
 | Metric | Tool | Budget |
 |---|---|---|
 | Peak during unlock | `/proc/<pid>/status` VmHWM (desktop), `dumpsys meminfo` (Android), `XCTMemoryMetric` (iOS) | Argon2id needs 64 MiB, and that does not move. Peak ≤ baseline + 64 MiB + 10% |
-| Resident after unlock, idle on shift | same, plus Perfetto heap profile (Android) and Instruments Allocations (iOS, by hand) | report only until baselined |
+| Resident after unlock, idle on shift | same, plus Perfetto heap profile (Android) and MetricKit `MXMemoryMetric` (iOS). There are no attached Instruments sessions (Q1, §9) | report only until baselined |
 | Crate state | count and size of held secrets | X-Wing expanded keys cost about 2 400 B (ML-KEM-768 dk, serialised size) + 1 184 B (ek) per cached epoch (C1). 50 cached epochs ≈ 180 KB |
 | JS heap copies of plaintext (desktop) | heap snapshot after opening 50 records | report only. Fewer copies is also a security property, because JS strings cannot be zeroised |
 
@@ -185,12 +185,11 @@ Power is measured on **physical devices only**, by hand, before each release and
 background work, push handling, the SIP stack or the crypto batch path. No simulator and no emulator
 numbers.
 
-- **iOS:** the Xcode energy gauge (debug navigator) for a session attached to Xcode, and **MetricKit**
-  in internal-testing builds: `MXCPUMetric`, `MXNetworkTransferMetric`, `MXCellularConditionMetric`,
-  `MXDiskIOMetric`, `MXAppExitMetric` and `MXSignpostMetric` (the same signposts as §3.5).
+- **iOS:** **MetricKit alone** (Q1, §9), in internal-testing builds: `MXCPUMetric`,
+  `MXNetworkTransferMetric`, `MXCellularConditionMetric`, `MXDiskIOMetric`, `MXAppExitMetric` and `MXSignpostMetric` (the same signposts as §3.5).
   MetricKit payloads stay on the device. The internal build shows them on a debug screen and exports
   them only through the share sheet, by the tester's own action. Nothing is uploaded automatically.
-  Attached Xcode sessions need a Mac that is **not** the CI host (§4.3).
+  There are no attached Instruments or Xcode sessions, so the Xcode energy gauge is not used (§4.3).
 - **Android:** `adb shell dumpsys batterystats --reset`, the scenario, then `dumpsys batterystats`
   into Battery Historian; **Perfetto** traces with the `power.rails.*` data source on devices that
   expose power rails (Pixel); and **Macrobenchmark** `PowerMetric` (energy and power categories,
@@ -248,10 +247,11 @@ not representative of phones anyway, because they run on the host CPU.
 | Worker k6 + `EXPLAIN` | dev compose on a quiet Linux host | scheduled, weekly |
 | Desktop scenarios | real Tauri build + tauri-driver under xvfb, Linux | scheduled, weekly |
 | Android scenarios and power | physical device, Macrobenchmark + Perfetto, from a Linux host | by hand, before each release |
-| iOS scenarios and power | physical iPhone. MetricKit needs no Mac. Attached Instruments sessions need a Mac that is **not** the CI host | by hand, before each release |
+| iOS scenarios and power | physical iPhone. Power and memory from MetricKit alone, which needs no Mac. No attached Instruments sessions (Q1) | by hand, before each release |
 
-**Open question for the operator (Q1):** is there a Mac other than the CI host for attached iOS
-Instruments sessions? If not, iOS power comes from MetricKit alone, and the energy gauge is skipped.
+**Q1, answered (operator, 2026-12-01, §9):** the question was whether a Mac other than the CI host
+exists for attached iOS Instruments sessions. There are **no attached Instruments sessions.** iOS
+power comes from MetricKit alone, and the Xcode energy gauge is skipped.
 
 ---
 
@@ -504,11 +504,16 @@ tests passing unchanged (#3014's gate).
   than hex secrets, removes the secret from both the hex path and JS memory. Where a secret must cross
   as text, use a constant-time decoder (for example `base16ct`). **Accept.**
 
-### C5. D2 amendment — binary encoding for sealed documents. OPERATOR DECISION
+### C5. D2 amendment — binary encoding for sealed documents. DECLINED FOR M2
 
-See §6.4. It is ranked here, after C1 to C4, because its cost is the largest of any candidate.
+**Declined by the operator on 2026-12-01 (§9).** Sealed documents keep lowercase hex in JSON, and
+stage 3 takes C6 instead. The measurements and analysis stay in §6.4 as the record of the question
+that was asked. After launch, any encoding change is a versioned protocol change, not an amendment
+to D2.
 
-### C6. If D2 stays hex: a faster decoder for non-secret fields, and transport compression on the ingress
+### C6. D2 stays hex: a faster decoder for non-secret fields, and transport compression on the ingress
+
+**Taken in stage 3** (operator, 2026-12-01, §9), because P4 / D2 was declined for M2.
 
 - **Gain (measured):** Rust `hex` decodes at 127 MiB/s; JS `Buffer` does 10× better on the same host
   (§5.6). A SIMD decoder (for example `faster-hex` or `const-hex`) would close most of that gap for
@@ -584,20 +589,27 @@ Not measured here (no seeded database). They come from reading the schema and th
   less plaintext in IPC serialisation buffers. **Accept.** This is a budget for the F2 contract PR,
   not new work.
 
-### 6.4 The D2 question: binary encoding instead of hex-in-JSON — OPERATOR DECISION
+### 6.4 The D2 question: binary encoding instead of hex-in-JSON — DECIDED: (a), keep D2
+
+**Decision (operator, 2026-12-01, §9): option (a).** Binary encoding is declined for M2. Sealed
+documents keep lowercase hex in JSON, D2 is not amended, and stage 3 takes C6, not C5. Launch comes
+only after M2 completes, and after launch any encoding change is a versioned protocol change, not an
+amendment. Options (b), (c) and (d) below were considered and declined. They stay here as the record
+of what was measured and why the question was asked.
 
 D2 (signed off) chose lowercase hex for every byte string in JSON, refused base64url, and made large
 binaries raw bodies. #3014 says a binary encoding would be **an operator decision that amends the
-signed-off spec**. This section gives the measurements and the security analysis. It does not choose.
+signed-off spec**. This section gives the measurements and the security analysis that the decision
+was made on.
 
 **Options:**
 
 | Option | What changes | Wire size, X-Wing case record | Rust parse | Cost |
 |---|---|---|---|---|
-| **(a) Keep D2** (hex in JSON), plus C6 | nothing in the format. A faster hex decoder for ciphertext, transport compression on the ingress | 21 553 B (12 573 B gzip'd in transit) | 74.3 µs | low |
-| (b) base64url in JSON | D2's refused alternative | 14 592 B | not measured | low to medium. It reopens #1649 and is harder to pin with a regex |
-| **(c) CBOR (RFC 8949) for sealed-document bodies only** | `application/cbor` for tier blobs and headers on the record routes. JSON stays for everything else. Signed objects stay canonical JSON (D10) | **10 912 B (−49%)** | **5.0 µs (−93%)** | high: codecs on TS, Swift and Kotlin, schema validation on the server for decoded byte lengths, OpenAPI, test vectors in both forms |
-| (d) msgpack, same scope as (c) | as (c) | 10 918 B | 1.6 µs | as (c), with no IETF standard and no deterministic encoding profile |
+| **(a) Keep D2** (hex in JSON), plus C6 — **chosen** | nothing in the format. A faster hex decoder for ciphertext, transport compression on the ingress | 21 553 B (12 573 B gzip'd in transit) | 74.3 µs | low |
+| (b) base64url in JSON — declined | D2's refused alternative | 14 592 B | not measured | low to medium. It reopens #1649 and is harder to pin with a regex |
+| (c) CBOR (RFC 8949) for sealed-document bodies only — declined for M2 | `application/cbor` for tier blobs and headers on the record routes. JSON stays for everything else. Signed objects stay canonical JSON (D10) | **10 912 B (−49%)** | **5.0 µs (−93%)** | high: codecs on TS, Swift and Kotlin, schema validation on the server for decoded byte lengths, OpenAPI, test vectors in both forms |
+| (d) msgpack, same scope as (c) — declined | as (c) | 10 918 B | 1.6 µs | as (c), with no IETF standard and no deterministic encoding profile |
 
 **Gain in context.** At the user, the parse saving is about 69 µs per X-Wing case record, which is
 a quarter of opening one (C1 makes it a third). The wire saving is 49% where the response is
@@ -623,10 +635,10 @@ uncompressed, and 13% where gzip is on. Without C6, today's Ansible ingress send
   inside the blob and is untouched.
 - **Neutral on plaintext:** an encoding of ciphertext moves no plaintext anywhere.
 
-**What signing (a) means:** the format stays as signed, and C6 recovers most of the wire size where
-compression is on. **What signing (c) means:** an amendment to D2, made in the D16 contract PR
-before any format-2 row exists. That is the only cheap moment, because afterwards every client reads
-both forms.
+**What (a), the chosen option, means:** the format stays as signed, and C6 recovers most of the wire
+size where compression is on. (c) would have been an amendment to D2, made in the D16 contract PR
+before any format-2 row exists, because afterwards every client reads both forms. It was declined, so
+no CBOR (or msgpack, or base64url) codec is built for M2.
 
 ---
 
@@ -719,7 +731,7 @@ seal.
 
 It would save 2.5× in record size and 3.9× in decapsulation time. It is the operator's signed-off
 D16 decision, made for harvest-now-decrypt-later, and it is outside a performance spec's authority.
-Rejected by constraint 2. C1 and C3 cut the time instead, and the D2 question (§6.4) is where the size is decided.
+Rejected by constraint 2. C1 and C3 cut the time instead. Size was settled by the D2 question (§6.4): hex stays for M2, and C6 recovers wire size through transport compression.
 
 ---
 
@@ -741,10 +753,23 @@ Rejected by constraint 2. C1 and C3 cut the time instead, and the D2 question (�
 8. Separate issues for the findings: the ingress `encode` mismatch (C6), and hex decoding of secrets
    at the boundaries (C4).
 
-**Stage 3** takes C1, C2, C3, C4, C8, C10, C6 or C5 (whichever the operator signs for D2) and C7
-(once measured), in that order. Each lands with before and after numbers.
+**Stage 3** takes C1, C2, C3, C4, C8, C10, C6 and C7 (once measured), in that order. C6 is taken
+because D2 stays hex (§6.4). C5 was declined for M2. Each lands with before and after numbers.
 
 ## 9. Sign-off
 
-The operator signs off P1–P6, answers Q1 (§4.3), and chooses an option for the D2 question (§6.4).
-Until then this spec is a held draft.
+**Signed off by the operator on 2026-12-01.** Planning recorded the sign-off on #3015 as
+[comment 7332802069](https://github.com/Llamenos-Hotline/llamenos-platform/pull/3015#issuecomment-7332802069),
+and that comment is the source of truth for this section.
+
+| Item | Ruling |
+|---|---|
+| **P1, P2, P3** | **Approved as written.** Only deterministic metrics gate PRs (instruction counts and exact payload sizes). Wall clock comes from a quiet Linux host and from physical phones run by hand before each release. Nothing runs on the iOS CI Mac, and there is no third-party performance service (§4) |
+| **P5** | **Approved.** Compression before encryption is rejected (§7.1) |
+| **P6** | **Approved.** C1, C2 and C3 are the first improvements, in that order (§6) |
+| **Q1** | **No attached Instruments sessions.** iOS power comes from MetricKit alone, and the Xcode energy gauge is skipped (§3.6, §3.7, §4.3) |
+| **P4 / D2** | **Binary encoding is declined for M2.** Sealed documents keep lowercase hex in JSON, so stage 3 takes **C6, not C5** (§6, §6.4, §8). Launch comes only after M2 completes. After launch, any encoding change is a versioned protocol change, not an amendment |
+
+The declined options for P4 / D2 (base64url, CBOR, msgpack) are kept in §6.4 as the record that the
+question was asked and answered, not as open alternatives. Build issues for stage 2 and stage 3 are
+filed under epic #3014.
