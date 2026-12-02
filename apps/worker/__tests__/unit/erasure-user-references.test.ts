@@ -75,6 +75,18 @@ describe('USER_REFERENCE_DECISIONS', () => {
     }
   })
 
+  it('says what an administrator delete does to every row an erasure leaves, and says it truly', () => {
+    // ErasureMode 'delete' removes the users row after the cascade, so each surviving row meets its
+    // foreign key's ON DELETE action. The registry has to name that action — and name it as the
+    // schema declares it, or the decision a reviewer reads is not the one Postgres executes.
+    const onDelete = new Map(foreignKeys.map(fk => [key(fk.table, fk.column), fk.onDelete]))
+    for (const d of USER_REFERENCE_DECISIONS) {
+      if (d.decision === 'delete') continue
+      const k = key(getTableConfig(d.table).name, d.column.name)
+      expect(d.whenRowDeleted, `${k}: whenRowDeleted disagrees with the foreign key's ON DELETE`).toBe(onDelete.get(k))
+    }
+  })
+
   it('names each column once', () => {
     expect(decided.size).toBe(USER_REFERENCE_DECISIONS.length)
   })
