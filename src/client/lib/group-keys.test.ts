@@ -29,7 +29,8 @@ vi.mock('./key-manager', () => ({
   onLock: (cb: () => void) => { mocks.lockListeners.push(cb); return () => {} },
   KeyLockedError: class KeyLockedError extends Error {},
 }))
-vi.mock('./platform', () => ({
+vi.mock('./platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('./platform')>()),
   v2Call: vi.fn(async (_user: string, op: string, request: Record<string, unknown>) => {
     mocks.calls.push({ op, request })
     const a = mocks.answers[op]
