@@ -26,11 +26,35 @@
 # the three apart; a gate that reports "could not run" as a failure teaches
 # people to ignore it, and one that reports it as a pass is worse.
 #
-# MODE. `BENCH_GATE_MODE: report` means a REGRESSION is a warning annotation
-# and a summary, not a red job. Flip it to `enforce` only after the run log on
-# issue #3286 shows the counts reproduce on this runner; and the check only
-# BLOCKS a merge once someone adds it to the ruleset's required checks, which
-# this file cannot do and must not try to. Nothing here publishes anything.
+# MEASURED ON THIS RUNNER (#3286, 5 jobs x 3 gate runs = 15 gate verdicts, all
+# PASS; ubuntu-24.04, valgrind 3.22.0, rustc 1.99.1, gungraun 0.20.1; the CPU
+# families seen were Intel Xeon 6975P-C and AMD EPYC 9V45):
+#   - the runner does NOT reproduce the committed snapshot exactly: 13 of 24
+#     operations differ, on both CPU families. Eight of them are identical on
+#     every measured run (e.g. chains::hub_chain_verify.links_100 -0.082%,
+#     chains::sigchain_verify.links_10 -0.091%): a fixed offset from the machine
+#     that recorded the snapshot, not noise. The other five (hpke seal/open and the
+#     records:: operations) wobble by up to ~100 instructions between two runs
+#     on ONE VM, so two `update` runs are not identical either.
+#   - the largest deviation from the snapshot on any operation, any VM, any run
+#     is 0.112% (primitives::aes256gcm_seal.kib_1: 10711 -> 10699, twelve
+#     instructions on a tiny operation). The tolerance stays at the spec's 2%
+#     (spec §4.2): ~18x the worst measured variance, so it is justified by the
+#     measurement and was not widened to make anything pass.
+#   - the snapshot was NOT re-recorded: any one VM's numbers differ from the
+#     next by the same order as they differ from the committed ones, so a
+#     re-record would swap one set of sub-0.1% differences for another.
+# Re-check when a pin below moves, with the `measured-instructions-snapshot`
+# artifact each run uploads (CPU, per-operation delta, and two `update` runs).
+#
+# MODE. `BENCH_GATE_MODE: enforce` makes a REGRESSION fail this job; `report`
+# would make it a warning annotation. Failing this job still BLOCKS NO MERGE:
+# the check only blocks once someone adds it to the ruleset's required checks,
+# which this file cannot do and must not try to (and a required check needs a
+# run on `merge_group` too, which is deliberately absent). COULD NOT RUN fails
+# the job in both modes and says so in its annotation. Nothing here publishes
+# anything, and /deny.toml is untouched: the crate is `gungraun`, not the
+# `iai-callgrind` whose RUSTSEC-2026-0173 would need an ignore there.
 name: Crypto Bench Gate
 
 on:
@@ -65,7 +89,7 @@ jobs:
       # What the snapshot was recorded with (packages/crypto/benches/instructions.snapshot).
       RUSTUP_TOOLCHAIN: "1.99.1"
       EXPECTED_VALGRIND: "valgrind-3.22.0"
-      BENCH_GATE_MODE: report
+      BENCH_GATE_MODE: enforce
       BENCH_GATE_REPEAT: "3"
 
     steps:
