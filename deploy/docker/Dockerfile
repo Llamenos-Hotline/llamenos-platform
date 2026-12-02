@@ -289,11 +289,19 @@ RUN xcaddy build --with github.com/mholt/caddy-ratelimit \
 # floor. Drop both pins once a caddy base image ships libcrypto3/libssl3
 # >= 3.5.9-r2.
 #
+# busybox/busybox-binsh/ssl_client: CVE-2026-140044 (HIGH) is fixed in
+# 1.37.0-r32. The same pinned digest (still the newest caddy:2.11.9-alpine,
+# caddy:2.11-alpine, caddy:2-alpine and caddy:alpine image, re-checked
+# 2026-12-02 for #3302) ships all three subpackages at 1.37.0-r31; Alpine
+# 3.24's main repo carries 1.37.0-r32. Drop all three pins once a caddy base
+# image ships them at >= 1.37.0-r32.
+#
 # The earlier brotli-libs (CVE-2026-111497) and curl/libcurl (CVE-2026-92392)
 # floors were dropped here: this base ships brotli-libs 1.2.1-r0 and
 # curl/libcurl 8.23.0-r0, which met their stated removal condition.
 FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS static
-RUN apk add --no-cache 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2'
+RUN apk add --no-cache 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \
+    'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'
 COPY --from=caddy-builder /usr/bin/caddy /usr/bin/caddy
 COPY --from=frontend-builder /app/dist/client /srv/app
 # NOTE: /srv/crypto (the Tier-4 sandboxed-crypto-iframe origin referenced by
