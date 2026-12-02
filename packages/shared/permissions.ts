@@ -226,6 +226,15 @@ export const PERMISSION_CATALOG = {
   // Retention (EP08)
   'retention:manage': 'Configure hub-level data retention periods',
 
+  // Recovery group (EP09, #3292). Hub permissions: a recovery group, its
+  // sessions, shares and envelopes all belong to one hub, and every recovery
+  // route checks these in the hub the request names. `hold-share` is in no
+  // default role — share holders are chosen people, granted through a hub role.
+  'recovery:manage': "Enrol, rotate and cancel the hub's recovery group and sessions",
+  'recovery:view': "View the hub's recovery group and recovery sessions",
+  'recovery:approve': 'Approve an emergency override of a recovery delay',
+  'recovery:hold-share': "Hold a share of the hub's recovery secret and contribute it",
+
   // Bans — platform scope (EP08, extends existing bans domain)
   'bans:read-platform': 'View bans across all hubs',
   'bans:create-platform': 'Create bans that apply across all hubs',
@@ -246,7 +255,7 @@ export type Permission = keyof typeof PERMISSION_CATALOG
 export const PERMISSION_GROUP_DOMAINS = [
   'audit', 'bans', 'blasts', 'calls', 'cases', 'contacts', 'conversations',
   'erasure', 'events', 'evidence', 'files', 'firehose', 'hubs', 'invites', 'messaging',
-  'metrics', 'notes', 'reports', 'retention', 'settings', 'shifts', 'system', 'tags', 'teams', 'telephony', 'users',
+  'metrics', 'notes', 'recovery', 'reports', 'retention', 'settings', 'shifts', 'system', 'tags', 'teams', 'telephony', 'users',
 ] as const
 
 /** All permission domains (first part before the colon) */
@@ -328,6 +337,10 @@ export const DEFAULT_ROLES: Omit<Role, 'createdAt' | 'updatedAt'>[] = [
       'teams:*', 'tags:*',
       'metrics:read', 'system:view-roles',
       'erasure:*', 'retention:manage',
+      // A hub's recovery group is the hub's own business (#3292). Not
+      // `recovery:*`: `hold-share` makes its holder a custodian of the hub's
+      // recovery secret, which an admin is chosen for, not given by default.
+      'recovery:manage', 'recovery:view', 'recovery:approve',
       // No `bans:*-platform`: a platform ban applies to every hub, which is not
       // a hub's to decide. It was inert only because /admin/bans is mounted
       // unscoped, and would have gone live the moment this role was granted
@@ -803,6 +816,7 @@ export const PERMISSION_GROUP_LABELS: Record<string, string> = {
   tags: 'Tags',
   erasure: 'Erasure',
   retention: 'Retention',
+  recovery: 'Recovery',
 }
 
 // --- Permission Validation ---
