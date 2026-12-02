@@ -165,6 +165,19 @@ export function loadHubChain(hubId: string): Promise<HubChainStatus> {
 
 const inFlight = new Map<string, Promise<HubChainStatus>>()
 
+/**
+ * Verify `hubId`'s chain afresh, after something changed it (the hub-keys
+ * doorbell). Unlike {@link loadHubChain}, never answers with a verification
+ * that was already in flight: that one may have read the chain before the
+ * change, and its grants before they were stored. Doorbells that ring while
+ * one waits share the single verification that starts after it.
+ */
+export async function reloadHubChain(hubId: string): Promise<HubChainStatus> {
+  const running = inFlight.get(hubId)
+  if (running) await running.catch(() => undefined)
+  return loadHubChain(hubId)
+}
+
 /** Resolves once no chain verification (and the keyring sync it runs) is in flight. */
 export async function hubChainsSettled(): Promise<void> {
   while (inFlight.size > 0) await Promise.allSettled([...inFlight.values()])

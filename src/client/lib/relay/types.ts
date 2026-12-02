@@ -151,6 +151,17 @@ export interface HubIncidentChangedEvent extends LlamenosEvent {
   state: 'opened' | 'updated' | 'closed'
 }
 
+/**
+ * A hub's authority chain gained a link, or grants were stored for it
+ * (`KIND_HUB_KEYS`, #2961). A DOORBELL: the wire payload is `{change}` only,
+ * validated against the protocol schema and given this discriminator here. A
+ * subscriber re-verifies that hub's chain, which re-adopts this device's grants.
+ */
+export interface HubKeysChangedEvent extends LlamenosEvent {
+  type: 'hub:keys'
+  change: 'chain' | 'grants'
+}
+
 /** Relay connection state */
 export type RelayState = 'disconnected' | 'connecting' | 'connected' | 'authenticating'
 
