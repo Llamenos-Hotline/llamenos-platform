@@ -176,8 +176,11 @@ describe('erasure deletes what the cascades were trusted to delete', () => {
 
     it(`scrubs the security events before the row can go (${mode})`, async () => {
       const user = await makeUser('events')
+      // Unique per case: a detached row is found by these, and must be this case's own.
+      const deviceId = nextId('dev')
+      const ipHash = nextId('iphash')
       await db.insert(securityEvents).values([
-        { userPubkey: user, eventType: 'loginSuccess', deviceId: 'dev-1', ipHash: 'iphash', metadata: {} },
+        { userPubkey: user, eventType: 'loginSuccess', deviceId, ipHash, metadata: {} },
         { userPubkey: null, eventType: SIP_REVOCATION_EVENT, metadata: { pubkey: user, username: 'sip-u' } },
       ])
 
@@ -187,7 +190,7 @@ describe('erasure deletes what the cascades were trusted to delete', () => {
       // would survive here detached from the pubkey the scrub matches on.
       const left = await db.execute(
         sql`SELECT event_type, user_pubkey, device_id, ip_hash FROM security_events
-            WHERE user_pubkey = ${user} OR metadata->>'pubkey' = ${user} OR (ip_hash = 'iphash' AND device_id = 'dev-1')`,
+            WHERE user_pubkey = ${user} OR metadata->>'pubkey' = ${user} OR (ip_hash = ${ipHash} AND device_id = ${deviceId})`,
       ) as unknown as { event_type: string; user_pubkey: string | null; device_id: string | null; ip_hash: string | null }[]
       expect(left.map(r => r.event_type)).toEqual(['sipIdentityRevoked'])
       expect(left[0]?.device_id).toBeNull()
