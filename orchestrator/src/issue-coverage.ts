@@ -140,36 +140,57 @@ function indentOf(line: string): number {
  * how the gate catches an accidental one. `quotedCloseOnly` lets the refusal
  * say so instead.
  *
- * This leans toward counting. A fence follows CommonMark exactly: up to 3
- * spaces of indent, then 3+ backticks or tildes; it closes on a run of the same
- * character at least as long; an unclosed fence runs to the end, as GitHub
- * renders it. An indented line (4+ columns) is code only after a blank line
- * and outside a list. Inside a list the same indentation is a continuation
- * paragraph, and so is a lazy line after one, so there it is still read.
- * Fences inside a blockquote are not recognised, so their contents are read.
+ * This fails closed. Where this scanner and GitHub might disagree, the line is
+ * read as prose, so a disagreement can only produce a refusal and never let a
+ * close through. A fence opens CommonMark-style: up to 3 spaces of indent, then
+ * 3+ backticks or tildes. It closes on a run of the same character at least as
+ * long. It is discounted only once it closes (an unclosed fence is read) and
+ * only outside a list (a fence inside a list item is tracked so it still pairs
+ * correctly, but its contents are read). An indented line (4+ columns) is code
+ * only after a blank line, and only outside a list: inside a list the same
+ * indentation is a continuation paragraph, and so is a lazy line after one.
+ * Blank means spaces and tabs only. Fences inside a blockquote are not
+ * recognised, so their contents are read.
  */
 export function codeBlockLines(body: string): Set<number> {
-  const lines = body.split('\n')
+  const lines = body.split(/\r?\n/)
   const code = new Set<number>()
-  let fence: { char: string; len: number } | undefined
+  // `counted` is false for a fence opened inside a list: it is still tracked,
+  // so its closing run is not mistaken for an opener that would swallow the
+  // prose after it, but its contents are read.
+  let fence: { char: string; len: number; counted: boolean; lines: number[] } | undefined
   let inList = false
   let prevBlank = true
   let prevCode = false
   lines.forEach((line, i) => {
     if (fence !== undefined) {
-      code.add(i)
-      const close = new RegExp(String.raw`^ {0,3}${fence.char === '`' ? '`' : '~'}{${fence.len},}\s*$`)
-      if (close.test(line)) fence = undefined
+      fence.lines.push(i)
+      const close = new RegExp(String.raw`^ {0,3}${fence.char === '`' ? '`' : '~'}{${fence.len},}[ \t]*$`)
+      if (close.test(line)) {
+        // Only an explicitly closed fence is discounted: GitHub renders an
+        // unclosed one as code to the end, but a mismatch with its parser
+        // here must fall on the side of reading the claim.
+        if (fence.counted) for (const n of fence.lines) code.add(n)
+        fence = undefined
+      }
       prevBlank = false
       prevCode = false
       return
     }
-    const blank = line.trim() === ''
+    // Blank means spaces and tabs only, as in CommonMark; `trim()` would also
+    // call a line of U+00A0 or U+3000 blank and open an indented block GitHub
+    // never sees.
+    const blank = /^[ \t]*$/.test(line)
+    if (!blank) {
+      if (LIST_ITEM.test(line)) inList = true
+      // A column-0 block after a blank line ends the list; a lazy line
+      // straight after list content does not.
+      else if (prevBlank && indentOf(line) === 0) inList = false
+    }
     const open = FENCE_OPEN.exec(line)
     // A backtick fence's info string may not contain a backtick (CommonMark 4.5).
     if (open !== null && !(open[1][0] === '`' && open[2].includes('`'))) {
-      fence = { char: open[1][0], len: open[1].length }
-      code.add(i)
+      fence = { char: open[1][0], len: open[1].length, counted: !inList, lines: [i] }
       prevBlank = false
       prevCode = false
       return
@@ -179,12 +200,6 @@ export function codeBlockLines(body: string): Set<number> {
       prevBlank = false
       prevCode = true
       return
-    }
-    if (!blank) {
-      if (LIST_ITEM.test(line)) inList = true
-      // A column-0 block after a blank line ends the list; a lazy line
-      // straight after list content does not.
-      else if (prevBlank && indentOf(line) === 0) inList = false
     }
     // A blank line inside an indented block keeps it open for the next line.
     prevCode = blank && prevCode
@@ -196,7 +211,7 @@ export function codeBlockLines(body: string): Set<number> {
 /** The body with every code-block line blanked: the text a claim is read from. */
 function claimText(prBody: string): string {
   const code = codeBlockLines(prBody)
-  return prBody.split('\n').map((line, i) => (code.has(i) ? '' : line)).join('\n')
+  return prBody.split(/\r?\n/).map((line, i) => (code.has(i) ? '' : line)).join('\n')
 }
 
 /**

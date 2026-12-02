@@ -374,7 +374,7 @@ describe('a claim inside a code block is documentation (#3297)', () => {
     ['backtick fence with an info string', '```text\nCloses #3168\nPart of #2961\n```\nCloses #1'],
     ['a longer fence is not closed by a shorter run', '````md\n```\nCloses #3168\n```\n````\nCloses #1'],
     ['fence indented up to three spaces', '   ```\n   Closes #3168\n   ```\nCloses #1'],
-    ['an unclosed fence runs to the end', 'Closes #1\n```\nCloses #3168\n'],
+    ['a CRLF body', 'Example:\r\n\r\n```\r\nCloses #3168\r\n```\r\n\r\nCloses #1'],
     ['indented code after a paragraph and a blank line', 'Example:\n\n    Closes #3168\n    Part of #2961\n\nCloses #1'],
     ['indented code with a blank line inside it', '# Example\n\n    Closes #2\n\n    Closes #3168\n\nCloses #1'],
     ['tab-indented code', 'Example:\n\n\tCloses #3168\n\nCloses #1'],
@@ -395,6 +395,11 @@ describe('a claim inside a code block is documentation (#3297)', () => {
     ['an indented line inside a list item', '- Summary\n\n    Closes #3168'],
     ['an indented lazy line after list content', '- Summary\nmore\n\n    Closes #3168'],
     ['a backtick run with a backtick in its info string is not a fence', '```a`b\nCloses #3168'],
+    // Fail closed where a parser differential could hide a claim.
+    ['an unclosed fence (GitHub renders it as code; read anyway)', 'Summary\n```\nCloses #3168\n'],
+    ['a fence opened inside a list item', '- Summary\n  ```\n  Closes #3168\n  ```'],
+    ['indented code after a line of non-breaking spaces, which is not blank', 'Example:\n\u00a0\n    Closes #3168'],
+    ['a fence inside a blockquote', '> ```\n> Closes #3168\n> ```'],
     ['an inline code span (GitHub closes on it: #3220 closed #3168)', 'The example `Closes #3168` is here.'],
     ['quotation marks', 'This PR says "Closes #3168" now.'],
     ['a blockquote', '> Closes #3168'],
@@ -412,6 +417,12 @@ describe('a claim inside a code block is documentation (#3297)', () => {
       expect(quotedCloseOnly(body, 3168)).toBe(false)
       expect(refusedFor(body).reasons[0]).not.toContain('fenced code block')
     }
+  })
+
+  it('a fence inside a list still pairs, so its closing run cannot open a fence that swallows later prose', () => {
+    const body = '- item\n  ```\n  x\n  ```\n\nCloses #3168\n\n```\ny\n```'
+    expect(claimsOf(body).closes).toEqual([3168])
+    expect([...codeBlockLines(body)]).toEqual([7, 8, 9])
   })
 
   it('codeBlockLines marks exactly the fence and its contents', () => {
