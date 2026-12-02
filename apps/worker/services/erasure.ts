@@ -20,7 +20,7 @@ import {
   retentionPlatformFloors,
   securityEvents,
 } from '../db/schema'
-import { deleteErasedUserRows, scrubErasedUserFromOtherRows } from './erasure-user-references'
+import { anonymiseUserRow, deleteErasedUserRows, removeUserRow, scrubErasedUserFromOtherRows } from './erasure-user-references'
 import { HubNotFoundError, ServiceError } from './service-error'
 import { adminStateOf, assertHubsKeepEffectiveAuthority, listAdminPubkeys, type HubRoleAssignment } from '../lib/hub-admin'
 import { markHubKeyRotationDue } from '../lib/hub-key'
@@ -151,7 +151,8 @@ async function isErasedUser(tx: Pick<Database, 'select'>, userPubkey: string): P
 /**
  * How the cascade ends. `anonymize` keeps the pubkey as an anonymised row other
  * rows reference (a person's own erasure request). `delete` removes the row too
- * (an administrator deleting an account).
+ * (an administrator deleting an account) — except for a user who has a sigchain,
+ * whose pubkey-only row stays for the chain's sake (#3278, `removeUserRow`).
  */
 export type ErasureMode = 'anonymize' | 'delete'
 
@@ -723,33 +724,10 @@ export class ErasureService {
       await markHubKeyRotationDue(tx, revokedWraps.map(w => w.hubId))
 
       if (mode === 'anonymize') {
-        // Anonymize user row. The pubkey stays (it is the primary key other rows
-        // reference), so everything that would let it be read as a person — roles,
-        // hub membership, languages and preferences — goes. Without this the erased
-        // pubkey stays a stable, richly described pseudonym (#2187). The guard above
-        // already proved no hub depends on this account as an admin, so emptying
-        // hub_roles cannot orphan one.
-        await tx
-          .update(users)
-          .set({
-            status: 'erased',
-            displayName: null,
-            phone: null,
-            active: false,
-            encryptedSecretKey: '',
-            availability: 'unavailable',
-            roles: [],
-            hubRoles: [],
-            spokenLanguages: [],
-            callPreference: null,
-            uiLanguage: null,
-            specializations: [],
-            supportedMessagingChannels: [],
-            teamId: null,
-            supervisorPubkey: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(users.pubkey, userId))
+        // The pubkey stays (it is the primary key other rows reference); everything that
+        // would let it be read as a person goes. The guard above already proved no hub
+        // depends on this account as an admin, so emptying hub_roles cannot orphan one.
+        await anonymiseUserRow(tx, userId)
       }
 
       await this.scrubSecurityEvents(tx, userId)
@@ -765,7 +743,11 @@ export class ErasureService {
         // scrub matches on, and the user's login and device events survive unattributed.
         // What else this DELETE's cascades reach is decided per foreign key in
         // USER_REFERENCE_DECISIONS (`whenRowDeleted`).
-        await tx.delete(users).where(eq(users.pubkey, userId))
+        //
+        // A user who has a sigchain is NOT deleted (#3278): the chain is append-only and
+        // hub-chain verification takes it as input, so the row stays as the shredded,
+        // pubkey-only identity an anonymising erasure leaves. Only a user with no chain goes.
+        await removeUserRow(tx, userId)
       }
 
       // Phase 3: Crypto-shredding

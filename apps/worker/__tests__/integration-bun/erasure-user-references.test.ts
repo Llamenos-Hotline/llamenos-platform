@@ -212,18 +212,22 @@ describe('erasure deletes what the cascades were trusted to delete', () => {
     expect(await db.select().from(sigchainLinks).where(eq(sigchainLinks.userPubkey, user))).toHaveLength(1)
   })
 
-  it('an administrator delete does to each kept row what its whenRowDeleted says', async () => {
+  it('an administrator delete keeps the sigchain too: its foreign key is restrict, and the row of a user with a chain stays (#3278)', async () => {
     const user = await makeUser('chain-delete')
     await db.insert(sigchainLinks).values({
       userPubkey: user, seqNo: 1, linkType: 'genesis', payload: { type: 'user_init', deviceId: 'd1' },
       signature: 'sig', hash: 'h1',
     })
     const sigchain = USER_REFERENCE_DECISIONS.find(d => d.table === sigchainLinks)
-    expect(sigchain?.decision === 'keep' && sigchain.whenRowDeleted).toBe('cascade')
+    expect(sigchain?.decision === 'keep' && sigchain.whenRowDeleted).toBe('restrict')
 
     await erasure.executeErasure(user, 'system', 'account deleted by an administrator', audit, 'delete')
 
-    expect(await db.select().from(sigchainLinks).where(eq(sigchainLinks.userPubkey, user))).toHaveLength(0)
+    expect(await db.select().from(sigchainLinks).where(eq(sigchainLinks.userPubkey, user))).toHaveLength(1)
+    // The row it hangs off stays, shredded to the pubkey.
+    const [row] = await db.select().from(users).where(eq(users.pubkey, user))
+    expect(row?.status).toBe('erased')
+    expect(row?.displayName).toBeNull()
   })
 })
 

@@ -1052,8 +1052,10 @@ describe('IdentityService — Reset', () => {
     'auth_nonces',
     'provision_rooms',
     'invite_codes',
-    'users',
     'device_key_claims',
+    // The chain is never cascaded away with its user (#3278), so the wipe must clear it before the users.
+    'sigchain_links',
+    'users',
   ]
 
   function clearedTables(txDelete: ReturnType<typeof vi.fn> | undefined): string[] {

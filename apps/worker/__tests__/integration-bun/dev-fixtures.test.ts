@@ -221,4 +221,51 @@ describe('seedSampleDataset', () => {
     expect(links[0].body.type).toBe('genesis')
     await services.hubs.purgeHub(SAMPLE_HUB.id, services.callRecordings)
   })
+
+  // #3278: the sample admin founds the hub, so it holds a sigchain, and removing a
+  // chain-holder keeps a shredded pubkey-only row. DELETE /test-seed-sample removes the
+  // cast; the next seed asks for the same per-process keys and was refused with 409
+  // "Hub founder is not an active user" — every @sample-dataset scenario after the first.
+  it('seeds again after DELETE /test-seed-sample, putting back the admin row kept for its chain', async () => {
+    const app = devApp()
+    const admin = sampleIdentities(ENV).find(a => a.roleIds.includes('role-super-admin'))
+    if (!admin) throw new Error('the sample cast has no super-admin')
+    const adminRow = async () => (await db.select().from(users).where(eq(users.pubkey, admin.pubkey)))[0]
+    const chain = () => db.select({ id: sigchainLinks.id, hash: sigchainLinks.hash })
+      .from(sigchainLinks).where(eq(sigchainLinks.userPubkey, admin.pubkey)).orderBy(sigchainLinks.seqNo)
+    const comparable = ({ createdAt: _c, updatedAt: _u, ...rest }: typeof users.$inferSelect) => rest
+
+    expect((await app.request('/test-seed-sample', { method: 'POST', headers, body: '{}' }, ENV)).status).toBe(200)
+    const seeded = await adminRow()
+    const chainBefore = await chain()
+    expect(chainBefore.length).toBeGreaterThan(0)
+
+    expect((await app.request('/test-seed-sample', { method: 'DELETE', headers }, ENV)).status).toBe(200)
+    const kept = await adminRow()
+    expect(kept?.status).toBe('erased')
+    expect(kept?.displayName).toBeNull()
+    expect(await chain()).toEqual(chainBefore)
+
+    const again = await app.request('/test-seed-sample', { method: 'POST', headers, body: '{}' }, ENV)
+    expect(again.status, await again.clone().text()).toBe(200)
+    const reseeded = await adminRow()
+    if (!seeded || !reseeded) throw new Error('sample admin row missing')
+    expect(comparable(reseeded)).toEqual(comparable(seeded))
+    expect(await chain()).toEqual(chainBefore)
+    expect((await chainMembers(SAMPLE_HUB.id)).has(admin.pubkey)).toBe(true)
+    await services.hubs.purgeHub(SAMPLE_HUB.id, services.callRecordings)
+    // Two full seeds of the fixed dataset and a teardown: ~3s alone, more beside the rest of the tier.
+  }, 30_000)
+
+  it('leaves a live sample account exactly as it is', async () => {
+    const accounts = sampleIdentities(ENV)
+    await services.identity.ensureSampleAccounts(accounts)
+    const volunteer = accounts.find(a => a.roleIds.includes('role-volunteer'))
+    if (!volunteer) throw new Error('the sample cast has no volunteer')
+    await db.update(users).set({ displayName: 'renamed by a test', availability: 'available' }).where(eq(users.pubkey, volunteer.pubkey))
+    await services.identity.ensureSampleAccounts(accounts)
+    const [row] = await db.select().from(users).where(eq(users.pubkey, volunteer.pubkey))
+    expect(row?.displayName).toBe('renamed by a test')
+    expect(row?.availability).toBe('available')
+  })
 })

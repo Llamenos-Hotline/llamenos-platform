@@ -161,8 +161,8 @@ const ALLOWED: Record<string, { kind: Kind; sites: number }> = {
   'apps/worker/services/hubs.ts': { kind: 'removal', sites: 1 },
   // Hub shred: drops the shredded hub from every remaining user.
   'apps/worker/services/hub-shred.ts': { kind: 'removal', sites: 1 },
-  // Erasure anonymises the user row: hub_roles becomes [].
-  'apps/worker/services/erasure.ts': { kind: 'removal', sites: 1 },
+  // Erasure anonymises the user row (anonymiseUserRow): hub_roles becomes [].
+  'apps/worker/services/erasure-user-references.ts': { kind: 'removal', sites: 1 },
 }
 
 /**

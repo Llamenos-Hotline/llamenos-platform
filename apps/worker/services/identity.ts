@@ -46,6 +46,7 @@ import type {
 } from '../types'
 import { ServiceError } from './service-error'
 import { cacheChainRolesOfRegistrant } from './hub-chain'
+import { removeUserRow } from './erasure-user-references'
 import { chainDeviceEncryptionKeys, claimDeviceKeys, DeviceKeyReusedError, DeviceNotInChainError } from '../lib/device-key-claims'
 import type { SampleIdentity } from '../lib/sample-identities'
 import { destructiveResetRefusal, type DevSurfacesEnv } from '../lib/dev-surfaces'
@@ -590,8 +591,21 @@ export class IdentityService {
   /**
    * Register the sample cast. The identities can only come from
    * `sampleIdentities(env)`, which refuses anywhere the dev surface is closed.
+   *
+   * A live account is left as it is. An account a removal left behind as a
+   * shredded, pubkey-only row is put back (#3278): the sample admin founds the
+   * sample hub, so it holds a sigchain, and removing a chain-holder keeps that row
+   * (`removeUserRow`) instead of deleting it. The dev teardown removes the cast and
+   * the next seed asks for the same per-process keys, so without this the admin
+   * stays an erased, inactive founder and every seed after the first is refused.
+   *
+   * Put back means every column becomes what this insert would have created
+   * (`excluded`, the cast's values and the column defaults), except `hub_roles`:
+   * the chain is its one writer (#3185), the shredded row already holds `[]`, and
+   * the seed's signed links derive it again. The chain itself is not touched.
    */
   async ensureSampleAccounts(identities: readonly SampleIdentity[]): Promise<void> {
+    const excluded = (column: { name: string }) => sql`excluded.${sql.identifier(column.name)}`
     for (const account of identities) {
       await this.db.insert(users).values({
         pubkey: account.pubkey,
@@ -606,7 +620,32 @@ export class IdentityService {
         profileCompleted: true,
         onBreak: false,
         callPreference: 'phone',
-      }).onConflictDoNothing()
+      }).onConflictDoUpdate({
+        target: users.pubkey,
+        set: {
+          roles: excluded(users.roles),
+          displayName: excluded(users.displayName),
+          phone: excluded(users.phone),
+          status: excluded(users.status),
+          availability: excluded(users.availability),
+          onBreak: excluded(users.onBreak),
+          callPreference: excluded(users.callPreference),
+          spokenLanguages: excluded(users.spokenLanguages),
+          uiLanguage: excluded(users.uiLanguage),
+          transcriptionEnabled: excluded(users.transcriptionEnabled),
+          profileCompleted: excluded(users.profileCompleted),
+          active: excluded(users.active),
+          encryptedSecretKey: '',
+          supportedMessagingChannels: excluded(users.supportedMessagingChannels),
+          messagingEnabled: excluded(users.messagingEnabled),
+          specializations: excluded(users.specializations),
+          maxCaseAssignments: excluded(users.maxCaseAssignments),
+          teamId: excluded(users.teamId),
+          supervisorPubkey: excluded(users.supervisorPubkey),
+          updatedAt: new Date(),
+        },
+        setWhere: eq(users.status, 'erased'),
+      })
     }
   }
 
@@ -866,13 +905,15 @@ export class IdentityService {
 
   /**
    * Delete (hard-remove) a volunteer. Cascading FKs clean up sessions, creds, devices.
+   * A user with a sigchain keeps a shredded, pubkey-only row: the chain is never
+   * deleted (`removeUserRow`, #3278).
    */
   async deleteUser(pubkey: string): Promise<void> {
     await this.db.transaction(async (tx) => {
       const [current] = await tx.select().from(users).where(eq(users.pubkey, pubkey)).for('update').limit(1)
       if (!current) return
       await assertHubsKeepEffectiveAuthority(tx, pubkey, adminStateOf(current), null, 'delete this user')
-      await tx.delete(users).where(eq(users.pubkey, pubkey))
+      await removeUserRow(tx, pubkey)
     })
   }
 

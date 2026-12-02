@@ -223,6 +223,10 @@ export function scanSource(file: string, source: string): Site[] {
     if (ts.isCallExpression(node)) {
       const callee = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : node.expression.getText()
       if (callee === 'lockHubAdminSets') add(node, 'lock')
+      // The helpers erasure-user-references.ts removes or shreds a users row through (#3278): the
+      // call is the write, so its caller must hold a guard — the helper bodies are pinned below.
+      if (callee === 'removeUserRow') add(node, 'user-delete')
+      if (callee === 'anonymiseUserRow') add(node, 'user-state-write')
       if (ts.isPropertyAccessExpression(node.expression) && ['update', 'insert', 'delete'].includes(callee) && node.arguments[0]) {
         const table = node.arguments[0].getText().replace(/^schema\./, '')
         if (table === 'hubChainLinks') add(node, 'chain-link-write')
@@ -283,6 +287,24 @@ const UNGUARDED: ReadonlyArray<{ file: string; fn: string; kind: SiteKind; why: 
     fn: 'purgeHub',
     kind: 'user-delete',
     why: 'deletes the users who belong only to the hub in the transaction that deletes the hub itself: no hub is left to strand',
+  },
+  {
+    file: 'apps/worker/services/erasure-user-references.ts',
+    fn: 'removeUserRow',
+    kind: 'user-delete',
+    why: 'the helper body: every call to it is itself a user-delete site, so each caller (executeErasure, deleteUser) must hold the guard, and purgeHub is pinned above',
+  },
+  {
+    file: 'apps/worker/services/erasure-user-references.ts',
+    fn: 'removeUserRow',
+    kind: 'user-state-write',
+    why: 'the helper body again: it shreds a chain-holder\'s row through anonymiseUserRow, and its own callers hold the guard as above',
+  },
+  {
+    file: 'apps/worker/services/erasure-user-references.ts',
+    fn: 'anonymiseUserRow',
+    kind: 'user-state-write',
+    why: 'the helper body: every call to it is itself a user-state-write site, so each caller must hold the guard',
   },
   {
     file: 'apps/worker/services/hub-chain.ts',
