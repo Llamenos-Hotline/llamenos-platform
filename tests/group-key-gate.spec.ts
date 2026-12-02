@@ -19,11 +19,17 @@
  * No step signs in again or reloads: each epoch is adopted on the hub-keys
  * doorbell (`KIND_HUB_KEYS`), mid-session (#2831).
  *
- * Not covered here, and why: a SECOND device of the remaining member. The
- * server authenticates only a user's genesis key (`IdentityService.
- * getUserInternal`), and no client links a device yet — device linking is
- * K-E (#2975, spec 2026-11-25 L1–L2). See group-key-lifecycle.feature for the
- * crate-level second-device scenario.
+ * The second test holds the property that admission is the chain's: a device
+ * key the hub chain never admitted is refused, and gets no grant, no header
+ * and no epoch — even on an app that holds its user's identity key, which the
+ * server authenticates as that user. Linking (K-E, #2975) admits a device
+ * THROUGH the chain, so this never flips. Planning ruling on #2961
+ * (comment 7332900441).
+ *
+ * Not covered here, and why: a remaining member's LINKED second device opening
+ * every epoch. No client links a device yet (K-E, #2975, spec 2026-11-25
+ * L1–L2); that positive case is a #2975 acceptance criterion, and runs at the
+ * crate and server tier in group-key-lifecycle.feature until then.
  */
 import { test, expect, type APIRequestContext, type Browser, type Page } from '@playwright/test'
 import { loginAsVolunteer } from './helpers'
@@ -38,7 +44,9 @@ import {
 import { setHubMemberBundlesViaChain } from './hub-chain-helpers'
 import { ensureHubGroupsViaApi, rotateDepartedGroupsViaApi, sealHubValueViaApi } from './v2-keyring-helpers'
 import { simulateIncomingMessage, uniqueCallerNumber } from './simulation-helpers'
-import { expectInitialisedIdentity, readIdentityFromPage } from './identity-helpers'
+import { expectInitialisedIdentity, getSigchainViaApi, readIdentityFromPage } from './identity-helpers'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import {
   HUB_VALUE_SCHEMA_VERSION,
   HUB_VALUE_TYPE,
@@ -46,6 +54,9 @@ import {
   messageDocRef,
   type CurrentEpochsResponse,
   type DocRef,
+  type GroupGrant,
+  type GroupGrantIndexResponse,
+  type GroupGrantsResponse,
   type SealedHeader,
   type SealedTierName,
   type ThreadGenerationsResponse,
@@ -86,6 +97,48 @@ async function openApp(browser: Browser, hubId: string, seedHex: string): Promis
   }).toBe(2)
   await expectInitialisedIdentity(page)
   return page
+}
+
+/**
+ * A device of `seedHex`'s user that the chain never admitted: the app signs in
+ * with the user's identity key — so the server authenticates it as that user —
+ * on a NEW device, whose X-Wing key is drawn fresh and named by no link of the
+ * user's chain. Its own identity check reports the mismatch and carries on
+ * (src/client/lib/auth.tsx: loud, not fatal), so its keyring is the app's own.
+ */
+async function openUnadmittedDevice(browser: Browser, hubId: string, seedHex: string): Promise<Page> {
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  await pinHubBeforeLoad(page, hubId)
+  await loginAsVolunteer(page, seedHex, { newDevice: true })
+  return page
+}
+
+/** A grant's recipient key id for an X-Wing key: SHA-256 of the key (packages/crypto grants::rkey_id). */
+function rkeyIdOf(kemPubkeyHex: string): string {
+  return bytesToHex(sha256(hexToBytes(kemPubkeyHex)))
+}
+
+/** The grants the server serves the app, fetched with the app's own signed token. */
+async function grantsServedToApp(page: Page, hubId: string): Promise<{ status: number; grants: GroupGrant[] }> {
+  return page.evaluate(async (hubId) => {
+    const platform = window.__TEST_PLATFORM
+    if (!platform) throw new Error('__TEST_PLATFORM not available')
+    const path = `/api/hubs/${hubId}/keys/grants`
+    const token = await platform.createAuthToken(Date.now(), 'GET', path)
+    const res = await fetch(path, { headers: { Authorization: `Bearer ${token}` } })
+    return { status: res.status, grants: res.ok ? ((await res.json()) as { grants: GroupGrant[] }).grants : [] }
+  }, hubId)
+}
+
+/** What the app's keyring makes of `grants`: what it adopted, and the grants it refused. */
+async function adoptInApp(page: Page, user: string, hubId: string, grants: GroupGrant[]) {
+  return page.evaluate(async ({ user, hubId, grants }) => {
+    const platform = window.__TEST_PLATFORM
+    if (!platform) throw new Error('__TEST_PLATFORM not available')
+    const { adopted, alerts } = await platform.v2Call(user, 'adoptGrants', { hub: hubId, grants })
+    return { adopted, alerts: alerts.map(a => a.code) }
+  }, { user, hubId, grants })
 }
 
 /** The `(group, epoch)` pairs the app's keyring holds in `hubId` right now. */
@@ -285,5 +338,85 @@ test.describe('Stage 2 gate on the desktop client (#2961)', () => {
 
     await aliceApp.context().close()
     await carolApp.context().close()
+  })
+
+  /*
+   * Admission is the chain's, and this test holds that. Device linking (K-E,
+   * #2975) admits a device THROUGH the chain, so nothing here flips when it
+   * lands: #2975 adds its linked-device positive case BESIDE this test. It must
+   * not replace, weaken or delete it.
+   */
+  test('a device key the hub chain never admitted is refused, and gets no grant, no header and no epoch', async ({ browser, request }) => {
+    await enableMessagingViaApi(request, ['sms'])
+    const hubId = await createOwnHubViaApi(request, 'gate-2961-admission')
+    const alice = await createUserViaApi(request, { hubId, roleIds: ['role-volunteer'] })
+
+    // Alice's device: its genesis admits the X-Wing key it drew.
+    const aliceApp = await openApp(browser, hubId, alice.seedHex)
+    const admitted = await readIdentityFromPage(aliceApp)
+
+    // The device the chain never admitted: Alice's identity key, its own X-Wing key.
+    const unadmittedApp = await openUnadmittedDevice(browser, hubId, alice.seedHex)
+    const unadmitted = await readIdentityFromPage(unadmittedApp)
+    expect(unadmitted.pubkey, 'the device holds the identity key the server authenticates as Alice').toBe(alice.pubkey)
+    expect(unadmitted.kemPubkeyHex).not.toBe(admitted.kemPubkeyHex)
+    const chain = JSON.stringify(await getSigchainViaApi(request, alice.pubkey, alice.seedHex))
+    expect(chain.includes(admitted.kemPubkeyHex), "Alice's chain names her device's X-Wing key").toBe(true)
+    expect(chain.includes(unadmitted.kemPubkeyHex), "no link of Alice's chain names the unadmitted key").toBe(false)
+    const admittedRkey = rkeyIdOf(admitted.kemPubkeyHex)
+    const unadmittedRkey = rkeyIdOf(unadmitted.kemPubkeyHex)
+
+    // The admin's device creates the groups and runs its pending-grant job,
+    // with the unadmitted device already signed in.
+    await ensureHubGroupsViaApi(request, hubId)
+    const members = await currentEpoch(request, hubId, MEMBERS_GROUP)
+    const responders = await currentEpoch(request, hubId, { kind: 'purpose', subject: 'perm:conversations:claim-sms' })
+    await expectAppHolds(aliceApp, alice.pubkey, hubId, members)
+    await expectAppHolds(aliceApp, alice.pubkey, hubId, responders)
+
+    // ── Refused: a grant naming the unadmitted key is not stored ──
+    const index = await apiGet<GroupGrantIndexResponse>(request, `/hubs/${hubId}/keys/grants/index`)
+    expect(index.status).toBe(200)
+    expect(index.data.existing.some(g => g.rkeyId === admittedRkey), "the job granted Alice's admitted device").toBe(true)
+    expect(index.data.existing.some(g => g.rkeyId === unadmittedRkey), 'the job granted the unadmitted key nothing').toBe(false)
+
+    // A granter that addresses it anyway — one of Alice's genuine grants,
+    // re-addressed to the unadmitted key — is refused by check 1 (the
+    // recipient is no active device of its owner per her chain), by name.
+    const aliceGrants = await apiGet<GroupGrantsResponse>(request, `/hubs/${hubId}/keys/grants`, alice.seedHex)
+    expect(aliceGrants.status).toBe(200)
+    const genuine = aliceGrants.data.grants.find(g => g.rkeyId === admittedRkey && g.group === members.group && g.epoch === members.epoch)
+    if (!genuine) throw new Error(`no grant of members epoch ${members.epoch} to Alice's device`)
+    const readdressed = await apiPost<{ code?: string }>(request, `/hubs/${hubId}/keys/grants`, { grants: [{ ...genuine, rkeyId: unadmittedRkey }] })
+    expect({ status: readdressed.status, code: readdressed.data.code }, 'the server refuses a grant to a key the chain never admitted')
+      .toEqual({ status: 400, code: 'grant_rkey_inactive' })
+
+    // ── No grant: the server serves the device, authenticated as Alice, none addressed to it ──
+    const sender = uniqueCallerNumber()
+    const sealedDocs = await writeHubVocabulary(request, hubId, 'admission')
+    const m = await receiveMessage(request, hubId, sender, `to the admitted devices ${Date.now()}`)
+    sealedDocs.push(m.sealed)
+    await unadmittedApp.evaluate(() => (window as unknown as { __TEST_KEYRING_SETTLED: () => Promise<void> }).__TEST_KEYRING_SETTLED())
+    const served = await grantsServedToApp(unadmittedApp, hubId)
+    expect(served.status, 'the server authenticates the device as Alice').toBe(200)
+    expect(served.grants.length, "it is served Alice's grants").toBeGreaterThan(0)
+    expect(served.grants.filter(g => g.rkeyId === unadmittedRkey), 'none addresses the unadmitted key').toEqual([])
+
+    // ── No epoch: its own keyring, as its own code kept it, holds nothing, and adopts nothing of what it is served ──
+    expect(await heldInApp(unadmittedApp, alice.pubkey, hubId), 'the unadmitted device holds no epoch').toEqual([])
+    expect(await adoptInApp(unadmittedApp, alice.pubkey, hubId, served.grants)).toEqual({ adopted: [], alerts: [] })
+    expect(await heldInApp(unadmittedApp, alice.pubkey, hubId)).toEqual([])
+
+    // ── No header: Alice's device opens every tier; the unadmitted one holds a secret for none of its headers ──
+    const generations = await threadGenerations(request, hubId, m.conversationId)
+    for (const sealed of sealedDocs) {
+      expect(await openInApp(aliceApp, alice.pubkey, hubId, sealed, generations), `Alice's device opens ${sealed.label}`).toEqual({ ok: true, plaintext: sealed.plaintext })
+      const result = await openInApp(unadmittedApp, alice.pubkey, hubId, sealed, generations)
+      expect(result.ok, `the unadmitted device cannot open ${sealed.label}`).toBe(false)
+      if (!result.ok) expect(result.error, `${sealed.label}: no header the unadmitted device holds a secret for`).toContain('no_held_epoch')
+    }
+
+    await aliceApp.context().close()
+    await unadmittedApp.context().close()
   })
 })
