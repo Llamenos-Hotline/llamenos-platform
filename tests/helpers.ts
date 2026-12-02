@@ -417,8 +417,12 @@ const volunteerDevices = new Map<string, EncryptedDeviceKeys>()
  * persists it to the secure store, then enters the PIN to unlock.
  *
  * Accepts a raw Ed25519 signing seed hex string (as returned by createUserViaApi).
+ *
+ * `newDevice` imports the seed onto a NEW device instead — one that holds the
+ * user's identity key but its own freshly drawn X-Wing key, which no link of
+ * the user's chain names — and does not record it as the volunteer's device.
  */
-export async function loginAsVolunteer(page: Page, seedHex: string) {
+export async function loginAsVolunteer(page: Page, seedHex: string, opts: { newDevice?: boolean } = {}) {
   const secretHex = seedHex
 
   await page.goto('/login')
@@ -446,8 +450,8 @@ export async function loginAsVolunteer(page: Page, seedHex: string) {
     await platform.persistAndUnlockDeviceKeys(encrypted, pin)
     await platform.lockCrypto()
     return encrypted
-  }, { secretHex, pin: TEST_PIN, installed: volunteerDevices.get(secretHex) ?? null })
-  volunteerDevices.set(secretHex, device)
+  }, { secretHex, pin: TEST_PIN, installed: opts.newDevice ? null : volunteerDevices.get(secretHex) ?? null })
+  if (!opts.newDevice) volunteerDevices.set(secretHex, device)
 
   // Reload to trigger PIN screen
   await page.reload()
