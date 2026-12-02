@@ -86,7 +86,15 @@ export interface IssueClaims {
 }
 
 const CLOSING = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b/gi
-const PART_OF = /\bpart\s+of\s+#(\d+)\b/gi
+// A CLAIM, not a mention: `Part of #N` opens its line (after list/quote/bold
+// markers), the way the dispatch contract tells a worker to write it. Mid-sentence
+// ("the stage 2 PR (#3247, part of #2961)") describes some OTHER PR's relation to
+// an issue and says nothing about what THIS PR finishes. Unanchored, it made #3289
+// — `Closes #3269`, one `.gitleaks.toml` edit — refuse for declaring no remainder
+// of #2961, which it never claimed to be part of (#3295). Refusing to read a
+// mention as a claim cannot let a partial close through: `Part of` closes nothing
+// on GitHub, so a PR whose claim is missed simply claims nothing.
+const PART_OF = /^[\s>*_-]*part\s+of\s+#(\d+)\b/gim
 const REMAINDER_LINE = /^[\s>*_-]*(?:remainder|remaining|what\s+remains)\b[^\n]*$/gim
 
 export function claimsOf(prBody: string): IssueClaims {
@@ -132,8 +140,16 @@ const MUST_NOT_BEFORE = new RegExp(
  *  introduces (and a bare list chained to it), so `mirror the pattern in A
  *  when fixing B` still counts B. Narrow on purpose: every cue added here is a
  *  way for a real target to be discounted. */
-const REFERENCE_BEFORE =
-  /(?:found\s+(?:at|in)|mirror(?:s|ed|ing)?|pattern\s+in|for\s+(?:context|reference)|as\s+context|reference\s+implementation|e_g_|for\s+example)/i
+const REFERENCE_BEFORE = new RegExp(
+  String.raw`(?:found\s+(?:at|in)|mirror(?:s|ed|ing)?|pattern\s+in|for\s+(?:context|reference)|as\s+context|reference\s+implementation|e_g_|for\s+example` +
+  // "The only consumers outside the fixtures directory are A, B and C" DESCRIBES
+  // who reads a file; it is not an instruction to change them (#3295: that
+  // sentence in #3269 made a gitleaks allowlist "span" the worker tree). Needs
+  // "outside/other than/besides/of … are/is" so "update the consumers: A" and
+  // "the consumers to change are A" stay targets.
+  String.raw`|\bconsumers?\s+(?:outside|other\s+than|besides|of)\b[^\u0000]{0,80}?\b(?:are|is)\b)`,
+  'i',
+)
 
 /** What may stand between two citations for the second to share the first's
  *  standing: list punctuation and conjunctions only (`A, B and C`). */

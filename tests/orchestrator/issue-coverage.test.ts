@@ -280,6 +280,55 @@ describe('judgeCoverage — the three mutation cases (#3219)', () => {
   })
 })
 
+// #3295: #3289 (`Closes #3269`, one .gitleaks.toml edit) failed fleet/verify
+// with both of these refusals while fleet/review and prearm.sh were green. The
+// trace's `review=not-run` is printed on every run (the job has no review
+// stage), which sent the investigation to the review lookup instead of the two
+// reason lines beneath it. Both inputs below are the real texts.
+describe('the #3289 / #3269 false refusals (#3295)', () => {
+  const FIXTURES = 'packages/crypto/tests/fixtures/v2/index-key.json'
+  const VECTORS = 'apps/worker/__tests__/integration-bun/v2-vectors.test.ts'
+  const tree = indexTree([FIXTURES, VECTORS, '.gitleaks.toml'])
+  const issue3269 = [
+    `- \`${FIXTURES}\` → \`"indexKey"\`. This is the hub's seeded index key.`,
+    '',
+    '2. **What they protect:** only the fixture hub `HUB`. The generator module is `#[cfg(test)]` in `packages/crypto/src/lib.rs`.',
+    `The only consumers outside the fixtures directory are the crate's own replay, \`${VECTORS}\` and the wire spec.`,
+  ].join('\n')
+  const prBody = [
+    'Allowlists the two seeded v2 vectors stage 2 (#3247, part of #2961) adds, so the required `gitleaks` check can pass there.',
+    '',
+    'Closes #3269',
+  ].join('\n')
+
+  it('a consumer the issue merely describes is not a target tree', () => {
+    expect(requiredTrees(issue3269, tree)).toEqual(['packages'])
+  })
+
+  it('a mid-sentence "part of #N" is a description, not a claim', () => {
+    expect(claimsOf(prBody)).toEqual({ closes: [3269], partOf: [] })
+  })
+
+  it('the PR is judged clean: no coverage refusal, no remainder demanded', () => {
+    const v = judgeCoverage({ prBody, changedFiles: ['.gitleaks.toml'], tree, issues: issues({ 3269: open(issue3269) }) })
+    expect(v).toMatchObject({ ok: true, reasons: [] })
+  })
+
+  it('a line-leading Part of (bulleted, quoted or bold) is still a claim and still needs its remainder', () => {
+    for (const line of ['Part of #7', '- Part of #7', '> Part of #7', '**Part of #7**', '  part of #7']) {
+      expect(claimsOf(line).partOf).toEqual([{ issue: 7, remainder: [] }])
+    }
+    expect(judgeCoverage({ prBody: '- Part of #7', changedFiles: ['apps/ios/Sources/App/ClipboardGuard.swift'], tree: TREE, issues: issues({}) }).ok).toBe(false)
+  })
+
+  it('the consumer cue is narrow: an instruction to change consumers still counts them', () => {
+    const WKR = 'apps/worker/routes/hubs.ts'
+    expect(targetCitations(`Update the consumers: \`${WKR}\``, TREE)).toEqual([WKR])
+    expect(targetCitations(`The consumers that must change are \`${WKR}\``, TREE)).toEqual([WKR])
+    expect(targetCitations(`The only consumers outside the crate are \`${WKR}\` and the wire spec.`, TREE)).toEqual([])
+  })
+})
+
 describe('touchedTrees', () => {
   it('ignores files in no platform tree', () => {
     expect(touchedTrees(['orchestrator/src/x.ts', 'apps/ios/a.swift', 'src/client/b.ts'])).toEqual(['ios', 'desktop'])

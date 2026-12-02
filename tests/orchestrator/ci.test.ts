@@ -169,6 +169,21 @@ describe('fleet/verify in CI', () => {
       expect(verify).toHaveBeenCalledTimes(1) // phase 1 only; phase 2 executes the head's code
     })
 
+    // #3295: #3289 failed here on a coverage refusal while fleet/review and
+    // prearm.sh were green, and the investigation read `review=not-run` as a
+    // review lookup that rejected a valid verdict. This job has NO review
+    // stage: the token is the same on a pass and on a refusal, and the refusal's
+    // cause is the `- ` line beneath it. Pinned so the next reader sees both.
+    it('review=not-run is structural: identical on pass and on refusal, and the cause is the line beneath', async () => {
+      const refused = await runVerifyCi(deps({ coverage: async () => refusing }))
+      const passed = await runVerifyCi(deps())
+      expect(refused.summary.split('\n')[0]).toContain('review=not-run')
+      expect(passed.summary.split('\n')[0]).toContain('review=not-run')
+      expect(refused.ok).toBe(false)
+      expect(passed.ok).toBe(true)
+      expect(refused.summary.split('\n').slice(1).join('\n')).toContain('- this PR says "Closes #7"')
+    })
+
     it('hands coverage the changed files the gate computed', async () => {
       const coverage = vi.fn(async () => undefined)
       await runVerifyCi(deps({ coverage }))
