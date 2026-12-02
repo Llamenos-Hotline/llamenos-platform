@@ -798,6 +798,10 @@ fn vectors_are_generated_by_this_crate() {
         &crate::hub_chain_vectors::generate_recovery(),
     );
     check_or_write(
+        crate::hub_chain_vectors::INVITE_PATH,
+        &crate::hub_chain_vectors::generate_hub_invite(),
+    );
+    check_or_write(
         crate::v2_vectors::SEALED_DOCUMENT_PATH,
         &crate::v2_vectors::generate_sealed_document(),
     );

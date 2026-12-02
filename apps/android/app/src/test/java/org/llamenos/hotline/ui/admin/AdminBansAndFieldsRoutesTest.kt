@@ -26,7 +26,10 @@ import org.llamenos.hotline.MountedRoutes.Companion.json
 import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
 import org.llamenos.hotline.model.id
-import org.llamenos.hotline.hub.InviteAnchorSource
+import org.llamenos.hotline.hub.InviteSigner
+import org.llamenos.hotline.hub.SignedInviteFields
+import org.llamenos.protocol.ChainHead
+import org.llamenos.protocol.InviterSignature
 import org.llamenos.protocol.InviteAnchor
 
 /**
@@ -220,4 +223,10 @@ class AdminBansAndFieldsRoutesTest {
 }
 
 /** The invite anchor the view model asks for (#3133): the crate is not loaded on the JVM. */
-private val TEST_INVITE_ANCHORS = InviteAnchorSource { hubId, _ -> InviteAnchor(hash = "c".repeat(64), hub = hubId, seq = 1) }
+private val TEST_INVITE_ANCHORS = InviteSigner { hubId, _ ->
+    SignedInviteFields(
+        anchor = InviteAnchor(hash = "c".repeat(64), hub = hubId, seq = 1),
+        code = "00000000-0000-4000-8000-000000000001",
+        signature = InviterSignature(inviterDevice = "d".repeat(64), inviterUserHead = ChainHead(hash = "e".repeat(64), seq = 1), sig = "f".repeat(128)),
+    )
+}

@@ -8,11 +8,35 @@ import {
   retentionFloorsResponseSchema,
   updateRetentionBodySchema,
   updateRetentionFloorsBodySchema,
+  orphanReportQuerySchema,
+  orphanReportResponseSchema,
+  confirmOrphanDeleteBodySchema,
+  confirmOrphanDeleteResponseSchema,
+  type RetentionPlatformFloor,
 } from '@protocol/schemas/retention'
+import { RETENTION_CATEGORIES } from '@protocol/schemas/retention'
 import { authErrors } from '../openapi/helpers'
 import { audit } from '../services/audit'
+import type { RetentionService } from '../services/retention'
 
 const retention = new Hono<AppEnv>()
+
+/** Every category's effective limits, so a category with no operator row still shows the value that applies. */
+async function limitsResponse(service: RetentionService): Promise<RetentionPlatformFloor[]> {
+  const [limits, rows] = await Promise.all([service.getLimits(), service.getFloors()])
+  const byCategory = new Map(rows.map((r) => [r.category, r]))
+  return RETENTION_CATEGORIES.map((category) => {
+    const row = byCategory.get(category)
+    return {
+      category,
+      minRetentionDays: limits[category].floorDays,
+      defaultRetentionDays: limits[category].defaultDays,
+      maxRetentionDays: limits[category].maxDays,
+      updatedAt: row?.updatedAt?.toISOString() ?? '',
+      updatedBy: row?.updatedBy ?? 'platform-default',
+    }
+  })
+}
 
 retention.get(
   '/',
@@ -123,15 +147,7 @@ retention.get(
   requirePermission('system:manage-instance'),
   async (c) => {
     const services = c.get('services')
-    const floors = await services.retention.getFloors()
-    return c.json({
-      floors: floors.map((f) => ({
-        category: f.category,
-        minRetentionDays: f.minRetentionDays,
-        updatedAt: f.updatedAt?.toISOString() ?? '',
-        updatedBy: f.updatedBy,
-      })),
-    })
+    return c.json({ floors: await limitsResponse(services.retention) })
   },
 )
 
@@ -159,21 +175,82 @@ retention.patch(
     const pubkey = c.get('pubkey')
     const body = c.req.valid('json')
 
-    await services.retention.upsertFloors(body.floors, pubkey)
+    const clamped = await services.retention.upsertLimits(body.floors, pubkey)
 
     await audit(services.audit, 'retentionFloorsUpdated', pubkey, {
       floors: body.floors,
+      hubsClamped: clamped.length,
     }, undefined, c.get('hubId') ?? null)
 
-    const floors = await services.retention.getFloors()
+    // A hub whose window the platform just moved is told in ITS audit log, where
+    // its admins read it: the category, and the old and new window.
+    for (const change of clamped) {
+      await audit(services.audit, 'retentionSettingsClamped', pubkey, {
+        category: change.category,
+        from: change.from,
+        to: change.to,
+      }, undefined, change.hubId)
+    }
+
+    return c.json({ floors: await limitsResponse(services.retention) })
+  },
+)
+
+// --- Orphans (R8): report first, delete only after the operator confirms ---
+
+retention.get(
+  '/orphans',
+  describeRoute({
+    tags: ['Retention'],
+    summary: 'Report stored file blobs that no record references (counts and bytes only)',
+    responses: {
+      200: {
+        description: 'One page of the orphan report',
+        content: { 'application/json': { schema: resolver(orphanReportResponseSchema) } },
+      },
+      ...authErrors,
+    },
+  }),
+  requirePermission('system:manage-instance'),
+  validator('query', orphanReportQuerySchema),
+  async (c) => {
+    const { cursor, limit } = c.req.valid('query')
+    const scan = await c.get('services').deletion.scanOrphans({ cursor, limit })
     return c.json({
-      floors: floors.map((f) => ({
-        category: f.category,
-        minRetentionDays: f.minRetentionDays,
-        updatedAt: f.updatedAt?.toISOString() ?? '',
-        updatedBy: f.updatedBy,
-      })),
+      orphanCount: scan.orphans.length,
+      orphanBytes: scan.orphanBytes,
+      deletableCount: scan.deletable.length,
+      scanned: scan.scanned,
+      ...(scan.nextCursor ? { nextCursor: scan.nextCursor } : {}),
     })
+  },
+)
+
+retention.post(
+  '/orphans/delete',
+  describeRoute({
+    tags: ['Retention'],
+    summary: 'Delete the orphan blobs older than 7 days on the page the operator confirmed',
+    responses: {
+      200: {
+        description: 'Orphans deleted',
+        content: { 'application/json': { schema: resolver(confirmOrphanDeleteResponseSchema) } },
+      },
+      ...authErrors,
+    },
+  }),
+  requirePermission('system:manage-instance'),
+  validator('json', confirmOrphanDeleteBodySchema),
+  async (c) => {
+    const services = c.get('services')
+    const body = c.req.valid('json')
+    const result = await services.deletion.deleteOrphans({
+      cursor: body.cursor,
+      limit: body.limit,
+      expectedDeletable: body.expectedDeletableCount,
+    })
+    await audit(services.audit, 'orphanBlobsDeleted', c.get('pubkey'), { deleted: result.deleted }, undefined, null)
+    return c.json({ deleted: result.deleted, ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}) })
   },
 )
 

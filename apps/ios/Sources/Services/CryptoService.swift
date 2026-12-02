@@ -35,6 +35,10 @@ private func ffiMobileRecoveryApprovalSign(approvalJson: String) throws -> Strin
     try mobileRecoveryApprovalSign(approvalJson: approvalJson)
 }
 
+private func ffiMobileHubInviteSign(intentJson: String) throws -> String {
+    try mobileHubInviteSign(intentJson: intentJson)
+}
+
 private func ffiMobileCreateBackup(pin: String, recoveryKey: String) throws -> String {
     try mobileCreateBackup(pin: pin, recoveryKey: recoveryKey)
 }
@@ -518,6 +522,14 @@ final class CryptoService: @unchecked Sendable {
     func signHubIntent(requestJson: String) throws -> String {
         guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
         return try ffiMobileHubChainSign(requestJson: requestJson)
+    }
+
+    /// Sign an invite record (JSON `hub_chain::HubInviteIntent`) with this device's
+    /// key, held in Rust (#3142). The crate hashes the code and builds every signed
+    /// field; the answer is the record the server stores with the invite.
+    func signHubInvite(intentJson: String) throws -> String {
+        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
+        return try ffiMobileHubInviteSign(intentJson: intentJson)
     }
 
     /// Sign a recovery approval (JSON) with this holder device's key (D14).

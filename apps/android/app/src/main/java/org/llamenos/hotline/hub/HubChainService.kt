@@ -36,6 +36,8 @@ import org.llamenos.protocol.HubChainState
 import org.llamenos.protocol.HubChainVerified
 import org.llamenos.protocol.InviteAnchor
 import org.llamenos.protocol.HubFoundingResponse
+import org.llamenos.protocol.InviterSignature
+import org.llamenos.protocol.SignedHubInvite
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -58,11 +60,18 @@ import javax.inject.Singleton
  * Nothing here canonicalises, hashes or checks a link — every such step is the crate's.
  */
 /**
- * The anchor an invite into a hub carries (#3133, wire spec §5.7). The narrow
- * seam the invite screen needs, so it is testable without the native crate.
+ * What creating an invite takes beyond its name, phone and roles (#3133, #3142):
+ * the anchor, the code this device chose (its hash is what is signed) and the
+ * inviter's signature over the record.
  */
-fun interface InviteAnchorSource {
-    suspend fun inviteAnchor(hubId: String, bundleIds: List<String>): InviteAnchor
+class SignedInviteFields(val anchor: InviteAnchor, val code: String, val signature: InviterSignature)
+
+/**
+ * Signs an invite (#3133, wire spec §5.7; #3142). The narrow seam the invite
+ * screen needs, so it is testable without the native crate.
+ */
+fun interface InviteSigner {
+    suspend fun signInvite(hubId: String, bundleIds: List<String>): SignedInviteFields
 }
 
 @Singleton
@@ -72,7 +81,7 @@ class HubChainService @Inject constructor(
     private val keyValueStore: KeyValueStore,
     /** The format-2 keyring, which follows every verification of every member hub (#2961). */
     val groupKeys: GroupKeysService,
-) : InviteAnchorSource {
+) : InviteSigner {
     sealed interface Status {
         data class Verified(
             val seq: Int,
@@ -432,10 +441,73 @@ class HubChainService @Inject constructor(
     }
 
     /** The anchor an invite into [hubId] carries (§5.7): this device's verified head after defining its bundles. */
-    override suspend fun inviteAnchor(hubId: String, bundleIds: List<String>): InviteAnchor {
+    private suspend fun inviteAnchor(hubId: String, bundleIds: List<String>): InviteAnchor {
         val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
         val verified = appendIntents(hubId) { v -> missingBundlePolicies(hubId, signer, v.state, bundleIds) }
         return InviteAnchor(hash = verified.head.hash, hub = hubId, seq = verified.head.seq)
+    }
+
+    /**
+     * Define [bundleIds] in the chain, take this device's verified head as the
+     * invite's anchor, and sign the invite record with this device (#3142). The
+     * crate builds the record from the intent and hashes the code; nothing is
+     * assembled here.
+     */
+    override suspend fun signInvite(hubId: String, bundleIds: List<String>): SignedInviteFields {
+        val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
+        val anchor = inviteAnchor(hubId, bundleIds)
+        val code = java.util.UUID.randomUUID().toString().lowercase()
+        val head = ownHead(signer)
+        val intent = buildJsonObject {
+            put("hub", hubId)
+            put("code", code)
+            put("bundles", buildJsonArray { bundleIds.forEach { add(JsonPrimitive(it)) } })
+            put("anchor", buildJsonObject { put("seq", anchor.seq); put("hash", anchor.hash) })
+            put("inviter", signer)
+            put("inviterUserHead", buildJsonObject { put("seq", head.seq); put("hash", head.hash) })
+        }
+        val signed = json.decodeFromString<SignedHubInvite>(cryptoService.signHubInvite(intent.toString()))
+        return SignedInviteFields(
+            anchor = anchor,
+            code = code,
+            signature = InviterSignature(inviterDevice = signed.inviterDevice, inviterUserHead = signed.inviterUserHead, sig = signed.sig),
+        )
+    }
+
+    /** A verified invite record (`hub_chain::HubInviteVerified`): what the crate says it holds. */
+    @Serializable
+    data class InviteVerified(val hub: String, val inviter: String, val inviteCodeHash: String, val bundles: List<String>)
+
+    /**
+     * Verify inviter-signed invite records against [hubId]'s chain in the crate:
+     * each record's signature, the inviter's authority at its anchor and now, and
+     * this device's own trusted anchor. A record the crate refused is `null` at
+     * its position. THROWS when the chain or a user chain could not be fetched:
+     * that is "could not check", never a verdict on the record.
+     */
+    suspend fun verifyInviteRecords(hubId: String, invites: List<SignedHubInvite>): List<InviteVerified?> {
+        if (invites.isEmpty()) return emptyList()
+        val links = fetchLinks(hubId)
+        val anchor = anchor(hubId)
+        val chains = userChains(links).toMutableList()
+        // An inviter need not have signed any hub link, so the chain's own signers
+        // do not cover them: fetch each remaining inviter's user chain.
+        val have = chains.mapNotNull { it.jsonArray.firstOrNull()?.jsonObject?.get("signerPubkey")?.jsonPrimitive?.content }.toSet()
+        for (inviter in invites.map { it.inviter }.toSortedSet() - have) {
+            val served = apiService.request<JsonObject>("GET", "/api/users/$inviter/sigchain")["links"]?.jsonArray
+            if (served != null && served.isNotEmpty()) chains.add(served)
+        }
+        return invites.map { invite ->
+            val request = buildJsonObject {
+                put("op", "verifyInvite")
+                put("invite", json.encodeToJsonElement(SignedHubInvite.serializer(), invite))
+                put("links", JsonArray(links))
+                put("userChains", JsonArray(chains))
+                if (anchor != null) put("anchor", buildJsonObject { put("seq", anchor.seq); put("hash", anchor.hash) })
+            }
+            // The crate's only failure here is its verdict on the record.
+            runCatching { json.decodeFromString<InviteVerified>(crate(request)) }.getOrNull()
+        }
     }
 
     /**

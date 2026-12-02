@@ -4838,6 +4838,19 @@
     "pending": {
       "title": "正在等待管理员确认您的访问权限",
       "body": "您已加入 {{hub}}。管理员的设备将确认您的访问权限；在此之前，您无法在此中心查看或执行任何操作。"
+    },
+    "pendingMembers": {
+      "title": "待处理成员",
+      "description": "这些人已使用邀请。您的设备会自动确认其邀请人已签署的权限；超出此范围的内容会在这里等待您处理。",
+      "needsApproval": "需要您批准：这些角色超出了自动确认的范围",
+      "unverified": "没有有效的邀请人签名，因此无法确认",
+      "roles": "角色：{{roles}}",
+      "invitedBy": "邀请人：{{inviter}}",
+      "approve": "批准",
+      "reject": "拒绝",
+      "approved": "已批准",
+      "rejected": "已拒绝",
+      "failed": "无法完成此操作。请重试。"
     }
   },
   "_same_as_en": [

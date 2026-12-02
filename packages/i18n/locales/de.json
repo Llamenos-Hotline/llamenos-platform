@@ -4838,6 +4838,19 @@
     "pending": {
       "title": "Warten auf die Bestätigung Ihres Zugangs durch einen Admin",
       "body": "Sie sind {{hub}} beigetreten. Das Gerät eines Admins bestätigt Ihren Zugang; bis dahin können Sie in diesem Hub nichts sehen oder tun."
+    },
+    "pendingMembers": {
+      "title": "Ausstehende Mitglieder",
+      "description": "Diese Personen haben eine Einladung eingelöst. Ihr Gerät bestätigt automatisch, was ihre einladende Person unterschrieben hat; alles darüber hinaus wartet hier auf Sie.",
+      "needsApproval": "Braucht Ihre Freigabe: Die Rollen gehen über das hinaus, was automatisch bestätigt wird",
+      "unverified": "Keine gültige Unterschrift der einladenden Person, daher können sie nicht bestätigt werden",
+      "roles": "Rollen: {{roles}}",
+      "invitedBy": "Eingeladen von {{inviter}}",
+      "approve": "Freigeben",
+      "reject": "Ablehnen",
+      "approved": "Freigegeben",
+      "rejected": "Abgelehnt",
+      "failed": "Das konnte nicht abgeschlossen werden. Versuchen Sie es erneut."
     }
   },
   "_same_as_en": [

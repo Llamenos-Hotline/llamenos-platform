@@ -184,6 +184,8 @@ const REFERENCED_BY_NAME = new Set([
   'InviteAnchor',
   'PendingHub',
   'HubPendingMember',
+  'SignedHubInvite',
+  'InviterSignature',
   'ChainHead',
   // #2999 — `serverEventKeys` items would otherwise be named `ServerEventKey`,
   // which is the crate's UniFFI record of the same shape: a Swift-module collision.

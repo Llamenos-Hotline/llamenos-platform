@@ -11,7 +11,7 @@
  * reordering and whitespace normalisation do not change any hash.
  */
 import { sql } from 'drizzle-orm'
-import { check, integer, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core'
+import { check, foreignKey, integer, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
 import { hubs } from './settings'
 import { users } from './users'
@@ -67,3 +67,31 @@ export const hubPendingMembers = pgTable(
   (table) => [primaryKey({ columns: [table.hubId, table.pubkey] })],
 )
 
+
+/**
+ * The inviter-signed records behind a pending member (#3142, wire spec §5.7):
+ * one per invite they redeemed into the hub. An admin device verifies each
+ * against the chain and signs a member in only for the bundles a valid record
+ * names, so a server can neither fabricate a pending member nor widen one's
+ * bundles. The server's `hub_pending_members.bundles` is its own union of
+ * these and advisory.
+ */
+export const hubPendingInvites = pgTable(
+  'hub_pending_invites',
+  {
+    hubId: text('hub_id').notNull(),
+    pubkey: text('pubkey').notNull(),
+    /** `SignedHubInvite.inviteCodeHash`: names the invite without disclosing its bearer code. */
+    inviteCodeHash: text('invite_code_hash').notNull(),
+    /** The record as the inviter's device signed it (`signedHubInviteSchema`). */
+    record: jsonb('record').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.hubId, table.inviteCodeHash] }),
+    foreignKey({
+      columns: [table.hubId, table.pubkey],
+      foreignColumns: [hubPendingMembers.hubId, hubPendingMembers.pubkey],
+    }).onDelete('cascade'),
+  ],
+)

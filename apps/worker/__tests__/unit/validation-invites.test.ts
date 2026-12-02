@@ -103,7 +103,18 @@ describe('invites route validation', () => {
       phone: '+12125551234',
       roleIds: ['role-volunteer'],
       anchor: ANCHOR,
+      code: VALID_UUID,
+      inviterSignature: { inviterDevice: 'd'.repeat(64), inviterUserHead: { seq: 1, hash: 'e'.repeat(64) }, sig: 'f'.repeat(128) },
     }
+
+    it('rejects an invite the inviter\'s device did not sign, or whose code was not chosen by it (#3142)', () => {
+      const { inviterSignature: _sig, ...unsigned } = VALID_INVITE
+      expect(createInviteBodySchema.safeParse(unsigned).success).toBe(false)
+      const { code: _code, ...codeless } = VALID_INVITE
+      expect(createInviteBodySchema.safeParse(codeless).success).toBe(false)
+      expect(createInviteBodySchema.safeParse({ ...VALID_INVITE, code: 'not-a-uuid' }).success).toBe(false)
+      expect(createInviteBodySchema.safeParse({ ...VALID_INVITE, inviterSignature: { ...VALID_INVITE.inviterSignature, sig: 'abc' } }).success).toBe(false)
+    })
 
     it('rejects an invite without the inviter\'s hub-chain anchor (#3133)', () => {
       const { anchor: _anchor, ...withoutAnchor } = VALID_INVITE
@@ -130,16 +141,13 @@ describe('invites route validation', () => {
       expect(result.success).toBe(false)
     })
 
-    it('accepts an empty roleIds array, meaning "let the hub template decide"', () => {
-      // The role an invite grants is no longer required of the client: an
-      // empty list defers to the hub template's defaultMemberRole, and a
-      // template naming none grants none (#1446).
+    it('accepts an empty roleIds array (the route refuses it: the roles are what the inviter signed, #3142)', () => {
       const result = createInviteBodySchema.safeParse({ ...VALID_INVITE, roleIds: [] })
       expect(result.success).toBe(true)
     })
 
     it('defaults missing roleIds to an empty array rather than rejecting', () => {
-      const result = createInviteBodySchema.safeParse({ name: 'Test', phone: '+1234', anchor: ANCHOR })
+      const result = createInviteBodySchema.safeParse({ ...VALID_INVITE, roleIds: undefined })
       expect(result.success).toBe(true)
       expect(result.success && result.data.roleIds).toEqual([])
     })

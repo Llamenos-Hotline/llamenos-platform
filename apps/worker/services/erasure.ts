@@ -14,17 +14,13 @@ import {
   auditUserKeys,
   users,
   auditLog,
-  webauthnCredentials,
   provisionRooms,
-  pukEnvelopes,
-  sessions,
-  devices,
   groupGrants,
   hubs,
   retentionPlatformFloors,
   securityEvents,
-  userSignalContacts,
 } from '../db/schema'
+import { deleteErasedUserRows, scrubErasedUserFromOtherRows } from './erasure-user-references'
 import { HubNotFoundError, ServiceError } from './service-error'
 import { adminStateOf, assertHubsKeepEffectiveAuthority, listAdminPubkeys, type HubRoleAssignment } from '../lib/hub-admin'
 import { createLogger } from '../lib/logger'
@@ -137,7 +133,7 @@ export interface BlobMirrorDeleter {
 }
 
 /** Advisory-lock key text guarding one user's audit key (creation, appends, shred). */
-function auditKeyLockKey(userPubkey: string): string {
+export function auditKeyLockKey(userPubkey: string): string {
   return `auditkey:${userPubkey}`
 }
 
@@ -150,6 +146,13 @@ async function isErasedUser(tx: Pick<Database, 'select'>, userPubkey: string): P
     .limit(1)
   return row?.status === 'erased'
 }
+
+/**
+ * How the cascade ends. `anonymize` keeps the pubkey as an anonymised row other
+ * rows reference (a person's own erasure request). `delete` removes the row too
+ * (an administrator deleting an account).
+ */
+export type ErasureMode = 'anonymize' | 'delete'
 
 export class ErasureService {
   constructor(
@@ -333,7 +336,11 @@ export class ErasureService {
    * counts the hub's admins excluding them, and its candidate filter (the one
    * `listAdminPubkeys` uses) already drops anyone with an erasure in flight.
    */
-  private async assertErasureKeepsHubAdmins(tx: Pick<Database, 'select' | 'execute'>, userId: string): Promise<void> {
+  private async assertErasureKeepsHubAdmins(
+    tx: Pick<Database, 'select' | 'execute'>,
+    userId: string,
+    mode: ErasureMode = 'anonymize',
+  ): Promise<void> {
     // Row lock, as on every other guarded path: the guard locks the hubs named in
     // this row, so it must not be a snapshot a concurrent grant can outdate.
     const [current] = await tx.select().from(users).where(eq(users.pubkey, userId)).for('update').limit(1)
@@ -344,10 +351,10 @@ export class ErasureService {
         userId,
         adminStateOf(current),
         { active: false, status: 'erased', hubRoles: [] },
-        'erase this account',
+        mode === 'delete' ? 'delete this user' : 'erase this account',
       )
     } catch (err) {
-      if (err instanceof ServiceError && err.status === 409) {
+      if (mode === 'anonymize' && err instanceof ServiceError && err.status === 409) {
         throw new ServiceError(
           409,
           `${err.message} Erasure is not denied: once that hub has another admin, request it again.`,
@@ -657,6 +664,7 @@ export class ErasureService {
     executedBy: string,
     justification: string,
     auditService: AuditService,
+    mode: ErasureMode = 'anonymize',
   ): Promise<{ envelopeRevocationJobIds: string[] }> {
     // CRIT-5: Fetch hub memberships BEFORE the transaction so we still have
     // the grant rows available. They are deleted inside the transaction.
@@ -671,7 +679,7 @@ export class ErasureService {
     await this.db.transaction(async (tx) => {
       // First: if this account is the only admin of a hub, nothing below runs
       // and nothing is half-erased (#2126).
-      await this.assertErasureKeepsHubAdmins(tx, userId)
+      await this.assertErasureKeepsHubAdmins(tx, userId, mode)
 
       // Exclusive per-user audit-key lock, held to commit. Key creation
       // (ensureAuditUserKey) and every audit append for this user
@@ -685,8 +693,15 @@ export class ErasureService {
 
       // Phase 2: Server-side cleanup
 
-      // Delete WebAuthn credentials
-      await tx.delete(webauthnCredentials).where(eq(webauthnCredentials.pubkey, userId))
+      // Every table that holds a foreign key to users.pubkey. An anonymising
+      // erasure shreds this row in place and never deletes it, so no ON DELETE
+      // CASCADE fires: each such table is decided in USER_REFERENCE_DECISIONS
+      // and deleted from here, in both modes (#3261) — sessions, passkeys,
+      // devices, PUK and role envelopes, Signal contact and prefs, team
+      // memberships and pending hub memberships.
+      await deleteErasedUserRows(tx, userId)
+      // And the rows that name this user with no foreign key at all.
+      await scrubErasedUserFromOtherRows(tx, userId)
 
       // Delete provision rooms where user is a participant
       await tx.delete(provisionRooms).where(eq(provisionRooms.primaryPubkey, userId))
@@ -698,54 +713,57 @@ export class ErasureService {
         WHERE ${userId} = ANY(user_pubkeys)
       `)
 
-      // Delete sessions
-      await tx.delete(sessions).where(eq(sessions.pubkey, userId))
-
-      // Delete PUK envelopes addressed to the user
-      await tx.delete(pukEnvelopes).where(eq(pukEnvelopes.userPubkey, userId))
-
       // Delete the group-epoch grants addressed to the user's devices. The
       // epochs they held stay known to them, so each group they read rotates:
       // the chain no longer lists them, and an admin device's removal job
       // sees the group as "rotation pending" (#2961 Model 3).
       await tx.delete(groupGrants).where(eq(groupGrants.ownerUser, userId))
 
-      // Delete devices
-      await tx.delete(devices).where(eq(devices.pubkey, userId))
-
-      // Anonymize user row. The pubkey stays (it is the primary key other rows
-      // reference), so everything that would let it be read as a person — roles,
-      // hub membership, languages and preferences — goes. Without this the erased
-      // pubkey stays a stable, richly described pseudonym (#2187). The guard above
-      // already proved no hub depends on this account as an admin, so emptying
-      // hub_roles cannot orphan one.
-      await tx
-        .update(users)
-        .set({
-          status: 'erased',
-          displayName: null,
-          phone: null,
-          active: false,
-          encryptedSecretKey: '',
-          availability: 'unavailable',
-          roles: [],
-          hubRoles: [],
-          spokenLanguages: [],
-          callPreference: null,
-          uiLanguage: null,
-          specializations: [],
-          supportedMessagingChannels: [],
-          teamId: null,
-          supervisorPubkey: null,
-          updatedAt: new Date(),
-        })
-        .where(eq(users.pubkey, userId))
-
-      // The Signal contact is a sealed phone number or username, recoverable by
-      // anyone who can open its envelope — a person's identifier, not a setting.
-      await tx.delete(userSignalContacts).where(eq(userSignalContacts.userPubkey, userId))
+      if (mode === 'anonymize') {
+        // Anonymize user row. The pubkey stays (it is the primary key other rows
+        // reference), so everything that would let it be read as a person — roles,
+        // hub membership, languages and preferences — goes. Without this the erased
+        // pubkey stays a stable, richly described pseudonym (#2187). The guard above
+        // already proved no hub depends on this account as an admin, so emptying
+        // hub_roles cannot orphan one.
+        await tx
+          .update(users)
+          .set({
+            status: 'erased',
+            displayName: null,
+            phone: null,
+            active: false,
+            encryptedSecretKey: '',
+            availability: 'unavailable',
+            roles: [],
+            hubRoles: [],
+            spokenLanguages: [],
+            callPreference: null,
+            uiLanguage: null,
+            specializations: [],
+            supportedMessagingChannels: [],
+            teamId: null,
+            supervisorPubkey: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(users.pubkey, userId))
+      }
 
       await this.scrubSecurityEvents(tx, userId)
+
+      if (mode === 'delete') {
+        // An administrator's delete is this same cascade followed by removing the row (#1620
+        // gap 3). It used to be a bare `DELETE FROM users`, which skipped the hub-key wraps
+        // (no foreign key to users), the audit-key destruction and the envelope revocation,
+        // and left the account's wraps addressed to a pubkey with no row.
+        //
+        // Removed only after scrubSecurityEvents: security_events.user_pubkey is ON DELETE
+        // SET NULL, so deleting the row first detaches every event from the pubkey the
+        // scrub matches on, and the user's login and device events survive unattributed.
+        // What else this DELETE's cascades reach is decided per foreign key in
+        // USER_REFERENCE_DECISIONS (`whenRowDeleted`).
+        await tx.delete(users).where(eq(users.pubkey, userId))
+      }
 
       // Phase 3: Crypto-shredding
 

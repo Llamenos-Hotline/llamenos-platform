@@ -3678,9 +3678,26 @@
       "unresolvedReason": "body is constructed from an inline object literal or non-identifier expression — no single declared body type"
     },
     {
+      "functionName": "getInviteDefaultRoles",
+      "file": "src/client/lib/api/invites.ts",
+      "line": 29,
+      "method": "GET",
+      "pathPattern": "/invites/default-roles",
+      "serverPath": "/api/invites/default-roles",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "InviteDefaultRolesResponse",
+        "schemaIdent": "inviteDefaultRolesResponseSchema",
+        "schemaTypeAlias": "InviteDefaultRolesResponse"
+      }
+    },
+    {
       "functionName": "revokeInvite",
       "file": "src/client/lib/api/invites.ts",
-      "line": 28,
+      "line": 33,
       "method": "DELETE",
       "pathPattern": "/invites/:param",
       "serverPath": "/api/invites/:code",
@@ -3697,7 +3714,7 @@
     {
       "functionName": "validateInvite",
       "file": "src/client/lib/api/invites.ts",
-      "line": 63,
+      "line": 68,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -3711,7 +3728,7 @@
     {
       "functionName": "redeemInvite",
       "file": "src/client/lib/api/invites.ts",
-      "line": 86,
+      "line": 91,
       "method": "GET",
       "pathPattern": "",
       "body": {

@@ -1,0 +1,94 @@
+/**
+ * The pending-members review list (#3142): only members the admin job will not
+ * sign in on its own appear; "approve" signs the grants (through
+ * `approvePendingMember`), "reject" turns the member away; a member with no
+ * valid inviter signature can only be rejected. The deciding logic is
+ * lib/admin-jobs.test.ts's — what is under test here is what each row offers.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { PendingReview } from '@/lib/admin-jobs'
+
+const HUB = 'hub-review'
+const ME = 'a'.repeat(64)
+
+const mocks = vi.hoisted(() => ({
+  reviews: [] as unknown[],
+  approve: vi.fn(async () => {}),
+  reject: vi.fn(async () => ({ ok: true })),
+  toast: vi.fn(),
+}))
+
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ isKeyUnlocked: true, publicKey: ME }) }))
+vi.mock('@/lib/toast', () => ({ useToast: () => ({ toast: mocks.toast }) }))
+vi.mock('@/lib/api', () => ({ getActiveHub: () => HUB, rejectPendingMember: mocks.reject }))
+vi.mock('@/lib/hub-chain', () => ({
+  loadHubChain: vi.fn(async () => ({ kind: 'verified', verified: { state: {} } })),
+  managesRoles: vi.fn(() => true),
+}))
+vi.mock('@/lib/admin-jobs', () => ({
+  reviewPendingMembers: vi.fn(async () => mocks.reviews),
+  approvePendingMember: mocks.approve,
+}))
+vi.mock('@/lib/role-vocabulary', () => ({
+  loadReadableRoles: vi.fn(async () => [{ id: 'role-hub-admin', displayName: 'Hub admin' }]),
+}))
+
+const { PendingMembersReview } = await import('../pending-members-review')
+
+const member = (pubkey: string) => ({ pubkey, bundles: [], invitedBy: null, createdAt: '', invites: [] })
+const review = (pubkey: string, decision: PendingReview['decision']): PendingReview => ({ member: member(pubkey), decision, inviters: decision.kind === 'unverified' ? [] : ['c'.repeat(64)] })
+
+beforeEach(() => {
+  mocks.approve.mockClear()
+  mocks.reject.mockClear()
+  mocks.toast.mockClear()
+})
+afterEach(cleanup)
+
+async function show(reviews: PendingReview[]) {
+  mocks.reviews = reviews
+  render(<PendingMembersReview />)
+  await act(async () => {})
+}
+
+describe('PendingMembersReview', () => {
+  it('shows nothing when no member waits for a decision', async () => {
+    await show([])
+    expect(screen.queryByTestId('pending-members-review')).toBeNull()
+  })
+
+  it('offers approve and reject for a verified member whose bundles need an admin, naming the roles', async () => {
+    await show([review('b'.repeat(64), { kind: 'approval', bundles: ['role-hub-admin'] })])
+    const row = screen.getByTestId('pending-member-row')
+    expect(row.getAttribute('data-decision')).toBe('approval')
+    expect(row.textContent).toContain('Hub admin')
+    expect(screen.getByTestId('pending-member-approve')).toBeTruthy()
+    expect(screen.getByTestId('pending-member-reject')).toBeTruthy()
+  })
+
+  it('approving signs the grants through the admin job and refreshes the list', async () => {
+    await show([review('b'.repeat(64), { kind: 'approval', bundles: ['role-hub-admin'] })])
+    mocks.reviews = []
+    fireEvent.click(screen.getByTestId('pending-member-approve'))
+    await waitFor(() => expect(mocks.approve).toHaveBeenCalledWith(HUB, ME, 'b'.repeat(64), ['role-hub-admin']))
+    await waitFor(() => expect(screen.queryByTestId('pending-members-review')).toBeNull())
+    expect(mocks.toast).toHaveBeenCalledWith(expect.stringMatching(/./), 'success')
+  })
+
+  it('a member with no valid inviter signature can only be rejected', async () => {
+    await show([review('d'.repeat(64), { kind: 'unverified' })])
+    expect(screen.queryByTestId('pending-member-approve')).toBeNull()
+    fireEvent.click(screen.getByTestId('pending-member-reject'))
+    await waitFor(() => expect(mocks.reject).toHaveBeenCalledWith(HUB, 'd'.repeat(64)))
+    expect(mocks.approve).not.toHaveBeenCalled()
+  })
+
+  it('says so when an approval fails, and keeps the row', async () => {
+    mocks.approve.mockRejectedValueOnce(new Error('chain moved'))
+    await show([review('b'.repeat(64), { kind: 'approval', bundles: ['role-hub-admin'] })])
+    fireEvent.click(screen.getByTestId('pending-member-approve'))
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.stringMatching(/./), 'error'))
+    expect(screen.getByTestId('pending-member-row')).toBeTruthy()
+  })
+})

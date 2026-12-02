@@ -11,7 +11,7 @@ final class AdminJobRunner: @unchecked Sendable {
     struct Job: Sendable {
         let id: String
         let applies: @Sendable (HubChainService, HubChainState, String) throws -> Bool
-        let run: @Sendable (HubChainService, APIService, String, String) async throws -> Void
+        let run: @Sendable (HubChainService, APIService, String, String, HubChainState) async throws -> Void
     }
 
     private let hubChain: HubChainService
@@ -43,7 +43,7 @@ final class AdminJobRunner: @unchecked Sendable {
         for hubId in hubIds {
             guard case .verified? = try? await hubChain.load(hubId: hubId), let verified = hubChain.verified(hubId: hubId) else { continue }
             for job in jobs where (try? job.applies(hubChain, verified.state, signer)) == true {
-                do { try await job.run(hubChain, apiService, hubId, signer) } catch {
+                do { try await job.run(hubChain, apiService, hubId, signer, verified.state) } catch {
                     #if DEBUG
                     print("[admin-jobs] \(job.id) in hub \(hubId) failed: \(error)")
                     #endif
@@ -75,7 +75,7 @@ final class AdminJobRunner: @unchecked Sendable {
     static let createOwnUserGroup = Job(
         id: "create-own-user-group",
         applies: { _, state, signer in isMember(state, signer: signer) },
-        run: { hubChain, _, hubId, _ in
+        run: { hubChain, _, hubId, _, _ in
             let keys = hubChain.groupKeys
             try await hubChain.appendKeyringLinks(hubId: hubId) { verified, head in
                 try keys.nextOwnUserGroupLink(hubId: hubId, state: verified.state, signerUserHead: head)
@@ -89,26 +89,131 @@ final class AdminJobRunner: @unchecked Sendable {
     static let grantPendingEpochs = Job(
         id: "grant-pending-epochs",
         applies: { _, state, signer in isMember(state, signer: signer) },
-        run: { hubChain, _, hubId, _ in try await hubChain.groupKeys.grantPendingEpochs(hubId: hubId) }
+        run: { hubChain, _, hubId, _, _ in try await hubChain.groupKeys.grantPendingEpochs(hubId: hubId) }
     )
 
-    /// The first job: sign pending members in — a `role_grant` per invited bundle,
-    /// only when every invited bundle is ``autoGrantable(_:signer:bundle:vocabulary:)``.
+    // MARK: - Pending members (#3142)
+
+    /// What an admin device may do with one pending member, decided from inviter
+    /// signatures it verified in the crate — never from the server's say-so.
+    enum Decision: Equatable, Sendable {
+        /// Every bundle a verified record names is ``autoGrantable(_:signer:bundle:vocabulary:)``.
+        case unattended(bundles: [String])
+        /// Verified, but a bundle is stronger (or undefined here, or beyond this
+        /// device's own permissions): signed only on an explicit ``approve(hubChain:apiService:hubId:signer:pubkey:approved:)``.
+        case approval(bundles: [String])
+        /// No inviter signature, or one the crate refused: never signed in; the admin may reject.
+        case unverified
+    }
+
+    struct Review: Sendable {
+        let member: HubPendingMember
+        let decision: Decision
+        /// The users whose verified records back `decision` (empty when unverified).
+        let inviters: [String]
+    }
+
+    /// The pure decision for one member: `verdicts` is the crate's answer for each
+    /// of `member.invites`, in order (`nil` = refused); `holders` counts, across
+    /// every pending member, how many list each invite code hash.
+    static func decide(
+        state: HubChainState, signer: String, vocabulary: HubChainService.Vocabulary,
+        member: HubPendingMember, verdicts: [HubChainService.InviteVerified?], holders: [String: Int]
+    ) -> Review {
+        // A code has one redeemer: a record listed under two members is a server
+        // replaying it, and neither is signed in.
+        let ok = verdicts.compactMap { $0 }
+        let replayed = ok.contains { (holders[$0.inviteCodeHash] ?? 0) > 1 }
+        guard !verdicts.isEmpty, ok.count == verdicts.count, !replayed else {
+            return Review(member: member, decision: .unverified, inviters: [])
+        }
+        let bundles = Array(Set(ok.flatMap(\.bundles))).sorted()
+        let strong = bundles.contains { !autoGrantable(state, signer: signer, bundle: $0, vocabulary: vocabulary) }
+        return Review(
+            member: member,
+            decision: strong ? .approval(bundles: bundles) : .unattended(bundles: bundles),
+            inviters: Array(Set(ok.map(\.inviter))).sorted()
+        )
+    }
+
+    /// Decide every pending member of `hubId` against the verified `state`.
+    static func review(hubChain: HubChainService, apiService: APIService, hubId: String, signer: String, state: HubChainState) async throws -> [Review] {
+        let response: HubPendingMembersResponse = try await apiService.request(
+            method: "GET", path: APIService.hubPath(hubId, "/api/pending-members")
+        )
+        let vocabulary = try hubChain.vocabulary()
+        let records = response.members.flatMap(\.invites)
+        let verdicts = try await hubChain.verifyInviteRecords(hubId: hubId, invites: records)
+        // Each member's verdicts are the slice of the flattened answer at their own
+        // position — never matched by a field the server chose.
+        var perMember: [[HubChainService.InviteVerified?]] = []
+        var offset = 0
+        for member in response.members {
+            perMember.append(Array(verdicts[offset..<offset + member.invites.count]))
+            offset += member.invites.count
+        }
+        // How many members list each code, by the hash the crate verified (a refused
+        // record is counted by the hash the server sent: it makes its member unverified anyway).
+        var holders: [String: Int] = [:]
+        for (member, memberVerdicts) in zip(response.members, perMember) {
+            let hashes = Set(zip(member.invites, memberVerdicts).map { $1?.inviteCodeHash ?? $0.inviteCodeHash })
+            for hash in hashes { holders[hash, default: 0] += 1 }
+        }
+        return zip(response.members, perMember).map { member, memberVerdicts in
+            decide(state: state, signer: signer, vocabulary: vocabulary, member: member, verdicts: memberVerdicts, holders: holders)
+        }
+    }
+
+    /// The `role_grant`s that sign `pubkey` into `bundles`, from the verified `state`.
+    private static func grants(hubChain: HubChainService, state: HubChainState, signer: String, pubkey: String, bundles: [String]) throws -> [[String: Any]] {
+        guard try hubChain.managesRoles(state, user: signer) else { return [] }
+        let held = Set(state.members.first { $0.user == pubkey }?.bundles ?? [])
+        return bundles.filter { !held.contains($0) }.sorted().map { ["type": "roleGrant", "user": pubkey, "bundle": $0] }
+    }
+
+    struct ApprovalChanged: LocalizedError, Equatable {
+        var errorDescription: String? { "The bundles this pending member would receive changed since you looked: review them again" }
+    }
+
+    struct ApprovalRefused: LocalizedError, Equatable {
+        let reason: String
+        var errorDescription: String? { reason }
+    }
+
+    /// An admin's explicit approval of a pending member the job will not sign
+    /// unattended: sign the bundles their verified records name, stronger ones
+    /// included — but exactly `approved`, the set the admin saw. Re-reviews first,
+    /// so what is signed is what is verified NOW; a changed set is refused.
+    static func approve(hubChain: HubChainService, apiService: APIService, hubId: String, signer: String, pubkey: String, approved: [String]) async throws {
+        guard case .verified? = try? await hubChain.load(hubId: hubId), let verified = hubChain.verified(hubId: hubId) else {
+            throw ApprovalRefused(reason: "Hub \(hubId)'s chain is not verified")
+        }
+        let reviews = try await review(hubChain: hubChain, apiService: apiService, hubId: hubId, signer: signer, state: verified.state)
+        guard let found = reviews.first(where: { $0.member.pubkey == pubkey }) else { throw ApprovalRefused(reason: "Not a pending member of this hub") }
+        let bundles: [String]
+        switch found.decision {
+        case .unverified: throw ApprovalRefused(reason: "This pending member has no valid inviter signature")
+        case .unattended(let b), .approval(let b): bundles = b
+        }
+        guard bundles == Array(Set(approved)).sorted() else { throw ApprovalChanged() }
+        try await hubChain.appendIntents(hubId: hubId) { current in
+            try grants(hubChain: hubChain, state: current.state, signer: signer, pubkey: pubkey, bundles: bundles)
+        }
+    }
+
+    /// The first job: sign pending members in — a `role_grant` per bundle a
+    /// verified inviter record names, only when every one is
+    /// ``autoGrantable(_:signer:bundle:vocabulary:)``. Anything else stays
+    /// pending for ``approve(hubChain:apiService:hubId:signer:pubkey:approved:)`` or a rejection.
     static let signPendingMembers = Job(
         id: "sign-pending-members",
         applies: { hubChain, state, signer in try hubChain.managesRoles(state, user: signer) },
-        run: { hubChain, apiService, hubId, signer in
-            let response: HubPendingMembersResponse = try await apiService.request(
-                method: "GET", path: APIService.hubPath(hubId, "/api/pending-members")
-            )
-            let vocabulary = try hubChain.vocabulary()
-            for pending in response.members {
-                try await hubChain.appendIntents(hubId: hubId) { verified in
-                    let state = verified.state
-                    guard try hubChain.managesRoles(state, user: signer), !pending.bundles.isEmpty,
-                          pending.bundles.allSatisfy({ autoGrantable(state, signer: signer, bundle: $0, vocabulary: vocabulary) }) else { return [] }
-                    let held = Set(state.members.first { $0.user == pending.pubkey }?.bundles ?? [])
-                    return pending.bundles.filter { !held.contains($0) }.sorted().map { ["type": "roleGrant", "user": pending.pubkey, "bundle": $0] }
+        run: { hubChain, apiService, hubId, signer, state in
+            let pending = try await AdminJobRunner.review(hubChain: hubChain, apiService: apiService, hubId: hubId, signer: signer, state: state)
+            for item in pending {
+                guard case .unattended(let bundles) = item.decision else { continue }
+                try await hubChain.appendIntents(hubId: hubId) { current in
+                    try AdminJobRunner.grants(hubChain: hubChain, state: current.state, signer: signer, pubkey: item.member.pubkey, bundles: bundles)
                 }
             }
         }

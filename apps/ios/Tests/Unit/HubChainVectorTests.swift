@@ -92,4 +92,38 @@ final class HubChainVectorTests: XCTestCase {
             XCTAssertEqual(codeOfFailure { _ = try CryptoService().hubChainCall(requestJson: r) }, n["expect"] as? String, n["name"] as? String ?? "")
         }
     }
+
+    /// `hub-invite.json` (#3142): every signed invite record opens, or fails with its
+    /// closed code, through `verifyInvite` — the call ``HubChainService/verifyInviteRecords(hubId:invites:)``
+    /// makes — and the record this app signs through `mobileHubInviteSign...` is the
+    /// crate's own, byte for byte (Ed25519 is deterministic).
+    func testHubInviteVectorsOpenAndFailByCode() throws {
+        let f = try load("hub-invite.json")
+        func request(_ c: [String: Any]) throws -> String {
+            var r: [String: Any] = [
+                "op": "verifyInvite",
+                "invite": c["invite"] as Any,
+                "links": f["chain"] as Any,
+                "userChains": f["userChains"] as Any,
+            ]
+            if let code = c["code"] as? String { r["code"] = code }
+            return try json(r)
+        }
+        let positives = try XCTUnwrap(f["positives"] as? [[String: Any]])
+        XCTAssertEqual(positives.count, 2)
+        for p in positives {
+            let answer = try CryptoService().hubChainCall(requestJson: try request(p))
+            let verified = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(answer.utf8)) as? [String: Any])
+            let expect = try XCTUnwrap(p["expect"] as? [String: Any])
+            XCTAssertEqual(verified["inviter"] as? String, expect["inviter"] as? String, p["name"] as? String ?? "")
+            XCTAssertEqual(verified["bundles"] as? [String], expect["bundles"] as? [String], p["name"] as? String ?? "")
+            XCTAssertEqual(verified["inviteCodeHash"] as? String, expect["inviteCodeHash"] as? String, p["name"] as? String ?? "")
+        }
+        let negatives = try XCTUnwrap(f["negatives"] as? [[String: Any]])
+        XCTAssertEqual(negatives.count, 7)
+        for n in negatives {
+            let r = try request(n)
+            XCTAssertEqual(codeOfFailure { _ = try CryptoService().hubChainCall(requestJson: r) }, n["expect"] as? String, n["name"] as? String ?? "")
+        }
+    }
 }

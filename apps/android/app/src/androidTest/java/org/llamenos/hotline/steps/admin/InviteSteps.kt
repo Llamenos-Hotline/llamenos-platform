@@ -2,7 +2,11 @@ package org.llamenos.hotline.steps.admin
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -17,6 +21,7 @@ import org.llamenos.hotline.LlamenosApp
 import org.llamenos.hotline.di.CryptoEntryPoint
 import org.llamenos.hotline.helpers.SimulationClient
 import org.llamenos.hotline.steps.BaseSteps
+import org.llamenos.hotline.steps.ScenarioHooks
 import org.llamenos.hotline.steps.common.InviteLinkHarness
 
 /**
@@ -48,6 +53,7 @@ class InviteSteps : BaseSteps() {
     @When("I create an invite for a new volunteer")
     fun iCreateAnInviteForANewVolunteer() {
         val name = "E2E Invite ${System.currentTimeMillis()}"
+        makeCurrentIdentityAnInvitingHubAdmin(ScenarioHooks.currentHubId)
         navigateToAdminTab("invites")
         waitForNode("create-invite-fab")
         onNodeWithTag("create-invite-fab").performClick()
@@ -81,7 +87,19 @@ class InviteSteps : BaseSteps() {
     @Then("the volunteer name should appear in the pending invites list")
     fun theVolunteerNameShouldAppearInThePendingInvitesList() {
         val name = checkNotNull(createdInviteName) { "No invite was created in this scenario" }
-        waitForNode("invites-list", 10_000)
+        // A refused create renders `invites-error` and never the list: fail with what
+        // the app said rather than a bare timeout on a list that cannot appear.
+        composeRule.waitUntil(10_000) {
+            onAllNodesWithTag("invites-list").fetchSemanticsNodes().isNotEmpty() ||
+                onAllNodesWithTag("invites-error").fetchSemanticsNodes().isNotEmpty()
+        }
+        val refused = onAllNodes(hasAnyAncestor(hasTestTag("invites-error")))
+            .fetchSemanticsNodes()
+            .flatMap { node -> runCatching { node.config[SemanticsProperties.Text] }.getOrNull().orEmpty() }
+            .joinToString(" ") { it.text }
+        check(onAllNodesWithTag("invites-error").fetchSemanticsNodes().isEmpty()) {
+            "Creating the invite failed in the app: $refused"
+        }
         composeRule.waitUntil(10_000) {
             runCatching {
                 onAllNodes(hasTestTagPrefix("invite-name-"))
@@ -118,23 +136,30 @@ class InviteSteps : BaseSteps() {
         val name = checkNotNull(createdInviteName) { "No invite was created in this scenario" }
         val code = checkNotNull(revokedInviteCode) { "No invite was revoked in this scenario" }
 
-        // UI: the card is gone from the pending list.
-        composeRule.waitUntil(10_000) {
-            runCatching {
-                onAllNodes(hasTestTagPrefix("invite-name-"))
-                    .fetchSemanticsNodes()
-                    .none { node ->
-                        runCatching { node.config[SemanticsProperties.Text] }
-                            .getOrNull()
-                            ?.any { it.text == name } == true
-                    }
-            }.getOrDefault(false)
-        }
+        fun cardShown() = runCatching {
+            onAllNodes(hasTestTagPrefix("invite-name-"))
+                .fetchSemanticsNodes()
+                .any { node ->
+                    runCatching { node.config[SemanticsProperties.Text] }
+                        .getOrNull()
+                        ?.any { it.text == name } == true
+                }
+        }.getOrDefault(true)
 
-        // Server: the invite row is gone (revocation deletes it).
-        check(findCreatedInvite() == null) {
-            "GET /api/invites still lists invite '$name' after revoke"
+        // UI: the card is gone from the pending list.
+        composeRule.waitUntil(10_000) { !cardShown() }
+
+        // Server: the invite row is gone (revocation deletes it). The app removes the
+        // card optimistically, before its DELETE has landed, so the wait above proves
+        // nothing about the server: wait for the row itself.
+        try {
+            composeRule.waitUntil(10_000) { findCreatedInvite() == null }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("GET /api/invites still lists invite '$name' after revoke", e)
         }
+        // A refused DELETE puts the card back: it must still be gone now the request settled.
+        composeRule.waitForIdle()
+        check(!cardShown()) { "The invite card for '$name' came back after revoke" }
 
         // Server: the link is dead — redeeming the revoked code is rejected.
         val status = SimulationClient.attemptRedeemInvite(code)

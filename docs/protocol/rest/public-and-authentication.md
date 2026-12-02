@@ -235,14 +235,29 @@ GET /api/invites
 Permission: invites:read
 Response: { "invites": InviteCode[] }
 
+GET /api/invites/default-roles?hubId=
+Permission: invites:create (in that hub)
+Response: { "roleIds": string[] }
+The roles the hub template designates for a new member (possibly none). A client
+that wants the default reads it here and signs it: the server never fills one in.
+
 POST /api/invites
 Permission: invites:create (in the invite's hub)
-Body: { "name": string, "phone": string (E.164), "roleIds"?: string[], "hubId"?: string }
+Body: { "name": string, "phone": string (E.164), "roleIds": string[], "hubId"?: string,
+        "anchor": { hub, seq, hash }, "code": uuid,
+        "inviterSignature": { "inviterDevice", "inviterUserHead": { seq, hash }, "sig" } }
 Response: { "invite": InviteCode }
 An invite always names a hub and at least one role (#2194). An omitted hubId
 resolves to the sole active hub, else the caller's sole membership, else 400; a
-server with no hub yet answers 409. Omitted roleIds take the hub template's
-default member role; when it names none, 400.
+server with no hub yet answers 409. `roleIds` must be non-empty: they are what the
+inviter's device signed (#3142), so the server fills in nothing.
+The inviter's device chooses `code` (a UUID; one already in use is 409) and signs
+`{hub, inviteCodeHash, bundles, anchor, inviter}` through the crate (wire spec
+§5.7). The server rebuilds the record from the hub, the roles and the authenticated
+creator, and refuses the invite unless the crate verifies it against the hub chain:
+400 with the crate's closed code (`invite_bad_signature`, `invite_unauthorised_inviter`,
+`invite_exceeds_inviter`, `invite_unknown_bundle`, `chain_fork`, …). An invite with no
+signed record (one a previous release minted) cannot be redeemed (409).
 
 DELETE /api/invites/:code
 Permission: invites:revoke

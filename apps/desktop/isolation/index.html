@@ -65,6 +65,7 @@ window.__TAURI_ISOLATION_HOOK__ = (payload) => {
     'hub_chain_sign_from_state',
     'v2_call',
     'recovery_approval_sign_from_state',
+    'hub_invite_sign_from_state',
     // Hub key management (stateful — key never enters JS)
     // Hub-key field encryption (team/tag names — key stays in Rust)
     // Device-local sealing (drafts, offline queue — key derived from the device seed in Rust)

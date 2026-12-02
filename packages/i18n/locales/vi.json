@@ -4838,6 +4838,19 @@
     "pending": {
       "title": "Đang chờ quản trị viên xác nhận quyền truy cập của bạn",
       "body": "Bạn đã tham gia {{hub}}. Thiết bị của một quản trị viên sẽ xác nhận quyền truy cập của bạn; cho đến lúc đó, bạn không thể xem hay làm gì trong hub này."
+    },
+    "pendingMembers": {
+      "title": "Thành viên đang chờ",
+      "description": "Những người này đã dùng một lời mời. Thiết bị của bạn tự động xác nhận những gì người mời họ đã ký; mọi thứ vượt quá phạm vi đó sẽ chờ bạn ở đây.",
+      "needsApproval": "Cần bạn phê duyệt: các vai trò vượt quá phạm vi được xác nhận tự động",
+      "unverified": "Không có chữ ký hợp lệ của người mời, nên không thể xác nhận họ",
+      "roles": "Vai trò: {{roles}}",
+      "invitedBy": "Được mời bởi {{inviter}}",
+      "approve": "Phê duyệt",
+      "reject": "Từ chối",
+      "approved": "Đã phê duyệt",
+      "rejected": "Đã từ chối",
+      "failed": "Không thể hoàn tất. Hãy thử lại."
     }
   },
   "_same_as_en": [

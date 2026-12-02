@@ -12,7 +12,7 @@ import {
   redeemInviteViaApi,
   ADMIN_SEED,
 } from '../../api-helpers'
-import { inviteAnchorViaChain } from '../../hub-chain-helpers'
+import { inviteFieldsViaChain } from '../../hub-chain-helpers'
 import { bytesToHex } from '@shared/encoding'
 import { devSurfaceHeaders } from '../../dev-surface-secret'
 
@@ -63,7 +63,7 @@ Given('an admin creates an invite code for race testing', async ({ request, worl
     phone: `+1555${Date.now().toString().slice(-7)}`,
     roleIds: ['role-volunteer'],
     // The inviting admin's verified chain head (#3133).
-    anchor: await inviteAnchorViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer']),
+    ...(await inviteFieldsViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer'])),
   }, ADMIN_SEED)
   expect(res.status).toBe(201)
   s.inviteCode = res.data.invite.code

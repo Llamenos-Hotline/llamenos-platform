@@ -332,6 +332,61 @@ export type RecoveryApproval = z.infer<typeof recoveryApprovalSchema>
 export const unsignedRecoveryApprovalSchema = recoveryApprovalSchema.omit({ type: true, holderDevice: true, sig: true })
 export type UnsignedRecoveryApproval = z.infer<typeof unsignedRecoveryApprovalSchema>
 
+// --- Invite records (#3142, wire spec §5.7) ---
+
+/**
+ * What an inviter's device signs when it creates an invite (`hub_chain::HubInviteIntent`):
+ * the code (the crate hashes it), the bundles the redeemer is to receive, the
+ * inviter's verified head of the hub's chain, and their own user-chain head.
+ */
+export const hubInviteIntentSchema = z.object({
+  hub: z.string().min(1).max(64),
+  code: z.uuid(),
+  bundles: z.array(z.string().min(1)).min(1),
+  anchor: chainHeadSchema,
+  inviter: hex32Schema,
+  inviterUserHead: chainHeadSchema,
+})
+export type HubInviteIntent = z.infer<typeof hubInviteIntentSchema>
+
+/**
+ * An invite record as the crate signed it and as the server stores and serves
+ * it (`hub_chain::SignedHubInvite`). `bundles` is a sorted set and
+ * `inviteCodeHash` names the bearer code without disclosing it. An admin device
+ * verifies it against the chain (`verifyInvite`) before it signs anyone in.
+ */
+export const signedHubInviteSchema = z.object({
+  hub: z.string().min(1).max(64),
+  inviteCodeHash: hex32Schema,
+  bundles: z.array(z.string().min(1)).min(1),
+  anchor: chainHeadSchema,
+  inviter: hex32Schema,
+  inviterUserHead: chainHeadSchema,
+  inviterDevice: hex32Schema,
+  sig: ed25519SignatureHexSchema,
+})
+export type SignedHubInvite = z.infer<typeof signedHubInviteSchema>
+
+/** What `verifyInvite` is handed (`hub_chain::HubInviteInput`). */
+export interface HubInviteInput {
+  invite: SignedHubInvite
+  links: HubChainLink[]
+  userChains: CrateSigchainLink[][]
+  /** With a code, the record must name that code's hash (the server, at creation). */
+  code?: string
+  /** This device's trusted head of the hub's chain: the served chain must contain it. */
+  anchor?: ChainHead
+}
+
+/** A verified invite record (`hub_chain::HubInviteVerified`): the facts a host may act on. */
+export interface HubInviteVerified {
+  hub: string
+  inviter: string
+  inviteCodeHash: string
+  bundles: string[]
+  anchor: ChainHead
+}
+
 /**
  * The request and answer of each `hub_chain::call` op — the one JSON entry
  * point every host binding exposes (server `ffi_hub_chain`, desktop
@@ -347,6 +402,9 @@ export interface HubChainOps {
     answer: SigchainVerifiedState
   }
   approvalMessage: { request: { approval: UnsignedRecoveryApproval; holderDevice: string }; answer: { message: string } }
+  inviteCodeHash: { request: { code: string }; answer: { inviteCodeHash: string } }
+  inviteMessage: { request: { intent: HubInviteIntent; inviterDevice: string }; answer: { message: string } }
+  verifyInvite: { request: HubInviteInput; answer: HubInviteVerified }
   build: { request: LinkIntentRequest; answer: UnsignedHubLink }
   usersNamed: { request: { links: HubChainLink[] }; answer: { users: string[] } }
   vocabulary: { request: Record<string, never>; answer: { roleManagement: string; readerPurposes: Record<string, string[]> } }

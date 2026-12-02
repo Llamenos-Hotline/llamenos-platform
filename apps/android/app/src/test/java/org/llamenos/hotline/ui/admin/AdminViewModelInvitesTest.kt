@@ -32,7 +32,10 @@ import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.ActiveHubState
 import java.util.Collections
-import org.llamenos.hotline.hub.InviteAnchorSource
+import org.llamenos.hotline.hub.InviteSigner
+import org.llamenos.hotline.hub.SignedInviteFields
+import org.llamenos.protocol.ChainHead
+import org.llamenos.protocol.InviterSignature
 import org.llamenos.protocol.InviteAnchor
 
 /**
@@ -175,6 +178,11 @@ class AdminViewModelInvitesTest {
             val anchor = json["anchor"]!!.jsonObject
             assertEquals("hub-a", anchor["hub"]!!.jsonPrimitive.content)
             assertEquals("c".repeat(64), anchor["hash"]!!.jsonPrimitive.content)
+            // ...and the inviter's device signature over the invite, with the code it chose (#3142).
+            assertEquals("00000000-0000-4000-8000-000000000001", json["code"]!!.jsonPrimitive.content)
+            val signature = json["inviterSignature"]!!.jsonObject
+            assertEquals("d".repeat(64), signature["inviterDevice"]!!.jsonPrimitive.content)
+            assertEquals("f".repeat(128), signature["sig"]!!.jsonPrimitive.content)
             // The response wraps the invite: {"invite": {...}}.
             assertEquals("11111111-2222-3333-4444-555555555555", vm.uiState.value.createdInviteCode)
             assertNull(vm.uiState.value.invitesError)
@@ -251,4 +259,10 @@ class AdminViewModelInvitesTest {
 }
 
 /** The invite anchor the view model asks for (#3133): the crate is not loaded on the JVM. */
-private val TEST_INVITE_ANCHORS = InviteAnchorSource { hubId, _ -> InviteAnchor(hash = "c".repeat(64), hub = hubId, seq = 1) }
+private val TEST_INVITE_ANCHORS = InviteSigner { hubId, _ ->
+    SignedInviteFields(
+        anchor = InviteAnchor(hash = "c".repeat(64), hub = hubId, seq = 1),
+        code = "00000000-0000-4000-8000-000000000001",
+        signature = InviterSignature(inviterDevice = "d".repeat(64), inviterUserHead = ChainHead(hash = "e".repeat(64), seq = 1), sig = "f".repeat(128)),
+    )
+}

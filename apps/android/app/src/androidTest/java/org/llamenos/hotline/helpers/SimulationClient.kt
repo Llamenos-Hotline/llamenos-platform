@@ -242,22 +242,46 @@ object SimulationClient {
     }
 
     /**
-     * The anchor an invite into [hubId] carries (#3133), as the inviting admin's
-     * device takes it: the chain head after defining whichever of [bundleIds] the
-     * chain lacks. Answers the `{"hub","seq","hash"}` JSON `POST /api/invites` takes.
+     * The fields an invite body carries beyond its name, phone and roles (#3133,
+     * #3142), as the inviting admin's device produces them: `anchor` (the chain head
+     * after defining whichever of [bundleIds] the chain lacks), the `code` it chose,
+     * and `inviterSignature`, its signature over `{hub, inviteCodeHash, bundles,
+     * anchor, inviter}`. The crate builds the message; this harness only signs it.
      */
-    fun inviteAnchor(hubId: String, bundleIds: List<String>): String {
+    fun signedInviteFields(hubId: String, bundleIds: List<String>): JsonObject {
         var view = readChain(hubId)
         val policies = definePolicies(hubId, view, bundleIds)
         if (policies.isNotEmpty()) {
             appendAsAdmin(hubId, view.head, policies)
             view = readChain(hubId)
         }
+        val code = java.util.UUID.randomUUID().toString()
+        val userHead = adminUserHead()
+        val message = crate("inviteMessage", buildJsonObject {
+            put("intent", buildJsonObject {
+                put("hub", hubId)
+                put("code", code)
+                put("bundles", JsonArray(bundleIds.distinct().sorted().map { JsonPrimitive(it) }))
+                put("anchor", view.head)
+                put("inviter", adminPubkeyHex)
+                put("inviterUserHead", userHead)
+            })
+            put("inviterDevice", adminPubkeyHex)
+        }).getValue("message").jsonPrimitive.content.hexToBytes()
+        val signer = Ed25519Signer().apply { init(true, adminSigningKey); update(message, 0, message.size) }
         return buildJsonObject {
-            put("hub", hubId)
-            put("seq", view.head.getValue("seq"))
-            put("hash", view.head.getValue("hash"))
-        }.toString()
+            put("anchor", buildJsonObject {
+                put("hub", hubId)
+                put("seq", view.head.getValue("seq"))
+                put("hash", view.head.getValue("hash"))
+            })
+            put("code", code)
+            put("inviterSignature", buildJsonObject {
+                put("inviterDevice", adminPubkeyHex)
+                put("inviterUserHead", userHead)
+                put("sig", signer.generateSignature().toHex())
+            })
+        }
     }
 
     /**

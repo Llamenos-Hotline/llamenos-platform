@@ -15,6 +15,7 @@ import { isReviewerLabel, type ReviewerProfile, type ReviewerResolution } from '
 import { KNOPE_RELEASE_BRANCH } from './roles/release.js'
 import { releasePrShape } from './release-shape.js'
 import type { AppRecordedVerdict } from './review-app-verdict.js'
+import type { CoverageVerdict } from './issue-coverage.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -1048,7 +1049,17 @@ export interface CiDeps {
   log(msg: string): void
 }
 
-export type VerifyCiDeps = CiDeps
+export interface VerifyCiDeps extends CiDeps {
+  /**
+   * Does a `Closes #N` in the PR body cover the trees issue #N asks for
+   * (#3219)? Given the PR's changed files, returns the verdict, or `undefined`
+   * when the PR or an issue could not be read — which is logged and NOT
+   * refused: this is a check on a declaration, and a GitHub read failure must
+   * not park every PR. Optional: absent means "not asked" (the dispatcher's own
+   * re-verification has no PR body it can trust to read).
+   */
+  coverage?(changedFiles: readonly string[]): Promise<CoverageVerdict | undefined>
+}
 
 export interface ReviewCiDeps extends CiDeps {
   /** `undefined`/empty when the repo secret is not configured. */
@@ -1313,6 +1324,19 @@ export async function runVerifyCi(deps: VerifyCiDeps): Promise<CiVerdict> {
     return {
       ok: false,
       summary: [buildGateTrace({ report: gate }), ...gate.reasons.map((r) => `- ${r}`), ...reviewLanesLines(gate), ...trustSnapshotLines(gate)].join('\n'),
+    }
+  }
+
+  // The claim in the PR body against the issue it closes (#3219). Decided from
+  // the PR's text and the base checkout's tree only — no code from the head.
+  const coverage = deps.coverage === undefined ? undefined : await deps.coverage(gate.changedFiles)
+  if (coverage !== undefined) {
+    for (const note of coverage.notes) deps.log(`issue coverage: ${note}`)
+    if (!coverage.ok) {
+      return {
+        ok: false,
+        summary: [buildGateTrace({ report: gate }), ...coverage.reasons.map((r) => `- ${r}`), ...reviewLanesLines(gate)].join('\n'),
+      }
     }
   }
 

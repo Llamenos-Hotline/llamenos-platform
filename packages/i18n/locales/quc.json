@@ -4836,6 +4836,19 @@
     "pending": {
       "title": "Tajin kak'iy chi jun b'anel kujikib'aj ri awokem",
       "body": "Xatok pa {{hub}}. Ri uch'akb'al jun b'anel kujikib'aj ri awokem; k'a te' chi', man kakwin ta kawil, man kakwin ta kab'an jun jastaq pa we k'olib'al."
+    },
+    "pendingMembers": {
+      "title": "Taq winaq tajin keyeb'en",
+      "description": "We winaq ri' xkikojo jun etal rech okem. Ri ach'akb'al kujikib'aj ri xujuch' ri xsipan ri etal chi ke; ronojel ri nim na chuwach are' kuyeb'ej awe waral.",
+      "needsApproval": "Rajawaxik ri ajikib'axik: ri taq ruk'amal kek'o chuwach ri kajikib'ax rib' ruk' rib'",
+      "unverified": "Maj jun utz ujuch' ri xsipan ri etal, rumal ri' man kajikib'ax ta",
+      "roles": "Taq ruk'amal: {{roles}}",
+      "invitedBy": "Xsipan ri etal: {{inviter}}",
+      "approve": "Chajikib'a'",
+      "reject": "Chatzelaj",
+      "approved": "Xjikib'axik",
+      "rejected": "Xtzelaj",
+      "failed": "Man xk'is ta we'. Chatojtob'ej chik."
     }
   },
   "_same_as_en": [

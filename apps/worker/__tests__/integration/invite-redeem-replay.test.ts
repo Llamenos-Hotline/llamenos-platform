@@ -37,6 +37,7 @@ import * as schema from '../../db/schema'
 import { ServiceError } from '../../services/service-error'
 import { buildAuthMessage } from '../../lib/auth'
 import { freshHubDb } from './hub-shred-helpers'
+import { storedInvite } from '../helpers/signed-invite'
 
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
 
@@ -125,6 +126,8 @@ async function seedInvite(): Promise<string> {
     expiresAt: new Date(Date.now() + 60 * 60 * 1000),
     anchorSeq: ANCHOR.seq,
     anchorHash: ANCHOR.hash,
+    // The inviter's signed record (#3142): well-formed — the route verified it.
+    signedInvite: storedInvite('hub-replay', ['role-volunteer'], ANCHOR, 'a'.repeat(64), code).signedInvite,
   })
   return code
 }

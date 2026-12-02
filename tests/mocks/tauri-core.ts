@@ -57,9 +57,9 @@ import { banDigestBlind, banDigestFinalize } from './ban-digest-mock'
 import { decryptProvisioningBundle, newDeviceProvisioningSas } from './provisioning-mock'
 import { openCaseMock, sealCaseMock, type CaseCiphertextMock, type CasePurposeMock } from './case-record-mock'
 import { livenessPublicKey, signLivenessProof } from '../helpers/recovery-liveness'
-import { signHubLinkMock } from './hub-chain-mock'
+import { signHubInviteMock, signHubLinkMock } from './hub-chain-mock'
 import { HUB_CHAIN_BRIDGE_BINDING, type HubChainBridge, type HubChainBridgeResponse } from './hub-chain-bridge'
-import type { UnsignedHubLink, UnsignedRecoveryApproval } from '@protocol/schemas/hub-chain'
+import type { HubInviteIntent, UnsignedHubLink, UnsignedRecoveryApproval } from '@protocol/schemas/hub-chain'
 
 /** Mirrors `platform.ts` RECOVERY_SHARE_COMMITMENT_MISMATCH / crypto.rs. */
 const RECOVERY_SHARE_COMMITMENT_MISMATCH = 'Share does not match its commitment'
@@ -1000,6 +1000,13 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     const unsigned = JSON.parse(await forwardHubChainCall(JSON.stringify({ op: 'build', ...req }))) as UnsignedHubLink
     const link = signHubLinkMock(unsigned, bytesToHex(secrets.signingSeed))
     return JSON.stringify({ link, head: { seq: link.seq, hash: link.entryHash } })
+  },
+
+  // An invite record is built and signed by the pinned mock (hub-chain-mock.ts,
+  // byte-for-byte the crate's `sign_hub_invite`), like a link's signature.
+  hub_invite_sign_from_state: (a) => {
+    const secrets = requireSecrets()
+    return JSON.stringify(signHubInviteMock(JSON.parse(a.intentJson as string) as HubInviteIntent, bytesToHex(secrets.signingSeed)))
   },
 
   v2_call: async (a) => {

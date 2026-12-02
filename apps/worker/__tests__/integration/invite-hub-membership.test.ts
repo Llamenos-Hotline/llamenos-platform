@@ -33,6 +33,7 @@ import { createSettingsDomain, type SettingsDomainServices } from '../../service
 import { IdentityService } from '../../services/identity'
 import { HubChainService } from '../../services/hub-chain'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { storedInvite } from '../helpers/signed-invite'
 
 const REPO_ROOT = path.resolve(__dirname, '../../../..')
 const DATABASE_URL = requireDatabaseUrl()
@@ -79,6 +80,7 @@ async function invite(hubId: string, roleIds: string[]): Promise<string> {
     hubId,
     // The service stores it; the route checks it names a link of the chain.
     anchor: { seq: 1, hash: 'a'.repeat(64) },
+    ...storedInvite(hubId, roleIds, { seq: 1, hash: 'a'.repeat(64) }, 'operator-pk'),
     createdBy: 'operator-pk',
   })
   return created.code
@@ -220,8 +222,9 @@ describe('redeemInvite makes a pending member, never a member', () => {
     expect(await sql`SELECT code FROM invite_codes WHERE hub_id = ${hubId}`).toEqual([])
 
     // A roleless row that reached the table without createInvite: redemption
-    // refuses it, and the refusal rolls the whole transaction back — the claim
-    // included, so nothing is half-admitted.
+    // refuses it — before it reads the inviter's signed record (#3142), which
+    // still names the bundle — and the refusal rolls the whole transaction
+    // back, the claim included, so nothing is half-admitted.
     const code = await invite(hubId, ['role-volunteer'])
     await sql`UPDATE invite_codes SET role_ids = '{}' WHERE code = ${code}`
 

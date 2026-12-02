@@ -4836,6 +4836,19 @@
     "pending": {
       "title": "Kúu ndátu̱ ña nakachí iin admin ña kivi miíún",
       "body": "Ni̱ kivi miíún nu̱ú {{hub}}. Aparato iin admin nakachí ña kivi miíún; nda tá nakachí ña, ma kúu kunde'é miíún ni ma kúu kida miíún ni iin ña nu̱ú ve'e ya'a."
+    },
+    "pendingMembers": {
+      "title": "Ñayiví ña kúu ndátu̱",
+      "description": "Ñayiví yóꞌo ni̱ kuniñúꞌú iin invitación. Aparato miíún nakachí mií ña ni̱ firma ña ni̱ taxi invitación nu̱ú ñayiví; ndiꞌi ña ka̱ ndátu̱ miíún yóꞌo.",
+      "needsApproval": "Xíniñúꞌú ña nakachí miíún: rol ka̱ nu̱ú ña nakachí mií",
+      "unverified": "Ñá yóꞌo firma va̱ꞌa ña ni̱ taxi invitación, sa̱ ma kúu nakachí ña",
+      "roles": "Rol: {{roles}}",
+      "invitedBy": "Ni̱ taxi invitación: {{inviter}}",
+      "approve": "Nakachí",
+      "reject": "Ma nakachí",
+      "approved": "Ni̱ nakachí",
+      "rejected": "Ñá ni̱ nakachí",
+      "failed": "Ñá ni̱ kúu ndiꞌi ña yóꞌo. Kida tuku."
     }
   },
   "_same_as_en": [

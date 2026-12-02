@@ -12,6 +12,19 @@
 # Its target is the app's own rendered .env.app (DATABASE_URL, from vars.yml).
 # Nothing here is known to, or run by, GitHub. docs/runbooks/migrations.md.
 #
+# A RESET RELEASE (#3068, #3263): a migration file that declares itself one
+# (`-- migration-safety: reset because #3068: ...`) is refused by the gate
+# against a database that holds application rows, unless the operator passes
+# -e llamenos_reset_release=true. With it, and only when the gate then reports a
+# pending reset release, this file resets the deployment: the backup the gate
+# just verified is the only copy of the data, the app is stopped, the app schema
+# is dropped and recreated, every migration is applied from empty, and the
+# app's own boot seed (default settings and roles, the configured platform
+# admin: src/server/index.ts) fills it when the app starts afterwards. The
+# variable is never set by default, never by a playbook, and a reset happens
+# only when the gate asks for one, so setting it for a deploy that holds no
+# reset release resets nothing. docs/runbooks/migrations.md, "Reset releases".
+#
 # Expects the new image to be present locally (the caller pulls or loads it)
 # and {{ llamenos_compose_app }} to be rendered for it.
 
@@ -47,10 +60,56 @@
     argv: >-
       {{ ['docker', 'compose', '-f', llamenos_compose_app, 'run', '--rm', '--no-deps', '-T',
           '--entrypoint', 'bun', 'app', 'scripts/check-migration-safety.ts', '--target']
-         + (['--backup', _migration_gate_backup.stdout | trim] if (_migration_gate_backup.stdout | trim) else []) }}
+         + (['--backup', _migration_gate_backup.stdout | trim] if (_migration_gate_backup.stdout | trim) else [])
+         + (['--reset-release'] if (llamenos_reset_release | default(false) | bool) else []) }}
   register: _migration_gate
   changed_when: false
 
 - name: Show the migration safety gate's verdict
   ansible.builtin.debug:
     var: _migration_gate.stdout_lines
+
+# The gate prints this exact line only when a pending migration declares a reset
+# release, the database holds application rows, and --reset-release was given;
+# its backup check has already passed (a refusal above would have stopped the play).
+- name: Note whether the gate requires a reset release
+  ansible.builtin.set_fact:
+    _migration_reset_required: "{{ '[migration-safety] reset-release: pending' in _migration_gate.stdout }}"
+
+- name: Reset the deployment for a reset release (#3068)
+  when: _migration_reset_required | bool
+  block:
+    - name: Say what is about to be erased
+      ansible.builtin.debug:
+        msg: >-
+          RESET RELEASE: the application database is about to be dropped and recreated, then
+          migrated from empty and seeded by the app's own boot. The pre-upgrade backup the
+          gate verified is the only copy of the current data. Rolling back this update means
+          restoring that backup (playbooks/restore.yml), not starting the previous image.
+
+    # The running container holds connections and would write into a schema that
+    # is about to disappear. `stop` on a host with no app container is a no-op.
+    - name: Stop the app before its schema is erased
+      ansible.builtin.command:
+        argv: ['docker', 'compose', '-f', "{{ llamenos_compose_app }}", 'stop', 'app']
+      changed_when: true
+
+    - name: Drop and recreate the app schema
+      ansible.builtin.command:
+        argv: >-
+          {{ ['docker', 'compose', '-f', llamenos_compose_app, 'run', '--rm', '--no-deps', '-T',
+              '--entrypoint', 'bun', 'app', 'scripts/reset-app-database.ts', '--erase-all-application-data'] }}
+      register: _migration_reset
+      changed_when: true
+
+    - name: Migrate the empty database from the first migration
+      ansible.builtin.command:
+        argv: >-
+          {{ ['docker', 'compose', '-f', llamenos_compose_app, 'run', '--rm', '--no-deps', '-T',
+              '--entrypoint', 'bun', 'app', 'scripts/run-migrations.ts'] }}
+      register: _migration_reset_migrate
+      changed_when: true
+
+    - name: Show the reset
+      ansible.builtin.debug:
+        msg: "{{ _migration_reset.stdout_lines + _migration_reset_migrate.stdout_lines }}"

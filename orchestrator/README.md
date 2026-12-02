@@ -1329,6 +1329,54 @@ alone was rejected — it fixes one owner and leaves the property.
   needs delegation and risks the sessions attached). Drain it; the next dispatch
   starts one in its own scope.
 
+## What a killed worker leaves running (#3256)
+
+A worker starts things the fleet never sees — `bun run dev:server &`, a test
+runner, a watcher, a compose stack with its own PostgreSQL and RustFS. When the
+worker is killed on wall clock (`timeout`, rc=124) or OOMs, those are reparented to
+the user's systemd and keep their port, memory, file watcher and database pool.
+`settle()` used to look for them with `pkill -f <worktree path>`, which matches
+**argv**: `bun --watch src/server/index.ts` names no path, so the one process it
+existed to catch survived it. (`bun` on PATH is a volta shim, so there are two
+processes per server; both inherit the cwd, which is why the cwd is the key.)
+
+`orchestrator/src/leftovers.ts` replaces that, in two places:
+
+- **Teardown (`settle`, `killWorktreeProcesses`)** — the worker is finished, so
+  every process whose working directory (or argv) is inside its worktree, and every
+  descendant, gets SIGTERM, a 5 s grace for sockets and database pools to close,
+  then SIGKILL; every compose stack whose containers were all started from that
+  worktree is `down --volumes`-ed.
+- **Sweep (`llamenos-fleet sweep-leftovers [--dry-run]`, and the start of every
+  `tick`)** — the net for a worker killed before any pass settled it. It proves
+  abandonment from provenance, the way `scripts/worktree-db.ts` proves a database
+  is, and keeps anything it cannot prove:
+  - a process is an **orphan** only if its cwd is in a *fleet* worktree (branch
+    `fleet/...` or directory `llamenos-fleet-...`), NO worker is running in that
+    worktree, AND its session has no leader. A session leader alone does not prove
+    a worker live: the agent runtime starts each tool call's shell with `setsid`,
+    so `bun run dev:server &` from a RUNNING worker is leaderless as soon as that
+    call returns. "A worker is running in it" is `liveWorkerPids` — a process
+    carrying the launcher's `--name`/`--title` with its cwd in the worktree — the
+    same predicate `settle()` and the wedge path refuse a teardown on (#3250), so
+    the sweep and the teardown cannot disagree about whether a worktree is live. A
+    zombie leader, or a leader pid reused by a younger process, counts as no
+    leader.
+  - an unreadable process table sweeps **nothing** that pass (neither processes
+    nor stacks): without it no worktree can be shown to be empty.
+  - a compose project is **abandoned** only if every container recorded the same
+    `com.docker.compose.project.working_dir`, that is inside a fleet worktree, and
+    the worktree is provably deleted (parent present, not registered in git) — or
+    present with no live process in it and the project older than 20 min.
+  - never touched: the tmux server (its cwd is whoever started it, and ending it
+    ends every worker), `systemd`, the caller and its ancestry, anything outside a
+    fleet worktree, and the shared dev stack `llamenos-dev` (its compose files are
+    usually reached through some worktree, and it holds every worktree's database).
+
+`tests/orchestrator/leftovers.test.ts` starts real process trees: a session leader
+that is killed, the watcher it leaves behind, and a second worker in another
+worktree that must survive.
+
 ## First shadow pass — result
 
 Run by hand on 2026-09-12, all six lanes in `shadow` mode

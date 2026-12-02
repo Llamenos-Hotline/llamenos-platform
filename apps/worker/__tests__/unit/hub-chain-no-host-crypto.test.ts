@@ -33,9 +33,11 @@ const NEEDLES = [
   'LABEL_HUB_CHAIN_SIG',
   'LABEL_HUB_BUNDLE_PERMS',
   'LABEL_RECOVERY_APPROVAL',
+  'LABEL_HUB_INVITE_SIG',
   'llamenos:hub-chain-sig',
   'llamenos:hub-bundle-perms',
   'llamenos:recovery-approval',
+  'llamenos:hub-invite-sig',
 ]
 
 /** Generated label constants are codegen output from crypto-labels.json, not host logic. */

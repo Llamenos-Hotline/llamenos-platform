@@ -18,6 +18,7 @@ import { runAdminJobs } from '@/lib/admin-jobs'
 import { getHubOrigin } from '@/lib/api-config'
 import { buildInviteLink } from '@/lib/invite-code'
 import { createAnchoredInvite, setMemberBundles } from '@/lib/hub-chain'
+import { PendingMembersReview } from '@/components/pending-members-review'
 import { useToast } from '@/lib/toast'
 import { UserPlus, Shield, ShieldCheck, Trash2, Copy, Coffee, Eye, EyeOff, Mail, X } from 'lucide-react'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -132,6 +133,9 @@ function UsersPage() {
           onCancel={() => setShowInviteForm(false)}
         />
       )}
+
+      {/* Pending members the admin job will not sign in on its own (#3142) */}
+      <PendingMembersReview />
 
       {/* Pending invites */}
       {invites.length > 0 && (

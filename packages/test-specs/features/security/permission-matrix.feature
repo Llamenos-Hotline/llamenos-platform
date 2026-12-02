@@ -372,11 +372,20 @@ Feature: Permission Matrix
 
     Examples:
       | role         | expected  | status |
-      | super-admin  | has       | 201    |
       | hub-admin    | has       | 201    |
       | reviewer     | denied    | 403    |
       | volunteer    | denied    | 403    |
       | reporter     | denied    | 403    |
+
+  # An invite is the inviter's signature over what they chose, and the hub chain
+  # decides whether they held invites:create (#3142). A super-admin holds the
+  # permission through their global role and is no member of any hub chain, so
+  # nothing in the chain authorises their record: a record the crate would refuse
+  # is never stored, and nobody could sign its redeemer in.
+  Scenario: A super-admin who is no member of the hub cannot invite into it
+    When the "super-admin" user sends "POST" to "/api/invites" with valid invite body
+    Then the response status should be 400
+    And the refusal names the code "invite_unauthorised_inviter"
 
   Scenario Outline: <role> <expected> access to revoke invite
     Given a test invite exists

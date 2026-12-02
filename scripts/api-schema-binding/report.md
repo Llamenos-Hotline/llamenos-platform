@@ -7,12 +7,12 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 
 | Verdict | Count |
 |---|---|
-| BOUND | 403 |
-| N/A | 229 |
+| BOUND | 404 |
+| N/A | 230 |
 | UNRESOLVED | 152 |
 | NO_SERVER_ROUTE | 2 |
 
-Client functions analyzed: **393**
+Client functions analyzed: **394**
 Server mount targets that could not be statically resolved: **0**
 
 ## Per-function bindings
@@ -233,9 +233,10 @@ Server mount targets that could not be statically resolved: **0**
 | `createInteraction` | src/client/lib/api/interactions.ts:42 | POST | `/records/:param/interactions` | BOUND | BOUND |  |
 | `listInvites` | src/client/lib/api/invites.ts:10 | GET | `/invites` | N/A | BOUND |  |
 | `createInvite` | src/client/lib/api/invites.ts:20 | POST | `/invites` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `revokeInvite` | src/client/lib/api/invites.ts:28 | DELETE | `/invites/:param` | N/A | BOUND |  |
-| `validateInvite` | src/client/lib/api/invites.ts:63 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `redeemInvite` | src/client/lib/api/invites.ts:86 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `getInviteDefaultRoles` | src/client/lib/api/invites.ts:29 | GET | `/invites/default-roles` | N/A | BOUND |  |
+| `revokeInvite` | src/client/lib/api/invites.ts:33 | DELETE | `/invites/:param` | N/A | BOUND |  |
+| `validateInvite` | src/client/lib/api/invites.ts:68 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `redeemInvite` | src/client/lib/api/invites.ts:91 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `listIvrAudio` | src/client/lib/api/ivr-audio.ts:11 | GET | `/settings/ivr-audio` | N/A | BOUND |  |
 | `uploadIvrAudio` | src/client/lib/api/ivr-audio.ts:46 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `downloadIvrAudio` | src/client/lib/api/ivr-audio.ts:53 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |

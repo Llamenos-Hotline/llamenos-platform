@@ -731,6 +731,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_hub_chain_sign_with_signing_key(
     ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_hub_invite_sign(
+    ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_hub_invite_sign_with_signing_key(
+    ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_imported_identity_init(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_is_unlocked(
@@ -907,6 +911,10 @@ external fun uniffi_llamenos_core_fn_func_mobile_hub_chain(`requestJson`: RustBu
 external fun uniffi_llamenos_core_fn_func_mobile_hub_chain_sign(`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_hub_chain_sign_with_signing_key(`signingKeyHex`: RustBuffer.ByValue,`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_hub_invite_sign(`intentJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_hub_invite_sign_with_signing_key(`signingKeyHex`: RustBuffer.ByValue,`intentJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_imported_identity_init(`signingKeyHex`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`timestamp`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1237,6 +1245,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_hub_chain_sign_with_signing_key() != 57237.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_hub_invite_sign() != 49113.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_hub_invite_sign_with_signing_key() != 25777.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_imported_identity_init() != 37360.toShort()) {
@@ -4370,6 +4384,39 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_hub_chain_sign_with_signing_key(
     
         FfiConverterString.lower(`signingKeyHex`),FfiConverterString.lower(`requestJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Sign a hub invite record (JSON `hub_chain::HubInviteIntent`) with this
+         * device's key from mobile state (#3142); the answer is the signed record
+         * the server stores with the invite. The crate hashes the code and builds
+         * every signed field: the app never assembles one.
+         */
+    @Throws(CryptoException::class) fun `mobileHubInviteSign`(`intentJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_hub_invite_sign(
+    
+        FfiConverterString.lower(`intentJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * [`mobile_hub_invite_sign`] for a device whose Ed25519 signing seed is
+         * provided out-of-band, as [`mobile_hub_chain_sign_with_signing_key`] does for
+         * links. Stateless: the loaded mobile device state is untouched.
+         */
+    @Throws(CryptoException::class) fun `mobileHubInviteSignWithSigningKey`(`signingKeyHex`: kotlin.String, `intentJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_hub_invite_sign_with_signing_key(
+    
+        FfiConverterString.lower(`signingKeyHex`),FfiConverterString.lower(`intentJson`),_status)
 }
     )
     }

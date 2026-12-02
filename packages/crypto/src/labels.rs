@@ -499,6 +499,12 @@ pub const LABEL_HUB_BUNDLE_PERMS: &str = "llamenos:hub-bundle-perms:v1";
 /// signs `L_RECOVERY_APPROVAL ‖ 0x00 ‖ H(canonical(approval without sig))`.
 pub const LABEL_RECOVERY_APPROVAL: &str = "llamenos:recovery-approval:v1";
 
+/// Hub invite record signature (wire spec §5.7, #3142): the inviter's device
+/// signs `L_HUB_INVITE_SIG ‖ 0x00 ‖ H(canonical(invite record without sig))`.
+/// The same label opens `H(lp(L_HUB_INVITE_SIG) ‖ lp(code))`, the invite code
+/// hash the record names.
+pub const LABEL_HUB_INVITE_SIG: &str = "llamenos:hub-invite-sig:v1";
+
 // --- Encryption v2 (#2961; wire spec §2, §7) ---
 
 /// First field of every format-2 content AAD (wire spec §2.4, D4).
@@ -729,24 +735,26 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_HUB_BUNDLE_PERMS, // 114
     // 115: Recovery approval signature (#2963, wire spec §5.8)
     LABEL_RECOVERY_APPROVAL, // 115
-    // 116: wire spec §7 (#2961)
-    LABEL_V2_CONTENT, // 116
+    // 116: Hub invite record signature (#3142, wire spec §5.7)
+    LABEL_HUB_INVITE_SIG, // 116
     // 117: wire spec §7 (#2961)
-    LABEL_V2_HEADER, // 117
+    LABEL_V2_CONTENT, // 117
     // 118: wire spec §7 (#2961)
-    LABEL_V2_DEK_WRAP, // 118
+    LABEL_V2_HEADER, // 118
     // 119: wire spec §7 (#2961)
-    LABEL_V2_THREAD_ID, // 119
+    LABEL_V2_DEK_WRAP, // 119
     // 120: wire spec §7 (#2961)
-    LABEL_V2_THREAD_KEY_SIG, // 120
+    LABEL_V2_THREAD_ID, // 120
     // 121: wire spec §7 (#2961)
-    LABEL_V2_GROUP_GRANT, // 121
+    LABEL_V2_THREAD_KEY_SIG, // 121
     // 122: wire spec §7 (#2961)
-    LABEL_V2_GRANT_SIG, // 122
+    LABEL_V2_GROUP_GRANT, // 122
     // 123: wire spec §7 (#2961)
-    LABEL_V2_INDEX_COMMIT, // 123
+    LABEL_V2_GRANT_SIG, // 123
     // 124: wire spec §7 (#2961)
-    LABEL_V2_INDEX_WRAP, // 124
+    LABEL_V2_INDEX_COMMIT, // 124
+    // 125: wire spec §7 (#2961)
+    LABEL_V2_INDEX_WRAP, // 125
 ];
 
 /// Look up a label string by its numeric ID.

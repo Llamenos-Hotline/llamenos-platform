@@ -24,6 +24,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -714,10 +715,16 @@ class M1CapabilityProbe {
         val hub = createHub(hubName)
         // An invite carries the inviter's view of the hub chain (#3133): the redeemer
         // verifies the chain against this anchor.
-        val anchor = SimulationClient.inviteAnchor(hub, listOf(role))
+        val signed = SimulationClient.signedInviteFields(hub, listOf(role))
         val invite = adminApi(
             flow, "POST", "/api/invites",
-            """{"name":"Probe $flow","phone":"+15555550100","roleIds":["$role"],"hubId":"$hub","anchor":$anchor}""",
+            kotlinx.serialization.json.buildJsonObject {
+                put("name", "Probe $flow")
+                put("phone", "+15555550100")
+                put("roleIds", kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(role))))
+                put("hubId", hub)
+                for ((key, value) in signed) put(key, value)
+            }.toString(),
         )
         val code = json.parseToJsonElement(invite).jsonObject["invite"]!!.jsonObject["code"]!!.jsonPrimitive.content
         launch()

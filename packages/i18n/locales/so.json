@@ -4836,6 +4836,19 @@
     "pending": {
       "title": "Waxaa la sugayaa in maamule xaqiijiyo gelitaankaaga",
       "body": "Waxaad ku biirtay {{hub}}. Qalabka maamule ayaa xaqiijin doona gelitaankaaga; ilaa markaas waxba kuma arki kartid kumana samayn kartid xaruntan."
+    },
+    "pendingMembers": {
+      "title": "Xubnaha sugaya",
+      "description": "Dadkani waxay isticmaaleen casuumad. Qalabkaagu si toos ah ayuu u xaqiijiyaa waxa uu saxeexay qofkii casuumay; wax kasta oo ka badan waxay halkan ku sugayaan adiga.",
+      "needsApproval": "Waxay u baahan tahay oggolaanshahaaga: doorarku way ka badan yihiin waxa si toos ah loo xaqiijiyo",
+      "unverified": "Ma jiro saxiix sax ah oo ka yimid qofkii casuumay, sidaa darteed lama xaqiijin karo",
+      "roles": "Doorar: {{roles}}",
+      "invitedBy": "Waxaa casuumay {{inviter}}",
+      "approve": "Oggolow",
+      "reject": "Diid",
+      "approved": "La oggolaaday",
+      "rejected": "La diiday",
+      "failed": "Tan lama dhammaystiri karin. Isku day mar kale."
     }
   },
   "_same_as_en": [

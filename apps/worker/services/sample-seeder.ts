@@ -115,7 +115,7 @@ export async function seedSampleDataset(
 
   // ── Replace: dropping the hub cascades through every hub-scoped table ─────
   await services.settingsBootstrap.ensureInit({ ENVIRONMENT: env.ENVIRONMENT })
-  await services.hubs.purgeHub(hubId, services.callRecordings)
+  await services.hubs.purgeHub(hubId, services.hubBlobs)
   // purgeHub also removes users that belonged only to that hub — put the sample accounts back
   await services.identity.ensureSampleAccounts(accounts)
 

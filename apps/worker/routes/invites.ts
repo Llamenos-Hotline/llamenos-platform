@@ -6,7 +6,7 @@ import { checkRateLimit } from '../lib/helpers'
 import { routeRateLimitClient } from '../lib/route-rate-limit'
 import { verifyAuthToken, consumeAuthToken } from '../lib/auth'
 import { auth as authMiddleware } from '../middleware/auth'
-import { redeemInviteBodySchema, redeemInviteResponseSchema, createInviteBodySchema, createInviteResponseSchema, inviteValidationResponseSchema, inviteListResponseSchema } from '@protocol/schemas/invites'
+import { redeemInviteBodySchema, redeemInviteResponseSchema, createInviteBodySchema, createInviteResponseSchema, inviteDefaultRolesQuerySchema, inviteDefaultRolesResponseSchema, inviteValidationResponseSchema, inviteListResponseSchema } from '@protocol/schemas/invites'
 import { okResponseSchema } from '@protocol/schemas/common'
 import { publicErrors, authErrors } from '../openapi/helpers'
 import { audit } from '../services/audit'
@@ -15,6 +15,8 @@ import type { Role } from '@shared/permissions'
 import { checkRoleScope, hubsWithPermission } from '../lib/hub-scope'
 import { resolveHubDefaultMemberRoles } from '../lib/hub-default-role'
 import { HubNotFoundError, ServiceError, serviceErrorBody } from '../services/service-error'
+import { hubChainCall } from '@llamenos/crypto/ffi'
+import type { SignedHubInvite } from '@protocol/schemas/hub-chain'
 
 const invites = new Hono<AppEnv>()
 
@@ -148,6 +150,7 @@ invites.post('/redeem',
 // permission set of the request says nothing about it. Each handler checks the
 // caller's permission in the invite's hub; a super-admin holds it in every hub.
 invites.use('/', authMiddleware)
+invites.use('/default-roles', authMiddleware)
 invites.use('/:code', authMiddleware)
 
 invites.get('/',
@@ -171,6 +174,28 @@ invites.get('/',
     if (hubIds.length === 0) return c.json({ error: 'Forbidden', required: 'invites:read' }, 403)
     const perHub = await Promise.all(hubIds.map(hubId => identity.getInvites(hubId)))
     return c.json({ invites: perHub.flatMap(r => r.invites) })
+  },
+)
+
+invites.get('/default-roles',
+  describeRoute({
+    tags: ['Invites'],
+    summary: "The roles the hub template designates for a new member",
+    responses: {
+      200: {
+        description: 'The role ids an invite names when its inviter chooses none (possibly none)',
+        content: { 'application/json': { schema: resolver(inviteDefaultRolesResponseSchema) } },
+      },
+      ...authErrors,
+    },
+  }),
+  validator('query', inviteDefaultRolesQuerySchema),
+  async (c) => {
+    const services = c.get('services')
+    const { hubId } = c.req.valid('query')
+    const hubIds = hubsWithPermission(c, 'invites:create')
+    if (hubIds !== null && !hubIds.includes(hubId)) return c.json({ error: 'Forbidden', required: 'invites:create' }, 403)
+    return c.json({ roleIds: await resolveHubDefaultMemberRoles(services, hubId) })
   },
 )
 
@@ -231,17 +256,14 @@ invites.post('/',
       return c.json({ error: 'Access denied' }, 403)
     }
 
-    // Roles the redeemer gets. The inviter's explicit choice wins; otherwise
-    // the hub's template decides.
-    const requested = body.roleIds ?? []
-    const roleIds = requested.length > 0
-      ? requested
-      : await resolveHubDefaultMemberRoles(services, hubId)
-    // An invite names the role it grants (#2194). A member with none can do
-    // nothing and is picked up by no shift or ring group, so an invite that
-    // would grant none is refused and the inviter chooses one.
+    // Roles the redeemer gets: the inviter's choice, which their device signed
+    // (#3142) — so the server cannot fill in a default for them. A client that
+    // wants the hub template's default reads it from `GET /invites/default-roles`
+    // and signs it. An invite names the role it grants (#2194): a member with
+    // none can do nothing and is picked up by no shift or ring group.
+    const roleIds = body.roleIds ?? []
     if (roleIds.length === 0) {
-      return c.json({ error: 'Choose a role for this invite: neither the request nor the hub template names one' }, 400)
+      return c.json({ error: 'Choose a role for this invite: name one, or read the hub template\'s from /invites/default-roles' }, 400)
     }
 
     // A role another hub owns is never grantable here, whoever is asking (#2780).
@@ -270,8 +292,26 @@ invites.post('/',
     if (body.anchor.hub !== hubId) {
       return c.json({ error: `The anchor names hub ${body.anchor.hub}, not the invite's hub`, code: 'chain_hub_mismatch' }, 400)
     }
-    if (!(await services.hubChain.holdsLink(hubId, body.anchor.seq, body.anchor.hash))) {
-      return c.json({ error: 'The anchor is not a link of this hub\'s chain', code: 'chain_fork' }, 400)
+
+    // The inviter's signature (#3142). The server rebuilds the record from what
+    // it has itself resolved — the hub, the roles the invite finally names, the
+    // authenticated creator — so a record can only verify if the inviter's
+    // device signed exactly this invite. The crate then decides: the signature,
+    // the anchor (a link of this hub's chain), and that the inviter held
+    // invites:create and every named bundle's permissions in the chain.
+    const signedInvite: SignedHubInvite = {
+      hub: hubId,
+      inviteCodeHash: hubChainCall('inviteCodeHash', { code: body.code }).inviteCodeHash,
+      bundles: [...new Set(roleIds)].sort(),
+      anchor: { seq: body.anchor.seq, hash: body.anchor.hash },
+      inviter: pubkey,
+      ...body.inviterSignature,
+    }
+    try {
+      await services.hubChain.verifyInvite(hubId, signedInvite, body.code)
+    } catch (err) {
+      if (err instanceof ServiceError) return c.json(serviceErrorBody(err), err.status as 400)
+      throw err
     }
 
     const result = await services.identity.createInvite({
@@ -280,6 +320,8 @@ invites.post('/',
       roleIds,
       hubId,
       anchor: { seq: body.anchor.seq, hash: body.anchor.hash },
+      code: body.code,
+      signedInvite,
       createdBy: pubkey,
     })
 

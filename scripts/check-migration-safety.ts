@@ -76,6 +76,25 @@
  *      "forgotten" (absent from the newest snapshot) but not dropped: see
  *      compareSchemas.
  *
+ *   A RESET RELEASE is the one other way a finding is admitted (#3263, per the
+ *   decision recorded in #3068: no real data until 2027, so a release that
+ *   changes a data shape resets the deployment and seeds it again instead of
+ *   migrating it, and no dual-format period exists to be compatible with). A
+ *   migration file declares itself one in its leading comment block:
+ *
+ *        -- migration-safety: reset because #3068: <what changes shape>
+ *
+ *   which licenses the N-1 compatibility findings (parts 2 and 3) for that file,
+ *   prints every one it licensed, and nothing else: never ordering (part 1),
+ *   never SQL the gate cannot parse or judge, never an edit to a settled
+ *   migration. A reset release is the one thing `--target` refuses to
+ *   deploy over a database that holds application rows, unless the operator
+ *   acknowledges it with --reset-release, which the deploy path answers by
+ *   backing up, dropping and recreating the app schema, migrating from empty
+ *   and seeding (deploy/ansible/roles/llamenos-app/tasks/migration-gate.yml).
+ *   RESET_RELEASES_ENABLED is the one switch that ends all of this once real
+ *   data exists; off, a reset annotation is itself a failure.
+ *
  * "The release being replaced" is the schema the settled files build: the
  * files the ledger applied (target), or the files on the base branch (ci) —
  * the merge of the snapshot heads among them (one head is simply the newest
@@ -85,7 +104,7 @@
  * Usage:
  *   bun run migration:safety --ci [--base <rev>]            (default base: merge-base with origin/main)
  *   DATABASE_URL=… bun scripts/check-migration-safety.ts --target --backup '<manifest entry>'
- *       [--backup-max-age-minutes 60]
+ *       [--backup-max-age-minutes 60] [--reset-release]
  *   Either mode takes [--root <repo>].
  */
 import { readFileSync } from 'node:fs'
@@ -376,6 +395,18 @@ export class RelaxedSchema implements LiveSchema {
 
 const DEFAULT_SCHEMA = 'public'
 const RUNBOOK = 'docs/runbooks/migrations.md'
+
+/**
+ * THE SUNSET SWITCH for reset releases (#3263), tied to the decision in #3068
+ * that there is no real data until 2027. While it is `true`, a migration file
+ * may declare itself a reset release (see RESET_ANNOTATION). The day a
+ * deployment holds data that must survive an upgrade, a reviewed PR flips it
+ * to `false`: from then on every reset annotation is a gate failure in both
+ * modes, and every migration is judged as expand/contract only. Nothing reads
+ * a milestone, a date, an environment variable or a branch name.
+ * docs/runbooks/migrations.md ("Reset releases").
+ */
+export const RESET_RELEASES_ENABLED = true
 
 // ── Objects ──────────────────────────────────────────────────────────────────
 
@@ -909,6 +940,20 @@ function lintDoBlock(stmt: DoStmt, ctx: LintContext, out: Finding[]): void {
 const ANNOTATION_MARK = /^\s*--\s*migration-safety:/
 const ANNOTATION = /^\s*--\s*migration-safety:\s*(allow|constrain)\s+(\S+\s+\S+)\s+because\s+(\S.*)$/
 
+/**
+ * `-- migration-safety: reset because #3068: <what changes shape>`: the file
+ * declares itself part of a reset release. It takes no object: it is a
+ * property of the whole file, so it is only read from the file's leading
+ * comment block (see parseResetAnnotation), never from inside a statement.
+ */
+const RESET_ANNOTATION = /^\s*--\s*migration-safety:\s*reset\s+because\s+#3068:\s*(\S.*)$/
+
+/**
+ * A reset reason is read by a reviewer as the statement of which data shape
+ * changes. A word or two is a token that silences the check, not that.
+ */
+export const MIN_RESET_REASON_WORDS = 3
+
 export type AnnotationVerb = 'allow' | 'constrain'
 
 export interface Annotation {
@@ -923,12 +968,58 @@ export function parseAnnotations(statement: string): { annotations: Annotation[]
   const malformed: string[] = []
   for (const line of statement.split('\n')) {
     if (!ANNOTATION_MARK.test(line)) continue
+    // A well-formed reset line is the file's, read by parseResetAnnotation.
+    if (RESET_ANNOTATION.test(line)) continue
     const m = ANNOTATION.exec(line)
     if (m) annotations.push({ verb: m[1] as AnnotationVerb, object: m[2], reason: m[3].trim() })
     else malformed.push(line.trim())
   }
   return { annotations, malformed }
 }
+
+/** What a file's reset annotation says, and where it may not be. */
+export interface ResetAnnotation {
+  /** The reasons of the well-formed reset lines in the file's leading comment block. */
+  reasons: string[]
+  /** Problems with a reset annotation: misplaced, repeated or too short a reason. */
+  problems: string[]
+}
+
+/**
+ * The reset annotation of one migration FILE. It is read from the leading
+ * comment block only: the lines before the first line that is neither blank
+ * nor a `--` comment. A licence that covers the whole file has to be the first
+ * thing a reviewer reads, not one line in a statement body or a dollar-quoted
+ * function, so a well-formed line anywhere else is a failure, not a licence.
+ * (A line that merely looks like one is reported by parseAnnotations.)
+ */
+export function parseResetAnnotation(file: string): ResetAnnotation {
+  const reasons: string[] = []
+  const problems: string[] = []
+  let inHeader = true
+  for (const line of file.split('\n')) {
+    if (inHeader && line.trim() !== '' && !line.trim().startsWith('--')) inHeader = false
+    const m = RESET_ANNOTATION.exec(line)
+    if (!m) continue
+    const reason = m[1].trim()
+    if (!inHeader) {
+      problems.push(`\`${line.trim()}\` is not in the file's leading comment block. A reset annotation covers the whole file, so it goes above the first statement.`)
+    } else if (reason.split(/\s+/).length < MIN_RESET_REASON_WORDS) {
+      problems.push(`its reason "${reason}" is under ${MIN_RESET_REASON_WORDS} words. Say what changes shape.`)
+    } else {
+      reasons.push(reason)
+    }
+  }
+  if (reasons.length > 1) problems.push('it declares reset more than once. Declare it once.')
+  return { reasons, problems }
+}
+
+/**
+ * Findings no reset annotation can license: SQL the gate cannot parse or
+ * judge. A reset release stops the previous release mattering; it does not
+ * make a statement the gate cannot read safe to run.
+ */
+export const UNLICENSABLE_BY_RESET: ReadonlySet<Rule> = new Set<Rule>(['parse-error', 'dynamic-sql', 'unjudgeable-do'])
 
 /**
  * The findings a `constrain` annotation can admit: each makes the database
@@ -998,6 +1089,20 @@ export interface GateInput {
   live: LiveSchema
   /** Problems the source found before judging (ledger, immutability, backup). */
   preflight: Violation[]
+  /**
+   * `--target` only: what a pending reset release needs the deploy to know.
+   * Absent in `--ci`, which has no database to lose.
+   */
+  resetDeploy?: ResetDeploy
+  /** Whether reset releases are allowed at all. Defaults to RESET_RELEASES_ENABLED; a test seam, never a CLI or environment input. */
+  resetReleasesEnabled?: boolean
+}
+
+export interface ResetDeploy {
+  /** A table holding application rows (schema.table), or undefined when the database holds none. */
+  holdsRows: string | undefined
+  /** The operator passed --reset-release: the deploy will back up, drop and recreate the schema, and re-seed. */
+  acknowledged: boolean
 }
 
 export interface SafetyReport {
@@ -1009,6 +1114,16 @@ export interface SafetyReport {
   allowed: number
   /** Findings admitted by a `constrain` annotation, with the reason a reviewer reads. */
   constrained: Constrained[]
+  /** Pending files that declared themselves part of a reset release, with the reason a reviewer reads. */
+  resetFiles: { file: string; reason: string }[]
+  /** Findings a reset annotation licensed (parts 2 and 3), each as the gate would have refused it. */
+  resetLicensed: { file?: string; finding: string; reason: string }[]
+  /**
+   * `--target`: the deploy must drop and recreate the schema before migrating.
+   * True only when a reset release is pending over a database holding rows
+   * and the operator acknowledged it.
+   */
+  resetRequired: boolean
   violations: Violation[]
 }
 
@@ -1170,6 +1285,32 @@ export async function judge(input: GateInput): Promise<SafetyReport> {
   // ── 2. Destructive-DDL lint, with verified annotations ─────────────────────
   let allowed = 0
   const constrained: Constrained[] = []
+  const resetFiles: { file: string; reason: string }[] = []
+  const resetLicensed: SafetyReport['resetLicensed'] = []
+  const resetEnabled = input.resetReleasesEnabled ?? RESET_RELEASES_ENABLED
+  /** The reset reason of each pending file that declared one, while reset releases are allowed. */
+  const resetReason = new Map<string, string>()
+  for (const file of input.pending) {
+    const reset = parseResetAnnotation(readFileSync(join(migrationsDir, file), 'utf-8'))
+    for (const problem of reset.problems) {
+      violations.push({ file, message: `${file}: the reset annotation is rejected: ${problem}` })
+    }
+    if (reset.reasons.length === 0) continue
+    if (!resetEnabled) {
+      violations.push({
+        file,
+        message:
+          `${file}: carries a reset annotation, but reset releases are switched off (RESET_RELEASES_ENABLED in ` +
+          `scripts/check-migration-safety.ts, ${RUNBOOK}). A deployment holds data that must survive an upgrade ` +
+          'now: remove the annotation and write the change as expand/contract.',
+      })
+      continue
+    }
+    if (reset.problems.length === 0) {
+      resetReason.set(file, reset.reasons[0])
+      resetFiles.push({ file, reason: reset.reasons[0] })
+    }
+  }
   /** Columns whose SET NOT NULL a `constrain` annotation admitted; part 3 accepts only these becoming NOT NULL. */
   const constrainedNotNull = new Set<string>()
   for (const file of input.pending) {
@@ -1251,19 +1392,68 @@ export async function judge(input: GateInput): Promise<SafetyReport> {
           if (key !== undefined) constrainedNotNull.add(key)
           continue
         }
-        if (!allowedHere.has(f)) violations.push({ file, statementIndex, message: findingMessage(f) })
+        if (allowedHere.has(f)) continue
+        const resetBecause = resetReason.get(file)
+        if (resetBecause !== undefined && !UNLICENSABLE_BY_RESET.has(f.rule)) {
+          resetLicensed.push({
+            file,
+            finding: `${f.rule}${f.object ? ` ${describeObject(f.object)}` : ''} (statement ${statementIndex})`,
+            reason: resetBecause,
+          })
+          continue
+        }
+        violations.push({ file, statementIndex, message: findingMessage(f) })
       }
     })
   }
 
   // ── 3. Schema contract ─────────────────────────────────────────────────────
   if (input.pending.length > 0) {
+    // The contract is judged on snapshots, which hold the cumulative schema of
+    // every pending file, so it cannot be attributed to one file. It is
+    // licensed when any pending file declared a reset release; the
+    // statements of the files that did not still answer for themselves in
+    // part 2.
+    const resetBecause = resetFiles[0]?.reason
     for (const message of compareSchemas(previous.snapshot, next, constrainedNotNull)) {
+      if (resetBecause !== undefined) {
+        resetLicensed.push({ finding: `schema contract: ${message}`, reason: resetBecause })
+        continue
+      }
       violations.push({ message: `schema contract vs ${previousSnapshot ?? 'an empty schema'}: ${message}` })
     }
   }
 
-  return { previousSnapshot, judgedFiles: input.pending, outOfOrder, allowed, constrained, violations }
+  // ── Reset releases: deploying one over data ────────────────────────────────
+  let resetRequired = false
+  const deploy = input.resetDeploy
+  if (deploy && resetFiles.length > 0 && deploy.holdsRows !== undefined) {
+    const names = resetFiles.map((r) => r.file).join(', ')
+    if (!deploy.acknowledged) {
+      violations.push({
+        message:
+          `${names} declare${resetFiles.length === 1 ? 's' : ''} a RESET RELEASE (#3068), and this database holds application ` +
+          `rows (${deploy.holdsRows} is not empty). A reset release resets the deployment instead of migrating it: ` +
+          'every row is dropped and the database is seeded again. Refusing. To reset this deployment deliberately, ' +
+          'pass --reset-release (the deploy path: -e llamenos_reset_release=true, ' +
+          `deploy/ansible/roles/llamenos-app/tasks/migration-gate.yml; ${RUNBOOK}).`,
+      })
+    } else {
+      resetRequired = true
+    }
+  }
+
+  return {
+    previousSnapshot,
+    judgedFiles: input.pending,
+    outOfOrder,
+    allowed,
+    constrained,
+    resetFiles,
+    resetLicensed,
+    resetRequired,
+    violations,
+  }
 }
 
 // ── --ci: the branch's diff ──────────────────────────────────────────────────
@@ -1346,6 +1536,31 @@ export interface TargetOptions {
   /** The manifest entry of the pre-upgrade backup, or undefined when none was given. */
   backup: string | undefined
   backupMaxAgeMinutes: number
+  /** `--reset-release`: the operator acknowledges that a pending reset release resets this database. */
+  resetRelease?: boolean
+}
+
+/**
+ * The first table that holds a row, `schema.table`, or undefined when every
+ * application table is empty. The migration ledger is not application data.
+ * Exact, not an estimate: a statistic that has never been refreshed reads as
+ * empty, and the answer here decides whether a deploy may erase the database.
+ */
+export async function firstTableWithRows(sql: SQL): Promise<string | undefined> {
+  const tables = (await sql.unsafe(
+    `SELECT n.nspname AS schema, c.relname AS name
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind IN ('r', 'p')
+        AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%'
+        AND NOT (n.nspname = 'public' AND c.relname = '${LEDGER_TABLE}')
+      ORDER BY n.nspname, c.relname`,
+  )) as { schema: string; name: string }[]
+  const ident = (v: string) => `"${v.replaceAll('"', '""')}"`
+  for (const t of tables) {
+    const [{ held }] = (await sql.unsafe(`SELECT EXISTS (SELECT 1 FROM ${ident(t.schema)}.${ident(t.name)}) AS held`)) as { held: boolean }[]
+    if (held) return `${t.schema}.${t.name}`
+  }
+  return undefined
 }
 
 /** A backup clock may run slightly ahead of the database's. */
@@ -1458,7 +1673,11 @@ export async function targetInput(opts: TargetOptions): Promise<GateInput> {
       preflight.push({ message: `pre-upgrade backup: ${backupProblem}` })
     }
 
-    return { root: opts.root, settled: files.filter((f) => applied.has(f)), pending, live, preflight }
+    const resetDeploy: ResetDeploy = {
+      holdsRows: pending.length === 0 ? undefined : await firstTableWithRows(sql),
+      acknowledged: opts.resetRelease === true,
+    }
+    return { root: opts.root, settled: files.filter((f) => applied.has(f)), pending, live, preflight, resetDeploy }
   } finally {
     await sql.close()
   }
@@ -1481,7 +1700,13 @@ if (import.meta.main) {
   const ci = process.argv.includes('--ci')
   const target = process.argv.includes('--target')
   if (ci === target) {
-    console.error('usage: check-migration-safety.ts --ci [--base <rev>] | --target --backup <manifest entry>   [--root <repo>]')
+    console.error(
+      'usage: check-migration-safety.ts --ci [--base <rev>] | --target --backup <manifest entry> [--reset-release]   [--root <repo>]',
+    )
+    process.exit(2)
+  }
+  if (ci && process.argv.includes('--reset-release')) {
+    console.error('--reset-release acknowledges a reset DEPLOY: it belongs to --target, and --ci has no database to reset')
     process.exit(2)
   }
   const root = arg('--root') ?? join(import.meta.dir, '..')
@@ -1502,7 +1727,13 @@ if (import.meta.main) {
       console.error('--backup-max-age-minutes must be a positive number')
       process.exit(2)
     }
-    input = await targetInput({ root, databaseUrl, backup: arg('--backup'), backupMaxAgeMinutes: maxAge })
+    input = await targetInput({
+      root,
+      databaseUrl,
+      backup: arg('--backup'),
+      backupMaxAgeMinutes: maxAge,
+      resetRelease: process.argv.includes('--reset-release'),
+    })
     console.log('[migration-safety] --target: judging the migrations this database has not applied')
   }
 
@@ -1512,8 +1743,24 @@ if (import.meta.main) {
       `${report.previousSnapshot ?? 'no previous snapshot'}` +
       `${report.judgedFiles.length ? `: ${report.judgedFiles.join(', ')}` : ''}` +
       (report.allowed ? `; ${report.allowed} finding(s) allowed by verified annotations` : '') +
-      (report.constrained.length ? `; ${report.constrained.length} tightening(s) admitted by constrain annotations` : ''),
+      (report.constrained.length ? `; ${report.constrained.length} tightening(s) admitted by constrain annotations` : '') +
+      (report.resetLicensed.length ? `; ${report.resetLicensed.length} finding(s) licensed by reset annotations` : ''),
   )
+  // Every finding a reset annotation licensed is printed with the reason the
+  // file gave, so a reviewer reads what the release says it resets.
+  for (const f of report.resetLicensed) {
+    const message = `${f.file ? `${f.file} ` : ''}${f.finding} licensed by reset annotation: because #3068: ${f.reason}`
+    if (ci && process.env.GITHUB_ACTIONS === 'true') console.log(`::notice${f.file ? ` file=drizzle/migrations/${f.file}` : ''}::${message}`)
+    else console.log(`[migration-safety] ${message}`)
+  }
+  if (report.resetRequired) {
+    // A stable line: the deploy path (migration-gate.yml) resets the database exactly when it reads this.
+    console.log(`[migration-safety] reset-release: pending (${report.resetFiles.map((r) => r.file).join(', ')}): the deploy must drop and recreate the app schema, migrate from empty, and seed`)
+  } else if (input.resetDeploy?.acknowledged && report.resetFiles.length > 0) {
+    console.log('[migration-safety] --reset-release acknowledged, but this database holds no application rows: it migrates as usual')
+  } else if (input.resetDeploy?.acknowledged) {
+    console.log('[migration-safety] --reset-release acknowledged, but no pending migration declares a reset release: nothing is reset')
+  }
   // Every admitted tightening is printed with its reason, and surfaced as a
   // check annotation on the file in CI, so the reviewer reads the claim.
   for (const c of report.constrained) {

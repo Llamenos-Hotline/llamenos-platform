@@ -4836,6 +4836,19 @@
     "pending": {
       "title": "Li benda pejirandina gihîştina te ji aliyê rêveberekî ve",
       "body": "Tu beşdarî {{hub}} bûyî. Amûra rêveberekî dê gihîştina te bipejirîne; heta wê demê tu nikarî di vê navendê de tiştekî bibînî an bikî."
+    },
+    "pendingMembers": {
+      "title": "Endamên li bendê",
+      "description": "Van kesan vexwendinek bi kar anîn. Amûra te bi xweber tiştê ku vexwendvanê wan îmze kiriye dipejirîne; her tiştê ji wê zêdetir li vir li benda te ye.",
+      "needsApproval": "Pejirandina te pêwîst e: rol ji tiştê ku bi xweber tê pejirandin derbas dibin",
+      "unverified": "Îmzeyeke derbasdar a vexwendvan tune ye, ji ber vê nayên pejirandin",
+      "roles": "Rol: {{roles}}",
+      "invitedBy": "Ji aliyê {{inviter}} ve hatiye vexwendin",
+      "approve": "Bipejirîne",
+      "reject": "Red bike",
+      "approved": "Hate pejirandin",
+      "rejected": "Redkirî",
+      "failed": "Ev nehat temamkirin. Dîsa biceribîne."
     }
   },
   "_same_as_en": [

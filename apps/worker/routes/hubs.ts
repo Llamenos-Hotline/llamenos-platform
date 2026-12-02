@@ -475,7 +475,7 @@ routes.delete('/:hubId',
       // the same erase again as its own guarantee (it also catches a recording
       // callback that landed since), so no other caller can drop the rows that
       // name the blobs without it (#2338).
-      await services.callRecordings.eraseForHub(hubId)
+      await services.hubBlobs.eraseForHub(hubId)
 
       // Destroy hub-scoped storage buckets and IAM before deleting the hub —
       // but only once the provider has deleted the hub's caller audio
@@ -502,7 +502,7 @@ routes.delete('/:hubId',
 
       await services.hubs.deleteHub(
         hubId,
-        services.callRecordings,
+        services.hubBlobs,
         services.providerRecordings.eraser((id) =>
           getHubTelephonyFromService(c.env as unknown as Env, services.providerConfig, id)),
         { beforeDrop: destroyHubStorage },

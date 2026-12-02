@@ -927,6 +927,18 @@ class CryptoService @Inject constructor() {
             org.llamenos.core.mobileHubChainSign(requestJson)
         }
 
+    /**
+     * Sign an invite record (JSON `hub_chain::HubInviteIntent`) with this device's
+     * key, held in Rust (#3142). The crate hashes the code and builds every signed
+     * field; the answer is the record the server stores with the invite.
+     */
+    suspend fun signHubInvite(intentJson: String): String =
+        withContext(computeDispatcher) {
+            NativeCryptoLibrary.require()
+            check(isUnlocked) { "Device is locked" }
+            org.llamenos.core.mobileHubInviteSign(intentJson)
+        }
+
     /** Sign a recovery approval (JSON) with this holder device's key (D14). */
     suspend fun signRecoveryApproval(approvalJson: String): String =
         withContext(computeDispatcher) {

@@ -46,7 +46,7 @@ const createdUsers: string[] = []
 const createdHubs: string[] = []
 
 /** Columns of the `contacts` row that are not part of the contract and must never be answered. */
-const ROW_ONLY_COLUMNS = ['encryptedPii', 'deletedAt', 'mergedIntoId', 'needsReencryption', 'cryptoFormat']
+const ROW_ONLY_COLUMNS = ['encryptedPii', 'needsReencryption', 'cryptoFormat']
 
 afterAll(async () => {
   if (createdHubs.length > 0) {

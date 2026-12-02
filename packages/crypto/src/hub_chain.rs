@@ -37,7 +37,9 @@ use sha2::{Digest, Sha256};
 
 use crate::device_keys::DeviceSecrets;
 use crate::errors::CryptoError;
-use crate::labels::{LABEL_HUB_BUNDLE_PERMS, LABEL_HUB_CHAIN_SIG, LABEL_RECOVERY_APPROVAL};
+use crate::labels::{
+    LABEL_HUB_BUNDLE_PERMS, LABEL_HUB_CHAIN_SIG, LABEL_HUB_INVITE_SIG, LABEL_RECOVERY_APPROVAL,
+};
 use crate::sigchain::{
     decode_kem_public_key, decode_key_hex, verify_sigchain_with, RecoveryVerifier, SigchainLink,
     SigchainVerifiedState,
@@ -1954,6 +1956,320 @@ impl RecoveryVerifier for Context<'_> {
     }
 }
 
+// ── Invite records (#3142, §5.7) ──
+
+/// The permission an inviter must hold in the chain at the invite's anchor.
+/// (Not a role-management or reader-purpose permission, so it needs no entry
+/// in the shared vocabulary.)
+const INVITE_PERMISSION: &str = "invites:create";
+
+/// What an inviter's device signs when it creates an invite: the code (the
+/// crate hashes it), the bundles the redeemer is to receive, the inviter's
+/// verified head of the hub chain (the anchor), and the inviter's own user
+/// chain head, so a verifier can check the signing device was theirs then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubInviteIntent {
+    pub hub: String,
+    pub code: String,
+    pub bundles: Vec<String>,
+    pub anchor: ChainHead,
+    pub inviter: String,
+    pub inviter_user_head: ChainHead,
+}
+
+/// The invite record as signed and as served: `{hub, inviteCodeHash, bundles,
+/// anchor, inviter}` (the issue's record), plus `inviterUserHead` and
+/// `inviterDevice`, which tie the signature to a device that was authorised
+/// for `inviter` (the same two facts a hub link carries).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SignedHubInvite {
+    pub hub: String,
+    pub invite_code_hash: String,
+    pub bundles: Vec<String>,
+    pub anchor: ChainHead,
+    pub inviter: String,
+    pub inviter_user_head: ChainHead,
+    pub inviter_device: String,
+    pub sig: String,
+}
+
+/// `H(lp(utf8(L_HUB_INVITE_SIG)) ‖ lp(utf8(code)))`: the hash of an invite code
+/// the record names. The code is a bearer token, so only its hash is signed.
+pub fn invite_code_hash(code: &str) -> Result<String, CryptoError> {
+    if code.is_empty() {
+        return Err(rej("invite_code", "an invite code is empty"));
+    }
+    let mut buf = Vec::new();
+    put_lp(&mut buf, LABEL_HUB_INVITE_SIG.as_bytes())?;
+    put_lp(&mut buf, code.as_bytes())?;
+    Ok(sha256_hex(&buf))
+}
+
+/// The record a device signs, without `sig`: type-tagged, bundles a sorted set.
+fn invite_value(
+    intent: &HubInviteIntent,
+    inviter_device: &str,
+) -> Result<(Value, Vec<String>), CryptoError> {
+    let bundles = sorted_set(&intent.bundles);
+    if bundles.is_empty() {
+        return Err(rej("invite_bundles", "an invite names at least one bundle"));
+    }
+    for b in &bundles {
+        slug_id(b, "bundle")?;
+    }
+    user_id(&intent.inviter, "inviter")?;
+    let v = serde_json::json!({
+        "type": "hub_invite",
+        "hub": intent.hub,
+        "inviteCodeHash": invite_code_hash(&intent.code)?,
+        "bundles": bundles,
+        "anchor": intent.anchor,
+        "inviter": intent.inviter,
+        "inviterUserHead": intent.inviter_user_head,
+        "inviterDevice": inviter_device,
+    });
+    Ok((v, bundles))
+}
+
+fn invite_message_of(record_without_sig: &Value) -> Result<Vec<u8>, CryptoError> {
+    let canon = canonical(record_without_sig, false)?;
+    Ok(labelled(
+        LABEL_HUB_INVITE_SIG,
+        &Sha256::digest(canon.as_bytes()),
+    ))
+}
+
+/// The bytes `inviter_device_hex` signs for `intent`:
+/// `utf8(L_HUB_INVITE_SIG) ‖ 0x00 ‖ H(utf8(canonical(record without sig)))`.
+pub fn hub_invite_signing_message(
+    intent: &HubInviteIntent,
+    inviter_device_hex: &str,
+) -> Result<Vec<u8>, CryptoError> {
+    invite_message_of(&invite_value(intent, inviter_device_hex)?.0)
+}
+
+/// Sign an invite with the device whose Ed25519 key is `key`.
+fn sign_invite_with_key(
+    key: &SigningKey,
+    intent: &HubInviteIntent,
+) -> Result<SignedHubInvite, CryptoError> {
+    let device = hex::encode(key.verifying_key().to_bytes());
+    let (v, bundles) = invite_value(intent, &device)?;
+    let sig = hex::encode(key.sign(&invite_message_of(&v)?).to_bytes());
+    Ok(SignedHubInvite {
+        hub: intent.hub.clone(),
+        invite_code_hash: invite_code_hash(&intent.code)?,
+        bundles,
+        anchor: intent.anchor.clone(),
+        inviter: intent.inviter.clone(),
+        inviter_user_head: intent.inviter_user_head.clone(),
+        inviter_device: device,
+        sig,
+    })
+}
+
+/// Sign an invite with this device.
+pub fn sign_hub_invite(
+    secrets: &DeviceSecrets,
+    intent: &HubInviteIntent,
+) -> Result<SignedHubInvite, CryptoError> {
+    sign_invite_with_key(&secrets.signing_key(), intent)
+}
+
+fn invite_intent(json: &str) -> Result<HubInviteIntent, CryptoError> {
+    serde_json::from_str(json).map_err(|e| CryptoError::InvalidFormat(format!("hub invite: {e}")))
+}
+
+/// [`sign_hub_invite`] over JSON: a [`HubInviteIntent`] in, the [`SignedHubInvite`] out.
+pub fn sign_invite_json(secrets: &DeviceSecrets, intent_json: &str) -> Result<String, CryptoError> {
+    Ok(serde_json::to_string(&sign_hub_invite(
+        secrets,
+        &invite_intent(intent_json)?,
+    )?)?)
+}
+
+/// [`sign_invite_json`] for a device whose Ed25519 signing seed is held outside
+/// a crate session (see [`sign_intent_with_signing_key_json`]).
+pub fn sign_invite_with_signing_key_json(
+    signing_key_hex: &str,
+    intent_json: &str,
+) -> Result<String, CryptoError> {
+    let key = crate::auth::signing_key_from_hex(signing_key_hex)?;
+    Ok(serde_json::to_string(&sign_invite_with_key(
+        &key,
+        &invite_intent(intent_json)?,
+    )?)?)
+}
+
+/// What a verifier of an invite record is handed: the record, the hub chain
+/// (the whole served chain; the record is checked against the state AT its
+/// anchor) and the user chains of the chain's signers and of the inviter. With
+/// `code`, the record must name that code's hash too (the server, at creation).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubInviteInput {
+    pub invite: SignedHubInvite,
+    pub links: Vec<HubChainLink>,
+    #[serde(default, deserialize_with = "user_chains_any_shape")]
+    pub user_chains: Vec<Vec<SigchainLink>>,
+    #[serde(default)]
+    pub code: Option<String>,
+    /// The trusted head this verifier already holds for the hub (§5.7): the
+    /// served chain must contain it, as for [`HubChainInput::anchor`].
+    #[serde(default)]
+    pub anchor: Option<ChainHead>,
+}
+
+/// A verified invite record: the facts a host may act on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubInviteVerified {
+    pub hub: String,
+    pub inviter: String,
+    pub invite_code_hash: String,
+    pub bundles: Vec<String>,
+    pub anchor: ChainHead,
+}
+
+/// Verify an invite record (#3142): the inviter's device signed it; that device
+/// was active in the inviter's user chain at `inviterUserHead` and still is in
+/// the whole chain supplied; the hub chain holds the anchor; and in the state
+/// at the anchor AND at the chain's head the inviter holds `invites:create`,
+/// every named bundle is defined, and the inviter holds every permission of
+/// every bundle (an inviter cannot invite above themselves).
+/// Nothing the server says is trusted: a record it fabricated or widened fails
+/// the signature or the permission check. Residual: a server that withholds a
+/// later link of the inviter's user chain hides a device removal from this
+/// check; no verifier can tell a withheld link from one that never existed.
+pub fn verify_hub_invite(input: &HubInviteInput) -> Result<HubInviteVerified, CryptoError> {
+    let inv = &input.invite;
+    let first = input
+        .links
+        .first()
+        .ok_or_else(|| rej("chain_genesis", "a hub chain has at least its genesis"))?;
+    if inv.hub != first.hub {
+        return Err(rej(
+            "invite_hub_mismatch",
+            format!(
+                "the invite names hub {}, the chain is hub {}",
+                inv.hub, first.hub
+            ),
+        ));
+    }
+    if inv.bundles.is_empty() {
+        return Err(rej("invite_bundles", "an invite names at least one bundle"));
+    }
+    user_id(&inv.inviter, "inviter")?;
+    if let Some(code) = &input.code {
+        if !crate::ct_hex_eq(&invite_code_hash(code)?, &inv.invite_code_hash) {
+            return Err(rej(
+                "invite_code_mismatch",
+                "the invite does not name this code",
+            ));
+        }
+    }
+    // The signature: over the record as served, re-canonicalised (D10). A
+    // bundles list that is not a sorted set fails the profile check here.
+    let mut v = serde_json::to_value(inv)?;
+    let obj = v.as_object_mut().expect("a record is an object");
+    let sig = obj
+        .remove("sig")
+        .and_then(|s| s.as_str().map(str::to_string))
+        .unwrap_or_default();
+    obj.insert("type".into(), Value::String("hub_invite".into()));
+    verify_sig(
+        &inv.inviter_device,
+        &invite_message_of(&v)?,
+        &sig,
+        "invite_bad_signature",
+        "inviterDevice",
+    )?;
+
+    // The anchor is a link of the chain served; the state at it decides.
+    if let Some(trusted) = &input.anchor {
+        check_anchor(&input.links, trusted)?;
+    }
+    check_anchor(&input.links, &inv.anchor)?;
+    let hub_chains = vec![input.links.clone()];
+    let ctx = {
+        let mut c = Context::new(&input.user_chains, &hub_chains, &[])?;
+        c.anchored.insert(first.hub.clone());
+        c
+    };
+    let upto = usize::try_from(inv.anchor.seq).unwrap_or(usize::MAX);
+    let st = replay(&input.links[..upto], &ctx, &mut Vec::new())?;
+
+    // The signing device was the inviter's at the head the record names.
+    let ustate = ctx.user_state_at(&inv.inviter, &inv.inviter_user_head)?;
+    if !ustate
+        .active_device_pubkeys
+        .iter()
+        .any(|d| crate::ct_hex_eq(d, &inv.inviter_device))
+    {
+        return Err(rej(
+            "invite_unauthorised_inviter",
+            "inviterDevice is not active in the inviter's chain at inviterUserHead",
+        ));
+    }
+
+    // What the inviter held at the anchor, and — because a record is acted on
+    // later, by a device that has the whole chain — still holds at its head:
+    // an inviter demoted since (or whose device was removed from their user
+    // chain, say because it was stolen) leaves a record nobody should sign in.
+    let current = replay(&input.links, &ctx, &mut Vec::new())?;
+    for (at, state) in [
+        (inv.anchor.seq, &st),
+        (current.head.as_ref().map_or(0, |h| h.seq), &current),
+    ] {
+        let founder_in_bootstrap = state.bootstrap && inv.inviter == state.founder;
+        if !(state.is_member(&inv.inviter) || founder_in_bootstrap)
+            || !state.has_all(&inv.inviter, &[INVITE_PERMISSION.to_string()])
+        {
+            return Err(rej(
+                "invite_unauthorised_inviter",
+                format!("the inviter did not hold {INVITE_PERMISSION} at seq {at}"),
+            ));
+        }
+        for bundle in &inv.bundles {
+            let Some(perms) = state.bundles.get(bundle) else {
+                return Err(rej(
+                    "invite_unknown_bundle",
+                    format!("bundle {bundle} was not defined at seq {at}"),
+                ));
+            };
+            let perms: Vec<String> = perms.iter().cloned().collect();
+            if !state.has_all(&inv.inviter, &perms) {
+                return Err(rej(
+                    "invite_exceeds_inviter",
+                    format!(
+                        "the inviter did not hold every permission of bundle {bundle} at seq {at}"
+                    ),
+                ));
+            }
+        }
+    }
+    if !ctx
+        .user_state(&inv.inviter)?
+        .active_device_pubkeys
+        .iter()
+        .any(|d| crate::ct_hex_eq(d, &inv.inviter_device))
+    {
+        return Err(rej(
+            "invite_device_removed",
+            "inviterDevice has since been removed from the inviter's user chain",
+        ));
+    }
+    Ok(HubInviteVerified {
+        hub: inv.hub.clone(),
+        inviter: inv.inviter.clone(),
+        invite_code_hash: inv.invite_code_hash.clone(),
+        bundles: inv.bundles.clone(),
+        anchor: inv.anchor.clone(),
+    })
+}
+
 // ── One JSON entry point for every host (ffi_server, Tauri, UniFFI) ──
 
 #[derive(Deserialize)]
@@ -1991,6 +2307,13 @@ struct ApprovalMessageReq {
     holder_device: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct InviteMessageReq {
+    intent: HubInviteIntent,
+    inviter_device: String,
+}
+
 fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, CryptoError> {
     serde_json::from_value(v).map_err(|e| CryptoError::InvalidFormat(format!("{op}: {e}")))
 }
@@ -2008,6 +2331,9 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, Crypto
 /// | `permsHash` | `{permissions}` | `{permsHash}` |
 /// | `verifySigchain` | `{links, userChains, hubChains, hubAnchors}` | [`SigchainVerifiedState`] |
 /// | `approvalMessage` | `{approval, holderDevice}` | `{message}` (hex) |
+/// | `inviteCodeHash` | `{code}` | `{inviteCodeHash}` |
+/// | `inviteMessage` | `{intent, inviterDevice}` ([`HubInviteIntent`]) | `{message}` (hex) |
+/// | `verifyInvite` | [`HubInviteInput`] | [`HubInviteVerified`] |
 /// | `build` | [`LinkIntentRequest`] | [`UnsignedHubLink`] (for hosts whose key is outside a crate session) |
 /// | `usersNamed` | `{links}` | `{users}`: every user whose chain a verifier of `links` needs (each signer, each recovery holder, each user a role link names), sorted |
 /// | `vocabulary` | `{}` | `{roleManagement, readerPurposes}`: the permission ids the chain evaluates, so no host restates them |
@@ -2060,6 +2386,21 @@ pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
             let msg = recovery_approval_signing_message(&r.approval, &r.holder_device)?;
             serde_json::json!({"message": hex::encode(msg)})
         }
+        "inviteCodeHash" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                code: String,
+            }
+            let r: R = parse(request, op)?;
+            serde_json::json!({"inviteCodeHash": invite_code_hash(&r.code)?})
+        }
+        "inviteMessage" => {
+            let r: InviteMessageReq = parse(request, op)?;
+            let msg = hub_invite_signing_message(&r.intent, &r.inviter_device)?;
+            serde_json::json!({"message": hex::encode(msg)})
+        }
+        "verifyInvite" => serde_json::to_value(verify_hub_invite(&parse(request, op)?)?)?,
         other => {
             return Err(CryptoError::InvalidInput(format!(
                 "unknown hub-chain op {other}"
@@ -2748,5 +3089,333 @@ pub(crate) mod tests {
         let raw = hex::decode(&l.entry_hash).unwrap();
         let sig = hex::decode(&l.sig).unwrap();
         assert!(!crate::device_keys::verify_signature(&raw, &sig, &pk(&a)).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod invite_tests {
+    use super::tests::{device, head_of, pk, user_chain};
+    use super::*;
+
+    struct Fixture {
+        alice: DeviceSecrets,
+        a: String,
+        chain_a: Vec<SigchainLink>,
+        bob: DeviceSecrets,
+        b: String,
+        chain_b: Vec<SigchainLink>,
+        links: Vec<HubChainLink>,
+    }
+
+    /// A hub: alice (admin: manages roles, may invite, holds calls:answer and
+    /// the admin reader permission) and bob (a plain member with
+    /// calls:answer). Bundles b-admin, b-vol (calls:answer), b-wide (beyond bob).
+    fn fixture() -> Fixture {
+        let alice = device(31);
+        let bob = device(32);
+        let (a, b) = (pk(&alice), pk(&bob));
+        let (chain_a, chain_b) = (user_chain(&alice), user_chain(&bob));
+        let hub = "hub-invite".to_string();
+        let mut links: Vec<HubChainLink> = Vec::new();
+        let mut prev: Option<ChainHead> = None;
+        let mut push = |signer: &DeviceSecrets, who: &str, head: &ChainHead, intent: LinkIntent| {
+            let s = sign_intent(
+                signer,
+                &LinkIntentRequest {
+                    hub: hub.clone(),
+                    prev: prev.clone(),
+                    signer_user: who.to_string(),
+                    signer_user_head: head.clone(),
+                    intent,
+                },
+            )
+            .unwrap();
+            prev = Some(s.head.clone());
+            links.push(s.link);
+        };
+        let ha = head_of(&chain_a);
+        let policy = |bundle: &str, perms: &[&str]| LinkIntent::BundlePolicy {
+            bundle: bundle.into(),
+            permissions: perms.iter().map(|p| p.to_string()).collect(),
+        };
+        push(
+            &alice,
+            &a,
+            &ha,
+            LinkIntent::Genesis {
+                bundles: vec!["b-admin".into()],
+            },
+        );
+        push(
+            &alice,
+            &a,
+            &ha,
+            policy(
+                "b-admin",
+                &[
+                    ROLE_MANAGEMENT,
+                    INVITE_PERMISSION,
+                    "calls:answer",
+                    "settings:manage",
+                ],
+            ),
+        );
+        push(&alice, &a, &ha, policy("b-vol", &["calls:answer"]));
+        push(
+            &alice,
+            &a,
+            &ha,
+            policy("b-wide", &["calls:answer", "notes:read-all"]),
+        );
+        push(
+            &alice,
+            &a,
+            &ha,
+            LinkIntent::RoleGrant {
+                user: b.clone(),
+                bundle: "b-vol".into(),
+            },
+        );
+        Fixture {
+            alice,
+            a,
+            chain_a,
+            bob,
+            b,
+            chain_b,
+            links,
+        }
+    }
+
+    fn intent(
+        f: &Fixture,
+        who: &str,
+        head: &ChainHead,
+        bundles: &[&str],
+        seq: u64,
+    ) -> HubInviteIntent {
+        HubInviteIntent {
+            hub: "hub-invite".into(),
+            code: "0b8f4d0e-6c1e-4a52-9d77-2d4a3f0c9a11".into(),
+            bundles: bundles.iter().map(|b| b.to_string()).collect(),
+            anchor: ChainHead {
+                seq,
+                hash: f.links[seq as usize - 1].entry_hash.clone(),
+            },
+            inviter: who.to_string(),
+            inviter_user_head: head.clone(),
+        }
+    }
+
+    fn input(f: &Fixture, invite: SignedHubInvite) -> HubInviteInput {
+        HubInviteInput {
+            invite,
+            links: f.links.clone(),
+            user_chains: vec![f.chain_a.clone(), f.chain_b.clone()],
+            code: None,
+            anchor: None,
+        }
+    }
+
+    fn code_of(r: Result<HubInviteVerified, CryptoError>) -> String {
+        match r.unwrap_err() {
+            CryptoError::HubChainRejected { code, .. } => code.to_string(),
+            other => panic!("expected a hub-chain rejection, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_invite_signed_by_a_holder_of_invites_create_verifies() {
+        let f = fixture();
+        let ha = head_of(&f.chain_a);
+        let i = intent(&f, &f.a, &ha, &["b-vol", "b-vol", "b-admin"], 5);
+        let signed = sign_hub_invite(&f.alice, &i).unwrap();
+        // The crate sorted and de-duplicated the signed set, and named the code by its hash.
+        assert_eq!(signed.bundles, vec!["b-admin", "b-vol"]);
+        assert_eq!(signed.invite_code_hash, invite_code_hash(&i.code).unwrap());
+        assert_ne!(signed.invite_code_hash, i.code);
+        let mut inp = input(&f, signed.clone());
+        inp.code = Some(i.code.clone());
+        let v = verify_hub_invite(&inp).unwrap();
+        assert_eq!(v.bundles, vec!["b-admin", "b-vol"]);
+        assert_eq!(v.inviter, f.a);
+        // The JSON ops agree with the Rust API.
+        let msg = call(
+            "inviteMessage",
+            serde_json::json!({"intent": i, "inviterDevice": f.a}),
+        )
+        .unwrap();
+        assert_eq!(
+            msg["message"],
+            hex::encode(hub_invite_signing_message(&i, &f.a).unwrap())
+        );
+        let by_json = call(
+            "verifyInvite",
+            serde_json::json!({"invite": signed, "links": f.links, "userChains": [f.chain_a, f.chain_b]}),
+        )
+        .unwrap();
+        assert_eq!(by_json["inviter"], serde_json::json!(f.a));
+        // A seed held outside the session signs the same record.
+        let by_seed = sign_invite_with_signing_key_json(
+            &hex::encode(f.alice.signing_seed),
+            &serde_json::to_string(&i).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(by_seed, serde_json::to_string(&signed).unwrap());
+    }
+
+    #[test]
+    fn a_widened_or_re_pointed_record_is_refused() {
+        let f = fixture();
+        let ha = head_of(&f.chain_a);
+        let signed = sign_hub_invite(&f.alice, &intent(&f, &f.a, &ha, &["b-vol"], 5)).unwrap();
+
+        // The server widens the bundles: the signature no longer covers them.
+        let mut widened = signed.clone();
+        widened.bundles = vec!["b-admin".into(), "b-vol".into()];
+        assert_eq!(
+            code_of(verify_hub_invite(&input(&f, widened))),
+            "invite_bad_signature"
+        );
+
+        // The server swaps the code the record names, or the anchor.
+        let mut other_code = signed.clone();
+        other_code.invite_code_hash = invite_code_hash("another-code").unwrap();
+        assert_eq!(
+            code_of(verify_hub_invite(&input(&f, other_code))),
+            "invite_bad_signature"
+        );
+        let mut moved = signed.clone();
+        moved.anchor = ChainHead {
+            seq: 4,
+            hash: f.links[3].entry_hash.clone(),
+        };
+        assert_eq!(
+            code_of(verify_hub_invite(&input(&f, moved))),
+            "invite_bad_signature"
+        );
+
+        // A record for a code other than the one presented.
+        let mut inp = input(&f, signed.clone());
+        inp.code = Some("not-the-code".into());
+        assert_eq!(code_of(verify_hub_invite(&inp)), "invite_code_mismatch");
+
+        // Another hub's chain does not contain the anchor.
+        let mut forked = input(&f, signed.clone());
+        forked.links[4].entry_hash = "0".repeat(64);
+        assert_eq!(code_of(verify_hub_invite(&forked)), "chain_fork");
+
+        // A signature by someone else's key over the same record.
+        let forged = sign_hub_invite(&f.bob, &intent(&f, &f.a, &ha, &["b-vol"], 5)).unwrap();
+        assert_ne!(forged.inviter_device, f.a);
+        assert_eq!(
+            code_of(verify_hub_invite(&input(&f, forged))),
+            "invite_unauthorised_inviter"
+        );
+
+        // Another hub's name on the record.
+        let mut other_hub = signed;
+        other_hub.hub = "hub-other".into();
+        assert_eq!(
+            code_of(verify_hub_invite(&input(&f, other_hub))),
+            "invite_hub_mismatch"
+        );
+    }
+
+    #[test]
+    fn the_inviter_must_hold_invites_create_and_the_bundles_permissions_at_the_anchor() {
+        let f = fixture();
+        let hb = head_of(&f.chain_b);
+        // Bob holds only calls:answer: no invites:create.
+        let by_bob = sign_hub_invite(&f.bob, &intent(&f, &f.b, &hb, &["b-vol"], 5)).unwrap();
+        assert_eq!(
+            code_of(verify_hub_invite(&input(&f, by_bob))),
+            "invite_unauthorised_inviter"
+        );
+        // At seq 4 bob was not yet granted anything, so alice's record is fine
+        // there, but a bundle defined only after the anchor is unknown.
+        let ha = head_of(&f.chain_a);
+        let early = sign_hub_invite(&f.alice, &intent(&f, &f.a, &ha, &["b-wide"], 3)).unwrap();
+        assert_eq!(
+            code_of(verify_hub_invite(&input(&f, early))),
+            "invite_unknown_bundle"
+        );
+        // An invite for a bundle the inviter does not hold every permission of.
+        let g = fixture();
+        let hga = head_of(&g.chain_a);
+        // alice lacks notes:read-all, which b-wide grants.
+        let wide = sign_hub_invite(&g.alice, &intent(&g, &g.a, &hga, &["b-wide"], 5)).unwrap();
+        assert_eq!(
+            code_of(verify_hub_invite(&input(&g, wide))),
+            "invite_exceeds_inviter"
+        );
+        // An invite naming no bundle is refused at signing.
+        let none = intent(&g, &g.a, &hga, &[], 5);
+        assert!(sign_hub_invite(&g.alice, &none).is_err());
+    }
+
+    #[test]
+    fn the_signing_device_must_be_active_in_the_inviters_chain_at_the_named_head() {
+        let f = fixture();
+        let ha = head_of(&f.chain_a);
+        let i = intent(&f, &f.a, &ha, &["b-vol"], 5);
+        // A device that is bob's, naming alice as the inviter.
+        let signed = sign_hub_invite(&f.bob, &i).unwrap();
+        assert_eq!(
+            code_of(verify_hub_invite(&input(&f, signed))),
+            "invite_unauthorised_inviter"
+        );
+        // No user chain for the inviter at all.
+        let ok = sign_hub_invite(&f.alice, &i).unwrap();
+        let mut missing = input(&f, ok);
+        missing.user_chains = vec![f.chain_b.clone()];
+        assert_eq!(code_of(verify_hub_invite(&missing)), "chain_user_unknown");
+    }
+
+    #[test]
+    fn an_inviter_demoted_since_leaves_a_record_nobody_signs_in() {
+        let mut f = fixture();
+        let ha = head_of(&f.chain_a);
+        let signed = sign_hub_invite(&f.alice, &intent(&f, &f.a, &ha, &["b-vol"], 5)).unwrap();
+        assert!(verify_hub_invite(&input(&f, signed.clone())).is_ok());
+        // Alice revokes her own admin bundle after the anchor.
+        let last = f.links.last().unwrap();
+        let prev = ChainHead {
+            seq: last.seq,
+            hash: last.entry_hash.clone(),
+        };
+        let revoke = sign_intent(
+            &f.alice,
+            &LinkIntentRequest {
+                hub: "hub-invite".into(),
+                prev: Some(prev),
+                signer_user: f.a.clone(),
+                signer_user_head: ha,
+                intent: LinkIntent::RoleRevoke {
+                    user: f.a.clone(),
+                    bundle: "b-admin".into(),
+                },
+            },
+        )
+        .unwrap();
+        f.links.push(revoke.link);
+        assert_eq!(
+            code_of(verify_hub_invite(&input(&f, signed))),
+            "invite_unauthorised_inviter"
+        );
+    }
+
+    #[test]
+    fn the_invite_label_is_its_own_domain() {
+        // The record's signature is not a hub-link signature, a recovery
+        // approval or a user-chain signature: its label differs from each.
+        for other in [
+            LABEL_HUB_CHAIN_SIG,
+            LABEL_RECOVERY_APPROVAL,
+            LABEL_HUB_BUNDLE_PERMS,
+        ] {
+            assert_ne!(LABEL_HUB_INVITE_SIG, other);
+        }
+        assert!(crate::labels::LABEL_REGISTRY.contains(&LABEL_HUB_INVITE_SIG));
     }
 }

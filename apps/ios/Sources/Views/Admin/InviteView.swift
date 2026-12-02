@@ -12,7 +12,7 @@ struct InviteView: View {
         ZStack {
             if viewModel.isLoadingInvites && viewModel.invites.isEmpty {
                 loadingState
-            } else if viewModel.invites.isEmpty {
+            } else if viewModel.invites.isEmpty && viewModel.pendingReviews.isEmpty {
                 emptyState
             } else {
                 inviteList
@@ -41,12 +41,22 @@ struct InviteView: View {
         .task(id: hubContext.browsing) {
             await viewModel.loadInvites()
         }
+        .task(id: hubContext.browsing) {
+            // The members the admin job will not sign in on its own (#3142); re-asked
+            // every 30 seconds, like the waiting view's own check.
+            while !Task.isCancelled {
+                await viewModel.loadPendingReviews()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
     }
 
     // MARK: - Invite List
 
     private var inviteList: some View {
         List {
+            pendingMembersSection
+
             // Active invites
             let activeInvites = viewModel.invites.filter { $0.isActive }
             if !activeInvites.isEmpty {
@@ -100,6 +110,36 @@ struct InviteView: View {
         }
         .listStyle(.insetGrouped)
         .accessibilityIdentifier("invites-list")
+    }
+
+    // MARK: - Pending members (#3142)
+
+    /// Members the admin job will not sign in on its own. A verified member whose
+    /// roles are stronger than are signed in automatically can be approved; one
+    /// with no valid inviter signature can only be rejected.
+    @ViewBuilder
+    private var pendingMembersSection: some View {
+        if !viewModel.pendingReviews.isEmpty {
+            Section {
+                ForEach(viewModel.pendingReviews, id: \.member.pubkey) { review in
+                    PendingMemberRow(
+                        review: review,
+                        busy: viewModel.pendingBusy == review.member.pubkey,
+                        onApprove: { Task { await viewModel.approvePending(review) } },
+                        onReject: { Task { await viewModel.rejectPending(review) } }
+                    )
+                    .accessibilityIdentifier("pending-member-row-\(review.member.pubkey)")
+                }
+                if let error = viewModel.pendingError {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                        .accessibilityIdentifier("pending-members-error")
+                }
+            } header: {
+                Text(NSLocalizedString("hub_chain_pending_members_title", comment: "Pending members"))
+            } footer: {
+                Text(NSLocalizedString("hub_chain_pending_members_description", comment: "Explains which pending members wait here"))
+            }
+        }
     }
 
     // MARK: - Create Invite Sheet
@@ -358,5 +398,52 @@ struct InviteRowView: View {
                 showCopied = false
             }
         }
+    }
+}
+
+// MARK: - PendingMemberRow
+
+/// One pending member awaiting an admin's decision (#3142).
+private struct PendingMemberRow: View {
+    let review: AdminJobRunner.Review
+    let busy: Bool
+    let onApprove: () -> Void
+    let onReject: () -> Void
+
+    private var shortKey: String {
+        let key = review.member.pubkey
+        return "\(key.prefix(8))…\(key.suffix(4))"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(shortKey).font(.system(.subheadline, design: .monospaced))
+            if case .approval(let bundles) = review.decision {
+                Text(L10n.format("hub_chain_pending_members_roles", comment: "Roles: %@", bundles.joined(separator: ", ")))
+                    .font(.footnote)
+                Text(L10n.format(
+                    "hub_chain_pending_members_invited_by", comment: "Invited by %@",
+                    review.inviters.map { "\($0.prefix(8))…\($0.suffix(4))" }.joined(separator: ", ")
+                ))
+                .font(.footnote).foregroundStyle(.secondary)
+                Text(NSLocalizedString("hub_chain_pending_members_needs_approval", comment: "Needs your approval"))
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Text(NSLocalizedString("hub_chain_pending_members_unverified", comment: "No valid inviter signature"))
+                    .font(.footnote).foregroundStyle(.red)
+            }
+            HStack {
+                if case .approval = review.decision {
+                    Button(NSLocalizedString("hub_chain_pending_members_approve", comment: "Approve"), action: onApprove)
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("pending-member-approve")
+                }
+                Button(NSLocalizedString("hub_chain_pending_members_reject", comment: "Reject"), role: .destructive, action: onReject)
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("pending-member-reject")
+            }
+            .disabled(busy)
+        }
+        .padding(.vertical, 4)
     }
 }
