@@ -160,7 +160,7 @@ export const USER_REFERENCE_DECISIONS: readonly UserReferenceDecision[] = [
       'deleting a link breaks verification of everything the erased user’s devices ever signed. A link carries ' +
       'device and signing PUBLIC keys and ids, no name, phone or role (sigchain payload schemas), and ' +
       'device_key_claims keeps those keys claimed permanently by design. The anchor row they hang off stays too. ' +
-      'An administrator’s delete removes the users row, and this cascade removes the chain with it.',
+      'An administrator’s delete removes the users row, and this cascade removes the chain with it (open question: #3278).',
     whenRowDeleted: 'cascade',
   },
 ]
