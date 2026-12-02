@@ -275,6 +275,16 @@ final class HubChainService: @unchecked Sendable {
         }
     }
 
+    /// Re-verify `hubId`'s chain now, which adopts every grant made to this device since
+    /// (``GroupKeysService/sync(hubId:chain:)`` runs inside each verification), so a seal
+    /// goes to each group's epoch as the chain names it now and an open sees what was
+    /// granted. A grant is not announced to a device whose relay socket missed the
+    /// doorbell; reading at the point of use is what makes it count. Throws unless the
+    /// chain verifies: nothing is sealed to a hub that did not.
+    func refreshKeyring(hubId: String) async throws {
+        guard case .verified = try await load(hubId: hubId) else { throw ChainError.sealingStopped(hubId: hubId) }
+    }
+
     /// Refuse to seal in a hub unless this device has VERIFIED its chain. With no
     /// verdict yet (or only "no chain", which a server could claim for any hub) the
     /// chain is loaded first; a fetch failure throws, because "could not check" is

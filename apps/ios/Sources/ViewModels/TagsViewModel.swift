@@ -57,19 +57,27 @@ struct DecryptedTag: Identifiable, Sendable {
 final class TagsViewModel {
     private let tagsAPI: TagsAPIServiceProtocol
     private let crypto: any HubValueCrypting
+    private let refreshKeyring: (String) async throws -> Void
     private let hubIdProvider: () -> String?
 
     var tags: [DecryptedTag] = []
     var isLoading = false
     var errorMessage: String?
 
+    /// `refreshKeyring` re-verifies a hub's chain and adopts the grants made to this
+    /// device since (`HubChainService.refreshKeyring`), and throws unless the chain
+    /// verifies. A list opens what that adopted; a create seals to the `members`
+    /// group's epoch as of that verification — not as of whenever the keyring last
+    /// happened to load the hub, which may predate this device's grant or a rotation.
     init(
         tagsAPI: TagsAPIServiceProtocol,
         crypto: any HubValueCrypting,
+        refreshKeyring: @escaping (String) async throws -> Void,
         hubIdProvider: @escaping () -> String?
     ) {
         self.tagsAPI = tagsAPI
         self.crypto = crypto
+        self.refreshKeyring = refreshKeyring
         self.hubIdProvider = hubIdProvider
     }
 
@@ -104,6 +112,9 @@ final class TagsViewModel {
         }
         isLoading = true
         errorMessage = nil
+        // A chain that does not verify opens nothing new; the keyring keeps what it
+        // held, and each tag it cannot open shows its slug ("waiting for an admin").
+        try? await refreshKeyring(hubId)
         do {
             tags = try await tagsAPI.listTags(hubId: hubId).map {
                 decrypt($0.id, name: $0.name, color: $0.color, createdAt: $0.createdAt, sealed: $0.sealed, hubId: hubId)
@@ -133,6 +144,7 @@ final class TagsViewModel {
         let id = UUID().uuidString.lowercased()
         let sealed: HubTier
         do {
+            try await refreshKeyring(hubId)
             sealed = try crypto.sealHubValue(hubId: hubId, type: .tag, docId: id, value: value)
         } catch {
             throw TagsViewModelError.noHubKey

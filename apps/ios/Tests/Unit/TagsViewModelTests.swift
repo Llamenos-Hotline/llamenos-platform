@@ -44,15 +44,39 @@ final class MockTagsAPIService: TagsAPIServiceProtocol {
     }
 }
 
+/// Records each keyring refresh (`HubChainService.refreshKeyring`) and how many values had
+/// been sealed when it ran, so a test can tell a refresh before the seal from one after.
+final class KeyringRefreshRecorder: @unchecked Sendable {
+    struct ChainUnverified: Error {}
+    var fails = false
+    private(set) var hubs: [String] = []
+    private(set) var sealsBefore: [Int] = []
+    private let crypto: StubHubValueCrypto
+
+    init(crypto: StubHubValueCrypto) { self.crypto = crypto }
+
+    func refresh(_ hubId: String) throws {
+        hubs.append(hubId)
+        sealsBefore.append(crypto.sealed.count)
+        if fails { throw ChainUnverified() }
+    }
+}
+
 @MainActor
 struct TagsViewModelTests {
 
     private static let stored = StoredSealedTier(blob: String(repeating: "ab", count: 542), format: 2, headers: [], tier: 4)
 
     private func makeViewModel(
-        _ mock: MockTagsAPIService, crypto: StubHubValueCrypto, activeHubId: String?
+        _ mock: MockTagsAPIService, crypto: StubHubValueCrypto, activeHubId: String?,
+        keyring: KeyringRefreshRecorder? = nil
     ) -> TagsViewModel {
-        TagsViewModel(tagsAPI: mock, crypto: crypto, hubIdProvider: { activeHubId })
+        let keyring = keyring ?? KeyringRefreshRecorder(crypto: crypto)
+        return TagsViewModel(
+            tagsAPI: mock, crypto: crypto,
+            refreshKeyring: { try keyring.refresh($0) },
+            hubIdProvider: { activeHubId }
+        )
     }
 
     private func makeTag(id: String = "tag-1", name: String = "urgent", color: String = "#ef4444") -> Llamenos.Tag {
@@ -147,6 +171,58 @@ struct TagsViewModelTests {
             }
         }
         #expect(mock.lastCreateArgs == nil)
+    }
+
+    @Test func createTagReverifiesTheHubBeforeSealingSoAGrantMadeSinceCounts() async throws {
+        // A grant made after the keyring last loaded the hub reaches this device only
+        // through a verification; the seal must come after one, in the tag's own hub.
+        let crypto = StubHubValueCrypto()
+        let keyring = KeyringRefreshRecorder(crypto: crypto)
+        let mock = MockTagsAPIService()
+        mock.createTagResult = .success(makeTagResponse(id: "tag-new", name: "fresh"))
+        let vm = makeViewModel(mock, crypto: crypto, activeHubId: "tags-refresh", keyring: keyring)
+
+        try await vm.createTag(label: "Fresh", color: "#3b82f6", category: nil)
+
+        #expect(keyring.hubs == ["tags-refresh"])
+        #expect(keyring.sealsBefore == [0], "The hub was re-verified only after the value was sealed")
+        #expect(crypto.sealed.count == 1)
+    }
+
+    @Test func createTagRefusesAndSealsNothingWhenTheChainDoesNotVerify() async {
+        let crypto = StubHubValueCrypto()
+        let keyring = KeyringRefreshRecorder(crypto: crypto)
+        keyring.fails = true
+        let mock = MockTagsAPIService()
+        mock.createTagResult = .success(makeTagResponse())
+        let vm = makeViewModel(mock, crypto: crypto, activeHubId: "tags-forked", keyring: keyring)
+
+        await #expect(throws: TagsViewModelError.noHubKey) {
+            try await vm.createTag(label: "Test", color: "#000", category: nil)
+        }
+        #expect(crypto.sealed.isEmpty)
+        #expect(mock.lastCreateArgs == nil)
+        #expect(vm.tags.isEmpty)
+    }
+
+    @Test func loadTagsReverifiesTheHubFirstAndStillListsWhenItCannot() async {
+        let crypto = StubHubValueCrypto()
+        crypto.opened = TagValue(label: "Urgent", category: nil)
+        let keyring = KeyringRefreshRecorder(crypto: crypto)
+        let mock = MockTagsAPIService()
+        mock.listTagsResult = .success([makeTag()])
+        let vm = makeViewModel(mock, crypto: crypto, activeHubId: "tags-reverify", keyring: keyring)
+
+        await vm.loadTags()
+        #expect(keyring.hubs == ["tags-reverify"])
+        #expect(vm.tags.map(\.label) == ["Urgent"])
+
+        // An unverifiable chain opens nothing new, but the list is still the server's list.
+        keyring.fails = true
+        await vm.loadTags()
+        #expect(keyring.hubs == ["tags-reverify", "tags-reverify"])
+        #expect(vm.tags.count == 1)
+        #expect(vm.errorMessage == nil)
     }
 
     @Test func loadTagsSetsErrorOnFailure() async {
