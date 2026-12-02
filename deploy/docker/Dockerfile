@@ -137,6 +137,10 @@ COPY --chown=llamenos:llamenos scripts/lib/migration-statements.ts scripts/lib/m
 # the migration files this image will apply. docs/runbooks/migrations.md.
 COPY --chown=llamenos:llamenos scripts/check-migration-safety.ts scripts/check-migration-safety.ts
 COPY --chown=llamenos:llamenos scripts/lib/migration-graph.ts scripts/lib/migration-graph.ts
+# The destructive half of a reset release (#3068, #3263): the deploy runs it only
+# after the gate above has printed `reset-release: pending` for an operator who
+# acknowledged it. It refuses without --erase-all-application-data.
+COPY --chown=llamenos:llamenos scripts/reset-app-database.ts scripts/reset-app-database.ts
 # Startup invariant check for Bun's native text layer (run by the entrypoint)
 COPY --chown=llamenos:llamenos scripts/verify-runtime.ts scripts/verify-runtime.ts
 # Operator lookup: a provider's call id -> the ref our logs carry in its place (#2333)
