@@ -1,3 +1,4 @@
+-- migration-safety: reset because #3068: format-2 group grants, sealed headers, index-key wraps and thread keys arrive, and every sealed table's crypto_format is checked against the known formats
 CREATE TABLE "group_grants" (
 	"hub_id" text NOT NULL,
 	"group_id" text NOT NULL,
