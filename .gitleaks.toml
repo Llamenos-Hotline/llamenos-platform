@@ -40,15 +40,37 @@ regexes = [
 # path + key allowance does, and survives rebases and regenerations too.
 #
 # Each allowance is AND-scoped: the exact file, the one rule that fires, and a
-# match that is precisely `<namedKey>": "<64 lowercase hex>"`. Any other key in
-# these files, any other rule, any other shape (PEM, base64, a token prefix)
-# and every other path is still scanned.
+# match that is precisely `<namedKey>": "<that one 64-hex value>"` — the value
+# itself is pinned, not its shape. Any other key in these files, any other
+# value under the same key, any other rule, any other shape (PEM, base64, a
+# token prefix) and every other path is still scanned.
 #
-# Why each value is definitionally test material: both files are written by
-# packages/crypto/src/vectors.rs from a ChaCha20 RNG seeded with a fixed label
-# (`LLAMENOS_WRITE_VECTORS=1 cargo test --lib vectors`), and the same test
-# FAILS if the committed file differs from what the generator produces — so a
-# value in these files that is not seeded generator output cannot pass CI.
+# Why pin the value and not "any 64 lowercase hex": a shape-only match would
+# keep passing if the generator were ever changed to draw from an OS RNG and
+# the vectors regenerated (the "committed file equals generator output" test
+# passes after regeneration), turning a real key into an allowed one. A pinned
+# value stops matching the moment it changes, so the change needs a reviewed
+# edit to this file, where the reviewer re-checks the two points below. Do not
+# add a shape-only entry for a v2 fixture.
+#
+# Why each value is definitionally test material:
+#   1. Seeded, from a public label. `vectors::rng(label)` (packages/crypto/src/
+#      vectors.rs) seeds ChaCha20 with SHA-256 of a public label string such as
+#      "llamenos v2 vectors: group-grant". Anyone with the source recomputes
+#      every value here; that is the point of a cross-platform vector. The
+#      generators (vectors.rs, v2_vectors.rs) are `#[cfg(test)]` modules, and
+#      `LLAMENOS_WRITE_VECTORS=1 cargo test --lib` rewrites the files; the same
+#      tests FAIL if a committed file differs from the generator's output.
+#   2. Inert. Each value protects only the fixture hub / fixture recipient
+#      inside its own vector (the hub id is a UUID constant in the generator).
+#      None is a device key, PUK, hub key or escrow key of any deployment, and
+#      nothing seeds a dev, staging or demo hub from them. The consumers are
+#      the crate's replay tests, apps/worker/__tests__/integration-bun/
+#      v2-vectors.test.ts, and the wire spec.
+#
+# WHEN AN ENTRY STOPS MATCHING: any change to a value (a label, a draw order or
+# a fixture shape in the generator) makes gitleaks fail on the new value.
+# Re-pin it in a reviewed edit here, after re-checking points 1 and 2.
 # ---------------------------------------------------------------------------
 
 # hpke-wrap.json: the fixture recipient's X25519 secret. Every platform opens
@@ -59,7 +81,7 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''^packages/crypto/tests/fixtures/v2/hpke-wrap\.json$''']
 regexTarget = "match"
-regexes = ['''^recipientSecretHex": "[0-9a-f]{64}"$''']
+regexes = ['''^recipientSecretHex": "fe0e6e0d950498e17538265d01e252b1efbdaf3fe37661c3ebb224da6daafd11"$''']
 
 # server-event.json: a throwaway SERVER_SECRET and the per-hub relay-event keys
 # HKDF-derived from it, so every platform derives and decrypts the same frames.
@@ -69,7 +91,31 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''^packages/crypto/tests/fixtures/v2/server-event\.json$''']
 regexTarget = "match"
-regexes = ['''^(serverSecretHex|keyHex)": "[0-9a-f]{64}"$''']
+regexes = [
+  '''^serverSecretHex": "3744a3aeae069b883f497d34690d2011121f09e579ddc1db84a31a273d3f9130"$''',
+  '''^keyHex": "(?:f914d1dd33130d80f7a8b2740aac08832a7ca07df4c1c60de0fe282b33c26079|45c7887aeb863d6cdb4b4a3d7136311ff77d21ada465b9f05d95629e973fe3eb)"$''',
+]
+
+# index-key.json: the hub's seeded index key, whose D7 commitment and per-epoch
+# wrap every platform checks and opens (#2961).
+[[allowlists]]
+description = "v2 index-key vector: seeded hub index key (packages/crypto/src/v2_vectors.rs)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/crypto/tests/fixtures/v2/index-key\.json$''']
+regexTarget = "match"
+regexes = ['''^indexKey": "0e963cb046c3a1acfd2dde24a2de89255cf1fb4ead769fe22fe7a39e474c02ae"$''']
+
+# group-grant.json: the seeded escrow secret that opens the vector's rkind-3
+# (escrow) grant on every platform. The grant escrows only the fixture hub's
+# own group epoch secret, which seals only the fixture's plaintexts (#2961).
+[[allowlists]]
+description = "v2 group-grant vector: seeded escrow secret (packages/crypto/src/v2_vectors.rs)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/crypto/tests/fixtures/v2/group-grant\.json$''']
+regexTarget = "match"
+regexes = ['''^escrowSecret": "95d41e5e2a7bed134f0d0f4de7becb32286ebb99d5ef79d2805a314fd684ddc3"$''']
 
 # ---------------------------------------------------------------------------
 # Swift CryptoKit TYPE ANNOTATIONS (#3170).
