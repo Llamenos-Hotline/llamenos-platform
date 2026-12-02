@@ -29,7 +29,8 @@ vi.mock('./key-manager', () => ({
   onUnlock: () => () => {},
   KeyLockedError: class KeyLockedError extends Error {},
 }))
-vi.mock('./platform', () => ({
+vi.mock('./platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('./platform')>()),
   v2Call: vi.fn(async (_user: string, op: string, request: Record<string, unknown>) => {
     mocks.calls.push({ op, request })
     if (op === 'mintThread') return generation(request.gen as number, true, [[SMS, 2], [ADMINS, 1]])
