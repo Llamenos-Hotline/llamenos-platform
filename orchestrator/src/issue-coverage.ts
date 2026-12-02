@@ -24,6 +24,16 @@ import { extractPaths, onTree, type TreeIndex } from './route.js'
  * would let a worker's shortfall merge unannounced; a refusal makes the
  * worker choose, in the PR, in words a reviewer reads.
  *
+ * ## What counts as a claim
+ *
+ * A claim is what GitHub will act on, not every token that looks like one. A
+ * `Closes #N` inside a fenced or indented code block is documentation: GitHub
+ * does not close on it, so neither does this check (`codeBlockLines`). The
+ * same token in an inline code span or in quotation marks DOES close the issue
+ * on GitHub, so it stays a claim, and the refusal explains how to quote it
+ * safely. `Part of #N` closes nothing, so it is read only where the dispatch
+ * contract puts it: at the start of a line.
+ *
  * ## Why trees, and why this cannot demand a file be touched
  *
  * Issues cite paths as CONTEXT at least as often as targets ("found at
@@ -97,13 +107,124 @@ const CLOSING = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b/gi
 const PART_OF = /^[\s>*_-]*part\s+of\s+#(\d+)\b/gim
 const REMAINDER_LINE = /^[\s>*_-]*(?:remainder|remaining|what\s+remains)\b[^\n]*$/gim
 
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/
+const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:\s|$)/
+
+/** Leading indentation in columns, a tab advancing to the next multiple of 4. */
+function indentOf(line: string): number {
+  let col = 0
+  for (const ch of line) {
+    if (ch === ' ') col += 1
+    else if (ch === '\t') col += 4 - (col % 4)
+    else break
+  }
+  return col
+}
+
+/**
+ * The 0-based indices of the lines of a markdown body that sit inside a fenced
+ * or an indented code block, following CommonMark (#3297).
+ *
+ * The claim scan skips these lines because GitHub does: it reads no closing
+ * keyword inside a code block. Measured, not assumed. #3297's first body
+ * carried a fenced copy of a refusal naming `Closes` of another PR's issue, and
+ * its `closingIssuesReferences` listed only its own bottom-line issue. The
+ * deployed gate, reading the fence, refused #3297 for #3289's claims.
+ *
+ * An inline code span is NOT a code block, and GitHub DOES close on a keyword
+ * inside one: #3220's body used a backticked `Closes` of #3168 purely as an
+ * illustration. #3168 is in #3220's `closingIssuesReferences`, and it closed
+ * three seconds after #3220 merged (the token never stood outside backticks in
+ * any revision of that body). Text in quotation marks is plain text to GitHub
+ * too. So neither is discounted here. Each is a real close, and counting it is
+ * how the gate catches an accidental one. `quotedCloseOnly` lets the refusal
+ * say so instead.
+ *
+ * This leans toward counting. A fence follows CommonMark exactly: up to 3
+ * spaces of indent, then 3+ backticks or tildes; it closes on a run of the same
+ * character at least as long; an unclosed fence runs to the end, as GitHub
+ * renders it. An indented line (4+ columns) is code only after a blank line
+ * and outside a list. Inside a list the same indentation is a continuation
+ * paragraph, and so is a lazy line after one, so there it is still read.
+ * Fences inside a blockquote are not recognised, so their contents are read.
+ */
+export function codeBlockLines(body: string): Set<number> {
+  const lines = body.split('\n')
+  const code = new Set<number>()
+  let fence: { char: string; len: number } | undefined
+  let inList = false
+  let prevBlank = true
+  let prevCode = false
+  lines.forEach((line, i) => {
+    if (fence !== undefined) {
+      code.add(i)
+      const close = new RegExp(String.raw`^ {0,3}${fence.char === '`' ? '`' : '~'}{${fence.len},}\s*$`)
+      if (close.test(line)) fence = undefined
+      prevBlank = false
+      prevCode = false
+      return
+    }
+    const blank = line.trim() === ''
+    const open = FENCE_OPEN.exec(line)
+    // A backtick fence's info string may not contain a backtick (CommonMark 4.5).
+    if (open !== null && !(open[1][0] === '`' && open[2].includes('`'))) {
+      fence = { char: open[1][0], len: open[1].length }
+      code.add(i)
+      prevBlank = false
+      prevCode = false
+      return
+    }
+    if (!blank && indentOf(line) >= 4 && (prevBlank || prevCode) && !inList) {
+      code.add(i)
+      prevBlank = false
+      prevCode = true
+      return
+    }
+    if (!blank) {
+      if (LIST_ITEM.test(line)) inList = true
+      // A column-0 block after a blank line ends the list; a lazy line
+      // straight after list content does not.
+      else if (prevBlank && indentOf(line) === 0) inList = false
+    }
+    // A blank line inside an indented block keeps it open for the next line.
+    prevCode = blank && prevCode
+    prevBlank = blank
+  })
+  return code
+}
+
+/** The body with every code-block line blanked: the text a claim is read from. */
+function claimText(prBody: string): string {
+  const code = codeBlockLines(prBody)
+  return prBody.split('\n').map((line, i) => (code.has(i) ? '' : line)).join('\n')
+}
+
+/**
+ * True when every `Closes #n` token outside code blocks sits inside an inline
+ * code span or opens a quotation, which is how an author writes an example.
+ * GitHub still closes the issue for such a token (see `codeBlockLines`), so it
+ * stays a claim. The refusal names it so the author can move the example into
+ * a fenced block or replace the number with a placeholder.
+ */
+export function quotedCloseOnly(prBody: string, n: number): boolean {
+  const text = claimText(prBody)
+  const hits = [...text.matchAll(CLOSING)].filter((m) => Number(m[1]) === n)
+  return hits.length > 0 && hits.every((m) => {
+    const lineStart = text.lastIndexOf('\n', m.index) + 1
+    const before = text.slice(lineStart, m.index)
+    const inSpan = ((before.match(/`/g) ?? []).length % 2) === 1
+    return inSpan || /["“'‘]$/.test(before)
+  })
+}
+
 export function claimsOf(prBody: string): IssueClaims {
-  const closes = [...new Set([...prBody.matchAll(CLOSING)].map((m) => Number(m[1])))]
-  const partOfIssues = [...new Set([...prBody.matchAll(PART_OF)].map((m) => Number(m[1])))]
+  const text = claimText(prBody)
+  const closes = [...new Set([...text.matchAll(CLOSING)].map((m) => Number(m[1])))]
+  const partOfIssues = [...new Set([...text.matchAll(PART_OF)].map((m) => Number(m[1])))]
     // `Closes #N` wins over a stray `Part of #N` for the same issue: it is the
     // stronger claim and is the one that must be checked.
     .filter((n) => !closes.includes(n))
-  const remainderRefs = [...prBody.matchAll(REMAINDER_LINE)]
+  const remainderRefs = [...text.matchAll(REMAINDER_LINE)]
     .flatMap((m) => [...m[0].matchAll(/#(\d+)\b/g)].map((r) => Number(r[1])))
   return {
     closes,
@@ -371,7 +492,12 @@ export function judgeCoverage(input: CoverageInput): CoverageVerdict {
       `this PR says "Closes #${n}" but the issue's target surface spans ${required.join(', ')} and the PR does not touch ` +
       `${missing.join(', ')} (it touches ${touched.join(', ') || 'no platform tree'}). Merging would close #${n} with that work ` +
       `undone. Either widen the PR to cover ${missing.join(', ')}, or replace "Closes #${n}" with "Part of #${n}" and add a ` +
-      `line "Remainder: <what is left> #<M>" naming the open issue that carries it.`,
+      `line "Remainder: <what is left> #<M>" naming the open issue that carries it.` +
+      (quotedCloseOnly(input.prBody, n)
+        ? ` "Closes #${n}" appears here only inside inline code or quotation marks, and GitHub closes the issue for it all the ` +
+          `same. If it is an example rather than this PR's claim, move it into a fenced code block (which GitHub and this check ` +
+          `both ignore) or write the number as a placeholder such as "#N".`
+        : ''),
     )
   }
 

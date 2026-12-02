@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  claimsOf, issuesToRead, judgeCoverage, platformTreeOf, requiredTrees, targetCitations, touchedTrees,
+  claimsOf, codeBlockLines, issuesToRead, judgeCoverage, platformTreeOf, quotedCloseOnly, requiredTrees, targetCitations, touchedTrees,
   type IssueFacts,
 } from '../../orchestrator/src/issue-coverage.js'
 import { indexTree } from '../../orchestrator/src/route.js'
@@ -326,6 +326,97 @@ describe('the #3289 / #3269 false refusals (#3295)', () => {
     expect(targetCitations(`Update the consumers: \`${WKR}\``, TREE)).toEqual([WKR])
     expect(targetCitations(`The consumers that must change are \`${WKR}\``, TREE)).toEqual([WKR])
     expect(targetCitations(`The only consumers outside the crate are \`${WKR}\` and the wire spec.`, TREE)).toEqual([])
+  })
+})
+
+// #3297: the first body of the PR that fixed #3295 quoted the refusal it was
+// fixing inside a fenced block, and the gate refused THAT PR for the two
+// claims in the quote. GitHub ignores a closing keyword in a code block (that
+// PR's closingIssuesReferences listed only its own issue), so the gate must
+// too. But GitHub DOES close on an inline code span: #3220's backticked
+// example closed #3168. So inline code and quotation marks stay claims.
+describe('a claim inside a code block is documentation (#3297)', () => {
+  const CROSS_CLIENT = '## Fix\n- `apps/ios/Sources/App/ClipboardGuard.swift`\n- `apps/android/app/src/main/java/org/llamenos/ClipboardGuard.kt`'
+  const IOS_ONLY = ['apps/ios/Sources/App/ClipboardGuard.swift']
+  const refusedFor = (prBody: string) => judgeCoverage({
+    prBody, changedFiles: IOS_ONLY, tree: TREE, issues: issues({ 3168: open(CROSS_CLIENT) }),
+  })
+
+  const firstBody = [
+    'The real refusals were the two reason lines:',
+    '',
+    '```',
+    'fleet/verify: FAIL — scope=pass impact=low tests=none review=not-run sha=9dc005812ab0',
+    '- this PR says "Closes #3168" but the issue\'s target surface spans worker, packages ...',
+    '- this PR says "Part of #2961" but declares no remainder. ...',
+    '```',
+    '',
+    'Closes #3295',
+  ].join('\n')
+
+  it('a fenced quote of a refusal claims nothing; the bottom line is the only claim', () => {
+    expect(claimsOf(firstBody)).toEqual({ closes: [3295], partOf: [] })
+    expect(issuesToRead(firstBody)).toEqual([3295])
+  })
+
+  it('judgeCoverage: the fenced Closes is not judged, though the issue it names would refuse a real one', () => {
+    const v = judgeCoverage({
+      prBody: firstBody, changedFiles: ['orchestrator/src/issue-coverage.ts'], tree: TREE,
+      issues: issues({ 3168: open(CROSS_CLIENT), 3295: open('fix `orchestrator/src/issue-coverage.ts`') }),
+    })
+    expect(v).toMatchObject({ ok: true, reasons: [] })
+    // The same PR with the quote outside the fence is refused: the issue is real.
+    expect(refusedFor(firstBody.replace(/```/g, '')).ok).toBe(false)
+  })
+
+  it.each([
+    ['tilde fence', '~~~\nCloses #3168\n~~~\nCloses #1'],
+    ['backtick fence with an info string', '```text\nCloses #3168\nPart of #2961\n```\nCloses #1'],
+    ['a longer fence is not closed by a shorter run', '````md\n```\nCloses #3168\n```\n````\nCloses #1'],
+    ['fence indented up to three spaces', '   ```\n   Closes #3168\n   ```\nCloses #1'],
+    ['an unclosed fence runs to the end', 'Closes #1\n```\nCloses #3168\n'],
+    ['indented code after a paragraph and a blank line', 'Example:\n\n    Closes #3168\n    Part of #2961\n\nCloses #1'],
+    ['indented code with a blank line inside it', '# Example\n\n    Closes #2\n\n    Closes #3168\n\nCloses #1'],
+    ['tab-indented code', 'Example:\n\n\tCloses #3168\n\nCloses #1'],
+    ['indented code after a list has ended', '- a\n\nprose\n\n    Closes #3168\n\nCloses #1'],
+  ])('%s is not a claim', (_name, body) => {
+    expect(claimsOf(body).closes.filter((n) => n !== 2)).toEqual([1])
+    expect(claimsOf(body).partOf).toEqual([])
+  })
+
+  // Every one of these GitHub would act on, so every one stays a claim and a
+  // PR leaving the issue's work undone is still refused.
+  it.each([
+    ['a bare line', 'Closes #3168'],
+    ['a bulleted line', '- Closes #3168'],
+    ['a bold line', '**Closes #3168**'],
+    ['a line after a closed fence', '```\nexample\n```\nCloses #3168'],
+    ['an indented line continuing a paragraph (no blank line)', 'This PR\n    Closes #3168'],
+    ['an indented line inside a list item', '- Summary\n\n    Closes #3168'],
+    ['an indented lazy line after list content', '- Summary\nmore\n\n    Closes #3168'],
+    ['a backtick run with a backtick in its info string is not a fence', '```a`b\nCloses #3168'],
+    ['an inline code span (GitHub closes on it: #3220 closed #3168)', 'The example `Closes #3168` is here.'],
+    ['quotation marks', 'This PR says "Closes #3168" now.'],
+    ['a blockquote', '> Closes #3168'],
+  ])('still a claim and still refused — %s', (_name, body) => {
+    expect(claimsOf(body).closes).toEqual([3168])
+    expect(refusedFor(body).ok).toBe(false)
+  })
+
+  it('a quoted-only Closes is refused with directions to fence it or use a placeholder; a bare one is not told that', () => {
+    for (const body of ['The example `Closes #3168` is here.', 'It says "Closes #3168".', 'It says “Closes #3168”.']) {
+      expect(quotedCloseOnly(body, 3168)).toBe(true)
+      expect(refusedFor(body).reasons[0]).toContain('move it into a fenced code block')
+    }
+    for (const body of ['Closes #3168', '`x` Closes #3168', 'The example `Closes #3168`.\n\nCloses #3168']) {
+      expect(quotedCloseOnly(body, 3168)).toBe(false)
+      expect(refusedFor(body).reasons[0]).not.toContain('fenced code block')
+    }
+  })
+
+  it('codeBlockLines marks exactly the fence and its contents', () => {
+    expect([...codeBlockLines('a\n```\nb\n```\nc')]).toEqual([1, 2, 3])
+    expect([...codeBlockLines('a\n\n    b\n\n    c\nd')]).toEqual([2, 4])
   })
 })
 
