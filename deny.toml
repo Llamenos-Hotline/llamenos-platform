@@ -49,8 +49,11 @@ ignore = [
   # 0.13.8 -> crypto-bigint 0.5.5. Fixed only in >=0.7.6, which elliptic-curve 0.13
   # excludes; iota-crypto/iota_stronghold/tauri-plugin-stronghold have no release
   # on k256 0.14. A VULNERABILITY, kept only because no upgrade is reachable (see
-  # apps/desktop/.cargo/audit.toml for the full analysis). Re-triage by the date.
-  { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 timing variability; no release reaches >=0.7.6 (iota-crypto -> k256 0.13 pin), Stronghold is used only as a key/value vault and its secp256k1 procedures are never invoked, tracked with #1956 [expires 2026-12-01]" },
+  # apps/desktop/.cargo/audit.toml for the full analysis). Re-verified 2026-12-02
+  # (#3293): still no upgrade, and the unreachability claim re-proved from source —
+  # the plugin's procedure DTO has no secp256k1 variant. Renewed to 2026-12-31 to
+  # retire with its Stronghold siblings (#3207).
+  { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 timing variability; no release reaches >=0.7.6 (iota-crypto/iota_stronghold/tauri-plugin-stronghold still pin k256 ^0.13, re-checked 2026-12-02); secp256k1 unreachable: tauri-plugin-stronghold's procedure DTO has no secp256k1 variant (SLIP10 fixed to Ed25519, KeyType ed25519/x25519 only) and the app calls no procedure, removal in #3207, tracked with #1956 [expires 2026-12-31]" },
   # tauri-plugin-stronghold -> iota_stronghold -> iota-crypto 0.23.2 (pins
   # `curve25519-dalek ^4.1.3`, `x25519-dalek ^2.0.1`, `ed25519-zebra ^4`) ->
   # curve25519-dalek 4.1.3. The advisory is a wrong-result bug in the AVX-512
