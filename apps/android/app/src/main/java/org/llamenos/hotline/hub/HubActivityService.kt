@@ -65,6 +65,7 @@ class HubActivityService @Inject constructor() {
                 is LlamenosEvent.PresenceDetail,
                 is LlamenosEvent.MessageStatus,
                 is LlamenosEvent.HubIncidentChanged,
+                is LlamenosEvent.HubKeysChanged,
                 is LlamenosEvent.Unknown -> s
             }
         }
