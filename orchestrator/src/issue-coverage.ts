@@ -109,6 +109,28 @@ const REMAINDER_LINE = /^[\s>*_-]*(?:remainder|remaining|what\s+remains)\b[^\n]*
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:\s|$)/
+/** CommonMark line endings: CRLF, a lone CR, or LF. */
+const LINE_END = /\r\n|\r|\n/
+
+/**
+ * How an HTML block that opens on this line ends (CommonMark 4.6), or
+ * undefined when the line opens none. Types 1–5 end on a marker; 6 and 7 end
+ * at a blank line. Inside one, GitHub treats the text as HTML, not markdown, so
+ * a fence there is not a fence. Any `<` that looks like a tag is taken as an
+ * opener, which can only mean more lines are read.
+ */
+function htmlBlockEnd(line: string): RegExp | 'blank' | undefined {
+  const m = /^ {0,3}<(.*)$/.exec(line)
+  if (m === null) return undefined
+  const rest = m[1]
+  if (/^(?:script|pre|style|textarea)(?:[\s>]|$)/i.test(rest)) return /<\/(?:script|pre|style|textarea)>/i
+  if (rest.startsWith('!--')) return /-->/
+  if (rest.startsWith('?')) return /\?>/
+  if (rest.startsWith('![CDATA[')) return /\]\]>/
+  if (/^![A-Za-z]/.test(rest)) return />/
+  if (/^\/?[A-Za-z]/.test(rest)) return 'blank'
+  return undefined
+}
 
 /** Leading indentation in columns, a tab advancing to the next multiple of 4. */
 function indentOf(line: string): number {
@@ -149,20 +171,29 @@ function indentOf(line: string): number {
  * correctly, but its contents are read). An indented line (4+ columns) is code
  * only after a blank line, and only outside a list: inside a list the same
  * indentation is a continuation paragraph, and so is a lazy line after one.
- * Blank means spaces and tabs only. Fences inside a blockquote are not
- * recognised, so their contents are read.
+ * Blank means spaces and tabs only, and a lone CR ends a line as CRLF and LF
+ * do. Fences inside a blockquote or an HTML block (`<details>`, `<!-- … -->`)
+ * are not recognised, so their contents are read.
  */
 export function codeBlockLines(body: string): Set<number> {
-  const lines = body.split(/\r?\n/)
+  const lines = body.split(LINE_END)
   const code = new Set<number>()
   // `counted` is false for a fence opened inside a list: it is still tracked,
   // so its closing run is not mistaken for an opener that would swallow the
   // prose after it, but its contents are read.
   let fence: { char: string; len: number; counted: boolean; lines: number[] } | undefined
   let inList = false
+  let html: RegExp | 'blank' | undefined
   let prevBlank = true
   let prevCode = false
   lines.forEach((line, i) => {
+    if (html !== undefined) {
+      // Inside an HTML block nothing is code: no fence opens, no indent counts.
+      if (html === 'blank' ? /^[ \t]*$/.test(line) : html.test(line)) html = undefined
+      prevBlank = /^[ \t]*$/.test(line)
+      prevCode = false
+      return
+    }
     if (fence !== undefined) {
       fence.lines.push(i)
       const close = new RegExp(String.raw`^ {0,3}${fence.char === '`' ? '`' : '~'}{${fence.len},}[ \t]*$`)
@@ -186,6 +217,14 @@ export function codeBlockLines(body: string): Set<number> {
       // A column-0 block after a blank line ends the list; a lazy line
       // straight after list content does not.
       else if (prevBlank && indentOf(line) === 0) inList = false
+    }
+    const htmlEnd = htmlBlockEnd(line)
+    if (htmlEnd !== undefined) {
+      // A marker-ended block may close on its own opening line.
+      html = htmlEnd !== 'blank' && htmlEnd.test(line.slice(line.indexOf('<') + 1)) ? undefined : htmlEnd
+      prevBlank = false
+      prevCode = false
+      return
     }
     const open = FENCE_OPEN.exec(line)
     // A backtick fence's info string may not contain a backtick (CommonMark 4.5).
@@ -211,7 +250,7 @@ export function codeBlockLines(body: string): Set<number> {
 /** The body with every code-block line blanked: the text a claim is read from. */
 function claimText(prBody: string): string {
   const code = codeBlockLines(prBody)
-  return prBody.split(/\r?\n/).map((line, i) => (code.has(i) ? '' : line)).join('\n')
+  return prBody.split(LINE_END).map((line, i) => (code.has(i) ? '' : line)).join('\n')
 }
 
 /**
