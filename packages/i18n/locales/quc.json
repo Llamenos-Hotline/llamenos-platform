@@ -4039,9 +4039,9 @@
     "versionChange": "{{current}} → {{new}}"
   },
   "textInputPrivacy": {
-    "title": "What you type can leave this device",
-    "message": "System dictation can send your voice to Apple, and some third-party keyboards send what you type to the cloud. Llamenos blocks third-party keyboards on iPhone, but it cannot turn dictation off. Do not use the microphone key on the keyboard for notes or messages. To turn dictation off, open Settings, General, Keyboard, and switch off Enable Dictation. Your administrator can enforce this on managed devices.",
-    "dismiss": "Got it"
+    "title": "Ri katz'ib'aj kakwin katel pa we dispositivo ri'",
+    "message": "Ri dictado re ri sistema kakwin kutaq ri ach'ab'al che ri Apple, xuquje' jujun teclado re juley chik ajchak kakitaq ri katz'ib'aj pa ri nube. Ri Llamenos kuq'atej ri teclado re juley chik ajchak pa ri iPhone, are k'u ri' man kakwin taj kutzij ri dictado. Mawokisaj ri ub'otonil ri micrófono pa ri teclado rech ri nota o ri tzijob'al. Rech katzij ri dictado, chajaqa' Ajustes, General, Teclado xuquje' chatzija' Activar Dictado. Ri ajchak kunuk'uj kakwin kuya ri' pa ri dispositivo ri e nuk'um.",
+    "dismiss": "Xinch'ob'"
   },
   "tags": {
     "tagCategory": "Ruwach",

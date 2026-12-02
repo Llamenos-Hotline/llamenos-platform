@@ -4023,9 +4023,9 @@
     "versionChange": "{{current}} → {{new}}"
   },
   "textInputPrivacy": {
-    "title": "What you type can leave this device",
-    "message": "System dictation can send your voice to Apple, and some third-party keyboards send what you type to the cloud. Llamenos blocks third-party keyboards on iPhone, but it cannot turn dictation off. Do not use the microphone key on the keyboard for notes or messages. To turn dictation off, open Settings, General, Keyboard, and switch off Enable Dictation. Your administrator can enforce this on managed devices.",
-    "dismiss": "Got it"
+    "title": "Waxa aad qorto way ka bixi karaan qalabkan",
+    "message": "Qoraal-ku-dhawaaqidda nidaamku waxay codkaaga u diri kartaa Apple, qaar ka mid ah kiiboodhadhka dhinac saddexaad ahna waxay waxa aad qorto u diraan daruuraha (cloud). Llamenos waxay xannibtaa kiiboodhadhka dhinac saddexaad ee iPhone, laakiin ma demin karto qoraal-ku-dhawaaqidda. Ha u isticmaalin furaha makarafoonka ee kiiboodhka qoraallada ama fariimaha. Si aad u demiso qoraal-ku-dhawaaqidda, fur Settings, General, Keyboard, oo dami Enable Dictation. Maamulahaagu wuxuu tan ku khasbi karaa qalabka la maamulo.",
+    "dismiss": "Waan fahmay"
   },
   "report": {
     "categoryNone": "Midna",

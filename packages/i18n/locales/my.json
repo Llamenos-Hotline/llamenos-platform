@@ -4011,9 +4011,9 @@
     "versionChange": "{{current}} → {{new}}"
   },
   "textInputPrivacy": {
-    "title": "What you type can leave this device",
-    "message": "System dictation can send your voice to Apple, and some third-party keyboards send what you type to the cloud. Llamenos blocks third-party keyboards on iPhone, but it cannot turn dictation off. Do not use the microphone key on the keyboard for notes or messages. To turn dictation off, open Settings, General, Keyboard, and switch off Enable Dictation. Your administrator can enforce this on managed devices.",
-    "dismiss": "Got it"
+    "title": "သင်ရိုက်ထည့်သည့်အရာများသည် ဤစက်ပစ္စည်းမှ ထွက်သွားနိုင်သည်",
+    "message": "စနစ်၏ အသံဖြင့်စာရိုက်ခြင်း (Dictation) သည် သင့်အသံကို Apple သို့ ပို့နိုင်ပြီး ပြင်ပကုမ္ပဏီ ကီးဘုတ်အချို့သည် သင်ရိုက်ထည့်သည့်အရာများကို cloud သို့ ပို့ပါသည်။ Llamenos သည် iPhone တွင် ပြင်ပကုမ္ပဏီ ကီးဘုတ်များကို ပိတ်ဆို့ထားသော်လည်း Dictation ကို ပိတ်၍ မရပါ။ မှတ်စုများ သို့မဟုတ် မက်ဆေ့ချ်များအတွက် ကီးဘုတ်ပေါ်ရှိ မိုက်ခရိုဖုန်းခလုတ်ကို မသုံးပါနှင့်။ Dictation ကို ပိတ်ရန် Settings၊ General၊ Keyboard ကိုဖွင့်ပြီး Enable Dictation ကို ပိတ်ပါ။ စီမံခန့်ခွဲထားသော စက်ပစ္စည်းများတွင် သင့်စီမံခန့်ခွဲသူက ၎င်းကို မဖြစ်မနေ သတ်မှတ်နိုင်ပါသည်။",
+    "dismiss": "နားလည်ပါပြီ"
   },
   "call": {
     "filterAll": "All",

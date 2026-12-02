@@ -4628,9 +4628,9 @@
     "versionChange": "{{current}} → {{new}}"
   },
   "textInputPrivacy": {
-    "title": "What you type can leave this device",
-    "message": "System dictation can send your voice to Apple, and some third-party keyboards send what you type to the cloud. Llamenos blocks third-party keyboards on iPhone, but it cannot turn dictation off. Do not use the microphone key on the keyboard for notes or messages. To turn dictation off, open Settings, General, Keyboard, and switch off Enable Dictation. Your administrator can enforce this on managed devices.",
-    "dismiss": "Got it"
+    "title": "आप जो टाइप करते हैं, वह इस डिवाइस से बाहर जा सकता है",
+    "message": "सिस्टम डिक्टेशन आपकी आवाज़ Apple को भेज सकता है, और कुछ थर्ड-पार्टी कीबोर्ड आपके टाइप किए गए शब्द क्लाउड पर भेजते हैं। Llamenos iPhone पर थर्ड-पार्टी कीबोर्ड को ब्लॉक करता है, लेकिन डिक्टेशन बंद नहीं कर सकता। नोट्स या संदेशों के लिए कीबोर्ड की माइक्रोफ़ोन कुंजी का उपयोग न करें। डिक्टेशन बंद करने के लिए सेटिंग्स, सामान्य, कीबोर्ड खोलें और “डिक्टेशन सक्षम करें” बंद करें। आपके एडमिनिस्ट्रेटर प्रबंधित डिवाइसों पर इसे लागू कर सकते हैं।",
+    "dismiss": "ठीक है"
   },
   "useBiometric": "Use Biometric",
   "userProfile": {

@@ -4628,9 +4628,9 @@
     "versionChange": "{{current}} → {{new}}"
   },
   "textInputPrivacy": {
-    "title": "What you type can leave this device",
-    "message": "System dictation can send your voice to Apple, and some third-party keyboards send what you type to the cloud. Llamenos blocks third-party keyboards on iPhone, but it cannot turn dictation off. Do not use the microphone key on the keyboard for notes or messages. To turn dictation off, open Settings, General, Keyboard, and switch off Enable Dictation. Your administrator can enforce this on managed devices.",
-    "dismiss": "Got it"
+    "title": "您输入的内容可能会离开此设备",
+    "message": "系统听写可能会将您的语音发送给 Apple，部分第三方键盘会将您输入的内容发送到云端。Llamenos 会在 iPhone 上阻止第三方键盘，但无法关闭听写。记录笔记或消息时，请勿使用键盘上的麦克风键。要关闭听写，请打开“设置 > 通用 > 键盘”，然后关闭“启用听写”。在受管理的设备上，管理员可以强制执行此设置。",
+    "dismiss": "知道了"
   },
   "useBiometric": "Use Biometric",
   "userProfile": {
