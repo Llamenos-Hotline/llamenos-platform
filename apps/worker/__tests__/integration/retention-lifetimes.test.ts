@@ -17,6 +17,8 @@ import { RETENTION_CATEGORIES } from '@protocol/schemas/retention'
 import { RetentionService } from '../../services/retention'
 import { DeletionService, HubBlobEraser, DELETION_RETRY_BUDGET, ORPHAN_MIN_AGE_MS } from '../../services/deletion'
 import { ContactsService } from '../../services/contacts'
+import { IdentityService } from '../../services/identity'
+import { SIP_REVOCATION_EVENT } from '../../telephony/registrar'
 import { RETENTION_STARTING_LIMITS } from '../../services/retention-limits'
 import type { BlobListPage, BlobStorage } from '../../types'
 import type { ProviderMediaEraser } from '../../services/provider-recordings'
@@ -308,6 +310,36 @@ describe('the rest of the table list', () => {
     await retention.executePurge(fresh.audit, noProviderMedia)
     expect(await rowCount('security_events', `created_at < NOW() - INTERVAL '300 days'`)).toBe(0)
     expect(await rowCount('security_events', `created_at > NOW() - INTERVAL '10 days'`)).toBeGreaterThanOrEqual(1)
+  })
+
+  it('never rewinds a volunteer SIP credential epoch: revocations outlive the security window', async () => {
+    const { retention } = build(new ListableStore())
+    const identity = new IdentityService(fresh.db)
+    const pubkey = `sip-epoch-${Math.random().toString(36).slice(2, 10)}`
+    await fresh.db.insert(schema.securityEvents).values([
+      // Two revocations far older than the window, after the user row is gone (user_pubkey NULL).
+      { eventType: SIP_REVOCATION_EVENT, userPubkey: null, deviceId: 'dev-1', ipHash: 'iphash',
+        metadata: { pubkey, username: 'vol_x' }, createdAt: ago(500) },
+      { eventType: SIP_REVOCATION_EVENT, userPubkey: null, metadata: { pubkey, username: 'vol_x' }, createdAt: ago(400) },
+      // Ordinary old events still age out.
+      { eventType: 'login', userPubkey: null, metadata: { pubkey }, createdAt: ago(500) },
+    ])
+    expect(await identity.countSecurityEvents(pubkey, SIP_REVOCATION_EVENT)).toBe(2)
+
+    await retention.executePurge(fresh.audit, noProviderMedia)
+    await retention.executePurge(fresh.audit, noProviderMedia) // idempotent
+
+    expect(await identity.countSecurityEvents(pubkey, SIP_REVOCATION_EVENT)).toBe(2)
+    expect(await identity.countSecurityEvents(pubkey, 'login')).toBe(0)
+    // What ages out of a revocation is everything but the fact of it.
+    const kept = await fresh.db.select().from(schema.securityEvents)
+      .where(sql`${schema.securityEvents.metadata}->>'pubkey' = ${pubkey}`)
+    expect(kept).toHaveLength(2)
+    for (const row of kept) {
+      expect(row.deviceId).toBeNull()
+      expect(row.ipHash).toBeNull()
+      expect(row.metadata).toEqual({ pubkey })
+    }
   })
 
   it('scrubs an inactive device of its push identifiers and keeps its key', async () => {
