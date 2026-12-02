@@ -44,10 +44,11 @@ Feature: Group key lifecycle (format 2)
   # ── A remaining member's second device ──────────────────────────
   # The gate's second half (#2961): a device the member links later is granted
   # every epoch the member is entitled to, old ones included, by the admin's
-  # pending-grant job, and opens everything. Until device linking lands (K-E,
-  # #2975) the server authenticates only a user's first device, so this runs at
-  # the crate and server tier; tests/group-key-gate.spec.ts measures the rest
-  # on the desktop client.
+  # pending-grant job, and opens everything. No client links a device until
+  # K-E (#2975), so this runs at the crate and server tier; the real-client
+  # positive case is a #2975 acceptance criterion (planning ruling on #2961).
+  # tests/group-key-gate.spec.ts holds, on the desktop client, the property
+  # that never flips: a device key the hub chain never admitted is refused.
 
   Scenario: A remaining member's second device opens what was sealed before and after a rotation
     Given a hub with 3 members: "Alice", "Bob", and "Carol"
