@@ -164,6 +164,14 @@ describe('the release boundary, end to end in a throwaway repo', () => {
     expect(verdict.changed).toBe(false)
   })
 
+  // Every test below runs at most ONE end-to-end release check (two full snapshot extractions plus the git
+  // reads). One check is ~1.1s on an idle runner and ~1.9s on a busy one, so three in a single test overran
+  // bun's 5s per-test budget on loaded runners and ejected merge-queue entries (#3274). The sign-offs are
+  // therefore one test each, in order, on the one repository; none of them asserts less than before.
+
+  /** The digest the refusal below names: the one an operator is told to sign. */
+  let named = ''
+
   test('cleartext re-enabled between releases: the release is refused, naming the digest to sign', () => {
     writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('<application', '<application android:usesCleartextTraffic="true"'))
     commit('re-enable cleartext')
@@ -171,28 +179,35 @@ describe('the release boundary, end to end in a throwaway repo', () => {
     expect(verdict.ok).toBe(false)
     expect(verdict.diff.join('\n')).toMatch(/usesCleartextTraffic/)
     expect(verdict.reason).toContain(verdict.digest)
+    named = verdict.digest
   })
 
-  test('a sign-off recorded in the candidate tree for THAT digest lets it ship; one for another digest does not', () => {
-    const digest = snapshotDigest(extractTrustSnapshot(fsReader(dir)))
-    const entry = (d: string, who: string) => ({ digest: d, signedBy: who, signedAt: '2026-11-26T00:00:00Z' })
-    const ledger = join(dir, SIGNOFF_LEDGER_PATH)
-    mkdirSync(dirname(ledger), { recursive: true })
-    const doc = (signoffs: unknown[]) => JSON.stringify({ enforcement: 'enforce', signoffs })
+  test('the digest the refusal names is the candidate tree\'s own trust snapshot, extracted independently', () => {
+    expect(named, 'the refusal above did not run, so there is no digest to sign').toMatch(/^[0-9a-f]{64}$/)
+    expect(named).toBe(snapshotDigest(extractTrustSnapshot(fsReader(dir))))
+  })
 
-    writeFileSync(ledger, doc([entry('0'.repeat(64), 'rhonda-rodododo')]))
-    commit('sign-off for something else')
+  const signOff = (msg: string, digest: string, signedBy: string): void => {
+    writeFileSync(join(dir, SIGNOFF_LEDGER_PATH), JSON.stringify({ enforcement: 'enforce', signoffs: [{ digest, signedBy, signedAt: '2026-11-26T00:00:00Z' }] }))
+    commit(msg)
+  }
+
+  test('a sign-off recorded in the candidate tree for ANOTHER digest does not let it ship', () => {
+    signOff('sign-off for something else', '0'.repeat(64), 'rhonda-rodododo')
     expect(runReleaseCheck({ root: dir, candidate: 'HEAD' }).verdict.ok).toBe(false)
+  })
 
-    writeFileSync(ledger, doc([entry(digest, 'llamenos-auto')]))
-    commit('sign-off by the fleet')
+  test('a sign-off for THAT digest by someone who is not an approver does not let it ship', () => {
+    signOff('sign-off by the fleet', named, 'llamenos-auto')
     expect(runReleaseCheck({ root: dir, candidate: 'HEAD' }).verdict.ok).toBe(false)
+  })
 
-    writeFileSync(ledger, doc([entry(digest, 'rhonda-rodododo')]))
-    commit('sign-off by the operator')
+  test('a sign-off recorded in the candidate tree for THAT digest, by an approver, lets it ship', () => {
+    signOff('sign-off by the operator', named, 'rhonda-rodododo')
     const { verdict } = runReleaseCheck({ root: dir, candidate: 'HEAD' })
     expect(verdict.ok).toBe(true)
     expect(verdict.changed).toBe(true)
+    expect(verdict.digest).toBe(named)
   })
 
   test('a forged HIGHER tag is never the baseline: only versions strictly below the candidate count', () => {
