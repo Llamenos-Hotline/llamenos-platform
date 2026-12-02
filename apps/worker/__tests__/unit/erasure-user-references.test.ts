@@ -51,8 +51,9 @@ describe('USER_REFERENCE_DECISIONS', () => {
   const foreignKeys = userForeignKeys()
 
   it('finds the foreign keys it is meant to guard', () => {
-    // A guard that reads zero foreign keys passes everything. #3261 counted 10 cascades.
-    expect(foreignKeys.filter(fk => fk.onDelete === 'cascade').length).toBeGreaterThanOrEqual(10)
+    // A guard that reads zero foreign keys passes everything. #3261 counted 10 cascades; #3278 made
+    // the sigchain's one a restrict, so the cascades and restricts together are still 10.
+    expect(foreignKeys.filter(fk => fk.onDelete === 'cascade' || fk.onDelete === 'restrict').length).toBeGreaterThanOrEqual(10)
   })
 
   it('decides every foreign key to users.pubkey', () => {
@@ -96,6 +97,15 @@ describe('USER_REFERENCE_DECISIONS', () => {
       expect(d.reason.trim().length, `${d.column.name} has no reason`).toBeGreaterThan(0)
       if (d.decision === 'keep') expect(d.reason.length, `a keep on ${d.column.name} must say why`).toBeGreaterThan(80)
     }
+  })
+
+  it('never lets a delete of the users row reach the sigchain: its foreign key is restrict, not cascade (#3278)', () => {
+    // A cascade here would remove every hub link's verifiability for every member. removeUserRow keeps
+    // the row of a user with a chain, so a DELETE that reaches one anyway must fail, not cascade.
+    const chain = USER_REFERENCE_DECISIONS.find(d => getTableConfig(d.table).name === 'sigchain_links')
+    expect(chain?.decision).toBe('keep')
+    expect(chain?.decision === 'keep' && chain.whenRowDeleted).toBe('restrict')
+    expect(foreignKeys.find(fk => fk.table === 'sigchain_links')?.onDelete).toBe('restrict')
   })
 
   it('keeps only the sigchain', () => {

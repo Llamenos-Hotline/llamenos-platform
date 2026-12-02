@@ -450,7 +450,7 @@ Trust anchor is the **GitHub Release** (not the running application). CI generat
 - **Data controller**: The organization operating the hotline
 - **Data processor**: VPS hosting provider
 - **Data processing agreement**: Required with the hosting provider
-- **Right to erasure**: Admin can delete user accounts and notes. Sigchain deauthorization is permanent.
+- **Right to erasure**: Admin can delete user accounts and notes. Sigchain deauthorization is permanent, and a user's sigchain is never deleted in either erasure mode (#3278): it holds public keys and signatures only, and hub-chain verification takes it as input, so removing it would make every hub link the user's devices signed unverifiable for every member. A deleted user who has a chain keeps a pubkey-only identity row; everything else is removed. A pending member's signed invite keeps naming its inviter for the same reason.
 - **Data minimization**: Phone numbers hashed, caller numbers not stored in plaintext, blind indexes for CMS search
 - **Encryption**: E2EE for notes satisfies Article 32 (security of processing)
 - **Breach notification**: 72-hour window — monitor audit logs for unauthorized access

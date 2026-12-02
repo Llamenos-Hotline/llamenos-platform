@@ -27,10 +27,17 @@ export const sigchainLinks = pgTable(
     id: text('id')
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID()),
-    /** Owner of this sigchain (references users.pubkey). */
+    /**
+     * Owner of this sigchain (references users.pubkey). RESTRICT, never CASCADE (#3278):
+     * a chain holds public keys and signatures only, is append-only, and hub-chain
+     * verification takes it as input, so removing it would make every hub link the
+     * user's devices ever signed unverifiable for every member. Erasure keeps the
+     * `users` row of anyone who has a chain (`removeUserRow`); a DELETE that reaches
+     * one anyway fails loudly instead of silently taking the chain with it.
+     */
     userPubkey: text('user_pubkey')
       .notNull()
-      .references(() => users.pubkey, { onDelete: 'cascade' }),
+      .references(() => users.pubkey, { onDelete: 'restrict' }),
     /** Monotonically increasing sequence number (0-indexed, per user). */
     seqNo: integer('seq_no').notNull(),
     /**

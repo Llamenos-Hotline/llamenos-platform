@@ -46,6 +46,7 @@ import type {
 } from '../types'
 import { ServiceError } from './service-error'
 import { cacheChainRolesOfRegistrant } from './hub-chain'
+import { removeUserRow } from './erasure-user-references'
 import { chainDeviceEncryptionKeys, claimDeviceKeys, DeviceKeyReusedError, DeviceNotInChainError } from '../lib/device-key-claims'
 import type { SampleIdentity } from '../lib/sample-identities'
 import { destructiveResetRefusal, type DevSurfacesEnv } from '../lib/dev-surfaces'
@@ -866,13 +867,15 @@ export class IdentityService {
 
   /**
    * Delete (hard-remove) a volunteer. Cascading FKs clean up sessions, creds, devices.
+   * A user with a sigchain keeps a shredded, pubkey-only row: the chain is never
+   * deleted (`removeUserRow`, #3278).
    */
   async deleteUser(pubkey: string): Promise<void> {
     await this.db.transaction(async (tx) => {
       const [current] = await tx.select().from(users).where(eq(users.pubkey, pubkey)).for('update').limit(1)
       if (!current) return
       await assertHubsKeepEffectiveAuthority(tx, pubkey, adminStateOf(current), null, 'delete this user')
-      await tx.delete(users).where(eq(users.pubkey, pubkey))
+      await removeUserRow(tx, pubkey)
     })
   }
 

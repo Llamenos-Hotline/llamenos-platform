@@ -9,6 +9,7 @@ import type { Database } from '../db'
 import type { HubChainLink } from '@protocol/schemas/hub-chain'
 import { hubIdSchema } from '@protocol/schemas/hubs'
 import { HubChainService, lockHubRolesCache } from './hub-chain'
+import { removeUserRow } from './erasure-user-references'
 import {
   hubs as hubsTable,
   hubSettings as hubSettingsTable,
@@ -431,8 +432,10 @@ export class HubService {
     await this.db.transaction(async (tx) => {
       // 1. Delete users who belong exclusively to this hub (cascade deletes sessions, webauthn, etc.)
       // Exclude super-admins — they are system-level accounts that must survive hub deletion.
-      await tx.execute(sql`
-        DELETE FROM users
+      // A user with a sigchain is not deleted but shredded to a pubkey-only row: the chain is
+      // never removed (#3278), so every other hub's links they signed stay verifiable.
+      const exclusive = await tx.execute(sql`
+        SELECT pubkey FROM users
         WHERE (
           SELECT COUNT(*) FROM jsonb_array_elements(hub_roles) AS hr
           WHERE hr->>'hubId' = ${id}
@@ -442,7 +445,8 @@ export class HubService {
           WHERE hr->>'hubId' != ${id}
         ) = 0
         AND NOT ('role-super-admin' = ANY(roles))
-      `)
+      `) as unknown as { pubkey: string }[]
+      for (const { pubkey } of exclusive) await removeUserRow(tx, pubkey)
 
       // 2. Remove this hub from remaining users' hubRoles
       await tx.execute(sql`

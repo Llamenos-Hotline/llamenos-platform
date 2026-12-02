@@ -21,11 +21,11 @@
  *  - `scrub` entries are handled by a dedicated step in `executeErasure`, named
  *    in the reason; `whenRowDeleted` is what the row removal then does to the
  *    rows that step kept.
- *  - `keep` entries name why a row survives an anonymising erasure;
- *    `whenRowDeleted` is what an administrator's delete does to it.
- * `whenRowDeleted` must equal the foreign key's declared `ON DELETE` action —
- * a `no action` there would make every administrator delete fail — and the
- * test checks that it does.
+ *  - `keep` entries name why a row survives an erasure in EITHER mode;
+ *    `whenRowDeleted` is what a DELETE of the users row would do to it.
+ * `whenRowDeleted` must equal the foreign key's declared `ON DELETE` action,
+ * and the test checks that it does. A `restrict` is only sound because
+ * `removeUserRow` never issues that DELETE while such a row exists.
  *
  * `erasure-user-references.test.ts` reads the live drizzle schema and fails when
  * a foreign key to `users` has no entry here, so adding a table with
@@ -47,6 +47,7 @@ import {
   userRoleEnvelopes,
   userSecurityPrefs,
   userSignalContacts,
+  users,
   webauthnCredentials,
 } from '../db/schema'
 
@@ -58,7 +59,7 @@ interface Decided {
 }
 
 /** The `ON DELETE` actions a row an erasure leaves behind may carry. */
-export type RowDeletedAction = 'cascade' | 'set null'
+export type RowDeletedAction = 'cascade' | 'set null' | 'restrict'
 
 export type UserReferenceDecision =
   | (Decided & {
@@ -157,11 +158,13 @@ export const USER_REFERENCE_DECISIONS: readonly UserReferenceDecision[] = [
     decision: 'keep',
     reason:
       'The sigchain is append-only and hash-linked, and every client verifies hub-chain links by walking it: ' +
-      'deleting a link breaks verification of everything the erased user’s devices ever signed. A link carries ' +
-      'device and signing PUBLIC keys and ids, no name, phone or role (sigchain payload schemas), and ' +
-      'device_key_claims keeps those keys claimed permanently by design. The anchor row they hang off stays too. ' +
-      'An administrator’s delete removes the users row, and this cascade removes the chain with it (open question: #3278).',
-    whenRowDeleted: 'cascade',
+      'deleting a link breaks verification of everything the erased user’s devices ever signed, for every ' +
+      'member. A link carries device and signing PUBLIC keys and ids, no name, phone or role (sigchain payload ' +
+      'schemas), and device_key_claims keeps those keys claimed permanently by design. The chain is never ' +
+      'deleted, in either mode (#3278): the foreign key is RESTRICT, and `removeUserRow` — the one way a ' +
+      'users row is removed — keeps the pubkey-only row of anyone who has a chain, shredded exactly as an ' +
+      'anonymising erasure leaves it.',
+    whenRowDeleted: 'restrict',
   },
 ]
 
@@ -207,4 +210,67 @@ export async function scrubErasedUserFromOtherRows(
   await tx.update(hubPendingMembers).set({ invitedBy: null }).where(eq(hubPendingMembers.invitedBy, userPubkey))
   // `added_by` is NOT NULL; the sentinel audit entries already use says "a removed account".
   await tx.update(teamMembers).set({ addedBy: ERASED_ACTOR }).where(eq(teamMembers.addedBy, userPubkey))
+}
+
+/**
+ * Shred the `users` row in place: the pubkey stays (it is the primary key the
+ * chain, the audit trail and other users' rows hang off), and everything that
+ * would let it be read as a person — name, phone, roles, hub membership,
+ * languages and preferences — goes. Without this the erased pubkey stays a
+ * stable, richly described pseudonym (#2187).
+ */
+export async function anonymiseUserRow(tx: Pick<Database, 'update'>, userPubkey: string): Promise<void> {
+  await tx
+    .update(users)
+    .set({
+      status: 'erased',
+      displayName: null,
+      phone: null,
+      active: false,
+      encryptedSecretKey: '',
+      availability: 'unavailable',
+      roles: [],
+      hubRoles: [],
+      spokenLanguages: [],
+      callPreference: null,
+      uiLanguage: null,
+      specializations: [],
+      supportedMessagingChannels: [],
+      teamId: null,
+      supervisorPubkey: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(users.pubkey, userPubkey))
+}
+
+/**
+ * THE way a `users` row is removed (#3278). A user's sigchain is never deleted:
+ * it holds public keys and signatures only, it is append-only, and hub-chain
+ * verification takes it as input — dropping it would make every hub link the
+ * user's devices signed unverifiable for every member, and a pending member's
+ * signed invite that names them as inviter unverifiable on approval.
+ *
+ * So a user with no chain is deleted, and a user with one keeps a minimal
+ * identity row — the pubkey, shredded by {@link anonymiseUserRow} — after the
+ * rows their foreign-key cascades would have removed are deleted by hand.
+ * Nothing is written into the chain and no link is re-anchored or re-signed.
+ *
+ * Returns whether the row went (`deleted`) or was kept for the chain (`kept`).
+ */
+export async function removeUserRow(
+  tx: Pick<Database, 'select' | 'delete' | 'update'>,
+  userPubkey: string,
+): Promise<'deleted' | 'kept'> {
+  const [link] = await tx
+    .select({ id: sigchainLinks.id })
+    .from(sigchainLinks)
+    .where(eq(sigchainLinks.userPubkey, userPubkey))
+    .limit(1)
+  if (!link) {
+    await tx.delete(users).where(eq(users.pubkey, userPubkey))
+    return 'deleted'
+  }
+  await deleteErasedUserRows(tx, userPubkey)
+  await anonymiseUserRow(tx, userPubkey)
+  return 'kept'
 }
