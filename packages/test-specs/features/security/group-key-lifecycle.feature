@@ -41,6 +41,26 @@ Feature: Group key lifecycle (format 2)
     And the admin's device rotates the members group and grants the new epoch
     Then "Alice" should be able to open the hub value
 
+  # ── A remaining member's second device ──────────────────────────
+  # The gate's second half (#2961): a device the member links later is granted
+  # every epoch the member is entitled to, old ones included, by the admin's
+  # pending-grant job, and opens everything. Until device linking lands (K-E,
+  # #2975) the server authenticates only a user's first device, so this runs at
+  # the crate and server tier; tests/group-key-gate.spec.ts measures the rest
+  # on the desktop client.
+
+  Scenario: A remaining member's second device opens what was sealed before and after a rotation
+    Given a hub with 3 members: "Alice", "Bob", and "Carol"
+    And the admin's device has granted the hub's epochs
+    And the admin seals a hub value before any rotation
+    When "Carol" leaves the hub
+    And the admin's device rotates the members group and grants the new epoch
+    And the admin seals a hub value after the rotation
+    And "Alice" links a second device
+    And the admin's device grants the pending epochs
+    Then "Alice"'s second device should hold every members epoch
+    And "Alice"'s second device should open every hub value sealed in this scenario
+
   # ── Auth guards ──────────────────────────────────────────────────
 
   Scenario: Unauthenticated request for grants returns 401
