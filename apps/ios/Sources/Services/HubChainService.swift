@@ -214,6 +214,21 @@ final class HubChainService: @unchecked Sendable {
         return try await task.value
     }
 
+    /// Verify `hubId`'s chain afresh after something changed it (the hub-keys doorbell).
+    /// Unlike `load`, never answers with a verification already in flight: that one may
+    /// have read the chain before the change, and its grants before they were stored.
+    /// "Could not check" is not a verdict — it is logged, and the next ring or the
+    /// sealing gate verifies again.
+    func reload(hubId: String) async {
+        let running = lock.withLock { inFlight[hubId] }
+        _ = try? await running?.value
+        do {
+            try await load(hubId: hubId)
+        } catch {
+            print("[hub-keys] hub \(hubId): could not re-verify after a key change: \(error)")
+        }
+    }
+
     private func loadNow(hubId: String) async throws -> Status {
         let links = try await fetchLinks(hubId: hubId)
         let anchor = try anchor(hubId: hubId)
