@@ -1,3 +1,4 @@
+-- migration-safety: reset because #3068: hub roles, tags and teams move from per-field hub-key ciphertext to one format-2 sealed blob, and hub_keys and platform_role_envelopes are dropped
 ALTER TABLE "hub_keys" DISABLE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "platform_role_envelopes" DISABLE ROW LEVEL SECURITY;--> statement-breakpoint
 DROP TABLE "hub_keys" CASCADE;--> statement-breakpoint

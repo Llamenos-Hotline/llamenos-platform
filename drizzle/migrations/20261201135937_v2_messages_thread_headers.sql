@@ -1,2 +1,3 @@
+-- migration-safety: reset because #3068: format-2 messages carry thread-key headers in place of per-reader envelopes
 ALTER TABLE "messages" ADD COLUMN "headers" jsonb DEFAULT '[]'::jsonb NOT NULL;--> statement-breakpoint
 ALTER TABLE "messages" ADD CONSTRAINT "messages_reader_shape_matches_format" CHECK (("messages"."crypto_format" = 1 AND "messages"."headers" = '[]'::jsonb) OR ("messages"."crypto_format" = 2 AND "messages"."reader_envelopes" = '[]'::jsonb AND jsonb_array_length("messages"."headers") >= 1));
