@@ -33,6 +33,9 @@ import { requirePermission } from '../middleware/permission-guard'
 import { V2RejectedError } from '../services/group-keys'
 import { ServiceError } from '../services/service-error'
 import { audit } from '../services/audit'
+import { hubKeysRelayEventSchema } from '@protocol/schemas/hub-chain'
+import { KIND_HUB_KEYS } from '@shared/event-kinds'
+import { publishEvent } from '../lib/ws-events'
 
 const routes = new Hono<AppEnv>()
 
@@ -108,6 +111,9 @@ routes.post('/grants',
     try {
       const stored = await services.groupKeys.putGrants(hubId, c.get('pubkey'), grants)
       await audit(services.audit, 'groupGrantsStored', c.get('pubkey'), { count: stored }, undefined, hubId)
+      // The devices these grants address adopt them now, not at their next
+      // verification. The doorbell names no group, epoch or recipient.
+      if (stored > 0) publishEvent(c.env, KIND_HUB_KEYS, hubKeysRelayEventSchema.parse({ change: 'grants' }), hubId)
       return c.json({ stored }, 201)
     } catch (err) {
       const r = refusal(err)

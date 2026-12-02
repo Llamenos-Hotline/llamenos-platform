@@ -31,6 +31,7 @@ import { CapturePolicyNotice } from '@/components/capture-policy-notice'
 import { IncidentBanner } from '@/components/incident-banner'
 import { HubChainBanner } from '@/components/hub-chain-banner'
 import { GroupKeysBanner } from '@/components/group-keys-banner'
+import { HubKeysDoorbell } from '@/components/hub-keys-doorbell'
 import { PendingAccessNotice } from '@/components/pending-access-notice'
 import { AdminJobRunner } from '@/components/admin-job-runner'
 import { UpdateRequiredScreen } from '@/components/update-required-screen'
@@ -532,6 +533,7 @@ function AuthenticatedLayout() {
         <IncidentBanner />
         <HubChainBanner />
         <GroupKeysBanner />
+        <HubKeysDoorbell />
         <PendingAccessNotice />
         <AdminJobRunner />
 

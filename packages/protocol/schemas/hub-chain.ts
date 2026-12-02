@@ -221,6 +221,19 @@ export type LinkIntentRequest = z.infer<typeof linkIntentRequestSchema>
 export const signedIntentSchema = z.object({ link: hubChainLinkSchema, head: chainHeadSchema })
 export type SignedIntent = z.infer<typeof signedIntentSchema>
 
+/**
+ * Content of a `KIND_HUB_KEYS` relay event (#2961): the hub's chain gained a
+ * link (`chain`) or new grants were stored (`grants`). `publishEvent` reaches
+ * every member device of the hub, so it says only which of the two changed —
+ * never a group, an epoch, a recipient or any key material. A device answers it
+ * by re-verifying the chain and re-adopting its own grants (a doorbell).
+ * `.strict()` so a field added here by mistake fails validation loudly.
+ */
+export const hubKeysRelayEventSchema = z
+  .object({ change: z.enum(['chain', 'grants']) })
+  .strict()
+export type HubKeysRelayEvent = z.infer<typeof hubKeysRelayEventSchema>
+
 // --- Routes: GET/POST /api/hubs/:hubId/chain ---
 
 /** Fetch forward: links with `seq >= from`, at most `limit`, in seq order. */

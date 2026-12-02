@@ -16,9 +16,10 @@ import { createRelaySocket } from '../net'
 import { bytesToHex, utf8ToBytes } from '@shared/encoding'
 import { wsServerMessageSchema } from '@protocol/schemas/ws-messages'
 import { hubIncidentRelayEventSchema } from '@protocol/schemas/incidents'
-import { KIND_HUB_INCIDENT } from '@shared/event-kinds'
+import { hubKeysRelayEventSchema } from '@protocol/schemas/hub-chain'
+import { KIND_HUB_INCIDENT, KIND_HUB_KEYS } from '@shared/event-kinds'
 import type { WsEventMessage, WsServerMessage } from '@protocol/schemas/ws-messages'
-import type { HubIncidentChangedEvent, LlamenosEvent, RelayState, RelayEventHandler } from './types'
+import type { HubIncidentChangedEvent, HubKeysChangedEvent, LlamenosEvent, RelayState, RelayEventHandler } from './types'
 import { executeDeviceWipe, isDeviceWipeFrame, verifyDeviceWipe } from './device-wipe'
 
 export interface RelayConnectionOptions {
@@ -442,6 +443,16 @@ function parseEventContent(decrypted: string, kind: number): LlamenosEvent | nul
       return event
     }
     console.error('[relay] hub incident event does not match its schema; dropped')
+    return null
+  }
+  // The hub-keys doorbell likewise: exactly `{change}`, discriminated by kind.
+  if (kind === KIND_HUB_KEYS) {
+    const doorbell = hubKeysRelayEventSchema.safeParse(parsed)
+    if (doorbell.success) {
+      const event: HubKeysChangedEvent = { type: 'hub:keys', ...doorbell.data }
+      return event
+    }
+    console.error('[relay] hub keys event does not match its schema; dropped')
     return null
   }
   if (typeof parsed === 'object' && parsed !== null && 'type' in parsed && typeof parsed.type === 'string') {
