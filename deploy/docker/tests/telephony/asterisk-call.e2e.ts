@@ -774,8 +774,37 @@ function testTone(hz: number): Uint8Array {
   return encodePcm16Wav(tone, IVR_WAV_SAMPLE_RATE)
 }
 
+/**
+ * The worker's per-caller rate limiter keys `rate_limits` by a digest whose HMAC key is
+ * replaced at every wall-clock minute (`CALLER_RATE_KEY_EPOCH_MS` in apps/worker/lib/crypto.ts),
+ * deliberately, so digests cannot be linked across windows. Two calls that straddle `hh:mm:00`
+ * are therefore two different callers and neither is limited (#3273). A scenario that expects a
+ * caller's second call to be turned away must run inside one such window.
+ */
+const RATE_KEY_EPOCH_MS = 60_000
+
+/**
+ * Wait, if need be, for the next rate-key window, so that `budgetMs` of scenario fits inside the
+ * one we are in; returns when that window ends. The wait is the window boundary itself, not a
+ * guess about how long something takes. `assertOpen` fails loudly if the scenario outran its
+ * budget, instead of surfacing as a call that was routed when it should have been turned away.
+ */
+async function enterRateWindow(budgetMs: number): Promise<{ assertOpen: (what: string) => void }> {
+  let windowEnd = (Math.floor(Date.now() / RATE_KEY_EPOCH_MS) + 1) * RATE_KEY_EPOCH_MS
+  if (windowEnd - Date.now() < budgetMs) {
+    await new Promise((resolve) => setTimeout(resolve, windowEnd - Date.now() + 250))
+    windowEnd += RATE_KEY_EPOCH_MS
+  }
+  return {
+    assertOpen: (what) => {
+      expect(Date.now(), `${what}: the scenario outran its ${budgetMs} ms rate-limit window budget`).toBeLessThan(windowEnd)
+    },
+  }
+}
+
 /** The caller dials, the hotline turns them away; returns what they heard once the call has ended */
-async function callTurnedAway(caller: string, hotline: string, name: string): Promise<Int16Array> {
+async function callTurnedAway(caller: string, hotline: string, name: string, rateWindow: { assertOpen: (what: string) => void }): Promise<Int16Array> {
+  rateWindow.assertOpen(`call ${name}`)
   recordNextCallAs(name)
   const before = carrierCallCounts().processed
   placeCall(caller, hotline, 30)
@@ -794,6 +823,10 @@ test('a turned-away caller hears the prompt the operator uploaded, fetched by th
   // Rate limiting: one call a minute.
   expect((await apiPatch(request, `/hubs/${hubId}/settings/spam`, { rateLimitEnabled: true, maxCallsPerMinute: 1 })).status).toBe(200)
 
+  // The three calls below are one caller, and the limiter only knows a caller within one
+  // wall-clock minute: start where they all fit (the scenario takes ~20 s).
+  const rateWindow = await enterRateWindow(40_000)
+
   // The first call uses up the caller's budget: routed as usual, nobody answers, they hang up.
   const caller = uniqueNumber('+1555782')
   placeCall(caller, hotline, 4)
@@ -804,7 +837,7 @@ test('a turned-away caller hears the prompt the operator uploaded, fetched by th
 
   // No prompt uploaded: the hotline tells the caller why, in its own generated voice (#1347).
   const rateLimited = generatedSpeech('en', 'prompt:rateLimited')
-  const spoken = await callTurnedAway(caller, hotline, `${caller}-none`)
+  const spoken = await callTurnedAway(caller, hotline, `${caller}-none`, rateWindow)
   expectHeard(spoken, [rateLimited])
 
   // A browser recording is refused, whatever it says it is; a PCM WAV is accepted.
@@ -816,7 +849,7 @@ test('a turned-away caller hears the prompt the operator uploaded, fetched by th
   try {
     // Now the caller hears the whole 2 s prompt before the hotline hangs up —
     // the operator's recording, instead of the generated one.
-    const told = await callTurnedAway(caller, hotline, `${caller}-uploaded`)
+    const told = await callTurnedAway(caller, hotline, `${caller}-uploaded`, rateWindow)
     expect(toneSeconds(told)).toBeGreaterThanOrEqual(1.5)
     expect(findClip(told, rateLimited)?.score ?? 0).toBeLessThan(0.3)
   } finally {
