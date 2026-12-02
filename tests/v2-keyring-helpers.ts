@@ -131,10 +131,51 @@ export async function ensureHubGroupsViaApi(request: APIRequestContext, hubId: s
       hub: hubId, signerUserHead, target: missing, reason: 'create',
     })
     const appended = await apiPost(request, `/hubs/${hubId}/chain`, { link }, seedHex)
-    if (appended.status !== 201) throw new Error(`appending the ${missing.subject} group to ${hubId} failed: ${appended.status} ${JSON.stringify(appended.data)}`)
+    // 409: the head moved under us — another admin client of this hub (a
+    // logged-in admin app's job runner) appended first, possibly this very
+    // group. Re-read and re-decide, as the app's own job does.
+    if (appended.status !== 201 && appended.status !== 409) throw new Error(`appending the ${missing.subject} group to ${hubId} failed: ${appended.status} ${JSON.stringify(appended.data)}`)
     await loadHubKeyringViaApi(request, hubId, seedHex)
   }
   await grantPendingEpochsViaApi(request, hubId, seedHex)
+}
+
+/**
+ * Play the admin client's removal rotation on `hubId` as `seedHex`: rotate
+ * every group a departed member's devices still hold an epoch of
+ * (`rotationPending`), each to a fresh keypair, then grant the new epochs to
+ * every remaining member device. A head that moved (another admin client
+ * rotated first) is re-read and re-decided. Returns each rotated group's new
+ * epoch, as the chain names it afterwards.
+ */
+export async function rotateDepartedGroupsViaApi(
+  request: APIRequestContext,
+  hubId: string,
+  seedHex: string = ADMIN_SEED,
+): Promise<{ group: string; epoch: number }[]> {
+  await loadHubKeyringViaApi(request, hubId, seedHex)
+  const due = (await v2CallViaApi(request, seedHex, 'rotationPending', { hub: hubId })).pending.map(p => p.group)
+  if (due.length === 0) throw new Error(`hub ${hubId}: no group is due a rotation`)
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const { pending } = await v2CallViaApi(request, seedHex, 'rotationPending', { hub: hubId })
+    if (pending.length === 0) break
+    const link: HubChainLink = await v2CallViaApi(request, seedHex, 'rotateGroup', {
+      hub: hubId, signerUserHead: await founderHead(request, seedHex), target: { group: pending[0].group }, reason: 'removal',
+    })
+    const appended = await apiPost(request, `/hubs/${hubId}/chain`, { link }, seedHex)
+    if (appended.status !== 201 && appended.status !== 409) throw new Error(`rotating ${pending[0].group} in ${hubId} failed: ${appended.status} ${JSON.stringify(appended.data)}`)
+    await loadHubKeyringViaApi(request, hubId, seedHex)
+  }
+  const left = (await v2CallViaApi(request, seedHex, 'rotationPending', { hub: hubId })).pending
+  if (left.length > 0) throw new Error(`hub ${hubId}: still due a rotation: ${left.map(p => p.group).join(', ')}`)
+  await grantPendingEpochsViaApi(request, hubId, seedHex)
+  const epochs = await apiGet<CurrentEpochsResponse>(request, `/hubs/${hubId}/keys/epochs`, seedHex)
+  if (epochs.status !== 200) throw new Error(`GET /hubs/${hubId}/keys/epochs failed: ${epochs.status}`)
+  return due.map(group => {
+    const g = epochs.data.groups.find(x => x.group === group)
+    if (!g) throw new Error(`hub ${hubId}: rotated group ${group} is not on the chain`)
+    return { group, epoch: g.epoch }
+  })
 }
 
 /** The pending-grant job: grant every epoch `seedHex` holds to each member device that has none. */
