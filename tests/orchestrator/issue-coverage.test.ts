@@ -375,7 +375,7 @@ describe('a claim inside a code block is documentation (#3297)', () => {
     ['a longer fence is not closed by a shorter run', '````md\n```\nCloses #3168\n```\n````\nCloses #1'],
     ['fence indented up to three spaces', '   ```\n   Closes #3168\n   ```\nCloses #1'],
     ['lone-CR line endings', 'Example:\r\r```\rCloses #3168\r```\r\rCloses #1'],
-    ['a fence after an HTML block has ended at a blank line', '<details>\n<summary>x</summary>\n\n```\nCloses #3168\n```\n\n</details>\n\nCloses #1'],
+    ['a fence before any tag-like line, with HTML after it', '```\nCloses #3168\n```\n<details>\n\nCloses #1\n\n</details>'],
     ['a CRLF body', 'Example:\r\n\r\n```\r\nCloses #3168\r\n```\r\n\r\nCloses #1'],
     ['indented code after a paragraph and a blank line', 'Example:\n\n    Closes #3168\n    Part of #2961\n\nCloses #1'],
     ['indented code with a blank line inside it', '# Example\n\n    Closes #2\n\n    Closes #3168\n\nCloses #1'],
@@ -407,6 +407,9 @@ describe('a claim inside a code block is documentation (#3297)', () => {
     // A tag-like line that is NOT an HTML block (inline HTML in a paragraph) must not
     // shift fence pairing so that the prose between two fences is discounted.
     ['prose between fences when a tag-like line skews pairing', 'Text\n<br>\n```\nx\n\n```\nCloses #3168\n```\n'],
+    // From the first tag-like line on, the HTML reading is not modelled, so nothing is discounted.
+    ['a fence after an HTML block has ended at a blank line', '<details>\n<summary>x</summary>\n\n```\nCloses #3168\n```\n\n</details>'],
+    ['a real HTML block mixed with inline HTML', '<details>\n```\nx\n\nText\n<br>\n```\nCloses #3168\n```\n</details>'],
     ['indented text inside an HTML block', '<div>\n\n    Closes #3168'.replace('\n\n', '\n')],
     ['an inline code span (GitHub closes on it: #3220 closed #3168)', 'The example `Closes #3168` is here.'],
     ['quotation marks', 'This PR says "Closes #3168" now.'],

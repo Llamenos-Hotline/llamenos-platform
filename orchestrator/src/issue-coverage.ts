@@ -111,26 +111,9 @@ const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:\s|$)/
 /** CommonMark line endings: CRLF, a lone CR, or LF. */
 const LINE_END = /\r\n|\r|\n/
-
-/**
- * How an HTML block that opens on this line ends (CommonMark 4.6), or
- * undefined when the line opens none. Types 1–5 end on a marker; 6 and 7 end
- * at a blank line. Inside one, GitHub treats the text as HTML, not markdown, so
- * a fence there is not a fence. Any `<` that looks like a tag is taken as an
- * opener, which can only mean more lines are read.
- */
-function htmlBlockEnd(line: string): RegExp | 'blank' | undefined {
-  const m = /^ {0,3}<(.*)$/.exec(line)
-  if (m === null) return undefined
-  const rest = m[1]
-  if (/^(?:script|pre|style|textarea)(?:[\s>]|$)/i.test(rest)) return /<\/(?:script|pre|style|textarea)>/i
-  if (rest.startsWith('!--')) return /-->/
-  if (rest.startsWith('?')) return /\?>/
-  if (rest.startsWith('![CDATA[')) return /\]\]>/
-  if (/^![A-Za-z]/.test(rest)) return />/
-  if (/^\/?[A-Za-z]/.test(rest)) return 'blank'
-  return undefined
-}
+/** A line that might open an HTML block (CommonMark 4.6): `<` then a tag
+ *  name, `/`, `!` or `?`. A superset on purpose; see `codeBlockLines`. */
+const TAG_LIKE = /^ {0,3}<[A-Za-z/!?]/
 
 /** Leading indentation in columns, a tab advancing to the next multiple of 4. */
 function indentOf(line: string): number {
@@ -164,84 +147,61 @@ function indentOf(line: string): number {
  *
  * This fails closed. Where this scanner and GitHub might disagree, the line is
  * read as prose, so a disagreement can only produce a refusal and never let a
- * close through. A fence opens CommonMark-style: up to 3 spaces of indent, then
- * 3+ backticks or tildes. It closes on a run of the same character at least as
- * long. It is discounted only once it closes (an unclosed fence is read) and
- * only outside a list (a fence inside a list item is tracked so it still pairs
- * correctly, but its contents are read). An indented line (4+ columns) is code
- * only after a blank line, and only outside a list: inside a list the same
- * indentation is a continuation paragraph, and so is a lazy line after one.
- * Blank means spaces and tabs only, and a lone CR ends a line as CRLF and LF
- * do. Fences inside a blockquote are not recognised, so their contents are
- * read.
+ * close through:
  *
- * HTML blocks (`<details>`, `<!-- … -->`) are the one place where guessing
- * wrong in EITHER direction could hide a claim. Inside a real HTML block a
- * fence is raw text, and if the scanner misses the block it discounts that
- * text. If the scanner wrongly sees a block, it skips a real opening fence,
- * pairs the closing run with a later one, and discounts the prose between them.
- * So the body is scanned twice, once taking every tag-like line as an HTML
- * block and once taking none as one, and a line is discounted only if BOTH
- * scans call it code. Whichever reading GitHub uses, a discounted line is code
- * under it.
+ * - A fence opens CommonMark-style: up to 3 spaces of indent, then 3+ backticks
+ *   or tildes. It closes on a run of the same character at least as long. It is
+ *   discounted only once it closes (an unclosed fence is read, though GitHub
+ *   renders it as code to the end). It is discounted only outside a list: a
+ *   fence inside a list item is still tracked, so its closing run is never
+ *   taken for an opener, but its contents are read.
+ * - An indented line (4+ columns) is code only after a blank line, and only
+ *   outside a list. Inside a list the same indentation is a continuation
+ *   paragraph, and so is a lazy line after one.
+ * - Blank means spaces and tabs only. A lone CR ends a line, as CRLF and LF do.
+ * - Fences inside a blockquote are not recognised, so their contents are read.
+ * - Nothing is discounted from the first tag-like line outside a code block
+ *   onward. Whether such a line opens an HTML block depends on CommonMark rules
+ *   this does not model: type 7 cannot interrupt a paragraph, a block's end
+ *   depends on its type, and so on. A wrong guess in either direction could
+ *   hide a claim. A missed block discounts a fence that GitHub shows as raw
+ *   text. A phantom block skips a real opening fence, pairs its closing run
+ *   with a later one, and discounts the prose between them. Up to that line
+ *   there is no HTML for the reading to depend on.
  */
 export function codeBlockLines(body: string): Set<number> {
   const lines = body.split(LINE_END)
-  const asHtml = scanCodeLines(lines, true)
-  return new Set([...scanCodeLines(lines, false)].filter((i) => asHtml.has(i)))
-}
-
-/** One reading of the body: `readHtml` decides whether tag-like lines open
- *  HTML blocks. See `codeBlockLines` for why both readings are taken. */
-function scanCodeLines(lines: readonly string[], readHtml: boolean): Set<number> {
   const code = new Set<number>()
-  // `counted` is false for a fence opened inside a list: it is still tracked,
-  // so its closing run is not mistaken for an opener that would swallow the
-  // prose after it, but its contents are read.
   let fence: { char: string; len: number; counted: boolean; lines: number[] } | undefined
   let inList = false
-  let html: RegExp | 'blank' | undefined
   let prevBlank = true
   let prevCode = false
-  lines.forEach((line, i) => {
-    if (html !== undefined) {
-      // Inside an HTML block nothing is code: no fence opens, no indent counts.
-      if (html === 'blank' ? /^[ \t]*$/.test(line) : html.test(line)) html = undefined
-      prevBlank = /^[ \t]*$/.test(line)
-      prevCode = false
-      return
-    }
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
     if (fence !== undefined) {
       fence.lines.push(i)
       const close = new RegExp(String.raw`^ {0,3}${fence.char === '`' ? '`' : '~'}{${fence.len},}[ \t]*$`)
       if (close.test(line)) {
-        // Only an explicitly closed fence is discounted: GitHub renders an
-        // unclosed one as code to the end, but a mismatch with its parser
-        // here must fall on the side of reading the claim.
         if (fence.counted) for (const n of fence.lines) code.add(n)
         fence = undefined
       }
       prevBlank = false
       prevCode = false
-      return
+      continue
     }
-    // Blank means spaces and tabs only, as in CommonMark; `trim()` would also
-    // call a line of U+00A0 or U+3000 blank and open an indented block GitHub
-    // never sees.
     const blank = /^[ \t]*$/.test(line)
+    if (!blank && indentOf(line) >= 4 && (prevBlank || prevCode) && !inList) {
+      code.add(i)
+      prevBlank = false
+      prevCode = true
+      continue
+    }
+    if (TAG_LIKE.test(line)) break
     if (!blank) {
       if (LIST_ITEM.test(line)) inList = true
       // A column-0 block after a blank line ends the list; a lazy line
       // straight after list content does not.
       else if (prevBlank && indentOf(line) === 0) inList = false
-    }
-    const htmlEnd = readHtml ? htmlBlockEnd(line) : undefined
-    if (htmlEnd !== undefined) {
-      // A marker-ended block may close on its own opening line.
-      html = htmlEnd !== 'blank' && htmlEnd.test(line.slice(line.indexOf('<') + 1)) ? undefined : htmlEnd
-      prevBlank = false
-      prevCode = false
-      return
     }
     const open = FENCE_OPEN.exec(line)
     // A backtick fence's info string may not contain a backtick (CommonMark 4.5).
@@ -249,18 +209,12 @@ function scanCodeLines(lines: readonly string[], readHtml: boolean): Set<number>
       fence = { char: open[1][0], len: open[1].length, counted: !inList, lines: [i] }
       prevBlank = false
       prevCode = false
-      return
-    }
-    if (!blank && indentOf(line) >= 4 && (prevBlank || prevCode) && !inList) {
-      code.add(i)
-      prevBlank = false
-      prevCode = true
-      return
+      continue
     }
     // A blank line inside an indented block keeps it open for the next line.
     prevCode = blank && prevCode
     prevBlank = blank
-  })
+  }
   return code
 }
 
