@@ -208,6 +208,17 @@ class HubChainService @Inject constructor(
         return pending.await()
     }
 
+    /**
+     * Verify [hubId]'s chain afresh after something changed it (the hub-keys doorbell).
+     * Unlike [load], never answers with a verification already in flight: that one may
+     * have read the chain before the change, and its grants before they were stored.
+     */
+    suspend fun reload(hubId: String): Status {
+        val running = queuesLock.withLock { inFlight[hubId] }
+        if (running != null) runCatching { running.await() }
+        return load(hubId)
+    }
+
     private suspend fun loadNow(hubId: String): Status {
         val links = fetchLinks(hubId)
         val anchor = anchor(hubId)

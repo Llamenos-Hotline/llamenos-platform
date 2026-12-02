@@ -15,12 +15,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import android.util.Log
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import org.llamenos.hotline.R
+import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.hub.ActiveHubState
 import org.llamenos.hotline.hub.GroupKeysService
+import org.llamenos.hotline.hub.HubChainService
+import org.llamenos.hotline.model.LlamenosEvent
 import javax.inject.Inject
 
 /** What the group-keys banner shows for one hub (#2961). */
@@ -50,15 +57,45 @@ sealed interface GroupKeysNotice {
     }
 }
 
-/** The active hub and every hub's keyring state, for [GroupKeysBanner]. */
+/**
+ * The active hub and every hub's keyring state, for [GroupKeysBanner] — and the
+ * hub-keys doorbell that keeps that keyring current mid-session (#2961, #2831).
+ *
+ * `KIND_HUB_KEYS` rings when a hub's chain gains a link (a rotation, a new group, a
+ * member leaving) or grants are stored for it. Each ring re-verifies THAT hub's chain;
+ * the verification re-adopts this device's grants ([GroupKeysService.sync]), so a new
+ * epoch is held on the event, never at the next unlock. Every member hub's ring is
+ * handled, whichever hub is on screen (multi-hub routing axiom).
+ */
 @HiltViewModel
 class GroupKeysViewModel @Inject constructor(
     groupKeys: GroupKeysService,
     activeHubState: ActiveHubState,
+    webSocketService: WebSocketService,
+    hubChain: HubChainService,
 ) : ViewModel() {
     val activeHubId: StateFlow<String?> = activeHubState.activeHubId
     val keyAlerts: StateFlow<Map<String, List<GroupKeysService.KeyAlert>>> = groupKeys.keyAlerts
     val heldEpochs: StateFlow<Map<String, List<GroupKeysService.HeldEpoch>>> = groupKeys.heldEpochs
+
+    init {
+        viewModelScope.launch {
+            webSocketService.typedEvents.collect { attributed ->
+                if (attributed.event !is LlamenosEvent.HubKeysChanged) return@collect
+                launch {
+                    try {
+                        hubChain.reload(attributed.hubId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // "Could not check" is not a verdict: the next ring or the sealing
+                        // gate verifies again.
+                        Log.w("GroupKeysViewModel", "hub ${attributed.hubId}: could not re-verify after a key change: ${e.message}")
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**
