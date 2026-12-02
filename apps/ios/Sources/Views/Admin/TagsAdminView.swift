@@ -135,6 +135,7 @@ struct TagsAdminView: View {
         let vm = TagsViewModel(
             tagsAPI: TagsAPIService(apiService: appState.apiService),
             crypto: appState.hubChainService.groupKeys,
+            refreshKeyring: { [hubChain = appState.hubChainService] in try await hubChain.refreshKeyring(hubId: $0) },
             hubIdProvider: { [hubContext = appState.hubContext] in hubContext.activeHubId }
         )
         viewModelBox.value = vm

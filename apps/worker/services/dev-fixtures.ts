@@ -22,7 +22,7 @@
 import { eq } from 'drizzle-orm'
 import { ed25519PubkeyFromSeed, ed25519Sign, hubChainCall, importedIdentityInit, v2ServerCallJson } from '@llamenos/crypto/ffi'
 import type { ChainHead, HubChainLink, LinkIntent, UnsignedHubLink } from '@protocol/schemas/hub-chain'
-import type { GroupGrant, GroupRef, V2ClientOps } from '@protocol/schemas/sealed'
+import { HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, type GroupGrant, type GroupRef, type HubTier, type HubValueType, type StoredSealedTier, type V2ClientOps } from '@protocol/schemas/sealed'
 import type { Hub } from '@shared/types'
 import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
@@ -212,6 +212,42 @@ export class DevFixtureService {
       const { grants } = own.call('pendingGrants', { hub: hubId, existing: index })
       if (grants.length > 0) await this.parts.groupKeys.putGrants(hubId, own.user, grants as GroupGrant[])
     }
+  }
+
+  /**
+   * Seal a hub-vocabulary value as the hub admin `adminSeedHex`'s app does
+   * (`sealHubValue`, src/client/lib/group-keys.ts): the `hub` tier of
+   * `(hubId, typeRef, docId)`, to the `members` group's current epoch, under a
+   * fresh DEK. The `members` group is ensured first, which grants its epoch to
+   * every member device that lacks one — so a member app opens what this seals.
+   */
+  async sealHubValue(hubId: string, adminSeedHex: string, typeRef: HubValueType, docId: string, value: unknown): Promise<HubTier> {
+    await this.ensureReaderGroups(hubId, adminSeedHex, [], [MEMBERS_GROUP])
+    // ensureReaderGroups leaves this keyring loaded at the chain's current head.
+    return this.keyringFor(hubId, adminSeedHex).call('sealTier', {
+      doc: { hub: hubId, typeRef, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION },
+      tier: 'hub',
+      plaintextHex: bytesToHex(new TextEncoder().encode(JSON.stringify(value))),
+      groups: [MEMBERS_GROUP],
+    }) as HubTier
+  }
+
+  /**
+   * Open a stored hub-vocabulary value with the hub admin `adminSeedHex`'s
+   * fixture keyring — a holder of every `members` epoch that keyring created —
+   * as any other member would. Throws the crate's error when it does not open.
+   */
+  async openHubValue(hubId: string, adminSeedHex: string, typeRef: HubValueType, docId: string, sealed: StoredSealedTier): Promise<unknown> {
+    const keyring = this.keyringFor(hubId, adminSeedHex)
+    keyring.call('loadHub', { chain: await this.parts.groupKeys.chainInput(this.db, hubId) })
+    const { plaintextHex } = keyring.call('openTier', {
+      format: sealed.format,
+      doc: { hub: hubId, typeRef, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION },
+      tier: 'hub',
+      blob: sealed.blob,
+      headers: sealed.headers,
+    })
+    return JSON.parse(new TextDecoder().decode(hexToBytes(plaintextHex)))
   }
 
   /**
