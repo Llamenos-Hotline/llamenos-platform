@@ -410,6 +410,8 @@ describe('a claim inside a code block is documentation (#3297)', () => {
     // From the first tag-like line on, the HTML reading is not modelled, so nothing is discounted.
     ['a fence after an HTML block has ended at a blank line', '<details>\n<summary>x</summary>\n\n```\nCloses #3168\n```\n\n</details>'],
     ['a real HTML block mixed with inline HTML', '<details>\n```\nx\n\nText\n<br>\n```\nCloses #3168\n```\n</details>'],
+    ['a body opening with a BOM before a tag-like line', '\ufeff<details>\n```\nCloses #3168\n```'],
+    ['a body containing NUL', 'a\u0000\n\n```\nCloses #3168\n```'],
     ['indented text inside an HTML block', '<div>\n\n    Closes #3168'.replace('\n\n', '\n')],
     ['an inline code span (GitHub closes on it: #3220 closed #3168)', 'The example `Closes #3168` is here.'],
     ['quotation marks', 'This PR says "Closes #3168" now.'],

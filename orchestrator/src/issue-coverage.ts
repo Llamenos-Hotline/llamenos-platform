@@ -160,6 +160,8 @@ function indentOf(line: string): number {
  *   paragraph, and so is a lazy line after one.
  * - Blank means spaces and tabs only. A lone CR ends a line, as CRLF and LF do.
  * - Fences inside a blockquote are not recognised, so their contents are read.
+ * - A body containing U+FEFF or NUL has nothing discounted, since cmark
+ *   rewrites both before it parses.
  * - Nothing is discounted from the first tag-like line outside a code block
  *   onward. Whether such a line opens an HTML block depends on CommonMark rules
  *   this does not model: type 7 cannot interrupt a paragraph, a block's end
@@ -170,8 +172,12 @@ function indentOf(line: string): number {
  *   there is no HTML for the reading to depend on.
  */
 export function codeBlockLines(body: string): Set<number> {
-  const lines = body.split(LINE_END)
   const code = new Set<number>()
+  // cmark strips a leading U+FEFF and rewrites NUL before parsing, so either
+  // could put a tag-like line or a fence where this scan sees none. Discount
+  // nothing in such a body.
+  if (/[\uFEFF\u0000]/.test(body)) return code
+  const lines = body.split(LINE_END)
   let fence: { char: string; len: number; counted: boolean; lines: number[] } | undefined
   let inList = false
   let prevBlank = true
