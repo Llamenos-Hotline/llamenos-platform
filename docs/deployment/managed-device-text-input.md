@@ -10,16 +10,21 @@ volunteer writes off the device. Keyboards are one such feature, in two ways:
 An app can block the first on iOS, and can only ask for it on Android. Neither platform
 lets an app switch dictation off. If you manage the volunteers' devices, this page is how
 you close the rest of the gap with a device-management (MDM) profile. If you do not
-manage them, the app shows each volunteer a one-time notice on first unlock saying the
-same thing and what to do about it.
+manage them, the iOS app shows each volunteer a one-time notice on first unlock saying
+the same thing and what to do about it. The Android and desktop apps do not show that
+notice yet (see the table below).
 
-## What the app already does
+## What the app does today, and what is planned
 
 | Platform | Third-party keyboards | System dictation |
 |---|---|---|
 | iOS | **Blocked** app-wide. The app refuses every keyboard extension and has no setting to turn that off. | Cannot be blocked by an app. One-time notice on first unlock. |
-| Android | Warns when the active input method is not on a short allowlist. Never blocks, because an assistive input method is how some volunteers type. | One-time notice on first unlock. |
-| Desktop | Spellcheck, autocomplete and autocorrect are off on every field that can hold user content. | OS dictation cannot be disabled by an app. One-time notice. |
+| Android | **Nothing yet: planned, not in the app today** ([#3217](https://github.com/Llamenos-Hotline/llamenos-platform/issues/3217)). The planned behaviour is a warning when the active input method is not on a short allowlist. It will never block, because an assistive input method is how some volunteers type. | **Nothing yet: planned, not in the app today** ([#3217](https://github.com/Llamenos-Hotline/llamenos-platform/issues/3217)). The planned behaviour is a one-time notice on first unlock. |
+| Desktop | **Nothing yet: planned, not in the app today** ([#3217](https://github.com/Llamenos-Hotline/llamenos-platform/issues/3217)). The planned behaviour is spellcheck, autocomplete and autocorrect off on every field that can hold user content. | **Nothing yet: planned, not in the app today** ([#3217](https://github.com/Llamenos-Hotline/llamenos-platform/issues/3217)). OS dictation cannot be disabled by an app; the planned behaviour is a one-time notice. |
+
+Today, an Android volunteer gets no warning from the app about a cloud keyboard or
+dictation. On a device you manage, the input-method restriction below is the only
+control that protects them; apply it now, and keep it after the in-app warning ships.
 
 Voice Control, VoiceOver, Switch Control and Full Keyboard Access on iOS, and TalkBack and
 Switch Access on Android, are not keyboards. None of this affects them.
