@@ -37,7 +37,7 @@ import {
   addHubMemberViaApi,
   seededRoleGranting,
 } from '../../api-helpers'
-import { isInstanceLevel, isValidPermission } from '@shared/permissions'
+import { isInstanceLevel } from '@shared/permissions'
 import { TestDB } from '../../db-helpers'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
@@ -755,11 +755,8 @@ When('I call GET \\/api\\/test-push-log with correct X-Test-Secret', async ({ re
 Given('I am authenticated as an admin with {string} permission', async ({ request, world }, permission: string) => {
   const s = getS(world)
   const hubId = await createHubViaApi(request, `epic-e-${slugify(permission)}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`)
-  // A platform permission comes only from a seeded platform role (#2961, #2177).
-  // So does a route guard the catalog does not define (the recovery:* family,
-  // #2636): no hub role may name it, and only a seeded `*` grant satisfies it
-  // until the catalog decides it. Once it is catalogued it takes the hub-role path.
-  if (isInstanceLevel(permission) || !isValidPermission(permission)) {
+  if (isInstanceLevel(permission)) {
+    // A platform permission comes only from a seeded platform role (#2961, #2177).
     const user = await createUserViaApi(request, { roleIds: [(await seededRoleGranting(request, permission)).id] })
     await addHubMemberViaApi(request, hubId, user.pubkey, ['role-volunteer'])
     s.currentActorSeed = user.seedHex
