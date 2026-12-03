@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -136,13 +137,32 @@ class SensitiveClipboard internal constructor(
         return true
     }
 
+    /**
+     * Empty the clipboard, on every supported API level (minSdk 26):
+     *
+     *  - API 28+: [ClipboardManager.clearPrimaryClip] removes the clip outright.
+     *  - API 26–27 have no such call, so the clip is *overwritten* with an empty one
+     *    ([ClipboardManager.setPrimaryClip], API 11). The secret is gone from the
+     *    clipboard; what remains is an empty, unlabelled text clip.
+     *
+     * Never a bare version guard: skipping the clear on 26/27 would leave the secret
+     * on the clipboard while the UI says it expires.
+     */
     private fun clear() {
-        if (sdkInt >= Build.VERSION_CODES.P) {
+        if (canClearPrimaryClip()) {
             clipboard.clearPrimaryClip()
         } else {
             clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
         }
     }
+
+    /**
+     * True when [ClipboardManager.clearPrimaryClip] (API 28) exists. Declared to lint
+     * as an SDK check, because the API level is injected ([sdkInt]) rather than read
+     * from `Build.VERSION.SDK_INT` at the call site, so tests can run every level.
+     */
+    @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.P)
+    private fun canClearPrimaryClip(): Boolean = sdkInt >= Build.VERSION_CODES.P
 
     /** [ClipDescription.EXTRA_IS_SENSITIVE] is API 33; the key is the same string before it. */
     private fun sensitiveKey(): String =
