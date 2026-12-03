@@ -156,6 +156,10 @@ researcher's confidence is not evidence. Then sort:
 - After the commits, `sweep-tool.sh inventory-after` and confirm the fixed
   candidates are gone and nothing new appeared. Where a fix touches the
   site, `sweep-tool.sh site-build` must still pass.
+- `.claude/agents/*-supervisor.md` are generated from
+  `.claude/agents/fragments/**` and `shared/**` by `build-agents.sh`: fix the
+  source, and list the rebuild under **Inventory tuning** for the operator
+  (the session cannot run it).
 - English site pages you changed are now newer than their translations:
   list them under **Translation sync**. The translations are refreshed by the
   project's translation process (site content) or `i18n-string-workflow` (UI

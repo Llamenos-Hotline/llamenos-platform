@@ -188,6 +188,9 @@ export const CONFIG: SweepConfig = {
     // by `siteLocaleOf`: they are tracked by the locale report, never edited.
     '**/node_modules/**',
     '.claude/hookify.*',
+    // Built from .claude/agents/fragments/** and shared/** by build-agents.sh:
+    // the sweep checks the sources, so a stale line is reported once, not seven times.
+    '.claude/agents/*-supervisor.md',
     'tests/**/fixtures/**',
   ],
   extraDocs: ['docs/security/trust-signoffs.json'],
