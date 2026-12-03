@@ -109,13 +109,18 @@ export function checkScope(
  *   the PR's own lane does not own. Still a refusal: the issue relaxed lane
  *   bookkeeping, not who may rewrite the build system, and it was the one
  *   outside-the-lane class no label could ever excuse. Only the owning lane's
- *   own PR writes these. An unrestricted own lane (`UNSCOPED_LANE`, a branch
- *   that is not `fleet/<lane>/…`) never had this check and still does not.
+ *   own PR writes these. An own lane that owns nothing (`UNSCOPED_LANE`, a
+ *   branch that is not `fleet/<lane>/…`, or a lane whose scope is empty) owns
+ *   NO supply-chain path, so every one of them is refused (#3308). Until #3308
+ *   this class skipped the check, which made the refusal depend on the PR
+ *   author's choice of branch NAME: the same CI/deploy diff passed on
+ *   `unit9-1770` and failed on `fleet/desktop/3181`. Unknown provenance is the
+ *   most restricted case, never the least.
  * - `outside` — every other path the own lane does not own. NOT a failure:
  *   routing metadata naming who should review. An unrestricted own lane owns
  *   nothing, so for routing purposes every non-secret path is outside it, which
  *   is what lets a PR whose branch is not `fleet/<lane>/…` still say which
- *   lanes to ask.
+ *   lanes to ask — and, by the same token, why it is refused the supply chain.
  *
  * `grantExceptions` are the carve-outs from `grantExcluded` (#3213): a file one
  * of them names is not a supply-chain path even though a prefix in the list
@@ -143,7 +148,10 @@ export function checkScopeRouting(
     }
     if (!unrestricted && checkScope([f], ownScope, []).strayed.length === 0) continue
     outside.push(f)
-    if (!unrestricted && isGrantExcluded(f, grantExcluded, grantExceptions)) supplyChain.push(f)
+    // `outside` is exactly "the own lane does not own it", and a lane that owns
+    // nothing does not own the supply chain either. No branch for it here:
+    // that branch was the hole (#3308).
+    if (isGrantExcluded(f, grantExcluded, grantExceptions)) supplyChain.push(f)
   }
   return { forbidden, supplyChain, outside }
 }

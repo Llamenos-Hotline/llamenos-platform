@@ -127,3 +127,13 @@ export function reviewLanesLines(report: Pick<VerifyReport, 'reviewLanes'>): str
   if (lanes.length === 0) return []
   return [`- review lanes: ${lanes.map((l) => `${l.lane} (${l.files.join(', ')})`).join('; ')} — routing, not a gate (#3056)`]
 }
+
+/**
+ * A green gate over a CI or manifest diff that was not refused as supply chain
+ * says why (#3308): the refusal is lifted only for automation, and a waiver that
+ * leaves no trace in the check's own output is a defence nobody can see.
+ */
+export function supplyChainWaiverLines(report: Pick<VerifyReport, 'supplyChainWaivedFor'>): string[] {
+  const w = report.supplyChainWaivedFor
+  return w === undefined ? [] : [`- supply-chain refusal lifted: ${w.kind} — ${w.reason}`]
+}

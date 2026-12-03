@@ -2,14 +2,14 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { writeFile } from 'node:fs/promises'
 import type { Lane } from './config.js'
-import type { VerifyInput, VerifyReport } from './verify.js'
+import type { AutomatedProvenance, VerifyInput, VerifyReport } from './verify.js'
 import { changedFilesFrom } from './verify.js'
 import { claimDigest, finalLine, outOfScopeFindings, requiredAdditionalReviewers, type PrClaim, type SecondOpinionInput, type SecondOpinionResult, type EngineFailureKind, type PartialReview } from './review.js'
 import {
   diffHash, hasCacheKey, isClaimDigest, isTreeSha, reviewBinding, reviewSetTag, type CachedVerdict, type EarnedVerdict, type LastVerdictLookup, type ReviewCache, type ReviewCacheKey,
 } from './review-cache.js'
 import { join } from 'node:path'
-import { buildGateTrace, reviewLanesLines, trustSnapshotLines } from './trace.js'
+import { buildGateTrace, reviewLanesLines, supplyChainWaiverLines, trustSnapshotLines } from './trace.js'
 import { tierFor, type ImpactTier } from './impact.js'
 import { isReviewerLabel, type ReviewerProfile, type ReviewerResolution } from './specialist.js'
 import { KNOPE_RELEASE_BRANCH } from './roles/release.js'
@@ -226,6 +226,71 @@ export function commitsAllBotAuthored(
     }
   }
   return { ok: true }
+}
+
+/**
+ * Is this lane-less PR automation — and so entitled to the supply chain its
+ * branch name could never earn it? (#3308)
+ *
+ * A PR whose branch is not `fleet/<lane>/<item>` has no lane and owns no
+ * supply-chain path, so `fleet/verify` refuses it every one. That is the
+ * default and it must stay the default: the branch name is the one string the
+ * author picks, and the hole this closes was "pick a name that is not a lane".
+ * Two kinds of PR are not authors at all and are admitted on evidence the
+ * sender cannot pick:
+ *
+ *  - knope's release PR, by `releasePrShape`: the branch AND a diff that is
+ *    only a version swap in files `knope.toml` lists. A diff that stops
+ *    looking like one is refused again, so the name alone grants nothing.
+ *  - a Dependabot PR, by IDENTITY: the PR's author and EVERY commit on it a
+ *    bot's, each carrying a signature GitHub verified (`commitsAllBotAuthored`).
+ *    The same evidence the review gate asks before it skips a model review.
+ *
+ * Fails closed in every direction: an unwired lookup, a throw, an unreadable
+ * `knope.toml` or commit list is `undefined`, which is the strict case.
+ */
+export async function automatedProvenance(input: {
+  ctx: Pick<CiContext, 'branch' | 'headSha'>
+  diff: () => Promise<string>
+  changedFiles: () => Promise<readonly string[]>
+  knopeConfig?: (() => Promise<string>) | undefined
+  prAuthor?: string | undefined
+  prCommits?: (() => Promise<readonly PrCommitIdentity[] | undefined>) | undefined
+  log(msg: string): void
+}): Promise<AutomatedProvenance | undefined> {
+  const { ctx, log } = input
+  if (ctx.branch === KNOPE_RELEASE_BRANCH && input.knopeConfig !== undefined) {
+    try {
+      const shape = releasePrShape({
+        branch: ctx.branch, diff: await input.diff(), changedFiles: await input.changedFiles(),
+        knopeToml: await input.knopeConfig(),
+      })
+      if (shape.ok) {
+        return {
+          kind: 'release-pr',
+          reason: `knope's release PR, a pure version swap ${shape.from} → ${shape.to} in ${shape.files.length} knope-versioned files`,
+        }
+      }
+      log(`the "${KNOPE_RELEASE_BRANCH}" branch is NOT a version-only release diff, so it is refused the supply chain: ${shape.reason}`)
+    } catch (e) {
+      log(`could not establish the release shape (fail closed): ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  const author = loginOf(input.prAuthor)
+  if (author !== undefined && REVIEW_SKIP_AUTHORS.some((a) => a.toLowerCase() === author)) {
+    let commits: readonly PrCommitIdentity[] | undefined
+    try {
+      commits = input.prCommits === undefined ? undefined : await input.prCommits()
+    } catch (e) {
+      log(`reading the PR's commits threw (fail closed): ${e instanceof Error ? e.message : String(e)}`)
+    }
+    const allBot = commitsAllBotAuthored(commits, ctx.headSha)
+    if (allBot.ok) {
+      return { kind: 'bot-authored', reason: `authored by ${author}, every commit a bot's with a GitHub-verified signature` }
+    }
+    log(`authored by ${author} but refused the supply chain: ${allBot.reason}`)
+  }
+  return undefined
 }
 
 /**
@@ -655,7 +720,9 @@ export function reviewRerequestAdvice(input: {
  * PR may add a secret), and the non-author review still runs. `checkScope`
  * gives exactly that for an empty `owned` list, which is the same rail
  * guards.test.ts already asserts ("never-write binds even an unrestricted
- * lane").
+ * lane"). It also owns NO supply-chain path (#3308): a lane-less branch is the
+ * most restricted case, so it is refused every `GRANT_EXCLUDED_PATHS` file
+ * unless `automatedProvenance` shows the PR is automation.
  *
  * There is deliberately no opt-out and no discriminator. An earlier revision
  * passed non-fleet branches trivially, which was wrong twice over: the user's
@@ -1059,6 +1126,13 @@ export interface VerifyCiDeps extends CiDeps {
    * re-verification has no PR body it can trust to read).
    */
   coverage?(changedFiles: readonly string[]): Promise<CoverageVerdict | undefined>
+  /**
+   * Is this lane-less PR automation (`automatedProvenance`)? Asked ONLY when the
+   * branch names no lane, and `undefined` — the default, and what an omitted
+   * lookup means — is the strict case: the PR owns no supply-chain path and is
+   * refused every one (#3308).
+   */
+  automated?(): Promise<AutomatedProvenance | undefined>
 }
 
 export interface ReviewCiDeps extends CiDeps {
@@ -1313,17 +1387,32 @@ export async function runVerifyCi(deps: VerifyCiDeps): Promise<CiVerdict> {
   const lane = await resolveLane(deps)
   if (lane === undefined) return { ok: false, summary: `unknown lane in branch ${deps.ctx.branch}` }
 
+  // A lane-less PR owns no supply-chain path (#3308). Whether it is nonetheless
+  // automation is asked once, here, and only of a PR whose branch names no lane:
+  // a lane PR is judged against its lane's grant and an unwired lookup is the
+  // strict case.
+  let automated: AutomatedProvenance | undefined
+  if (lane === UNSCOPED_LANE && deps.automated !== undefined) {
+    try {
+      automated = await deps.automated()
+    } catch (e) {
+      deps.log(`could not establish whether ${deps.ctx.branch} is automation (fail closed): ${e instanceof Error ? e.message : String(e)}`)
+    }
+    if (automated !== undefined) deps.log(`supply-chain refusal lifted for ${automated.kind}: ${automated.reason}`)
+  }
+  const provenance = automated === undefined ? {} : { automated }
+
   // PHASE 1 — trusted only. git runs in the base checkout; scope, never-write
   // and impact are pure functions over the file list it returns. No code from
   // the commit under judgement has executed, or can, at this point.
   const gate = await deps.verify({
-    ...rangeFor(deps.ctx), lane, allLanes: await deps.lanes(), skipTests: true,
+    ...rangeFor(deps.ctx), lane, allLanes: await deps.lanes(), skipTests: true, ...provenance,
   })
   deps.log(`gate (no code from the commit under judgement executed): ${buildGateTrace({ report: gate })}`)
   if (!gate.passed) {
     return {
       ok: false,
-      summary: [buildGateTrace({ report: gate }), ...gate.reasons.map((r) => `- ${r}`), ...reviewLanesLines(gate), ...trustSnapshotLines(gate)].join('\n'),
+      summary: [buildGateTrace({ report: gate }), ...gate.reasons.map((r) => `- ${r}`), ...reviewLanesLines(gate), ...supplyChainWaiverLines(gate), ...trustSnapshotLines(gate)].join('\n'),
     }
   }
 
@@ -1346,7 +1435,7 @@ export async function runVerifyCi(deps: VerifyCiDeps): Promise<CiVerdict> {
   // it can only AND into the result, never revise it. This job holds no
   // secrets for that code to reach.
   const withTests = await deps.verify({
-    ...rangeFor(deps.ctx), lane, allLanes: await deps.lanes(), testDir: deps.ctx.headDir,
+    ...rangeFor(deps.ctx), lane, allLanes: await deps.lanes(), testDir: deps.ctx.headDir, ...provenance,
   })
   return {
     ok: withTests.passed,
@@ -1355,6 +1444,7 @@ export async function runVerifyCi(deps: VerifyCiDeps): Promise<CiVerdict> {
       ...(withTests.testResults ?? []).map((r) => `- ${r}`),
       ...withTests.reasons.map((r) => `- ${r}`),
       ...reviewLanesLines(withTests),
+      ...supplyChainWaiverLines(withTests),
       ...trustSnapshotLines(withTests),
     ].join('\n'),
   }

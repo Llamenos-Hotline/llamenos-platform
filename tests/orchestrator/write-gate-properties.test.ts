@@ -80,9 +80,14 @@ function judged(base: Files, head: Files, renames: Array<[string, string]> = [])
   return { dir, base: b, head: h }
 }
 
-function gate(r: { dir: string; base: string; head: string }): Promise<VerifyReport> {
-  return verifyMechanical({ worktree: r.dir, base: r.base, branch: r.head, lane: UNRESTRICTED, skipTests: true })
+function gate(r: { dir: string; base: string; head: string }, lane: Lane = UNRESTRICTED): Promise<VerifyReport> {
+  return verifyMechanical({ worktree: r.dir, base: r.base, branch: r.head, lane, skipTests: true })
 }
+
+/** A lane that owns `deploy/`, as infra does. The no-lane gate refuses the supply chain
+ *  outright (#3308), so a property about the SECRET rule at a `deploy/` path must be
+ *  judged as the lane that may write there at all — else it asserts the wrong refusal. */
+const DEPLOY_OWNER: Lane = { ...UNRESTRICTED, id: 'infra', scope: { owned: ['deploy/'], notOwned: [] } }
 
 const secretLine = (rep: VerifyReport) => rep.reasons.find((l) => l.startsWith(SECRET_REASON_PREFIX))
 
@@ -194,7 +199,7 @@ describe('property 1 — a file holding a private key is never agent-writable', 
     })
 
     it('still admits a committed template that holds no key', async () => {
-      const rep = await gate(judged({}, { 'deploy/docker/.env.example': 'PG_PASSWORD=change-me\n' }))
+      const rep = await gate(judged({}, { 'deploy/docker/.env.example': 'PG_PASSWORD=change-me\n' }), DEPLOY_OWNER)
       expect(rep.reasons).toEqual([])
       expect(rep.passed).toBe(true)
     })

@@ -1161,14 +1161,29 @@ describe('checkScopeRouting — stray-scope is routing, never-write is the gate 
     expect(r.forbidden).toEqual(['deploy/secrets/k.pem'])
   })
 
-  // An unrestricted own lane (a branch that is not `fleet/<lane>/…`) owns
-  // nothing, so every non-secret path is outside it FOR ROUTING. That is what
-  // keeps a PR's review routing from depending on what its branch is called.
-  it('an unrestricted own lane routes every path and refuses none but secrets', () => {
-    const r = checkScopeRouting(['anything/at/all.ts', 'deploy/x.yml'], emptyLane, never, excluded)
-    expect(r.outside).toEqual(['anything/at/all.ts', 'deploy/x.yml'])
-    expect(r.supplyChain).toEqual([])
+  // An own lane that owns nothing (a branch that is not `fleet/<lane>/…`) has
+  // every non-secret path outside it, so each is routed for review — and, since
+  // it owns no supply-chain path either, the supply-chain ones are REFUSED (#3308).
+  // This test used to assert `supplyChain` was empty here, which pinned the hole:
+  // the same CI/deploy diff passed or failed on the author's choice of branch name.
+  it('an own lane that owns nothing routes every path, refuses the supply chain and secrets, and nothing else', () => {
+    const r = checkScopeRouting(['anything/at/all.ts', 'deploy/x.yml', '.github/workflows/ci.yml', 'package.json'], emptyLane, never, excluded)
+    expect(r.outside).toEqual(['anything/at/all.ts', 'deploy/x.yml', '.github/workflows/ci.yml', 'package.json'])
+    expect(r.supplyChain).toEqual(['deploy/x.yml', '.github/workflows/ci.yml', 'package.json'])
     expect(r.forbidden).toEqual([])
+  })
+
+  it('refuses the same supply-chain files to a lane that owns nothing as to a lane that owns something else', () => {
+    const files = ['.github/workflows/ci.yml', 'deploy/docker/docker-compose.yml', 'Dockerfile.build', 'knope.toml']
+    expect(checkScopeRouting(files, emptyLane, never, excluded).supplyChain)
+      .toEqual(checkScopeRouting(files, backend, never, excluded).supplyChain)
+  })
+
+  it('a lane that owns nothing still gets the #3213 carve-out and the never-write rule, unchanged', () => {
+    const carved = [{ under: 'deploy/docker/tests/', extension: '.ts', reason: 'test sources' }]
+    const r = checkScopeRouting(['deploy/docker/tests/a.e2e.ts', 'deploy/secrets/k.pem', 'deploy/docker/tests/run.sh'], emptyLane, never, excluded, undefined, carved)
+    expect(r.supplyChain).toEqual(['deploy/docker/tests/run.sh'])
+    expect(r.forbidden).toEqual(['deploy/secrets/k.pem'])
   })
 
   describe('supply chain: the one outside-the-lane class that still refuses', () => {

@@ -39,7 +39,7 @@ import {
   runVerifyCi, runReviewCi, decideReviewGate, decideReviewSet,
   reviewRequestEventFromEnv, reviewRequestFor, reviewTriggerLogins, isRepublishOnlyEvent,
   reviewNotRequestedAdvice, reviewRerequestAdvice, reviewGateFailsClosed,
-  ciContextFromEnv, ciDiff, ciChangedFiles, ciHeadTree,
+  ciContextFromEnv, ciDiff, ciChangedFiles, ciHeadTree, automatedProvenance,
   REVIEW_JOB, REVIEW_KEY_ENV, REVIEW_REQUEST_LOGIN, VERIFY_JOB, QUEUE_CLEARED_LABEL,
   itemIdFromBranch, fleetBranchFor, legacyFleetBranchFor,
   type CiContext, type CiVerdict, type ReviewReportEntry,
@@ -2461,6 +2461,20 @@ const HANDLERS: Record<string, CommandHandler> = {
     pathExists: existsSync,
     log: ciLog,
     coverage: (changedFiles) => readIssueCoverage(ctx, changedFiles),
+    // Whether a LANE-LESS PR is automation, which is the only way one reaches the
+    // supply chain (#3308): the same two facts the review gate's own skips read,
+    // the release diff's shape and the bot's verified identity, never the branch
+    // name. Read only for a branch that names no lane (`runVerifyCi`).
+    automated: async () => automatedProvenance({
+      ctx,
+      diff: () => ciDiff(ctx),
+      changedFiles: () => ciChangedFiles(ctx),
+      knopeConfig: async () => readFileSync(join(REPO_ROOT, 'knope.toml'), 'utf8'),
+      prAuthor: (await readPrFacts(ctx.pr, 'the PR\'s author is unknown, so it gets no supply-chain waiver'))?.author,
+      prCommits: () => readPrCommits(ctx.pr, (detail) => ciLog(
+        `reading the commits of PR #${ctx.pr} failed — no supply-chain waiver, fails closed: ${detail}`)),
+      log: ciLog,
+    }),
   }))),
   'review-ci': asVerification(() => runCiGate(REVIEW_JOB, (ctx) => runReviewCi({
     ctx,
