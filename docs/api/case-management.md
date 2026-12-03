@@ -3,7 +3,7 @@
 All CMS endpoints are authenticated. Include the session token in the `Authorization: Bearer <token>` header.
 
 Base path for settings endpoints: `/api/settings/cms`
-Base path for record endpoints: `/api/records`
+Base path for record endpoints: `/api/hubs/:hubId/records` (hub-only; there is no unscoped `/api/records`)
 Base path for contact directory: `/api/directory`
 
 ## CMS Feature Toggle

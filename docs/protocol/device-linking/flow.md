@@ -120,7 +120,7 @@ New Device                           Server                    Primary Device
     report success (§6.10 rule)
 ```
 
-> **Steps 5–8 do not exist.** There is no `POST /api/provision/rooms/:id/claim` route, no claim body schema, no `primary_claim` column, and `primaryClaim` appears nowhere outside this document and `packages/crypto`. Consequently the new device has, today, **no way to learn `ePK_p`**, so it cannot derive `shared` and cannot display a SAS at step 8. The deployed server returns `primaryPubkey` only in the `status: "ready"` response — i.e. with the payload, after the point where the SAS must already have been compared. Implementing §6.3 requires the claim endpoint; until it exists, a conforming two-screen SAS ceremony is not constructible.
+> **Steps 5–8 do not exist.** There is no `POST /api/provision/rooms/:id/claim` route, no claim body schema, no `primary_claim` column, and `primaryClaim` appears nowhere outside the protocol docs. Consequently the new device has, today, **no way to learn `ePK_p`**, so it cannot derive `shared` and cannot display a SAS at step 8. The deployed server returns `primaryPubkey` only in the `status: "ready"` response — i.e. with the payload, after the point where the SAS must already have been compared. Implementing §6.3 requires the claim endpoint; until it exists, a conforming two-screen SAS ceremony is not constructible.
 >
 > In the retired desktop implementation the field named `primaryPubkey` carried the primary's **X25519 encryption** pubkey, and the new device fed it straight into the ECDH. Implementations MUST NOT copy that: no long-term key of either device is an ECDH input, and `primaryPubkey` is the Ed25519 signing key.
 

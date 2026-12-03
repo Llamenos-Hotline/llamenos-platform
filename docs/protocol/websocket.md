@@ -17,8 +17,8 @@ Llamenos uses a built-in WebSocket endpoint on the API server for real-time even
 | 1002 | `KIND_CALL_VOICEMAIL` | Voicemail received for a call |
 | 1010 | `KIND_MESSAGE_NEW` | New conversation message (inbound from external channel) |
 | 1011 | `KIND_CONVERSATION_ASSIGNED` | Conversation assignment changed |
-| 1020 | `KIND_SHIFT_UPDATE` | Shift schedule changed |
-| 1030 | `KIND_SETTINGS_CHANGED` | Settings changed (global or hub-scoped) |
+| 1020 | `KIND_RECORD_CREATED` | New case record created |
+| 1030 | `KIND_BLAST_PROGRESS` | Blast delivery progress update (sent/delivered/failed counts) |
 | 1050 | `KIND_HUB_INCIDENT` | A hub incident opened, updated or closed. Content is `{incidentId, state}` ONLY (see §4.39) |
 
 #### Ephemeral Events (Not Persisted, Broadcast Only)
@@ -26,13 +26,13 @@ Llamenos uses a built-in WebSocket endpoint on the API server for real-time even
 | Kind | Constant | Purpose |
 |------|----------|---------|
 | 20000 | `KIND_PRESENCE_UPDATE` | Volunteer presence update -- online counts, availability |
-| 20001 | `KIND_CALL_SIGNAL` | Call answer/hangup signals -- real-time coordination |
+| 20001 | `KIND_TYPING_INDICATOR` | Typing indicator from an external messaging channel |
 
 #### Authentication Events
 
 | Type | Constant | Purpose |
 |------|----------|---------|
-| `auth` | `EVENT_AUTH` | WebSocket authentication |
+| `auth` | — (client message `type`) | WebSocket authentication, answering the server's `challenge` |
 
 ### 3.2 Event Format
 

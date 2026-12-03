@@ -21,8 +21,8 @@ GET    /api/hubs/:hubId/records/:id
 PATCH  /api/hubs/:hubId/records/:id
 DELETE /api/hubs/:hubId/records/:id
 POST   /api/hubs/:hubId/records/:id/assign
-GET    /api/settings/cms         # entity schema definitions
-POST   /api/settings/cms
+GET    /api/settings/cms/entity-types         # entity schema definitions (see §4.53)
+POST   /api/settings/cms/entity-types
 ```
 
 #### Recovery Groups
@@ -30,8 +30,8 @@ See §4.50 — the complete, authoritative route list.
 
 #### PUK (Per-User Key) Management
 ```
-GET  /api/puk
-POST /api/puk/rotate
+POST /api/puk/envelopes
+GET  /api/puk/envelopes/:deviceId
 ```
 
 #### Sessions
@@ -109,7 +109,7 @@ DELETE /api/account
 
 #### Admin Devices
 ```
-GET /api/admin/devices
+GET /api/admin/devices/overview
 ```
 
 #### Signal Messaging
