@@ -89,10 +89,48 @@ describe('Robolectric runs offline against a Gradle-resolved framework jar', () 
     }
   })
 
+  // Robolectric's published grammar for org.robolectric:android-all-instrumented, checked against all
+  // 117 versions in https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/maven-metadata.xml:
+  //   <release>-robolectric-<build>-i<n>
+  //   release: dotted numerics, optionally an AOSP tag suffix: 10, 12.1, 8.1.0, 8.0.0_r4, 4.2.2_r1.2
+  //   build:   `r<n>` on the oldest jars (API <= 26), else a numeric build id, optionally `-<n>`:
+  //            r1, 6757853, 4913185-2, 14663667-2
+  //   i<n>:    the instrumentation revision
+  const ROBOLECTRIC_VERSION =
+    /^\d+(?:\.\d+)*(?:_r\d+(?:\.\d+)?)?-robolectric-(?:r\d+|\d+(?:-\d+)?)-i\d+$/
+
   test("a catalog version is Robolectric's own `<release>-robolectric-<build>-i<n>` string", () => {
     const versions = [...CATALOG.matchAll(/^robolectric-android-all-\d+ = "([^"]+)"$/gm)].map((m) => m[1])
     expect(versions.length).toBeGreaterThan(0)
-    for (const v of versions) expect(v).toMatch(/^[\w.]+-robolectric-\d+-i\d+$/)
+    for (const v of versions) expect(v).toMatch(ROBOLECTRIC_VERSION)
+  })
+
+  test('the version grammar accepts every published shape and rejects a hand-typed or truncated one', () => {
+    for (const published of [
+      '8.0.0_r4-robolectric-r1-i7', // API 26: tagged release, `r<n>` build
+      '4.2.2_r1.2-robolectric-r1-i4', // tag with a dotted revision
+      '8.1.0-robolectric-4611349-i7', // untagged release, numeric build
+      '9-robolectric-4913185-2-i7', // numeric build with a `-<n>` respin
+      '12.1-robolectric-8229987-i7', // dotted release
+      '14-robolectric-10818077-i7', // the shape the old regex covered
+    ]) {
+      expect(published).toMatch(ROBOLECTRIC_VERSION)
+    }
+    for (const bogus of [
+      '8.0.0_r4-robolectric-r1', // no instrumentation revision: resolves to no jar
+      '8.0.0_r4-robolectric-i7', // no build component
+      '8.0.0_r4-robolectric-r-i7', // `r` with no digits
+      '8.0.0_r4-robolectric-x1-i7', // not `r<n>` and not numeric
+      '8.0.0_r4-robolectric-r1-i', // `i` with no digits
+      '8.0.0_r4-r1-i7', // missing `-robolectric-`
+      '8.0.0_r4-robolectric-r1-i7-extra', // trailing junk
+      '-robolectric-r1-i7', // no release
+      'r4-robolectric-r1-i7', // release is not numeric
+      '8.0.0_r4-robolectric-r1-2-i7', // `r<n>` build never carries a respin
+      '',
+    ]) {
+      expect(bogus).not.toMatch(ROBOLECTRIC_VERSION)
+    }
   })
 })
 
