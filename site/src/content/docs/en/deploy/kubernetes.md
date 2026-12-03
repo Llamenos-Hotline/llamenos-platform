@@ -132,7 +132,7 @@ kubectl get pods -l app.kubernetes.io/instance=llamenos
 
 # Check the app health
 kubectl port-forward svc/llamenos 3000:3000
-curl http://localhost:3000/health/ready
+curl http://localhost:3000/api/health/ready
 # -> {"status":"ok"}
 ```
 
@@ -270,24 +270,24 @@ The chart exposes `metrics.path` on the app service and configures the `ServiceM
 
 ### Health probes
 
-The chart configures liveness, readiness, and startup probes against `/health/live` and `/health/ready`:
+The chart configures liveness, readiness, and startup probes against `/api/health/live` and `/api/health/ready`:
 
 ```yaml
 livenessProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   initialDelaySeconds: 15
   periodSeconds: 15
 readinessProbe:
   httpGet:
-    path: /health/ready
+    path: /api/health/ready
     port: http
   initialDelaySeconds: 10
   periodSeconds: 10
 startupProbe:
   httpGet:
-    path: /health/ready
+    path: /api/health/ready
     port: http
   failureThreshold: 30
   periodSeconds: 5
@@ -538,6 +538,6 @@ Common causes: DNS not yet propagated, ports 80/443 not open, ClusterIssuer misc
 
 ## Next steps
 
-- [Docker Compose Deployment](/docs/en/deploy/docker) — simpler single-server alternative
-- [Self-Hosting Overview](/docs/en/deploy/self-hosting) — compare deployment options
-- [Telephony Providers](/docs/en/deploy/providers/) — configure voice providers
+- [Docker Compose Deployment](/docs/deploy/docker) — simpler single-server alternative
+- [Self-Hosting Overview](/docs/deploy/self-hosting) — compare deployment options
+- [Telephony Providers](/docs/deploy/providers/) — configure voice providers

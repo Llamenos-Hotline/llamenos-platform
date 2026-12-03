@@ -65,12 +65,12 @@ PBX_TYPE=kamailio      # Kamailio
 
 See individual setup guides:
 
-- [Setup: Twilio](/docs/en/deploy/providers/twilio)
-- [Setup: SignalWire](/docs/en/deploy/providers/signalwire)
-- [Setup: Vonage](/docs/en/deploy/providers/vonage)
-- [Setup: Plivo](/docs/en/deploy/providers/plivo)
-- [Setup: Asterisk (Self-Hosted)](/docs/en/deploy/providers/asterisk)
-- [Setup: SMS](/docs/en/deploy/providers/sms)
-- [Setup: WhatsApp](/docs/en/deploy/providers/whatsapp)
-- [Setup: Signal](/docs/en/deploy/providers/signal)
-- [WebRTC Browser Calling](/docs/en/deploy/providers/webrtc)
+- [Setup: Twilio](/docs/deploy/providers/twilio)
+- [Setup: SignalWire](/docs/deploy/providers/signalwire)
+- [Setup: Vonage](/docs/deploy/providers/vonage)
+- [Setup: Plivo](/docs/deploy/providers/plivo)
+- [Setup: Asterisk (Self-Hosted)](/docs/deploy/providers/asterisk)
+- [Setup: SMS](/docs/deploy/providers/sms)
+- [Setup: WhatsApp](/docs/deploy/providers/whatsapp)
+- [Setup: Signal](/docs/deploy/providers/signal)
+- [WebRTC Browser Calling](/docs/deploy/providers/webrtc)

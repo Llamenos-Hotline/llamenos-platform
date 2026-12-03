@@ -135,16 +135,16 @@ After deployment, open your domain in a browser and follow the setup wizard:
 Point your telephony provider's webhooks to your domain:
 
 - **Voice (incoming)**: `https://hotline.example.com/api/telephony/incoming`
-- **Voice (status)**: `https://hotline.example.com/api/telephony/status`
-- **SMS**: `https://hotline.example.com/api/messaging/sms/webhook`
-- **WhatsApp**: `https://hotline.example.com/api/messaging/whatsapp/webhook`
-- **Signal**: Configure bridge to forward to `https://hotline.example.com/api/messaging/signal/webhook`
+- **Voice (status)**: `https://hotline.example.com/api/telephony/call-status`
+- **SMS**: `https://hotline.example.com/api/messaging/sms/webhook?hub=<hubId>`
+- **WhatsApp**: `https://hotline.example.com/api/messaging/whatsapp/webhook?hub=<hubId>`
+- **Signal**: Configure bridge to forward to `https://hotline.example.com/api/messaging/signal/webhook?hub=<hubId>`
 
-See provider-specific guides: [Twilio](/docs/en/deploy/providers/twilio), [SignalWire](/docs/en/deploy/providers/signalwire), [Vonage](/docs/en/deploy/providers/vonage), [Plivo](/docs/en/deploy/providers/plivo).
+See provider-specific guides: [Twilio](/docs/deploy/providers/twilio), [SignalWire](/docs/deploy/providers/signalwire), [Vonage](/docs/deploy/providers/vonage), [Plivo](/docs/deploy/providers/plivo).
 
 ## Optional: Enable Signal sidecar
 
-For Signal messaging (see [Signal setup](/docs/en/deploy/providers/signal)):
+For Signal messaging (see [Signal setup](/docs/deploy/providers/signal)):
 
 ```bash
 abra app config hotline.example.com
@@ -271,9 +271,9 @@ abra app ps hotline.example.com
 The app exposes health endpoints:
 
 ```bash
-curl https://hotline.example.com/health/ready
+curl https://hotline.example.com/api/health/ready
 # {"status":"ok"}
-curl https://hotline.example.com/health/live
+curl https://hotline.example.com/api/health/live
 # {"status":"ok"}
 ```
 
@@ -373,8 +373,8 @@ Verify the Nginx config routes `/WebSocket` to the relay container on port 7777.
 
 ## Next steps
 
-- [Admin Guide](/docs/en/guides/?audience=operator) — configure the hotline
-- [Self-Hosting Overview](/docs/en/deploy/self-hosting) — compare deployment options
-- [Docker Compose deployment](/docs/en/deploy/docker) — alternative single-server deployment
+- [Admin Guide](/docs/guides/?audience=operator) — configure the hotline
+- [Self-Hosting Overview](/docs/deploy/self-hosting) — compare deployment options
+- [Docker Compose deployment](/docs/deploy/docker) — alternative single-server deployment
 - [Recipe repository](https://github.com/rhonda-rodododo/llamenos-template) — Co-op Cloud recipe source
 - [Co-op Cloud documentation](https://docs.coopcloud.tech/) — learn more about the platform

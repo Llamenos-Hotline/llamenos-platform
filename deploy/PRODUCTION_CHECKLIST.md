@@ -85,11 +85,11 @@ See [Disaster Recovery](../docs/runbooks/disaster-recovery.md) for backup and re
 - [ ] `llamenos-files` bucket exists (the app creates it on first start; confirm in the app logs)
 - [ ] `STORAGE_ACCESS_KEY` and `STORAGE_SECRET_KEY` are unique and >= 24 chars
 - [ ] SSE (server-side encryption) enabled (`storage_sse_enabled: true`)
-- [ ] RustFS is **not** published on a host port (Docker network only) — desktop updates are served from the box's filesystem, not from RustFS (see below and `docs/deployment/first-deploy.md` §5)
+- [ ] RustFS is **not** published on a host port (Docker network only) — desktop updates are served from the box's filesystem, not from RustFS (see below and `docs/deployment/first-deploy.md` §6)
 
 ## Desktop Distribution
 
-See [Desktop Update Release](../docs/runbooks/desktop-update-release.md) for release artifact upload and updater configuration, and [First deploy §5](../docs/deployment/first-deploy.md#5-serving-desktop-updates-from-this-box) for the current status of the updater channel.
+See [Desktop Update Release](../docs/runbooks/desktop-update-release.md) for release artifact upload and updater configuration, and [First deploy §6](../docs/deployment/first-deploy.md#6-serving-desktop-updates-from-this-box) for the current status of the updater channel.
 
 - [ ] `updates.<domain>` and `releases.<domain>` DNS A records (DNS-only, unproxied) point to the server IP
 - [ ] `llamenos_update_server_enabled: true` (official profile); Caddy serves both hostnames from `/opt/llamenos/services/update-server/artifacts`

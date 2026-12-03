@@ -274,7 +274,7 @@ ansible --version | head -1   # ansible-core >= 2.18 (preflight checks: the role
 ansible-galaxy collection install community.docker community.general ansible.posix
 
 docker --version              # to build the FDE ISO and the app image
-bun --version                 # `bun run build:iso`, `bun run bootstrap-admin`
+bun --version                 # `bun run bootstrap-admin`
 just --version                # optional; the justfile is a thin wrapper over ansible-playbook
 age-keygen --help >/dev/null  # backup encryption key (step 4)
 ```
@@ -314,7 +314,7 @@ one stops or silently degrades the deploy:
    connects to it — the separate ntfy distributor app does, with its own (system
    CA) trust store.
 3. **The desktop update manifest generator produces an empty manifest** for the
-   real release artifacts (see [Serving desktop updates](#serving-desktop-updates-from-this-box)).
+   real release artifacts (see [Serving desktop updates](#6-serving-desktop-updates-from-this-box)).
    The updater channel cannot work — on any host — until that is fixed.
 
 ---
@@ -346,7 +346,7 @@ The relay host skips this step. Full detail in [`iso-install.md`](iso-install.md
 
 ```bash
 # from the repo root, on your workstation
-bun run build:iso \
+bash scripts/build-iso.sh \
   --hostname llamenos-01 \
   --ssh-key ~/.ssh/<key>.pub \
   --disk /dev/vda \
@@ -824,7 +824,7 @@ real run knows where to look:
 
 * `ansible-playbook --syntax-check` on all 19 playbooks + `setup.yml`; `ansible-lint --profile min .` (the CI bar) passes.
 * Every role referenced by `deploy.yml`, `harden.yml`, `setup.yml` exists.
-* `scripts/check-required-env.py`: both `.env` templates render every var the worker requires.
+* `deploy/ansible/scripts/check-required-env.py`: both `.env` templates render every var the worker requires.
 * Preflight run end to end against a local target with the production layering
   (tracked `vars.yml` + `-e @vars-production…`): passes with valid input; fails with
   the intended message for a placeholder CIDR and for a DNS mismatch.
@@ -837,7 +837,7 @@ real run knows where to look:
   = the internal `http://ntfy:80` was trusted), so Android devices could never be rung.
 * `tofu validate` on `deploy/opentofu` (was failing; fixed).
 * The app image builds (`--target app`) and contains `bun`.
-* Two-tier layout: `scripts/check-disk-tier-guards.py` (22 cases) — every preflight
+* Two-tier layout: `deploy/ansible/scripts/check-disk-tier-guards.py` (22 cases) — every preflight
   tier refusal, the ntfy persistence guard, the Caddy log-policy assertion (Caddy
   adapts the rendered Caddyfile), the per-host Caddy vhosts, the per-host DNS check
   and the skip in backup/restore/update/rollback/observability, each on the good

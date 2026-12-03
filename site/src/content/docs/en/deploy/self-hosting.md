@@ -9,9 +9,9 @@ Llamenos is designed to run on your own infrastructure. Self-hosting gives you f
 
 | Option | Best for | Complexity | Scaling |
 |--------|----------|------------|---------|
-| [Docker Compose](/docs/en/deploy/docker) | Single-server, recommended start | Low | Single node |
-| [Kubernetes (Helm)](/docs/en/deploy/kubernetes) | Multi-service orchestration | Medium | Horizontal (multi-replica) |
-| [Co-op Cloud](/docs/en/deploy/coopcloud) | Co-op hosting collectives | Low | Single node (Swarm) |
+| [Docker Compose](/docs/deploy/docker) | Single-server, recommended start | Low | Single node |
+| [Kubernetes (Helm)](/docs/deploy/kubernetes) | Multi-service orchestration | Medium | Single replica (the chart enforces `replicas: 1`) |
+| [Co-op Cloud](/docs/deploy/coopcloud) | Co-op hosting collectives | Low | Single node (Swarm) |
 
 ## Docker Compose files
 
@@ -50,7 +50,6 @@ All deployment targets run these core services:
 | **Bun application** | Hono API server + static file serving |
 | **PostgreSQL** | Primary database |
 | **RustFS** | S3-compatible blob storage (voicemail, attachments, exports) |
-| **WebSocket relay** | WebSocket relay for real-time events (always required) |
 | **Caddy** | Reverse proxy + automatic TLS (Docker Compose) |
 
 ## Optional services
@@ -58,7 +57,7 @@ All deployment targets run these core services:
 | Component | Profile | Purpose |
 |-----------|---------|---------|
 | **signal-notifier** | `signal` | Zero-knowledge Signal notification sidecar (port 3100) |
-| **sip-bridge** | `telephony` | SIP bridge for Asterisk/FreeSWITCH/Kamailio (PBX_TYPE selects backend) |
+| **sip-bridge** | `asterisk` | SIP bridge for Asterisk/FreeSWITCH/Kamailio (PBX_TYPE selects backend) |
 | **Ollama/vLLM** | `inference` | LLM inference for message extraction |
 | **Prometheus + Grafana** | `monitoring` | Metrics and alerting |
 
@@ -106,15 +105,15 @@ The `deploy/ansible/` directory contains preflight and smoke-check playbooks:
 
 ```bash
 # Pre-deployment system verification
-ansible-playbook deploy/ansible/preflight.yml -i your_inventory
+ansible-playbook deploy/ansible/playbooks/preflight.yml -i your_inventory
 
 # Post-deployment smoke check
-ansible-playbook deploy/ansible/smoke-check.yml -i your_inventory
+ansible-playbook deploy/ansible/playbooks/smoke-check.yml -i your_inventory
 ```
 
 ## Next steps
 
-- [Docker Compose Deployment](/docs/en/deploy/docker) — single-server guide
-- [Kubernetes Deployment](/docs/en/deploy/kubernetes) — Helm chart
-- [Co-op Cloud Deployment](/docs/en/deploy/coopcloud) — cooperative hosting
-- [Telephony Providers](/docs/en/deploy/providers/) — configure voice providers
+- [Docker Compose Deployment](/docs/deploy/docker) — single-server guide
+- [Kubernetes Deployment](/docs/deploy/kubernetes) — Helm chart
+- [Co-op Cloud Deployment](/docs/deploy/coopcloud) — cooperative hosting
+- [Telephony Providers](/docs/deploy/providers/) — configure voice providers
