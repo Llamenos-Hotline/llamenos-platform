@@ -328,7 +328,7 @@ When completing the export compliance questionnaire in App Store Connect:
 | Is your app classified under EAR Category 5 Part 2? | Yes — ECCN 5D002 |
 | Does your app qualify for License Exception ENC? | Yes — 740.17(b)(1) |
 
-**`ITSAppUsesNonExemptEncryption`** must be set to `YES` in `apps/ios/Info.plist` (or project.yml). This is already done per the compliance fixes in commit `feat(ios): code signing config, Privacy Manifest, VoIP removal, and compliance fixes`.
+**`ITSAppUsesNonExemptEncryption`** must be set to `YES` in `apps/ios/project.yml` (which `xcodegen generate` writes into `apps/ios/Sources/App/Info.plist`). This is already done per the compliance fixes in commit `feat(ios): code signing config, Privacy Manifest, VoIP removal, and compliance fixes`.
 
 **`ITSEncryptionExportComplianceCode`**: Enter the ERN (Encryption Registration Number) or self-classification reference once the BIS filing is acknowledged.
 
