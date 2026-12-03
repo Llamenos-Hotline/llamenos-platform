@@ -2668,10 +2668,14 @@ jobs:
       - name: Collect @android feature files for this shard
         id: shard-features
         run: |
-          # Only collect features under platform/mobile/ — the Gradle copyFeatureFiles
-          # task only copies this subtree into androidTest assets. Features in admin/,
-          # core/, security/, platform/desktop/ have steps not implemented on Android.
-          FEATURES=$(find packages/test-specs/features/platform/mobile -name "*.feature" -exec grep -l "@android" {} \; | sort)
+          # Collect exactly what the Gradle copyFeatureFiles task ships into the androidTest
+          # assets (#2389): the features are read from that task's own `from(...)` lines, so
+          # a file is sharded here if and only if it is in the test APK. The runner is handed
+          # an explicit file list, and a file outside the APK is an unknown resource to it.
+          # (Shipping a file is gated by validate-coverage: every selected step must be bound.)
+          SHIPPED=$(sed -n '/^val copyFeatureFiles/,/^}/p' apps/android/app/build.gradle.kts | grep -o 'packages/test-specs/features/[^"]*')
+          [ -n "$SHIPPED" ] || { echo "::error::no copyFeatureFiles sources found in apps/android/app/build.gradle.kts"; exit 1; }
+          FEATURES=$(for p in $SHIPPED; do find "$p" -name "*.feature" -exec grep -l "@android" {} \; ; done | sort -u)
           TOTAL=$(echo "$FEATURES" | wc -l)
           echo "Total @android features: $TOTAL"
 
@@ -2680,10 +2684,9 @@ jobs:
           IDX=0
           while IFS= read -r file; do
             if [ $((IDX % ${{ strategy.job-total }})) -eq "$SHARD_ID" ]; then
-              # Prepend "features/" to match the Android asset path:
-              # Gradle copies packages/test-specs/features/platform/mobile/**
-              # to src/androidTest/assets/features/platform/mobile/**
-              # so asset paths start with "features/platform/mobile/"
+              # Prepend "features/" to match the Android asset path: Gradle copies each
+              # packages/test-specs/features/<dir-or-file> to the same relative path
+              # under src/androidTest/assets/features/
               REL="features/${file#packages/test-specs/features/}"
               if [ -n "$SHARD_FEATURES" ]; then
                 SHARD_FEATURES="${SHARD_FEATURES},${REL}"

@@ -241,14 +241,26 @@ androidComponents {
     }
 }
 
-// Copy BDD feature files from shared test-specs for Cucumber test runner.
-// Only include platform/mobile/ features — core/, security/, admin/, and
-// platform/desktop/ features have steps not implemented on Android and
-// cause UndefinedStepException crashes even when filtered by @android tag
-// (backend+android dual-tagged features still load backend-only steps).
+// Copy BDD feature files from shared test-specs for the Cucumber test runner (#2389).
+//
+// What is copied here IS what executes: the runner only sees what is in the test APK, so an
+// @android scenario whose file is not listed below is a claim nobody ever checked. A file is
+// added only when (a) every selected scenario's steps are bound (`bun run test-specs:validate
+// --platform android` fails on an unbound step in a shipped file) and (b) a device run shows
+// each scenario passing for a reason: audit-silent-steps.ts's ratchet fails the PR when a newly
+// shipped scenario "passes" through a Then that swallows its own failure.
+//
+// Any entry may be a directory or one file (`into(...)` keeps its place under features/); the
+// CI shard list is read from these `from(...)` lines, and validate-coverage reads them too, so
+// both spell out packages/test-specs/features.
+//
+// core/, security/ and admin/ are shared with the backend and are held back, file by file, until
+// they pass for real: a feature-level @android tag also lands on their @backend scenarios, which
+// have no Android steps, and most of the rest end in assertions that accept the dashboard.
+// The per-file findings are on #2389.
 val copyFeatureFiles by tasks.registering(Copy::class) {
-    from("${rootProject.projectDir}/../../packages/test-specs/features/platform/mobile")
-    into("src/androidTest/assets/features/platform/mobile")
+    from("${rootProject.projectDir}/../../packages/test-specs/features/platform/mobile") { into("platform/mobile") }
+    into("src/androidTest/assets/features")
 }
 
 // AGP merges `src/main/jniLibs` into EVERY variant. Native crypto lives in the build-type source
