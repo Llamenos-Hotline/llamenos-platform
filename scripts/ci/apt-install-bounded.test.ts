@@ -39,6 +39,16 @@ case "$phase:$mode" in
   FIX:ok) touch "$STUB_FIXED"; echo "Correcting dependencies... Done" ;;
   FIX:hang) echo "0% [Working]"; exec sleep 60 ;;
   # An index that knows the lockstep partners: unmet until apt --fix-broken upgrades them.
+  # The real resolver text of the 2026-12-03 failure: an installed package pinning the
+  # libraries to the version it has. Resolves once that package is asked for too.
+  DOWNLOAD:pinned)
+    case "$*" in *" util-linux"*) echo "Need to get 1000 kB of archives."; echo "Fetched 1000 kB in 0s" ;; *)
+      echo "The following packages have unmet dependencies:"
+      echo " mount : PreDepends: libblkid1 (= 2.41.3-3ubuntu2.2) but 2.41.3-3ubuntu2.4 is to be installed"
+      echo " util-linux : PreDepends: libblkid1 (= 2.41.3-3ubuntu2.2) but 2.41.3-3ubuntu2.4 is to be installed"
+      echo " libwebkit2gtk-4.1-dev : Depends: libwebkit2gtk-4.1-0 (= 2.52.6-0ubuntu0.26.04.2) but it is not going to be installed"
+      echo "E: Unmet dependencies. Try 'apt --fix-broken install' with no packages (or specify a solution)."; exit 100 ;;
+    esac ;;
   DOWNLOAD:unmet-until-never)
     echo "The following packages have unmet dependencies:"
     echo " mount : PreDepends: libblkid1 (= 2.41.3-3ubuntu2.2) but 2.41.3-3ubuntu2.4 is to be installed"
@@ -226,6 +236,25 @@ describe('apt-install-bounded.sh', () => {
       expect(err).toContain('Not established here')
       expect(r.calls).not.toContain('--no-download')
       expect(readFileSync(summary, 'utf8')).toContain('cause not established')
+    })
+
+    test('an installed package pinning the libraries is asked for too, so the family upgrades in one transaction — on the SAME index', () => {
+      const r = run({ STUB_DOWNLOAD_RUNNER: 'pinned', STUB_INSTALLED: 'mount util-linux' })
+      expect(r.code).toBe(0)
+      expect(r.out).toContain('adding mount util-linux to the request')
+      expect(r.calls).not.toContain('SourceParts')
+      // The offline install phase must carry them too, or it hits the same wall.
+      expect(r.calls).toMatch(/install -y --no-download libwebkit2gtk-4\.1-dev libgtk-3-dev mount util-linux/)
+      expect(r.out).not.toContain('::error')
+    })
+
+    test('a pin on a package that is NOT installed is never added to the request', () => {
+      const r = run({ STUB_DOWNLOAD_RUNNER: 'pinned', STUB_DOWNLOAD_ARCHIVE: 'pinned' })
+      expect(r.code).toBe(1)
+      const err = errorLine(r.out)
+      // The evidence carries the actual conflict and versions.
+      expect(err).toContain('mount : PreDepends: libblkid1 (= 2.41.3-3ubuntu2.2) but 2.41.3-3ubuntu2.4 is to be installed')
+      expect(r.calls).not.toMatch(/--download-only .*util-linux/)
     })
 
     test('an unmet dependency gets apt --fix-broken against the same index, and passes if that resolves it', () => {

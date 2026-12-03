@@ -47,6 +47,14 @@
 #      a. an unmet dependency first gets apt's own remedy, `apt-get install
 #         --fix-broken` with no packages, against the index just read — it
 #         upgrades the lockstep partners of what is already installed;
+#      a'. when apt names an INSTALLED package whose exact-version pin is the
+#         conflict (the 2026-12-03 failure: `mount : PreDepends: libblkid1
+#         (= ...2.2) but ...2.4 is to be installed`, the dev packages needing the
+#         new libraries and the image's util-linux/mount pinning the old), that
+#         package is added to the request so apt upgrades the family in ONE
+#         transaction. That is the fix for the mechanism; the retry below is not
+#         what it rests on. It works whenever the index carries the new version
+#         of the pinned package, which is every consistent index;
 #      b. if it still does not resolve, the SAME question is asked of the
 #         other index (the canonical archive, a different backend with a
 #         freshly fetched `Packages` file) before anything is concluded.
@@ -314,13 +322,36 @@ CACHE_STATE=""
 resolution_evidence() {
   local block
   block="$(awk '/^The following packages have unmet dependencies:/ { on = 1; next } /^E: / { on = 0 } on' "$1" \
-    | sed -E 's/^[[:space:]]+//' | head -n 4 | paste -sd';' - | sed 's/;/; /g' | cut -c1-400 || true)"
+    | sed -E 's/^[[:space:]]+//' | head -n 8 | paste -sd';' - | sed 's/;/; /g' | cut -c1-700 || true)"
   printf '%s%s' "$(grep -m1 -E '^E: ' "$1" | cut -c1-200 || echo 'no E: line')" "${block:+ [$block]}"
+}
+
+# Installed packages whose EXACT-VERSION pin blocks the transaction, as apt names
+# them: in
+#     mount : PreDepends: libblkid1 (= 2.41.3-3ubuntu2.2) but 2.41.3-3ubuntu2.4 is to be installed
+# `mount` is installed at the old version and pins its libraries to it, while the
+# dev packages being installed need the libraries at the new one. The transaction
+# cannot hold both, and no amount of re-reading the index changes that: the
+# request has to move the pinned package with the libraries it pins (#3310).
+# Asking for it by name lets apt upgrade it in the same transaction, IF the index
+# carries the newer version; if it does not, apt fails again and the other index
+# is tried. Only packages dpkg reports as installed, and none already requested.
+pinned_installed_packages() {
+  local name p st
+  awk '/^ ?[^ ]+ : / { name = $1 } /\(= [^)]*\) but .* is to be installed/ && name != "" { print name }' "$1" | LC_ALL=C sort -u \
+    | while read -r name; do
+        st="$(dpkg-query -W -f='${db:Status-Status}' "$name" 2>/dev/null || true)"
+        [ "$st" = installed ] || continue
+        for p in "${PACKAGES[@]}"; do [ "$p" != "$name" ] || continue 2; done
+        echo "$name"
+      done
 }
 
 # Set by download_attempt when an attempt ended in a resolution failure, so the
 # final report can tell "no index resolved it" from "no mirror answered".
 RESOLUTION_FAILED=""
+# Installed packages added to the request because apt named their version pins.
+CO_UPGRADED=()
 
 # Network phase for one source configuration. 0 = everything downloaded; 1 = it
 # did not complete (a stall or a network error), 2 = apt read the index and could
@@ -375,7 +406,14 @@ download_attempt() {
     # for: it upgrades the partners from the index just read. Once per attempt.
     if [ -z "$fix_tried" ]; then
       fix_tried=retry
-      echo "${STEP}: attempt ${n} (${SOURCE_LABEL}): $(grep -m1 -E '^E: ' "$log"); running apt-get install --fix-broken against this index before concluding."
+      mapfile -t pinned < <(pinned_installed_packages "$log")
+      if [ "${#pinned[@]}" -gt 0 ]; then
+        PACKAGES+=("${pinned[@]}")
+        CO_UPGRADED+=("${pinned[@]}")
+        echo "${STEP}: attempt ${n} (${SOURCE_LABEL}): $(grep -m1 -E '^E: ' "$log"); installed package(s) pin the libraries being upgraded to their current version: adding ${pinned[*]} to the request so apt upgrades them together."
+      else
+        echo "${STEP}: attempt ${n} (${SOURCE_LABEL}): $(grep -m1 -E '^E: ' "$log"); running apt-get install --fix-broken against this index before concluding."
+      fi
       continue
     fi
     break
@@ -383,7 +421,7 @@ download_attempt() {
 
   if is_unknown_package_error "$log" || is_dependency_error "$log"; then
     RESOLUTION_FAILED=1
-    ATTEMPT_REPORTS+=("attempt ${n}, ${SOURCE_LABEL}: apt did not resolve the package set — $(resolution_evidence "$log")${fix_tried:+; apt-get install --fix-broken was tried}${CACHE_STATE:+; a cached .deb install had failed first (${CACHE_STATE})}")
+    ATTEMPT_REPORTS+=("attempt ${n}, ${SOURCE_LABEL}: apt did not resolve the package set — $(resolution_evidence "$log")${fix_tried:+; apt-get install --fix-broken was tried}${CO_UPGRADED[0]:+; asked for ${CO_UPGRADED[*]} too, which the resolver named as pinning the new libraries to the installed version}${CACHE_STATE:+; a cached .deb install had failed first (${CACHE_STATE})}")
     echo "${STEP}: ${ATTEMPT_REPORTS[-1]}"
     return 2
   fi
