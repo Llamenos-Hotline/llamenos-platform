@@ -339,7 +339,9 @@ download_attempt() {
     fi
     if [ -n "$left" ] || [ "$fix_tried" = retry ]; then
       fix='DEBIAN_FRONTEND=noninteractive apt-get "$@" install -y --fix-broken && '
-      [ "$fix_tried" = retry ] && fix_tried=done
+    fi
+    if [ "$fix_tried" = retry ]; then
+      fix_tried=retried
     fi
     echo "::group::${STEP} — attempt ${n}: ${SOURCE_LABEL}, network budget ${DOWNLOAD_BUDGET}s${fix:+, repairing first with apt-get install --fix-broken${left:+ (unconfigured: ${left})}}"
     started=$(date +%s)

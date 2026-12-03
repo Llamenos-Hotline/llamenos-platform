@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+#
+# `bun install --frozen-lockfile`, bounded per attempt, retried only for what a
+# retry can fix, and loud about which kind of failure it saw.
+#
+#   bash scripts/ci/bun-install-bounded.sh            # from the repository root
+#
+# WHY THIS EXISTS (#3307)
+# -----------------------
+# The install step was a bare `bun install --frozen-lockfile` at about a dozen
+# job sites. Three required jobs on 2026-12-03 (`backend-unit`, `migration-drift`
+# twice, `sidecar-tests`) ended `cancelled` AT that step after almost exactly the
+# job's ten-minute ceiling, while `build`, `repo-tests` and the rest of the same
+# run installed fine: one hung registry connection, no timeout of its own, and
+# the JOB's `timeout-minutes` ended it. GitHub reports that as `cancelled` with
+# nothing in the log naming a cause, and a cancelled required job ejects a whole
+# merge group. Other runs recorded installs that FAILED tarball integrity on a
+# different package each time: the same unreliable fetch, with a different face.
+#
+# WHAT IT DOES
+# ------------
+# Each attempt runs under its own wall-clock budget (BUN_INSTALL_BUDGET_SEC,
+# default 120 s; a cold install of this tree takes about 10-40 s). Bun keeps
+# every package it finished in its cache, so an attempt after a stall resumes
+# rather than restarts. Up to BUN_INSTALL_MAX_ATTEMPTS (default 3) attempts, so
+# the worst case is 3 x (120 + 15) = 405 s — inside the shortest job ceiling
+# with room for the steps around it, and it ends in a named failure of THIS
+# step rather than a silent `cancelled`. No job timeout is raised for it.
+#
+# Every failed attempt is classified from bun's own output and exit status:
+#
+#   STALL        budget expired (exit 124/137). Retried. Evidence: how many
+#                packages landed in bun's cache during the attempt, which tells
+#                a dead connection from a slow one.
+#   NETWORK      bun printed a transport error (ConnectionRefused,
+#                FailedToOpenSocket, a 5xx/429 ...). Retried.
+#   INTEGRITY    "Integrity check failed for tarball: <pkg>". The bytes bun was
+#                handed do not match the lockfile's hash. Retried ONCE per
+#                package: a corrupted download re-fetches clean, and the retry
+#                is verified against the lockfile exactly as the first was, so
+#                nothing unverified is ever installed. If the SAME package fails
+#                integrity twice, that is not a flaky fetch — the lockfile hash
+#                and the registry disagree — and it fails at once, as a defect,
+#                naming the package.
+#   LOCKFILE     `lockfile had changes, but lockfile is frozen`, or a package
+#                that does not resolve. A defect in the tree. Never retried.
+#   UNCLASSIFIED anything else. Never retried: an error this script cannot name
+#                is not one it may assume is transient.
+#
+# A pass after any failed attempt is reported as a warning annotation naming
+# what failed, never silently: a job that needed a retry must not look the same
+# as one that did not.
+#
+# WHAT IT DOES NOT DO
+# -------------------
+# It never passes anything but `--frozen-lockfile`, never skips or loosens
+# integrity checking, and never swallows a failure into a pass. It does not
+# know about the dependency cache (see .github/actions/bun-install, which
+# restores one and tells this script whether it hit through CACHE_STATE, used
+# only in the log).
+#
+# A CACHE HIT IS NOT AN INTEGRITY CHECK. Measured with bun 1.3.5 and 1.3.11: a
+# package already in bun's cache is NOT re-verified against the lockfile's hash,
+# so with a warm cache a deliberately wrong hash installs without complaint.
+# The check bites on every download, which is why the cache is only ever
+# WRITTEN by a cold install (.github/workflows/bun-cache-warm.yml) on the
+# default branch and is restore-only everywhere else; see the action for the
+# trust model.
+
+set -uo pipefail
+
+BUDGET="${BUN_INSTALL_BUDGET_SEC:-120}"
+MAX_ATTEMPTS="${BUN_INSTALL_MAX_ATTEMPTS:-3}"
+KILL_GRACE=15
+STEP="${BUN_INSTALL_STEP_NAME:-Install dependencies}"
+CACHE_STATE="${CACHE_STATE:-not used}"
+# Overridable so the test can drive a stub instead of the real registry.
+BUN="${BUN_BIN:-bun}"
+
+# GitHub workflow commands: a property value (title=) ENDS at the first comma or
+# colon unless %-escaped; data needs %, CR and LF escaped. (Same helpers, same
+# reason, as apt-install-bounded.sh.)
+gh_escape_data() {
+  local s="$1"
+  s="${s//'%'/%25}"; s="${s//$'\r'/%0D}"; s="${s//$'\n'/%0A}"
+  printf '%s' "$s"
+}
+gh_escape_prop() {
+  local s
+  s="$(gh_escape_data "$1")"
+  s="${s//:/%3A}"; s="${s//,/%2C}"
+  printf '%s' "$s"
+}
+annotate() {
+  printf '::%s title=%s::%s\n' "$1" "$(gh_escape_prop "$2")" "$(gh_escape_data "$3")"
+}
+
+WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/bun-install-bounded.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+# Entries in bun's package cache, for the "did anything land" evidence.
+cache_dir() {
+  if [ -n "${BUN_INSTALL_CACHE_DIR:-}" ]; then printf '%s' "$BUN_INSTALL_CACHE_DIR"; else printf '%s' "${BUN_INSTALL:-$HOME/.bun}/install/cache"; fi
+}
+cache_entries() {
+  local d
+  d="$(cache_dir)"
+  if [ -d "$d" ]; then find "$d" -mindepth 1 -maxdepth 1 -name '*@*' 2>/dev/null | wc -l | tr -d ' '; else echo 0; fi
+}
+
+# Transport signatures bun prints for a fetch that did not complete. The list is
+# deliberately about the TRANSPORT: a 404 for a locked version, a resolution
+# error or a bad lockfile are not here, so they are never retried.
+NETWORK_RE='(ConnectionRefused|ConnectionClosed|ConnectionReset|FailedToOpenSocket|ConnectionTimedOut|Timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|UnknownHostException|TLSHandshake|CertificateExpired|SocketClosed|BrokenPipe|NetworkUnreachable|HostUnreachable| - (429|50[0-9])\b)'
+
+REPORTS=()
+INTEGRITY_SEEN=" "
+PERSISTENT=""
+
+classify() { # <log> <rc> -> prints KIND[:detail]
+  local log="$1" rc="$2" pkg
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo STALL; return; fi
+  pkg="$(grep -m1 -oE 'Integrity check failed for tarball: [^[:space:]]+' "$log" | sed -E 's/.*: //' || true)"
+  if [ -n "$pkg" ]; then echo "INTEGRITY:${pkg}"; return; fi
+  if grep -E '^error' "$log" | grep -qE "$NETWORK_RE"; then echo NETWORK; return; fi
+  if grep -qE 'lockfile had changes, but lockfile is frozen|No version matching|error: package .* not found' "$log"; then echo LOCKFILE; return; fi
+  echo UNCLASSIFIED
+}
+
+fail_final() { # <title> <message>
+  annotate error "$1" "$2"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+      echo "### ${STEP}: $1"
+      echo
+      for r in "${REPORTS[@]}"; do echo "- ${r}"; done
+    } >>"$GITHUB_STEP_SUMMARY"
+  fi
+  exit 1
+}
+
+join_reports() { local s; s="$(printf '%s | ' "${REPORTS[@]}")"; printf '%s' "${s% | }"; }
+
+n=0
+while [ "$n" -lt "$MAX_ATTEMPTS" ]; do
+  n=$((n + 1))
+  log="$WORK/attempt-$n.log"
+  : >"$log"
+  before="$(cache_entries)"
+  echo "::group::${STEP} — attempt ${n}/${MAX_ATTEMPTS}: bun install --frozen-lockfile, budget ${BUDGET}s (dependency cache: ${CACHE_STATE}; ${before} package(s) in bun's cache)"
+  started=$(date +%s)
+  rc=0
+  timeout --kill-after="$KILL_GRACE" "$BUDGET" "$BUN" install --frozen-lockfile 2>&1 | tee -a "$log"
+  rc=${PIPESTATUS[0]}
+  elapsed=$(( $(date +%s) - started ))
+  after="$(cache_entries)"
+  echo "::endgroup::"
+
+  if [ "$rc" -eq 0 ]; then
+    echo "${STEP}: attempt ${n} installed the locked tree in ${elapsed}s (dependency cache: ${CACHE_STATE})."
+    if [ "${#REPORTS[@]}" -gt 0 ]; then
+      annotate warning "${STEP} — passed only after ${#REPORTS[@]} failed attempt(s); the registry fetch is unreliable right now" \
+        "$(join_reports). The final attempt completed and every package it downloaded was verified against the lockfile (--frozen-lockfile)."
+    fi
+    exit 0
+  fi
+
+  verdict="$(classify "$log" "$rc")"
+  kind="${verdict%%:*}"
+  detail="${verdict#*:}"
+  landed=$(( after - before ))
+  first_error="$(grep -m1 -E '^error' "$log" | cut -c1-200 || true)"
+
+  case "$kind" in
+    STALL)
+      REPORTS+=("attempt ${n}: STALLED — no completion within ${BUDGET}s; ${landed} package(s) landed in bun's cache meanwhile (cache: ${CACHE_STATE})") ;;
+    NETWORK)
+      REPORTS+=("attempt ${n}: network error after ${elapsed}s (exit ${rc}): ${first_error}") ;;
+    INTEGRITY)
+      REPORTS+=("attempt ${n}: INTEGRITY check failed for ${detail} after ${elapsed}s (exit ${rc}): ${first_error}")
+      case "$INTEGRITY_SEEN" in
+        *" ${detail} "*) PERSISTENT="$detail" ;;
+        *) INTEGRITY_SEEN="${INTEGRITY_SEEN}${detail} " ;;
+      esac ;;
+    LOCKFILE)
+      REPORTS+=("attempt ${n}: the lockfile and the tree disagree (exit ${rc}): ${first_error}")
+      fail_final "${STEP} — the lockfile and the tree disagree (a real defect, not a fetch problem; not retried)" \
+        "$(join_reports). bun install --frozen-lockfile refused: commit the lockfile that matches package.json." ;;
+    *)
+      REPORTS+=("attempt ${n}: unrecognised failure (exit ${rc}) after ${elapsed}s: ${first_error:-$(tail -n 1 "$log" | cut -c1-200)}")
+      fail_final "${STEP} — bun install failed with an error this step does not recognise as a fetch problem (not retried)" \
+        "$(join_reports). Not retried: an error that cannot be named is not assumed to be transient. See the attempt's log." ;;
+  esac
+  echo "${STEP}: ${REPORTS[-1]}"
+
+  if [ -n "$PERSISTENT" ]; then
+    fail_final "${STEP} — INTEGRITY: the lockfile hash for ${PERSISTENT} does not match what the registry served, twice (a real defect, not a flaky fetch)" \
+      "$(join_reports). A corrupted download re-fetches clean; the same package failing its integrity check on a second download means the lockfile's hash and the registry's tarball disagree. Nothing unverified was installed."
+  fi
+done
+
+has_integrity=""
+case "$(join_reports)" in *INTEGRITY*) has_integrity=1 ;; esac
+if [ -n "$has_integrity" ]; then
+  fail_final "${STEP} — the registry fetch did not complete in ${MAX_ATTEMPTS} attempts, and at least one download failed its integrity check" \
+    "$(join_reports). No attempt installed anything unverified. The integrity failures named different packages, so no single lockfile hash is implicated; the fetch itself is what failed."
+fi
+fail_final "${STEP} — the registry fetch did not complete in ${MAX_ATTEMPTS} attempts of ${BUDGET}s" \
+  "$(join_reports). Observed only: bun could not finish downloading the locked tree. Nothing in the tree was tested."

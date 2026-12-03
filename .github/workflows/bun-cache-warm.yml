@@ -1,0 +1,75 @@
+# Dependency cache warm-up on `main` (#3307).
+#
+# WHY THIS IS A SEPARATE WORKFLOW. A merge group's ref and a PR's ref cannot share a
+# cache with each other, and both can read only what a DEFAULT-BRANCH job wrote. ci.yml
+# deliberately never runs on `push: main` (#1830), so without this file nothing would
+# ever write the entry the merge group's jobs restore — the same shape, and the same
+# answer, as android-cache-warm.yml (#2879).
+#
+# WHAT IT DOES. Restores the entry for the current lockfile. On a miss it installs into
+# an EMPTY cache directory — so every package is downloaded and checked against
+# bun.lockb by bun itself, which a warm cache never does (measured: bun does not
+# re-verify a cached package, so a wrong hash installs from cache without complaint) —
+# and saves the result. Every other job only restores (.github/actions/bun-install), so
+# this is the one place the cache is produced and the one place its content is verified.
+#
+# WHAT THIS IS NOT.
+#   * Not a gate: not in ci-status's `needs`, not a required context, and MUST NEVER BE
+#     ONE. A red run here means "the cache was not refreshed"; every consuming job still
+#     falls back to the full, verified, bounded install.
+#   * Not a publish step: it uploads nothing but the Actions cache.
+#
+# `schedule` keeps the entry alive. GitHub evicts the least recently ACCESSED entry once
+# the repository passes 10 GB (see android-cache-warm.yml, #3222), and restoring an entry
+# refreshes it; this job's restore is that refresh. An entry that is nonetheless gone is
+# rebuilt by the same run, from a cold install.
+
+name: Bun Cache Warm
+
+on:
+  push:
+    branches: [main]
+    # Only what can change the locked tree, or how the entry is built and keyed. A skipped
+    # push produces no run at all.
+    paths:
+      - "bun.lockb"
+      - "package.json"
+      - ".github/actions/bun-install/**"
+      - ".github/workflows/bun-cache-warm.yml"
+      - "scripts/ci/bun-install-bounded.sh"
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+# A push storm needs only the NEWEST lockfile warmed. Cancelling is safe: nothing waits on
+# this run's result.
+concurrency:
+  group: bun-cache-warm
+  cancel-in-progress: true
+
+permissions: {} # deny-all; per-job permissions below
+
+env:
+  BUN_VERSION: "1.3.5"
+
+jobs:
+  warm:
+    name: Warm bun package cache
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install dependencies and save the cache
+        uses: ./.github/actions/bun-install
+        with:
+          warm: 'true'
