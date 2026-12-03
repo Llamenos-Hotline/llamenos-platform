@@ -27,19 +27,38 @@
 #    under a wall-clock budget (APT_DOWNLOAD_BUDGET_SEC, default 150 s; a
 #    healthy runner needs ~10 s). Attempt 1 uses the runner's own sources (its
 #    `mirror+file:` list, Azure mirror first).
-# 2. If attempt 1 stalls or hits a network error, attempt 2 points apt at the
+# 2. If attempt 1 stalls, hits a network error or does not resolve, attempt 2 points apt at the
 #    canonical archive (archive.ubuntu.com + security.ubuntu.com) instead,
 #    under the same budget. That is a different backend from the Azure mirror,
 #    so one throttled mirror cannot fail the step on its own. Whatever attempt
 #    1 already fetched stays in apt's archive cache and is not fetched again.
-#    It is NOT a retry of the same thing: a package-set error (unknown
-#    package, unmet dependency) fails immediately, because a second mirror
-#    cannot fix it. One exception (#3191): an unmet dependency after a failed
-#    cache install (step 0) may be that install's leftovers rather than the
-#    package set, so every package the cache install added is purged and the
-#    same attempt runs ONCE more from the runner's own package set. If it still
-#    does not resolve, it is a package-set error like any other. An unknown
-#    package is never retried.
+#    A resolution failure (unknown package, unmet dependency) is judged against
+#    the INDEX, and an index is something a mirror can get wrong (#3310): a
+#    mirror pool serves its `Packages` files from several hosts that are not
+#    always in step, and a restored .deb cache entry (step 0) can install
+#    versions newer than the index this runner was handed, which leaves
+#    lockstep packages (`mount` pre-depends `libblkid1 (= <exact version>)`)
+#    unsatisfiable against it. Measured on 2026-12-03: `desktop-rust`
+#    alternated pass/fail across six consecutive runs, each failure 34 s and
+#    `E: Unmet dependencies` out of exactly that state (run 47092062595), and
+#    the step blamed "the package list or the runner image" — neither of which
+#    fails every other run. So a resolution failure is no longer final on one
+#    index. Per source, in order:
+#      a. an unmet dependency first gets apt's own remedy, `apt-get install
+#         --fix-broken` with no packages, against the index just read — it
+#         upgrades the lockstep partners of what is already installed;
+#      b. if it still does not resolve, the SAME question is asked of the
+#         other index (the canonical archive, a different backend with a
+#         freshly fetched `Packages` file) before anything is concluded.
+#    Only when no index it tried resolves the set does the step fail, and then
+#    with the evidence from each (the sources, apt's own words, whether the
+#    .deb cache was installed) and NOT with a claim about which cause it was.
+#    A genuinely unresolvable request still fails — after two indexes, not one,
+#    and ~20 s later. No timeout is raised for it: a resolution failure is fast.
+#    One more exception, from #3191: an unmet dependency after a failed cache
+#    install may be that install's leftovers rather than the package set, so
+#    every package the cache install added is purged and the same attempt runs
+#    ONCE more from the runner's own package set.
 # 3. Install phase — `apt-get install --no-download` — is purely local (dpkg),
 #    under its own budget (APT_INSTALL_BUDGET_SEC, default 180 s).
 #
@@ -71,9 +90,9 @@
 #    187 .debs and no libjson-glib-1.0-0. dpkg does not roll back: a failed
 #    `dpkg -i` leaves every package whose dependency is missing unpacked but
 #    unconfigured (xdg-desktop-portal, xdg-desktop-portal-gtk), and from that
-#    state `apt-get install` refuses with "Unmet dependencies" — which step 2,
-#    correctly for a clean runner, treated as fatal. So a stale entry ejected a
-#    merge group instead of costing a cache miss. Now, when the cache install
+#    state `apt-get install` refuses with "Unmet dependencies" — which step 2
+#    once treated as fatal on the first index it read. So a stale entry ejected
+#    a merge group instead of costing a cache miss. Now, when the cache install
 #    fails:
 #      a. Repair, offline: remove the packages this install introduced that dpkg
 #         left unconfigured or half-installed. A configured package cannot
@@ -99,8 +118,9 @@
 #    entry so it is visible rather than silently paid for on every run.
 #
 # Every failure ends with a `::error title=...::` annotation that says which
-# phase, which mirror, how much of the download had arrived and at what rate,
-# and whether it is infrastructure (re-run) or a real defect in the step.
+# phase, which source, and what was observed: how much of the download had
+# arrived and at what rate for a stall, apt's own words for a resolution
+# failure. It names a cause only when the evidence establishes one.
 #
 # APT VERSIONS
 # ------------
@@ -270,9 +290,10 @@ bounded() {
   "${SUDO[@]}" timeout --kill-after="$KILL_GRACE" "$budget" "$@" 2>&1 | tee -a "$log"
 }
 
-# Failures no other mirror can fix. A package the archive does not have is a
-# defect in the request whatever the local state is. An unresolvable dependency
-# is one too — unless a failed cache install left packages behind (#3191).
+# Resolution failures: apt read an index and could not satisfy the request from
+# it. Not a network failure, so they are not retried as one — but not final on
+# one index either (#3310): they are judged against the other index too, and an
+# unmet dependency first gets `apt-get install --fix-broken`.
 is_unknown_package_error() {
   grep -qE 'Unable to locate package|has no installation candidate' "$1"
 }
@@ -287,18 +308,40 @@ ATTEMPT_REPORTS=()
 # = every package it added has since been purged.
 CACHE_STATE=""
 
-# Network phase for one source configuration. 0 = everything downloaded.
+# First lines of what apt said about an unmet dependency, on one line: the
+# "following packages have unmet dependencies" block, or failing that the E:
+# line. Evidence for the annotation, never an interpretation of it.
+resolution_evidence() {
+  local block
+  block="$(awk '/^The following packages have unmet dependencies:/ { on = 1; next } /^E: / { on = 0 } on' "$1" \
+    | sed -E 's/^[[:space:]]+//' | head -n 4 | paste -sd';' - | sed 's/;/; /g' | cut -c1-400 || true)"
+  printf '%s%s' "$(grep -m1 -E '^E: ' "$1" | cut -c1-200 || echo 'no E: line')" "${block:+ [$block]}"
+}
+
+# Set by download_attempt when an attempt ended in a resolution failure, so the
+# final report can tell "no index resolved it" from "no mirror answered".
+RESOLUTION_FAILED=""
+
+# Network phase for one source configuration. 0 = everything downloaded; 1 = it
+# did not complete (a stall or a network error), 2 = apt read the index and could
+# not resolve the request from it.
 download_attempt() {
   local n="$1" log="$WORK/attempt-$1.log" started elapsed rc what why fix left
+  local fix_tried=""
   while :; do
     : >"$log"
     # Step 0b (#3191): what the offline repair could not fix, apt repairs first.
+    # An unmet dependency that survived the first pass gets the same (#3310).
     fix=""
+    left=""
     if [ -n "$CACHE_STATE" ]; then
       left="$(unconfigured_packages | paste -sd' ' -)"
-      [ -z "$left" ] || fix='DEBIAN_FRONTEND=noninteractive apt-get "$@" install -y --fix-broken && '
     fi
-    echo "::group::${STEP} — attempt ${n}: ${SOURCE_LABEL}, network budget ${DOWNLOAD_BUDGET}s${fix:+, repairing first with apt-get install --fix-broken (unconfigured: ${left})}"
+    if [ -n "$left" ] || [ "$fix_tried" = retry ]; then
+      fix='DEBIAN_FRONTEND=noninteractive apt-get "$@" install -y --fix-broken && '
+      [ "$fix_tried" = retry ] && fix_tried=done
+    fi
+    echo "::group::${STEP} — attempt ${n}: ${SOURCE_LABEL}, network budget ${DOWNLOAD_BUDGET}s${fix:+, repairing first with apt-get install --fix-broken${left:+ (unconfigured: ${left})}}"
     started=$(date +%s)
     rc=0
     bounded "$DOWNLOAD_BUDGET" "$log" bash -c '
@@ -313,23 +356,34 @@ download_attempt() {
       return 0
     fi
 
+    if is_unknown_package_error "$log" || ! is_dependency_error "$log"; then
+      break
+    fi
     # The cache install's leftovers, not the package set: purge what it added
     # and run this attempt again from the state the runner started in.
-    if [ "$CACHE_STATE" = repaired ] && ! is_unknown_package_error "$log" && is_dependency_error "$log"; then
+    if [ "$CACHE_STATE" = repaired ]; then
       why="$(grep -m1 -E '^E: ' "$log" || echo 'unmet dependencies')"
       annotate warning "${STEP} — apt could not resolve the state a failed .deb cache install left; purging what it added and retrying" \
         "${why} — attempt ${n}, ${SOURCE_LABEL} (#3191)."
       rollback_cache_install
       continue
     fi
+    # Installed versions that disagree with each other (a pre-dependency pinned
+    # to an exact version, say) are what `apt-get install --fix-broken` exists
+    # for: it upgrades the partners from the index just read. Once per attempt.
+    if [ -z "$fix_tried" ]; then
+      fix_tried=retry
+      echo "${STEP}: attempt ${n} (${SOURCE_LABEL}): $(grep -m1 -E '^E: ' "$log"); running apt-get install --fix-broken against this index before concluding."
+      continue
+    fi
     break
   done
 
   if is_unknown_package_error "$log" || is_dependency_error "$log"; then
-    why="$(grep -m1 -E '^E: ' "$log" || echo 'apt could not resolve the package set')"
-    annotate error "${STEP} — the package set does not resolve (a real defect in this step, not a mirror problem)" \
-      "${why} — attempt ${n}, ${SOURCE_LABEL}. A different mirror cannot fix this; the package list or the runner image changed."
-    exit 1
+    RESOLUTION_FAILED=1
+    ATTEMPT_REPORTS+=("attempt ${n}, ${SOURCE_LABEL}: apt did not resolve the package set — $(resolution_evidence "$log")${fix_tried:+; apt-get install --fix-broken was tried}${CACHE_STATE:+; a cached .deb install had failed first (${CACHE_STATE})}")
+    echo "${STEP}: ${ATTEMPT_REPORTS[-1]}"
+    return 2
   fi
 
   local done_b need_b rate inflight of
@@ -442,17 +496,39 @@ fi
 
 # ── network phase ──────────────────────────────────────────────────────────────
 ok=""
+FIRST_FAILURE=""
 use_runner_sources
 if download_attempt 1; then
   ok=1
-elif use_archive_sources && download_attempt 2; then
-  ok=1
-  annotate warning "${STEP} — the runner's apt mirror failed; installed from the canonical archive instead" "${ATTEMPT_REPORTS[0]}"
+else
+  FIRST_FAILURE="${RESOLUTION_FAILED:+resolution}"
+  if use_archive_sources && download_attempt 2; then
+    ok=1
+    if [ "$FIRST_FAILURE" = resolution ]; then
+      annotate warning "${STEP} — the runner's apt index did not resolve the package set; the canonical archive's did, and it was used" "${ATTEMPT_REPORTS[0]}"
+    else
+      annotate warning "${STEP} — the runner's apt mirror failed; installed from the canonical archive instead" "${ATTEMPT_REPORTS[0]}"
+    fi
+  fi
 fi
 
 if [ -z "$ok" ]; then
   summary="$(printf '%s | ' "${ATTEMPT_REPORTS[@]}")"
   summary="${summary% | }"
+  if [ -n "$RESOLUTION_FAILED" ]; then
+    # Observed, not diagnosed: the same message on two indexes that disagree
+    # points at the index; on two that agree, at the request or the image.
+    annotate error "${STEP} — apt could not resolve the package set (cause not established)" \
+      "${summary}. Observed only: no index this step tried satisfied the request. Not established here: whether the package list, the runner image, the .deb cache entry or a mirror's index is at fault. If the attempts above show different errors, suspect the index; if they show the same error, suspect the request or the image."
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+      {
+        echo "### ${STEP}: apt could not resolve the package set (cause not established)"
+        echo
+        for r in "${ATTEMPT_REPORTS[@]}"; do echo "- ${r}"; done
+      } >>"$GITHUB_STEP_SUMMARY"
+    fi
+    exit 1
+  fi
   annotate error "${STEP} — apt mirror stall (infrastructure, not a test or build result)" \
     "${summary}. No test ran. Re-run the job unchanged; this PR did not cause it (#2545)."
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
