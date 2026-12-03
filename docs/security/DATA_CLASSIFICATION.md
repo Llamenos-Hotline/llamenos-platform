@@ -441,7 +441,7 @@ Data stored in PostgreSQL (migrated from SQLite for durability and column encryp
 | Data | Classification | Retention | Notes |
 |------|---------------|-----------|-------|
 | Ephemeral events (kind 20001) | Never persisted | Forwarded only | Call signals, presence — never stored to disk |
-| Persistent events (kind 1000+) | **E2EE** | Configurable | Content encrypted with epoch-rotating per-hub AES-256-GCM key; padded to power-of-2 bucket |
+| Persistent events (kind 1000+) | **Server-encrypted** (not E2EE) | Configurable | Content sealed with an epoch-rotating per-hub AES-256-GCM key the server derives from `SERVER_SECRET`, so the server can read it; padded to power-of-2 bucket |
 | Connection metadata | Plaintext | Log-dependent | IP, timing — operator controls logging |
 | Event publisher | Plaintext (pubkey) | Stored with event | Only server pubkey is accepted — write-policy enforces this |
 

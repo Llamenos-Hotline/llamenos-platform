@@ -353,7 +353,7 @@ Clients receive the server event key (current + previous epoch) via `GET /api/au
 
 The current key schedule in `packages/crypto/src/sframe.rs`:
 
-1. Derive call secret from the hub PTK (via `derive_call_secret_from_mls`, a name left over from MLS) (label: `LABEL_SFRAME_CALL_SECRET`)
+1. Derive call secret from the hub PTK via `derive_call_secret_from_ptk` (`sframe.rs`) (label: `LABEL_SFRAME_CALL_SECRET`)
 2. Derive SFrame base key (label: `LABEL_SFRAME_BASE_KEY`)
 3. Derive per-participant send keys using participant index
 
