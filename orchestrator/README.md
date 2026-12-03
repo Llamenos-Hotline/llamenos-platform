@@ -843,9 +843,9 @@ which is a separate decision.
 lanes' own scopes, not the PR's lane, so a PR whose branch is not
 `fleet/<lane>/<item>` (every manually dispatched unit) gets the same routing
 as one that is. For such a PR the own lane is `UNSCOPED_LANE`, which owns
-nothing, so every non-secret path is "outside" it *for routing* and none is
-refused as supply chain — as before, the supply-chain refusal applies only to
-a fleet branch whose lane is known.
+nothing, so every non-secret path is "outside" it *for routing* — and, because
+it owns no supply-chain path either, every one of those is refused (#3308; see
+"The supply-chain refusal does not depend on the branch name" below).
 
 Details worth keeping:
 
@@ -878,18 +878,35 @@ Details worth keeping:
   fragment is missing or unparseable, has `owned: []`; `reviewLanesFor` skips
   it, so "no ownership check" never reads as "owns this file".
 
-### Known gap: the supply-chain refusal is opt-in by branch name
+### The supply-chain refusal does not depend on the branch name (#3308)
 
-`resolveLane` still falls back to `UNSCOPED_LANE` for any branch not named
-`fleet/<lane>/…`, and an unrestricted own lane means no supply-chain check.
-That was always so (the ownership check it replaced behaved the same), and
-CODEOWNERS binds every path to a human either way; but it is the one string
-the worker being contained chooses. The precondition for closing it — every
-path has an owner — holds (#2935): `lane-coverage.test.ts` asks about every
-tracked file as every lane's PR. The deliberate exception is the directory of
-fragments that declare lane scope, which no lane owns and which is in
-`GRANT_EXCLUDED_PATHS`, so every lane's PR is refused it. `NEVER_WRITE_PATHS`
-and CODEOWNERS bind universally either way.
+The lane is read out of the branch NAME (`fleet/<lane>/<item>`), and the name is
+the one string the author picks. Until #3308 a name that parsed to no lane
+resolved to `UNSCOPED_LANE` and `checkScopeRouting` skipped the supply-chain
+comparison for a lane that owns nothing: the same five CI/deploy files were
+`scope=pass` on `unit9-1770` and `scope=fail` on `fleet/desktop/3181`. That was a
+missing default, not a grant model — nothing resolved a non-lane branch to a lane
+that legitimately owned those paths; the comparison was simply not made.
+
+Now a lane that owns nothing owns no supply-chain path, so **every** branch is
+refused a path in `GRANT_EXCLUDED_PATHS` unless its resolved lane owns it. A name
+that only resembles a lane (`fleet-infra-1`, `fleet/infra`, `fleet/infra/1/x`,
+`Fleet/infra/1`) parses to no lane and is refused like any other.
+
+Two kinds of PR are automation and have no author to give a lane: knope's release
+PR and Dependabot's bumps. `automatedProvenance` (ci.ts) admits them on evidence
+the sender cannot pick — `releasePrShape` (the branch AND a diff that is only a
+version swap in knope-listed files), or the PR author AND every commit a
+GitHub-verified bot's (`commitsAllBotAuthored`) — never on the name. It lifts the
+supply-chain refusal only; never-write still binds, an unreadable lookup is the
+strict case, and the waiver is printed in the check's output
+(`supply-chain refusal lifted: …`).
+
+Known residual, unchanged: a `fleet/<lane>/<item>` name still *claims* that lane,
+so an author can name a branch `fleet/infra/x` to be judged as infra. CODEOWNERS
+and the required non-author review bind such a PR either way. Closing it needs a
+lane that comes from something other than the name; that is a separate decision.
+`NEVER_WRITE_PATHS` and CODEOWNERS bind universally.
 
 ## The merge-queue guard: only the supervisor queues a fleet PR (#1894)
 

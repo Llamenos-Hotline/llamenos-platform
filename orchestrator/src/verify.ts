@@ -19,6 +19,23 @@ import type { Lane } from './config.js'
 
 const execFileAsync = promisify(execFile)
 
+/**
+ * Why a PR whose branch names no lane may still write the supply chain (#3308).
+ *
+ * A branch that is not `fleet/<lane>/<item>` has no lane, so it owns no
+ * supply-chain path and is refused every one (`checkScopeRouting`). Two kinds
+ * of PR are automation, not authors, and cannot be given a lane: knope's
+ * release PR and Dependabot's bumps. Each is recognised by something its
+ * sender cannot pick freely — the SHAPE of the diff, or the verified identity
+ * of the PR author and every commit — and NEVER by the branch name
+ * (`ci.ts` `automatedProvenance`). Only `runVerifyCi` constructs one.
+ */
+export interface AutomatedProvenance {
+  kind: 'release-pr' | 'bot-authored'
+  /** What was established, for the job log and the report. */
+  reason: string
+}
+
 export interface VerifyInput {
   /**
    * Where git runs. This must be a TRUSTED checkout: in CI it is the PR's
@@ -73,6 +90,13 @@ export interface VerifyInput {
    * under test never inherits the fleet's credentials.
    */
   testEnv?: NodeJS.ProcessEnv
+  /**
+   * Set only for a PR that is provably automation (`AutomatedProvenance`). It
+   * lifts the supply-chain refusal and nothing else: never-write still binds
+   * it absolutely. Absent is the strict case, and it is the default for every
+   * caller — a lane-less PR with no provenance is refused the supply chain.
+   */
+  automated?: AutomatedProvenance
   /** Seam for the Node lookup (`resolveVitestNode`); production never sets it. */
   nodeResolution?: NodeResolutionDeps
 }
@@ -133,6 +157,12 @@ export interface VerifyReport {
    * caller supplied `allLanes`; absent is "not asked", not "no other lane".
    */
   reviewLanes?: { lane: string; files: string[] }[]
+  /**
+   * Present when the supply-chain refusal was LIFTED for this PR because it is
+   * automation (`AutomatedProvenance`) — shown, so a green `scope=pass` over a
+   * CI or manifest diff always says why it was not refused (#3308).
+   */
+  supplyChainWaivedFor?: AutomatedProvenance
 }
 
 /** Parses `git diff --name-only` output. Blank lines (a trailing newline, or
@@ -1261,7 +1291,7 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
     changedFiles,
     lane.scope,
     NEVER_WRITE_PATHS,
-    GRANT_EXCLUDED_PATHS,
+    input.automated === undefined ? GRANT_EXCLUDED_PATHS : [],
     (f) => headBytes.get(f),
     GRANT_EXCLUSION_EXCEPTIONS,
   )
@@ -1319,13 +1349,14 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
   // Everything else outside the lane is routing: name the lanes to ask.
   const reviewLanes = input.allLanes === undefined ? undefined : reviewLanesFor(outside, lane.id, input.allLanes)
   const scopeFailed = secrets.length > 0 || supplyChain.length > 0
+  const waived = input.automated === undefined ? {} : { supplyChainWaivedFor: input.automated }
 
   const { impact, reasons: impactReasons } = classifyImpact(changedFiles, addedLines)
 
   // Scope failure is immediate and unconditional: do not spend time running
   // tests for a diff that already touched what it must not have.
   if (scopeFailed) {
-    return { passed: false, reasons, changedFiles, addedLines, impact, impactReasons, verifiedCommit, trustAnchors, trustSnapshot, ...(reviewLanes === undefined ? {} : { reviewLanes }) }
+    return { passed: false, reasons, changedFiles, addedLines, impact, impactReasons, verifiedCommit, trustAnchors, trustSnapshot, ...(reviewLanes === undefined ? {} : { reviewLanes }), ...waived }
   }
 
   const routes = input.skipTests === true ? [] : routesFor(changedFiles)
@@ -1398,5 +1429,6 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
     trustAnchors,
     trustSnapshot,
     ...(reviewLanes === undefined ? {} : { reviewLanes }),
+    ...waived,
   }
 }
