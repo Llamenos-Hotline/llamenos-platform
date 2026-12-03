@@ -4627,6 +4627,11 @@
     "updateRequiredTitle": "Update Required",
     "versionChange": "{{current}} → {{new}}"
   },
+  "textInputPrivacy": {
+    "title": "您输入的内容可能会离开此设备",
+    "message": "系统听写可能会将您的语音发送给 Apple，部分第三方键盘会将您输入的内容发送到云端。Llamenos 会在 iPhone 上阻止第三方键盘，但无法关闭听写。记录笔记或消息时，请勿使用键盘上的麦克风键。要关闭听写，请打开“设置 > 通用 > 键盘”，然后关闭“启用听写”。在受管理的设备上，管理员可以强制执行此设置。",
+    "dismiss": "知道了"
+  },
   "useBiometric": "Use Biometric",
   "userProfile": {
     "activity": "活动记录",

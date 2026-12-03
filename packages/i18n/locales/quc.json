@@ -4038,6 +4038,11 @@
     "updateRequiredTitle": "Update Required",
     "versionChange": "{{current}} → {{new}}"
   },
+  "textInputPrivacy": {
+    "title": "Ri katz'ib'aj kakwin katel pa we dispositivo ri'",
+    "message": "Ri dictado re ri sistema kakwin kutaq ri ach'ab'al che ri Apple, xuquje' jujun teclado re juley chik ajchak kakitaq ri katz'ib'aj pa ri nube. Ri Llamenos kuq'atej ri teclado re juley chik ajchak pa ri iPhone, are k'u ri' man kakwin taj kutzij ri dictado. Mawokisaj ri ub'otonil ri micrófono pa ri teclado rech ri nota o ri tzijob'al. Rech katzij ri dictado, chajaqa' Ajustes, General, Teclado xuquje' chatzija' Activar Dictado. Ri ajchak kunuk'uj kakwin kuya ri' pa ri dispositivo ri e nuk'um.",
+    "dismiss": "Xinch'ob'"
+  },
   "tags": {
     "tagCategory": "Ruwach",
     "title": "Taq Etal",

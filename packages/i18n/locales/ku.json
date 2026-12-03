@@ -3981,6 +3981,11 @@
     "updateRequiredTitle": "Update Required",
     "versionChange": "{{current}} → {{new}}"
   },
+  "textInputPrivacy": {
+    "title": "Tiştê ku tu dinivîsî dikare ji vê amûrê derkeve",
+    "message": "Dîktekirina pergalê dikare dengê te ji Apple re bişîne, û hin klavyeyên aliyê sêyem tiştê ku tu dinivîsî dişînin ewrê (cloud). Llamenos li ser iPhone klavyeyên aliyê sêyem asteng dike, lê nikare dîktekirinê bigire. Ji bo not an peyaman bişkoka mîkrofonê ya li ser klavyeyê bi kar neyne. Ji bo girtina dîktekirinê, Settings, General, Keyboard veke û Enable Dictation bigire. Rêveberê te dikare vê li ser amûrên birêvebirî ferz bike.",
+    "dismiss": "Min fêm kir"
+  },
   "cms": {
     "importContacts": "Têxe",
     "mergeSelected": "Selected",

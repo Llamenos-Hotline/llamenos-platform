@@ -4022,6 +4022,11 @@
     "updateRequiredTitle": "Update Required",
     "versionChange": "{{current}} → {{new}}"
   },
+  "textInputPrivacy": {
+    "title": "Waxa aad qorto way ka bixi karaan qalabkan",
+    "message": "Qoraal-ku-dhawaaqidda nidaamku waxay codkaaga u diri kartaa Apple, qaar ka mid ah kiiboodhadhka dhinac saddexaad ahna waxay waxa aad qorto u diraan daruuraha (cloud). Llamenos waxay xannibtaa kiiboodhadhka dhinac saddexaad ee iPhone, laakiin ma demin karto qoraal-ku-dhawaaqidda. Ha u isticmaalin furaha makarafoonka ee kiiboodhka qoraallada ama fariimaha. Si aad u demiso qoraal-ku-dhawaaqidda, fur Settings, General, Keyboard, oo dami Enable Dictation. Maamulahaagu wuxuu tan ku khasbi karaa qalabka la maamulo.",
+    "dismiss": "Waan fahmay"
+  },
   "report": {
     "categoryNone": "Midna",
     "statusClosed": "La xiray",

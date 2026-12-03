@@ -4627,6 +4627,11 @@
     "updateRequiredTitle": "Update Required",
     "versionChange": "{{current}} → {{new}}"
   },
+  "textInputPrivacy": {
+    "title": "입력한 내용이 이 기기 밖으로 전송될 수 있습니다",
+    "message": "시스템 받아쓰기는 사용자의 음성을 Apple로 보낼 수 있으며, 일부 타사 키보드는 입력한 내용을 클라우드로 보냅니다. Llamenos는 iPhone에서 타사 키보드를 차단하지만 받아쓰기는 끌 수 없습니다. 메모나 메시지를 작성할 때 키보드의 마이크 키를 사용하지 마세요. 받아쓰기를 끄려면 설정 > 일반 > 키보드에서 '받아쓰기 활성화'를 끄세요. 관리되는 기기에서는 관리자가 이 설정을 강제할 수 있습니다.",
+    "dismiss": "확인"
+  },
   "useBiometric": "Use Biometric",
   "userProfile": {
     "activity": "활동",

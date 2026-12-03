@@ -4627,6 +4627,11 @@
     "updateRequiredTitle": "Update Required",
     "versionChange": "{{current}} → {{new}}"
   },
+  "textInputPrivacy": {
+    "title": "O que você digita pode sair deste dispositivo",
+    "message": "O ditado do sistema pode enviar sua voz para a Apple, e alguns teclados de terceiros enviam o que você digita para a nuvem. O Llamenos bloqueia teclados de terceiros no iPhone, mas não consegue desativar o ditado. Não use a tecla de microfone do teclado para notas ou mensagens. Para desativar o ditado, abra Ajustes, Geral, Teclado e desative Ativar Ditado. Seu administrador pode impor essa configuração em dispositivos gerenciados.",
+    "dismiss": "Entendi"
+  },
   "useBiometric": "Use Biometric",
   "userProfile": {
     "activity": "Atividade",

@@ -4214,6 +4214,11 @@
     "updateRequiredTitle": "Update Required",
     "versionChange": "{{current}} → {{new}}"
   },
+  "textInputPrivacy": {
+    "title": "Yazdıklarınız bu cihazın dışına çıkabilir",
+    "message": "Sistem dikte özelliği sesinizi Apple'a gönderebilir ve bazı üçüncü taraf klavyeler yazdıklarınızı buluta gönderir. Llamenos, iPhone'da üçüncü taraf klavyeleri engeller ancak dikteyi kapatamaz. Notlar veya mesajlar için klavyedeki mikrofon tuşunu kullanmayın. Dikteyi kapatmak için Ayarlar, Genel, Klavye'yi açın ve Dikteyi Etkinleştir'i kapatın. Yöneticiniz bunu yönetilen cihazlarda zorunlu kılabilir.",
+    "dismiss": "Anladım"
+  },
   "erasure": {
     "admin": {
       "jobStatus": {

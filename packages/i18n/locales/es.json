@@ -4627,6 +4627,11 @@
     "updateRequiredTitle": "Update Required",
     "versionChange": "{{current}} → {{new}}"
   },
+  "textInputPrivacy": {
+    "title": "Lo que escribes puede salir de este dispositivo",
+    "message": "El dictado del sistema puede enviar tu voz a Apple, y algunos teclados de terceros envían lo que escribes a la nube. Llamenos bloquea los teclados de terceros en el iPhone, pero no puede desactivar el dictado. No uses la tecla del micrófono del teclado para notas ni mensajes. Para desactivar el dictado, abre Ajustes, General, Teclado y desactiva Activar Dictado. Tu administrador puede imponer esta configuración en los dispositivos gestionados.",
+    "dismiss": "Entendido"
+  },
   "useBiometric": "Use Biometric",
   "userProfile": {
     "activity": "Actividad",

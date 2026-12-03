@@ -46,9 +46,38 @@ struct MainTabView: View {
     @Environment(Router.self) private var router
     @State private var selectedTab: Tab = .dashboard
     @State private var conversationsViewModel: ConversationsViewModel?
+    /// The one-time dictation / keyboard privacy notice (#3168), shown until dismissed.
+    @State private var showDictationNotice = !DictationNoticeStore().isAcknowledged
 
     var body: some View {
         @Bindable var incidentService = appState.incidentService
+        // The banners sit ABOVE the tabs in a VStack, the way `LlamenosApp` stacks its own
+        // banners above `ContentView` — never in a `.safeAreaInset` on the TabView. A tab's
+        // content does not inherit that inset: the dashboard's own top inset (title and Lock
+        // button) was drawn underneath the banners, so an open incident or the first-unlock
+        // dictation notice left the Lock button unreachable (#3168).
+        VStack(spacing: 0) {
+            // Open incidents in any member hub — above every tab, never dismissable (rule V).
+            IncidentBanner()
+            RejectedWritesBanner()
+            if showDictationNotice {
+                DictationPrivacyNoticeBanner {
+                    DictationNoticeStore().acknowledge()
+                    showDictationNotice = false
+                }
+            }
+            tabs
+                .accessibilityIdentifier("main-tab-view")
+        }
+        .sheet(isPresented: $incidentService.isIncidentViewPresented) {
+            IncidentsView()
+        }
+        .task(id: appState.hubContext.browsing) {
+            await fetchUnreadCount()
+        }
+    }
+
+    private var tabs: some View {
         TabView(selection: $selectedTab) {
             // Dashboard
             DashboardView()
@@ -95,20 +124,6 @@ struct MainTabView: View {
                 .tag(Tab.settings)
         }
         .tint(.brandPrimary)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                // Open incidents in any member hub — above every tab, never dismissable (rule V).
-                IncidentBanner()
-                RejectedWritesBanner()
-            }
-        }
-        .sheet(isPresented: $incidentService.isIncidentViewPresented) {
-            IncidentsView()
-        }
-        .accessibilityIdentifier("main-tab-view")
-        .task(id: appState.hubContext.browsing) {
-            await fetchUnreadCount()
-        }
     }
 
     // MARK: - Unread Count

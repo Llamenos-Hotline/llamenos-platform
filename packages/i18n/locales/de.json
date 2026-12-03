@@ -4627,6 +4627,11 @@
     "updateRequiredTitle": "Update Required",
     "versionChange": "{{current}} → {{new}}"
   },
+  "textInputPrivacy": {
+    "title": "Was Sie tippen, kann dieses Gerät verlassen",
+    "message": "Die Diktierfunktion des Systems kann Ihre Stimme an Apple senden, und manche Tastaturen von Drittanbietern senden Ihre Eingaben in die Cloud. Llamenos blockiert Tastaturen von Drittanbietern auf dem iPhone, kann die Diktierfunktion aber nicht ausschalten. Verwenden Sie für Notizen und Nachrichten nicht die Mikrofontaste der Tastatur. Um die Diktierfunktion auszuschalten, öffnen Sie Einstellungen, Allgemein, Tastatur und deaktivieren Sie „Diktierfunktion aktivieren“. Ihre Administration kann dies auf verwalteten Geräten erzwingen.",
+    "dismiss": "Verstanden"
+  },
   "useBiometric": "Use Biometric",
   "userProfile": {
     "activity": "Aktivität",

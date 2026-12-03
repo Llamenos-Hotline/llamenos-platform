@@ -4220,6 +4220,11 @@
     "updateRequiredTitle": "Update Required",
     "versionChange": "{{current}} → {{new}}"
   },
+  "textInputPrivacy": {
+    "title": "Ña tee ní kuvi kee nu̱ú dispositivo yóꞌo",
+    "message": "Dictado sistema kuvi chindaa tachi miíún nuu Apple, ta sava teclado inka compañía chindaa ña tee ní nuu nube. Llamenos jasi teclado inka compañía nuu iPhone, soo ña kúvi sandaa dictado. Ña kuachi botón micrófono teclado ña tee nota xi mensaje. Ña sandaa dictado, kuna Ajustes, General, Teclado ta sandaa Activar Dictado. Administrador miíún kuvi chaa ña yóꞌo nuu dispositivo ña nánuku.",
+    "dismiss": "Ni kuni yuꞌu"
+  },
   "login": {
     "subtitle": "Línea de ayuda segura nu̱ú crisis",
     "or": "xi",

@@ -4531,6 +4531,11 @@
     "updateRequiredTitle": "Update Required",
     "versionChange": "{{current}} → {{new}}"
   },
+  "textInputPrivacy": {
+    "title": "የሚተይቡት ከዚህ መሣሪያ ሊወጣ ይችላል",
+    "message": "የሥርዓቱ የድምፅ ጽሑፍ ማስገቢያ (Dictation) ድምፅዎን ወደ Apple ሊልክ ይችላል፤ አንዳንድ የሶስተኛ ወገን ኪቦርዶች ደግሞ የሚተይቡትን ወደ ደመና (cloud) ይልካሉ። Llamenos በiPhone ላይ የሶስተኛ ወገን ኪቦርዶችን ያግዳል፣ ነገር ግን Dictationን ማጥፋት አይችልም። ለማስታወሻዎች ወይም ለመልዕክቶች በኪቦርዱ ላይ ያለውን የማይክሮፎን ቁልፍ አይጠቀሙ። Dictationን ለማጥፋት Settings፣ General፣ Keyboard ይክፈቱ እና Enable Dictationን ያጥፉ። አስተዳዳሪዎ ይህንን በሚተዳደሩ መሣሪያዎች ላይ ማስገደድ ይችላል።",
+    "dismiss": "ገባኝ"
+  },
   "bridgeUrlLabel": "የድልድይ URL",
   "activeCalls": "ንቁ ጥሪዎች",
   "gettingStarted": {

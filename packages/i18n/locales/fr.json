@@ -4627,6 +4627,11 @@
     "updateRequiredTitle": "Update Required",
     "versionChange": "{{current}} → {{new}}"
   },
+  "textInputPrivacy": {
+    "title": "Ce que vous tapez peut quitter cet appareil",
+    "message": "La dictée du système peut envoyer votre voix à Apple, et certains claviers tiers envoient ce que vous tapez vers le cloud. Llamenos bloque les claviers tiers sur iPhone, mais ne peut pas désactiver la dictée. N'utilisez pas la touche micro du clavier pour les notes ou les messages. Pour désactiver la dictée, ouvrez Réglages, Général, Clavier, puis désactivez Activer la dictée. Votre administrateur peut imposer ce réglage sur les appareils gérés.",
+    "dismiss": "Compris"
+  },
   "useBiometric": "Use Biometric",
   "userProfile": {
     "activity": "Activité",

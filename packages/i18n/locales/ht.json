@@ -4627,6 +4627,11 @@
     "updateRequiredTitle": "Update Required",
     "versionChange": "{{current}} → {{new}}"
   },
+  "textInputPrivacy": {
+    "title": "Sa w tape ka soti sou aparèy sa a",
+    "message": "Diktasyon sistèm nan ka voye vwa w bay Apple, epi kèk klavye lòt konpayi voye sa w tape nan nwaj la (cloud). Llamenos bloke klavye lòt konpayi sou iPhone, men li pa ka fèmen diktasyon. Pa itilize bouton mikwofòn ki sou klavye a pou nòt oswa mesaj. Pou fèmen diktasyon, louvri Settings, General, Keyboard, epi dezaktive Enable Dictation. Administratè w la ka fòse paramèt sa a sou aparèy li jere yo.",
+    "dismiss": "Mwen konprann"
+  },
   "useBiometric": "Use Biometric",
   "userProfile": {
     "activity": "Aktivite",
