@@ -14,7 +14,7 @@
 //   - no Mac job installs Rust through the shared path any more.
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -22,6 +22,19 @@ import { parse as parseYaml } from 'yaml'
 
 const ROOT = resolve(import.meta.dir, '../..')
 const SCRIPT = join(ROOT, 'scripts/ci/mac-rust-toolchain.sh')
+
+/** The pins committed beside the script, parsed independently of the script's own awk. */
+function realPins() {
+  let version = ''
+  const digests: Record<string, string> = {}
+  for (const line of readFileSync(join(ROOT, 'scripts/ci/mac-rustup-init.pins'), 'utf8').split('\n')) {
+    const [key, value] = line.trim().split(/\s+/)
+    if (!key || key.startsWith('#') || !value) continue
+    if (key === 'version') version = value
+    else digests[key] = value
+  }
+  return { version, digests }
+}
 
 function sandbox() {
   const dir = mkdtempSync(join(tmpdir(), 'mac-rust-'))
@@ -107,17 +120,28 @@ describe('setup when rustup is absent (#3314)', () => {
   const NAME = 'mac-mini-ios-2'
   const TRIPLE = 'test-apple-darwin' // the host triple is an override: these tests run on Linux too
 
-  /** A directory standing in for static.rust-lang.org/rustup/dist, served over file://. */
-  function fakeDist(initBody: string, opts: { digest?: string } = {}) {
+  const VERSION = '9.9.9'
+
+  /**
+   * A directory standing in for static.rust-lang.org/rustup/archive, served over
+   * file://, and the pins file the script is told to trust. `served` is what the
+   * "CDN" hands out; `pinned` is what the committed pin says it must hash to
+   * (default: the served bytes, i.e. an honest CDN). The .sha256 beside the binary
+   * always matches whatever is SERVED: it is the thing the script must not trust.
+   */
+  function fakeDist(initBody: string, opts: { pinned?: string; pinsText?: string; version?: string; triple?: string } = {}) {
+    const triple = opts.triple ?? TRIPLE
     const sb = sandbox()
-    const triple = TRIPLE
-    const dist = join(sb.dir, 'dist')
-    mkdirSync(join(dist, triple), { recursive: true })
+    const version = opts.version ?? VERSION
+    const dist = join(sb.dir, 'archive')
+    mkdirSync(join(dist, version, triple), { recursive: true })
     const init = `#!/bin/sh\n${initBody}\n`
-    writeFileSync(join(dist, triple, 'rustup-init'), init)
-    const digest = opts.digest ?? createHash('sha256').update(init).digest('hex')
-    writeFileSync(join(dist, triple, 'rustup-init.sha256'), `${digest} *rustup-init\n`)
-    return { sb, base: `file://${dist}` }
+    writeFileSync(join(dist, version, triple, 'rustup-init'), init)
+    const served = createHash('sha256').update(init).digest('hex')
+    writeFileSync(join(dist, version, triple, 'rustup-init.sha256'), `${served} *./rustup-init\n`)
+    const pins = join(sb.dir, 'pins')
+    writeFileSync(pins, opts.pinsText ?? `version ${VERSION}\n${triple} ${opts.pinned ?? served}\n`)
+    return { sb, base: `file://${dist}`, pins, served }
   }
 
   /** What `rustup-init -y` does on a real host: copy itself in, then symlink the proxies. */
@@ -127,18 +151,26 @@ printf '#!/bin/sh\\necho "rustup 9.9.9 (fake init)"\\n' > "$CARGO_HOME/bin/rustu
 chmod +x "$CARGO_HOME/bin/rustup"
 ln -sf rustup "$CARGO_HOME/bin/cargo"`
 
-  function setup(sb: ReturnType<typeof sandbox>, base: string) {
-    return run(['setup'], { RUNNER_NAME: NAME, MAC_RUST_ROOT: sb.root, MAC_RUST_DIST_BASE: base, MAC_RUST_HOST_TRIPLE: TRIPLE, MAC_RUST_CURL_RETRIES: "0", TMPDIR: sb.dir })
+  function setup(sb: ReturnType<typeof sandbox>, base: string, pins?: string, triple = TRIPLE) {
+    return run(['setup'], {
+      RUNNER_NAME: NAME,
+      MAC_RUST_ROOT: sb.root,
+      MAC_RUST_DIST_BASE: base,
+      MAC_RUST_HOST_TRIPLE: triple,
+      MAC_RUST_CURL_RETRIES: '0',
+      TMPDIR: sb.dir,
+      ...(pins ? { MAC_RUST_PINS_FILE: pins } : {}),
+    })
   }
 
   test('a runner whose proxies dangle gets rustup back, and says what it found', () => {
-    const { sb, base } = fakeDist(INSTALLS_RUSTUP)
+    const { sb, base, pins } = fakeDist(INSTALLS_RUSTUP)
     // exactly the host state of #3314: proxies present, rustup itself gone
     const bin = join(sb.root, NAME, 'cargo', 'bin')
     mkdirSync(bin, { recursive: true })
     symlinkSync('rustup', join(bin, 'cargo'))
     symlinkSync('rustup', join(bin, 'rustc'))
-    const r = setup(sb, base)
+    const r = setup(sb, base, pins)
     expect(r.status, r.stderr).toBe(0)
     expect(r.stdout).toContain('rustup is absent from')
     expect(r.stdout).toContain('of which 2 symlinks')
@@ -146,8 +178,8 @@ ln -sf rustup "$CARGO_HOME/bin/cargo"`
   })
 
   test('FAILS naming curl and its exit status when the download fails, never "finished"', () => {
-    const { sb } = fakeDist(INSTALLS_RUSTUP)
-    const r = setup(sb, `file://${sb.dir}/no-such-dist`)
+    const { sb, pins } = fakeDist(INSTALLS_RUSTUP)
+    const r = setup(sb, `file://${sb.dir}/no-such-dist`, pins)
     expect(r.status).toBe(1)
     expect(r.stderr).toMatch(/curl exited [1-9]\d* fetching file:\/\/.*no-such-dist/)
     expect(r.stderr).toContain('rustup-init was not run')
@@ -155,22 +187,72 @@ ln -sf rustup "$CARGO_HOME/bin/cargo"`
     expect(r.stderr).toContain('rustup on PATH:')
   })
 
-  test('FAILS before running anything whose digest does not match the published one', () => {
+  test('downloads from the versioned archive path of the pinned version', () => {
+    const { sb, base, pins } = fakeDist(INSTALLS_RUSTUP)
+    const r = setup(sb, base, pins)
+    expect(r.status, r.stderr).toBe(0)
+    // a pin bump is the only way another version is ever asked for
+    const bumped = fakeDist(INSTALLS_RUSTUP, { version: '9.9.8' })
+    writeFileSync(bumped.pins, readFileSync(bumped.pins, 'utf8').replace('version 9.9.8', 'version 9.9.9'))
+    const miss = setup(bumped.sb, bumped.base, bumped.pins)
+    expect(miss.status).toBe(1)
+    expect(miss.stderr).toContain(`/${VERSION}/${TRIPLE}/rustup-init`)
+  })
+
+  // The case #3316 exists for. The old check compared the binary with a .sha256
+  // fetched from the same place, so a substituted binary arrived with a digest that
+  // matched it. The committed pin is the only thing allowed to say what to run.
+  test('FAILS before running a binary that differs from the committed digest, even with a matching .sha256 beside it', () => {
     const marker = join(sandbox().dir, 'ran')
-    const { sb, base } = fakeDist(`touch '${marker}'\n${INSTALLS_RUSTUP}`, { digest: 'deadbeef' })
-    const r = setup(sb, base)
+    const { sb, base, pins, served } = fakeDist(`touch '${marker}'\n${INSTALLS_RUSTUP}`, { pinned: 'a'.repeat(64) })
+    // the "CDN" really does serve a digest that matches the bytes it serves
+    expect(readFileSync(join(base.slice('file://'.length), VERSION, TRIPLE, 'rustup-init.sha256'), 'utf8')).toContain(served)
+    const r = setup(sb, base, pins)
     expect(r.status).toBe(1)
-    expect(r.stderr).toContain("the published digest is 'deadbeef'")
+    expect(r.stderr).toContain(`has sha256 '${served}', the committed pin is '${'a'.repeat(64)}'`)
+    expect(r.stderr).toContain('rustup-init was not run')
     expect(existsSync(marker)).toBe(false)
     expect(existsSync(join(sb.root, NAME, 'cargo', 'bin', 'rustup'))).toBe(false)
   })
 
+  test('never reads a .sha256 served beside the binary: a wrong one does not fail a binary the pin vouches for', () => {
+    const { sb, base, pins } = fakeDist(INSTALLS_RUSTUP)
+    writeFileSync(join(base.slice('file://'.length), VERSION, TRIPLE, 'rustup-init.sha256'), `${'b'.repeat(64)} *./rustup-init\n`)
+    const r = setup(sb, base, pins)
+    expect(r.status, r.stderr).toBe(0)
+  })
+
+  test('with no pins override it judges against the COMMITTED pins, which no fixture binary can match', () => {
+    const marker = join(sandbox().dir, 'ran')
+    const triple = 'aarch64-apple-darwin'
+    const { sb, base } = fakeDist(`touch '${marker}'\n${INSTALLS_RUSTUP}`, { version: realPins().version, triple })
+    // the archive is served under the real pinned version; the bytes are not rustup-init
+    const r = setup(sb, base, undefined, triple)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('the committed pin is')
+    expect(existsSync(marker)).toBe(false)
+  })
+
+  test('does not fall back to the moving dist path when the pinned download is missing', () => {
+    const marker = join(sandbox().dir, 'ran')
+    const { sb, base, pins } = fakeDist(`touch '${marker}'\n${INSTALLS_RUSTUP}`)
+    // the same honest bytes ARE served at the old unversioned location
+    const dist = base.slice('file://'.length)
+    mkdirSync(join(dist, TRIPLE), { recursive: true })
+    writeFileSync(join(dist, TRIPLE, 'rustup-init'), readFileSync(join(dist, VERSION, TRIPLE, 'rustup-init')))
+    rmSync(join(dist, VERSION), { recursive: true })
+    const r = setup(sb, base, pins)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toMatch(/curl exited [1-9]\d* fetching/)
+    expect(existsSync(marker)).toBe(false)
+  })
+
   test('FAILS with the observations when rustup-init exits 0 but leaves no rustup', () => {
-    const { sb, base } = fakeDist('exit 0')
+    const { sb, base, pins } = fakeDist('exit 0')
     const bin = join(sb.root, NAME, 'cargo', 'bin')
     mkdirSync(bin, { recursive: true })
     symlinkSync('rustup', join(bin, 'cargo'))
-    const r = setup(sb, base)
+    const r = setup(sb, base, pins)
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('looked for:      ' + join(bin, 'rustup'))
     expect(r.stderr).toContain('rustup-init rc:  0')
@@ -182,9 +264,54 @@ ln -sf rustup "$CARGO_HOME/bin/cargo"`
 
   test('refuses a download base that is not https:// or file://', () => {
     const sb = sandbox()
-    const r = setup(sb, 'http://static.rust-lang.org/rustup/dist')
+    const r = setup(sb, 'http://static.rust-lang.org/rustup/archive')
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('neither https:// nor file://')
+  })
+
+  test('the pins override is refused against an https base: only tests, over file://, may name their own pins', () => {
+    const { sb, pins } = fakeDist(INSTALLS_RUSTUP)
+    const r = setup(sb, 'https://static.rust-lang.org/rustup/archive', pins)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('only honoured together with a file:// MAC_RUST_DIST_BASE')
+    // and with no base at all (the default is https)
+    const noBase = run(['setup'], { RUNNER_NAME: NAME, MAC_RUST_ROOT: sb.root, MAC_RUST_HOST_TRIPLE: TRIPLE, MAC_RUST_PINS_FILE: pins, TMPDIR: sb.dir })
+    expect(noBase.status).toBe(1)
+    expect(noBase.stderr).toContain('only honoured together with a file:// MAC_RUST_DIST_BASE')
+  })
+
+  test.each([
+    ['no version', `${TRIPLE} ${'a'.repeat(64)}\n`, 'names no rustup version'],
+    ['a version that is not x.y.z', `version ../../evil\n${TRIPLE} ${'a'.repeat(64)}\n`, 'is not x.y.z'],
+    ['no digest for the host triple', 'version 9.9.9\nother-triple ' + 'a'.repeat(64) + '\n', `pins no sha256 for '${TRIPLE}'`],
+    ['a digest that is not 64 hex digits', `version 9.9.9\n${TRIPLE} deadbeef\n`, 'not 64 lowercase hex digits'],
+  ])('FAILS before downloading anything when the pins file has %s', (_why, pinsText, message) => {
+    const { sb, base, pins } = fakeDist(INSTALLS_RUSTUP, { pinsText })
+    const r = setup(sb, base, pins)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain(message)
+    expect(r.stderr).not.toContain('curl exited')
+  })
+})
+
+describe('the committed pins (#3316)', () => {
+  test('name one x.y.z version and a sha256 for each Mac host triple', () => {
+    const { version, digests } = realPins()
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(Object.keys(digests).sort()).toEqual(['aarch64-apple-darwin', 'x86_64-apple-darwin'])
+    for (const d of Object.values(digests)) expect(d).toMatch(/^[0-9a-f]{64}$/)
+    // two triples, two binaries: one digest standing for both would pin nothing
+    expect(new Set(Object.values(digests)).size).toBe(2)
+  })
+
+  test('the script fetches from the archive and no longer asks for a .sha256 or the dist path', () => {
+    const code = readFileSync(SCRIPT, 'utf8')
+      .split('\n')
+      .filter((l) => !/^\s*#/.test(l))
+      .join('\n')
+    expect(code).toContain('https://static.rust-lang.org/rustup/archive')
+    expect(code).not.toContain('rustup/dist')
+    expect(code).not.toContain('.sha256')
   })
 })
 

@@ -1,0 +1,17 @@
+# The one rustup-init the Mac runners may bootstrap (#3316), read by
+# mac-rust-toolchain.sh. The binary is fetched from the VERSIONED archive path
+# (static.rust-lang.org/rustup/archive/<version>/<triple>/rustup-init) and must
+# hash to the value below; a fetched .sha256 is never consulted, because whoever
+# can serve the binary can serve its digest.
+#
+# Format: `version <x.y.z>`, then one `<host-triple> <sha256>` line per Mac triple.
+#
+# BUMPING is a reviewed change, and it is trust-on-first-use: rustup publishes no
+# per-binary digest through any channel but the same CDN. So the bump PR must
+# record, for each triple, the archive URL, the digest, and what it was compared
+# against: the archive's own .sha256 file, plus a second download over a
+# different network (the hosted runner and the Mac runner) giving the same bytes.
+# Never edit a digest to make a failing bootstrap pass.
+version 1.29.3
+aarch64-apple-darwin 63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f
+x86_64-apple-darwin bc107f1fb0228de7fa32413c89c1b305cea9cd256e94b01150cd054128145429

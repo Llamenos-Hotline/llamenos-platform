@@ -42,7 +42,9 @@
 #
 # There is deliberately no retry around the toolchain install: a retry that only
 # succeeds because it ran alone would hide the race this exists to remove. The
-# rustup-init DOWNLOAD does retry (curl's own, on transport errors): a TLS reset
+# rustup-init is pinned (#3316): its version and per-triple sha256 are committed in
+# mac-rustup-init.pins, and the binary is fetched from that version's archive path.
+# The rustup-init DOWNLOAD does retry (curl's own, on transport errors): a TLS reset
 # from the CDN is not a race, and without it one dropped connection fails a gate.
 set -euo pipefail
 
@@ -97,41 +99,70 @@ host_triple() {
   esac
 }
 
-# Download rustup-init to a file, check it against the published digest, run it.
+# The committed pin for one host triple: prints "<version> <sha256>". The pins
+# file lives beside this script and is the only source of either value.
+pinned() {
+  local triple="$1" pins version digest
+  pins="$(dirname "${BASH_SOURCE[0]}")/mac-rustup-init.pins"
+  if [ -n "${MAC_RUST_PINS_FILE:-}" ]; then
+    # Tests only, like the file:// base below: against a real https download the
+    # committed pins are the only authority, so an override there is refused
+    # rather than silently honoured.
+    case "${MAC_RUST_DIST_BASE:-}" in
+      file://*) pins="$MAC_RUST_PINS_FILE" ;;
+      *) fail "MAC_RUST_PINS_FILE is only honoured together with a file:// MAC_RUST_DIST_BASE" ;;
+    esac
+  fi
+  [ -r "$pins" ] || fail "pins file '$pins' is missing or unreadable"
+  version="$(awk '$1 == "version" { print $2; exit }' "$pins")"
+  digest="$(awk -v t="$triple" '$1 == t { print $2; exit }' "$pins")"
+  [ -n "$version" ] || fail "$pins names no rustup version"
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "$pins: version '$version' is not x.y.z"
+  [ -n "$digest" ] || fail "$pins pins no sha256 for '$triple'"
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || fail "$pins: the sha256 for '$triple' is not 64 lowercase hex digits"
+  printf '%s %s' "$version" "$digest"
+}
+
+# Download rustup-init to a file, check it against the COMMITTED digest, run it.
 # Not `curl | sh`: with a pipe the shell on the right reads an empty script and
 # exits 0 when curl fails, so a TLS reset looked like a bootstrap that "finished"
 # and wrote nothing (#3314, 13:07Z: curl exit 35, reported as "finished but ... not
 # there"). Every failure here names the command and its exit status.
+#
+# The binary comes from the versioned archive path and is compared with a digest
+# committed in this repository (#3316). A digest fetched from the same origin as
+# the binary would only prove the download was not truncated: whoever can serve
+# one can serve the other. There is no fallback to the moving `dist` path, and the
+# pinned download failing is a failure.
 bootstrap_rustup() {
-  local cargo_home="$1" base proto triple scratch init_rc="" f
-  base="${MAC_RUST_DIST_BASE:-https://static.rust-lang.org/rustup/dist}"
+  local cargo_home="$1" base proto triple scratch init_rc="" pin version want got
+  base="${MAC_RUST_DIST_BASE:-https://static.rust-lang.org/rustup/archive}"
   case "$base" in
     https://*) proto='=https' ;;
     file://*) proto='=file' ;; # tests only: a local directory standing in for the CDN
     *) fail "MAC_RUST_DIST_BASE '$base' is neither https:// nor file://" ;;
   esac
   triple="${MAC_RUST_HOST_TRIPLE:-$(host_triple)}" # the override is for tests, which run on Linux
+  pin="$(pinned "$triple")"
+  version="${pin% *}"
+  want="${pin#* }"
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/rustup-init.XXXXXX")"
   # shellcheck disable=SC2064
   trap "rm -rf '$scratch'" RETURN
 
-  local curl_rc=0
-  for f in rustup-init rustup-init.sha256; do
-    curl --proto "$proto" --tlsv1.2 --fail --silent --show-error --location \
-      --retry "${MAC_RUST_CURL_RETRIES:-5}" --retry-delay 3 --retry-all-errors \
-      --output "$scratch/$f" "$base/$triple/$f" || curl_rc=$?
-    if [ "$curl_rc" -ne 0 ]; then
-      observe "$cargo_home" ""
-      fail "curl exited $curl_rc fetching $base/$triple/$f (after its own retries); rustup-init was not run"
-    fi
-  done
-
-  local want got
-  want="$(awk '{print $1; exit}' "$scratch/rustup-init.sha256")"
-  got="$(shasum -a 256 "$scratch/rustup-init" | awk '{print $1}')"
-  if [ -z "$want" ] || [ "$want" != "$got" ]; then
+  local url="$base/$version/$triple/rustup-init" curl_rc=0
+  curl --proto "$proto" --tlsv1.2 --fail --silent --show-error --location \
+    --retry "${MAC_RUST_CURL_RETRIES:-5}" --retry-delay 3 --retry-all-errors \
+    --output "$scratch/rustup-init" "$url" || curl_rc=$?
+  if [ "$curl_rc" -ne 0 ]; then
     observe "$cargo_home" ""
-    fail "rustup-init sha256 is '$got', the published digest is '${want:-empty}'; rustup-init was not run"
+    fail "curl exited $curl_rc fetching $url (after its own retries); rustup-init was not run"
+  fi
+
+  got="$(shasum -a 256 "$scratch/rustup-init" | awk '{print $1}')"
+  if [ "$want" != "$got" ]; then
+    observe "$cargo_home" ""
+    fail "rustup-init $version for $triple has sha256 '$got', the committed pin is '$want'; rustup-init was not run"
   fi
 
   chmod +x "$scratch/rustup-init"
