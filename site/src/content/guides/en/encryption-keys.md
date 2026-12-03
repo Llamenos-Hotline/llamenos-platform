@@ -75,7 +75,7 @@ All cryptographic operations use unique context labels — 57 of them — that p
 
 ## What happens if you lose access
 
-If you forget your PIN or lose your device, see the [Account Recovery](/guides/en/account-recovery) guide. The short version: an admin can help you re-enroll on a new device.
+If you forget your PIN or lose your device, see the [Account Recovery](/docs/guides/account-recovery) guide. The short version: an admin can help you re-enroll on a new device.
 
 ## For admins
 

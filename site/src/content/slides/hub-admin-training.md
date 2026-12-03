@@ -174,7 +174,7 @@ TELNYX_PHONE_NUMBER=+15551234567
 # For self-hosted Asterisk (maximum privacy — no external CDRs at all):
 PBX_TYPE=asterisk
 ARI_URL=http://asterisk:8088
-ARI_USER=llamenos
+ARI_USERNAME=llamenos
 ARI_PASSWORD=CHANGEME
 ```
 
@@ -378,7 +378,7 @@ Admin dashboard → Shifts → Ring Groups
   Reuse across multiple shifts.
 ```
 
-**Important**: All times are in the hub's configured timezone (set in `.env` as `HUB_TIMEZONE`). Set this correctly before creating shifts.
+**Important**: All times are in the hub's configured timezone (the hub's Timezone setting, default UTC). Set this correctly before creating shifts.
 
 <!-- notes: Timezone is the most common configuration mistake. If you're in Atlanta (ET) and you set HUB_TIMEZONE=UTC, your 9am shift starts at 1am Eastern. Double-check this before your first live call. If your volunteers are in multiple timezones, use the timezone where your primary callers are, or where your operations are based. -->
 

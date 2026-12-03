@@ -21,7 +21,7 @@ This design protects caller privacy — even the hotline server never hears the 
 
 **On Desktop:** Transcription uses a WebAssembly (WASM) version of Whisper running in a background Web Worker. Processing happens in your browser, isolated from the webview. Audio data is discarded after the transcript is generated.
 
-**On iOS and Android:** Transcription is available when enabled by your admin. The model runs on-device using the same WASM pipeline. Older or lower-powered devices may experience slower processing.
+**On iOS and Android:** Transcription is available when enabled by your admin. Speech recognition uses the operating system's on-device recognizer. If your device or language has no on-device model, transcription is unavailable and the app says so; audio is never sent to a cloud service.
 
 ## For admins: enabling transcription
 
