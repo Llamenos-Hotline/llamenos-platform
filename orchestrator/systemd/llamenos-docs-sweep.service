@@ -11,7 +11,9 @@ Type=oneshot
 # (see orchestrator/bin/llamenos-docs-sweep). The run never pushes; its branch
 # and report wait under ~/.llamenos-fleet/docs-sweep/ for the operator.
 Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-EnvironmentFile=-%h/.llamenos-fleet/env
+# Deliberately NO EnvironmentFile: the fleet env file carries forge tokens, and
+# nothing of it may reach a session that reads untrusted repo content. Tunables
+# (DOCS_SWEEP_MODEL, DOCS_SWEEP_MAX_USD) go in a drop-in as Environment= lines.
 ExecStart=%h/.local/bin/llamenos-docs-sweep
 # A sweep fans out researcher subagents across the whole doc set; give it room,
 # but not unbounded — a wedged session must not hold the lock into next week.

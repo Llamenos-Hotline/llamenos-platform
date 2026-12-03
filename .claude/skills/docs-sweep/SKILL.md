@@ -8,8 +8,9 @@ description: Use when running the weekly documentation sweep (the llamenos-docs-
 A weekly pass over every user-facing doc in the repo. A script does the
 repeatable checks; researcher subagents judge the candidates and the code;
 the lead triages, fixes what is mechanical, and writes a report. **Nothing
-leaves this machine**: the operator reviews the branch and the report, and
-publishes.
+leaves this machine**: the operator reviews the branch and the report.
+Publishing (push, PR, filing drafted issues) is a separate, operator-approved
+step outside the sweep session; the session never does it.
 
 ## Boundaries (every run, scheduled or by hand)
 
@@ -21,18 +22,35 @@ publishes.
 | Delete a documented name because the tree no longer has it, without finding where it went | See **An absent reference is a question** |
 | Put internal or operator detail in text that could become public | See **Public text** |
 
+**Every shell action goes through one command**,
+`bash scripts/docs-sweep/sweep-tool.sh <subcommand>`; the headless run grants
+no other shell, and lets the session write Markdown files only:
+
+| Need | Subcommand |
+|---|---|
+| Inventory + per-area slices into `OUT` | `inventory` |
+| Re-run after the fixes (`OUT/inventory-after.json`) | `inventory-after` |
+| Site build check | `site-build` |
+| Working tree | `status`, `diff [--stat] [PATH]` |
+| History | `log [N] [PATH]`, `log-s TEXT [PATH]` (git log -S), `show SHA [PATH]` |
+| Commit every changed `.md` file | `commit OUT/commit-<area>.md` (message file in `OUT`) |
+
+Read, Grep and Glob are for reading. Anything a subcommand refuses is out of
+the sweep's reach on purpose: note it in the report, do not route around it.
+
 The report is the place for everything that is not a verified mechanical fix.
 An item that does not fit a commit goes to a later sweep or an issue draft: it
 is never dropped.
 
 ## Inputs
 
-- **Output directory** `OUT`: given by the caller (the timer passes one).
-  Default: `.docs-sweep/` in the worktree root. Add it to
-  `$(git rev-parse --git-path info/exclude)` before writing, never commit it.
-- **State file**: default `~/.llamenos-fleet/docs-sweep/state.json`. A trial
-  or ad-hoc run passes `--state "$OUT/state.json"` so it does not move the
-  weekly rotation.
+- **Output directory** `OUT`: the `DOCS_SWEEP_OUT` environment variable,
+  set by the caller (the launcher, or the operator by hand). When it lies
+  inside the worktree it must be listed in `$(git rev-parse --git-path
+  info/exclude)`; never commit it.
+- **State file**: `DOCS_SWEEP_STATE` (default
+  `~/.llamenos-fleet/docs-sweep/state.json`). A trial or ad-hoc run points it
+  inside `OUT` so it does not move the weekly rotation.
 - **Scope cap** (trial runs): the caller may name one deep-dive area and
   the since-last-sweep slice only. Respect it.
 
@@ -41,10 +59,11 @@ is never dropped.
 ### 1. Inventory
 
 ```bash
-bun scripts/docs-sweep/inventory.ts --out "$OUT/inventory.json" --state "$STATE"
+bash scripts/docs-sweep/sweep-tool.sh inventory
 ```
 
-Note the start time and the one-line summary. The JSON has, per area
+Note the start time and the one-line summary. It writes
+`OUT/inventory.json` and one `OUT/slice-<area>.json` per area. The JSON has, per area
 (`areas.<id>`): `docs`, `changedDocs`, `staleRefs`, `brokenLinks`, `drift`;
 plus top-level `drift` (code changed since `base` with no mapped doc change),
 `locales` (missing/stale translations), `unmapped` (tracked Markdown no area
@@ -52,9 +71,9 @@ claims) and `deepDive` (this week's rotation area). Areas and the code→docs
 map live in `scripts/docs-sweep/config.ts`. Every inventory item is a
 *candidate*: the env, config and route checks are name lookups.
 
-If `unmapped` is non-empty, the fix for each file is a line in
-`config.ts` (an area's `include`, or `exclude` if it is a historical record):
-make it, as part of the `store-components-agents` commit.
+If `unmapped` is non-empty, each file needs a line in `config.ts` (an area's
+`include`, or `exclude` for a historical record). The session cannot edit
+scripts: put the exact line under **Inventory tuning** in the report.
 
 ### 2. Slices
 
@@ -73,9 +92,9 @@ An area with an empty slice that is not the deep dive gets no researcher.
 ### 3. Researchers
 
 Dispatch them in parallel (one message, several Agent calls), model from
-`areas.<id>.researcherModel` (`protocol-api` and `security` are Opus-tier,
-the rest Sonnet-tier). Write each area's slice to `$OUT/slice-<id>.json` and
-give the researcher this prompt, filled in:
+the slice's `researcherModel` (`protocol-api` and `security` are Opus-tier,
+the rest Sonnet-tier). Give each researcher its `OUT/slice-<id>.json` and
+this prompt, filled in:
 
 ```
 You are reviewing the <title> docs of this repo against its code, read-only.
@@ -86,8 +105,9 @@ entries with the changed code files and commit subjects). <"Deep dive: read
 every doc in `docs` against the code it describes." | "Review only the slice.">
 
 For each candidate: confirm or reject it with evidence. For a name the tree
-lacks, find where it went (`git log -S'<name>' --oneline -- .`, then the
-commit) before calling it stale. For each drift entry: read the changed code
+lacks, find where it went (`bash scripts/docs-sweep/sweep-tool.sh log-s
+'<name>'`, then `show <sha>`) before calling it stale. That tool is your only
+shell command; use Read, Grep and Glob for everything else. For each drift entry: read the changed code
 and say whether a user, operator or developer would now be misled by the
 mapped docs. Also note missing guides, confusing structure, duplication, and
 feature or UX ideas that a doc gap reveals.
@@ -105,7 +125,7 @@ category = mechanical (a fix you can state exactly, verifiable from the tree)
 ### 4. Triage
 
 Read every item. Re-verify each `mechanical` item yourself (open the code
-line, run the `git log -S`, resolve the link) before accepting it; a
+line, run `sweep-tool.sh log-s`, resolve the link) before accepting it; a
 researcher's confidence is not evidence. Then sort:
 
 - **(a) Mechanical and verified** → fix now (step 5).
@@ -118,7 +138,7 @@ researcher's confidence is not evidence. Then sort:
 
 #### An absent reference is a question
 
-`git log -S'<name>' --oneline -- .` on the name:
+`sweep-tool.sh log-s '<name>'` on the name:
 
 | Result | Then |
 |---|---|
@@ -128,12 +148,14 @@ researcher's confidence is not evidence. Then sort:
 
 ### 5. Fix category (a)
 
-- English source only. One commit per area, `docs(<area>): <what>` with a
-  body listing each fix and its evidence (commit sha or code path). Commit
-  bodies follow **Public text**.
-- After the commits, rerun the inventory to a second file and confirm the
-  fixed candidates are gone and nothing new appeared. Where a fix touches
-  the site, `cd site && bunx astro build` must still pass.
+- English source only. One commit per area: write the message to
+  `OUT/commit-<area>.md` (`docs(<area>): <what>`, then a body listing each
+  fix and its evidence, commit sha or code path, following **Public text**),
+  then `sweep-tool.sh commit OUT/commit-<area>.md`. It commits every changed
+  Markdown file, so finish one area before editing the next.
+- After the commits, `sweep-tool.sh inventory-after` and confirm the fixed
+  candidates are gone and nothing new appeared. Where a fix touches the
+  site, `sweep-tool.sh site-build` must still pass.
 - English site pages you changed are now newer than their translations:
   list them under **Translation sync**. The translations are refreshed by the
   project's translation process (site content) or `i18n-string-workflow` (UI
@@ -161,15 +183,10 @@ Sections, in this order:
 
 ### 7. Record
 
-Only after the report is written, and never on a trial or capped run unless
-the caller asks:
-
-```bash
-bun scripts/docs-sweep/inventory.ts record --deep-dive <deepDive> --commit <inventory head> --state "$STATE"
-```
-
-The commit is the inventory's `head` (origin/main as swept), not the
-branch's fix commits: next week diffs from what was swept.
+The session does not record the sweep. After it exits cleanly, the launcher
+runs `inventory.ts record` with the inventory's `deepDive` and `head`
+(origin/main as swept), so next week diffs from what was swept and the
+rotation moves on. A trial or ad-hoc run leaves the weekly state alone.
 
 ## Public text
 
@@ -186,7 +203,7 @@ report, without quoting it, that the doc needs an operator's look.
 
 - About to run `git push`, `gh`, or touch an issue or label → the run ends at the local branch and the report.
 - About to edit a file under a locale other than `en` "because it's the same one-line fix" → English only; Translation sync.
-- About to delete a documented env var, key or route "because nothing reads it" → run `git log -S` first.
+- About to delete a documented env var, key or route "because nothing reads it" → run `sweep-tool.sh log-s` first.
 - A fix you have not re-verified in the tree → it is not (a) yet.
 - An issue draft names a machine, a place, or a person → rewrite it generically.
 

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { SweepConfig } from './config'
 import {
+  areaSlices,
   buildInventory,
   buildRouteIndex,
   buildSiteIndex,
@@ -27,6 +28,7 @@ import {
   recordSweep,
   resolveSiteUrl,
   routeExists,
+  sliceHasWork,
   spawnGit,
   type SweepState,
 } from './inventory'
@@ -371,6 +373,18 @@ describe('buildInventory', () => {
     expect(inv.drift.map((d) => d.id)).toEqual(['routes'])
     expect(inv.unmapped).toEqual(['docs/api/routes.md'])
     expect(inv.summary.brokenLinks).toBe(1)
+  })
+
+  test('slices: the deep dive carries every doc, other areas only their candidates and changed docs', () => {
+    const inv = buildInventory({ root: fixture(files), git: fakeGit(), state: { version: 1, lastSweep: null, history: [] }, config: CFG })
+    const slices = areaSlices(inv)
+    const deploy = slices.find((s) => s.area === 'deploy')
+    const security = slices.find((s) => s.area === 'security')
+    expect(deploy?.deepDive).toBe(true)
+    expect(deploy?.docs).toEqual(['docs/deploy/guide.md'])
+    expect(deploy && sliceHasWork(deploy)).toBe(true)
+    expect(security && sliceHasWork(security)).toBe(false)
+    expect(slices.find((s) => s.area === 'site')?.locales).toEqual(inv.locales)
   })
 
   test('a recorded sweep that is an ancestor is the base, and rotation moves on', () => {

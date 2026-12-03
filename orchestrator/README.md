@@ -1323,9 +1323,15 @@ negative control (quiet repo, draining queue, healthy disk) must stay `ok`.
 worktree from `origin/main` (branch `docs/sweep-<date>` under
 `~/.llamenos-fleet/docs-sweep/worktrees/`) and runs one headless Claude Code
 session following `.claude/skills/docs-sweep/SKILL.md`, which starts from the
-deterministic `scripts/docs-sweep/inventory.ts`. The session's tool allowlist
-refuses `git push`, `git remote` and `gh`: fix commits and the report
-(`~/.llamenos-fleet/docs-sweep/runs/<date>/report.md`) wait for the operator.
+deterministic `scripts/docs-sweep/inventory.ts`. The session reads repo
+content that could carry injected instructions, so its grants are its whole
+boundary: one shell command (`scripts/docs-sweep/sweep-tool.sh`, fixed
+subcommands with validated arguments, git with hooks and credential helpers
+off), writes to Markdown only, no forge tokens or fleet env, and inside
+`bwrap` a HOME holding only the Claude login.
+`scripts/docs-sweep/launcher.test.ts` pins those grants. Fix commits and the
+report (`~/.llamenos-fleet/docs-sweep/runs/<date>/report.md`) wait for the
+operator; publishing is a separate, operator-approved step.
 Like the other units, a human installs them:
 
 ```bash

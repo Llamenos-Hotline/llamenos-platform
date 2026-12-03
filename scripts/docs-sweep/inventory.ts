@@ -15,7 +15,7 @@
  *   - code areas changed since the last sweep whose mapped docs did not change.
  *
  * Usage:
- *   bun scripts/docs-sweep/inventory.ts [--out FILE] [--state FILE] [--since-days N] [--deep-dive AREA]
+ *   bun scripts/docs-sweep/inventory.ts [--out FILE] [--slices DIR] [--state FILE] [--since-days N] [--deep-dive AREA]
  *   bun scripts/docs-sweep/inventory.ts record --deep-dive AREA [--commit SHA] [--state FILE]
  *
  * `record` is run by the skill once a sweep is finished: it stores the commit
@@ -709,6 +709,46 @@ export function buildInventory(opts: InventoryOptions): Inventory {
   }
 }
 
+/**
+ * One researcher's input per area: the since-last-sweep slice (candidates and
+ * drift, with changed docs as context), plus every doc for the deep-dive area.
+ */
+export interface AreaSliceFile {
+  area: string
+  title: string
+  researcherModel: 'sonnet' | 'opus'
+  deepDive: boolean
+  base: Inventory['base']
+  head: string
+  docs: string[]
+  changedDocs: string[]
+  staleRefs: StaleRef[]
+  brokenLinks: BrokenLink[]
+  drift: DriftCandidate[]
+  locales?: LocaleCollectionReport[]
+}
+
+export function areaSlices(inv: Inventory, localesArea = 'site'): AreaSliceFile[] {
+  return Object.entries(inv.areas).map(([area, s]) => ({
+    area,
+    title: s.title,
+    researcherModel: s.researcherModel,
+    deepDive: area === inv.deepDive,
+    base: inv.base,
+    head: inv.head,
+    docs: area === inv.deepDive ? s.docs : s.changedDocs,
+    changedDocs: s.changedDocs,
+    staleRefs: s.staleRefs,
+    brokenLinks: s.brokenLinks,
+    drift: inv.drift.filter((d) => s.drift.includes(d.id)),
+    ...(area === localesArea ? { locales: inv.locales } : {}),
+  }))
+}
+
+/** A slice has work for a researcher when it is the deep dive or carries any candidate. */
+export const sliceHasWork = (s: AreaSliceFile): boolean =>
+  s.deepDive || s.staleRefs.length + s.brokenLinks.length + s.drift.length > 0
+
 // ── CLI ─────────────────────────────────────────────────────────────────────
 
 function flag(args: string[], name: string): string | undefined {
@@ -749,6 +789,8 @@ if (import.meta.main) {
       deepDive: flag(args, '--deep-dive'),
     })
     const out = flag(args, '--out')
+    const slicesDir = flag(args, '--slices')
+    if (slicesDir) for (const slice of areaSlices(inventory)) writeJson(join(slicesDir, `slice-${slice.area}.json`), slice)
     if (out) {
       writeJson(out, inventory)
       const s = inventory.summary
