@@ -217,11 +217,23 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
         } catch (e: ComposeTimeoutException) {
             throw AssertionError(
                 "None of the expected tags was displayed within ${timeoutMillis}ms: " +
-                    tags.joinToString(", ") { "'$it'" },
+                    tags.joinToString(", ") { "'$it'" } +
+                    ". On screen instead: ${tagsOnScreen()}",
                 e,
             )
         }
     }
+
+    /** Every test tag in the semantics tree right now — what a failed wait was actually looking at. */
+    protected fun tagsOnScreen(): String = runCatching {
+        composeRule
+            .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.TestTag), useUnmergedTree = true)
+            .fetchSemanticsNodes()
+            .map { it.config[SemanticsProperties.TestTag] }
+            .distinct()
+            .joinToString(", ") { "'$it'" }
+            .ifEmpty { "(no tagged node)" }
+    }.getOrElse { "(semantics tree unavailable: ${it.message})" }
 
     /**
      * Predicate: true if at least one node carrying any of [tags] is displayed
