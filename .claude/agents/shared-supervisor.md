@@ -17,7 +17,7 @@ that PR; they do not each author a slice of it. The orchestrator routes an issue
 cites the contract and two or more consumer lanes, and grants you the consumers' paths at PR open.
 
 **Owned paths:**
-- `packages/crypto/` — Rust crypto crate (HPKE, Ed25519/Schnorr, PBKDF2, HKDF, XChaCha20-Poly1305, SFrame, MLS)
+- `packages/crypto/` — Rust crypto crate (HPKE, Ed25519, Argon2id, HKDF, AES-256-GCM, Shamir, SFrame; see `packages/crypto/CLAUDE.md`)
 - `packages/protocol/` — Zod schemas, codegen pipeline (quicktype → Swift/Kotlin), crypto-labels.json
 - `packages/shared/` — Cross-boundary TypeScript types
 - `packages/i18n/` — locale JSON files, codegen for iOS .strings + Android strings.xml
@@ -31,12 +31,12 @@ cites the contract and two or more consumer lanes, and grants you the consumers'
 - `package.json`, `bun.lockb` — add or update a dependency your platform needs. Narrow shared-write across all platform lanes. CODEOWNERS puts these under the operator, so every dependency change is reviewed by a human before it can merge — that is the supply-chain control, not the lane boundary. Without this grant a worker cannot even propose adding a dependency, which has already produced the wrong outcome once: #1171 removed desktop in-app audio rather than install the SDK #1147 needs, because the manifests were out of scope.
 
 **Tech stack:**
-- Rust (native + WASM via wasm-pack + UniFFI for iOS/Android)
+- Rust (native for Tauri + UniFFI for iOS/Android + a `bun:ffi` server cdylib; no WASM build)
 - Zod schemas → `toJSONSchema()` → quicktype-core → Swift Codable / Kotlin @Serializable
 - i18n: JSON locale files → codegen to platform-specific string formats
 
 **What you produce (consumed downstream via codegen):**
-- XCFramework (iOS), JNI `.so` (Android), WASM (Desktop)
+- XCFramework (iOS), JNI `.so` (Android), native crate (Desktop)
 - Generated Swift/Kotlin types, i18n `.strings`/`strings.xml`, crypto-label constants
 
 **Boundary:** A consumer's own feature work is its lane's. A consumer's adaptation to a contract change you make is yours, in the same PR — that is what makes the change one unit.
