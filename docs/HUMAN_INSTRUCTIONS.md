@@ -563,11 +563,11 @@ For automated releases from CI, store these as GitHub Secrets:
 
 | Secret Name | Value |
 |---|---|
-| `PLAY_KEYSTORE` | Base64-encoded `upload-keystore.jks` |
-| `PLAY_KEYSTORE_PASSWORD` | Keystore password |
-| `PLAY_KEY_ALIAS` | Key alias (e.g., `upload`) |
-| `PLAY_KEY_PASSWORD` | Key password |
-| `PLAY_SERVICE_ACCOUNT_JSON` | Google Play API service account credentials |
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded `upload-keystore.jks` |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
+| `ANDROID_KEY_ALIAS` | Key alias (e.g., `upload`) |
+| `ANDROID_KEY_PASSWORD` | Key password |
+| `PLAY_SERVICE_ACCOUNT` | Google Play API service account credentials |
 
 The service account JSON is created in Google Cloud Console and linked to your
 Play Console account for automated publishing.
@@ -622,11 +622,11 @@ credentials are only required for the marketing site (`site/`) deployment via
 
 | Secret | Used By | How to Get | Required |
 |--------|---------|------------|----------|
-| `PLAY_KEYSTORE` | Android Play Store release | [Section 6](#6-google-play-store-future----mobile) | When mobile ships |
-| `PLAY_KEYSTORE_PASSWORD` | Android Play Store release | [Section 6](#6-google-play-store-future----mobile) | When mobile ships |
-| `PLAY_KEY_ALIAS` | Android Play Store release | [Section 6](#6-google-play-store-future----mobile) | When mobile ships |
-| `PLAY_KEY_PASSWORD` | Android Play Store release | [Section 6](#6-google-play-store-future----mobile) | When mobile ships |
-| `PLAY_SERVICE_ACCOUNT_JSON` | Android Play Store API | [Section 6](#6-google-play-store-future----mobile) | When mobile ships |
+| `ANDROID_KEYSTORE_BASE64` | Android Play Store release | [Section 6](#6-google-play-store-future----mobile) | When mobile ships |
+| `ANDROID_KEYSTORE_PASSWORD` | Android Play Store release | [Section 6](#6-google-play-store-future----mobile) | When mobile ships |
+| `ANDROID_KEY_ALIAS` | Android Play Store release | [Section 6](#6-google-play-store-future----mobile) | When mobile ships |
+| `ANDROID_KEY_PASSWORD` | Android Play Store release | [Section 6](#6-google-play-store-future----mobile) | When mobile ships |
+| `PLAY_SERVICE_ACCOUNT` | Android Play Store API | [Section 6](#6-google-play-store-future----mobile) | When mobile ships |
 
 ### Verification command
 
@@ -810,14 +810,14 @@ base64 < Certificates.p12 | pbcopy
 
 | Secret | Description |
 |--------|-------------|
-| `APPLE_CERTIFICATE_BASE64` | Base64 .p12 distribution cert |
-| `APPLE_CERTIFICATE_PASSWORD` | .p12 password |
-| `APPLE_PROVISIONING_PROFILE_BASE64` | Base64 provisioning profile |
+| `IOS_CERTIFICATE_BASE64` | Base64 .p12 distribution cert |
+| `IOS_CERTIFICATE_PASSWORD` | .p12 password |
+| `IOS_PROVISIONING_PROFILE_BASE64` | Base64 provisioning profile |
 | `APPLE_TEAM_ID` | Apple Developer Team ID |
 | `APPLE_BUNDLE_ID` | `net.riseup.llamenos` |
-| `APP_STORE_CONNECT_API_KEY_ID` | App Store Connect API key |
-| `APP_STORE_CONNECT_ISSUER_ID` | App Store Connect issuer |
-| `APP_STORE_CONNECT_API_KEY_BASE64` | Base64 .p8 API key |
+| `APPLE_API_KEY_ID` | App Store Connect API key |
+| `APPLE_API_ISSUER_ID` | App Store Connect issuer |
+| `APPLE_API_KEY_BASE64` | Base64 .p8 API key |
 
 ---
 

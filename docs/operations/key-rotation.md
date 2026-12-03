@@ -187,7 +187,7 @@ validate signatures (signature validation is client-side).
 
 #### 1. Revoke the old device
 
-From another authorized device, append a `device_revoke` sigchain link referencing the
+From another authorized device, append a `device_remove` sigchain link referencing the
 old device ID. This marks the old device's public key as no longer trusted.
 
 #### 2. Re-wrap the user's PUK envelope for remaining devices

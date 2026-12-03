@@ -191,19 +191,9 @@ bun run dev:tunnel
 
 For the full list of supported server and client deployment paths (Ansible, encrypted-ISO install, published releases, local builds, iOS/TestFlight), see [`docs/deployment/README.md`](docs/deployment/README.md).
 
-The API backend supports two deployment targets. Desktop clients download the app separately and connect to the API.
+The API backend is self-hosted, on Docker Compose or Kubernetes. Desktop clients download the app separately and connect to the API.
 
-### Option A: Cloudflare Workers (managed)
-
-```bash
-# Set required secrets
-bunx wrangler secret put ADMIN_PUBKEY
-
-# Deploy API
-bun run deploy:api
-```
-
-### Option B: Self-Hosted (Docker Compose)
+### Self-Hosted (Docker Compose)
 
 Run the API on your own server with Docker Compose. Includes Caddy (automatic HTTPS), PostgreSQL, RustFS (file storage), and optional Whisper transcription.
 
@@ -225,7 +215,7 @@ docker compose --profile asterisk up -d         # + Asterisk PBX
 docker compose --profile signal up -d           # + Signal messaging
 ```
 
-### Option C: Kubernetes (Helm)
+### Kubernetes (Helm)
 
 ```bash
 helm install llamenos deploy/helm/llamenos/ \
