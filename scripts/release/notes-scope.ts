@@ -24,11 +24,20 @@
  *   bun scripts/release/notes-scope.ts verify     [<from-ref> [<to-ref>]]
  *   bun scripts/release/notes-scope.ts last-tag
  *   bun scripts/release/notes-scope.ts admitted [<from-ref> [<to-ref>]]
+ *   bun scripts/release/notes-scope.ts surface-notes <surface> <version> [<to-ref>]
+ *   bun scripts/release/notes-scope.ts updater-notes <version> [<to-ref>]
  *
  * `excluded` prints, as Markdown, every commit in <from-ref>..<to-ref> (default
  * HEAD) that the rule keeps OUT of the notes. knope-release-pr.yml appends it
  * to the release PR body, so a product change the rule misjudged is seen at
  * release review instead of vanishing.
+ *
+ * `surface-notes` and `updater-notes` print the "What's new" a client release carries
+ * (#3343): only the admitted entries that ship in that surface, by `attributeSurfaces`.
+ * <surface> is `api` (every entry, as CHANGELOG.md has it), `desktop`, `android` or
+ * `ios`; the range is the release before <version> up to <to-ref> (default: the
+ * `v<version>` tag when it exists, else HEAD). `updater-notes` is the desktop section
+ * as plain text, capped for the in-app update dialog. The release workflows run them.
  *
  * `changesets` and `verify` are knope.toml `prepare-release` steps, before and
  * after PrepareRelease. <from-ref> defaults to `last-tag`: the highest
@@ -296,6 +305,195 @@ export function placeCommit(
   return { kind: 'listed', entries }
 }
 
+/** Where a change ships. `api` is the server release (and everything that is not a client). */
+export const SURFACES = ['api', 'desktop', 'android', 'ios'] as const
+export type Surface = (typeof SURFACES)[number]
+export const CLIENT_SURFACES: readonly Surface[] = ['desktop', 'android', 'ios']
+
+/** Scopes that name one client build exactly. */
+const PLATFORM_SCOPES: ReadonlyMap<string, readonly Surface[]> = new Map([
+  ['desktop', ['desktop']],
+  ['android', ['android']],
+  ['ios', ['ios']],
+  ['mobile', ['android', 'ios']],
+])
+/** Scopes that name no client in particular: the paths say which clients changed. */
+const CLIENT_WIDE_SCOPES: ReadonlySet<string> = new Set(['clients', 'client', 'ui', 'a11y', 'i18n', 'crypto', 'protocol'])
+/**
+ * Server, sidecar and deploy scopes. A product-domain scope (`calls`, `notes`, `auth`,
+ * `settings`, …) is in neither set on purpose: `fix(calls)` may be the server, a client
+ * or both, and only the changed paths know.
+ */
+const SERVER_SCOPES: ReadonlySet<string> = new Set([
+  'worker', 'backend', 'server', 'api', 'db', 'sip-bridge', 'asterisk', 'signal-notifier', 'firehose',
+  'deploy', 'ansible', 'docker', 'helm', 'iso', 'opentofu', 'bootstrap-admin', 'cors', 'middleware',
+  'ssrf', 'health', 'observability', 'logging',
+])
+
+/** What the changed paths of one commit say about where it ships. */
+interface PathEvidence {
+  /** Clients with a path of their own: `apps/<client>/`, the desktop web UI. */
+  clients: Set<Surface>
+  /** The crypto crate: compiled into every client, so a change to it ships in each. */
+  crypto: boolean
+  /** Protocol, shared types, i18n: every client consumes them, but only some adopt a change. */
+  shared: boolean
+  server: boolean
+}
+
+// Paths are tested in order and the first match decides; a path that matches nothing says nothing.
+const PATH_CLASSES: readonly [RegExp, (e: PathEvidence) => void][] = [
+  [/^apps\/desktop\//, (e) => e.clients.add('desktop')],
+  // The desktop web UI (Vite SPA) and the files that package it.
+  [/^(src\/client\/|src\/globals\.d\.ts$|index\.html$|vite\.config\.ts$|public\/|components\.json$|flatpak\/)/, (e) => e.clients.add('desktop')],
+  [/^apps\/android\//, (e) => e.clients.add('android')],
+  [/^apps\/ios\//, (e) => e.clients.add('ios')],
+  // The server's slice of the crypto crate: the C-ABI cdylib and its loader.
+  [/^packages\/crypto\/(ffi\.ts$|src\/ffi_server\.rs$|scripts\/build-server\.sh$)/, (e) => (e.server = true)],
+  [/^packages\/crypto\//, (e) => (e.crypto = true)],
+  [/^packages\/(protocol|shared|i18n)\//, (e) => (e.shared = true)],
+  [/^(apps\/worker\/|src\/server\/|drizzle\/|sip-bridge\/|signal-notifier\/|deploy\/|scripts\/|Dockerfile|Caddyfile|start-server\.sh$|knope\.toml$)/, (e) => (e.server = true)],
+]
+
+function pathEvidence(paths: readonly string[]): PathEvidence {
+  const evidence: PathEvidence = { clients: new Set(), crypto: false, shared: false, server: false }
+  for (const path of paths) {
+    // A test or CI file beside the product change says nothing about where it ships.
+    if (touchesOnlyNonShippingPaths([path])) continue
+    PATH_CLASSES.find(([re]) => re.test(path))?.[1](evidence)
+  }
+  return evidence
+}
+
+/**
+ * Which surfaces an admitted commit ships in (#3343). Scope first, then the changed
+ * paths wherever the scope alone is ambiguous:
+ *
+ *   - `desktop`, `android`, `ios` name their client; `mobile` names android and ios.
+ *     A client that has its own path in the diff is added: a `fix(desktop)` that also
+ *     changed `apps/android/` shipped there too.
+ *   - Server, sidecar and deploy scopes are `api`, plus any client with a path of its own.
+ *   - Client-wide scopes (`clients`, `ui`, `i18n`, …), the shared layers (`crypto`,
+ *     `protocol`) and every other scope, and no scope at all, go by path: the clients
+ *     with a path of their own; every client for a change to the crypto crate (it is
+ *     compiled into each); and, when no client has a path of its own, every client for a
+ *     change to protocol, shared types or i18n; `api` when the server has a path.
+ *
+ * Nothing is lost: when no path says anything, a client-wide scope is every client and
+ * anything else is `api`, so every admitted entry lands in at least one surface.
+ * `api` means the server release; that release lists every entry whatever this returns.
+ */
+export function attributeSurfaces(scope: string | null, paths: readonly string[]): ReadonlySet<Surface> {
+  const key = scope?.toLowerCase() ?? null
+  const evidence = pathEvidence(paths)
+  const out = new Set<Surface>(evidence.clients)
+
+  const platform = key === null ? undefined : PLATFORM_SCOPES.get(key)
+  if (platform !== undefined) {
+    for (const s of platform) out.add(s)
+    return out
+  }
+  if (key !== null && SERVER_SCOPES.has(key)) return out.add('api')
+
+  if (evidence.crypto || (evidence.shared && evidence.clients.size === 0)) {
+    for (const s of CLIENT_SURFACES) out.add(s)
+  }
+  if (evidence.server) out.add('api')
+  if (out.size === 0) {
+    const clientWide = key !== null && CLIENT_WIDE_SCOPES.has(key)
+    for (const s of clientWide ? CLIENT_SURFACES : (['api'] as const)) out.add(s)
+  }
+  return out
+}
+
+/** A notes entry and the surfaces it ships in. */
+export interface AttributedEntry extends NoteEntry {
+  surfaces: ReadonlySet<Surface>
+}
+
+export function attributedEntries(
+  commits: readonly Commit[],
+  productScopes: ReadonlySet<string>,
+  noteSections: ReadonlyMap<string, string>,
+): AttributedEntry[] {
+  const out: AttributedEntry[] = []
+  for (const commit of commits) {
+    const placement = placeCommit(commit, productScopes, noteSections)
+    if (placement.kind !== 'listed') continue
+    const surfaces = attributeSurfaces(parseSubject(subjectOf(commit))?.scope ?? null, commit.paths)
+    for (const entry of placement.entries) out.push({ ...entry, sha: commit.sha, surfaces })
+  }
+  return out
+}
+
+const SURFACE_NAMES: Readonly<Record<Surface, string>> = { api: 'server', desktop: 'desktop app', android: 'Android app', ios: 'iOS app' }
+
+/** Section order in a client's notes: what a reader must act on first. */
+const SECTION_ORDER = ['Breaking Changes', 'Security', 'Features', 'Fixes', 'Performance']
+
+/** The surface's entries grouped under their section headings, in release order. */
+function entriesBySection(entries: readonly AttributedEntry[], surface: Surface): [string, string[]][] {
+  const bySection = new Map<string, string[]>()
+  for (const e of entries) {
+    if (surface !== 'api' && !e.surfaces.has(surface)) continue
+    bySection.set(e.section, [...(bySection.get(e.section) ?? []), e.description])
+  }
+  const rank = (section: string): number => {
+    const i = SECTION_ORDER.indexOf(section)
+    return i === -1 ? SECTION_ORDER.length : i
+  }
+  return [...bySection].sort(([a], [b]) => rank(a) - rank(b))
+}
+
+/**
+ * The "What's new" a client release starts with. A release with nothing in it for the
+ * client says so instead of going quiet, and always links the full release.
+ */
+export function renderSurfaceNotes(entries: readonly AttributedEntry[], surface: Surface, fullNotesUrl: string): string {
+  const sections = entriesBySection(entries, surface)
+  const lines = ["## What's new", '']
+  if (sections.length === 0) lines.push(`No changes to the ${SURFACE_NAMES[surface]} in this release.`, '')
+  for (const [section, bullets] of sections) lines.push(`### ${section}`, '', ...bullets.map((b) => `- ${b}`), '')
+  lines.push(`Server and all-client notes: [full release notes](${fullNotesUrl}).`)
+  return lines.join('\n')
+}
+
+/**
+ * The most the in-app update dialog is asked to show. The dialog is a plain text body with
+ * no scroll guarantee across the three desktop platforms; the full list is one link away.
+ */
+export const MAX_UPDATER_NOTES_CHARS = 1200
+
+/**
+ * The desktop notes as plain text for `latest.json`: section titles over `- ` bullets, cut
+ * between bullets (never mid-line) once the cap is reached, then the omitted count and a
+ * link to the full release. The first entry is always shown, whatever its length.
+ */
+export function renderUpdaterNotes(entries: readonly AttributedEntry[], fullNotesUrl: string): string {
+  const sections = entriesBySection(entries, 'desktop')
+  const link = `Full release notes: ${fullNotesUrl}`
+  if (sections.length === 0) return `No changes to the desktop app in this release.\n\n${link}`
+
+  const total = sections.reduce((n, [, bullets]) => n + bullets.length, 0)
+  const tail = (omitted: number): string => (omitted > 0 ? `…and ${omitted} more.\n${link}` : link)
+  const blocks: string[] = []
+  let shown = 0
+  outer: for (const [title, bullets] of sections) {
+    const lines = [title]
+    for (const bullet of bullets) {
+      const candidate = [...blocks, [...lines, `- ${bullet}`].join('\n')].join('\n\n')
+      if (shown > 0 && candidate.length + 2 + tail(total - shown - 1).length > MAX_UPDATER_NOTES_CHARS) {
+        if (lines.length > 1) blocks.push(lines.join('\n'))
+        break outer
+      }
+      lines.push(`- ${bullet}`)
+      shown++
+    }
+    blocks.push(lines.join('\n'))
+  }
+  return `${blocks.join('\n\n')}\n\n${tail(total - shown)}`
+}
+
 export interface Excluded {
   sha: string
   subject: string
@@ -513,6 +711,38 @@ export function highestReleaseTag(tags: readonly string[]): string | null {
   return tags.filter((t) => /^v\d+\.\d+\.\d+$/.test(t)).sort(newerFirst)[0] ?? null
 }
 
+/**
+ * The release before `version`: the highest bare `v<semver>` tag strictly below it. Not
+ * `highestReleaseTag`: the tag for `version` itself exists by the time the client
+ * releases run, and it must not be its own baseline.
+ */
+export function previousReleaseTag(tags: readonly string[], version: string): string | null {
+  const core = (v: string): number[] => v.replace(/^v/, '').split('-')[0].split('.').map(Number)
+  const [major, minor, patch] = core(version)
+  const below = (t: string): boolean => {
+    const [a, b, c] = core(t)
+    return (a - major || b - minor || c - patch) < 0
+  }
+  return highestReleaseTag(tags.filter(below))
+}
+
+/**
+ * The commits of the release `version`: from the release before it to `toRef`, which
+ * defaults to the `v<version>` tag (the client releases check that tag out) or, when it
+ * does not exist yet, HEAD. Newest first, like `gitLog`.
+ */
+function releaseCommits(version: string, toRef?: string): Commit[] {
+  const git = (...args: string[]): string => {
+    const r = Bun.spawnSync(['git', ...args], { cwd: ROOT, stderr: 'pipe' })
+    if (r.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.stderr.toString().trim()}`)
+    return r.stdout.toString()
+  }
+  const previous = previousReleaseTag(git('tag', '--list', 'v*').split('\n'), version)
+  if (previous === null) throw new Error(`no v<semver> release tag below ${version}: nothing to take the release notes from`)
+  const target = toRef ?? (Bun.spawnSync(['git', 'rev-parse', '-q', '--verify', `refs/tags/v${version}`], { cwd: ROOT }).exitCode === 0 ? `v${version}` : 'HEAD')
+  return gitLog(`${previous}..${target}`)
+}
+
 /** The version PrepareRelease just bumped the working tree to. */
 function preparedVersion(): string {
   return semver(readFileSync(join(ROOT, 'package.json'), 'utf8'), 'package.json')
@@ -524,7 +754,9 @@ if (import.meta.main) {
     console.error(
       'usage: bun scripts/release/notes-scope.ts excluded <from-ref> [<to-ref>]\n' +
         '       bun scripts/release/notes-scope.ts changesets|verify|admitted [<from-ref> [<to-ref>]]\n' +
-        '       bun scripts/release/notes-scope.ts last-tag',
+        '       bun scripts/release/notes-scope.ts last-tag\n' +
+        '       bun scripts/release/notes-scope.ts surface-notes <api|desktop|android|ios> <version> [<to-ref>]\n' +
+        '       bun scripts/release/notes-scope.ts updater-notes <version> [<to-ref>]',
     )
     process.exit(2)
   }
@@ -537,6 +769,12 @@ if (import.meta.main) {
     console.log(renderExcluded(excludedCommits(gitLog(range), productScopes, noteSections), range, noteSections))
   } else if (command === 'last-tag') {
     console.log(lastReleaseTag())
+  } else if (command === 'surface-notes' || command === 'updater-notes') {
+    const [surface, version, toRef] = command === 'updater-notes' ? ['desktop', ...process.argv.slice(3)] : process.argv.slice(3)
+    if (!SURFACES.includes(surface as Surface) || !version || !/^\d+\.\d+\.\d+(-[a-zA-Z0-9.]+)?$/.test(version)) usage()
+    const entries = attributedEntries(releaseCommits(version, toRef).reverse(), productScopes, noteSections)
+    const url = `https://github.com/${process.env.GITHUB_REPOSITORY ?? 'Llamenos-Hotline/llamenos-platform'}/releases/tag/v${version}`
+    console.log(command === 'updater-notes' ? renderUpdaterNotes(entries, url) : renderSurfaceNotes(entries, surface as Surface, url))
   } else if (command === 'changesets' || command === 'verify' || command === 'admitted') {
     const from = fromArg ?? lastReleaseTag()
     const range = `${from}..${to}`

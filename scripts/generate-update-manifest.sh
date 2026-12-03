@@ -4,6 +4,8 @@
 # Run in CI after all platform builds complete. Expects:
 #   - VERSION env var (e.g., "0.19.8") set by the release job
 #   - Platform-specific .sig files in the artifacts directory
+#   - bun, and a checkout with full git history and tags (the update notes are built
+#     from the commits since the previous release; see "Get release notes" below)
 #
 # Usage: VERSION=0.19.8 ./scripts/generate-update-manifest.sh [artifacts-dir]
 #
@@ -60,12 +62,19 @@ find_sig() {
 }
 
 # ── Get release notes ─────────────────────────────────────────────
-NOTES=""
-if command -v gh &>/dev/null; then
-  NOTES=$(gh release view "v${VERSION}" --repo "${REPO}" --json body -q .body 2>/dev/null | head -500 || echo "")
-fi
+# The in-app update dialog shows what changed in the DESKTOP app: the entries of
+# this release that ship in it, capped to what the dialog can show, with a link to
+# the full release (#3343). Not the API release body: that is the whole product, and
+# put Android and server items in front of desktop users. The attribution lives in
+# scripts/release/notes-scope.ts; it reads the git history between the previous
+# release tag and v${VERSION}, so the checkout must carry full history and tags.
+# No fallback text: a manifest whose notes could not be built must fail the release,
+# not ship the wrong ones.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NOTES=$(GITHUB_REPOSITORY="${REPO}" bun "${SCRIPT_DIR}/release/notes-scope.ts" updater-notes "${VERSION}")
 if [[ -z "$NOTES" ]]; then
-  NOTES="Desktop v${VERSION}"
+  echo "Error: notes-scope.ts updater-notes printed nothing for v${VERSION}" >&2
+  exit 1
 fi
 
 # Escape notes for JSON

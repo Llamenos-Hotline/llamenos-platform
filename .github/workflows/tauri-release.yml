@@ -487,6 +487,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.RELEASE_TAG }}
+          # Full history and tags: the desktop "What's new" and the updater notes are
+          # built from the commits since the previous release (#3343).
+          fetch-depth: 0
+
+      # notes-scope.ts needs only Bun itself (no dependencies installed).
+      - name: Install Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: "1.3.5"
 
       - name: Validate version format
         env:
@@ -520,6 +529,12 @@ jobs:
             exit 1
           fi
           echo "No published ${TAG} release exists — safe to proceed."
+
+      # What changed in the DESKTOP app in this release, for the top of the release body
+      # (#3343). Built here, before the long steps, so a failure costs nothing. The updater
+      # notes in latest.json come from the same attribution (generate-update-manifest.sh).
+      - name: Compose the desktop "What's new"
+        run: bun scripts/release/notes-scope.ts surface-notes desktop "${VERSION}" > "${RUNNER_TEMP}/whats-new.md"
 
       # ── Is the updater channel (RustFS + llamenos-releases) configured? ─────
       # "Not configured" and "configured but broken" are different outcomes and
@@ -743,8 +758,6 @@ jobs:
       # ── Generate update manifest ────────────────────────────────
       - name: Generate latest.json
         run: VERSION="${VERSION}" ./scripts/generate-update-manifest.sh flat-artifacts
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # When the updater channel is configured, latest.json is what installed apps
       # read. A manifest that silently omits a platform would strand that
@@ -988,6 +1001,10 @@ jobs:
             done
           }
           {
+            cat "${RUNNER_TEMP}/whats-new.md"
+            echo
+            echo "---"
+            echo
             echo "## Desktop v${VERSION} — internal beta"
             echo
             echo "Every installer below is signed with the project's minisign updater key (\`${PUBKEY_ID}\`); its \`.sig\` sits next to it. **Verify before you install.**"

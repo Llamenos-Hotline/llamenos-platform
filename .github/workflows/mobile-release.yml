@@ -104,6 +104,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.RELEASE_TAG }}
+          # Full history and tags: the release body starts with what changed in this
+          # client, built from the commits since the previous release (#3343).
+          fetch-depth: 0
 
       - name: Resolve version
         id: version
@@ -207,6 +210,13 @@ jobs:
 
       - name: Install dependencies and run codegen
         run: bun install --frozen-lockfile && bun run codegen && bun run i18n:codegen
+
+      # What changed in the Android app in this release, for the top of the release body
+      # (#3343). Built here, before the long steps, so a failure costs nothing.
+      - name: Compose the Android "What's new"
+        env:
+          RESOLVED_VERSION: ${{ steps.version.outputs.version }}
+        run: bun scripts/release/notes-scope.ts surface-notes android "$RESOLVED_VERSION" > "${RUNNER_TEMP}/whats-new.md"
 
       - name: Require signing credentials
         env:
@@ -369,6 +379,10 @@ jobs:
           APK_NAME=$(basename "$APK")
           FENCE='```'
           {
+            cat "${RUNNER_TEMP}/whats-new.md"
+            echo
+            echo "---"
+            echo
             echo "## Android v${VERSION} — internal beta"
             echo
             echo "Signed release APK for direct install (\`${APK_NAME}\`), its SHA-256 checksum and the build metadata. **Verify before you install.**"
@@ -460,6 +474,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.RELEASE_TAG }}
+          # Full history and tags: the release body starts with what changed in this
+          # client, built from the commits since the previous release (#3343).
+          fetch-depth: 0
 
       - name: Resolve version
         id: version
@@ -544,6 +561,13 @@ jobs:
 
       - name: Install dependencies and run codegen
         run: bun install --frozen-lockfile && bun run codegen && bun run i18n:codegen
+
+      # What changed in the iOS app in this release, for the top of the release body
+      # (#3343). Built here, before the long steps, so a failure costs nothing.
+      - name: Compose the iOS "What's new"
+        env:
+          RESOLVED_VERSION: ${{ steps.version.outputs.version }}
+        run: bun scripts/release/notes-scope.ts surface-notes ios "$RESOLVED_VERSION" > "${RUNNER_TEMP}/whats-new.md"
 
       - name: Install xcodegen
         run: brew install xcodegen
@@ -711,6 +735,10 @@ jobs:
             '{version: $version, buildNumber: $buildNumber}' > release-assets/ios-build-meta.json
 
           {
+            cat "${RUNNER_TEMP}/whats-new.md"
+            echo
+            echo "---"
+            echo
             echo "## iOS v${VERSION} — release artifact"
             echo
             echo "Exported IPA (\`${IPA_NAME}\`), its SHA-256 checksum and the build metadata. Verify the checksum before you use it: \`shasum -a 256 -c ${IPA_NAME}.sha256\`."
