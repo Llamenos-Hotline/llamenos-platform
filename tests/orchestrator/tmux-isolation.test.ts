@@ -8,7 +8,7 @@ import { launchWorker } from '../../orchestrator/src/engines.js'
 import { DISPATCH_SCRIPT } from '../../orchestrator/src/paths.js'
 import {
   ISOLATE_SCRIPT, classifyTmuxOwner, dispatchGuard, isolatedLaunch, ownershipWarning,
-  probeTmuxOwnership, readCgroup, tmuxSessionAlive, type OwnershipFacts, type TmuxOwnership,
+  parseSessionProbeFailure, probeTmuxOwnership, readCgroup, tmuxSessionAlive, type OwnershipFacts, type TmuxOwnership,
 } from '../../orchestrator/src/tmux-isolation.js'
 
 /**
@@ -244,6 +244,29 @@ describe.skipIf(!systemdUserAvailable)('a dispatch cannot place the tmux server 
 })
 
 // ── tmuxSessionAlive: the quiescence probe dispatch() waits on (#3252) ─────
+
+describe('parseSessionProbeFailure: which has-session failures prove the session is gone', () => {
+  it.each([
+    ["can't find session: w1"],
+    ['no server running on /tmp/x/sock'],
+    ['error connecting to /tmp/x/sock (No such file or directory)'],
+    // The window after `kill-server`: the server still holds its socket, accepts
+    // the client, then exits before replying. Measured at ~28% of probes under
+    // CPU load; a real server that exited has no live session.
+    ['server exited unexpectedly'],
+    ['lost server'],
+  ])('%s -> false (not alive)', (stderr) => {
+    expect(parseSessionProbeFailure(stderr)).toBe(false)
+  })
+
+  it.each([
+    ['a timeout (empty stderr)', ''],
+    ['a protocol mismatch', 'protocol version mismatch (client 8, server 7)'],
+    ['a permission error', 'error: Permission denied'],
+  ])('%s -> undefined (the probe failed; it says nothing about the session)', (_label, stderr) => {
+    expect(parseSessionProbeFailure(stderr)).toBeUndefined()
+  })
+})
 
 const tmuxAvailable = ((): boolean => {
   try { execFileSync('tmux', ['-V'], { stdio: 'ignore', timeout: 10_000 }); return true } catch { return false }
