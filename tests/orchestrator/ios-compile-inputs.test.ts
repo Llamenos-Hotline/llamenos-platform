@@ -204,6 +204,16 @@ function jobInputs(): Input[] {
       out.push({ path, via: `a script ${JOB} runs (from ${src.path})` })
       queue.push({ path, text: executable(read(path), path), dir: dirname(path) })
     }
+    // Data a script reads from beside itself (#3316: mac-rust-toolchain.sh's
+    // committed rustup-init pins). A change to one changes what the job runs.
+    for (const m of src.text.matchAll(/([A-Za-z0-9_-]+\.pins)\b/g)) {
+      const path = normalize(join(src.dir, m[1] as string))
+      if (!existsSync(join(ROOT, path))) throw new Error(`${src.path} reads ${m[1]}, which does not resolve beside it`)
+      if (!seen.has(path)) {
+        seen.add(path)
+        out.push({ path, via: `data a script ${JOB} runs reads (from ${src.path})` })
+      }
+    }
   }
 
   // `bun install --frozen-lockfile` reads the manifest, the lockfile and, because
@@ -307,6 +317,8 @@ describe('ios-compile-check is gated on the narrow ios_compile flag (#3012)', ()
       'packages/protocol/generated/swift',
       // a script the job runs
       'scripts/ci/mac-runner-disk-guard-wait.sh',
+      // the data that script reads from beside itself (#3316)
+      'scripts/ci/mac-rustup-init.pins',
       // what `bun run codegen` / `i18n:codegen` execute
       'packages/protocol/tools/codegen.ts',
       'packages/protocol/tools/schema-registry.ts',
@@ -406,6 +418,7 @@ describe('break-it: the guard FAILS when a dependency is dropped from the filter
     ['|tsconfig[^/]*\\.json$', 'tsconfig.json'],
     ['|scripts/ci/mac-runner-disk-guard(-wait)?\\.sh$', 'scripts/ci/mac-runner-disk-guard-wait.sh'],
     ['|scripts/ci/mac-rust-toolchain\\.sh$', 'scripts/ci/mac-rust-toolchain.sh'],
+    ['|scripts/ci/mac-rustup-init\\.pins$', 'scripts/ci/mac-rustup-init.pins'],
     ['|\\.github/actions/mac-rust-toolchain/action\\.yml$', '.github/actions/mac-rust-toolchain/action.yml'],
     ['|\\.github/workflows/ci\\.yml$', '.github/workflows/ci.yml'],
     ['|\\.github/scripts/detect-changed-platforms\\.sh$', SCRIPT],
