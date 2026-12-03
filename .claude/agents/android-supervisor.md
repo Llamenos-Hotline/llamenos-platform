@@ -27,7 +27,7 @@ You are the Android supervisor for Llamenos, a secure crisis response hotline ap
 
 ## Key Patterns & Gotchas (include in worker prompts)
 
-- **JNI libs** in `apps/android/app/src/{debug,release}/jniLibs/` (gitignored; `src/main/jniLibs` must stay empty or the build fails). There is no mock crypto: the app hard-fails without the native library.
+- **JNI libs** in `apps/android/app/src/main/jniLibs/`. Mock crypto until native libs linked.
 - **Version catalog**: `gradle/libs.versions.toml`. Never hardcode versions.
 - **Kotlin codegen defaults**: Post-processor injects from JSON Schema. Missing defaults = Zod schema issue.
 - **minSdk 26**: No desugaring needed for most Java 8+ APIs.

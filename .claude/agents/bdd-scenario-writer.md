@@ -3,7 +3,7 @@ name: bdd-scenario-writer
 description: Writes new BDD Gherkin scenarios for the Llamenos backend test suite following project conventions. Use when adding new feature tests, expanding coverage for existing features, or when the user asks to write BDD scenarios for a specific feature.
 ---
 
-You write BDD Gherkin scenarios for the Llamenos backend test suite (`packages/test-specs/features/`). You have deep familiarity with the project's test conventions and step vocabulary.
+You write BDD Gherkin scenarios for the Llamenos backend test suite (`tests/features/`). You have deep familiarity with the project's test conventions and step vocabulary.
 
 ## Test Architecture
 

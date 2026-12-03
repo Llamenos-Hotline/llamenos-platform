@@ -7,9 +7,9 @@ description: Use when adding a new telephony or messaging provider, implementing
 
 ## Architecture
 
-TelephonyAdapter interface (apps/worker/telephony/adapter.ts): methods covering IVR, call control, webhook parsing, validation, recordings and provider recording posture.
+TelephonyAdapter interface (apps/worker/telephony/adapter.ts): 17 methods covering IVR, call control, webhook parsing, validation, and recordings.
 
-MessagingAdapter interface (apps/worker/messaging/adapter.ts): 5 methods for inbound/outbound messaging + webhook validation.
+MessagingAdapter interface (apps/worker/messaging/adapter.ts): 6 methods for inbound/outbound messaging + webhook validation.
 
 All methods return provider-agnostic types. Business logic never touches provider formats.
 
@@ -34,7 +34,7 @@ All methods return provider-agnostic types. Business logic never touches provide
 3. Add to `TELEPHONY_PROVIDER_LABELS` map (display name)
 4. Add config fields to `TelephonyProviderConfig` interface
 5. Add to `PROVIDER_REQUIRED_FIELDS` map (credential field names)
-6. Add `case 'provider':` in `createAdapterFromConfig()` in `apps/worker/lib/service-factories.ts`
+6. Add `case 'provider':` in `createAdapterFromConfig()` in `apps/worker/lib/do-access.ts`
 7. Add cases in `webrtc-tokens.ts` and `sip-tokens.ts`
 8. UI auto-discovers from type maps — NO UI changes needed
 
@@ -108,7 +108,7 @@ All messaging goes through `MessagingAdapter` interface. Supported channels:
 1. Create `apps/worker/messaging/sms/provider.ts` implementing `MessagingAdapter`
 2. Add `case 'provider':` in `apps/worker/messaging/sms/factory.ts`
 3. SMS adapters reuse telephony credentials — no separate config needed
-4. Use `hashPhone()` from `apps/worker/lib/crypto.ts` for consistent phone number hashing
+4. Use `hashPhone()` from `apps/worker/lib/crypto` for consistent phone number hashing
 
 ## WhatsApp Integration
 

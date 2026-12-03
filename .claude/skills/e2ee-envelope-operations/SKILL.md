@@ -67,7 +67,7 @@ Add to `packages/crypto/src/labels.rs`:
 pub const LABEL_YOUR_TYPE: &str = "llamenos:your-type";
 ```
 
-Add assertion to the `labels_match_expected_values` test in the same file.
+Add assertion to the `labels_match_typescript` test in the same file.
 
 ### Step 3: Add encrypt/decrypt functions
 
@@ -168,7 +168,7 @@ export async function decryptYourTypeFromState(
 
 ### Step 7: Add Playwright mock
 
-Add to `tests/mocks/tauri-core.ts` — mirror the Rust logic in JS using `@noble/curves` and `@noble/ciphers`. The mock must produce byte-compatible output.
+Add to `tests/mocks/tauri-ipc-mock.ts` — mirror the Rust logic in JS using `@noble/curves` and `@noble/ciphers`. The mock must produce byte-compatible output.
 
 ### Step 8: Add server-side storage
 
@@ -187,7 +187,7 @@ NEVER store plaintext. NEVER log plaintext.
 
 ## HPKE Implementation Details
 
-Source: `packages/crypto/src/hpke_envelope.rs`
+Source: `packages/crypto/src/hpke.rs`
 
 All envelope encryption uses HPKE (RFC 9180) with DHKEM(X25519, HKDF-SHA256) + HKDF-SHA256 + AES-256-GCM.
 
@@ -302,12 +302,12 @@ If no envelope matches your pubkey, decryption fails with `DecryptionFailed`.
 |------|---------|
 | `packages/protocol/crypto-labels.json` | Source of truth for all 68 domain separation labels |
 | `packages/crypto/src/labels.rs` | Rust label constants (must match JSON) |
-| `packages/crypto/src/hpke_envelope.rs` | HPKE wrap/unwrap implementation (RFC 9180) |
+| `packages/crypto/src/hpke.rs` | HPKE wrap/unwrap implementation (RFC 9180) |
 | `packages/crypto/src/encryption.rs` | High-level encrypt/decrypt for notes, messages, call records, drafts, exports |
 | `apps/desktop/src/crypto.rs` | Tauri IPC command wrappers + CryptoState |
 | `apps/desktop/src/lib.rs` | `generate_handler![]` registration (line 144) |
 | `src/client/lib/platform.ts` | Frontend platform abstraction (Tauri IPC calls) |
-| `tests/mocks/tauri-core.ts` | Playwright test mock (JS crypto matching Rust output) |
+| `tests/mocks/tauri-ipc-mock.ts` | Playwright test mock (JS crypto matching Rust output) |
 | `packages/protocol/generated/typescript/` | Generated TS types from JSON Schema |
 | `packages/protocol/generated/swift/` | Generated Swift types |
 | `packages/protocol/generated/kotlin/` | Generated Kotlin types |

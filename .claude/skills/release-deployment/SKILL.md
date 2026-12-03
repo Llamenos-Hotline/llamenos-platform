@@ -7,11 +7,13 @@ description: Use when deploying the application, bumping versions, cutting relea
 
 ## Deployment Topology
 
-The backend (Bun + PostgreSQL) is self-hosted with Docker Compose, Helm or the Ansible playbooks in `deploy/ansible/`. Cloudflare Pages hosts the marketing site only; there is no Cloudflare Worker deployment.
+Node.js/Docker is the PRIMARY deployment target. CF Workers is SECONDARY (demo/staging only).
 
 ## CRITICAL RULE
 NEVER run `wrangler pages deploy` or `wrangler deploy` directly. Always use root package.json scripts:
-- `bun run deploy` / `bun run deploy:site` — deploy the marketing site (Pages)
+- `bun run deploy` — deploy everything (Worker + marketing site)
+- `bun run deploy:api` — deploy Worker only
+- `bun run deploy:site` — deploy marketing site only
 
 Running `wrangler pages deploy dist` from wrong directory deploys Vite app to Pages, breaking marketing site with 404s.
 
