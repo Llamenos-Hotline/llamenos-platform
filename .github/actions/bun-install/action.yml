@@ -1,0 +1,72 @@
+name: 'Install dependencies (bounded, retried on a fetch failure only, cached read-only)'
+description: >-
+  `bun install --frozen-lockfile` behind scripts/ci/bun-install-bounded.sh, after
+  restoring bun's package cache. Requires Bun to be set up and the repository
+  checked out. The cache is only ever written by bun-cache-warm.yml (input `warm`).
+
+# WHY (#3307): a bare `bun install --frozen-lockfile` at a dozen job sites meant every
+# job paid full registry latency independently, with no timeout of its own, so one hung
+# connection held a required job until its ten-minute ceiling and ended `cancelled`
+# with no cause in the log. Three times in one morning, twice inside a merge group.
+#
+# THE CACHE, AND WHAT IT DOES AND DOES NOT PROVE.
+#   * Measured (bun 1.3.5 and 1.3.11): a package already in bun's cache is NOT
+#     re-checked against the lockfile's integrity hash. With a warm cache, a
+#     deliberately wrong hash installs without complaint; with a cold one it fails
+#     "Integrity check failed for tarball". So a cache hit must not be confused with
+#     an integrity check, and the cache must not be writable by what it feeds.
+#   * So the trust root is a COLD install, not the cache: only bun-cache-warm.yml
+#     writes it, only on the default branch, after an install into an EMPTY cache
+#     directory (every byte downloaded and verified against bun.lockb by bun itself),
+#     and under a key that contains the lockfile's hash. Every other job here only
+#     RESTORES (`actions/cache/restore`: no post-job save, so no job that runs PR code
+#     can write it). A merge group or a PR can read the default branch's entries; the
+#     reverse never happens. The same trust the repo already places in the apt .deb
+#     cache and the Gradle caches, with the extra property that this one is only ever
+#     produced by a verified cold install.
+#   * A lockfile change misses (the key moves), takes the full verified install, and
+#     is cached by the next default-branch warm run.
+#   * `--frozen-lockfile` is unchanged and still decides what is installed: a cache can
+#     only supply a package the lockfile already names at that exact version.
+
+inputs:
+  warm:
+    description: >-
+      'true' only from bun-cache-warm.yml: restore, and on a miss install from an empty
+      cache directory (a cold, fully verified install) and save the result.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Compute dependency cache key
+      id: key
+      shell: bash
+      run: |
+        echo "key=bun-install-v1-${RUNNER_OS}-${RUNNER_ARCH}-bun$(bun --version)-$(sha256sum bun.lockb | cut -c1-32)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore dependency cache (read-only)
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.bun/install/cache
+        key: ${{ steps.key.outputs.key }}
+
+    - name: Start from an empty cache (warm run, cache miss)
+      if: inputs.warm == 'true' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: rm -rf ~/.bun/install/cache
+
+    - name: Install dependencies
+      shell: bash
+      env:
+        CACHE_STATE: ${{ steps.cache.outputs.cache-hit == 'true' && format('hit ({0})', steps.key.outputs.key) || format('miss ({0})', steps.key.outputs.key) }}
+      run: bash scripts/ci/bun-install-bounded.sh
+
+    - name: Save dependency cache (warm run, cache miss)
+      if: inputs.warm == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.bun/install/cache
+        key: ${{ steps.key.outputs.key }}
