@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# llamenos-docs-sweep — the weekly documentation sweep, run headless.
+#
+# Cuts a fresh worktree from origin/main on branch docs/sweep-<date>, then runs
+# one Claude Code session that follows .claude/skills/docs-sweep/SKILL.md in it.
+# Everything the run produces stays on this machine for the operator to review:
+#
+#   <worktree>                         the branch with the sweep's fix commits
+#   $STATE_DIR/runs/<date>/report.md   the weekly report (findings, proposals, drafted issues)
+#   $STATE_DIR/runs/<date>/inventory.json
+#   $STATE_DIR/runs/<date>/session.jsonl   the session transcript; its last line carries cost and duration
+#   $STATE_DIR/state.json              last swept commit and the deep-dive rotation
+#
+# The session cannot push, open a PR, or touch issues and labels: `git push`,
+# `git remote` and `gh` are refused at the tool layer, and nothing else is
+# permitted that could leave the machine. Publishing is the operator's step.
+#
+# Install (a human step, like the fleet units — see orchestrator/README.md):
+#   ln -sf "$PWD/orchestrator/bin/llamenos-docs-sweep" ~/.local/bin/llamenos-docs-sweep
+#   cp orchestrator/systemd/llamenos-docs-sweep.{service,timer} ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now llamenos-docs-sweep.timer
+#
+# Tunables (environment; the unit sources ~/.llamenos-fleet/env):
+#   DOCS_SWEEP_MODEL      lead session model (default: opus)
+#   DOCS_SWEEP_MAX_USD    passed to --max-budget-usd when set
+#   DOCS_SWEEP_STATE_DIR  default: ~/.llamenos-fleet/docs-sweep
+set -euo pipefail
+
+export PATH="$HOME/.bun/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  DIR="$(cd -P "$(dirname "$SELF")" && pwd)"
+  SELF="$(readlink "$SELF")"
+  [[ $SELF != /* ]] && SELF="$DIR/$SELF"
+done
+REPO="$(cd -P "$(dirname "$SELF")/../.." && pwd)"
+
+STATE_DIR="${DOCS_SWEEP_STATE_DIR:-$HOME/.llamenos-fleet/docs-sweep}"
+DATE="$(date +%F)"
+WT="$STATE_DIR/worktrees/$DATE"
+BRANCH="docs/sweep-$DATE"
+OUT="$STATE_DIR/runs/$DATE"
+mkdir -p "$STATE_DIR/worktrees" "$OUT"
+
+exec 9>"$STATE_DIR/lock"
+flock -n 9 || { echo "llamenos-docs-sweep: another sweep is running" >&2; exit 0; }
+
+if [ -e "$WT" ]; then
+  echo "llamenos-docs-sweep: $WT already exists — one sweep per day; remove it to re-run" >&2
+  exit 1
+fi
+
+git -C "$REPO" fetch --quiet origin main
+git -C "$REPO" worktree add --quiet -b "$BRANCH" "$WT" origin/main
+# The sweep reads, greps and commits docs; the inventory needs Bun only. A
+# failed install is not fatal, but say so: a fix that wants a build check
+# (the site, a typecheck) will then report it could not verify.
+(cd "$WT" && bun install --frozen-lockfile >"$OUT/bun-install.log" 2>&1) \
+  || echo "llamenos-docs-sweep: bun install failed in $WT (see $OUT/bun-install.log)" >&2
+
+PROMPT="Run the docs-sweep skill (.claude/skills/docs-sweep/SKILL.md) as the lead, scheduled weekly run.
+Output directory: $OUT (write inventory.json and report.md there).
+State file: $STATE_DIR/state.json.
+Commit category-(a) fixes on the current branch ($BRANCH). Do not push, open PRs, or file issues: the operator reviews the branch and report first."
+
+budget=()
+[ -n "${DOCS_SWEEP_MAX_USD:-}" ] && budget=(--max-budget-usd "$DOCS_SWEEP_MAX_USD")
+
+cd "$WT"
+claude --print --output-format stream-json --verbose \
+  --model "${DOCS_SWEEP_MODEL:-opus}" \
+  --permission-mode acceptEdits \
+  --add-dir "$OUT" --add-dir "$STATE_DIR" \
+  --allowedTools 'Read' 'Edit' 'Write' 'Glob' 'Grep' 'Agent' 'Skill' 'TodoWrite' \
+    'Bash(bun:*)' 'Bash(bunx:*)' 'Bash(git status:*)' 'Bash(git diff:*)' 'Bash(git log:*)' \
+    'Bash(git show:*)' 'Bash(git grep:*)' 'Bash(git ls-files:*)' 'Bash(git add:*)' 'Bash(git commit:*)' \
+    'Bash(git rev-parse:*)' 'Bash(ls:*)' 'Bash(wc:*)' 'Bash(date:*)' \
+  --disallowedTools 'Bash(git push:*)' 'Bash(git remote:*)' 'Bash(gh:*)' 'WebFetch' 'WebSearch' \
+  "${budget[@]}" \
+  "$PROMPT" >"$OUT/session.jsonl"
+
+echo "llamenos-docs-sweep: done — branch $BRANCH in $WT, report $OUT/report.md"

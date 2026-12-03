@@ -1316,6 +1316,28 @@ session the instant the watchdog exited — six 0-byte repair logs measured
 breaking it: each check is fired against a stubbed measurement, and each
 negative control (quiet repo, draining queue, healthy disk) must stay `ok`.
 
+## The docs sweep — weekly, local-only
+
+`orchestrator/systemd/llamenos-docs-sweep.{service,timer}` run
+`orchestrator/bin/llamenos-docs-sweep` on Saturday nights: it cuts a fresh
+worktree from `origin/main` (branch `docs/sweep-<date>` under
+`~/.llamenos-fleet/docs-sweep/worktrees/`) and runs one headless Claude Code
+session following `.claude/skills/docs-sweep/SKILL.md`, which starts from the
+deterministic `scripts/docs-sweep/inventory.ts`. The session's tool allowlist
+refuses `git push`, `git remote` and `gh`: fix commits and the report
+(`~/.llamenos-fleet/docs-sweep/runs/<date>/report.md`) wait for the operator.
+Like the other units, a human installs them:
+
+```bash
+ln -sf "$PWD/orchestrator/bin/llamenos-docs-sweep" ~/.local/bin/llamenos-docs-sweep
+cp orchestrator/systemd/llamenos-docs-sweep.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now llamenos-docs-sweep.timer
+```
+
+Until then `llamenos-fleet doctor` WARNs that the pair is not installed (it
+checks every unit in `orchestrator/systemd/`).
+
 ## Who owns the tmux server (#2655)
 
 There is one tmux server per user, started by whichever `tmux` call finds none
