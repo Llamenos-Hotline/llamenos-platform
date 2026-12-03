@@ -1,0 +1,243 @@
+# The crate's instruction-count gate (#3286; the benches and the snapshot are
+# #3279 / #3014 stage 2). `bun packages/crypto/scripts/bench-gate.ts` runs the
+# benches under callgrind at production Argon2id parameters and compares every
+# operation with packages/crypto/benches/instructions.snapshot.
+#
+# A standalone workflow, not a job in ci.yml: it needs valgrind and a pinned
+# rustc that no other job wants, it is Linux-only, and it must not sit in the
+# `ci-status` aggregate while its stability on this runner is still being
+# measured (a flake inside a merge group discards the whole group, #3274).
+# It does not run on `merge_group` for the same reason.
+#
+# THE SNAPSHOT ONLY MEANS SOMETHING ON THE ENVIRONMENT IT WAS RECORDED ON.
+# Instruction counts move with valgrind, rustc and the allocator. The snapshot
+# header says valgrind 3.22.0 / rustc 1.99.1 / x86_64; so this job pins
+#   - the image:      ubuntu-24.04 (valgrind 3.22.0 is that image's archive
+#                     version; `ubuntu-latest` would change it under us),
+#   - the compiler:   RUSTUP_TOOLCHAIN below (also overrides rust-toolchain.toml,
+#                     which says `stable` plus eleven targets nothing builds here),
+#   - the runner:     gungraun-runner at the version Cargo.lock pins,
+# and fails with "COULD NOT RUN" if any of them is not what the snapshot says.
+# Re-recording the snapshot is `bun packages/crypto/scripts/bench-gate.ts update`
+# in a PR that bumps these pins in the same commit.
+#
+# Exit codes of the gate: 0 pass, 1 a real regression, 2 could not run (no
+# valgrind, wrong runner, no gungraun). .github/scripts/bench-gate-ci.sh keeps
+# the three apart; a gate that reports "could not run" as a failure teaches
+# people to ignore it, and one that reports it as a pass is worse.
+#
+# MEASURED ON THIS RUNNER (#3286, 5 jobs x 3 gate runs = 15 gate verdicts, all
+# PASS; ubuntu-24.04, valgrind 3.22.0, rustc 1.99.1, gungraun 0.20.1; the CPU
+# families seen were Intel Xeon 6975P-C and AMD EPYC 9V45):
+#   - the runner does NOT reproduce the committed snapshot exactly: 13 of 24
+#     operations differ, on both CPU families. Eight of them are identical on
+#     every measured run (e.g. chains::hub_chain_verify.links_100 -0.082%,
+#     chains::sigchain_verify.links_10 -0.091%): a fixed offset from the machine
+#     that recorded the snapshot, not noise. The other five (hpke seal/open and the
+#     records:: operations) wobble by up to ~100 instructions between two runs
+#     on ONE VM, so two `update` runs are not identical either.
+#   - the largest deviation from the snapshot on any operation, any VM, any run
+#     is 0.112% (primitives::aes256gcm_seal.kib_1: 10711 -> 10699, twelve
+#     instructions on a tiny operation). The tolerance stays at the spec's 2%
+#     (spec §4.2): ~18x the worst measured variance, so it is justified by the
+#     measurement and was not widened to make anything pass.
+#   - the snapshot was NOT re-recorded: any one VM's numbers differ from the
+#     next by the same order as they differ from the committed ones, so a
+#     re-record would swap one set of sub-0.1% differences for another.
+# Re-check when a pin below moves, with the `measured-instructions-snapshot`
+# artifact each run uploads (CPU, per-operation delta, and two `update` runs).
+#
+# MODE. `BENCH_GATE_MODE: enforce` makes a REGRESSION fail this job; `report`
+# would make it a warning annotation. Failing this job still BLOCKS NO MERGE:
+# the check only blocks once someone adds it to the ruleset's required checks,
+# which this file cannot do and must not try to (and a required check needs a
+# run on `merge_group` too, which is deliberately absent). COULD NOT RUN fails
+# the job in both modes and says so in its annotation. Nothing here publishes
+# anything, and /deny.toml is untouched: the crate is `gungraun`, not the
+# `iai-callgrind` whose RUSTSEC-2026-0173 would need an ignore there.
+name: Crypto Bench Gate
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/crypto/**"
+      - ".github/workflows/crypto-bench.yml"
+      - ".github/scripts/bench-gate-ci.*"
+  pull_request:
+    paths:
+      - "packages/crypto/**"
+      - ".github/workflows/crypto-bench.yml"
+      - ".github/scripts/bench-gate-ci.*"
+  workflow_dispatch:
+
+concurrency:
+  # A superseded push cancels its own PR run (#2094); every other event gets a per-SHA group that nothing can cancel.
+  group: ${{ github.event_name == 'pull_request' && format('crypto-bench-pr-{0}', github.ref) || format('crypto-bench-{0}-{1}', github.event_name, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}  # deny-all; per-job permissions below
+
+jobs:
+  instruction-gate:
+    # Pinned image, not `ubuntu-latest`: see the header.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    env:
+      # What the snapshot was recorded with (packages/crypto/benches/instructions.snapshot).
+      RUSTUP_TOOLCHAIN: "1.99.1"
+      EXPECTED_VALGRIND: "valgrind-3.22.0"
+      BENCH_GATE_MODE: enforce
+      BENCH_GATE_REPEAT: "3"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: "1.99.1"
+
+      # Cached and bounded, like desktop-rust (#2545, #2736): a dead mirror must
+      # not decide this job, and the runner image does not ship valgrind.
+      - name: Resolve apt .deb cache key
+        id: apt-cache
+        env:
+          APT_PACKAGES: valgrind
+        run: |
+          {
+            echo "packages=$APT_PACKAGES"
+            echo "key=apt-debs-${RUNNER_OS}-${ImageVersion:-unknown}-$(printf '%s' "$APT_PACKAGES" | sha256sum | cut -c1-16)"
+            echo "dir=${RUNNER_TEMP}/apt-debs"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache apt .debs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.apt-cache.outputs.dir }}
+          key: ${{ steps.apt-cache.outputs.key }}
+
+      - name: Install valgrind
+        timeout-minutes: 10
+        env:
+          APT_DEB_CACHE_DIR: ${{ steps.apt-cache.outputs.dir }}
+          APT_PACKAGES: ${{ steps.apt-cache.outputs.packages }}
+        run: |
+          # shellcheck disable=SC2086  # APT_PACKAGES is a space-separated list on purpose
+          bash scripts/ci/apt-install-bounded.sh $APT_PACKAGES
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: "1.3.5"  # .mise.toml / ci.yml BUN_VERSION
+
+      # The bench-gate wrapper's own exit-code classification, offline and fast.
+      - name: Wrapper tests
+        run: bun test ./.github/scripts/bench-gate-ci.test.ts ./packages/crypto/scripts/bench-gate.test.ts
+
+      # The runner must be the EXACT version Cargo.lock pins (gungraun refuses
+      # a mismatch). Cached by that version + rustc; a miss is `cargo install`.
+      - name: Resolve gungraun-runner version
+        id: gungraun
+        run: |
+          version=$(awk '/^name = "gungraun-runner"$/ {getline; gsub(/version = |"/, ""); print; exit}' packages/crypto/Cargo.lock)
+          if [ -z "$version" ]; then
+            echo "::error title=bench gate COULD NOT RUN (not a regression)::gungraun-runner is not in packages/crypto/Cargo.lock"
+            exit 2
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache gungraun-runner
+        id: gungraun-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo-tools
+          key: gungraun-runner-${{ steps.gungraun.outputs.version }}-rustc-${{ env.RUSTUP_TOOLCHAIN }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install gungraun-runner
+        if: steps.gungraun-cache.outputs.cache-hit != 'true'
+        env:
+          GUNGRAUN_VERSION: ${{ steps.gungraun.outputs.version }}
+        run: cargo install gungraun-runner --version "$GUNGRAUN_VERSION" --locked --root ~/.cargo-tools
+
+      - name: Put gungraun-runner on PATH
+        run: echo "$HOME/.cargo-tools/bin" >> "$GITHUB_PATH"
+
+      # After the toolchain step: rust-cache keys on the installed rustc.
+      - name: Cache cargo registry and target/
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: packages/crypto
+
+      # Exit 2 here is "could not run": the snapshot says nothing about a
+      # different valgrind or rustc, so refuse to compare against it.
+      - name: Runner matches the snapshot's environment
+        run: |
+          header() { sed -n "s/^# $1: //p" packages/crypto/benches/instructions.snapshot | head -n1; }
+          want_rustc=$(header rustc)
+          got_rustc=$(rustc --version)
+          got_valgrind=$(valgrind --version)
+          {
+            echo "### Runner environment"
+            echo "| | snapshot | this runner |"
+            echo "|---|---|---|"
+            echo "| valgrind | $(header valgrind) | $got_valgrind |"
+            echo "| rustc | $want_rustc | $got_rustc |"
+            echo "| arch | $(header arch) | $(uname -m)-$(uname -s) |"
+            echo "| gungraun-runner | $(header gungraun) | $(gungraun-runner --version 2>&1 | head -n1) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          bad=0
+          [ "$got_valgrind" = "$(header valgrind)" ] || { echo "::error title=bench gate COULD NOT RUN (not a regression)::valgrind is '$got_valgrind', the snapshot was recorded on '$(header valgrind)'"; bad=1; }
+          [ "$got_rustc" = "$want_rustc" ] || { echo "::error title=bench gate COULD NOT RUN (not a regression)::rustc is '$got_rustc', the snapshot was recorded on '$want_rustc'"; bad=1; }
+          exit $((bad * 2))
+
+      # Repeated back to back on one runner: every run must agree, or the
+      # verdict is UNSTABLE and the gate must not be enforced.
+      - name: Instruction gate
+        run: bash .github/scripts/bench-gate-ci.sh
+
+      # What this runner ACTUALLY measured, whatever the verdict: `update`
+      # twice (are two runs on one VM identical?), each compared with the
+      # committed snapshot count by count. An all-zero delta is the proof that
+      # the runner reproduces #3285; anything else is the measured variance the
+      # tolerance has to be justified by. The CPU is recorded because valgrind
+      # reports the host's cpuid, and crypto dependencies dispatch on it.
+      - name: Measured counts vs the committed snapshot
+        if: always()
+        run: |
+          snapshot=packages/crypto/benches/instructions.snapshot
+          mkdir -p measured
+          cpu=$(grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //')
+          for n in 1 2; do
+            if bun packages/crypto/scripts/bench-gate.ts update > "/tmp/update-$n.log" 2>&1; then
+              cp "$snapshot" "measured/run-$n.snapshot"
+              git checkout -- "$snapshot"
+            else
+              tail -n 25 "/tmp/update-$n.log"
+              echo "### Measured counts: could not run \`update\` (run $n)" >> "$GITHUB_STEP_SUMMARY"
+              exit 2
+            fi
+          done
+          {
+            echo "CPU: $cpu"
+            bun .github/scripts/bench-snapshot-delta.ts "$snapshot" measured/run-1.snapshot measured/run-2.snapshot
+          } | tee measured/delta.txt
+          {
+            echo "### Measured vs committed snapshot"
+            echo "CPU: \`$cpu\`"
+            echo '```'
+            tail -n 3 measured/delta.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload measured snapshot
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measured-instructions-snapshot
+          path: measured/
+          if-no-files-found: ignore
+          retention-days: 14
