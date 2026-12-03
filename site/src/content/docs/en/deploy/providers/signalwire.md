@@ -34,7 +34,7 @@ Sign up at [signalwire.com/signup](https://signalwire.com/signup). During signup
 3. Under **Voice Settings**, set:
    - **Handle calls using**: LaML Webhooks
    - **When a call comes in**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Call status callback**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Call status callback**: `https://your-domain.com/api/telephony/call-status` (POST)
 
 ## 5. Configure in Llamenos
 

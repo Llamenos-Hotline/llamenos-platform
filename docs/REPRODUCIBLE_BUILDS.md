@@ -4,7 +4,7 @@ This document explains how Llamenos achieves reproducible builds and how operato
 
 **Related documents**:
 - [Deployment Hardening](security/DEPLOYMENT_HARDENING.md) — Infrastructure security guidance
-- [Threat Model](security/THREAT_MODEL.md#reproducible-builds-as-supply-chain-mitigation) — Supply chain threat analysis
+- [Threat Model](security/THREAT_MODEL.md#reproducible-builds) — Supply chain threat analysis
 - [Epic 79](epics/epic-79-reproducible-builds.md) — Implementation details
 
 ---

@@ -53,7 +53,7 @@ curl -X PUT http://localhost:8080/v1/about \
   -H "Content-Type: application/json" \
   -d '{
     "webhook": {
-      "url": "https://your-domain.com/api/messaging/signal/webhook",
+      "url": "https://your-domain.com/api/messaging/signal/webhook?hub=<hubId>",
       "headers": {
         "Authorization": "Bearer your-webhook-secret"
       }

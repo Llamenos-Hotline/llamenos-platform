@@ -11,7 +11,7 @@ Native Kotlin/Compose Android client for Llamenos (minSdk 26, Material 3, Hilt D
 ## Setup (first time)
 
 ```bash
-bun run setup:android    # Install Android SDK components
+bun run android:sdk:setup    # Install Android SDK components
 # Build Rust JNI libraries (produces debug + release variants)
 cd packages/crypto && ./scripts/build-mobile.sh android
 # Copy to build-type source sets (these dirs are gitignored — create them first)

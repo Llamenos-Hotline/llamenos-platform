@@ -110,7 +110,7 @@ Response: {
   "webauthnRequired": false,
   "webauthnRegistered": true,
   "adminDecryptionPubkey"?: "hex64",    // Optional, present for admins
-  "serverEventKeyHex"?: "hex64"         // Optional, server event signing key
+  "serverEventKeys": [{ "hubId": string, "epoch": number, "keyHex": "hex64" }]  // per-hub relay-event keys, current and previous epoch
 }
 ```
 

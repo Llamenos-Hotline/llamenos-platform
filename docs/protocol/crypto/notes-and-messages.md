@@ -174,8 +174,7 @@ encryptMessage(plaintext_string, reader_x25519_pubkey_hexes[]):
 > opened with it. Every message the server wrote was then unreadable on
 > Android, and every reply a phone wrote was unreadable everywhere. Mobile
 > seals with `mobile_encrypt_message` and opens with `mobile_decrypt_message`.
-> Both take the record whole, and Rust binds the AAD. Neither builds this
-> envelope from `mobile_symmetric_encrypt` / `mobile_hpke_seal_key` with a
+> Both take the record whole, and Rust binds the AAD; no mobile FFI accepts a
 > caller-supplied `aadHex`.
 
 #### Conformance vector

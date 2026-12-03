@@ -41,7 +41,7 @@ All cryptographic operations are implemented once in `packages/crypto/` (Rust), 
 | Ed25519 | Device signing keys, auth tokens, sigchain entries |
 | X25519 | Device encryption keys, HPKE decapsulation |
 | AES-256-GCM | Symmetric encryption (notes, messages, HPKE AEAD) |
-| XChaCha20-Poly1305 | Hub event encryption (WebSocket events) |
+| AES-256-GCM | Hub event encryption (WebSocket events, per-hub key) |
 | Argon2id (64MB, 3 iterations, 4 parallelism) | PIN/passphrase-to-KEK derivation for device key storage |
 | HMAC-SHA256 | Phone/IP hashing, blind index generation |
 | **Shamir GF(2^8)** | Recovery group key escrow (K-of-N threshold, information-theoretic security) |
@@ -82,7 +82,6 @@ The server **cannot read** these, even under legal compulsion:
 - **Sigchain** — append-only, hash-chained, Ed25519-signed device authorization log
 - **PUK (Per-User Key)** — user-level key hierarchy with Cascading Lazy Key Rotation (CLKR)
 - **Hub key** — random 32 bytes, HPKE-wrapped per member, rotated on departure
-- **MLS** (RFC 9420) — group state management (always compiled; no feature flag)
 - **Hub event epoch rotation** — server event key rotates every 24 hours for forward secrecy
 - **SFrame** — voice E2EE key derivation (media frame encryption planned — see [Security Gaps](SECURITY_GAPS_AND_ROADMAP.md#13-sframe-voice-e2ee-low))
 - **SAS emoji verification** (EP02) — out-of-band device identity confirmation (HKDF-derived 7-emoji sequence)

@@ -36,7 +36,7 @@ In the Twilio Console, navigate to your phone number's configuration:
 2. Click your hotline number
 3. Under **Voice Configuration**, set:
    - **A call comes in**: Webhook, `https://your-domain.com/api/telephony/incoming`, HTTP POST
-   - **Call status changes**: `https://your-domain.com/api/telephony/status`, HTTP POST
+   - **Call status changes**: `https://your-domain.com/api/telephony/call-status`, HTTP POST
 
 Replace `your-domain.com` with your actual Llamenos deployment URL.
 

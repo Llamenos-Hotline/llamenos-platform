@@ -44,7 +44,7 @@ travel through the provider's web console on every boot.
 From a Llamenos checkout:
 
 ```bash
-bun run build:iso \
+bash scripts/build-iso.sh \
   --hostname llamenos-01 \
   --ssh-key ~/.ssh/id_ed25519.pub
 ```
@@ -52,7 +52,7 @@ bun run build:iso \
 For VPS providers using paravirtualized disks (vda):
 
 ```bash
-bun run build:iso \
+bash scripts/build-iso.sh \
   --hostname llamenos-01 \
   --ssh-key ~/.ssh/id_ed25519.pub \
   --disk /dev/vda
@@ -62,7 +62,7 @@ For static IP configuration (required for 1984 Hosting and other providers
 that don't run DHCP during install):
 
 ```bash
-bun run build:iso \
+bash scripts/build-iso.sh \
   --hostname llamenos-01 \
   --ssh-key ~/.ssh/id_ed25519.pub \
   --static-ip 203.0.113.10/24 \
@@ -75,7 +75,7 @@ and gateway your provider assigned.)
 For console unlock instead of dropbear (if your network is unreliable):
 
 ```bash
-bun run build:iso \
+bash scripts/build-iso.sh \
   --hostname llamenos-01 \
   --ssh-key ~/.ssh/id_ed25519.pub \
   --unlock console
@@ -188,7 +188,7 @@ device on 1984 KVM is `/dev/vda`.
 
 ```bash
 # Replace with your 1984-assigned values
-bun run build:iso \
+bash scripts/build-iso.sh \
   --hostname llamenos-01 \
   --ssh-key ~/.ssh/id_ed25519.pub \
   --disk /dev/vda \
@@ -240,7 +240,7 @@ and the qemu rescue path (Path B) applies anywhere that provides rescue access.
 1. Build the ISO (Hetzner Cloud uses `--disk /dev/sda` by default):
 
    ```bash
-   bun run build:iso \
+   bash scripts/build-iso.sh \
      --hostname llamenos-01 \
      --ssh-key ~/.ssh/id_ed25519.pub
    ```
@@ -397,7 +397,7 @@ Rebuild from scratch. There is no recovery.
 
 Either your network has tampered with the upstream Debian ISO download,
 or the Debian signing key has rotated and the builder needs an update.
-Check `docs/superpowers/specs/2026-04-09-fde-iso-builder-design.md` and
+Check `scripts/iso-builder/README.md` and
 file an issue.
 
 **Disk shows up as `/dev/vda` not `/dev/sda` and install fails**
@@ -420,5 +420,5 @@ Rebuild with `--disk /dev/vda`. Required for 1984 Hosting and most KVM providers
 - Compromise of your workstation where you build the ISO
 - Forgetting your LUKS passphrase
 
-For the full threat model, see
-[`docs/superpowers/specs/2026-04-09-fde-iso-builder-design.md`](../superpowers/specs/2026-04-09-fde-iso-builder-design.md).
+For how the builder verifies its inputs, see
+[`scripts/iso-builder/README.md`](../../scripts/iso-builder/README.md).

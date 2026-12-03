@@ -15,7 +15,7 @@ This guide walks you through deploying Llamenos with Docker Compose on a single 
 ## Quick start (local)
 
 ```bash
-git clone https://github.com/rhonda-rodododo/llamenos-platform.git
+git clone https://github.com/Llamenos-Hotline/llamenos-platform.git
 cd llamenos-platform
 ./scripts/docker-setup.sh
 ```
@@ -62,7 +62,8 @@ openssl rand -base64 24
 ```env
 DOMAIN=hotline.yourorg.com
 ACME_EMAIL=admin@yourorg.com
-ADMIN_PUBKEY=your_hex_pubkey   # from bun run bootstrap-admin
+ADMIN_PUBKEY=your_hex_pubkey              # from bun run bootstrap-admin
+ADMIN_DECRYPTION_PUBKEY=your_x25519_hex   # also printed by bootstrap-admin; required with ADMIN_PUBKEY
 ```
 
 Start with the production overlay:
@@ -90,7 +91,6 @@ docker compose -f docker-compose.yml -f docker-compose.production.yml up -d
 | **postgres** | PostgreSQL database | 5432 (internal) |
 | **caddy** | Reverse proxy + automatic TLS | 8000 (local), 80/443 (production) |
 | **RustFS** | S3-compatible file storage | 9000 (internal) |
-| **WebSocket relay** | WebSocket relay for real-time events | 7777 (internal) |
 
 ## Optional profiles
 
@@ -133,11 +133,11 @@ SIGNAL_NOTIFIER_BEARER_TOKEN=your_shared_token  # must match in both app and sid
 ## Health checks
 
 The app exposes:
-- `GET /health/ready` — ready when DB connected and migrations applied
-- `GET /health/live` — alive check
+- `GET /api/health/ready` — ready when DB connected and migrations applied
+- `GET /api/health/live` — alive check
 
 ```bash
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 # {"status":"ok"}
 ```
 
@@ -147,7 +147,7 @@ curl https://hotline.yourorg.com/health/ready
 cd deploy/docker
 docker compose -f docker-compose.yml -f docker-compose.production.yml ps
 docker compose -f docker-compose.yml -f docker-compose.production.yml logs app --tail 50
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 ```
 
 ## Configure webhooks
@@ -157,10 +157,10 @@ Point your telephony provider's webhooks to your domain:
 | Webhook | URL |
 |---------|-----|
 | Voice (incoming) | `https://hotline.yourorg.com/api/telephony/incoming` |
-| Voice (status) | `https://hotline.yourorg.com/api/telephony/status` |
-| SMS | `https://hotline.yourorg.com/api/messaging/sms/webhook` |
-| WhatsApp | `https://hotline.yourorg.com/api/messaging/whatsapp/webhook` |
-| Signal | Forward to `https://hotline.yourorg.com/api/messaging/signal/webhook` |
+| Voice (status) | `https://hotline.yourorg.com/api/telephony/call-status` |
+| SMS | `https://hotline.yourorg.com/api/messaging/sms/webhook?hub=<hubId>` |
+| WhatsApp | `https://hotline.yourorg.com/api/messaging/whatsapp/webhook?hub=<hubId>` |
+| Signal | Forward to `https://hotline.yourorg.com/api/messaging/signal/webhook?hub=<hubId>` |
 
 ## Updating
 
@@ -171,7 +171,7 @@ docker compose -f docker-compose.yml -f docker-compose.production.yml build
 docker compose -f docker-compose.yml -f docker-compose.production.yml up -d
 ```
 
-Data persists in Docker volumes (`postgres-data`, `RustFS-data`, etc.) across restarts and rebuilds.
+Data persists in Docker volumes (`postgres-data`, `rustfs-data`, etc.) across restarts and rebuilds.
 
 ## Backups
 
@@ -238,6 +238,6 @@ curl -I http://hotline.yourorg.com
 
 ## Next steps
 
-- [Kubernetes Deployment](/docs/en/deploy/kubernetes) — horizontal scaling with Helm
-- [Co-op Cloud Deployment](/docs/en/deploy/coopcloud) — cooperative hosting
-- [Telephony Providers](/docs/en/deploy/providers/) — configure voice providers
+- [Kubernetes Deployment](/docs/deploy/kubernetes) — horizontal scaling with Helm
+- [Co-op Cloud Deployment](/docs/deploy/coopcloud) — cooperative hosting
+- [Telephony Providers](/docs/deploy/providers/) — configure voice providers

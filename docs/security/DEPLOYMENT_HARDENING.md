@@ -326,8 +326,7 @@ The API server provides a built-in WebSocket endpoint at `/ws` for real-time eve
 
 The WebSocket endpoint is configured via environment variables:
 - `SERVER_SECRET`: 64-hex-char root secret from which the server derives its event signing key
-- `WS_MAX_PAYLOAD_SIZE`: Max event payload size (default: 64KB)
-- `WS_EPOCH_ROTATION_HOURS`: Event encryption key rotation interval (default: 24 hours)
+- Max message size is fixed at 64 KB (`MAX_MESSAGE_SIZE`, `apps/worker/routes/ws.ts`) and the event-key epoch at 24 hours (`EVENT_EPOCH_SECONDS`, `apps/worker/lib/ws-events.ts`); neither is configurable
 
 ### Authentication
 
@@ -341,7 +340,7 @@ Clients authenticate to the WebSocket using the same session token or signed aut
 ### Security Properties
 
 - **Server-only publishing**: Only the server publishes events — clients receive only
-- **Content encryption**: All event content encrypted with epoch-rotating server event key (XChaCha20-Poly1305 + HKDF, 24h epoch rotation) with per-hub key scoping
+- **Content encryption**: All event content encrypted with epoch-rotating server event key (AES-256-GCM + HKDF, 24h epoch rotation) with per-hub key scoping
 - **Auth verification**: All connections must authenticate before receiving events
 - **Hub scoping**: Events are filtered server-side — clients only receive events for hubs they are members of
 

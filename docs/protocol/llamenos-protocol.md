@@ -78,7 +78,7 @@ Draft Encryption Key
 
 ### 2.1 Domain Separation Labels
 
-Every cryptographic operation uses a unique domain separation string to prevent cross-context key reuse attacks. The authoritative source is `src/shared/crypto-labels.ts`; this table must match that file exactly (25 constants).
+Every cryptographic operation uses a unique domain separation string to prevent cross-context key reuse attacks. The authoritative source is `packages/protocol/crypto-labels.json` (generated into `packages/shared/crypto-labels.ts`); this deprecated table is not kept in sync with it.
 
 #### ECIES Key Wrapping
 

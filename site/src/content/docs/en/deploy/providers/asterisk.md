@@ -111,7 +111,7 @@ exten => _X.,1,NoOp(Incoming call from ${CALLERID(num)})
 
 ## 5. Deploy the sip-bridge service
 
-The `sip-bridge` service translates between Llamenos webhooks and ARI events. It is included in the Llamenos repository and is deployed via Docker Compose using the `--profile telephony` flag.
+The `sip-bridge` service translates between Llamenos webhooks and ARI events. It is included in the Llamenos repository and is deployed via Docker Compose using the `--profile asterisk` flag.
 
 Add to your `.env`:
 
@@ -126,7 +126,7 @@ Start with the telephony profile:
 ```bash
 docker compose -f deploy/docker/docker-compose.yml \
   -f deploy/docker/docker-compose.production.yml \
-  --profile telephony up -d
+  --profile asterisk up -d
 ```
 
 Or run standalone:
@@ -134,10 +134,11 @@ Or run standalone:
 ```bash
 cd sip-bridge
 PBX_TYPE=asterisk \
-ASTERISK_ARI_URL=https://your-asterisk-server:8089/ari \
-ASTERISK_ARI_USERNAME=llamenos \
+ARI_URL=wss://your-asterisk-server:8089/ari/events \
+ARI_REST_URL=https://your-asterisk-server:8089/ari \
+ARI_USERNAME=llamenos \
 ARI_PASSWORD=your-strong-ari-password \
-LLAMENOS_CALLBACK_URL=https://your-domain.com/api/telephony \
+WORKER_WEBHOOK_URL=https://your-domain.com \
 BRIDGE_SECRET=your-hex-bridge-secret \
 bun run start
 ```

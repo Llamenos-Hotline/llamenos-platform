@@ -59,14 +59,14 @@ mise run setup        # One command: installs tools, deps, builds crypto, runs c
 mise run setup --quick
 ```
 
-After pulling changes that affect generated code (schemas, i18n, crypto), `bun install` automatically
-runs `bun run workspace-setup` to keep everything in sync. You can also run it manually:
+After pulling changes that affect generated code (schemas, i18n, crypto), run
+`bun run worktree-setup` to bring everything back in sync:
 
 ```bash
-bun run workspace-setup           # Incremental sync (timestamp-aware, skips mobile by default)
-bun run workspace-setup --force   # Full rebuild
-bun run workspace-setup --ios     # Include iOS crypto build
-bun run workspace-setup --android # Include Android crypto build
+bun run worktree-setup           # Incremental sync (timestamp-aware, skips mobile by default)
+bun run worktree-setup --force   # Full rebuild
+bun run worktree-setup --ios     # Include iOS crypto build
+bun run worktree-setup --android # Include Android crypto build
 ```
 
 Mobile builds are skipped by default for speed. Pass `--ios` or `--android` explicitly, or use branch names
@@ -113,7 +113,7 @@ bun run ios:build             # Build the iOS app
 bun run ios:test              # Run unit tests
 ```
 
-See `docs/ios/` for Mac SSH setup.
+See `docs/DEVELOPMENT_SETUP.md` for the Mac build-host setup.
 
 ### Android
 
@@ -163,7 +163,7 @@ to native (Tauri), WASM, and UniFFI (iOS/Android).
 5. **Add FFI wrapper** in `packages/crypto/src/lib.rs` if needed for mobile
 6. **Update `src/client/lib/platform.ts`** (desktop Tauri IPC command)
 7. **Update iOS crypto service** in `apps/ios/Sources/Services/CryptoService.swift`
-8. **Update Android crypto service** in `apps/android/app/src/main/kotlin/*/crypto/`
+8. **Update Android crypto service** in `apps/android/app/src/main/java/org/llamenos/hotline/crypto/`
 9. Run `bun run crypto:test:mobile` to verify FFI bindings
 
 All crypto uses HPKE (RFC 9180 X25519-HKDF-SHA256-AES256-GCM) with Ed25519/X25519 device keys.
@@ -177,7 +177,7 @@ All crypto uses HPKE (RFC 9180 X25519-HKDF-SHA256-AES256-GCM) with Ed25519/X2551
 3. **Add route handler** in `apps/worker/routes/`
 4. **Add service method** in `apps/worker/services/`
 5. **Add client method** in `src/client/lib/api.ts`
-6. **Add BDD scenarios** in `tests/features/` (see `bdd-feature-development` skill)
+6. **Add BDD scenarios** in `packages/test-specs/features/` (see `bdd-feature-development` skill)
 7. **Add iOS/Android client calls** if the feature is needed on mobile
 
 ---

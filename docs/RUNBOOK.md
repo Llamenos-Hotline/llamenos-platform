@@ -1116,10 +1116,10 @@ After applying a template, you can customize entity types through the Schema Edi
 - Delete entity type: `DELETE /api/settings/cms/entity-types/:id`
 
 **Report types** are managed separately:
-- List report types: `GET /api/settings/cms/cms-report-types`
-- Create report type: `POST /api/settings/cms/cms-report-types`
-- Update report type: `PATCH /api/settings/cms/cms-report-types/:id`
-- Delete report type: `DELETE /api/settings/cms/cms-report-types/:id`
+- List report types: `GET /api/settings/cms/report-types`
+- Create report type: `POST /api/settings/cms/report-types`
+- Update report type: `PATCH /api/settings/cms/report-types/:id`
+- Delete report type: `DELETE /api/settings/cms/report-types/:id`
 
 ### 11.4 Understanding Encryption Tiers
 

@@ -22,7 +22,7 @@ The same routing applies to SMS, WhatsApp, Signal, and other messaging channels 
 ## Quick start
 
 ```bash
-git clone https://github.com/rhonda-rodododo/llamenos-platform.git
+git clone https://github.com/Llamenos-Hotline/llamenos-platform.git
 cd llamenos-platform
 ./scripts/docker-setup.sh
 ```
@@ -45,7 +45,7 @@ For a server with a real domain and automatic TLS:
 
 Caddy automatically provisions Let's Encrypt TLS certificates. Make sure ports 80 and 443 are open. The `--domain` flag activates the production Docker Compose overlay, which adds TLS, log rotation, and resource limits.
 
-See the [Docker Compose deployment guide](/docs/en/deploy/docker) for full details on server hardening, backups, monitoring, and optional services.
+See the [Docker Compose deployment guide](/docs/deploy/docker) for full details on server hardening, backups, monitoring, and optional services.
 
 ## Core services
 
@@ -57,7 +57,6 @@ The Docker setup starts these core services:
 | **postgres** | PostgreSQL database | 5432 (internal) |
 | **caddy** | Reverse proxy + automatic TLS | 8000 (local), 80/443 (production) |
 | **RustFS** | S3-compatible file storage | 9000 (internal) |
-| **WebSocket relay** | WebSocket relay for real-time events | 7777 (internal) |
 
 Optional profiles add: signal-notifier sidecar, sip-bridge (Asterisk/FreeSWITCH/Kamailio), Ollama/vLLM inference, Prometheus monitoring.
 
@@ -65,8 +64,8 @@ Optional profiles add: signal-notifier sidecar, sip-bridge (Asterisk/FreeSWITCH/
 
 The app exposes two health endpoints used by Docker health checks and Kubernetes probes:
 
-- `GET /health/ready` — returns 200 when the app is ready to serve traffic (DB connected, migrations applied)
-- `GET /health/live` — returns 200 when the app process is alive
+- `GET /api/health/ready` — returns 200 when the app is ready to serve traffic (DB connected, migrations applied)
+- `GET /api/health/live` — returns 200 when the app process is alive
 
 ## Configure webhooks
 
@@ -75,17 +74,17 @@ After deploying, point your telephony provider's webhooks to your deployment URL
 | Webhook | URL |
 |---------|-----|
 | Voice (incoming) | `https://your-domain/api/telephony/incoming` |
-| Voice (status) | `https://your-domain/api/telephony/status` |
-| SMS | `https://your-domain/api/messaging/sms/webhook` |
-| WhatsApp | `https://your-domain/api/messaging/whatsapp/webhook` |
-| Signal | Forward to `https://your-domain/api/messaging/signal/webhook` |
+| Voice (status) | `https://your-domain/api/telephony/call-status` |
+| SMS | `https://your-domain/api/messaging/sms/webhook?hub=<hubId>` |
+| WhatsApp | `https://your-domain/api/messaging/whatsapp/webhook?hub=<hubId>` |
+| Signal | Forward to `https://your-domain/api/messaging/signal/webhook?hub=<hubId>` |
 
-For provider-specific setup: [Twilio](/docs/en/deploy/providers/twilio), [SignalWire](/docs/en/deploy/providers/signalwire), [Vonage](/docs/en/deploy/providers/vonage), [Plivo](/docs/en/deploy/providers/plivo), [Asterisk](/docs/en/deploy/providers/asterisk), [SMS](/docs/en/deploy/providers/sms), [WhatsApp](/docs/en/deploy/providers/whatsapp), [Signal](/docs/en/deploy/providers/signal).
+For provider-specific setup: [Twilio](/docs/deploy/providers/twilio), [SignalWire](/docs/deploy/providers/signalwire), [Vonage](/docs/deploy/providers/vonage), [Plivo](/docs/deploy/providers/plivo), [Asterisk](/docs/deploy/providers/asterisk), [SMS](/docs/deploy/providers/sms), [WhatsApp](/docs/deploy/providers/whatsapp), [Signal](/docs/deploy/providers/signal).
 
 ## Next steps
 
-- [Docker Compose Deployment](/docs/en/deploy/docker) — full production deployment guide with backups and monitoring
-- [Kubernetes Deployment](/docs/en/deploy/kubernetes) — deploy with Helm
-- [Co-op Cloud Deployment](/docs/en/deploy/coopcloud) — deploy for cooperative hosting collectives
-- [Telephony Providers](/docs/en/deploy/providers/) — compare voice providers
-- [Self-Hosting Overview](/docs/en/deploy/self-hosting) — compare all deployment options
+- [Docker Compose Deployment](/docs/deploy/docker) — full production deployment guide with backups and monitoring
+- [Kubernetes Deployment](/docs/deploy/kubernetes) — deploy with Helm
+- [Co-op Cloud Deployment](/docs/deploy/coopcloud) — deploy for cooperative hosting collectives
+- [Telephony Providers](/docs/deploy/providers/) — compare voice providers
+- [Self-Hosting Overview](/docs/deploy/self-hosting) — compare all deployment options

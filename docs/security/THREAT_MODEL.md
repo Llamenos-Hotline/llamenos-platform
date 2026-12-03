@@ -89,7 +89,6 @@ This document defines the threat model for Llamenos, a secure crisis response ho
 - Blast rate limiting — per-channel rate limits and delivery queue prevent abuse of bulk messaging
 
 **Residual risks**:
-- WebAuthn enforcement settings exist but may not be wired into auth middleware (see [Security Gaps](SECURITY_GAPS_AND_ROADMAP.md#15-webauthn-enforcement-settings-low))
 - iOS DEBUG blocks in security-critical paths could expose mock identities if compiled into production (see [Security Gaps](SECURITY_GAPS_AND_ROADMAP.md#4-ios-debug-code-in-production-paths-medium))
 - Imported permission templates could grant excessive permissions if admin does not review before applying
 
@@ -207,7 +206,7 @@ flowchart TB
 | Messaging webhooks | `POST /messaging/*` | Webhook signature | Provider-specific validation |
 | All other API endpoints | `*/api/*` | Ed25519 or Session | Auth + permission middleware |
 | IVR audio | `GET /api/ivr-audio/*` | No | Strict regex on path params |
-| Recovery initiation | `POST /api/recovery/initiate` | No (Signal-verified) | Signal OTP via sidecar + rate limit + configurable delay |
+| Recovery initiation | `POST /api/recovery-group/initiate` | No (Signal-verified) | Signal OTP via sidecar + rate limit + configurable delay |
 | Dev endpoints | `POST /api/test-*` | No (env-gated) | `ENVIRONMENT=development` check + `DEV_RESET_SECRET` |
 
 ### Internal Attack Surface (Post-Authentication)
@@ -478,23 +477,22 @@ When a user departs (voluntarily or via admin erasure):
 1. Admin deactivates the user and revokes all sessions
 2. Sigchain terminal entry (`revoke-user`) appended — tamper-evident revocation record
 3. New hub key generated and HPKE-wrapped for remaining members (label: `LABEL_HUB_KEY_WRAP`)
-4. MLS epoch advance removes user from all group states
-5. Remote device wipe pushed to all user's devices
-6. WebSocket connection terminated immediately
+4. Remote device wipe pushed to all user's devices
+5. WebSocket connection terminated immediately
 
 **Phase 2 — Server-side cleanup:**
-7. Delete WebAuthn credentials, provision rooms, shift assignments, PUK envelopes
-8. Invalidate recovery group shares held by this user — re-deal of affected groups excluding departed user
-9. Anonymize user row (clear encrypted PII, set `status: 'erased'`)
+6. Delete WebAuthn credentials, provision rooms, shift assignments, PUK envelopes
+7. Invalidate recovery group shares held by this user — re-deal of affected groups excluding departed user
+8. Anonymize user row (clear encrypted PII, set `status: 'erased'`)
 
 **Phase 3 — Crypto-shredding:**
-10. Destroy per-user audit envelope key — audit entries referencing this user become undecryptable
-11. Replace `actorPubkey` with `[erased]` on audit entries (preserves hash chain integrity)
+9. Destroy per-user audit envelope key — audit entries referencing this user become undecryptable
+10. Replace `actorPubkey` with `[erased]` on audit entries (preserves hash chain integrity)
 
 **Phase 4 — Envelope revocation (background):**
-12. Find all note/message envelopes referencing departed user's pubkey
-13. Remove the departed user's HPKE-wrapped key copy from each envelope JSONB array
-14. Progress tracked in `envelope_revocation_jobs` table — admin monitors via UI
+11. Find all note/message envelopes referencing departed user's pubkey
+12. Remove the departed user's HPKE-wrapped key copy from each envelope JSONB array
+13. Progress tracked in `envelope_revocation_jobs` table — admin monitors via UI
 
 This is envelope **revocation**, not re-encryption (#1527): no ciphertext is re-sealed and no content key is rewrapped. It stops the server from serving the departed user's wrapped key, but a wrap the user already copied before departure still opens its content key — only re-encryption would invalidate it, and that is not implemented. Do not rely on this phase against an adversary who extracted a departed user's key material and ciphertext.
 
@@ -542,7 +540,6 @@ All cryptographic operations are implemented in `packages/crypto/` (Rust), elimi
 | `ed25519-dalek` v2 | Ed25519 signing | Signature forgery |
 | `x25519-dalek` v2 | X25519 key agreement | Key agreement backdoor |
 | `aes-gcm` 0.10 | AES-256-GCM encryption | Plaintext recovery |
-| `openmls` 0.8 | MLS group management | Group key compromise |
 
 ### Mitigations
 
@@ -569,7 +566,7 @@ The API server handles all real-time event delivery via a built-in WebSocket end
 
 | Protected | Mechanism |
 |-----------|-----------|
-| Event content | Encrypted with epoch-rotating server event key (XChaCha20-Poly1305 + HKDF, 24h epoch rotation) |
+| Event content | Encrypted with epoch-rotating server event key (AES-256-GCM + HKDF, per-hub key, 24h epoch rotation) |
 | Event type | Actual type (call:ring, presence, typing) is inside encrypted content |
 | User identity | Device keys are pseudonymous; no mapping to real identities in event payloads |
 | Fake event injection | Only the server publishes events — clients receive only; no client publishing path |

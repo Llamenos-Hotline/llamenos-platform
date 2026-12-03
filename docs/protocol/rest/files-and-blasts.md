@@ -4,6 +4,8 @@
 
 ### 4.13 Files
 
+Hub-only: files and uploads exist only inside a hub. There is no unscoped `/api/files` or `/api/uploads`; both routers answer `404` to any request outside `/hubs/:hubId`. The paths below are written unscoped for brevity and are served under `/api/hubs/:hubId/...`.
+
 #### Upload Flow
 
 **Never-orphaned write guard (#2174).** The server never holds the key of anything a client seals, so a sealed write whose envelopes leave no admin reader stores a record nobody can ever open, and nothing can repair it afterwards. It is refused at the boundary, by the same rule as notes (§4.7, `assertAdminCanRead`): every envelope set the request carries must include one addressed to a member of the record's hub's `admin` reader set (§2.4.2) or, transitionally, to `ADMIN_DECRYPTION_PUBKEY`. A set that names no admin, or an absent or empty one, is `422`; a hub with no resolvable admin recipient at all is `503`. Nothing is stored or numbered when a write is refused.

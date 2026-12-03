@@ -28,7 +28,7 @@ Configure the SMS settings:
 Point your telephony provider's SMS webhook to your server:
 
 ```
-POST https://your-domain.com/api/messaging/sms/webhook
+POST https://your-domain.com/api/messaging/sms/webhook?hub=<hubId>
 ```
 
 ### Twilio / SignalWire
