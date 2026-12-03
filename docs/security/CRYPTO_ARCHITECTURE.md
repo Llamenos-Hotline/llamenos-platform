@@ -22,7 +22,6 @@ Authoritative reference for all cryptographic primitives, key hierarchies, and p
 | **Ed25519** | `ed25519-dalek` v2 | Device signing keys, auth tokens, sigchain signatures, device wipe authorizations |
 | **X25519** | `x25519-dalek` v2 | Device encryption keys, HPKE decapsulation |
 | **AES-256-GCM** | `aes-gcm` 0.10 | Symmetric encryption (items_key, CLKR chain links, HPKE AEAD, audit log details) |
-| **XChaCha20-Poly1305** | `chacha20poly1305` 0.10 | Hub event encryption (WebSocket events, `hub-event-crypto.ts`) |
 | **HKDF-SHA256** | `hkdf` 0.12 | Key derivation with domain separation, SAS emoji derivation |
 | **Argon2id** | `argon2` crate — 64MB memory, 3 iterations, 4 parallelism | PIN/passphrase-to-KEK derivation for device key storage (replaces PBKDF2) |
 | **HMAC-SHA256** | `hmac` 0.12 | Phone/IP hashing, blind index generation, PUK subkey derivation |
@@ -209,7 +208,7 @@ All domain separation labels are defined in `packages/protocol/crypto-labels.jso
 |-------|----------|----------|
 | 0–3 | Key wrapping | `LABEL_NOTE_KEY`, `LABEL_FILE_KEY`, `LABEL_HUB_KEY_WRAP`, `LABEL_FILE_METADATA` |
 | 4–7 | Content encryption | `LABEL_MESSAGE`, `LABEL_CALL_META`, `LABEL_TRANSCRIPTION`, `LABEL_SHIFT_SCHEDULE` |
-| 8–12 | HKDF/KDF | `HKDF_SALT`, `HKDF_CONTEXT_NOTES`, `LABEL_HUB_EVENT`, `LABEL_DRAFTS`, `LABEL_EXPORT` |
+| 8–12 | HKDF/KDF | `HKDF_SALT`, `HKDF_CONTEXT_NOTES`, `HKDF_CONTEXT_DRAFTS`, `HKDF_CONTEXT_EXPORT`, `LABEL_HUB_EVENT` |
 | 13 | Key agreement | `LABEL_DEVICE_PROVISION` |
 | 14–16 | SAS/Auth | `SAS_SALT`, `AUTH_PREFIX`, `LABEL_DEVICE_AUTH` |
 | 17–21 | HMAC prefixes | `HMAC_PHONE_PREFIX`, `HMAC_IP_PREFIX`, `HMAC_KEYID_PREFIX`, `HMAC_SUBSCRIBER`, `HMAC_PREFERENCE_TOKEN` |
@@ -337,14 +336,14 @@ Each rotation leaves a two-part statement under `LABEL_HUB_KEY_ROTATION`: `check
 
 The server publishes WebSocket events encrypted under a key derived from `SERVER_SECRET` (not the hub key directly). The derivation uses epoch-based forward secrecy:
 
-1. Derive `event_key = HKDF-SHA256(SERVER_SECRET, salt=LABEL_SERVER_EVENT_ENCRYPTION_KEY[:hubId], info=LABEL_HUB_EVENT_EPOCH[:epoch], 32)`
+1. Derive `event_key = HKDF-SHA256(ikm=SERVER_SECRET, salt=LABEL_SERVER_EVENT_ENCRYPTION_KEY, info=lp(LABEL_SERVER_EVENT_ENCRYPTION_KEY_INFO) ‖ lp(hubId) ‖ u64be(epoch), 32)` (`packages/crypto/src/events.rs`)
    - Epoch = `floor(unix_timestamp / 86400)` — key changes every 24 hours
    - `hubId` scopes the key per-hub for isolation
 2. Pad event JSON to a power-of-2 bucket (minimum 512B): `[4-byte LE length][plaintext][random padding]`
-3. Encrypt padded bytes with XChaCha20-Poly1305 using `event_key` and a random 24-byte nonce
+3. Encrypt padded bytes with AES-256-GCM using `event_key`, a random 12-byte nonce and AAD `lp(LABEL_HUB_EVENT_EPOCH) ‖ lp(hubId) ‖ u32be(kind) ‖ u64be(epoch)`, which binds hub, event kind and epoch
 4. Wire format: `hex(nonce || ciphertext)`
 
-Clients receive the server event key (current + previous epoch) via `GET /api/auth/me` (in the hub key distribution envelope). The key is distinct from the server's event signing key — separate derivation labels enforce cryptographic independence (Albrecht defense, H1/H5 hardening).
+Clients receive the server event key (current + previous epoch) via `GET /api/auth/me` (`serverEventKeys`: one entry per member hub, current and previous epoch). The key is distinct from the server's event signing key — separate derivation labels enforce cryptographic independence (Albrecht defense, H1/H5 hardening).
 
 **WebSocket authentication**: Clients authenticate to the built-in WebSocket endpoint using the same session token or signed auth token used for REST API requests. Only authenticated clients receive events. The server handles all event publishing — clients cannot inject events.
 
@@ -354,7 +353,7 @@ Clients receive the server event key (current + previous epoch) via `GET /api/au
 
 The current key schedule in `packages/crypto/src/sframe.rs`:
 
-1. Derive call secret from an MLS exporter (`mls` feature only) or hub PTK (label: `LABEL_SFRAME_CALL_SECRET`)
+1. Derive call secret from the hub PTK (via `derive_call_secret_from_mls`, a name left over from MLS) (label: `LABEL_SFRAME_CALL_SECRET`)
 2. Derive SFrame base key (label: `LABEL_SFRAME_BASE_KEY`)
 3. Derive per-participant send keys using participant index
 
@@ -364,9 +363,9 @@ The current key schedule in `packages/crypto/src/sframe.rs`:
 
 ## MLS (RFC 9420) — retired
 
-> **Status:** MLS is retired in favour of the reader-group model (#2961). Its code (`packages/crypto/src/mls.rs`) is to be removed; removal is tracked in #2973. The text below describes what the crate contains today, not the target design.
+> **Status:** MLS is retired in favour of the reader-group model (#2961). Its crate code (`packages/crypto/src/mls.rs`, the `mls` feature and the `openmls` dependency) was removed in #3203. The text below is a historical description.
 
-MLS group management lives in `packages/crypto/src/mls.rs`, built on OpenMLS 0.9 (`openmls = "0.9"` with `openmls_rust_crypto`). It is an **optional, default-off `mls` Cargo feature** (`#[cfg(feature = "mls")]` in `lib.rs`), so default builds do not compile it.
+MLS group management was built on OpenMLS 0.9 (`openmls_rust_crypto`), behind a default-off `mls` Cargo feature.
 
 - **Ciphersuite**: `MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`
 - **Operations**: Group creation, key package generation, member add, welcome processing, self-update, epoch secret export
@@ -379,7 +378,7 @@ MLS group management lives in `packages/crypto/src/mls.rs`, built on OpenMLS 0.9
 
 ## Payload Padding (Traffic Analysis Mitigation)
 
-All hub event payloads are padded to a power-of-2 bucket before encryption to resist ciphertext-length traffic analysis. Implemented in `packages/crypto/src/padding.rs` and `apps/worker/lib/hub-event-crypto.ts`.
+All hub event payloads are padded to a power-of-2 bucket before encryption to resist ciphertext-length traffic analysis. Implemented in `packages/crypto/src/padding.rs`, applied by `packages/crypto/src/events.rs` (the worker calls it through FFI from `apps/worker/lib/ws-events.ts`).
 
 ### Padding Format
 
@@ -406,7 +405,7 @@ The server has two cryptographically independent keys derived from `SERVER_SECRE
 | Key | Derivation label | Usage |
 |-----|-----------------|-------|
 | WebSocket signing key | `LABEL_SERVER_NOSTR_KEY` | Signing published WebSocket events (Ed25519/Schnorr) |
-| Event encryption key | `LABEL_SERVER_EVENT_ENCRYPTION_KEY` | Encrypting event content (XChaCha20-Poly1305) |
+| Event encryption key | `LABEL_SERVER_EVENT_ENCRYPTION_KEY` | Encrypting event content (AES-256-GCM) |
 
 Using separate labels means a signing key compromise does not compromise content confidentiality, and vice versa. This separation was introduced as the H1 hardening fix.
 
@@ -514,7 +513,6 @@ Message bound to: `timestamp_ms || method || path`. Validated with 5-minute wind
 | `ed25519-dalek` | 2 | Audited, constant-time |
 | `x25519-dalek` | 2 | Audited, constant-time |
 | `aes-gcm` | 0.10 | RustCrypto, AES-NI hardware acceleration |
-| `openmls` | 0.9 (optional, default-off `mls` feature) | RFC 9420 implementation; retired, removal tracked in #2973 |
 | `k256` | 0.13 | Legacy secp256k1, RustCrypto |
 
 All dependencies use `Cargo.lock` for reproducible builds. The `packages/crypto/` crate is the single audit target for all cryptographic operations across all platforms.

@@ -285,13 +285,14 @@ If rotation fails mid-ceremony:
 
 ## 5. Hub Event Key Epoch Rotation
 
-The server event key (used for XChaCha20-Poly1305 encryption of WebSocket events) rotates automatically every 24 hours. This is **automatic** — no operator action is required for routine epoch rotation.
+The server event key (used for AES-256-GCM encryption of WebSocket events) rotates automatically every 24 hours. This is **automatic** — no operator action is required for routine epoch rotation.
 
 ### 5.1 How Epoch Rotation Works
 
 The server event key is derived as:
 ```
-event_key = HKDF-SHA256(SERVER_SECRET, salt=LABEL_SERVER_EVENT_ENCRYPTION_KEY[:hubId], info=LABEL_HUB_EVENT_EPOCH:[epoch])
+event_key = HKDF-SHA256(ikm=SERVER_SECRET, salt=LABEL_SERVER_EVENT_ENCRYPTION_KEY,
+                        info=lp(LABEL_SERVER_EVENT_ENCRYPTION_KEY_INFO) ‖ lp(hubId) ‖ u64be(epoch))
 ```
 
 Where `epoch = floor(unix_timestamp / 86400)` — a new key every 24 hours.
@@ -425,9 +426,9 @@ On erasure execution, the following crypto cascade occurs in order:
 
 When a platform ban is issued (cross-hub, admin-only), additional handling applies:
 
-1. Phone number hash is added to the platform ban list (`platform_bans` table). Checked before call routing.
+1. The number's ban digest is added to the `bans` table with `hub_id` NULL (platform scope). Checked before call routing.
 2. Existing hub bans are superseded — the platform ban applies across all hubs on the instance.
-3. **No key material is created for banned accounts** — bans operate on HMAC-hashed identifiers, never plaintext.
+3. **No key material is created for banned accounts** — bans operate on OPRF ban digests (RFC 9497, `packages/crypto/src/ban_digest.rs`), never plaintext.
 
 ### 8.4 Erasure Override Authentication
 

@@ -370,7 +370,7 @@ Hash-chained for tamper detection.
 | **Desktop (Tauri)** | Tauri Store (plugin-store) | Device keys (encrypted) | **E2EE** (PIN-encrypted) | Argon2id (64MB/3/4) + AES-256-GCM; private keys in Rust CryptoState only |
 | **iOS** | Keychain | Device keys (encrypted) | **E2EE** (PIN-encrypted) | Argon2id + AES-256-GCM + Secure Enclave (kSecAttrAccessibleWhenUnlockedThisDeviceOnly) |
 | **Android** | EncryptedSharedPreferences | Device keys (encrypted) | **E2EE** (PIN-encrypted) | Argon2id + AES-256-GCM + Android Keystore-backed |
-| All platforms | Local/app storage | Draft notes | **E2EE** | HKDF-derived key (local-only, label: `LABEL_DRAFTS`) |
+| All platforms | Local/app storage | Draft notes | **E2EE** | HKDF-derived key (local-only, label: `HKDF_CONTEXT_DRAFTS`) |
 | All platforms | Local/app storage | UI preferences | Plaintext | Non-sensitive settings |
 | All platforms | Local/app storage | Hub key cache | **E2EE** | Encrypted with device key; zeroed on lock |
 | All platforms | Local/app storage | PUK seed cache | **E2EE** | HPKE-wrapped; zeroed on lock |
@@ -441,7 +441,7 @@ Data stored in PostgreSQL (migrated from SQLite for durability and column encryp
 | Data | Classification | Retention | Notes |
 |------|---------------|-----------|-------|
 | Ephemeral events (kind 20001) | Never persisted | Forwarded only | Call signals, presence — never stored to disk |
-| Persistent events (kind 1000+) | **E2EE** | Configurable | Content encrypted with epoch-rotating per-hub XChaCha20-Poly1305 key; padded to power-of-2 bucket |
+| Persistent events (kind 1000+) | **E2EE** | Configurable | Content encrypted with epoch-rotating per-hub AES-256-GCM key; padded to power-of-2 bucket |
 | Connection metadata | Plaintext | Log-dependent | IP, timing — operator controls logging |
 | Event publisher | Plaintext (pubkey) | Stored with event | Only server pubkey is accepted — write-policy enforces this |
 
