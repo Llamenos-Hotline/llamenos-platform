@@ -3,7 +3,7 @@ import {
   statusToOutcome, parseStatusFile, buildArgs, isTerminalStatus, resolveDispatchModel, providerOf,
   doctorRegistryIdForOpencodeModel, modelResolutionProblem,
   parseWorkerLogSignal, detectQuotaFromLog, extractResetHint, parseResetAt, QUOTA_MESSAGE_RE,
-  resolveLaunchOutcome,
+  resolveLaunchOutcome, dispatchPollVerdict, SESSION_EXIT_GRACE_MS,
 } from '../../orchestrator/src/engines.js'
 import { itemIdFromBranch, laneIdFromBranch } from '../../orchestrator/src/ci.js'
 import type { Lane } from '../../orchestrator/src/config.js'
@@ -412,6 +412,59 @@ describe('detectQuotaFromLog', () => {
   })
 })
 
+// Issue #3252 (case 2), live on PR 3259 (2026-12-01): a `claude --print`
+// worker re-woken by an asyncRewake Stop hook (the security-guidance plugin)
+// kept working after writing its terminal status — `status: SUCCESS` at
+// 12:52:24Z, a commit to its own worktree at 12:54:19Z. dispatch() returned
+// on the status, the review loop's before/after git-state check saw the head
+// move, and the verifier-tamper kill switch halted the fleet. The poll loop
+// must wait for the tmux SESSION — the one quiescence signal a resurrection
+// cannot fake — not the status file.
+describe('dispatchPollVerdict', () => {
+  const T0 = 1_000_000
+
+  it('a terminal status alone is NOT enough while the session is alive (the PR 3259 halt)', () => {
+    const v = dispatchPollVerdict({ status: 'SUCCESS', sessionAlive: true, terminalSince: undefined, now: T0 })
+    expect(v).toEqual({ done: false, terminalSince: T0, sessionAliveAtReturn: false })
+  })
+
+  it('terminal + session provably gone: return immediately, no marker (the normal case)', () => {
+    const v = dispatchPollVerdict({ status: 'SUCCESS', sessionAlive: false, terminalSince: undefined, now: T0 })
+    expect(v).toEqual({ done: true, terminalSince: T0, sessionAliveAtReturn: false })
+  })
+
+  it('terminal + probe unknowable: return anyway — never stall a lane behind a broken tmux probe', () => {
+    const v = dispatchPollVerdict({ status: 'SUCCESS', sessionAlive: undefined, terminalSince: undefined, now: T0 })
+    expect(v).toEqual({ done: true, terminalSince: T0, sessionAliveAtReturn: false })
+  })
+
+  it('keeps waiting while the session is alive, preserving the FIRST observation of this terminal run', () => {
+    const v = dispatchPollVerdict({ status: 'SUCCESS', sessionAlive: true, terminalSince: T0, now: T0 + 60_000 })
+    expect(v).toEqual({ done: false, terminalSince: T0, sessionAliveAtReturn: false })
+  })
+
+  it('a status flipped back to non-terminal FORGETS the terminal run — the grace measures the final state, not the resurrected one', () => {
+    const v = dispatchPollVerdict({ status: 'IN_PROGRESS', sessionAlive: undefined, terminalSince: T0, now: T0 + 60_000 })
+    expect(v).toEqual({ done: false, terminalSince: undefined, sessionAliveAtReturn: false })
+  })
+
+  it('gives up once SESSION_EXIT_GRACE_MS has passed with the session still alive — returns with the marker, never kills', () => {
+    const v = dispatchPollVerdict({ status: 'SUCCESS', sessionAlive: true, terminalSince: T0, now: T0 + SESSION_EXIT_GRACE_MS })
+    expect(v).toEqual({ done: true, terminalSince: T0, sessionAliveAtReturn: true })
+  })
+
+  it('keeps waiting one millisecond below the grace', () => {
+    const v = dispatchPollVerdict({ status: 'BLOCKED', sessionAlive: true, terminalSince: T0, now: T0 + SESSION_EXIT_GRACE_MS - 1 })
+    expect(v.done).toBe(false)
+  })
+
+  it('no status file at all keeps waiting, same as a non-terminal one', () => {
+    const v = dispatchPollVerdict({ status: undefined, sessionAlive: undefined, terminalSince: undefined, now: T0 })
+    expect(v).toEqual({ done: false, terminalSince: undefined, sessionAliveAtReturn: false })
+  })
+})
+
+
 // Real fixtures, issue #870 (2026-09-19): `fleet-backend-705` and
 // `fleet-desktop-775` were both dispatched (a redispatch, onto a branch that
 // already had an open PR from a prior REJECTED round) within milliseconds of
@@ -557,5 +610,33 @@ describe('resolveLaunchOutcome (issue #870)', () => {
     const result = resolveLaunchOutcome({ launchError: undefined, status, seed: undefined, depCommit: undefined, rtCommit: undefined, workerLog: undefined })
     expect(result.note).toContain('dep:unknown')
     expect(result.note).toContain('rt:unknown')
+  })
+
+  // Issue #3252: when the poll loop gave up waiting for the worker's tmux
+  // session (dispatchPollVerdict's grace expiry), the ledger note must carry
+  // that the review raced a still-live worker — and the marker must never
+  // touch the outcome, which the terminal status alone still decides.
+  it('records the still-alive marker in the note when the grace expired, without changing the outcome', () => {
+    const status = parseStatusFile(FLEET_BACKEND_705_STATUS_TEXT)
+    const result = resolveLaunchOutcome({
+      launchError: undefined, status, seed: undefined, depCommit: 'abc', rtCommit: 'def',
+      workerLog: undefined, sessionAliveAtReturn: true,
+    })
+    expect(result.outcome).toBe('SUCCESS')
+    expect(result.note).toContain('session still alive')
+    expect(result.note).toContain('#3252')
+  })
+
+  it('no marker when the session was seen to end (or the field is absent)', () => {
+    const status = parseStatusFile(FLEET_BACKEND_705_STATUS_TEXT)
+    const clean = resolveLaunchOutcome({
+      launchError: undefined, status, seed: undefined, depCommit: 'abc', rtCommit: 'def',
+      workerLog: undefined, sessionAliveAtReturn: false,
+    })
+    expect(clean.note).not.toContain('session still alive')
+    const absent = resolveLaunchOutcome({
+      launchError: undefined, status, seed: undefined, depCommit: 'abc', rtCommit: 'def', workerLog: undefined,
+    })
+    expect(absent.note).not.toContain('session still alive')
   })
 })

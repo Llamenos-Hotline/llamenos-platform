@@ -245,3 +245,61 @@ export function probeTmuxGlobalEnv(name: string, opts: ProbeOptions = {}): TmuxG
     return parseGlobalEnv(name, { stdout: '', stderr, failed: true })
   }
 }
+
+/**
+ * Pure: a failed `tmux has-session` (its stderr) to a verdict.
+ *
+ * `false` for every message that says the server holding the session is not
+ * there to answer: no server on the socket, the socket gone or refusing, or
+ * the server dying UNDER the request. That last case is a real window, not a
+ * curiosity: `kill-server` returns while the server still holds its listening
+ * socket, so a `has-session` landing in that window connects, the server exits
+ * before replying, and the client prints `server exited unexpectedly` (or
+ * `lost server`). Measured under CPU load: 114 of 400 probes straight after
+ * `kill-server` answered that, 286 answered "no server running". A server that
+ * exited took every session with it, so both are "not alive".
+ *
+ * `undefined` for anything else (a timeout leaves empty stderr; a protocol
+ * mismatch, a permission error): the probe failed and says nothing about the
+ * session.
+ */
+export function parseSessionProbeFailure(stderr: string): false | undefined {
+  return /can't find session|no server running|error connecting to|No such file or directory|server exited unexpectedly|lost server/i.test(stderr)
+    ? false
+    : undefined
+}
+
+/**
+ * Is a tmux session with exactly this name still alive? `dispatch()` asks
+ * this after the status file reads terminal — the session is the quiescence
+ * ground truth the status file cannot be: it dies only when the worker
+ * process AND the launcher footer have both exited, so a worker re-woken by
+ * an `asyncRewake` Stop hook after writing its terminal status (the observed
+ * security-guidance-plugin case behind the verifier-tamper halt on PR 3259,
+ * issue #3252 case 2) is still visible here, where its status file already
+ * claims it is done.
+ *
+ * Three answers, never silently two: `true` (the session exists), `false`
+ * (it provably does not — see `parseSessionProbeFailure`), `undefined` (the
+ * probe itself failed in a way that says nothing about the session).
+ *
+ * What `undefined` MEANS is decided by the caller, not here: `dispatchPollVerdict`
+ * treats it as "no evidence of a live worker" and returns, i.e. exactly the
+ * behaviour before this probe existed. Waiting on it instead would stall a
+ * lane for its full dispatch timeout behind a broken tmux call, since only a
+ * positive `true` is bounded by SESSION_EXIT_GRACE_MS. The cost of that
+ * direction is the race this probe shrinks, never a new failure mode — which
+ * is why the unknown set must stay small: every server-gone message that lands
+ * in it silently turns the probe back into no probe.
+ */
+export function tmuxSessionAlive(name: string, opts: ProbeOptions = {}): boolean | undefined {
+  const args = [...(opts.socket !== undefined ? ['-S', opts.socket] : []), 'has-session', '-t', name]
+  try {
+    execFileSync('tmux', args, {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000, env: tmuxEnv(opts),
+    })
+    return true
+  } catch (e) {
+    return parseSessionProbeFailure((e as { stderr?: Buffer | string }).stderr?.toString() ?? '')
+  }
+}

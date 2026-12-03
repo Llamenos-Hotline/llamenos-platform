@@ -8,7 +8,7 @@ import { checkDispatchDependency, gitFactsFor } from './dependency.js'
 import { fleetRuntimeRoot } from './provenance.js'
 import { normalizePrReference } from './gh.js'
 import { ghLoginResolver, workerIdentityRefusal } from './identity.js'
-import { classifyTmuxOwner, dispatchGuard, isolatedLaunch, probeTmuxGlobalEnv, probeTmuxOwnership } from './tmux-isolation.js'
+import { classifyTmuxOwner, dispatchGuard, isolatedLaunch, probeTmuxGlobalEnv, probeTmuxOwnership, tmuxSessionAlive } from './tmux-isolation.js'
 import { fleetBranchFor } from './ci.js'
 import type { Lane, EngineId } from './config.js'
 import type { WorkItem } from './source.js'
@@ -571,6 +571,91 @@ const POLL_INTERVAL_MS = 5_000
  *  notice the timeout, write a terminal status, and flush it to disk. */
 const POLL_GRACE_MS = 30_000
 
+/**
+ * How long the poll loop waits, after the status file first reads terminal,
+ * for the worker's tmux session to actually END before returning anyway.
+ *
+ * A terminal status is not quiescence. A `claude --print` worker whose
+ * configured Stop hooks answer with `asyncRewake` is RE-WOKEN after writing
+ * its terminal status and keeps working — the observed case (issue #3252,
+ * case 2) is the security-guidance plugin enabled in the operator account's
+ * own settings: the fleet-backend-2186 worker wrote `status: SUCCESS` at
+ * 12:52:24Z and was still committing to its own worktree at 12:54:19Z.
+ * dispatch() returning on the status alone handed that still-live worktree
+ * to the review loop, whose before/after git-state check read the author's
+ * own resurrection as verifier tampering and halted the fleet (PR 3259).
+ *
+ * The tmux session is the ground truth the status file cannot be: it dies
+ * only when the worker process AND its launcher footer have both exited, so
+ * no re-woken worker can outlive it. 15 minutes covers the observed
+ * resurrection tail (~4 minutes) several times over while bounding how long
+ * a lane idles behind a worker that has, for whatever reason, decided to
+ * linger. A session still alive past the grace is NOT killed (dispatch never
+ * tears down): the loop returns with the marker resolveLaunchOutcome records
+ * in the ledger note.
+ */
+export const SESSION_EXIT_GRACE_MS = 15 * 60_000
+
+export interface DispatchPollObservation {
+  /** The status file's `status:` value this iteration (undefined: absent). */
+  status: string | undefined
+  /** `tmuxSessionAlive` for the worker's session. The caller probes ONLY when
+   *  `status` is terminal (a probe every iteration is a tmux spawn every 5s
+   *  for the whole run), so undefined means either "not terminal, never
+   *  probed" or "probed, answer unknowable" — at every read site below the
+   *  two are the same case. */
+  sessionAlive: boolean | undefined
+  /** When the current UNBROKEN run of terminal observations began (epoch ms),
+   *  carried across iterations; undefined before the first. */
+  terminalSince: number | undefined
+  now: number
+}
+
+export interface DispatchPollVerdict {
+  /** true ⇒ the loop stops and returns the status it just read. */
+  done: boolean
+  /** Carried into the next iteration's `terminalSince`. */
+  terminalSince: number | undefined
+  /** true ⇒ the loop stopped on a terminal status with the worker's tmux
+   *  session STILL alive (grace expired): the worktree can still be written
+   *  after return, and the ledger note must say so. */
+  sessionAliveAtReturn: boolean
+}
+
+/**
+ * The pure decision inside dispatch()'s poll loop, extracted for the same
+ * reason `isTerminalStatus` is: the loop's I/O is not mocked, so a regression
+ * in this logic would otherwise manifest only as a fleet-wide verifier-tamper
+ * halt against an innocent review — the exact production failure this encodes.
+ *
+ * Rules:
+ *  - Non-terminal status (or none) ⇒ keep waiting, and FORGET any earlier
+ *    terminal observation: a re-woken worker rewrites its status file
+ *    (IN_PROGRESS again), and the grace window must measure the FINAL
+ *    terminal run, not the one the resurrection already invalidated.
+ *  - Terminal + session provably gone ⇒ done, clean. Terminal + probe
+ *    unknowable ⇒ done anyway, clean: failing closed here would stall a lane
+ *    for its full timeout behind a broken tmux probe. That is the pre-check
+ *    behaviour exactly — at worst the race this module shrinks, never a new
+ *    failure mode.
+ *  - Terminal + session alive ⇒ keep waiting until SESSION_EXIT_GRACE_MS has
+ *    passed since the first observation of THIS terminal run, then stop with
+ *    the marker set.
+ */
+export function dispatchPollVerdict(obs: DispatchPollObservation): DispatchPollVerdict {
+  if (obs.status === undefined || !isTerminalStatus(obs.status)) {
+    return { done: false, terminalSince: undefined, sessionAliveAtReturn: false }
+  }
+  const terminalSince = obs.terminalSince ?? obs.now
+  if (obs.sessionAlive !== true) {
+    return { done: true, terminalSince, sessionAliveAtReturn: false }
+  }
+  if (obs.now - terminalSince >= SESSION_EXIT_GRACE_MS) {
+    return { done: true, terminalSince, sessionAliveAtReturn: true }
+  }
+  return { done: false, terminalSince, sessionAliveAtReturn: false }
+}
+
 export interface LaunchOutcomeInput {
   /**
    * Set when the initial `launchWorker(...)` call in
@@ -608,6 +693,13 @@ export interface LaunchOutcomeInput {
   /** The worker's raw log text, if one exists — passed in rather than read
    *  here so this function stays a pure decision, not a file read. */
   workerLog: string | undefined
+  /** Set when the poll loop returned on a terminal status while the worker's
+   *  tmux session was STILL alive past SESSION_EXIT_GRACE_MS (see
+   *  dispatchPollVerdict): the worker can still write to the worktree after
+   *  return, so the review's before/after git-state comparison is racing it.
+   *  Recorded in the note so a later verifier-tamper halt on this item reads
+   *  with that context (#3252). */
+  sessionAliveAtReturn?: boolean
 }
 
 /**
@@ -667,6 +759,13 @@ export function resolveLaunchOutcome(input: LaunchOutcomeInput): DispatchResult 
     }
   }
 
+  if (input.sessionAliveAtReturn === true) {
+    // Never changes `outcome` — the terminal status is still the outcome's
+    // only source. This is the forensic marker for the residual race the
+    // grace wait could not close (see dispatchPollVerdict / #3252).
+    note = `${note} | worker tmux session still alive at return — post-terminal worktree writes possible (#3252)`
+  }
+
   // The worker's status template allows `pr:` as a number OR a URL, and both
   // have been observed. The ledger (and every downstream read of it) stores
   // the normalised number — see `normalizePrReference` (gh.ts) for the
@@ -703,6 +802,14 @@ export function resolveLaunchOutcome(input: LaunchOutcomeInput): DispatchResult 
  * impossible and the fleet would silently degrade to one-shot dispatch — the
  * exact limitation this system exists to remove. Teardown is `tick`'s job,
  * once, after the review loop for an item has actually ended.
+ *
+ * But a terminal STATUS is not quiescence: the poll loop below returns only
+ * once the worker's tmux session has actually ended (or SESSION_EXIT_GRACE_MS
+ * has passed with it still alive — recorded in the ledger note, never
+ * killed). See dispatchPollVerdict for the race this closes: a Stop-hook
+ * re-woken worker keeps writing to its worktree after its terminal status,
+ * and the review's before/after git-state check read exactly that as verifier
+ * tampering and halted the fleet (PR 3259, issue #3252 case 2).
  */
 export async function dispatch(req: DispatchRequest, deps: DispatchDeps = {}): Promise<DispatchResult> {
   const args = buildArgs({
@@ -769,11 +876,31 @@ export async function dispatch(req: DispatchRequest, deps: DispatchDeps = {}): P
   const seed = readStatus(req.name)
 
   const deadline = Date.now() + req.timeoutSec * 1000 + POLL_GRACE_MS
+  const sessionAlive = deps.sessionAlive ?? tmuxSessionAlive
   let status = readStatus(req.name)
+  let terminalSince: number | undefined
+  let sessionAliveAtReturn = false
   while (Date.now() < deadline) {
     status = readStatus(req.name)
     const raw = status?.['status']
-    if (raw !== undefined && isTerminalStatus(raw)) break
+    // A terminal status ends the wait only once the worker's SESSION has also
+    // ended — a Stop-hook re-woken worker keeps writing after its terminal
+    // status, and returning on the status alone hands a live worktree to the
+    // review loop (the PR 3259 verifier-tamper halt, #3252 case 2). The probe
+    // runs only on a terminal read: polling tmux every iteration would spawn
+    // a process every 5s for the whole run.
+    const terminal = raw !== undefined && isTerminalStatus(raw)
+    const verdict = dispatchPollVerdict({
+      status: raw,
+      sessionAlive: terminal ? sessionAlive(req.name) : undefined,
+      terminalSince,
+      now: Date.now(),
+    })
+    terminalSince = verdict.terminalSince
+    if (verdict.done) {
+      sessionAliveAtReturn = verdict.sessionAliveAtReturn
+      break
+    }
     await sleep(POLL_INTERVAL_MS)
   }
 
@@ -785,6 +912,7 @@ export async function dispatch(req: DispatchRequest, deps: DispatchDeps = {}): P
     depCommit: dep.commit,
     rtCommit: gitFactsFor(fleetRuntimeRoot()).commit,
     workerLog: readWorkerLog(req.name),
+    sessionAliveAtReturn,
   })
   // A defence that works silently is indistinguishable from one that does not:
   // a worker attached to a fragile tmux owner says so in its ledger note.
@@ -795,6 +923,9 @@ export async function dispatch(req: DispatchRequest, deps: DispatchDeps = {}): P
 export interface DispatchDeps {
   /** The pre-launch identity gate: a refusal message, or `undefined` to launch. */
   identityRefusal?: () => Promise<string | undefined>
+  /** Session-liveness probe for the post-terminal wait (dispatchPollVerdict).
+   *  Tests substitute; production is `tmuxSessionAlive`. */
+  sessionAlive?: (name: string) => boolean | undefined
 }
 
 const defaultIdentityRefusal = (): Promise<string | undefined> =>
