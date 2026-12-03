@@ -133,9 +133,11 @@ surprised you, even if it is small.
 1. **Open the app and sign in** with your PIN. Does it open? Is anything confusing?
 2. **Look at the schedule.** Find the schedule or shifts screen. Are you on one? Is
    it clear when?
-3. **Receive a simulated call.** Ask an admin to **send a test call** to your account
-   and tell them when you are ready. Your phone or computer should show an incoming
-   call.
+3. **Receive a simulated call.** Tell an admin when you are ready. They open
+   **Admin → Test tools**, switch **Simulated phone provider** on, then press
+   **Simulate incoming call**. Your phone or computer should show an incoming call.
+   To try a message instead, the admin chooses a channel on the same page and presses
+   **Simulate incoming message**.
    - On **Android**, the phone should ring even if the app is closed. If it does not,
      see [Problems](#when-something-goes-wrong).
    - On **desktop**, keep the app open.
@@ -195,9 +197,6 @@ issue. Use the project's private security advisory form instead:
 
 ## Notes for the admin who runs a session
 
-- The test-call action is an admin API call (needs the telephony settings
-  permission, on a hub using the mock provider). See
-  `apps/worker/routes/simulated-telephony.ts`. There is no button in the apps yet.
 - The staging server's setup is in [`deploy/staging.md`](deploy/staging.md) and the
   push relay's in [`../deploy/PUSH_NOTIFICATIONS.md`](../deploy/PUSH_NOTIFICATIONS.md).
 - Give each tester the staging address, the push relay address and a fresh invite.
