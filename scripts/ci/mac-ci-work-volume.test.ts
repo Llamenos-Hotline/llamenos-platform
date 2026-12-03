@@ -17,8 +17,12 @@
 //     link target (and the image) is provably absent;
 //   * runner-start/health judge a runner by its Runner.Listener process, not by
 //     launchctl or svc.sh output;
-//   * the attach agent's wrapper does nothing when attached, attaches when not,
-//     and names the failure when the SSD is absent.
+//   * the attach agent's wrapper does nothing when attached, attaches when not, and
+//     logs only what it observed (hdiutil's own error, never a guessed cause);
+//   * it never attaches an image that is already attached: a dead attachment (reads
+//     fail) is detached with a plain detach and re-attached, a live unmounted one is
+//     handed to `diskutil mount`; with the SSD absent it makes no attach at all; and
+//     after 5 failed attempts it stops acting every minute.
 //
 // And what the cutover costs every workflow that runs on the Mac: `_work` is a
 // symlink, so a job's workspace has two names (see the rail at the bottom).
@@ -66,7 +70,6 @@ describe('mac-ci-work-volume.sh selftest', () => {
     'a leftover .pre-ci-work from an earlier attempt stops cutover (rc=1)',
     'the wrapper does nothing when the volume is already attached',
     'the wrapper attaches it when it is not',
-    'the wrapper names the failure when the SSD is not there',
     "discard-missing with no links is an idempotent no-op (rc=0)",
     "discard-missing refuses when one link target is still present (rc=1)",
     "discard-missing refuses while the image still exists (rc=1)",
@@ -79,12 +82,41 @@ describe('mac-ci-work-volume.sh selftest', () => {
     "runner-start FAILS when kickstart leaves no process, whatever launchctl printed (rc=1)",
     "runner-start succeeds once the Listener exists (rc=0)",
     "runner-start leaves a running install alone (rc=0)",
-    "the wrapper exits non-zero when it could not attach (rc=1)",
-    "...but logs only attempts 1, 2 and 4 (backoff), not one line per run",
-    "the fifth consecutive failure logs a loud ALERT naming the way out",
-    "status reports the attach agent as FAILING",
-    "the wrapper exits 0 once the volume attaches (rc=0)",
-    "...and clears the failure record",
+    'attach fails loudly when the image is not on the SSD (rc=1)',
+    "...and quotes hdiutil's own error rather than naming a cause",
+    'the wrapper logs a failure when it cannot mount',
+    "...quoting hdiutil's own error",
+    '...and naming no cause it did not observe',
+    'the wrapper exits non-zero when it could not attach (rc=1)',
+    '...and records the failure count',
+    '...but logs only runs 1, 2 and 4 (backoff), not one line per run',
+    'the fifth consecutive failure logs a loud ALERT naming the way out',
+    'status reports the attach agent as FAILING',
+    '...and quotes what the agent last observed',
+    'after 5 failed attempts the next run does not call hdiutil attach (rc=1)',
+    '...but is counted',
+    "...and the failure record still carries the last attempt's error",
+    '...and the log says it is backing off, with the last error',
+    'once the back-off has expired the wrapper tries again',
+    'the wrapper exits 0 once the volume attaches (rc=0)',
+    '...and clears the failure record',
+    'with the SSD absent the wrapper fails and calls hdiutil attach NOT at all (rc=1)',
+    '...says which mount-table fact it saw',
+    '...and does not count that as an attach attempt',
+    'the run after the SSD returns mounts it (rc=0)',
+    'a dead attachment is detached and re-attached in one run (rc=0)',
+    "...with a plain detach of the image's own whole-disk node, not a decoy's, and no -force",
+    '...and exactly one attach',
+    '...the log quotes the failed read and the detach result',
+    'a detach that is refused fails the run and attaches nothing (rc=1)',
+    "...and quotes hdiutil's refusal",
+    'an attached, readable, unmounted image is never attached again (rc=1)',
+    '...diskutil is asked to mount the APFS volume node',
+    "...and diskutil's own error is logged",
+    '...together with the read that worked, so the log does not suggest a dead attachment',
+    '...and mounts it when diskutil can (rc=0)',
+    'attach does not attach an image that is already attached (rc=1)',
+    '...and lists what hdiutil info shows',
   ])('asserts: %s', (label) => {
     // A case that silently stopped running would otherwise read as green.
     expect(out).toContain(`  ok    ${label}`)
