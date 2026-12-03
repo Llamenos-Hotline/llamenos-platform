@@ -27,8 +27,23 @@
 # target is missing, instead of letting a later step discover it as a linker
 # error. It is the check the issue asks for beside any pre-installed targets.
 #
-# There is deliberately no retry anywhere here: a retry that only succeeds
-# because it ran alone would hide the race this exists to remove.
+# WHAT DELETES rustup (#3314). `swatinem/rust-cache` runs `cleanBin` when it
+# SAVES a cache: it removes every regular file that was in $CARGO_HOME/bin when
+# the action started, to keep the cached bin directory to what the job installed.
+# On a throwaway runner that is harmless. Here $CARGO_HOME is persistent, `rustup`
+# is a regular file in it, and the 13 proxies are symlinks (which it does not
+# touch) - so a job that saved a cache left every proxy dangling and the NEXT job
+# on that runner could not find rustup. It only bit on a rust-cache MISS, which is
+# why the gate stayed green for days and then went red. The workflows now pass
+# `cache-bin: false` to rust-cache on every Mac job, so it never touches this
+# directory; `setup` below still re-bootstraps a runner that lost rustup for any
+# other reason, so the repair is the job itself and not a command someone must
+# remember.
+#
+# There is deliberately no retry around the toolchain install: a retry that only
+# succeeds because it ran alone would hide the race this exists to remove. The
+# rustup-init DOWNLOAD does retry (curl's own, on transport errors): a TLS reset
+# from the CDN is not a race, and without it one dropped connection fails a gate.
 set -euo pipefail
 
 root="${MAC_RUST_ROOT:-$HOME/.ci-rust}"
@@ -46,6 +61,89 @@ runner_dir() {
   printf '%s/%s' "$root" "$safe"
 }
 
+# Everything the operator needs to see when the bootstrap did not produce
+# rustup: what was looked for and where, what PATH the job had, which rustup (if
+# any) answers by name, what is in the directory, and how rustup-init ended. It
+# states observations only; it does not say why.
+observe() {
+  local cargo_home="$1" init_rc="$2"
+  {
+    echo "::group::mac-rust-toolchain observations"
+    echo "looked for:      $cargo_home/bin/rustup"
+    echo "rustup-init rc:  ${init_rc:-not run}"
+    echo "RUSTUP_HOME:     ${RUSTUP_HOME:-<unset>}"
+    echo "CARGO_HOME:      ${CARGO_HOME:-<unset>}"
+    echo "PATH:            ${PATH:-<unset>}"
+    echo "rustup on PATH:  $(command -v -a rustup 2>/dev/null | tr '\n' ' ')"
+    echo "directory listing of $cargo_home/bin:"
+    ls -la "$cargo_home/bin" 2>&1 || true
+    echo "::endgroup::"
+  } >&2
+}
+
+# rustup's own host triple, without running rustup (it is what is missing). A
+# Rosetta shell reports x86_64 from uname while the machine is arm64, which is
+# the one the runner needs.
+host_triple() {
+  case "$(uname -s)" in
+    Darwin)
+      if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ]; then
+        echo aarch64-apple-darwin
+      else
+        echo x86_64-apple-darwin
+      fi
+      ;;
+    *) fail "unsupported OS '$(uname -s)': this script bootstraps rustup for the Mac runners only" ;;
+  esac
+}
+
+# Download rustup-init to a file, check it against the published digest, run it.
+# Not `curl | sh`: with a pipe the shell on the right reads an empty script and
+# exits 0 when curl fails, so a TLS reset looked like a bootstrap that "finished"
+# and wrote nothing (#3314, 13:07Z: curl exit 35, reported as "finished but ... not
+# there"). Every failure here names the command and its exit status.
+bootstrap_rustup() {
+  local cargo_home="$1" base proto triple scratch init_rc="" f
+  base="${MAC_RUST_DIST_BASE:-https://static.rust-lang.org/rustup/dist}"
+  case "$base" in
+    https://*) proto='=https' ;;
+    file://*) proto='=file' ;; # tests only: a local directory standing in for the CDN
+    *) fail "MAC_RUST_DIST_BASE '$base' is neither https:// nor file://" ;;
+  esac
+  triple="${MAC_RUST_HOST_TRIPLE:-$(host_triple)}" # the override is for tests, which run on Linux
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/rustup-init.XXXXXX")"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$scratch'" RETURN
+
+  local curl_rc=0
+  for f in rustup-init rustup-init.sha256; do
+    curl --proto "$proto" --tlsv1.2 --fail --silent --show-error --location \
+      --retry "${MAC_RUST_CURL_RETRIES:-5}" --retry-delay 3 --retry-all-errors \
+      --output "$scratch/$f" "$base/$triple/$f" || curl_rc=$?
+    if [ "$curl_rc" -ne 0 ]; then
+      observe "$cargo_home" ""
+      fail "curl exited $curl_rc fetching $base/$triple/$f (after its own retries); rustup-init was not run"
+    fi
+  done
+
+  local want got
+  want="$(awk '{print $1; exit}' "$scratch/rustup-init.sha256")"
+  got="$(shasum -a 256 "$scratch/rustup-init" | awk '{print $1}')"
+  if [ -z "$want" ] || [ "$want" != "$got" ]; then
+    observe "$cargo_home" ""
+    fail "rustup-init sha256 is '$got', the published digest is '${want:-empty}'; rustup-init was not run"
+  fi
+
+  chmod +x "$scratch/rustup-init"
+  # No toolchain yet: the next step installs the one it asks for. The path check
+  # is skipped because the shims put a `rustc` on PATH on purpose.
+  RUSTUP_INIT_SKIP_PATH_CHECK=yes "$scratch/rustup-init" -y --no-modify-path --profile minimal --default-toolchain none || init_rc=$?
+  if [ "${init_rc:-0}" -ne 0 ] || [ ! -x "$cargo_home/bin/rustup" ]; then
+    observe "$cargo_home" "${init_rc:-0}"
+    fail "after rustup-init (exit ${init_rc:-0}) $cargo_home/bin/rustup is $([ -e "$cargo_home/bin/rustup" ] && echo 'present but not executable' || echo absent)"
+  fi
+}
+
 cmd_setup() {
   local dir rustup_home cargo_home
   dir="$(runner_dir)"
@@ -56,13 +154,10 @@ cmd_setup() {
   export RUSTUP_HOME="$rustup_home" CARGO_HOME="$cargo_home"
   # Absolute path: never the asdf shim, which would redirect both homes.
   if [ ! -x "$cargo_home/bin/rustup" ]; then
-    echo "First job on runner '$RUNNER_NAME': bootstrapping rustup into $dir"
-    # No toolchain yet: the next step installs the one it asks for. The path
-    # check is skipped because the shims put a `rustc` on PATH on purpose.
-    RUSTUP_INIT_SKIP_PATH_CHECK=yes \
-      sh -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none"
-    [ -x "$cargo_home/bin/rustup" ] || fail "rustup bootstrap finished but $cargo_home/bin/rustup is not there"
+    echo "rustup is absent from $cargo_home/bin on runner '$RUNNER_NAME' (cargo/bin entries: $(find "$cargo_home/bin" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' '), of which $(find "$cargo_home/bin" -mindepth 1 -maxdepth 1 -type l | wc -l | tr -d ' ') symlinks): bootstrapping it into $dir"
+    bootstrap_rustup "$cargo_home"
   fi
+  echo "rustup: $("$cargo_home/bin/rustup" --version 2>&1 | head -1) ($cargo_home/bin/rustup)"
 
   if [ -n "${GITHUB_ENV:-}" ]; then
     {
@@ -80,7 +175,7 @@ cmd_setup() {
 }
 
 cmd_verify() {
-  local want="${1:-}" dir rustup_home cargo_home actual rustc_path installed target
+  local want="${1:-}" dir rustup_home cargo_home actual rustc_path cargo_path cargo_version installed target
   [ -n "$want" ] || fail "verify needs a comma-separated list of targets"
   dir="$(runner_dir)"
   rustup_home="$dir/rustup"
@@ -96,13 +191,22 @@ cmd_verify() {
     *) fail "rustc resolves to '${rustc_path:-nothing}', not under '$cargo_home/bin': a shim or a shared install is ahead of this runner's toolchain" ;;
   esac
 
+  # cargo is a proxy symlink to rustup: it only works if rustup is really there.
+  cargo_path="$(command -v cargo || true)"
+  case "$cargo_path" in
+    "$cargo_home"/bin/*) ;;
+    *) fail "cargo resolves to '${cargo_path:-nothing}', not under '$cargo_home/bin'" ;;
+  esac
+  cargo_version="$(cargo --version 2>&1)" ||
+    fail "'$cargo_path --version' exited non-zero: $cargo_version"
+
   installed="$(rustup target list --installed)"
   IFS=',' read -r -a targets <<<"$want"
   for target in "${targets[@]}"; do
     grep -qx "$target" <<<"$installed" ||
       fail "target '$target' is not installed in $rustup_home (installed: $(tr '\n' ' ' <<<"$installed"))"
   done
-  echo "toolchain ok: $(rustc --version) | targets: $want | home: $rustup_home"
+  echo "toolchain ok: $(rustup --version 2>&1 | head -1) | $(rustc --version) | $cargo_version via $cargo_path | targets: $want | home: $rustup_home"
 }
 
 case "${1:-}" in
