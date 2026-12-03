@@ -14,7 +14,8 @@
 //   - no Mac job installs Rust through the shared path any more.
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
@@ -34,14 +35,17 @@ function fakeToolchain(bin: string, home: string, installed: string[]) {
     join(bin, 'rustup'),
     `#!/bin/sh
 case "$1 $2" in
+  "--version "*) echo "rustup 0.0.0 (fake)" ;;
   "show home") echo "${home}" ;;
   "target list") printf '%s\\n' ${installed.map((t) => `"${t}"`).join(' ')} ;;
 esac
 `,
   )
   writeFileSync(join(bin, 'rustc'), '#!/bin/sh\necho "rustc 0.0.0 (fake)"\n')
+  writeFileSync(join(bin, 'cargo'), '#!/bin/sh\necho "cargo 0.0.0 (fake)"\n')
   chmodSync(join(bin, 'rustup'), 0o755)
   chmodSync(join(bin, 'rustc'), 0o755)
+  chmodSync(join(bin, 'cargo'), 0o755)
 }
 
 function run(args: string[], env: Record<string, string>) {
@@ -99,6 +103,91 @@ describe('setup', () => {
   })
 })
 
+describe('setup when rustup is absent (#3314)', () => {
+  const NAME = 'mac-mini-ios-2'
+  const TRIPLE = 'test-apple-darwin' // the host triple is an override: these tests run on Linux too
+
+  /** A directory standing in for static.rust-lang.org/rustup/dist, served over file://. */
+  function fakeDist(initBody: string, opts: { digest?: string } = {}) {
+    const sb = sandbox()
+    const triple = TRIPLE
+    const dist = join(sb.dir, 'dist')
+    mkdirSync(join(dist, triple), { recursive: true })
+    const init = `#!/bin/sh\n${initBody}\n`
+    writeFileSync(join(dist, triple, 'rustup-init'), init)
+    const digest = opts.digest ?? createHash('sha256').update(init).digest('hex')
+    writeFileSync(join(dist, triple, 'rustup-init.sha256'), `${digest} *rustup-init\n`)
+    return { sb, base: `file://${dist}` }
+  }
+
+  /** What `rustup-init -y` does on a real host: copy itself in, then symlink the proxies. */
+  const INSTALLS_RUSTUP = `
+mkdir -p "$CARGO_HOME/bin"
+printf '#!/bin/sh\\necho "rustup 9.9.9 (fake init)"\\n' > "$CARGO_HOME/bin/rustup"
+chmod +x "$CARGO_HOME/bin/rustup"
+ln -sf rustup "$CARGO_HOME/bin/cargo"`
+
+  function setup(sb: ReturnType<typeof sandbox>, base: string) {
+    return run(['setup'], { RUNNER_NAME: NAME, MAC_RUST_ROOT: sb.root, MAC_RUST_DIST_BASE: base, MAC_RUST_HOST_TRIPLE: TRIPLE, MAC_RUST_CURL_RETRIES: "0", TMPDIR: sb.dir })
+  }
+
+  test('a runner whose proxies dangle gets rustup back, and says what it found', () => {
+    const { sb, base } = fakeDist(INSTALLS_RUSTUP)
+    // exactly the host state of #3314: proxies present, rustup itself gone
+    const bin = join(sb.root, NAME, 'cargo', 'bin')
+    mkdirSync(bin, { recursive: true })
+    symlinkSync('rustup', join(bin, 'cargo'))
+    symlinkSync('rustup', join(bin, 'rustc'))
+    const r = setup(sb, base)
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toContain('rustup is absent from')
+    expect(r.stdout).toContain('of which 2 symlinks')
+    expect(r.stdout).toContain('rustup: rustup 9.9.9 (fake init)')
+  })
+
+  test('FAILS naming curl and its exit status when the download fails, never "finished"', () => {
+    const { sb } = fakeDist(INSTALLS_RUSTUP)
+    const r = setup(sb, `file://${sb.dir}/no-such-dist`)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toMatch(/curl exited [1-9]\d* fetching file:\/\/.*no-such-dist/)
+    expect(r.stderr).toContain('rustup-init was not run')
+    expect(r.stderr).not.toContain('finished')
+    expect(r.stderr).toContain('rustup on PATH:')
+  })
+
+  test('FAILS before running anything whose digest does not match the published one', () => {
+    const marker = join(sandbox().dir, 'ran')
+    const { sb, base } = fakeDist(`touch '${marker}'\n${INSTALLS_RUSTUP}`, { digest: 'deadbeef' })
+    const r = setup(sb, base)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain("the published digest is 'deadbeef'")
+    expect(existsSync(marker)).toBe(false)
+    expect(existsSync(join(sb.root, NAME, 'cargo', 'bin', 'rustup'))).toBe(false)
+  })
+
+  test('FAILS with the observations when rustup-init exits 0 but leaves no rustup', () => {
+    const { sb, base } = fakeDist('exit 0')
+    const bin = join(sb.root, NAME, 'cargo', 'bin')
+    mkdirSync(bin, { recursive: true })
+    symlinkSync('rustup', join(bin, 'cargo'))
+    const r = setup(sb, base)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('looked for:      ' + join(bin, 'rustup'))
+    expect(r.stderr).toContain('rustup-init rc:  0')
+    expect(r.stderr).toContain('PATH:')
+    expect(r.stderr).toContain('directory listing of ' + bin)
+    expect(r.stderr).toContain('rustup-init (exit 0)')
+    expect(r.stderr).toContain('is absent')
+  })
+
+  test('refuses a download base that is not https:// or file://', () => {
+    const sb = sandbox()
+    const r = setup(sb, 'http://static.rust-lang.org/rustup/dist')
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('neither https:// nor file://')
+  })
+})
+
 describe('verify', () => {
   const targets = 'aarch64-apple-ios,aarch64-apple-ios-sim'
   function verify(opts: { reportedHome?: string; rustcDir?: 'own' | 'shim'; installed?: string[] }) {
@@ -124,6 +213,9 @@ describe('verify', () => {
     const r = verify({})
     expect(r.status, r.stderr).toBe(0)
     expect(r.stdout).toContain('toolchain ok')
+    // rustup's own version and a cargo call through the proxy are in the evidence
+    expect(r.stdout).toContain('rustup 0.0.0')
+    expect(r.stdout).toContain('cargo 0.0.0')
   })
 
   test('FAILS when rustup still points at the shared asdf installation', () => {
@@ -182,5 +274,28 @@ describe('no Mac job installs Rust through the shared path', () => {
     expect(setupAt).toBeGreaterThanOrEqual(0)
     expect(installAt).toBeGreaterThan(setupAt)
     expect(verifyAt).toBeGreaterThan(installAt)
+  })
+})
+
+describe('rust-cache never touches the runner\'s cargo/bin (#3314)', () => {
+  // rust-cache's save-time cleanBin removes every regular file that was in
+  // $CARGO_HOME/bin when it started. On a Mac runner that is `rustup`.
+  test('every rust-cache step that follows the per-runner action sets cache-bin: false', () => {
+    let checked = 0
+    for (const f of ['ci.yml', 'ios-e2e.yml']) {
+      const wf = parseYaml(readFileSync(join(ROOT, '.github/workflows', f), 'utf8')) as {
+        jobs: Record<string, { 'runs-on'?: unknown; steps?: { uses?: string; with?: Record<string, unknown> }[] }>
+      }
+      for (const [name, job] of Object.entries(wf.jobs)) {
+        const steps = job.steps ?? []
+        if (!steps.some((s) => s.uses === './.github/actions/mac-rust-toolchain')) continue
+        for (const step of steps) {
+          if (!/^swatinem\/rust-cache@/i.test(step.uses ?? '')) continue
+          checked++
+          expect(step.with?.['cache-bin'], `${f}:${name} lets rust-cache clean the runner's cargo/bin`).toBe(false)
+        }
+      }
+    }
+    expect(checked).toBe(3)
   })
 })
