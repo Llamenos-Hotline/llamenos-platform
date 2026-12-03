@@ -95,6 +95,36 @@ trade is one more thing that must be attached.
   starts at login, as the runner LaunchAgents do, so for a short window after login
   jobs can find the image absent and refuse. Nothing needs doing by hand.
 
+### The image is attached but the volume will not mount (2026-12-03)
+
+Symptom: `hdiutil info` lists `CIWork.sparsebundle`, `diskutil apfs list` shows a
+healthy container (321.9 GB ceiling, 7 GB used, volume `CIWork`) with
+`Mount Point: Not Mounted`, `diskutil mount readOnly /dev/disk9s1` says only
+`Volume on disk9s1 failed to mount`, and both runners' `_work` sit on the internal
+volume while the SSD has 1.5 TiB free.
+
+What it was, from the host (times are the host's local clock, EST, UTC-5): a **stale
+attachment**. The image was attached on 12-01 at 21:42, nine seconds after the SSD
+appeared. At 12-02 00:04:44 diskarbitration logged `removed disk` for the SSD's
+`disk6`/`disk7`; `hdiejectd` queued an unmount and eject of the image's `disk9`/`disk8`,
+but the `diskimages-helper` process survived, still running 36 hours later. Its two
+backing-file descriptors were `(revoked)` in `lsof -p`; `/usr/bin/log show` had
+`flushBand: F_FULLSYNC failed ... band_res=9` (EBADF) from that process from 00:04:54 on
+and `(IOStorageFamily) disk9: 0xc005` from the kernel; `dd if=/dev/rdisk9 count=1`
+returned `Input/output error` and `fsck_apfs -n` could not read the container
+superblock (`fd_dev_read_helper ... error 5`). When the SSD came back it was a *new*
+`disk6`/`disk7`, and a mount of the old attachment could not read a block. `diskutil
+apfs list` and `diskutil info` answered from storagekit's cache of the container as it
+had been, which is why they read healthy. The bands on the SSD were never the problem: a
+plain `hdiutil detach /dev/disk8` (no `-force`; the volume was not mounted) and a fresh
+attach mounted it at once with its 6.5 GiB intact.
+
+What it is **not**: the old agent's logged "the SSD is not mounted yet, or
+/Volumes/CIWork is claimed by another volume" (the SSD was mounted and nothing claimed
+the path), and not corruption. Do not reformat or recreate the sparsebundle for this
+symptom; look at `lsof -p <diskimages-helper pid>` for `(revoked)` and at a raw read of
+the container first. The agent now does exactly that detach-then-attach by itself.
+
 ## What enforces it
 
 - **The disk guard measures every volume a job writes to, and checks that it
@@ -173,12 +203,27 @@ bash scripts/ci/mac-ci-work-volume.sh selftest        # all of it against stubs;
   `Runner.Listener` under each install and exits 1 naming those without one;
   `runner-start` does `launchctl kickstart -k gui/<uid>/<label>` (the label comes from
   the install's `.service` file) and then asserts the process exists.
-- **The attach agent now says when it is failing.** `ci-work-attach.sh` exits 1 when it
-  could not attach (launchd's last exit is no longer a permanent 0), logs failures with
-  backoff (attempts 1, 2, 4, 8, ... and hourly, not one line a minute), writes a
-  `ALERT:` line after 5 consecutive minutes naming `rollback --discard-missing`, and
-  keeps a count in `~/.llamenos-mac/ci-work-attach.failing` that `status` reports.
-  Re-run `install-agent` to pick up the new wrapper on a host that already has one.
+- **The attach agent states what it observed, and does not guess.** Each failed run
+  logs the command it ran, its exit status and its output verbatim, plus the
+  mount-table facts it read, and never a cause it did not establish. It exits 1 when
+  the volume is not mounted (launchd's last exit is not a permanent 0), logs runs
+  1, 2, 4, 8, ... and hourly rather than one line a minute, writes an `ALERT:` line at
+  the 5th consecutive run naming `rollback --discard-missing`, and keeps
+  `~/.llamenos-mac/ci-work-attach.failing` (runs, first failure, attach attempts,
+  epoch of the last attempt, the last result) which `status` reports. What it does:
+  - the SSD's own volume (`/Volumes/CIScratch`) is absent from the mount table: no
+    attach is made (there is nothing to attach from) and the run says so;
+  - the image is already in `hdiutil info` but not mounted: it is **never attached a
+    second time**. A 4 KiB read of the container node tells a dead attachment from a
+    live one. If the read fails, a plain `hdiutil detach` (no `-force`; it moves no
+    data) clears it and the same run attaches afresh. If the read works,
+    `diskutil mount <volume node>` is run and its own error is logged;
+  - after 5 failed attach attempts it attempts at most every 15 minutes, still
+    exiting 1 and still counting each run.
+  Re-run `install-agent` to pick up a new wrapper on a host that already has one: the
+  wrapper is generated, and a host keeps the one it was installed with (the host this
+  section was written about had run the pre-backoff wrapper for weeks).
+
 - **Order: cut over only after the guard that understands this layout is on
   `main`.** A job's guard comes from its own checkout. One that predates this
   change demands every write path be on the internal volume and refuses a job
