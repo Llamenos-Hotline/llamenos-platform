@@ -478,6 +478,8 @@ AAD through the crate (the server through `ffi_server`).
 
 ### 2.8 Grants: an epoch secret wrapped to a recipient
 
+*Amended by #PRNUM (§2.8, rkind-2 freshness), effective once the K-E PR (#2975) merges.*
+
 Grants are rows, not links (#2963 §7):
 
 ```
@@ -511,6 +513,18 @@ sig = Ed25519(granter_device, utf8(L_V2_GRANT_SIG) ‖ 0x00 ‖ grant_aad ‖ en
    `check` (PROTOCOL.md §2.7).
 
 A failure in check 1, 2, 3 or 4 is a visible alert, never a silent skip.
+
+**rkind-2 freshness (#3350).** The four checks leave a gap: a removed device holds the owner's PUK, so
+a user-group epoch sealed to a PUK from before the removal can be opened by that device. This amends
+the checks for rkind 2 by adding a fifth, which is deterministic and runs everywhere the grant
+verifier runs, the server and every client alike:
+
+> An rkind-2 grant is for a user-group epoch E of owner U. E was created by the hub link at seq `e`, whose `signerUserHead.seq = u` (U signs their own user-group epochs, §5.4). Let `r` be the seq of the last `device_remove` in U's user chain at or below `u`. If there is none, this check passes. Let `p` be the user seq of the `puk_epoch` that introduced the grant's `puk_generation`. If `p < r`, the grant is refused as **`grant_stale_puk`**.
+
+So an epoch created between a removal and the PUK rotation can never carry a valid PUK grant, and the
+order the linking spec requires (`device_remove`, then `puk_epoch`, then the user-group `group_epoch`;
+linking §7 and §8) is the only one that works. The check reads only the hub link's `signerUserHead` and
+U's user chain. It uses seq numbers, never time. A failure is a visible alert, like the four above.
 
 ### 2.9 D7: index keys (#2961 A5) — OPERATOR DECISION
 
@@ -1096,7 +1110,7 @@ against it proves nothing (#2947). Each negative vector names a **closed rejecti
 | `aad.json` | content and header AAD bytes for a set of field tuples (D3, D4), including ids at the length limit | an id outside the profile (§2.1); length overflow; every v2 AAD differs from every v1 AAD |
 | `sealed-document.json` | a two-tier document: definition version, plaintexts, padded bytes, DEKs, blobs, headers to two groups plus one thread-key header (§2.2–§2.7) | each AAD field swapped in turn (hub, type, doc, tier, schema version, group, epoch, head); a tier blob moved to another document; format relabelled `2` → `1` and `1` → `2`; a blob prefix that differs from the column (`format_mismatch`); a header sealed to an epoch of another `format` (`format_mismatch`) |
 | `thread-key.json` | a server-minted generation 1 (`signer: null`), the client-minted generation 2 on first open, a claim to generation 3, and messages sealed to each (§2.7) | `signer: null` at generation 2 or later (`thread_unsigned_generation`); a client seal to the generation-1 record (`thread_unsigned_seal`); a wrong or missing signature at generation ≥ 2 (`thread_bad_signature`); a generation gap; a record whose `format` differs from the row's (`format_mismatch`) |
-| `group-grant.json` | the three grant kinds, with signatures (§2.8) | `epoch_sk` that does not match the chain `pk`; a grant `crypto_format` other than the epoch's `format`; a granter lacking permission; a recipient device not in the owner's chain |
+| `group-grant.json` | the three grant kinds, with signatures (§2.8); a user chain of `user_init`, `puk_epoch` generation 1, `device_add` D, `puk_epoch` generation 2, `device_remove` D, `puk_epoch` generation 3, and rkind-2 grants over it: an epoch at head 6 naming generation 3, and an epoch at head 4 naming generation 2 (both accepted) | `epoch_sk` that does not match the chain `pk`; a grant `crypto_format` other than the epoch's `format`; a granter lacking permission; a recipient device not in the owner's chain; an epoch at head 6 naming generation 2, and an epoch at head 5 naming generation 2 (both `grant_stale_puk`) |
 | `index-key.json` | an index key, its commitment and its wrap to the epoch `pk` (D7) | a key that does not match its commitment |
 | `hub-chain.json` | a valid chain: genesis (new-hub only; see §5.6), a bundle policy, role grants, `group_epoch` for purpose and user groups, `escrow_set`, `connector_enroll`, `recovery_group`, `checkpoint`, with derived state after each link (§5) | an unsigned or wrongly signed link; a signer without permission; a user-group epoch signed by someone else; a `prevHash` or seq gap; the revoked-admin race; an unsorted set; out-of-profile strings; a **forked pair** served to two clients; a server-substituted epoch `pk`; a genesis with `migration: 1` |
 | `recovery.json` | `recovery_group`, K approvals and `recovery_device_add` (§5.8) | K − 1 approvals; duplicate holders; an approval over different device keys or session; a holder outside the set; an emergency approval standing in for the threshold |
