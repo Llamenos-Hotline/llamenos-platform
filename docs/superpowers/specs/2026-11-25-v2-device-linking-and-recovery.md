@@ -158,7 +158,7 @@ each needs an X-Wing key that grants and headers can be sealed to.
 
 ## 7. L6: removing a device — decided
 
-*Amended by #PRNUM (§7, §8, PUK rotation on removal), effective once the K-E PR (#2975) merges.*
+*Amended by #3352 (§7, §8, PUK rotation on removal), effective once the K-E PR (#2975) merges.*
 
 A removed device holds every epoch secret its user had. That includes the user's PUK, which is the
 recipient key of every rkind-2 grant of the user's user-group epochs (wire §2.8). Removing it is
@@ -198,7 +198,7 @@ oversight, the user-role picker) are not affected. *Effective: on this spec's si
 
 ## 8. L7: recovery onto a new device — decided
 
-*Amended by #PRNUM (§7, §8, PUK rotation on removal), effective once the K-E PR (#2975) merges.*
+*Amended by #3352 (§7, §8, PUK rotation on removal), effective once the K-E PR (#2975) merges.*
 
 The recovery link is wire D14: K-of-N approvals, a delay, and the emergency floor. After it lands:
 

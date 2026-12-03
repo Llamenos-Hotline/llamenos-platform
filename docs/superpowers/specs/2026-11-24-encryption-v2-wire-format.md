@@ -478,7 +478,7 @@ AAD through the crate (the server through `ffi_server`).
 
 ### 2.8 Grants: an epoch secret wrapped to a recipient
 
-*Amended by #PRNUM (§2.8, rkind-2 freshness), effective once the K-E PR (#2975) merges.*
+*Amended by #3352 (§2.8, rkind-2 freshness), effective once the K-E PR (#2975) merges.*
 
 Grants are rows, not links (#2963 §7):
 
