@@ -35,10 +35,9 @@
 #    A resolution failure (unknown package, unmet dependency) is judged against
 #    the INDEX, and an index is something a mirror can get wrong (#3310): a
 #    mirror pool serves its `Packages` files from several hosts that are not
-#    always in step, and a restored .deb cache entry (step 0) can install
-#    versions newer than the index this runner was handed, which leaves
-#    lockstep packages (`mount` pre-depends `libblkid1 (= <exact version>)`)
-#    unsatisfiable against it. Measured on 2026-12-03: `desktop-rust`
+#    always in step, and an installed package set that is newer than the index
+#    this runner was handed leaves lockstep packages (`mount` pre-depends
+#    `libblkid1 (= <exact version>)`) unsatisfiable against it. Measured on 2026-12-03: `desktop-rust`
 #    alternated pass/fail across six consecutive runs, each failure 34 s and
 #    `E: Unmet dependencies` out of exactly that state (run 47092062595), and
 #    the step blamed "the package list or the runner image" — neither of which
@@ -59,71 +58,64 @@
 #         other index (the canonical archive, a different backend with a
 #         freshly fetched `Packages` file) before anything is concluded.
 #    Only when no index it tried resolves the set does the step fail, and then
-#    with the evidence from each (the sources, apt's own words, whether the
-#    .deb cache was installed) and NOT with a claim about which cause it was.
+#    with the evidence from each (the sources, apt's own words, how many cached
+#    .debs were reused) and NOT with a claim about which cause it was.
 #    A genuinely unresolvable request still fails — after two indexes, not one,
 #    and ~20 s later. No timeout is raised for it: a resolution failure is fast.
-#    One more exception, from #3191: an unmet dependency after a failed cache
-#    install may be that install's leftovers rather than the package set, so
-#    every package the cache install added is purged and the same attempt runs
-#    ONCE more from the runner's own package set.
 # 3. Install phase — `apt-get install --no-download` — is purely local (dpkg),
 #    under its own budget (APT_INSTALL_BUDGET_SEC, default 180 s).
 #
 # Worst case on the network path, every phase hitting its budget plus
 # timeout's 15 s kill grace: 165 + 165 + 195 = 525 s (8 min 45 s). The
 # workflow step adds a `timeout-minutes` backstop just above that in case this
-# script itself misbehaves. The cache path of step 0 runs its local dpkg
-# phases under the install budget too; a cache install that hangs AND a
-# network phase that stalls in the same run can therefore reach that backstop,
-# which still ends the step bounded. The package set and install semantics
-# (recommends included) are exactly what the step installed before; only the
-# bounding changed.
+# script itself misbehaves. Verifying cached .debs happens inside the network
+# phase's own budget. The package set and install semantics (recommends
+# included) are exactly what the step installed before; only the bounding
+# changed.
 #
 # 0. Before any of that (#2736): if every requested package is already installed,
-#    exit 0 without touching apt. And if APT_DEB_CACHE_DIR holds the .debs a
-#    previous run downloaded, `dpkg -i` them and exit 0 without touching the
-#    network: on 2026-11-11 the Ubuntu mirrors stopped resolving for ~30 minutes
-#    and this step — which needs ~180 packages the runner image does not ship —
-#    failed in desktop-rust of two consecutive merge groups, ejecting both PRs.
-#    A mirror outage should cost a cache miss, not a merge group. The cache is
-#    keyed by the workflow on the runner image version, because the .debs are
-#    meant to be the dependency CLOSURE for that image. After a successful
-#    network phase it copies the downloaded .debs into the cache dir so
-#    actions/cache can save them.
+#    exit 0 without touching apt.
 #
-#    A cache entry that is not the closure (#3191). What apt downloaded is the
-#    closure RELATIVE TO THE RUNNER THAT SAVED THE ENTRY, so an entry can lack
-#    a package another runner of the same image needs — run 46278328625 had
-#    187 .debs and no libjson-glib-1.0-0. dpkg does not roll back: a failed
-#    `dpkg -i` leaves every package whose dependency is missing unpacked but
-#    unconfigured (xdg-desktop-portal, xdg-desktop-portal-gtk), and from that
-#    state `apt-get install` refuses with "Unmet dependencies" — which step 2
-#    once treated as fatal on the first index it read. So a stale entry ejected
-#    a merge group instead of costing a cache miss. Now, when the cache install
-#    fails:
-#      a. Repair, offline: remove the packages this install introduced that dpkg
-#         left unconfigured or half-installed. A configured package cannot
-#         depend on an unconfigured one, so what remains is consistent: the
-#         part of the closure that did install, all configured. A package the
-#         runner ALREADY had and the cache upgraded is never removed (that
-#         would take something off the image); if one is left unconfigured,
-#         (b) repairs it.
-#      b. If anything is still unconfigured, each network attempt first runs
-#         `apt-get install --fix-broken` with NO packages — apt's own remedy,
-#         inside the attempt's network budget, so it fetches and configures only
-#         what repairs the state. It must be a separate command: apt 3.2 refuses
-#         `--fix-broken` alongside packages it already counts as installed
-#         ("Try 'apt --fix-broken install' with no packages"), measured in
-#         ubuntu:26.04.
-#      c. If apt still reports an unmet dependency, step 2's exception purges
-#         everything the cache install added and runs the attempt once more.
-#         Packages the cache upgraded stay upgraded: the old versions are not
-#         on disk to go back to; if one is still unconfigured, (b) runs again
-#         on the retry.
-#    The fall-through is a cache miss either way: the network phase starts from
-#    a dpkg state apt can work from, and a warning annotation names the stale
-#    entry so it is visible rather than silently paid for on every run.
+# THE .deb CACHE (#2736, #3313)
+# -----------------------------
+# The runner image does not ship the ~180 packages desktop-rust needs, so the
+# workflow caches the .debs the network phase downloads (APT_DEB_CACHE_DIR,
+# keyed on the runner image version and package list) and a hit skips the
+# download — the slow and stall-prone part (#2545).
+#
+# What a hit does NOT do is install them. It used to: `dpkg -i` over the whole
+# directory. That had two defects.
+#   - It was a cost on every hit. dpkg unpacks `libblkid1` at the new version but
+#     cannot configure it before unpacking `mount`, so it refuses `mount` and
+#     `util-linux`, and apt then resolves from a half-upgraded state — the
+#     `PreDepends ... but ... is to be installed` conflict of #3310. After #3311
+#     recovered from it, the recovery was the NORMAL path of a cache hit: a failed
+#     dpkg, a purge and a network pass, every run. A step that routinely exercises
+#     its own error handling stops reading its errors as signals.
+#   - It was unverified. `dpkg -i` (and `apt-get install ./x.deb`, which treats a
+#     local file as trusted) installs whatever it is given, checking no signature
+#     and no hash. The only provenance of a cached .deb is "whoever wrote that
+#     cache entry": any job on a ref that may save one.
+# A hit now only PRE-POPULATES apt's archives directory. The network phase runs as
+# on a miss (`apt-get update`, then `--download-only`), with one addition between
+# them (apt-reuse-cached-debs.sh): every archive apt says the request needs is
+# looked up in the cache and moved into the archives directory only if its
+# SHA256 equals the one in the package index that `apt-get update` just verified
+# against the archive's signed InRelease. A file that does not match, or that the
+# index does not describe, is left out and apt downloads it — a rejection is a
+# cache miss for that file, named in a warning annotation, never an install.
+# apt itself cannot be left to do that check: it accepts a file in
+# /var/cache/apt/archives on its size alone (measured, apt 2.8.3: a same-size file
+# with different bytes was installed by `install --no-download`).
+# Nothing dpkg-installs a cached file, so the half-upgraded state cannot arise
+# and the cache needs no repair path. The co-upgrade and `--fix-broken` of #3310
+# stay in step 2 as the backstop for a runner whose index and installed packages
+# disagree for any reason (a mirror serving a stale `Packages`, say).
+#
+# The price is that a hit needs the index: `apt-get update` still runs, so a
+# mirror that does not answer fails the step on both sources instead of being
+# skipped. Without a signed index there is nothing to check a file against, and
+# an install that cannot be checked is not one this step makes.
 #
 # Every failure ends with a `::error title=...::` annotation that says which
 # phase, which source, and what was observed: how much of the download had
@@ -311,11 +303,6 @@ is_dependency_error() {
 
 ATTEMPT_REPORTS=()
 
-# "" = the cache was not installed from, or installed cleanly; "repaired" = a
-# cache install failed and its unconfigured packages were removed; "rolled-back"
-# = every package it added has since been purged.
-CACHE_STATE=""
-
 # First lines of what apt said about an unmet dependency, on one line: the
 # "following packages have unmet dependencies" block, or failing that the E:
 # line. Evidence for the annotation, never an interpretation of it.
@@ -357,29 +344,32 @@ CO_UPGRADED=()
 # did not complete (a stall or a network error), 2 = apt read the index and could
 # not resolve the request from it.
 download_attempt() {
-  local n="$1" log="$WORK/attempt-$1.log" started elapsed rc what why fix left
-  local fix_tried=""
+  local n="$1" log="$WORK/attempt-$1.log" started elapsed rc what fix reuse
+  local fix_tried="" pkgs
   while :; do
     : >"$log"
-    # Step 0b (#3191): what the offline repair could not fix, apt repairs first.
-    # An unmet dependency that survived the first pass gets the same (#3310).
+    # An unmet dependency gets apt's own repair first (#3310).
     fix=""
-    left=""
-    if [ -n "$CACHE_STATE" ]; then
-      left="$(unconfigured_packages | paste -sd' ' -)"
-    fi
-    if [ -n "$left" ] || [ "$fix_tried" = retry ]; then
-      fix='DEBIAN_FRONTEND=noninteractive apt-get "$@" install -y --fix-broken && '
-    fi
     if [ "$fix_tried" = retry ]; then
+      fix='DEBIAN_FRONTEND=noninteractive apt-get "$@" install -y --fix-broken && '
       fix_tried=retried
     fi
-    echo "::group::${STEP} — attempt ${n}: ${SOURCE_LABEL}, network budget ${DOWNLOAD_BUDGET}s${fix:+, repairing first with apt-get install --fix-broken${left:+ (unconfigured: ${left})}}"
+    pkgs="$(printf '%q ' "${PACKAGES[@]}")"
+    # #3313: with cached .debs to offer, ask apt what the request needs and let
+    # the verifier move into apt's archives only the ones whose bytes match the
+    # signed index. `tee`, not `>`: apt prints its unmet-dependency block on
+    # stdout too, and the log has to carry it for the checks below.
+    reuse=""
+    if cache_has_debs; then
+      reuse='apt-get "$@" install --print-uris -qq -y '"$pkgs"'| tee '"$(printf '%q' "$WORK/uris.txt")"' && bash '"$(printf '%q' "$REUSE_SCRIPT")"' '"$(printf '%q ' "$DEB_CACHE" "$APT_ARCHIVES" "$WORK/uris.txt" "$REUSE_RESULT")"'-- "$@" && '
+    fi
+    echo "::group::${STEP} — attempt ${n}: ${SOURCE_LABEL}, network budget ${DOWNLOAD_BUDGET}s${fix:+, repairing first with apt-get install --fix-broken}${reuse:+, reusing verified cached .debs}"
     started=$(date +%s)
     rc=0
     bounded "$DOWNLOAD_BUDGET" "$log" bash -c '
+      set -o pipefail
       apt-get "$@" update --error-on=any \
-        && '"$fix"'apt-get "$@" install -y --download-only '"$(printf '%q ' "${PACKAGES[@]}")"'
+        && '"$fix$reuse"'apt-get "$@" install -y --download-only '"$pkgs"'
     ' _ "${COMMON_OPTS[@]}" "${SOURCE_OPTS[@]}" || rc=$?
     elapsed=$(( $(date +%s) - started ))
     echo "::endgroup::"
@@ -391,15 +381,6 @@ download_attempt() {
 
     if is_unknown_package_error "$log" || ! is_dependency_error "$log"; then
       break
-    fi
-    # The cache install's leftovers, not the package set: purge what it added
-    # and run this attempt again from the state the runner started in.
-    if [ "$CACHE_STATE" = repaired ]; then
-      why="$(grep -m1 -E '^E: ' "$log" || echo 'unmet dependencies')"
-      annotate warning "${STEP} — apt could not resolve the state a failed .deb cache install left; purging what it added and retrying" \
-        "${why} — attempt ${n}, ${SOURCE_LABEL} (#3191)."
-      rollback_cache_install
-      continue
     fi
     # Installed versions that disagree with each other (a pre-dependency pinned
     # to an exact version, say) are what `apt-get install --fix-broken` exists
@@ -421,7 +402,7 @@ download_attempt() {
 
   if is_unknown_package_error "$log" || is_dependency_error "$log"; then
     RESOLUTION_FAILED=1
-    ATTEMPT_REPORTS+=("attempt ${n}, ${SOURCE_LABEL}: apt did not resolve the package set — $(resolution_evidence "$log")${fix_tried:+; apt-get install --fix-broken was tried}${CO_UPGRADED[0]:+; asked for ${CO_UPGRADED[*]} too, which the resolver named as pinning the new libraries to the installed version}${CACHE_STATE:+; a cached .deb install had failed first (${CACHE_STATE})}")
+    ATTEMPT_REPORTS+=("attempt ${n}, ${SOURCE_LABEL}: apt did not resolve the package set — $(resolution_evidence "$log")${fix_tried:+; apt-get install --fix-broken was tried}${CO_UPGRADED[0]:+; asked for ${CO_UPGRADED[*]} too, which the resolver named as pinning the new libraries to the installed version}")
     echo "${STEP}: ${ATTEMPT_REPORTS[-1]}"
     return 2
   fi
@@ -457,82 +438,16 @@ if all_installed; then
   exit 0
 fi
 
-# Package names (arch-qualified where dpkg qualifies them) whose dpkg status
-# matches the awk regex $1, applied to `${db:Status-Abbrev}` — want, status,
-# error flag, e.g. "ii", "iU", "iFR". Sorted for comm(1).
-pkgs_with_status() {
-  { dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' 2>/dev/null || true; } \
-    | awk -v re="$1" '$1 ~ re { print $2 }' | LC_ALL=C sort -u
-}
-# Present in any form other than not-installed / config-files-only.
-present_packages() { pkgs_with_status '^.[^nc]'; }
-# Unpacked, half-configured or half-installed: what a failed `dpkg -i` leaves.
-unconfigured_packages() { pkgs_with_status '^.[UFH]'; }
-# Present now, absent before the cache install.
-introduced_packages() { LC_ALL=C comm -13 "$WORK/pre-cache.pkgs" <(present_packages); }
+# ── the .deb cache (#2736, #3313) ──────────────────────────────────────────────
+# The cache is never installed from. It is offered to the network phase, which
+# takes a file only when its SHA256 matches the signed index (see the header).
+REUSE_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/apt-reuse-cached-debs.sh"
+REUSE_RESULT="$WORK/cache-reuse.result"
+: >"$REUSE_RESULT"
 
-# dpkg over a package list, bounded and logged; never fails the script itself —
-# the caller judges the result by the dpkg state, not by this exit code.
-dpkg_local() {
-  local what="$1" rc=0
-  shift
-  echo "::group::${STEP} — ${what}"
-  bounded "$INSTALL_BUDGET" "$WORK/cache-repair.log" env DEBIAN_FRONTEND=noninteractive dpkg "$@" || rc=$?
-  echo "::endgroup::"
-  [ "$rc" -eq 0 ] || echo "${STEP}: dpkg exit ${rc} while ${what}."
+cache_has_debs() {
+  [ -n "$DEB_CACHE" ] && compgen -G "$DEB_CACHE/*.deb" >/dev/null
 }
-
-# Step 0a/0b (#3191): leave the dpkg state apt can work from after a failed
-# cache install, without the network.
-repair_cache_install() {
-  local broken
-  mapfile -t broken < <(LC_ALL=C comm -12 <(unconfigured_packages) <(introduced_packages))
-  if [ "${#broken[@]}" -gt 0 ]; then
-    dpkg_local "removing ${#broken[@]} package(s) the cache install left unconfigured: ${broken[*]}" \
-      --remove "${broken[@]}"
-  fi
-  # Triggers or configuration the failed install left pending.
-  dpkg_local "configuring anything left pending" --configure --pending
-  CACHE_STATE=repaired
-  local left
-  mapfile -t left < <(unconfigured_packages)
-  if [ "${#left[@]}" -eq 0 ]; then
-    echo "${STEP}: dpkg state is consistent again; the network phase installs the rest."
-  else
-    echo "${STEP}: still unconfigured, left to apt --fix-broken: ${left[*]}"
-  fi
-}
-
-# Step 0c (#3191): purge every package the cache install added, so the next
-# attempt starts from the runner's own package set. Upgrades of packages the
-# runner already had cannot be undone offline; step 0b still repairs those.
-rollback_cache_install() {
-  local added
-  mapfile -t added < <(introduced_packages)
-  if [ "${#added[@]}" -gt 0 ]; then
-    dpkg_local "purging ${#added[@]} package(s) the cache install added" --purge "${added[@]}"
-  fi
-  CACHE_STATE=rolled-back
-}
-
-if [ -n "$DEB_CACHE" ] && compgen -G "$DEB_CACHE/*.deb" >/dev/null; then
-  cached=("$DEB_CACHE"/*.deb)
-  present_packages >"$WORK/pre-cache.pkgs"
-  echo "::group::${STEP} — installing ${#cached[@]} cached .deb(s) from ${DEB_CACHE} (no network)"
-  log="$WORK/cache-install.log"
-  : >"$log"
-  rc=0
-  bounded "$INSTALL_BUDGET" "$log" env DEBIAN_FRONTEND=noninteractive dpkg --force-unsafe-io -i "${cached[@]}" || rc=$?
-  echo "::endgroup::"
-  if [ "$rc" -eq 0 ] && all_installed; then
-    echo "${STEP}: installed from the .deb cache; no network used."
-    exit 0
-  fi
-  missing="$(grep -oE "Package [^ ]+ is not installed" "$log" | awk '{ print $2 }' | LC_ALL=C sort -u | paste -sd' ' - || true)"
-  annotate warning "${STEP} — the .deb cache entry did not install; falling back to the network (a cache miss)" \
-    "dpkg exit ${rc} over ${#cached[@]} cached .deb(s)${missing:+; the entry lacks: ${missing}}. The entry is not the dependency closure this runner needs (#3191); every run restoring it pays this until the cache key changes."
-  repair_cache_install
-fi
 
 # ── network phase ──────────────────────────────────────────────────────────────
 ok=""
@@ -551,6 +466,27 @@ else
     fi
   fi
 fi
+
+# What the cache did, said every run: a hit that reuses nothing, or a rejection,
+# must be visible, not silently paid for (#3313).
+report_cache_reuse() {
+  local reused=0 absent=0 rejected=() unverifiable=() kind name want got
+  [ -s "$REUSE_RESULT" ] || return 0
+  while read -r kind name want got; do
+    case "$kind" in
+      reused) reused=$((reused + 1)) ;;
+      absent) absent=$((absent + 1)) ;;
+      rejected) rejected+=("${name} (index sha256 ${want:0:16}…, cached file ${got:0:16}…)") ;;
+      unverifiable) unverifiable+=("$name") ;;
+    esac
+  done < <(awk '!seen[$1 " " $2]++' "$REUSE_RESULT")
+  echo "${STEP}: .deb cache: ${reused} reused (SHA256 matched the signed index), ${absent} not in the cache and downloaded, ${#rejected[@]} rejected, ${#unverifiable[@]} the index could not vouch for."
+  if [ "${#rejected[@]}" -gt 0 ] || [ "${#unverifiable[@]}" -gt 0 ]; then
+    annotate warning "${STEP} — cached .deb(s) were not used: their bytes do not match the signed package index; fetched from the network instead (a cache miss)" \
+      "${#rejected[@]} rejected: ${rejected[*]:-none}. ${#unverifiable[@]} with no SHA256 in the index: ${unverifiable[*]:-none}. None of them was installed. Observed only: the bytes differ from what the index says; not established here whether the entry was corrupted or written by something other than apt. Every run restoring this entry pays this until the cache key changes (#3313)."
+  fi
+}
+report_cache_reuse
 
 if [ -z "$ok" ]; then
   summary="$(printf '%s | ' "${ATTEMPT_REPORTS[@]}")"
