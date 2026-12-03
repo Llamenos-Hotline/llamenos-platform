@@ -1970,13 +1970,17 @@ jobs:
       # install semantics as before. Worst case 525 s; healthy ~25 s. The step
       # `timeout-minutes` is only a backstop for the script itself misbehaving.
       #
-      # Cached, too (#2736). Bounding a dead mirror still fails the job: on
-      # 2026-11-11 archive.ubuntu.com stopped resolving for ~30 minutes and this
-      # step failed in two consecutive merge groups, ejecting both PRs. The runner
-      # image does not ship these ~180 packages, so the only way to not need the
-      # mirror is to not download them again: the .debs are cached per runner-image
-      # version and package list, and the script `dpkg -i`s them with no network. A
-      # miss (first run, new image, changed list) is exactly the network path above.
+      # Cached, too (#2736). The runner image does not ship these ~180 packages and
+      # the download is the slow, stall-prone part (a mirror trickling at 40 KB/s
+      # is what #2545 was), so the .debs are cached per runner-image version and
+      # package list and a hit does not download them again. A hit is NOT
+      # installed from the cache (#3313): the script moves a cached .deb into apt's
+      # archives only when its SHA256 equals the one in the signed package index
+      # `apt-get update` just read, then runs the same `--download-only` and
+      # `--no-download` phases as a miss. A file that does not match is fetched from
+      # the network and named in a warning. (`dpkg -i` installed it unchecked, and
+      # made every hit pay a failed install, a purge and a network pass.) The index
+      # is still read on a hit, so a mirror that answers nothing fails the step.
       - name: Resolve apt .deb cache key
         id: apt-cache
         env:

@@ -5,7 +5,8 @@
 // budget expiring, not a simulated exit code. Budgets are shrunk to 2 s through
 // the script's own env knobs; the stub apt-get sleeps far past them.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -19,8 +20,10 @@ const PACKAGES = ['libwebkit2gtk-4.1-dev', 'libgtk-3-dev']
 const STUB_APT = `#!/usr/bin/env bash
 echo "apt-get $*" >> "$STUB_CALLS"
 src=RUNNER; case "$*" in *Dir::Etc::SourceParts=*) src=ARCHIVE ;; esac
-phase=UPDATE
-case "$*" in *--download-only*) phase=DOWNLOAD ;; *--no-download*) phase=INSTALL ;; *--fix-broken*) phase=FIX ;; esac
+phase=UPDATE; uris=0
+# \`install --print-uris\` is the same resolution as --download-only, so it takes
+# the same STUB_DOWNLOAD_* mode; on ok it prints STUB_URIS, apt's own list.
+case "$*" in *--download-only*) phase=DOWNLOAD ;; *--print-uris*) phase=DOWNLOAD; uris=1 ;; *--no-download*) phase=INSTALL ;; *--fix-broken*) phase=FIX ;; esac
 # Real apt accepts --error-on only on \`update\`; \`install\` rejects it with exactly
 # this error and exit 100 (measured on apt 2.4.14, 2.8.3 and 3.2.0).
 if [ "$phase" != UPDATE ]; then case "$*" in *--error-on*)
@@ -29,7 +32,15 @@ esac; fi
 var="STUB_\${phase}_\${src}"; mode="\${!var:-ok}"
 case "$phase:$mode" in
   UPDATE:ok) echo "Get:1 http://mirror.test/ubuntu resolute InRelease [137 kB]"; echo "Reading package lists..." ;;
-  DOWNLOAD:ok) echo "Need to get 1000 kB of archives."; echo "Get:1 http://mirror.test/ubuntu resolute/main a [1000 kB]"; echo "Fetched 1000 kB in 0s" ;;
+  DOWNLOAD:ok)
+    if [ "$uris" = 1 ]; then if [ -f "$STUB_URIS" ]; then cat "$STUB_URIS"; fi
+    else
+      echo "Need to get 1000 kB of archives."; echo "Get:1 http://mirror.test/ubuntu resolute/main a [1000 kB]"; echo "Fetched 1000 kB in 0s"
+      # What a real download leaves in the archives directory: only what is not there already.
+      for n in \${STUB_DOWNLOAD_WRITES:-}; do
+        [ -e "$STUB_ARCHIVES/$n" ] || { mkdir -p "$STUB_ARCHIVES"; printf 'network:%s' "$n" > "$STUB_ARCHIVES/$n"; }
+      done
+    fi ;;
   DOWNLOAD:partial-hang)
     echo "Need to get 67.7 MB of archives."
     echo "Get:1 http://azure.mirror.test/ubuntu resolute/main amd64 bzip2-doc all 1.0 [498 kB]"
@@ -68,6 +79,24 @@ case "$phase:$mode" in
   INSTALL:ok) echo "Setting up libwebkit2gtk-4.1-dev ..." ;;
   *:hang) echo "0% [Waiting for headers]"; exec sleep 60 ;;
 esac
+`
+
+// The signed index, as \`apt-cache show <pkg>=<version>\` reports it. One line per
+// package in $STUB_INDEX: "<pkg>_<version>_<arch> <sha256>", "-" for an index
+// entry that carries no SHA256.
+const STUB_APT_CACHE = `#!/usr/bin/env bash
+echo "apt-cache $*" >> "$STUB_CALLS"
+for a in "$@"; do
+  case "$a" in *=*) ;; *) continue ;; esac
+  pkg="\${a%%=*}"; ver="\${a#*=}"
+  while read -r key sha; do
+    case "$key" in "\${pkg}_\${ver}_"*)
+      printf 'Package: %s\\nVersion: %s\\nArchitecture: %s\\n' "$pkg" "$ver" "\${key##*_}"
+      [ "$sha" = "-" ] || printf 'SHA256: %s\\n' "$sha"
+      printf '\\n' ;;
+    esac
+  done < "$STUB_INDEX"
+done
 `
 
 // dpkg-query reports "installed" only when STUB_INSTALLED=all (or the package is
@@ -112,6 +141,8 @@ beforeEach(() => {
   writeFileSync(join(dir, 'apt-get'), STUB_APT)
   writeFileSync(join(dir, 'sudo'), '#!/usr/bin/env bash\nexec "$@"\n')
   writeFileSync(join(dir, 'keyring.gpg'), '')
+  writeFileSync(join(dir, 'apt-cache'), STUB_APT_CACHE)
+  chmodSync(join(dir, 'apt-cache'), 0o755)
   writeFileSync(join(dir, 'dpkg-query'), STUB_DPKG_QUERY)
   writeFileSync(join(dir, 'dpkg'), STUB_DPKG)
   chmodSync(join(dir, 'dpkg-query'), 0o755)
@@ -137,6 +168,9 @@ function run(stub: Record<string, string>, args: string[] = PACKAGES) {
       STUB_FIXED: join(dir, 'fixed'),
       // Never the host's /var/cache/apt/archives: the save step copies from it.
       APT_ARCHIVES_DIR: join(dir, 'archives'),
+      STUB_ARCHIVES: stub.APT_ARCHIVES_DIR ?? join(dir, 'archives'),
+      STUB_URIS: join(dir, 'uris.txt'),
+      STUB_INDEX: join(dir, 'index.txt'),
       APT_DOWNLOAD_BUDGET_SEC: '2',
       APT_INSTALL_BUDGET_SEC: '2',
       APT_FALLBACK_KEYRING: join(dir, 'keyring.gpg'),
@@ -305,14 +339,38 @@ describe('apt-install-bounded.sh', () => {
     expect(annotation(r.out, 'error').title).toBe('Install Linux deps — dpkg install exceeded its 2s budget (infrastructure, not a test or build result)')
   })
 
-  // #2736: the mirrors being down must cost a cache miss, not a merge group.
-  describe('without the network (#2736)', () => {
+  // #2736, #3313: the .deb cache saves the download, never the check. A cached
+  // file is moved into apt's archives only when its SHA256 is the one in the signed
+  // index; nothing is ever installed from the cache directly.
+  describe('the .deb cache (#2736, #3313)', () => {
     const cacheDir = () => join(dir, 'deb-cache')
-    const seedCache = () => {
-      mkdirSync(cacheDir())
-      writeFileSync(join(cacheDir(), 'libgtk-3-dev_1_amd64.deb'), 'x')
-      writeFileSync(join(cacheDir(), 'patchelf_1_amd64.deb'), 'x')
+    const archivesDir = () => join(dir, 'archives')
+    const sha = (b: string) => createHash('sha256').update(b).digest('hex')
+
+    // A package apt says the request needs, as the index describes it.
+    type Pkg = { name: string; pkg: string; ver: string; arch: string; bytes: string }
+    const GTK: Pkg = { name: 'libgtk-3-dev_1_amd64.deb', pkg: 'libgtk-3-dev', ver: '1', arch: 'amd64', bytes: 'gtk bytes' }
+    // An epoch: apt writes the ':' of 1:2.39 as %3a in the file name.
+    const BSD: Pkg = { name: 'bsdutils_1%3a2.39_amd64.deb', pkg: 'bsdutils', ver: '1:2.39', arch: 'amd64', bytes: 'bsdutils bytes' }
+    const PATCHELF: Pkg = { name: 'patchelf_1_amd64.deb', pkg: 'patchelf', ver: '1', arch: 'amd64', bytes: 'patchelf bytes' }
+
+    // Writes what apt would print for --print-uris (it prints MD5Sum, never SHA256 —
+    // measured — so the script must take the strong hash from the index) and what
+    // the index says. `cached` is what the cache directory holds, by file name.
+    const setup = (wanted: Pkg[], cached: Record<string, string>, opts: { noSha?: string[] } = {}) => {
+      mkdirSync(cacheDir(), { recursive: true })
+      for (const [name, bytes] of Object.entries(cached)) writeFileSync(join(cacheDir(), name), bytes)
+      writeFileSync(
+        join(dir, 'uris.txt'),
+        wanted.map((p) => `'http://mirror.test/ubuntu/pool/${p.pkg}.deb' ${p.name} ${p.bytes.length} MD5Sum:d41d8cd98f00b204e9800998ecf8427e`).join('\n') + '\n',
+      )
+      writeFileSync(
+        join(dir, 'index.txt'),
+        wanted.map((p) => `${p.pkg}_${p.ver}_${p.arch} ${opts.noSha?.includes(p.name) ? '-' : sha(p.bytes)}`).join('\n') + '\n',
+      )
     }
+    const archived = () => (existsSync(archivesDir()) ? readdirSync(archivesDir()).filter((f) => f.endsWith('.deb')).sort() : [])
+    const read = (d: string, n: string) => readFileSync(join(d, n), 'utf8')
 
     test('every package already installed: exit 0 and apt is never invoked', () => {
       const r = run({ STUB_INSTALLED: 'all', STUB_UPDATE_RUNNER: 'hang' })
@@ -321,137 +379,133 @@ describe('apt-install-bounded.sh', () => {
       expect(r.calls).toBe('')
     })
 
-    test('a cache hit installs with dpkg and never calls apt, even when every mirror hangs', () => {
-      seedCache()
+    test('a hit whose files match the signed index reuses them: no download of them, no dpkg, no conflict path', () => {
+      setup([GTK, BSD], { [GTK.name]: GTK.bytes, [BSD.name]: BSD.bytes })
+      const r = run({ APT_DEB_CACHE_DIR: cacheDir() })
+      expect(r.code).toBe(0)
+      expect(r.out).toContain('2 reused (SHA256 matched the signed index), 0 not in the cache and downloaded, 0 rejected')
+      // Both are in apt's archives, byte for byte, under the name apt gave them.
+      expect(archived()).toEqual([BSD.name, GTK.name].sort())
+      expect(read(archivesDir(), GTK.name)).toBe(GTK.bytes)
+      // The epoch's %3a was read back as ':' when asking the index.
+      expect(r.calls).toContain('apt-cache')
+      expect(r.calls).toContain('bsdutils=1:2.39')
+      // The index is read first: a hit never skips apt-get update.
+      const lines = r.calls.split('\n')
+      expect(lines.findIndex((l) => / update --error-on=any/.test(l))).toBeLessThan(lines.findIndex((l) => l.includes('--print-uris')))
+      // Nothing is installed from the cache, and the conflict path never ran.
+      expect(r.calls).not.toMatch(/^dpkg /m)
+      expect(r.calls).not.toContain('--fix-broken')
+      expect(r.out).not.toContain('to the request so apt upgrades')
+      expect(r.out).not.toContain('::error')
+      expect(r.out).not.toContain('::warning')
+      expect(r.calls).toMatch(/install -y --no-download libwebkit2gtk-4\.1-dev libgtk-3-dev/)
+    })
+
+    // The verification the whole change exists for.
+    test('a cached .deb whose bytes differ from the index hash is never put where apt installs from; the network is used and says so', () => {
+      // Same size as the real one: apt accepts a file in its archives on SIZE alone
+      // (measured), so a size check — or no check — would take this.
+      const forged = 'GTK BYTES'
+      expect(forged.length).toBe(GTK.bytes.length)
+      setup([GTK, PATCHELF], { [GTK.name]: forged, [PATCHELF.name]: PATCHELF.bytes })
+      const r = run({ APT_DEB_CACHE_DIR: cacheDir(), STUB_DOWNLOAD_WRITES: GTK.name })
+      expect(r.code).toBe(0)
+      // The forged bytes are not in the archives; what the network delivered is.
+      expect(read(archivesDir(), GTK.name)).toBe(`network:${GTK.name}`)
+      expect(read(archivesDir(), GTK.name)).not.toContain(forged)
+      // The file that did match was reused.
+      expect(read(archivesDir(), PATCHELF.name)).toBe(PATCHELF.bytes)
+      const warn = annotation(r.out, 'warning')
+      expect(warn.title).toBe('Install Linux deps — cached .deb(s) were not used: their bytes do not match the signed package index; fetched from the network instead (a cache miss)')
+      expect(warn.message).toContain(`1 rejected: ${GTK.name}`)
+      expect(warn.message).toContain(sha(GTK.bytes).slice(0, 16))
+      expect(warn.message).toContain(sha(forged).slice(0, 16))
+      expect(warn.message).toContain('None of them was installed')
+      expect(r.out).toContain('1 reused (SHA256 matched the signed index)')
+      // No byte of it went through dpkg or `apt-get install ./…`.
+      expect(r.calls).not.toMatch(/^dpkg /m)
+      expect(r.calls).not.toMatch(/\.deb/)
+      // Self-healing: the network's copy replaced the forged one in the cache.
+      expect(read(cacheDir(), GTK.name)).toBe(`network:${GTK.name}`)
+      expect(r.out).not.toContain('::error')
+    })
+
+    test('a cached file the index does not vouch for (no SHA256) is not used, even if its hash would have matched', () => {
+      setup([GTK], { [GTK.name]: GTK.bytes }, { noSha: [GTK.name] })
+      const r = run({ APT_DEB_CACHE_DIR: cacheDir(), STUB_DOWNLOAD_WRITES: GTK.name })
+      expect(r.code).toBe(0)
+      expect(read(archivesDir(), GTK.name)).toBe(`network:${GTK.name}`)
+      expect(annotation(r.out, 'warning').message).toContain(`1 with no SHA256 in the index: ${GTK.name}`)
+    })
+
+    test('a stale entry: files apt does not ask for are left alone, files it asks for that the cache lacks are downloaded', () => {
+      // The entry holds an older patchelf and no libgtk: the closure of another runner (#3191).
+      setup([GTK], { 'patchelf_0_amd64.deb': 'old patchelf' })
+      const r = run({ APT_DEB_CACHE_DIR: cacheDir(), STUB_DOWNLOAD_WRITES: GTK.name })
+      expect(r.code).toBe(0)
+      expect(archived()).toEqual([GTK.name])
+      expect(r.out).toContain('0 reused (SHA256 matched the signed index), 1 not in the cache and downloaded, 0 rejected')
+      // Not a rejection: nothing was wrong with what was there, it just was not needed.
+      expect(r.out).not.toContain('::warning')
+      expect(r.calls).not.toMatch(/^dpkg /m)
+    })
+
+    // The price of checking against a signed index: a hit still needs it.
+    test('a hit does not bypass the index: with every mirror hanging the step fails bounded and installs nothing', () => {
+      setup([GTK], { [GTK.name]: GTK.bytes })
       const r = run({ APT_DEB_CACHE_DIR: cacheDir(), STUB_UPDATE_RUNNER: 'hang', STUB_UPDATE_ARCHIVE: 'hang' })
+      expect(r.code).toBe(1)
+      expect(r.seconds).toBeLessThan(15)
+      expect(annotation(r.out, 'error').title).toBe('Install Linux deps — apt mirror stall (infrastructure, not a test or build result)')
+      expect(archived()).toEqual([])
+      expect(r.calls).not.toMatch(/^dpkg /m)
+      expect(r.calls).not.toContain('--no-download')
+    })
+
+    test('the pin co-upgrade is still the backstop with a cache present, and still works with it', () => {
+      setup([GTK], { [GTK.name]: GTK.bytes })
+      const r = run({ APT_DEB_CACHE_DIR: cacheDir(), STUB_DOWNLOAD_RUNNER: 'pinned', STUB_INSTALLED: 'mount util-linux' })
       expect(r.code).toBe(0)
-      expect(r.out).toContain('installed from the .deb cache; no network used')
-      expect(r.calls).toMatch(/^dpkg --force-unsafe-io -i .*libgtk-3-dev_1_amd64\.deb .*patchelf_1_amd64\.deb$/m)
-      expect(r.calls).not.toContain('apt-get')
-      expect(r.seconds).toBeLessThan(5)
+      expect(r.out).toContain('adding mount util-linux to the request')
+      expect(r.calls).toMatch(/install -y --no-download libwebkit2gtk-4\.1-dev libgtk-3-dev mount util-linux/)
+      expect(r.calls).not.toMatch(/^dpkg /m)
     })
 
-    test('a cache dpkg rejects falls through to the network phase instead of failing', () => {
-      seedCache()
-      const r = run({ APT_DEB_CACHE_DIR: cacheDir(), STUB_DPKG: 'fail' })
+    // The two ways the cache used to install, held out by behaviour AND by text,
+    // so a reintroduction fails even on a path the stubs above do not exercise.
+    test('nothing installs from the cache: no dpkg call and no .deb argument to apt-get on a hit', () => {
+      setup([GTK, BSD], { [GTK.name]: GTK.bytes, [BSD.name]: BSD.bytes })
+      const r = run({ APT_DEB_CACHE_DIR: cacheDir() })
       expect(r.code).toBe(0)
-      expect(annotation(r.out, 'warning').title).toBe('Install Linux deps — the .deb cache entry did not install; falling back to the network (a cache miss)')
-      expect(r.calls).toContain('install -y --no-download')
+      expect(r.calls).not.toMatch(/^dpkg /m)
+      for (const l of r.calls.split('\n').filter((c) => c.startsWith('apt-get '))) {
+        expect(l).not.toMatch(/\.deb/)
+        expect(l).not.toMatch(/ \.{0,2}\//)
+      }
     })
 
-    // #3191: dpkg does not roll back. A cache entry that is not the closure
-    // leaves what it could not configure unpacked, and apt refuses to work from
-    // that state — the merge group of run 46278328625 died exactly so.
-    describe('a cache entry that is not the dependency closure (#3191)', () => {
-      const seedState = (lines: string) => writeFileSync(join(dir, 'dpkg-state'), `${lines}\n`)
-      const downloads = (calls: string) => calls.split('\n').filter((l) => l.includes('--download-only')).length
-
-      test('removes only what the cache install left unconfigured, then installs from the network', () => {
-        seedCache()
-        seedState('ii coreutils')
-        const r = run({
-          APT_DEB_CACHE_DIR: cacheDir(),
-          STUB_DPKG: 'fail',
-          STUB_DPKG_AFTER: 'ii coreutils\nii libglib2.0-0t64\niU xdg-desktop-portal\niU xdg-desktop-portal-gtk',
-        }, ['xdg-desktop-portal-gtk'])
-        expect(r.code).toBe(0)
-        expect(r.calls).toContain('dpkg --remove xdg-desktop-portal xdg-desktop-portal-gtk')
-        expect(r.calls).toContain('dpkg --configure --pending')
-        // Nothing is left unconfigured, so apt needs no --fix-broken.
-        expect(r.calls).not.toContain('--fix-broken')
-        expect(r.calls).not.toContain('--purge')
-        expect(r.out).not.toContain('::error')
-        expect(r.calls).toContain('install -y --no-download xdg-desktop-portal-gtk')
-      })
-
-      test('a package the runner already had is never removed; apt --fix-broken, with no packages, repairs it', () => {
-        seedCache()
-        seedState('ii image-pkg')
-        const r = run({
-          APT_DEB_CACHE_DIR: cacheDir(),
-          STUB_DPKG: 'fail',
-          STUB_DPKG_AFTER: 'iU image-pkg\niU xdg-desktop-portal',
-        }, ['xdg-desktop-portal'])
-        expect(r.code).toBe(0)
-        expect(r.calls).toMatch(/^dpkg --remove xdg-desktop-portal$/m)
-        expect(r.calls).not.toMatch(/dpkg --(remove|purge).*image-pkg/)
-        // apt 3.2 refuses --fix-broken next to packages it counts as installed,
-        // so the repair is its own command and names none.
-        expect(r.calls).toMatch(/^apt-get .* install -y --fix-broken$/m)
-      })
-
-      test("an unmet dependency the leftovers cause is a cache miss: purge what the cache added, retry once, succeed", () => {
-        seedCache()
-        seedState('ii coreutils')
-        const r = run({
-          APT_DEB_CACHE_DIR: cacheDir(),
-          STUB_DPKG: 'fail',
-          STUB_DPKG_AFTER: 'ii coreutils\nii libglib2.0-0t64',
-          STUB_DOWNLOAD_RUNNER: 'unmet-until-purge',
-        })
-        expect(r.code).toBe(0)
-        expect(r.calls).toMatch(/^dpkg --purge libglib2\.0-0t64$/m)
-        expect(annotation(r.out, 'warning').found).toBe(true)
-        expect(r.out).toContain('purging what it added and retrying')
-        expect(r.out).not.toContain('::error')
-        expect(downloads(r.calls)).toBe(2)
-        // Recovered on the same source; the archive fallback was not needed.
-        expect(r.calls).not.toContain('SourceParts')
-      })
-
-      test('a dependency error that survives the purge: one retry, apt --fix-broken, then the other index, then fail with the evidence', () => {
-        seedCache()
-        seedState('ii coreutils')
-        const r = run({
-          APT_DEB_CACHE_DIR: cacheDir(),
-          STUB_DPKG: 'fail',
-          STUB_DPKG_AFTER: 'ii coreutils\nii libglib2.0-0t64',
-          STUB_DOWNLOAD_RUNNER: 'unmet-until-never',
-          STUB_DOWNLOAD_ARCHIVE: 'unmet-until-never',
-        })
-        expect(r.code).toBe(1)
-        const err = errorLine(r.out)
-        expect(annotation(r.out, 'error').title).toBe('Install Linux deps — apt could not resolve the package set (cause not established)')
-        // The failed cache install is part of the evidence.
-        expect(err).toContain('a cached .deb install had failed first')
-        // Runner index: first run, post-purge run, post-fix-broken run; archive index: first run, post-fix-broken run.
-        expect(downloads(r.calls)).toBe(5)
-        expect(r.calls).toContain('SourceParts')
-        expect(r.calls).not.toContain('--no-download')
-      })
-
-      test('an unknown package is never purged for or repaired: it is asked of the other index, once each, then fails', () => {
-        seedCache()
-        seedState('ii coreutils')
-        const r = run({
-          APT_DEB_CACHE_DIR: cacheDir(),
-          STUB_DPKG: 'fail',
-          STUB_DPKG_AFTER: 'ii coreutils\nii libglib2.0-0t64',
-          STUB_DOWNLOAD_RUNNER: 'missing',
-          STUB_DOWNLOAD_ARCHIVE: 'missing',
-        })
-        expect(r.code).toBe(1)
-        expect(errorLine(r.out)).toContain('E: Unable to locate package libwebkit2gtk-9.9-dev')
-        expect(r.calls).not.toContain('--purge')
-        expect(r.calls).not.toMatch(/^apt-get .* install -y --fix-broken$/m)
-        expect(downloads(r.calls)).toBe(2)
-      })
-
-      test('with no cache install, an unmet dependency still fails when neither index resolves it', () => {
-        const r = run({ STUB_DOWNLOAD_RUNNER: 'unmet-until-never', STUB_DOWNLOAD_ARCHIVE: 'unmet-until-never' })
-        expect(r.code).toBe(1)
-        expect(annotation(r.out, 'error').title).toBe('Install Linux deps — apt could not resolve the package set (cause not established)')
-        expect(r.calls).not.toContain('dpkg ')
-        expect(r.calls).not.toContain('--purge')
-        expect(r.out).not.toContain('a cached .deb install had failed')
-      })
+    test('the script text never runs dpkg -i / --install or apt-get install ./… (code, not comments)', () => {
+      const code = (f: string) =>
+        readFileSync(join(import.meta.dir, f), 'utf8')
+          .split('\n')
+          .filter((l) => !/^\s*#/.test(l))
+          .join('\n')
+      for (const f of ['apt-install-bounded.sh', 'apt-reuse-cached-debs.sh']) {
+        const src = code(f)
+        expect(src).not.toMatch(/\bdpkg\b[^\n]*\s(-i|--install|--unpack|-R|--recursive)\b/)
+        expect(src).not.toMatch(/\bdpkg\s+-[a-zA-Z]*i/)
+        expect(src).not.toMatch(/apt(-get)?\s[^\n]*install[^\n]*\s\.{0,2}\//)
+      }
     })
 
-    test('an empty cache dir is a plain miss: the network path runs', () => {
+    test('an empty cache dir is a plain miss: the network path runs and the index is never asked for hashes', () => {
       mkdirSync(cacheDir())
       const r = run({ APT_DEB_CACHE_DIR: cacheDir() })
       expect(r.code).toBe(0)
       expect(r.calls).not.toContain('dpkg ')
+      expect(r.calls).not.toContain('--print-uris')
+      expect(r.calls).not.toContain('apt-cache')
       expect(r.calls).toContain('install -y --no-download')
     })
 
@@ -470,6 +524,7 @@ describe('apt-install-bounded.sh', () => {
       expect(r.code).toBe(0)
       expect(r.out).not.toContain('.deb')
       expect(r.calls).not.toContain('dpkg ')
+      expect(r.calls).not.toContain('--print-uris')
     })
   })
 

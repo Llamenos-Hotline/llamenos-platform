@@ -101,8 +101,9 @@ jobs:
         with:
           toolchain: "1.99.1"
 
-      # Cached and bounded, like desktop-rust (#2545, #2736): a dead mirror must
-      # not decide this job, and the runner image does not ship valgrind.
+      # Cached and bounded, like desktop-rust (#2545, #2736, #3313): a stalled
+      # download must not decide this job, a cached .deb is only reused when it
+      # matches the signed package index, and the runner image does not ship valgrind.
       - name: Resolve apt .deb cache key
         id: apt-cache
         env:
