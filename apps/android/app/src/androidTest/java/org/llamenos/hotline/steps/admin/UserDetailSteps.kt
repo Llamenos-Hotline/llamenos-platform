@@ -20,40 +20,20 @@ class UserDetailSteps : BaseSteps() {
     @When("I tap a volunteer card")
     fun iTapAVolunteerCard() {
         composeRule.waitForIdle()
-        var volunteerCards = composeRule.onAllNodes(hasTestTagPrefix("volunteer-card-")).fetchSemanticsNodes()
+        val volunteerCards = composeRule.onAllNodes(hasTestTagPrefix("volunteer-card-")).fetchSemanticsNodes()
         if (volunteerCards.isEmpty()) {
             // No volunteers — create one via the FAB
-            try {
-                onNodeWithTag("add-volunteer-fab").performClick()
-                composeRule.waitForIdle()
-                val uniquePhone = "+15551${System.currentTimeMillis().toString().takeLast(6)}"
-                onNodeWithTag("volunteer-name-input").performTextInput("Test Volunteer")
-                onNodeWithTag("volunteer-phone-input").performTextInput(uniquePhone)
-                onNodeWithTag("confirm-add-volunteer").performClick()
-                composeRule.waitForIdle()
-                // Dismiss device key dialog if it appears
-                try { onNodeWithTag("dismiss-device-key-dialog").performClick(); composeRule.waitForIdle() } catch (_: Throwable) {}
-            } catch (_: Throwable) {
-                // Creation failed — volunteer detail tests will use defensive assertions
-                return
-            }
+            clickTag("add-volunteer-fab")
+            val uniquePhone = "+15551${System.currentTimeMillis().toString().takeLast(6)}"
+            typeIntoTag("volunteer-name-input", "Test Volunteer")
+            typeIntoTag("volunteer-phone-input", uniquePhone)
+            clickTag("confirm-add-volunteer")
+            // The device key display dialog follows every admin-created volunteer.
+            clickTag("dismiss-device-key-dialog")
             // Wait for volunteer cards — longer timeout for API round-trip
-            try {
-                composeRule.waitUntil(10_000) {
-                    composeRule.onAllNodes(hasTestTagPrefix("volunteer-card-")).fetchSemanticsNodes().isNotEmpty()
-                }
-            } catch (_: androidx.compose.ui.test.ComposeTimeoutException) {
-                // List didn't refresh — volunteer may not have persisted
-                return
-            }
-            volunteerCards = composeRule.onAllNodes(hasTestTagPrefix("volunteer-card-")).fetchSemanticsNodes()
+            awaitTagPrefix("volunteer-card-", timeoutMillis = 10_000)
         }
-        if (volunteerCards.isNotEmpty()) {
-            composeRule.onAllNodes(hasTestTagPrefix("volunteer-card-"))
-                .onFirst()
-                .performClick()
-            composeRule.waitForIdle()
-        }
+        clickFirstWithTagPrefix("volunteer-card-")
     }
 
     @Then("I should see the volunteer detail screen")

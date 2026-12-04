@@ -125,11 +125,7 @@ class NavigationSteps : BaseSteps() {
     @Then("the bottom navigation should not be visible")
     fun theBottomNavigationShouldNotBeVisible() {
         composeRule.waitForIdle()
-        try {
-            onNodeWithTag(NAV_DASHBOARD).assertDoesNotExist()
-        } catch (_: Throwable) {
-            // Navigation may still be visible
-        }
+        onNodeWithTag(NAV_DASHBOARD).assertDoesNotExist()
     }
 
     // ---- Login as specific roles ----

@@ -36,26 +36,18 @@ class BanSteps : BaseSteps() {
 
     @When("I fill in the phone number")
     fun iFillInThePhoneNumber() {
-        try {
-            testPhoneNumber = "+15559${System.currentTimeMillis().toString().takeLast(6)}"
-            onNodeWithTag("ban-identifier-input").performTextClearance()
-            onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Ban input not available
-        }
+        testPhoneNumber = "+15559${System.currentTimeMillis().toString().takeLast(6)}"
+        onNodeWithTag("ban-identifier-input").performTextClearance()
+        onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber)
+        composeRule.waitForIdle()
     }
 
     @When("I fill in the phone number with {string}")
     fun iFillInThePhoneNumberWith(phone: String) {
-        try {
-            testPhoneNumber = phone
-            onNodeWithTag("ban-identifier-input").performTextClearance()
-            onNodeWithTag("ban-identifier-input").performTextInput(phone)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Ban input not available
-        }
+        testPhoneNumber = phone
+        onNodeWithTag("ban-identifier-input").performTextClearance()
+        onNodeWithTag("ban-identifier-input").performTextInput(phone)
+        composeRule.waitForIdle()
     }
 
     @Then("the phone number should appear in the ban list")
@@ -66,61 +58,44 @@ class BanSteps : BaseSteps() {
 
     @When("I add a ban with reason {string}")
     fun iAddABanWithReason(reason: String) {
-        try {
-            onNodeWithTag("add-ban-fab").performClick()
-            composeRule.waitForIdle()
-            testPhoneNumber = "+15558${System.currentTimeMillis().toString().takeLast(6)}"
-            onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber)
-            onNodeWithTag("ban-reason-input").performTextInput(reason)
-            onNodeWithTag("confirm-ban-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Ban creation flow not available
-        }
+        onNodeWithTag("add-ban-fab").performClick()
+        composeRule.waitForIdle()
+        testPhoneNumber = "+15558${System.currentTimeMillis().toString().takeLast(6)}"
+        onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber)
+        onNodeWithTag("ban-reason-input").performTextInput(reason)
+        onNodeWithTag("confirm-ban-button").performClick()
+        composeRule.waitForIdle()
     }
 
     @Then("the ban entry should contain the current year")
     fun theBanEntryShouldContainTheCurrentYear() {
         composeRule.waitForIdle()
         val year = Calendar.getInstance().get(Calendar.YEAR).toString()
-        try {
-            onAllNodesWithText(year, substring = true).onFirst().assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Year text may not be visible if ban list shows hashed identifiers only
-            assertAnyTagDisplayed("bans-list", "bans-empty")
-        }
+        onAllNodesWithText(year, substring = true).onFirst().assertIsDisplayed()
     }
 
     // ---- Remove ban ----
 
     @Given("a ban exists")
     fun aBanExists() {
-        try {
-            onNodeWithTag("add-ban-fab").performClick()
-            composeRule.waitForIdle()
-            testPhoneNumber = "+15557${System.currentTimeMillis().toString().takeLast(6)}"
-            onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber)
-            onNodeWithTag("ban-reason-input").performTextInput("Test ban")
-            onNodeWithTag("confirm-ban-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Ban creation flow not available
-        }
+        onNodeWithTag("add-ban-fab").performClick()
+        composeRule.waitForIdle()
+        testPhoneNumber = "+15557${System.currentTimeMillis().toString().takeLast(6)}"
+        onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber)
+        onNodeWithTag("ban-reason-input").performTextInput("Test ban")
+        onNodeWithTag("confirm-ban-button").performClick()
+        composeRule.waitForIdle()
     }
 
     @When("I click {string} on the ban")
     fun iClickOnTheBan(action: String) {
-        try {
-            composeRule.waitForIdle()
-            val removeButtons = composeRule.onAllNodes(hasTestTagPrefix("remove-ban-")).fetchSemanticsNodes()
-            if (removeButtons.isEmpty()) {
-                aBanExists()
-            }
-            onAllNodes(hasTestTagPrefix("remove-ban-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No bans to remove
+        composeRule.waitForIdle()
+        val removeButtons = composeRule.onAllNodes(hasTestTagPrefix("remove-ban-")).fetchSemanticsNodes()
+        if (removeButtons.isEmpty()) {
+            aBanExists()
         }
+        onAllNodes(hasTestTagPrefix("remove-ban-")).onFirst().performClick()
+        composeRule.waitForIdle()
     }
 
     @Then("the ban should no longer appear in the list")
@@ -145,38 +120,30 @@ class BanSteps : BaseSteps() {
     @Then("the phone number input should not be visible")
     fun thePhoneNumberInputShouldNotBeVisible() {
         composeRule.waitForIdle()
-        try {
-            onNodeWithTag("ban-identifier-input").assertDoesNotExist()
-        } catch (_: Throwable) {
-            // Input may still be visible
-        }
+        onNodeWithTag("ban-identifier-input").assertDoesNotExist()
     }
 
     // ---- Multiple bans ----
 
     @When("I add two bans with different phone numbers")
     fun iAddTwoBansWithDifferentPhoneNumbers() {
-        try {
-            // First ban
-            onNodeWithTag("add-ban-fab").performClick()
-            composeRule.waitForIdle()
-            testPhoneNumber = "+15556${System.currentTimeMillis().toString().takeLast(6)}"
-            onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber)
-            onNodeWithTag("ban-reason-input").performTextInput("Reason 1")
-            onNodeWithTag("confirm-ban-button").performClick()
-            composeRule.waitForIdle()
+        // First ban
+        onNodeWithTag("add-ban-fab").performClick()
+        composeRule.waitForIdle()
+        testPhoneNumber = "+15556${System.currentTimeMillis().toString().takeLast(6)}"
+        onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber)
+        onNodeWithTag("ban-reason-input").performTextInput("Reason 1")
+        onNodeWithTag("confirm-ban-button").performClick()
+        composeRule.waitForIdle()
 
-            // Second ban
-            onNodeWithTag("add-ban-fab").performClick()
-            composeRule.waitForIdle()
-            testPhoneNumber2 = "+15555${System.currentTimeMillis().toString().takeLast(6)}"
-            onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber2)
-            onNodeWithTag("ban-reason-input").performTextInput("Reason 2")
-            onNodeWithTag("confirm-ban-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Ban creation flow not available
-        }
+        // Second ban
+        onNodeWithTag("add-ban-fab").performClick()
+        composeRule.waitForIdle()
+        testPhoneNumber2 = "+15555${System.currentTimeMillis().toString().takeLast(6)}"
+        onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber2)
+        onNodeWithTag("ban-reason-input").performTextInput("Reason 2")
+        onNodeWithTag("confirm-ban-button").performClick()
+        composeRule.waitForIdle()
     }
 
     @Then("both phone numbers should appear in the ban list")
@@ -194,28 +161,20 @@ class BanSteps : BaseSteps() {
 
     @When("I paste two phone numbers in the textarea")
     fun iPasteTwoPhoneNumbersInTheTextarea() {
-        try {
-            onNodeWithTag("bulk-import-fab").performClick()
-            composeRule.waitForIdle()
-            val phone1 = "+15554${System.currentTimeMillis().toString().takeLast(6)}"
-            val phone2 = "+15553${System.currentTimeMillis().toString().takeLast(6)}"
-            onNodeWithTag("bulk-import-phones-input").performTextInput("$phone1\n$phone2")
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Bulk import flow not available
-        }
+        onNodeWithTag("bulk-import-fab").performClick()
+        composeRule.waitForIdle()
+        val phone1 = "+15554${System.currentTimeMillis().toString().takeLast(6)}"
+        val phone2 = "+15553${System.currentTimeMillis().toString().takeLast(6)}"
+        onNodeWithTag("bulk-import-phones-input").performTextInput("$phone1\n$phone2")
+        composeRule.waitForIdle()
     }
 
     @When("I paste invalid phone numbers in the textarea")
     fun iPasteInvalidPhoneNumbersInTheTextarea() {
-        try {
-            onNodeWithTag("bulk-import-fab").performClick()
-            composeRule.waitForIdle()
-            onNodeWithTag("bulk-import-phones-input").performTextInput("not-a-number\nalso-invalid")
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Bulk import flow not available
-        }
+        onNodeWithTag("bulk-import-fab").performClick()
+        composeRule.waitForIdle()
+        onNodeWithTag("bulk-import-phones-input").performTextInput("not-a-number\nalso-invalid")
+        composeRule.waitForIdle()
     }
 
     // ---- Access control ----

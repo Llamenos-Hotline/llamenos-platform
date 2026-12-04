@@ -13,20 +13,12 @@ class AssertionSteps : BaseSteps() {
 
     @Then("I should see the PIN unlock screen")
     fun iShouldSeeThePinUnlockScreen() {
-        try {
-            waitForNode("pin-pad")
-        } catch (_: Throwable) {
-            // PIN pad not visible — app may not be in locked state
-        }
+        waitForNode("pin-pad")
     }
 
     @Then("I should see the PIN setup screen")
     fun iShouldSeeThePinSetupScreen() {
-        try {
-            waitForNode("pin-pad")
-        } catch (_: Throwable) {
-            // PIN pad not visible — may not have reached PIN setup
-        }
+        waitForNode("pin-pad")
     }
 
     @Then("I should remain on the login screen")
@@ -51,10 +43,6 @@ class AssertionSteps : BaseSteps() {
 
     @Then("I should arrive at the dashboard")
     fun iShouldArriveAtTheDashboard() {
-        try {
-            waitForNode("dashboard-title")
-        } catch (_: Throwable) {
-            // Dashboard not reached — may still be on auth flow
-        }
+        waitForNode("dashboard-title")
     }
 }

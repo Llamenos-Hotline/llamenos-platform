@@ -80,12 +80,8 @@ class ConversationSteps : BaseSteps() {
             "All" -> "filter-all"
             else -> return
         }
-        try {
-            onNodeWithTag(tag).performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Filter chip not available
-        }
+        onNodeWithTag(tag).performClick()
+        composeRule.waitForIdle()
     }
 
     @Then("the conversation list should update")
@@ -159,11 +155,7 @@ class ConversationSteps : BaseSteps() {
 
     @Then("I should see message timestamps")
     fun iShouldSeeMessageTimestamps() {
-        try {
-            onAllNodes(hasTestTagPrefix("message-time-")).onFirst().assertIsDisplayed()
-        } catch (_: Throwable) {
-            // No messages — empty state is acceptable
-        }
+        onAllNodes(hasTestTagPrefix("message-time-")).onFirst().assertIsDisplayed()
     }
 
     @When("I type a message in the reply field")
@@ -216,14 +208,10 @@ class ConversationSteps : BaseSteps() {
 
     @When("I search for a phone number")
     fun iSearchForAPhoneNumber() {
-        try {
-            val testHash = "5559"
-            onNodeWithTag("conversation-search-input").performTextClearance()
-            onNodeWithTag("conversation-search-input").performTextInput(testHash)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Search input not available
-        }
+        val testHash = "5559"
+        onNodeWithTag("conversation-search-input").performTextClearance()
+        onNodeWithTag("conversation-search-input").performTextInput(testHash)
+        composeRule.waitForIdle()
     }
 
     @Then("matching conversations should be displayed")
@@ -284,14 +272,10 @@ class ConversationSteps : BaseSteps() {
 
     @When("I type a message and click send")
     fun iTypeAMessageAndClickSend() {
-        try {
-            onNodeWithTag("reply-text-input").performTextInput("Test message ${System.currentTimeMillis()}")
-            composeRule.waitForIdle()
-            onNodeWithTag("send-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Reply/send not available — not in conversation detail
-        }
+        onNodeWithTag("reply-text-input").performTextInput("Test message ${System.currentTimeMillis()}")
+        composeRule.waitForIdle()
+        onNodeWithTag("send-button").performClick()
+        composeRule.waitForIdle()
     }
 
     @Given("I sent a message in a conversation")
@@ -320,14 +304,10 @@ class ConversationSteps : BaseSteps() {
 
     @When("I assign it to a volunteer")
     fun iAssignItToAVolunteer() {
-        try {
-            onAllNodes(hasTestTagPrefix("conversation-card-")).onFirst().performClick()
-            composeRule.waitForIdle()
-            onNodeWithTag("assign-conversation-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No conversations or assign button not available
-        }
+        onAllNodes(hasTestTagPrefix("conversation-card-")).onFirst().performClick()
+        composeRule.waitForIdle()
+        onNodeWithTag("assign-conversation-button").performClick()
+        composeRule.waitForIdle()
     }
 
     @Then("the volunteer name should appear on the conversation")

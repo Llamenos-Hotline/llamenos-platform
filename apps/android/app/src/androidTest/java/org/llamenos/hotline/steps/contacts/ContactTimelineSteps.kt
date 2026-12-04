@@ -41,11 +41,7 @@ class ContactTimelineSteps : BaseSteps() {
 
     @And("I tap the back button on timeline")
     fun iTapTheBackButtonOnTimeline() {
-        try {
-            onNodeWithTag("timeline-back").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            clickTag("contacts-back")
-        }
+        // The timeline's own back button; the contacts list's when the timeline is not what is showing.
+        clickFirstOf(listOf("timeline-back", "contacts-back"))
     }
 }

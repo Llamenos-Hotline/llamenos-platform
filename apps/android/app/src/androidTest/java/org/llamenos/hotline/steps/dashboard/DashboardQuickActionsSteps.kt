@@ -16,31 +16,16 @@ class DashboardQuickActionsSteps : BaseSteps() {
 
     @Then("I should see the quick actions grid")
     fun iShouldSeeTheQuickActionsGrid() {
-        try {
-            onNodeWithTag("quick-actions-grid").performScrollTo()
-            onNodeWithTag("quick-actions-grid").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("quick-actions-grid", "dashboard-title")
-        }
+        assertTagDisplayed("quick-actions-grid")
     }
 
     @Then("I should see the reports card on the dashboard")
     fun iShouldSeeTheReportsCardOnDashboard() {
-        try {
-            onNodeWithTag("reports-card").performScrollTo()
-            onNodeWithTag("reports-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("reports-card", "dashboard-title")
-        }
+        assertTagDisplayed("reports-card")
     }
 
     @Then("I should see the help card on the dashboard")
     fun iShouldSeeTheHelpCardOnDashboard() {
-        try {
-            onNodeWithTag("help-card").performScrollTo()
-            onNodeWithTag("help-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("help-card", "dashboard-title")
-        }
+        assertTagDisplayed("help-card")
     }
 }

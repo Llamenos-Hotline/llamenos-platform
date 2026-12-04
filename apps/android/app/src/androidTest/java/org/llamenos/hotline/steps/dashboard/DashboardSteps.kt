@@ -45,13 +45,8 @@ class DashboardSteps : BaseSteps() {
 
     @Then("the identity card should display my npub")
     fun theIdentityCardShouldDisplayMyNpub() {
-        try {
-            onNodeWithTag("identity-card").performScrollTo()
-            onNodeWithTag("identity-card").assertIsDisplayed()
-            onNodeWithTag("dashboard-npub").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("identity-card", "dashboard-title")
-        }
+        assertTagDisplayed("identity-card")
+        assertTagDisplayed("dashboard-npub")
     }
 
     // "the npub should start with {string}" step is defined in CryptoSteps
@@ -118,13 +113,8 @@ class DashboardSteps : BaseSteps() {
 
     @Given("I am on shift")
     fun iAmOnShift() {
-        // Attempt to clock in — try shifts screen button first, then dashboard button
-        try {
-            onNodeWithTag("clock-in-button").performClick()
-        } catch (_: Throwable) {
-            clickTag("dashboard-clock-button")
-        }
-        composeRule.waitForIdle()
+        // Clock in — the shifts screen's button when it is showing, else the dashboard's.
+        clickFirstOf(listOf("clock-in-button", "dashboard-clock-button"))
     }
 
     @Then("the dashboard clock button should say {string}")

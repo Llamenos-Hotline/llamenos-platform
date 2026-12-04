@@ -65,12 +65,8 @@ class ReportListSteps : BaseSteps() {
             "Closed" -> "report-filter-closed"
             else -> return
         }
-        try {
-            onNodeWithTag(tag).performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Filter chip not available
-        }
+        onNodeWithTag(tag).performClick()
+        composeRule.waitForIdle()
     }
 
     @Then("the {string} report status filter should be selected")

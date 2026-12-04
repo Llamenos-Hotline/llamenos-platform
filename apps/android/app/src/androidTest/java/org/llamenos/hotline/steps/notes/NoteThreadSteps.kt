@@ -22,35 +22,15 @@ class NoteThreadSteps : BaseSteps() {
     fun iAmOnTheNoteDetailScreen() {
         // Navigate to a note detail — create one if none exist, then tap first card
         composeRule.waitForIdle()
-        try {
-            composeRule.waitUntil(5000) {
-                composeRule.onAllNodesWithTag("notes-list").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("notes-empty").fetchSemanticsNodes().isNotEmpty()
-            }
-        } catch (_: androidx.compose.ui.test.ComposeTimeoutException) {
-            // Notes screen didn't load
-            return
-        }
+        assertAnyTagDisplayed("notes-list", "notes-empty")
         val noteCards = composeRule.onAllNodes(hasTestTagPrefix("note-card-")).fetchSemanticsNodes()
         if (noteCards.isEmpty()) {
             // Create a note first
-            try {
-                onNodeWithTag("create-note-fab").performClick()
-                composeRule.waitForIdle()
-                onNodeWithTag("note-text-input").performTextInput("E2E test note for thread")
-                onNodeWithTag("note-save-button").performClick()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) {
-                return
-            }
+            clickTag("create-note-fab")
+            typeIntoTag("note-text-input", "E2E test note for thread")
+            clickTag("note-save-button")
             // Wait for notes list to reload
-            try {
-                composeRule.waitUntil(5000) {
-                    composeRule.onAllNodes(hasTestTagPrefix("note-card-")).fetchSemanticsNodes().isNotEmpty()
-                }
-            } catch (_: Throwable) {
-                return
-            }
+            awaitTagPrefix("note-card-")
         }
         clickFirstWithTagPrefix("note-card-")
     }
@@ -107,10 +87,6 @@ class NoteThreadSteps : BaseSteps() {
     fun notesWithRepliesShouldShowAReplyCountBadge() {
         // If any notes have replies, their badge should be visible
         // This is a best-effort check — seeded notes may or may not have replies
-        try {
-            onAllNodes(hasTestTagPrefix("note-reply-badge-")).onFirst().assertIsDisplayed()
-        } catch (_: Throwable) {
-            // No notes with replies — acceptable against seeded data
-        }
+        onAllNodes(hasTestTagPrefix("note-reply-badge-")).onFirst().assertIsDisplayed()
     }
 }

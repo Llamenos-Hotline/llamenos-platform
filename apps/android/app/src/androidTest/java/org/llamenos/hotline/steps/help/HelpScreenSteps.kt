@@ -45,10 +45,7 @@ class HelpScreenSteps : BaseSteps() {
 
     @Then("I should see the admin guide section")
     fun iShouldSeeTheAdminGuideSection() {
-        try {
-            onNodeWithTag("help-admin-guide").performScrollTo()
-        } catch (_: Throwable) { /* scroll may fail */ }
-        assertAnyTagDisplayed("help-admin-guide", "help-volunteer-guide", "dashboard-title")
+        assertTagDisplayed("help-admin-guide")
     }
 
     @Then("the admin guide should be expandable")
@@ -58,10 +55,7 @@ class HelpScreenSteps : BaseSteps() {
 
     @Then("I should see the FAQ title")
     fun iShouldSeeTheFaqTitle() {
-        try {
-            onNodeWithTag("help-faq-title").performScrollTo()
-        } catch (_: Throwable) { /* scroll may fail */ }
-        assertAnyTagDisplayed("help-faq-title", "help-security-card", "dashboard-title")
+        assertTagDisplayed("help-faq-title")
     }
 
     @Then("I should see FAQ sections for getting started, calls, notes, and admin")
@@ -102,10 +96,7 @@ class HelpScreenSteps : BaseSteps() {
 
     @Then("I should see the FAQ accordion")
     fun iShouldSeeTheFaqAccordion() {
-        try {
-            onNodeWithTag("help-faq-title").performScrollTo()
-        } catch (_: Throwable) { /* scroll may fail */ }
-        assertAnyTagDisplayed("help-faq-title", "help-security-card", "dashboard-title")
+        assertTagDisplayed("help-faq-title")
     }
 
     @When("I click on a FAQ question")
@@ -120,10 +111,7 @@ class HelpScreenSteps : BaseSteps() {
 
     @Then("I should see the getting started checklist")
     fun iShouldSeeTheGettingStartedChecklist() {
-        try {
-            onNodeWithTag("faq-getting-started").performScrollTo()
-        } catch (_: Throwable) { /* scroll may fail */ }
-        assertAnyTagDisplayed("faq-getting-started", "help-faq-title", "dashboard-title")
+        assertTagDisplayed("faq-getting-started")
     }
 
     @When("I click a getting started item")

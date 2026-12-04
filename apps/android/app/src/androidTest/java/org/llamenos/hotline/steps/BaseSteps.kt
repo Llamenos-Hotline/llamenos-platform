@@ -241,6 +241,28 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
         return node
     }
 
+    /**
+     * Wait for the first of [tags] (in the order given) to appear and return it, or fail the step
+     * naming all of them. For screens that carry one of several equivalent tags.
+     */
+    protected fun awaitAnyTag(vararg tags: String, timeoutMillis: Long = 5_000): String {
+        require(tags.isNotEmpty()) { "awaitAnyTag needs at least one tag" }
+        try {
+            composeRule.waitUntil(timeoutMillis) { tags.any { tagExists(it) } }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError(
+                "None of ${tags.joinToString { "'$it'" }} appeared within ${timeoutMillis}ms. On screen: ${tagsOnScreen()}",
+                e,
+            )
+        }
+        return tags.first { tagExists(it) }
+    }
+
+    /** Assert that the node tagged [tag], scrolled into view, is displayed. Fails naming [tag]. */
+    protected fun assertTagDisplayed(tag: String, timeoutMillis: Long = 5_000) {
+        scrollIntoView(tag, timeoutMillis).assertIsDisplayed()
+    }
+
     /** Scroll the node tagged [tag] into view, click it and wait for the UI to settle. Fails naming [tag]. */
     protected fun clickTag(tag: String, timeoutMillis: Long = 5_000) {
         scrollIntoView(tag, timeoutMillis).performClick()
@@ -297,6 +319,34 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
         true
     } catch (_: ComposeTimeoutException) {
         false
+    }
+
+    /** Wait for a node whose tag starts with [prefix]; fails the step naming the prefix if none appears. */
+    protected fun awaitTagPrefix(prefix: String, timeoutMillis: Long = 5_000) {
+        try {
+            composeRule.waitUntil(timeoutMillis) {
+                composeRule.onAllNodes(hasTestTagPrefix(prefix)).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError(
+                "No node tagged '$prefix…' appeared within ${timeoutMillis}ms. On screen: ${tagsOnScreen()}",
+                e,
+            )
+        }
+    }
+
+    /**
+     * Assert that [block] fails with a [T]. Any other failure propagates; no failure at all fails
+     * the step saying [what] was not refused.
+     */
+    protected inline fun <reified T : Throwable> assertRefused(what: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Throwable) {
+            if (e is T) return
+            throw e
+        }
+        throw AssertionError("$what was not refused with ${T::class.java.simpleName}")
     }
 
     /** True if a node tagged [tag] is in the semantics tree right now (displayed or not). Never waits. */

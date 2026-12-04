@@ -75,11 +75,7 @@ class UserSteps : BaseSteps() {
     @Then("I should see the volunteer device key")
     fun iShouldSeeTheVolunteerNsec() {
         // After successful volunteer creation, the device key display dialog should appear
-        try {
-            onNodeWithTag("device-key-display-dialog").assertIsDisplayed()
-            onNodeWithTag("created-volunteer-device-key").assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Device key dialog may have been dismissed already
-        }
+        onNodeWithTag("device-key-display-dialog").assertIsDisplayed()
+        onNodeWithTag("created-volunteer-device-key").assertIsDisplayed()
     }
 }

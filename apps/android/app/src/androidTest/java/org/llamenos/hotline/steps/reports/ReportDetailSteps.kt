@@ -22,26 +22,15 @@ class ReportDetailSteps : BaseSteps() {
     @When("I tap the first report card")
     fun iTapTheFirstReportCard() {
         // Ensure we're on the reports screen — navigate via dashboard card
-        try {
-            navigateViaDashboardCard("reports-card")
-        } catch (_: Throwable) {
-            // May already be on reports screen
-        }
+        navigateViaDashboardCard("reports-card")
         composeRule.waitForIdle()
         val reportCards = composeRule.onAllNodes(hasTestTagPrefix("report-card-")).fetchSemanticsNodes()
         if (reportCards.isEmpty()) {
             // No reports — create one via the FAB
-            try {
-                onNodeWithTag("report-create-fab").performClick()
-                composeRule.waitForIdle()
-                onNodeWithTag("report-title-input").performTextInput("E2E Test Report")
-                onNodeWithTag("report-body-input").performTextInput("Test report body for E2E")
-                onNodeWithTag("report-submit-button").performClick()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) {
-                // FAB or form may not be available — subsequent assertions handle missing state
-                return
-            }
+            clickTag("report-create-fab")
+            typeIntoTag("report-title-input", "E2E Test Report")
+            typeIntoTag("report-body-input", "Test report body for E2E")
+            clickTag("report-submit-button")
         }
         // Try to click first report card — may not exist if creation didn't persist
         clickFirstWithTagPrefix("report-card-")
@@ -56,15 +45,12 @@ class ReportDetailSteps : BaseSteps() {
 
     @When("I tap the back button on report detail")
     fun iTapTheBackButtonOnReportDetail() {
-        try {
-            onNodeWithTag("report-detail-back").performClick()
+        // The report screen's own back button; the system back when it is not what is showing.
+        if (tagExists("report-detail-back")) {
+            clickTag("report-detail-back")
+        } else {
+            androidx.test.espresso.Espresso.pressBack()
             composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Not on report detail — press system back
-            try {
-                androidx.test.espresso.Espresso.pressBack()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) { /* no-op */ }
         }
     }
 

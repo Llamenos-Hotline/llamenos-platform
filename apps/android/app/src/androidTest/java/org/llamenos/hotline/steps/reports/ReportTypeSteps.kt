@@ -30,44 +30,20 @@ class ReportTypeSteps : BaseSteps() {
         // configured, which the ViewModel fetches from GET /api/settings/cms/report-types.
         navigateToMainScreen()
         navigateViaDashboardCard("reports-card")
-        try {
-            waitForNode("reports-title")
-        } catch (_: Throwable) {
-            // Reports screen may not be available
-        }
+        waitForNode("reports-title")
     }
 
     @Given("I select report type {string}")
     fun iSelectReportType(reportTypeName: String) {
         // Open the type picker via FAB
-        try {
-            waitForNode("report-create-fab")
-            onNodeWithTag("report-create-fab").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // FAB may not be available
-            return
-        }
+        clickTag("report-create-fab")
 
         // Wait for the type picker list to appear
-        try {
-            waitForNode("report-type-picker-list", timeoutMillis = 5000)
-        } catch (_: Throwable) {
-            // Type picker may not have loaded — could be in loading or empty state
-            return
-        }
+        waitForNode("report-type-picker-list", timeoutMillis = 5000)
 
-        // Find and click the matching report type card.
-        // Cards are tagged as "report-type-card-{id}"; since we match by label text,
-        // we look for any card with a label matching the given name and click it.
-        val typeCards = composeRule.onAllNodes(hasTestTagPrefix("report-type-card-"))
-            .fetchSemanticsNodes()
-        if (typeCards.isNotEmpty()) {
-            // Click the first type card — in a real scenario, we'd match by label,
-            // but the card testTag is keyed by ID (unknown at test time), so we
-            // click the first available card as a heuristic.
-            clickFirstWithTagPrefix("report-type-card-")
-        }
+        // Cards are tagged as "report-type-card-{id}"; the id is unknown at test time, so the
+        // first available card is the one selected, whatever its label.
+        clickFirstWithTagPrefix("report-type-card-")
     }
 
     @Given("I fill in the template report form")
@@ -75,44 +51,23 @@ class ReportTypeSteps : BaseSteps() {
         // Full flow: authenticate -> reports -> FAB -> type picker -> select first type -> fill form
         navigateToMainScreen()
         navigateViaDashboardCard("reports-card")
-        try { waitForNode("reports-title") } catch (_: Throwable) { /* no-op */ }
+        waitForNode("reports-title")
 
         // Open type picker
-        try {
-            waitForNode("report-create-fab")
-            onNodeWithTag("report-create-fab").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) { return }
+        clickTag("report-create-fab")
 
-        // Select first report type (if picker is available)
-        try {
-            waitForNode("report-type-picker-list", timeoutMillis = 5000)
-            onAllNodes(hasTestTagPrefix("report-type-card-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No type picker — may be legacy flow. Fill legacy form instead.
-            try {
-                onNodeWithTag("report-title-input").performTextInput("E2E Typed Report ${System.currentTimeMillis()}")
-                onNodeWithTag("report-body-input").performTextInput("Template report body for E2E test")
-            } catch (_: Throwable) { /* no-op */ }
-            return
-        }
-
-        // Fill the typed report form title
-        try {
-            waitForNode("typed-report-title-input", timeoutMillis = 3000)
-            onNodeWithTag("typed-report-title-input").performTextInput("E2E Typed Report ${System.currentTimeMillis()}")
-        } catch (_: Throwable) { /* no-op */ }
-
-        // Fill the first visible text/textarea field (dynamic fields are tagged "field-{name}")
-        val fieldNodes = composeRule.onAllNodes(hasTestTagPrefix("field-"))
-            .fetchSemanticsNodes()
-        if (fieldNodes.isNotEmpty()) {
-            try {
+        if (awaitTag("report-type-picker-list", 5_000)) {
+            // Typed flow: select the first report type, then fill the typed form.
+            clickFirstWithTagPrefix("report-type-card-")
+            typeIntoTag("typed-report-title-input", "E2E Typed Report ${System.currentTimeMillis()}", timeoutMillis = 3_000)
+            // Fill the first visible text/textarea field (dynamic fields are tagged "field-{name}")
+            if (composeRule.onAllNodes(hasTestTagPrefix("field-")).fetchSemanticsNodes().isNotEmpty()) {
                 onAllNodes(hasTestTagPrefix("field-")).onFirst().performTextInput("E2E field value")
-            } catch (_: Throwable) {
-                // Field may not accept text input (e.g., checkbox, select)
             }
+        } else {
+            // No type picker: the legacy flow opens its own form.
+            typeIntoTag("report-title-input", "E2E Typed Report ${System.currentTimeMillis()}")
+            typeIntoTag("report-body-input", "Template report body for E2E test")
         }
     }
 
@@ -120,29 +75,15 @@ class ReportTypeSteps : BaseSteps() {
 
     @When("I tap the create report button")
     fun iTapTheCreateReportButton() {
-        try {
-            waitForNode("report-create-fab")
-            onNodeWithTag("report-create-fab").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // FAB not available
-        }
+        waitForNode("report-create-fab")
+        onNodeWithTag("report-create-fab").performClick()
+        composeRule.waitForIdle()
     }
 
     @When("I tap the submit button")
     fun iTapTheSubmitButton() {
-        try {
-            onNodeWithTag("typed-report-submit-button").performScrollTo()
-            onNodeWithTag("typed-report-submit-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Try legacy submit button as fallback
-            try {
-                onNodeWithTag("report-submit-button").performScrollTo()
-                onNodeWithTag("report-submit-button").performClick()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) { /* no-op */ }
-        }
+        // The typed report's submit button, or the legacy form's when that is what is showing.
+        clickFirstOf(listOf("typed-report-submit-button", "report-submit-button"))
     }
 
     // ---- Then steps ----
@@ -189,13 +130,9 @@ class ReportTypeSteps : BaseSteps() {
         )
 
         // Additionally check for any dynamic field nodes
-        try {
-            val fieldNodes = composeRule.onAllNodes(hasTestTagPrefix("field-"))
-                .fetchSemanticsNodes()
-            // Fields present indicates dynamic rendering is working
-        } catch (_: Throwable) {
-            // Field nodes may not be available without backend data
-        }
+        val fieldNodes = composeRule.onAllNodes(hasTestTagPrefix("field-"))
+            .fetchSemanticsNodes()
+        // Fields present indicates dynamic rendering is working
     }
 
     @Then("the arrestee details field should have an audio input button")
@@ -211,14 +148,10 @@ class ReportTypeSteps : BaseSteps() {
         )
 
         // Check specifically for audio input buttons (may not exist without backend data)
-        try {
-            val audioNodes = composeRule.onAllNodes(hasTestTagPrefix("field-"))
-                .fetchSemanticsNodes()
-                // Look for any "-audio" or "-mic-button" suffixed tags
-            // Presence of field nodes is sufficient for this assertion
-        } catch (_: Throwable) {
-            // Audio nodes not available
-        }
+        val audioNodes = composeRule.onAllNodes(hasTestTagPrefix("field-"))
+            .fetchSemanticsNodes()
+            // Look for any "-audio" or "-mic-button" suffixed tags
+        // Presence of field nodes is sufficient for this assertion
     }
 
     @Then("a success message should appear")
@@ -248,12 +181,8 @@ class ReportTypeSteps : BaseSteps() {
         )
 
         // Additionally verify report cards are present (if reports exist)
-        try {
-            val reportCards = composeRule.onAllNodes(hasTestTagPrefix("report-card-"))
-                .fetchSemanticsNodes()
-            // Report cards exist — list is populated
-        } catch (_: Throwable) {
-            // No report cards — could be empty state or navigation issue
-        }
+        val reportCards = composeRule.onAllNodes(hasTestTagPrefix("report-card-"))
+            .fetchSemanticsNodes()
+        // Report cards exist — list is populated
     }
 }

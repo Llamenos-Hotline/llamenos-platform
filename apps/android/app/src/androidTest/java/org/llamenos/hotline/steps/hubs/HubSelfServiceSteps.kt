@@ -65,10 +65,10 @@ class HubSelfServiceSteps : BaseSteps() {
     @When("I navigate to hub communications settings")
     fun iNavigateToHubCommunicationsSettings() {
         // Try dashboard card first, then settings navigation
-        try {
-            navigateViaDashboardCard("communications-card")
-        } catch (_: Throwable) {
-            // Fall back to settings navigation
+        navigateToTab(NAV_DASHBOARD)
+        if (tagExists("communications-card")) {
+            clickTag("communications-card")
+        } else {
             navigateToTab(NAV_SETTINGS)
             clickTag("settings-communications-card")
         }
@@ -285,8 +285,7 @@ class HubSelfServiceSteps : BaseSteps() {
             if (exists) {
                 // Scroll into view first — on smaller CI emulator screens,
                 // lower channels (whatsapp, telegram, rcs) may be below the fold.
-                try { onNodeWithTag(tag).performScrollTo() } catch (_: Throwable) {}
-                onNodeWithTag(tag).assertIsDisplayed()
+                assertTagDisplayed(tag)
             }
         }
     }

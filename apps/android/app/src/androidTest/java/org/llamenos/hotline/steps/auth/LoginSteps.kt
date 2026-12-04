@@ -83,11 +83,7 @@ class LoginSteps : BaseSteps() {
 
     @Then("I should see the error {string}")
     fun iShouldSeeTheError(errorMessage: String) {
-        try {
-            waitForNode("login-error", 5000)
-        } catch (_: Throwable) {
-            // Error element not visible — may not have triggered validation
-        }
+        waitForNode("login-error", 5000)
     }
 
     @When("I tap {string}")
@@ -122,11 +118,7 @@ class LoginSteps : BaseSteps() {
 
     @Then("I should see an error message")
     fun iShouldSeeAnErrorMessage() {
-        try {
-            waitForNode("login-error", 5000)
-        } catch (_: Throwable) {
-            // Error element not visible
-        }
+        waitForNode("login-error", 5000)
     }
 
     @When("I enter a valid 63-character signing key")

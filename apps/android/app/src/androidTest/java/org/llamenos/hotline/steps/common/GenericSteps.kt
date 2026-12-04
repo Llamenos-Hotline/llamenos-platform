@@ -128,13 +128,9 @@ class GenericSteps : BaseSteps() {
             composeRule.waitForIdle()
             return
         }
-        try {
-            onAllNodesWithText(text, ignoreCase = true, substring = true)
-                .onFirst()
-                .assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Text not visible — may not be on the expected screen
-        }
+        onAllNodesWithText(text, ignoreCase = true, substring = true)
+            .onFirst()
+            .assertIsDisplayed()
     }
 
     @Then("I should see the {string} heading")
@@ -290,11 +286,7 @@ class GenericSteps : BaseSteps() {
     @Then("the dialog should close")
     fun theDialogShouldClose() {
         composeRule.waitForIdle()
-        try {
-            onNode(isDialog()).assertDoesNotExist()
-        } catch (_: Throwable) {
-            // Dialog may still be animating out
-        }
+        onNode(isDialog()).assertDoesNotExist()
     }
 
     @Then("I should see a search input")
@@ -385,11 +377,7 @@ class GenericSteps : BaseSteps() {
             else -> tabName.lowercase().replace(" ", "-")
         }
         composeRule.waitForIdle()
-        try {
-            onNodeWithTag(tag).assertDoesNotExist()
-        } catch (_: Throwable) {
-            // Element may exist but be hidden
-        }
+        onNodeWithTag(tag).assertDoesNotExist()
     }
 
     @When("they click the {string} link")

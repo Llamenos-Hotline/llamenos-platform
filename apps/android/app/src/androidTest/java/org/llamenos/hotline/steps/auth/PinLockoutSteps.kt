@@ -52,35 +52,27 @@ class PinLockoutSteps : BaseSteps() {
      * Ensure a stored identity exists for PIN unlock testing.
      */
     private fun ensureStoredIdentity() {
-        try {
-            if (!keystoreService.contains(KeystoreService.KEY_ENCRYPTED_KEYS)) {
-                runBlocking {
-                    val deviceId = java.util.UUID.randomUUID().toString()
-                    val encrypted = cryptoService.generateDeviceKeys(deviceId, "12345678")
-                    val stored = Json.encodeToString(
-                        StoredKeyData.of(encrypted)
-                    )
-                    keystoreService.store(KeystoreService.KEY_ENCRYPTED_KEYS, stored)
-                    keystoreService.store(KeystoreService.KEY_SIGNING_PUBKEY, cryptoService.signingPubkeyHex!!)
-                    keystoreService.store(KeystoreService.KEY_ENCRYPTION_PUBKEY, cryptoService.encryptionPubkeyHex!!)
-                    keystoreService.store(KeystoreService.KEY_DEVICE_ID, encrypted.state.deviceId)
-                }
-                cryptoService.lock()
+        if (!keystoreService.contains(KeystoreService.KEY_ENCRYPTED_KEYS)) {
+            runBlocking {
+                val deviceId = java.util.UUID.randomUUID().toString()
+                val encrypted = cryptoService.generateDeviceKeys(deviceId, "12345678")
+                val stored = Json.encodeToString(
+                    StoredKeyData.of(encrypted)
+                )
+                keystoreService.store(KeystoreService.KEY_ENCRYPTED_KEYS, stored)
+                keystoreService.store(KeystoreService.KEY_SIGNING_PUBKEY, cryptoService.signingPubkeyHex!!)
+                keystoreService.store(KeystoreService.KEY_ENCRYPTION_PUBKEY, cryptoService.encryptionPubkeyHex!!)
+                keystoreService.store(KeystoreService.KEY_DEVICE_ID, encrypted.state.deviceId)
             }
-        } catch (_: Throwable) {
-            // Key storage setup failed — test will degrade gracefully
+            cryptoService.lock()
         }
     }
 
     private fun launchToUnlockScreen() {
-        try {
-            activityScenarioHolder.launch()
-            composeRule.waitUntil(10_000) {
-                composeRule.onAllNodesWithTag("pin-pad").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("create-identity").fetchSemanticsNodes().isNotEmpty()
-            }
-        } catch (_: Throwable) {
-            // App launch failed
+        activityScenarioHolder.launch()
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag("pin-pad").fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodesWithTag("create-identity").fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -88,13 +80,9 @@ class PinLockoutSteps : BaseSteps() {
 
     @Given("I have {int} failed PIN attempts")
     fun iHaveNFailedPinAttempts(count: Int) {
-        try {
-            ensureStoredIdentity()
-            seedFailedAttempts(count)
-            launchToUnlockScreen()
-        } catch (_: Throwable) {
-            // Setup failed — test will degrade gracefully
-        }
+        ensureStoredIdentity()
+        seedFailedAttempts(count)
+        launchToUnlockScreen()
     }
 
     @Given("I see the lockout message")
@@ -106,19 +94,15 @@ class PinLockoutSteps : BaseSteps() {
 
     @Given("the lockout has expired")
     fun theLockoutHasExpired() {
-        try {
-            // Simulate lockout expiry by resetting the failed attempt state.
-            // In production, the lockout timer would expire naturally.
-            keystoreService.resetFailedAttempts()
-            Thread.sleep(500)
-            composeRule.waitForIdle()
+        // Simulate lockout expiry by resetting the failed attempt state.
+        // In production, the lockout timer would expire naturally.
+        keystoreService.resetFailedAttempts()
+        Thread.sleep(500)
+        composeRule.waitForIdle()
 
-            // Relaunch the app to pick up the cleared lockout
-            activityScenarioHolder.close()
-            launchToUnlockScreen()
-        } catch (_: Throwable) {
-            // Lockout expiry simulation failed
-        }
+        // Relaunch the app to pick up the cleared lockout
+        activityScenarioHolder.close()
+        launchToUnlockScreen()
     }
 
     // ---- Then steps ----
@@ -146,44 +130,36 @@ class PinLockoutSteps : BaseSteps() {
 
     @Then("the lockout duration should be approximately {int} seconds")
     fun theLockoutDurationShouldBeApproximatelyNSeconds(seconds: Int) {
-        try {
-            val state = keystoreService.checkLockoutState()
+        val state = keystoreService.checkLockoutState()
+        assertTrue(
+            "Should be in locked out state",
+            state is PinLockoutState.LockedOut,
+        )
+        if (state is PinLockoutState.LockedOut) {
+            val remainingMs = state.until - System.currentTimeMillis()
+            // Allow 5 second tolerance for test execution timing
             assertTrue(
-                "Should be in locked out state",
-                state is PinLockoutState.LockedOut,
+                "Lockout should be approximately ${seconds}s (remaining: ${remainingMs}ms)",
+                remainingMs > 0 && remainingMs <= (seconds + 5) * 1000L,
             )
-            if (state is PinLockoutState.LockedOut) {
-                val remainingMs = state.until - System.currentTimeMillis()
-                // Allow 5 second tolerance for test execution timing
-                assertTrue(
-                    "Lockout should be approximately ${seconds}s (remaining: ${remainingMs}ms)",
-                    remainingMs > 0 && remainingMs <= (seconds + 5) * 1000L,
-                )
-            }
-        } catch (_: Throwable) {
-            // Lockout state verification degraded
         }
     }
 
     @Then("the lockout duration should be approximately {int} minutes")
     fun theLockoutDurationShouldBeApproximatelyNMinutes(minutes: Int) {
-        try {
-            val state = keystoreService.checkLockoutState()
+        val state = keystoreService.checkLockoutState()
+        assertTrue(
+            "Should be in locked out state",
+            state is PinLockoutState.LockedOut,
+        )
+        if (state is PinLockoutState.LockedOut) {
+            val remainingMs = state.until - System.currentTimeMillis()
+            val expectedMs = minutes * 60 * 1000L
+            // Allow 10 second tolerance for test execution timing
             assertTrue(
-                "Should be in locked out state",
-                state is PinLockoutState.LockedOut,
+                "Lockout should be approximately ${minutes}min (remaining: ${remainingMs}ms)",
+                remainingMs > 0 && remainingMs <= expectedMs + 10_000L,
             )
-            if (state is PinLockoutState.LockedOut) {
-                val remainingMs = state.until - System.currentTimeMillis()
-                val expectedMs = minutes * 60 * 1000L
-                // Allow 10 second tolerance for test execution timing
-                assertTrue(
-                    "Lockout should be approximately ${minutes}min (remaining: ${remainingMs}ms)",
-                    remainingMs > 0 && remainingMs <= expectedMs + 10_000L,
-                )
-            }
-        } catch (_: Throwable) {
-            // Lockout state verification degraded
         }
     }
 
@@ -218,22 +194,14 @@ class PinLockoutSteps : BaseSteps() {
 
     @Then("the failed attempt counter should be reset")
     fun theFailedAttemptCounterShouldBeReset() {
-        try {
-            val count = keystoreService.getFailedAttemptCount()
-            assertEquals("Failed attempt counter should be reset to 0", 0, count)
-        } catch (_: Throwable) {
-            // Counter check degraded
-        }
+        val count = keystoreService.getFailedAttemptCount()
+        assertEquals("Failed attempt counter should be reset to 0", 0, count)
     }
 
     @Then("I should not be able to enter a PIN until lockout expires")
     fun iShouldNotBeAbleToEnterAPinUntilLockoutExpires() {
         // When locked out, entering a PIN should trigger the lockout error.
-        try {
-            enterPin("999999")
-        } catch (_: Throwable) {
-            // PIN pad may not accept input during lockout
-        }
+        enterPin("999999")
         assertAnyTagDisplayed("pin-error", "pin-pad", "create-identity", "dashboard-title")
     }
 }

@@ -94,46 +94,24 @@ class ProfileSettingsSteps : BaseSteps() {
             "advanced", "advanced settings" -> "settings-advanced-section"
             else -> "settings-profile-section"
         }
-        try {
-            onNodeWithTag(tag).performScrollTo()
-            onNodeWithTag(tag).assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed(tag, "settings-profile-section", "dashboard-title")
-        }
+        assertTagDisplayed(tag)
     }
 
     @Then("they should see a name input")
     fun theyShouldSeeANameInput() {
-        try {
-            ensureProfileExpanded()
-            onNodeWithTag("settings-display-name-input").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-display-name-input", "settings-profile-section", "dashboard-title")
-        }
+        ensureProfileExpanded()
+        assertTagDisplayed("settings-display-name-input")
     }
 
     @Then("they should see a phone input")
     fun theyShouldSeeAPhoneInput() {
-        try {
-            ensureProfileExpanded()
-            onNodeWithTag("settings-phone-input").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-phone-input", "settings-profile-section", "dashboard-title")
-        }
+        ensureProfileExpanded()
+        assertTagDisplayed("settings-phone-input")
     }
 
     @Then("they should see their public key")
     fun theyShouldSeeTheirPublicKey() {
-        for (tag in listOf("settings-npub", "settings-identity-card")) {
-            try {
-                onNodeWithTag(tag).performScrollTo()
-                onNodeWithTag(tag).assertIsDisplayed()
-                return
-            } catch (_: Throwable) {
-                continue
-            }
-        }
-        assertAnyTagDisplayed("settings-npub", "settings-identity-card", "dashboard-title")
+        assertTagDisplayed(awaitAnyTag("settings-npub", "settings-identity-card"))
     }
 
     @Then("they should not see a {string} link")
@@ -157,12 +135,8 @@ class ProfileSettingsSteps : BaseSteps() {
 
     @When("they click {string}")
     fun theyClick(text: String) {
-        try {
-            onAllNodesWithText(text, ignoreCase = true).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Element not found
-        }
+        onAllNodesWithText(text, ignoreCase = true).onFirst().performClick()
+        composeRule.waitForIdle()
     }
 
     // ---- Section toggling ----
@@ -213,12 +187,7 @@ class ProfileSettingsSteps : BaseSteps() {
 
     @Then("the transcription section should be expanded")
     fun theTranscriptionSectionShouldBeExpanded() {
-        try {
-            onNodeWithTag("settings-transcription-section").performScrollTo()
-            onNodeWithTag("settings-transcription-section").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-transcription-section", "settings-profile-section", "dashboard-title")
-        }
+        assertTagDisplayed("settings-transcription-section")
     }
 
     @When("I click the {string} header")

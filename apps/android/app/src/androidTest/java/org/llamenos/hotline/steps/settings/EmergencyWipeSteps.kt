@@ -17,11 +17,7 @@ class EmergencyWipeSteps : BaseSteps() {
 
     @Then("I should see the emergency wipe button")
     fun iShouldSeeTheEmergencyWipeButton() {
-        try {
-            onNodeWithTag("settings-panic-wipe-button").performScrollTo()
-        } catch (_: Throwable) {
-            // Panic wipe button not scrollable
-        }
+        onNodeWithTag("settings-panic-wipe-button").performScrollTo()
         assertAnyTagDisplayed("settings-panic-wipe-button", "settings-identity-card", "dashboard-title")
     }
 
@@ -47,11 +43,7 @@ class EmergencyWipeSteps : BaseSteps() {
 
     @Then("all local data should be erased")
     fun allLocalDataShouldBeErased() {
-        try {
-            waitForNode("create-identity", 10_000)
-        } catch (_: Throwable) {
-            // Login screen may not appear if wipe didn't execute
-        }
+        waitForNode("create-identity", 10_000)
     }
 
     @Then("I should be returned to the login screen")

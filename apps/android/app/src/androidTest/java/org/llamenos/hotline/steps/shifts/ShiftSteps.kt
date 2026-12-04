@@ -145,15 +145,11 @@ class ShiftSteps : BaseSteps() {
                 clickFirstWithTagPrefix("edit-shift-")
             }
             "delete" -> {
-                try {
-                    onAllNodes(hasTestTagPrefix("delete-shift-")).onFirst().performClick()
-                    composeRule.waitForIdle()
-                    // Deleting a shift asks first (#2540); this step is the admin who answers yes.
-                    onNodeWithTag(AdminDeletion.SHIFT.confirmTag).performClick()
-                    composeRule.waitForIdle()
-                } catch (_: Throwable) {
-                    // No shifts with delete button
-                }
+                onAllNodes(hasTestTagPrefix("delete-shift-")).onFirst().performClick()
+                composeRule.waitForIdle()
+                // Deleting a shift asks first (#2540); this step is the admin who answers yes.
+                onNodeWithTag(AdminDeletion.SHIFT.confirmTag).performClick()
+                composeRule.waitForIdle()
             }
             else -> {
                 clickFirstWithTagPrefix("shift-signup-")
@@ -188,11 +184,7 @@ class ShiftSteps : BaseSteps() {
     @Then("the shift form should not be visible")
     fun theShiftFormShouldNotBeVisible() {
         composeRule.waitForIdle()
-        try {
-            onNodeWithTag("shift-name-input").assertDoesNotExist()
-        } catch (_: Throwable) {
-            // Form may still be visible
-        }
+        onNodeWithTag("shift-name-input").assertDoesNotExist()
     }
 
     @Then("the original shift name should still be visible")
@@ -231,11 +223,7 @@ class ShiftSteps : BaseSteps() {
 
     @Then("the edit form should be visible")
     fun theEditFormShouldBeVisible() {
-        try {
-            onNodeWithTag("shift-name-input").assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Edit form may not be showing if no shifts exist
-        }
+        onNodeWithTag("shift-name-input").assertIsDisplayed()
     }
 
     // ---- Shift signup/drop (using existing ShiftsScreen UI) ----

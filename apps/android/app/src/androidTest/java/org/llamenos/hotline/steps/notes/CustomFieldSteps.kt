@@ -178,11 +178,7 @@ class CustomFieldSteps : BaseSteps() {
 
     @Then("I should see a {string} input in the form")
     fun iShouldSeeAnInputInTheForm(inputLabel: String) {
-        try {
-            composeRule.onAllNodesWithText(inputLabel, substring = true).onFirst().assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Custom field input not visible — Epic 230
-        }
+        composeRule.onAllNodesWithText(inputLabel, substring = true).onFirst().assertIsDisplayed()
     }
 
     @When("I create a note with {string} set to {string}")
@@ -192,11 +188,7 @@ class CustomFieldSteps : BaseSteps() {
 
     @Then("I should see {string} as a badge")
     fun iShouldSeeAsABadge(badgeText: String) {
-        try {
-            composeRule.onAllNodesWithText(badgeText, substring = true).onFirst().assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Badge not visible
-        }
+        composeRule.onAllNodesWithText(badgeText, substring = true).onFirst().assertIsDisplayed()
     }
 
     @Given("a note exists with {string} set to {string}")
@@ -211,11 +203,7 @@ class CustomFieldSteps : BaseSteps() {
 
     @Then("the {string} input should have value {string}")
     fun theInputShouldHaveValue(inputLabel: String, expectedValue: String) {
-        try {
-            composeRule.onAllNodesWithText(expectedValue, substring = true).onFirst().assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Value not visible
-        }
+        composeRule.onAllNodesWithText(expectedValue, substring = true).onFirst().assertIsDisplayed()
     }
 
     @When("I change {string} to {string}")

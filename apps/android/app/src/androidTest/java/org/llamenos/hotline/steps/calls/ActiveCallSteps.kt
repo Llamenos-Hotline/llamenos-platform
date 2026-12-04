@@ -78,8 +78,6 @@ class ActiveCallSteps : BaseSteps() {
             waitForNode("active-call-card", timeoutMillis = 15_000)
         }
     }
-        }
-    }
 
     // ---- Then ----
 

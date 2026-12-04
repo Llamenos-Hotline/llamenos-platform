@@ -66,12 +66,8 @@ class CallHistorySteps : BaseSteps() {
             "Unanswered" -> "call-filter-unanswered"
             else -> return
         }
-        try {
-            onNodeWithTag(tag).performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Filter chip not available
-        }
+        onNodeWithTag(tag).performClick()
+        composeRule.waitForIdle()
     }
 
     @Then("the {string} call filter should be selected")

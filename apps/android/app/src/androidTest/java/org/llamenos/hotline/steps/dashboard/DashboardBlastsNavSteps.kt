@@ -19,12 +19,7 @@ class DashboardBlastsNavSteps : BaseSteps() {
 
     @Then("I should see the blasts card on the dashboard")
     fun iShouldSeeTheBlastsCardOnTheDashboard() {
-        try {
-            onNodeWithTag("blasts-card").performScrollTo()
-            onNodeWithTag("blasts-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("blasts-card", "dashboard-title")
-        }
+        assertTagDisplayed("blasts-card")
     }
 
     @When("I tap the view blasts button")
