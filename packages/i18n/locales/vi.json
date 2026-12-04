@@ -1422,6 +1422,11 @@
     "required": "Required",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — sẽ bị xóa khỏi bộ nhớ tạm sau {{seconds}} giây.",
+    "copiedUnprotected": "{{what}} — sẽ bị xóa sau {{seconds}} giây. Hệ thống này không thể giữ nội dung này khỏi lịch sử bộ nhớ tạm hoặc các ứng dụng khác.",
+    "copyFailed": "Không thể sao chép vào bộ nhớ tạm."
+  },
   "commandPalette": {
     "actions": "Hành động",
     "keyboardShortcuts": "Phím tắt",

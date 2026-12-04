@@ -1422,6 +1422,11 @@
     "required": "Required",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — سيُمسح من الحافظة خلال {{seconds}} ثانية.",
+    "copiedUnprotected": "{{what}} — سيُمسح خلال {{seconds}} ثانية. لا يستطيع هذا النظام إبقاءه خارج سجل الحافظة أو التطبيقات الأخرى.",
+    "copyFailed": "تعذّر النسخ إلى الحافظة."
+  },
   "commandPalette": {
     "actions": "الإجراءات",
     "keyboardShortcuts": "اختصارات لوحة المفاتيح",

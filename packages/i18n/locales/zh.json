@@ -1422,6 +1422,11 @@
     "required": "Required",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — 将在 {{seconds}} 秒后从剪贴板清除。",
+    "copiedUnprotected": "{{what}} — 将在 {{seconds}} 秒后清除。此系统无法阻止它出现在剪贴板历史记录或其他应用中。",
+    "copyFailed": "无法复制到剪贴板。"
+  },
   "commandPalette": {
     "actions": "操作",
     "keyboardShortcuts": "键盘快捷键",

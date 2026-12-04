@@ -395,7 +395,7 @@ val prepareRobolectricSdks by tasks.registering(Sync::class) {
             zip.getInputStream(zip.getEntry("org/robolectric/plugins/DefaultSdkProvider.class")).readBytes().toString(Charsets.ISO_8859_1)
         }
         robolectricSdkJars.forEach { (level, jar) ->
-            val build = Regex("""-robolectric-(\d+)-""").find(jar)?.groupValues?.get(1)
+            val build = Regex("""-robolectric-([A-Za-z0-9]+)-""").find(jar)?.groupValues?.get(1)
             check(build != null && build in provider) {
                 "libs.versions.toml pins $jar for API $level, but Robolectric ${table.name} no longer lists build $build: " +
                     "update the robolectric-android-all-* versions to the ones this Robolectric release pairs with its API levels (#3101)."

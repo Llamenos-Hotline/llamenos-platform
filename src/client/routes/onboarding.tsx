@@ -15,6 +15,7 @@ import { isValidPin, markUnlocked } from '@/lib/key-manager'
 import { initializeUserIdentity } from '@/lib/user-identity'
 import { useBackupSave } from '@/lib/use-backup-save'
 import { useToast } from '@/lib/toast'
+import { useSensitiveCopy } from '@/lib/use-sensitive-copy'
 import { setLanguage } from '@/lib/i18n'
 import { LANGUAGES } from '@shared/languages'
 import { PinInput } from '@/components/pin-input'
@@ -107,6 +108,7 @@ function OnboardingPage() {
   const { loginAfterKeyLoaded } = useAuth()
   const { hotlineName } = useConfig()
   const { toast } = useToast()
+  const copy = useSensitiveCopy()
   const navigate = useNavigate()
 
   // Opened from an invite link there is a `?code=`; reached from the login
@@ -605,7 +607,7 @@ function OnboardingPage() {
                   <Button
                     variant="outline"
                     size="icon"
-                    onClick={() => { navigator.clipboard.writeText(recoveryKeyStr); toast(t('common.success'), 'success'); setTimeout(() => navigator.clipboard.writeText('').catch(() => {}), 30000) }}
+                    onClick={() => { void copy(recoveryKeyStr) }}
                     aria-label={t('a11y.copyToClipboard')}
                   >
                     <Copy className="h-3.5 w-3.5" />

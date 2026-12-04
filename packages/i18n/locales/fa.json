@@ -3077,6 +3077,11 @@
     "locationPlaceholder": "Search address or use GPS",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — پس از {{seconds}} ثانیه از کلیپ‌بورد پاک می‌شود.",
+    "copiedUnprotected": "{{what}} — پس از {{seconds}} ثانیه پاک می‌شود. این سیستم نمی‌تواند آن را از تاریخچهٔ کلیپ‌بورد یا برنامه‌های دیگر دور نگه دارد.",
+    "copyFailed": "کپی در کلیپ‌بورد انجام نشد."
+  },
   "telephonyCrm": {
     "skipLinking": "رد شدن",
     "activeCases": "Active cases",

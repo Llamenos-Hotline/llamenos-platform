@@ -108,7 +108,7 @@ struct WebhookConfirmationView: View {
                 Spacer()
 
                 Button {
-                    UIPasteboard.general.string = url
+                    SensitivePasteboard.copyAndAnnounce(url)
                 } label: {
                     Image(systemName: "doc.on.doc")
                         .font(.caption)

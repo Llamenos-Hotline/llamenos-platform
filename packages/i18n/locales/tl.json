@@ -1422,6 +1422,11 @@
     "required": "Required",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — buburahin sa clipboard sa loob ng {{seconds}} segundo.",
+    "copiedUnprotected": "{{what}} — buburahin sa loob ng {{seconds}} segundo. Hindi mapipigilan ng sistemang ito na mapunta ito sa kasaysayan ng clipboard o sa ibang app.",
+    "copyFailed": "Hindi makopya sa clipboard."
+  },
   "commandPalette": {
     "actions": "Mga Aksyon",
     "keyboardShortcuts": "Mga Shortcut sa Keyboard",

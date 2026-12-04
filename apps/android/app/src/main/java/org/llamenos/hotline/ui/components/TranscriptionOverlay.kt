@@ -38,10 +38,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.llamenos.hotline.R
@@ -67,8 +69,12 @@ fun TranscriptionOverlay(
     val state by transcriptionService.state.collectAsState()
     val liveTranscript by transcriptionService.liveTranscript.collectAsState()
     var isExpanded by remember { mutableStateOf(true) }
-    var showCopied by remember { mutableStateOf(false) }
-    val clipboardManager = LocalClipboardManager.current
+    // The announcement of the last copy (what, how long it stays, whether it is protected);
+    // non-null while the "copied" indicator shows.
+    var copiedAnnouncement by remember { mutableStateOf<String?>(null) }
+    val showCopied = copiedAnnouncement != null
+    val sensitiveCopy = rememberSensitiveCopy()
+    val copiedWhat = stringResource(R.string.copied_to_clipboard)
     val scrollState = rememberScrollState()
 
     // Auto-scroll to bottom when transcript updates
@@ -76,11 +82,11 @@ fun TranscriptionOverlay(
         scrollState.animateScrollTo(scrollState.maxValue)
     }
 
-    // Reset copied indicator after 2 seconds
-    LaunchedEffect(showCopied) {
-        if (showCopied) {
-            delay(2000)
-            showCopied = false
+    // Reset the copied indicator after 6 seconds, long enough for the announcement to be read
+    LaunchedEffect(copiedAnnouncement) {
+        if (copiedAnnouncement != null) {
+            delay(6000)
+            copiedAnnouncement = null
         }
     }
 
@@ -151,11 +157,14 @@ fun TranscriptionOverlay(
                     if (liveTranscript.isNotEmpty()) {
                         IconButton(
                             onClick = {
-                                clipboardManager.setText(AnnotatedString(liveTranscript))
-                                showCopied = true
+                                copiedAnnouncement = sensitiveCopy.copy(liveTranscript, copiedWhat)
                             },
                             modifier = Modifier
                                 .size(32.dp)
+                                .semantics {
+                                    liveRegion = LiveRegionMode.Polite
+                                    copiedAnnouncement?.let { stateDescription = it }
+                                }
                                 .testTag("transcription-copy"),
                         ) {
                             Icon(

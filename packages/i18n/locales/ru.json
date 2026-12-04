@@ -1422,6 +1422,11 @@
     "required": "Required",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — будет удалено из буфера обмена через {{seconds}} с.",
+    "copiedUnprotected": "{{what}} — будет удалено через {{seconds}} с. Эта система не может скрыть это от истории буфера обмена и других приложений.",
+    "copyFailed": "Не удалось скопировать в буфер обмена."
+  },
   "commandPalette": {
     "actions": "Действия",
     "keyboardShortcuts": "Горячие клавиши",

@@ -278,7 +278,7 @@ struct InviteRowView: View {
 
                 if invite.isActive {
                     Button {
-                        UIPasteboard.general.string = invite.code
+                        SensitivePasteboard.copyAndAnnounce(invite.code)
                         showCopyFeedback()
                     } label: {
                         if showCopied {

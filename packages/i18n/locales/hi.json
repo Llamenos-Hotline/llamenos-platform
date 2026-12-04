@@ -1422,6 +1422,11 @@
     "required": "Required",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — {{seconds}} सेकंड में क्लिपबोर्ड से हटा दिया जाएगा।",
+    "copiedUnprotected": "{{what}} — {{seconds}} सेकंड में हटा दिया जाएगा। यह सिस्टम इसे क्लिपबोर्ड इतिहास या अन्य ऐप्स से दूर नहीं रख सकता।",
+    "copyFailed": "क्लिपबोर्ड पर कॉपी नहीं हो सका।"
+  },
   "commandPalette": {
     "actions": "क्रियाएं",
     "keyboardShortcuts": "कीबोर्ड शॉर्टकट",

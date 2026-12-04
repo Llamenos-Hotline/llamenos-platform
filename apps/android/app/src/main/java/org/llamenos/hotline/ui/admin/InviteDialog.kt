@@ -45,10 +45,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import org.llamenos.hotline.ui.components.rememberSensitiveCopy
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,7 +73,7 @@ fun InvitesTab(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val clipboardManager = LocalClipboardManager.current
+    val sensitiveCopy = rememberSensitiveCopy()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val inviteCodeCopiedMsg = stringResource(R.string.invite_code_copied)
@@ -91,9 +90,9 @@ fun InvitesTab(
                 viewModel.createInvite(name, phone, listOf("role-hub-admin"))
             },
             onCopyCode = { code ->
-                clipboardManager.setText(AnnotatedString(code))
+                val announcement = sensitiveCopy.copy(code, inviteCodeCopiedMsg)
                 scope.launch {
-                    snackbarHostState.showSnackbar(inviteCodeCopiedMsg)
+                    snackbarHostState.showSnackbar(announcement)
                 }
             },
         )
@@ -175,9 +174,9 @@ fun InvitesTab(
                             InviteCard(
                                 invite = invite,
                                 onCopyCode = { code ->
-                                    clipboardManager.setText(AnnotatedString(code))
+                                    val announcement = sensitiveCopy.copy(code, inviteCodeCopiedMsg)
                                     scope.launch {
-                                        snackbarHostState.showSnackbar(inviteCodeCopiedMsg)
+                                        snackbarHostState.showSnackbar(announcement)
                                     }
                                 },
                                 onRevoke = { viewModel.revokeInvite(invite.code) },

@@ -7,6 +7,7 @@ import org.llamenos.hotline.api.NetworkMonitor
 import org.llamenos.hotline.service.OfflineQueue
 import org.llamenos.hotline.service.ShiftHeartbeat
 import org.llamenos.hotline.telephony.LinphoneService
+import org.llamenos.hotline.ui.components.SensitiveClipboard
 import javax.inject.Inject
 
 @HiltAndroidApp
@@ -24,6 +25,8 @@ class LlamenosApp : Application() {
         instance = this
 
         crashReporter.install()
+        // A copied clip outlives the process that copied it; finish expiring it (#3169)
+        SensitiveClipboard.of(this).recoverAfterProcessDeath()
         networkMonitor.start()
         linphoneService.initialize()
 

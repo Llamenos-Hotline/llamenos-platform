@@ -89,6 +89,20 @@ To run the full desktop E2E suite against the real Tauri app:
 bun run test:desktop
 ```
 
+## Clipboard
+
+Every copy button goes through `useSensitiveCopy` (`src/client/lib/use-sensitive-copy.ts`)
+to the Rust `clipboard_copy_sensitive` command (`apps/desktop/src/clipboard.rs`); the webview
+never writes the clipboard itself, and `clipboard-boundary.test.ts` fails on a direct write.
+The clip expires after 60 seconds (cleared only if it still holds our text, and on quit), and
+the toast states that. What the OS is asked to do:
+
+| OS | Marker | Reported to the user |
+|----|--------|----------------------|
+| Windows | `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory = 0`, `CanUploadToCloudClipboard = 0` (via `arboard`) | expires in 60 s |
+| macOS | `NSPasteboardContentsCurrentHostOnly` (no Universal Clipboard) plus `org.nspasteboard.ConcealedType` (NSPasteboard directly) | expires in 60 s |
+| Linux | none portable (the KDE password-manager hint is set, nothing more) | expires in 60 s, and "cannot keep it out of clipboard history or other apps" |
+
 ## Flatpak Build
 
 ```bash

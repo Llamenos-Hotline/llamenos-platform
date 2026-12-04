@@ -4039,6 +4039,11 @@
     "locationPlaceholder": "Search address or use GPS",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — piştî {{seconds}} çirkeyan ji clipboardê tê jêbirin.",
+    "copiedUnprotected": "{{what}} — piştî {{seconds}} çirkeyan tê jêbirin. Ev pergal nikare wê ji dîroka clipboardê an ji sepanên din biparêze.",
+    "copyFailed": "Kopîkirina li clipboardê pêk nehat."
+  },
   "role": {
     "volunteer": "Xwebexş",
     "admin": "Rêvebir"

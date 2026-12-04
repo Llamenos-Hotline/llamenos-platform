@@ -22,7 +22,7 @@ struct CopyableField: View {
             Spacer()
 
             Button {
-                UIPasteboard.general.string = value
+                SensitivePasteboard.copyAndAnnounce(value)
                 Haptics.impact(.light)
                 withAnimation { showCopied = true }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) {

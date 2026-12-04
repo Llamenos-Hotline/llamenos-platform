@@ -68,7 +68,7 @@ struct AccountSettingsView: View {
                             .lineLimit(1)
 
                         Button {
-                            UIPasteboard.general.string = signingPubkey
+                            SensitivePasteboard.copyAndAnnounce(signingPubkey)
                             showCopyFeedback()
                         } label: {
                             Image(systemName: "doc.on.doc")
@@ -103,7 +103,7 @@ struct AccountSettingsView: View {
                             .lineLimit(1)
 
                         Button {
-                            UIPasteboard.general.string = encPubkey
+                            SensitivePasteboard.copyAndAnnounce(encPubkey)
                             showCopyFeedback()
                         } label: {
                             Image(systemName: "doc.on.doc")

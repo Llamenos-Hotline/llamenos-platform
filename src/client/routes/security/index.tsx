@@ -8,6 +8,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Smartphone, Monitor, Pencil, Trash2, Copy, Check } from 'lucide-react'
 import { useDevices, renameDevice, revokeDevice } from '@/lib/queries/devices'
 import { cn } from '@/lib/utils'
+import { useSensitiveCopy } from '@/lib/use-sensitive-copy'
 
 export const Route = createFileRoute('/security/')({
   component: DevicesPage,
@@ -22,6 +23,7 @@ function DevicesPage() {
   const [revokeLoading, setRevokeLoading] = useState(false)
   const [renameLoading, setRenameLoading] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const copy = useSensitiveCopy()
 
   if (isLoading) return <div className="animate-pulse">{t('common.loading')}</div>
 
@@ -53,8 +55,8 @@ function DevicesPage() {
     }
   }
 
-  function copyFingerprint(pubkey: string, deviceId: string) {
-    navigator.clipboard.writeText(pubkey)
+  async function copyFingerprint(pubkey: string, deviceId: string) {
+    if (!(await copy(pubkey))) return
     setCopiedId(deviceId)
     setTimeout(() => setCopiedId(null), 2000)
   }

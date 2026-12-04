@@ -71,6 +71,18 @@ rustls-webpki = "0.103"
 # via rustls-platform-verifier; no new crate enters the build.
 webpki-root-certs = "1"
 
+# System clipboard (#3169). Windows and Linux write through arboard, which has the
+# per-platform "do not sync / do not record" hooks tauri-plugin-clipboard-manager
+# does not expose. macOS talks to NSPasteboard directly: arboard clears the board
+# before writing, so it cannot make a write host-only (no Universal Clipboard).
+# `default-features = false` drops arboard's image support, which nothing here uses.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSPasteboard"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSString"] }
+
 [dev-dependencies]
 # Test-only: the backup round trip (#3053) encapsulates to the device's X-Wing
 # key before the backup and decapsulates with the restored seed. Same version

@@ -1422,6 +1422,11 @@
     "required": "Required",
     "uploading": "Uploading…"
   },
+  "clipboard": {
+    "copiedExpiring": "{{what}} — sera effacé du presse-papiers dans {{seconds}} secondes.",
+    "copiedUnprotected": "{{what}} — sera effacé dans {{seconds}} secondes. Ce système ne peut pas l'empêcher d'apparaître dans l'historique du presse-papiers ou dans d'autres applications.",
+    "copyFailed": "Impossible de copier dans le presse-papiers."
+  },
   "commandPalette": {
     "actions": "Actions",
     "keyboardShortcuts": "Raccourcis clavier",

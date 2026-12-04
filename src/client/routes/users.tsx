@@ -20,6 +20,7 @@ import { buildInviteLink } from '@/lib/invite-code'
 import { createAnchoredInvite, setMemberBundles } from '@/lib/hub-chain'
 import { PendingMembersReview } from '@/components/pending-members-review'
 import { useToast } from '@/lib/toast'
+import { useSensitiveCopy } from '@/lib/use-sensitive-copy'
 import { UserPlus, Shield, ShieldCheck, Trash2, Copy, Coffee, Eye, EyeOff, Mail, X } from 'lucide-react'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { PinChallengeDialog } from '@/components/pin-challenge-dialog'
@@ -45,6 +46,7 @@ function UsersPage() {
   const { t } = useTranslation()
   const { isAdmin } = useAuth()
   const { toast } = useToast()
+  const copy = useSensitiveCopy()
   const [users, setUsers] = useState<User[]>([])
   const [invites, setInvites] = useState<InviteCode[]>([])
   const [roles, setRoles] = useState<ReadableRole[]>([])
@@ -108,7 +110,7 @@ function UsersPage() {
                 variant="outline"
                 size="icon"
                 data-testid="copy-invite-link-btn"
-                onClick={() => { navigator.clipboard.writeText(inviteLink); toast(t('setup.inviteCopied'), 'success'); setTimeout(() => navigator.clipboard.writeText('').catch(() => {}), 30000) }}
+                onClick={() => { void copy(inviteLink, t('setup.inviteCopied')) }}
                 aria-label={t('a11y.copyToClipboard')}
               >
                 <Copy className="h-3.5 w-3.5" />
