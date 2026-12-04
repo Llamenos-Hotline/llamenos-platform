@@ -1,7 +1,7 @@
 # Incident Response Runbook
 
-**Version:** 1.2
-**Date:** 2026-05-18
+**Version:** 1.3
+**Date:** 2026-12-03
 
 Procedures for responding to security incidents affecting a Llamenos deployment. For key-specific procedures (admin key compromise, device seizure, hub key rotation), see [Key Revocation Runbook](KEY_REVOCATION_RUNBOOK.md).
 
@@ -319,41 +319,72 @@ A single compromised holder share reveals **zero information** about the PUK see
 
 ---
 
-## 9. Entity Evidence Chain Tampering
+## 9. Evidence Tampering
 
-Entity records (cases) support an evidence chain — a hash-chained custody log for attached evidence files. Tampering with the chain can obstruct legal proceedings or destroy forensic integrity.
+Evidence files attached to case records carry a SHA-256 hash recorded at upload. The server offers three checks, and each proves something different. This section names only those checks. There is no per-item hash-chained custody log, so do not look for one.
+
+Every path below is under the API prefix `/api`. `<hub>` is the hub that owns the record.
+
+### What the server gives you
+
+| Check | Call | Permission | Proves |
+|-------|------|------------|--------|
+| Per-item integrity | `POST /api/hubs/<hub>/evidence/<evidence_id>/verify` with body `{"currentHash": "<64 hex>"}` | `evidence:download` | The hash you supply equals the hash recorded for that item at upload |
+| Hub audit chain | `GET /api/hubs/<hub>/audit/verify?limit=<n>&offset=<n>` | `audit:read` | No entry in the hub's audit log was edited, removed or reordered since it was written |
+| Platform audit chain | `GET /api/admin/audit/verify?limit=<n>&offset=<n>` | `system:view-audit` | The same, for deployment-level actions (no hub's entries are on it) |
+
+Access history for one item is `GET /api/hubs/<hub>/evidence/<evidence_id>/access-log` (`audit:read`). It reads the hub audit chain: uploads, views, downloads, metadata reads, integrity checks and denied attempts for that item.
+
+### What each check does not prove
+
+- **The `verify` call does not read the stored file.** The server compares the hash you send against `evidence.integrity_hash`, which the uploading client computed over the encrypted file and the server stored as given. Compute SHA-256 over the encrypted object as it sits in storage (RustFS), not over a decrypted copy, and send that. A `valid: true` for a hash you copied from the metadata proves nothing.
+- **The recorded hash is only as trustworthy as the database row.** An attacker with database write access can change the file and `integrity_hash` together. The audit chain is the cross-check: the `evidenceUploaded` entry for the item records when and by whom it was created.
+- **The audit chain is tamper-evident, not tamper-proof.** An attacker with database write access who rewrites the tail of a chain and recomputes every later hash passes `verify`. Compare the chain tip (`entryHash` of the latest entry) against a copy exported earlier, if you have one.
+- **`custody_entries` is not a chain.** The `custody_entries` table and `GET /api/hubs/<hub>/evidence/<evidence_id>/custody` list per-item events, but the rows are not linked by hash and nothing detects an edited or deleted row. Do not treat a clean custody list as evidence that nothing was tampered with. The `verify` call also appends an `integrity_verified` row to this table.
 
 ### Detection Signals
 
-- `verify_integrity` endpoint returns `integrityValid: false`
-- Missing or orphaned custody chain entries in audit log
-- File hashes in `evidence_metadata` don't match stored objects in RustFS
-- Unexpected `custody_chain` entries with anomalous `actor_pubkey` values
+- `verify` returns `"valid": false`. The response is `{"valid", "originalHash", "currentHash"}`; `originalHash` is the hash recorded at upload.
+- An audit `verify` returns `"valid": false` with a `firstBrokenEntry` (`id`, `seqIndex`, `expected`, `actual`, `reason`). The reasons the server emits are:
+  - `previousEntryHash mismatch` — an entry was removed, inserted or reordered
+  - `entryHash mismatch` — an entry's content was changed
+  - `details undecryptable (audit key missing or corrupted)` — the key for that entry is missing, or its stored details are corrupted
+  - `erasedAt set on an entry that still names its actor` / `erasedAt set on an entry that still carries details` — an entry is marked as erased but is not in the form erasure leaves behind
+- The access log for an item shows an access you cannot account for, or a gap in time around the item.
 
 ### Impact Assessment
 
-- Evidence chain integrity does NOT affect E2EE properties of notes/messages
-- Tampering affects admissibility/reliability of case evidence, not user privacy
-- Server-side tampering is possible if an attacker has database write access (see Server Compromise scenario)
+- Evidence integrity does NOT affect the E2EE properties of notes or messages.
+- Tampering affects the reliability of case evidence, not user privacy.
+- Server-side tampering requires database or storage write access (see Server Compromise, Section 1).
 
 ### Response
 
-1. **Verify the chain** for affected records:
+1. **Preserve the current state first.** Before any remediation, take a database dump and a copy of the affected storage objects, and export the audit log and the item's access log (`GET /api/hubs/<hub>/audit` and the `access-log` call above).
+
+2. **Check the item.** Compute SHA-256 over the stored encrypted object and call `verify`:
+   ```bash
+   curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+     -d '{"currentHash": "<sha256 hex of the stored object>"}' \
+     "https://api.example.com/api/hubs/<hub>/evidence/<evidence_id>/verify"
+   ```
+   - `valid: true` — the object matches what was recorded at upload. Continue to step 3 to check the record itself.
+   - `valid: false` — the stored object, or the recorded hash, differs from the upload. Treat the item as compromised, keep step 1's copies, and go to step 4.
+
+3. **Check the audit chain.** `verify` checks `limit` entries per call (default 500, maximum 1000) starting at `offset`. Page until the checked ranges cover `totalEntries`:
    ```bash
    curl -H "Authorization: Bearer <token>" \
-     "https://api.example.com/records/<case_id>/evidence/<evidence_id>/verify"
+     "https://api.example.com/api/hubs/<hub>/audit/verify?limit=1000&offset=0"
    ```
-   The response includes `integrityValid`, `hashChainValid`, and per-entry verification status.
+   Repeat with `offset=1000`, `2000`, … until `offset` reaches `totalEntries`. Run the platform chain (`/api/admin/audit/verify`) too if the incident could involve deployment-level actions.
+   - `valid: true` on every page — the log is intact as far as the chain can show. Read the item's access log for access you cannot explain.
+   - `valid: false` — note `firstBrokenEntry`. Entries before it are linked correctly; those from it onward cannot be trusted. Go to step 4.
 
-2. **Preserve the original state**: Before any remediation, dump the current `custody_chain` table entries to an offline record.
+4. **If a check failed, assume database or storage write access.** Treat it as a Server Compromise (Section 1). Do not re-upload or "repair" the item or the log; that destroys what you are trying to preserve.
 
-3. **Identify the tampered entries**: `integrityValid: false` entries will have a `lastValidEntryId` pointing to the last trusted entry.
+5. **If the checks pass but access is unexplained**, use the access log to identify the acting device. Revoke that device per the [Key Revocation Runbook](KEY_REVOCATION_RUNBOOK.md).
 
-4. **If tampering was server-side** (database access): Treat as Server Compromise (Section 1). The attacker may have had write access to alter entry hashes.
-
-5. **If tampering was client-side** (fabricated custody entry submitted via API): Check audit log for the submitting `actor_pubkey` and revoke that device's access.
-
-6. **Notify affected parties**: Cases with compromised evidence chains should be flagged for legal review.
+6. **Notify affected parties.** Cases whose evidence failed a check should be flagged for legal review, with the preserved copies from step 1 and the `verify` responses.
 
 ---
 
@@ -373,6 +404,7 @@ After every Critical or High severity incident:
 
 | Date | Version | Changes |
 |------|---------|---------|
+| 2026-12-03 | 1.3 | Rewrote Section 9 (evidence tampering) around the checks the server actually has: the per-item `verify` call, the hub and platform audit chain `verify` calls, and the item access log. Removed references to a hash-chained custody log, `integrityValid`/`hashChainValid`, `evidence_metadata`/`custody_chain` and a GET verify call, none of which exist (#3341) |
 | 2026-05-18 | 1.2 | EP01–EP09 update: added Section 7 (blast/broadcast abuse — cancel pending blasts, rotate telephony creds, audit blast log); added Section 8 (recovery group compromise — threshold analysis, holder removal, PUK rotation if ≥K compromised); added Section 9 (entity evidence chain tampering — integrity verification, chain preservation, remediation) |
 | 2026-05-03 | 1.1 | Added signal-notifier compromise scenario (Section 4); added key separation note (signing vs encryption keys); added Argon2id timeline guidance for device seizure; renumbered sections |
 | 2026-05-02 | 1.0 | Initial incident response runbook |
