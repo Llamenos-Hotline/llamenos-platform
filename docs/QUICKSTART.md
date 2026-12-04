@@ -37,7 +37,7 @@ Before you begin, you need:
 
 ### Optional Tools
 
-- **Ansible** (2.15+) -- for automated server hardening and deployment. Install: `pip install ansible`
+- **Ansible** (2.18+) -- for automated server hardening and deployment. Install from the hashed requirements file, never a bare `pip install ansible`: `python3 -m venv ~/.venvs/llamenos-ansible && ~/.venvs/llamenos-ansible/bin/pip install --require-hashes -r deploy/ansible/requirements.txt`. If you installed `ansible-core` alone, add the pinned collections: `ansible-galaxy collection install -r deploy/ansible/requirements.yml`. Ansible verifies the server's SSH host key against a known-hosts file you fill in yourself -- see [first-deploy.md](deployment/first-deploy.md#pin-the-host-keys-before-the-first-ansible-run).
 - **OpenTofu** (1.6+) -- for infrastructure-as-code VPS provisioning. Install: [opentofu.org/docs/intro/install](https://opentofu.org/docs/intro/install/)
 
 ---
@@ -365,6 +365,21 @@ ENVIRONMENT=production
 # TWILIO_AUTH_TOKEN=
 # TWILIO_PHONE_NUMBER=
 ```
+
+**Optional profiles need their own secrets, and none has a default.** If you enable one
+(`docker compose --profile <name> up -d`), set its secrets first, each at least 32 random
+characters (`openssl rand -hex 32`). A one-shot `secrets-preflight-*` service refuses an
+empty, short or placeholder value (`changeme`, `password`, ...), names the variable, and
+the profile's services do not start until it passes:
+
+| Profile | Secrets |
+|---|---|
+| `asterisk` | `ARI_PASSWORD`, `BRIDGE_SECRET` |
+| `telephony` | `TURN_SECRET`, `ARI_PASSWORD` |
+| `monitoring` | `GLITCHTIP_SECRET_KEY` |
+| `signal` | `SIGNAL_NOTIFIER_BEARER_TOKEN`, `NOTIFIER_TOKEN_SECRET`, `NOTIFIER_DB_PASSWORD` (the sidecar's own database role) |
+
+`deploy/docker/first-run.sh` generates all of them into `.env` for you.
 
 ### 4.4 Bootstrap Admin and Start
 

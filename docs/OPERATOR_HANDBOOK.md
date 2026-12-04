@@ -34,7 +34,7 @@ This section walks you from a fresh VPS to a running hotline. For the full step-
 - **A VPS**: 2 vCPU, 4 GB RAM, 40 GB SSD minimum. Ubuntu 24.04 LTS. KVM-based (not OpenVZ).
 - **A domain name**: A record pointing to your VPS IP. Caddy handles TLS automatically.
 - **An SSH key pair**: Ed25519 recommended (`ssh-keygen -t ed25519`).
-- **Ansible** (recommended): `pip install ansible`
+- **Ansible** (recommended): install from the hashed requirements file, `python3 -m venv ~/.venvs/llamenos-ansible && ~/.venvs/llamenos-ansible/bin/pip install --require-hashes -r deploy/ansible/requirements.txt` (collections pinned in `deploy/ansible/requirements.yml`). Ansible verifies the server's SSH host key against `~/.ssh/llamenos_known_hosts`, which you fill in before the first run: [first-deploy.md](deployment/first-deploy.md#pin-the-host-keys-before-the-first-ansible-run).
 - **`just`** (recommended): [github.com/casey/just](https://github.com/casey/just)
 
 ### 1.2 Recommended VPS Providers

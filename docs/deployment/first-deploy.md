@@ -265,13 +265,19 @@ backend on the encrypted host.
 **Workstation** (Linux/macOS; nothing here runs on the server until Ansible does):
 
 ```bash
-# Ansible. CI validates with ansible==14.1.0 (the full package, which bundles
-# community.docker, community.general and ansible.posix).
-pipx install ansible          # or: pip install --user ansible
+# Ansible, from the hashed requirements file. CI validates with ansible==14.1.0 (the
+# full package, which bundles community.docker, community.general, community.crypto and
+# ansible.posix). --require-hashes makes pip refuse any file whose digest is not listed,
+# so a substituted release cannot land on the machine that holds your SSH keys and every
+# secret. Never a bare `pip install ansible`.
+python3 -m venv ~/.venvs/llamenos-ansible
+~/.venvs/llamenos-ansible/bin/pip install --require-hashes -r deploy/ansible/requirements.txt
+export PATH="$HOME/.venvs/llamenos-ansible/bin:$PATH"
 ansible --version | head -1   # ansible-core >= 2.18 (preflight checks: the roles use `meta: end_role`)
 
-# Only needed if you installed ansible-core instead of the full package:
-ansible-galaxy collection install community.docker community.general ansible.posix
+# Only needed if you installed ansible-core instead of the full package. Exact versions,
+# the ones bundled in the package above; never an unpinned `collection install <name>`:
+ansible-galaxy collection install -r deploy/ansible/requirements.yml
 
 docker --version              # to build the FDE ISO and the app image
 bun --version                 # `bun run bootstrap-admin`
@@ -499,6 +505,30 @@ for a tag that is not actually published, because the role runs a `pull: always`
 **B. Publish to a registry.** Build and push `<user>/llamenos:<version>` from
 your own machine (CI never publishes images). Then pin by digest:
 `llamenos_app_image: docker.io/<user>/llamenos:<version>@sha256:…`.
+
+### Pin the host keys (before the first Ansible run)
+
+Ansible **verifies** the server's SSH host key (`host_key_checking` is on, and the
+inventory sets `StrictHostKeyChecking=yes` with a known-hosts file of your own:
+`~/.ssh/llamenos_known_hosts`, named by `ansible_ssh_common_args` in the inventory
+example). It never trusts a key on first use: the run that follows pushes every secret
+to whatever answers at that address. So fill the file from a source you trust, once per
+host:
+
+```bash
+# 1. On the host's own console (the provider's noVNC / the VPS panel), not over the network:
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+# 2. From your workstation, fetch the key and compare the fingerprint with step 1:
+ssh-keyscan -t ed25519 -p 22 <ipv4> > /tmp/host.pub
+ssh-keygen -lf /tmp/host.pub                     # must be identical to the console's
+cat /tmp/host.pub >> ~/.ssh/llamenos_known_hosts
+```
+
+Do it for **both** hosts. An entry is per host *and port*: repeat it for `ssh_port` once
+`harden.yml` has moved sshd (use `ssh-keyscan -p <ssh_port>`; the key is the same file,
+so the fingerprint is the one you already checked). `OpenTofu`'s generated inventory
+names the same file (`known_hosts_file`). A host whose key later changes fails the run
+with "REMOTE HOST IDENTIFICATION HAS CHANGED": find out why before editing the file.
 
 ### Step 5 — Preflight (still on port 22, before any change to the server)
 
