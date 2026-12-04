@@ -76,7 +76,6 @@ UNRENDERED_BY_DESIGN: dict[str, str] = {
     # ── Deprecated aliases. The canonical name is what the templates render;
     # emitting both would let the two drift and the deprecated one win.
     "NOTIFIER_URL": "deprecated alias for SIGNAL_NOTIFIER_URL",
-    "NOTIFIER_API_KEY": "deprecated alias for SIGNAL_NOTIFIER_BEARER_TOKEN",
 
     # ── Absent means a correct in-code default, not a skipped control.
     "NOTIFIER_TOKEN_SECRET": (

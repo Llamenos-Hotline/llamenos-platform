@@ -60,7 +60,7 @@ runs:
           "BRIDGE_SECRET=ci-test-bridge-secret" \
           "ARI_PASSWORD=changeme" \
           "SERVER_SECRET=0000000000000000000000000000000000000000000000000000000000000001" \
-          "NOTIFIER_API_KEY=ci-test-notifier-key" \
+          "SIGNAL_NOTIFIER_BEARER_TOKEN=ci-test-notifier-key" \
           "SIGNAL_REGISTERED_NUMBER=+15550000000" \
           "PBX_TYPE=asterisk" \
           "GLITCHTIP_SECRET_KEY=$(openssl rand -hex 32)" \

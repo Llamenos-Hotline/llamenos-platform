@@ -23,7 +23,7 @@ function createTestApp(opts: {
       // The credential is what marks Signal as DEPLOYED (#1422) — the URL
       // alone cannot, because compose defaults it whether or not the `signal`
       // profile runs. Default env simulates a Signal deployment.
-      NOTIFIER_API_KEY: 'test-notifier-key',
+      SIGNAL_NOTIFIER_BEARER_TOKEN: 'test-notifier-key',
       ...opts.env,
     }
     await next()
@@ -237,12 +237,11 @@ describe('health route', () => {
     it('OMITS signalNotifier when no credential is set, even with the compose-defaulted URL present', async () => {
       // The #1422 defect: compose defaults NOTIFIER_URL to the sidecar hostname
       // whether or not the `signal` profile runs, so the URL cannot mark a
-      // deployment. With no NOTIFIER_API_KEY / SIGNAL_NOTIFIER_BEARER_TOKEN,
+      // deployment. With no SIGNAL_NOTIFIER_BEARER_TOKEN,
       // Signal was never deployed and there is nothing to report — a permanent
       // `failing` here was indistinguishable from a real outage.
       const app = createTestApp({
         env: {
-          NOTIFIER_API_KEY: undefined,
           SIGNAL_NOTIFIER_BEARER_TOKEN: undefined,
           SIGNAL_NOTIFIER_URL: undefined,
           // Simulate the production compose default reaching the app.
@@ -260,7 +259,7 @@ describe('health route', () => {
 
     it('omits signalNotifier when the credential is an empty string (compose renders it as `-` empty)', async () => {
       const app = createTestApp({
-        env: { NOTIFIER_API_KEY: '', SIGNAL_NOTIFIER_BEARER_TOKEN: undefined, SIGNAL_NOTIFIER_URL: undefined, NOTIFIER_URL: 'http://signal-notifier:3100' },
+        env: { SIGNAL_NOTIFIER_BEARER_TOKEN: '', SIGNAL_NOTIFIER_URL: undefined, NOTIFIER_URL: 'http://signal-notifier:3100' },
       })
       const res = await app.request('/')
       const body = await res.json()
@@ -269,12 +268,21 @@ describe('health route', () => {
 
     it('accepts SIGNAL_NOTIFIER_BEARER_TOKEN as the canonical credential marker', async () => {
       const app = createTestApp({
-        env: { NOTIFIER_API_KEY: undefined, SIGNAL_NOTIFIER_BEARER_TOKEN: 'canonical-token' },
+        env: { SIGNAL_NOTIFIER_BEARER_TOKEN: 'canonical-token' },
       })
       const res = await app.request('/')
       expect(res.status).toBe(200)
       const body = await res.json()
       expect(body.checks.signalNotifier.status).toBe('ok')
+    })
+
+    it('does not treat the retired NOTIFIER_API_KEY as a credential (#3340)', async () => {
+      const app = createTestApp({
+        env: { SIGNAL_NOTIFIER_BEARER_TOKEN: undefined, NOTIFIER_API_KEY: 'legacy-token' },
+      })
+      const res = await app.request('/')
+      const body = await res.json()
+      expect('signalNotifier' in body.checks).toBe(false)
     })
 
     it('falls back to NOTIFIER_URL when SIGNAL_NOTIFIER_URL not set', async () => {
@@ -377,7 +385,6 @@ describe('health route', () => {
           SIP_BRIDGE_URL: undefined,
           SIGNAL_NOTIFIER_URL: undefined,
           NOTIFIER_URL: undefined,
-          NOTIFIER_API_KEY: undefined,
           SIGNAL_NOTIFIER_BEARER_TOKEN: undefined,
         },
       }).request('/')).json()

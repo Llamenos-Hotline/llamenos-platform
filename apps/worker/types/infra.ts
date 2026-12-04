@@ -126,8 +126,6 @@ export interface Env {
   SIGNAL_NOTIFIER_BEARER_TOKEN?: string // Shared bearer token for server→sidecar API auth (canonical)
   /** @deprecated Use SIGNAL_NOTIFIER_URL */
   NOTIFIER_URL?: string
-  /** @deprecated Use SIGNAL_NOTIFIER_BEARER_TOKEN */
-  NOTIFIER_API_KEY?: string
   NOTIFIER_TOKEN_SECRET?: string  // HMAC secret for signing client registration tokens 
 
   // Per-volunteer SIP registrar (profile: asterisk/telephony — see telephony/registrar.ts).

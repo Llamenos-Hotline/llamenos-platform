@@ -138,7 +138,7 @@ async function checkSignalNotifier(env: Record<string, unknown>): Promise<CheckR
   // without it, so its presence genuinely means an operator configured Signal
   // and its absence genuinely means they did not. When nothing was deployed
   // there is nothing to report: the check is omitted from `checks` entirely.
-  const credential = (env.SIGNAL_NOTIFIER_BEARER_TOKEN ?? env.NOTIFIER_API_KEY) as string | undefined
+  const credential = env.SIGNAL_NOTIFIER_BEARER_TOKEN as string | undefined
   if (!credential) return null
   const notifierUrl = (env.SIGNAL_NOTIFIER_URL ?? env.NOTIFIER_URL) as string | undefined
   if (!notifierUrl) {

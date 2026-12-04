@@ -63,7 +63,7 @@ services:
       - "${SIGNAL_NOTIFIER_PORT:-3100}:3100"
     environment:
       - PORT=3100
-      - NOTIFIER_API_KEY=${NOTIFIER_API_KEY:-ci-notifier-key}
+      - SIGNAL_NOTIFIER_BEARER_TOKEN=${SIGNAL_NOTIFIER_BEARER_TOKEN:-ci-notifier-key}
       - NOTIFIER_TOKEN_SECRET=${NOTIFIER_TOKEN_SECRET:-ci-test-token-secret}
       - SIGNAL_BRIDGE_URL=http://signal-cli:8080
       - SIGNAL_BRIDGE_API_KEY=${SIGNAL_BRIDGE_API_KEY:-}
