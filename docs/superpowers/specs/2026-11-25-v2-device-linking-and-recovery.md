@@ -46,7 +46,7 @@ trust-on-first-use that #2963 §3 forbids.
 
 ## 2. L1: the payload — decided
 
-*Amended by #3349 (§2, §4, device keys bound to the QR), effective once the K-E PR (#2975) merges.*
+*Amended by #3366 (§2, §4, device keys bound to the QR), effective once the K-E PR (#2975) merges.*
 
 This section amends decisions L1 and L3 (device keys). The QR and the SAS authenticate only the new
 device's **ephemeral** ECDH key. Its long-term Ed25519 signing key and X-Wing key had no authenticated
@@ -98,7 +98,7 @@ or granting to the PUK or escrow.
 
 ## 4. L3: the provisioning channel and D16 — decided
 
-*Amended by #3349 (§2, §4, device keys bound to the QR), effective once the K-E PR (#2975) merges.*
+*Amended by #3366 (§2, §4, device keys bound to the QR), effective once the K-E PR (#2975) merges.*
 
 This section amends decisions L1 and L3 (device keys): §4.1 is new, and the bullets below say "the new
 device's X-Wing key" where they used to say "claimed".
