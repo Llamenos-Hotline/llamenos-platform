@@ -118,8 +118,11 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
-      - name: Install dependencies and run codegen
-        run: bun install --frozen-lockfile && bun run codegen && bun run i18n:codegen
+      - name: Install dependencies
+        uses: ./.github/actions/bun-install
+
+      - name: Run codegen
+        run: bun run codegen && bun run i18n:codegen
 
       - name: Setup Java 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0

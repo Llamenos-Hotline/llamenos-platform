@@ -378,8 +378,15 @@ jobs:
       # From the BASE lockfile, and `--ignore-scripts` on top: a postinstall is
       # the shortest path from "PR edits a dependency" to "PR runs code inside
       # its own judge".
+      #
+      # Bounded and classified like every other install (#3312), but called as the
+      # script itself and with NO cache restore: this job never asks the Actions
+      # cache service for anything (see `no-cache` above), and the script is the one
+      # from the trusted BASE checkout. The install is a cold, fully verified one.
       - name: Install dependencies (base lockfile, no install scripts)
-        run: bun install --frozen-lockfile --ignore-scripts
+        env:
+          BUN_INSTALL_IGNORE_SCRIPTS: '1'
+        run: bash scripts/ci/bun-install-bounded.sh
 
       # The head export must have no node_modules of its own. `git archive`
       # exports whatever is committed, and a plain `ln -s` onto an existing

@@ -423,10 +423,17 @@ jobs:
       # Exported through GITHUB_ENV so every later step inherits it, including
       # scripts that run bun internally: a per-step pin is only as good as the
       # list of steps someone remembered.
-      - name: Give bun a per-runner temp dir
+      - name: Give bun a per-runner temp dir and package cache
         run: |
           mkdir -p "$RUNNER_TEMP/bun-tmp"
           echo "BUN_TMPDIR=$RUNNER_TEMP/bun-tmp" >> "$GITHUB_ENV"
+          # bun's package cache is per-job too (#3312): ~/.bun/install/cache is ONE
+          # directory shared by both runners and every job that ever ran here, and
+          # bun does not re-check a cached package against the lockfile, so a bad
+          # package left there is installed by every later job unverified.
+          # RUNNER_TEMP is emptied between jobs and is on the same APFS volume as
+          # bun-tmp above, so bun's extract-then-rename into the cache still works.
+          echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache" >> "$GITHUB_ENV"
 
       # TMPDIR is still pinned on the bun/node steps: it is what node and
       # bun's own JS `os.tmpdir()` use, and keeping those files under
@@ -460,10 +467,20 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
-      - name: Install dependencies and run codegen
+      # `isolated`: no cache restore on a runner that keeps state, and the install
+      # refuses to run unless BUN_INSTALL_CACHE_DIR is under RUNNER_TEMP (exported
+      # above). #3312.
+      - name: Install dependencies
+        uses: ./.github/actions/bun-install
         env:
           TMPDIR: ${{ runner.temp }}
-        run: bun install --frozen-lockfile && bun run codegen && bun run i18n:codegen
+        with:
+          cache: isolated
+
+      - name: Run codegen
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: bun run codegen && bun run i18n:codegen
 
       # Fails fast, before the expensive build, the moment a test references
       # an accessibility identifier the app no longer defines anywhere (#755).
@@ -921,10 +938,17 @@ jobs:
 
       # Per-runner BUN_TMPDIR — see `build`'s copy of this step for why. Two
       # shards run on the self-hosted Mac at once, which is exactly the race.
-      - name: Give bun a per-runner temp dir
+      - name: Give bun a per-runner temp dir and package cache
         run: |
           mkdir -p "$RUNNER_TEMP/bun-tmp"
           echo "BUN_TMPDIR=$RUNNER_TEMP/bun-tmp" >> "$GITHUB_ENV"
+          # bun's package cache is per-job too (#3312): ~/.bun/install/cache is ONE
+          # directory shared by both runners and every job that ever ran here, and
+          # bun does not re-check a cached package against the lockfile, so a bad
+          # package left there is installed by every later job unverified.
+          # RUNNER_TEMP is emptied between jobs and is on the same APFS volume as
+          # bun-tmp above, so bun's extract-then-rename into the cache still works.
+          echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache" >> "$GITHUB_ENV"
 
       # TMPDIR pinned on every bun/node step for node's and bun's JS temp
       # files — see `build` for why it is not what `bun install` uses. HOME is
@@ -940,9 +964,11 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install dependencies
+        uses: ./.github/actions/bun-install
         env:
           TMPDIR: ${{ runner.temp }}
-        run: bun install --frozen-lockfile
+        with:
+          cache: isolated
 
       - name: Download test build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

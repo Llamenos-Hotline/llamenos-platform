@@ -14,7 +14,7 @@ const SCRIPT = join(import.meta.dir, 'bun-install-bounded.sh')
 
 // STUB_PLAN is a space-separated list, one outcome per attempt, consumed in order.
 // The last outcome repeats if there are more attempts than outcomes.
-//   ok | hang | refused | integrity:<pkg> | frozen | weird
+//   ok | hang | hangchild | refused | integrity:<pkg> | frozen | weird
 const STUB_BUN = `#!/usr/bin/env bash
 echo "bun $*" >> "$STUB_CALLS"
 n=$(( $(cat "$STUB_COUNT" 2>/dev/null || echo 0) + 1 ))
@@ -26,6 +26,7 @@ echo "bun install v1.3.5 (1e86cebd)"
 case "$mode" in
   ok) echo "1330 packages installed [9.82s]" ;;
   hang) mkdir -p "$BUN_INSTALL_CACHE_DIR/pkg-$n@1.0.0@@@1"; echo "Resolving dependencies"; exec sleep 60 ;;
+  hangchild) mkdir -p "$BUN_INSTALL_CACHE_DIR/pkg-$n@1.0.0@@@1"; echo "Resolving dependencies"; sleep 60 & wait ;;
   refused) echo "error: ConnectionRefused downloading tarball is-odd@3.0.1"; exit 1 ;;
   integrity:*) echo "error: Integrity check failed for tarball: \${mode#integrity:}"; echo "error: IntegrityCheckFailed extracting tarball from \${mode#integrity:}"; exit 1 ;;
   frozen) echo "Resolving dependencies"; echo "Resolved, downloaded and extracted [20]"; echo "error: lockfile had changes, but lockfile is frozen"; echo "note: try re-running without --frozen-lockfile and commit the updated lockfile"; exit 1 ;;
@@ -72,6 +73,8 @@ function annotation(out: string, level: 'error' | 'warning') {
   const decode = (v: string) => v.replace(/%2C/g, ',').replace(/%3A/g, ':').replace(/%0D/g, '\r').replace(/%0A/g, '\n').replace(/%25/g, '%')
   return { found: line !== '', title: m ? decode(m[1]) : '', message: m ? decode(m[2]) : '' }
 }
+// A second `run` in the same test must not inherit the first one's call log and attempt counter.
+const reset = () => { for (const f of ['calls.log', 'count']) rmSync(join(dir, f), { force: true }) }
 const attempts = (calls: string) => calls.split('\n').filter((l) => l.startsWith('bun ')).length
 
 describe('bun-install-bounded.sh', () => {
@@ -160,5 +163,85 @@ describe('bun-install-bounded.sh', () => {
     const err = annotation(r.out, 'error')
     expect(err.message).toContain('attempt 1: STALLED')
     expect(err.message).toContain('attempt 2: the lockfile and the tree disagree')
+  })
+})
+
+// The Mac has no GNU `timeout`, and Windows' is another program: the same budget
+// has to be enforced without it (#3312). The stubs below make `timeout` and
+// `gtimeout` fail the probe, exactly as an absent or incompatible one does.
+describe('bun-install-bounded.sh without a usable GNU timeout (macOS, Windows)', () => {
+  beforeEach(() => {
+    for (const name of ['timeout', 'gtimeout']) {
+      writeFileSync(join(dir, name), '#!/usr/bin/env bash\necho "not GNU timeout" >&2\nexit 125\n')
+      chmodSync(join(dir, name), 0o755)
+    }
+  })
+
+  test('a stalled attempt is still bounded and retried', () => {
+    const r = run('hang ok')
+    expect(r.code).toBe(0)
+    expect(r.seconds).toBeLessThan(20)
+    expect(attempts(r.calls)).toBe(2)
+    expect(r.out).toContain('via the built-in watchdog')
+    expect(annotation(r.out, 'warning').message).toContain('STALLED — no completion within 2s')
+  })
+
+  test('every attempt stalling ends in a named failure, and does not wait for a child of bun that outlives it', () => {
+    const r = run('hangchild', { BUN_INSTALL_MAX_ATTEMPTS: '2' })
+    expect(r.code).toBe(1)
+    expect(attempts(r.calls)).toBe(2)
+    // Two 2 s budgets plus grace; an orphaned `sleep 60` holding the pipe open would take a minute each.
+    expect(r.seconds).toBeLessThan(30)
+    expect(annotation(r.out, 'error').title).toContain('did not complete in 2 attempts of 2s')
+  })
+
+  test('a healthy install and a real failure behave exactly as with timeout', () => {
+    expect(run('ok').code).toBe(0)
+    reset()
+    const r = run('frozen ok')
+    expect(r.code).toBe(1)
+    expect(attempts(r.calls)).toBe(1)
+  })
+})
+
+describe('bun-install-bounded.sh flags', () => {
+  test('--ignore-scripts is added only when asked for, and nothing else ever is', () => {
+    expect(run('ok', { BUN_INSTALL_IGNORE_SCRIPTS: '1' }).calls.trim()).toBe('bun install --frozen-lockfile --ignore-scripts')
+    reset()
+    expect(run('ok', { BUN_INSTALL_IGNORE_SCRIPTS: '0' }).calls.trim()).toBe('bun install --frozen-lockfile')
+    reset()
+    // No other variation is available: a caller cannot pass --no-verify, --force or a changed lockfile.
+    expect(run('ok', { BUN_INSTALL_IGNORE_SCRIPTS: '--no-verify' }).calls.trim()).toBe('bun install --frozen-lockfile')
+  })
+})
+
+// A self-hosted runner's HOME survives the job. bun does not re-check a cached
+// package against the lockfile, so a cache that outlives the job would let one
+// job's packages be installed unverified by the next (#3312).
+describe('bun-install-bounded.sh on a runner that keeps state between jobs', () => {
+  const iso = { BUN_INSTALL_ISOLATED_CACHE: '1' }
+
+  test('a cache under RUNNER_TEMP installs, and the log says it was never restored', () => {
+    const r = run('ok', iso)
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('per-job, never restored')
+  })
+
+  test.each([
+    ['unset (bun would use ~/.bun/install/cache)', ''],
+    ['the home cache', '/Users/runner/.bun/install/cache'],
+    ['a sibling of RUNNER_TEMP that merely shares its prefix', '__SIBLING__'],
+    ['a ".." escape out of RUNNER_TEMP', '__ESCAPE__'],
+    ['RUNNER_TEMP itself', '__SELF__'],
+  ])('%s is refused before bun runs', (_label, value) => {
+    const v = value === '__SIBLING__' ? `${dir}-other/cache` : value === '__ESCAPE__' ? `${dir}/x/../../elsewhere` : value === '__SELF__' ? dir : value
+    const r = run('ok', { ...iso, BUN_INSTALL_CACHE_DIR: v })
+    expect(r.code).toBe(1)
+    expect(r.calls).toBe('')
+    expect(annotation(r.out, 'error').title).toContain('refusing to install into a cache that survives the job')
+  })
+
+  test('without the flag, hosted runners are unaffected', () => {
+    expect(run('ok', { BUN_INSTALL_CACHE_DIR: '/Users/runner/.bun/install/cache' }).code).toBe(0)
   })
 })

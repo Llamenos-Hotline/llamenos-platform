@@ -1,8 +1,9 @@
 name: 'Install dependencies (bounded, retried on a fetch failure only, cached read-only)'
 description: >-
   `bun install --frozen-lockfile` behind scripts/ci/bun-install-bounded.sh, after
-  restoring bun's package cache. Requires Bun to be set up and the repository
-  checked out. The cache is only ever written by bun-cache-warm.yml (input `warm`).
+  (optionally) restoring bun's package cache. Requires Bun to be set up and the
+  repository checked out. The cache is only ever written by bun-cache-warm.yml
+  (input `warm`); every other caller restores it read-only or does not use it.
 
 # WHY (#3307): a bare `bun install --frozen-lockfile` at a dozen job sites meant every
 # job paid full registry latency independently, with no timeout of its own, so one hung
@@ -29,7 +30,32 @@ description: >-
 #   * `--frozen-lockfile` is unchanged and still decides what is installed: a cache can
 #     only supply a package the lockfile already names at that exact version.
 
+#   * WHO MAY RESTORE IT (input `cache`, #3312). Only a GitHub-hosted Linux runner
+#     restores it (`restore`, the default): the entry is built and keyed for ubuntu,
+#     into ~/.bun/install/cache, on a runner that is thrown away after the job. A
+#     runner that KEEPS STATE between jobs (the self-hosted Macs) must never take a
+#     restore into a directory that outlives the job, because a package left in a
+#     cache that survives is installed by the next job without being re-checked:
+#     that is `isolated`, which restores nothing, requires BUN_INSTALL_CACHE_DIR to
+#     be a directory under RUNNER_TEMP (the runner empties it between jobs) and
+#     refuses to run otherwise, so every package such a job installs was
+#     downloaded and verified by that job. `none` is for hosted runners with no
+#     entry to restore (macOS, Windows) and for release builds, which take the cold
+#     verified install on purpose. scripts/ci/bun-cache-trust.test.ts pins all of it.
+
 inputs:
+  cache:
+    description: >-
+      'restore' (default): restore the read-only dependency cache first, hosted Linux only.
+      'none': install from the registry, no restore (hosted macOS/Windows, release builds).
+      'isolated': self-hosted runners that keep state between jobs. No restore, and
+      BUN_INSTALL_CACHE_DIR must already be a per-job directory under RUNNER_TEMP.
+    required: false
+    default: 'restore'
+  ignore-scripts:
+    description: "'true' adds --ignore-scripts (only ever removes behaviour)."
+    required: false
+    default: 'false'
   warm:
     description: >-
       'true' only from bun-cache-warm.yml: restore, and on a miss install from an empty
@@ -40,14 +66,30 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Check the cache mode
+      shell: bash
+      env:
+        CACHE_MODE: ${{ inputs.cache }}
+        WARM: ${{ inputs.warm }}
+      run: |
+        case "$CACHE_MODE" in
+          restore|none|isolated) ;;
+          *) echo "::error title=bun-install::cache must be restore, none or isolated (got '${CACHE_MODE}')"; exit 1 ;;
+        esac
+        if [ "$WARM" = "true" ] && [ "$CACHE_MODE" != "restore" ]; then
+          echo "::error title=bun-install::warm only makes sense with cache: restore (got '${CACHE_MODE}')"; exit 1
+        fi
+
     - name: Compute dependency cache key
       id: key
+      if: inputs.cache == 'restore'
       shell: bash
       run: |
         echo "key=bun-install-v1-${RUNNER_OS}-${RUNNER_ARCH}-bun$(bun --version)-$(sha256sum bun.lockb | cut -c1-32)" >> "$GITHUB_OUTPUT"
 
     - name: Restore dependency cache (read-only)
       id: cache
+      if: inputs.cache == 'restore'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.bun/install/cache
@@ -61,7 +103,9 @@ runs:
     - name: Install dependencies
       shell: bash
       env:
-        CACHE_STATE: ${{ steps.cache.outputs.cache-hit == 'true' && format('hit ({0})', steps.key.outputs.key) || format('miss ({0})', steps.key.outputs.key) }}
+        CACHE_STATE: ${{ inputs.cache != 'restore' && format('not restored ({0})', inputs.cache) || (steps.cache.outputs.cache-hit == 'true' && format('hit ({0})', steps.key.outputs.key) || format('miss ({0})', steps.key.outputs.key)) }}
+        BUN_INSTALL_ISOLATED_CACHE: ${{ inputs.cache == 'isolated' && '1' || '0' }}
+        BUN_INSTALL_IGNORE_SCRIPTS: ${{ inputs.ignore-scripts == 'true' && '1' || '0' }}
       run: bash scripts/ci/bun-install-bounded.sh
 
     - name: Save dependency cache (warm run, cache miss)

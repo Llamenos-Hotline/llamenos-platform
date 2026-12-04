@@ -194,8 +194,15 @@ function jobInputs(): Input[] {
     queue.push({ path, text: executable(read(path), path), dir: dirname(path) })
   }
   const seen = new Set<string>()
+  // Every text the job executes: its own steps, the composite actions it uses and
+  // the scripts in the closure. `bun install`, `bun run` and `hashFiles()` are
+  // searched in ALL of them — a job that moves a step into a composite action or
+  // a script (#3312: `bun install` moved into ./.github/actions/bun-install) still
+  // runs it, so its manifest, lockfile and entry points are still inputs.
+  const executed: string[] = [text]
   while (queue.length > 0) {
     const src = queue.shift() as { path: string; text: string; dir: string }
+    if (src.path !== `${workflow}#${JOB}`) executed.push(src.text)
     for (const m of src.text.matchAll(SCRIPT_REF)) {
       const path = resolveRef(m[1] as string, src.dir)
       if (path === undefined) throw new Error(`${src.path} references ${m[1]}, which does not resolve — teach resolveRef, never drop the reference`)
@@ -218,18 +225,19 @@ function jobInputs(): Input[] {
 
   // `bun install --frozen-lockfile` reads the manifest, the lockfile and, because
   // the entry points are TypeScript with aliases, tsconfig.json.
-  if (/\bbun install\b/.test(text)) {
+  const executedText = executed.join('\n')
+  if (/\bbun install\b/.test(executedText)) {
     out.push({ path: 'package.json', via: '`bun install`' }, { path: 'bun.lock', via: '`bun install --frozen-lockfile`' })
   }
   const entries = new Set<string>()
-  for (const m of text.matchAll(/\bbun\s+run\s+([A-Za-z0-9:_.-]+)/g)) {
+  for (const m of executedText.matchAll(/\bbun\s+run\s+([A-Za-z0-9:_.-]+)/g)) {
     for (const e of bunScriptEntries(m[1] as string)) entries.add(e)
   }
   if (entries.size > 0) out.push({ path: 'tsconfig.json', via: 'bun resolves the entry points\' path aliases from it' })
   for (const entry of entries) out.push(...tsClosure(entry))
 
   // Cache inputs: a path the job keys a cache on is a path whose change must re-run it.
-  for (const m of text.matchAll(/hashFiles\(([^)]*)\)/g)) {
+  for (const m of executedText.matchAll(/hashFiles\(([^)]*)\)/g)) {
     for (const g of (m[1] as string).matchAll(/'([^']+)'/g)) out.push({ path: globProbe(g[1] as string), via: 'hashFiles() cache key' })
   }
   // Local composite actions.
@@ -420,6 +428,8 @@ describe('break-it: the guard FAILS when a dependency is dropped from the filter
     ['|scripts/ci/mac-rust-toolchain\\.sh$', 'scripts/ci/mac-rust-toolchain.sh'],
     ['|scripts/ci/mac-rustup-init\\.pins$', 'scripts/ci/mac-rustup-init.pins'],
     ['|\\.github/actions/mac-rust-toolchain/action\\.yml$', '.github/actions/mac-rust-toolchain/action.yml'],
+    ['|scripts/ci/bun-install-bounded\\.sh$', 'scripts/ci/bun-install-bounded.sh'],
+    ['|\\.github/actions/bun-install/action\\.yml$', '.github/actions/bun-install/action.yml'],
     ['|\\.github/workflows/ci\\.yml$', '.github/workflows/ci.yml'],
     ['|\\.github/scripts/detect-changed-platforms\\.sh$', SCRIPT],
   ])('dropping %s reports %s', async (needle, mustReport) => {

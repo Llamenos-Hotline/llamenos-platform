@@ -307,6 +307,15 @@ crossed whenever **idle free < 12 GiB + ~5 GiB per sibling job running**:
 | Docker Desktop | 4.4 + 2.1 GiB | |
 | `/Library/Updates` | 2.0 GiB | a downloaded macOS update (needs the operator) |
 
+Since #3312 the CI jobs on this host no longer read or write `~/.bun/install/cache`:
+each exports `BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache` and installs with
+`cache: isolated` (`.github/actions/bun-install`), so the cache is emptied with the
+rest of `RUNNER_TEMP` between jobs. bun does not re-check a cached package against
+the lockfile, so a cache that outlived a job would hand the next job an unverified
+package. Anything still in the home cache is the operator's own and safe to delete.
+Each Mac job now downloads the locked tree itself (about 10-40 s, bounded and
+retried by `scripts/ci/bun-install-bounded.sh`).
+
 ### 2026-11-14, with the CI work volume
 
 Measured by `df -k` on the Mac, never `du` (APFS block sharing makes `du` lie by
