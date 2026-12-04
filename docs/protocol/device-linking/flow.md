@@ -26,7 +26,7 @@ This section also records the three divergent implementations that #1027 replace
 | Desktop HTTP-room transport, new device displays QR | **Design kept** — matches Signal's role assignment and the deployed server API; the screens themselves were removed |
 | Two-seed key-bundle payload (PR #1382) | **Implemented in Rust** (§6.7.2), with the ephemeral key agreement of #1865 (§6.3); the desktop IPC commands still drive the pre-#1865 key agreement and fail closed against it (§6.14); the end-to-end linking screens and mobile encrypt path remain unimplemented |
 
-> **Profile split.** The roles (§6.1), transport, and SAS ceremony (§6.3–§6.6) are the final design. They changed once more before any client shipped: #1865 took the primary's long-term X25519 key out of the key agreement — replacing it with a per-room ephemeral authenticated by a signed claim (§6.3.1) — and made the QR carry the new device's ephemeral key (§6.4). **v0** (§6.7.1) is the historical single-seed payload; PR #1382 implements **v1** (§6.7.2), the two-seed bundle, in Rust and desktop crypto. The end-to-end linking UI and mobile encrypt path are still unimplemented. The **target profile** (§6.12) replaces the payload again once the identity layer has a PUK and sigchain in active use. Each payload revision changes only the payload and, for the target profile, the claim body — the QR format, room transport, SAS ceremony and failure rules do not change.
+> **Profile split.** The roles (§6.1), transport, and SAS ceremony (§6.3–§6.6) are the final design. They changed once more before any client shipped: #1865 took the primary's long-term X25519 key out of the key agreement — replacing it with a per-room ephemeral authenticated by a signed claim (§6.3.1) — and made the QR carry the new device's ephemeral key (§6.4). **v0** (§6.7.1) is the historical single-seed payload; PR #1382 implements **v1** (§6.7.2), the two-seed bundle, in Rust and desktop crypto. The end-to-end linking UI and mobile encrypt path are still unimplemented. The **target profile** (§6.12) replaces the payload again once the identity layer has a PUK and sigchain in active use. Each payload revision changes the payload. The target profile changes more, as amended by #3366: the claim body (it names the user), the QR format (the required `d` parameter, §6.4), the room (`deviceKeys` at creation and a `pop` write, §6.8) and the failure rules (§6.10). Its room transport otherwise and its SAS ceremony (§6.6) do not change.
 
 ### 6.1 Roles
 
@@ -131,6 +131,21 @@ Notes:
 - The `primaryPubkey` field of the payload post is the primary's **Ed25519 signing** pubkey and MUST equal `sigPK` in the claim. The new device makes no decision on it: the verified claim and the AEAD-authenticated bundle are authoritative (§6.10, unauthenticated metadata). The deployed server treats the field as an opaque string and does not validate it.
 - The JSON envelope schemas live in `packages/protocol/schemas/provisioning.ts`: `createRoomBodySchema`, `roomPayloadBodySchema`, `provisionRoomResponseSchema` and `provisionRoomStatusResponseSchema`. There is no claim-body schema. The claim (§6.3.1) and the payload (§6.7) are binary, hex-encoded, and have no Zod schema.
 
+#### Target-profile flow (device keys bound to the QR)
+
+This subsection amends decisions L1 and L3 (device keys) of the v2 device-linking spec (`docs/superpowers/specs/2026-11-25-v2-device-linking-and-recovery.md`, §2 and §4.1). In the target profile (§6.12) the numbered flow above changes as follows; every step not named is unchanged.
+
+- **Step 1.** The new device also generates its long-term Ed25519 signing key and X-Wing key (§2.11).
+- **Step 2.** The room is created with `{ ephemeralPubkey: hex(ePK_n), deviceKeys: { signingPk, kemPk, format: 2 } }`. The room message is "device keys", never "claim": the claim stays the primary's signed ephemeral key (§6.3.1).
+- **Step 3.** The QR also carries `d = b64url(H(lp(utf8(L_DEVICE_LINK_KEYS)) ‖ lp(signingPk) ‖ lp(kemPk)))` (§6.4). A QR without a well-formed `d` is a parse error, and manual entry (§6.5) transcribes it.
+- **Step 5.** The primary takes `ePK_n` **and `d`** from the QR, never from the relay. After the `ephemeralPubkey` check it fetches the room's `deviceKeys` and aborts with `link_device_keys_mismatch` unless `H(…)` over them equals `d`. This is **before step 6**, so no SAS is ever shown for substituted keys. On abort nothing is posted, nothing is appended, and the room is abandoned. There is no fallback to the relay's copy of either `ePK_n` or `deviceKeys`.
+- **Steps 6–9.** The SAS ceremony, unchanged, with the claim naming the user under its signature.
+- **After step 9 (new device).** Once the user confirms the SAS, the new device signs `pop` over `(user, signingPk, kemPk, format)` with its signing key and posts it to the room. `user` comes from the claim.
+- **Before step 10 (primary).** The primary verifies `pop` against the `deviceKeys` it already matched to `d`. On failure it aborts with `chain_device_pop`: no `device_add` is appended and no payload is posted. Only then does it append `device_add` (naming exactly those keys, with `pop`), wrap the PUK to the `kemPk` and post the payload (steps 10–11).
+- **Step 12 (new device).** The `deviceAdd` in the bundle must name exactly the keys the new device created.
+
+The ordering is the rule: **`d` check, then SAS, then `pop`, then `device_add`**. No step may move earlier, and none may be skipped. Sealing the keys under a key derived from the SAS-attested secret after the SAS is rejected and MUST NOT be built.
+
 #### 6.3.1 Claim
 
 The claim is how the primary's ephemeral key reaches the new device, signed by the identity being transported. It is binary, hex-encoded on the wire (`hex258`):
@@ -151,6 +166,8 @@ Every field after the label is fixed-length, so the signed message is unambiguou
 2. `ePK_p` is a valid 32-byte X25519 key, not all-zero.
 3. `sigPK` decodes to an Ed25519 point and is not of small order.
 4. `sig` verifies under RFC 8032 **strict** rules — canonical `S`, no small-order components — over the message above. A claim minted for another room covers a different `ePK_n` and fails here.
+
+**Target profile.** The claim also names the user the new device is joining, inside the signed message, so the new device takes `user` for its `pop` (§6.3, target-profile flow) from a value the claim signature covers. The new byte layout is defined with the target-profile claim version by the build (#2975); it MUST keep the signed message unambiguous, length-prefixing every variable-length field.
 
 What the claim provides: it binds `ePK_p` to this room and to the identity whose seeds the bundle carries. Step 12 checks that the bundle's signing seed derives `sigPK`, so a payload cannot transport an identity other than the one that authorized the room's key. The AAD binds the ciphertext to the exact claim that was verified.
 
