@@ -1,6 +1,15 @@
 package org.llamenos.hotline.steps.notes
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -23,93 +32,98 @@ import org.llamenos.hotline.steps.BaseSteps
 class CustomFieldSteps : BaseSteps() {
 
     // ---- Custom fields admin ----
+    //
+    // Every step here either does what it says or fails: a missing dialog, input or card is
+    // an error, not a reason to carry on. The Thens read what the app shows after the server
+    // has answered — the saved banner (`fields-saved`), the card of the field by name — so a
+    // field that never reached the server cannot pass.
 
     @When("I fill in the field label with {string}")
     fun iFillInTheFieldLabelWith(label: String) {
-        try {
-            onNodeWithTag("field-label-input").performTextClearance()
-            onNodeWithTag("field-label-input").performTextInput(label)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Field label input not available
-        }
+        waitForNode("field-label-input", timeoutMillis = 10_000)
+        onNodeWithTag("field-label-input").performTextClearance()
+        onNodeWithTag("field-label-input").performTextInput(label)
+        composeRule.waitForIdle()
     }
 
     @Then("the field name should auto-generate as {string}")
     fun theFieldNameShouldAutoGenerateAs(name: String) {
-        assertAnyTagDisplayed("field-label-input", "fields-list", "admin-tabs", "dashboard-title")
+        waitForNode("field-name-preview", timeoutMillis = 10_000)
+        onNodeWithTag("field-name-preview").assertTextEquals(name, includeEditableText = true)
     }
 
     @Then("I should see a success message")
     fun iShouldSeeASuccessMessage() {
-        // After save, the dialog dismisses and we return to the list
-        assertAnyTagDisplayed("fields-list", "fields-empty")
+        // `fields-saved` appears only once the server accepted the PUT; a rejected save shows
+        // `fields-error` instead, and its text is the reason.
+        try {
+            composeRule.waitUntil(15_000) { isAnyTagDisplayed("fields-saved", "fields-error") }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("Neither a saved message nor an error followed the save. On screen: ${tagsOnScreen()}", e)
+        }
+        if (isAnyTagDisplayed("fields-error")) {
+            val reason = onAllNodes(hasAnyAncestor(hasTestTag("fields-error")) and hasText("", substring = true), useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
+                .joinToString(" ") { it.text }
+            throw AssertionError("The save was rejected: $reason")
+        }
+        onNodeWithTag("fields-saved").assertIsDisplayed()
     }
 
     @Then("{string} should appear in the field list")
     fun shouldAppearInTheFieldList(fieldName: String) {
-        composeRule.waitForIdle()
         try {
-            composeRule.onAllNodesWithText(fieldName, substring = true).onFirst().assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Field may not persist without backend — accept fields area being visible
-            assertAnyTagDisplayed("fields-list", "fields-empty")
+            composeRule.waitUntil(15_000) { fieldCardsNamed(fieldName).isNotEmpty() }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("No field named '$fieldName' is on the list. On screen: ${tagsOnScreen()}", e)
         }
     }
 
     @When("I change the field type to {string}")
     fun iChangeTheFieldTypeTo(fieldType: String) {
-        try {
-            onNodeWithTag("field-type-select").performClick()
-            composeRule.waitForIdle()
-            composeRule.onAllNodesWithText(fieldType, ignoreCase = true).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Field type select not available
-        }
+        waitForNode("field-type-select", timeoutMillis = 10_000)
+        onNodeWithTag("field-type-select").performClick()
+        composeRule.waitForIdle()
+        onAllNodes(hasText(fieldType, ignoreCase = true) and hasClickAction()).onFirst().performClick()
+        composeRule.waitForIdle()
+        onNodeWithTag("field-type-select").assertTextEquals(fieldType, includeEditableText = true)
     }
 
     @When("I add option {string}")
     fun iAddOption(optionText: String) {
-        try {
-            composeRule.onAllNodesWithText("New option", substring = true).onFirst().performTextInput(optionText)
-            composeRule.waitForIdle()
-            onNodeWithTag("add-field-option").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Option input not available
+        val before = optionRows()
+        waitForNode("field-option-input", timeoutMillis = 10_000)
+        onNodeWithTag("field-option-input").performTextInput(optionText)
+        composeRule.waitForIdle()
+        onNodeWithTag("add-field-option").performClick()
+        composeRule.waitForIdle()
+        check(optionRows() == before + 1) {
+            "Adding option '$optionText' left ${optionRows()} option row(s); there were $before before"
         }
+        onNodeWithTag("field-option-$before", useUnmergedTree = true).assertIsDisplayed()
+        onAllNodes(hasText(optionText) and hasAnyAncestor(hasTestTag("field-option-$before")), useUnmergedTree = true)
+            .onFirst().assertExists()
     }
 
     @Given("a custom field {string} exists")
     fun aCustomFieldExists(fieldName: String) {
-        try {
-            onNodeWithTag("create-field-fab").performClick()
-            composeRule.waitForIdle()
-            onNodeWithTag("field-label-input").performTextInput(fieldName)
-            onNodeWithTag("confirm-field-save").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Field creation flow not available
-        }
+        waitForNode("create-field-fab", timeoutMillis = 10_000)
+        onNodeWithTag("create-field-fab").performClick()
+        iFillInTheFieldLabelWith(fieldName)
+        onNodeWithTag("confirm-field-save").performClick()
+        composeRule.waitForIdle()
+        iShouldSeeASuccessMessage()
+        shouldAppearInTheFieldList(fieldName)
     }
 
     @When("I click the delete button on {string}")
     fun iClickTheDeleteButtonOn(fieldName: String) {
-        // Find the delete button for the field by looking for delete-field-{slug}
+        // Field ids are the slug of the label, so the button for "ToDelete" is `delete-field-todelete`.
         val slug = fieldName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
-        try {
-            onNodeWithTag("delete-field-$slug").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Field may not exist — try clicking any delete button
-            try {
-                onAllNodes(hasTestTagPrefix("delete-field-")).onFirst().performClick()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) {
-                // No fields to delete
-            }
-        }
+        waitForNode("delete-field-$slug", timeoutMillis = 10_000)
+        onNodeWithTag("delete-field-$slug").performClick()
+        composeRule.waitForIdle()
     }
 
     @When("I confirm the deletion")
@@ -120,9 +134,26 @@ class CustomFieldSteps : BaseSteps() {
 
     @Then("{string} should no longer appear in the field list")
     fun shouldNoLongerAppearInTheFieldList(fieldName: String) {
-        composeRule.waitForIdle()
-        assertAnyTagDisplayed("fields-list", "fields-empty")
+        // The delete is a PUT of the remaining fields; the list is re-read after the server answers.
+        iShouldSeeASuccessMessage()
+        try {
+            composeRule.waitUntil(15_000) { fieldCardsNamed(fieldName).isEmpty() }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("A field named '$fieldName' is still on the list. On screen: ${tagsOnScreen()}", e)
+        }
     }
+
+    /** The field cards on the list that show [fieldName] as their label. */
+    private fun fieldCardsNamed(fieldName: String) =
+        composeRule.onAllNodes(
+            hasTestTagPrefix("field-card-") and hasAnyDescendant(hasText(fieldName)),
+            useUnmergedTree = true,
+        ).fetchSemanticsNodes()
+
+    /** How many option rows the open field dialog lists. */
+    private fun optionRows() =
+        composeRule.onAllNodes(hasTestTagPrefix("field-option-") and !hasTestTag("field-option-input"), useUnmergedTree = true)
+            .fetchSemanticsNodes().size
 
     // ---- Notes with custom fields (requires note form integration — Epic 230) ----
 

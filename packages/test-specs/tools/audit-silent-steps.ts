@@ -746,6 +746,9 @@ export function writeSilentBaseline(findings: SilentStepFinding[], path = SILENT
  * 68. The four now read the body through `readJsonResponse` (tests/api-helpers.ts), which throws
  * on a non-JSON body, so the ceiling follows the measurement down instead of absorbing them.
  *
+ * android 291 -> 280 on 2026-12-04 (#3328): the blast-campaign and custom-fields steps (and the shared
+ * "I should see the {string} heading") now throw instead of catching, and both files ship.
+ *
  * Relationship to the silent-step baseline: they measure DIFFERENT defects and neither
  * supersedes the other. `silent-steps.baseline.json` is per-step and authoritative for steps
  * that assert nothing; this is a per-platform COUNT, authoritative only for steps that catch and
@@ -753,7 +756,7 @@ export function writeSilentBaseline(findings: SilentStepFinding[], path = SILENT
  * lists every swallowing step and why the ceiling must be re-measured, not bumped, when it trips.
  */
 const SWALLOW_BASELINE: { steps: Record<AuditPlatform, number>; androidExecutedThroughThen: number } = {
-  steps: { "desktop-backend": 64, android: 291 },
+  steps: { "desktop-backend": 64, android: 280 },
   androidExecutedThroughThen: 5,
 };
 

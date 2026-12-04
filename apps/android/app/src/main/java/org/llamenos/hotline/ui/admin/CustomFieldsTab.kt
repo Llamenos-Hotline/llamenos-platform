@@ -115,11 +115,22 @@ fun CustomFieldsTab(
                 .fillMaxSize()
                 .padding(paddingValues),
         ) {
+            Text(
+                text = stringResource(R.string.custom_fields_title),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .testTag("fields-title"),
+            )
+            // The state panes take the height left under the heading (`weight`), not all of it
+            // (`fillMaxSize`): a pane that fills the Column leaves the error card below it zero
+            // height, so a failed save would show nothing.
             when {
                 uiState.isLoadingFields -> {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxWidth()
                             .testTag("fields-loading"),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -130,7 +141,8 @@ fun CustomFieldsTab(
                 uiState.customFields.isEmpty() && !uiState.isLoadingFields -> {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxWidth()
                             .padding(32.dp)
                             .testTag("fields-empty"),
                         contentAlignment = Alignment.Center,
@@ -157,7 +169,8 @@ fun CustomFieldsTab(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxWidth()
                             .testTag("fields-list"),
                     ) {
                         items(
@@ -172,6 +185,17 @@ fun CustomFieldsTab(
                         }
                     }
                 }
+            }
+
+            if (uiState.fieldsSaved) {
+                Text(
+                    text = stringResource(R.string.admin_fields_saved),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .testTag("fields-saved"),
+                )
             }
 
             if (uiState.fieldsError != null) {
@@ -298,6 +322,20 @@ private fun CustomFieldDialog(
                         .testTag("field-label-input"),
                 )
 
+                // The name the field is stored under, derived from the label: shown so the admin
+                // sees what a note's value will be keyed by before saving.
+                OutlinedTextField(
+                    value = existingField?.name ?: customFieldSlug(label),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(stringResource(R.string.custom_fields_field_name)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .testTag("field-name-preview"),
+                )
+
                 Spacer(Modifier.height(8.dp))
 
                 // Type selector
@@ -402,7 +440,9 @@ private fun CustomFieldDialog(
                             onValueChange = { newOption = it },
                             placeholder = { Text(stringResource(R.string.field_option_new)) },
                             singleLine = true,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("field-option-input"),
                         )
                         Spacer(Modifier.width(8.dp))
                         IconButton(
@@ -423,7 +463,7 @@ private fun CustomFieldDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val slug = label.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+                    val slug = customFieldSlug(label)
                     val fieldType = CustomFieldDefinitionType.entries.find { it.value == type }
                         ?: CustomFieldDefinitionType.Text
                     val fieldContext = SharedContext.entries.find { it.value == context }
@@ -457,3 +497,7 @@ private fun CustomFieldDialog(
         },
     )
 }
+
+/** The stored name of a field: its label lower-cased, runs of anything else collapsed to a hyphen. */
+internal fun customFieldSlug(label: String): String =
+    label.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')

@@ -26,6 +26,7 @@ Feature: Blast Campaign
     When I navigate to the "Blasts" page
     And I click "New Blast"
     And I compose a blast message
+    And I select recipients
     And I set a future send time
     And I click "Schedule Send"
     Then the blast should appear as "Scheduled"

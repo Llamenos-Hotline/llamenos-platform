@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -222,6 +223,16 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
                 e,
             )
         }
+    }
+
+    /**
+     * Predicate: true if some node showing [text] (case-insensitive) is displayed right now.
+     * Does not wait and never fails the step — use it inside a `waitUntil`.
+     */
+    protected fun isTextDisplayed(text: String): Boolean {
+        val nodes = composeRule.onAllNodesWithText(text, ignoreCase = true)
+        val count = runCatching { nodes.fetchSemanticsNodes().size }.getOrDefault(0)
+        return (0 until count).any { index -> runCatching { nodes[index].assertIsDisplayed() }.isSuccess }
     }
 
     /** Every test tag in the semantics tree right now — what a failed wait was actually looking at. */
