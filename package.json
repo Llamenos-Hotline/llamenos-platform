@@ -16,7 +16,7 @@
     "deploy": "bun run deploy:site",
     "deploy:site": "cd site && bun run deploy",
     "dev:tunnel": "bash scripts/dev-tunnel.sh",
-    "build:server": "bun build src/server/index.ts --target=bun --outdir=dist/server",
+    "build:server": "bun build src/server/index.ts --target=bun --outdir=dist/server --external zod-to-json-schema",
     "build:docker": "bun run build:server",
     "start:server": "PLATFORM=bun bun --sql-preconnect src/server/index.ts",
     "typecheck": "bunx tsc --noEmit",

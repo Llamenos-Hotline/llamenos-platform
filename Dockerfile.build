@@ -64,7 +64,11 @@ COPY packages/protocol/ packages/protocol/
 RUN bun run build
 
 # Build server for reproducibility (Bun build with bytecode)
-RUN bun build src/server/index.ts --target=bun --outdir=dist/server --sourcemap
+# Via the package script, not a copy of its command line: the script carries
+# `--external zod-to-json-schema` (an optional peer of hono-openapi's schema
+# converter that only Zod 3 schemas use; this codebase is Zod 4), and a second
+# copy of the flags is how this step drifted from `bun run build:server`.
+RUN bun run build:server --sourcemap
 
 # ─────────────────────────────────────────────────────────────────────────
 # Artifact carrier — this is what `docker build -f Dockerfile.build` yields.
