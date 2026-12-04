@@ -101,8 +101,11 @@ docs_sweep_build_sandbox() {
       sandbox+=(--perms 0555 --tmpfs "$HOME/.claude/$f" --remount-ro "$HOME/.claude/$f")
     fi
   done
-  for f in hooks config; do
-    if [ -e "$GIT_COMMON/$f" ]; then sandbox+=(--ro-bind "$GIT_COMMON/$f" "$GIT_COMMON/$f"); fi
-  done
+  if [ -e "$GIT_COMMON/hooks" ]; then
+    sandbox+=(--ro-bind "$GIT_COMMON/hooks" "$GIT_COMMON/hooks")
+  else
+    sandbox+=(--perms 0555 --tmpfs "$GIT_COMMON/hooks" --remount-ro "$GIT_COMMON/hooks")
+  fi
+  if [ -e "$GIT_COMMON/config" ]; then sandbox+=(--ro-bind "$GIT_COMMON/config" "$GIT_COMMON/config"); fi
   sandbox+=(--chdir "$WT")
 }
