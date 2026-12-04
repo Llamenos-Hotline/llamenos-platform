@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.hub.ActiveHubState
+import java.time.Instant
 import javax.inject.Inject
 
 /**
@@ -85,6 +86,8 @@ data class CreateBlastRequest(
     val name: String,
     val content: BlastMessageContent,
     val channels: List<String>,
+    /** ISO-8601 UTC instant; the server schedules the blast for then (`scheduleBlastBodySchema`). */
+    val scheduledAt: String? = null,
 )
 
 /** Channels `createBlastBodySchema` accepts, in display order. */
@@ -154,10 +157,18 @@ class BlastsViewModel @Inject constructor(
     }
 
     /**
-     * Create a blast as a draft, and — when [sendNow] — send it straight away.
-     * A failed send leaves the draft listed, so it can be retried from its card.
+     * Create a blast as a draft, and — when [sendNow] — send it straight away, or — when
+     * [scheduledAt] is given — have the server schedule it for then (it must be in the future;
+     * the server refuses a past time and the blast stays a draft). A failed send leaves the
+     * draft listed, so it can be retried from its card.
      */
-    fun createBlast(name: String, message: String, channels: List<String>, sendNow: Boolean) {
+    fun createBlast(
+        name: String,
+        message: String,
+        channels: List<String>,
+        sendNow: Boolean,
+        scheduledAt: Instant? = null,
+    ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, error = null) }
             try {
@@ -168,6 +179,7 @@ class BlastsViewModel @Inject constructor(
                         name = name.trim(),
                         content = BlastMessageContent(body = message),
                         channels = channels,
+                        scheduledAt = scheduledAt?.toString(),
                     ),
                 )
                 _uiState.update { it.copy(showCreateDialog = false) }

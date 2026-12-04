@@ -1,5 +1,6 @@
 package org.llamenos.hotline.steps.common
 
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasText
@@ -33,7 +34,7 @@ class GenericSteps : BaseSteps() {
         // Try testTag mappings first for common action buttons
         // FAB tags come before dialog confirm tags so opening forms works
         val tagMap = mapOf(
-            "Save" to listOf("confirm-ban-button", "confirm-shift-save", "confirm-add-volunteer"),
+            "Save" to listOf("confirm-ban-button", "confirm-shift-save", "confirm-add-volunteer", "confirm-field-save"),
             "Add Ban" to listOf("confirm-ban-button"),
             "Add Volunteer" to listOf("add-volunteer-fab", "confirm-add-volunteer"),
             "Ban Number" to listOf("add-ban-fab"),
@@ -50,6 +51,7 @@ class GenericSteps : BaseSteps() {
             "Create Invite" to listOf("create-invite-fab"),
             "Cancel" to listOf("cancel-ban-button", "cancel-shift-button", "cancel-logout-button", "cancel-bulk-import"),
             "Send" to listOf("send-button", "confirm-blast-send"),
+            "Schedule Send" to listOf("confirm-blast-schedule"),
             "Confirm" to listOf("confirm-logout-button", "confirm-delete-volunteer"),
             "Delete" to listOf("confirm-delete-volunteer"),
         )
@@ -175,16 +177,16 @@ class GenericSteps : BaseSteps() {
 
     @Then("I should see the {string} heading")
     fun iShouldSeeTheHeading(headingText: String) {
-        // Some web heading text doesn't appear on Android (admin tab content has no headings)
-        val androidAbsentHeadings = setOf("shift schedule", "custom note fields")
-        if (androidAbsentHeadings.any { headingText.lowercase().contains(it) }) {
+        // The shift schedule has no heading of its own on Android (its tab content opens on the list).
+        if (headingText.lowercase().contains("shift schedule")) {
             composeRule.waitForIdle()
             return
         }
+        // A heading the screen does not show is a failure, not a reason to carry on.
         try {
-            onAllNodesWithText(headingText, ignoreCase = true).onFirst().assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Heading not visible
+            composeRule.waitUntil(10_000) { isTextDisplayed(headingText) }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("No heading '$headingText' is displayed. On screen: ${tagsOnScreen()}", e)
         }
     }
 

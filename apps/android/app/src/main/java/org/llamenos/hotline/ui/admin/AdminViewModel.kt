@@ -155,6 +155,8 @@ data class AdminUiState(
     val customFields: List<CustomFieldDef> = emptyList(),
     val isLoadingFields: Boolean = false,
     val fieldsError: String? = null,
+    /** The last save or delete of the field definitions was accepted by the server. */
+    val fieldsSaved: Boolean = false,
     val showCreateFieldDialog: Boolean = false,
     val editingField: CustomFieldDef? = null,
 
@@ -798,7 +800,9 @@ class AdminViewModel @Inject constructor(
 
     fun saveCustomField(field: CustomFieldDef) {
         viewModelScope.launch {
-            _uiState.update { it.copy(showCreateFieldDialog = false, editingField = null, fieldsError = null) }
+            _uiState.update {
+                it.copy(showCreateFieldDialog = false, editingField = null, fieldsError = null, fieldsSaved = false)
+            }
             try {
                 val currentFields = _uiState.value.customFields.toMutableList()
                 val existingIndex = currentFields.indexOfFirst { it.id == field.id }
@@ -809,6 +813,7 @@ class AdminViewModel @Inject constructor(
                 }
                 val request = UpdateCustomFieldsRequest(fields = currentFields)
                 apiService.requestNoContent("PUT", "/api/settings/custom-fields", request)
+                _uiState.update { it.copy(fieldsSaved = true) }
                 loadCustomFields()
             } catch (e: Exception) {
                 _uiState.update {
@@ -821,11 +826,12 @@ class AdminViewModel @Inject constructor(
     fun deleteCustomField(fieldId: String, confirmation: DeletionConfirmed) {
         confirmation.requireFor(AdminDeletion.CUSTOM_FIELD, fieldId)
         viewModelScope.launch {
-            _uiState.update { it.copy(fieldsError = null) }
+            _uiState.update { it.copy(fieldsError = null, fieldsSaved = false) }
             try {
                 val updatedFields = _uiState.value.customFields.filter { it.id != fieldId }
                 val request = UpdateCustomFieldsRequest(fields = updatedFields)
                 apiService.requestNoContent("PUT", "/api/settings/custom-fields", request)
+                _uiState.update { it.copy(fieldsSaved = true) }
                 loadCustomFields()
             } catch (e: Exception) {
                 _uiState.update {

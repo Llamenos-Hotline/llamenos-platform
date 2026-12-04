@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -29,6 +30,8 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -39,8 +42,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -51,11 +57,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import org.llamenos.hotline.R
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.time.temporal.ChronoUnit
 
 /**
  * Blasts screen: broadcast messages to the hub's opted-in subscribers.
@@ -76,8 +91,8 @@ fun BlastsScreen(
         CreateBlastDialog(
             isSaving = uiState.isSaving,
             onDismiss = { viewModel.dismissCreateDialog() },
-            onCreate = { name, message, channels, sendNow ->
-                viewModel.createBlast(name, message, channels, sendNow)
+            onCreate = { name, message, channels, sendNow, scheduledAt ->
+                viewModel.createBlast(name, message, channels, sendNow, scheduledAt)
             },
         )
     }
@@ -126,7 +141,8 @@ fun BlastsScreen(
                 uiState.isLoading && uiState.blasts.isEmpty() -> {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxWidth()
                             .testTag("blasts-loading"),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -137,7 +153,8 @@ fun BlastsScreen(
                 uiState.blasts.isEmpty() && !uiState.isLoading -> {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxWidth()
                             .padding(32.dp)
                             .testTag("blasts-empty"),
                         contentAlignment = Alignment.Center,
@@ -164,7 +181,8 @@ fun BlastsScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxWidth()
                             .testTag("blasts-list"),
                     ) {
                         items(
@@ -220,6 +238,20 @@ private fun blastChannelLabel(channel: String): String = when (channel) {
     else -> channel
 }
 
+/** An ISO-8601 instant the server returned, in the device's zone and locale; the raw text if it is not one. */
+private fun formatBlastInstant(iso: String): String = try {
+    formatScheduleTime(LocalDateTime.ofInstant(Instant.parse(iso), ZoneId.systemDefault()))
+} catch (_: java.time.format.DateTimeParseException) {
+    iso
+}
+
+private fun formatScheduleTime(time: LocalDateTime): String =
+    time.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT))
+
+/** The default send time offered when scheduling is switched on: the next whole hour after one hour from now. */
+private fun defaultScheduleTime(): LocalDateTime =
+    LocalDateTime.now().plusHours(1).truncatedTo(ChronoUnit.HOURS).plusHours(1)
+
 @Composable
 private fun BlastCard(
     blast: BlastItem,
@@ -256,6 +288,16 @@ private fun BlastCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("blast-message-${blast.id}"),
                 )
+                blast.scheduledAt?.let { scheduledAt ->
+                    if (blast.status == "scheduled") {
+                        Text(
+                            text = stringResource(R.string.blasts_scheduled_at, formatBlastInstant(scheduledAt)),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("blast-scheduled-at-${blast.id}"),
+                        )
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Badge(
@@ -328,12 +370,16 @@ private fun BlastCard(
 private fun CreateBlastDialog(
     isSaving: Boolean,
     onDismiss: () -> Unit,
-    onCreate: (name: String, message: String, channels: List<String>, sendNow: Boolean) -> Unit,
+    onCreate: (name: String, message: String, channels: List<String>, sendNow: Boolean, scheduledAt: Instant?) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     val selectedChannels = remember { mutableStateListOf<String>() }
+    // null = send now / draft; set = the local time the blast is scheduled for.
+    var scheduleTime by remember { mutableStateOf<LocalDateTime?>(null) }
+    val scheduledAt = scheduleTime?.atZone(ZoneId.systemDefault())?.toInstant()?.truncatedTo(ChronoUnit.SECONDS)
     val canSubmit = !isSaving && name.isNotBlank() && message.isNotBlank() && selectedChannels.isNotEmpty()
+    val canSchedule = canSubmit && scheduledAt != null && scheduledAt.isAfter(Instant.now())
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -373,17 +419,21 @@ private fun CreateBlastDialog(
 
                 Spacer(Modifier.height(4.dp))
 
+                val allSelected = selectedChannels.size == BLAST_CHANNELS.size
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.testTag("blast-select-all"),
+                    modifier = Modifier
+                        .toggleable(
+                            value = allSelected,
+                            role = Role.Checkbox,
+                            onValueChange = { checked ->
+                                selectedChannels.clear()
+                                if (checked) selectedChannels.addAll(BLAST_CHANNELS)
+                            },
+                        )
+                        .testTag("blast-select-all"),
                 ) {
-                    Checkbox(
-                        checked = selectedChannels.size == BLAST_CHANNELS.size,
-                        onCheckedChange = { checked ->
-                            selectedChannels.clear()
-                            if (checked) selectedChannels.addAll(BLAST_CHANNELS)
-                        },
-                    )
+                    Checkbox(checked = allSelected, onCheckedChange = null)
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.blasts_select_all))
                 }
@@ -391,28 +441,64 @@ private fun CreateBlastDialog(
                 BLAST_CHANNELS.forEach { channel ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.testTag("blast-channel-$channel"),
+                        modifier = Modifier
+                            .toggleable(
+                                value = channel in selectedChannels,
+                                role = Role.Checkbox,
+                                onValueChange = { checked ->
+                                    if (checked) selectedChannels.add(channel)
+                                    else selectedChannels.remove(channel)
+                                },
+                            )
+                            .testTag("blast-channel-$channel"),
                     ) {
-                        Checkbox(
-                            checked = channel in selectedChannels,
-                            onCheckedChange = { checked ->
-                                if (checked) selectedChannels.add(channel)
-                                else selectedChannels.remove(channel)
-                            },
-                        )
+                        Checkbox(checked = channel in selectedChannels, onCheckedChange = null)
                         Spacer(Modifier.width(8.dp))
                         Text(blastChannelLabel(channel))
                     }
                 }
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .toggleable(
+                            value = scheduleTime != null,
+                            role = Role.Checkbox,
+                            onValueChange = { checked ->
+                                scheduleTime = if (checked) defaultScheduleTime() else null
+                            },
+                        )
+                        .testTag("blast-schedule-toggle"),
+                ) {
+                    Checkbox(checked = scheduleTime != null, onCheckedChange = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.blasts_schedule_later))
+                }
+
+                scheduleTime?.let { time ->
+                    BlastSchedulePicker(time = time, onChange = { scheduleTime = it })
+                }
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = { onCreate(name, message, selectedChannels.toList(), true) },
-                enabled = canSubmit,
-                modifier = Modifier.testTag("confirm-blast-send"),
-            ) {
-                Text(stringResource(R.string.blasts_send_now))
+            if (scheduledAt != null) {
+                TextButton(
+                    onClick = { onCreate(name, message, selectedChannels.toList(), false, scheduledAt) },
+                    enabled = canSchedule,
+                    modifier = Modifier.testTag("confirm-blast-schedule"),
+                ) {
+                    Text(stringResource(R.string.blasts_schedule_send))
+                }
+            } else {
+                TextButton(
+                    onClick = { onCreate(name, message, selectedChannels.toList(), true, null) },
+                    enabled = canSubmit,
+                    modifier = Modifier.testTag("confirm-blast-send"),
+                ) {
+                    Text(stringResource(R.string.blasts_send_now))
+                }
             }
         },
         dismissButton = {
@@ -420,14 +506,111 @@ private fun CreateBlastDialog(
                 TextButton(onClick = onDismiss) {
                     Text(stringResource(android.R.string.cancel))
                 }
-                TextButton(
-                    onClick = { onCreate(name, message, selectedChannels.toList(), false) },
-                    enabled = canSubmit,
-                    modifier = Modifier.testTag("confirm-blast-draft"),
-                ) {
-                    Text(stringResource(R.string.blasts_save_draft))
+                if (scheduledAt == null) {
+                    TextButton(
+                        onClick = { onCreate(name, message, selectedChannels.toList(), false, null) },
+                        enabled = canSubmit,
+                        modifier = Modifier.testTag("confirm-blast-draft"),
+                    ) {
+                        Text(stringResource(R.string.blasts_save_draft))
+                    }
                 }
             }
         },
     )
+}
+
+/**
+ * The send time of a scheduled blast: the chosen local date and time, with a date picker and a
+ * time picker to change either. The server refuses a time that is not in the future, so the
+ * dialog's Schedule Send stays disabled until it is.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BlastSchedulePicker(
+    time: LocalDateTime,
+    onChange: (LocalDateTime) -> Unit,
+) {
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+
+    Spacer(Modifier.height(4.dp))
+    Text(
+        text = stringResource(R.string.blasts_schedule_date),
+        style = MaterialTheme.typography.labelMedium,
+    )
+    Text(
+        text = formatScheduleTime(time),
+        style = MaterialTheme.typography.bodyLarge,
+        modifier = Modifier.testTag("blast-schedule-time"),
+    )
+    Row {
+        TextButton(
+            onClick = { showDatePicker = true },
+            modifier = Modifier.testTag("blast-schedule-pick-date"),
+        ) {
+            Text(time.toLocalDate().format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)))
+        }
+        TextButton(
+            onClick = { showTimePicker = true },
+            modifier = Modifier.testTag("blast-schedule-pick-time"),
+        ) {
+            Text(time.toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)))
+        }
+    }
+
+    if (showDatePicker) {
+        // The picker speaks UTC midnight for the picked day, whatever the device zone is.
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = time.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        state.selectedDateMillis?.let { millis ->
+                            val date = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                            onChange(LocalDateTime.of(date, time.toLocalTime()))
+                        }
+                        showDatePicker = false
+                    },
+                    modifier = Modifier.testTag("blast-schedule-date-confirm"),
+                ) {
+                    Text(stringResource(R.string.common_ok))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        ) {
+            DatePicker(state = state, modifier = Modifier.testTag("blast-schedule-date-picker"))
+        }
+    }
+
+    if (showTimePicker) {
+        val state = rememberTimePickerState(initialHour = time.hour, initialMinute = time.minute)
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            text = { TimePicker(state = state, modifier = Modifier.testTag("blast-schedule-time-picker")) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onChange(LocalDateTime.of(time.toLocalDate(), LocalTime.of(state.hour, state.minute)))
+                        showTimePicker = false
+                    },
+                    modifier = Modifier.testTag("blast-schedule-time-confirm"),
+                ) {
+                    Text(stringResource(R.string.common_ok))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
 }

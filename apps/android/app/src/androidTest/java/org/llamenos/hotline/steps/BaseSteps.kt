@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -224,6 +225,16 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
         }
     }
 
+    /**
+     * Predicate: true if some node showing [text] (case-insensitive) is displayed right now.
+     * Does not wait and never fails the step — use it inside a `waitUntil`.
+     */
+    protected fun isTextDisplayed(text: String): Boolean {
+        val nodes = composeRule.onAllNodesWithText(text, ignoreCase = true)
+        val count = runCatching { nodes.fetchSemanticsNodes().size }.getOrDefault(0)
+        return (0 until count).any { index -> runCatching { nodes[index].assertIsDisplayed() }.isSuccess }
+    }
+
     /** Every test tag in the semantics tree right now — what a failed wait was actually looking at. */
     protected fun tagsOnScreen(): String = runCatching {
         composeRule
@@ -357,15 +368,20 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
             "settings" -> "admin-tab-settings"
             else -> tabName.lowercase().replace(" ", "-")
         }
-        // Admin tabs are in a horizontal ScrollableTabRow. The tab nodes exist
-        // in the semantics tree even when off-screen, so performClick() works
-        // without needing to scroll the tab into the visible viewport first.
-        // Do NOT use performScrollTo() — it uses vertical scroll semantics.
+        // The admin tabs sit in a horizontal ScrollableTabRow. A tab's node exists in the
+        // semantics tree whether or not it is on screen, but a click is injected at the
+        // node's centre: on a narrow screen (the CI emulator is 320dp wide) the later tabs
+        // are past the edge, and a click there lands on nothing. A person scrolls the row
+        // first, so the step does too — performScrollTo() scrolls along whichever axis the
+        // enclosing container scrolls on.
         try {
+            runCatching { onNodeWithTag(tabTag).performScrollTo() }
+                .onFailure { Log.d(TAG, "navigateToAdminTab: '$tabTag' could not be scrolled to; clicking it where it is", it) }
             onNodeWithTag(tabTag).performClick()
             composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Admin tab not available
+        } catch (e: Throwable) {
+            // Admin tab not available. Say so: a step that goes on from here is on the wrong tab.
+            Log.w(TAG, "navigateToAdminTab: could not open '$tabTag'", e)
         }
     }
 
