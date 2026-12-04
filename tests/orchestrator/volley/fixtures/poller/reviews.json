@@ -1,0 +1,25 @@
+[
+  {
+    "id": 9001,
+    "user": { "login": "volley-security[bot]", "type": "Bot" },
+    "body": "Two findings.",
+    "state": "CHANGES_REQUESTED",
+    "commit_id": "1111111111111111111111111111111111111111",
+    "submitted_at": "2026-12-03T10:01:00Z"
+  },
+  {
+    "id": 9002,
+    "user": { "login": "volley-security[bot]", "type": "Bot" },
+    "body": "",
+    "state": "COMMENTED",
+    "commit_id": "1111111111111111111111111111111111111111",
+    "submitted_at": "2026-12-03T10:05:00Z"
+  },
+  {
+    "id": 9003,
+    "user": { "login": "octo-author", "type": "User" },
+    "body": "",
+    "state": "PENDING",
+    "commit_id": "1111111111111111111111111111111111111111"
+  }
+]

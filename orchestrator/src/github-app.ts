@@ -450,6 +450,9 @@ async function resolveInstallationId(http: AppHttp, jwt: string, secrets: readon
 export interface MintTokenOptions extends CredentialIo {
   http?: AppHttp
   now?: () => number
+  /** Down-scope the token to these permissions (GitHub's access-token
+   *  request body); absent, the token carries all of the App's own. */
+  permissions?: Readonly<Record<string, 'read' | 'write'>>
 }
 
 /**
@@ -470,6 +473,7 @@ export async function mintInstallationToken(opts: MintTokenOptions = {}): Promis
     method: 'POST',
     url: `${GITHUB_API}/app/installations/${encodeURIComponent(installationId)}/access_tokens`,
     authorization: `Bearer ${jwt}`,
+    ...(opts.permissions === undefined ? {} : { body: JSON.stringify({ permissions: opts.permissions }) }),
   }, secrets, what)
   if (res.status !== 201) {
     throw new VerdictRecorderError(`${what} failed: HTTP ${res.status} — ${githubErrorDetail(res.body, secrets)}`, secrets)

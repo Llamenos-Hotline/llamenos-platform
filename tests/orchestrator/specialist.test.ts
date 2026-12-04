@@ -29,7 +29,7 @@ describe('resolveReviewerLabel against the real agent registry', () => {
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(r.profile.agent).toBe(CRYPTO)
-    expect(r.profile.instructions).toContain('cryptography security expert')
+    expect(r.profile.instructions).toContain('You review cryptographic changes')
     // Frontmatter is stripped — the engine gets instructions, not YAML.
     expect(r.profile.instructions.startsWith('---')).toBe(false)
   })

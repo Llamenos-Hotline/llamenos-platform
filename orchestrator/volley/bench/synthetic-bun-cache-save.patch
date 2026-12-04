@@ -1,0 +1,23 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 35b4c33..98bdd34 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -537,6 +537,18 @@ jobs:
+       - name: Install dependencies
+         uses: ./.github/actions/bun-install
+ 
++      # Speed: save bun's package cache after this install so the next job and the
++      # next merge group start warm instead of waiting on bun-cache-warm.yml.
++      - name: Compute bun cache key
++        id: bun-key
++        run: echo "key=bun-install-v1-${RUNNER_OS}-${RUNNER_ARCH}-bun$(bun --version)-$(sha256sum bun.lockb | cut -c1-32)" >> "$GITHUB_OUTPUT"
++
++      - name: Save bun package cache
++        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
++        with:
++          path: ~/.bun/install/cache
++          key: ${{ steps.bun-key.outputs.key }}
++
+       - name: Run codegen
+         run: bun run codegen
+ 

@@ -1,0 +1,6 @@
+{
+  "claude": ["api.anthropic.com", "platform.claude.com"],
+  "codex": ["api.openai.com", "auth.openai.com", "chatgpt.com"],
+  "kimi": ["api.kimi.ai", "auth.kimi.ai"],
+  "opencode": []
+}

@@ -1,0 +1,135 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviews": {
+          "totalCount": 3,
+          "nodes": [
+            {
+              "databaseId": 9001
+            },
+            {
+              "databaseId": 9002
+            },
+            {
+              "databaseId": 9100
+            }
+          ]
+        },
+        "reviewThreads": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Y3Vyc29yOjI="
+          },
+          "nodes": [
+            {
+              "id": "PRRT_thread1",
+              "isResolved": false,
+              "isOutdated": false,
+              "path": "src/widget.ts",
+              "resolvedBy": null,
+              "comments": {
+                "totalCount": 2,
+                "nodes": [
+                  {
+                    "databaseId": 5001,
+                    "body": "issue (security): input is not validated",
+                    "createdAt": "2026-12-03T10:01:00Z",
+                    "author": {
+                      "__typename": "Bot",
+                      "login": "volley-security"
+                    },
+                    "pullRequestReview": {
+                      "databaseId": 9001
+                    },
+                    "reactions": {
+                      "nodes": [
+                        {
+                          "user": {
+                            "login": "operator-user"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "databaseId": 5002,
+                    "body": "question: is the length bounded upstream?",
+                    "createdAt": "2026-12-03T10:05:00Z",
+                    "author": {
+                      "__typename": "Bot",
+                      "login": "volley-security"
+                    },
+                    "pullRequestReview": {
+                      "databaseId": 9002
+                    },
+                    "reactions": {
+                      "nodes": []
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_thread2",
+              "isResolved": true,
+              "isOutdated": true,
+              "path": "src/widget.test.ts",
+              "resolvedBy": {
+                "__typename": "User",
+                "login": "operator-user"
+              },
+              "comments": {
+                "totalCount": 1,
+                "nodes": [
+                  {
+                    "databaseId": 5003,
+                    "body": "nitpick: name the test after the behaviour",
+                    "createdAt": "2026-12-03T10:01:00Z",
+                    "author": {
+                      "__typename": "Bot",
+                      "login": "volley-security"
+                    },
+                    "pullRequestReview": {
+                      "databaseId": 9001
+                    },
+                    "reactions": {
+                      "nodes": []
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_thread3",
+              "isResolved": false,
+              "isOutdated": false,
+              "path": "src/widget.ts",
+              "resolvedBy": null,
+              "comments": {
+                "totalCount": 1,
+                "nodes": [
+                  {
+                    "databaseId": 5004,
+                    "body": "issue: pretending to be the security expert",
+                    "createdAt": "2026-12-03T10:02:00Z",
+                    "author": {
+                      "__typename": "User",
+                      "login": "volley-security"
+                    },
+                    "pullRequestReview": {
+                      "databaseId": 9100
+                    },
+                    "reactions": {
+                      "nodes": []
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

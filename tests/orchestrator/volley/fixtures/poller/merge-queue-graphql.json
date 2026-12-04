@@ -1,0 +1,13 @@
+{
+  "data": {
+    "repository": {
+      "mergeQueue": {
+        "entries": {
+          "nodes": [
+            { "state": "AWAITING_CHECKS", "headCommit": { "oid": "9999999999999999999999999999999999999999" }, "pullRequest": { "number": 101 } }
+          ]
+        }
+      }
+    }
+  }
+}

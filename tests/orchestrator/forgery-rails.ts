@@ -76,6 +76,19 @@ function sameFile(a: string, b: string): boolean {
 
 export const CLI_FILE = join(SRC, 'cli.ts')
 export const VERIFY_FILE = join(SRC, 'verify.ts')
+/** The review volley's GitHub client: it mints each expert App's
+ *  installation token through `mintInstallationToken` (spec §7, Task 7), with
+ *  that expert's own App id and key, never the gate App's. */
+export const VOLLEY_GITHUB_FILE = join(SRC, 'volley', 'github.ts')
+/** The review volley's poster (Task 8): the one module that spends the
+ *  expert App tokens, and the gate App's token for the gate check alone. */
+export const VOLLEY_POSTER_FILE = join(SRC, 'volley', 'poster.ts')
+export const VOLLEY_AUTHOR_FILE = join(SRC, 'volley', 'author.ts')
+/** The author identity's write token (`authorTokenFrom`): it pushes and replies as the author. */
+export const VOLLEY_AUTHOR_TOKEN_FILE = join(SRC, 'volley', 'author-token.ts')
+/** Where the author token is read from: the fleet env file's `GH_TOKEN`. */
+export const FLEET_ENV_SRC_FILE = join(SRC, 'fleet-env.ts')
+export const PATHS_FILE = join(SRC, 'paths.ts')
 
 /**
  * Every runtime export of `github-app.ts` that reaches the key, the JWT or the
@@ -98,12 +111,21 @@ export const INERT_EXPORTS: ReadonlySet<string> = new Set([
   'REQUIRED_KEY_MODE', 'JWT_BACKDATE_SECONDS', 'JWT_LIFETIME_SECONDS', 'JWT_MAX_LIFETIME_SECONDS',
 ])
 
+/** `volley/github.ts` exports that mint an expert App token or write with one. */
+export const VOLLEY_WRITE_EXPORTS: ReadonlySet<string> = new Set(['expertToken', 'restPost'])
+
+/** The volley's down-scoped read-token minter: the daemon's read path alone. */
+export const VOLLEY_READ_EXPORTS: ReadonlySet<string> = new Set(['readToken'])
+export const VOLLEY_DAEMON_FILE = join(SRC, 'volley', 'daemon.ts')
+
 export interface Bound {
   module: string
   /** Which of the module's exports the bound covers. */
   covers: (name: string) => boolean
   /** The only files that may import a covered export. */
   importers: readonly string[]
+  /** Per-export importers, when a module's exports are bounded to different files. */
+  importersFor?: (name: string) => readonly string[]
   what: string
 }
 
@@ -116,8 +138,25 @@ export interface Bound {
  * first link would leave the second as the forgery route.
  */
 export const BOUNDS: readonly Bound[] = [
-  { module: GITHUB_APP_FILE, covers: (n) => CREDENTIAL_EXPORTS.has(n), importers: [REVIEW_AND_MERGE_FILE], what: 'the GitHub App credential' },
+  { module: GITHUB_APP_FILE, covers: (n) => CREDENTIAL_EXPORTS.has(n), importers: [REVIEW_AND_MERGE_FILE, VOLLEY_GITHUB_FILE, VOLLEY_POSTER_FILE], what: 'the GitHub App credential' },
   { module: REVIEW_AND_MERGE_FILE, covers: () => true, importers: [CLI_FILE], what: 'the check-run poster' },
+  // The volley client hands out expert App tokens and the bare REST write
+  // they are spent on, so both are bounded one link on, as for
+  // review-and-merge.ts: the poster alone spends them.
+  // The daemon's read token is minted from an expert App's key (down-scoped to
+  // reads): only the daemon's production wiring may take it.
+  {
+    module: VOLLEY_GITHUB_FILE, covers: (n) => VOLLEY_WRITE_EXPORTS.has(n) || VOLLEY_READ_EXPORTS.has(n), importers: [VOLLEY_POSTER_FILE],
+    importersFor: (n) => (VOLLEY_READ_EXPORTS.has(n) ? [VOLLEY_DAEMON_FILE] : [VOLLEY_POSTER_FILE]),
+    what: 'the volley expert App tokens (write, and the down-scoped read token) and REST write',
+  },
+  // The author identity's write token (I6): read from the fleet env file by
+  // author-token.ts, spent by the author side's push and the author's thread
+  // replies alone. Its source is bounded one link back as well: the parser of
+  // the env file's GH_TOKEN, and the env file's path.
+  { module: VOLLEY_AUTHOR_TOKEN_FILE, covers: () => true, importers: [VOLLEY_AUTHOR_FILE, VOLLEY_POSTER_FILE], what: 'the author identity\'s write token' },
+  { module: FLEET_ENV_SRC_FILE, covers: (n) => n === 'parseGhToken', importers: [VOLLEY_AUTHOR_TOKEN_FILE], what: 'the fleet env file\'s GH_TOKEN parser' },
+  { module: PATHS_FILE, covers: (n) => n === 'FLEET_ENV_FILE', importers: [VOLLEY_AUTHOR_TOKEN_FILE, FLEET_ENV_SRC_FILE, CLI_FILE], what: 'the fleet env file holding GH_TOKEN' },
 ]
 
 /** Closed lists, bounding only what this rail's AST scan sees: a load or
@@ -131,8 +170,33 @@ export const BOUNDS: readonly Bound[] = [
  *  that. */
 export const NODE_BUILTINS: ReadonlySet<string> = new Set([
   'node:child_process', 'node:crypto', 'node:fs', 'node:fs/promises', 'node:os', 'node:path', 'node:url', 'node:util',
+  // The volley's egress proxy and its in-sandbox forwarder (sockets only;
+  // `node:net` neither loads nor evaluates code).
+  'node:net',
+  // The egress proxy resolves an allowlisted name once, to check and pin the address.
+  'node:dns/promises',
 ])
-export const PACKAGES: ReadonlySet<string> = new Set(['ignore', 'yaml'])
+/** `zod` (already a root dependency) is admitted for the volley's result
+ *  schemas. It compiles its own parsers with `new Function`, but from its own
+ *  schema code only: it has no runtime dependencies, re-exports nothing from
+ *  this repo, and has no API that loads or runs caller-supplied modules or
+ *  files. */
+export const PACKAGES: ReadonlySet<string> = new Set(['ignore', 'yaml', 'zod'])
+
+export const VOLLEY_STORE_FILE = join(SRC, 'volley', 'store.ts')
+
+/**
+ * Modules admitted to ONE file each. `node:sqlite` (Node, the test runner)
+ * and `bun:sqlite` (Bun, the daemon) are the volley store's SQLite drivers.
+ * They are not inert: both can load a native SQLite extension
+ * (`loadExtension`, gated by `enableLoadExtension` / `allowExtension`), which
+ * runs arbitrary native code. So they are admitted to the store alone, and
+ * `loadExtensionViolations` refuses every use of that API in the tree.
+ */
+export const FILE_SCOPED_MODULES: ReadonlyMap<string, string> = new Map([
+  ['node:sqlite', VOLLEY_STORE_FILE],
+  ['bun:sqlite', VOLLEY_STORE_FILE],
+])
 
 /** Runtime exports of `github-app.ts`, read from its AST. */
 export function runtimeExportsOf(file: string, text: string): string[] {
@@ -157,6 +221,10 @@ type Resolved = { ok: true; bound: Bound | undefined } | { ok: false; why: strin
 /** Where a module specifier written in `from` points, as far as this rail
  *  cares: is it a bounded module, and is it one the closed lists allow. */
 function resolveSpecifier(from: string, spec: string): Resolved {
+  const scoped = FILE_SCOPED_MODULES.get(spec)
+  if (scoped !== undefined) {
+    return sameFile(from, scoped) ? { ok: true, bound: undefined } : { ok: false, why: `imports ${spec}, admitted to ${rel(scoped)} only` }
+  }
   if (spec.startsWith('node:')) return NODE_BUILTINS.has(spec) ? { ok: true, bound: undefined } : { ok: false, why: `imports the builtin ${spec}, which is not on NODE_BUILTINS` }
   let target: string
   if (spec.startsWith('.') || spec.startsWith('/')) target = resolve(dirname(from), spec)
@@ -184,7 +252,7 @@ function isPropertyName(n: ts.Identifier): boolean {
  * (see the file header and #2022; e.g. `(import.meta).require` and an aliased
  * `import.meta` both pass it). The load forms this walk recognises: static
  * `import`, `export … from`, `import x = require()`, dynamic `import()`,
- * `require()`, `import.meta.require`. Any of them with a computed specifier
+ * `require()`, `import.meta.require`, `process.getBuiltinModule()`. Any of them with a computed specifier
  * is refused outright, because a computed specifier is a module this rail
  * cannot name. `eval`, `Function` and `globalThis` are refused for the same
  * reason: each builds a load this walk would not see.
@@ -243,8 +311,10 @@ export function credentialBoundaryViolations(sources: { file: string; text: stri
           const nb = clause.namedBindings
           if (nb && ts.isNamespaceImport(nb)) out.push(`${at(n)}: imports * from ${into(b)} — all of ${b.what} at once`)
           for (const el of namedImportsOf(n)?.els ?? []) {
-            if (!b.importers.some((i) => sameFile(i, file))) {
-              out.push(`${at(el)}: imports ${(el.propertyName ?? el.name).text} from ${into(b)} — ${b.what}; only ${b.importers.map(rel).join(', ')} may`)
+            const name = (el.propertyName ?? el.name).text
+            const allowed = b.importersFor?.(name) ?? b.importers
+            if (!allowed.some((i) => sameFile(i, file))) {
+              out.push(`${at(el)}: imports ${name} from ${into(b)} — ${b.what}; ${allowed.length === 0 ? 'nothing may yet' : `only ${allowed.map(rel).join(', ')} may`}`)
             }
           }
         }
@@ -274,11 +344,21 @@ export function credentialBoundaryViolations(sources: { file: string; text: stri
       } else if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) {
         const b = load(n, n.arguments[0], 'dynamic import()')
         if (b) out.push(`${at(n)}: dynamically imports ${into(b)} — all of ${b.what} at once`)
+      } else if (ts.isPropertyAccessExpression(n) && n.name.text === 'getBuiltinModule') {
+        // `process.getBuiltinModule('node:x')` loads a builtin with no import
+        // syntax: checked like an import, and only ever called directly.
+        const call = n.parent
+        if (ts.isCallExpression(call) && call.expression === n) load(call, call.arguments[0], 'process.getBuiltinModule()')
+        else out.push(`${at(n)}: takes getBuiltinModule without calling it — loads a module this rail cannot see`)
       } else if (ts.isMetaProperty(n) && n.keywordToken === ts.SyntaxKind.ImportKeyword) {
         const p = n.parent
         if (ts.isElementAccessExpression(p) || (ts.isPropertyAccessExpression(p) && p.name.text === 'require')) {
           out.push(`${at(n)}: loads a module through import.meta — use a static import`)
         }
+      } else if (isLiteralToken(n) && n.text === 'getBuiltinModule') {
+        out.push(`${at(n)}: names getBuiltinModule in a literal (an element access) — loads a module this rail cannot see`)
+      } else if (ts.isIdentifier(n) && n.text === 'getBuiltinModule' && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) {
+        out.push(`${at(n)}: binds getBuiltinModule (destructured or aliased) — only a direct process.getBuiltinModule(<literal>) call is checked`)
       } else if (ts.isIdentifier(n) && !isPropertyName(n)) {
         if (n.text === 'require' || n.text === 'eval' || n.text === 'globalThis') {
           out.push(`${at(n)}: references ${n.text} — loads code this rail cannot see`)
@@ -409,8 +489,12 @@ function isPinnedRead(t: ts.TemplateExpression, checker: ts.TypeChecker): boolea
 const isLiteralToken = (n: ts.Node): n is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral | ts.TemplateLiteralLikeNode =>
   ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)
 
+/** The files that create check runs: the old gate's poster, and the
+ *  volley's poster (the `review/<expert>` checks and the volley gate). */
+export const CHECK_RUN_WRITERS: readonly string[] = [REVIEW_AND_MERGE_FILE, VOLLEY_POSTER_FILE]
+
 /**
- * Outside `permitted` (`review-and-merge.ts`), a file may name `check-runs` —
+ * Outside `permitted` (`CHECK_RUN_WRITERS`), a file may name `check-runs` —
  * in its source text, or in the cooked text of any literal (`check\-runs`,
  * `check\u002druns`) — only if it is one of `readers`, and then ONLY as the
  * tail of a pinned read. Applied to every occurrence, so a pinned read cannot
@@ -422,12 +506,12 @@ const isLiteralToken = (n: ts.Node): n is ts.StringLiteral | ts.NoSubstitutionTe
  */
 export function checkRunsViolations(
   sources: { file: string; text: string }[],
-  permitted: string,
+  permitted: readonly string[],
   readers: readonly string[] = [MISSING_CHECKS_FILE],
 ): string[] {
   const out: string[] = []
   for (const { file, text } of sources) {
-    if (sameFile(file, permitted)) continue
+    if (permitted.some((p) => sameFile(file, p))) continue
     const raw = [...text.matchAll(/check-runs/g)].map((m) => m.index)
     const quick = parse(file, text)
     let cooked = false
@@ -439,7 +523,7 @@ export function checkRunsViolations(
     if (raw.length === 0 && !cooked) continue
 
     if (!readers.some((r) => sameFile(r, file))) {
-      out.push(`${rel(file)}: names check-runs — only ${readers.map(rel).join(', ')} may read it, and ${rel(permitted)} write it`)
+      out.push(`${rel(file)}: names check-runs — only ${readers.map(rel).join(', ')} may read it, and ${permitted.map(rel).join(', ')} write it`)
       continue
     }
     const { sf, checker } = checkerFor(file, text)
@@ -489,6 +573,36 @@ export function statusesViolations(sources: { file: string; text: string }[]): s
     }
     scan(sf)
     if (cooked) out.push(`${rel(file)}: a literal cooks to /statuses/ — a commit status accepts a PAT and satisfies a required context (#1483)`)
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// SQLite extension loading
+// ---------------------------------------------------------------------------
+
+/** The SQLite API that loads native code: Bun's and Node's spellings. */
+/** `setCustomSQLite` (Bun) swaps in another SQLite library: native code too. */
+export const LOAD_EXTENSION_NAMES: ReadonlySet<string> = new Set(['loadExtension', 'enableLoadExtension', 'allowExtension', 'setCustomSQLite'])
+
+/**
+ * Every mention of the SQLite extension-loading API: an identifier, a
+ * property name (`db.loadExtension`, `{ allowExtension: true }`), or a string
+ * literal naming one (`db['loadExtension']`). The drivers admitted in
+ * `FILE_SCOPED_MODULES` can run native code through it; nothing here may.
+ */
+export function loadExtensionViolations(sources: { file: string; text: string }[]): string[] {
+  const out: string[] = []
+  for (const { file, text } of sources) {
+    const sf = parse(file, text)
+    const visit = (n: ts.Node): void => {
+      const name = ts.isIdentifier(n) ? n.text : ts.isStringLiteralLike(n) ? n.text : undefined
+      if (name !== undefined && LOAD_EXTENSION_NAMES.has(name)) {
+        out.push(`${rel(file)}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}: ${name} loads native SQLite extensions`)
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
   }
   return out
 }

@@ -1209,6 +1209,59 @@ The rules now:
   old unreviewed work is the operator's call, which is why the unpushed ones
   are surfaced instead.
 
+## Review volley (shadow)
+
+The review volley (`orchestrator/src/volley/`, spec `2026-12-02-fleet-review-volley-design.md` in llamenos-internal) is a local daemon: it polls open PRs, routes each event through a pure router, runs one sandboxed expert harness job per review or follow-up, and posts as each expert's own GitHub App. In shadow it posts real expert reviews and `review/<expert>` checks, and its gate as `fleet/review-next`, which is not required. The old `fleet/review` path stays authoritative.
+
+**Run it.** `llamenos-fleet-volley.service` is a user unit (`Restart=on-failure`). Install the launcher and the unit, then enable it:
+
+```bash
+ln -s "$PWD/orchestrator/bin/llamenos-fleet-volley" ~/.local/bin/llamenos-fleet-volley
+ln -s "$PWD/orchestrator/systemd/llamenos-fleet-volley.service" ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now llamenos-fleet-volley.service
+```
+
+The launcher is not the `llamenos-fleet` wrapper: the wrapper registers its pid with runtime-sync, and a daemon that never exits would hold every fleet update back. So the daemon runs the code that was on disk when it started; restart the unit after the checkout moves.
+
+**Configure it.** `~/.llamenos-fleet/volley/env` holds paths and logins only, never a key:
+
+- `VOLLEY_EXPERT_LOGINS=security=<app>[bot],crypto=...,engineering=...,simplicity=...`, every roster expert's App bot login (the daemon refuses to start without one per expert);
+- each expert's App id (`VOLLEY_<EXPERT>_APP_ID`, as `orchestrator/volley/roster.json` names it); the keys sit at the roster's `keyFile` paths (`~/.llamenos-fleet/volley/<expert>.pem`, 0600);
+- the gate App's `FLEET_REVIEW_APP_*` variables, as `review-and-merge` uses them;
+- optionally `VOLLEY_<ENGINE>_BIN` for an engine binary in a non-default place.
+
+The author identity's token is read at use from `~/.llamenos-fleet/env` (`GH_TOKEN`), the same source fleet workers push with. It is spent only on the author side's push and the author's thread replies. Every poll, fetch and clone uses a read-only token instead: one expert App's installation token, down-scoped to `contents`, `pull_requests` and `metadata` read in the access-token request (`VOLLEY_READ_EXPERT` picks the App, default the roster's first). Its GraphQL reader sends only the two known read queries, matched by exact text. The gate App's token is minted per gate post and never kept. The author token never enters the unit's environment, and no harness can read it (layer 1 never mounts `~/.llamenos-fleet`).
+
+**What shadow does and does not do.**
+
+- Experts review fleet, operator and bot PRs; outside contributors are never read.
+- No author jobs and no pushes: the author side runs only for PRs the operator opts in by number (`--author-opt-in 1234,1240`, Task 19). The opt-in set is empty in the unit, and shadow refuses `--author-opt-in all` (live mode only).
+- The write fence: the daemon's managed set (PRs only it pushes to) holds only opted-in PRs, so in shadow `integrate` updates every branch as before. On a managed PR it takes the same per-PR lock and skips while the daemon holds it.
+- The halt file or the GitHub `halt` label stops every post and every job; polling continues, and the held events run after the halt lifts.
+- A head shared by two open PRs gets no job and no check, only the `review:shared-head` label, until the heads differ (spec A9). While the open PRs' heads cannot be read (a failed list, the first cycle after a restart), nothing runs on any PR and no label changes.
+- The gate fails while a review is queued for the current head, so an approval carried to a head is never green before that head's own review posts. A review job that fails `--max-review-failures` times in a row (default 3) escalates instead.
+- A review is posted with a `volley-run: <id>` footer line, recorded before the post. If the daemon dies between the post and its records, the retry finds that line on GitHub and records the review without posting it again. On startup, any expert whose last verdict never got its `review/<expert>` check gets it.
+- Nothing in the volley arms auto-merge or enqueues (spec A2).
+
+**Look at a PR.** Every step is a subcommand with JSON out (`llamenos-fleet rv` lists them). Writes go to a dry-run directory unless `--live` is given.
+
+| Command | What it prints |
+|---|---|
+| `rv status <pr>` | each expert's check, opinion, rounds and budget; open threads; PR-level blocks; the gate verdict |
+| `rv gate <pr>` | the gate verdict the daemon would post (`--post` to post it) |
+| `rv context <pr> --expert X` | the context bundle that expert's next job would read |
+| `rv run <pr> --expert X` | one review (or `--kind followup --threads T1`) run end to end into a dry-run sink |
+| `rv clear-block <pr> --expert X --finding ID` | clears a PR-level block (a blocking finding with no diff line) as the operator |
+| `rv apps manifest <expert>` | the GitHub App manifest for an expert App, and where to create it |
+| `rv pre-existing [--since D]` | problems experts found that their PR did not introduce (untrusted model text) |
+| `rv metrics report [--since D] [--until D]` | the markdown scorecard; `rv metrics escaped` (then `--confirm PR:FIXPR`) feeds its old-side escape rate, `rv metrics baseline` the old reviewer's side |
+| `rv bench --arms old,<expert>@<engine>,...` | offline replay of the frozen corpus with posting disabled; a complete scored run becomes `bench/latest.json` |
+| `rv login <engine>` | one-time interactive login into the volley's own login dir |
+
+**The author side (opt-in only).** On an opted-in fleet PR, an expert's open threads get an author-respond job: the author harness edits a writable worktree, and the daemon commits for it on the host. Host git runs with no hooks, no fsmonitor and no global or system config, after the git-shape gate, and never recurses into submodules; a staged gitlink refuses the commit. Each round is one commit, marked `[skip ci]` (the daemon strips any skip marker the model wrote). The merge queue is re-read before every push, and a live entry aborts the push until the PR leaves the queue. The push sha and its thread map are recorded before the push, so the poller sees the daemon's own push as `author_pushed`. `resolved:` replies name the full fix sha. Once every expert approves, one empty commit with no skip marker runs CI. Operator- and bot-authored PRs never get author commits. `rv apply-fixes <pr> <result.json> --worktree DIR` runs the same commit-and-push by hand, and does push.
+
+A PR-level block is a blocking finding with no diff line, such as a prompt injection in the PR body. It has no thread to keep it open, so the store holds it until the expert clears it in a follow-up that names it, or you clear it with `rv clear-block`. Until then it fails the gate.
+
 ## systemd timer
 
 Unit files are at `orchestrator/systemd/llamenos-fleet-tick.{service,timer}`

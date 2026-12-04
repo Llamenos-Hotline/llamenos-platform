@@ -1,0 +1,7 @@
+[
+  { "id": 1, "event": "labeled", "actor": { "login": "octo-author" }, "label": { "name": "fleet" } },
+  { "id": 2, "event": "labeled", "actor": { "login": "outsider-user" }, "label": { "name": "review:crypto" } },
+  { "id": 3, "event": "unlabeled", "actor": { "login": "operator-user" }, "label": { "name": "review:crypto" } },
+  { "id": 4, "event": "labeled", "actor": { "login": "operator-user" }, "label": { "name": "review:crypto" } },
+  { "id": 5, "event": "head_ref_force_pushed", "actor": { "login": "octo-author" } }
+]

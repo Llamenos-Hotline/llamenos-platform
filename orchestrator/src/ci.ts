@@ -392,7 +392,7 @@ export interface ReviewRequestEvent {
 }
 
 /** GitHub logins are case-insensitive; `undefined` for an absent or blank one. */
-function loginOf(raw: string | undefined): string | undefined {
+export function loginOf(raw: string | undefined): string | undefined {
   const login = (raw ?? '').trim().toLowerCase()
   return login.length === 0 ? undefined : login
 }

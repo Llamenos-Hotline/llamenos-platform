@@ -129,7 +129,7 @@ const FILE_HEADER_RE = /^diff --git a\/(.*?) b\/(.*)$/
 
 /** Splits one over-long line into `DIFF_LINE_MAX_CHARS` segments; every
  *  segment after the first carries the continuation marker. */
-function wrapLine(line: string): string[] {
+export function wrapLine(line: string): string[] {
   if (line.length <= DIFF_LINE_MAX_CHARS) return [line]
   const room = DIFF_LINE_MAX_CHARS - DIFF_LINE_CONTINUATION.length
   const out = [line.slice(0, DIFF_LINE_MAX_CHARS)]

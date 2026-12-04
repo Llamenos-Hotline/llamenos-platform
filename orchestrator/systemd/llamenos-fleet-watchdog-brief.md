@@ -57,4 +57,14 @@ code PR unless the evidence below points at a specific defect.
   a measurement failure is reported as a failure on purpose; an unmeasured fleet
   is not a healthy one. If GitHub or the Mac is down, that IS the incident.
 
+## Review volley
+
+Check that the review volley daemon is up: `systemctl --user is-active llamenos-fleet-volley`
+must print `active`. If not, read `journalctl --user -u llamenos-fleet-volley --since -6h`,
+fix the cause, then `systemctl --user restart llamenos-fleet-volley`. A halt (file or `halt`
+label) makes it look idle on purpose; that is not yours to undo.
+Also report the number of open PRs labelled `review:escalated`
+(`gh pr list --label review:escalated --state open --json number --jq length`) in the status
+notes. An escalation is the operator's to reset, so record the count and do not clear it.
+
 ## Evidence from the watchdog

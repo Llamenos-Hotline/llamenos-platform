@@ -1,0 +1,87 @@
+[
+  {
+    "number": 101,
+    "state": "open",
+    "title": "feat: add a widget",
+    "body": "Closes #100.",
+    "draft": false,
+    "updated_at": "2026-12-03T10:00:00Z",
+    "user": {
+      "login": "octo-author",
+      "type": "User"
+    },
+    "head": {
+      "ref": "fleet/widget",
+      "sha": "1111111111111111111111111111111111111111",
+      "repo": {
+        "full_name": "example-org/example-repo"
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "0000000000000000000000000000000000000000",
+      "repo": {
+        "full_name": "example-org/example-repo"
+      }
+    },
+    "labels": [
+      {
+        "name": "fleet"
+      }
+    ]
+  },
+  {
+    "number": 102,
+    "state": "open",
+    "title": "docs: operator notes",
+    "body": "",
+    "draft": true,
+    "updated_at": "2026-12-03T09:00:00Z",
+    "user": {
+      "login": "operator-user",
+      "type": "User"
+    },
+    "head": {
+      "ref": "op/notes",
+      "sha": "2222222222222222222222222222222222222222",
+      "repo": {
+        "full_name": "example-org/example-repo"
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "0000000000000000000000000000000000000000",
+      "repo": {
+        "full_name": "example-org/example-repo"
+      }
+    },
+    "labels": []
+  },
+  {
+    "number": 103,
+    "state": "open",
+    "title": "a drive-by change",
+    "body": "/review security",
+    "draft": false,
+    "updated_at": "2026-12-03T08:00:00Z",
+    "user": {
+      "login": "outsider-user",
+      "type": "User"
+    },
+    "head": {
+      "ref": "patch-1",
+      "sha": "3333333333333333333333333333333333333333",
+      "repo": {
+        "full_name": "outsider-user/example-repo"
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "0000000000000000000000000000000000000000",
+      "repo": {
+        "full_name": "example-org/example-repo"
+      }
+    },
+    "labels": []
+  }
+]

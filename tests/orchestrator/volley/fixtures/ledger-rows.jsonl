@@ -1,0 +1,4 @@
+{"ts":1793000000000,"runId":"r1","lane":"lane","itemId":"1","itemName":"synthetic","engine":"claude","outcome":"DISPATCHED"}
+{"ts":1793000100000,"runId":"r1","lane":"lane","itemId":"1","itemName":"synthetic","engine":"claude","branch":"fleet/lane/1","pr":"4242","outcome":"REJECTED"}
+{"ts":1793000200000,"runId":"r2","lane":"lane","itemId":"1","itemName":"synthetic","engine":"claude","outcome":"DISPATCHED"}
+{"ts":1793000300000,"runId":"r2","lane":"lane","itemId":"1","itemName":"synthetic","engine":"claude","branch":"fleet/lane/1","pr":"4242","outcome":"SUCCESS"}

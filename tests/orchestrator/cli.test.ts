@@ -337,6 +337,7 @@ function integrateDeps(over: Partial<IntegrateDeps> = {}): IntegrateDeps {
     updateBranch: vi.fn(async () => ({ updated: true, pushed: true, needsHuman: false, reason: 'ok' })),
     commentOnPr: vi.fn(async () => {}),
     requestReview: vi.fn(async () => {}),
+    pushFence: async () => ({ ok: true, release: () => {} }),
     log: () => {},
     ...over,
   }
@@ -396,6 +397,23 @@ describe('runIntegrateWith', () => {
       requestReview,
     }))
     expect(requestReview).not.toHaveBeenCalled()
+  })
+
+  // Spec §5.2: on a PR the review volley manages, only the daemon pushes;
+  // the integrator takes the same per-PR lock and skips while it is held.
+  it('skips a volley-managed PR whose push lock the daemon holds, and releases a lock it took', async () => {
+    const updateBranch = vi.fn(async () => ({ updated: true, pushed: true, needsHuman: false, reason: 'ok' }))
+    const released: string[] = []
+    const lines: string[] = []
+    await runIntegrateWith(integrateDeps({
+      listDirtyFleetPrs: async () => [fleetPr('1'), fleetPr('2')],
+      updateBranch,
+      pushFence: async (pr) => (pr === '1' ? { ok: false, reason: 'held by the volley' } : { ok: true, release: () => { released.push(pr) } }),
+      log: (m) => lines.push(m),
+    }))
+    expect(updateBranch).toHaveBeenCalledTimes(1)
+    expect(released).toEqual(['2'])
+    expect(lines.some((l) => l.includes('held by the volley'))).toBe(true)
   })
 
   it('a throwing review re-request is logged, never propagated — the update itself already landed', async () => {
