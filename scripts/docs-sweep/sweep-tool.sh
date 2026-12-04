@@ -7,7 +7,7 @@
 # subcommand into one fixed command line. Arguments are validated, never passed
 # through as flags: git's `--output`, `--ext-diff`, `-c` and friends cannot be
 # reached, and nothing here runs code the session can edit (it may write only
-# Markdown; see orchestrator/bin/llamenos-docs-sweep).
+# documentation Markdown; see scripts/docs-sweep/write-bound.ts).
 #
 #   inventory              write $DOCS_SWEEP_OUT/inventory.json and slice-<area>.json
 #   inventory-after        write $DOCS_SWEEP_OUT/inventory-after.json (no slices)
@@ -17,7 +17,9 @@
 #   log [N] [PATH]         last N (default 20, max 200) commits, one line each
 #   log-s TEXT [PATH]      commits that added or removed TEXT (git log -S)
 #   show SHA [PATH]        one commit: message and stat, or its patch to PATH
-#   commit MSGFILE         stage every changed Markdown file and commit it
+#   commit MSGFILE         stage every changed documentation file and commit it
+#                          (Markdown inside the write bound of write-bound.ts; any
+#                          other change in the tree makes the commit refuse)
 #
 # Environment (set by the launcher; the session cannot set it):
 #   DOCS_SWEEP_OUT    absolute output directory (required)
@@ -135,6 +137,10 @@ case "$cmd" in
     [[ ${#other[@]} -eq 0 ]] || die "refusing to commit: non-Markdown changes present:"$'\n'"$(printf '%s\n' "${other[@]}")"
     md=("${paths[@]}")
     [[ ${#md[@]} -gt 0 ]] || die "nothing to commit"
+    # And only Markdown inside the documentation roots (write-bound.ts): a
+    # CLAUDE.md or an agent definition is Markdown too, and never the sweep's.
+    outside="$(printf '%s\0' "${md[@]}" | bun scripts/docs-sweep/write-bound.ts)" \
+      || die "refusing to commit: changes outside the documentation write bound (path, reason):"$'\n'"$outside"
     g add -- "${md[@]}"
     g commit --no-verify -q -F "$msg"
     g log --oneline -1

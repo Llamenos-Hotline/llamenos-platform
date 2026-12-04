@@ -18,13 +18,17 @@ step outside the sweep session; the session never does it.
 |---|---|
 | `git push`, open a PR, run `gh`, file or edit an issue, add any label (`lane:*`, `agent-dispatchable`, anything) | Commit on the local branch; draft issue texts in the report |
 | Edit a translation (`site/src/content/*/<locale>/` for any locale but `en`, `packages/i18n/locales/*.json` but `en.json`) | Fix the English source; list the locales to resync under **Translation sync** in the report |
+| Edit anything loaded as agent instructions or policy: `CLAUDE.md` and `AGENTS.md` at any depth, `.claude/**` (agents, fragments, skills, this skill), `*.agent.md`, `.github/**` | Read it, check it against the code, and put the exact `old => new` text under **Agent instructions** in the report; an operator makes the edit (the launcher denies the write, mounts the files read-only, and `commit` refuses them) |
 | Edit a historical record: `docs/epics/**`, `docs/superpowers/specs|plans/**`, `docs/plans/**`, `docs/audits/**`, dated audits (`*AUDIT*`), `CHANGELOG.md`, backlogs | Cite it as evidence; if a live doc depends on it, fix the live doc |
 | Delete a documented name because the tree no longer has it, without finding where it went | See **An absent reference is a question** |
 | Put internal or operator detail in text that could become public | See **Public text** |
 
 **Every shell action goes through one command**,
 `bash scripts/docs-sweep/sweep-tool.sh <subcommand>`; the headless run grants
-no other shell, and lets the session write Markdown files only:
+no other shell, and lets the session write documentation Markdown only
+(`scripts/docs-sweep/write-bound.ts`: `docs/`, `site/src/content/`, `deploy/`,
+the root README/DEVELOPMENT/CONTRIBUTING/SECURITY and component READMEs; an
+allowlist, so a path outside it is refused rather than guessed at):
 
 | Need | Subcommand |
 |---|---|
@@ -33,7 +37,7 @@ no other shell, and lets the session write Markdown files only:
 | Site build check | `site-build` |
 | Working tree | `status`, `diff [--stat] [PATH]` |
 | History | `log [N] [PATH]`, `log-s TEXT [PATH]` (git log -S), `show SHA [PATH]` |
-| Commit every changed `.md` file | `commit OUT/commit-<area>.md` (message file in `OUT`) |
+| Commit every changed documentation file | `commit OUT/commit-<area>.md` (message file in `OUT`; refuses any change outside the write bound) |
 
 Read, Grep and Glob are for reading. Anything a subcommand refuses is out of
 the sweep's reach on purpose: note it in the report, do not route around it.
@@ -91,7 +95,9 @@ An area with an empty slice that is not the deep dive gets no researcher.
 
 ### 3. Researchers
 
-Dispatch them in parallel (one message, several Agent calls), model from
+Dispatch them in parallel (one message, several Agent calls; only the
+`general-purpose` agent type is permitted, and it runs under the same write
+bound), model from
 the slice's `researcherModel` (`protocol-api` and `security` are Opus-tier,
 the rest Sonnet-tier). Give each researcher its `OUT/slice-<id>.json` and
 this prompt, filled in:
@@ -156,10 +162,12 @@ researcher's confidence is not evidence. Then sort:
 - After the commits, `sweep-tool.sh inventory-after` and confirm the fixed
   candidates are gone and nothing new appeared. Where a fix touches the
   site, `sweep-tool.sh site-build` must still pass.
-- `.claude/agents/*-supervisor.md` are generated from
-  `.claude/agents/fragments/**` and `shared/**` by `build-agents.sh`: fix the
-  source, and list the rebuild under **Inventory tuning** for the operator
-  (the session cannot run it).
+- Agent instruction files (`CLAUDE.md`, `AGENTS.md`, `.claude/**`,
+  `.claude/agents/*-supervisor.md`, which are generated from
+  `.claude/agents/fragments/**` and `shared/**` by `build-agents.sh`) are read
+  and checked like any doc, but never edited: list each stale line under
+  **Agent instructions** with the exact replacement, naming the source file
+  for a generated one, and let the operator apply it.
 - English site pages you changed are now newer than their translations:
   list them under **Translation sync**. The translations are refreshed by the
   project's translation process (site content) or `i18n-string-workflow` (UI
@@ -179,9 +187,11 @@ Sections, in this order:
 5. **Findings by area** — every item (label, path:line, subject, disposition).
 6. **Translation sync** — English pages changed this run or stale per
    `locales`, with the locales behind.
-7. **Inventory tuning** — false positives seen and the `config.ts` or
+7. **Agent instructions** — stale lines in the files the sweep may not edit,
+   each as `path:line`, the evidence, and the exact `old => new` text.
+8. **Inventory tuning** — false positives seen and the `config.ts` or
    checker change that would remove them.
-8. **Cost** — wall time, and tokens/cost: the lead's from the session log
+9. **Cost** — wall time, and tokens/cost: the lead's from the session log
    when headless (last `result` line of `session.jsonl`), each researcher's
    from its completion usage. Sum them.
 
