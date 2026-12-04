@@ -4858,6 +4858,18 @@
       "failed": "Hindi ito natapos. Subukang muli."
     }
   },
+  "softphone": {
+    "registered": "Aktibo ang mga tawag sa app",
+    "registering": "Ikinokonekta ang mga tawag sa app…",
+    "unavailable": "Hindi available ang audio sa app: {{reason}}",
+    "failed": "Nabigo ang audio sa app: {{reason}}",
+    "credentialRevoked": "Binawi ang access sa audio sa app. Tutunog ang mga tawag sa iyong telepono.",
+    "answer": "Sagutin sa app",
+    "decline": "Tanggihan sa app",
+    "inputDevice": "Mikropono",
+    "outputDevice": "Ispiker",
+    "mediaFailed": "Hindi nakapagdala ng audio ang tawag: {{reason}}"
+  },
   "_same_as_en": [
     "userProfile.channelTelegram"
   ],

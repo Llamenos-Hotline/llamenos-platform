@@ -25,6 +25,7 @@ import {
   buildVolunteerSipParams,
   provisionVolunteerEndpoint,
   removeVolunteerEndpoint,
+  volunteerRingEndpoint,
   revokeSipIdentityIfRoleless,
   revokeVolunteerSipIdentity,
   listReachableVolunteerEndpoints,
@@ -344,13 +345,14 @@ describe('provisionVolunteerEndpoint', () => {
   const username = 'vol_abcdef0123456789'
   const secret = 'endpoint-secret'
 
-  it('writes auth, aor and endpoint — creation order, endpoint in the volunteer dialplan', async () => {
+  it('writes auth, aor and both endpoints — creation order, endpoints in the volunteer dialplan', async () => {
     await provisionVolunteerEndpoint(asteriskConfig(), username, secret)
 
     expect(calls.map((c) => `${c.method} ${c.object}`)).toEqual([
       'PUT auth/vol_abcdef0123456789',
       'PUT aor/vol_abcdef0123456789',
       'PUT endpoint/vol_abcdef0123456789',
+      'PUT endpoint/vol_abcdef0123456789_ring',
     ])
     expect(put(`auth/${username}`)?.fields).toEqual({
       auth_type: 'userpass',
@@ -384,6 +386,28 @@ describe('provisionVolunteerEndpoint', () => {
       // through its own NAT. See the comment at the call site.
       dtls_setup: 'passive',
     })
+    // The volunteer's endpoint is identified by username, as the REGISTER
+    // and the client's own INVITEs require.
+    expect(put(`endpoint/${username}`)?.fields).not.toHaveProperty('identify_by')
+  })
+
+  // #3181: Asterisk offers what dtls_setup says. A `passive` OFFER is outside
+  // RFC 5763 §5, and liblinphone answers it with no fingerprint at all.
+  it('rings the app through a second endpoint on the same aor that OFFERS actpass', async () => {
+    await provisionVolunteerEndpoint(asteriskConfig(), username, secret)
+    const volunteer = put(`endpoint/${username}`)?.fields ?? {}
+    const ring = put(`endpoint/${volunteerRingEndpoint(username)}`)?.fields ?? {}
+
+    expect(volunteerRingEndpoint(username)).toBe('vol_abcdef0123456789_ring')
+    expect(ring).toMatchObject({ aors: username, auth: username, dtls_setup: 'actpass' })
+    // Never matched to an inbound request: no `identify` object names it, and
+    // username identification is off for it.
+    expect(ring.identify_by).toBe('ip')
+    // Everything else — media, NAT, DTLS verification, dialplan — is the
+    // volunteer endpoint's, so the two directions cannot drift apart.
+    const { dtls_setup: _a, ...volunteerRest } = volunteer
+    const { dtls_setup: _b, identify_by: _c, ...ringRest } = ring
+    expect(ringRest).toEqual(volunteerRest)
   })
 
   it('sends the secret to the auth object only', async () => {
@@ -396,13 +420,13 @@ describe('provisionVolunteerEndpoint', () => {
     await provisionVolunteerEndpoint(asteriskConfig(), username, secret)
     await provisionVolunteerEndpoint(asteriskConfig(), username, secret)
     expect(calls.every((c) => c.method === 'PUT')).toBe(true)
-    expect(calls).toHaveLength(6)
+    expect(calls).toHaveLength(8)
   })
 
   it('two volunteers get independent objects', async () => {
     await provisionVolunteerEndpoint(asteriskConfig(), username, secret)
     await provisionVolunteerEndpoint(asteriskConfig(), 'vol_fedcba9876543210', 'other-secret')
-    expect(new Set(calls.map((c) => c.object)).size).toBe(6)
+    expect(new Set(calls.map((c) => c.object)).size).toBe(8)
   })
 
   it('refuses a loopback ARI URL before touching the PBX', async () => {
@@ -423,9 +447,10 @@ describe('provisionVolunteerEndpoint', () => {
 describe('removeVolunteerEndpoint', () => {
   const username = 'vol_abcdef0123456789'
 
-  it('deletes endpoint, aor and auth — dependents first', async () => {
+  it('deletes both endpoints, then aor and auth — dependents first', async () => {
     await removeVolunteerEndpoint(asteriskConfig(), username)
     expect(calls.map((c) => `${c.method} ${c.object}`)).toEqual([
+      'DELETE endpoint/vol_abcdef0123456789_ring',
       'DELETE endpoint/vol_abcdef0123456789',
       'DELETE aor/vol_abcdef0123456789',
       'DELETE auth/vol_abcdef0123456789',
@@ -433,6 +458,7 @@ describe('removeVolunteerEndpoint', () => {
   })
 
   it('treats a missing object as already revoked', async () => {
+    statusFor[`DELETE endpoint/${volunteerRingEndpoint(username)}`] = 404
     statusFor[`DELETE endpoint/${username}`] = 404
     statusFor[`DELETE aor/${username}`] = 404
     statusFor[`DELETE auth/${username}`] = 404
@@ -457,8 +483,8 @@ describe('revokeVolunteerSipIdentity (role-loss / account-deletion hook)', () =>
   it('removes the volunteer objects when the provider is our own Asterisk', async () => {
     const settings = { getTelephonyProvider: vi.fn().mockResolvedValue(asteriskConfig()) }
     await revokeVolunteerSipIdentity({ providerConfig: settings }, 'hmac', PUBKEY_A)
-    expect(calls.map((c) => c.method)).toEqual(['DELETE', 'DELETE', 'DELETE'])
-    expect(calls[0].object).toBe(`endpoint/${volunteerSipUsername(PUBKEY_A)}`)
+    expect(calls.map((c) => c.method)).toEqual(['DELETE', 'DELETE', 'DELETE', 'DELETE'])
+    expect(calls[0].object).toBe(`endpoint/${volunteerRingEndpoint(volunteerSipUsername(PUBKEY_A))}`)
   })
 
   it('never throws when the provider config is unreadable — revocation is best-effort', async () => {
@@ -557,6 +583,7 @@ describe('GET /api/telephony/sip-token (per-volunteer issuance)', () => {
       `PUT auth/${username}`,
       `PUT aor/${username}`,
       `PUT endpoint/${username}`,
+      `PUT endpoint/${username}_ring`,
     ])
     expect(put(`auth/${username}`)?.fields?.password).toBe(body.sip.password)
   })
@@ -835,6 +862,8 @@ describe('credential epoch', () => {
       `PUT auth/${username}`,
       `PUT aor/${username}`,
       `PUT endpoint/${username}`,
+      `PUT endpoint/${username}_ring`,
+      `DELETE endpoint/${username}_ring`,
       `DELETE endpoint/${username}`,
       `DELETE aor/${username}`,
       `DELETE auth/${username}`,
@@ -879,6 +908,7 @@ describe('revokeSipIdentityIfRoleless', () => {
   it('revokes when no hub role remains', async () => {
     await revokeSipIdentityIfRoleless(servicesWith({ roles: ['role-volunteer'], hubRoles: [] }), 'hmac', PUBKEY_A, ALL_ROLES)
     expect(calls.map(c => `${c.method} ${c.object}`)).toEqual([
+      `DELETE endpoint/${username}_ring`,
       `DELETE endpoint/${username}`,
       `DELETE aor/${username}`,
       `DELETE auth/${username}`,
@@ -897,14 +927,14 @@ describe('revokeSipIdentityIfRoleless', () => {
 
   it('revokes when the user row is already gone', async () => {
     await revokeSipIdentityIfRoleless(servicesWith(null), 'hmac', PUBKEY_A, ALL_ROLES)
-    expect(calls.map(c => c.method)).toEqual(['DELETE', 'DELETE', 'DELETE'])
+    expect(calls.map(c => c.method)).toEqual(['DELETE', 'DELETE', 'DELETE', 'DELETE'])
   })
 
   it('fails safe — unreadable remaining roles revoke', async () => {
     const services = servicesWith(null)
     services.identity.getUserInternal = vi.fn().mockRejectedValue(new Error('db down'))
     await revokeSipIdentityIfRoleless(services, 'hmac', PUBKEY_A, ALL_ROLES)
-    expect(calls.map(c => c.method)).toEqual(['DELETE', 'DELETE', 'DELETE'])
+    expect(calls.map(c => c.method)).toEqual(['DELETE', 'DELETE', 'DELETE', 'DELETE'])
   })
 
   it('advances the epoch even when the PBX refuses the delete', async () => {
@@ -955,21 +985,35 @@ describe('listReachableVolunteerEndpoints', () => {
     ])
   })
 
-  it('returns only volunteer endpoints that are online', async () => {
+  it('returns the volunteers whose ring endpoint is online', async () => {
+    // Each volunteer has two endpoints on one aor, so both read the same
+    // state; the ring endpoint is the one the ringing path dials.
+    const pair = (user: string, state?: string) => [
+      { technology: 'PJSIP', resource: user, ...(state ? { state } : {}) },
+      { technology: 'PJSIP', resource: `${user}_ring`, ...(state ? { state } : {}) },
+    ]
     endpointsBody = [
-      { technology: 'PJSIP', resource: 'vol_aaaaaaaaaaaaaaaa', state: 'online' },
+      ...pair('vol_aaaaaaaaaaaaaaaa', 'online'),
       // Registered once, now unreachable: the qualify stopped being answered.
-      { technology: 'PJSIP', resource: 'vol_bbbbbbbbbbbbbbbb', state: 'offline' },
+      ...pair('vol_bbbbbbbbbbbbbbbb', 'offline'),
       // Provisioned, never registered.
-      { technology: 'PJSIP', resource: 'vol_cccccccccccccccc', state: 'unknown' },
+      ...pair('vol_cccccccccccccccc', 'unknown'),
       // No state at all — the PBX cannot vouch for it, so neither do we.
-      { technology: 'PJSIP', resource: 'vol_dddddddddddddddd' },
+      ...pair('vol_dddddddddddddddd'),
       // The SIP trunk is online too, and is not a volunteer.
       { technology: 'PJSIP', resource: 'trunk', state: 'online' },
     ]
     expect(await listReachableVolunteerEndpoints(asteriskConfig())).toEqual(
       new Set(['vol_aaaaaaaaaaaaaaaa']),
     )
+  })
+
+  it('does not count a volunteer with no ring endpoint — there is nothing to dial', async () => {
+    // Provisioned before the ring endpoint existed (or half-removed): their
+    // registration is online, but an INVITE to `<user>_ring` would go nowhere.
+    // Reading unreachable keeps their phone leg; reading reachable would not.
+    endpointsBody = [{ technology: 'PJSIP', resource: 'vol_eeeeeeeeeeeeeeee', state: 'online' }]
+    expect(await listReachableVolunteerEndpoints(asteriskConfig())).toEqual(new Set())
   })
 
   it('throws when the PBX refuses, rather than reporting nobody as reachable', async () => {

@@ -280,8 +280,10 @@ services:
       # unlike the `pgrep` it replaces, it can pass at all: the pinned image
       # ships no pgrep, so that healthcheck failed every time and marked a
       # perfectly working coturn unhealthy. A dead listener never replies, so
-      # the probe hangs and the timeout below is what fails it.
-      test: ["CMD-SHELL", "turnutils_stunclient -p ${TURN_PORT:-3478} 127.0.0.1 2>&1 | grep -q 'reflexive addr'"]
+      # the probe hangs and the timeout below is what fails it. It asks the
+      # address coturn actually listens on: a LAN TURN_LISTENING_IP (or the
+      # Tier 2 desktop harness's bridge gateway) has no loopback listener.
+      test: ["CMD-SHELL", "turnutils_stunclient -p ${TURN_PORT:-3478} ${TURN_LISTENING_IP:-127.0.0.1} 2>&1 | grep -q 'reflexive addr'"]
       interval: 30s
       timeout: 10s
       retries: 3

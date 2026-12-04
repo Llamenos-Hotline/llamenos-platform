@@ -2,7 +2,7 @@
  * End-to-end: the per-volunteer SIP registrar.
  *
  *   volunteer ──GET /api/telephony/sip-token──▶ worker
- *     worker ──ARI dynamic config──▶ Asterisk: PUT auth/aor/endpoint vol_<pubkey16>
+ *     worker ──ARI dynamic config──▶ Asterisk: PUT auth/aor/endpoint vol_<pubkey16> (+ endpoint vol_<pubkey16>_ring)
  *     worker ◀── per-volunteer credential + time-limited TURN credentials
  *   volunteer (this test) ──REGISTER over TLS──▶ Kamailio ──UDP──▶ Asterisk
  *     ◀──401 challenge───────◀────────────────── ◀──401 challenge──
@@ -63,6 +63,16 @@ interface SipTokenResponse {
     mediaEncryption: string
     iceServers: Array<{ url: string; username?: string; credential?: string }>
   }
+}
+
+/**
+ * Every PJSIP object one volunteer is provisioned with, as [type, id]: auth,
+ * aor, the endpoint they register through, and the ring endpoint the PBX
+ * dials them on (`volunteerRingEndpoint` in apps/worker/telephony/registrar.ts,
+ * #3181). Revocation has to take all four.
+ */
+function volunteerObjects(username: string): Array<[string, string]> {
+  return [['auth', username], ['aor', username], ['endpoint', username], ['endpoint', `${username}_ring`]]
 }
 
 /** ARI as the app reaches it — its name on the compose network */
@@ -170,9 +180,9 @@ test('a volunteer SIP identity registers through the Kamailio edge, and deletion
   }
 
   // The endpoint exists on the PBX through ARI — the same store as the trunk.
-  for (const type of ['auth', 'aor', 'endpoint']) {
-    const res = await ariConfigObject(type, expectedUsername)
-    expect(res.status, `ARI ${type}/${expectedUsername}`).toBe(200)
+  for (const [type, id] of volunteerObjects(expectedUsername)) {
+    const res = await ariConfigObject(type, id)
+    expect(res.status, `ARI ${type}/${id}`).toBe(200)
   }
 
   // The credential registers over authenticated TLS at the client-facing edge,
@@ -204,9 +214,9 @@ test('a volunteer SIP identity registers through the Kamailio edge, and deletion
   // still-derivable secret authenticates nothing afterwards.
   const del = await apiDelete(request, `/users/${volunteer.pubkey}`)
   expect(del.status).toBe(200)
-  for (const type of ['auth', 'aor', 'endpoint']) {
-    const res = await ariConfigObject(type, expectedUsername)
-    expect(res.status, `ARI ${type}/${expectedUsername} after revocation`).toBe(404)
+  for (const [type, id] of volunteerObjects(expectedUsername)) {
+    const res = await ariConfigObject(type, id)
+    expect(res.status, `ARI ${type}/${id} after revocation`).toBe(404)
   }
   const afterRevoke = await register(sip.password)
   expect(afterRevoke.status).toBe(401)
@@ -217,6 +227,52 @@ function timingSafeEqualString(a: string, b: string): boolean {
   const bb = Buffer.from(b)
   return ab.length === bb.length && timingSafeEqual(ab, bb)
 }
+
+/**
+ * The granted registration expiry respects the server's cap (plan Task 12).
+ *
+ * The desktop shell requests REGISTRATION_MAX_EXPIRY_SECONDS (600) and clamps
+ * anything larger client-side; the server must ALSO bound it, because a client
+ * that asks for more (any other SIP client, an older build) would otherwise
+ * hold a binding the registrar's own reachability model does not expect.
+ * Measured on the credential the API actually provisioned, through the edge.
+ */
+test('the granted REGISTER expiry never exceeds the server cap of 600 s', async ({ request }) => {
+  await configureAsteriskProvider(request)
+  const hubId = await createHub(request, 'Registrar expiry E2E')
+  const volunteer = await createUserViaApi(request, { name: 'Registrar Expiry E2E Volunteer' })
+  await updateUserViaApi(request, volunteer.pubkey, { callPreference: 'both' })
+  await addHubMemberViaApi(request, hubId, volunteer.pubkey)
+  const token = await apiGet<SipTokenResponse>(request, '/telephony/sip-token', volunteer.seedHex)
+  expect(token.status, 'the volunteer SIP token is issued').toBe(200)
+  const { sip } = token.data
+
+  const caPem = sipEdgeTrustAnchor()
+  const register = (expires: number) => registerOverTls({
+    host: SIP_EDGE_HOST,
+    port: SIP_EDGE_TLS_PORT,
+    domain: REGISTRAR_DOMAIN,
+    username: sip.username,
+    password: sip.password,
+    caPem,
+    expires,
+  })
+  // Asterisk reports a binding's REMAINING whole seconds, read a few
+  // milliseconds after it stored the binding, so a grant of N reads back as
+  // N - 1 (measured: 600 → 599, and 3600 → 3599 before the cap existed). The
+  // window is that one second and no wider: a cap set below 600 reads at most
+  // 598 and fails both checks, a missing cap reads 3599 and fails the first.
+  const CAP = 600
+  const over = await register(3600)
+  expect(over.status, `REGISTER: ${over.reason}`).toBe(200)
+  expect(over.grantedExpiry, 'a granted expiry is reported').toBeDefined()
+  expect(over.grantedExpiry ?? Number.POSITIVE_INFINITY, 'a 3600 s request is capped').toBeLessThanOrEqual(CAP)
+  expect(over.grantedExpiry ?? 0, 'a 3600 s request is capped AT the cap, not below it').toBeGreaterThanOrEqual(CAP - 1)
+  const at = await register(CAP)
+  expect(at.status, `REGISTER: ${at.reason}`).toBe(200)
+  expect(at.grantedExpiry ?? Number.POSITIVE_INFINITY, 'a request at the cap is not exceeded').toBeLessThanOrEqual(CAP)
+  expect(at.grantedExpiry ?? 0, 'a request at the cap is granted in full').toBeGreaterThanOrEqual(CAP - 1)
+})
 
 /**
  * The gap #1573's review found in this route, closed and proven at the PBX.
@@ -276,9 +332,9 @@ test('removal tears the endpoint down at the PBX, and /sip-token will not re-pro
   expect(chain.held.get(kept.pubkey)?.size ?? 0, 'the chain still lists the kept volunteer').toBeGreaterThan(0)
 
   // 1. The endpoint is gone AT THE PBX — Asterisk's own view, not ours.
-  for (const type of ['auth', 'aor', 'endpoint']) {
-    const res = await ariConfigObject(type, removedUsername)
-    expect(res.status, `ARI ${type}/${removedUsername} after removal`).toBe(404)
+  for (const [type, id] of volunteerObjects(removedUsername)) {
+    const res = await ariConfigObject(type, id)
+    expect(res.status, `ARI ${type}/${id} after removal`).toBe(404)
   }
   // A registration that outlives revocation is the actual risk: it does not.
   expect((await register(removedUsername, issued.data.sip.password)).status).toBe(401)
@@ -289,9 +345,9 @@ test('removal tears the endpoint down at the PBX, and /sip-token will not re-pro
   expect(reissue.status, JSON.stringify(reissue.data)).toBe(403)
   const status = await apiGet<{ available: boolean }>(request, '/telephony/sip-status', removed.seedHex)
   expect(status.data.available).toBe(false)
-  for (const type of ['auth', 'aor', 'endpoint']) {
-    const res = await ariConfigObject(type, removedUsername)
-    expect(res.status, `ARI ${type}/${removedUsername} after refused re-issuance`).toBe(404)
+  for (const [type, id] of volunteerObjects(removedUsername)) {
+    const res = await ariConfigObject(type, id)
+    expect(res.status, `ARI ${type}/${id} after refused re-issuance`).toBe(404)
   }
 
   // 3. The control: the member who is still a member is untouched —
@@ -300,8 +356,8 @@ test('removal tears the endpoint down at the PBX, and /sip-token will not re-pro
   expect(keptReissue.status, 'the retained volunteer can reissue a SIP token').toBe(200)
   expect(keptReissue.data.sip.password).toBe(keptIssued.data.sip.password)
   expect((await register(keptUsername, keptReissue.data.sip.password)).status).toBe(200)
-  for (const type of ['auth', 'aor', 'endpoint']) {
-    expect((await ariConfigObject(type, keptUsername)).status).toBe(200)
+  for (const [type, id] of volunteerObjects(keptUsername)) {
+    expect((await ariConfigObject(type, id)).status).toBe(200)
   }
 
   // 4. Re-admission issues a credential the volunteer has never held: a secret

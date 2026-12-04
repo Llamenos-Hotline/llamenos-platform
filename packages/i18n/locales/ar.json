@@ -4858,6 +4858,18 @@
       "failed": "تعذّر إكمال ذلك. حاول مرة أخرى."
     }
   },
+  "softphone": {
+    "registered": "المكالمات داخل التطبيق مفعّلة",
+    "registering": "جارٍ توصيل المكالمات داخل التطبيق…",
+    "unavailable": "الصوت داخل التطبيق غير متاح: {{reason}}",
+    "failed": "فشل الصوت داخل التطبيق: {{reason}}",
+    "credentialRevoked": "أُلغي الوصول إلى الصوت داخل التطبيق. ستصل المكالمات إلى هاتفك.",
+    "answer": "الرد داخل التطبيق",
+    "decline": "الرفض داخل التطبيق",
+    "inputDevice": "الميكروفون",
+    "outputDevice": "مكبر الصوت",
+    "mediaFailed": "تعذّر على المكالمة نقل الصوت: {{reason}}"
+  },
   "_same_as_en": [
     "userProfile.channelTelegram"
   ],
