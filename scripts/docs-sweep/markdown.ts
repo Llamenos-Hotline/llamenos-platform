@@ -218,10 +218,25 @@ export function extractHeadings(text: string): Heading[] {
   return out
 }
 
+/**
+ * Drops `<...>` spans in one linear pass. Nothing is rendered or re-parsed: the
+ * result only feeds the slug whitelist below, which removes every `<` and `>`
+ * that survives (unterminated or nested tags), so the output is inert text.
+ */
+function dropTagSpans(text: string): string {
+  let out = ''
+  let inTag = false
+  for (const ch of text) {
+    if (inTag) inTag = ch !== '>'
+    else if (ch === '<') inTag = true
+    else out += ch
+  }
+  return out
+}
+
 /** GitHub's heading slug (github-slugger, which Astro also uses), before de-duplication. */
 export function slugify(heading: string): string {
-  return heading
-    .replace(/<[^>]+>/g, '')
+  return dropTagSpans(heading)
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .trim()
     .toLowerCase()

@@ -82,6 +82,10 @@ function fixture(files: Record<string, string>): string {
   return root
 }
 
+function treeOf(root: string, list: string[]) {
+  return buildTreeIndex(root, list, CFG)
+}
+
 function context(files: Record<string, string>): CheckContext {
   const root = fixture(files)
   const list = Object.keys(files)
@@ -143,9 +147,19 @@ describe('links and anchors', () => {
     expect(extractLinks(text).map((l) => `${l.target}@${l.line}`)).toEqual(['x.md#top@1', 'img.png@1', '../y.md@2', 'z.md@3'])
   })
 
+  test('hostile heading markup yields inert slugs', () => {
+    for (const payload of ['<scr<script>ipt>alert(1)', '<<script', '<a <b <c>', '<img src=x onerror=alert(1)>hi', '<script']) {
+      expect(slugify(payload)).toMatch(/^[\p{L}\p{M}\p{N}\p{Pc}-]*$/u)
+    }
+    expect(slugify('<scr<script>ipt>alert(1)')).toBe('iptalert1')
+    expect(slugify('<img src=x onerror=alert(1)>hi')).toBe('hi')
+    expect(slugify('x <script')).toBe('x')
+  })
+
   test('slugs follow GitHub: punctuation dropped, repeats numbered, explicit ids kept', () => {
     expect(slugify('5. Serving desktop updates (from this box)')).toBe('5-serving-desktop-updates-from-this-box')
     expect(slugify('`code` and [link](x.md)')).toBe('code-and-link')
+    expect(slugify('<code>foo</code> bar')).toBe('foo-bar')
     expect([...anchorsOf('# Setup\n## Setup\n### Custom {#mine}\n<a id="raw"></a>')]).toEqual(['setup', 'setup-1', 'mine', 'raw'])
   })
 
@@ -443,5 +457,14 @@ describe('spawnGit', () => {
     expect(times.get('site/b.md')).toBe(Date.parse('2026-01-01T00:00:00Z') / 1000)
     expect([...g.ignored(['gen/x.ts', 'src/y.ts'])]).toEqual(['gen/x.ts'])
     expect(g.lsFiles().sort()).toEqual(['.gitignore', 'code.ts', 'site/a.md', 'site/b.md'])
+  })
+})
+
+describe('buildTreeIndex file reads', () => {
+  test('a tracked file missing or turned into a directory is skipped, not fatal', () => {
+    const root = fixture({ 'a.ts': 'const present_id = 1', 'dir/keep.ts': 'x' })
+    const tree = treeOf(root, ['a.ts', 'gone.ts', 'dir'])
+    expect(tree.identifiers.has('present_id')).toBe(true)
+    expect(tree.identifiers.has('gone')).toBe(false)
   })
 })

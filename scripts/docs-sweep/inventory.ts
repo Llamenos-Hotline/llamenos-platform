@@ -30,7 +30,7 @@
  * Node built-ins and Bun only; git is reached through the `Git` port, so tests
  * drive every rule with a fake and synthetic files.
  */
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { CONFIG, type SweepConfig } from './config'
@@ -262,6 +262,20 @@ export function routeExists(route: string, apiPrefix: string, index: RouteIndex)
   return spells(full) || (stripped !== null && spells(stripped))
 }
 
+/** Open once and work from the handle: null for a missing, unreadable, directory or oversize file. */
+function readSmallText(abs: string): string | null {
+  let fd: number | undefined
+  try {
+    fd = openSync(abs, 'r')
+    if (fstatSync(fd).size > 2_000_000) return null
+    return readFileSync(fd, 'utf8')
+  } catch {
+    return null // a tracked file deleted in the working tree, or a directory
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
 export function buildTreeIndex(root: string, files: readonly string[], config: SweepConfig): TreeIndex {
   const fileSet = new Set(files)
   const dirs = new Set<string>()
@@ -276,13 +290,8 @@ export function buildTreeIndex(root: string, files: readonly string[], config: S
   for (const f of files) {
     if (/\.mdx?$/.test(f) || BINARY_EXT.test(f)) continue
     const abs = join(root, f)
-    let text: string
-    try {
-      if (statSync(abs).size > 2_000_000) continue
-      text = readFileSync(abs, 'utf8')
-    } catch {
-      continue // a tracked file deleted in the working tree
-    }
+    const text = readSmallText(abs)
+    if (text === null) continue
     if (text.slice(0, 4096).includes('\0')) continue
     for (const m of text.matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)) identifiers.add(m[0])
     if (f === 'package.json' || f.endsWith('/package.json')) {
