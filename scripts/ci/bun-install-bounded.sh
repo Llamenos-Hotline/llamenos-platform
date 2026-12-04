@@ -53,11 +53,30 @@
 #
 # WHAT IT DOES NOT DO
 # -------------------
-# It never passes anything but `--frozen-lockfile`, never skips or loosens
-# integrity checking, and never swallows a failure into a pass. It does not
-# know about the dependency cache (see .github/actions/bun-install, which
-# restores one and tells this script whether it hit through CACHE_STATE, used
-# only in the log).
+# It never passes anything but `--frozen-lockfile` (plus `--ignore-scripts` when
+# BUN_INSTALL_IGNORE_SCRIPTS=1, which only ever REMOVES behaviour: the gate jobs
+# that judge a PR install with it), never skips or loosens integrity checking,
+# and never swallows a failure into a pass. It does not restore or save the
+# dependency cache (see .github/actions/bun-install, which restores one and tells
+# this script whether it hit through CACHE_STATE, used only in the log).
+#
+# RUNNERS THAT KEEP STATE BETWEEN JOBS (#3312)
+# --------------------------------------------
+# A self-hosted runner's $HOME survives the job, and bun does not re-check a
+# package already in its cache against the lockfile, so a bad package that one job
+# left in ~/.bun/install/cache would be installed by every later job on that
+# runner, unverified. A caller on such a runner sets BUN_INSTALL_ISOLATED_CACHE=1
+# and BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/<dir>: this script then refuses to run
+# unless the cache directory is inside RUNNER_TEMP (which the runner empties
+# between jobs), so the cache a job installs from is one that job itself filled
+# from the registry, with every download verified.
+#
+# THE BOUND IS PORTABLE (#3312). GNU `timeout` is used when it is present and
+# actually supports --kill-after (the Linux runners). macOS ships no `timeout`
+# and Windows' is a different program, so when the probe fails the same budget is
+# enforced by a small watchdog in this script: TERM, a grace period, then KILL, of
+# bun and of bun's direct children (never of a process group, which on a
+# self-hosted runner would include the Actions agent).
 #
 # A CACHE HIT IS NOT AN INTEGRITY CHECK. Measured with bun 1.3.5 and 1.3.11: a
 # package already in bun's cache is NOT re-verified against the lockfile's hash,
@@ -77,12 +96,18 @@ CACHE_STATE="${CACHE_STATE:-not used}"
 # Overridable so the test can drive a stub instead of the real registry.
 BUN="${BUN_BIN:-bun}"
 
+# The flags are fixed here and nowhere else. The only variation a caller gets is
+# `--ignore-scripts`, which can only make an install do less.
+INSTALL_ARGS=(install --frozen-lockfile)
+if [ "${BUN_INSTALL_IGNORE_SCRIPTS:-0}" = "1" ]; then INSTALL_ARGS+=(--ignore-scripts); fi
+
 # GitHub workflow commands: a property value (title=) ENDS at the first comma or
 # colon unless %-escaped; data needs %, CR and LF escaped. (Same helpers, same
 # reason, as apt-install-bounded.sh.)
 gh_escape_data() {
-  local s="$1"
-  s="${s//'%'/%25}"; s="${s//$'\r'/%0D}"; s="${s//$'\n'/%0A}"
+  local s="$1" cr nl
+  cr=$'\r'; nl=$'\n'
+  s="${s//\%/%25}"; s="${s//$cr/%0D}"; s="${s//$nl/%0A}"
   printf '%s' "$s"
 }
 gh_escape_prop() {
@@ -95,8 +120,69 @@ annotate() {
   printf '::%s title=%s::%s\n' "$1" "$(gh_escape_prop "$2")" "$(gh_escape_data "$3")"
 }
 
+# A runner that keeps state between jobs must not install from, or leave behind,
+# a cache that outlives the job. Refuse before touching anything.
+if [ "${BUN_INSTALL_ISOLATED_CACHE:-0}" = "1" ]; then
+  iso_dir="${BUN_INSTALL_CACHE_DIR:-}"
+  case "$iso_dir" in
+    '') iso_bad="BUN_INSTALL_CACHE_DIR is not set, so bun would use ~/.bun/install/cache, which survives this job" ;;
+    *'/../'*|*'/..') iso_bad="BUN_INSTALL_CACHE_DIR (${iso_dir}) contains a '..' component" ;;
+    *)
+      if [ -z "${RUNNER_TEMP:-}" ]; then
+        iso_bad="RUNNER_TEMP is not set, so there is no per-job directory to hold the cache"
+      else
+        case "$iso_dir" in
+          "${RUNNER_TEMP%/}"/?*) iso_bad="" ;;
+          *) iso_bad="BUN_INSTALL_CACHE_DIR (${iso_dir}) is outside RUNNER_TEMP (${RUNNER_TEMP}), so it would outlive this job" ;;
+        esac
+      fi ;;
+  esac
+  if [ -n "$iso_bad" ]; then
+    annotate error "${STEP} — refusing to install into a cache that survives the job" \
+      "${iso_bad}. On a self-hosted runner bun's cache must live under RUNNER_TEMP: bun does not re-verify a package already in its cache, so a package left by one job would be installed by the next unchecked."
+    exit 1
+  fi
+  CACHE_STATE="per-job, never restored (${iso_dir})"
+fi
+
 WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/bun-install-bounded.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+
+# GNU `timeout` if it exists AND works with --kill-after; otherwise the watchdog.
+TIMEOUT_BIN=""
+for t in timeout gtimeout; do
+  if command -v "$t" >/dev/null 2>&1 && "$t" --kill-after=1 5 true >/dev/null 2>&1; then TIMEOUT_BIN="$t"; break; fi
+done
+
+# bounded <budget> <grace> <cmd...>: run cmd; exit 124 when the budget expired.
+bounded() {
+  local budget="$1" grace="$2"; shift 2
+  if [ -n "$TIMEOUT_BIN" ]; then "$TIMEOUT_BIN" --kill-after="$grace" "$budget" "$@"; return; fi
+  local flag="$WORK/expired.$RANDOM$RANDOM" pid wd rc
+  "$@" &
+  pid=$!
+  (
+    exec >/dev/null 2>&1
+    waited=0
+    while kill -0 "$pid" 2>/dev/null; do
+      if [ "$waited" -ge "$budget" ]; then
+        : >"$flag"
+        pkill -TERM -P "$pid" 2>/dev/null; kill -TERM "$pid" 2>/dev/null
+        g=0
+        while kill -0 "$pid" 2>/dev/null && [ "$g" -lt "$grace" ]; do sleep 1; g=$((g + 1)); done
+        pkill -KILL -P "$pid" 2>/dev/null; kill -KILL "$pid" 2>/dev/null
+        exit 0
+      fi
+      sleep 1
+      waited=$((waited + 1))
+    done
+  ) &
+  wd=$!
+  wait "$pid"; rc=$?
+  kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null
+  if [ -e "$flag" ]; then return 124; fi
+  return "$rc"
+}
 
 # Entries in bun's package cache, for the "did anything land" evidence.
 cache_dir() {
@@ -147,10 +233,10 @@ while [ "$n" -lt "$MAX_ATTEMPTS" ]; do
   log="$WORK/attempt-$n.log"
   : >"$log"
   before="$(cache_entries)"
-  echo "::group::${STEP} — attempt ${n}/${MAX_ATTEMPTS}: bun install --frozen-lockfile, budget ${BUDGET}s (dependency cache: ${CACHE_STATE}; ${before} package(s) in bun's cache)"
+  echo "::group::${STEP} — attempt ${n}/${MAX_ATTEMPTS}: bun ${INSTALL_ARGS[*]}, budget ${BUDGET}s via ${TIMEOUT_BIN:-the built-in watchdog} (dependency cache: ${CACHE_STATE}; ${before} package(s) in bun's cache)"
   started=$(date +%s)
   rc=0
-  timeout --kill-after="$KILL_GRACE" "$BUDGET" "$BUN" install --frozen-lockfile 2>&1 | tee -a "$log"
+  bounded "$BUDGET" "$KILL_GRACE" "$BUN" "${INSTALL_ARGS[@]}" 2>&1 | tee -a "$log"
   rc=${PIPESTATUS[0]}
   elapsed=$(( $(date +%s) - started ))
   after="$(cache_entries)"
@@ -191,7 +277,7 @@ while [ "$n" -lt "$MAX_ATTEMPTS" ]; do
       fail_final "${STEP} — bun install failed with an error this step does not recognise as a fetch problem (not retried)" \
         "$(join_reports). Not retried: an error that cannot be named is not assumed to be transient. See the attempt's log." ;;
   esac
-  echo "${STEP}: ${REPORTS[-1]}"
+  echo "${STEP}: ${REPORTS[$((${#REPORTS[@]} - 1))]}"
 
   if [ -n "$PERSISTENT" ]; then
     fail_final "${STEP} — INTEGRITY: the lockfile hash for ${PERSISTENT} does not match what the registry served, twice (a real defect, not a flaky fetch)" \
