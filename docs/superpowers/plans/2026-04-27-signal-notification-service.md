@@ -1,5 +1,10 @@
 # Signal Notification Service — Implementation Plan
 
+> **Superseded naming (#3340, #3395).** Where this document says `NOTIFIER_API_KEY`, `SIGNAL_NOTIFIER_API_KEY` or
+> `NOTIFIER_URL`, the names now in force are `SIGNAL_NOTIFIER_BEARER_TOKEN` (the shared credential, sidecar and
+> app alike) and `SIGNAL_NOTIFIER_URL` (the sidecar's address). The retired names are no longer read anywhere.
+> The text below is kept as decided at the time.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Implement a zero-knowledge Signal notification sidecar and integrate it with the app server for security alert delivery. Users can register their Signal contact, configure alert preferences, and receive real-time security notifications and periodic digests.

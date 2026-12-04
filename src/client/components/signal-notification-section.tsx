@@ -101,7 +101,7 @@ async function encryptIdentifier(
 // ---------------------------------------------------------------------------
 
 interface SignalNotificationSectionProps {
-  /** Whether Signal notifications are even available (NOTIFIER_URL configured) */
+  /** Whether Signal notifications are even available (SIGNAL_NOTIFIER_URL configured) */
   available?: boolean
 }
 

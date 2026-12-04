@@ -71,7 +71,13 @@ const serverSecret = readSecret('server-secret', 'SERVER_SECRET')
 const firehoseSealKey = readSecret('firehose-agent-seal-key', 'FIREHOSE_AGENT_SEAL_KEY') || undefined
 
 // --- Create services ---
-const notifierUrl = process.env.NOTIFIER_URL || ''
+// ONE name for the sidecar's address as well (#3395): SIGNAL_NOTIFIER_URL. The old
+// NOTIFIER_URL is not read, but a deployment still setting it is told so, because without
+// the rename the app would silently have nowhere to send Signal traffic.
+const notifierUrl = process.env.SIGNAL_NOTIFIER_URL || ''
+if (!notifierUrl && process.env.NOTIFIER_URL) {
+  console.warn('[llamenos] NOTIFIER_URL is set but no longer read: rename it to SIGNAL_NOTIFIER_URL')
+}
 // ONE name for the credential end to end (#3340): the sidecar, both compose files and the
 // Ansible worker .env all use SIGNAL_NOTIFIER_BEARER_TOKEN. The old NOTIFIER_API_KEY is not
 // read — no fallback, no default — but a deployment still setting it is told so here, once,
@@ -212,9 +218,8 @@ const env: Record<string, unknown> = {
   CORS_ALLOWED_ORIGINS: process.env.CORS_ALLOWED_ORIGINS || undefined,
   METRICS_SCRAPE_TOKEN: process.env.METRICS_SCRAPE_TOKEN || undefined,
   SIP_BRIDGE_URL: process.env.SIP_BRIDGE_URL || undefined,
-  SIGNAL_NOTIFIER_URL: process.env.SIGNAL_NOTIFIER_URL || notifierUrl || undefined,
+  SIGNAL_NOTIFIER_URL: notifierUrl || undefined,
   SIGNAL_NOTIFIER_BEARER_TOKEN: notifierBearerToken || undefined,
-  NOTIFIER_URL: notifierUrl || undefined,
   NOTIFIER_TOKEN_SECRET: notifierTokenSecret || undefined,
   // Per-volunteer SIP registrar — apps/worker/routes/webrtc.ts (/sip-token
   // issuance against our own Asterisk) and telephony/registrar.ts.

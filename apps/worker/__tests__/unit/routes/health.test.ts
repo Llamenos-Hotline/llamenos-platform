@@ -225,7 +225,7 @@ describe('health route', () => {
       // Credential present = Signal was deployed (#1422). A missing endpoint is
       // then a misconfiguration and must be reported, not omitted — omission is
       // only honest when nothing was deployed at all.
-      const app = createTestApp({ env: { SIGNAL_NOTIFIER_URL: undefined, NOTIFIER_URL: undefined } })
+      const app = createTestApp({ env: { SIGNAL_NOTIFIER_URL: undefined } })
       const res = await app.request('/')
       expect(res.status).toBe(200)
       const body = await res.json()
@@ -235,7 +235,7 @@ describe('health route', () => {
     })
 
     it('OMITS signalNotifier when no credential is set, even with the compose-defaulted URL present', async () => {
-      // The #1422 defect: compose defaults NOTIFIER_URL to the sidecar hostname
+      // The #1422 defect: compose defaults SIGNAL_NOTIFIER_URL to the sidecar hostname
       // whether or not the `signal` profile runs, so the URL cannot mark a
       // deployment. With no SIGNAL_NOTIFIER_BEARER_TOKEN,
       // Signal was never deployed and there is nothing to report — a permanent
@@ -243,9 +243,8 @@ describe('health route', () => {
       const app = createTestApp({
         env: {
           SIGNAL_NOTIFIER_BEARER_TOKEN: undefined,
-          SIGNAL_NOTIFIER_URL: undefined,
           // Simulate the production compose default reaching the app.
-          NOTIFIER_URL: 'http://signal-notifier:3100',
+          SIGNAL_NOTIFIER_URL: 'http://signal-notifier:3100',
         },
       })
       const res = await app.request('/')
@@ -259,7 +258,7 @@ describe('health route', () => {
 
     it('omits signalNotifier when the credential is an empty string (compose renders it as `-` empty)', async () => {
       const app = createTestApp({
-        env: { SIGNAL_NOTIFIER_BEARER_TOKEN: '', SIGNAL_NOTIFIER_URL: undefined, NOTIFIER_URL: 'http://signal-notifier:3100' },
+        env: { SIGNAL_NOTIFIER_BEARER_TOKEN: '', SIGNAL_NOTIFIER_URL: 'http://signal-notifier:3100' },
       })
       const res = await app.request('/')
       const body = await res.json()
@@ -285,22 +284,15 @@ describe('health route', () => {
       expect('signalNotifier' in body.checks).toBe(false)
     })
 
-    it('falls back to NOTIFIER_URL when SIGNAL_NOTIFIER_URL not set', async () => {
-      fetchSpy.mockImplementation(async (url: unknown) => {
-        const urlStr = String(url)
-        if (urlStr.includes('legacy-notifier')) {
-          return new Response(JSON.stringify({ ok: true, registeredCount: 0 }), { status: 200 })
-        }
-        if (urlStr.includes('storage:9000')) return new Response(null, { status: 403 })
-        if (urlStr.includes('sip-bridge')) return new Response('ok', { status: 200 })
-        return new Response(null, { status: 500 })
+    it('does not read the retired NOTIFIER_URL as the sidecar address (#3395)', async () => {
+      const app = createTestApp({
+        env: { SIGNAL_NOTIFIER_URL: undefined, NOTIFIER_URL: 'http://legacy-notifier:3100' },
       })
-
-      const app = createTestApp({ env: { SIGNAL_NOTIFIER_URL: undefined, NOTIFIER_URL: 'http://legacy-notifier:3100' } })
       const res = await app.request('/')
-      expect(res.status).toBe(200)
       const body = await res.json()
-      expect(body.checks.signalNotifier.status).toBe('ok')
+      expect(body.checks.signalNotifier.status).toBe('failing')
+      expect(body.checks.signalNotifier.detail).toContain('SIGNAL_NOTIFIER_URL')
+      expect(fetchSpy.mock.calls.some((call: unknown[]) => String(call[0]).includes('legacy-notifier'))).toBe(false)
     })
 
     it('treats storage 403 as ok (RustFS unauthenticated path behavior)', async () => {
@@ -384,7 +376,6 @@ describe('health route', () => {
           SERVER_SECRET: undefined,
           SIP_BRIDGE_URL: undefined,
           SIGNAL_NOTIFIER_URL: undefined,
-          NOTIFIER_URL: undefined,
           SIGNAL_NOTIFIER_BEARER_TOKEN: undefined,
         },
       }).request('/')).json()

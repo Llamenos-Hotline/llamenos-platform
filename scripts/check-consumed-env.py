@@ -73,10 +73,6 @@ UNRENDERED_BY_DESIGN: dict[str, str] = {
     "DEV_AUTH_BYPASS": "skips Ed25519 signature verification; must never reach a deployed host",
     "E2E_TEST_SECRET": "authenticates the E2E harness's own reset endpoints; local/CI only",
 
-    # ── Deprecated aliases. The canonical name is what the templates render;
-    # emitting both would let the two drift and the deprecated one win.
-    "NOTIFIER_URL": "deprecated alias for SIGNAL_NOTIFIER_URL",
-
     # ── Absent means a correct in-code default, not a skipped control.
     "NOTIFIER_TOKEN_SECRET": (
         "the key the signal-notifier sidecar verifies registration tokens with. Only the "

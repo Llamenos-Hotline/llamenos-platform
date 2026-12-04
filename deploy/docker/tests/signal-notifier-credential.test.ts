@@ -1,5 +1,6 @@
 /**
- * The Signal notifier's shared credential has ONE name end to end (#3340).
+ * The Signal notifier's shared credential AND its address each have ONE name end to
+ * end (#3340, #3395).
  *
  * It used to have two. The worker read `SIGNAL_NOTIFIER_BEARER_TOKEN` in one route
  * and `NOTIFIER_API_KEY` in another, the compose files forwarded only the second, the
@@ -15,7 +16,12 @@
  *   2. every compose file that configures the sidecar names the credential the way the
  *      sidecar reads it, and the app side of each compose file does the same;
  *   3. the Ansible worker .env template and both .env.example files set that same name;
- *   4. neither deploy path gives the credential a default in the base files, and the
+ *   4. the address follows the same rule, with ONE mechanism for both names: the retired
+ *      `NOTIFIER_URL` is matched by the same RETIRED pattern as the retired
+ *      `NOTIFIER_API_KEY`, so each is pinned everywhere the other is. The worker reads
+ *      `SIGNAL_NOTIFIER_URL` (the server entry point maps it, the conversation route and
+ *      the health probe consume it), and both compose files hand the app that name;
+ *   5. neither deploy path gives the credential a default in the base files, and the
  *      sidecar still refuses to start without it. A placeholder would turn "fails
  *      closed" into "every deployment shares one well-known token".
  */
@@ -32,8 +38,13 @@ const sidecarSource = read('signal-notifier/src/index.ts')
 const CREDENTIAL = /const apiKey = process\.env\.([A-Z_]+) \?\? ''/.exec(sidecarSource)?.[1] ?? ''
 const PREVIOUS = /const apiKeyPrevious = process\.env\.([A-Z_]+) \?\? ''/.exec(sidecarSource)?.[1] ?? ''
 
-/** The retired name. Preceded-by check so `SIGNAL_NOTIFIER_API_KEY` in old plans is not it. */
-const DEPRECATED = /(?<![A-Z_])NOTIFIER_API_KEY/
+/**
+ * The retired names: the credential (`NOTIFIER_API_KEY`, #3340) and the sidecar address
+ * (`NOTIFIER_URL`, #3395). One pattern for both, so a place pinned against one is pinned
+ * against the other. The preceded-by check keeps `SIGNAL_NOTIFIER_URL` and the old
+ * plans' `SIGNAL_NOTIFIER_API_KEY` from being it.
+ */
+const DEPRECATED = /(?<![A-Z_])NOTIFIER_(?:API_KEY|URL)(?![A-Z0-9])/
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -67,7 +78,7 @@ const COMPOSE_FILES = [
   'deploy/docker/docker-compose.production.yml',
 ]
 
-describe('Signal notifier credential: one name end to end (#3340)', () => {
+describe('Signal notifier credential and address: one name each, end to end (#3340, #3395)', () => {
   it('the sidecar reads the canonical name and the matching _PREVIOUS rotation name', () => {
     expect(CREDENTIAL).toBe('SIGNAL_NOTIFIER_BEARER_TOKEN')
     expect(PREVIOUS).toBe(`${CREDENTIAL}_PREVIOUS`)
@@ -78,7 +89,7 @@ describe('Signal notifier credential: one name end to end (#3340)', () => {
     expect(sidecarSource).toMatch(/const apiKey = process\.env\.[A-Z_]+ \?\? ''/)
   })
 
-  describe('no worker module reads the deprecated name', () => {
+  describe('no worker module reads a deprecated name', () => {
     // Test code is scanned too: a retired name reintroduced in a fixture or a test helper
     // is exactly how it comes back, so `__tests__` is NOT excluded. The one legitimate
     // occurrence is a test asserting the old name is no longer honoured, and it is named
@@ -88,6 +99,8 @@ describe('Signal notifier credential: one name end to end (#3340)', () => {
     const NEGATIVE_ASSERTION_LINES = [
       /^\s*it\('does not treat the retired NOTIFIER_API_KEY as a credential \(#3340\)'/,
       /^\s*env: \{ SIGNAL_NOTIFIER_BEARER_TOKEN: undefined, NOTIFIER_API_KEY: 'legacy-token' \},$/,
+      /^\s*it\('does not read the retired NOTIFIER_URL as the sidecar address \(#3395\)'/,
+      /^\s*env: \{ SIGNAL_NOTIFIER_URL: undefined, NOTIFIER_URL: 'http:\/\/legacy-notifier:3100' \},$/,
     ]
 
     const files = walk(join(ROOT, 'apps/worker'))
@@ -106,7 +119,7 @@ describe('Signal notifier credential: one name end to end (#3340)', () => {
       expect(files.some((f) => relative(ROOT, f).includes('/__tests__/'))).toBe(true)
     })
 
-    it('apps/worker mentions NOTIFIER_API_KEY nowhere but the one test that asserts it is not honoured', () => {
+    it('apps/worker mentions a retired name nowhere but the tests that assert it is not honoured', () => {
       const offenders = files.flatMap((f) => unpermittedMentions(relative(ROOT, f), readFileSync(f, 'utf8')))
       expect(offenders).toEqual([])
     })
@@ -120,19 +133,37 @@ describe('Signal notifier credential: one name end to end (#3340)', () => {
     it('the matcher is not blind: the same name in any other line or file is reported', () => {
       expect(unpermittedMentions(NEGATIVE_ASSERTION_FILE, `  env: { NOTIFIER_API_KEY: 'x' },`)).toEqual([`${NEGATIVE_ASSERTION_FILE}:1`])
       expect(unpermittedMentions('apps/worker/routes/other.ts', `c.env.NOTIFIER_API_KEY`)).toEqual(['apps/worker/routes/other.ts:1'])
+      expect(unpermittedMentions('apps/worker/routes/conversations.ts', `notifierUrl: c.env.NOTIFIER_URL,`)).toEqual(['apps/worker/routes/conversations.ts:1'])
+      expect(unpermittedMentions(NEGATIVE_ASSERTION_FILE, `  env: { NOTIFIER_URL: 'x' },`)).toEqual([`${NEGATIVE_ASSERTION_FILE}:1`])
+      expect(unpermittedMentions('apps/worker/types/infra.ts', `  NOTIFIER_URL?: string`)).toEqual(['apps/worker/types/infra.ts:1'])
+      // The canonical names are not mistaken for the retired ones.
+      expect(unpermittedMentions('apps/worker/routes/x.ts', `c.env.SIGNAL_NOTIFIER_URL; SIGNAL_NOTIFIER_API_KEY`)).toEqual([])
       expect(unpermittedMentions('apps/worker/__tests__/helpers/env.ts', `NOTIFIER_API_KEY: 'k'`)).toEqual(['apps/worker/__tests__/helpers/env.ts:1'])
     })
 
-    it('src/server reads it nowhere but the single warning in index.ts, which never uses its value', () => {
+    it('src/client mentions neither retired name', () => {
+      const offenders = walk(join(ROOT, 'src/client')).filter((f) => DEPRECATED.test(readFileSync(f, 'utf8'))).map((f) => relative(ROOT, f))
+      expect(offenders).toEqual([])
+    })
+
+    it('src/server reads them nowhere but the two warnings in index.ts, which never use the value', () => {
       const server = walk(join(ROOT, 'src/server'))
       const offenders = server.filter((f) => DEPRECATED.test(readFileSync(f, 'utf8'))).map((f) => relative(ROOT, f))
       expect(offenders).toEqual(['src/server/index.ts'])
       const lines = read('src/server/index.ts').split('\n').filter((l) => DEPRECATED.test(l))
+      expect(lines.length).toBeGreaterThan(0)
       for (const line of lines) {
-        // Either the warning's condition (a truthiness test), or its message.
-        expect(line).toMatch(/process\.env\.NOTIFIER_API_KEY\)|console\.warn|\/\/|NOTIFIER_API_KEY is set but no longer read/)
+        // A comment, a warning's message, or the warning's condition: a truthiness test
+        // inside an `if (...)`, never an assignment and never an argument.
+        expect(line).toMatch(/^\s*\/\/|^\s*console\.warn\(|^\s*if \(.*process\.env\.NOTIFIER_(API_KEY|URL)\) \{$/)
         expect(line).not.toMatch(/=\s*(readSecret|process\.env)/)
       }
+    })
+
+    it('the sidecar address is read under its canonical name only', () => {
+      expect(read('src/server/index.ts')).toMatch(/const notifierUrl = process\.env\.SIGNAL_NOTIFIER_URL \|\| ''/)
+      expect(read('apps/worker/routes/conversations.ts')).toMatch(/notifierUrl: c\.env\.SIGNAL_NOTIFIER_URL,/)
+      expect(read('apps/worker/routes/health.ts')).toMatch(/env\.SIGNAL_NOTIFIER_URL as string \| undefined/)
     })
   })
 
@@ -164,6 +195,14 @@ describe('Signal notifier credential: one name end to end (#3340)', () => {
       it(`${file}: the retired name appears nowhere, not even as the source of a value`, () => {
         const live = read(file).split('\n').filter((l) => !/^\s*#/.test(l))
         expect(live.filter((l) => DEPRECATED.test(l))).toEqual([])
+      })
+    }
+
+    for (const file of ['deploy/docker/docker-compose.yml', 'deploy/docker/docker-compose.test.yml']) {
+      it(`${file}: the app is told the sidecar's address as SIGNAL_NOTIFIER_URL`, () => {
+        const app = composeEnv(file, 'app')
+        expect(Object.keys(app ?? {})).toContain('SIGNAL_NOTIFIER_URL')
+        expect(app?.SIGNAL_NOTIFIER_URL).toMatch(/http:\/\/signal-notifier:3100\}?$/)
       })
     }
 
