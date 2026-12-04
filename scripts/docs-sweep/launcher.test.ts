@@ -181,7 +181,7 @@ describe.skipIf(!HAS_BWRAP)('sandbox reachability (needs a working bwrap)', () =
   }
 
   /** Runs the launcher's real sandbox and env argv (the sourced lib) around a probe script. */
-  function inSandbox(probe: string, setup?: (dirs: { home: string; wt: string }) => void) {
+  function inSandbox(probe: string, setup?: (dirs: { home: string; wt: string; gitCommon: string; root: string }) => void) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'sweep-sandbox-')))
     temps.push(root)
     const home = join(root, 'home')
@@ -192,7 +192,7 @@ describe.skipIf(!HAS_BWRAP)('sandbox reachability (needs a working bwrap)', () =
     const out = join(stateDir, 'runs/d')
     const gitCommon = join(root, 'repo/.git')
     for (const d of [wt, out, gitCommon]) mkdirSync(d, { recursive: true })
-    setup?.({ home, wt })
+    setup?.({ home, wt, gitCommon, root })
     const state = join(stateDir, 'state.json')
     const content = JSON.stringify({ version: 1, lastSweep: { commit: 'abc', at: 't', deepDive: 'rotation-x' }, history: [] })
     writeFileSync(state, content)
@@ -249,6 +249,37 @@ describe.skipIf(!HAS_BWRAP)('sandbox reachability (needs a working bwrap)', () =
       // Claude's own state must stay writable or the CLI cannot run.
       '~/.claude/projects/state.jsonl': 'WRITABLE',
     })
+  })
+
+  test('a commit still works inside the sandbox, and the shared git dir\u2019s hooks and config are read-only', () => {
+    const git = (cwd: string, ...a: string[]) => {
+      const r = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a], { cwd, stderr: 'pipe' })
+      if (r.exitCode !== 0) throw new Error(r.stderr.toString())
+    }
+    const r = inSandbox(
+      `echo '# n' > docs/new.md && git add docs/new.md && git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@example.invalid commit --no-verify -qm sweep && echo COMMITTED
+      for f in hooks/pre-commit config; do
+        if { echo x >> "$GIT_COMMON/$f"; } 2>/dev/null; then echo "WRITABLE $f"; else echo "READONLY $f"; fi
+      done
+      if { echo x >> "$GIT_COMMON/info/exclude"; } 2>/dev/null; then echo "WRITABLE info/exclude"; fi`,
+      ({ wt, gitCommon, root }) => {
+        rmSync(gitCommon, { recursive: true, force: true })
+        rmSync(wt, { recursive: true, force: true })
+        const main = join(root, 'repo')
+        git(main, 'init', '-q', '-b', 'main')
+        writeFileSync(join(main, 'f'), 'x')
+        git(main, 'add', 'f')
+        git(main, 'commit', '-qm', 'first')
+        git(main, 'worktree', 'add', '-q', '-b', 'docs/sweep', wt)
+        mkdirSync(join(wt, 'docs'), { recursive: true })
+        writeFileSync(join(gitCommon, 'hooks/pre-commit'), '#!/bin/sh\n')
+      },
+    )
+    expect(r.stderr).toBe('')
+    expect(r.stdout).toContain('COMMITTED')
+    expect(r.stdout).toContain('READONLY hooks/pre-commit')
+    expect(r.stdout).toContain('READONLY config')
+    expect(r.stdout).toContain('WRITABLE info/exclude')
   })
 
   test('every path variable passed into the session exists inside it with the expected writability', () => {

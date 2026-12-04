@@ -1336,11 +1336,18 @@ its own permission mode, which would escape `dontAsk`; researchers run under
 the same write bound), no forge tokens or fleet env, and inside `bwrap` a HOME
 holding only the Claude login. The launcher refuses to run when `bwrap` is
 missing or unusable (`DOCS_SWEEP_NO_BWRAP=1` is the explicit, loud opt-out).
-The sandbox's writable binds are the worktree, its git dir, the output
-directory and `~/.claude` / `~/.claude.json` (the CLI writes its own state
-there on every run; the global instructions, settings, agents, skills and
-commands under it are overlaid read-only). `scripts/docs-sweep/launcher.test.ts`
-pins those grants and tries to cross each layer. Fix commits and the
+The sandbox's writable binds are the worktree, the shared git dir (its
+`hooks` and `config` are overlaid read-only), the output directory, and
+`~/.claude` / `~/.claude.json`, which the CLI writes on every run (the
+operator's global `CLAUDE.md`, settings, agents, skills, commands, rules,
+output styles and plugins under `~/.claude` are overlaid read-only). That is
+no wider than a sweep and its commit need, with one known residue:
+`~/.claude.json` (user-scope MCP servers) and the unlisted state under
+`~/.claude` are writable, and only the permission rules (which allow no write
+outside the worktree and the output directory) stand in front of them. Closing
+it means pointing `CLAUDE_CONFIG_DIR` at a per-run directory, which changes how
+the session logs in and refreshes its token, so it wants its own change.
+`scripts/docs-sweep/launcher.test.ts` pins those grants and tries to cross each layer. Fix commits and the
 report (`~/.llamenos-fleet/docs-sweep/runs/<date>/report.md`) wait for the
 operator; publishing is a separate, operator-approved step.
 Like the other units, a human installs them:

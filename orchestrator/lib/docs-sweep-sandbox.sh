@@ -73,16 +73,36 @@ docs_sweep_build_sandbox() {
     --ro-bind "$STATE" "$STATE"
   )
   # Read-only overlays on the writable binds above (later mounts win): what
-  # the session may not rewrite even if a permission rule is wrong. Claude's
-  # own state under ~/.claude and ~/.claude.json stay writable, because the
-  # CLI writes them during any run; the operator's global instructions,
-  # settings (hooks), agents, skills and commands do not.
+  # the session may not rewrite even if a permission rule is wrong.
+  #  - the worktree's instruction files (CLAUDE*.md, AGENTS*.md, agent
+  #    definitions, every .claude directory);
+  #  - the operator's global instruction and code-bearing paths under
+  #    ~/.claude: CLAUDE.md, settings (hooks), agents, skills, commands,
+  #    rules, output styles and plugins. A directory that does not exist yet is
+  #    mounted as a read-only empty one, so the session cannot create it
+  #    either; a missing file is covered by the permission rules only, because
+  #    mounting over it would leave an empty file in the operator's HOME;
+  #  - the shared git dir's hooks and config: commits need its objects and
+  #    the worktree's index, not those, and the main checkout runs them.
+  # Not covered, and not coverable without changing how the CLI logs in:
+  # ~/.claude.json and the rest of ~/.claude, which the CLI writes on every
+  # run. See orchestrator/README.md ("The docs sweep").
   local f
   while IFS= read -r -d '' f; do
     sandbox+=(--ro-bind "$f" "$f")
   done < <(docs_sweep_instruction_paths)
-  for f in CLAUDE.md settings.json settings.local.json agents skills commands hooks rules; do
+  for f in CLAUDE.md settings.json settings.local.json; do
     if [ -e "$HOME/.claude/$f" ]; then sandbox+=(--ro-bind "$HOME/.claude/$f" "$HOME/.claude/$f"); fi
+  done
+  for f in agents skills commands hooks rules output-styles plugins; do
+    if [ -e "$HOME/.claude/$f" ]; then
+      sandbox+=(--ro-bind "$HOME/.claude/$f" "$HOME/.claude/$f")
+    else
+      sandbox+=(--perms 0555 --tmpfs "$HOME/.claude/$f" --remount-ro "$HOME/.claude/$f")
+    fi
+  done
+  for f in hooks config; do
+    if [ -e "$GIT_COMMON/$f" ]; then sandbox+=(--ro-bind "$GIT_COMMON/$f" "$GIT_COMMON/$f"); fi
   done
   sandbox+=(--chdir "$WT")
 }
