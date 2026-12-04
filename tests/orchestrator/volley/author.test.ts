@@ -254,6 +254,16 @@ describe('applyFixes', () => {
       expect(r.remoteHead()).toBe(r.head)
     })
 
+    it('reads each staged blob by object id: a path that looks like revision syntax cannot redirect the scan', async () => {
+      // `:0:a.ts` is git's "stage 0 of a.ts", so building `:${path}` would scan a.ts instead of the file "0:a.ts".
+      const { out, r } = await attempt((wt) => {
+        writeFileSync(join(wt, 'a.ts'), 'export const a = 13\n')
+        writeFileSync(join(wt, '0:a.ts'), `export const t = "ghp_${'P0o9I8u7'.repeat(5)}"\n`)
+      }, { laneScope: async () => ({ owned: ['0:a.ts'], notOwned: [] }) })
+      expect(out).toMatchObject({ status: 'blocked', reasons: [expect.stringMatching(/0:a\.ts: secret \(it contains a GitHub token\)/)] })
+      expect(r.remoteHead()).toBe(r.head)
+    })
+
     it('runs gitleaks over the staged files when a binary is there, and refuses on its finding', async () => {
       const bin = join(assertScratchPath(mkdtempSync(join(tmpdir(), 'volley-gitleaks-'))), 'gitleaks')
       roots.push(dirname(bin))

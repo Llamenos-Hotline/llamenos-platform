@@ -228,8 +228,19 @@ async function gateStaged(deps: AuthorGitDeps, pr: number, git: (args: readonly 
   // Every staged blob's full content is scanned, never the diff text, and read from the INDEX, not the
   // worktree: a repo `.gitattributes` (working-tree-encoding, eol) makes `git add` rewrite the bytes, so
   // the worktree file is not what gets pushed. A symlink's blob is its target. The secret patterns are
-  // ASCII, which survive the helper's UTF-8 decoding of a binary blob.
-  for (const p of present) contents.set(p, Buffer.from(await git(['cat-file', 'blob', `:${p}`])))
+  // ASCII, which survive the helper's UTF-8 decoding of a binary blob. Each blob is read by its OBJECT ID
+  // from the index listing, never by a `:<path>` revision: a path such as `0:a.ts` would read another file.
+  // `--literal-pathspecs` stops a path from being taken as a glob or magic pathspec.
+  const staged = new Map<string, string>()
+  for (const entry of (await git(['--literal-pathspecs', 'ls-files', '-s', '-z', '--', ...present])).split('\0')) {
+    const m = /^\d{6} ([0-9a-f]{40,64}) 0\t([\s\S]+)$/.exec(entry)
+    if (m !== null) staged.set(m[2] ?? '', m[1] ?? '')
+  }
+  for (const p of present) {
+    const oid = staged.get(p)
+    if (oid === undefined) throw new PushScopeError([`${p}: its staged blob could not be found in the index`])
+    contents.set(p, Buffer.from(await git(['cat-file', 'blob', oid])))
+  }
   const scope = await (deps.laneScope ?? defaultLaneScope)(snap.headRef)
   const reasons = pushRefusals({ paths, contentOf: (p) => contents.get(p) }, snap.files.map((f) => f.path), scope)
   const leaks = await gitleaksFinding([...contents.values()], deps.gitleaks ?? { bin: localGitleaks(), config: join(fleetRuntimeRoot(), '.gitleaks.toml') })
