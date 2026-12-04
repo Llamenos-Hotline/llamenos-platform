@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Trash2, Upload, Users } from 'lucide-react'
+import { TEXT_INPUT_PRIVACY_PROPS } from '@/lib/text-input-privacy'
 
 type ImportChannel = ImportSubscribersBody['subscribers'][number]['channel']
 const IMPORT_CHANNELS: readonly ImportChannel[] = ['sms', 'whatsapp', 'signal']
@@ -119,6 +120,7 @@ export function SubscriberManager() {
             placeholder={t('blasts.importPlaceholder')}
             className="flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-mono ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             data-testid="import-csv"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
           <Button size="sm" onClick={handleImport} disabled={importing || !csvData.trim()}>
             <Upload className="h-4 w-4" />

@@ -3267,6 +3267,15 @@
     "hiddenWhileCaptured": "Nuxurka waa qarsoon yahay inta shaashaddaada la duubayo, la muraayadeynayo ama la wadaagayo.",
     "linuxNotice": "Ilaalinta qabashada shaashadda kuma jirto Linux. Sawirrada shaashadda, duubista shaashadda iyo wadaagista shaashadda waxay qaadan karaan wixii appkani muujiyo. Ha isticmaalin marka qof arki karo ama duubi karo shaashaddaada."
   },
+  "textInputNotice": {
+    "title": "Wixii aad qorto way ka bixi karaan qalabkan",
+    "dismiss": "Waan fahmay",
+    "desktopMessage": "Qoridda codka ee nidaamka iyo qorista codka (qorista codka ee Windows, Dictation ee macOS, iyo habababka gelinta ee Linux) waxay u diri karaan daruurta wixii aad leedahay, qaar ka mid ah kiiboodhada iyo habababka gelintuna waxay dirayaan wixii aad qorto. Llamenos wuxuu ka damiyaa hubinta higgaadda, buuxinta toos ah iyo sixitaanka toos ah goobaha uu leeyahay, laakiin ma damin karo qoridda codka ee nidaamka hawlgalka. Ha u isticmaalin qoridda codka qoraallo ama fariimo. Maamulahaagu wuu ka damin karaa kombiyuutarrada la maamulo.",
+    "androidMessage": "Qorista codka ee nidaamku waxay codkaaga u diri kartaa daruurta, qaar ka mid ah kiiboodhadana waxay wixii aad qorto u dirayaan akoon daruure oo ay ka bartaan. Llamenos wuxuu kiiboodhkaaga ka codsadaa inuusan wixii aad qorto ka barin oo uusan bixin gelinta codka, laakiin Android wuxuu kiiboodhka ogolaadaa inuu iska dayo. Ha u isticmaalin furaha makarafoonka qoraallo ama fariimo. Maamulahaagu wuu fuliyi karaa tan qalabka la maamulo.",
+    "imeWarningTitle": "Kiiboodhkaagu wuxuu wadaagi karaa wixii aad qorto",
+    "imeWarningMessage": "Kiiboodhka aad isticmaalayso ({{name}}) maaha mid Llamenos u aqoonsan yahay inuu wixii aad qorto ku hayo qalabkan. Waad sii isticmaali kartaa, wax lama xidhayo. Haddii aad doorasho leedahay, u isticmaal kiiboodhka qalabkaaga ku jira qoraallada iyo fariimaha, kana dami isku-xidhka daruurta iyo qorista codka goobaha kiiboodhka.",
+    "imeWarningAction": "Goobaha kiiboodhka"
+  },
   "cases": {
     "evidence": {
       "actor": "Qofka",

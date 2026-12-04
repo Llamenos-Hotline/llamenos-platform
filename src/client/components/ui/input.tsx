@@ -1,6 +1,7 @@
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
+import { TEXT_INPUT_PRIVACY_PROPS } from "@/lib/text-input-privacy"
 
 function Input({ className, type, ...props }: React.ComponentProps<"input">) {
   return (
@@ -14,6 +15,7 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
         className
       )}
       {...props}
+      {...TEXT_INPUT_PRIVACY_PROPS}
     />
   )
 }

@@ -30,7 +30,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -147,7 +147,7 @@ fun VolunteersTab(
                 .padding(paddingValues),
         ) {
             // Search bar
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = uiState.volunteerSearchQuery,
                 onValueChange = { viewModel.setVolunteerSearchQuery(it) },
                 placeholder = { Text(stringResource(R.string.search_users)) },
@@ -367,7 +367,7 @@ private fun AddVolunteerDialog(
         title = { Text(stringResource(R.string.users_add)) },
         text = {
             Column {
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Name") },
@@ -377,7 +377,7 @@ private fun AddVolunteerDialog(
                         .testTag("volunteer-name-input"),
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = phone,
                     onValueChange = { phone = it },
                     label = { Text("Phone number") },

@@ -17,6 +17,7 @@ import {
   type FirehoseConnectionHealth,
 } from '@/lib/api'
 import { Plus, RefreshCw, Wifi, Pause, Play, Trash2, Settings2, Activity, Database } from 'lucide-react'
+import { TEXT_INPUT_PRIVACY_PROPS } from '@/lib/text-input-privacy'
 
 export const Route = createFileRoute('/admin/firehose')({
   component: FirehosePage,
@@ -191,6 +192,7 @@ function CreateConnectionForm({ onClose, onCreated }: { onClose: () => void; onC
             placeholder={t('admin.firehose.displayNamePlaceholder')}
             className="w-full rounded-md border px-3 py-2 text-sm bg-background"
             data-testid="firehose-display-name"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
         </div>
         <div>
@@ -203,6 +205,7 @@ function CreateConnectionForm({ onClose, onCreated }: { onClose: () => void; onC
             className="w-full rounded-md border px-3 py-2 text-sm bg-background"
             data-testid="firehose-report-type-id"
             required
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
         </div>
         <div>
@@ -214,6 +217,7 @@ function CreateConnectionForm({ onClose, onCreated }: { onClose: () => void; onC
             placeholder={t('admin.firehose.inferenceEndpointPlaceholder')}
             className="w-full rounded-md border px-3 py-2 text-sm bg-background"
             data-testid="firehose-inference-endpoint"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
         </div>
         <div>
@@ -225,6 +229,7 @@ function CreateConnectionForm({ onClose, onCreated }: { onClose: () => void; onC
             placeholder={t('admin.firehose.geoContextPlaceholder')}
             className="w-full rounded-md border px-3 py-2 text-sm bg-background"
             data-testid="firehose-geo-context"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
         </div>
         <div>
@@ -237,6 +242,7 @@ function CreateConnectionForm({ onClose, onCreated }: { onClose: () => void; onC
             max={300}
             className="w-full rounded-md border px-3 py-2 text-sm bg-background"
             data-testid="firehose-interval"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
         </div>
         <div>
@@ -249,6 +255,7 @@ function CreateConnectionForm({ onClose, onCreated }: { onClose: () => void; onC
             max={30}
             className="w-full rounded-md border px-3 py-2 text-sm bg-background"
             data-testid="firehose-ttl"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
         </div>
       </div>
@@ -510,6 +517,7 @@ function EditConnectionForm({
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
             className="w-full rounded-md border px-3 py-1.5 text-sm bg-background"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
         </div>
         <div>
@@ -519,6 +527,7 @@ function EditConnectionForm({
             value={inferenceEndpoint}
             onChange={(e) => setInferenceEndpoint(e.target.value)}
             className="w-full rounded-md border px-3 py-1.5 text-sm bg-background"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
         </div>
         <div>
@@ -528,6 +537,7 @@ function EditConnectionForm({
             value={geoContext}
             onChange={(e) => setGeoContext(e.target.value)}
             className="w-full rounded-md border px-3 py-1.5 text-sm bg-background"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
         </div>
         <div>
@@ -537,6 +547,7 @@ function EditConnectionForm({
             value={systemPromptSuffix}
             onChange={(e) => setSystemPromptSuffix(e.target.value)}
             className="w-full rounded-md border px-3 py-1.5 text-sm bg-background"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
         </div>
         <div>
@@ -548,6 +559,7 @@ function EditConnectionForm({
             min={30}
             max={300}
             className="w-full rounded-md border px-3 py-1.5 text-sm bg-background"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
         </div>
         <div>
@@ -559,6 +571,7 @@ function EditConnectionForm({
             min={1}
             max={30}
             className="w-full rounded-md border px-3 py-1.5 text-sm bg-background"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
         </div>
       </div>

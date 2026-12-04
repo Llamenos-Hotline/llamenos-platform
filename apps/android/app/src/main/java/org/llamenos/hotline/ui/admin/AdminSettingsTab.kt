@@ -36,7 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -447,7 +447,7 @@ internal fun TelephonySection(
                     expanded = expanded,
                     onExpandedChange = { expanded = it },
                 ) {
-                    OutlinedTextField(
+                    PrivateOutlinedTextField(
                         value = provider.displayName,
                         onValueChange = {},
                         readOnly = true,
@@ -476,7 +476,7 @@ internal fun TelephonySection(
 
                 Spacer(Modifier.height(8.dp))
 
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = accountSid,
                     onValueChange = onAccountSidChange,
                     label = { Text(stringResource(R.string.admin_telephony_account_sid)) },
@@ -488,7 +488,7 @@ internal fun TelephonySection(
 
                 Spacer(Modifier.height(8.dp))
 
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = authToken,
                     onValueChange = onAuthTokenChange,
                     label = { Text(stringResource(R.string.admin_telephony_auth_token)) },
@@ -501,7 +501,7 @@ internal fun TelephonySection(
 
                 Spacer(Modifier.height(8.dp))
 
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = phoneNumber,
                     onValueChange = onPhoneNumberChange,
                     label = { Text(stringResource(R.string.admin_telephony_phone_number)) },
@@ -1016,7 +1016,7 @@ internal fun AddCategoryDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.admin_report_category_add)) },
         text = {
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text(stringResource(R.string.admin_report_category_name)) },

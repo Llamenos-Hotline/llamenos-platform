@@ -1,5 +1,6 @@
 import { useRef, useEffect, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { TEXT_INPUT_PRIVACY_PROPS } from '@/lib/text-input-privacy'
 
 interface PinInputProps {
   length?: number
@@ -45,7 +46,6 @@ export function PinInput({
       <input
         ref={inputRef}
         type="password"
-        autoComplete="off"
         minLength={minLength}
         value={value}
         disabled={disabled}
@@ -60,6 +60,7 @@ export function PinInput({
         aria-label={t('pin.enterPin')}
         aria-invalid={error || undefined}
         aria-describedby={describedBy}
+        {...TEXT_INPUT_PRIVACY_PROPS}
       />
     </div>
   )

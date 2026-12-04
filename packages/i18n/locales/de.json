@@ -1042,6 +1042,15 @@
     "hiddenWhileCaptured": "Inhalt ausgeblendet, solange dein Bildschirm aufgezeichnet, gespiegelt oder geteilt wird.",
     "linuxNotice": "Der Schutz vor Bildschirmaufnahmen ist unter Linux nicht verfügbar. Screenshots, Bildschirmaufzeichnungen und Bildschirmfreigabe können erfassen, was diese App anzeigt. Verwende sie nicht, solange jemand deinen Bildschirm sehen oder aufzeichnen kann."
   },
+  "textInputNotice": {
+    "title": "Was du tippst, kann dieses Gerät verlassen",
+    "dismiss": "Verstanden",
+    "desktopMessage": "Die Diktierfunktion und die Spracheingabe des Systems (Spracheingabe unter Windows, Diktierfunktion unter macOS und die Eingabemethoden unter Linux) können das, was du sagst, in die Cloud senden, und manche Tastaturen und Eingabemethoden senden das, was du tippst. Llamenos schaltet Rechtschreibprüfung, Autovervollständigung und Autokorrektur in den eigenen Feldern aus, kann aber die Diktierfunktion des Betriebssystems nicht ausschalten. Verwende die Diktierfunktion nicht für Notizen oder Nachrichten. Deine Administratorin oder dein Administrator kann sie auf verwalteten Computern ausschalten.",
+    "androidMessage": "Die Spracheingabe des Systems kann deine Stimme in die Cloud senden, und manche Tastaturen senden das, was du tippst, an ein Cloud-Konto und lernen daraus. Llamenos bittet deine Tastatur, nicht aus deinen Eingaben zu lernen und keine Spracheingabe anzubieten, aber Android erlaubt es einer Tastatur, das zu ignorieren. Verwende die Mikrofontaste nicht für Notizen oder Nachrichten. Deine Administratorin oder dein Administrator kann das auf verwalteten Geräten erzwingen.",
+    "imeWarningTitle": "Deine Tastatur gibt möglicherweise weiter, was du tippst",
+    "imeWarningMessage": "Die Tastatur, die du verwendest ({{name}}), gehört nicht zu denen, von denen Llamenos weiß, dass sie das Getippte auf diesem Gerät behalten. Du kannst sie weiterverwenden, es wird nichts blockiert. Wenn du die Wahl hast, nutze für Notizen und Nachrichten die integrierte Tastatur deines Geräts und schalte in den Tastatureinstellungen die Cloud-Synchronisierung und die Spracheingabe aus.",
+    "imeWarningAction": "Tastatureinstellungen"
+  },
   "cases": {
     "accessAdmin": "Nur Admins",
     "accessAssigned": "Sichtbar für zugewiesene Freiwillige und Admins",

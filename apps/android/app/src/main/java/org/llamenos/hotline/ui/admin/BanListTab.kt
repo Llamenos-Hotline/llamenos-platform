@@ -27,7 +27,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
@@ -301,7 +301,7 @@ private fun AddBanDialog(
         title = { Text(stringResource(R.string.ban_list_add)) },
         text = {
             Column {
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = identifier,
                     onValueChange = { identifier = it },
                     label = { Text(stringResource(R.string.ban_list_phone_number)) },
@@ -311,7 +311,7 @@ private fun AddBanDialog(
                         .testTag("ban-identifier-input"),
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
                     label = { Text(stringResource(R.string.ban_list_reason)) },
@@ -359,7 +359,7 @@ private fun BulkImportDialog(
         title = { Text(stringResource(R.string.ban_list_import_title)) },
         text = {
             Column {
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = phonesText,
                     onValueChange = { phonesText = it },
                     label = { Text(stringResource(R.string.ban_list_import_hint)) },
@@ -370,7 +370,7 @@ private fun BulkImportDialog(
                         .testTag("bulk-import-phones-input"),
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
                     label = { Text(stringResource(R.string.ban_list_reason)) },

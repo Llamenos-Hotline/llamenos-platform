@@ -29,7 +29,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -409,7 +409,7 @@ private fun CreateInviteDialog(
                         }
                     }
                 } else {
-                    OutlinedTextField(
+                    PrivateOutlinedTextField(
                         value = inviteName,
                         onValueChange = { inviteName = it },
                         label = { Text(stringResource(R.string.invite_name_label)) },
@@ -419,7 +419,7 @@ private fun CreateInviteDialog(
                             .testTag("invite-name-input"),
                     )
                     Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
+                    PrivateOutlinedTextField(
                         value = invitePhone,
                         onValueChange = { invitePhone = it },
                         label = { Text(stringResource(R.string.invite_phone_label)) },

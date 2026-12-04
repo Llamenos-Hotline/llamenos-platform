@@ -2588,6 +2588,15 @@
     "hiddenWhileCaptured": "Naverok hatiye veşartin heta dîmena te tê tomarkirin, neynik kirin an parve kirin.",
     "linuxNotice": "Parastina li dijî girtina dîmenê li ser Linuxê peyda nabe. Dîmengir, tomarkirina dîmenê û parvekirina dîmenê dikarin ya ku ev sepan nîşan dide bigirin. Dema kesek dikare dîmena te bibîne an tomar bike, wê bi kar neynin."
   },
+  "textInputNotice": {
+    "title": "Tiştê tu dinivîsî dikare ji vê cîhazê derkeve",
+    "dismiss": "Fêm kir",
+    "desktopMessage": "Dîktekirin û nivîsandina bi deng a pergalê (nivîsandina bi deng a Windows, Dictation a macOS û rêbazên têketinê yên li ser Linuxê) dikarin tiştê tu dibêjî bişînin ewrê, û hin klavye û rêbazên têketinê jî tiştê tu dinivîsî dişînin. Llamenos di qadên xwe de kontrolkirina rastnivîsê, temamkirina otomatîk û rastkirina otomatîk vemirîne, lê nikare dîktekirina pergala xebitandinê vemirîne. Dîktekirinê ji bo nîşe an peyaman bi kar neynin. Rêveberê te dikare wê li ser komputerên birêvebirî vemirîne.",
+    "androidMessage": "Nivîsandina bi deng a pergalê dikare dengê te bişîne ewrê, û hin klavye tiştê tu dinivîsî dişînin hesabekî ewrê û jê fêr dibin. Llamenos ji klavyeya te dixwaze ku ji tiştê tu dinivîsî fêr nebe û têketina bi deng nepêşkêş bike, lê Android dihêle klavye vê paşguh bike. Bişkoja mîkrofonê ji bo nîşe an peyaman bi kar neynin. Rêveberê te dikare vê li ser cîhazên birêvebirî bi zorê bisepîne.",
+    "imeWarningTitle": "Klavyeya te dikare tiştê tu dinivîsî parve bike",
+    "imeWarningMessage": "Klavyeya ku tu bi kar tînî ({{name}}) ne ji wan klavyeyan e ku Llamenos wan wekî yên ku tiştê tu dinivîsî li ser vê cîhazê dihêlin nas dike. Tu dikarî bi kar anîna wê bidomînî û tiştek nayê astengkirin. Heke bijarteya te hebe, ji bo nîşe û peyaman klavyeya hundirîn a cîhaza xwe bi kar bîne û di mîhengên klavyeyê de hevdemkirina ewrê û nivîsandina bi deng vemirîne.",
+    "imeWarningAction": "Mîhengên klavyeyê"
+  },
   "cases": {
     "encryptedContent": "Naveroka şîfrekirî",
     "allTypes": "All",

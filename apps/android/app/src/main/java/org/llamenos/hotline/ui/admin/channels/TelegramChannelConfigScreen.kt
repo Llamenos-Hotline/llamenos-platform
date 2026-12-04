@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.res.stringResource
 import org.llamenos.hotline.R
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,12 +40,12 @@ fun TelegramChannelConfigScreen(
                 Switch(checked = enabled, onCheckedChange = { enabled = it }, modifier = Modifier.testTag("telegram-enabled-toggle"))
             }
             Spacer(Modifier.height(16.dp))
-            OutlinedTextField(value = botToken, onValueChange = { botToken = it }, label = { Text(stringResource(R.string.channels_telegram_bot_token)) }, modifier = Modifier.fillMaxWidth().testTag("telegram-bot-token"))
+            PrivateOutlinedTextField(value = botToken, onValueChange = { botToken = it }, label = { Text(stringResource(R.string.channels_telegram_bot_token)) }, modifier = Modifier.fillMaxWidth().testTag("telegram-bot-token"))
             Text(stringResource(R.string.channels_telegram_bot_token_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = botUsername, onValueChange = { botUsername = it }, label = { Text(stringResource(R.string.channels_telegram_bot_username)) }, modifier = Modifier.fillMaxWidth().testTag("telegram-bot-username"))
+            PrivateOutlinedTextField(value = botUsername, onValueChange = { botUsername = it }, label = { Text(stringResource(R.string.channels_telegram_bot_username)) }, modifier = Modifier.fillMaxWidth().testTag("telegram-bot-username"))
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = webhookSecret, onValueChange = { webhookSecret = it }, label = { Text(stringResource(R.string.channels_telegram_webhook_secret)) }, modifier = Modifier.fillMaxWidth())
+            PrivateOutlinedTextField(value = webhookSecret, onValueChange = { webhookSecret = it }, label = { Text(stringResource(R.string.channels_telegram_webhook_secret)) }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(16.dp))
             AutoResponseFields(autoResponse = autoResponse, afterHoursResponse = afterHoursResponse, onAutoResponseChange = { autoResponse = it }, onAfterHoursResponseChange = { afterHoursResponse = it }, idPrefix = "telegram")
             Spacer(Modifier.height(16.dp))

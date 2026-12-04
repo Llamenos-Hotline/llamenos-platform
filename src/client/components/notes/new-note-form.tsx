@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select'
 import { StickyNote, Save, PhoneCall } from 'lucide-react'
 import { CustomFieldInputs } from './custom-field-inputs'
+import { TEXT_INPUT_PRIVACY_PROPS } from '@/lib/text-input-privacy'
 
 interface Props {
   recentCalls: CallRecord[]
@@ -131,6 +132,7 @@ export function NewNoteForm({ recentCalls, customFieldDefs, saving, onSave, onCa
             placeholder={t('notes.notePlaceholder')}
             rows={4}
             className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            {...TEXT_INPUT_PRIVACY_PROPS}
           />
         </div>
         <CustomFieldInputs

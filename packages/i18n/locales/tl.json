@@ -1042,6 +1042,15 @@
     "hiddenWhileCaptured": "Nakatago ang nilalaman habang nire-record, ini-mirror, o ibinabahagi ang iyong screen.",
     "linuxNotice": "Hindi available ang proteksyon laban sa screen capture sa Linux. Maaaring makuha ng mga screenshot, screen recording, at screen sharing ang ipinapakita ng app na ito. Huwag itong gamitin habang may nakakakita o nakakapag-record ng iyong screen."
   },
+  "textInputNotice": {
+    "title": "Ang tina-type mo ay maaaring lumabas sa device na ito",
+    "dismiss": "Naintindihan ko",
+    "desktopMessage": "Ang system dictation at voice typing (voice typing ng Windows, Dictation ng macOS, at ang mga input method sa Linux) ay maaaring magpadala ng sinasabi mo sa cloud, at may ilang keyboard at input method na nagpapadala ng tina-type mo. Pinapatay ng Llamenos ang spellcheck, autocomplete, at autocorrect sa sarili nitong mga field, pero hindi nito mapapatay ang dictation ng operating system. Huwag gumamit ng dictation para sa mga tala o mensahe. Maaari itong patayin ng iyong administrator sa mga managed na computer.",
+    "androidMessage": "Maaaring ipadala ng system voice typing ang boses mo sa cloud, at may ilang keyboard na nagpapadala ng tina-type mo sa isang cloud account at natututo mula rito. Hinihiling ng Llamenos sa keyboard mo na huwag matuto mula sa tina-type mo at huwag mag-alok ng voice input, pero pinapayagan ng Android ang keyboard na balewalain ito. Huwag gamitin ang microphone key para sa mga tala o mensahe. Maaaring ipatupad ito ng iyong administrator sa mga managed na device.",
+    "imeWarningTitle": "Maaaring ibahagi ng keyboard mo ang tina-type mo",
+    "imeWarningMessage": "Ang keyboard na ginagamit mo ({{name}}) ay hindi isa sa mga kinikilala ng Llamenos na nag-iiwan ng tina-type mo sa device na ito. Maaari mo pa rin itong gamitin at walang haharangin. Kung may pagpipilian ka, gamitin ang built-in na keyboard ng device mo para sa mga tala at mensahe, at patayin ang cloud sync at voice typing sa mga setting ng keyboard.",
+    "imeWarningAction": "Mga setting ng keyboard"
+  },
   "cases": {
     "accessAdmin": "Mga admin lang",
     "accessAssigned": "Makikita ng mga naka-assign na volunteer at admin",

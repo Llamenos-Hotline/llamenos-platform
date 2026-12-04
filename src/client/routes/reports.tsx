@@ -30,6 +30,7 @@ import {
   CheckCircle2, AlertCircle, UserCheck, X, Paperclip,
 } from 'lucide-react'
 import { activeHubAdminReaders } from '@/lib/admin-recipient'
+import { TEXT_INPUT_PRIVACY_PROPS } from '@/lib/text-input-privacy'
 
 export const Route = createFileRoute('/reports')({
   component: ReportsPage,
@@ -478,6 +479,7 @@ function ReportDetail({ report, hubId, messages, messagesLoading, replyText, onR
               placeholder={t('reports.replyPlaceholder', { defaultValue: 'Type your reply...' })}
               rows={1}
               className="flex-1 resize-none rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+              {...TEXT_INPUT_PRIVACY_PROPS}
             />
             <Button
               size="icon-sm"

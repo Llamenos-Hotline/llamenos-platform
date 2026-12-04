@@ -4,6 +4,7 @@ import type { CustomFieldDefinition } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Save, X } from 'lucide-react'
 import { CustomFieldInputs } from './custom-field-inputs'
+import { TEXT_INPUT_PRIVACY_PROPS } from '@/lib/text-input-privacy'
 
 interface Props {
   text: string
@@ -27,6 +28,7 @@ export function NoteEditForm({ text: initialText, fields: initialFields, customF
         onChange={e => setText(e.target.value)}
         rows={6}
         className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+        {...TEXT_INPUT_PRIVACY_PROPS}
       />
       <CustomFieldInputs
         fields={customFieldDefs}

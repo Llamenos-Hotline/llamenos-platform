@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.res.stringResource
 import org.llamenos.hotline.R
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -36,13 +37,13 @@ fun SignalChannelConfigScreen(
         Column(modifier = Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState())) {
             Text(stringResource(R.string.channels_signal_e2ee_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(16.dp))
-            OutlinedTextField(value = bridgeUrl, onValueChange = { bridgeUrl = it }, label = { Text(stringResource(R.string.channels_signal_bridge_url)) }, modifier = Modifier.fillMaxWidth().testTag("signal-bridge-url"))
+            PrivateOutlinedTextField(value = bridgeUrl, onValueChange = { bridgeUrl = it }, label = { Text(stringResource(R.string.channels_signal_bridge_url)) }, modifier = Modifier.fillMaxWidth().testTag("signal-bridge-url"))
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = bridgeApiKey, onValueChange = { bridgeApiKey = it }, label = { Text(stringResource(R.string.channels_signal_bridge_api_key)) }, modifier = Modifier.fillMaxWidth())
+            PrivateOutlinedTextField(value = bridgeApiKey, onValueChange = { bridgeApiKey = it }, label = { Text(stringResource(R.string.channels_signal_bridge_api_key)) }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = webhookSecret, onValueChange = { webhookSecret = it }, label = { Text(stringResource(R.string.channels_signal_webhook_secret)) }, modifier = Modifier.fillMaxWidth())
+            PrivateOutlinedTextField(value = webhookSecret, onValueChange = { webhookSecret = it }, label = { Text(stringResource(R.string.channels_signal_webhook_secret)) }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = registeredNumber, onValueChange = { registeredNumber = it }, label = { Text(stringResource(R.string.channels_signal_registered_number)) }, modifier = Modifier.fillMaxWidth().testTag("signal-registered-number"))
+            PrivateOutlinedTextField(value = registeredNumber, onValueChange = { registeredNumber = it }, label = { Text(stringResource(R.string.channels_signal_registered_number)) }, modifier = Modifier.fillMaxWidth().testTag("signal-registered-number"))
             Spacer(Modifier.height(16.dp))
             AutoResponseFields(autoResponse = autoResponse, afterHoursResponse = afterHoursResponse, onAutoResponseChange = { autoResponse = it }, onAfterHoursResponseChange = { afterHoursResponse = it }, idPrefix = "signal")
             Spacer(Modifier.height(16.dp))

@@ -29,7 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -407,7 +407,7 @@ private fun UrgentRecoveryDialog(
                 )
                 Spacer(Modifier.height(16.dp))
 
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = justification,
                     onValueChange = { justification = it },
                     label = { Text(stringResource(R.string.recovery_group_urgent_justification)) },
@@ -420,7 +420,7 @@ private fun UrgentRecoveryDialog(
 
                 Spacer(Modifier.height(12.dp))
 
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = approverPubkey,
                     onValueChange = { approverPubkey = it },
                     label = { Text(stringResource(R.string.recovery_group_urgent_second_approver)) },

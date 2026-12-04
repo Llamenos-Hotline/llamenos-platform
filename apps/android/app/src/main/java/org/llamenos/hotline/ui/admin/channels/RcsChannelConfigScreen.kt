@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.res.stringResource
 import org.llamenos.hotline.R
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -34,11 +35,11 @@ fun RcsChannelConfigScreen(
 
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.channels_rcs_title)) }) }) { padding ->
         Column(modifier = Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState())) {
-            OutlinedTextField(value = agentId, onValueChange = { agentId = it }, label = { Text(stringResource(R.string.channels_rcs_agent_id)) }, modifier = Modifier.fillMaxWidth().testTag("rcs-agent-id"))
+            PrivateOutlinedTextField(value = agentId, onValueChange = { agentId = it }, label = { Text(stringResource(R.string.channels_rcs_agent_id)) }, modifier = Modifier.fillMaxWidth().testTag("rcs-agent-id"))
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = serviceAccountKey, onValueChange = { serviceAccountKey = it }, label = { Text(stringResource(R.string.channels_rcs_service_account_key)) }, modifier = Modifier.fillMaxWidth().testTag("rcs-service-key"), minLines = 4)
+            PrivateOutlinedTextField(value = serviceAccountKey, onValueChange = { serviceAccountKey = it }, label = { Text(stringResource(R.string.channels_rcs_service_account_key)) }, modifier = Modifier.fillMaxWidth().testTag("rcs-service-key"), minLines = 4)
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = webhookSecret, onValueChange = { webhookSecret = it }, label = { Text(stringResource(R.string.channels_rcs_webhook_secret)) }, modifier = Modifier.fillMaxWidth())
+            PrivateOutlinedTextField(value = webhookSecret, onValueChange = { webhookSecret = it }, label = { Text(stringResource(R.string.channels_rcs_webhook_secret)) }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {

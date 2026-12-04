@@ -1042,6 +1042,15 @@
     "hiddenWhileCaptured": "Kontni an kache pandan y ap anrejistre, miwaye oswa pataje ekran ou.",
     "linuxNotice": "Pwoteksyon kont kaptè ekran pa disponib sou Linux. Kaptè ekran, anrejistreman ekran ak pataj ekran ka kapte sa aplikasyon sa a montre. Pa sèvi ak li lè yon moun ka wè oswa anrejistre ekran ou."
   },
+  "textInputNotice": {
+    "title": "Sa w ap tape a ka kite aparèy sa a",
+    "dismiss": "Mwen konprann",
+    "desktopMessage": "Dikte sistèm nan ak tape ak vwa (tape ak vwa Windows, Dictation macOS, ak metòd antre yo sou Linux) ka voye sa w di a nan nyaj la, epi gen kèk klavye ak metòd antre ki voye sa w ap tape a. Llamenos dezaktive verifikasyon òtograf, konplesyon otomatik ak koreksyon otomatik nan pwòp chan li yo, men li pa ka dezaktive dikte sistèm operasyon an. Pa itilize dikte pou nòt oswa mesaj. Administratè w la ka dezaktive l sou òdinatè ki jere yo.",
+    "androidMessage": "Tape ak vwa sistèm nan ka voye vwa w nan nyaj la, epi gen kèk klavye ki voye sa w ap tape a bay yon kont nyaj epi aprann ladan l. Llamenos mande klavye w la pa aprann ak sa w ap tape epi pa ofri antre ak vwa, men Android pèmèt yon klavye inyore sa. Pa itilize touch mikwofòn nan pou nòt oswa mesaj. Administratè w la ka fè sa aplike sou aparèy ki jere yo.",
+    "imeWarningTitle": "Klavye w la ka pataje sa w ap tape a",
+    "imeWarningMessage": "Klavye w ap itilize a ({{name}}) pa youn nan klavye Llamenos rekonèt kòm kenbe sa w ap tape a sou aparèy sa a. Ou ka kontinye itilize l epi anyen pa bloke. Si w gen chwa, itilize klavye entegre aparèy ou a pou nòt ak mesaj, epi dezaktive senkwonizasyon nyaj ak tape ak vwa nan paramèt klavye a.",
+    "imeWarningAction": "Paramèt klavye"
+  },
   "cases": {
     "accessAdmin": "Admin sèlman",
     "accessAssigned": "Vizib pou volontè ki asiyen ak admin",

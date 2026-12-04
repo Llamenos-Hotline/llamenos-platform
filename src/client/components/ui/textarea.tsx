@@ -1,6 +1,7 @@
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
+import { TEXT_INPUT_PRIVACY_PROPS } from "@/lib/text-input-privacy"
 
 function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
   return (
@@ -11,6 +12,7 @@ function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
         className
       )}
       {...props}
+      {...TEXT_INPUT_PRIVACY_PROPS}
     />
   )
 }

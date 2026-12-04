@@ -25,7 +25,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,7 +64,7 @@ fun ErasureQueueTab(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Spacer(Modifier.height(16.dp))
-                    OutlinedTextField(
+                    PrivateOutlinedTextField(
                         value = uiState.immediateErasureJustification,
                         onValueChange = { viewModel.updateImmediateErasureJustification(it) },
                         label = { Text(stringResource(R.string.erasure_admin_justification_label)) },

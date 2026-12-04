@@ -23,7 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -109,7 +109,7 @@ fun ReportCreateScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 // Title field
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text(stringResource(R.string.report_title_label)) },
@@ -126,7 +126,7 @@ fun ReportCreateScreen(
                         onExpandedChange = { categoryExpanded = it },
                         modifier = Modifier.testTag("report-category-dropdown"),
                     ) {
-                        OutlinedTextField(
+                        PrivateOutlinedTextField(
                             value = category,
                             onValueChange = {},
                             readOnly = true,
@@ -155,7 +155,7 @@ fun ReportCreateScreen(
                 }
 
                 // Body field
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
                     label = { Text(stringResource(R.string.report_body_label)) },

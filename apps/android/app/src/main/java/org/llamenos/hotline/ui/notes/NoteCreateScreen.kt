@@ -26,7 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
@@ -164,7 +164,7 @@ fun NoteCreateScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 // Main note text input
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = noteText,
                     onValueChange = { noteText = it },
                     label = { Text(stringResource(R.string.notes_text_hint)) },
@@ -290,7 +290,7 @@ private fun CustomFieldInput(
 ) {
     when (definition.type) {
         CustomFieldDefinitionType.Text -> {
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = value,
                 onValueChange = onValueChange,
                 label = { Text(definition.label) },
@@ -303,7 +303,7 @@ private fun CustomFieldInput(
         }
 
         CustomFieldDefinitionType.Number -> {
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = value,
                 onValueChange = { newValue ->
                     // Only allow numeric input
@@ -331,7 +331,7 @@ private fun CustomFieldInput(
                     .fillMaxWidth()
                     .testTag("field-${definition.name}"),
             ) {
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = value,
                     onValueChange = {},
                     readOnly = true,
@@ -381,7 +381,7 @@ private fun CustomFieldInput(
         }
 
         CustomFieldDefinitionType.Textarea -> {
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = value,
                 onValueChange = onValueChange,
                 label = { Text(definition.label) },
@@ -397,7 +397,7 @@ private fun CustomFieldInput(
 
         else -> {
             // Fallback for unknown field types — render as plain text input
-            OutlinedTextField(
+            PrivateOutlinedTextField(
                 value = value,
                 onValueChange = onValueChange,
                 label = { Text(definition.label) },

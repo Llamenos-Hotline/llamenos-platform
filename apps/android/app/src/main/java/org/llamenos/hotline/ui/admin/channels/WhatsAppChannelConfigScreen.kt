@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.res.stringResource
 import org.llamenos.hotline.R
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,15 +54,15 @@ fun WhatsAppChannelConfigScreen(
 
             if (integrationMode == "direct") {
                 Spacer(Modifier.height(16.dp))
-                OutlinedTextField(value = phoneNumberId, onValueChange = { phoneNumberId = it }, label = { Text(stringResource(R.string.channels_whatsapp_phone_number_id)) }, modifier = Modifier.fillMaxWidth().testTag("whatsapp-phone-number-id"))
+                PrivateOutlinedTextField(value = phoneNumberId, onValueChange = { phoneNumberId = it }, label = { Text(stringResource(R.string.channels_whatsapp_phone_number_id)) }, modifier = Modifier.fillMaxWidth().testTag("whatsapp-phone-number-id"))
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = businessAccountId, onValueChange = { businessAccountId = it }, label = { Text(stringResource(R.string.channels_whatsapp_business_account_id)) }, modifier = Modifier.fillMaxWidth())
+                PrivateOutlinedTextField(value = businessAccountId, onValueChange = { businessAccountId = it }, label = { Text(stringResource(R.string.channels_whatsapp_business_account_id)) }, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = accessToken, onValueChange = { accessToken = it }, label = { Text(stringResource(R.string.channels_whatsapp_access_token)) }, modifier = Modifier.fillMaxWidth().testTag("whatsapp-access-token"))
+                PrivateOutlinedTextField(value = accessToken, onValueChange = { accessToken = it }, label = { Text(stringResource(R.string.channels_whatsapp_access_token)) }, modifier = Modifier.fillMaxWidth().testTag("whatsapp-access-token"))
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = verifyToken, onValueChange = { verifyToken = it }, label = { Text(stringResource(R.string.channels_whatsapp_verify_token)) }, modifier = Modifier.fillMaxWidth())
+                PrivateOutlinedTextField(value = verifyToken, onValueChange = { verifyToken = it }, label = { Text(stringResource(R.string.channels_whatsapp_verify_token)) }, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = appSecret, onValueChange = { appSecret = it }, label = { Text(stringResource(R.string.channels_whatsapp_app_secret)) }, modifier = Modifier.fillMaxWidth())
+                PrivateOutlinedTextField(value = appSecret, onValueChange = { appSecret = it }, label = { Text(stringResource(R.string.channels_whatsapp_app_secret)) }, modifier = Modifier.fillMaxWidth())
             } else {
                 Spacer(Modifier.height(8.dp))
                 Text(stringResource(R.string.channels_whatsapp_twilio_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

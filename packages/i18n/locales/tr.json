@@ -2237,6 +2237,15 @@
     "hiddenWhileCaptured": "Ekranınız kaydedilirken, yansıtılırken veya paylaşılırken içerik gizlenir.",
     "linuxNotice": "Linux'ta ekran yakalama koruması kullanılamaz. Ekran görüntüleri, ekran kayıtları ve ekran paylaşımı bu uygulamanın gösterdiklerini yakalayabilir. Biri ekranınızı görebiliyor veya kaydedebiliyorsa uygulamayı kullanmayın."
   },
+  "textInputNotice": {
+    "title": "Yazdıklarınız bu cihazdan ayrılabilir",
+    "dismiss": "Anladım",
+    "desktopMessage": "Sistem dikte özelliği ve sesle yazma (Windows sesle yazma, macOS Dikte ve Linux'taki giriş yöntemleri) söylediklerinizi buluta gönderebilir; bazı klavyeler ve giriş yöntemleri de yazdıklarınızı gönderir. Llamenos kendi alanlarında yazım denetimini, otomatik tamamlamayı ve otomatik düzeltmeyi kapatır, ancak işletim sisteminin dikte özelliğini kapatamaz. Notlar veya mesajlar için dikteyi kullanmayın. Yöneticiniz yönetilen bilgisayarlarda bunu kapatabilir.",
+    "androidMessage": "Sistemin sesle yazma özelliği sesinizi buluta gönderebilir; bazı klavyeler de yazdıklarınızı bir bulut hesabına gönderir ve bunlardan öğrenir. Llamenos klavyenizden yazdıklarınızdan öğrenmemesini ve sesle giriş sunmamasını ister, ancak Android bir klavyenin bunu yok saymasına izin verir. Notlar veya mesajlar için mikrofon tuşunu kullanmayın. Yöneticiniz bunu yönetilen cihazlarda zorunlu kılabilir.",
+    "imeWarningTitle": "Klavyeniz yazdıklarınızı paylaşıyor olabilir",
+    "imeWarningMessage": "Kullandığınız klavye ({{name}}), Llamenos'un yazdıklarınızı bu cihazda tuttuğunu bildiği klavyelerden biri değil. Kullanmaya devam edebilirsiniz, hiçbir şey engellenmez. Seçeneğiniz varsa notlar ve mesajlar için cihazınızın yerleşik klavyesini kullanın ve klavyenin ayarlarında bulut eşitlemesini ve sesle yazmayı kapatın.",
+    "imeWarningAction": "Klavye ayarları"
+  },
   "cases": {
     "assignedSuffix": "Atanmış",
     "saving": "Kaydediliyor...",

@@ -22,7 +22,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -270,7 +270,7 @@ private fun ContactRow(
                 onExpandedChange = { expanded = it },
                 modifier = Modifier.testTag("channel-picker-${contact.id}"),
             ) {
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = selectedChannel,
                     onValueChange = {},
                     readOnly = true,
