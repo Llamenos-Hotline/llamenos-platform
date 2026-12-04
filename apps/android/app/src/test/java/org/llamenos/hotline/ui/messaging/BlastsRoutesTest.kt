@@ -23,6 +23,7 @@ import org.llamenos.hotline.MountedRoutes
 import org.llamenos.hotline.MountedRoutes.Companion.json
 import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
+import java.time.Instant
 
 /**
  * The Blasts screen (#1997, #1149), against a real [org.llamenos.hotline.api.ApiService] and
@@ -68,8 +69,12 @@ class BlastsRoutesTest {
                     name = req.getValue("name").jsonPrimitive.content,
                     body = req.getValue("content").jsonObject,
                     channels = req.getValue("channels").toString(),
-                    status = "draft",
-                )
+                    // The create route schedules the draft when the body carries `scheduledAt`.
+                    status = if (req["scheduledAt"] != null) "scheduled" else "draft",
+                ).let { row ->
+                    val at = req["scheduledAt"] ?: return@let row
+                    JsonObject(row + ("scheduledAt" to at))
+                }
                 stored += row
                 json("""{"blast":$row}""", code = 201)
             },
@@ -151,6 +156,38 @@ class BlastsRoutesTest {
         advanceUntilIdle()
 
         assertEquals("sending", vm.uiState.value.blasts.single().status)
+    }
+
+    @Test
+    fun `scheduling sends the time with the create body and lists the blast as scheduled`() = runTest {
+        val vm = newViewModel()
+        advanceUntilIdle()
+        val at = Instant.parse("2031-03-04T15:00:00Z")
+
+        vm.createBlast("Later", "See you then", listOf("sms"), sendNow = false, scheduledAt = at)
+        advanceUntilIdle()
+
+        val created = Json.parseToJsonElement(routes.bodiesSentTo("POST /api/hubs/hub-a/blasts").single()).jsonObject
+        assertEquals("2031-03-04T15:00:00Z", created.getValue("scheduledAt").jsonPrimitive.content)
+        assertTrue(routes.seen().none { it.endsWith("/send") })
+
+        val state = vm.uiState.value
+        assertNull(state.error)
+        val listed = state.blasts.single()
+        assertEquals("scheduled", listed.status)
+        assertEquals("2031-03-04T15:00:00Z", listed.scheduledAt)
+    }
+
+    @Test
+    fun `a blast sent now carries no scheduledAt`() = runTest {
+        val vm = newViewModel()
+        advanceUntilIdle()
+
+        vm.createBlast("Now", "Right away", listOf("sms"), sendNow = true)
+        advanceUntilIdle()
+
+        val created = Json.parseToJsonElement(routes.bodiesSentTo("POST /api/hubs/hub-a/blasts").single()).jsonObject
+        assertNull(created["scheduledAt"])
     }
 
     @Test

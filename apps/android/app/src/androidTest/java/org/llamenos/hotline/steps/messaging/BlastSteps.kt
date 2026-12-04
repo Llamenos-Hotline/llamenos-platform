@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -181,7 +182,11 @@ class BlastSteps : BaseSteps() {
     }
 
     private fun blastNameTagFor(name: String): String? =
-        composeRule.onAllNodes(hasTestTagPrefix("blast-name-") and hasText(name), useUnmergedTree = true)
+        // `blast-name-input` is the dialog's own field, which holds the same text until it closes.
+        composeRule.onAllNodes(
+            hasTestTagPrefix("blast-name-") and !hasTestTag("blast-name-input") and hasText(name),
+            useUnmergedTree = true,
+        )
             .fetchSemanticsNodes()
             .firstOrNull()
             ?.config?.get(SemanticsProperties.TestTag)

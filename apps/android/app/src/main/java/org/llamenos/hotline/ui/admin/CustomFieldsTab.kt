@@ -362,6 +362,7 @@ private fun CustomFieldDialog(
                             DropdownMenuItem(
                                 text = { Text(t) },
                                 onClick = { type = t; typeExpanded = false },
+                                modifier = Modifier.testTag("field-type-option-$t"),
                             )
                         }
                     }

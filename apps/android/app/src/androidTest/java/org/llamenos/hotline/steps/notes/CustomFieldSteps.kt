@@ -4,10 +4,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -49,7 +48,7 @@ class CustomFieldSteps : BaseSteps() {
     @Then("the field name should auto-generate as {string}")
     fun theFieldNameShouldAutoGenerateAs(name: String) {
         waitForNode("field-name-preview", timeoutMillis = 10_000)
-        onNodeWithTag("field-name-preview").assertTextEquals(name, includeEditableText = true)
+        onNodeWithTag("field-name-preview").assert(hasText(name))
     }
 
     @Then("I should see a success message")
@@ -85,9 +84,10 @@ class CustomFieldSteps : BaseSteps() {
         waitForNode("field-type-select", timeoutMillis = 10_000)
         onNodeWithTag("field-type-select").performClick()
         composeRule.waitForIdle()
-        onAllNodes(hasText(fieldType, ignoreCase = true) and hasClickAction()).onFirst().performClick()
+        waitForNode("field-type-option-$fieldType", timeoutMillis = 10_000)
+        onNodeWithTag("field-type-option-$fieldType").performClick()
         composeRule.waitForIdle()
-        onNodeWithTag("field-type-select").assertTextEquals(fieldType, includeEditableText = true)
+        onNodeWithTag("field-type-select").assert(hasText(fieldType))
     }
 
     @When("I add option {string}")
@@ -108,6 +108,10 @@ class CustomFieldSteps : BaseSteps() {
 
     @Given("a custom field {string} exists")
     fun aCustomFieldExists(fieldName: String) {
+        // The hub keeps its fields between scenarios and the server refuses a duplicate name,
+        // so "exists" is satisfied by the field already being there once the list has loaded.
+        assertAnyTagDisplayed("fields-list", "fields-empty", timeoutMillis = 10_000)
+        if (fieldCardsNamed(fieldName).isNotEmpty()) return
         waitForNode("create-field-fab", timeoutMillis = 10_000)
         onNodeWithTag("create-field-fab").performClick()
         iFillInTheFieldLabelWith(fieldName)
@@ -119,10 +123,14 @@ class CustomFieldSteps : BaseSteps() {
 
     @When("I click the delete button on {string}")
     fun iClickTheDeleteButtonOn(fieldName: String) {
-        // Field ids are the slug of the label, so the button for "ToDelete" is `delete-field-todelete`.
-        val slug = fieldName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
-        waitForNode("delete-field-$slug", timeoutMillis = 10_000)
-        onNodeWithTag("delete-field-$slug").performClick()
+        // The card's id is the server's, not the label's: find the card by its label, then its button.
+        shouldAppearInTheFieldList(fieldName)
+        val cardTag = checkNotNull(fieldCardsNamed(fieldName).first().config.getOrNull(SemanticsProperties.TestTag)) {
+            "the card for '$fieldName' carries no test tag"
+        }
+        val deleteTag = "delete-field-" + cardTag.removePrefix("field-card-")
+        waitForNode(deleteTag, timeoutMillis = 10_000)
+        onNodeWithTag(deleteTag).performClick()
         composeRule.waitForIdle()
     }
 
