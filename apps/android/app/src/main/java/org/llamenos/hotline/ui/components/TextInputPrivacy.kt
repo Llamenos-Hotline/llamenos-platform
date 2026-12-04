@@ -41,25 +41,24 @@ import org.llamenos.hotline.crypto.KeyValueStore
  * content. Heading semantics give a screen-reader user a landmark to jump to; the buttons are
  * ordinary text buttons at the standard 48dp touch target, reachable by Switch Access.
  *
- *  - [TextInputPrivacyNotice]: once, on first unlock, that system voice typing and some keyboards
- *    send text off the device.
- *  - [ImeWarning]: while the active keyboard is not on [ImeAllowlist]. Warns, never blocks:
- *    assistive input methods are how some volunteers type.
+ *  - [FirstUnlockTextInputNotice]: once, on first unlock, that system voice typing and some
+ *    keyboards send text off the device. Hosted by the dashboard, the screen unlock lands on,
+ *    inside its scroll area (see `DashboardScreen`'s `banners`): a notice above a tab takes its
+ *    height from that tab, and on a small screen leaves a list or a pull-to-refresh area too
+ *    short to use.
+ *  - [ImeWarning]: while the active keyboard is not on [ImeAllowlist], above every tab. Warns,
+ *    never blocks: assistive input methods are how some volunteers type.
  */
 @Composable
-fun TextInputPrivacyBanners(store: KeyValueStore, modifier: Modifier = Modifier) {
+fun FirstUnlockTextInputNotice(store: KeyValueStore) {
     var noticeSeen by remember { mutableStateOf(store.contains(KEY_TEXT_INPUT_NOTICE_SEEN)) }
-    Column(modifier) {
-        if (!noticeSeen) {
-            TextInputPrivacyNotice(
-                onDismiss = {
-                    store.store(KEY_TEXT_INPUT_NOTICE_SEEN, "true")
-                    noticeSeen = true
-                },
-            )
-        }
-        ImeWarning()
-    }
+    if (noticeSeen) return
+    TextInputPrivacyNotice(
+        onDismiss = {
+            store.store(KEY_TEXT_INPUT_NOTICE_SEEN, "true")
+            noticeSeen = true
+        },
+    )
 }
 
 /** Marks the first-unlock notice as read, so it is never shown again on this device. */

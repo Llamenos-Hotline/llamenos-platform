@@ -28,6 +28,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.llamenos.hotline.InMemoryKeyValueStore
 import org.llamenos.hotline.screenshots.ScreenshotTestApp
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -128,6 +129,26 @@ class PrivateTextFieldTest {
         assertEquals("abc", captured)
         composeRule.onNodeWithTag("text-input-privacy-notice-action").performClick()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun `the first-unlock notice shows until it is dismissed, then never again`() {
+        val store = InMemoryKeyValueStore()
+        composeRule.setContent { FirstUnlockTextInputNotice(store = store) }
+        composeRule.onNodeWithTag("text-input-privacy-notice").assertExists()
+        assertFalse(store.contains(KEY_TEXT_INPUT_NOTICE_SEEN))
+
+        composeRule.onNodeWithTag("text-input-privacy-notice-action").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("text-input-privacy-notice").assertDoesNotExist()
+        assertTrue(store.contains(KEY_TEXT_INPUT_NOTICE_SEEN))
+    }
+
+    @Test
+    fun `the first-unlock notice stays away once it has been seen`() {
+        val store = InMemoryKeyValueStore().apply { store(KEY_TEXT_INPUT_NOTICE_SEEN, "true") }
+        composeRule.setContent { FirstUnlockTextInputNotice(store = store) }
+        composeRule.onNodeWithTag("text-input-privacy-notice").assertDoesNotExist()
     }
 
     @Test

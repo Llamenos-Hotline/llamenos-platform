@@ -104,6 +104,13 @@ fun DashboardScreen(
     onNavigateToTriage: () -> Unit = {},
     /** Extra work for pull-to-refresh beyond this screen's own view models (hub selection). */
     onRefresh: () -> Unit = {},
+    /**
+     * Notices that must not take viewport from the page: they scroll with the content, below
+     * the call and connection cards. A banner above this screen shrinks the pull-to-refresh
+     * area instead, and on a small screen leaves it too short for the pull gesture to ever
+     * cross its threshold.
+     */
+    banners: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -375,6 +382,11 @@ fun DashboardScreen(
                         )
                     }
                 }
+
+                // A one-time notice scrolls with the page and sits below the cards a volunteer needs
+                // at once, so it can never push the active call or the connection status off a
+                // small screen.
+                banners()
 
                 // Shift status card with clock in/out quick action
                 Card(
