@@ -24,12 +24,7 @@ class ConversationAssignSteps : BaseSteps() {
     @Given("I open a conversation")
     fun iOpenAConversation() {
         composeRule.waitForIdle()
-        try {
-            onAllNodes(hasTestTagPrefix("conversation-card-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No conversations available
-        }
+        clickFirstWithTagPrefix("conversation-card-")
     }
 
     @Then("I should see the assign conversation button")
@@ -42,12 +37,7 @@ class ConversationAssignSteps : BaseSteps() {
 
     @When("I tap the assign conversation button")
     fun iTapTheAssignConversationButton() {
-        try {
-            onNodeWithTag("assign-conversation-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Assign button not available — not in conversation detail
-        }
+        clickTag("assign-conversation-button")
     }
 
     @Then("I should see the assign dialog")

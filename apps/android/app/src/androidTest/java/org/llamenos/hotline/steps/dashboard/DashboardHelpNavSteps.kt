@@ -27,13 +27,7 @@ class DashboardHelpNavSteps : BaseSteps() {
 
     @When("I tap the help card")
     fun iTapTheHelpCard() {
-        try {
-            onNodeWithTag("help-card").performScrollTo()
-            onNodeWithTag("help-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Help card not available
-        }
+        clickTag("help-card")
     }
 
     @Then("I should see the help screen")

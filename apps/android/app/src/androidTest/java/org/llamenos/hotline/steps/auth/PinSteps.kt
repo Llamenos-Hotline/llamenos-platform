@@ -188,12 +188,7 @@ class PinSteps : BaseSteps() {
 
     @When("I press backspace")
     fun iPressBackspace() {
-        try {
-            onNodeWithTag("pin-backspace").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Backspace not available
-        }
+        clickTag("pin-backspace")
     }
 
     @When("I press {string}, {string}, {string}")

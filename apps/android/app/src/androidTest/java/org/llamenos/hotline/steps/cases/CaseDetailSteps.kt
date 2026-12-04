@@ -85,12 +85,7 @@ class CaseDetailSteps : BaseSteps() {
     @When("I tap the assign to me button")
     fun iTapTheAssignToMeButton() {
         // The assign button is on the Details tab — ensure we're there
-        try {
-            onNodeWithTag("case-tab-details").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // May already be on Details tab
-        }
+        clickTag("case-tab-details")
         onNodeWithTag("case-assign-btn-header").performScrollTo()
         onNodeWithTag("case-assign-btn-header").performClick()
         composeRule.waitForIdle()
@@ -183,12 +178,7 @@ class CaseDetailSteps : BaseSteps() {
     @Then("I should see the assign to me button")
     fun iShouldSeeTheAssignToMeButton() {
         // Ensure we're on the Details tab
-        try {
-            onNodeWithTag("case-tab-details").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // May already be on Details tab
-        }
+        clickTag("case-tab-details")
         onNodeWithTag("case-assign-btn-header").performScrollTo()
         onNodeWithTag("case-assign-btn-header").assertIsDisplayed()
     }

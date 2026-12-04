@@ -45,12 +45,7 @@ class NoteEditSteps : BaseSteps() {
                 return
             }
         }
-        try {
-            onAllNodes(hasTestTagPrefix("note-card-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No note cards to tap
-        }
+        clickFirstWithTagPrefix("note-card-")
     }
 
     @Then("I should see the note edit button")
@@ -63,12 +58,7 @@ class NoteEditSteps : BaseSteps() {
 
     @When("I tap the note edit button")
     fun iTapTheNoteEditButton() {
-        try {
-            onNodeWithTag("note-edit-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Edit button not available — note may not be persisted
-        }
+        clickTag("note-edit-button")
     }
 
     @Then("I should see the note edit input")

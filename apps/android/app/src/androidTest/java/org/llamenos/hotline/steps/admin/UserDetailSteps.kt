@@ -100,11 +100,6 @@ class UserDetailSteps : BaseSteps() {
 
     @When("I tap the back button on the volunteer detail")
     fun iTapTheBackButtonOnTheVolunteerDetail() {
-        try {
-            onNodeWithTag("volunteer-detail-back").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Back button not available
-        }
+        clickTag("volunteer-detail-back")
     }
 }

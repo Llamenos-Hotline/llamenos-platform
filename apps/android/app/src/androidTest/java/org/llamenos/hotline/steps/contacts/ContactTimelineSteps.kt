@@ -21,12 +21,7 @@ class ContactTimelineSteps : BaseSteps() {
 
     @When("I tap a contact card")
     fun iTapAContactCard() {
-        try {
-            onAllNodes(hasTestTagPrefix("contact-card-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No contacts available — timeline assertions will check empty state
-        }
+        clickFirstWithTagPrefix("contact-card-")
     }
 
     @Then("I should see the timeline screen")
@@ -50,12 +45,7 @@ class ContactTimelineSteps : BaseSteps() {
             onNodeWithTag("timeline-back").performClick()
             composeRule.waitForIdle()
         } catch (_: Throwable) {
-            try {
-                onNodeWithTag("contacts-back").performClick()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) {
-                // Neither back button available
-            }
+            clickTag("contacts-back")
         }
     }
 }

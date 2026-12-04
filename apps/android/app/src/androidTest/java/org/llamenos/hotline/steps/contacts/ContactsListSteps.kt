@@ -19,12 +19,7 @@ class ContactsListSteps : BaseSteps() {
 
     @When("I tap the view contacts button")
     fun iTapTheViewContactsButton() {
-        try {
-            onNodeWithTag("contacts-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Contacts card not available
-        }
+        clickTag("contacts-card")
     }
 
     @Then("I should see the contacts screen")
@@ -41,12 +36,7 @@ class ContactsListSteps : BaseSteps() {
 
     @And("I tap the back button on contacts")
     fun iTapTheBackButtonOnContacts() {
-        try {
-            onNodeWithTag("contacts-back").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Back button not available
-        }
+        clickTag("contacts-back")
     }
 
     // ---- Content state ----

@@ -109,35 +109,17 @@ class ShiftSteps : BaseSteps() {
 
     @When("I fill in the shift name with a unique name")
     fun iFillInTheShiftNameWithAUniqueName() {
-        try {
-            onNodeWithTag("shift-name-input").performTextClearance()
-            onNodeWithTag("shift-name-input").performTextInput("Shift ${System.currentTimeMillis()}")
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Shift form not available
-        }
+        typeIntoTag("shift-name-input", "Shift ${System.currentTimeMillis()}", clear = true)
     }
 
     @When("I set the start time to {string}")
     fun iSetTheStartTimeTo(time: String) {
-        try {
-            onNodeWithTag("shift-start-input").performTextClearance()
-            onNodeWithTag("shift-start-input").performTextInput(time)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Shift time input not available
-        }
+        typeIntoTag("shift-start-input", time, clear = true)
     }
 
     @When("I set the end time to {string}")
     fun iSetTheEndTimeTo(time: String) {
-        try {
-            onNodeWithTag("shift-end-input").performTextClearance()
-            onNodeWithTag("shift-end-input").performTextInput(time)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Shift time input not available
-        }
+        typeIntoTag("shift-end-input", time, clear = true)
     }
 
     @Then("the shift should appear in the schedule")
@@ -160,12 +142,7 @@ class ShiftSteps : BaseSteps() {
     fun iClickOnTheShift(action: String) {
         when (action.lowercase()) {
             "edit" -> {
-                try {
-                    onAllNodes(hasTestTagPrefix("edit-shift-")).onFirst().performClick()
-                    composeRule.waitForIdle()
-                } catch (_: Throwable) {
-                    // No shifts with edit button
-                }
+                clickFirstWithTagPrefix("edit-shift-")
             }
             "delete" -> {
                 try {
@@ -179,25 +156,14 @@ class ShiftSteps : BaseSteps() {
                 }
             }
             else -> {
-                try {
-                    onAllNodes(hasTestTagPrefix("shift-signup-")).onFirst().performClick()
-                    composeRule.waitForIdle()
-                } catch (_: Throwable) {
-                    // No signup buttons available
-                }
+                clickFirstWithTagPrefix("shift-signup-")
             }
         }
     }
 
     @When("I change the shift name")
     fun iChangeTheShiftName() {
-        try {
-            onNodeWithTag("shift-name-input").performTextClearance()
-            onNodeWithTag("shift-name-input").performTextInput("Updated Shift ${System.currentTimeMillis()}")
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Shift name input not available
-        }
+        typeIntoTag("shift-name-input", "Updated Shift ${System.currentTimeMillis()}", clear = true)
     }
 
     @Then("the updated shift name should be visible")
@@ -237,17 +203,11 @@ class ShiftSteps : BaseSteps() {
     @When("I create a shift and assign the volunteer")
     fun iCreateAShiftAndAssignTheVolunteer() {
         // Open create dialog
-        try {
-            onNodeWithTag("create-shift-fab").performClick()
-            composeRule.waitForIdle()
-            onNodeWithTag("shift-name-input").performTextInput("Test Shift ${System.currentTimeMillis()}")
-            onNodeWithTag("shift-start-input").performTextInput("09:00")
-            onNodeWithTag("shift-end-input").performTextInput("17:00")
-            onNodeWithTag("confirm-shift-save").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // FAB or dialog not available
-        }
+        clickTag("create-shift-fab")
+        typeIntoTag("shift-name-input", "Test Shift ${System.currentTimeMillis()}")
+        typeIntoTag("shift-start-input", "09:00")
+        typeIntoTag("shift-end-input", "17:00")
+        clickTag("confirm-shift-save")
     }
 
     @When("I add the volunteer to the fallback group")
@@ -262,17 +222,11 @@ class ShiftSteps : BaseSteps() {
 
     @When("I create a shift without assigning volunteers")
     fun iCreateAShiftWithoutAssigningVolunteers() {
-        try {
-            onNodeWithTag("create-shift-fab").performClick()
-            composeRule.waitForIdle()
-            onNodeWithTag("shift-name-input").performTextInput("Empty Shift ${System.currentTimeMillis()}")
-            onNodeWithTag("shift-start-input").performTextInput("18:00")
-            onNodeWithTag("shift-end-input").performTextInput("22:00")
-            onNodeWithTag("confirm-shift-save").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // FAB or dialog not available
-        }
+        clickTag("create-shift-fab")
+        typeIntoTag("shift-name-input", "Empty Shift ${System.currentTimeMillis()}")
+        typeIntoTag("shift-start-input", "18:00")
+        typeIntoTag("shift-end-input", "22:00")
+        clickTag("confirm-shift-save")
     }
 
     @Then("the edit form should be visible")
@@ -288,23 +242,12 @@ class ShiftSteps : BaseSteps() {
 
     @When("I sign up for a shift")
     fun iSignUpForAShift() {
-        try {
-            onAllNodes(hasTestTagPrefix("shift-signup-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No available shifts to sign up for
-        }
+        clickFirstWithTagPrefix("shift-signup-")
     }
 
     @When("I drop a shift")
     fun iDropAShift() {
-        try {
-            onAllNodes(hasTestTagPrefix("shift-drop-")).onFirst().performClick()
-            composeRule.waitForIdle()
-            onNodeWithTag("confirm-drop-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No assigned shifts to drop
-        }
+        clickFirstWithTagPrefix("shift-drop-")
+        clickTag("confirm-drop-button")
     }
 }

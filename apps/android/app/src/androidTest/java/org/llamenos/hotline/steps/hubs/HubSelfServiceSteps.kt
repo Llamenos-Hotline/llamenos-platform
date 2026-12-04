@@ -70,13 +70,7 @@ class HubSelfServiceSteps : BaseSteps() {
         } catch (_: Throwable) {
             // Fall back to settings navigation
             navigateToTab(NAV_SETTINGS)
-            try {
-                onNodeWithTag("settings-communications-card").performScrollTo()
-                onNodeWithTag("settings-communications-card").performClick()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) {
-                Log.w(TAG, "Communications card not found in settings — may not be visible for this role")
-            }
+            clickTag("settings-communications-card")
         }
 
         // Wait for the communications screen to load

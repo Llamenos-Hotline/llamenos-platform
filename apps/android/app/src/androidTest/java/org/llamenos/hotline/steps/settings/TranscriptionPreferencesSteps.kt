@@ -16,13 +16,7 @@ class TranscriptionPreferencesSteps : BaseSteps() {
 
     @Given("I expand the transcription section")
     fun iExpandTheTranscriptionSection() {
-        try {
-            onNodeWithTag("settings-transcription-section-header").performScrollTo()
-            onNodeWithTag("settings-transcription-section-header").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Transcription section not available
-        }
+        clickTag("settings-transcription-section-header")
     }
 
     @Then("I should see the transcription settings section")

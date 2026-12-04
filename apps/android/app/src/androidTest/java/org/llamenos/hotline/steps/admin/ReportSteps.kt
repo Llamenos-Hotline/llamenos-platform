@@ -22,12 +22,7 @@ class ReportSteps : BaseSteps() {
     @When("I fill in the report details")
     fun iFillInTheReportDetails() {
         // Reports use the note creation UI with custom fields
-        try {
-            onNodeWithTag("note-text-input").performTextInput("Test report content ${System.currentTimeMillis()}")
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Note creation may not be visible
-        }
+        typeIntoTag("note-text-input", "Test report content ${System.currentTimeMillis()}")
     }
 
     @Then("the report should appear in the reports list")
@@ -57,12 +52,7 @@ class ReportSteps : BaseSteps() {
         if (reportCards.isEmpty()) {
             createReportViaUI()
         }
-        try {
-            onAllNodes(hasTestTagPrefix("report-card-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No reports to click
-        }
+        clickFirstWithTagPrefix("report-card-")
     }
 
     @Then("I should see the report detail view")

@@ -66,12 +66,7 @@ class ReportTypeSteps : BaseSteps() {
             // Click the first type card — in a real scenario, we'd match by label,
             // but the card testTag is keyed by ID (unknown at test time), so we
             // click the first available card as a heuristic.
-            try {
-                onAllNodes(hasTestTagPrefix("report-type-card-")).onFirst().performClick()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) {
-                // Card click failed
-            }
+            clickFirstWithTagPrefix("report-type-card-")
         }
     }
 

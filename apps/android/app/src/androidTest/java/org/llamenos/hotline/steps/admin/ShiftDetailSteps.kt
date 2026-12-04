@@ -94,11 +94,6 @@ class ShiftDetailSteps : BaseSteps() {
 
     @When("I tap the back button on the shift detail")
     fun iTapTheBackButtonOnTheShiftDetail() {
-        try {
-            onNodeWithTag("shift-detail-back").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Back button not available — may not be on shift detail
-        }
+        clickTag("shift-detail-back")
     }
 }

@@ -59,25 +59,8 @@ class GenericSteps : BaseSteps() {
         val noOpActions = setOf("Recovery Options", "Log In")
         if (text in noOpActions) return
 
-        val tags = tagMap[text]
-        if (tags != null) {
-            for (tag in tags) {
-                try {
-                    onNodeWithTag(tag).performClick()
-                    composeRule.waitForIdle()
-                    return
-                } catch (_: Throwable) {
-                    continue
-                }
-            }
-        }
-        // Fall back to text-based search
-        try {
-            onAllNodesWithText(text, ignoreCase = true).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Button not found — may not be on the expected screen
-        }
+        // The first mapped tag that is on screen, else the control showing the label itself.
+        clickFirstOf(tagMap[text].orEmpty(), fallbackText = text)
     }
 
     @When("I click the {string} button")
@@ -94,22 +77,7 @@ class GenericSteps : BaseSteps() {
             "Add Field" to "create-field-fab",
             "Create Invite" to "create-invite-fab",
         )
-        val tag = tagMap[buttonText]
-        if (tag != null) {
-            try {
-                onNodeWithTag(tag).performClick()
-                composeRule.waitForIdle()
-                return
-            } catch (_: Throwable) {
-                // Fall through to text-based search
-            }
-        }
-        try {
-            onAllNodesWithText(buttonText, ignoreCase = true).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Button not found
-        }
+        clickFirstOf(listOfNotNull(tagMap[buttonText]), fallbackText = buttonText)
     }
 
     @When("I click {string} in the dialog")
@@ -123,13 +91,7 @@ class GenericSteps : BaseSteps() {
             composeRule.waitForIdle()
             return
         }
-        try { onNode(isDialog()).assertIsDisplayed() } catch (_: Throwable) { return }
-        try {
-            onAllNodesWithText(buttonText, ignoreCase = true).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Dialog button not found
-        }
+        clickTextInDialog(buttonText)
     }
 
     // ---- Generic text visibility assertions ----
@@ -347,32 +309,28 @@ class GenericSteps : BaseSteps() {
 
     @When("I fill in name with {string}")
     fun iFillInNameWith(name: String) {
-        try {
-            onAllNodesWithText("Name", ignoreCase = true, substring = true)
-                .onFirst()
-                .performTextClearance()
-            onAllNodesWithText("Name", ignoreCase = true, substring = true)
-                .onFirst()
-                .performTextInput(name)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Name input not available
-        }
+        fillFieldLabelled("Name", name)
     }
 
     @When("I fill in phone with {string}")
     fun iFillInPhoneWith(phone: String) {
+        fillFieldLabelled("Phone", phone)
+    }
+
+    /** Replace the content of the first field whose label contains [label]; fails naming the label. */
+    private fun fillFieldLabelled(label: String, value: String) {
         try {
-            onAllNodesWithText("Phone", ignoreCase = true, substring = true)
-                .onFirst()
-                .performTextClearance()
-            onAllNodesWithText("Phone", ignoreCase = true, substring = true)
-                .onFirst()
-                .performTextInput(phone)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Phone input not available
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText(label, ignoreCase = true, substring = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("No field labelled '$label' appeared. On screen: ${tagsOnScreen()}", e)
         }
+        val field = composeRule.onAllNodesWithText(label, ignoreCase = true, substring = true).onFirst()
+        field.performTextClearance()
+        field.performTextInput(value)
+        composeRule.waitForIdle()
     }
 
     @When("I fill in a valid phone number")
@@ -383,18 +341,13 @@ class GenericSteps : BaseSteps() {
 
     @When("I fill in the reason with {string}")
     fun iFillInTheReasonWith(reason: String) {
-        // Try ban dialog reason, then bulk import reason
-        for (tag in listOf("ban-reason-input", "bulk-import-reason-input")) {
-            try {
-                onNodeWithTag(tag).performTextClearance()
-                onNodeWithTag(tag).performTextInput(reason)
-                composeRule.waitForIdle()
-                return
-            } catch (_: Throwable) {
-                continue
-            }
-        }
-        // No reason input found — may not be on the expected dialog
+        // The ban dialog's reason field, else the bulk import's.
+        val tag = listOf("ban-reason-input", "bulk-import-reason-input").firstOrNull { tagExists(it) }
+            ?: throw AssertionError(
+                "No reason input is showing (neither 'ban-reason-input' nor 'bulk-import-reason-input'). " +
+                    "On screen: ${tagsOnScreen()}",
+            )
+        typeIntoTag(tag, reason, clear = true)
     }
 
     @When("I fill in reason with {string}")
@@ -447,12 +400,7 @@ class GenericSteps : BaseSteps() {
             "Dashboard" -> NAV_DASHBOARD
             else -> linkText.lowercase().replace(" ", "-")
         }
-        try {
-            onNodeWithTag(tag).performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Navigation link not available
-        }
+        clickTag(tag)
     }
 
     // ---- Button visibility ----
@@ -474,18 +422,10 @@ class GenericSteps : BaseSteps() {
 
     @When("I type {string} in the search input")
     fun iTypeInTheSearchInput(text: String) {
-        // Try known search input tags
-        val searchTags = listOf("volunteer-search", "audit-search-input", "search-input", "conversation-search-input")
-        for (tag in searchTags) {
-            try {
-                onNodeWithTag(tag).performTextClearance()
-                onNodeWithTag(tag).performTextInput(text)
-                composeRule.waitForIdle()
-                return
-            } catch (_: Throwable) {
-                continue
-            }
-        }
+        val tag = listOf("volunteer-search", "audit-search-input", "search-input", "conversation-search-input")
+            .firstOrNull { tagExists(it) }
+            ?: throw AssertionError("No search input is showing. On screen: ${tagsOnScreen()}")
+        typeIntoTag(tag, text, clear = true)
     }
 
     @Then("the search input should be empty")
@@ -499,13 +439,7 @@ class GenericSteps : BaseSteps() {
 
     @When("I enter {string} in the device key input")
     fun iEnterInTheNsecInput(value: String) {
-        try {
-            onNodeWithTag("device-key-input").performTextClearance()
-            onNodeWithTag("device-key-input").performTextInput(value)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // device key input not available — may not be on key import screen
-        }
+        typeIntoTag("device-key-input", value, clear = true)
     }
 
     // ---- Precondition steps (shared across features) ----
@@ -525,37 +459,20 @@ class GenericSteps : BaseSteps() {
         // Create a volunteer then delete them
         createVolunteerViaUI()
         // Tap the first volunteer's delete button
-        try {
-            onAllNodes(hasTestTagPrefix("delete-volunteer-")).onFirst().performClick()
-            composeRule.waitForIdle()
-            onNodeWithTag("confirm-delete-volunteer").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Volunteer list may not support deletion in current UI
-        }
+        clickFirstWithTagPrefix("delete-volunteer-")
+        clickTag("confirm-delete-volunteer")
     }
 
     // ---- Helper: create volunteer via admin UI ----
 
     private fun createVolunteerViaUI() {
-        try {
-            navigateToAdminTab("volunteers")
-            onNodeWithTag("add-volunteer-fab").performClick()
-            composeRule.waitForIdle()
-            val uniquePhone = "+15551${System.currentTimeMillis().toString().takeLast(6)}"
-            onNodeWithTag("volunteer-name-input").performTextInput("Test Volunteer")
-            onNodeWithTag("volunteer-phone-input").performTextInput(uniquePhone)
-            onNodeWithTag("confirm-add-volunteer").performClick()
-            composeRule.waitForIdle()
-            // Dismiss the device key display dialog if it appears
-            try {
-                onNodeWithTag("dismiss-device-key-dialog").performClick()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) {
-                // Dialog may not appear
-            }
-        } catch (_: Throwable) {
-            // Volunteer creation flow not available
-        }
+        navigateToAdminTab("volunteers")
+        clickTag("add-volunteer-fab")
+        val uniquePhone = "+15551${System.currentTimeMillis().toString().takeLast(6)}"
+        typeIntoTag("volunteer-name-input", "Test Volunteer")
+        typeIntoTag("volunteer-phone-input", uniquePhone)
+        clickTag("confirm-add-volunteer")
+        // The device key display dialog follows every admin-created volunteer.
+        clickTag("dismiss-device-key-dialog")
     }
 }

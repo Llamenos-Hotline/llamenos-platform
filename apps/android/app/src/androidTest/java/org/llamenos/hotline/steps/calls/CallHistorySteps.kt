@@ -21,12 +21,7 @@ class CallHistorySteps : BaseSteps() {
 
     @When("I tap the view call history button")
     fun iTapTheViewCallHistoryButton() {
-        try {
-            onNodeWithTag("view-call-history").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Call history button not available
-        }
+        clickTag("view-call-history")
     }
 
     @Then("I should see the call history screen")
@@ -47,12 +42,7 @@ class CallHistorySteps : BaseSteps() {
 
     @And("I tap the back button on call history")
     fun iTapTheBackButtonOnCallHistory() {
-        try {
-            onNodeWithTag("call-history-back").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Back button not available — may not be on call history screen
-        }
+        clickTag("call-history-back")
     }
 
     // ---- Filter chips ----

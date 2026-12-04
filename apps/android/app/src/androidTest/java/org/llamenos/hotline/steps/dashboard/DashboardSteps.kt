@@ -122,11 +122,7 @@ class DashboardSteps : BaseSteps() {
         try {
             onNodeWithTag("clock-in-button").performClick()
         } catch (_: Throwable) {
-            try {
-                onNodeWithTag("dashboard-clock-button").performClick()
-            } catch (_: Throwable) {
-                // Already on shift or clock button not available
-            }
+            clickTag("dashboard-clock-button")
         }
         composeRule.waitForIdle()
     }
@@ -138,12 +134,7 @@ class DashboardSteps : BaseSteps() {
 
     @When("I tap the dashboard clock button")
     fun iTapTheDashboardClockButton() {
-        try {
-            onNodeWithTag("dashboard-clock-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Clock button not available
-        }
+        clickTag("dashboard-clock-button")
     }
 
     @Then("a clock-in request should be sent")

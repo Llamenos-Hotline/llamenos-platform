@@ -15,6 +15,7 @@ import io.cucumber.java.en.Given
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
 import kotlinx.coroutines.runBlocking
+import org.llamenos.hotline.LlamenosApp
 import org.llamenos.hotline.di.CryptoEntryPoint
 import org.llamenos.hotline.di.DeviceRegistrationEntryPoint
 import org.llamenos.hotline.helpers.SimulationClient
@@ -69,47 +70,39 @@ class CaseListSteps : BaseSteps() {
         // it as a volunteer on the backend.
         navigateToMainScreen()
 
-        // Phase 3: Read the app's npub from Settings screen and promote to admin.
-        // The backend's authenticateRequest() requires the pubkey to be registered
-        // as a volunteer, and CMS endpoints require admin role.
-        val npub = readNpubFromSettings()
-        if (npub != null) {
-            try {
-                // promoteToAdmin accepts npub bech32 — the backend decodes it to hex
-                val promoteResult = SimulationClient.promoteToAdmin(npub)
-                Log.d("CaseListSteps", "Promote to admin: ok=${promoteResult.ok}, error=${promoteResult.error}")
+        // Phase 3: Promote the app's identity to admin. The backend's authenticateRequest()
+        // requires the pubkey to be registered as a volunteer, and CMS endpoints require the
+        // admin role. A scenario that runs as an unregistered user asserts nothing about the
+        // server, so any failure from here on fails the step.
+        promoteCurrentIdentityToAdmin()
+        val pubkey = checkNotNull(
+            EntryPointAccessors.fromApplication(LlamenosApp.instance, CryptoEntryPoint::class.java)
+                .cryptoService().signingPubkeyHex,
+        ) { "No device identity to seed against" }
 
-                // The server seals a record's summary to the X25519 keys of the devices
-                // that registered, and a status change re-seals that summary, so the
-                // device must have reached the server before the record is seeded.
-                // Registration is fire-and-forget at unlock; wait for it here rather
-                // than hope it won the race. Idempotent, and shares the app's mutex.
-                registerDeviceBeforeSeeding()
+        // The server seals a record's summary to the X25519 keys of the devices
+        // that registered, and a status change re-seals that summary, so the
+        // device must have reached the server before the record is seeded.
+        // Registration is fire-and-forget at unlock; wait for it here rather
+        // than hope it won the race. Idempotent, and shares the app's mutex.
+        registerDeviceBeforeSeeding()
 
-                // Re-run seed with the pubkey so the sample record is assigned
-                // to this user AND scoped to the scenario hub, and sealed to its device
-                val cmsResult = client.seed(
-                    TestApiClient.SeedSpec(
-                        hubId = hubId,
-                        adminSeed = ScenarioHooks.ADMIN_SEED,
-                        entityTypes = listOf(
-                            TestApiClient.SeedEntityType(
-                                template = "arrest_case",
-                                records = 1,
-                                assignTo = listOf(npub),
-                            ),
-                        ),
-                    )
-                )
-                Log.d("CaseListSteps", "CMS re-setup with pubkey: ok=${cmsResult.ok}, entityTypes=${cmsResult.entityTypes.size}")
-            } catch (e: SeedFailedException) {
-                throw e // a seed that did not happen fails the scenario, naming the step
-            } catch (e: Throwable) {
-                Log.w("CaseListSteps", "Post-launch setup failed: ${e.message}")
-            }
-        } else {
-            Log.w("CaseListSteps", "Could not read npub from Settings screen")
-        }
+        // Re-run seed with the pubkey so the sample record is assigned
+        // to this user AND scoped to the scenario hub, and sealed to its device
+        val cmsResult = client.seed(
+            TestApiClient.SeedSpec(
+                hubId = hubId,
+                adminSeed = ScenarioHooks.ADMIN_SEED,
+                entityTypes = listOf(
+                    TestApiClient.SeedEntityType(
+                        template = "arrest_case",
+                        records = 1,
+                        assignTo = listOf(pubkey),
+                    ),
+                ),
+            )
+        )
+        Log.d("CaseListSteps", "CMS re-setup with pubkey: ok=${cmsResult.ok}, entityTypes=${cmsResult.entityTypes.size}")
     }
 
     private fun registerDeviceBeforeSeeding() {
@@ -124,53 +117,6 @@ class CaseListSteps : BaseSteps() {
         // On the test thread, not the main one: registration is a network call.
         runBlocking { registration.register() }
             .getOrElse { throw AssertionError("The device could not register its keys, so no record can be sealed to it", it) }
-    }
-
-    /**
-     * Read the app's npub by accessing the running Activity's Hilt-injected CryptoService.
-     * Falls back to reading from the Settings UI if programmatic access fails.
-     */
-    private fun readNpubFromSettings(): String? {
-        // Approach 1: Read programmatically from CryptoService via the Activity
-        try {
-            var npubText: String? = null
-            activityScenarioHolder.scenario?.onActivity { activity ->
-                try {
-                    val entryPoint = EntryPointAccessors.fromApplication(
-                        activity.applicationContext,
-                        CryptoEntryPoint::class.java
-                    )
-                    // Use signingPubkeyHex — this is the Ed25519 key used in auth headers.
-                    // The backend identifies users by their signing pubkey, not encryption pubkey.
-                    npubText = entryPoint.cryptoService().signingPubkeyHex
-                    Log.d("CaseListSteps", "Read signing pubkey via EntryPoint: ${npubText?.take(20)}...")
-                } catch (e: Throwable) {
-                    Log.w("CaseListSteps", "EntryPoint access failed: ${e.message}")
-                }
-            }
-            if (!npubText.isNullOrBlank()) return npubText
-        } catch (e: Throwable) {
-            Log.w("CaseListSteps", "Programmatic npub read failed: ${e.message}")
-        }
-
-        // Approach 2: Fall back to UI — navigate to Settings and read the npub text
-        try {
-            navigateToTab(NAV_SETTINGS)
-            composeRule.waitUntil(8_000) {
-                composeRule.onAllNodesWithTag("settings-npub").fetchSemanticsNodes().isNotEmpty()
-            }
-            val npubNodes = composeRule.onAllNodesWithTag("settings-npub").fetchSemanticsNodes()
-            val npubText = npubNodes.firstOrNull()?.config?.getOrNull(
-                SemanticsProperties.Text
-            )?.firstOrNull()?.text
-            Log.d("CaseListSteps", "Read npub from Settings UI: ${npubText?.take(20)}...")
-            navigateToTab(NAV_DASHBOARD)
-            return npubText
-        } catch (e: Throwable) {
-            Log.w("CaseListSteps", "UI npub read failed: ${e.message}")
-            try { navigateToTab(NAV_DASHBOARD) } catch (_: Throwable) {}
-            return null
-        }
     }
 
     @Given("cases exist in the system")
@@ -192,20 +138,14 @@ class CaseListSteps : BaseSteps() {
             .fetchSemanticsNodes()
         if (caseCards.isEmpty()) {
             // Use the FAB to create a case -- the create flow navigates to detail with "new"
-            try {
-                onNodeWithTag("case-create-fab").performClick()
+            clickTag("case-create-fab")
+            // Navigate back -- we just needed to ensure a case exists. The detail screen has its
+            // own back button; anywhere else the system back does the same.
+            if (isAnyTagDisplayed("case-detail-back")) {
+                clickTag("case-detail-back")
+            } else {
+                androidx.test.espresso.Espresso.pressBack()
                 composeRule.waitForIdle()
-                // Navigate back -- we just needed to ensure a case exists
-                try {
-                    onNodeWithTag("case-detail-back").performClick()
-                    composeRule.waitForIdle()
-                } catch (_: Throwable) {
-                    // May not be on detail screen
-                    androidx.test.espresso.Espresso.pressBack()
-                    composeRule.waitForIdle()
-                }
-            } catch (_: Throwable) {
-                // FAB not available -- cases may load from backend
             }
         }
     }

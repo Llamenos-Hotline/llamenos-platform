@@ -25,12 +25,7 @@ class ConversationNotesSteps : BaseSteps() {
 
     @When("I tap the add note button")
     fun iTapTheAddNoteButton() {
-        try {
-            onNodeWithTag("conversation-add-note-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Add note button not available — not in conversation detail
-        }
+        clickTag("conversation-add-note-button")
     }
 
     // "I should see the note creation screen" defined in NoteSteps (canonical)

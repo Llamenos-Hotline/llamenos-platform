@@ -27,13 +27,7 @@ class EmergencyWipeSteps : BaseSteps() {
 
     @When("I tap the emergency wipe button")
     fun iTapTheEmergencyWipeButton() {
-        try {
-            onNodeWithTag("settings-panic-wipe-button").performScrollTo()
-            onNodeWithTag("settings-panic-wipe-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Panic wipe button not available
-        }
+        clickTag("settings-panic-wipe-button")
     }
 
     @Then("I should see the emergency wipe confirmation dialog")
@@ -48,12 +42,7 @@ class EmergencyWipeSteps : BaseSteps() {
 
     @When("I confirm the emergency wipe")
     fun iConfirmTheEmergencyWipe() {
-        try {
-            onNodeWithTag("confirm-panic-wipe-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Confirm button not available
-        }
+        clickTag("confirm-panic-wipe-button")
     }
 
     @Then("all local data should be erased")
@@ -72,12 +61,7 @@ class EmergencyWipeSteps : BaseSteps() {
 
     @When("I cancel the emergency wipe")
     fun iCancelTheEmergencyWipe() {
-        try {
-            onNodeWithTag("cancel-panic-wipe-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Cancel button not available
-        }
+        clickTag("cancel-panic-wipe-button")
     }
 
     @Then("the confirmation dialog should close")

@@ -38,12 +38,7 @@ class AnalyticsScreenSteps : BaseSteps() {
 
     @When("I navigate to the analytics section")
     fun iNavigateToTheAnalyticsSection() {
-        try {
-            onNodeWithTag("admin-sidebar-item-analytics").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Analytics section may not be visible in current nav state
-        }
+        clickTag("admin-sidebar-item-analytics")
     }
 
     @Then("I should see the analytics screen")

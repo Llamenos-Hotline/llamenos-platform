@@ -13,11 +13,14 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
 import dagger.hilt.android.EntryPointAccessors
@@ -171,18 +174,24 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
     /**
      * Navigate to a bottom nav tab by its test tag.
      * Uses Espresso back press to dismiss any open dialogs/screens first if needed.
+     * Fails the step, naming the tab, if it cannot be clicked even then: a step that
+     * goes on from here runs against whatever screen was showing.
      */
     protected fun navigateToTab(tabTag: String) {
         try {
             onNodeWithTag(tabTag).performClick()
-        } catch (_: Throwable) {
+        } catch (first: Throwable) {
             // Bottom nav may be hidden (in admin screen or dialog) — press back first
+            androidx.test.espresso.Espresso.pressBack()
+            composeRule.waitForIdle()
             try {
-                androidx.test.espresso.Espresso.pressBack()
-                composeRule.waitForIdle()
                 onNodeWithTag(tabTag).performClick()
-            } catch (_: Throwable) {
-                // Tab still not available after back press
+            } catch (second: Throwable) {
+                throw AssertionError(
+                    "Bottom-nav tab '$tabTag' could not be clicked, even after pressing back. " +
+                        "On screen: ${tagsOnScreen()}",
+                    second.apply { addSuppressed(first) },
+                )
             }
         }
         composeRule.waitForIdle()
@@ -201,6 +210,168 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
         } catch (e: ComposeTimeoutException) {
             throw AssertionError("No node tagged '$tag' appeared within ${timeoutMillis}ms", e)
         }
+    }
+
+    /**
+     * Bring the node tagged [tag] into view and return it, or fail the step naming it.
+     *
+     * A node exists in the semantics tree whether or not it is on screen, but a click or a
+     * text input is injected at the node's centre: on CI's 320x640 emulator anything past the
+     * edge of a scrolling container is hit at a point where nothing is, and the step carries on
+     * against the screen it was on. So the node is scrolled to first. When no scrollable
+     * ancestor can do it, the node is acted on only if it is already on screen; otherwise this
+     * throws, because acting on it would land on nothing.
+     */
+    protected fun scrollIntoView(tag: String, timeoutMillis: Long = 5_000): SemanticsNodeInteraction {
+        waitForNode(tag, timeoutMillis)
+        val node = onNodeWithTag(tag)
+        try {
+            node.performScrollTo()
+        } catch (scrollFailure: Throwable) {
+            try {
+                node.assertIsDisplayed()
+            } catch (notDisplayed: Throwable) {
+                throw AssertionError(
+                    "'$tag' is not on screen and could not be scrolled into view. " +
+                        "On screen: ${tagsOnScreen()}",
+                    scrollFailure.apply { addSuppressed(notDisplayed) },
+                )
+            }
+        }
+        return node
+    }
+
+    /** Scroll the node tagged [tag] into view, click it and wait for the UI to settle. Fails naming [tag]. */
+    protected fun clickTag(tag: String, timeoutMillis: Long = 5_000) {
+        scrollIntoView(tag, timeoutMillis).performClick()
+        composeRule.waitForIdle()
+    }
+
+    /**
+     * Scroll the node tagged [tag] into view, optionally clear it, and type [text] into it.
+     * Fails naming [tag] if it cannot be reached.
+     */
+    protected fun typeIntoTag(tag: String, text: String, clear: Boolean = false, timeoutMillis: Long = 5_000) {
+        val node = scrollIntoView(tag, timeoutMillis)
+        if (clear) node.performTextClearance()
+        node.performTextInput(text)
+        composeRule.waitForIdle()
+    }
+
+    /**
+     * Click the first node whose tag starts with [prefix]. Fails naming the prefix if there is
+     * none within [timeoutMillis] or the first one cannot be brought on screen.
+     */
+    protected fun clickFirstWithTagPrefix(prefix: String, timeoutMillis: Long = 5_000) {
+        try {
+            composeRule.waitUntil(timeoutMillis) {
+                composeRule.onAllNodes(hasTestTagPrefix(prefix)).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError(
+                "No node tagged '$prefix…' appeared within ${timeoutMillis}ms. On screen: ${tagsOnScreen()}",
+                e,
+            )
+        }
+        val node = onAllNodes(hasTestTagPrefix(prefix)).onFirst()
+        try {
+            node.performScrollTo()
+        } catch (scrollFailure: Throwable) {
+            try {
+                node.assertIsDisplayed()
+            } catch (notDisplayed: Throwable) {
+                throw AssertionError(
+                    "The first '$prefix…' node is not on screen and could not be scrolled into view. " +
+                        "On screen: ${tagsOnScreen()}",
+                    scrollFailure.apply { addSuppressed(notDisplayed) },
+                )
+            }
+        }
+        node.performClick()
+        composeRule.waitForIdle()
+    }
+
+    /** Wait up to [timeoutMillis] for a node tagged [tag]; returns whether one appeared. Does not fail the step. */
+    protected fun awaitTag(tag: String, timeoutMillis: Long): Boolean = try {
+        composeRule.waitUntil(timeoutMillis) { tagExists(tag) }
+        true
+    } catch (_: ComposeTimeoutException) {
+        false
+    }
+
+    /** True if a node tagged [tag] is in the semantics tree right now (displayed or not). Never waits. */
+    protected fun tagExists(tag: String): Boolean =
+        composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+    /**
+     * Click the first node showing exactly [text] (case-insensitive), scrolled into view first.
+     * Fails naming [text] if no such node appears within [timeoutMillis].
+     */
+    protected fun clickText(text: String, timeoutMillis: Long = 5_000) {
+        try {
+            composeRule.waitUntil(timeoutMillis) {
+                composeRule.onAllNodesWithText(text, ignoreCase = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError(
+                "No node showing '$text' appeared within ${timeoutMillis}ms. On screen: ${tagsOnScreen()}",
+                e,
+            )
+        }
+        val node = composeRule.onAllNodesWithText(text, ignoreCase = true).onFirst()
+        try {
+            node.performScrollTo()
+        } catch (scrollFailure: Throwable) {
+            try {
+                node.assertIsDisplayed()
+            } catch (notDisplayed: Throwable) {
+                throw AssertionError(
+                    "'$text' is not on screen and could not be scrolled into view. On screen: ${tagsOnScreen()}",
+                    scrollFailure.apply { addSuppressed(notDisplayed) },
+                )
+            }
+        }
+        node.performClick()
+        composeRule.waitForIdle()
+    }
+
+    /**
+     * Click whichever of [tags] is present first (in the order given); when none is, click the
+     * node showing [fallbackText]. Waits for either to appear and fails naming all of them.
+     */
+    protected fun clickFirstOf(tags: List<String>, fallbackText: String? = null, timeoutMillis: Long = 5_000) {
+        fun present(): String? = tags.firstOrNull { tagExists(it) }
+        fun textPresent() = fallbackText != null &&
+            composeRule.onAllNodesWithText(fallbackText, ignoreCase = true).fetchSemanticsNodes().isNotEmpty()
+        try {
+            composeRule.waitUntil(timeoutMillis) { present() != null || textPresent() }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError(
+                "Nothing to click within ${timeoutMillis}ms: none of the tags ${tags.joinToString { "'$it'" }}" +
+                    (fallbackText?.let { " and no node showing '$it'" } ?: "") +
+                    ". On screen: ${tagsOnScreen()}",
+                e,
+            )
+        }
+        val tag = present()
+        if (tag != null) clickTag(tag) else clickText(checkNotNull(fallbackText))
+    }
+
+    /**
+     * Click [buttonText] inside the dialog that is showing. Fails if no dialog is, naming the button.
+     */
+    protected fun clickTextInDialog(buttonText: String, timeoutMillis: Long = 5_000) {
+        try {
+            composeRule.waitUntil(timeoutMillis) {
+                composeRule.onAllNodes(isDialog()).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError(
+                "No dialog is showing, so '$buttonText' cannot be clicked in it. On screen: ${tagsOnScreen()}",
+                e,
+            )
+        }
+        clickText(buttonText, timeoutMillis)
     }
 
     /**
@@ -263,14 +434,7 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
      * Scrolls to the header, clicks it, then waits for the animation.
      */
     protected fun expandSettingsSection(sectionTag: String) {
-        try {
-            val headerTag = "$sectionTag-header"
-            onNodeWithTag(headerTag).performScrollTo()
-            onNodeWithTag(headerTag).performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Section header not available
-        }
+        clickTag("$sectionTag-header")
     }
 
     /**
@@ -325,39 +489,18 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
      */
     protected fun navigateViaDashboardCard(cardTag: String) {
         navigateToTab(NAV_DASHBOARD)
-        // Wait for the dashboard to render the card node in the semantics tree.
-        // The dashboard uses a Column with verticalScroll — all nodes exist from
-        // the start, but on slow CI emulators layout may take a frame or two.
-        composeRule.waitUntil(15_000) {
-            composeRule.onAllNodesWithTag(cardTag).fetchSemanticsNodes().isNotEmpty()
-        }
-        // performScrollTo() can fail when PullToRefreshBox adds nested scroll
-        // semantics that confuse the scroll target resolution. Fall back to
-        // direct click (Compose test clicks fire regardless of node visibility).
-        try {
-            onNodeWithTag(cardTag).performScrollTo()
-        } catch (_: Throwable) {
-            // Scroll failed — node exists but scrollable ancestor couldn't be resolved.
-            // performClick() below still works because Compose test clicks use semantics.
-        }
-        onNodeWithTag(cardTag).performClick()
-        composeRule.waitForIdle()
+        // The dashboard uses a Column with verticalScroll — all nodes exist from the start, but
+        // on slow CI emulators layout may take a frame or two, and the card may sit below the
+        // fold of CI's 320x640 screen. clickTag waits for it, scrolls to it, and fails naming it.
+        clickTag(cardTag, timeoutMillis = 15_000)
     }
 
     /**
      * Navigate to a specific admin tab by name.
      * Navigates: Settings tab → Admin card → Target tab.
+     * Fails the step, naming the target, at whichever of the three it cannot reach.
      */
     protected fun navigateToAdminTab(tabName: String) {
-        navigateToTab(NAV_SETTINGS)
-        try {
-            onNodeWithTag("settings-admin-card").performScrollTo()
-            onNodeWithTag("settings-admin-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Admin card not available — may already be on admin screen
-        }
-        try { waitForNode("admin-tabs") } catch (_: Throwable) { return }
         val tabTag = when (tabName.lowercase()) {
             "volunteers" -> "admin-tab-volunteers"
             "bans", "ban list" -> "admin-tab-bans"
@@ -368,21 +511,19 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
             "settings" -> "admin-tab-settings"
             else -> tabName.lowercase().replace(" ", "-")
         }
+        // Already on the admin screen (a scenario that opened it earlier): go straight to the tab.
+        if (!isAnyTagDisplayed("admin-tabs")) {
+            navigateToTab(NAV_SETTINGS)
+            clickTag("settings-admin-card")
+            waitForNode("admin-tabs")
+        }
         // The admin tabs sit in a horizontal ScrollableTabRow. A tab's node exists in the
         // semantics tree whether or not it is on screen, but a click is injected at the
         // node's centre: on a narrow screen (the CI emulator is 320dp wide) the later tabs
         // are past the edge, and a click there lands on nothing. A person scrolls the row
-        // first, so the step does too — performScrollTo() scrolls along whichever axis the
-        // enclosing container scrolls on.
-        try {
-            runCatching { onNodeWithTag(tabTag).performScrollTo() }
-                .onFailure { Log.d(TAG, "navigateToAdminTab: '$tabTag' could not be scrolled to; clicking it where it is", it) }
-            onNodeWithTag(tabTag).performClick()
-            composeRule.waitForIdle()
-        } catch (e: Throwable) {
-            // Admin tab not available. Say so: a step that goes on from here is on the wrong tab.
-            Log.w(TAG, "navigateToAdminTab: could not open '$tabTag'", e)
-        }
+        // first, so the step does too — scrollIntoView scrolls along whichever axis the
+        // enclosing container scrolls on, and fails naming the tab if it cannot.
+        clickTag(tabTag)
     }
 
     companion object {

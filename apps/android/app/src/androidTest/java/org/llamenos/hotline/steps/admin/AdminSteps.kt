@@ -38,13 +38,7 @@ class AdminSteps : BaseSteps() {
     @When("I scroll to and tap the admin card")
     fun iScrollToAndTapTheAdminCard() {
         navigateToTab(NAV_SETTINGS)
-        try {
-            onNodeWithTag("settings-admin-card").performScrollTo()
-            onNodeWithTag("settings-admin-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Admin card not available
-        }
+        clickTag("settings-admin-card")
     }
 
     @Then("I should see the admin screen")
@@ -65,25 +59,13 @@ class AdminSteps : BaseSteps() {
     @When("I navigate to the admin panel")
     fun iNavigateToTheAdminPanel() {
         navigateToTab(NAV_SETTINGS)
-        try {
-            onNodeWithTag("settings-admin-card").performScrollTo()
-            onNodeWithTag("settings-admin-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Admin card not available
-        }
+        clickTag("settings-admin-card")
     }
 
     @Given("I have navigated to the admin panel")
     fun iHaveNavigatedToTheAdminPanel() {
         navigateToTab(NAV_SETTINGS)
-        try {
-            onNodeWithTag("settings-admin-card").performScrollTo()
-            onNodeWithTag("settings-admin-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Admin card not available
-        }
+        clickTag("settings-admin-card")
     }
 
     @Then("the settings identity card should be visible")
@@ -228,13 +210,7 @@ class AdminSteps : BaseSteps() {
 
     @When("I search for {string}")
     fun iSearchFor(query: String) {
-        try {
-            onNodeWithTag("audit-search-input").performTextClearance()
-            onNodeWithTag("audit-search-input").performTextInput(query)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Search input not available
-        }
+        typeIntoTag("audit-search-input", query, clear = true)
     }
 
     @After(order = 5000)

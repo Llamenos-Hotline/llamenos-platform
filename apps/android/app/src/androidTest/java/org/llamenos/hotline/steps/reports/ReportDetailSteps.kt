@@ -44,12 +44,7 @@ class ReportDetailSteps : BaseSteps() {
             }
         }
         // Try to click first report card — may not exist if creation didn't persist
-        try {
-            onAllNodes(hasTestTagPrefix("report-card-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No reports available — subsequent assertions will use defensive fallbacks
-        }
+        clickFirstWithTagPrefix("report-card-")
     }
 
     @Then("I should see the report detail screen")

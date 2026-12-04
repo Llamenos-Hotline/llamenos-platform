@@ -52,12 +52,7 @@ class NoteThreadSteps : BaseSteps() {
                 return
             }
         }
-        try {
-            onAllNodes(hasTestTagPrefix("note-card-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No note cards to tap
-        }
+        clickFirstWithTagPrefix("note-card-")
     }
 
     @Given("the note has no replies")

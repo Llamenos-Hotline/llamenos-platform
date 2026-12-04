@@ -19,14 +19,8 @@ class CallNoteLinkSteps : BaseSteps() {
 
     @Given("I am on the call history screen")
     fun iAmOnTheCallHistoryScreen() {
-        try {
-            onNodeWithTag("view-call-history").performScrollTo()
-            onNodeWithTag("view-call-history").performClick()
-            composeRule.waitForIdle()
-            waitForNode("call-history-title")
-        } catch (_: Throwable) {
-            // Call history button or screen not available
-        }
+        clickTag("view-call-history")
+        waitForNode("call-history-title")
     }
 
     @Then("each call record should have an add note button")
@@ -37,12 +31,7 @@ class CallNoteLinkSteps : BaseSteps() {
 
     @When("I tap the add note button on a call record")
     fun iTapTheAddNoteButtonOnACallRecord() {
-        try {
-            onAllNodes(hasTestTagPrefix("call-add-note-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No call records with add-note buttons — acceptable if list is empty
-        }
+        clickFirstWithTagPrefix("call-add-note-")
     }
 
     // "I should see the note creation screen" defined in NoteSteps (canonical)

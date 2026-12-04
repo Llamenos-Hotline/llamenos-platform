@@ -39,12 +39,7 @@ class ReportListSteps : BaseSteps() {
 
     @And("I tap the back button on reports")
     fun iTapTheBackButtonOnReports() {
-        try {
-            onNodeWithTag("reports-back").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Back button not available
-        }
+        clickTag("reports-back")
     }
 
     // ---- Status filter chips ----

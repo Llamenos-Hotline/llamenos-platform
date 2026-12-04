@@ -206,12 +206,7 @@ class CustomFieldSteps : BaseSteps() {
 
     @When("I click edit on the note")
     fun iClickEditOnTheNote() {
-        try {
-            onAllNodes(hasTestTagPrefix("edit-note-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No edit button available
-        }
+        clickFirstWithTagPrefix("edit-note-")
     }
 
     @Then("the {string} input should have value {string}")
@@ -235,13 +230,7 @@ class CustomFieldSteps : BaseSteps() {
 
     @When("I change the note text to {string}")
     fun iChangeTheNoteTextTo(newText: String) {
-        try {
-            onNodeWithTag("note-text-input").performTextClearance()
-            onNodeWithTag("note-text-input").performTextInput(newText)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Note text input not available
-        }
+        typeIntoTag("note-text-input", newText, clear = true)
     }
 
     @Then("I should not see the original text")

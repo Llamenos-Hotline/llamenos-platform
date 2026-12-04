@@ -33,12 +33,7 @@ class ReportClaimSteps : BaseSteps() {
                 composeRule.waitForIdle()
             } catch (_: Throwable) { /* FAB or form may not be available */ }
         }
-        try {
-            onAllNodes(hasTestTagPrefix("report-card-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No reports — subsequent assertions use defensive fallbacks
-        }
+        clickFirstWithTagPrefix("report-card-")
     }
 
     @Then("I should see the report claim button")

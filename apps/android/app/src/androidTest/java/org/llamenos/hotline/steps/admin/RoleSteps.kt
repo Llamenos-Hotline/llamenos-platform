@@ -198,13 +198,7 @@ class RoleSteps : BaseSteps() {
     fun iShouldHaveAccessToAllApiEndpoints() {
         // Admin has wildcard — verify admin panel is accessible
         navigateToTab(NAV_SETTINGS)
-        try {
-            onNodeWithTag("settings-admin-card").performScrollTo()
-            onNodeWithTag("settings-admin-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Admin card not available
-        }
+        clickTag("settings-admin-card")
         assertAnyTagDisplayed("admin-tabs", "settings-admin-card", "dashboard-title")
     }
 

@@ -28,12 +28,7 @@ class CaseCommentSteps : BaseSteps() {
     fun iTapTheCommentInput() {
         // The comment input is at the bottom of the Timeline tab.
         // Make sure we're on the Timeline tab first.
-        try {
-            onNodeWithTag("case-tab-timeline").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // May already be on Timeline tab
-        }
+        clickTag("case-tab-timeline")
         // Wait for the timeline content to load
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("case-comment-input").fetchSemanticsNodes().isNotEmpty()
