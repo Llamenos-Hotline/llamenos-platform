@@ -15,6 +15,9 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  type AttributedEntry,
+  attributedEntries,
+  attributeSurfaces,
   changesetFileName,
   type Commit,
   excludedCommits,
@@ -23,13 +26,19 @@ import {
   loadNoteSections,
   loadProductScopes,
   MAX_LISTED_OTHER_TYPES,
+  MAX_UPDATER_NOTES_CHARS,
   noteEntries,
   parseMessage,
   parseSubject,
   placeCommit,
+  previousReleaseTag,
   renderChangeset,
   renderExcluded,
+  renderSurfaceNotes,
+  renderUpdaterNotes,
   scopeIsProduct,
+  type Surface,
+  SURFACES,
   touchesOnlyNonShippingPaths,
   verifyEntries,
 } from './notes-scope'
@@ -561,5 +570,147 @@ describe('changesets and verify', () => {
 
   test('nothing to verify passes, whatever the changelog holds', () => {
     expect(verifyEntries('', '0.21.8', [])).toEqual([])
+  })
+})
+
+// #3343: each client release lists only what shipped in that client.
+describe('attributeSurfaces — where a change ships', () => {
+  const surfacesOf = (message: string, paths: readonly string[]): string[] => {
+    const p = placeCommit(commit(message, paths), scopes, sections)
+    if (p.kind !== 'listed') throw new Error(`${message} was excluded: ${p.reason}`)
+    return [...attributeSurfaces(parseSubject(message)?.scope ?? null, paths)].sort()
+  }
+
+  const WORKER = 'apps/worker/routes/settings.ts'
+  const DESKTOP = 'apps/desktop/src/lib.rs'
+  const ANDROID = 'apps/android/app/src/main/kotlin/App.kt'
+  const IOS = 'apps/ios/Sources/App/App.swift'
+  const CRYPTO = 'packages/crypto/src/hpke_envelope.rs'
+
+  test.each<[string, string, readonly string[], string[]]>([
+    ['a desktop scope is the desktop', 'fix(desktop): tray icon', [DESKTOP], ['desktop']],
+    ['mobile is android and ios', 'fix(mobile): push token refresh', [ANDROID, IOS], ['android', 'ios']],
+    ['mobile stays mobile whatever the paths', 'fix(mobile): push token refresh', ['packages/i18n/locales/en.json'], ['android', 'ios']],
+    ['the crypto crate is compiled into every client', 'feat(crypto): envelope v2', [CRYPTO, ANDROID, IOS], ['android', 'desktop', 'ios']],
+    ['crypto alone is every client', 'fix(crypto): hpke label check', [CRYPTO], ['android', 'desktop', 'ios']],
+    ['a worker scope is the server', 'fix(worker): settings route', [WORKER], ['api']],
+    ['a worker fix that also changed a client is both', 'fix(worker): settings route', [WORKER, ANDROID], ['android', 'api']],
+    ['an unscoped change goes by path', 'feat: offline queue', [ANDROID], ['android']],
+    ['an unscoped change across two clients', 'feat: offline queue', [ANDROID, DESKTOP], ['android', 'desktop']],
+    ['the desktop web UI is the desktop', 'fix(ui): contrast', ['src/client/components/Button.tsx'], ['desktop']],
+    ['a client-wide scope is the clients it touched', 'fix(a11y): focus order', [IOS, 'src/client/routes/index.tsx'], ['desktop', 'ios']],
+    ['a client-wide scope with no client path is every client', 'fix(ui): contrast', ['docs/design.md'], ['android', 'desktop', 'ios']],
+    ['i18n locales alone reach every client', 'fix(i18n): missing string', ['packages/i18n/locales/es.json'], ['android', 'desktop', 'ios']],
+    ['a protocol change is adopted by the clients that changed', 'feat(protocol): new field', ['packages/protocol/schemas/note.ts', IOS, WORKER], ['api', 'ios']],
+    ['a protocol change nobody adopted is every client', 'feat(protocol): new field', ['packages/protocol/schemas/note.ts'], ['android', 'desktop', 'ios']],
+    ['a product domain scope goes by path: server', 'fix(calls): ring group', [WORKER], ['api']],
+    ['a product domain scope goes by path: client', 'fix(calls): ring group', [ANDROID], ['android']],
+    ['a product domain scope goes by path: both', 'fix(calls): ring group', [WORKER, DESKTOP, IOS], ['api', 'desktop', 'ios']],
+    ['deploy files are the server', 'fix(deploy): caddy header', ['deploy/ansible/roles/llamenos-caddy/templates/caddy.j2'], ['api']],
+    ['the server cdylib of the crypto crate is the server', 'fix(crypto): ffi loader', ['packages/crypto/ffi.ts'], ['api']],
+    ['a path nobody classified is the server', 'fix(settings): typo', ['README.md'], ['api']],
+    ['tests beside the change say nothing', 'fix(android): crash', [ANDROID, 'apps/ios/Tests/AppTests.swift'], ['android']],
+    ['an unknown scope is case-insensitive', 'fix(Desktop): tray icon', [DESKTOP], ['desktop']],
+  ])('%s', (_name, message, paths, expected) => {
+    expect(surfacesOf(message, paths)).toEqual(expected)
+  })
+
+  // The invariant the release notes depend on: an admitted entry is never dropped
+  // from every surface. Every scope the allowlist admits, with no unscoped commit
+  // left out, against paths that say something, say nothing, or contradict the scope.
+  test('every admitted entry lands in at least one surface', () => {
+    const pathSets: (readonly string[])[] = [
+      [], ['README.md'], [WORKER], [DESKTOP], [ANDROID], [IOS], [CRYPTO], ['packages/protocol/x.ts'],
+      ['packages/i18n/locales/en.json'], ['deploy/docker/docker-compose.yml'], [ANDROID, 'apps/ios/Tests/AppTests.swift'],
+    ]
+    let checked = 0
+    for (const scope of [null, ...scopes]) {
+      for (const paths of pathSets) {
+        expect(attributeSurfaces(scope, paths).size).toBeGreaterThan(0)
+        checked++
+      }
+    }
+    expect(checked).toBeGreaterThan(scopes.size)
+  })
+
+  test('attributedEntries gives every entry of a commit the commit surfaces', () => {
+    const entries = attributedEntries(
+      [commit('fix(android): crash on resume!\n\nBREAKING CHANGE: the cache moved', [ANDROID], 'b'.repeat(40))],
+      scopes,
+      sections,
+    )
+    expect(entries.map((e) => [e.section, [...e.surfaces]])).toEqual([
+      ['Breaking Changes', ['android']],
+      ['Fixes', ['android']],
+    ])
+  })
+})
+
+describe('client release notes', () => {
+  const URL = 'https://github.com/o/r/releases/tag/v1.2.3'
+  const entry = (section: string, description: string, ...surfaces: Surface[]): AttributedEntry => ({
+    type: 'patch', section, description, sha: 'c'.repeat(40), surfaces: new Set(surfaces),
+  })
+  const entries = [
+    entry('Fixes', 'tray icon', 'desktop'),
+    entry('Fixes', 'push token refresh', 'android', 'ios'),
+    entry('Features', 'offline queue', 'desktop', 'android', 'ios'),
+    entry('Security', 'pin the TLS roots', 'android'),
+    entry('Fixes', 'settings route', 'api'),
+    entry('Breaking Changes', 'the cache moved', 'desktop'),
+  ]
+
+  test('a client lists only its own entries, most important section first', () => {
+    expect(renderSurfaceNotes(entries, 'desktop', URL)).toBe(
+      ["## What's new", '', '### Breaking Changes', '', '- the cache moved', '', '### Features', '', '- offline queue', '', '### Fixes', '', '- tray icon', '', `Server and all-client notes: [full release notes](${URL}).`].join('\n'),
+    )
+    const android = renderSurfaceNotes(entries, 'android', URL)
+    expect(android).toContain('- pin the TLS roots')
+    expect(android).toContain('- push token refresh')
+    expect(android).not.toContain('tray icon')
+    expect(android).not.toContain('settings route')
+    expect(android.indexOf('### Security')).toBeLessThan(android.indexOf('### Features'))
+  })
+
+  test('the server release keeps every entry', () => {
+    const api = renderSurfaceNotes(entries, 'api', URL)
+    for (const e of entries) expect(api).toContain(`- ${e.description}`)
+  })
+
+  test('a client with nothing in the release says so and links the full notes', () => {
+    const none = renderSurfaceNotes([entry('Fixes', 'settings route', 'api')], 'ios', URL)
+    expect(none).toBe(["## What's new", '', 'No changes to the iOS app in this release.', '', `Server and all-client notes: [full release notes](${URL}).`].join('\n'))
+  })
+
+  test('every surface name renders', () => {
+    for (const surface of SURFACES) expect(renderSurfaceNotes([], surface, URL)).toContain("## What's new")
+  })
+
+  test('updater notes are the desktop section as plain text with a link', () => {
+    expect(renderUpdaterNotes(entries, URL)).toBe(
+      ['Breaking Changes', '- the cache moved', '', 'Features', '- offline queue', '', 'Fixes', '- tray icon', '', `Full release notes: ${URL}`].join('\n'),
+    )
+    expect(renderUpdaterNotes([entry('Fixes', 'x', 'android')], URL)).toBe(`No changes to the desktop app in this release.\n\nFull release notes: ${URL}`)
+  })
+
+  test('updater notes stop between entries at the cap and count what is left', () => {
+    const many = Array.from({ length: 200 }, (_, i) => entry(i < 100 ? 'Features' : 'Fixes', `entry number ${String(i).padStart(3, '0')} with some descriptive text`, 'desktop'))
+    const out = renderUpdaterNotes(many, URL)
+    expect(out.length).toBeLessThanOrEqual(MAX_UPDATER_NOTES_CHARS)
+    const shown = out.split('\n').filter((l) => l.startsWith('- ')).length
+    expect(shown).toBeGreaterThan(0)
+    expect(shown).toBeLessThan(200)
+    expect(out).toContain(`…and ${200 - shown} more.`)
+    expect(out.endsWith(`Full release notes: ${URL}`)).toBe(true)
+    // Cut between entries: the last bullet shown is whole.
+    expect(out).toContain(`entry number ${String(shown - 1).padStart(3, '0')} with some descriptive text\n`)
+  })
+
+  test('the baseline of a release is the tag below it, never itself or a platform tag', () => {
+    const tags = ['v0.21.7', 'v0.21.9', 'v0.21.10', 'v0.21.10-desktop', 'v0.22.0', 'desktop-v0.30.0']
+    expect(previousReleaseTag(tags, '0.21.10')).toBe('v0.21.9')
+    expect(previousReleaseTag(tags, '0.22.0')).toBe('v0.21.10')
+    expect(previousReleaseTag(tags, '0.21.7')).toBeNull()
+    expect(previousReleaseTag(tags, '0.22.1-rc.1')).toBe('v0.22.0')
   })
 })
