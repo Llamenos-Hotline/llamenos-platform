@@ -25,8 +25,15 @@ class PrivateTextFieldGuardTest {
 
     private val wrapper = "PrivateTextField.kt"
 
-    /** A call, not a mention: `Name(` with no letter before it, so `PrivateOutlinedTextField(` is not a hit. */
-    private val rawCall = Regex("""(?<![A-Za-z0-9_])(OutlinedTextField|TextField|BasicTextField|BasicSecureTextField|SecureTextField|OutlinedSecureTextField|SearchBar|DockedSearchBar|ExpandedFullScreenSearchBar|AppBarWithSearch)\s*\(""")
+    /**
+     * A call, not a mention: `Name(` with no letter before it, so `PrivateOutlinedTextField(` is not
+     * a hit. `SearchBarDefaults.InputField(` is a text field too, and `.InputField(` has a dot before
+     * it, so it is matched as the qualified name.
+     */
+    private val rawCall = Regex("""(?<![A-Za-z0-9_])(OutlinedTextField|TextField|BasicTextField|BasicSecureTextField|SecureTextField|OutlinedSecureTextField|SearchBar|DockedSearchBar|ExpandedFullScreenSearchBar|AppBarWithSearch|SearchBarDefaults\s*\.\s*InputField|EditText|AppCompatEditText|TextInputEditText|AutoCompleteTextView)\s*\(""")
+
+    /** Importing a raw field under another name would let a call dodge [rawCall]. */
+    private val rawAlias = Regex("""import\s+[\w.]*\.(OutlinedTextField|TextField|BasicTextField|BasicSecureTextField|SecureTextField|OutlinedSecureTextField|EditText|AppCompatEditText|TextInputEditText|AutoCompleteTextView)\s+as\s+\w+""")
 
     private fun stripCommentsAndStrings(src: String): String =
         src.replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "")
@@ -41,8 +48,9 @@ class PrivateTextFieldGuardTest {
     @Test
     fun `no raw text field is called outside the wrapper`() {
         val offenders = sources.filter { it.name != wrapper }.flatMap { file ->
-            rawCall.findAll(stripCommentsAndStrings(file.readText()))
-                .map { "${file.relativeTo(mainDir)}: ${it.groupValues[1]}(" }.toList()
+            val src = stripCommentsAndStrings(file.readText())
+            rawCall.findAll(src).map { "${file.relativeTo(mainDir)}: ${it.groupValues[1].replace(Regex("""\s+"""), "")}(" }.toList() +
+                rawAlias.findAll(src).map { "${file.relativeTo(mainDir)}: aliased import of ${it.groupValues[1]}" }.toList()
         }
         assertEquals("raw text fields must go through PrivateTextField.kt", emptyList<String>(), offenders)
     }
@@ -61,6 +69,10 @@ class PrivateTextFieldGuardTest {
         assertTrue(rawCall.containsMatchIn("    OutlinedTextField(\n value"))
         assertTrue(rawCall.containsMatchIn("TextField (value"))
         assertTrue(rawCall.containsMatchIn("BasicTextField("))
+        assertTrue(rawCall.containsMatchIn("SearchBarDefaults.InputField("))
+        assertTrue(rawCall.containsMatchIn("AndroidView(factory = { EditText(it) })"))
+        assertTrue(rawAlias.containsMatchIn("import androidx.compose.material3.OutlinedTextField as Raw"))
         assertTrue(!rawCall.containsMatchIn("PrivateOutlinedTextField("))
+        assertTrue(!rawAlias.containsMatchIn("import androidx.compose.material3.OutlinedTextFieldDefaults"))
     }
 }

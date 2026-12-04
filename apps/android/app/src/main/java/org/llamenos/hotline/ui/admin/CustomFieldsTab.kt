@@ -324,7 +324,7 @@ private fun CustomFieldDialog(
 
                 // The name the field is stored under, derived from the label: shown so the admin
                 // sees what a note's value will be keyed by before saving.
-                OutlinedTextField(
+                PrivateOutlinedTextField(
                     value = existingField?.name ?: customFieldSlug(label),
                     onValueChange = {},
                     readOnly = true,
