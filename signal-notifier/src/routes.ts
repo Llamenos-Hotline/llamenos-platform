@@ -102,7 +102,7 @@ export function buildRoutes(
     const clientIp = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown'
 
     if (!registerLimiter.check(clientIp)) {
-      await audit.log({ action: 'rate_limited', success: false, metadata: `register:${clientIp}` })
+      await audit.log({ action: 'rate_limited', success: false, route: 'register' })
       return c.json({ error: 'Rate limit exceeded' }, 429)
     }
 
@@ -136,7 +136,7 @@ export function buildRoutes(
     const clientIp = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown'
 
     if (!checkLimiter.check(clientIp)) {
-      await audit.log({ action: 'rate_limited', success: false, metadata: `check:${clientIp}` })
+      await audit.log({ action: 'rate_limited', success: false, route: 'check' })
       return c.json({ error: 'Rate limit exceeded' }, 429)
     }
 
@@ -149,7 +149,7 @@ export function buildRoutes(
     const clientIp = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown'
 
     if (!unregisterLimiter.check(clientIp)) {
-      await audit.log({ action: 'rate_limited', success: false, metadata: `unregister:${clientIp}` })
+      await audit.log({ action: 'rate_limited', success: false, route: 'unregister' })
       return c.json({ error: 'Rate limit exceeded' }, 429)
     }
 
@@ -163,7 +163,7 @@ export function buildRoutes(
     const clientIp = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown'
 
     if (!notifyLimiter.check(clientIp)) {
-      await audit.log({ action: 'rate_limited', success: false, metadata: `notify:${clientIp}` })
+      await audit.log({ action: 'rate_limited', success: false, route: 'notify' })
       return c.json({ error: 'Rate limit exceeded' }, 429)
     }
 
@@ -176,7 +176,7 @@ export function buildRoutes(
 
     const entry = await store.lookup(identifierHash)
     if (!entry) {
-      await audit.log({ action: 'notify_failed', identifierHash, success: false, errorMessage: 'not_found' })
+      await audit.log({ action: 'notify_failed', identifierHash, success: false, errorCode: 'not_found' })
       return c.json({ error: 'Identifier not found' }, 404)
     }
 
@@ -187,9 +187,9 @@ export function buildRoutes(
       disappearingTimerSeconds ?? null
     )
     if (!result.ok) {
-      // Log the full bridge error internally but do not return it to callers —
-      // bridge error text may contain the recipient phone number.
-      await audit.log({ action: 'notify_failed', identifierHash, success: false, errorMessage: result.error })
+      // Only the classified code is kept. The bridge's reply names the recipient's
+      // number, so it is neither stored nor returned (#2138).
+      await audit.log({ action: 'notify_failed', identifierHash, success: false, errorCode: result.code })
       return c.json({ error: 'Notification delivery failed' }, 502)
     }
 

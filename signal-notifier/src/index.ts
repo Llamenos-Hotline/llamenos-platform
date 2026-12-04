@@ -5,17 +5,9 @@ import { AuditLogger } from './audit'
 import { createConnection } from './db/connection'
 import { signalIdentifiers } from './db/schema'
 import type { BridgeConfig } from './signal-client'
+import { buildHealthRoute } from './health'
+import { legacyNamesNotice, legacyNamesSet, loadConfig, type NotifierConfig } from './config'
 import { sql } from 'drizzle-orm'
-import { legacyNamesNotice, legacyNamesSet } from './config'
-
-const port = Number(process.env.PORT ?? 3100)
-const apiKey = process.env.SIGNAL_NOTIFIER_BEARER_TOKEN ?? ''
-const apiKeyPrevious = process.env.SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS ?? ''
-const tokenSecret = process.env.NOTIFIER_TOKEN_SECRET ?? ''
-const databaseUrl = process.env.DATABASE_URL ?? ''
-const bridgeUrl = process.env.SIGNAL_BRIDGE_URL ?? 'http://signal-cli-rest-api:8080'
-const bridgeApiKey = process.env.SIGNAL_BRIDGE_API_KEY ?? ''
-const registeredNumber = process.env.SIGNAL_REGISTERED_NUMBER ?? ''
 
 // A legacy name is reported whether or not the main token is set (#3514). Warn, do not
 // refuse: a boot failure mid-upgrade takes every notification down to flag one stale
@@ -24,21 +16,15 @@ const legacyNames = legacyNamesSet(process.env)
 if (legacyNames.length > 0) {
   console.warn(`[signal-notifier] WARNING: ${legacyNamesNotice(legacyNames)}`)
 }
-if (!apiKey) {
-  console.error(
-    '[signal-notifier] SIGNAL_NOTIFIER_BEARER_TOKEN is required' +
-      (legacyNames.length > 0 ? ` (${legacyNamesNotice(legacyNames)})` : ''),
-  )
+let config: NotifierConfig
+try {
+  config = loadConfig(process.env)
+} catch (err) {
+  console.error(`[signal-notifier] ${err instanceof Error ? err.message : 'invalid configuration'}`)
   process.exit(1)
 }
-if (!tokenSecret) {
-  console.error('[signal-notifier] NOTIFIER_TOKEN_SECRET is required')
-  process.exit(1)
-}
-if (!databaseUrl) {
-  console.error('[signal-notifier] DATABASE_URL is required')
-  process.exit(1)
-}
+const { port, apiKey, tokenSecret, databaseUrl, bridgeUrl, bridgeApiKey, registeredNumber } = config
+
 if (!registeredNumber) {
   console.warn('[signal-notifier] SIGNAL_REGISTERED_NUMBER not set — notifications will fail')
 }
@@ -72,28 +58,30 @@ async function migrate() {
   await pgClient`
     CREATE INDEX IF NOT EXISTS idx_signal_audit_log_identifier_hash ON signal_audit_log (identifier_hash)
   `
+  // Rows written before #2138 may hold bridge reply text (it names the recipient's number)
+  // or a client address. Reduce them to what is kept now. Idempotent: a conforming row
+  // matches neither predicate.
+  await pgClient`
+    UPDATE signal_audit_log SET error_message = 'unclassified'
+    WHERE error_message IS NOT NULL
+      AND error_message !~ '^(not_found|unclassified|unregistered|rate_limited|untrusted_identity|bridge_unreachable|http_[0-9]{3})$'
+  `
+  await pgClient`
+    UPDATE signal_audit_log SET metadata = split_part(metadata, ':', 1)
+    WHERE metadata LIKE '%:%'
+  `
 }
 
-const store = new IdentifierStore(db, apiKey)
+const store = new IdentifierStore(db, config.atRestSecret, config.atRestSecretPrevious)
 const audit = new AuditLogger(db)
 
-const authConfig: AuthConfig = { apiKey, apiKeyPrevious: apiKeyPrevious || undefined }
+const authConfig: AuthConfig = { apiKey, apiKeyPrevious: config.apiKeyPrevious }
 const bridgeCfg: BridgeConfig = { bridgeUrl, bridgeApiKey, registeredNumber }
 
 const app = new Hono()
 
-// Health check — verifies PostgreSQL connectivity; does not expose operational metrics
-app.get('/health', async (c) => {
-  try {
-    await db.select({ n: sql<number>`1` }).from(signalIdentifiers).limit(0)
-    return c.json({ ok: true })
-  } catch (err) {
-    return c.json(
-      { ok: false, error: err instanceof Error ? err.message : 'database connection failed' },
-      503
-    )
-  }
-})
+// Health check — verifies PostgreSQL connectivity; does not expose operational metrics or error text
+app.route('/', buildHealthRoute(() => db.select({ n: sql<number>`1` }).from(signalIdentifiers).limit(0)))
 
 // Notifier endpoints
 const notifierRoutes = buildRoutes(authConfig, tokenSecret, store, bridgeCfg, audit)
@@ -107,6 +95,8 @@ const SHUTDOWN_DRAIN_TIMEOUT_MS = 10_000
  * finish within a bound, then close the PostgreSQL pool. Without this, SIGTERM
  * from a deploy hard-kills requests mid-send.
  */
+let stopAuditSweep: (() => void) | undefined
+
 function registerShutdownHandlers(server: ReturnType<typeof Bun.serve>): void {
   let shuttingDown = false
   const shutdown = async (signal: string): Promise<void> => {
@@ -125,6 +115,7 @@ function registerShutdownHandlers(server: ReturnType<typeof Bun.serve>): void {
       await server.stop(true)
     }
 
+    stopAuditSweep?.()
     try {
       await pgClient.end({ timeout: 5 })
     } catch (err) {
@@ -140,7 +131,12 @@ function registerShutdownHandlers(server: ReturnType<typeof Bun.serve>): void {
 // Run migration first, then start server — prevents health check from querying
 // tables that don't exist yet (race condition if server started before migration).
 migrate()
-  .then(() => {
+  .then(async () => {
+    if (config.atRestSecretPrevious) {
+      const { rotated, unreadable } = await store.rotate()
+      console.log(`[signal-notifier] at-rest rotation: ${rotated} re-encrypted, ${unreadable} unreadable`)
+    }
+    stopAuditSweep = audit.startSweep()
     console.log(`[signal-notifier] tables ready, starting on port ${port}`)
     const server = Bun.serve({ port, fetch: app.fetch })
     console.log(`[signal-notifier] listening on port ${port}`)

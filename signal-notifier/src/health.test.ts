@@ -1,21 +1,15 @@
-import { describe, expect, test, beforeAll, afterAll, beforeEach } from 'vitest'
-import { Hono } from 'hono'
+import { describe, expect, test, beforeAll, afterAll } from 'vitest'
 import postgres from 'postgres'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import { IdentifierStore } from './store'
+import { buildHealthRoute } from './health'
 import { createTestDb } from './test-helpers'
 
 describe('health endpoint', () => {
   let ctx: Awaited<ReturnType<typeof createTestDb>>
-  let store: IdentifierStore
 
   beforeAll(async () => {
     ctx = await createTestDb('health')
-    store = new IdentifierStore(ctx.db, 'health-test-secret')
-  })
-
-  beforeEach(async () => {
-    await ctx.truncateAll()
   })
 
   afterAll(async () => {
@@ -23,49 +17,37 @@ describe('health endpoint', () => {
   })
 
   test('returns ok:true when PG is healthy (no operational metrics exposed)', async () => {
+    const store = new IdentifierStore(ctx.db, 'health-test-secret')
     await store.register('h1', '+15551234567', 'phone')
 
-    const app = new Hono()
-    app.get('/health', async (c) => {
-      try {
-        await store.count()
-        return c.json({ ok: true })
-      } catch (err) {
-        return c.json({ ok: false, error: err instanceof Error ? err.message : 'db error' }, 503)
-      }
-    })
-
+    const app = buildHealthRoute(() => store.count())
     const res = await app.fetch(new Request('http://localhost/health'))
     expect(res.status).toBe(200)
-    const data = await res.json()
-    expect(data.ok).toBe(true)
-    // registeredCount must not be exposed — it leaks operational metadata
-    expect(data.registeredCount).toBeUndefined()
+    expect(await res.json()).toEqual({ ok: true })
   })
 
-  test('returns 503 when PG is down', async () => {
+  test('returns 503 with no error text when PG is down', async () => {
     const badSql = postgres('postgres://llamenos:dev@localhost:59999/nonexist', {
       max: 1,
       connect_timeout: 1,
     })
-    const badDb = drizzle(badSql)
-    const badStore = new IdentifierStore(badDb as any, 'secret')
+    const badStore = new IdentifierStore(drizzle(badSql) as never, 'secret')
 
-    const app = new Hono()
-    app.get('/health', async (c) => {
-      try {
-        await badStore.count()
-        return c.json({ ok: true })
-      } catch (err) {
-        return c.json({ ok: false, error: err instanceof Error ? err.message : 'db error' }, 503)
-      }
-    })
-
+    const app = buildHealthRoute(() => badStore.count())
     const res = await app.fetch(new Request('http://localhost/health'))
     expect(res.status).toBe(503)
-    const data = await res.json()
-    expect(data.ok).toBe(false)
+    // The driver's message carries host, port and user; the unauthenticated caller gets none of it.
+    expect(await res.json()).toEqual({ ok: false })
 
     await badSql.end()
+  })
+
+  test('a probe error naming a secret is not echoed', async () => {
+    const app = buildHealthRoute(async () => {
+      throw new Error('password authentication failed for user "llamenos" at db.internal:5432')
+    })
+    const res = await app.fetch(new Request('http://localhost/health'))
+    expect(res.status).toBe(503)
+    expect(JSON.stringify(await res.json())).not.toContain('db.internal')
   })
 })
