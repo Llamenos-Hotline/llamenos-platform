@@ -34,6 +34,7 @@ import org.llamenos.hotline.service.AttributedHubEvent
 import org.llamenos.hotline.telephony.CallRef
 import org.llamenos.hotline.telephony.EndedCallHold
 import org.llamenos.hotline.telephony.SipRegistrar
+import org.llamenos.protocol.AvailabilityBody
 import org.llamenos.protocol.MyStatusResponse
 import javax.inject.Inject
 
@@ -341,7 +342,7 @@ class DashboardViewModel @Inject constructor(
                 apiService.requestNoContent(
                     "PATCH",
                     "/api/auth/me/availability",
-                    mapOf("onBreak" to newBreakState),
+                    AvailabilityBody(onBreak = newBreakState),
                 )
                 _uiState.update {
                     it.copy(isOnBreak = newBreakState, isTogglingBreak = false)
@@ -522,20 +523,35 @@ class DashboardViewModel @Inject constructor(
      * Pull-to-refresh on the dashboard.
      */
     fun refresh() {
+        // Refreshes overlap: a hub switch lands while the load before it is still on the wire.
+        // Only the latest one reports, so a slow answer to an earlier question (the identity was
+        // not yet registered when it was asked) never overwrites what the newer one found.
+        val mine = ++refreshSequence
         viewModelScope.launch {
             if (org.llamenos.hotline.BuildConfig.DEBUG) android.util.Log.d("DashboardViewModel", "refresh() started")
-            _uiState.update { it.copy(isRefreshing = true, errorRes = null, errorDetail = null) }
+            _uiState.update { it.copy(isRefreshing = true) }
             // Re-read /auth/me: the identity may have been registered, or given a hub,
             // since the dashboard first loaded — and the event key follows the active hub.
             fetchServerEventKey()
-            if (!checkHubReachable()) {
-                _uiState.update { it.copy(errorRes = R.string.dashboard_error_refresh, errorDetail = null) }
+            val reachable = checkHubReachable()
+            // The error of the previous load stays until this one has an answer: a card that
+            // disappears while the question is still being asked reads as "all clear".
+            if (mine == refreshSequence) {
+                _uiState.update {
+                    it.copy(
+                        errorRes = if (reachable) null else R.string.dashboard_error_refresh,
+                        errorDetail = null,
+                    )
+                }
             }
             fetchActiveCall()
             loadAnalyticsStats()
-            _uiState.update { it.copy(isRefreshing = false) }
+            if (mine == refreshSequence) _uiState.update { it.copy(isRefreshing = false) }
         }
     }
+
+    /** Counts [refresh] calls so that an overlapped, superseded one can tell it is not the latest. */
+    private var refreshSequence = 0
 
     /**
      * Dismiss the error message.

@@ -15,12 +15,13 @@ Feature: Dashboard
     And I should see the recent notes card
     And I should see the identity card
 
-  # @fixme: desktop dashboard has no identity card and v3 has no npub — #1313
+  # v3 has no npub (#1313): a device is identified by its Ed25519 signing public key, and the
+  # identity card shows it. @fixme stays because the desktop dashboard has no identity card.
   @smoke @fixme
-  Scenario: Dashboard shows npub in identity card
+  Scenario: Dashboard shows the device public key in the identity card
     Given I am authenticated and on the dashboard
-    Then the identity card should display my npub
-    And the npub should start with "npub1"
+    Then the identity card should display my device public key
+    And the displayed device public key should be 64 hexadecimal characters
 
   @smoke
   Scenario: Dashboard shows connection status

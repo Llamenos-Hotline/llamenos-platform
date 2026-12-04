@@ -262,6 +262,7 @@ val copyFeatureFiles by tasks.registering(Copy::class) {
     from("${rootProject.projectDir}/../../packages/test-specs/features/platform/mobile") { into("platform/mobile") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/admin/blast-campaign.feature") { into("admin") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/admin/custom-fields.feature") { into("admin") }
+    from("${rootProject.projectDir}/../../packages/test-specs/features/core/dashboard.feature") { into("core") }
     into("src/androidTest/assets/features")
 }
 

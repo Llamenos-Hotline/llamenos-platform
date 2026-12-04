@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.annotation.StringRes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollTo
@@ -31,6 +32,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.runBlocking
 import org.llamenos.hotline.LlamenosApp
+import org.llamenos.hotline.di.ActiveHubEntryPoint
 import org.llamenos.hotline.di.CryptoEntryPoint
 import org.llamenos.hotline.di.DeviceRegistrationEntryPoint
 import org.llamenos.hotline.helpers.SimulationClient
@@ -140,6 +142,42 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
         val result = SimulationClient.promoteToAdmin(pubkey)
         check(result.ok) { "test-promote-admin failed for ${pubkey.take(16)}…: ${result.error ?: result.detail}" }
         Log.d(TAG, "Promoted ${pubkey.take(16)}… to admin")
+    }
+
+    /**
+     * [promoteCurrentIdentityToAdmin], then have the dashboard on screen load again as that
+     * identity and wait until it has.
+     *
+     * The dashboard's first load starts the moment the PIN is confirmed, which is before the
+     * identity can be known to the server (its keys are made by that PIN), so it is refused as
+     * `unregistered_pubkey` and ends with the error card up. A person who registers and then
+     * pulls to refresh gets the same recovery; this does that through the app's own refresh
+     * signal ([org.llamenos.hotline.hub.ActiveHubState.triggerRefresh]) and returns once the
+     * answer is in, so what the scenario sees next is the registered identity's dashboard, not
+     * whichever of the two loads finished last.
+     */
+    protected fun promoteCurrentIdentityToAdminAndReloadDashboard() {
+        promoteCurrentIdentityToAdmin()
+        val hubState = EntryPointAccessors.fromApplication(LlamenosApp.instance, ActiveHubEntryPoint::class.java)
+            .activeHubState()
+        runBlocking { hubState.triggerRefresh() }
+        // The refresh is picked up on the main thread: let it start before asking whether it is done.
+        composeRule.waitForIdle()
+        awaitDashboardLoaded()
+    }
+
+    /**
+     * Wait until the dashboard on screen (if any) is not loading. The pull-to-refresh area
+     * carries a state description for as long as a load is under way.
+     */
+    protected fun awaitDashboardLoaded(timeoutMillis: Long = 15_000) {
+        val loading = hasTestTag("dashboard-pull-refresh") and
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription)
+        try {
+            composeRule.waitUntil(timeoutMillis) { composeRule.onAllNodes(loading).fetchSemanticsNodes().isEmpty() }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("The dashboard was still loading after ${timeoutMillis}ms. On screen: ${tagsOnScreen()}", e)
+        }
     }
 
     /**
@@ -436,6 +474,21 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
             throw e
         }
         throw AssertionError("$what was not refused with ${T::class.java.simpleName}")
+    }
+
+    /** The app's own string [id], in the language it is showing: what a screen reads when it shows that text. */
+    protected fun appString(@StringRes id: Int): String =
+        InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
+
+    /**
+     * The text node [tag] shows now, scrolled into view first. Fails naming [tag] if it is not
+     * there or carries no text.
+     */
+    protected fun displayedText(tag: String): String {
+        val node = scrollIntoView(tag).fetchSemanticsNode()
+        val texts = node.config.getOrNull(SemanticsProperties.Text)
+            ?: throw AssertionError("'$tag' shows no text. On screen: ${tagsOnScreen()}")
+        return texts.joinToString("") { it.text }
     }
 
     /** True if a node tagged [tag] is in the semantics tree right now (displayed or not). Never waits. */
