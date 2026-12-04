@@ -243,6 +243,17 @@ describe('applyFixes', () => {
       expect(r.remoteHead()).toBe(r.head)
     })
 
+    it('scans the staged blob, not the worktree bytes: a working-tree-encoding attribute cannot hide a token', async () => {
+      // On disk the file is UTF-16LE (the token's bytes interleave with NULs); `git add` re-encodes it to UTF-8.
+      const token = `ghp_${'Q1w2E3r4'.repeat(5)}`
+      const { out, r } = await attempt((wt) => {
+        put(wt, '.gitattributes', 'a.ts working-tree-encoding=UTF-16LE\n')
+        writeFileSync(join(wt, 'a.ts'), Buffer.from(`export const t = "${token}"\n`, 'utf16le'))
+      }, { laneScope: async () => ({ owned: ['.gitattributes'], notOwned: [] }) })
+      expect(out).toMatchObject({ status: 'blocked', reasons: [expect.stringMatching(/a\.ts: secret \(it contains a GitHub token\)/)] })
+      expect(r.remoteHead()).toBe(r.head)
+    })
+
     it('runs gitleaks over the staged files when a binary is there, and refuses on its finding', async () => {
       const bin = join(assertScratchPath(mkdtempSync(join(tmpdir(), 'volley-gitleaks-'))), 'gitleaks')
       roots.push(dirname(bin))

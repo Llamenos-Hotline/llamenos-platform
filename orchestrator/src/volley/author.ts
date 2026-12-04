@@ -31,7 +31,6 @@
  * `resolved` replies carry no ref from the model; the full 40-character
  * sha of the commit is filled in before they are posted (contract 25).
  */
-import { lstatSync, readFileSync, readlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { laneIdFromBranch } from '../ci.js'
 import { loadLanes } from '../config.js'
@@ -211,7 +210,7 @@ export async function applyFixes(deps: AuthorGitDeps, pr: number, worktree: stri
     }
     const paths = (await git(['diff', '--cached', '--name-only', '--no-renames', '-z'])).split('\0').filter((p) => p !== '')
     if (paths.length === 0) return undefined
-    await gateStaged(deps, pr, worktree, git, paths)
+    await gateStaged(deps, pr, git, paths)
     await git(['-c', `user.name=${committer.name}`, '-c', `user.email=${committer.email}`, 'commit', '--no-verify', '-q', '-m', commitMessage(result.commitMessage, opts.skipCi)])
     return (await git(['rev-parse', 'HEAD'])).trim()
   }, (sha) => Object.fromEntries(resolved.map((t) => [t, sha])))
@@ -221,17 +220,16 @@ export async function applyFixes(deps: AuthorGitDeps, pr: number, worktree: stri
  * The write gate over the staged change (I5): throws `PushScopeError` with
  * every reason when any path or added line is refused.
  */
-async function gateStaged(deps: AuthorGitDeps, pr: number, worktree: string, git: (args: readonly string[]) => Promise<string>, paths: readonly string[]): Promise<void> {
+async function gateStaged(deps: AuthorGitDeps, pr: number, git: (args: readonly string[]) => Promise<string>, paths: readonly string[]): Promise<void> {
   const snap = deps.store.getSnapshot(pr)
   if (snap === undefined) throw new PushScopeError([`PR #${pr} is not open`])
   const present = new Set((await git(['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=d', '-z'])).split('\0').filter((p) => p !== ''))
   const contents = new Map<string, Uint8Array>()
-  // Every staged blob's full content is scanned, never the diff text. `add -A` staged the worktree as it
-  // is, so its bytes are the staged blobs (a symlink's blob is its target); read as raw bytes, not decoded.
-  for (const p of present) {
-    const at = join(worktree, p)
-    contents.set(p, lstatSync(at).isSymbolicLink() ? Buffer.from(readlinkSync(at)) : readFileSync(at))
-  }
+  // Every staged blob's full content is scanned, never the diff text, and read from the INDEX, not the
+  // worktree: a repo `.gitattributes` (working-tree-encoding, eol) makes `git add` rewrite the bytes, so
+  // the worktree file is not what gets pushed. A symlink's blob is its target. The secret patterns are
+  // ASCII, which survive the helper's UTF-8 decoding of a binary blob.
+  for (const p of present) contents.set(p, Buffer.from(await git(['cat-file', 'blob', `:${p}`])))
   const scope = await (deps.laneScope ?? defaultLaneScope)(snap.headRef)
   const reasons = pushRefusals({ paths, contentOf: (p) => contents.get(p) }, snap.files.map((f) => f.path), scope)
   const leaks = await gitleaksFinding([...contents.values()], deps.gitleaks ?? { bin: localGitleaks(), config: join(fleetRuntimeRoot(), '.gitleaks.toml') })
