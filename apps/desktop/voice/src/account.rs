@@ -333,19 +333,16 @@ mod tests {
     }
 
     /// A credential-shaped value that exists only for this run: 128 bits from
-    /// the standard library's per-process random hasher keys, hex-encoded. The
-    /// tests that prove a credential is absent (from the core's memory, from
-    /// disk) must not plant a fixed one in the source, where a scanner — or a
-    /// reader — cannot tell it from a real secret.
-    fn fresh_secret(role: &str) -> String {
-        use std::hash::{BuildHasher, Hasher};
-        let word = |salt: u64| {
-            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-            h.write_u64(salt);
-            h.write(role.as_bytes());
-            h.finish()
-        };
-        format!("{role}-{:016x}{:016x}", word(1), word(2))
+    /// the operating system's CSPRNG, hex-encoded. The tests that prove a
+    /// credential is absent (from the core's memory, from disk) must not plant
+    /// a fixed one in the source, where a scanner — or a reader — cannot tell
+    /// it from a real secret. No literal reaches the returned value: a test
+    /// that needs to tell two secrets apart names them in its own variables
+    /// and assertion messages, never inside the credential.
+    fn fresh_secret() -> String {
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).expect("the OS CSPRNG is available");
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
     const ANCHOR: &str = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
@@ -361,8 +358,8 @@ mod tests {
         .unwrap();
         let snapshot = core
             .account_snapshot_for_test(params(
-                &fresh_secret("sip"),
-                Some(&fresh_secret("turn")),
+                &fresh_secret(),
+                Some(&fresh_secret()),
                 Some(ANCHOR),
                 3600,
             ))
@@ -395,7 +392,7 @@ mod tests {
         assert_eq!(snapshot.accounts, 1);
         // A second Register replaces the account, never adds one (spec §5.3).
         let again = core
-            .account_snapshot_for_test(params(&fresh_secret("sip"), None, None, 600))
+            .account_snapshot_for_test(params(&fresh_secret(), None, None, 600))
             .unwrap();
         assert_eq!(again.accounts, 1, "one registration per device");
         assert!(!again.turn_enabled);
@@ -415,13 +412,8 @@ mod tests {
             Arc::new(|_| {}),
         ))
         .unwrap();
-        core.account_snapshot_for_test(params(
-            &fresh_secret("sip"),
-            Some(&fresh_secret("turn")),
-            None,
-            600,
-        ))
-        .unwrap();
+        core.account_snapshot_for_test(params(&fresh_secret(), Some(&fresh_secret()), None, 600))
+            .unwrap();
         let registered = core.credential_footprint_for_test();
         assert_eq!(registered.accounts, 1);
         assert!(
@@ -445,8 +437,8 @@ mod tests {
         // Finding 1 on PR #1798: the credential must not be on disk at ANY
         // point — so the assertion runs while the account is configured and
         // BEFORE shutdown, the state a crash / SIGKILL / force-quit freezes.
-        let sip_sentinel = fresh_secret("sip");
-        let turn_sentinel = fresh_secret("turn");
+        let sip_sentinel = fresh_secret();
+        let turn_sentinel = fresh_secret();
         let dir = tempfile::tempdir().unwrap();
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = {

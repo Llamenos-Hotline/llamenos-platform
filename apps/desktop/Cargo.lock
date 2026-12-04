@@ -3116,6 +3116,7 @@ dependencies = [
 name = "llamenos-voice"
 version = "0.0.0"
 dependencies = [
+ "getrandom 0.4.3",
  "llamenos-voice-sys",
  "serde",
  "serde_json",
