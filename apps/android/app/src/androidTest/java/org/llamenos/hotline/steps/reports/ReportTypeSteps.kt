@@ -76,7 +76,7 @@ class ReportTypeSteps : BaseSteps() {
     @When("I tap the create report button")
     fun iTapTheCreateReportButton() {
         waitForNode("report-create-fab")
-        onNodeWithTag("report-create-fab").performClick()
+        clickTag("report-create-fab")
         composeRule.waitForIdle()
     }
 

@@ -36,7 +36,7 @@ class CaseStatusSteps : BaseSteps() {
             composeRule.onAllNodesWithTag("case-status-pill").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag("case-status-pill").assertIsDisplayed()
-        onNodeWithTag("case-status-pill").performClick()
+        clickTag("case-status-pill")
         composeRule.waitForIdle()
     }
 

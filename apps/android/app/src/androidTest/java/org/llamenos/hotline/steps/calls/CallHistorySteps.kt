@@ -66,7 +66,7 @@ class CallHistorySteps : BaseSteps() {
             "Unanswered" -> "call-filter-unanswered"
             else -> return
         }
-        onNodeWithTag(tag).performClick()
+        clickTag(tag)
         composeRule.waitForIdle()
     }
 

@@ -180,7 +180,7 @@ class M1CapabilityProbe {
         waitForTag("invite", "create-identity", 20_000)
         compose.onNodeWithTag("hub-url-input").performTextReplacement(hubUrl)
         compose.onNodeWithTag("invite-code-input").performTextReplacement(java.util.UUID.randomUUID().toString())
-        compose.onNodeWithTag("create-identity").performClick()
+        compose.onNodeWithTag("create-identity").performScrollTo().performClick()
         waitForTag("invite", "invite-error", 15_000)
         val error = textOf("invite-error")
         probe("invite", "unknown invite: error=$error tags=${visibleTags()}")
@@ -735,7 +735,7 @@ class M1CapabilityProbe {
             compose.onNodeWithTag("hub-url-input").performTextReplacement(hubUrl)
             compose.onNodeWithTag("invite-code-input").performTextReplacement(code)
         }
-        compose.onNodeWithTag("create-identity").performClick()
+        compose.onNodeWithTag("create-identity").performScrollTo().performClick()
         waitForAnyTag(flow, 15_000, "pin-pad", "invite-error")
         check(!has("invite-error")) { fail(flow, "a fresh invite was refused: ${textOf("invite-error")}") }
         enterPin(PIN)
@@ -772,7 +772,7 @@ class M1CapabilityProbe {
     }
 
     private fun enterPin(pin: String) {
-        for (d in pin) compose.onNodeWithTag("pin-$d").performClick()
+        for (d in pin) compose.onNodeWithTag("pin-$d").performScrollTo().performClick()
         compose.waitForIdle()
     }
 

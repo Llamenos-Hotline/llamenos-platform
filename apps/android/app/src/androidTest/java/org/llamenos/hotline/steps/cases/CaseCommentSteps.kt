@@ -34,7 +34,7 @@ class CaseCommentSteps : BaseSteps() {
             composeRule.onAllNodesWithTag("case-comment-input").fetchSemanticsNodes().isNotEmpty()
         }
         // Tap the comment button (it's an OutlinedButton that opens the sheet)
-        onNodeWithTag("case-comment-input").performClick()
+        clickTag("case-comment-input")
         composeRule.waitForIdle()
         // Wait for the AddCommentSheet to appear
         composeRule.waitUntil(5_000) {
@@ -48,14 +48,14 @@ class CaseCommentSteps : BaseSteps() {
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodesWithTag("comment-input").fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("comment-input").performTextInput(text)
+        typeIntoTag("comment-input", text)
         composeRule.waitForIdle()
     }
 
     @And("I submit the comment")
     fun iSubmitTheComment() {
         onNodeWithTag("comment-submit").assertIsDisplayed()
-        onNodeWithTag("comment-submit").performClick()
+        clickTag("comment-submit")
         composeRule.waitForIdle()
         // Wait for the sheet to dismiss (the ViewModel sets showCommentSheet = false)
         composeRule.waitUntil(10_000) {

@@ -96,7 +96,7 @@ class TriageSteps : BaseSteps() {
             composeRule.onAllNodesWithTag("triage-convert-button").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag("triage-convert-button").performScrollTo()
-        onNodeWithTag("triage-convert-button").performClick()
+        clickTag("triage-convert-button")
         composeRule.waitForIdle()
     }
 

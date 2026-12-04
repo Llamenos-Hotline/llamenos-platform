@@ -188,7 +188,7 @@ class NavigationSteps : BaseSteps() {
                 InviteLinkHarness.resetToFreshInstall(activityScenarioHolder)
                 InviteLinkHarness.open(InviteLinkHarness.deepLink(code))
                 waitForNode("invite-code-input", timeoutMillis = 15_000)
-                onNodeWithTag("create-identity").performClick()
+                clickTag("create-identity")
                 composeRule.waitForIdle()
             }
             cleanPath.startsWith("settings") -> {

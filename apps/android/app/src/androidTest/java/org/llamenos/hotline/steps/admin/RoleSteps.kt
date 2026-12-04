@@ -351,7 +351,7 @@ class RoleSteps : BaseSteps() {
     fun iOpenTheAddVolunteerForm() {
         navigateToAdminTab("volunteers")
         composeRule.waitForIdle()
-        onNodeWithTag("add-volunteer-fab").performClick()
+        clickTag("add-volunteer-fab")
         composeRule.waitForIdle()
     }
 
@@ -364,7 +364,7 @@ class RoleSteps : BaseSteps() {
     fun iOpenTheInviteForm() {
         navigateToAdminTab("invites")
         composeRule.waitForIdle()
-        onNodeWithTag("create-invite-fab").performClick()
+        clickTag("create-invite-fab")
         composeRule.waitForIdle()
     }
 

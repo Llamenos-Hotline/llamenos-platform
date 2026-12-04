@@ -105,10 +105,10 @@ class HubSelfServiceSteps : BaseSteps() {
         val hasStartSetup = composeRule.onAllNodesWithTag("start-setup-button")
             .fetchSemanticsNodes().isNotEmpty()
         if (hasStartSetup) {
-            onNodeWithTag("start-setup-button").performClick()
+            clickTag("start-setup-button")
         } else {
             // Provider already connected — tap manage
-            onNodeWithTag("manage-provider-button").performClick()
+            clickTag("manage-provider-button")
         }
         composeRule.waitForIdle()
     }
@@ -136,7 +136,7 @@ class HubSelfServiceSteps : BaseSteps() {
             composeRule.onAllNodes(hasTestTagPrefix("template-card-")).onFirst().performClick()
         } else {
             // No templates loaded — start from scratch
-            onNodeWithTag("template-from-scratch").performClick()
+            clickTag("template-from-scratch")
         }
         composeRule.waitForIdle()
     }
@@ -146,7 +146,7 @@ class HubSelfServiceSteps : BaseSteps() {
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("template-from-scratch").fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("template-from-scratch").performClick()
+        clickTag("template-from-scratch")
         composeRule.waitForIdle()
     }
 
@@ -184,7 +184,7 @@ class HubSelfServiceSteps : BaseSteps() {
         // On CI emulator the channel checklist can push this button below the
         // bottom-sheet viewport. Scroll it into view so the click registers.
         onNodeWithTag("onboarding-next-provider").performScrollTo()
-        onNodeWithTag("onboarding-next-provider").performClick()
+        clickTag("onboarding-next-provider")
         composeRule.waitForIdle()
 
         // Wait for provider step to render
@@ -200,7 +200,7 @@ class HubSelfServiceSteps : BaseSteps() {
             composeRule.onAllNodesWithTag("onboarding-next-phone").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag("onboarding-next-phone").performScrollTo()
-        onNodeWithTag("onboarding-next-phone").performClick()
+        clickTag("onboarding-next-phone")
         composeRule.waitForIdle()
 
         // Wait for the phone number step to render
@@ -216,7 +216,7 @@ class HubSelfServiceSteps : BaseSteps() {
             composeRule.onAllNodesWithTag("onboarding-next-summary").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag("onboarding-next-summary").performScrollTo()
-        onNodeWithTag("onboarding-next-summary").performClick()
+        clickTag("onboarding-next-summary")
         composeRule.waitForIdle()
 
         // Now click the "Complete" button on the summary step
@@ -224,7 +224,7 @@ class HubSelfServiceSteps : BaseSteps() {
             composeRule.onAllNodesWithTag("onboarding-complete").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag("onboarding-complete").performScrollTo()
-        onNodeWithTag("onboarding-complete").performClick()
+        clickTag("onboarding-complete")
         composeRule.waitForIdle()
     }
 
@@ -300,7 +300,7 @@ class HubSelfServiceSteps : BaseSteps() {
         }
         onNodeWithTag(tag).performScrollTo()
         val enable = toggleStateOf(tag) != ToggleableState.On
-        onNodeWithTag(tag).performClick()
+        clickTag(tag)
         composeRule.waitForIdle()
         onNodeWithTag(tag).assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, enable.asToggleableState()))
         toggledChannel = channelName
@@ -360,7 +360,7 @@ class HubSelfServiceSteps : BaseSteps() {
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("hub-communications-refresh").fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("hub-communications-refresh").performClick()
+        clickTag("hub-communications-refresh")
         composeRule.waitForIdle()
     }
 

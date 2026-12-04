@@ -45,15 +45,7 @@ class LoginSteps : BaseSteps() {
             "Request Camera Permission" -> "camera-permission-prompt"
             else -> buttonText.lowercase().replace(" ", "-")
         }
-        try {
-            val scrollableTags = setOf("settings-lock-button", "settings-logout-button")
-            if (tag in scrollableTags) {
-                onNodeWithTag(tag).performScrollTo()
-            }
-            onNodeWithTag(tag).assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed(tag, "app-title", "dashboard-title")
-        }
+        assertTagDisplayed(tag)
     }
 
     @When("I enter {string} in the hub URL field")

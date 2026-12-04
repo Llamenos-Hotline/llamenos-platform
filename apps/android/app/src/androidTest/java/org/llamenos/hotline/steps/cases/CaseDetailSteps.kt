@@ -52,7 +52,7 @@ class CaseDetailSteps : BaseSteps() {
 
     @When("I tap the Timeline tab")
     fun iTapTheTimelineTab() {
-        onNodeWithTag("case-tab-timeline").performClick()
+        clickTag("case-tab-timeline")
         composeRule.waitForIdle()
         // Wait for timeline content to load
         composeRule.waitUntil(10_000) {
@@ -64,7 +64,7 @@ class CaseDetailSteps : BaseSteps() {
 
     @When("I tap the Contacts tab")
     fun iTapTheContactsTab() {
-        onNodeWithTag("case-tab-contacts").performClick()
+        clickTag("case-tab-contacts")
         composeRule.waitForIdle()
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("case-contacts-tab").fetchSemanticsNodes().isNotEmpty() ||
@@ -74,7 +74,7 @@ class CaseDetailSteps : BaseSteps() {
 
     @When("I tap the Evidence tab")
     fun iTapTheEvidenceTab() {
-        onNodeWithTag("case-tab-evidence").performClick()
+        clickTag("case-tab-evidence")
         composeRule.waitForIdle()
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("case-evidence-tab").fetchSemanticsNodes().isNotEmpty() ||
@@ -87,7 +87,7 @@ class CaseDetailSteps : BaseSteps() {
         // The assign button is on the Details tab — ensure we're there
         clickTag("case-tab-details")
         onNodeWithTag("case-assign-btn-header").performScrollTo()
-        onNodeWithTag("case-assign-btn-header").performClick()
+        clickTag("case-assign-btn-header")
         composeRule.waitForIdle()
         // Wait for the assignment API call to complete
         composeRule.waitUntil(10_000) {

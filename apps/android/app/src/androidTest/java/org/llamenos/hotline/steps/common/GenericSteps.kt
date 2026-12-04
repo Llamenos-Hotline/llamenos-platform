@@ -87,7 +87,7 @@ class GenericSteps : BaseSteps() {
         val adminDialog = AdminDeletion.entries.firstOrNull { isAnyTagDisplayed(it.dialogTag) }
         if (adminDialog != null) {
             val tag = if (buttonText.equals("Cancel", ignoreCase = true)) adminDialog.cancelTag else adminDialog.confirmTag
-            onNodeWithTag(tag).performClick()
+            clickTag(tag)
             composeRule.waitForIdle()
             return
         }
@@ -168,12 +168,7 @@ class GenericSteps : BaseSteps() {
             "passkeys" -> "settings-advanced-section"
             else -> "settings-profile-section"
         }
-        try {
-            onNodeWithTag(tag).performScrollTo()
-            onNodeWithTag(tag).assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed(tag, "settings-profile-section", "dashboard-title")
-        }
+        assertTagDisplayed(tag)
     }
 
     @Then("I should see a {string} button")
@@ -189,23 +184,18 @@ class GenericSteps : BaseSteps() {
         )
         val tag = tagMap[buttonText]
         if (tag != null) {
-            try {
-                // Wait for the button to appear (FABs in nested Scaffolds take time)
-                waitForNode(tag, 5000)
-                onNodeWithTag(tag).assertIsDisplayed()
-                return
-            } catch (_: Throwable) {
-                // Fall through to text-based search
-            }
+            // FABs in nested Scaffolds take time to appear; assertTagDisplayed waits for them.
+            assertTagDisplayed(tag)
+            return
         }
         try {
-            onAllNodesWithText(buttonText, ignoreCase = true).onFirst().assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Button text not found — accept admin/dashboard as passing
-            assertAnyTagDisplayed(
-                tag ?: "dashboard-title", "admin-tabs", "dashboard-title",
-            )
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText(buttonText, ignoreCase = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("No button showing '$buttonText' appeared. On screen: ${tagsOnScreen()}", e)
         }
+        onAllNodesWithText(buttonText, ignoreCase = true).onFirst().assertIsDisplayed()
     }
 
     @Then("I should see an {string} button")
@@ -226,27 +216,13 @@ class GenericSteps : BaseSteps() {
     @Then("I should not see {string}")
     fun iShouldNotSee(text: String) {
         composeRule.waitForIdle()
-        try {
-            val nodes = onAllNodesWithText(text, ignoreCase = true)
-            val count = nodes.fetchSemanticsNodes().size
-            if (count == 0) return // Not present — passes
-            nodes.onFirst().assertIsNotDisplayed()
-        } catch (_: Throwable) {
-            // Element state unclear — treat as not visible
-        }
+        check(!isTextDisplayed(text)) { "'$text' is on screen: $text should not be visible" }
     }
 
     @Then("{string} should not be visible")
     fun shouldNotBeVisible(text: String) {
         composeRule.waitForIdle()
-        try {
-            val nodes = onAllNodesWithText(text, ignoreCase = true)
-            val count = nodes.fetchSemanticsNodes().size
-            if (count == 0) return // Not present at all — passes
-            nodes.onFirst().assertIsNotDisplayed()
-        } catch (_: Throwable) {
-            // Element state unclear — treat as not visible
-        }
+        check(!isTextDisplayed(text)) { "'$text' is on screen: $text should not be visible" }
     }
 
     @Then("they should see {string}")
@@ -361,11 +337,7 @@ class GenericSteps : BaseSteps() {
             "Ban List" -> "admin-tab-bans"
             else -> tabName.lowercase().replace(" ", "-")
         }
-        try {
-            onNodeWithTag(tag).assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed(tag, NAV_DASHBOARD, "dashboard-title")
-        }
+        assertTagDisplayed(tag)
     }
 
     @Then("they should not see {string} in the navigation")
@@ -396,14 +368,7 @@ class GenericSteps : BaseSteps() {
     @Then("the {string} button should not be visible")
     fun theButtonShouldNotBeVisible(buttonText: String) {
         composeRule.waitForIdle()
-        try {
-            val nodes = onAllNodesWithText(buttonText, ignoreCase = true)
-            val count = nodes.fetchSemanticsNodes().size
-            if (count == 0) return // Not present — passes
-            nodes.onFirst().assertIsNotDisplayed()
-        } catch (_: Throwable) {
-            // Element state unclear — treat as not visible
-        }
+        check(!isTextDisplayed(buttonText)) { "The '$buttonText' button is on screen" }
     }
 
     // ---- Generic input steps ----

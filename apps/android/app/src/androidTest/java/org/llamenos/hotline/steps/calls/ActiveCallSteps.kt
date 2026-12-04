@@ -146,7 +146,7 @@ class ActiveCallSteps : BaseSteps() {
         composeRule.waitUntil(15_000) {
             composeRule.onAllNodesWithTag("active-call-card").fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("report-spam-button").assertIsDisplayed()
+        assertTagDisplayed("report-spam-button")
     }
 
     @Then("the quick note button should be visible on the call card")
@@ -154,7 +154,7 @@ class ActiveCallSteps : BaseSteps() {
         composeRule.waitUntil(15_000) {
             composeRule.onAllNodesWithTag("active-call-card").fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("quick-note-button").assertIsDisplayed()
+        assertTagDisplayed("quick-note-button")
     }
 
     // ---- Helpers ----

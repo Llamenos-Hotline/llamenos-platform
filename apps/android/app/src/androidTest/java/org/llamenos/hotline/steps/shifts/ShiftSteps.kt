@@ -82,23 +82,12 @@ class ShiftSteps : BaseSteps() {
 
     @Then("I should see shifts or the {string} message")
     fun iShouldSeeShiftsOrTheMessage(emptyMessage: String) {
-        // Wait for the admin shifts content to appear (API may be slow)
-        try {
-            composeRule.waitUntil(10_000) {
-                composeRule.onAllNodesWithTag("admin-shifts-list").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("admin-shifts-empty").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("admin-shifts-loading").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("shifts-list").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("shifts-empty").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("create-shift-fab").fetchSemanticsNodes().isNotEmpty()
-            }
-        } catch (_: androidx.compose.ui.test.ComposeTimeoutException) {
-            // Accept admin tabs being visible as passing
-        }
+        // assertAnyTagDisplayed waits for the admin shifts content to appear (API may be slow)
         assertAnyTagDisplayed(
             "admin-shifts-list", "admin-shifts-empty", "admin-shifts-loading",
             "shifts-list", "shifts-empty", "shifts-loading",
             "create-shift-fab", "admin-tabs",
+            timeoutMillis = 10_000,
         )
     }
 
@@ -148,7 +137,7 @@ class ShiftSteps : BaseSteps() {
                 onAllNodes(hasTestTagPrefix("delete-shift-")).onFirst().performClick()
                 composeRule.waitForIdle()
                 // Deleting a shift asks first (#2540); this step is the admin who answers yes.
-                onNodeWithTag(AdminDeletion.SHIFT.confirmTag).performClick()
+                clickTag(AdminDeletion.SHIFT.confirmTag)
                 composeRule.waitForIdle()
             }
             else -> {

@@ -25,13 +25,13 @@ class DashboardErrorSteps : BaseSteps() {
     fun aDashboardErrorIsDisplayed() {
         // Trigger a refresh that will fail without a reachable API
         // The error card visibility is what we test
-        onNodeWithTag("dashboard-clock-button").performClick()
+        clickTag("dashboard-clock-button")
         composeRule.waitForIdle()
     }
 
     @When("I dismiss the dashboard error")
     fun iDismissTheDashboardError() {
-        onNodeWithTag("dashboard-error-dismiss").performClick()
+        clickTag("dashboard-error-dismiss")
         composeRule.waitForIdle()
     }
 }

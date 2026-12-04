@@ -3,7 +3,6 @@ package org.llamenos.hotline.ui.admin
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +47,7 @@ import org.llamenos.hotline.R
 import org.llamenos.hotline.model.BanEntry
 import org.llamenos.hotline.model.createdAt
 import org.llamenos.hotline.model.id
+import org.llamenos.hotline.ui.components.fabListContentPadding
 
 /**
  * Ban list management tab in the admin panel.
@@ -176,7 +176,7 @@ fun BanListTab(
 
                 else -> {
                     LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        contentPadding = fabListContentPadding(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxSize()

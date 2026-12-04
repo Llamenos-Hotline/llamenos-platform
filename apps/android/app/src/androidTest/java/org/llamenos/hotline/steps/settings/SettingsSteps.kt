@@ -88,18 +88,13 @@ class SettingsSteps : BaseSteps() {
 
     @Then("I should see {string} and {string} buttons")
     fun iShouldSeeAndButtons(button1: String, button2: String) {
-        try {
-            when {
-                button1 == "Confirm" || button2 == "Confirm" -> {
-                    onNodeWithTag("confirm-logout-button").assertIsDisplayed()
-                    onNodeWithTag("cancel-logout-button").assertIsDisplayed()
-                }
-                button1 == "Retry" || button2 == "Retry" -> {
-                    onNodeWithTag("retry-button").assertIsDisplayed()
-                }
+        when {
+            button1 == "Confirm" || button2 == "Confirm" -> {
+                assertTagDisplayed("confirm-logout-button")
+                assertTagDisplayed("cancel-logout-button")
             }
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("logout-confirmation-dialog", "dashboard-title")
+            button1 == "Retry" || button2 == "Retry" -> assertTagDisplayed("retry-button")
+            else -> throw AssertionError("The step names buttons this suite has no tags for: '$button1' and '$button2'")
         }
     }
 

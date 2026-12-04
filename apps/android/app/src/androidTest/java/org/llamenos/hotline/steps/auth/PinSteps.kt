@@ -39,11 +39,9 @@ class PinSteps : BaseSteps() {
         waitForNode("create-identity", 10_000)
         val hubUrlNodes = composeRule.onAllNodesWithTag("hub-url-input").fetchSemanticsNodes()
         if (hubUrlNodes.isNotEmpty()) {
-            onNodeWithTag("hub-url-input").performTextInput(TEST_HUB_URL)
-            composeRule.waitForIdle()
+            typeIntoTag("hub-url-input", TEST_HUB_URL)
         }
-        onNodeWithTag("create-identity").performClick()
-        composeRule.waitForIdle()
+        clickTag("create-identity")
     }
 
     @Given("I have confirmed my device key backup")
@@ -157,9 +155,8 @@ class PinSteps : BaseSteps() {
 
     @When("I press {string}, {string}")
     fun iPress(digit1: String, digit2: String) {
-        onNodeWithTag("pin-$digit1").performClick()
-        onNodeWithTag("pin-$digit2").performClick()
-        composeRule.waitForIdle()
+        clickTag("pin-$digit1")
+        clickTag("pin-$digit2")
     }
 
     @When("I press backspace")
@@ -169,10 +166,9 @@ class PinSteps : BaseSteps() {
 
     @When("I press {string}, {string}, {string}")
     fun iPress3(digit1: String, digit2: String, digit3: String) {
-        onNodeWithTag("pin-$digit1").performClick()
-        onNodeWithTag("pin-$digit2").performClick()
-        onNodeWithTag("pin-$digit3").performClick()
-        composeRule.waitForIdle()
+        clickTag("pin-$digit1")
+        clickTag("pin-$digit2")
+        clickTag("pin-$digit3")
     }
 
     @Then("{int} digits should be entered")
@@ -223,7 +219,7 @@ class PinSteps : BaseSteps() {
     fun iConfirmTheReset() {
         // Reset Identity asks first (#2123): the link only opens the dialog, and the keys
         // go when its destructive button is pressed.
-        onNodeWithTag("confirm-reset-identity-button").performClick()
+        clickTag("confirm-reset-identity-button")
         composeRule.waitForIdle()
     }
 

@@ -67,7 +67,7 @@ class AnalyticsScreenSteps : BaseSteps() {
     @When("I tap the 7-day date range chip")
     fun iTapThe7DayDateRangeChip() {
         onNodeWithTag("chip-7days").assertIsDisplayed()
-        onNodeWithTag("chip-7days").performClick()
+        clickTag("chip-7days")
         composeRule.waitForIdle()
     }
 
@@ -79,7 +79,7 @@ class AnalyticsScreenSteps : BaseSteps() {
     @When("I tap the 30-day date range chip")
     fun iTapThe30DayDateRangeChip() {
         onNodeWithTag("chip-30days").assertIsDisplayed()
-        onNodeWithTag("chip-30days").performClick()
+        clickTag("chip-30days")
         composeRule.waitForIdle()
     }
 }

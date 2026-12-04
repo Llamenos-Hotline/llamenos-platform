@@ -65,7 +65,7 @@ class ReportListSteps : BaseSteps() {
             "Closed" -> "report-filter-closed"
             else -> return
         }
-        onNodeWithTag(tag).performClick()
+        clickTag(tag)
         composeRule.waitForIdle()
     }
 

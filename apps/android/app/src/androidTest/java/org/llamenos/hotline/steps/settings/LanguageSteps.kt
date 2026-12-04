@@ -21,7 +21,7 @@ class LanguageSteps : BaseSteps() {
 
     @When("I expand the language section")
     fun iExpandTheLanguageSection() {
-        onNodeWithTag("settings-language-section-header").performScrollTo().performClick()
+        clickTag("settings-language-section-header")
         composeRule.waitForIdle()
     }
 
@@ -30,20 +30,20 @@ class LanguageSteps : BaseSteps() {
         // Profile section is expanded by default — only toggle if content is hidden
         val contentNodes = composeRule.onAllNodesWithTag("settings-display-name-input").fetchSemanticsNodes()
         if (contentNodes.isEmpty()) {
-            onNodeWithTag("settings-profile-section-header").performScrollTo().performClick()
+            clickTag("settings-profile-section-header")
             composeRule.waitForIdle()
         }
     }
 
     @When("I tap a language chip")
     fun iTapALanguageChip() {
-        onNodeWithTag("lang-es").performScrollTo().performClick()
+        clickTag("lang-es")
         composeRule.waitForIdle()
     }
 
     @When("I tap a spoken language chip")
     fun iTapASpokenLanguageChip() {
-        onNodeWithTag("spoken-lang-es").performScrollTo().performClick()
+        clickTag("spoken-lang-es")
         composeRule.waitForIdle()
     }
 

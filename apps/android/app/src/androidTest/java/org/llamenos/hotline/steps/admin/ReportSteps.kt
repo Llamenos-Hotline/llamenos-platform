@@ -104,11 +104,11 @@ class ReportSteps : BaseSteps() {
                 navigateViaDashboardCard("reports-card")
                 waitForNode("reports-title")
             }
-            onNodeWithTag("report-create-fab").performClick()
+            clickTag("report-create-fab")
             composeRule.waitForIdle()
-            onNodeWithTag("report-title-input").performTextInput("E2E Report ${System.currentTimeMillis()}")
-            onNodeWithTag("report-body-input").performTextInput("Test report body")
-            onNodeWithTag("report-submit-button").performClick()
+            typeIntoTag("report-title-input", "E2E Report ${System.currentTimeMillis()}")
+            typeIntoTag("report-body-input", "Test report body")
+            clickTag("report-submit-button")
             composeRule.waitForIdle()
             // Wait for return to reports list
             composeRule.waitUntil(5000) {

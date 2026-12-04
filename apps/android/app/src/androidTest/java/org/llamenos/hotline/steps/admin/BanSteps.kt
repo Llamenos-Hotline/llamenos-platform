@@ -38,7 +38,7 @@ class BanSteps : BaseSteps() {
     fun iFillInThePhoneNumber() {
         testPhoneNumber = "+15559${System.currentTimeMillis().toString().takeLast(6)}"
         onNodeWithTag("ban-identifier-input").performTextClearance()
-        onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber)
+        typeIntoTag("ban-identifier-input", testPhoneNumber)
         composeRule.waitForIdle()
     }
 
@@ -46,7 +46,7 @@ class BanSteps : BaseSteps() {
     fun iFillInThePhoneNumberWith(phone: String) {
         testPhoneNumber = phone
         onNodeWithTag("ban-identifier-input").performTextClearance()
-        onNodeWithTag("ban-identifier-input").performTextInput(phone)
+        typeIntoTag("ban-identifier-input", phone)
         composeRule.waitForIdle()
     }
 
@@ -58,12 +58,12 @@ class BanSteps : BaseSteps() {
 
     @When("I add a ban with reason {string}")
     fun iAddABanWithReason(reason: String) {
-        onNodeWithTag("add-ban-fab").performClick()
+        clickTag("add-ban-fab")
         composeRule.waitForIdle()
         testPhoneNumber = "+15558${System.currentTimeMillis().toString().takeLast(6)}"
-        onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber)
-        onNodeWithTag("ban-reason-input").performTextInput(reason)
-        onNodeWithTag("confirm-ban-button").performClick()
+        typeIntoTag("ban-identifier-input", testPhoneNumber)
+        typeIntoTag("ban-reason-input", reason)
+        clickTag("confirm-ban-button")
         composeRule.waitForIdle()
     }
 
@@ -78,12 +78,12 @@ class BanSteps : BaseSteps() {
 
     @Given("a ban exists")
     fun aBanExists() {
-        onNodeWithTag("add-ban-fab").performClick()
+        clickTag("add-ban-fab")
         composeRule.waitForIdle()
         testPhoneNumber = "+15557${System.currentTimeMillis().toString().takeLast(6)}"
-        onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber)
-        onNodeWithTag("ban-reason-input").performTextInput("Test ban")
-        onNodeWithTag("confirm-ban-button").performClick()
+        typeIntoTag("ban-identifier-input", testPhoneNumber)
+        typeIntoTag("ban-reason-input", "Test ban")
+        clickTag("confirm-ban-button")
         composeRule.waitForIdle()
     }
 
@@ -128,21 +128,21 @@ class BanSteps : BaseSteps() {
     @When("I add two bans with different phone numbers")
     fun iAddTwoBansWithDifferentPhoneNumbers() {
         // First ban
-        onNodeWithTag("add-ban-fab").performClick()
+        clickTag("add-ban-fab")
         composeRule.waitForIdle()
         testPhoneNumber = "+15556${System.currentTimeMillis().toString().takeLast(6)}"
-        onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber)
-        onNodeWithTag("ban-reason-input").performTextInput("Reason 1")
-        onNodeWithTag("confirm-ban-button").performClick()
+        typeIntoTag("ban-identifier-input", testPhoneNumber)
+        typeIntoTag("ban-reason-input", "Reason 1")
+        clickTag("confirm-ban-button")
         composeRule.waitForIdle()
 
         // Second ban
-        onNodeWithTag("add-ban-fab").performClick()
+        clickTag("add-ban-fab")
         composeRule.waitForIdle()
         testPhoneNumber2 = "+15555${System.currentTimeMillis().toString().takeLast(6)}"
-        onNodeWithTag("ban-identifier-input").performTextInput(testPhoneNumber2)
-        onNodeWithTag("ban-reason-input").performTextInput("Reason 2")
-        onNodeWithTag("confirm-ban-button").performClick()
+        typeIntoTag("ban-identifier-input", testPhoneNumber2)
+        typeIntoTag("ban-reason-input", "Reason 2")
+        clickTag("confirm-ban-button")
         composeRule.waitForIdle()
     }
 
@@ -161,19 +161,19 @@ class BanSteps : BaseSteps() {
 
     @When("I paste two phone numbers in the textarea")
     fun iPasteTwoPhoneNumbersInTheTextarea() {
-        onNodeWithTag("bulk-import-fab").performClick()
+        clickTag("bulk-import-fab")
         composeRule.waitForIdle()
         val phone1 = "+15554${System.currentTimeMillis().toString().takeLast(6)}"
         val phone2 = "+15553${System.currentTimeMillis().toString().takeLast(6)}"
-        onNodeWithTag("bulk-import-phones-input").performTextInput("$phone1\n$phone2")
+        typeIntoTag("bulk-import-phones-input", "$phone1\n$phone2")
         composeRule.waitForIdle()
     }
 
     @When("I paste invalid phone numbers in the textarea")
     fun iPasteInvalidPhoneNumbersInTheTextarea() {
-        onNodeWithTag("bulk-import-fab").performClick()
+        clickTag("bulk-import-fab")
         composeRule.waitForIdle()
-        onNodeWithTag("bulk-import-phones-input").performTextInput("not-a-number\nalso-invalid")
+        typeIntoTag("bulk-import-phones-input", "not-a-number\nalso-invalid")
         composeRule.waitForIdle()
     }
 

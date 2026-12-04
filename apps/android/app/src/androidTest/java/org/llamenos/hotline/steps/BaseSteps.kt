@@ -19,6 +19,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -62,9 +64,8 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
      */
     protected fun enterPin(pin: String) {
         for (digit in pin.toList()) {
-            onNodeWithTag("pin-$digit").performClick()
+            clickTag("pin-$digit")
         }
-        composeRule.waitForIdle()
     }
 
     /**
@@ -97,11 +98,10 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
             val hubUrlNodes = composeRule.onAllNodesWithTag("hub-url-input").fetchSemanticsNodes()
             if (hubUrlNodes.isNotEmpty()) {
                 Log.d(TAG, "navigateToMainScreen: entering hub URL: $TEST_HUB_URL")
-                onNodeWithTag("hub-url-input").performTextInput(TEST_HUB_URL)
-                composeRule.waitForIdle()
+                typeIntoTag("hub-url-input", TEST_HUB_URL)
             }
             Log.d(TAG, "navigateToMainScreen: clicking create-identity")
-            onNodeWithTag("create-identity").performClick()
+            clickTag("create-identity")
             // v3 device key model: Login → PINSet directly (no Onboarding/confirm-backup step)
             Log.d(TAG, "navigateToMainScreen: waiting for pin-pad")
             waitForNode("pin-pad", timeoutMillis = 10_000)
@@ -225,18 +225,23 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
     protected fun scrollIntoView(tag: String, timeoutMillis: Long = 5_000): SemanticsNodeInteraction {
         waitForNode(tag, timeoutMillis)
         val node = onNodeWithTag(tag)
+        var scrollFailure: Throwable? = null
         try {
             node.performScrollTo()
-        } catch (scrollFailure: Throwable) {
-            try {
-                node.assertIsDisplayed()
-            } catch (notDisplayed: Throwable) {
-                throw AssertionError(
-                    "'$tag' is not on screen and could not be scrolled into view. " +
-                        "On screen: ${tagsOnScreen()}",
-                    scrollFailure.apply { addSuppressed(notDisplayed) },
-                )
-            }
+        } catch (e: Throwable) {
+            scrollFailure = e
+        }
+        // Scrolling "succeeding" is not arrival: a scroll container that is itself taller than
+        // the window reports a node inside it as in view while it sits past the screen edge.
+        try {
+            node.assertIsDisplayed()
+        } catch (notDisplayed: Throwable) {
+            throw AssertionError(
+                "'$tag' is not on screen" +
+                    (if (scrollFailure != null) " and could not be scrolled into view" else " even after scrolling to it") +
+                    ". On screen: ${tagsOnScreen()}",
+                scrollFailure?.apply { addSuppressed(notDisplayed) } ?: notDisplayed,
+            )
         }
         return node
     }
@@ -319,6 +324,54 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
         true
     } catch (_: ComposeTimeoutException) {
         false
+    }
+
+    /**
+     * Whether the lazy list tagged [listTag] holds an item showing [text] anywhere in it, scrolling
+     * through the whole list to find out. A lazy list composes only what is on screen, so a node
+     * lookup cannot say that an item is absent; this can. False when there is no such list.
+     */
+    protected fun listHasText(listTag: String, text: String): Boolean {
+        if (!tagExists(listTag)) return false
+        return try {
+            composeRule.onNodeWithTag(listTag).performScrollToNode(hasText(text))
+            true
+        } catch (_: AssertionError) {
+            false
+        }
+    }
+
+    /**
+     * Click the node tagged [tag] inside the lazy list tagged [listTag], with its item scrolled to
+     * the top of the list first. A floating action button sits over the bottom of such a list, and
+     * scrolling only until a node is visible leaves a trailing icon button of the last item beneath
+     * it, where the click lands on the button instead. Fails naming [tag] if it is not in the list.
+     */
+    protected fun clickTagInList(listTag: String, tag: String, timeoutMillis: Long = 5_000) {
+        waitForNode(listTag, timeoutMillis)
+        try {
+            composeRule.onNodeWithTag(listTag).performScrollToNode(hasTestTag(tag))
+        } catch (e: AssertionError) {
+            throw AssertionError("List '$listTag' has no item holding '$tag'. On screen: ${tagsOnScreen()}", e)
+        }
+        clickTag(tag, timeoutMillis)
+    }
+
+    /**
+     * Scroll the lazy list tagged [listTag] until an item with exactly [text] is composed, waiting
+     * for the list to receive it. Lazy lists compose only what is on screen, so an item below the
+     * fold does not exist for a plain node lookup. Fails naming the list and the text if it never appears.
+     */
+    protected fun scrollListToText(listTag: String, text: String, timeoutMillis: Long = 10_000) {
+        waitForNode(listTag, timeoutMillis)
+        try {
+            composeRule.waitUntil(timeoutMillis) { listHasText(listTag, text) }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError(
+                "List '$listTag' has no item with text '$text' after scrolling through it for ${timeoutMillis}ms. On screen: ${tagsOnScreen()}",
+                e,
+            )
+        }
     }
 
     /** Wait for a node whose tag starts with [prefix]; fails the step naming the prefix if none appears. */

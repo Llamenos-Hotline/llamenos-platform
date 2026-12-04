@@ -189,7 +189,7 @@ class AdminSteps : BaseSteps() {
 
     @When("I filter by {string} event type")
     fun iFilterByEventType(eventType: String) {
-        onNodeWithTag("audit-event-filter").performClick()
+        clickTag("audit-event-filter")
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText(eventType, substring = true, ignoreCase = true)
             .onFirst()

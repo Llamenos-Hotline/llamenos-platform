@@ -80,7 +80,7 @@ class ConversationSteps : BaseSteps() {
             "All" -> "filter-all"
             else -> return
         }
-        onNodeWithTag(tag).performClick()
+        clickTag(tag)
         composeRule.waitForIdle()
     }
 
@@ -210,7 +210,7 @@ class ConversationSteps : BaseSteps() {
     fun iSearchForAPhoneNumber() {
         val testHash = "5559"
         onNodeWithTag("conversation-search-input").performTextClearance()
-        onNodeWithTag("conversation-search-input").performTextInput(testHash)
+        typeIntoTag("conversation-search-input", testHash)
         composeRule.waitForIdle()
     }
 
@@ -272,9 +272,9 @@ class ConversationSteps : BaseSteps() {
 
     @When("I type a message and click send")
     fun iTypeAMessageAndClickSend() {
-        onNodeWithTag("reply-text-input").performTextInput("Test message ${System.currentTimeMillis()}")
+        typeIntoTag("reply-text-input", "Test message ${System.currentTimeMillis()}")
         composeRule.waitForIdle()
-        onNodeWithTag("send-button").performClick()
+        clickTag("send-button")
         composeRule.waitForIdle()
     }
 
@@ -306,7 +306,7 @@ class ConversationSteps : BaseSteps() {
     fun iAssignItToAVolunteer() {
         onAllNodes(hasTestTagPrefix("conversation-card-")).onFirst().performClick()
         composeRule.waitForIdle()
-        onNodeWithTag("assign-conversation-button").performClick()
+        clickTag("assign-conversation-button")
         composeRule.waitForIdle()
     }
 
