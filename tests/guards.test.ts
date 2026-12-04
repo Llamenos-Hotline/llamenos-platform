@@ -94,6 +94,8 @@ export function canRunOnSelfHostedMac(job: Job): boolean {
 /** A step that runs bun, or installs it. */
 export function touchesBun(step: Step): boolean {
   if (step.uses?.includes('oven-sh/setup-bun')) return true
+  // The bounded installer runs `bun install` for the job (#3312).
+  if (step.uses?.startsWith('./.github/actions/bun-install')) return true
   return /(^|[^\w-])bunx?(\s|$)/m.test(step.run ?? '')
 }
 
@@ -242,6 +244,13 @@ describe('the BUN_TMPDIR check rejects the defects it was written for', () => {
     expect(touchesBun({ run: 'echo ok && bun run codegen' })).toBe(true)
     expect(touchesBun({ run: 'echo bundle exec fastlane' })).toBe(false)
     expect(touchesBun({ run: 'rm -rf bun-cache' })).toBe(false)
+  })
+
+  test('the bounded installer counts as a bun step, so it cannot run before BUN_TMPDIR is exported', () => {
+    expect(touchesBun({ uses: './.github/actions/bun-install' })).toBe(true)
+    const bounded: Step = { name: 'Install', uses: './.github/actions/bun-install' }
+    expect(one({ 'runs-on': mac, steps: [bounded, exporter] })[0]?.problem).toContain('bun first runs at step 0')
+    expect(one({ 'runs-on': mac, steps: [exporter, setupBun, bounded] })).toEqual([])
   })
 })
 

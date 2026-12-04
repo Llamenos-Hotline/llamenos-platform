@@ -1262,9 +1262,20 @@ jobs:
       # From the BASE lockfile, and `--ignore-scripts` on top: a postinstall is
       # the shortest path from "PR edits a dependency" to "PR runs code inside
       # its own judge".
+      #
+      # Bounded and classified like every other install (#3312), called as the script
+      # itself (from the trusted BASE checkout) and with NO cache restore. This job
+      # can land on the self-hosted review box, whose $HOME survives the job, so the
+      # cache is per-job under RUNNER_TEMP and the script refuses to run otherwise:
+      # a package a past job left in ~/.bun/install/cache is never installed
+      # unverified into the tree that judges every PR.
       - name: Install dependencies (base lockfile, no install scripts)
         if: github.event_name != 'merge_group'
-        run: bun install --frozen-lockfile --ignore-scripts
+        env:
+          BUN_INSTALL_IGNORE_SCRIPTS: '1'
+          BUN_INSTALL_ISOLATED_CACHE: '1'
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
+        run: bash scripts/ci/bun-install-bounded.sh
 
       # Bootstrap guard, part 1 of 2 — guards the INVOCATION OF THE GATE
       # ITSELF, before it ever runs. (Part 2 is the existing "Check the base

@@ -1802,6 +1802,12 @@ jobs:
   #                                         fetch failure; a lockfile mismatch or the
   #                                         SAME package failing integrity twice is
   #                                         never retried
+  #   scripts/ci/bun-cache-trust.test.ts    who may write bun's package cache
+  #                                         (#3312): only the warm workflow, never a
+  #                                         CI job; no self-hosted job may use a
+  #                                         cache that outlives it; every install
+  #                                         goes through the wrapper. Each rule is
+  #                                         proven by applying the diff it forbids
   #   scripts/ci/gradle-retry.test.ts       the Android jobs' dependency-resolution
   #                                         retry (#2864): re-runs only a registry
   #                                         miss, never a failing test or a compile
@@ -3013,10 +3019,17 @@ jobs:
       # ("FileNotFound creating node-gyp tempdir" — #1916, run 39087131209).
       # The full measured reasoning is on ios-e2e.yml's `build` copy of this
       # step; tests/guards.test.ts fails CI if this step goes missing.
-      - name: Give bun a per-runner temp dir
+      - name: Give bun a per-runner temp dir and package cache
         run: |
           mkdir -p "$RUNNER_TEMP/bun-tmp"
           echo "BUN_TMPDIR=$RUNNER_TEMP/bun-tmp" >> "$GITHUB_ENV"
+          # bun's package cache is per-job too (#3312): ~/.bun/install/cache is ONE
+          # directory shared by both runners and every job that ever ran here, and
+          # bun does not re-check a cached package against the lockfile, so a bad
+          # package left there is installed by every later job unverified.
+          # RUNNER_TEMP is emptied between jobs and is on the same APFS volume as
+          # bun-tmp above, so bun's extract-then-rename into the cache still works.
+          echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache" >> "$GITHUB_ENV"
 
       # TMPDIR pinned on every bun/node step for node's and bun's JS temp
       # files; it is NOT what `bun install` uses (see the step above). HOME is
@@ -3031,10 +3044,20 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
-      - name: Install dependencies and run codegen
+      # `isolated`: no cache restore on a runner that keeps state, and the install
+      # refuses to run unless BUN_INSTALL_CACHE_DIR is under RUNNER_TEMP (exported
+      # above). #3312.
+      - name: Install dependencies
+        uses: ./.github/actions/bun-install
         env:
           TMPDIR: ${{ runner.temp }}
-        run: bun install --frozen-lockfile && bun run codegen && bun run i18n:codegen
+        with:
+          cache: isolated
+
+      - name: Run codegen
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: bun run codegen && bun run i18n:codegen
 
       # Cache the XCFramework AND generated Swift bindings together.
       # Both must come from the same Rust build or checksums will mismatch.
@@ -3266,10 +3289,17 @@ jobs:
       # Per-runner BUN_TMPDIR and HOME: this job shares the two Macs with
       # ios-build-test and ios-e2e.yml, and tests/guards.test.ts fails CI if
       # either goes missing. Reasoning on ios-e2e.yml's `build` copies.
-      - name: Give bun a per-runner temp dir
+      - name: Give bun a per-runner temp dir and package cache
         run: |
           mkdir -p "$RUNNER_TEMP/bun-tmp"
           echo "BUN_TMPDIR=$RUNNER_TEMP/bun-tmp" >> "$GITHUB_ENV"
+          # bun's package cache is per-job too (#3312): ~/.bun/install/cache is ONE
+          # directory shared by both runners and every job that ever ran here, and
+          # bun does not re-check a cached package against the lockfile, so a bad
+          # package left there is installed by every later job unverified.
+          # RUNNER_TEMP is emptied between jobs and is on the same APFS volume as
+          # bun-tmp above, so bun's extract-then-rename into the cache still works.
+          echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache" >> "$GITHUB_ENV"
 
       - name: Setup Bun (for codegen)
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -3279,10 +3309,20 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
-      - name: Install dependencies and run codegen
+      # `isolated`: no cache restore on a runner that keeps state, and the install
+      # refuses to run unless BUN_INSTALL_CACHE_DIR is under RUNNER_TEMP (exported
+      # above). #3312.
+      - name: Install dependencies
+        uses: ./.github/actions/bun-install
         env:
           TMPDIR: ${{ runner.temp }}
-        run: bun install --frozen-lockfile && bun run codegen && bun run i18n:codegen
+        with:
+          cache: isolated
+
+      - name: Run codegen
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: bun run codegen && bun run i18n:codegen
 
       # Same key as ios-build-test, but NOT the same entries: actions/cache
       # versions an entry by its path strings, and these are absolute under

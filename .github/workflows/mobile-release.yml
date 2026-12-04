@@ -208,8 +208,15 @@ jobs:
         with:
           bun-version: "1.3.5"
 
-      - name: Install dependencies and run codegen
-        run: bun install --frozen-lockfile && bun run codegen && bun run i18n:codegen
+      # A release build takes the cold, fully verified install on purpose: no cache
+      # restore, so nothing it installs was ever taken on the strength of a cache hit.
+      - name: Install dependencies
+        uses: ./.github/actions/bun-install
+        with:
+          cache: none
+
+      - name: Run codegen
+        run: bun run codegen && bun run i18n:codegen
 
       # What changed in the Android app in this release, for the top of the release body
       # (#3343). Built here, before the long steps, so a failure costs nothing.
@@ -559,8 +566,15 @@ jobs:
         with:
           bun-version: "1.3.5"
 
-      - name: Install dependencies and run codegen
-        run: bun install --frozen-lockfile && bun run codegen && bun run i18n:codegen
+      # A release build takes the cold, fully verified install on purpose: no cache
+      # restore, so nothing it installs was ever taken on the strength of a cache hit.
+      - name: Install dependencies
+        uses: ./.github/actions/bun-install
+        with:
+          cache: none
+
+      - name: Run codegen
+        run: bun run codegen && bun run i18n:codegen
 
       # What changed in the iOS app in this release, for the top of the release body
       # (#3343). Built here, before the long steps, so a failure costs nothing.

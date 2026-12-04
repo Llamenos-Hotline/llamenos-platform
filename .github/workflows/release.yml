@@ -173,8 +173,12 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
+      # A release build takes the cold, fully verified install on purpose: no cache
+      # restore, so nothing it installs was ever taken on the strength of a cache hit.
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        uses: ./.github/actions/bun-install
+        with:
+          cache: none
 
       - name: Run codegen
         run: bun run codegen
