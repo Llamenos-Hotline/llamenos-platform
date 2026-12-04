@@ -210,6 +210,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Epic 54 Phase 3 — per-note ephemeral keys for forward secrecy
 - Epic 54 Phase 2 — Signal-style device linking via QR provisioning
 
+## 0.21.26 (2026-12-04)
+
+### Features
+
+- one store for hub numbers (hub_numbers), E.164 at lookup, scoped authority (#3095)
+- device key binding — genesis names the X-Wing key, L_DEVICE_POP possession signature, keys bound to one user; v6 backup (#2496, #3053) (#3051)
+- case status and severity stay sealed and are filtered on the client (#2779, #3114) (#3116)
+- name the app call on the in-app INVITE (X-Llamenos-Call-Id) (#3152)
+- invite deep links open onboarding pre-filled; real invite steps (#766) (#3157)
+- call preference and held phone number in Android and iOS settings (#2193) (#3159)
+- bind src/client/lib/api to protocol schemas and fix the drift it exposed (#3061)
+- hub authority chain — signed role writes, pending members, client-verified roles; recovery approvals in the crate (#2963) (#3133)
+- dev-surface and sample hubs get a chain; fixture members are chain-signed (#3139) (#3235)
+- pending members bound to an inviter-signed invite record; explicit approval for strong bundles (#3142) (#3241)
+- refuse keyboard extensions, one-time dictation notice, MDM guidance (#3168) (#3174)
+
+### Fixes
+
+- a ring never switches the active hub; answer/tap only, and join the INVITE to its push by pushRef (#1019) (#3060)
+- the M1 probe gate exercises notes, calls and conversations — and the app does them (#1705) (#3059)
+- the file holding the trust decision holds nothing else (#3075)
+- confirm custom-field delete; platform-ban removal runs the platform route (#3096)
+- contact create/edit need no hub key in Swift; UI tests read the stored tag and contact back (#2792) (#3110)
+- test-seed reports per-step outcomes and the Android client fails on a failed step (#3088) (#3097)
+- GET /notes/:id/replies declares the reply row; Android decodes and decrypts it as one (#3107)
+- one content shape on the wire ({ body }) for server, desktop, Android and iOS (#3117)
+- cap the volunteer AOR's REGISTER expiry at 600 s (#3149)
+- derive the dev reset's delete order from the FK graph (#3150) (#3153)
+- periodic cleanup no longer stores NaN/partial cleanup metrics (#3206)
+- answer contacts through the declared wire shape (encryptedPII) (#3205)
+- curve25519-dalek 5.1.0 and retire the mls feature (RUSTSEC-2026-0620) (#3203)
+- shifts.days decodes empty on Bun 1.3.5; forbid int4[] columns (#3225) (#3227)
+- close idle pooled connections in dev and test so stranded pools give back the shared ceiling (#3251) (#3255)
+- run crypto:* scripts from the crate so its pinned toolchain decides (#3254)
+- createHub requires a genesis; chainless founder grant has its own entry point (#3237) (#3257)
+- floor libcrypto3/libssl3 at 3.5.9-r2 in the static stage (#3266) (#3271)
+- erasure deletes rows its FK cascades never reached; guard every FK to users (#3261) (#3267)
+- retention keeps sipIdentityRevoked events so the SIP credential epoch never rewinds (#3288)
+- raise golang.org/x/net to v0.62.0 in the xcaddy-built caddy (#3270) (#3291)
+- a user's sigchain is never deleted by erasure or a user delete (#3278) (#3296)
+- floor busybox, busybox-binsh, ssl_client at 1.37.0-r32 in the static stage (#3302) (#3305)
+- one registration vocabulary across server, schema and clients (#3111)
+
+### Performance
+
+- crate benches at production parameters, instruction-count and payload-size snapshots as the PR gate (#3014 stage 2) (#3285)
+
 ## 0.21.25 (2026-11-26)
 
 ### Features
