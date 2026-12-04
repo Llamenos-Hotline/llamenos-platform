@@ -229,7 +229,7 @@ def check_ansible_trust(root: Path) -> list[str]:
         except UnicodeDecodeError:
             continue
         for lineno, line in enumerate(body.splitlines(), 1):
-            if re.search(r"StrictHostKeyChecking[= ]+(accept-new|no)\b", line) and not line.lstrip().startswith(("#", "//")):
+            if re.search(r"StrictHostKeyChecking[= ]+(accept-new|no)\b", line) and not line.lstrip().startswith(("#", "//", ";")):
                 errors.append(f"{rel(root, path)}:{lineno}: trusts an unverified host key on first use")
     return errors
 

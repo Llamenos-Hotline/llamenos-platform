@@ -13,7 +13,9 @@ locals {
         (var.server_name) = {
           ansible_host                 = var.server_ip
           ansible_user                 = "deploy"
-          ansible_ssh_common_args      = "-o StrictHostKeyChecking=accept-new"
+          # Verified, never trusted on first use (#2147): the known-hosts file is yours,
+          # filled out of band (docs/deployment/first-deploy.md, "Pin the host keys").
+          ansible_ssh_common_args      = "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=${var.known_hosts_file}"
           ansible_python_interpreter   = "/usr/bin/python3"
           domain                       = var.domain
         }

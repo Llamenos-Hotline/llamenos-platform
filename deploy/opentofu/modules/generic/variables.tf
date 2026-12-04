@@ -18,3 +18,9 @@ variable "ansible_dir" {
   type        = string
   default     = "../ansible"
 }
+
+variable "known_hosts_file" {
+  description = "Known-hosts file Ansible verifies the server's SSH host key against (StrictHostKeyChecking=yes). Fill it out of band before the first run; the generated inventory only names it."
+  type        = string
+  default     = "~/.ssh/llamenos_known_hosts"
+}

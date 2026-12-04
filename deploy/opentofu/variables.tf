@@ -84,3 +84,9 @@ variable "admin_ssh_cidrs" {
   type        = list(string)
   default     = ["0.0.0.0/0", "::/0"]
 }
+
+variable "known_hosts_file" {
+  description = "Known-hosts file the generated Ansible inventory points at (StrictHostKeyChecking=yes). Fill it out of band before the first run: docs/deployment/first-deploy.md, \"Pin the host keys\"."
+  type        = string
+  default     = "~/.ssh/llamenos_known_hosts"
+}

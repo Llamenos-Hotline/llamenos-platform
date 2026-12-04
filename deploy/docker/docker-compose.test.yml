@@ -11,7 +11,26 @@
 #   - Applies CI-compatible health check settings
 #   - Configures signal-notifier and sip-bridge in test mode
 
+# Secret preflight, off (#2147). The E2E stack sets its own test secrets.
+# `docker-compose.yml` gates each profile on a one-shot that refuses an empty or
+# placeholder secret. This stack runs on throwaway values on purpose and is never a
+# deployment, so each preflight (and the notifier's role setup) is replaced by a
+# no-op here. `preflight-off` is a profile nothing enables: merged with the base
+# file's profiles it changes nothing, and in this file alone the services are inert.
+x-preflight-off: &preflight-off
+  image: postgres:17-alpine@sha256:979c4379dd698aba0b890599a6104e082035f98ef31d9b9291ec22f2b13059ca
+  profiles: ["preflight-off"]
+  entrypoint: ["/bin/true"]
+
 services:
+  # ── Secret preflight: off for this stack (see x-preflight-off) ──
+  secrets-preflight-pbx: *preflight-off
+  secrets-preflight-bridge: *preflight-off
+  secrets-preflight-turn: *preflight-off
+  secrets-preflight-glitchtip: *preflight-off
+  secrets-preflight-signal: *preflight-off
+  notifier-db-init: *preflight-off
+
   # Expose PostgreSQL to the host so backend-bdd tests (db-helpers.ts) can
   # query the database directly from the Playwright test runner.
   postgres:
