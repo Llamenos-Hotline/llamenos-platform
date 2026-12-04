@@ -57,3 +57,30 @@
 - name: "crypto-security-reviewer"
   color: "35b2c5"
   description: "fleet/review: also run the crypto-security-reviewer on this PR"
+
+# Review volley (orchestrator/src/volley/). A `review:<expert>` label summons
+# that expert onto the PR; the daemon sets the other two. No workflow listens on
+# `labeled` (fleet-review.yml invariant 2): the daemon polls, so labels fire nothing.
+- name: "review:security"
+  color: "ee0701"
+  description: "Review volley: summon the security expert"
+
+- name: "review:crypto"
+  color: "b60205"
+  description: "Review volley: summon the crypto expert"
+
+- name: "review:engineering"
+  color: "0075ca"
+  description: "Review volley: summon the engineering expert"
+
+- name: "review:simplicity"
+  color: "a2eeef"
+  description: "Review volley: summon the simplicity expert"
+
+- name: "review:escalated"
+  color: "d93f0b"
+  description: "Review volley: an expert escalated; the operator must reset it"
+
+- name: "review:shared-head"
+  color: "fbca04"
+  description: "Review volley: two open PRs share one head; no review until they differ"
