@@ -1043,13 +1043,13 @@
     "linuxNotice": "La protection contre la capture d'écran n'est pas disponible sous Linux. Les captures d'écran, les enregistrements d'écran et le partage d'écran peuvent saisir ce que cette application affiche. Ne l'utilisez pas lorsque quelqu'un peut voir ou enregistrer votre écran."
   },
   "textInputNotice": {
-    "title": "What you type can leave this device",
-    "dismiss": "Got it",
-    "desktopMessage": "System dictation and voice typing (Windows voice typing, macOS Dictation, and the input methods on Linux) can send what you say to the cloud, and some keyboards and input methods send what you type. Llamenos turns off spellcheck, autocomplete and autocorrect in its own fields, but it cannot turn the operating system's dictation off. Do not use dictation for notes or messages. Your administrator can turn it off on managed computers.",
-    "androidMessage": "System voice typing can send your voice to the cloud, and some keyboards send what you type to a cloud account and learn from it. Llamenos asks your keyboard not to learn from what you type or offer voice input, but Android lets a keyboard ignore that. Do not use the microphone key for notes or messages. Your administrator can enforce this on managed devices.",
-    "imeWarningTitle": "Your keyboard may share what you type",
-    "imeWarningMessage": "The keyboard you are using ({{name}}) is not one Llamenos recognizes as keeping what you type on this device. You can keep using it, and nothing is blocked. If you have a choice, use your device's built-in keyboard for notes and messages, and turn off cloud sync and voice typing in the keyboard's settings.",
-    "imeWarningAction": "Keyboard settings"
+    "title": "Ce que vous saisissez peut quitter cet appareil",
+    "dismiss": "Compris",
+    "desktopMessage": "La dictée et la saisie vocale du système (saisie vocale de Windows, Dictée de macOS et méthodes de saisie sous Linux) peuvent envoyer ce que vous dites dans le cloud, et certains claviers et méthodes de saisie envoient ce que vous tapez. Llamenos désactive la correction orthographique, la saisie semi-automatique et la correction automatique dans ses propres champs, mais ne peut pas désactiver la dictée du système d'exploitation. N'utilisez pas la dictée pour vos notes ou vos messages. Votre administrateur peut la désactiver sur les ordinateurs gérés.",
+    "androidMessage": "La saisie vocale du système peut envoyer votre voix dans le cloud, et certains claviers envoient ce que vous tapez vers un compte cloud et apprennent à partir de cela. Llamenos demande à votre clavier de ne pas apprendre de ce que vous tapez ni de proposer la saisie vocale, mais Android permet à un clavier de l'ignorer. N'utilisez pas la touche du microphone pour vos notes ou vos messages. Votre administrateur peut l'imposer sur les appareils gérés.",
+    "imeWarningTitle": "Votre clavier peut partager ce que vous tapez",
+    "imeWarningMessage": "Le clavier que vous utilisez ({{name}}) n'est pas un clavier que Llamenos reconnaît comme conservant ce que vous tapez sur cet appareil. Vous pouvez continuer à l'utiliser, rien n'est bloqué. Si vous avez le choix, utilisez le clavier intégré de votre appareil pour vos notes et vos messages, et désactivez la synchronisation cloud et la saisie vocale dans les paramètres du clavier.",
+    "imeWarningAction": "Paramètres du clavier"
   },
   "cases": {
     "accessAdmin": "Admins uniquement",

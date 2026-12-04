@@ -3105,13 +3105,13 @@
     "linuxNotice": "Linux တွင် ဖန်သားပြင်ရိုက်ကူးမှုကာကွယ်ရေး မရနိုင်ပါ။ စခရင်ရှော့များ၊ ဖန်သားပြင်ရိုက်ကူးမှုများနှင့် ဖန်သားပြင်မျှဝေမှုတို့က ဤအက်ပ်ပြသသည့်အရာကို ဖမ်းယူနိုင်ပါသည်။ သင့်ဖန်သားပြင်ကို လူတစ်ဦးဦးက မြင်နိုင်ချိန် သို့မဟုတ် ရိုက်ကူးနိုင်ချိန်တွင် မသုံးပါနှင့်။"
   },
   "textInputNotice": {
-    "title": "What you type can leave this device",
-    "dismiss": "Got it",
-    "desktopMessage": "System dictation and voice typing (Windows voice typing, macOS Dictation, and the input methods on Linux) can send what you say to the cloud, and some keyboards and input methods send what you type. Llamenos turns off spellcheck, autocomplete and autocorrect in its own fields, but it cannot turn the operating system's dictation off. Do not use dictation for notes or messages. Your administrator can turn it off on managed computers.",
-    "androidMessage": "System voice typing can send your voice to the cloud, and some keyboards send what you type to a cloud account and learn from it. Llamenos asks your keyboard not to learn from what you type or offer voice input, but Android lets a keyboard ignore that. Do not use the microphone key for notes or messages. Your administrator can enforce this on managed devices.",
-    "imeWarningTitle": "Your keyboard may share what you type",
-    "imeWarningMessage": "The keyboard you are using ({{name}}) is not one Llamenos recognizes as keeping what you type on this device. You can keep using it, and nothing is blocked. If you have a choice, use your device's built-in keyboard for notes and messages, and turn off cloud sync and voice typing in the keyboard's settings.",
-    "imeWarningAction": "Keyboard settings"
+    "title": "သင်ရိုက်ထည့်သောအရာသည် ဤစက်ထဲမှ ထွက်သွားနိုင်သည်",
+    "dismiss": "နားလည်ပြီ",
+    "desktopMessage": "စနစ်၏ အသံဖြင့်ရေးခြင်းနှင့် အသံဖြင့်ရိုက်ခြင်း (Windows အသံဖြင့်ရိုက်ခြင်း၊ macOS Dictation နှင့် Linux ပေါ်ရှိ ထည့်သွင်းနည်းများ) သည် သင်ပြောသောအရာကို ကလောက်သို့ ပို့နိုင်ပြီး၊ ကီးဘုတ်နှင့် ထည့်သွင်းနည်း အချို့သည် သင်ရိုက်သောအရာကို ပို့ပါသည်။ Llamenos သည် ကိုယ်ပိုင်အကွက်များတွင် စာလုံးပေါင်းစစ်ခြင်း၊ အလိုအလျောက်ဖြည့်ခြင်းနှင့် အလိုအလျောက်ပြင်ခြင်းကို ပိတ်ထားသော်လည်း လည်ပတ်မှုစနစ်၏ Dictation ကို ပိတ်၍မရပါ။ မှတ်စုများ သို့မဟုတ် မက်ဆေ့ချ်များအတွက် Dictation ကို မသုံးပါနှင့်။ စီမံခန့်ခွဲသော ကွန်ပျူတာများတွင် သင့်စီမံခန့်ခွဲသူက ၎င်းကို ပိတ်နိုင်သည်။",
+    "androidMessage": "စနစ်၏ အသံဖြင့်ရိုက်ခြင်းသည် သင့်အသံကို ကလောက်သို့ ပို့နိုင်ပြီး၊ ကီးဘုတ်အချို့သည် သင်ရိုက်သောအရာကို ကလောက်အကောင့်သို့ ပို့ကာ ၎င်းမှ သင်ယူပါသည်။ Llamenos သည် သင့်ကီးဘုတ်ကို သင်ရိုက်သောအရာမှ မသင်ယူရန်နှင့် အသံဖြင့်ထည့်သွင်းခြင်း မပေးရန် တောင်းဆိုသော်လည်း Android သည် ကီးဘုတ်အား ၎င်းကို လျစ်လျူရှုခွင့်ပေးပါသည်။ မှတ်စုများ သို့မဟုတ် မက်ဆေ့ချ်များအတွက် မိုက်ခရိုဖုန်းခလုတ်ကို မသုံးပါနှင့်။ စီမံခန့်ခွဲသော စက်များတွင် သင့်စီမံခန့်ခွဲသူက ၎င်းကို အတင်းအကျပ် သတ်မှတ်နိုင်သည်။",
+    "imeWarningTitle": "သင့်ကီးဘုတ်သည် သင်ရိုက်သောအရာကို မျှဝေနိုင်သည်",
+    "imeWarningMessage": "သင်အသုံးပြုနေသော ကီးဘုတ် ({{name}}) သည် သင်ရိုက်သောအရာကို ဤစက်ပေါ်တွင်သာ ထားရှိသည်ဟု Llamenos သိရှိထားသော ကီးဘုတ်မဟုတ်ပါ။ ဆက်သုံးနိုင်ပြီး ဘာကိုမျှ ပိတ်ဆို့မထားပါ။ ရွေးချယ်ခွင့်ရှိလျှင် မှတ်စုများနှင့် မက်ဆေ့ချ်များအတွက် သင့်စက်၏ ပါဝင်ပြီးသား ကီးဘုတ်ကို သုံးပြီး ကီးဘုတ်ဆက်တင်များတွင် ကလောက်ထပ်တူပြုခြင်းနှင့် အသံဖြင့်ရိုက်ခြင်းကို ပိတ်ပါ။",
+    "imeWarningAction": "ကီးဘုတ်ဆက်တင်များ"
   },
   "cases": {
     "timeline": {

@@ -1043,13 +1043,13 @@
     "linuxNotice": "Tính năng chống chụp màn hình không khả dụng trên Linux. Ảnh chụp màn hình, ghi màn hình và chia sẻ màn hình có thể ghi lại những gì ứng dụng này hiển thị. Đừng dùng khi có người có thể nhìn thấy hoặc ghi lại màn hình của bạn."
   },
   "textInputNotice": {
-    "title": "What you type can leave this device",
-    "dismiss": "Got it",
-    "desktopMessage": "System dictation and voice typing (Windows voice typing, macOS Dictation, and the input methods on Linux) can send what you say to the cloud, and some keyboards and input methods send what you type. Llamenos turns off spellcheck, autocomplete and autocorrect in its own fields, but it cannot turn the operating system's dictation off. Do not use dictation for notes or messages. Your administrator can turn it off on managed computers.",
-    "androidMessage": "System voice typing can send your voice to the cloud, and some keyboards send what you type to a cloud account and learn from it. Llamenos asks your keyboard not to learn from what you type or offer voice input, but Android lets a keyboard ignore that. Do not use the microphone key for notes or messages. Your administrator can enforce this on managed devices.",
-    "imeWarningTitle": "Your keyboard may share what you type",
-    "imeWarningMessage": "The keyboard you are using ({{name}}) is not one Llamenos recognizes as keeping what you type on this device. You can keep using it, and nothing is blocked. If you have a choice, use your device's built-in keyboard for notes and messages, and turn off cloud sync and voice typing in the keyboard's settings.",
-    "imeWarningAction": "Keyboard settings"
+    "title": "Những gì bạn gõ có thể rời khỏi thiết bị này",
+    "dismiss": "Đã hiểu",
+    "desktopMessage": "Tính năng đọc chính tả và nhập bằng giọng nói của hệ thống (nhập bằng giọng nói của Windows, Dictation của macOS và các phương thức nhập trên Linux) có thể gửi những gì bạn nói lên đám mây, và một số bàn phím cùng phương thức nhập gửi những gì bạn gõ. Llamenos tắt kiểm tra chính tả, tự động hoàn thành và tự động sửa trong các ô nhập của chính nó, nhưng không thể tắt tính năng đọc chính tả của hệ điều hành. Đừng dùng tính năng đọc chính tả cho ghi chú hoặc tin nhắn. Quản trị viên của bạn có thể tắt nó trên các máy tính được quản lý.",
+    "androidMessage": "Tính năng nhập bằng giọng nói của hệ thống có thể gửi giọng nói của bạn lên đám mây, và một số bàn phím gửi những gì bạn gõ đến một tài khoản đám mây rồi học từ đó. Llamenos yêu cầu bàn phím của bạn không học từ những gì bạn gõ và không cung cấp nhập bằng giọng nói, nhưng Android cho phép bàn phím bỏ qua yêu cầu đó. Đừng dùng phím micrô cho ghi chú hoặc tin nhắn. Quản trị viên của bạn có thể bắt buộc điều này trên các thiết bị được quản lý.",
+    "imeWarningTitle": "Bàn phím của bạn có thể chia sẻ những gì bạn gõ",
+    "imeWarningMessage": "Bàn phím bạn đang dùng ({{name}}) không phải là bàn phím mà Llamenos nhận biết là chỉ giữ những gì bạn gõ trên thiết bị này. Bạn có thể tiếp tục dùng nó và không có gì bị chặn. Nếu có lựa chọn, hãy dùng bàn phím tích hợp sẵn của thiết bị cho ghi chú và tin nhắn, và tắt đồng bộ đám mây cùng nhập bằng giọng nói trong phần cài đặt của bàn phím.",
+    "imeWarningAction": "Cài đặt bàn phím"
   },
   "cases": {
     "accessAdmin": "Chỉ quản trị viên",

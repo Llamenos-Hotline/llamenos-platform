@@ -1043,13 +1043,13 @@
     "linuxNotice": "Linux पर स्क्रीन-कैप्चर सुरक्षा उपलब्ध नहीं है। स्क्रीनशॉट, स्क्रीन रिकॉर्डिंग और स्क्रीन शेयरिंग इस ऐप की दिखाई गई सामग्री को कैप्चर कर सकते हैं। जब कोई आपकी स्क्रीन देख या रिकॉर्ड कर सकता हो, तब इसका उपयोग न करें।"
   },
   "textInputNotice": {
-    "title": "What you type can leave this device",
-    "dismiss": "Got it",
-    "desktopMessage": "System dictation and voice typing (Windows voice typing, macOS Dictation, and the input methods on Linux) can send what you say to the cloud, and some keyboards and input methods send what you type. Llamenos turns off spellcheck, autocomplete and autocorrect in its own fields, but it cannot turn the operating system's dictation off. Do not use dictation for notes or messages. Your administrator can turn it off on managed computers.",
-    "androidMessage": "System voice typing can send your voice to the cloud, and some keyboards send what you type to a cloud account and learn from it. Llamenos asks your keyboard not to learn from what you type or offer voice input, but Android lets a keyboard ignore that. Do not use the microphone key for notes or messages. Your administrator can enforce this on managed devices.",
-    "imeWarningTitle": "Your keyboard may share what you type",
-    "imeWarningMessage": "The keyboard you are using ({{name}}) is not one Llamenos recognizes as keeping what you type on this device. You can keep using it, and nothing is blocked. If you have a choice, use your device's built-in keyboard for notes and messages, and turn off cloud sync and voice typing in the keyboard's settings.",
-    "imeWarningAction": "Keyboard settings"
+    "title": "आप जो टाइप करते हैं वह इस डिवाइस से बाहर जा सकता है",
+    "dismiss": "समझ गया",
+    "desktopMessage": "सिस्टम डिक्टेशन और वॉइस टाइपिंग (Windows वॉइस टाइपिंग, macOS डिक्टेशन और Linux के इनपुट तरीके) आप जो बोलते हैं उसे क्लाउड पर भेज सकते हैं, और कुछ कीबोर्ड और इनपुट तरीके आप जो टाइप करते हैं उसे भेजते हैं। Llamenos अपने फ़ील्ड में स्पेलचेक, ऑटोकम्प्लीट और ऑटोकरेक्ट बंद कर देता है, लेकिन ऑपरेटिंग सिस्टम का डिक्टेशन बंद नहीं कर सकता। नोट्स या संदेशों के लिए डिक्टेशन का उपयोग न करें। आपका एडमिनिस्ट्रेटर प्रबंधित कंप्यूटरों पर इसे बंद कर सकता है।",
+    "androidMessage": "सिस्टम वॉइस टाइपिंग आपकी आवाज़ को क्लाउड पर भेज सकती है, और कुछ कीबोर्ड आप जो टाइप करते हैं उसे क्लाउड खाते में भेजते हैं और उससे सीखते हैं। Llamenos आपके कीबोर्ड से कहता है कि वह आपके टाइप किए से न सीखे और वॉइस इनपुट न दे, लेकिन Android कीबोर्ड को इसे अनदेखा करने देता है। नोट्स या संदेशों के लिए माइक्रोफ़ोन कुंजी का उपयोग न करें। आपका एडमिनिस्ट्रेटर प्रबंधित डिवाइस पर इसे अनिवार्य कर सकता है।",
+    "imeWarningTitle": "आपका कीबोर्ड आप जो टाइप करते हैं उसे साझा कर सकता है",
+    "imeWarningMessage": "आप जो कीबोर्ड इस्तेमाल कर रहे हैं ({{name}}) वह उन कीबोर्ड में से नहीं है जिन्हें Llamenos इस डिवाइस पर ही आपका टाइप किया हुआ रखने वाला मानता है। आप इसका उपयोग जारी रख सकते हैं, कुछ भी ब्लॉक नहीं किया गया है। यदि आपके पास विकल्प है, तो नोट्स और संदेशों के लिए अपने डिवाइस का इनबिल्ट कीबोर्ड इस्तेमाल करें, और कीबोर्ड की सेटिंग में क्लाउड सिंक और वॉइस टाइपिंग बंद करें।",
+    "imeWarningAction": "कीबोर्ड सेटिंग"
   },
   "cases": {
     "accessAdmin": "केवल व्यवस्थापक",

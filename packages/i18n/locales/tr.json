@@ -2238,13 +2238,13 @@
     "linuxNotice": "Linux'ta ekran yakalama koruması kullanılamaz. Ekran görüntüleri, ekran kayıtları ve ekran paylaşımı bu uygulamanın gösterdiklerini yakalayabilir. Biri ekranınızı görebiliyor veya kaydedebiliyorsa uygulamayı kullanmayın."
   },
   "textInputNotice": {
-    "title": "What you type can leave this device",
-    "dismiss": "Got it",
-    "desktopMessage": "System dictation and voice typing (Windows voice typing, macOS Dictation, and the input methods on Linux) can send what you say to the cloud, and some keyboards and input methods send what you type. Llamenos turns off spellcheck, autocomplete and autocorrect in its own fields, but it cannot turn the operating system's dictation off. Do not use dictation for notes or messages. Your administrator can turn it off on managed computers.",
-    "androidMessage": "System voice typing can send your voice to the cloud, and some keyboards send what you type to a cloud account and learn from it. Llamenos asks your keyboard not to learn from what you type or offer voice input, but Android lets a keyboard ignore that. Do not use the microphone key for notes or messages. Your administrator can enforce this on managed devices.",
-    "imeWarningTitle": "Your keyboard may share what you type",
-    "imeWarningMessage": "The keyboard you are using ({{name}}) is not one Llamenos recognizes as keeping what you type on this device. You can keep using it, and nothing is blocked. If you have a choice, use your device's built-in keyboard for notes and messages, and turn off cloud sync and voice typing in the keyboard's settings.",
-    "imeWarningAction": "Keyboard settings"
+    "title": "Yazdıklarınız bu cihazdan ayrılabilir",
+    "dismiss": "Anladım",
+    "desktopMessage": "Sistem dikte özelliği ve sesle yazma (Windows sesle yazma, macOS Dikte ve Linux'taki giriş yöntemleri) söylediklerinizi buluta gönderebilir; bazı klavyeler ve giriş yöntemleri de yazdıklarınızı gönderir. Llamenos kendi alanlarında yazım denetimini, otomatik tamamlamayı ve otomatik düzeltmeyi kapatır, ancak işletim sisteminin dikte özelliğini kapatamaz. Notlar veya mesajlar için dikteyi kullanmayın. Yöneticiniz yönetilen bilgisayarlarda bunu kapatabilir.",
+    "androidMessage": "Sistemin sesle yazma özelliği sesinizi buluta gönderebilir; bazı klavyeler de yazdıklarınızı bir bulut hesabına gönderir ve bunlardan öğrenir. Llamenos klavyenizden yazdıklarınızdan öğrenmemesini ve sesle giriş sunmamasını ister, ancak Android bir klavyenin bunu yok saymasına izin verir. Notlar veya mesajlar için mikrofon tuşunu kullanmayın. Yöneticiniz bunu yönetilen cihazlarda zorunlu kılabilir.",
+    "imeWarningTitle": "Klavyeniz yazdıklarınızı paylaşıyor olabilir",
+    "imeWarningMessage": "Kullandığınız klavye ({{name}}), Llamenos'un yazdıklarınızı bu cihazda tuttuğunu bildiği klavyelerden biri değil. Kullanmaya devam edebilirsiniz, hiçbir şey engellenmez. Seçeneğiniz varsa notlar ve mesajlar için cihazınızın yerleşik klavyesini kullanın ve klavyenin ayarlarında bulut eşitlemesini ve sesle yazmayı kapatın.",
+    "imeWarningAction": "Klavye ayarları"
   },
   "cases": {
     "assignedSuffix": "Atanmış",

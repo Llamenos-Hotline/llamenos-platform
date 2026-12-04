@@ -1043,13 +1043,13 @@
     "linuxNotice": "A proteção contra captura de tela não está disponível no Linux. Capturas de tela, gravações de tela e compartilhamento de tela podem registrar o que este aplicativo mostra. Não o use enquanto alguém puder ver ou gravar sua tela."
   },
   "textInputNotice": {
-    "title": "What you type can leave this device",
-    "dismiss": "Got it",
-    "desktopMessage": "System dictation and voice typing (Windows voice typing, macOS Dictation, and the input methods on Linux) can send what you say to the cloud, and some keyboards and input methods send what you type. Llamenos turns off spellcheck, autocomplete and autocorrect in its own fields, but it cannot turn the operating system's dictation off. Do not use dictation for notes or messages. Your administrator can turn it off on managed computers.",
-    "androidMessage": "System voice typing can send your voice to the cloud, and some keyboards send what you type to a cloud account and learn from it. Llamenos asks your keyboard not to learn from what you type or offer voice input, but Android lets a keyboard ignore that. Do not use the microphone key for notes or messages. Your administrator can enforce this on managed devices.",
-    "imeWarningTitle": "Your keyboard may share what you type",
-    "imeWarningMessage": "The keyboard you are using ({{name}}) is not one Llamenos recognizes as keeping what you type on this device. You can keep using it, and nothing is blocked. If you have a choice, use your device's built-in keyboard for notes and messages, and turn off cloud sync and voice typing in the keyboard's settings.",
-    "imeWarningAction": "Keyboard settings"
+    "title": "O que você digita pode sair deste dispositivo",
+    "dismiss": "Entendi",
+    "desktopMessage": "O ditado e a digitação por voz do sistema (digitação por voz do Windows, Ditado do macOS e os métodos de entrada no Linux) podem enviar o que você diz para a nuvem, e alguns teclados e métodos de entrada enviam o que você digita. O Llamenos desativa a verificação ortográfica, o preenchimento automático e a correção automática nos seus próprios campos, mas não consegue desativar o ditado do sistema operacional. Não use o ditado para notas ou mensagens. Seu administrador pode desativá-lo em computadores gerenciados.",
+    "androidMessage": "A digitação por voz do sistema pode enviar sua voz para a nuvem, e alguns teclados enviam o que você digita para uma conta na nuvem e aprendem com isso. O Llamenos pede ao seu teclado que não aprenda com o que você digita nem ofereça entrada por voz, mas o Android permite que um teclado ignore esse pedido. Não use a tecla do microfone para notas ou mensagens. Seu administrador pode impor isso em dispositivos gerenciados.",
+    "imeWarningTitle": "Seu teclado pode compartilhar o que você digita",
+    "imeWarningMessage": "O teclado que você está usando ({{name}}) não é um que o Llamenos reconheça como mantendo o que você digita neste dispositivo. Você pode continuar usando-o e nada é bloqueado. Se tiver escolha, use o teclado integrado do seu dispositivo para notas e mensagens e desative a sincronização na nuvem e a digitação por voz nas configurações do teclado.",
+    "imeWarningAction": "Configurações do teclado"
   },
   "cases": {
     "accessAdmin": "Apenas admins",

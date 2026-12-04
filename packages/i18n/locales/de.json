@@ -1043,13 +1043,13 @@
     "linuxNotice": "Der Schutz vor Bildschirmaufnahmen ist unter Linux nicht verfügbar. Screenshots, Bildschirmaufzeichnungen und Bildschirmfreigabe können erfassen, was diese App anzeigt. Verwende sie nicht, solange jemand deinen Bildschirm sehen oder aufzeichnen kann."
   },
   "textInputNotice": {
-    "title": "What you type can leave this device",
-    "dismiss": "Got it",
-    "desktopMessage": "System dictation and voice typing (Windows voice typing, macOS Dictation, and the input methods on Linux) can send what you say to the cloud, and some keyboards and input methods send what you type. Llamenos turns off spellcheck, autocomplete and autocorrect in its own fields, but it cannot turn the operating system's dictation off. Do not use dictation for notes or messages. Your administrator can turn it off on managed computers.",
-    "androidMessage": "System voice typing can send your voice to the cloud, and some keyboards send what you type to a cloud account and learn from it. Llamenos asks your keyboard not to learn from what you type or offer voice input, but Android lets a keyboard ignore that. Do not use the microphone key for notes or messages. Your administrator can enforce this on managed devices.",
-    "imeWarningTitle": "Your keyboard may share what you type",
-    "imeWarningMessage": "The keyboard you are using ({{name}}) is not one Llamenos recognizes as keeping what you type on this device. You can keep using it, and nothing is blocked. If you have a choice, use your device's built-in keyboard for notes and messages, and turn off cloud sync and voice typing in the keyboard's settings.",
-    "imeWarningAction": "Keyboard settings"
+    "title": "Was du tippst, kann dieses Gerät verlassen",
+    "dismiss": "Verstanden",
+    "desktopMessage": "Die Diktierfunktion und die Spracheingabe des Systems (Spracheingabe unter Windows, Diktierfunktion unter macOS und die Eingabemethoden unter Linux) können das, was du sagst, in die Cloud senden, und manche Tastaturen und Eingabemethoden senden das, was du tippst. Llamenos schaltet Rechtschreibprüfung, Autovervollständigung und Autokorrektur in den eigenen Feldern aus, kann aber die Diktierfunktion des Betriebssystems nicht ausschalten. Verwende die Diktierfunktion nicht für Notizen oder Nachrichten. Deine Administratorin oder dein Administrator kann sie auf verwalteten Computern ausschalten.",
+    "androidMessage": "Die Spracheingabe des Systems kann deine Stimme in die Cloud senden, und manche Tastaturen senden das, was du tippst, an ein Cloud-Konto und lernen daraus. Llamenos bittet deine Tastatur, nicht aus deinen Eingaben zu lernen und keine Spracheingabe anzubieten, aber Android erlaubt es einer Tastatur, das zu ignorieren. Verwende die Mikrofontaste nicht für Notizen oder Nachrichten. Deine Administratorin oder dein Administrator kann das auf verwalteten Geräten erzwingen.",
+    "imeWarningTitle": "Deine Tastatur gibt möglicherweise weiter, was du tippst",
+    "imeWarningMessage": "Die Tastatur, die du verwendest ({{name}}), gehört nicht zu denen, von denen Llamenos weiß, dass sie das Getippte auf diesem Gerät behalten. Du kannst sie weiterverwenden, es wird nichts blockiert. Wenn du die Wahl hast, nutze für Notizen und Nachrichten die integrierte Tastatur deines Geräts und schalte in den Tastatureinstellungen die Cloud-Synchronisierung und die Spracheingabe aus.",
+    "imeWarningAction": "Tastatureinstellungen"
   },
   "cases": {
     "accessAdmin": "Nur Admins",

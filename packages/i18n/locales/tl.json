@@ -1043,13 +1043,13 @@
     "linuxNotice": "Hindi available ang proteksyon laban sa screen capture sa Linux. Maaaring makuha ng mga screenshot, screen recording, at screen sharing ang ipinapakita ng app na ito. Huwag itong gamitin habang may nakakakita o nakakapag-record ng iyong screen."
   },
   "textInputNotice": {
-    "title": "What you type can leave this device",
-    "dismiss": "Got it",
-    "desktopMessage": "System dictation and voice typing (Windows voice typing, macOS Dictation, and the input methods on Linux) can send what you say to the cloud, and some keyboards and input methods send what you type. Llamenos turns off spellcheck, autocomplete and autocorrect in its own fields, but it cannot turn the operating system's dictation off. Do not use dictation for notes or messages. Your administrator can turn it off on managed computers.",
-    "androidMessage": "System voice typing can send your voice to the cloud, and some keyboards send what you type to a cloud account and learn from it. Llamenos asks your keyboard not to learn from what you type or offer voice input, but Android lets a keyboard ignore that. Do not use the microphone key for notes or messages. Your administrator can enforce this on managed devices.",
-    "imeWarningTitle": "Your keyboard may share what you type",
-    "imeWarningMessage": "The keyboard you are using ({{name}}) is not one Llamenos recognizes as keeping what you type on this device. You can keep using it, and nothing is blocked. If you have a choice, use your device's built-in keyboard for notes and messages, and turn off cloud sync and voice typing in the keyboard's settings.",
-    "imeWarningAction": "Keyboard settings"
+    "title": "Ang tina-type mo ay maaaring lumabas sa device na ito",
+    "dismiss": "Naintindihan ko",
+    "desktopMessage": "Ang system dictation at voice typing (voice typing ng Windows, Dictation ng macOS, at ang mga input method sa Linux) ay maaaring magpadala ng sinasabi mo sa cloud, at may ilang keyboard at input method na nagpapadala ng tina-type mo. Pinapatay ng Llamenos ang spellcheck, autocomplete, at autocorrect sa sarili nitong mga field, pero hindi nito mapapatay ang dictation ng operating system. Huwag gumamit ng dictation para sa mga tala o mensahe. Maaari itong patayin ng iyong administrator sa mga managed na computer.",
+    "androidMessage": "Maaaring ipadala ng system voice typing ang boses mo sa cloud, at may ilang keyboard na nagpapadala ng tina-type mo sa isang cloud account at natututo mula rito. Hinihiling ng Llamenos sa keyboard mo na huwag matuto mula sa tina-type mo at huwag mag-alok ng voice input, pero pinapayagan ng Android ang keyboard na balewalain ito. Huwag gamitin ang microphone key para sa mga tala o mensahe. Maaaring ipatupad ito ng iyong administrator sa mga managed na device.",
+    "imeWarningTitle": "Maaaring ibahagi ng keyboard mo ang tina-type mo",
+    "imeWarningMessage": "Ang keyboard na ginagamit mo ({{name}}) ay hindi isa sa mga kinikilala ng Llamenos na nag-iiwan ng tina-type mo sa device na ito. Maaari mo pa rin itong gamitin at walang haharangin. Kung may pagpipilian ka, gamitin ang built-in na keyboard ng device mo para sa mga tala at mensahe, at patayin ang cloud sync at voice typing sa mga setting ng keyboard.",
+    "imeWarningAction": "Mga setting ng keyboard"
   },
   "cases": {
     "accessAdmin": "Mga admin lang",

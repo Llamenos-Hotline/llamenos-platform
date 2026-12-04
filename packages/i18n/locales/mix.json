@@ -2030,13 +2030,13 @@
     "linuxNotice": "La protección contra capturas de pantalla no está disponible en Linux. Las capturas, las grabaciones de pantalla y el uso compartido de pantalla pueden registrar lo que muestra esta aplicación. No la uses mientras alguien pueda ver o grabar tu pantalla."
   },
   "textInputNotice": {
-    "title": "What you type can leave this device",
-    "dismiss": "Got it",
-    "desktopMessage": "System dictation and voice typing (Windows voice typing, macOS Dictation, and the input methods on Linux) can send what you say to the cloud, and some keyboards and input methods send what you type. Llamenos turns off spellcheck, autocomplete and autocorrect in its own fields, but it cannot turn the operating system's dictation off. Do not use dictation for notes or messages. Your administrator can turn it off on managed computers.",
-    "androidMessage": "System voice typing can send your voice to the cloud, and some keyboards send what you type to a cloud account and learn from it. Llamenos asks your keyboard not to learn from what you type or offer voice input, but Android lets a keyboard ignore that. Do not use the microphone key for notes or messages. Your administrator can enforce this on managed devices.",
-    "imeWarningTitle": "Your keyboard may share what you type",
-    "imeWarningMessage": "The keyboard you are using ({{name}}) is not one Llamenos recognizes as keeping what you type on this device. You can keep using it, and nothing is blocked. If you have a choice, use your device's built-in keyboard for notes and messages, and turn off cloud sync and voice typing in the keyboard's settings.",
-    "imeWarningAction": "Keyboard settings"
+    "title": "Lo que escribes puede salir de este dispositivo",
+    "dismiss": "Entendido",
+    "desktopMessage": "El dictado del sistema y la escritura por voz (escritura por voz de Windows, Dictado de macOS y los métodos de entrada en Linux) pueden enviar lo que dices a la nube, y algunos teclados y métodos de entrada envían lo que escribes. Llamenos desactiva el corrector ortográfico, el autocompletado y la autocorrección en sus propios campos, pero no puede desactivar el dictado del sistema operativo. No uses el dictado para notas ni mensajes. Tu administrador puede desactivarlo en los equipos administrados.",
+    "androidMessage": "La escritura por voz del sistema puede enviar tu voz a la nube, y algunos teclados envían lo que escribes a una cuenta en la nube y aprenden de ello. Llamenos le pide a tu teclado que no aprenda de lo que escribes ni ofrezca entrada de voz, pero Android permite que un teclado lo ignore. No uses la tecla del micrófono para notas ni mensajes. Tu administrador puede exigirlo en los dispositivos administrados.",
+    "imeWarningTitle": "Tu teclado puede compartir lo que escribes",
+    "imeWarningMessage": "El teclado que estás usando ({{name}}) no es uno que Llamenos reconozca como un teclado que conserva lo que escribes en este dispositivo. Puedes seguir usándolo y no se bloquea nada. Si puedes elegir, usa el teclado integrado de tu dispositivo para notas y mensajes, y desactiva la sincronización en la nube y la escritura por voz en los ajustes del teclado.",
+    "imeWarningAction": "Ajustes del teclado"
   },
   "cases": {
     "error": {

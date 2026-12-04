@@ -2589,13 +2589,13 @@
     "linuxNotice": "Parastina li dijî girtina dîmenê li ser Linuxê peyda nabe. Dîmengir, tomarkirina dîmenê û parvekirina dîmenê dikarin ya ku ev sepan nîşan dide bigirin. Dema kesek dikare dîmena te bibîne an tomar bike, wê bi kar neynin."
   },
   "textInputNotice": {
-    "title": "What you type can leave this device",
-    "dismiss": "Got it",
-    "desktopMessage": "System dictation and voice typing (Windows voice typing, macOS Dictation, and the input methods on Linux) can send what you say to the cloud, and some keyboards and input methods send what you type. Llamenos turns off spellcheck, autocomplete and autocorrect in its own fields, but it cannot turn the operating system's dictation off. Do not use dictation for notes or messages. Your administrator can turn it off on managed computers.",
-    "androidMessage": "System voice typing can send your voice to the cloud, and some keyboards send what you type to a cloud account and learn from it. Llamenos asks your keyboard not to learn from what you type or offer voice input, but Android lets a keyboard ignore that. Do not use the microphone key for notes or messages. Your administrator can enforce this on managed devices.",
-    "imeWarningTitle": "Your keyboard may share what you type",
-    "imeWarningMessage": "The keyboard you are using ({{name}}) is not one Llamenos recognizes as keeping what you type on this device. You can keep using it, and nothing is blocked. If you have a choice, use your device's built-in keyboard for notes and messages, and turn off cloud sync and voice typing in the keyboard's settings.",
-    "imeWarningAction": "Keyboard settings"
+    "title": "Tiştê tu dinivîsî dikare ji vê cîhazê derkeve",
+    "dismiss": "Fêm kir",
+    "desktopMessage": "Dîktekirin û nivîsandina bi deng a pergalê (nivîsandina bi deng a Windows, Dictation a macOS û rêbazên têketinê yên li ser Linuxê) dikarin tiştê tu dibêjî bişînin ewrê, û hin klavye û rêbazên têketinê jî tiştê tu dinivîsî dişînin. Llamenos di qadên xwe de kontrolkirina rastnivîsê, temamkirina otomatîk û rastkirina otomatîk vemirîne, lê nikare dîktekirina pergala xebitandinê vemirîne. Dîktekirinê ji bo nîşe an peyaman bi kar neynin. Rêveberê te dikare wê li ser komputerên birêvebirî vemirîne.",
+    "androidMessage": "Nivîsandina bi deng a pergalê dikare dengê te bişîne ewrê, û hin klavye tiştê tu dinivîsî dişînin hesabekî ewrê û jê fêr dibin. Llamenos ji klavyeya te dixwaze ku ji tiştê tu dinivîsî fêr nebe û têketina bi deng nepêşkêş bike, lê Android dihêle klavye vê paşguh bike. Bişkoja mîkrofonê ji bo nîşe an peyaman bi kar neynin. Rêveberê te dikare vê li ser cîhazên birêvebirî bi zorê bisepîne.",
+    "imeWarningTitle": "Klavyeya te dikare tiştê tu dinivîsî parve bike",
+    "imeWarningMessage": "Klavyeya ku tu bi kar tînî ({{name}}) ne ji wan klavyeyan e ku Llamenos wan wekî yên ku tiştê tu dinivîsî li ser vê cîhazê dihêlin nas dike. Tu dikarî bi kar anîna wê bidomînî û tiştek nayê astengkirin. Heke bijarteya te hebe, ji bo nîşe û peyaman klavyeya hundirîn a cîhaza xwe bi kar bîne û di mîhengên klavyeyê de hevdemkirina ewrê û nivîsandina bi deng vemirîne.",
+    "imeWarningAction": "Mîhengên klavyeyê"
   },
   "cases": {
     "encryptedContent": "Naveroka şîfrekirî",
