@@ -219,9 +219,15 @@ describe('enforceDeclaredResponses', () => {
     expect(body.violation.issues[0].message).toMatch(/never captured/)
   })
 
-  it('refuses to register a spec that generation has already stripped', async () => {
-    const { api } = appWith(routerReturning({}), undefined, { register: false })
-    await generateSpecs(api)
-    expect(() => registerDeclaredResponses(api)).toThrow(/before the OpenAPI document is generated/)
+  it('refuses to register a spec whose validator has been stripped', () => {
+    // A declaration holding bare JSON Schema, with no `validate`, is what a
+    // spec that was resolved in place looks like. hono-openapi 1.6 no longer
+    // does that to the live spec, so the stripped shape is declared directly.
+    const r = new Hono()
+    r.get('/',
+      describeRoute({ responses: { 200: { description: 'page', content: { 'application/json': { schema: { type: 'object' } } } } } }),
+      c => c.json({}),
+    )
+    expect(() => appWith(r)).toThrow(/before the OpenAPI document is generated/)
   })
 })
