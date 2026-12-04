@@ -1,0 +1,13 @@
+# orchestrator/systemd/llamenos-fleet-record-heads.service
+[Unit]
+Description=Llámenos fleet — record fleet/review/recorded on review-skipped PR heads (#3351)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.llamenos-fleet/env
+ExecStart=%h/.local/bin/llamenos-fleet record-verdicts --heads
+SuccessExitStatus=0
+# Reads every open PR's files and check runs: minutes, not seconds, on a long list.
+TimeoutStartSec=900

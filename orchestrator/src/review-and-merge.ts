@@ -451,6 +451,10 @@ const CHECK_RUN_TITLES: Record<ReviewVerdict, string> = {
 const CHECK_RUN_SUMMARY_MAX = 65_000
 
 export interface PostCheckRunOptions {
+  /** The check run's title, when it is not a review's own verdict — the verdict
+   *  recorder (`review-recorded-sweep.ts`) records skips and carried verdicts
+   *  that no reviewer produced, and "Non-author review passed" would lie. */
+  title?: string
   /** Injected in tests; production mints per invocation and keeps no copy. */
   mintToken?: () => Promise<string>
   http?: AppHttp
@@ -502,7 +506,7 @@ export async function postReviewCheckRun(
     // description — so the gate can refuse it for a head whose set or
     // description has since changed (`reviewBinding`, #2884).
     external_id: binding,
-    output: { title: CHECK_RUN_TITLES[verdict], summary },
+    output: { title: opts.title ?? CHECK_RUN_TITLES[verdict], summary },
   })
   const token = await (opts.mintToken ?? mintInstallationToken)()
   const what = `recording the ${REVIEW_RECORDED_JOB} verdict for ${sha}`
@@ -518,6 +522,20 @@ export async function postReviewCheckRun(
       [token],
     )
   }
+}
+
+/**
+ * The two ports the verdict recorder (`review-recorded-sweep.ts`, #3351) is
+ * wired to by the CLI. They live HERE because this file is the one holder of
+ * both the App credential check and the one check-run POST (the rails in
+ * guards.test.ts and credential-boundary.test.ts); the recorder holds neither
+ * and is handed these, so there is still exactly one place that can write a
+ * verdict and one place that reads the key.
+ */
+export const verdictRecorderPorts = {
+  ready: async (): Promise<RecorderReadiness> => checkVerdictRecorder(),
+  post: (sha: string, verdict: 'PASS' | 'FAIL', text: string, binding: string, title: string): Promise<void> =>
+    postReviewCheckRun(sha, verdict, text, binding, { title }),
 }
 
 // ---------------------------------------------------------------------------

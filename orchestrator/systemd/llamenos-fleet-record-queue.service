@@ -1,0 +1,22 @@
+# orchestrator/systemd/llamenos-fleet-record-queue.service
+[Unit]
+Description=Llámenos fleet — record fleet/review/recorded on merge-group commits (#3351)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# %h is the unit owner's home directory (these are systemd USER units). The App
+# credentials (FLEET_REVIEW_APP_ID, ~/.llamenos-fleet/review-app.pem) are read
+# by the CLI itself; they are deliberately NOT an Actions secret — a merge_group
+# run executes the merge commit's own workflow files, so a secret there is a
+# secret a PR can read.
+Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.llamenos-fleet/env
+ExecStart=%h/.local/bin/llamenos-fleet record-verdicts --queue
+# Exit 0: recorded, or nothing to record. Exit 2 (the queue, or the App's
+# credentials, could not be read) and exit 1 (a verdict was judged and could not
+# be written) fail the unit on purpose: an unrecorded group is a group that
+# waits for a check that never arrives, and that must be loud.
+SuccessExitStatus=0
+# One GraphQL read, a few reads per queue entry, at most one write each.
+TimeoutStartSec=300

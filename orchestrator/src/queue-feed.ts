@@ -547,6 +547,53 @@ export interface QueueFeedResult {
 const emptyBranch = (branch: string, outcome: BranchFeedResult['outcome'], queuedBefore = 0): BranchFeedResult =>
   ({ branch, outcome, queuedBefore, armed: [], rearmed: [], armFailed: [], infraRequeued: [], skipped: [], notes: [] })
 
+/** A `decideReviewSet` result that decided: the only kind a skip is judged on. */
+export type DecidedReviewSet = Extract<Awaited<ReturnType<typeof decideReviewSet>>, { ok: true }>
+
+/** The deps the no-review-needed rules read — the gate's own three greens. */
+export type NoReviewNeededDeps = Pick<QueueFeedDeps, 'readPrCommits' | 'readPrDiff' | 'readKnopeToml' | 'log'>
+
+/**
+ * The knope release PR's green: the head branch is knope's AND the diff is
+ * nothing but a version swap (`releasePrShape` over a FRESH diff — never the
+ * check's colour). `undefined` when the rule does not apply or cannot be
+ * shown to hold. Exported so the verdict recorder (`review-recorded-sweep.ts`)
+ * judges a skip by the gate's own rule rather than a copy of it.
+ */
+export async function releasePrSkip(
+  pr: QueueFeedPr, files: readonly string[], set: DecidedReviewSet, deps: Pick<NoReviewNeededDeps, 'readPrDiff' | 'readKnopeToml'>,
+): Promise<{ covered: true; via: string } | undefined> {
+  if (set.fromLabels.length !== 0 || pr.headRefName !== KNOPE_RELEASE_BRANCH) return undefined
+  const [diff, knopeToml] = [await deps.readPrDiff(pr.number), await deps.readKnopeToml()]
+  if (diff === undefined || knopeToml === undefined) return undefined
+  const shape = releasePrShape({ branch: pr.headRefName, diff, changedFiles: files, knopeToml })
+  return shape.ok ? { covered: true, via: `release-pr (${shape.from} → ${shape.to}, version-only diff)` } : undefined
+}
+
+/**
+ * The gate's other two no-review-needed greens: a bot-authored PR (every
+ * commit a bot's, signed, the judged head present) and a Tier 0/1 diff (no
+ * reviewable content). Both are disabled by any profile in the set, exactly
+ * as in `decideReviewGate`. `undefined` when neither holds.
+ */
+export async function botOrLowTierSkip(
+  pr: QueueFeedPr, files: readonly string[], set: DecidedReviewSet, deps: Pick<NoReviewNeededDeps, 'readPrCommits' | 'log'>,
+): Promise<{ covered: true; via: string } | undefined> {
+  if (set.profiles.length !== 0) return undefined
+  const author = (pr.author ?? '').trim().toLowerCase()
+  if (author.length > 0 && REVIEW_SKIP_AUTHORS.some((a) => a.toLowerCase() === author)) {
+    const commits = await deps.readPrCommits(pr.number)
+    const allBot = commitsAllBotAuthored(commits, pr.headRefOid)
+    if (allBot.ok) return { covered: true, via: `bot-authored (${author}; every commit a bot's, signed, head present)` }
+    deps.log(`queue-feed: pr ${pr.number} is bot-authored but not bot-only: ${allBot.reason}`)
+  }
+  const tier = tierFor([...files])
+  if (tier.tier < 2) {
+    return { covered: true, via: `low-tier (tier ${tier.tier}: ${tier.reasons[0] ?? 'no reviewable content'})` }
+  }
+  return undefined
+}
+
 /**
  * The `fleet/review` coverage check — requirement 2. The artifact cache is
  * consulted FIRST (it is the honest record of a judgement of this exact
@@ -575,13 +622,8 @@ export async function reviewCoverageFor(
   // The knope release PR — the gate concludes it green with no review, so
   // no artifact exists for it; re-derive the shape from a FRESH diff rather
   // than trusting the check's colour.
-  if (set.fromLabels.length === 0 && pr.headRefName === KNOPE_RELEASE_BRANCH) {
-    const [diff, knopeToml] = [await deps.readPrDiff(pr.number), await deps.readKnopeToml()]
-    if (diff !== undefined && knopeToml !== undefined) {
-      const shape = releasePrShape({ branch: pr.headRefName, diff, changedFiles: files, knopeToml })
-      if (shape.ok) return { covered: true, via: `release-pr (${shape.from} → ${shape.to}, version-only diff)` }
-    }
-  }
+  const release = await releasePrSkip(pr, files, set, deps)
+  if (release !== undefined) return release
 
   if (isTreeSha(headTree)) {
     const claimDigestHex = claimDigest(pr.claim)
@@ -605,19 +647,8 @@ export async function reviewCoverageFor(
 
   // No artifact — the gate's no-review-needed greens, re-derived. Both are
   // disabled by any profile in the set, exactly as in `decideReviewGate`.
-  if (set.profiles.length === 0) {
-    const author = (pr.author ?? '').trim().toLowerCase()
-    if (author.length > 0 && REVIEW_SKIP_AUTHORS.some((a) => a.toLowerCase() === author)) {
-      const commits = await deps.readPrCommits(pr.number)
-      const allBot = commitsAllBotAuthored(commits, pr.headRefOid)
-      if (allBot.ok) return { covered: true, via: `bot-authored (${author}; every commit a bot's, signed, head present)` }
-      deps.log(`queue-feed: pr ${pr.number} is bot-authored but not bot-only: ${allBot.reason}`)
-    }
-    const tier = tierFor([...files])
-    if (tier.tier < 2) {
-      return { covered: true, via: `low-tier (tier ${tier.tier}: ${tier.reasons[0] ?? 'no reviewable content'})` }
-    }
-  }
+  const skip = await botOrLowTierSkip(pr, files, set, deps)
+  if (skip !== undefined) return skip
 
   return notCovered(
     `no PASS covers this head's tree and claim (scope ${reviewSetTag(set.profiles) ?? 'general'}), ` +

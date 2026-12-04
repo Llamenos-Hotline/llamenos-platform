@@ -1,0 +1,15 @@
+# orchestrator/systemd/llamenos-fleet-record-heads.timer
+[Unit]
+Description=Llámenos fleet verdict recorder for PR heads, every 5 minutes (offset from the tick and the queue feed)
+
+[Timer]
+# Offset from the tick (*:00,30) and the queue feed (*:07,22,37,52) so the three
+# do not spend one `gh` budget at once. A review-skipped PR (Dependabot, the
+# release PR, a docs-only diff) has no other producer of the App's run, so this
+# is how long one waits after a push before it can satisfy the required name.
+OnCalendar=*-*-* *:02/5:30
+AccuracySec=15s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
