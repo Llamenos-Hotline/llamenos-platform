@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# llamenos-docs-sweep — the weekly documentation sweep, run headless.
+#
+# Cuts a fresh worktree from origin/main on branch docs/sweep-<date>, then runs
+# one Claude Code session that follows .claude/skills/docs-sweep/SKILL.md in it.
+# Everything the run produces stays on this machine for the operator to review:
+#
+#   <worktree>                         the branch with the sweep's fix commits
+#   $STATE_DIR/runs/<date>/report.md   the weekly report (findings, proposals, drafted issues)
+#   $STATE_DIR/runs/<date>/inventory.json, slice-<area>.json
+#   $STATE_DIR/runs/<date>/session.jsonl   the transcript; its last line carries cost and duration
+#   $STATE_DIR/state.json              last swept commit and the deep-dive rotation
+#
+# The boundary. The session reads repo content, which could carry injected
+# instructions, so what it is granted is all that stops it:
+#
+#   - Bash: ONE rule, scripts/docs-sweep/sweep-tool.sh, whose subcommands are
+#     fixed command lines with validated arguments (no git flags, no hooks, no
+#     credential helper). No bun, git or shell otherwise.
+#   - Edit/Write: Markdown only, in the worktree and the run's output
+#     directory. Nothing the session can write is ever executed.
+#   - No GitHub or forge tokens in its environment, no fleet env file, no
+#     web tools; inside bwrap (when present) its HOME holds only the Claude
+#     login, so ~/.ssh, ~/.config/gh and ~/.llamenos-fleet are not there.
+#   - Pushing, PRs and issues are never the session's: publishing is a
+#     separate, operator-approved step after the operator reviews the run.
+#
+# This launcher, not the session, records the sweep in the state file once
+# the session exits cleanly (deterministic: the inventory chose the deep dive).
+#
+# Install (a human step, like the fleet units — see orchestrator/README.md):
+#   ln -sf "$PWD/orchestrator/bin/llamenos-docs-sweep" ~/.local/bin/llamenos-docs-sweep
+#   cp orchestrator/systemd/llamenos-docs-sweep.{service,timer} ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now llamenos-docs-sweep.timer
+#
+# Tunables (environment of the unit, which sets none by default):
+#   DOCS_SWEEP_MODEL      lead session model (default: opus)
+#   DOCS_SWEEP_MAX_USD    passed to --max-budget-usd when set
+#   DOCS_SWEEP_STATE_DIR  default: ~/.llamenos-fleet/docs-sweep
+#   DOCS_SWEEP_NO_BWRAP   set to 1 to run without bwrap (the tool rules still apply)
+set -euo pipefail
+
+export PATH="$HOME/.bun/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  DIR="$(cd -P "$(dirname "$SELF")" && pwd)"
+  SELF="$(readlink "$SELF")"
+  [[ $SELF != /* ]] && SELF="$DIR/$SELF"
+done
+REPO="$(cd -P "$(dirname "$SELF")/../.." && pwd)"
+
+STATE_DIR="${DOCS_SWEEP_STATE_DIR:-$HOME/.llamenos-fleet/docs-sweep}"
+DATE="$(date +%F)"
+WT="$STATE_DIR/worktrees/$DATE"
+BRANCH="docs/sweep-$DATE"
+OUT="$STATE_DIR/runs/$DATE"
+STATE="$STATE_DIR/state.json"
+mkdir -p "$STATE_DIR/worktrees" "$OUT"
+
+exec 9>"$STATE_DIR/lock"
+flock -n 9 || { echo "llamenos-docs-sweep: another sweep is running" >&2; exit 0; }
+
+if [ -e "$WT" ]; then
+  echo "llamenos-docs-sweep: $WT already exists — one sweep per day; remove it to re-run" >&2
+  exit 1
+fi
+
+# Deterministic setup, before any model runs: this launcher's own git, with
+# whatever credentials the host has for fetching.
+git -C "$REPO" fetch --quiet origin main
+git -C "$REPO" worktree add --quiet -b "$BRANCH" "$WT" origin/main
+GIT_COMMON="$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)"
+# A failed install is not fatal: a fix that wants the site build will report
+# that it could not verify.
+(cd "$WT" && bun install --frozen-lockfile --ignore-scripts >"$OUT/bun-install.log" 2>&1) \
+  || echo "llamenos-docs-sweep: bun install failed in $WT (see $OUT/bun-install.log)" >&2
+
+# ── The session's grants (asserted by scripts/docs-sweep/launcher.test.ts) ──
+ALLOWED_TOOLS=(
+  'Read' 'Glob' 'Grep' 'Agent' 'Skill' 'TodoWrite'
+  'Edit(**/*.md)' 'Write(**/*.md)'
+  "Edit(/$OUT/*.md)" "Write(/$OUT/*.md)"
+  'Bash(bash scripts/docs-sweep/sweep-tool.sh:*)'
+)
+DISALLOWED_TOOLS=(
+  'WebFetch' 'WebSearch' 'NotebookEdit'
+  'Edit(lefthook.yml)' 'Write(lefthook.yml)'
+  'Edit(.husky/**)' 'Write(.husky/**)'
+  'Edit(.githooks/**)' 'Write(.githooks/**)'
+  'Edit(scripts/**)' 'Write(scripts/**)'
+  'Edit(orchestrator/bin/**)' 'Write(orchestrator/bin/**)'
+  'Edit(.claude/settings*.json)' 'Write(.claude/settings*.json)'
+)
+
+PROMPT="Run the docs-sweep skill (.claude/skills/docs-sweep/SKILL.md) as the lead, scheduled weekly run.
+Output directory: $OUT. Every shell action goes through: bash scripts/docs-sweep/sweep-tool.sh <subcommand>.
+Commit category-(a) fixes with the tool's commit subcommand on the current branch ($BRANCH)."
+
+budget=()
+[ -n "${DOCS_SWEEP_MAX_USD:-}" ] && budget=(--max-budget-usd "$DOCS_SWEEP_MAX_USD")
+
+session=(
+  claude --print --output-format stream-json --verbose
+  --model "${DOCS_SWEEP_MODEL:-opus}"
+  --permission-mode dontAsk
+  --add-dir "$OUT"
+  --allowedTools "${ALLOWED_TOOLS[@]}"
+  --disallowedTools "${DISALLOWED_TOOLS[@]}"
+  "${budget[@]}"
+  "$PROMPT"
+)
+
+# The sandbox and the session's environment live in one sourced file, so the
+# test runs the same argv (scripts/docs-sweep/launcher.test.ts).
+# shellcheck source=../lib/docs-sweep-sandbox.sh
+. "$REPO/orchestrator/lib/docs-sweep-sandbox.sh"
+# The sandbox binds the state file, so it must exist before the session starts.
+# An empty first-run state, in loadState's own shape.
+[ -e "$STATE" ] || printf '{"version":1,"lastSweep":null,"history":[]}\n' >"$STATE"
+docs_sweep_build_env
+docs_sweep_build_sandbox
+
+rc=0
+(cd "$WT" && "${sandbox[@]}" "${clean_env[@]}" "${session[@]}") >"$OUT/session.jsonl" || rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "llamenos-docs-sweep: session exited $rc; not recording the sweep (see $OUT/session.jsonl)" >&2
+  exit "$rc"
+fi
+
+deep_dive="$(bun -e 'console.log((await Bun.file(process.argv[1]).json()).deepDive)' "$OUT/inventory.json")"
+head="$(bun -e 'console.log((await Bun.file(process.argv[1]).json()).head)' "$OUT/inventory.json")"
+bun "$WT/scripts/docs-sweep/inventory.ts" record --deep-dive "$deep_dive" --commit "$head" --state "$STATE"
+
+echo "llamenos-docs-sweep: done — branch $BRANCH in $WT, report $OUT/report.md"

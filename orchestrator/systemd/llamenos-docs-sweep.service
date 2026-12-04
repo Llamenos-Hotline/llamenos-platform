@@ -1,0 +1,23 @@
+[Unit]
+Description=Llámenos weekly documentation sweep (headless Claude Code, local branch + report)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# %h is the unit owner's home directory (these are systemd USER units). There is
+# deliberately no WorkingDirectory=: the wrapper installed at
+# %h/.local/bin/llamenos-docs-sweep is a symlink into the repo checkout, resolves
+# the checkout itself, and cuts a fresh worktree from origin/main for the run
+# (see orchestrator/bin/llamenos-docs-sweep). The run never pushes; its branch
+# and report wait under ~/.llamenos-fleet/docs-sweep/ for the operator.
+Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Deliberately NO EnvironmentFile: the fleet env file carries forge tokens, and
+# nothing of it may reach a session that reads untrusted repo content. Tunables
+# (DOCS_SWEEP_MODEL, DOCS_SWEEP_MAX_USD) go in a drop-in as Environment= lines.
+ExecStart=%h/.local/bin/llamenos-docs-sweep
+# A sweep fans out researcher subagents across the whole doc set; give it room,
+# but not unbounded — a wedged session must not hold the lock into next week.
+TimeoutStartSec=4h
+# The session runs in the foreground of this unit (no tmux hand-off), so the
+# default KillMode=control-group is right: stopping the unit stops the sweep.
+Nice=10

@@ -1,0 +1,15 @@
+[Unit]
+Description=Llámenos documentation sweep, weekly (Saturday 03:00)
+
+[Timer]
+# ABSOLUTE wall-clock, for the reason llamenos-fleet-digest.timer gives: an
+# OnCalendar expression has no "last activation" to anchor to, so it cannot
+# silently go quiet the way OnBootSec/OnUnitActiveSec can. Saturday night keeps
+# the sweep's token spend and disk churn off the fleet's busy weekday hours.
+OnCalendar=Sat *-*-* 03:00:00
+Persistent=true
+AccuracySec=1min
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target
