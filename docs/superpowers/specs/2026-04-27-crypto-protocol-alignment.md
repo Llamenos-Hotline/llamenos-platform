@@ -64,7 +64,7 @@ The PUK provides a stable encryption identity across devices:
   - `dh = HMAC(seed, "llamenos:puk:dh:v1" || BE32(gen))` → X25519 encryption seed
   - `secretbox = HMAC(seed, "llamenos:puk:secretbox:v1" || BE32(gen))` → AES-256-GCM key (CLKR chain)
 
-**Distribution**: PUK seed is HPKE-sealed individually to each device's X25519 public key.
+**Distribution**: PUK seed is HPKE-sealed individually to each device's X25519 public key. *(Superseded for the key shape: under the v2 wire format (D16) a device encryption key is an X-Wing `kemPk` and the PUK is wrapped to it; see `2026-11-25-v2-device-linking-and-recovery.md` §2 and §4.1. #3393)*
 
 **Rotation (CLKR)**: On device removal or periodic rotation:
 
