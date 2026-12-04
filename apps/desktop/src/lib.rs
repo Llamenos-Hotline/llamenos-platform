@@ -6,6 +6,7 @@ mod clipboard;
 mod crypto;
 mod deep_link;
 mod net;
+mod process_hardening;
 mod voice;
 
 use tauri::{Emitter, Manager};
@@ -24,6 +25,13 @@ fn clear_clipboard_on_exit(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // First, before any secret is in memory. A development build keeps its dumps
+    // for debugging; a shipped build never writes one.
+    if !cfg!(debug_assertions)
+        && let Err(e) = process_hardening::forbid_core_dumps()
+    {
+        eprintln!("could not suppress crash dumps: {e}");
+    }
     let builder = tauri::Builder::default()
         .plugin(
             tauri_plugin_stronghold::Builder::new(|password| {

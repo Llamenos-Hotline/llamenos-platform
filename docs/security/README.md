@@ -20,6 +20,7 @@ This directory contains security documentation for Llamenos, a crisis response h
 | [Incident Response](INCIDENT_RESPONSE.md) | Server compromise, CI/CD compromise, account compromise, GDPR notification | Operators |
 | [Certificate Pins](CERTIFICATE_PINS.md) | iOS/Android certificate pinning (scaffolding — pins pending first deployment) | Mobile developers |
 | [TLS Trust Stores](OUTBOUND_TLS_TRUST.md) | Which root store each server image and client channel actually trusts, how each stays current, outbound pinning posture | Auditors, operators, DevOps |
+| [Desktop Process Memory](PROCESS_MEMORY.md) | Crash-dump suppression for the desktop shell, what it costs, and the accepted Windows risk | Auditors, operators |
 | [Security Gaps and Roadmap](SECURITY_GAPS_AND_ROADMAP.md) | Known gaps, incomplete implementations, planned improvements | Auditors, developers, operators |
 
 ### Historical Audit Reports
