@@ -65,18 +65,12 @@ class HubSelfServiceSteps : BaseSteps() {
     @When("I navigate to hub communications settings")
     fun iNavigateToHubCommunicationsSettings() {
         // Try dashboard card first, then settings navigation
-        try {
-            navigateViaDashboardCard("communications-card")
-        } catch (_: Throwable) {
-            // Fall back to settings navigation
+        navigateToTab(NAV_DASHBOARD)
+        if (tagExists("communications-card")) {
+            clickTag("communications-card")
+        } else {
             navigateToTab(NAV_SETTINGS)
-            try {
-                onNodeWithTag("settings-communications-card").performScrollTo()
-                onNodeWithTag("settings-communications-card").performClick()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) {
-                Log.w(TAG, "Communications card not found in settings — may not be visible for this role")
-            }
+            clickTag("settings-communications-card")
         }
 
         // Wait for the communications screen to load
@@ -111,10 +105,10 @@ class HubSelfServiceSteps : BaseSteps() {
         val hasStartSetup = composeRule.onAllNodesWithTag("start-setup-button")
             .fetchSemanticsNodes().isNotEmpty()
         if (hasStartSetup) {
-            onNodeWithTag("start-setup-button").performClick()
+            clickTag("start-setup-button")
         } else {
             // Provider already connected — tap manage
-            onNodeWithTag("manage-provider-button").performClick()
+            clickTag("manage-provider-button")
         }
         composeRule.waitForIdle()
     }
@@ -142,7 +136,7 @@ class HubSelfServiceSteps : BaseSteps() {
             composeRule.onAllNodes(hasTestTagPrefix("template-card-")).onFirst().performClick()
         } else {
             // No templates loaded — start from scratch
-            onNodeWithTag("template-from-scratch").performClick()
+            clickTag("template-from-scratch")
         }
         composeRule.waitForIdle()
     }
@@ -152,7 +146,7 @@ class HubSelfServiceSteps : BaseSteps() {
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("template-from-scratch").fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("template-from-scratch").performClick()
+        clickTag("template-from-scratch")
         composeRule.waitForIdle()
     }
 
@@ -190,7 +184,7 @@ class HubSelfServiceSteps : BaseSteps() {
         // On CI emulator the channel checklist can push this button below the
         // bottom-sheet viewport. Scroll it into view so the click registers.
         onNodeWithTag("onboarding-next-provider").performScrollTo()
-        onNodeWithTag("onboarding-next-provider").performClick()
+        clickTag("onboarding-next-provider")
         composeRule.waitForIdle()
 
         // Wait for provider step to render
@@ -206,7 +200,7 @@ class HubSelfServiceSteps : BaseSteps() {
             composeRule.onAllNodesWithTag("onboarding-next-phone").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag("onboarding-next-phone").performScrollTo()
-        onNodeWithTag("onboarding-next-phone").performClick()
+        clickTag("onboarding-next-phone")
         composeRule.waitForIdle()
 
         // Wait for the phone number step to render
@@ -222,7 +216,7 @@ class HubSelfServiceSteps : BaseSteps() {
             composeRule.onAllNodesWithTag("onboarding-next-summary").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag("onboarding-next-summary").performScrollTo()
-        onNodeWithTag("onboarding-next-summary").performClick()
+        clickTag("onboarding-next-summary")
         composeRule.waitForIdle()
 
         // Now click the "Complete" button on the summary step
@@ -230,7 +224,7 @@ class HubSelfServiceSteps : BaseSteps() {
             composeRule.onAllNodesWithTag("onboarding-complete").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag("onboarding-complete").performScrollTo()
-        onNodeWithTag("onboarding-complete").performClick()
+        clickTag("onboarding-complete")
         composeRule.waitForIdle()
     }
 
@@ -291,8 +285,7 @@ class HubSelfServiceSteps : BaseSteps() {
             if (exists) {
                 // Scroll into view first — on smaller CI emulator screens,
                 // lower channels (whatsapp, telegram, rcs) may be below the fold.
-                try { onNodeWithTag(tag).performScrollTo() } catch (_: Throwable) {}
-                onNodeWithTag(tag).assertIsDisplayed()
+                assertTagDisplayed(tag)
             }
         }
     }
@@ -307,7 +300,7 @@ class HubSelfServiceSteps : BaseSteps() {
         }
         onNodeWithTag(tag).performScrollTo()
         val enable = toggleStateOf(tag) != ToggleableState.On
-        onNodeWithTag(tag).performClick()
+        clickTag(tag)
         composeRule.waitForIdle()
         onNodeWithTag(tag).assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, enable.asToggleableState()))
         toggledChannel = channelName
@@ -367,7 +360,7 @@ class HubSelfServiceSteps : BaseSteps() {
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("hub-communications-refresh").fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("hub-communications-refresh").performClick()
+        clickTag("hub-communications-refresh")
         composeRule.waitForIdle()
     }
 

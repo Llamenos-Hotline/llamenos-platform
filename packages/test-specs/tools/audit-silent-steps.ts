@@ -749,6 +749,13 @@ export function writeSilentBaseline(findings: SilentStepFinding[], path = SILENT
  * android 291 -> 280 on 2026-12-04 (#3328): the blast-campaign and custom-fields steps (and the shared
  * "I should see the {string} heading") now throw instead of catching, and both files ship.
  *
+ * android 280 -> 60, and executed-through-Then 5 -> 3, on 2026-12-04 (#3397): every click, gesture,
+ * text input and node lookup in a step now goes through the BaseSteps helpers (`clickTag`,
+ * `typeIntoTag`, `clickFirstWithTagPrefix`, ...) that scroll the node into view and throw naming it, so
+ * a step that cannot act fails there. What is left catches something that is not an action on the UI
+ * under test: a scroll attempted inside a `waitUntil` predicate, a diagnostic dump, reading the text of
+ * a node that may carry none, teardown, and the crypto steps (see #3397's follow-up).
+ *
  * Relationship to the silent-step baseline: they measure DIFFERENT defects and neither
  * supersedes the other. `silent-steps.baseline.json` is per-step and authoritative for steps
  * that assert nothing; this is a per-platform COUNT, authoritative only for steps that catch and
@@ -756,8 +763,8 @@ export function writeSilentBaseline(findings: SilentStepFinding[], path = SILENT
  * lists every swallowing step and why the ceiling must be re-measured, not bumped, when it trips.
  */
 const SWALLOW_BASELINE: { steps: Record<AuditPlatform, number>; androidExecutedThroughThen: number } = {
-  steps: { "desktop-backend": 64, android: 280 },
-  androidExecutedThroughThen: 5,
+  steps: { "desktop-backend": 64, android: 60 },
+  androidExecutedThroughThen: 3,
 };
 
 // ---- CLI ----

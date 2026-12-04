@@ -47,55 +47,35 @@ class ActiveCallSteps : BaseSteps() {
 
         // Create a shift with this volunteer so call routing works
         val hubId = ScenarioHooks.currentHubId
-        try {
-            SimulationClient.createShift(signingPubkey, hubId.ifEmpty { null })
-            Log.d("ActiveCallSteps", "Created test shift for ${signingPubkey.take(16)}... in hub $hubId")
-        } catch (e: Throwable) {
-            Log.w("ActiveCallSteps", "Shift creation failed: ${e.message}")
-        }
+        SimulationClient.createShift(signingPubkey, hubId.ifEmpty { null })
+        Log.d("ActiveCallSteps", "Created test shift for ${signingPubkey.take(16)}... in hub $hubId")
 
         // Simulate an incoming call and answer it via the test backend.
         // The call will then appear on the dashboard as an active call card.
-        try {
-            Log.d("ActiveCallSteps", "Simulating call in hub: $hubId")
-            val callResult = SimulationClient.simulateIncomingCall(
-                callerNumber = "+15559${System.currentTimeMillis().toString().takeLast(6)}",
-                hubId = hubId.ifEmpty { null },
-            )
-            activeCallId = callResult.callId
-            Log.d("ActiveCallSteps", "Simulated call: id=$activeCallId, status=${callResult.status}, error=${callResult.error}")
+        Log.d("ActiveCallSteps", "Simulating call in hub: $hubId")
+        val callResult = SimulationClient.simulateIncomingCall(
+            callerNumber = "+15559${System.currentTimeMillis().toString().takeLast(6)}",
+            hubId = hubId.ifEmpty { null },
+        )
+        activeCallId = callResult.callId
+        Log.d("ActiveCallSteps", "Simulated call: id=$activeCallId, status=${callResult.status}, error=${callResult.error}")
+        check(activeCallId.isNotEmpty()) { "The backend did not simulate a call: status=${callResult.status}, error=${callResult.error}" }
 
-            if (activeCallId.isNotEmpty()) {
-                val answerResult = SimulationClient.simulateAnswerCall(
-                    callId = activeCallId,
-                    pubkey = signingPubkey,
-                )
-                Log.d("ActiveCallSteps", "Answered call: status=${answerResult.status}, error=${answerResult.error}")
-            }
-        } catch (e: Throwable) {
-            Log.w("ActiveCallSteps", "Call simulation failed: ${e.message}", e)
-        }
+        val answerResult = SimulationClient.simulateAnswerCall(
+            callId = activeCallId,
+            pubkey = signingPubkey,
+        )
+        Log.d("ActiveCallSteps", "Answered call: status=${answerResult.status}, error=${answerResult.error}")
 
         // Force DashboardViewModel to re-fetch active calls.
         // DashboardViewModel subscribes to refreshTrigger and calls refresh().
         triggerHubRefresh()
 
-        // Wait for the active call card to appear
-        try {
-            composeRule.waitUntil(15_000) {
-                composeRule.onAllNodesWithTag("active-call-card").fetchSemanticsNodes().isNotEmpty()
-            }
-        } catch (_: Throwable) {
-            // Retry: trigger another hub refresh cycle
+        // Wait for the active call card to appear; one more hub refresh cycle if the first missed it.
+        if (!awaitTag("active-call-card", 15_000)) {
             Log.d("ActiveCallSteps", "active-call-card not found, retrying with hub refresh")
             triggerHubRefresh()
-            try {
-                composeRule.waitUntil(15_000) {
-                    composeRule.onAllNodesWithTag("active-call-card").fetchSemanticsNodes().isNotEmpty()
-                }
-            } catch (_: Throwable) {
-                Log.w("ActiveCallSteps", "active-call-card did not appear after retry")
-            }
+            waitForNode("active-call-card", timeoutMillis = 15_000)
         }
     }
 
@@ -118,12 +98,7 @@ class ActiveCallSteps : BaseSteps() {
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("hangup-button").fetchSemanticsNodes().isNotEmpty()
         }
-        try {
-            onNodeWithTag("hangup-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            Log.w("ActiveCallSteps", "Hangup button not available")
-        }
+        clickTag("hangup-button")
     }
 
     @Then("the active call card should disappear")
@@ -145,12 +120,7 @@ class ActiveCallSteps : BaseSteps() {
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("ban-hangup-button").fetchSemanticsNodes().isNotEmpty()
         }
-        try {
-            onNodeWithTag("ban-hangup-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            Log.w("ActiveCallSteps", "Ban+Hangup button not available")
-        }
+        clickTag("ban-hangup-button")
     }
 
     @Then("the ban dialog should appear")
@@ -176,7 +146,7 @@ class ActiveCallSteps : BaseSteps() {
         composeRule.waitUntil(15_000) {
             composeRule.onAllNodesWithTag("active-call-card").fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("report-spam-button").assertIsDisplayed()
+        assertTagDisplayed("report-spam-button")
     }
 
     @Then("the quick note button should be visible on the call card")
@@ -184,7 +154,7 @@ class ActiveCallSteps : BaseSteps() {
         composeRule.waitUntil(15_000) {
             composeRule.onAllNodesWithTag("active-call-card").fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("quick-note-button").assertIsDisplayed()
+        assertTagDisplayed("quick-note-button")
     }
 
     // ---- Helpers ----

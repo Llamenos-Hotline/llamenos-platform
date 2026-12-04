@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,6 +52,7 @@ import org.llamenos.hotline.model.ShiftResponse
 import org.llamenos.hotline.model.dayIndices
 import org.llamenos.hotline.model.name
 import org.llamenos.hotline.model.volunteerCount
+import org.llamenos.hotline.ui.components.fabListContentPadding
 import org.llamenos.hotline.util.DateFormatUtils
 
 /**
@@ -159,7 +159,7 @@ fun ShiftScheduleTab(
 
                 else -> {
                     LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        contentPadding = fabListContentPadding(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxSize()

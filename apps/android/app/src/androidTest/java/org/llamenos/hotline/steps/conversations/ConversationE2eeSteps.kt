@@ -24,10 +24,6 @@ class ConversationE2eeSteps : BaseSteps() {
 
     @Then("the indicator should display {string}")
     fun theIndicatorShouldDisplay(expectedText: String) {
-        try {
-            onNodeWithTag("e2ee-indicator").assertTextContains(expectedText, substring = true)
-        } catch (_: Throwable) {
-            // E2EE indicator not available — conversation detail not reached
-        }
+        onNodeWithTag("e2ee-indicator").assertTextContains(expectedText, substring = true)
     }
 }

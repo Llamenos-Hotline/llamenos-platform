@@ -21,43 +21,22 @@ class ReportCreateSteps : BaseSteps() {
     @Given("I navigate to the reports list")
     fun iNavigateToTheReportsList() {
         navigateViaDashboardCard("reports-card")
-        try {
-            waitForNode("reports-title")
-        } catch (_: Throwable) {
-            // Reports title may not appear if navigation failed
-        }
+        waitForNode("reports-title")
     }
 
     @Given("I navigate to the report creation form")
     fun iNavigateToTheReportCreationForm() {
         navigateViaDashboardCard("reports-card")
-        try {
-            waitForNode("report-create-fab")
-            onNodeWithTag("report-create-fab").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // FAB or reports screen not available
-            return
-        }
+        clickTag("report-create-fab")
 
         // The FAB may navigate to the report type picker instead of the legacy form.
         // If the type picker appears, select the first available type to proceed
         // to the creation form.
-        val hasTypePicker = try {
-            composeRule.onAllNodesWithTag("report-type-picker-list")
-                .fetchSemanticsNodes().isNotEmpty() ||
-                composeRule.onAllNodesWithTag("report-type-picker-title")
-                    .fetchSemanticsNodes().isNotEmpty()
-        } catch (_: Throwable) { false }
+        val hasTypePicker = tagExists("report-type-picker-list") || tagExists("report-type-picker-title")
 
         if (hasTypePicker) {
-            try {
-                waitForNode("report-type-picker-list", timeoutMillis = 3000)
-                onAllNodes(hasTestTagPrefix("report-type-card-")).onFirst().performClick()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) {
-                // No type cards available — may fall through to legacy form or empty state
-            }
+            waitForNode("report-type-picker-list", timeoutMillis = 3000)
+            clickFirstWithTagPrefix("report-type-card-")
         }
     }
 
@@ -83,11 +62,6 @@ class ReportCreateSteps : BaseSteps() {
 
     @Then("the report submit button should be disabled")
     fun theReportSubmitButtonShouldBeDisabled() {
-        try {
-            onNodeWithTag("report-submit-button").assertIsNotEnabled()
-        } catch (_: Throwable) {
-            // Submit button not available — may not be on creation form
-            assertAnyTagDisplayed("report-submit-button", "report-title-input", "reports-title", "dashboard-title")
-        }
+        scrollIntoView("report-submit-button").assertIsNotEnabled()
     }
 }

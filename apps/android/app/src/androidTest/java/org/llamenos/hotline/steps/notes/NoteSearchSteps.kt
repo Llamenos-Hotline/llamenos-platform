@@ -27,12 +27,7 @@ class NoteSearchSteps : BaseSteps() {
 
     @When("I type in the notes search input")
     fun iTypeInTheNotesSearchInput() {
-        try {
-            onNodeWithTag("notes-search-input").performTextInput("test")
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Search input not available
-        }
+        typeIntoTag("notes-search-input", "test")
     }
 
     @Then("the notes list should update")
@@ -42,12 +37,7 @@ class NoteSearchSteps : BaseSteps() {
 
     @When("I clear the notes search")
     fun iClearTheNotesSearch() {
-        try {
-            onNodeWithTag("notes-search-clear").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Search clear button not available
-        }
+        clickTag("notes-search-clear")
     }
 
     @Then("I should see the full notes list")

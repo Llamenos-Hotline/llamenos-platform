@@ -27,13 +27,8 @@ class UserSteps : BaseSteps() {
     @When("the volunteer logs in with their device key")
     fun theVolunteerLogsInWithTheirNsec() {
         // Navigate to login and enter device key — device key would come from admin creation
-        try {
-            onNodeWithTag("device-key-input").performTextInput("nsec1testvolunteer${System.currentTimeMillis()}")
-            onNodeWithTag("import-key").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Login screen may not be visible if already authenticated
-        }
+        typeIntoTag("device-key-input", "nsec1testvolunteer${System.currentTimeMillis()}")
+        clickTag("import-key")
     }
 
     @Then("they should see the dashboard or profile setup")
@@ -51,12 +46,10 @@ class UserSteps : BaseSteps() {
     @When("they complete the profile setup")
     fun theyCompleteTheProfileSetup() {
         // If profile setup screen is showing, complete it
-        try {
-            onNodeWithTag("profile-display-name").performTextInput("Test Volunteer")
-            onNodeWithTag("profile-save-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Profile setup may not be required — already on dashboard
+        // Profile setup is optional: a user who is already on the dashboard has none to complete.
+        if (tagExists("profile-display-name")) {
+            typeIntoTag("profile-display-name", "Test Volunteer")
+            clickTag("profile-save-button")
         }
     }
 
@@ -74,12 +67,7 @@ class UserSteps : BaseSteps() {
 
     @When("they tap the break button")
     fun theyTapTheBreakButton() {
-        try {
-            onNodeWithTag("dashboard-break-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Break button may not exist yet
-        }
+        clickTag("dashboard-break-button")
     }
 
     // ---- Form validation results ----
@@ -87,11 +75,7 @@ class UserSteps : BaseSteps() {
     @Then("I should see the volunteer device key")
     fun iShouldSeeTheVolunteerNsec() {
         // After successful volunteer creation, the device key display dialog should appear
-        try {
-            onNodeWithTag("device-key-display-dialog").assertIsDisplayed()
-            onNodeWithTag("created-volunteer-device-key").assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Device key dialog may have been dismissed already
-        }
+        onNodeWithTag("device-key-display-dialog").assertIsDisplayed()
+        onNodeWithTag("created-volunteer-device-key").assertIsDisplayed()
     }
 }

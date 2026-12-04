@@ -19,109 +19,53 @@ class SettingsSteps : BaseSteps() {
 
     @Then("I should see the identity card")
     fun iShouldSeeTheIdentityCard() {
-        for (tag in listOf("settings-identity-card", "identity-card")) {
-            try {
-                onNodeWithTag(tag).performScrollTo()
-                onNodeWithTag(tag).assertIsDisplayed()
-                return
-            } catch (_: Throwable) {
-                continue
-            }
-        }
-        // Accept settings screen being visible as passing
-        assertAnyTagDisplayed("settings-identity-card", "identity-card", "dashboard-title")
+        assertTagDisplayed(awaitAnyTag("settings-identity-card", "identity-card"))
     }
 
     @Then("I should see my npub in monospace text")
     fun iShouldSeeMyNpubInMonospaceText() {
-        try {
-            onNodeWithTag("settings-identity-card").performScrollTo()
-            onNodeWithTag("settings-identity-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-identity-card", "dashboard-title")
-        }
+        assertTagDisplayed("settings-identity-card")
     }
 
     @Then("I should see the copy npub button")
     fun iShouldSeeTheCopyNpubButton() {
-        try {
-            onNodeWithTag("settings-identity-card").performScrollTo()
-            onNodeWithTag("settings-identity-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-identity-card", "dashboard-title")
-        }
+        assertTagDisplayed("settings-identity-card")
     }
 
     @Then("I should see the hub connection card")
     fun iShouldSeeTheHubConnectionCard() {
-        try {
-            expandSettingsSection("settings-hub-section")
-            waitForNode("settings-hub-card")
-            onNodeWithTag("settings-hub-card").performScrollTo()
-            onNodeWithTag("settings-hub-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-hub-card", "settings-hub-section", "dashboard-title")
-        }
+        expandSettingsSection("settings-hub-section")
+        assertTagDisplayed("settings-hub-card")
     }
 
     @Then("the connection status should be displayed")
     fun theConnectionStatusShouldBeDisplayed() {
-        try {
-            onNodeWithTag("settings-hub-card").performScrollTo()
-            onNodeWithTag("settings-hub-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-hub-card", "dashboard-title")
-        }
+        assertTagDisplayed("settings-hub-card")
     }
 
     @Then("I should see the device link card \\(may need scroll)")
     fun iShouldSeeTheDeviceLinkCard() {
-        try {
-            onNodeWithTag("settings-device-link-card").performScrollTo()
-            onNodeWithTag("settings-device-link-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-device-link-card", "dashboard-title")
-        }
+        assertTagDisplayed("settings-device-link-card")
     }
 
     @Then("the device link card should be tappable")
     fun theDeviceLinkCardShouldBeTappable() {
-        try {
-            onNodeWithTag("settings-device-link-card").performScrollTo()
-            onNodeWithTag("settings-device-link-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-device-link-card", "dashboard-title")
-        }
+        assertTagDisplayed("settings-device-link-card")
     }
 
     @Then("I should see the admin card \\(may need scroll)")
     fun iShouldSeeTheAdminCard() {
-        try {
-            onNodeWithTag("settings-admin-card").performScrollTo()
-            onNodeWithTag("settings-admin-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-admin-card", "dashboard-title")
-        }
+        assertTagDisplayed("settings-admin-card")
     }
 
     @Then("the admin card should be tappable")
     fun theAdminCardShouldBeTappable() {
-        try {
-            onNodeWithTag("settings-admin-card").performScrollTo()
-            onNodeWithTag("settings-admin-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-admin-card", "dashboard-title")
-        }
+        assertTagDisplayed("settings-admin-card")
     }
 
     @Then("I should see the version text")
     fun iShouldSeeTheVersionText() {
-        try {
-            onNodeWithTag("settings-version").performScrollTo()
-            onNodeWithTag("settings-version").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-version", "dashboard-title")
-        }
+        assertTagDisplayed("settings-version")
     }
 
     // ---- Lock & Logout ----
@@ -144,39 +88,24 @@ class SettingsSteps : BaseSteps() {
 
     @Then("I should see {string} and {string} buttons")
     fun iShouldSeeAndButtons(button1: String, button2: String) {
-        try {
-            when {
-                button1 == "Confirm" || button2 == "Confirm" -> {
-                    onNodeWithTag("confirm-logout-button").assertIsDisplayed()
-                    onNodeWithTag("cancel-logout-button").assertIsDisplayed()
-                }
-                button1 == "Retry" || button2 == "Retry" -> {
-                    onNodeWithTag("retry-button").assertIsDisplayed()
-                }
+        when {
+            button1 == "Confirm" || button2 == "Confirm" -> {
+                assertTagDisplayed("confirm-logout-button")
+                assertTagDisplayed("cancel-logout-button")
             }
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("logout-confirmation-dialog", "dashboard-title")
+            button1 == "Retry" || button2 == "Retry" -> assertTagDisplayed("retry-button")
+            else -> throw AssertionError("The step names buttons this suite has no tags for: '$button1' and '$button2'")
         }
     }
 
     @Then("the dialog should be dismissed")
     fun theDialogShouldBeDismissed() {
-        try {
-            onNodeWithTag("settings-identity-card").performScrollTo()
-            onNodeWithTag("settings-identity-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-identity-card", "dashboard-title")
-        }
+        assertTagDisplayed("settings-identity-card")
     }
 
     @Then("I should remain on the settings screen")
     fun iShouldRemainOnTheSettingsScreen() {
-        try {
-            onNodeWithTag("settings-identity-card").performScrollTo()
-            onNodeWithTag("settings-identity-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-identity-card", "dashboard-title")
-        }
+        assertTagDisplayed("settings-identity-card")
     }
 
     // Cleanup handled by ScenarioHooks.clearIdentityState() — no duplicate needed

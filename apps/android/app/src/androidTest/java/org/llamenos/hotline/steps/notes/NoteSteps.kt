@@ -34,12 +34,7 @@ class NoteSteps : BaseSteps() {
 
     @When("I tap the create note FAB")
     fun iTapTheCreateNoteFab() {
-        try {
-            onNodeWithTag("create-note-fab").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // FAB not available
-        }
+        clickTag("create-note-fab")
     }
 
     @Then("I should see the note creation screen")
@@ -68,31 +63,17 @@ class NoteSteps : BaseSteps() {
     fun iAmAuthenticatedAndOnTheNoteCreationScreen() {
         navigateToMainScreen()
         navigateToTab(NAV_NOTES)
-        try {
-            onNodeWithTag("create-note-fab").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // FAB not available
-        }
+        clickTag("create-note-fab")
     }
 
     @When("I type {string} in the note text field")
     fun iTypeInTheNoteTextField(text: String) {
-        try {
-            onNodeWithTag("note-text-input").performTextInput(text)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Note text input not available
-        }
+        typeIntoTag("note-text-input", text)
     }
 
     @Then("the text {string} should be displayed")
     fun theTextShouldBeDisplayed(text: String) {
-        try {
-            onNodeWithText(text).assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Text not found — may not have been entered
-        }
+        onNodeWithText(text).assertIsDisplayed()
     }
 
     @Given("custom fields are configured for notes")
@@ -117,20 +98,12 @@ class NoteSteps : BaseSteps() {
         navigateToTab(NAV_NOTES)
         val noteCards = composeRule.onAllNodes(hasTestTagPrefix("note-card-")).fetchSemanticsNodes()
         if (noteCards.isEmpty()) {
-            try {
-                onNodeWithTag("create-note-fab").performClick()
-                composeRule.waitForIdle()
-                onNodeWithTag("note-text-input").performTextInput("E2E test note ${System.currentTimeMillis()}")
-                onNodeWithTag("note-save-button").performClick()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) { /* creation may fail */ }
+            clickTag("create-note-fab")
+            typeIntoTag("note-text-input", "E2E test note ${System.currentTimeMillis()}")
+            clickTag("note-save-button")
+            awaitTagPrefix("note-card-")
         }
-        try {
-            onAllNodes(hasTestTagPrefix("note-card-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No notes available
-        }
+        clickFirstWithTagPrefix("note-card-")
     }
 
     @Then("I should see the full note text")

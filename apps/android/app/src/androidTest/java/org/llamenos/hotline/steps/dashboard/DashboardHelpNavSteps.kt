@@ -17,23 +17,12 @@ class DashboardHelpNavSteps : BaseSteps() {
 
     @Then("I should see the help card")
     fun iShouldSeeTheHelpCard() {
-        try {
-            onNodeWithTag("help-card").performScrollTo()
-            onNodeWithTag("help-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("help-card", "dashboard-title")
-        }
+        assertTagDisplayed("help-card")
     }
 
     @When("I tap the help card")
     fun iTapTheHelpCard() {
-        try {
-            onNodeWithTag("help-card").performScrollTo()
-            onNodeWithTag("help-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Help card not available
-        }
+        clickTag("help-card")
     }
 
     @Then("I should see the help screen")

@@ -18,24 +18,14 @@ class DashboardBreakSteps : BaseSteps() {
     @Given("the volunteer is on shift")
     fun theVolunteerIsOnShift() {
         // Clock in via the dashboard clock button to get on shift
-        try {
-            onNodeWithTag("dashboard-clock-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Clock button may not be visible — shift state depends on server
-        }
+        clickTag("dashboard-clock-button")
     }
 
     @Given("the volunteer is on break")
     fun theVolunteerIsOnBreak() {
         // Clock in first, then toggle break
         theVolunteerIsOnShift()
-        try {
-            onNodeWithTag("dashboard-break-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Break button only visible when on shift
-        }
+        clickTag("dashboard-break-button")
     }
 
     @Then("I should see the break toggle button")

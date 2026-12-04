@@ -19,7 +19,7 @@ class AdvancedSettingsSteps : BaseSteps() {
     @Given("I expand the advanced settings section")
     fun iExpandTheAdvancedSettingsSection() {
         onNodeWithTag("settings-advanced-section-header").performScrollTo()
-        onNodeWithTag("settings-advanced-section-header").performClick()
+        clickTag("settings-advanced-section-header")
         composeRule.waitForIdle()
     }
 
@@ -44,7 +44,7 @@ class AdvancedSettingsSteps : BaseSteps() {
     @When("I tap the clear cache button")
     fun iTapTheClearCacheButton() {
         onNodeWithTag("clear-cache-button").performScrollTo()
-        onNodeWithTag("clear-cache-button").performClick()
+        clickTag("clear-cache-button")
         composeRule.waitForIdle()
     }
 

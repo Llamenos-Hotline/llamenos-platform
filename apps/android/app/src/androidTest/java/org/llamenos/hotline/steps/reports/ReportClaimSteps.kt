@@ -20,25 +20,17 @@ class ReportClaimSteps : BaseSteps() {
     fun iAmViewingAReportWithStatus(status: String) {
         // Navigate to reports screen via dashboard card
         navigateViaDashboardCard("reports-card")
-        try { waitForNode("reports-title") } catch (_: Throwable) { return }
+        waitForNode("reports-title")
         // Try to create a report if none exist, then open the first one
         val reportCards = composeRule.onAllNodes(hasTestTagPrefix("report-card-")).fetchSemanticsNodes()
         if (reportCards.isEmpty()) {
-            try {
-                onNodeWithTag("report-create-fab").performClick()
-                composeRule.waitForIdle()
-                onNodeWithTag("report-title-input").performTextInput("E2E Report ${System.currentTimeMillis()}")
-                onNodeWithTag("report-body-input").performTextInput("Test report body")
-                onNodeWithTag("report-submit-button").performClick()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) { /* FAB or form may not be available */ }
+            clickTag("report-create-fab")
+            typeIntoTag("report-title-input", "E2E Report ${System.currentTimeMillis()}")
+            typeIntoTag("report-body-input", "Test report body")
+            clickTag("report-submit-button")
+            awaitTagPrefix("report-card-")
         }
-        try {
-            onAllNodes(hasTestTagPrefix("report-card-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No reports — subsequent assertions use defensive fallbacks
-        }
+        clickFirstWithTagPrefix("report-card-")
     }
 
     @Then("I should see the report claim button")
@@ -52,10 +44,6 @@ class ReportClaimSteps : BaseSteps() {
     @Then("I should not see the report claim button")
     fun iShouldNotSeeTheReportClaimButton() {
         composeRule.waitForIdle()
-        try {
-            onNodeWithTag("report-claim-button").assertDoesNotExist()
-        } catch (_: Throwable) {
-            // Button exists but that's OK for non-waiting reports
-        }
+        onNodeWithTag("report-claim-button").assertDoesNotExist()
     }
 }

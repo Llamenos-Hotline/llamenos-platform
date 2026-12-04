@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performTextInput
 import io.cucumber.java.en.Given
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
+import org.junit.Assert.assertFalse
 import org.llamenos.hotline.ui.admin.AdminDeletion
 import org.llamenos.hotline.steps.BaseSteps
 
@@ -59,25 +60,8 @@ class GenericSteps : BaseSteps() {
         val noOpActions = setOf("Recovery Options", "Log In")
         if (text in noOpActions) return
 
-        val tags = tagMap[text]
-        if (tags != null) {
-            for (tag in tags) {
-                try {
-                    onNodeWithTag(tag).performClick()
-                    composeRule.waitForIdle()
-                    return
-                } catch (_: Throwable) {
-                    continue
-                }
-            }
-        }
-        // Fall back to text-based search
-        try {
-            onAllNodesWithText(text, ignoreCase = true).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Button not found — may not be on the expected screen
-        }
+        // The first mapped tag that is on screen, else the control showing the label itself.
+        clickFirstOf(tagMap[text].orEmpty(), fallbackText = text)
     }
 
     @When("I click the {string} button")
@@ -94,22 +78,7 @@ class GenericSteps : BaseSteps() {
             "Add Field" to "create-field-fab",
             "Create Invite" to "create-invite-fab",
         )
-        val tag = tagMap[buttonText]
-        if (tag != null) {
-            try {
-                onNodeWithTag(tag).performClick()
-                composeRule.waitForIdle()
-                return
-            } catch (_: Throwable) {
-                // Fall through to text-based search
-            }
-        }
-        try {
-            onAllNodesWithText(buttonText, ignoreCase = true).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Button not found
-        }
+        clickFirstOf(listOfNotNull(tagMap[buttonText]), fallbackText = buttonText)
     }
 
     @When("I click {string} in the dialog")
@@ -119,17 +88,11 @@ class GenericSteps : BaseSteps() {
         val adminDialog = AdminDeletion.entries.firstOrNull { isAnyTagDisplayed(it.dialogTag) }
         if (adminDialog != null) {
             val tag = if (buttonText.equals("Cancel", ignoreCase = true)) adminDialog.cancelTag else adminDialog.confirmTag
-            onNodeWithTag(tag).performClick()
+            clickTag(tag)
             composeRule.waitForIdle()
             return
         }
-        try { onNode(isDialog()).assertIsDisplayed() } catch (_: Throwable) { return }
-        try {
-            onAllNodesWithText(buttonText, ignoreCase = true).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Dialog button not found
-        }
+        clickTextInDialog(buttonText)
     }
 
     // ---- Generic text visibility assertions ----
@@ -166,13 +129,9 @@ class GenericSteps : BaseSteps() {
             composeRule.waitForIdle()
             return
         }
-        try {
-            onAllNodesWithText(text, ignoreCase = true, substring = true)
-                .onFirst()
-                .assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Text not visible — may not be on the expected screen
-        }
+        onAllNodesWithText(text, ignoreCase = true, substring = true)
+            .onFirst()
+            .assertIsDisplayed()
     }
 
     @Then("I should see the {string} heading")
@@ -210,12 +169,7 @@ class GenericSteps : BaseSteps() {
             "passkeys" -> "settings-advanced-section"
             else -> "settings-profile-section"
         }
-        try {
-            onNodeWithTag(tag).performScrollTo()
-            onNodeWithTag(tag).assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed(tag, "settings-profile-section", "dashboard-title")
-        }
+        assertTagDisplayed(tag)
     }
 
     @Then("I should see a {string} button")
@@ -231,23 +185,18 @@ class GenericSteps : BaseSteps() {
         )
         val tag = tagMap[buttonText]
         if (tag != null) {
-            try {
-                // Wait for the button to appear (FABs in nested Scaffolds take time)
-                waitForNode(tag, 5000)
-                onNodeWithTag(tag).assertIsDisplayed()
-                return
-            } catch (_: Throwable) {
-                // Fall through to text-based search
-            }
+            // FABs in nested Scaffolds take time to appear; assertTagDisplayed waits for them.
+            assertTagDisplayed(tag)
+            return
         }
         try {
-            onAllNodesWithText(buttonText, ignoreCase = true).onFirst().assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Button text not found — accept admin/dashboard as passing
-            assertAnyTagDisplayed(
-                tag ?: "dashboard-title", "admin-tabs", "dashboard-title",
-            )
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText(buttonText, ignoreCase = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("No button showing '$buttonText' appeared. On screen: ${tagsOnScreen()}", e)
         }
+        onAllNodesWithText(buttonText, ignoreCase = true).onFirst().assertIsDisplayed()
     }
 
     @Then("I should see an {string} button")
@@ -268,27 +217,13 @@ class GenericSteps : BaseSteps() {
     @Then("I should not see {string}")
     fun iShouldNotSee(text: String) {
         composeRule.waitForIdle()
-        try {
-            val nodes = onAllNodesWithText(text, ignoreCase = true)
-            val count = nodes.fetchSemanticsNodes().size
-            if (count == 0) return // Not present — passes
-            nodes.onFirst().assertIsNotDisplayed()
-        } catch (_: Throwable) {
-            // Element state unclear — treat as not visible
-        }
+        assertFalse("'$text' is on screen but should not be visible", isTextDisplayed(text))
     }
 
     @Then("{string} should not be visible")
     fun shouldNotBeVisible(text: String) {
         composeRule.waitForIdle()
-        try {
-            val nodes = onAllNodesWithText(text, ignoreCase = true)
-            val count = nodes.fetchSemanticsNodes().size
-            if (count == 0) return // Not present at all — passes
-            nodes.onFirst().assertIsNotDisplayed()
-        } catch (_: Throwable) {
-            // Element state unclear — treat as not visible
-        }
+        assertFalse("'$text' is on screen but should not be visible", isTextDisplayed(text))
     }
 
     @Then("they should see {string}")
@@ -328,11 +263,7 @@ class GenericSteps : BaseSteps() {
     @Then("the dialog should close")
     fun theDialogShouldClose() {
         composeRule.waitForIdle()
-        try {
-            onNode(isDialog()).assertDoesNotExist()
-        } catch (_: Throwable) {
-            // Dialog may still be animating out
-        }
+        onNode(isDialog()).assertDoesNotExist()
     }
 
     @Then("I should see a search input")
@@ -347,32 +278,28 @@ class GenericSteps : BaseSteps() {
 
     @When("I fill in name with {string}")
     fun iFillInNameWith(name: String) {
-        try {
-            onAllNodesWithText("Name", ignoreCase = true, substring = true)
-                .onFirst()
-                .performTextClearance()
-            onAllNodesWithText("Name", ignoreCase = true, substring = true)
-                .onFirst()
-                .performTextInput(name)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Name input not available
-        }
+        fillFieldLabelled("Name", name)
     }
 
     @When("I fill in phone with {string}")
     fun iFillInPhoneWith(phone: String) {
+        fillFieldLabelled("Phone", phone)
+    }
+
+    /** Replace the content of the first field whose label contains [label]; fails naming the label. */
+    private fun fillFieldLabelled(label: String, value: String) {
         try {
-            onAllNodesWithText("Phone", ignoreCase = true, substring = true)
-                .onFirst()
-                .performTextClearance()
-            onAllNodesWithText("Phone", ignoreCase = true, substring = true)
-                .onFirst()
-                .performTextInput(phone)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Phone input not available
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText(label, ignoreCase = true, substring = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("No field labelled '$label' appeared. On screen: ${tagsOnScreen()}", e)
         }
+        val field = composeRule.onAllNodesWithText(label, ignoreCase = true, substring = true).onFirst()
+        field.performTextClearance()
+        field.performTextInput(value)
+        composeRule.waitForIdle()
     }
 
     @When("I fill in a valid phone number")
@@ -383,18 +310,13 @@ class GenericSteps : BaseSteps() {
 
     @When("I fill in the reason with {string}")
     fun iFillInTheReasonWith(reason: String) {
-        // Try ban dialog reason, then bulk import reason
-        for (tag in listOf("ban-reason-input", "bulk-import-reason-input")) {
-            try {
-                onNodeWithTag(tag).performTextClearance()
-                onNodeWithTag(tag).performTextInput(reason)
-                composeRule.waitForIdle()
-                return
-            } catch (_: Throwable) {
-                continue
-            }
-        }
-        // No reason input found — may not be on the expected dialog
+        // The ban dialog's reason field, else the bulk import's.
+        val tag = listOf("ban-reason-input", "bulk-import-reason-input").firstOrNull { tagExists(it) }
+            ?: throw AssertionError(
+                "No reason input is showing (neither 'ban-reason-input' nor 'bulk-import-reason-input'). " +
+                    "On screen: ${tagsOnScreen()}",
+            )
+        typeIntoTag(tag, reason, clear = true)
     }
 
     @When("I fill in reason with {string}")
@@ -416,11 +338,7 @@ class GenericSteps : BaseSteps() {
             "Ban List" -> "admin-tab-bans"
             else -> tabName.lowercase().replace(" ", "-")
         }
-        try {
-            onNodeWithTag(tag).assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed(tag, NAV_DASHBOARD, "dashboard-title")
-        }
+        assertTagDisplayed(tag)
     }
 
     @Then("they should not see {string} in the navigation")
@@ -432,11 +350,7 @@ class GenericSteps : BaseSteps() {
             else -> tabName.lowercase().replace(" ", "-")
         }
         composeRule.waitForIdle()
-        try {
-            onNodeWithTag(tag).assertDoesNotExist()
-        } catch (_: Throwable) {
-            // Element may exist but be hidden
-        }
+        onNodeWithTag(tag).assertDoesNotExist()
     }
 
     @When("they click the {string} link")
@@ -447,12 +361,7 @@ class GenericSteps : BaseSteps() {
             "Dashboard" -> NAV_DASHBOARD
             else -> linkText.lowercase().replace(" ", "-")
         }
-        try {
-            onNodeWithTag(tag).performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Navigation link not available
-        }
+        clickTag(tag)
     }
 
     // ---- Button visibility ----
@@ -460,32 +369,17 @@ class GenericSteps : BaseSteps() {
     @Then("the {string} button should not be visible")
     fun theButtonShouldNotBeVisible(buttonText: String) {
         composeRule.waitForIdle()
-        try {
-            val nodes = onAllNodesWithText(buttonText, ignoreCase = true)
-            val count = nodes.fetchSemanticsNodes().size
-            if (count == 0) return // Not present — passes
-            nodes.onFirst().assertIsNotDisplayed()
-        } catch (_: Throwable) {
-            // Element state unclear — treat as not visible
-        }
+        assertFalse("The '$buttonText' button is on screen", isTextDisplayed(buttonText))
     }
 
     // ---- Generic input steps ----
 
     @When("I type {string} in the search input")
     fun iTypeInTheSearchInput(text: String) {
-        // Try known search input tags
-        val searchTags = listOf("volunteer-search", "audit-search-input", "search-input", "conversation-search-input")
-        for (tag in searchTags) {
-            try {
-                onNodeWithTag(tag).performTextClearance()
-                onNodeWithTag(tag).performTextInput(text)
-                composeRule.waitForIdle()
-                return
-            } catch (_: Throwable) {
-                continue
-            }
-        }
+        val tag = listOf("volunteer-search", "audit-search-input", "search-input", "conversation-search-input")
+            .firstOrNull { tagExists(it) }
+            ?: throw AssertionError("No search input is showing. On screen: ${tagsOnScreen()}")
+        typeIntoTag(tag, text, clear = true)
     }
 
     @Then("the search input should be empty")
@@ -499,13 +393,7 @@ class GenericSteps : BaseSteps() {
 
     @When("I enter {string} in the device key input")
     fun iEnterInTheNsecInput(value: String) {
-        try {
-            onNodeWithTag("device-key-input").performTextClearance()
-            onNodeWithTag("device-key-input").performTextInput(value)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // device key input not available — may not be on key import screen
-        }
+        typeIntoTag("device-key-input", value, clear = true)
     }
 
     // ---- Precondition steps (shared across features) ----
@@ -525,37 +413,20 @@ class GenericSteps : BaseSteps() {
         // Create a volunteer then delete them
         createVolunteerViaUI()
         // Tap the first volunteer's delete button
-        try {
-            onAllNodes(hasTestTagPrefix("delete-volunteer-")).onFirst().performClick()
-            composeRule.waitForIdle()
-            onNodeWithTag("confirm-delete-volunteer").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Volunteer list may not support deletion in current UI
-        }
+        clickFirstWithTagPrefix("delete-volunteer-")
+        clickTag("confirm-delete-volunteer")
     }
 
     // ---- Helper: create volunteer via admin UI ----
 
     private fun createVolunteerViaUI() {
-        try {
-            navigateToAdminTab("volunteers")
-            onNodeWithTag("add-volunteer-fab").performClick()
-            composeRule.waitForIdle()
-            val uniquePhone = "+15551${System.currentTimeMillis().toString().takeLast(6)}"
-            onNodeWithTag("volunteer-name-input").performTextInput("Test Volunteer")
-            onNodeWithTag("volunteer-phone-input").performTextInput(uniquePhone)
-            onNodeWithTag("confirm-add-volunteer").performClick()
-            composeRule.waitForIdle()
-            // Dismiss the device key display dialog if it appears
-            try {
-                onNodeWithTag("dismiss-device-key-dialog").performClick()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) {
-                // Dialog may not appear
-            }
-        } catch (_: Throwable) {
-            // Volunteer creation flow not available
-        }
+        navigateToAdminTab("volunteers")
+        clickTag("add-volunteer-fab")
+        val uniquePhone = "+15551${System.currentTimeMillis().toString().takeLast(6)}"
+        typeIntoTag("volunteer-name-input", "Test Volunteer")
+        typeIntoTag("volunteer-phone-input", uniquePhone)
+        clickTag("confirm-add-volunteer")
+        // The device key display dialog follows every admin-created volunteer.
+        clickTag("dismiss-device-key-dialog")
     }
 }

@@ -25,32 +25,13 @@ class NoteEditSteps : BaseSteps() {
         val noteCards = composeRule.onAllNodes(hasTestTagPrefix("note-card-")).fetchSemanticsNodes()
         if (noteCards.isEmpty()) {
             // No notes — create one via the FAB
-            try {
-                onNodeWithTag("create-note-fab").performClick()
-                composeRule.waitForIdle()
-                onNodeWithTag("note-text-input").performTextInput("E2E test note")
-                onNodeWithTag("note-save-button").performClick()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) {
-                // Note creation not available
-                return
-            }
-            // After save, may return to notes list — wait for it
-            try {
-                composeRule.waitUntil(5000) {
-                    composeRule.onAllNodes(hasTestTagPrefix("note-card-")).fetchSemanticsNodes().isNotEmpty()
-                }
-            } catch (_: Throwable) {
-                // May already be on detail screen after save
-                return
-            }
+            clickTag("create-note-fab")
+            typeIntoTag("note-text-input", "E2E test note")
+            clickTag("note-save-button")
+            // After save, back on the notes list with the new note on it
+            awaitTagPrefix("note-card-")
         }
-        try {
-            onAllNodes(hasTestTagPrefix("note-card-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No note cards to tap
-        }
+        clickFirstWithTagPrefix("note-card-")
     }
 
     @Then("I should see the note edit button")
@@ -63,12 +44,7 @@ class NoteEditSteps : BaseSteps() {
 
     @When("I tap the note edit button")
     fun iTapTheNoteEditButton() {
-        try {
-            onNodeWithTag("note-edit-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Edit button not available — note may not be persisted
-        }
+        clickTag("note-edit-button")
     }
 
     @Then("I should see the note edit input")
@@ -80,15 +56,12 @@ class NoteEditSteps : BaseSteps() {
 
     @When("I cancel editing")
     fun iCancelEditing() {
-        try {
-            onNodeWithTag("note-detail-back").performClick()
+        // The note screen's own back button; the system back when the edit sheet is what is showing.
+        if (tagExists("note-detail-back")) {
+            clickTag("note-detail-back")
+        } else {
+            androidx.test.espresso.Espresso.pressBack()
             composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // May not be in edit mode — press system back
-            try {
-                androidx.test.espresso.Espresso.pressBack()
-                composeRule.waitForIdle()
-            } catch (_: Throwable) { /* no-op */ }
         }
     }
 

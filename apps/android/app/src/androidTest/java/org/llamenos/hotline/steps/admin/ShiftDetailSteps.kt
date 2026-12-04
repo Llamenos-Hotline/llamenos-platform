@@ -23,30 +23,15 @@ class ShiftDetailSteps : BaseSteps() {
         val shiftCards = composeRule.onAllNodes(hasTestTagPrefix("shift-card-")).fetchSemanticsNodes()
         if (shiftCards.isEmpty()) {
             // No shifts — create one via the FAB
-            try {
-                onNodeWithTag("create-shift-fab").performClick()
-                composeRule.waitForIdle()
-                onNodeWithTag("shift-name-input").performTextInput("E2E Test Shift")
-                onNodeWithTag("shift-start-input").performTextInput("09:00")
-                onNodeWithTag("shift-end-input").performTextInput("17:00")
-                onNodeWithTag("confirm-shift-save").performClick()
-                composeRule.waitForIdle()
-                // Wait for shift cards to appear
-                composeRule.waitUntil(5000) {
-                    composeRule.onAllNodes(hasTestTagPrefix("shift-card-")).fetchSemanticsNodes().isNotEmpty()
-                }
-            } catch (_: Throwable) {
-                return
-            }
+            clickTag("create-shift-fab")
+            typeIntoTag("shift-name-input", "E2E Test Shift")
+            typeIntoTag("shift-start-input", "09:00")
+            typeIntoTag("shift-end-input", "17:00")
+            clickTag("confirm-shift-save")
+            // Wait for shift cards to appear
+            awaitTagPrefix("shift-card-")
         }
-        try {
-            composeRule.onAllNodes(hasTestTagPrefix("shift-card-"))
-                .onFirst()
-                .performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No shift cards available after creation attempt
-        }
+        clickFirstWithTagPrefix("shift-card-")
     }
 
     @Then("I should see the shift detail screen")
@@ -73,14 +58,10 @@ class ShiftDetailSteps : BaseSteps() {
 
     @When("I tap a volunteer assignment card")
     fun iTapAVolunteerAssignmentCard() {
-        try {
-            composeRule.onAllNodes(hasTestTagPrefix("volunteer-assign-"))
-                .onFirst()
-                .performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No volunteers available
-        }
+        composeRule.onAllNodes(hasTestTagPrefix("volunteer-assign-"))
+            .onFirst()
+            .performClick()
+        composeRule.waitForIdle()
     }
 
     @Then("the volunteer assignment should toggle")
@@ -94,11 +75,6 @@ class ShiftDetailSteps : BaseSteps() {
 
     @When("I tap the back button on the shift detail")
     fun iTapTheBackButtonOnTheShiftDetail() {
-        try {
-            onNodeWithTag("shift-detail-back").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Back button not available — may not be on shift detail
-        }
+        clickTag("shift-detail-back")
     }
 }

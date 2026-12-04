@@ -47,13 +47,13 @@ class BlastSteps : BaseSteps() {
     fun iComposeABlastMessage() {
         if (!isAnyTagDisplayed("blast-name-input")) {
             waitForNode("create-blast-fab", timeoutMillis = 10_000)
-            onNodeWithTag("create-blast-fab").performClick()
+            clickTag("create-blast-fab")
         }
         waitForNode("blast-name-input", timeoutMillis = 10_000)
         val stamp = System.currentTimeMillis()
         val name = "Test blast $stamp"
-        onNodeWithTag("blast-name-input").performTextInput(name)
-        onNodeWithTag("blast-message-input").performTextInput("Test blast message $stamp")
+        typeIntoTag("blast-name-input", name)
+        typeIntoTag("blast-message-input", "Test blast message $stamp")
         composeRule.waitForIdle()
         composedName = name
     }
@@ -61,7 +61,7 @@ class BlastSteps : BaseSteps() {
     @When("I select recipients")
     fun iSelectRecipients() {
         waitForNode("blast-channel-sms", timeoutMillis = 10_000)
-        onNodeWithTag("blast-channel-sms").performClick()
+        clickTag("blast-channel-sms")
         composeRule.waitForIdle()
         onNodeWithTag("blast-channel-sms").assertIsOn()
     }
@@ -86,14 +86,14 @@ class BlastSteps : BaseSteps() {
         // Recipients are channels: pick each one on its own, see it on, put it back.
         for (tag in channelTags) {
             onNodeWithTag(tag).assertIsOff()
-            onNodeWithTag(tag).performClick()
+            clickTag(tag)
             composeRule.waitForIdle()
             onNodeWithTag(tag).assertIsOn()
         }
         // Having picked every channel one by one, "all" is what the dialog now reads.
         onNodeWithTag("blast-select-all").assertIsOn()
         for (tag in channelTags) {
-            onNodeWithTag(tag).performClick()
+            clickTag(tag)
             composeRule.waitForIdle()
             onNodeWithTag(tag).assertIsOff()
         }
@@ -102,7 +102,7 @@ class BlastSteps : BaseSteps() {
     @Then("I should be able to select all volunteers")
     fun iShouldBeAbleToSelectAllVolunteers() {
         onNodeWithTag("blast-select-all").assertIsOff()
-        onNodeWithTag("blast-select-all").performClick()
+        clickTag("blast-select-all")
         composeRule.waitForIdle()
         onNodeWithTag("blast-select-all").assertIsOn()
         for (tag in channelTags) onNodeWithTag(tag).assertIsOn()
@@ -113,11 +113,10 @@ class BlastSteps : BaseSteps() {
     @When("I set a future send time")
     fun iSetAFutureSendTime() {
         waitForNode("blast-schedule-toggle", timeoutMillis = 10_000)
-        onNodeWithTag("blast-schedule-toggle").performClick()
+        clickTag("blast-schedule-toggle")
         composeRule.waitForIdle()
         onNodeWithTag("blast-schedule-toggle").assertIsOn()
-        waitForNode("blast-schedule-time")
-        onNodeWithTag("blast-schedule-time").assertIsDisplayed()
+        assertTagDisplayed("blast-schedule-time")
         scheduledLabel = textOf("blast-schedule-time")
     }
 
@@ -143,7 +142,7 @@ class BlastSteps : BaseSteps() {
         iComposeABlastMessage()
         iSelectRecipients()
         waitForNode("confirm-blast-send")
-        onNodeWithTag("confirm-blast-send").performClick()
+        clickTag("confirm-blast-send")
         composeRule.waitForIdle()
         // Sent means the server took it past draft: sending or sent.
         awaitStatus(blastIdNamed(requireComposedName()), DELIVERY_STATUSES)

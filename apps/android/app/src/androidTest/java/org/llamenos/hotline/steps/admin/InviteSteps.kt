@@ -56,12 +56,12 @@ class InviteSteps : BaseSteps() {
         makeCurrentIdentityAnInvitingHubAdmin(ScenarioHooks.currentHubId)
         navigateToAdminTab("invites")
         waitForNode("create-invite-fab")
-        onNodeWithTag("create-invite-fab").performClick()
+        clickTag("create-invite-fab")
         composeRule.waitForIdle()
         waitForNode("invite-name-input")
-        onNodeWithTag("invite-name-input").performTextReplacement(name)
+        typeIntoTag("invite-name-input", name, clear = true)
         composeRule.waitForIdle()
-        onNodeWithTag("create-volunteer-invite").performClick()
+        clickTag("create-volunteer-invite")
         createdInviteName = name
     }
 
@@ -80,7 +80,7 @@ class InviteSteps : BaseSteps() {
     @When("I dismiss the invite link card")
     fun iDismissTheInviteLinkCard() {
         waitForNode("close-invite-dialog")
-        onNodeWithTag("close-invite-dialog").performClick()
+        clickTag("close-invite-dialog")
         composeRule.waitForIdle()
     }
 
@@ -100,17 +100,7 @@ class InviteSteps : BaseSteps() {
         check(onAllNodesWithTag("invites-error").fetchSemanticsNodes().isEmpty()) {
             "Creating the invite failed in the app: $refused"
         }
-        composeRule.waitUntil(10_000) {
-            runCatching {
-                onAllNodes(hasTestTagPrefix("invite-name-"))
-                    .fetchSemanticsNodes()
-                    .any { node ->
-                        runCatching { node.config[SemanticsProperties.Text] }
-                            .getOrNull()
-                            ?.any { it.text == name } == true
-                    }
-            }.getOrDefault(false)
-        }
+        assertListShowsText("invites-list", name)
         val invite = findCreatedInvite()
         check(invite != null && invite.usedAt == null) {
             "GET /api/invites does not list an unused invite named '$name'"
@@ -126,9 +116,7 @@ class InviteSteps : BaseSteps() {
         revokedInviteCode = invite.code
         // The card carries the invite code in its tag (`Invite.id` == code), so
         // the step drives the exact card for the invite this scenario created.
-        waitForNode("revoke-invite-${invite.code}", 10_000)
-        onNodeWithTag("revoke-invite-${invite.code}").performClick()
-        composeRule.waitForIdle()
+        clickTagInList("invites-list", "revoke-invite-${invite.code}", 10_000)
     }
 
     @Then("the volunteer name should no longer appear in the list")
@@ -147,7 +135,11 @@ class InviteSteps : BaseSteps() {
         }.getOrDefault(true)
 
         // UI: the card is gone from the pending list.
-        composeRule.waitUntil(10_000) { !cardShown() }
+        try {
+            composeRule.waitUntil(10_000) { !cardShown() }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("The invite card for '$name' is still listed 10s after revoke. On screen: ${tagsOnScreen()}", e)
+        }
 
         // Server: the invite row is gone (revocation deletes it). The app removes the
         // card optimistically, before its DELETE has landed, so the wait above proves
@@ -209,9 +201,9 @@ class InviteSteps : BaseSteps() {
     fun theVolunteerCompletesTheOnboardingFlow() {
         // The link names no hub (the invite page is deliberately unbranded and hub-less),
         // so the volunteer enters the hub they were told to use, as on iOS.
-        onNodeWithTag("hub-url-input").performTextReplacement(TEST_HUB_URL)
+        typeIntoTag("hub-url-input", TEST_HUB_URL, clear = true)
         composeRule.waitForIdle()
-        onNodeWithTag("create-identity").performClick()
+        clickTag("create-identity")
         // Validation passes against the real server only for a live invite; a revoked,
         // used or unknown one stops here with `invite-error` and never reaches PIN set.
         waitForNode("pin-pad", 15_000)

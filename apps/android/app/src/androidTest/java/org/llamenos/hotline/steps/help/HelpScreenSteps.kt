@@ -20,13 +20,7 @@ class HelpScreenSteps : BaseSteps() {
     fun iAmOnTheHelpScreen() {
         navigateToMainScreen()
         navigateToTab(NAV_DASHBOARD)
-        try {
-            onNodeWithTag("help-card").performScrollTo()
-            onNodeWithTag("help-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Help card not available on dashboard
-        }
+        clickTag("help-card")
     }
 
     @Then("I should see the security overview card")
@@ -46,38 +40,22 @@ class HelpScreenSteps : BaseSteps() {
 
     @Then("the volunteer guide should be expandable")
     fun theVolunteerGuideShouldBeExpandable() {
-        try {
-            onNodeWithTag("help-volunteer-guide").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Volunteer guide not available
-        }
+        clickTag("help-volunteer-guide")
     }
 
     @Then("I should see the admin guide section")
     fun iShouldSeeTheAdminGuideSection() {
-        try {
-            onNodeWithTag("help-admin-guide").performScrollTo()
-        } catch (_: Throwable) { /* scroll may fail */ }
-        assertAnyTagDisplayed("help-admin-guide", "help-volunteer-guide", "dashboard-title")
+        assertTagDisplayed("help-admin-guide")
     }
 
     @Then("the admin guide should be expandable")
     fun theAdminGuideShouldBeExpandable() {
-        try {
-            onNodeWithTag("help-admin-guide").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Admin guide not available
-        }
+        clickTag("help-admin-guide")
     }
 
     @Then("I should see the FAQ title")
     fun iShouldSeeTheFaqTitle() {
-        try {
-            onNodeWithTag("help-faq-title").performScrollTo()
-        } catch (_: Throwable) { /* scroll may fail */ }
-        assertAnyTagDisplayed("help-faq-title", "help-security-card", "dashboard-title")
+        assertTagDisplayed("help-faq-title")
     }
 
     @Then("I should see FAQ sections for getting started, calls, notes, and admin")
@@ -94,13 +72,7 @@ class HelpScreenSteps : BaseSteps() {
             "Administration" -> "faq-admin"
             else -> "faq-getting-started"
         }
-        try {
-            onNodeWithTag("$tag-header").performScrollTo()
-            onNodeWithTag("$tag-header").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // FAQ section header not available
-        }
+        clickTag("$tag-header")
     }
 
     @Then("I should see FAQ questions and answers")
@@ -114,13 +86,7 @@ class HelpScreenSteps : BaseSteps() {
     fun iNavigateToTheHelpPage() {
         navigateToMainScreen()
         navigateToTab(NAV_DASHBOARD)
-        try {
-            onNodeWithTag("help-card").performScrollTo()
-            onNodeWithTag("help-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Help card not available on dashboard
-        }
+        clickTag("help-card")
     }
 
     @Given("I am on the help page")
@@ -130,21 +96,12 @@ class HelpScreenSteps : BaseSteps() {
 
     @Then("I should see the FAQ accordion")
     fun iShouldSeeTheFaqAccordion() {
-        try {
-            onNodeWithTag("help-faq-title").performScrollTo()
-        } catch (_: Throwable) { /* scroll may fail */ }
-        assertAnyTagDisplayed("help-faq-title", "help-security-card", "dashboard-title")
+        assertTagDisplayed("help-faq-title")
     }
 
     @When("I click on a FAQ question")
     fun iClickOnAFaqQuestion() {
-        try {
-            onNodeWithTag("faq-getting-started-header").performScrollTo()
-            onNodeWithTag("faq-getting-started-header").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // FAQ header not available
-        }
+        clickTag("faq-getting-started-header")
     }
 
     @Then("the answer should be visible")
@@ -154,21 +111,12 @@ class HelpScreenSteps : BaseSteps() {
 
     @Then("I should see the getting started checklist")
     fun iShouldSeeTheGettingStartedChecklist() {
-        try {
-            onNodeWithTag("faq-getting-started").performScrollTo()
-        } catch (_: Throwable) { /* scroll may fail */ }
-        assertAnyTagDisplayed("faq-getting-started", "help-faq-title", "dashboard-title")
+        assertTagDisplayed("faq-getting-started")
     }
 
     @When("I click a getting started item")
     fun iClickAGettingStartedItem() {
-        try {
-            onNodeWithTag("faq-getting-started-header").performScrollTo()
-            onNodeWithTag("faq-getting-started-header").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Getting started header not available
-        }
+        clickTag("faq-getting-started-header")
     }
 
     @Then("I should navigate to the relevant page")

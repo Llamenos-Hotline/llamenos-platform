@@ -39,12 +39,7 @@ class ReportListSteps : BaseSteps() {
 
     @And("I tap the back button on reports")
     fun iTapTheBackButtonOnReports() {
-        try {
-            onNodeWithTag("reports-back").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Back button not available
-        }
+        clickTag("reports-back")
     }
 
     // ---- Status filter chips ----
@@ -70,12 +65,8 @@ class ReportListSteps : BaseSteps() {
             "Closed" -> "report-filter-closed"
             else -> return
         }
-        try {
-            onNodeWithTag(tag).performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Filter chip not available
-        }
+        clickTag(tag)
+        composeRule.waitForIdle()
     }
 
     @Then("the {string} report status filter should be selected")

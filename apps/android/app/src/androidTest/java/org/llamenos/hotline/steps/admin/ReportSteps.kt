@@ -22,12 +22,7 @@ class ReportSteps : BaseSteps() {
     @When("I fill in the report details")
     fun iFillInTheReportDetails() {
         // Reports use the note creation UI with custom fields
-        try {
-            onNodeWithTag("note-text-input").performTextInput("Test report content ${System.currentTimeMillis()}")
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Note creation may not be visible
-        }
+        typeIntoTag("note-text-input", "Test report content ${System.currentTimeMillis()}")
     }
 
     @Then("the report should appear in the reports list")
@@ -57,12 +52,7 @@ class ReportSteps : BaseSteps() {
         if (reportCards.isEmpty()) {
             createReportViaUI()
         }
-        try {
-            onAllNodes(hasTestTagPrefix("report-card-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No reports to click
-        }
+        clickFirstWithTagPrefix("report-card-")
     }
 
     @Then("I should see the report detail view")
@@ -107,27 +97,17 @@ class ReportSteps : BaseSteps() {
     }
 
     private fun createReportViaUI() {
-        try {
-            // Navigate to reports screen first if not already there
-            val hasReportsFab = composeRule.onAllNodesWithTag("report-create-fab").fetchSemanticsNodes().isNotEmpty()
-            if (!hasReportsFab) {
-                navigateViaDashboardCard("reports-card")
-                waitForNode("reports-title")
-            }
-            onNodeWithTag("report-create-fab").performClick()
-            composeRule.waitForIdle()
-            onNodeWithTag("report-title-input").performTextInput("E2E Report ${System.currentTimeMillis()}")
-            onNodeWithTag("report-body-input").performTextInput("Test report body")
-            onNodeWithTag("report-submit-button").performClick()
-            composeRule.waitForIdle()
-            // Wait for return to reports list
-            composeRule.waitUntil(5000) {
-                composeRule.onAllNodes(hasTestTagPrefix("report-card-")).fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("reports-list").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("reports-empty").fetchSemanticsNodes().isNotEmpty()
-            }
-        } catch (_: Throwable) {
-            // FAB or form may not be available
+        // Navigate to reports screen first if not already there
+        val hasReportsFab = composeRule.onAllNodesWithTag("report-create-fab").fetchSemanticsNodes().isNotEmpty()
+        if (!hasReportsFab) {
+            navigateViaDashboardCard("reports-card")
+            waitForNode("reports-title")
         }
+        clickTag("report-create-fab")
+        typeIntoTag("report-title-input", "E2E Report ${System.currentTimeMillis()}")
+        typeIntoTag("report-body-input", "Test report body")
+        clickTag("report-submit-button")
+        // Wait for return to reports list
+        awaitAnyTag("reports-list", "reports-empty")
     }
 }

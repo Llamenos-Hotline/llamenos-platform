@@ -3,7 +3,6 @@ package org.llamenos.hotline.ui.admin
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.llamenos.hotline.R
 import org.llamenos.hotline.model.CustomFieldDef
+import org.llamenos.hotline.ui.components.fabListContentPadding
 import org.llamenos.protocol.SharedContext
 import org.llamenos.hotline.model.CustomFieldDefinitionType
 
@@ -166,7 +166,7 @@ fun CustomFieldsTab(
 
                 else -> {
                     LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        contentPadding = fabListContentPadding(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .weight(1f)

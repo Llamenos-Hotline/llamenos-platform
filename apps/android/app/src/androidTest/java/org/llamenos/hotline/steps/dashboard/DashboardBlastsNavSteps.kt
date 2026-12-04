@@ -19,23 +19,12 @@ class DashboardBlastsNavSteps : BaseSteps() {
 
     @Then("I should see the blasts card on the dashboard")
     fun iShouldSeeTheBlastsCardOnTheDashboard() {
-        try {
-            onNodeWithTag("blasts-card").performScrollTo()
-            onNodeWithTag("blasts-card").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("blasts-card", "dashboard-title")
-        }
+        assertTagDisplayed("blasts-card")
     }
 
     @When("I tap the view blasts button")
     fun iTapTheViewBlastsButton() {
-        try {
-            onNodeWithTag("blasts-card").performScrollTo()
-            onNodeWithTag("blasts-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Blasts card not available
-        }
+        clickTag("blasts-card")
     }
 
     @Then("I should see the blasts screen")
@@ -47,11 +36,6 @@ class DashboardBlastsNavSteps : BaseSteps() {
 
     @And("I tap the back button on blasts")
     fun iTapTheBackButtonOnBlasts() {
-        try {
-            onNodeWithTag("blasts-back").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Back button not available
-        }
+        clickTag("blasts-back")
     }
 }

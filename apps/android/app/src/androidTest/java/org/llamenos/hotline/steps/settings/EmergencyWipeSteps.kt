@@ -17,23 +17,13 @@ class EmergencyWipeSteps : BaseSteps() {
 
     @Then("I should see the emergency wipe button")
     fun iShouldSeeTheEmergencyWipeButton() {
-        try {
-            onNodeWithTag("settings-panic-wipe-button").performScrollTo()
-        } catch (_: Throwable) {
-            // Panic wipe button not scrollable
-        }
+        onNodeWithTag("settings-panic-wipe-button").performScrollTo()
         assertAnyTagDisplayed("settings-panic-wipe-button", "settings-identity-card", "dashboard-title")
     }
 
     @When("I tap the emergency wipe button")
     fun iTapTheEmergencyWipeButton() {
-        try {
-            onNodeWithTag("settings-panic-wipe-button").performScrollTo()
-            onNodeWithTag("settings-panic-wipe-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Panic wipe button not available
-        }
+        clickTag("settings-panic-wipe-button")
     }
 
     @Then("I should see the emergency wipe confirmation dialog")
@@ -48,21 +38,12 @@ class EmergencyWipeSteps : BaseSteps() {
 
     @When("I confirm the emergency wipe")
     fun iConfirmTheEmergencyWipe() {
-        try {
-            onNodeWithTag("confirm-panic-wipe-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Confirm button not available
-        }
+        clickTag("confirm-panic-wipe-button")
     }
 
     @Then("all local data should be erased")
     fun allLocalDataShouldBeErased() {
-        try {
-            waitForNode("create-identity", 10_000)
-        } catch (_: Throwable) {
-            // Login screen may not appear if wipe didn't execute
-        }
+        waitForNode("create-identity", 10_000)
     }
 
     @Then("I should be returned to the login screen")
@@ -72,12 +53,7 @@ class EmergencyWipeSteps : BaseSteps() {
 
     @When("I cancel the emergency wipe")
     fun iCancelTheEmergencyWipe() {
-        try {
-            onNodeWithTag("cancel-panic-wipe-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Cancel button not available
-        }
+        clickTag("cancel-panic-wipe-button")
     }
 
     @Then("the confirmation dialog should close")

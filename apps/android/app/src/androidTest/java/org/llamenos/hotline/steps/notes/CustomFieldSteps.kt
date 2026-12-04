@@ -42,7 +42,7 @@ class CustomFieldSteps : BaseSteps() {
     fun iFillInTheFieldLabelWith(label: String) {
         waitForNode("field-label-input", timeoutMillis = 10_000)
         onNodeWithTag("field-label-input").performTextClearance()
-        onNodeWithTag("field-label-input").performTextInput(label)
+        typeIntoTag("field-label-input", label)
         composeRule.waitForIdle()
     }
 
@@ -73,20 +73,18 @@ class CustomFieldSteps : BaseSteps() {
 
     @Then("{string} should appear in the field list")
     fun shouldAppearInTheFieldList(fieldName: String) {
-        try {
-            composeRule.waitUntil(15_000) { fieldCardsNamed(fieldName).isNotEmpty() }
-        } catch (e: ComposeTimeoutException) {
-            throw AssertionError("No field named '$fieldName' is on the list. On screen: ${tagsOnScreen()}", e)
-        }
+        // The list is lazy and the hub keeps its fields between scenarios, so a field added now
+        // can sit below the fold, where it has no node at all until the list is scrolled to it.
+        assertListShowsText("fields-list", fieldName, 15_000)
     }
 
     @When("I change the field type to {string}")
     fun iChangeTheFieldTypeTo(fieldType: String) {
         waitForNode("field-type-select", timeoutMillis = 10_000)
-        onNodeWithTag("field-type-select").performClick()
+        clickTag("field-type-select")
         composeRule.waitForIdle()
         waitForNode("field-type-option-$fieldType", timeoutMillis = 10_000)
-        onNodeWithTag("field-type-option-$fieldType").performClick()
+        clickTag("field-type-option-$fieldType")
         composeRule.waitForIdle()
         onNodeWithTag("field-type-select").assert(hasText(fieldType))
     }
@@ -99,10 +97,10 @@ class CustomFieldSteps : BaseSteps() {
         // the edge, where a click lands on nothing. Scroll to each before using it, as a person does.
         waitForNode("field-option-input", timeoutMillis = 10_000)
         onNodeWithTag("field-option-input").performScrollTo()
-        onNodeWithTag("field-option-input").performTextInput(optionText)
+        typeIntoTag("field-option-input", optionText)
         composeRule.waitForIdle()
         onNodeWithTag("add-field-option").performScrollTo()
-        onNodeWithTag("add-field-option").performClick()
+        clickTag("add-field-option")
         composeRule.waitForIdle()
         check(optionRows() == before + 1) {
             "Adding option '$optionText' left ${optionRows()} option row(s); there were $before before"
@@ -117,12 +115,10 @@ class CustomFieldSteps : BaseSteps() {
         // The hub keeps its fields between scenarios and the server refuses a duplicate name,
         // so "exists" is satisfied by the field already being there once the list has loaded.
         assertAnyTagDisplayed("fields-list", "fields-empty", timeoutMillis = 10_000)
-        if (fieldCardsNamed(fieldName).isNotEmpty()) return
-        waitForNode("create-field-fab", timeoutMillis = 10_000)
-        onNodeWithTag("create-field-fab").performClick()
+        if (listHasText("fields-list", fieldName)) return
+        clickTag("create-field-fab", 10_000)
         iFillInTheFieldLabelWith(fieldName)
-        onNodeWithTag("confirm-field-save").performClick()
-        composeRule.waitForIdle()
+        clickTag("confirm-field-save")
         iShouldSeeASuccessMessage()
         shouldAppearInTheFieldList(fieldName)
     }
@@ -135,15 +131,12 @@ class CustomFieldSteps : BaseSteps() {
             "the card for '$fieldName' carries no test tag"
         }
         val deleteTag = "delete-field-" + cardTag.removePrefix("field-card-")
-        waitForNode(deleteTag, timeoutMillis = 10_000)
-        onNodeWithTag(deleteTag).performClick()
-        composeRule.waitForIdle()
+        clickTagInList("fields-list", deleteTag, 10_000)
     }
 
     @When("I confirm the deletion")
     fun iConfirmTheDeletion() {
-        onNodeWithTag(AdminDeletion.CUSTOM_FIELD.confirmTag).performClick()
-        composeRule.waitForIdle()
+        clickTag(AdminDeletion.CUSTOM_FIELD.confirmTag)
     }
 
     @Then("{string} should no longer appear in the field list")
@@ -151,7 +144,7 @@ class CustomFieldSteps : BaseSteps() {
         // The delete is a PUT of the remaining fields; the list is re-read after the server answers.
         iShouldSeeASuccessMessage()
         try {
-            composeRule.waitUntil(15_000) { fieldCardsNamed(fieldName).isEmpty() }
+            composeRule.waitUntil(15_000) { !listHasText("fields-list", fieldName) }
         } catch (e: ComposeTimeoutException) {
             throw AssertionError("A field named '$fieldName' is still on the list. On screen: ${tagsOnScreen()}", e)
         }
@@ -178,11 +171,7 @@ class CustomFieldSteps : BaseSteps() {
 
     @Then("I should see a {string} input in the form")
     fun iShouldSeeAnInputInTheForm(inputLabel: String) {
-        try {
-            composeRule.onAllNodesWithText(inputLabel, substring = true).onFirst().assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Custom field input not visible — Epic 230
-        }
+        composeRule.onAllNodesWithText(inputLabel, substring = true).onFirst().assertIsDisplayed()
     }
 
     @When("I create a note with {string} set to {string}")
@@ -192,11 +181,7 @@ class CustomFieldSteps : BaseSteps() {
 
     @Then("I should see {string} as a badge")
     fun iShouldSeeAsABadge(badgeText: String) {
-        try {
-            composeRule.onAllNodesWithText(badgeText, substring = true).onFirst().assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Badge not visible
-        }
+        composeRule.onAllNodesWithText(badgeText, substring = true).onFirst().assertIsDisplayed()
     }
 
     @Given("a note exists with {string} set to {string}")
@@ -206,21 +191,12 @@ class CustomFieldSteps : BaseSteps() {
 
     @When("I click edit on the note")
     fun iClickEditOnTheNote() {
-        try {
-            onAllNodes(hasTestTagPrefix("edit-note-")).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // No edit button available
-        }
+        clickFirstWithTagPrefix("edit-note-")
     }
 
     @Then("the {string} input should have value {string}")
     fun theInputShouldHaveValue(inputLabel: String, expectedValue: String) {
-        try {
-            composeRule.onAllNodesWithText(expectedValue, substring = true).onFirst().assertIsDisplayed()
-        } catch (_: Throwable) {
-            // Value not visible
-        }
+        composeRule.onAllNodesWithText(expectedValue, substring = true).onFirst().assertIsDisplayed()
     }
 
     @When("I change {string} to {string}")
@@ -235,13 +211,7 @@ class CustomFieldSteps : BaseSteps() {
 
     @When("I change the note text to {string}")
     fun iChangeTheNoteTextTo(newText: String) {
-        try {
-            onNodeWithTag("note-text-input").performTextClearance()
-            onNodeWithTag("note-text-input").performTextInput(newText)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Note text input not available
-        }
+        typeIntoTag("note-text-input", newText, clear = true)
     }
 
     @Then("I should not see the original text")

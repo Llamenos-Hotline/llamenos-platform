@@ -86,18 +86,10 @@ class NavigationSteps : BaseSteps() {
             "Shift Schedule" -> "admin-tab-shifts"
             "Admin Settings" -> "admin-tab-settings"
             "Custom Fields", "Fields" -> "admin-tab-fields"
-            else -> return
+            else -> throw AssertionError("The step names a tab this suite has no tag for: '$tabName'")
         }
-        // Admin tabs are in a ScrollableTabRow and may be off-screen
-        try {
-            if (tag.startsWith("admin-tab-")) {
-                try { onNodeWithTag(tag).performScrollTo() } catch (_: Throwable) { /* skip scroll */ }
-            }
-            onNodeWithTag(tag).performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Tab not available — may not be on the expected screen
-        }
+        // Admin tabs are in a ScrollableTabRow and may be off-screen: clickTag scrolls to them.
+        clickTag(tag)
     }
 
     @When("I tap the back button")
@@ -112,16 +104,12 @@ class NavigationSteps : BaseSteps() {
             "events-back", "event-detail-back", "triage-back", "triage-detail-back",
             "hubs-back",
         )
-        for (tag in backTags) {
-            try {
-                onNodeWithTag(tag).performClick()
-                composeRule.waitForIdle()
-                return
-            } catch (_: Throwable) {
-                continue
-            }
-        }
-        // No back button found — may not be on a navigable-back screen
+        val tag = backTags.firstOrNull { tagExists(it) }
+            ?: throw AssertionError(
+                "No back button is showing (looked for ${backTags.joinToString { "'$it'" }}). " +
+                    "On screen: ${tagsOnScreen()}",
+            )
+        clickTag(tag)
     }
 
     @Then("I should see the dashboard")
@@ -137,11 +125,7 @@ class NavigationSteps : BaseSteps() {
     @Then("the bottom navigation should not be visible")
     fun theBottomNavigationShouldNotBeVisible() {
         composeRule.waitForIdle()
-        try {
-            onNodeWithTag(NAV_DASHBOARD).assertDoesNotExist()
-        } catch (_: Throwable) {
-            // Navigation may still be visible
-        }
+        onNodeWithTag(NAV_DASHBOARD).assertDoesNotExist()
     }
 
     // ---- Login as specific roles ----
@@ -183,11 +167,7 @@ class NavigationSteps : BaseSteps() {
             "triage" -> navigateViaDashboardCard("triage-card")
             "hubs", "hub management" -> {
                 navigateToTab(NAV_SETTINGS)
-                try {
-                    onNodeWithTag("settings-hub-card").performScrollTo()
-                    onNodeWithTag("settings-hub-card").performClick()
-                    composeRule.waitForIdle()
-                } catch (_: Throwable) { /* hub card may not exist */ }
+                clickTag("settings-hub-card")
             }
             else -> navigateToTab(NAV_DASHBOARD) // Unknown page — go to dashboard
         }
@@ -208,7 +188,7 @@ class NavigationSteps : BaseSteps() {
                 InviteLinkHarness.resetToFreshInstall(activityScenarioHolder)
                 InviteLinkHarness.open(InviteLinkHarness.deepLink(code))
                 waitForNode("invite-code-input", timeoutMillis = 15_000)
-                onNodeWithTag("create-identity").performClick()
+                clickTag("create-identity")
                 composeRule.waitForIdle()
             }
             cleanPath.startsWith("settings") -> {
@@ -217,9 +197,7 @@ class NavigationSteps : BaseSteps() {
                 val section = Regex("[?&]section=([^&]+)").find(path)?.groupValues?.get(1)
                 if (section != null) {
                     val sectionTag = "settings-${section}-section"
-                    try {
-                        expandSettingsSection(sectionTag)
-                    } catch (_: Throwable) { /* section may not exist */ }
+                    expandSettingsSection(sectionTag)
                 }
             }
             cleanPath.startsWith("notes") -> navigateToTab(NAV_NOTES)
@@ -227,11 +205,7 @@ class NavigationSteps : BaseSteps() {
             cleanPath.startsWith("shifts") -> navigateToTab(NAV_SHIFTS)
             cleanPath.startsWith("admin") -> {
                 navigateToTab(NAV_SETTINGS)
-                try {
-                    onNodeWithTag("settings-admin-card").performScrollTo()
-                    onNodeWithTag("settings-admin-card").performClick()
-                    composeRule.waitForIdle()
-                } catch (_: Throwable) { /* admin card may not exist */ }
+                clickTag("settings-admin-card")
             }
             else -> navigateToTab(NAV_DASHBOARD)
         }
@@ -240,15 +214,8 @@ class NavigationSteps : BaseSteps() {
 
     @When("I log out")
     fun iLogOut() {
-        try {
-            navigateToTab(NAV_SETTINGS)
-            onNodeWithTag("settings-logout-button").performScrollTo()
-            onNodeWithTag("settings-logout-button").performClick()
-            composeRule.waitForIdle()
-            onNodeWithTag("confirm-logout-button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Logout flow not available
-        }
+        navigateToTab(NAV_SETTINGS)
+        clickTag("settings-logout-button")
+        clickTag("confirm-logout-button")
     }
 }

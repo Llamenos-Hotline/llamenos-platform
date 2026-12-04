@@ -35,19 +35,13 @@ class PinSteps : BaseSteps() {
 
     @Given("I have created a new identity")
     fun iHaveCreatedANewIdentity() {
-        try {
-            activityScenarioHolder.launch()
-            waitForNode("create-identity", 10_000)
-            val hubUrlNodes = composeRule.onAllNodesWithTag("hub-url-input").fetchSemanticsNodes()
-            if (hubUrlNodes.isNotEmpty()) {
-                onNodeWithTag("hub-url-input").performTextInput(TEST_HUB_URL)
-                composeRule.waitForIdle()
-            }
-            onNodeWithTag("create-identity").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Identity creation flow not available
+        activityScenarioHolder.launch()
+        waitForNode("create-identity", 10_000)
+        val hubUrlNodes = composeRule.onAllNodesWithTag("hub-url-input").fetchSemanticsNodes()
+        if (hubUrlNodes.isNotEmpty()) {
+            typeIntoTag("hub-url-input", TEST_HUB_URL)
         }
+        clickTag("create-identity")
     }
 
     @Given("I have confirmed my device key backup")
@@ -66,34 +60,26 @@ class PinSteps : BaseSteps() {
 
     @Given("I have a stored identity with PIN {string}")
     fun iHaveAStoredIdentityWithPin(pin: String) {
-        try {
-            runBlocking {
-                val deviceId = java.util.UUID.randomUUID().toString()
-                val encrypted = cryptoService.generateDeviceKeys(deviceId, pin)
-                val stored = Json.encodeToString(
-                    StoredKeyData.of(encrypted)
-                )
-                keystoreService.store(KeystoreService.KEY_ENCRYPTED_KEYS, stored)
-                keystoreService.store(KeystoreService.KEY_SIGNING_PUBKEY, cryptoService.signingPubkeyHex!!)
-                keystoreService.store(KeystoreService.KEY_ENCRYPTION_PUBKEY, cryptoService.encryptionPubkeyHex!!)
-                keystoreService.store(KeystoreService.KEY_DEVICE_ID, encrypted.state.deviceId)
-            }
-            cryptoService.lock()
-        } catch (_: Throwable) {
-            // Key storage setup failed
+        runBlocking {
+            val deviceId = java.util.UUID.randomUUID().toString()
+            val encrypted = cryptoService.generateDeviceKeys(deviceId, pin)
+            val stored = Json.encodeToString(
+                StoredKeyData.of(encrypted)
+            )
+            keystoreService.store(KeystoreService.KEY_ENCRYPTED_KEYS, stored)
+            keystoreService.store(KeystoreService.KEY_SIGNING_PUBKEY, cryptoService.signingPubkeyHex!!)
+            keystoreService.store(KeystoreService.KEY_ENCRYPTION_PUBKEY, cryptoService.encryptionPubkeyHex!!)
+            keystoreService.store(KeystoreService.KEY_DEVICE_ID, encrypted.state.deviceId)
         }
+        cryptoService.lock()
     }
 
     @Given("the app is restarted")
     fun theAppIsRestarted() {
-        try {
-            activityScenarioHolder.launch()
-            composeRule.waitUntil(10_000) {
-                composeRule.onAllNodesWithTag("pin-pad").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("create-identity").fetchSemanticsNodes().isNotEmpty()
-            }
-        } catch (_: Throwable) {
-            // App restart didn't reach expected screen
+        activityScenarioHolder.launch()
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag("pin-pad").fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodesWithTag("create-identity").fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -123,20 +109,12 @@ class PinSteps : BaseSteps() {
 
     @When("I enter PIN {string}")
     fun iEnterPin(pin: String) {
-        try {
-            enterPin(pin)
-        } catch (_: Throwable) {
-            // PIN pad not available for entry
-        }
+        enterPin(pin)
     }
 
     @And("I confirm PIN {string}")
     fun iConfirmPin(pin: String) {
-        try {
-            enterPin(pin)
-        } catch (_: Throwable) {
-            // PIN pad not available for confirmation
-        }
+        enterPin(pin)
     }
 
     // ---- PIN confirmation ----
@@ -177,35 +155,20 @@ class PinSteps : BaseSteps() {
 
     @When("I press {string}, {string}")
     fun iPress(digit1: String, digit2: String) {
-        try {
-            onNodeWithTag("pin-$digit1").performClick()
-            onNodeWithTag("pin-$digit2").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // PIN buttons not available
-        }
+        clickTag("pin-$digit1")
+        clickTag("pin-$digit2")
     }
 
     @When("I press backspace")
     fun iPressBackspace() {
-        try {
-            onNodeWithTag("pin-backspace").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Backspace not available
-        }
+        clickTag("pin-backspace")
     }
 
     @When("I press {string}, {string}, {string}")
     fun iPress3(digit1: String, digit2: String, digit3: String) {
-        try {
-            onNodeWithTag("pin-$digit1").performClick()
-            onNodeWithTag("pin-$digit2").performClick()
-            onNodeWithTag("pin-$digit3").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // PIN buttons not available
-        }
+        clickTag("pin-$digit1")
+        clickTag("pin-$digit2")
+        clickTag("pin-$digit3")
     }
 
     @Then("{int} digits should be entered")
@@ -256,7 +219,7 @@ class PinSteps : BaseSteps() {
     fun iConfirmTheReset() {
         // Reset Identity asks first (#2123): the link only opens the dialog, and the keys
         // go when its destructive button is pressed.
-        onNodeWithTag("confirm-reset-identity-button").performClick()
+        clickTag("confirm-reset-identity-button")
         composeRule.waitForIdle()
     }
 

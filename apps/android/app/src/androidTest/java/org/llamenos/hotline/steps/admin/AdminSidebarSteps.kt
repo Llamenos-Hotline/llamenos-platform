@@ -53,7 +53,7 @@ class AdminSidebarSteps : BaseSteps() {
         navigateToTab(NAV_SETTINGS)
         waitForNode("settings-admin-card", timeoutMillis = 10_000)
         onNodeWithTag("settings-admin-card").performScrollTo()
-        onNodeWithTag("settings-admin-card").performClick()
+        clickTag("settings-admin-card")
         composeRule.waitForIdle()
         // Reaching the admin panel is the precondition; whether it offers the
         // sidebar is what the Then steps assert.
@@ -117,7 +117,7 @@ class AdminSidebarSteps : BaseSteps() {
     @When("I tap the sidebar toggle button")
     fun iTapTheSidebarToggleButton() {
         waitForNode("admin-sidebar-toggle")
-        onNodeWithTag("admin-sidebar-toggle").performClick()
+        clickTag("admin-sidebar-toggle")
         composeRule.waitForIdle()
     }
 
@@ -126,7 +126,7 @@ class AdminSidebarSteps : BaseSteps() {
         val tag = "admin-sidebar-item-$itemSlug"
         waitForNode(tag)
         onNodeWithTag(tag).performScrollTo()
-        onNodeWithTag(tag).performClick()
+        clickTag(tag)
         composeRule.waitForIdle()
     }
 
@@ -239,7 +239,7 @@ class AdminSidebarSteps : BaseSteps() {
     private fun clickSave(tag: String) {
         waitForNode(tag, timeoutMillis = 10_000)
         onNodeWithTag(tag).performScrollTo()
-        onNodeWithTag(tag).performClick()
+        clickTag(tag)
         composeRule.waitForIdle()
     }
 

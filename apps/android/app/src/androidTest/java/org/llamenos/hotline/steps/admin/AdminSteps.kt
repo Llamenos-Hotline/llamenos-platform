@@ -1,5 +1,6 @@
 package org.llamenos.hotline.steps.admin
 
+import android.util.Log
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -38,13 +39,7 @@ class AdminSteps : BaseSteps() {
     @When("I scroll to and tap the admin card")
     fun iScrollToAndTapTheAdminCard() {
         navigateToTab(NAV_SETTINGS)
-        try {
-            onNodeWithTag("settings-admin-card").performScrollTo()
-            onNodeWithTag("settings-admin-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Admin card not available
-        }
+        clickTag("settings-admin-card")
     }
 
     @Then("I should see the admin screen")
@@ -65,25 +60,13 @@ class AdminSteps : BaseSteps() {
     @When("I navigate to the admin panel")
     fun iNavigateToTheAdminPanel() {
         navigateToTab(NAV_SETTINGS)
-        try {
-            onNodeWithTag("settings-admin-card").performScrollTo()
-            onNodeWithTag("settings-admin-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Admin card not available
-        }
+        clickTag("settings-admin-card")
     }
 
     @Given("I have navigated to the admin panel")
     fun iHaveNavigatedToTheAdminPanel() {
         navigateToTab(NAV_SETTINGS)
-        try {
-            onNodeWithTag("settings-admin-card").performScrollTo()
-            onNodeWithTag("settings-admin-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Admin card not available
-        }
+        clickTag("settings-admin-card")
     }
 
     @Then("the settings identity card should be visible")
@@ -164,13 +147,9 @@ class AdminSteps : BaseSteps() {
 
     @When("I attempt to create an auth token")
     fun iAttemptToCreateAnAuthToken() {
-        try {
+        // A locked crypto service refuses with CryptoException; anything else, or no refusal, fails the step.
+        assertRefused<org.llamenos.hotline.crypto.CryptoException>("createAuthTokenSync on a locked crypto service") {
             cryptoService.createAuthTokenSync("GET", "/api/notes")
-            // If no exception, crypto service wasn't locked
-        } catch (_: org.llamenos.hotline.crypto.CryptoException) {
-            // Expected — locked crypto service throws
-        } catch (_: Throwable) {
-            // Other error
         }
     }
 
@@ -181,15 +160,11 @@ class AdminSteps : BaseSteps() {
 
     @When("I attempt to encrypt a note")
     fun iAttemptToEncryptANote() {
-        try {
+        // A locked crypto service refuses with CryptoException; anything else, or no refusal, fails the step.
+        assertRefused<org.llamenos.hotline.crypto.CryptoException>("encryptNote on a locked crypto service") {
             kotlinx.coroutines.runBlocking {
                 cryptoService.encryptNote("{}", emptyList())
             }
-            // If no exception thrown, crypto service wasn't actually locked
-        } catch (_: org.llamenos.hotline.crypto.CryptoException) {
-            // Expected — locked crypto service throws
-        } catch (_: Throwable) {
-            // Other error — crypto setup issue
         }
     }
 
@@ -214,36 +189,25 @@ class AdminSteps : BaseSteps() {
 
     @When("I filter by {string} event type")
     fun iFilterByEventType(eventType: String) {
-        try {
-            onNodeWithTag("audit-event-filter").performClick()
-            composeRule.waitForIdle()
-            composeRule.onAllNodesWithText(eventType, substring = true, ignoreCase = true)
-                .onFirst()
-                .performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Audit filter not available
-        }
+        clickTag("audit-event-filter")
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(eventType, substring = true, ignoreCase = true)
+            .onFirst()
+            .performClick()
+        composeRule.waitForIdle()
     }
 
     @When("I search for {string}")
     fun iSearchFor(query: String) {
-        try {
-            onNodeWithTag("audit-search-input").performTextClearance()
-            onNodeWithTag("audit-search-input").performTextInput(query)
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Search input not available
-        }
+        typeIntoTag("audit-search-input", query, clear = true)
     }
 
     @After(order = 5000)
     fun cleanupAdminState() {
-        try {
+        // A teardown hook, not a step: a failure here must not mask the scenario's own verdict.
+        runCatching {
             keystoreService.clear()
             cryptoService.lock()
-        } catch (_: Throwable) {
-            // Cleanup is best-effort
-        }
+        }.onFailure { Log.w("AdminSteps", "cleanupAdminState failed", it) }
     }
 }

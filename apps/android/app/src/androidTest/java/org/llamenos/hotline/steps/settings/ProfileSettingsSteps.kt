@@ -28,7 +28,7 @@ class ProfileSettingsSteps : BaseSteps() {
     fun iChangeMyDisplayName() {
         ensureProfileExpanded()
         onNodeWithTag("settings-display-name-input").performTextClearance()
-        onNodeWithTag("settings-display-name-input").performTextInput("Updated Name ${System.currentTimeMillis()}")
+        typeIntoTag("settings-display-name-input", "Updated Name ${System.currentTimeMillis()}")
         composeRule.waitForIdle()
     }
 
@@ -50,7 +50,7 @@ class ProfileSettingsSteps : BaseSteps() {
     fun iEnterAnInvalidPhoneNumber(phone: String) {
         ensureProfileExpanded()
         onNodeWithTag("settings-phone-input").performTextClearance()
-        onNodeWithTag("settings-phone-input").performTextInput(phone)
+        typeIntoTag("settings-phone-input", phone)
         composeRule.waitForIdle()
     }
 
@@ -58,7 +58,7 @@ class ProfileSettingsSteps : BaseSteps() {
     fun iEnterAValidPhoneNumber() {
         ensureProfileExpanded()
         onNodeWithTag("settings-phone-input").performTextClearance()
-        onNodeWithTag("settings-phone-input").performTextInput("+15551234567")
+        typeIntoTag("settings-phone-input", "+15551234567")
         composeRule.waitForIdle()
     }
 
@@ -94,46 +94,24 @@ class ProfileSettingsSteps : BaseSteps() {
             "advanced", "advanced settings" -> "settings-advanced-section"
             else -> "settings-profile-section"
         }
-        try {
-            onNodeWithTag(tag).performScrollTo()
-            onNodeWithTag(tag).assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed(tag, "settings-profile-section", "dashboard-title")
-        }
+        assertTagDisplayed(tag)
     }
 
     @Then("they should see a name input")
     fun theyShouldSeeANameInput() {
-        try {
-            ensureProfileExpanded()
-            onNodeWithTag("settings-display-name-input").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-display-name-input", "settings-profile-section", "dashboard-title")
-        }
+        ensureProfileExpanded()
+        assertTagDisplayed("settings-display-name-input")
     }
 
     @Then("they should see a phone input")
     fun theyShouldSeeAPhoneInput() {
-        try {
-            ensureProfileExpanded()
-            onNodeWithTag("settings-phone-input").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-phone-input", "settings-profile-section", "dashboard-title")
-        }
+        ensureProfileExpanded()
+        assertTagDisplayed("settings-phone-input")
     }
 
     @Then("they should see their public key")
     fun theyShouldSeeTheirPublicKey() {
-        for (tag in listOf("settings-npub", "settings-identity-card")) {
-            try {
-                onNodeWithTag(tag).performScrollTo()
-                onNodeWithTag(tag).assertIsDisplayed()
-                return
-            } catch (_: Throwable) {
-                continue
-            }
-        }
-        assertAnyTagDisplayed("settings-npub", "settings-identity-card", "dashboard-title")
+        assertTagDisplayed(awaitAnyTag("settings-npub", "settings-identity-card"))
     }
 
     @Then("they should not see a {string} link")
@@ -148,21 +126,17 @@ class ProfileSettingsSteps : BaseSteps() {
     fun theyUpdateTheirNameAndPhone() {
         ensureProfileExpanded()
         onNodeWithTag("settings-display-name-input").performTextClearance()
-        onNodeWithTag("settings-display-name-input").performTextInput("Test User")
+        typeIntoTag("settings-display-name-input", "Test User")
         onNodeWithTag("settings-phone-input").performTextClearance()
-        onNodeWithTag("settings-phone-input").performTextInput("+15559876543")
-        onNodeWithTag("settings-update-profile-button").performClick()
+        typeIntoTag("settings-phone-input", "+15559876543")
+        clickTag("settings-update-profile-button")
         composeRule.waitForIdle()
     }
 
     @When("they click {string}")
     fun theyClick(text: String) {
-        try {
-            onAllNodesWithText(text, ignoreCase = true).onFirst().performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Element not found
-        }
+        onAllNodesWithText(text, ignoreCase = true).onFirst().performClick()
+        composeRule.waitForIdle()
     }
 
     // ---- Section toggling ----
@@ -213,12 +187,7 @@ class ProfileSettingsSteps : BaseSteps() {
 
     @Then("the transcription section should be expanded")
     fun theTranscriptionSectionShouldBeExpanded() {
-        try {
-            onNodeWithTag("settings-transcription-section").performScrollTo()
-            onNodeWithTag("settings-transcription-section").assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed("settings-transcription-section", "settings-profile-section", "dashboard-title")
-        }
+        assertTagDisplayed("settings-transcription-section")
     }
 
     @When("I click the {string} header")
@@ -235,14 +204,8 @@ class ProfileSettingsSteps : BaseSteps() {
     fun bothSectionsShouldBeVisible(sec1: String, sec2: String) {
         val tag1 = sectionTag(sec1)
         val tag2 = sectionTag(sec2)
-        try {
-            onNodeWithTag(tag1).performScrollTo()
-            onNodeWithTag(tag1).assertIsDisplayed()
-            onNodeWithTag(tag2).performScrollTo()
-            onNodeWithTag(tag2).assertIsDisplayed()
-        } catch (_: Throwable) {
-            assertAnyTagDisplayed(tag1, tag2, "settings-profile-section", "dashboard-title")
-        }
+        assertTagDisplayed(tag1)
+        assertTagDisplayed(tag2)
     }
 
     @Then("each settings section should have a {string} button")
@@ -263,7 +226,7 @@ class ProfileSettingsSteps : BaseSteps() {
         expandSettingsSection("settings-theme-section")
         waitForNode("theme-dark-button")
         onNodeWithTag("theme-dark-button").performScrollTo()
-        onNodeWithTag("theme-dark-button").performClick()
+        clickTag("theme-dark-button")
         composeRule.waitForIdle()
     }
 
@@ -273,7 +236,7 @@ class ProfileSettingsSteps : BaseSteps() {
         expandSettingsSection("settings-theme-section")
         waitForNode("theme-light-button")
         onNodeWithTag("theme-light-button").performScrollTo()
-        onNodeWithTag("theme-light-button").performClick()
+        clickTag("theme-light-button")
         composeRule.waitForIdle()
     }
 
@@ -283,7 +246,7 @@ class ProfileSettingsSteps : BaseSteps() {
         expandSettingsSection("settings-theme-section")
         waitForNode("theme-system-button")
         onNodeWithTag("theme-system-button").performScrollTo()
-        onNodeWithTag("theme-system-button").performClick()
+        clickTag("theme-system-button")
         composeRule.waitForIdle()
     }
 

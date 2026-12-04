@@ -102,21 +102,18 @@ class RoleSteps : BaseSteps() {
     @When("I assign the {string} role to the volunteer")
     fun iAssignTheRoleToTheVolunteer(roleName: String) {
         // Role assignment happens during volunteer creation (add-volunteer dialog)
-        try {
-            onNodeWithTag("add-volunteer-fab").assertIsDisplayed()
-        } catch (_: Throwable) {
+        if (!isAnyTagDisplayed("add-volunteer-fab")) {
             navigateToAdminTab("volunteers")
-            composeRule.waitForIdle()
         }
     }
 
     @Then("the volunteer should have the {string} role")
     fun theVolunteerShouldHaveTheRole(roleName: String) {
         // Volunteer cards display role badges (volunteer-role-{id})
-        try {
+        if (composeRule.onAllNodes(hasTestTagPrefix("volunteer-role-")).fetchSemanticsNodes().isNotEmpty()) {
             onAllNodes(hasTestTagPrefix("volunteer-role-")).onFirst().assertIsDisplayed()
-        } catch (_: Throwable) {
-            // No volunteers visible — empty state is acceptable in test
+        } else {
+            // No volunteers visible — the empty state is the only other screen this can be
             assertAnyTagDisplayed("volunteers-list", "volunteers-empty")
         }
     }
@@ -198,13 +195,7 @@ class RoleSteps : BaseSteps() {
     fun iShouldHaveAccessToAllApiEndpoints() {
         // Admin has wildcard — verify admin panel is accessible
         navigateToTab(NAV_SETTINGS)
-        try {
-            onNodeWithTag("settings-admin-card").performScrollTo()
-            onNodeWithTag("settings-admin-card").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Admin card not available
-        }
+        clickTag("settings-admin-card")
         assertAnyTagDisplayed("admin-tabs", "settings-admin-card", "dashboard-title")
     }
 
@@ -360,7 +351,7 @@ class RoleSteps : BaseSteps() {
     fun iOpenTheAddVolunteerForm() {
         navigateToAdminTab("volunteers")
         composeRule.waitForIdle()
-        onNodeWithTag("add-volunteer-fab").performClick()
+        clickTag("add-volunteer-fab")
         composeRule.waitForIdle()
     }
 
@@ -373,7 +364,7 @@ class RoleSteps : BaseSteps() {
     fun iOpenTheInviteForm() {
         navigateToAdminTab("invites")
         composeRule.waitForIdle()
-        onNodeWithTag("create-invite-fab").performClick()
+        clickTag("create-invite-fab")
         composeRule.waitForIdle()
     }
 
