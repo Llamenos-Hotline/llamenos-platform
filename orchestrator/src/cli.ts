@@ -33,7 +33,7 @@ import {
 import { resolveReviewerLabel, buildProfileReviewPrompt, AGENT_REGISTRY_DIR } from './specialist.js'
 import { artifactReviewCache, diffHash, lastEarnedVerdict, liveLastVerdictDeps } from './review-cache.js'
 import { readAppRecordedVerdict, REVIEW_RECORDER_APP_SLUG } from './review-app-verdict.js'
-import { runReviewAndMerge, defaultReviewAndMergeDeps, describeOutcome } from './review-and-merge.js'
+import { runReviewAndMerge, defaultReviewAndMergeDeps, describeOutcome, verdictRecorderPorts } from './review-and-merge.js'
 import { IN_VERIFICATION_ENV } from './review-and-merge-guards.js'
 import {
   runVerifyCi, runReviewCi, decideReviewGate, decideReviewSet,
@@ -74,6 +74,8 @@ import { runPrWhy } from './pr-why.js'
 import { defaultQueueSweepDeps, renderSweepInline, runQueueSweep, sweepQueueRuns } from './queue-sweep.js'
 import { unstickStalledReviews, defaultUnstickDeps, tickMayCommentAsReviewer } from './review-unstick.js'
 import { runQueueFeedWith, renderQueueFeed, defaultQueueFeedDeps } from './queue-feed.js'
+import { runRecordedSweep, renderRecordedSweep, readCoverage } from './review-recorded-sweep.js'
+import { defaultRecordedSweepDeps } from './review-recorded-deps.js'
 import { notify } from './notify.js'
 import { FLEET_DIR, LOG_FILE, HALT_REASON_FILE, DISPATCH_SCRIPT, FLEET_ENV_FILE } from './paths.js'
 import { REPO, gh, ghJson, readPrCommits } from './gh.js'
@@ -2609,6 +2611,28 @@ const HANDLERS: Record<string, CommandHandler> = {
     const result = await runQueueFeedWith(defaultQueueFeedDeps(REPO_ROOT, enableAutoMerge, log))
     process.stdout.write(`${renderQueueFeed(result)}\n`)
     return result.undecidable.length > 0 ? 2 : 0
+  },
+  // #3351: the producer of `fleet/review/recorded` the merge queue judges —
+  // the unforgeable run that is to become the required context. `--queue`
+  // records on merge-group commits (every minute), `--heads` on review-skipped
+  // PR heads and on heads whose verdict went stale (every few minutes), no
+  // flag does both, and `--coverage` is the READ-ONLY measurement the ruleset
+  // edit waits on. Exit 2 = a prerequisite could not be read; 1 = a verdict was
+  // judged and could not be written.
+  'record-verdicts': async (rest) => {
+    const branch = 'main'
+    const deps = defaultRecordedSweepDeps(REPO_ROOT, { recorderReady: verdictRecorderPorts.ready, post: verdictRecorderPorts.post }, log)
+    if (rest.includes('--coverage')) {
+      const c = await readCoverage(deps, branch)
+      process.stdout.write(`${[...c.lines, ...c.undecidable.map((u) => `undecidable: ${u}`)].join('\n')}\n`)
+      return c.undecidable.length > 0 ? 2 : c.met ? 0 : 1
+    }
+    const scope = rest.includes('--queue') && !rest.includes('--heads') ? 'queue'
+      : rest.includes('--heads') && !rest.includes('--queue') ? 'heads' : 'all'
+    const result = await runRecordedSweep(deps, branch, scope)
+    process.stdout.write(`${renderRecordedSweep(result)}\n`)
+    if (result.undecidable.length > 0) return 2
+    return result.outcomes.some((o) => o.act === 'error') ? 1 : 0
   },
 }
 

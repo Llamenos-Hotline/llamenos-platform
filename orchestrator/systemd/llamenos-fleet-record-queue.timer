@@ -1,0 +1,16 @@
+# orchestrator/systemd/llamenos-fleet-record-queue.timer
+[Unit]
+Description=Llámenos fleet verdict recorder for merge-group commits, every minute
+
+[Timer]
+# ABSOLUTE wall-clock, for the reason llamenos-fleet-tick.timer states: an
+# OnBootSec/OnUnitActiveSec pair anchors off an event that may never recur.
+# A merge group is built, then waits for its required checks; the recorded
+# verdict has to land inside that wait, so this is the one fleet timer that
+# runs every minute.
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
