@@ -1327,9 +1327,20 @@ deterministic `scripts/docs-sweep/inventory.ts`. The session reads repo
 content that could carry injected instructions, so its grants are its whole
 boundary: one shell command (`scripts/docs-sweep/sweep-tool.sh`, fixed
 subcommands with validated arguments, git with hooks and credential helpers
-off), writes to Markdown only, no forge tokens or fleet env, and inside
-`bwrap` a HOME holding only the Claude login.
-`scripts/docs-sweep/launcher.test.ts` pins those grants. Fix commits and the
+off), writes to the documentation roots only (`scripts/docs-sweep/write-bound.ts`
+is an allowlist; `CLAUDE.md`, `AGENTS.md`, agent definitions, skills and
+`.claude/**` are Markdown that agents obey, so they are denied by rule, mounted
+read-only in the sandbox and refused by `sweep-tool.sh commit`), `Agent` and
+`Skill` pinned to `general-purpose` and `docs-sweep` (a project agent may set
+its own permission mode, which would escape `dontAsk`; researchers run under
+the same write bound), no forge tokens or fleet env, and inside `bwrap` a HOME
+holding only the Claude login. The launcher refuses to run when `bwrap` is
+missing or unusable (`DOCS_SWEEP_NO_BWRAP=1` is the explicit, loud opt-out).
+The sandbox's writable binds are the worktree, its git dir, the output
+directory and `~/.claude` / `~/.claude.json` (the CLI writes its own state
+there on every run; the global instructions, settings, agents, skills and
+commands under it are overlaid read-only). `scripts/docs-sweep/launcher.test.ts`
+pins those grants and tries to cross each layer. Fix commits and the
 report (`~/.llamenos-fleet/docs-sweep/runs/<date>/report.md`) wait for the
 operator; publishing is a separate, operator-approved step.
 Like the other units, a human installs them:

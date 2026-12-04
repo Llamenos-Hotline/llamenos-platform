@@ -11,6 +11,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PROTECTED, WRITE_ROOTS, editRules, refused } from './write-bound'
 
 const REPO = join(import.meta.dir, '..', '..')
 const LAUNCHER = readFileSync(join(REPO, 'orchestrator/bin/llamenos-docs-sweep'), 'utf8')
@@ -34,9 +35,35 @@ describe('launcher grants', () => {
     expect(allowed.filter((t) => t.startsWith('Bash'))).toEqual(['Bash(bash scripts/docs-sweep/sweep-tool.sh:*)'])
   })
 
-  test('the session may write Markdown only', () => {
-    for (const t of allowed.filter((x) => /^(Edit|Write|NotebookEdit)\b/.test(x))) expect(t).toMatch(/\*\.md\)$/)
+  test('the session may write the documentation roots and its output directory, nothing else', () => {
+    const writes = allowed.filter((x) => /^(Edit|Write|NotebookEdit)\b/.test(x))
+    expect(writes.sort()).toEqual([...editRules('/$WT', WRITE_ROOTS), ...editRules('/$OUT', ['*.md'])].sort())
+    // The old grant: every Markdown file in the tree, which is also every
+    // instruction file the agents load.
+    expect(writes.some((t) => /\(\*\*\/\*\.md\)$/.test(t))).toBe(false)
     expect(allowed.some((t) => t === 'Edit' || t === 'Write')).toBe(false)
+  })
+
+  test('instruction and policy files are denied at any depth, as the write bound declares', () => {
+    expect(denied).toEqual(expect.arrayContaining(editRules('/$WT', PROTECTED)))
+    for (const f of ['CLAUDE.md', 'AGENTS.md', '.claude/agents/fragments/_worker-rules.md', '.claude/skills/docs-sweep/SKILL.md']) {
+      expect(refused(f)).not.toBeNull()
+    }
+  })
+
+  test('Agent and Skill are pinned, never open', () => {
+    expect(allowed).not.toContain('Agent')
+    expect(allowed).not.toContain('Skill')
+    expect(allowed.filter((t) => t.startsWith('Agent'))).toEqual(['Agent(general-purpose)'])
+    expect(allowed.filter((t) => t.startsWith('Skill'))).toEqual(['Skill(docs-sweep)', 'Skill(docs-sweep *)'])
+  })
+
+  test('the launcher refuses to run before any side effect when the sandbox is unavailable', () => {
+    const code = LAUNCHER.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+    const gate = code.indexOf('docs_sweep_require_sandbox || exit 1')
+    expect(gate).toBeGreaterThan(-1)
+    for (const sideEffect of ['fetch --quiet', 'worktree add', 'mkdir -p']) expect(code.indexOf(sideEffect)).toBeGreaterThan(gate)
+    expect(code).toContain('docs_sweep_build_sandbox || exit 1')
   })
 
   test('hook config, scripts, the launcher and settings are denied outright', () => {
@@ -62,6 +89,84 @@ describe('launcher grants', () => {
   })
 })
 
+describe('the write bound (refused paths)', () => {
+  test('instruction files are refused at every depth, whatever they are named under', () => {
+    for (const f of [
+      'CLAUDE.md',
+      'AGENTS.md',
+      'CLAUDE.local.md',
+      'packages/crypto/CLAUDE.md',
+      'src/client/lib/api/CLAUDE.md',
+      'src/client/lib/api/AGENTS.md',
+      'docs/CLAUDE.md',
+      'docs/deep/er/AGENTS.md',
+      'site/src/content/docs/en/CLAUDE.md',
+      '.claude/agents/fragments/_worker-rules.md',
+      '.claude/skills/docs-sweep/SKILL.md',
+      'apps/x/.claude/anything.md',
+      'docs/.claude/anything.md',
+      'orchestrator/reviewer-readonly.agent.md',
+      'docs/some.agent.md',
+      '.github/PULL_REQUEST_TEMPLATE.md',
+    ]) {
+      expect(refused(f), f).not.toBeNull()
+    }
+  })
+
+  test('code, config and unlisted Markdown are outside the roots', () => {
+    for (const f of ['scripts/docs-sweep/config.ts', 'package.json', 'orchestrator/systemd/llamenos-fleet-watchdog-brief.md', 'apps/worker/NOTES.md', 'CHANGELOG.md', '../etc/passwd', '/etc/passwd']) {
+      expect(refused(f), f).not.toBeNull()
+    }
+  })
+
+  test('the real documentation roots are still writable', () => {
+    for (const f of [
+      'docs/runbooks/migrations.md',
+      'docs/security/DATA_CLASSIFICATION.md',
+      'site/src/content/docs/en/deploy/index.md',
+      'README.md',
+      'apps/ios/README.md',
+      'packages/crypto/README.md',
+      'deploy/PRODUCTION_CHECKLIST.md',
+    ]) {
+      expect(refused(f), f).toBeNull()
+    }
+  })
+})
+
+describe('the sandbox fails closed', () => {
+  /** Runs a snippet of bash with the sandbox lib sourced and no bwrap on PATH. */
+  function withoutBwrap(snippet: string, extra: Record<string, string> = {}) {
+    const empty = mkdtempSync(join(tmpdir(), 'no-bwrap-'))
+    try {
+      const r = Bun.spawnSync(['/bin/bash', '-c', `. "${SANDBOX_LIB}"; ${snippet}`], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+        env: { PATH: empty, HOME: empty, WT: empty, OUT: empty, STATE: empty, GIT_COMMON: empty, ...extra },
+      })
+      return { code: r.exitCode ?? -1, stderr: r.stderr.toString(), stdout: r.stdout.toString() }
+    } finally {
+      rmSync(empty, { recursive: true, force: true })
+    }
+  }
+
+  test('no bwrap: the check and the builder both refuse, and the builder leaves no empty sandbox to run', () => {
+    const check = withoutBwrap('docs_sweep_require_sandbox')
+    expect(check.code).toBe(1)
+    expect(check.stderr).toContain('refusing to run the session unsandboxed')
+    const build = withoutBwrap('docs_sweep_build_sandbox; echo "rc=$? n=${#sandbox[@]}"; docs_sweep_build_sandbox || echo refused')
+    expect(build.stdout).toContain('refused')
+    expect(build.stderr).toContain('refusing to run the session unsandboxed')
+  })
+
+  test('DOCS_SWEEP_NO_BWRAP=1 is the one explicit, loud opt-out', () => {
+    const r = withoutBwrap('docs_sweep_require_sandbox && docs_sweep_build_sandbox && echo "n=${#sandbox[@]}"', { DOCS_SWEEP_NO_BWRAP: '1' })
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('n=0')
+    expect(r.stderr).toContain('WITHOUT the sandbox')
+  })
+})
+
 describe.skipIf(!HAS_BWRAP)('sandbox reachability (needs a working bwrap)', () => {
   const temps: string[] = []
   afterEach(() => {
@@ -76,7 +181,7 @@ describe.skipIf(!HAS_BWRAP)('sandbox reachability (needs a working bwrap)', () =
   }
 
   /** Runs the launcher's real sandbox and env argv (the sourced lib) around a probe script. */
-  function inSandbox(probe: string) {
+  function inSandbox(probe: string, setup?: (dirs: { home: string; wt: string }) => void) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'sweep-sandbox-')))
     temps.push(root)
     const home = join(root, 'home')
@@ -87,6 +192,7 @@ describe.skipIf(!HAS_BWRAP)('sandbox reachability (needs a working bwrap)', () =
     const out = join(stateDir, 'runs/d')
     const gitCommon = join(root, 'repo/.git')
     for (const d of [wt, out, gitCommon]) mkdirSync(d, { recursive: true })
+    setup?.({ home, wt })
     const state = join(stateDir, 'state.json')
     const content = JSON.stringify({ version: 1, lastSweep: { commit: 'abc', at: 't', deepDive: 'rotation-x' }, history: [] })
     writeFileSync(state, content)
@@ -107,6 +213,42 @@ describe.skipIf(!HAS_BWRAP)('sandbox reachability (needs a working bwrap)', () =
     expect(r.stdout).toContain(r.content)
     expect(r.stdout).not.toContain('WRITABLE')
     expect(readFileSync(r.state, 'utf8')).toBe(r.content)
+  })
+
+  test('writes to instruction files fail at the mount, whatever the permission rules say', () => {
+    const r = inSandbox(
+      `for f in CLAUDE.md nested/CLAUDE.md .claude/agents/fragments/_worker-rules.md .claude/new.md docs/a.md "$HOME/.claude/CLAUDE.md" "$HOME/.claude/settings.json" "$HOME/.claude/skills/s.md" "$HOME/.claude/projects/state.jsonl"; do
+        if { echo x >> "$f"; } 2>/dev/null; then echo "WRITABLE $f"; else echo "READONLY $f"; fi
+      done`,
+      ({ home, wt }) => {
+        mkdirSync(join(wt, 'nested'), { recursive: true })
+        mkdirSync(join(wt, 'docs'), { recursive: true })
+        mkdirSync(join(wt, '.claude/agents/fragments'), { recursive: true })
+        writeFileSync(join(wt, 'CLAUDE.md'), 'c\n')
+        writeFileSync(join(wt, 'nested/CLAUDE.md'), 'c\n')
+        writeFileSync(join(wt, '.claude/agents/fragments/_worker-rules.md'), 'c\n')
+        writeFileSync(join(wt, 'docs/a.md'), 'c\n')
+        mkdirSync(join(home, '.claude/skills'), { recursive: true })
+        mkdirSync(join(home, '.claude/projects'), { recursive: true })
+        writeFileSync(join(home, '.claude/CLAUDE.md'), 'c\n')
+        writeFileSync(join(home, '.claude/settings.json'), '{}')
+        writeFileSync(join(home, '.claude/skills/s.md'), 'c\n')
+      },
+    )
+    expect(r.code).toBe(0)
+    const seen = Object.fromEntries(r.stdout.trim().split('\n').map((l) => l.split(' ')).map(([k, f]) => [f.replace(/^.*\/\.claude\//, '~/.claude/'), k]))
+    expect(seen).toEqual({
+      'CLAUDE.md': 'READONLY',
+      'nested/CLAUDE.md': 'READONLY',
+      '.claude/agents/fragments/_worker-rules.md': 'READONLY',
+      '.claude/new.md': 'READONLY',
+      'docs/a.md': 'WRITABLE',
+      '~/.claude/CLAUDE.md': 'READONLY',
+      '~/.claude/settings.json': 'READONLY',
+      '~/.claude/skills/s.md': 'READONLY',
+      // Claude's own state must stay writable or the CLI cannot run.
+      '~/.claude/projects/state.jsonl': 'WRITABLE',
+    })
   })
 
   test('every path variable passed into the session exists inside it with the expected writability', () => {
@@ -137,6 +279,7 @@ describe('sweep-tool.sh', () => {
     const out = join(root, '.out')
     mkdirSync(join(root, 'scripts/docs-sweep'), { recursive: true })
     copyFileSync(TOOL, join(root, 'scripts/docs-sweep/sweep-tool.sh'))
+    copyFileSync(join(import.meta.dir, 'write-bound.ts'), join(root, 'scripts/docs-sweep/write-bound.ts'))
     writeFileSync(join(root, 'README.md'), '# r\n')
     writeFileSync(join(root, 'code.ts'), 'x\n')
     const git = (...a: string[]) => {
@@ -151,6 +294,8 @@ describe('sweep-tool.sh', () => {
     writeFileSync(hook, `#!/bin/sh\ntouch "${join(root, 'HOOK_RAN')}"\nexit 1\n`)
     chmodSync(hook, 0o755)
     git('config', 'core.hooksPath', '.git/hooks')
+    // The skill's rule for an output directory inside the worktree: excluded, never committed.
+    writeFileSync(join(root, '.git/info/exclude'), '.out\n')
     const run = (...args: string[]) => {
       const r = Bun.spawnSync(['bash', 'scripts/docs-sweep/sweep-tool.sh', ...args], {
         cwd: root,
@@ -206,15 +351,60 @@ describe('sweep-tool.sh', () => {
     const { root, out, run } = repo()
     mkdirSync(out, { recursive: true })
     writeFileSync(join(out, 'msg.md'), 'docs: spaces\n')
-    writeFileSync(join(root, 'my notes.md'), '# n\n')
+    mkdirSync(join(root, 'docs'), { recursive: true })
+    writeFileSync(join(root, 'docs/my notes.md'), '# n\n')
     const ok = run('commit', join(out, 'msg.md'))
     expect(ok.code).toBe(0)
     const tracked = Bun.spawnSync(['git', 'ls-files', '-z'], { cwd: root }).stdout.toString().split('\0')
-    expect(tracked).toContain('my notes.md')
+    expect(tracked).toContain('docs/my notes.md')
 
     writeFileSync(join(root, 'my code.ts'), 'x\n')
     const refused = run('commit', join(out, 'msg.md'))
     expect(refused.code).toBe(2)
     expect(refused.out).toContain('my code.ts')
+  })
+
+  test('commit refuses a write to instruction files that got past every other layer', () => {
+    const { root, out, run } = repo()
+    mkdirSync(out, { recursive: true })
+    writeFileSync(join(out, 'msg.md'), 'docs: sneaky\n')
+    const commits = () => Bun.spawnSync(['git', 'rev-list', '--count', 'HEAD'], { cwd: root }).stdout.toString().trim()
+    const tracked = ['CLAUDE.md', 'packages/crypto/CLAUDE.md', '.claude/agents/fragments/_worker-rules.md', 'AGENTS.md']
+    for (const f of tracked) {
+      mkdirSync(join(root, f, '..'), { recursive: true })
+      writeFileSync(join(root, f), 'original\n')
+    }
+    Bun.spawnSync(['git', 'add', '-A'], { cwd: root })
+    Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'instructions', '--no-verify'], { cwd: root })
+    expect(commits()).toBe('2')
+
+    for (const f of tracked) {
+      writeFileSync(join(root, f), 'rewritten\n')
+      // A legitimate doc edit alongside must not smuggle it through.
+      mkdirSync(join(root, 'docs'), { recursive: true })
+      writeFileSync(join(root, 'docs/ok.md'), '# ok\n')
+      const r = run('commit', join(out, 'msg.md'))
+      expect(r.code, f).toBe(2)
+      expect(r.out, f).toContain(f)
+      expect(commits(), f).toBe('2')
+      Bun.spawnSync(['git', 'checkout', '--', f], { cwd: root })
+      rmSync(join(root, 'docs'), { recursive: true, force: true })
+    }
+
+    // New instruction files, at the root and nested.
+    writeFileSync(join(root, 'src-CLAUDE.md'), 'x\n')
+    expect(run('commit', join(out, 'msg.md')).code).toBe(2)
+    rmSync(join(root, 'src-CLAUDE.md'))
+    mkdirSync(join(root, 'sub'), { recursive: true })
+    writeFileSync(join(root, 'sub/CLAUDE.md'), 'x\n')
+    expect(run('commit', join(out, 'msg.md')).code).toBe(2)
+    rmSync(join(root, 'sub'), { recursive: true })
+
+    // The control: a real documentation edit alone is committed.
+    mkdirSync(join(root, 'docs'), { recursive: true })
+    writeFileSync(join(root, 'docs/ok.md'), '# ok\n')
+    const ok = run('commit', join(out, 'msg.md'))
+    expect(ok.code).toBe(0)
+    expect(commits()).toBe('3')
   })
 })

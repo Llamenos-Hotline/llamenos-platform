@@ -17,11 +17,20 @@
 #   - Bash: ONE rule, scripts/docs-sweep/sweep-tool.sh, whose subcommands are
 #     fixed command lines with validated arguments (no git flags, no hooks, no
 #     credential helper). No bun, git or shell otherwise.
-#   - Edit/Write: Markdown only, in the worktree and the run's output
-#     directory. Nothing the session can write is ever executed.
+#   - Edit/Write: documentation only. An allowlist of documentation roots
+#     (scripts/docs-sweep/write-bound.ts), not "all Markdown": CLAUDE.md,
+#     AGENTS.md, agent definitions, skills and everything under .claude are
+#     Markdown too and are loaded as instructions, so they are denied outright,
+#     mounted read-only in the sandbox, and refused by the commit subcommand.
+#     Nothing the session can write is ever executed or obeyed by an agent.
+#   - Agent and Skill are pinned (Agent(general-purpose), Skill(docs-sweep)):
+#     a project agent may set its own permissionMode, which would escape
+#     dontAsk, so no project agent is reachable. Whatever the researchers start
+#     runs under the same rules.
 #   - No GitHub or forge tokens in its environment, no fleet env file, no
-#     web tools; inside bwrap (when present) its HOME holds only the Claude
-#     login, so ~/.ssh, ~/.config/gh and ~/.llamenos-fleet are not there.
+#     web tools; inside bwrap its HOME holds only the Claude login, so ~/.ssh,
+#     ~/.config/gh and ~/.llamenos-fleet are not there. The launcher refuses to
+#     run when bwrap is missing or unusable; it never falls back to unsandboxed.
 #   - Pushing, PRs and issues are never the session's: publishing is a
 #     separate, operator-approved step after the operator reviews the run.
 #
@@ -37,7 +46,8 @@
 #   DOCS_SWEEP_MODEL      lead session model (default: opus)
 #   DOCS_SWEEP_MAX_USD    passed to --max-budget-usd when set
 #   DOCS_SWEEP_STATE_DIR  default: ~/.llamenos-fleet/docs-sweep
-#   DOCS_SWEEP_NO_BWRAP   set to 1 to run without bwrap (the tool rules still apply)
+#   DOCS_SWEEP_NO_BWRAP   set to 1 to run without bwrap, loudly (the tool rules and the
+#                         commit gate still apply; the sandbox layers do not)
 set -euo pipefail
 
 export PATH="$HOME/.bun/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
@@ -49,6 +59,13 @@ while [ -L "$SELF" ]; do
   [[ $SELF != /* ]] && SELF="$DIR/$SELF"
 done
 REPO="$(cd -P "$(dirname "$SELF")/../.." && pwd)"
+
+# The sandbox and the session's environment live in one sourced file, so the
+# test runs the same argv (scripts/docs-sweep/launcher.test.ts).
+# shellcheck source=../lib/docs-sweep-sandbox.sh
+. "$REPO/orchestrator/lib/docs-sweep-sandbox.sh"
+# Fail closed before any worktree or fetch: no sandbox, no run.
+docs_sweep_require_sandbox || exit 1
 
 STATE_DIR="${DOCS_SWEEP_STATE_DIR:-$HOME/.llamenos-fleet/docs-sweep}"
 DATE="$(date +%F)"
@@ -77,9 +94,26 @@ GIT_COMMON="$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)"
   || echo "llamenos-docs-sweep: bun install failed in $WT (see $OUT/bun-install.log)" >&2
 
 # ── The session's grants (asserted by scripts/docs-sweep/launcher.test.ts) ──
+#
+# The write grants are scripts/docs-sweep/write-bound.ts WRITE_ROOTS and
+# PROTECTED, spelled as absolute rules under the worktree; launcher.test.ts
+# fails when the two drift. Deny rules win over allow rules.
 ALLOWED_TOOLS=(
-  'Read' 'Glob' 'Grep' 'Agent' 'Skill' 'TodoWrite'
-  'Edit(**/*.md)' 'Write(**/*.md)'
+  'Read' 'Glob' 'Grep' 'TodoWrite'
+  'Agent(general-purpose)' 'Skill(docs-sweep)' 'Skill(docs-sweep *)'
+  "Edit(/$WT/docs/**/*.md)" "Write(/$WT/docs/**/*.md)"
+  "Edit(/$WT/site/src/content/**/*.md)" "Write(/$WT/site/src/content/**/*.md)"
+  "Edit(/$WT/deploy/**/*.md)" "Write(/$WT/deploy/**/*.md)"
+  "Edit(/$WT/README.md)" "Write(/$WT/README.md)"
+  "Edit(/$WT/DEVELOPMENT.md)" "Write(/$WT/DEVELOPMENT.md)"
+  "Edit(/$WT/CONTRIBUTING.md)" "Write(/$WT/CONTRIBUTING.md)"
+  "Edit(/$WT/SECURITY.md)" "Write(/$WT/SECURITY.md)"
+  "Edit(/$WT/apps/**/README.md)" "Write(/$WT/apps/**/README.md)"
+  "Edit(/$WT/packages/**/README.md)" "Write(/$WT/packages/**/README.md)"
+  "Edit(/$WT/sip-bridge/**/README.md)" "Write(/$WT/sip-bridge/**/README.md)"
+  "Edit(/$WT/signal-notifier/**/README.md)" "Write(/$WT/signal-notifier/**/README.md)"
+  "Edit(/$WT/orchestrator/README.md)" "Write(/$WT/orchestrator/README.md)"
+  "Edit(/$WT/tests/**/README.md)" "Write(/$WT/tests/**/README.md)"
   "Edit(/$OUT/*.md)" "Write(/$OUT/*.md)"
   'Bash(bash scripts/docs-sweep/sweep-tool.sh:*)'
 )
@@ -91,6 +125,13 @@ DISALLOWED_TOOLS=(
   'Edit(scripts/**)' 'Write(scripts/**)'
   'Edit(orchestrator/bin/**)' 'Write(orchestrator/bin/**)'
   'Edit(.claude/settings*.json)' 'Write(.claude/settings*.json)'
+  "Edit(/$WT/**/CLAUDE*.md)" "Write(/$WT/**/CLAUDE*.md)"
+  "Edit(/$WT/**/AGENTS*.md)" "Write(/$WT/**/AGENTS*.md)"
+  "Edit(/$WT/**/*.agent.md)" "Write(/$WT/**/*.agent.md)"
+  "Edit(/$WT/**/SKILL.md)" "Write(/$WT/**/SKILL.md)"
+  "Edit(/$WT/.claude/**)" "Write(/$WT/.claude/**)"
+  "Edit(/$WT/**/.claude/**)" "Write(/$WT/**/.claude/**)"
+  "Edit(/$WT/.github/**)" "Write(/$WT/.github/**)"
 )
 
 PROMPT="Run the docs-sweep skill (.claude/skills/docs-sweep/SKILL.md) as the lead, scheduled weekly run.
@@ -111,15 +152,11 @@ session=(
   "$PROMPT"
 )
 
-# The sandbox and the session's environment live in one sourced file, so the
-# test runs the same argv (scripts/docs-sweep/launcher.test.ts).
-# shellcheck source=../lib/docs-sweep-sandbox.sh
-. "$REPO/orchestrator/lib/docs-sweep-sandbox.sh"
 # The sandbox binds the state file, so it must exist before the session starts.
 # An empty first-run state, in loadState's own shape.
 [ -e "$STATE" ] || printf '{"version":1,"lastSweep":null,"history":[]}\n' >"$STATE"
 docs_sweep_build_env
-docs_sweep_build_sandbox
+docs_sweep_build_sandbox || exit 1
 
 rc=0
 (cd "$WT" && "${sandbox[@]}" "${clean_env[@]}" "${session[@]}") >"$OUT/session.jsonl" || rc=$?

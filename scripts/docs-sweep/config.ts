@@ -145,6 +145,8 @@ export const CONFIG: SweepConfig = {
     },
     {
       id: 'store-components-agents',
+      // Agent instruction files are swept (read and reported) but never edited:
+      // see write-bound.ts. Only the READMEs and store docs here are fixable.
       title: 'Store metadata, component READMEs, agent instructions',
       researcherModel: 'sonnet',
       include: [
