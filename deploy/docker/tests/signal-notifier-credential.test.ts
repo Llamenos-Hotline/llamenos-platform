@@ -79,15 +79,48 @@ describe('Signal notifier credential: one name end to end (#3340)', () => {
   })
 
   describe('no worker module reads the deprecated name', () => {
-    const files = walk(join(ROOT, 'apps/worker')).filter((f) => !f.endsWith('signal-notifier-credential.test.ts'))
+    // Test code is scanned too: a retired name reintroduced in a fixture or a test helper
+    // is exactly how it comes back, so `__tests__` is NOT excluded. The one legitimate
+    // occurrence is a test asserting the old name is no longer honoured, and it is named
+    // here by path and by the shape of the lines allowed to carry the name — a mention
+    // anywhere else in that file, or in any other file, still fails.
+    const NEGATIVE_ASSERTION_FILE = 'apps/worker/__tests__/unit/routes/health.test.ts'
+    const NEGATIVE_ASSERTION_LINES = [
+      /^\s*it\('does not treat the retired NOTIFIER_API_KEY as a credential \(#3340\)'/,
+      /^\s*env: \{ SIGNAL_NOTIFIER_BEARER_TOKEN: undefined, NOTIFIER_API_KEY: 'legacy-token' \},$/,
+    ]
 
-    it('scans a real tree (a walk that found nothing would pass vacuously)', () => {
+    const files = walk(join(ROOT, 'apps/worker'))
+
+    /** Lines mentioning the retired name that nothing above permits, as `path:line`. */
+    function unpermittedMentions(rel: string, text: string): string[] {
+      return text.split('\n').flatMap((line, i) => {
+        if (!DEPRECATED.test(line)) return []
+        const permitted = rel === NEGATIVE_ASSERTION_FILE && NEGATIVE_ASSERTION_LINES.some((re) => re.test(line))
+        return permitted ? [] : [`${rel}:${i + 1}`]
+      })
+    }
+
+    it('scans a real tree, test code included (a walk that found nothing would pass vacuously)', () => {
       expect(files.length).toBeGreaterThan(100)
+      expect(files.some((f) => relative(ROOT, f).includes('/__tests__/'))).toBe(true)
     })
 
-    it('apps/worker mentions NOTIFIER_API_KEY nowhere', () => {
-      const offenders = files.filter((f) => DEPRECATED.test(readFileSync(f, 'utf8'))).map((f) => relative(ROOT, f))
+    it('apps/worker mentions NOTIFIER_API_KEY nowhere but the one test that asserts it is not honoured', () => {
+      const offenders = files.flatMap((f) => unpermittedMentions(relative(ROOT, f), readFileSync(f, 'utf8')))
       expect(offenders).toEqual([])
+    })
+
+    it('the permitted negative assertion exists, so the allowance cannot outlive the test it is for', () => {
+      const lines = read(NEGATIVE_ASSERTION_FILE).split('\n').filter((l) => DEPRECATED.test(l))
+      expect(lines.length).toBe(NEGATIVE_ASSERTION_LINES.length)
+      for (const re of NEGATIVE_ASSERTION_LINES) expect(lines.some((l) => re.test(l))).toBe(true)
+    })
+
+    it('the matcher is not blind: the same name in any other line or file is reported', () => {
+      expect(unpermittedMentions(NEGATIVE_ASSERTION_FILE, `  env: { NOTIFIER_API_KEY: 'x' },`)).toEqual([`${NEGATIVE_ASSERTION_FILE}:1`])
+      expect(unpermittedMentions('apps/worker/routes/other.ts', `c.env.NOTIFIER_API_KEY`)).toEqual(['apps/worker/routes/other.ts:1'])
+      expect(unpermittedMentions('apps/worker/__tests__/helpers/env.ts', `NOTIFIER_API_KEY: 'k'`)).toEqual(['apps/worker/__tests__/helpers/env.ts:1'])
     })
 
     it('src/server reads it nowhere but the single warning in index.ts, which never uses its value', () => {
@@ -122,6 +155,16 @@ describe('Signal notifier credential: one name end to end (#3340)', () => {
           expect(Object.keys(app).filter((k) => DEPRECATED.test(k))).toEqual([])
         })
       }
+    }
+
+    // The keys-only checks above cannot see `SIGNAL_NOTIFIER_BEARER_TOKEN=${NOTIFIER_API_KEY:-…}`:
+    // the canonical key is present, but its VALUE is read from the retired name, which keeps the
+    // retired variable load-bearing. So the whole file text is checked, comments aside.
+    for (const file of COMPOSE_FILES) {
+      it(`${file}: the retired name appears nowhere, not even as the source of a value`, () => {
+        const live = read(file).split('\n').filter((l) => !/^\s*#/.test(l))
+        expect(live.filter((l) => DEPRECATED.test(l))).toEqual([])
+      })
     }
 
     it('the base compose file passes the credential to BOTH sides, with no default', () => {
