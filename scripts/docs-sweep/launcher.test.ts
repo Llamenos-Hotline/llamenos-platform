@@ -8,13 +8,15 @@
  * Git runs only inside tests, never at module scope.
  */
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const REPO = join(import.meta.dir, '..', '..')
 const LAUNCHER = readFileSync(join(REPO, 'orchestrator/bin/llamenos-docs-sweep'), 'utf8')
+const HAS_BWRAP = Bun.spawnSync(['bwrap', '--ro-bind', '/', '/', 'true'], { stderr: 'pipe' }).exitCode === 0
 const SERVICE = readFileSync(join(REPO, 'orchestrator/systemd/llamenos-docs-sweep.service'), 'utf8')
+const SANDBOX_LIB = join(REPO, 'orchestrator/lib/docs-sweep-sandbox.sh')
 const TOOL = join(import.meta.dir, 'sweep-tool.sh')
 
 /** The quoted entries of a bash array literal `NAME=( … )` in the launcher. */
@@ -47,7 +49,8 @@ describe('launcher grants', () => {
 
   test('the session runs in dontAsk mode without forge credentials or fleet secrets', () => {
     expect(LAUNCHER).toContain('--permission-mode dontAsk')
-    for (const v of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN']) expect(LAUNCHER).toContain(`-u ${v}`)
+    const lib = readFileSync(SANDBOX_LIB, 'utf8')
+    for (const v of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN']) expect(lib).toContain(`-u ${v}`)
     expect(LAUNCHER).not.toMatch(/^\s*(\.|source)\s+.*llamenos-fleet\/env/m)
     expect(SERVICE).not.toMatch(/^EnvironmentFile=/m)
   })
@@ -56,6 +59,68 @@ describe('launcher grants', () => {
     const code = LAUNCHER.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
     expect(code).not.toMatch(/\bgit\b[^\n]*\bpush\b/)
     expect(code).not.toMatch(/(^|\s)gh\s/m)
+  })
+})
+
+describe.skipIf(!HAS_BWRAP)('sandbox reachability (needs a working bwrap)', () => {
+  const temps: string[] = []
+  afterEach(() => {
+    for (const t of temps.splice(0)) rmSync(t, { recursive: true, force: true })
+  })
+
+  /** What each path-valued DOCS_SWEEP_* variable must be inside the sandbox. */
+  const EXPECTED: Record<string, { kind: 'file' | 'dir'; writable: boolean }> = {
+    DOCS_SWEEP_STATE: { kind: 'file', writable: false },
+    DOCS_SWEEP_OUT: { kind: 'dir', writable: true },
+    DOCS_SWEEP_WORKTREE: { kind: 'dir', writable: true },
+  }
+
+  /** Runs the launcher's real sandbox and env argv (the sourced lib) around a probe script. */
+  function inSandbox(probe: string) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'sweep-sandbox-')))
+    temps.push(root)
+    const home = join(root, 'home')
+    for (const d of ['.claude', '.bun', '.local/bin', '.local/share/claude']) mkdirSync(join(home, d), { recursive: true })
+    writeFileSync(join(home, '.claude.json'), '{}')
+    const stateDir = join(root, 'state')
+    const wt = join(stateDir, 'worktrees/d')
+    const out = join(stateDir, 'runs/d')
+    const gitCommon = join(root, 'repo/.git')
+    for (const d of [wt, out, gitCommon]) mkdirSync(d, { recursive: true })
+    const state = join(stateDir, 'state.json')
+    const content = JSON.stringify({ version: 1, lastSweep: { commit: 'abc', at: 't', deepDive: 'rotation-x' }, history: [] })
+    writeFileSync(state, content)
+    const script = `. "$SANDBOX_LIB"; docs_sweep_build_env; docs_sweep_build_sandbox
+      [ \${#sandbox[@]} -gt 0 ] || { echo no-sandbox >&2; exit 90; }
+      cd "$WT" && "\${sandbox[@]}" "\${clean_env[@]}" bash -c "$PROBE"`
+    const r = Bun.spawnSync(['bash', '-c', script], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { PATH: process.env.PATH ?? '', HOME: home, WT: wt, OUT: out, STATE: state, GIT_COMMON: gitCommon, SANDBOX_LIB, PROBE: probe },
+    })
+    return { code: r.exitCode ?? -1, stdout: r.stdout.toString(), stderr: r.stderr.toString(), state, content }
+  }
+
+  test('the sweep state the session is told to read is the launcher’s file, and read-only', () => {
+    const r = inSandbox('cat "$DOCS_SWEEP_STATE"; if { echo x >> "$DOCS_SWEEP_STATE"; } 2>/dev/null; then echo WRITABLE; fi')
+    expect(r.stderr).toBe('')
+    expect(r.stdout).toContain(r.content)
+    expect(r.stdout).not.toContain('WRITABLE')
+    expect(readFileSync(r.state, 'utf8')).toBe(r.content)
+  })
+
+  test('every path variable passed into the session exists inside it with the expected writability', () => {
+    const r = inSandbox(`for v in $(compgen -e | grep '^DOCS_SWEEP_'); do
+      p="\${!v}"; k=other; [ -f "$p" ] && k=file; [ -d "$p" ] && k=dir
+      w=ro; if [ "$k" = dir ]; then t="$p/.probe.$$"; touch "$t" 2>/dev/null && { w=rw; rm -f "$t"; }
+      elif [ "$k" = file ]; then [ -w "$p" ] && ( : >> "$p" ) 2>/dev/null && w=rw; fi
+      echo "$v $k $w"; done`)
+    expect(r.code).toBe(0)
+    const seen = Object.fromEntries(r.stdout.trim().split('\n').map((l) => l.split(' ')).map(([v, k, w]) => [v, { kind: k, writable: w === 'rw' }]))
+    // A new path variable must be given an expectation (and a bind in the lib).
+    expect(Object.keys(seen).sort()).toEqual(Object.keys(EXPECTED).sort())
+    expect(seen).toEqual(EXPECTED)
+    expect(readFileSync(r.state, 'utf8')).toBe(r.content)
   })
 })
 
@@ -135,5 +200,21 @@ describe('sweep-tool.sh', () => {
     expect(ok.code).toBe(0)
     expect(ok.out).toContain('docs: fix')
     expect(existsSync(join(root, 'HOOK_RAN'))).toBe(false)
+  })
+
+  test('commit handles Markdown names with spaces and refuses a non-Markdown one with spaces', () => {
+    const { root, out, run } = repo()
+    mkdirSync(out, { recursive: true })
+    writeFileSync(join(out, 'msg.md'), 'docs: spaces\n')
+    writeFileSync(join(root, 'my notes.md'), '# n\n')
+    const ok = run('commit', join(out, 'msg.md'))
+    expect(ok.code).toBe(0)
+    const tracked = Bun.spawnSync(['git', 'ls-files', '-z'], { cwd: root }).stdout.toString().split('\0')
+    expect(tracked).toContain('my notes.md')
+
+    writeFileSync(join(root, 'my code.ts'), 'x\n')
+    const refused = run('commit', join(out, 'msg.md'))
+    expect(refused.code).toBe(2)
+    expect(refused.out).toContain('my code.ts')
   })
 })

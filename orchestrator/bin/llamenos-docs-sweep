@@ -111,34 +111,15 @@ session=(
   "$PROMPT"
 )
 
-# No forge credentials and no fleet secrets reach the session.
-clean_env=(
-  env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GH_HOST
-  -u FLEET_REVIEW_APP_ID -u SSH_AUTH_SOCK
-  GIT_TERMINAL_PROMPT=0 LEFTHOOK=0
-  DOCS_SWEEP_OUT="$OUT" DOCS_SWEEP_STATE="$STATE"
-)
-
-sandbox=()
-if [ "${DOCS_SWEEP_NO_BWRAP:-0}" != 1 ] && command -v bwrap >/dev/null; then
-  # Read-only root; an empty HOME holding only the Claude login and the bun
-  # toolchain; read-write only where the run must write: the worktree, the
-  # shared git dir (commits), the output directory, and Claude's own state.
-  sandbox=(
-    bwrap --die-with-parent --unshare-all --share-net
-    --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp
-    --tmpfs "$HOME"
-    --bind "$HOME/.claude" "$HOME/.claude"
-    --bind "$HOME/.claude.json" "$HOME/.claude.json"
-    --ro-bind "$HOME/.bun" "$HOME/.bun"
-    --ro-bind "$HOME/.local/bin" "$HOME/.local/bin"
-    --ro-bind "$HOME/.local/share/claude" "$HOME/.local/share/claude"
-    --bind "$WT" "$WT"
-    --bind "$GIT_COMMON" "$GIT_COMMON"
-    --bind "$OUT" "$OUT"
-    --chdir "$WT"
-  )
-fi
+# The sandbox and the session's environment live in one sourced file, so the
+# test runs the same argv (scripts/docs-sweep/launcher.test.ts).
+# shellcheck source=../lib/docs-sweep-sandbox.sh
+. "$REPO/orchestrator/lib/docs-sweep-sandbox.sh"
+# The sandbox binds the state file, so it must exist before the session starts.
+# An empty first-run state, in loadState's own shape.
+[ -e "$STATE" ] || printf '{"version":1,"lastSweep":null,"history":[]}\n' >"$STATE"
+docs_sweep_build_env
+docs_sweep_build_sandbox
 
 rc=0
 (cd "$WT" && "${sandbox[@]}" "${clean_env[@]}" "${session[@]}") >"$OUT/session.jsonl" || rc=$?

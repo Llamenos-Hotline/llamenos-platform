@@ -120,9 +120,20 @@ case "$cmd" in
     [[ $msg == "$(realpath -e -- "$o")"/* ]] || die "the message file must be inside $o"
     # Only Markdown is the sweep's to commit. Anything else changed in the tree
     # is refused rather than left out silently.
-    other="$(g status --porcelain --untracked-files=all | awk '{print $NF}' | grep -v '\.md$' || true)"
-    [[ -z $other ]] || die "refusing to commit: non-Markdown changes present:"$'\n'"$other"
-    mapfile -t md < <(g status --porcelain --untracked-files=all | awk '{print $NF}')
+    # NUL-delimited, so a name with spaces or quotes arrives verbatim. A rename
+    # or copy entry ("XY new" NUL "old") carries a second path.
+    paths=()
+    while IFS= read -r -d '' entry; do
+      paths+=("${entry:3}")
+      if [[ ${entry:0:1} == [RC] || ${entry:1:1} == [RC] ]]; then
+        IFS= read -r -d '' old
+        paths+=("$old")
+      fi
+    done < <(g status --porcelain -z --untracked-files=all)
+    other=()
+    for f in "${paths[@]}"; do [[ $f == *.md ]] || other+=("$f"); done
+    [[ ${#other[@]} -eq 0 ]] || die "refusing to commit: non-Markdown changes present:"$'\n'"$(printf '%s\n' "${other[@]}")"
+    md=("${paths[@]}")
     [[ ${#md[@]} -gt 0 ]] || die "nothing to commit"
     g add -- "${md[@]}"
     g commit --no-verify -q -F "$msg"
