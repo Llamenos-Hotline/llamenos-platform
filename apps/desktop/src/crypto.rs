@@ -178,6 +178,11 @@ impl CryptoState {
         }
     }
 
+    /// Whether device secrets are loaded. A poisoned mutex reads as locked.
+    pub fn is_unlocked(&self) -> bool {
+        self.secrets.lock().map(|g| g.is_some()).unwrap_or(false)
+    }
+
     /// Zeroize secrets and lock.
     /// Uses `unwrap_or_else(|e| e.into_inner())` to recover from poisoned mutexes so that
     /// zeroization succeeds even if another thread panicked while holding a lock.
@@ -400,7 +405,12 @@ impl CryptoState {
 
     /// Nonce-bearing auth token (serialized JSON, the `Bearer` payload) signed by
     /// the device key in state.
-    fn auth_token_json(&self, timestamp: u64, method: &str, path: &str) -> Result<String, String> {
+    pub(crate) fn auth_token_json(
+        &self,
+        timestamp: u64,
+        method: &str,
+        path: &str,
+    ) -> Result<String, String> {
         self.with_secrets(|secrets| {
             let token =
                 auth::create_auth_token(secrets, timestamp, method, path).map_err(err_str)?;
@@ -579,16 +589,45 @@ pub fn unlock_with_pin(
     }
 }
 
-/// Lock the crypto state — zeroizes device secrets.
+/// End the device's session: zeroize the device secrets AND tear down in-app
+/// audio. A locked or wiped desktop must not keep a SIP registration answering
+/// on the volunteer's identity (#1770, spec §5.3): the core unregisters and
+/// drops the SIP password and TURN credential; the phone leg still rings.
+///
+/// Every path that ends the session calls THIS, never `CryptoState::lock` and
+/// `VoiceState::release` separately — two calls to remember is how `wipe_keys`
+/// once skipped the second. The crypto state locks first, so an answer racing
+/// the teardown already sees a locked device. Returns whether a running voice
+/// core was told to unregister.
+pub(crate) fn end_session(crypto: &CryptoState, voice: &crate::voice::VoiceState) -> bool {
+    crypto.lock();
+    voice.release()
+}
+
+/// The refusal for an action that acts as the volunteer, on a device whose
+/// secrets are gone (locked, wiped, or never unlocked).
+#[cfg_attr(not(feature = "voice"), allow(dead_code))] // its caller, `voice_answer`, is built only with in-app audio
+pub(crate) fn require_unlocked(crypto: &CryptoState) -> Result<(), String> {
+    if crypto.is_unlocked() {
+        Ok(())
+    } else {
+        Err("device is locked".to_string())
+    }
+}
+
+/// Lock the crypto state — zeroizes device secrets and tears down in-app audio
+/// with them ([`end_session`]).
 #[tauri::command]
-pub fn lock_crypto(state: tauri::State<'_, CryptoState>) {
-    state.lock();
+pub fn lock_crypto(app: tauri::AppHandle, state: tauri::State<'_, CryptoState>) {
+    if end_session(&state, &app.state::<crate::voice::VoiceState>()) {
+        crate::voice::announce_unregistered(&app);
+    }
 }
 
 /// Check if the crypto state is unlocked.
 #[tauri::command]
 pub fn is_crypto_unlocked(state: tauri::State<'_, CryptoState>) -> bool {
-    state.secrets.lock().map(|g| g.is_some()).unwrap_or(false)
+    state.is_unlocked()
 }
 
 /// Get the device public keys from CryptoState (no secret key exposure).
@@ -1603,29 +1642,53 @@ fn unix_now_seconds() -> u64 {
 
 // ── H17: Stronghold vault file wipe ─────────────────────────────────
 
-/// Wipe all crypto state and delete the Stronghold vault file from disk.
-/// 1. Zeroizes all secrets in CryptoState
-/// 2. Deletes the vault.hold file from the app data directory
+/// The wipe itself, with its collaborators passed in so it can be tested:
+/// 1. [`end_session`] — zeroizes all secrets AND unregisters in-app audio
+/// 2. deletes the vault.hold file under `app_data_dir`
+///
+/// The session ends BEFORE the directory is consulted or the file touched: an
+/// app data dir that cannot be resolved, or a vault that cannot be deleted,
+/// must still leave a device that no longer answers as the volunteer. (That
+/// matches the order `wipe_keys` always had for the crypto state.)
+fn wipe_session(
+    crypto: &CryptoState,
+    voice: &crate::voice::VoiceState,
+    app_data_dir: Result<std::path::PathBuf, String>,
+) -> (bool, Result<(), String>) {
+    let had_voice_core = end_session(crypto, voice);
+    let deleted = app_data_dir.and_then(|dir| {
+        let vault_path = dir.join("vault.hold");
+        if vault_path.exists() {
+            std::fs::remove_file(&vault_path)
+                .map_err(|e| format!("Failed to delete vault file: {e}"))?;
+        }
+        Ok(())
+    });
+    (had_voice_core, deleted)
+}
+
+/// Wipe all crypto state, tear down in-app audio, and delete the Stronghold
+/// vault file from disk ([`wipe_session`]).
 #[tauri::command]
 pub fn wipe_keys(
     state: tauri::State<'_, CryptoState>,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    // 1. Zeroize all secrets in memory
-    state.lock();
-
-    // 2. Delete the Stronghold vault file
     let app_data_dir = app
         .path()
         .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
-    let vault_path = app_data_dir.join("vault.hold");
-    if vault_path.exists() {
-        std::fs::remove_file(&vault_path)
-            .map_err(|e| format!("Failed to delete vault file: {e}"))?;
+        .map_err(|e| format!("Failed to resolve app data dir: {e}"));
+    let (had_voice_core, deleted) = wipe_session(
+        &state,
+        &app.state::<crate::voice::VoiceState>(),
+        app_data_dir,
+    );
+    // The webview is told the registration ended whether or not the vault file
+    // could be deleted: the session ended either way.
+    if had_voice_core {
+        crate::voice::announce_unregistered(&app);
     }
-
-    Ok(())
+    deleted
 }
 
 // ── Device provisioning (nsec NEVER enters the webview) ────────────
@@ -3399,5 +3462,137 @@ mod backup_restore_tests {
             restored.get_device_state().is_err(),
             "a refused backup loads nothing"
         );
+    }
+}
+
+/// Session teardown (#1770, #3404): everything that ends the device's session
+/// ends the voice registration with it. The IPC commands themselves need a live
+/// `AppHandle`; these tests drive the shared routines they delegate to
+/// (`end_session`, `wipe_session`) — a command that skips them is the one gap
+/// left, and it is two lines of glue.
+#[cfg(test)]
+mod session_teardown_tests {
+    use super::*;
+    use crate::voice::{LifecycleState, VoiceState};
+
+    fn unlocked_state() -> CryptoState {
+        let secrets = device_keys::DeviceSecrets {
+            signing_seed: random_key(),
+            encryption_seed: random_key(),
+            kem_seed: random_key(),
+        };
+        let ds = device_keys::DeviceKeyState {
+            device_id: "teardown-test".into(),
+            signing_pubkey_hex: hex::encode(secrets.signing_pubkey().to_bytes()),
+            encryption_pubkey_hex: hex::encode(secrets.encryption_pubkey().to_bytes()),
+            kem_pubkey_hex: hex::encode(secrets.kem_pubkey()),
+        };
+        let state = CryptoState::new();
+        state.load_secrets_for_test(secrets, ds);
+        state
+    }
+
+    /// A device mid-session: unlocked, registered, a TURN refresh scheduled.
+    fn live_session() -> (CryptoState, VoiceState) {
+        let crypto = unlocked_state();
+        let voice = VoiceState::default();
+        voice.arm_for_test();
+        assert!(crypto.is_unlocked());
+        assert_eq!(voice.snapshot_for_test().1, LifecycleState::Active);
+        assert!(voice.snapshot_for_test().2, "a refresh is scheduled");
+        (crypto, voice)
+    }
+
+    fn assert_session_ended(crypto: &CryptoState, voice: &VoiceState, generation_before: u64) {
+        assert!(!crypto.is_unlocked(), "device secrets are zeroized");
+        let (generation, lifecycle, refresh_scheduled) = voice.snapshot_for_test();
+        assert!(
+            generation > generation_before,
+            "an in-flight fetch or refresh is invalidated, so it cannot re-register"
+        );
+        assert_eq!(lifecycle, LifecycleState::Idle, "the lifecycle is reset");
+        assert!(!refresh_scheduled, "the TURN refresh is stopped");
+    }
+
+    fn scratch_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "llamenos-session-teardown-{tag}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn end_session_locks_the_device_and_tears_down_the_registration() {
+        let (crypto, voice) = live_session();
+        let before = voice.snapshot_for_test().0;
+        end_session(&crypto, &voice);
+        assert_session_ended(&crypto, &voice, before);
+    }
+
+    #[test]
+    fn wipe_unregisters_voice_and_deletes_the_vault() {
+        let (crypto, voice) = live_session();
+        let before = voice.snapshot_for_test().0;
+        let dir = scratch_dir("wipe");
+        let vault = dir.join("vault.hold");
+        std::fs::write(&vault, b"vault").unwrap();
+
+        let (_, deleted) = wipe_session(&crypto, &voice, Ok(dir.clone()));
+
+        deleted.unwrap();
+        assert!(!vault.exists(), "the vault file is deleted");
+        assert_session_ended(&crypto, &voice, before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A wipe that cannot find or delete the vault still ends the session: a
+    /// wiped device must never keep answering as the volunteer.
+    #[test]
+    fn wipe_ends_the_session_even_when_the_vault_cannot_be_reached() {
+        let (crypto, voice) = live_session();
+        let before = voice.snapshot_for_test().0;
+
+        let (_, deleted) = wipe_session(&crypto, &voice, Err("no app data dir".into()));
+
+        assert_eq!(deleted.unwrap_err(), "no app data dir");
+        assert_session_ended(&crypto, &voice, before);
+    }
+
+    /// Answering acts as the volunteer, so a locked, wiped or never-unlocked
+    /// device refuses it.
+    #[test]
+    fn a_locked_or_wiped_device_refuses_to_act_as_the_volunteer() {
+        let crypto = unlocked_state();
+        assert!(require_unlocked(&crypto).is_ok());
+        let voice = VoiceState::default();
+        end_session(&crypto, &voice);
+        assert_eq!(require_unlocked(&crypto).unwrap_err(), "device is locked");
+        assert!(require_unlocked(&CryptoState::new()).is_err());
+    }
+
+    /// With the real core (needs the vendored SDK): the teardown reaches it.
+    #[cfg(feature = "voice")]
+    #[test]
+    fn end_session_tells_a_running_core_to_unregister() {
+        let voice = VoiceState::default();
+        let dir = scratch_dir("core");
+        let core = llamenos_voice::VoiceCore::start(llamenos_voice::VoiceConfig::new(
+            dir.join("voice-state"),
+            std::path::PathBuf::from(llamenos_voice::VENDORED_SDK_SHARE),
+            std::sync::Arc::new(|_| {}),
+        ))
+        .unwrap();
+        voice.install_core_for_test(core);
+        assert!(
+            end_session(&unlocked_state(), &voice),
+            "a running core was told to unregister"
+        );
+        assert!(
+            !end_session(&unlocked_state(), &VoiceState::default()),
+            "and with no core there is nothing to tell"
+        );
+        std::fs::remove_dir_all(dir).ok();
     }
 }
