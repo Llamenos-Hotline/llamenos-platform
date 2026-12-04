@@ -362,7 +362,7 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
      * for the list to receive it. Lazy lists compose only what is on screen, so an item below the
      * fold does not exist for a plain node lookup. Fails naming the list and the text if it never appears.
      */
-    protected fun scrollListToText(listTag: String, text: String, timeoutMillis: Long = 10_000) {
+    protected fun assertListShowsText(listTag: String, text: String, timeoutMillis: Long = 10_000) {
         waitForNode(listTag, timeoutMillis)
         try {
             composeRule.waitUntil(timeoutMillis) { listHasText(listTag, text) }

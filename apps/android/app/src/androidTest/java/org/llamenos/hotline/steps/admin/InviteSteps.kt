@@ -100,7 +100,7 @@ class InviteSteps : BaseSteps() {
         check(onAllNodesWithTag("invites-error").fetchSemanticsNodes().isEmpty()) {
             "Creating the invite failed in the app: $refused"
         }
-        scrollListToText("invites-list", name)
+        assertListShowsText("invites-list", name)
         val invite = findCreatedInvite()
         check(invite != null && invite.usedAt == null) {
             "GET /api/invites does not list an unused invite named '$name'"

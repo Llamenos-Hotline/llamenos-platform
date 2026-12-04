@@ -75,7 +75,7 @@ class CustomFieldSteps : BaseSteps() {
     fun shouldAppearInTheFieldList(fieldName: String) {
         // The list is lazy and the hub keeps its fields between scenarios, so a field added now
         // can sit below the fold, where it has no node at all until the list is scrolled to it.
-        scrollListToText("fields-list", fieldName, 15_000)
+        assertListShowsText("fields-list", fieldName, 15_000)
     }
 
     @When("I change the field type to {string}")

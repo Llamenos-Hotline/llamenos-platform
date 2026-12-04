@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performTextInput
 import io.cucumber.java.en.Given
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
+import org.junit.Assert.assertFalse
 import org.llamenos.hotline.ui.admin.AdminDeletion
 import org.llamenos.hotline.steps.BaseSteps
 
@@ -216,13 +217,13 @@ class GenericSteps : BaseSteps() {
     @Then("I should not see {string}")
     fun iShouldNotSee(text: String) {
         composeRule.waitForIdle()
-        check(!isTextDisplayed(text)) { "'$text' is on screen: $text should not be visible" }
+        assertFalse("'$text' is on screen but should not be visible", isTextDisplayed(text))
     }
 
     @Then("{string} should not be visible")
     fun shouldNotBeVisible(text: String) {
         composeRule.waitForIdle()
-        check(!isTextDisplayed(text)) { "'$text' is on screen: $text should not be visible" }
+        assertFalse("'$text' is on screen but should not be visible", isTextDisplayed(text))
     }
 
     @Then("they should see {string}")
@@ -368,7 +369,7 @@ class GenericSteps : BaseSteps() {
     @Then("the {string} button should not be visible")
     fun theButtonShouldNotBeVisible(buttonText: String) {
         composeRule.waitForIdle()
-        check(!isTextDisplayed(buttonText)) { "The '$buttonText' button is on screen" }
+        assertFalse("The '$buttonText' button is on screen", isTextDisplayed(buttonText))
     }
 
     // ---- Generic input steps ----

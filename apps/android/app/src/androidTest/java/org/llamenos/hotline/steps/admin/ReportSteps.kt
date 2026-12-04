@@ -97,27 +97,17 @@ class ReportSteps : BaseSteps() {
     }
 
     private fun createReportViaUI() {
-        try {
-            // Navigate to reports screen first if not already there
-            val hasReportsFab = composeRule.onAllNodesWithTag("report-create-fab").fetchSemanticsNodes().isNotEmpty()
-            if (!hasReportsFab) {
-                navigateViaDashboardCard("reports-card")
-                waitForNode("reports-title")
-            }
-            clickTag("report-create-fab")
-            composeRule.waitForIdle()
-            typeIntoTag("report-title-input", "E2E Report ${System.currentTimeMillis()}")
-            typeIntoTag("report-body-input", "Test report body")
-            clickTag("report-submit-button")
-            composeRule.waitForIdle()
-            // Wait for return to reports list
-            composeRule.waitUntil(5000) {
-                composeRule.onAllNodes(hasTestTagPrefix("report-card-")).fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("reports-list").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("reports-empty").fetchSemanticsNodes().isNotEmpty()
-            }
-        } catch (_: Throwable) {
-            // FAB or form may not be available
+        // Navigate to reports screen first if not already there
+        val hasReportsFab = composeRule.onAllNodesWithTag("report-create-fab").fetchSemanticsNodes().isNotEmpty()
+        if (!hasReportsFab) {
+            navigateViaDashboardCard("reports-card")
+            waitForNode("reports-title")
         }
+        clickTag("report-create-fab")
+        typeIntoTag("report-title-input", "E2E Report ${System.currentTimeMillis()}")
+        typeIntoTag("report-body-input", "Test report body")
+        clickTag("report-submit-button")
+        // Wait for return to reports list
+        awaitAnyTag("reports-list", "reports-empty")
     }
 }
