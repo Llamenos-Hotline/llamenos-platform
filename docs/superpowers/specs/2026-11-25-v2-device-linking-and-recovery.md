@@ -7,7 +7,9 @@
 - the v2 wire format (#2996): grants (§2.8), D13, D14 and D16;
 - reader groups (#2961).
 
-**Status:** SIGNED OFF by the operator, 2026-11-25: L1–L7 as recommended.
+**Status:** SIGNED OFF by the operator, 2026-11-25: L1–L7 as recommended. §2 and §4 were then changed in
+place by #3349, which amends decisions L1 and L3 (device keys): the new device's long-term keys are bound
+to the QR (§4.1), not taken from a claim.
 
 The 2026-10-10 decision fixed *how* a device links. This spec fixes what changes once records are
 sealed to groups. It also settles the two questions the wire spec handed to #1972: how pilot
@@ -19,9 +21,9 @@ devices get an X-Wing encryption key, and what the provisioning channel seals wi
 
 | # | Decision | Recommendation | § |
 |---|---|---|---|
-| L1 | What the payload adds | **Per-hub anchors.** The PUK is wrapped to the new device's X-Wing key. Grants are not in the payload; they are rows the primary writes once `device_add` lands | 2 |
+| L1 | What the payload adds | **Per-hub anchors.** The PUK is wrapped to the new device's X-Wing key, the one the QR's `d` binds (§4.1). Grants are not in the payload; they are rows the primary writes once `device_add` lands | 2 |
 | L2 | Who may grant a user's new device | **The user's own linked device may grant any group epoch it holds legitimately, to its own user's devices.** This amends wire §2.8 check 3. No admin needs to be online for linking | 3 |
-| L3 | The provisioning channel and D16 | **Keep the X25519 ECDH + SAS channel for authentication.** Every secret inside it is wrapped to the new device's X-Wing key | 4 |
+| L3 | The provisioning channel and D16 | **Keep the X25519 ECDH + SAS channel for authentication, and bind the new device's long-term keys to the QR.** Every secret inside it is wrapped to the new device's X-Wing key | 4 |
 | L4 | Pilot devices' X-Wing key | **A new user-sigchain link, `device_kem`**, signed by the device itself and naming its X-Wing key. It comes before the hub's migration genesis | 5 |
 | L5 | Key binding (#2496) | **Uniqueness, plus a possession signature in `device_add`.** No KEM challenge, because grants bind the owner (§6) | 6 |
 | L6 | Removing a device | **Always rotate every group the user belongs to**, in every hub, whether the device was lost or retired | 7 |
@@ -44,17 +46,25 @@ trust-on-first-use that #2963 §3 forbids.
 
 ## 2. L1: the payload — decided
 
+*Amended by #3349 (§2, §4, device keys bound to the QR), effective once the K-E PR (#2975) merges.*
+
+This section amends decisions L1 and L3 (device keys). The QR and the SAS authenticate only the new
+device's **ephemeral** ECDH key. Its long-term Ed25519 signing key and X-Wing key had no authenticated
+path to the primary, yet the primary signs `device_add` for them and wraps the PUK to the X-Wing key. A
+relay that substituted them would have gone unnoticed. They now come from the room's `deviceKeys`, and
+the primary uses them only after they match the QR's `d` (§4.1).
+
 The §6.12 target bundle (decision §4.4) gains one field, and its PUK wraps change suite:
 
 | Field | Content |
 |---|---|
-| `pukWraps` | the user's PUK, HPKE-wrapped under **X-Wing** to the new device's claimed X-Wing encryption key (L3), one per PUK generation still in use |
-| `deviceAdd` | the mandatory, primary-signed user-sigchain `device_add`: the new device's Ed25519 signing key, its X-Wing encryption key, `format: 2`, and the possession signature (L5) |
+| `pukWraps` | the user's PUK, HPKE-wrapped under **X-Wing** to the X-Wing key in the room's `deviceKeys`, which matched the QR's `d` (§4.1), one per PUK generation still in use |
+| `deviceAdd` | the mandatory, primary-signed user-sigchain `device_add`: the signing key and X-Wing encryption key from `deviceKeys` (matched to the QR's `d`), `format: 2`, and the new device's possession signature (L5), which the primary has verified first (§4.1) |
 | `anchors` | **new:** `[{hub, seq, hash}]`, one per hub the user belongs to, taken from the primary's *verified* chain state |
 | `userHead` | the user-sigchain head after `deviceAdd` |
 
-**Grants are not in the payload.** After the new device claims the room, the primary appends
-`device_add` to the user chain. It then writes grant rows (wire §2.8) for every group epoch it
+**Grants are not in the payload.** After the SAS matches and the primary has verified the new device's
+`pop` (§4.1), the primary appends `device_add` to the user chain. It then writes grant rows (wire §2.8) for every group epoch it
 holds, addressed to the new device's key, under L2. The new device verifies each grant against its
 anchors (checks 1–4). The payload stays small, whatever the number of hubs, and grants are audited
 like all other grants.
@@ -88,17 +98,71 @@ or granting to the PUK or escrow.
 
 ## 4. L3: the provisioning channel and D16 — decided
 
+*Amended by #3349 (§2, §4, device keys bound to the QR), effective once the K-E PR (#2975) merges.*
+
+This section amends decisions L1 and L3 (device keys): §4.1 is new, and the bullets below say "the new
+device's X-Wing key" where they used to say "claimed".
+
 D16 says the room that carries device secrets "seals with X-Wing too".
 
 **Recommended:**
 - **Keep** the decision's X25519 ECDH + SAS for authenticating the two screens. The SAS is a human comparison of the ECDH transcript, and a KEM has no symmetric transcript to compare.
-- **Every secret inside the bundle is wrapped separately** to the new device's claimed X-Wing key. That covers the PUK wraps, and anything secret added later.
+- **Every secret inside the bundle is wrapped separately** to the new device's X-Wing key, the one in `deviceKeys` that matched the QR's `d` (§4.1). That covers the PUK wraps, and anything secret added later.
 - The outer AEAD carries `deviceAdd`, `anchors` and `userHead`, which are integrity-critical but not secret. They are signed or chain-verifiable anyway.
 - A future quantum attacker who recorded the room learns the anchors and the link, both public-ish, and not the PUK.
 
 **Alternative:** replace the ECDH with an X-Wing encapsulation and derive the SAS from the
 encapsulation transcript. That is stronger on paper, but it is a new ceremony on four platforms for
 data that isn't secret.
+
+### 4.1 Binding the device's long-term keys to the QR
+
+The QR and the SAS authenticate `ePK_n`, the new device's ephemeral ECDH key, and nothing else. The
+long-term keys that `device_add` names and the PUK is wrapped to have to reach the primary through the
+QR as well, because the QR is the only channel between the two devices that the relay cannot write to
+(§6.4 of the protocol).
+
+**Label.** `LABEL_DEVICE_LINK_KEYS = "llamenos:device-link-keys:v1"`, appended to the end of the label
+registry (never inserted, never reusing a tombstone) with its wire snapshot regenerated.
+
+**QR.** The target profile adds a REQUIRED parameter:
+
+```
+llamenos-link://provision?r=<roomId>&t=<token>&k=<b64url(ePK_n)>&d=<b64url(H(lp(utf8(L_DEVICE_LINK_KEYS)) ‖ lp(signingPk) ‖ lp(kemPk)))>
+```
+
+`H` is SHA-256 and `lp` is the wire spec's `u16be` length prefix. `signingPk` is the raw 32-byte Ed25519
+key and `kemPk` the raw 1216-byte X-Wing key. `d` is unpadded base64url, 43 characters. A QR without a
+well-formed `d` is a parse error. Manual entry transcribes `d` as well as `t` and `k`, and treats it
+exactly as the QR's.
+
+**Room.** The new device creates the room with `deviceKeys = {signingPk, kemPk, format: 2}` (hex) next
+to `ephemeralPubkey`. The room message is called "device keys", never "claim": the claim stays the
+primary's signed ephemeral key (§6.3.1 of the protocol).
+
+**The primary, in order:**
+1. Scan the QR and take `ePK_n` and `d` from it, never from the relay.
+2. Fetch the room. Abort with **`link_device_keys_mismatch`** unless `H(…)` over the room's
+   `deviceKeys` equals `d`. This happens **before any SAS is shown**. On abort nothing is posted,
+   nothing is appended, and the room is abandoned.
+3. Run the SAS ceremony as before.
+4. After the SAS matches, the new device signs `pop` over `(user, signingPk, kemPk, format)` (L5) and
+   posts it to the room. It takes `user` from the target-profile claim, which names it under the claim
+   signature.
+5. The primary verifies `pop` against the `deviceKeys` it already matched to `d`, failing with
+   `chain_device_pop`, and only then appends `device_add` and posts the payload.
+
+The new device, for its part, accepts the payload only if the `deviceAdd` in it names exactly the keys
+it created.
+
+**Rejected, and not to be built:** sealing the keys under a key derived from the SAS-attested secret,
+after the SAS.
+
+**Never:** a fallback to the relay's copy of `deviceKeys` or `ePK_n`; a link without `d`; a SAS shown
+before the `d` check; a `device_add` before `pop` verifies.
+
+**What this does not change:** the SAS length (6 digits vs. the 80-bit emoji SAS) is a separate
+decision.
 
 ---
 
@@ -112,7 +176,7 @@ data that isn't secret.
 >   No `device_add` can name the first device, so without this a single-device user's chain names
 >   no X-Wing key and L1 has nothing to wrap the PUK to (wire §1.4, revised).
 > - **A device's X-Wing key is fixed for its life.** It's created once, with the device, named in
->   `user_init` or by the primary's `device_add` from the device's claim (§2), and the device stores
+>   `user_init` or by the primary's `device_add` from the device's `deviceKeys` (§2, §4.1), and the device stores
 >   it; it's never redrawn at unlock. A linked device that drew a fresh key would hold a key the chain
 >   doesn't name. Rotating a device key means removing the device and linking it again (L6). There is
 >   no in-place replacement link, so the alternating-overwrite failure found in K-A's review can't
@@ -218,7 +282,7 @@ The recovery link is wire D14: K-of-N approvals, a delay, and the emergency floo
 **Full-stack PRs** (crate, protocol, worker, vectors, bindings **and every client**, in each PR; the
 split by dependency is in the briefs on #2975). The contract they carry:
 - the bundle schema with `anchors` and the X-Wing PUK wraps;
-- the claim body carrying the X-Wing key;
+- `deviceKeys`, bound by the QR's `d` (§4.1), and the `pop` the new device posts after the SAS;
 - the self-grant rule in the grant verifier;
 - `device_kem`;
 - the `pop` field and key uniqueness;
@@ -227,7 +291,10 @@ split by dependency is in the briefs on #2975). The contract they carry:
 - the recovery pending-grant path.
 
 **Vectors:**
-- a bundle;
+- a bundle, with the QR's `d` for fixed seeds (43 characters);
+- a QR without `d`, and one with a 42-character `d`, both parse errors;
+- a room whose `deviceKeys` were substituted by a different valid pair, refused with `link_device_keys_mismatch` even with the SAS forced to match;
+- a valid `d` with a `pop` signed by another key, refused with `chain_device_pop`;
 - a valid self-grant;
 - a refused self-grant to another user, and a refused self-grant of an epoch the granter lacks;
 - `device_kem`;
@@ -242,7 +309,7 @@ split by dependency is in the briefs on #2975). The contract they carry:
 worker and vectors)", with clients following. L1–L7 are unchanged.
 
 **Gates (#2975):**
-- **Stage 2:** a second device, linked end to end, reads data the first wrote, in every hub the user belongs to, **with no admin online**. A captured payload contains no private key and no seed, and putting one back turns the test red.
+- **Stage 2:** a second device, linked end to end, reads data the first wrote, in every hub the user belongs to, **with no admin online**. A relay that substitutes the new device's keys is refused before any SAS is shown, on desktop, iOS and Android, and with no chain or payload change. A captured payload contains no private key and no seed, and putting one back turns the test red.
 - **Stage 3:** recovery onto a new device works on all three clients. Other devices accept it from the chain alone. Its role-group access arrives from an admin's pending grant.
 - **Shared with #2961:** a removed device can't read anything written after the removal.
 - **Removal order, end to end** (worker, desktop, iOS and Android each run it):

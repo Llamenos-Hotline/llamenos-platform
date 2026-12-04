@@ -17,9 +17,19 @@ llamenos-link://provision?r=<roomId>&t=<token>&k=<ePK_n>
 - `k` — REQUIRED. Unpadded base64url of `ePK_n`, the new device's 32-byte ephemeral X25519 public key (43 characters). The primary MUST take `ePK_n` from here, MUST abort if the room's `ephemeralPubkey` differs (§6.3 step 5), and MUST NOT fall back to the relay's copy. A QR without a well-formed `k` is a parse error.
 - `s` — OPTIONAL base64url-encoded server origin, for clients linking against a non-default server. Implementations MUST default to their configured server when `s` is absent.
 
+**Target profile (§6.12).** This subsection amends decisions L1 and L3 (device keys) of the v2 device-linking spec (`docs/superpowers/specs/2026-11-25-v2-device-linking-and-recovery.md`, §2 and §4.1). The target profile adds a REQUIRED parameter:
+
+```
+llamenos-link://provision?r=<roomId>&t=<token>&k=<b64url(ePK_n)>&d=<b64url(H(lp(utf8(L_DEVICE_LINK_KEYS)) ‖ lp(signingPk) ‖ lp(kemPk)))>
+```
+
+- `d` — REQUIRED in the target profile. `H` is SHA-256, `lp(x)` is `u16be(len(x)) ‖ x`, and `L_DEVICE_LINK_KEYS` is `LABEL_DEVICE_LINK_KEYS` = `llamenos:device-link-keys:v1` (§6.2). `signingPk` is the new device's raw 32-byte long-term Ed25519 key and `kemPk` its raw 1216-byte long-term X-Wing key. `d` is unpadded base64url of the 32-byte digest (43 characters). A QR without a well-formed `d`, including one of any other length, is a parse error. The primary MUST take `d` from the QR, MUST abort with `link_device_keys_mismatch` unless the digest over the room's `deviceKeys` equals it, and MUST NOT fall back to the relay's copy of `deviceKeys` (§6.3 target-profile flow).
+
 Parsing rules: the scheme is case-insensitive; unknown query parameters are ignored; any other QR content (raw JSON, `llamenos:provision:…`, a relay host in the authority position, wrong scheme) MUST be rejected with a parse error, never interpreted.
 
 **Why `k` is required.** The QR is the only channel between the two devices that the server and the network cannot write to, and a 6-digit SAS (~20 bits) is only sound if `ePK_n` reaches the primary through it. If a man in the middle can substitute `ePK_n` on the primary's leg, it holds both secrets of that leg, so it learns the primary's SAS the moment the claim is published. It then signs forged claims with its own key, grinding `ePK_p'` until `X25519(eSK_n, ePK_p')` yields the same six digits on the new device. That takes about 10^6 X25519 operations: seconds. With `ePK_n` pinned by the QR, the attacker cannot compute the primary's SAS. A forged claim on the new device's leg then matches with probability 10^-6, and only as one online attempt per ceremony. This defect predates #1865, which closes it here.
+
+**Why `d` is required.** `k` and the SAS authenticate only `ePK_n`. The new device's long-term signing and X-Wing keys, which the primary signs into `device_add` and wraps the PUK to, would otherwise reach the primary only through the relay, with nothing to detect a substitution. `d` carries a hash of them through the same channel the relay cannot write to, and the primary checks it before any SAS is shown, so a substituted key is refused outright and is never left to a human comparison. Sealing the keys under a key derived from the SAS-attested secret after the SAS is rejected and MUST NOT be built.
 
 ### 6.5 Short Code (Manual Entry)
 
@@ -34,7 +44,7 @@ short_code = roomId[0..8].toUpperCase()
 
 `roomId` is a `crypto.randomUUID()`, so the first eight characters are its first group.
 
-The short code is a UX fallback for locating the room, not a secret; the token still comes from the primary scanning the full QR or from the user transcribing it. **So does `ePK_n`:** manual entry has no authenticated channel for it other than the user, and without it the SAS is grindable (§6.4). An implementation that offers manual entry MUST require the user to transcribe `k` as well as `t`, and MUST treat the transcribed values exactly as the QR's. **The short code alone is not sufficient to complete a link** — the retired desktop implementation offered a short-code input that could not proceed without the full token, which is a dead end rather than a fallback. An implementation of §6.5 MUST therefore also provide transcribed-token entry, or omit the short code entirely rather than offer a path that cannot complete.
+The short code is a UX fallback for locating the room, not a secret; the token still comes from the primary scanning the full QR or from the user transcribing it. **So does `ePK_n`:** manual entry has no authenticated channel for it other than the user, and without it the SAS is grindable (§6.4). An implementation that offers manual entry MUST require the user to transcribe `k` as well as `t`, and MUST treat the transcribed values exactly as the QR's. In the target profile (§6.4) it MUST require `d` too, transcribed and checked exactly as the QR's: manual entry without `d` cannot proceed, because without it the new device's long-term keys have no authenticated path to the primary. **The short code alone is not sufficient to complete a link** — the retired desktop implementation offered a short-code input that could not proceed without the full token, which is a dead end rather than a fallback. An implementation of §6.5 MUST therefore also provide transcribed-token entry, or omit the short code entirely rather than offer a path that cannot complete.
 
 ### 6.6 SAS Verification Ceremony
 
@@ -168,6 +178,8 @@ A `status: "ready"` read **consumes** the room via an atomic `DELETE … RETURNI
 >
 > and, consequently, a fourth GET shape: `{ "status": "waiting", "ephemeralPubkey": hex64, "primaryClaim": hex258 }` (the `ready` shape also carries `primaryClaim`, so a new device that missed the waiting poll can still verify). Neither exists in the server, the `provision_rooms` table, the Zod schemas, or any client. The new device needs `primaryClaim` from the poll before it can display the SAS (§6.3 step 8), which is why the claim step exists and why §6.3 is not executable without it. The server stores the claim opaquely; it cannot forge one the new device accepts for this room without the signer's key, and a claim signed with any other key changes the SAS.
 
+> **Target profile (§6.12).** Room creation also carries `"deviceKeys": { "signingPk": hex64, "kemPk": hex2432, "format": 2 }` (`kemPk` is the 1216-byte X-Wing key). The new device posts `pop` (an Ed25519 signature, hex128) to the room after the SAS matches, with the token, and the primary reads it from the room poll. The primary checks `deviceKeys` against the QR's `d` (§6.4) before any SAS is shown; `pop` is checked after the SAS and before `device_add` is appended. The exact route and schema land in `packages/protocol/schemas/provisioning.ts` with the build (#2975).
+
 Implementations MUST validate field lengths before decoding: `hex64` = 64 hex chars (32 bytes), `hex120` = 120 hex chars (60 bytes), `hex186` = 186 hex chars (93 bytes), `hex258` = 258 hex chars (129 bytes). This is a **client-side obligation only**: the server's Zod schemas enforce minimum lengths (`ephemeralPubkey` ≥ 60 characters; `token`, `encryptedNsec`, `primaryPubkey` ≥ 1) and no hex charset or exact-length check, so a client MUST NOT infer a well-formed peer value from the fact that the server accepted it.
 
 ### 6.9 Ordering, Freshness, and Nonce Rules
@@ -193,6 +205,8 @@ Required behaviour per failure:
 | SAS mismatch | user comparison (§6.6) | Abort. Primary MUST NOT post the payload; new device MUST NOT import. Discard ephemeral state. |
 | SAS re-derivation mismatch after decrypt | new device, step 13 | Treat as tampering: failure, no import, no success state. |
 | Room `ephemeralPubkey` ≠ QR `k`, or QR without `k` | primary, step 5 | Abort. Post no claim; the relay has substituted the new device's key. |
+| Room `deviceKeys` do not hash to the QR's `d`, or a QR or transcription without a well-formed `d` (target profile, §6.12) | primary, before any SAS is shown | Abort with `link_device_keys_mismatch`, or a parse error for a missing or malformed `d`. Display no SAS, post nothing, append nothing, and abandon the room: the relay has substituted the new device's long-term keys. A SAS that would have matched is irrelevant. |
+| `pop` missing, or invalid against the `deviceKeys` matched to `d` (target profile, §6.12) | primary, after the SAS matches | Abort with `chain_device_pop`. Append no `device_add` and post no payload. |
 | Claim malformed, wrong version, or signature fails (§6.3.1) | new device, steps 8 and 12 | Abort. Display no SAS; no import. A claim for another room fails here. |
 | Bundle signing key ≠ claim `sigPK` | new device, step 12, after the tag verifies | Failure; no import. |
 | Bundle encryption key = `ePK_p` (primary used its long-term key as the ephemeral) | new device, step 12, after the tag verifies | Failure; no import. Accepting it would adopt an identity whose transport was decryptable by its own long-term key. |
@@ -221,13 +235,14 @@ This spec's transport **assumes an authorized device set**: the primary is an au
 
 The target profile — to be specified as a payload revision once the identity layer (§2.11, "Device Authorization (Sigchain)") has a PUK and sigchain in active use on the clients — changes only the payload and the claim body:
 
-1. The new device generates its **own** Ed25519 + X25519 keypairs (§2.11) and publishes its pubkeys via the claim step (a `devicePubkey` field added to the claim body).
-2. The payload becomes an HPKE-wrapped PUK (`LABEL_PUK_WRAP_TO_DEVICE`, §2.1) to the new device's X25519 key, **plus a mandatory primary-signed sigchain entry** authorizing the new device. The sigchain entry travels inside the AEAD; there is no optional authorization field, and a missing entry is a hard failure — never a skipped check.
-3. The new device opens the PUK, verifies the sigchain entry against the primary's signing key, appends the entry to its local chain view, and only then reports success (the §6.10 rule is unchanged: success means imported keys **and** verified authorization).
+1. The new device generates its **own** long-term keypairs (§2.11) and publishes their public halves as the room's `deviceKeys` (`signingPk`, `kemPk`, `format: 2`, hex), written with the room at creation, **not** via the claim: "claim" stays the primary's signed ephemeral key (§6.3.1). The QR binds them with `d` (§6.4). The primary matches `deviceKeys` to `d` **before any SAS is shown**, aborting with `link_device_keys_mismatch` otherwise, and uses no copy of them from anywhere else.
+   After the SAS matches, the new device signs `pop` over `(user, signingPk, kemPk, format)` (the possession signature of the v2 spec's decision L5) and posts it to the room. It takes `user` from the target-profile claim, which names it under the claim signature. The primary verifies `pop` against the `deviceKeys` it already matched to `d` and fails with `chain_device_pop` otherwise. Only then does it append `device_add` and post the payload.
+2. The payload becomes a PUK wrapped to the new device's encryption key from `deviceKeys` (HPKE, `LABEL_PUK_WRAP_TO_DEVICE`, §2.1; X-Wing under the v2 linking spec's decision L1), **plus a mandatory primary-signed sigchain entry** authorizing the new device, naming exactly the keys of `deviceKeys`. The sigchain entry travels inside the AEAD; there is no optional authorization field, and a missing entry is a hard failure — never a skipped check.
+3. The new device checks that the entry names the keys it created, opens the PUK, verifies the sigchain entry against the primary's signing key, appends the entry to its local chain view, and only then reports success (the §6.10 rule is unchanged: success means imported keys **and** verified authorization).
 
 Current state of the prerequisites, stated precisely because the gap is what makes the target profile unbuildable today: the PUK envelope endpoints exist (`POST/GET /api/puk/envelopes`) and every platform wraps the PUK FFI, but **no client code calls any of it**; sigchain is wired for recovery-group enrollment (one desktop flow) and for the optional fields on device revoke, which no client sends. Shipping half the target — a PUK wrap with no sigchain entry — would create an unauthorized device the system accepts: a live cryptographic hole traded for today's honest limitation. Implementations MUST therefore exchange the §6.7.2 payload and MUST NOT improvise authorization proofs.
 
-Wire compatibility: the payload field is opaque, versioned hex. The target profile mints a new AAD label and bundle version and changes only the §6.7 payload and the claim body; the QR format (§6.4), room transport (§6.8), SAS ceremony (§6.6), and all failure rules (§6.10) are unchanged. Every new AAD label is subject to the registration rule in §6.2.
+Wire compatibility: the payload field is opaque, versioned hex. The target profile mints a new AAD label and bundle version and changes the §6.7 payload, the claim body (it names the user), the QR (`d`, §6.4), the room (`deviceKeys` at creation and a `pop` write, §6.8) and the failure rules (§6.10); the room transport otherwise and the SAS ceremony (§6.6) are unchanged. The room's `deviceKeys` and `pop` fields are added to `packages/protocol/schemas/provisioning.ts` by the build. Every new AAD label is subject to the registration rule in §6.2.
 
 ### 6.13 Worked Examples (Test Vectors)
 
@@ -307,6 +322,7 @@ What exists at the time of writing, with evidence. This table is the thing to up
 | Claim seal / verify (§6.3.1) | **Implemented** in Rust | `provisioning.rs` `compute_provisioning_sas` (verify, then SAS) and `decrypt_provisioned_bundle` (verify, decrypt, identity checks); not yet exported over UniFFI or WASM |
 | `LABEL_DEVICE_PROVISION_CLAIM` | **Registered** as `labelId` 100 | `crypto-labels.json`, `labels.rs`, `label-registry.wire.snapshot`, generated constants |
 | QR `k` parameter (§6.4) | **Not implemented** | no QR encoder or parser exists |
+| QR `d` parameter, `deviceKeys` check and `pop` (§6.4, §6.12 target profile) | **Specified, not implemented** | `LABEL_DEVICE_LINK_KEYS` not yet registered; `createRoomBodySchema` has no `deviceKeys`; no QR parser exists. Built by #2975 with every client |
 | `LABEL_DEVICE_PROVISION_BUNDLE` | **Registered** as `labelId` 99 | `crypto-labels.json`, `labels.rs`, generated constants (§6.2) |
 | `PROVISIONING_BUNDLE_VERSION` | **Defined** in Rust | `packages/crypto/src/provisioning.rs` |
 | 6-digit SAS derivation | **Implemented** in Rust + reachable via FFI on all platforms | `provisioning.rs` `compute_sas`; `packages/crypto/src/ffi.rs` |
