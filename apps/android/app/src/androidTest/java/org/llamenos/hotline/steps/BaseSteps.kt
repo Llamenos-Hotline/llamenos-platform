@@ -368,15 +368,20 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
             "settings" -> "admin-tab-settings"
             else -> tabName.lowercase().replace(" ", "-")
         }
-        // Admin tabs are in a horizontal ScrollableTabRow. The tab nodes exist
-        // in the semantics tree even when off-screen, so performClick() works
-        // without needing to scroll the tab into the visible viewport first.
-        // Do NOT use performScrollTo() — it uses vertical scroll semantics.
+        // The admin tabs sit in a horizontal ScrollableTabRow. A tab's node exists in the
+        // semantics tree whether or not it is on screen, but a click is injected at the
+        // node's centre: on a narrow screen (the CI emulator is 320dp wide) the later tabs
+        // are past the edge, and a click there lands on nothing. A person scrolls the row
+        // first, so the step does too — performScrollTo() scrolls along whichever axis the
+        // enclosing container scrolls on.
         try {
+            runCatching { onNodeWithTag(tabTag).performScrollTo() }
+                .onFailure { Log.d(TAG, "navigateToAdminTab: '$tabTag' could not be scrolled to; clicking it where it is", it) }
             onNodeWithTag(tabTag).performClick()
             composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Admin tab not available
+        } catch (e: Throwable) {
+            // Admin tab not available. Say so: a step that goes on from here is on the wrong tab.
+            Log.w(TAG, "navigateToAdminTab: could not open '$tabTag'", e)
         }
     }
 

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import io.cucumber.java.en.Given
@@ -93,9 +94,14 @@ class CustomFieldSteps : BaseSteps() {
     @When("I add option {string}")
     fun iAddOption(optionText: String) {
         val before = optionRows()
+        // The dialog scrolls and every added option pushes the input further down: on a narrow,
+        // short screen (the CI emulator is 320x640dp) the input and its button end up below
+        // the edge, where a click lands on nothing. Scroll to each before using it, as a person does.
         waitForNode("field-option-input", timeoutMillis = 10_000)
+        onNodeWithTag("field-option-input").performScrollTo()
         onNodeWithTag("field-option-input").performTextInput(optionText)
         composeRule.waitForIdle()
+        onNodeWithTag("add-field-option").performScrollTo()
         onNodeWithTag("add-field-option").performClick()
         composeRule.waitForIdle()
         check(optionRows() == before + 1) {
