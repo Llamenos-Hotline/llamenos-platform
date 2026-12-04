@@ -1,5 +1,10 @@
 # Spec: Signal Notification Service (Zero-Knowledge Security Alerts)
 
+> **Superseded naming (#3340, #3395).** Where this document says `NOTIFIER_API_KEY`, `SIGNAL_NOTIFIER_API_KEY` or
+> `NOTIFIER_URL`, the names now in force are `SIGNAL_NOTIFIER_BEARER_TOKEN` (the shared credential, sidecar and
+> app alike) and `SIGNAL_NOTIFIER_URL` (the sidecar's address). The retired names are no longer read anywhere.
+> The text below is kept as decided at the time.
+
 **Date**: 2026-04-27
 **Status**: Draft
 **Scope**: Internal security alert delivery to users/admins via Signal

@@ -3984,7 +3984,7 @@ jobs:
       # actually runs — and the one whose wiring is easiest to break without
       # noticing, because every check above passes with Signal absent.
       #
-      # A change that removed `NOTIFIER_URL`'s default from the production
+      # A change that removed `SIGNAL_NOTIFIER_URL`'s default from the production
       # compose file reached merge-queue position 3 during this work. Nothing
       # in CI could have caught it: the app still started, still reported
       # ready, and still passed every assertion above — it had simply stopped

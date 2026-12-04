@@ -130,7 +130,7 @@ async function checkSipBridge(env: Record<string, unknown>): Promise<CheckResult
 
 async function checkSignalNotifier(env: Record<string, unknown>): Promise<CheckResult | null> {
   // "Was Signal deployed?" is keyed on the CREDENTIAL, never on the URL
-  // (#1422). Compose defaults NOTIFIER_URL to the sidecar hostname whether or
+  // (#1422). Compose defaults SIGNAL_NOTIFIER_URL to the sidecar hostname whether or
   // not the `signal` profile is running, so a set URL says nothing about
   // intent — testing `!url` reported `signalNotifier: failing` forever on
   // every non-Signal deployment, indistinguishable from a real outage. The
@@ -140,7 +140,7 @@ async function checkSignalNotifier(env: Record<string, unknown>): Promise<CheckR
   // there is nothing to report: the check is omitted from `checks` entirely.
   const credential = env.SIGNAL_NOTIFIER_BEARER_TOKEN as string | undefined
   if (!credential) return null
-  const notifierUrl = (env.SIGNAL_NOTIFIER_URL ?? env.NOTIFIER_URL) as string | undefined
+  const notifierUrl = env.SIGNAL_NOTIFIER_URL as string | undefined
   if (!notifierUrl) {
     // Credential without an endpoint is a MISCONFIGURATION: the operator
     // deployed Signal but the app has nowhere to send to. That is reported,
