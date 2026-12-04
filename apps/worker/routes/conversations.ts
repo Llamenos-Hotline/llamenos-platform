@@ -437,7 +437,7 @@ conversations.post('/:id/messages',
                 providerConfig: services.providerConfig,
                 suppression: services.messagingSuppression,
                 notifierUrl: c.env.NOTIFIER_URL,
-                notifierApiKey: c.env.NOTIFIER_API_KEY,
+                notifierApiKey: c.env.SIGNAL_NOTIFIER_BEARER_TOKEN,
                 env: c.env,
               },
               {

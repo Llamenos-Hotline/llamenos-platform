@@ -119,7 +119,9 @@ services:
       # deployed. That is handled where it belongs — readiness no longer lets
       # an OPTIONAL integration gate the verdict (#1418, routes/health.ts).
       - NOTIFIER_URL=${NOTIFIER_URL:-http://signal-notifier:3100}
-      - NOTIFIER_API_KEY=${NOTIFIER_API_KEY:-}
+      # The shared credential, under the one name the app, the sidecar and the Ansible
+      # worker .env all use (#3340). No default.
+      - SIGNAL_NOTIFIER_BEARER_TOKEN=${SIGNAL_NOTIFIER_BEARER_TOKEN:-}
       # ntfy/UnifiedPush relay (profile: push)
       # No default. The `ntfy` service below sits behind the `push` profile, so
       # defaulting this to a hostname that usually is not running made the app
@@ -132,7 +134,7 @@ services:
       - NTFY_AUTH_TOKEN=${NTFY_AUTH_TOKEN:-}
       # Key the signal-notifier sidecar verifies registration tokens with. Must
       # equal the sidecar's value below. No fallback to HMAC_SECRET: required (and
-      # checked at boot) whenever NOTIFIER_API_KEY is set.
+      # checked at boot) whenever SIGNAL_NOTIFIER_BEARER_TOKEN is set.
       - NOTIFIER_TOKEN_SECRET=${NOTIFIER_TOKEN_SECRET:-}
       # Per-volunteer SIP registrar (profile: asterisk/telephony). Master
       # secret the worker derives each volunteer's unique PJSIP endpoint
@@ -743,8 +745,12 @@ services:
     restart: unless-stopped
     environment:
       - PORT=3100
-      - "NOTIFIER_API_KEY=${NOTIFIER_API_KEY:-changeme}"
-      - NOTIFIER_API_KEY_PREVIOUS=${NOTIFIER_API_KEY_PREVIOUS:-}
+      # The credential the app (SIGNAL_NOTIFIER_BEARER_TOKEN, above) presents to this
+      # sidecar: ONE name on both sides (#3340). No default, and never a placeholder
+      # like `changeme` — the sidecar exits at boot without it. (Not `:?`, for the
+      # reason NOTIFIER_TOKEN_SECRET below gives.)
+      - "SIGNAL_NOTIFIER_BEARER_TOKEN=${SIGNAL_NOTIFIER_BEARER_TOKEN:-}"
+      - SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS=${SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS:-}
       # Required, with no fallback to HMAC_SECRET: the sidecar exits at boot without
       # it. (Not `:?` — compose interpolates the whole file, so that would demand
       # it of every deployment that never enables the `signal` profile.)

@@ -1271,7 +1271,7 @@ jobs:
             "BRIDGE_SECRET=ci-test-bridge-secret" \
             "ARI_PASSWORD=changeme" \
             "SERVER_SECRET=0000000000000000000000000000000000000000000000000000000000000001" \
-            "NOTIFIER_API_KEY=ci-test-notifier-key" \
+            "SIGNAL_NOTIFIER_BEARER_TOKEN=ci-test-notifier-key" \
             "SIGNAL_REGISTERED_NUMBER=+15550000000" \
             "PBX_TYPE=asterisk" \
             "GLITCHTIP_SECRET_KEY=$(openssl rand -hex 32)" \
@@ -3899,7 +3899,7 @@ jobs:
           BRIDGE_SECRET=$(openssl rand -hex 16)
           TURN_SECRET=$(openssl rand -hex 32)
           GLITCHTIP_SECRET_KEY=$(openssl rand -hex 32)
-          NOTIFIER_API_KEY=$(openssl rand -hex 16)
+          SIGNAL_NOTIFIER_BEARER_TOKEN=$(openssl rand -hex 16)
           NOTIFIER_TOKEN_SECRET=$(openssl rand -hex 32)
           TOKEN_MAX_AGE_MS=3600000
           PG_POOL_SIZE=10

@@ -72,7 +72,14 @@ const firehoseSealKey = readSecret('firehose-agent-seal-key', 'FIREHOSE_AGENT_SE
 
 // --- Create services ---
 const notifierUrl = process.env.NOTIFIER_URL || ''
-const notifierApiKey = readSecret('notifier-api-key', 'NOTIFIER_API_KEY')
+// ONE name for the credential end to end (#3340): the sidecar, both compose files and the
+// Ansible worker .env all use SIGNAL_NOTIFIER_BEARER_TOKEN. The old NOTIFIER_API_KEY is not
+// read — no fallback, no default — but a deployment still setting it is told so here, once,
+// because without the rename its Signal calls would silently send an empty credential.
+const notifierBearerToken = readSecret('signal-notifier-bearer-token', 'SIGNAL_NOTIFIER_BEARER_TOKEN')
+if (!notifierBearerToken && process.env.NOTIFIER_API_KEY) {
+  console.warn('[llamenos] NOTIFIER_API_KEY is set but no longer read: rename it to SIGNAL_NOTIFIER_BEARER_TOKEN')
+}
 // notifierTokenSecret has no fallback to another secret: it is the key the
 // sidecar verifies registration tokens with, and it has exactly that one role.
 // Unset means no tokens can be issued (UserNotificationsService refuses), never
@@ -89,7 +96,7 @@ const services: Services = createServices(db, {
   firehoseSealKey,
   messagingHashKey,
   notifierUrl,
-  notifierApiKey,
+  notifierApiKey: notifierBearerToken,
   notifierTokenSecret,
   env: {
     ADMIN_PUBKEY: ed25519AuthPubkey(readSecret('admin-pubkey', 'ADMIN_PUBKEY')),
@@ -206,9 +213,8 @@ const env: Record<string, unknown> = {
   METRICS_SCRAPE_TOKEN: process.env.METRICS_SCRAPE_TOKEN || undefined,
   SIP_BRIDGE_URL: process.env.SIP_BRIDGE_URL || undefined,
   SIGNAL_NOTIFIER_URL: process.env.SIGNAL_NOTIFIER_URL || notifierUrl || undefined,
-  SIGNAL_NOTIFIER_BEARER_TOKEN: process.env.SIGNAL_NOTIFIER_BEARER_TOKEN || notifierApiKey || undefined,
+  SIGNAL_NOTIFIER_BEARER_TOKEN: notifierBearerToken || undefined,
   NOTIFIER_URL: notifierUrl || undefined,
-  NOTIFIER_API_KEY: notifierApiKey || undefined,
   NOTIFIER_TOKEN_SECRET: notifierTokenSecret || undefined,
   // Per-volunteer SIP registrar — apps/worker/routes/webrtc.ts (/sip-token
   // issuance against our own Asterisk) and telephony/registrar.ts.

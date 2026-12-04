@@ -8,8 +8,8 @@ import type { BridgeConfig } from './signal-client'
 import { sql } from 'drizzle-orm'
 
 const port = Number(process.env.PORT ?? 3100)
-const apiKey = process.env.NOTIFIER_API_KEY ?? ''
-const apiKeyPrevious = process.env.NOTIFIER_API_KEY_PREVIOUS ?? ''
+const apiKey = process.env.SIGNAL_NOTIFIER_BEARER_TOKEN ?? ''
+const apiKeyPrevious = process.env.SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS ?? ''
 const tokenSecret = process.env.NOTIFIER_TOKEN_SECRET ?? ''
 const databaseUrl = process.env.DATABASE_URL ?? ''
 const bridgeUrl = process.env.SIGNAL_BRIDGE_URL ?? 'http://signal-cli-rest-api:8080'
@@ -17,7 +17,15 @@ const bridgeApiKey = process.env.SIGNAL_BRIDGE_API_KEY ?? ''
 const registeredNumber = process.env.SIGNAL_REGISTERED_NUMBER ?? ''
 
 if (!apiKey) {
-  console.error('[signal-notifier] NOTIFIER_API_KEY is required')
+  // One name end to end (#3340). The previous names are NOT read — no fallback, no
+  // default — but a deployment still setting one is told what to rename it to.
+  const legacy = ['NOTIFIER_API_KEY', 'NOTIFIER_API_KEY_PREVIOUS'].filter((name) => process.env[name])
+  console.error(
+    '[signal-notifier] SIGNAL_NOTIFIER_BEARER_TOKEN is required' +
+      (legacy.length > 0
+        ? ` (${legacy.join(', ')} is no longer read: rename it to ${legacy.map((n) => n.replace('NOTIFIER_API_KEY', 'SIGNAL_NOTIFIER_BEARER_TOKEN')).join(', ')})`
+        : ''),
+  )
   process.exit(1)
 }
 if (!tokenSecret) {

@@ -99,8 +99,8 @@ services:
     ports:
       - "3100:3100"
     environment:
-      - NOTIFIER_API_KEY=${NOTIFIER_API_KEY:-dev-notifier-key}
-      - NOTIFIER_API_KEY_PREVIOUS=${NOTIFIER_API_KEY_PREVIOUS:-}
+      - SIGNAL_NOTIFIER_BEARER_TOKEN=${SIGNAL_NOTIFIER_BEARER_TOKEN:-dev-notifier-key}
+      - SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS=${SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS:-}
       - NOTIFIER_TOKEN_SECRET=${NOTIFIER_TOKEN_SECRET:-dev-token-secret}
       # Its own database, not the shared app one: the well-known role is read-only
       # there on the dev cluster (#2705), and this sidecar writes its own tables.
