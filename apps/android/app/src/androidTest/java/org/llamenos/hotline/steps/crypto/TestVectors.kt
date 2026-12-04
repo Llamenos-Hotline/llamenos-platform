@@ -29,16 +29,18 @@ data class TestVectorsJson(
     }
 }
 
+/**
+ * The `keys` object of test-vectors.json as `packages/crypto/tests/interop.rs` writes it:
+ * the v3 device identities, X25519 encryption pubkeys only (there is no bech32 form).
+ */
 @Serializable
 data class KeyVectors(
     val secretKeyHex: String,
-    val publicKeyHex: String,
-    @SerialName("nsec") val signingKeyBech32: String,
-    val npub: String,
+    val x25519PubkeyHex: String,
     val adminSecretKeyHex: String,
-    val adminPublicKeyHex: String,
+    val adminX25519PubkeyHex: String,
     val wrongSecretKeyHex: String = "",
-    val wrongPublicKeyHex: String = "",
+    val wrongX25519PubkeyHex: String = "",
 )
 
 @Serializable

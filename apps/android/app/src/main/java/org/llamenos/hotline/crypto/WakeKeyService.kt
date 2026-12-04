@@ -108,6 +108,40 @@ class WakeKeyService @Inject constructor(
     internal fun isNativeLoaded(): Boolean = nativeLibLoaded
 
     /**
+     * Create the AndroidKeyStore AES-256-GCM key that wraps the wake secret, StrongBox-backed
+     * where the device has one and TEE-backed where it does not.
+     *
+     * The unavailability is reported by `generateKey()`, not by `KeyGenParameterSpec.Builder.build()`:
+     * a fallback guarding only the spec construction never runs, and key creation (and with it the
+     * wake key) failed outright on every device without a StrongBox. `StrongBoxUnavailableException`
+     * (API 28) is a `ProviderException`, which is caught here so API 26/27 never loads the subclass.
+     */
+    private fun generateWakeAesKey() {
+        fun spec(strongBox: Boolean) = KeyGenParameterSpec.Builder(
+            KeystoreService.WAKE_KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .apply {
+                if (strongBox && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    setIsStrongBoxBacked(true)
+                }
+            }
+            .build()
+
+        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        try {
+            keyGen.init(spec(strongBox = true))
+            keyGen.generateKey()
+        } catch (_: java.security.ProviderException) {
+            keyGen.init(spec(strongBox = false))
+            keyGen.generateKey()
+        }
+    }
+
+    /**
      * Store the wake secret encrypted under a dedicated AndroidKeyStore AES-256-GCM key.
      * The input [secretBytes] is zeroized after encryption.
      */
@@ -118,38 +152,7 @@ class WakeKeyService @Inject constructor(
 
             // Generate (or reuse) the hardware-backed AES key
             if (!keyStore.containsAlias(KeystoreService.WAKE_KEY_ALIAS)) {
-                val spec = try {
-                    // Request StrongBox hardware security module backing where available.
-                    KeyGenParameterSpec.Builder(
-                        KeystoreService.WAKE_KEY_ALIAS,
-                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-                    )
-                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                        .setKeySize(256)
-                        .apply {
-                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                                setIsStrongBoxBacked(true)
-                            }
-                        }
-                        .build()
-                } catch (_: Exception) {
-                    // StrongBox not available on this device — fall back to TEE-backed key.
-                    KeyGenParameterSpec.Builder(
-                        KeystoreService.WAKE_KEY_ALIAS,
-                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-                    )
-                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                        .setKeySize(256)
-                        .build()
-                }
-                val keyGen = KeyGenerator.getInstance(
-                    KeyProperties.KEY_ALGORITHM_AES,
-                    "AndroidKeyStore",
-                )
-                keyGen.init(spec)
-                keyGen.generateKey()
+                generateWakeAesKey()
             }
 
             // Encrypt the secret

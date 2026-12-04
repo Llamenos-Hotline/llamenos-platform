@@ -274,40 +274,34 @@ class KeystoreService @Inject constructor(
         val ks = KeyStore.getInstance("AndroidKeyStore").also { it.load(null) }
         ks.getKey(BIOMETRIC_KEY_ALIAS, null)?.let { return it as SecretKey }
 
-        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        val spec = try {
-            // Request StrongBox hardware security module backing where available.
-            // setIsStrongBoxBacked requires API 28 — gate with version check so lint is satisfied.
-            KeyGenParameterSpec.Builder(
-                BIOMETRIC_KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(BIOMETRIC_KEY_SIZE)
-                .setUserAuthenticationRequired(true)
-                .setInvalidatedByBiometricEnrollment(true)
-                .apply {
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                        setIsStrongBoxBacked(true)
-                    }
+        fun spec(strongBox: Boolean) = KeyGenParameterSpec.Builder(
+            BIOMETRIC_KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(BIOMETRIC_KEY_SIZE)
+            .setUserAuthenticationRequired(true)
+            .setInvalidatedByBiometricEnrollment(true)
+            .apply {
+                // setIsStrongBoxBacked requires API 28 — gate with version check so lint is satisfied.
+                if (strongBox && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    setIsStrongBoxBacked(true)
                 }
-                .build()
-        } catch (_: Exception) {
-            // StrongBox not available on this device — fall back to TEE-backed key.
-            KeyGenParameterSpec.Builder(
-                BIOMETRIC_KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(BIOMETRIC_KEY_SIZE)
-                .setUserAuthenticationRequired(true)
-                .setInvalidatedByBiometricEnrollment(true)
-                .build()
+            }
+            .build()
+
+        // Request StrongBox hardware backing where available. A device without one reports it from
+        // generateKey(), not from build(), so the fallback must wrap generateKey(): a ProviderException
+        // (StrongBoxUnavailableException is one, and loading it needs API 28) retries on the TEE.
+        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        return try {
+            keyGen.init(spec(strongBox = true))
+            keyGen.generateKey()
+        } catch (_: java.security.ProviderException) {
+            keyGen.init(spec(strongBox = false))
+            keyGen.generateKey()
         }
-        keyGen.init(spec)
-        return keyGen.generateKey()
     }
 
     /**

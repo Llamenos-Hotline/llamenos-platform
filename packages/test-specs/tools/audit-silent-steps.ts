@@ -756,6 +756,13 @@ export function writeSilentBaseline(findings: SilentStepFinding[], path = SILENT
  * under test: a scroll attempted inside a `waitUntil` predicate, a diagnostic dump, reading the text of
  * a node that may carry none, teardown, and the crypto steps (see #3397's follow-up).
  *
+ * android 60 -> 4 on 2026-12-04 (#3406): the crypto steps (CryptoSteps 52, WakeKeySteps 7) and
+ * `PinLockoutSteps.theStoredKeysShouldBeWiped` caught an AssertionError and carried on. Those wrapped
+ * ASSERTIONS, not actions, so nothing downstream ever failed: the scenario simply could not go red.
+ * They now assert; where a failure is the behaviour under test (wrong PIN, invalid PIN) the When
+ * expects it with `assertThrows` and the Then reads the recorded exception. The 4 left are the hub
+ * and invite Thens above.
+ *
  * Relationship to the silent-step baseline: they measure DIFFERENT defects and neither
  * supersedes the other. `silent-steps.baseline.json` is per-step and authoritative for steps
  * that assert nothing; this is a per-platform COUNT, authoritative only for steps that catch and
@@ -763,7 +770,7 @@ export function writeSilentBaseline(findings: SilentStepFinding[], path = SILENT
  * lists every swallowing step and why the ceiling must be re-measured, not bumped, when it trips.
  */
 const SWALLOW_BASELINE: { steps: Record<AuditPlatform, number>; androidExecutedThroughThen: number } = {
-  steps: { "desktop-backend": 64, android: 60 },
+  steps: { "desktop-backend": 64, android: 4 },
   androidExecutedThroughThen: 3,
 };
 
