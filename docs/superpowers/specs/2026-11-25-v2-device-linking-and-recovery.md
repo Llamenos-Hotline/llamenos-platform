@@ -158,17 +158,33 @@ each needs an X-Wing key that grants and headers can be sealed to.
 
 ## 7. L6: removing a device — decided
 
-A removed device holds every epoch secret its user had. Removing it is therefore a removal from
-every group the user is in.
+*Amended by #3352 (§7, §8, PUK rotation on removal), effective once the K-E PR (#2975) merges.*
 
-1. The user's remaining device appends `device_remove` to the user chain. Then, **in each hub**, it appends a user-group `group_epoch` (`reason: device`), which it may sign as the subject user (wire §5.4).
+A removed device holds every epoch secret its user had. That includes the user's PUK, which is the
+recipient key of every rkind-2 grant of the user's user-group epochs (wire §2.8). Removing it is
+therefore a removal from every group the user is in, and a rotation of the PUK before any group
+epoch is created.
+
+*This amends decision L6 (and L7): step order.* The first version had the remaining device append
+`device_remove` and then a user-group `group_epoch`, and never rotated the PUK. The new epoch's rkind-2
+grant would then have been sealed to a PUK that the removed device still holds, so the removed device
+could open it (#3350).
+
+1. The user's remaining device does these three things, **in this order**:
+   1. It appends `device_remove` to the user chain.
+   2. It appends `puk_epoch`: a new PUK generation, wrapped only to the remaining devices. Nothing is wrapped to the removed device.
+   3. Then, **in each hub**, it appends a user-group `group_epoch` (`reason: device`), which it may sign as the subject user (wire §5.4). Its rkind-2 grant names the new `puk_generation`.
+
+   If one removal flow removes several devices, all the `device_remove` links come first, then **one** `puk_epoch`. No user-group epoch is created between a `device_remove` and the `puk_epoch` that follows it. This holds for every removal path: a single removal, L7's "remove every other device" (§8), and the emergency lockdown that runs this removal.
+
+   Verifiers enforce the order. A grant whose epoch was created after a removal, and which names a PUK generation from before it, is refused as `grant_stale_puk` (wire §2.8, rkind-2 freshness). An epoch created between a removal and the PUK rotation can never carry a valid PUK grant, so the order above is the only one that works.
 2. **Role and permission groups** that the user belongs to get a new epoch, created by an admin client as an automatic pending job (#2961 §6). The hub shows "rotation pending" until it is done. Declared-sensitive tiers refuse writes to the stale epoch.
 3. The user's next hub action references the post-removal user head, which closes D13's stale-signer window for that hub.
 
 **Recommended: always rotate**, whether the device is reported lost or retired. Separating "retired
 and wiped" from "lost" would rest on the user's word about a device nobody can inspect.
 
-**Cost, stated (D16's estimate):** about 6 groups per hub per removal, run by admin clients.
+**Cost, stated (D16's estimate):** about 6 groups per hub per removal, run by admin clients. To that, add one `puk_epoch` per removal flow (not per hub) and one user-group epoch per hub, created by the user's own remaining device.
 
 **Supersedes the revocation and lockdown cascade of EP02** (`2026-05-11-EP02-device-management-design.md`,
 status `specced`, #3065). EP02 specifies removal as an orchestrated server transaction that rotates the
@@ -182,12 +198,17 @@ oversight, the user-role picker) are not affected. *Effective: on this spec's si
 
 ## 8. L7: recovery onto a new device — decided
 
+*Amended by #3352 (§7, §8, PUK rotation on removal), effective once the K-E PR (#2975) merges.*
+
 The recovery link is wire D14: K-of-N approvals, a delay, and the emergency floor. After it lands:
 
 - **Self-sealed data opens at once.** The recovered PUK opens rkind-2 grants for the user's user groups (#2961 Model 1).
 - **Role and permission groups:** there is no surviving device to self-grant (L2), so an online admin client performs the pending grants automatically (#2961 §5). The user sees "waiting for an admin to finish setup", as a new member does.
 - **Until the approvals are verified,** clients refuse to seal PUK or user-group epochs to the recovered device (wire addendum, unchanged).
-- **Lost devices.** The recovery flow ends by offering to remove every other device of the user. Removal runs L6. This is the default when the reason is "lost or stolen".
+- **Lost devices.** The recovery flow ends by offering to remove every other device of the user. Removal runs L6 in the same order: every `device_remove`, then one `puk_epoch`, then the user-group `group_epoch` in each hub. This is the default when the reason is "lost or stolen". *This amends decision L7: it names the step order, which the first version left to L6.*
+  - **Who signs.** In L7 the removal is signed by the recovered device, including the `puk_epoch`. Its new PUK generation counts only in the hubs where that device is active (wire §2.8, as amended by #3348). It becomes usable in another hub when that hub approves the device, or when a `device_add` from an unscoped device widens it.
+  - **Where the user-group epoch follows.** In each hub where the recovered device is active, the user-group `group_epoch` that follows names the new generation, and that link is also the hub's acknowledgement of the recovery (#3347).
+  - **Where it does not yet.** In a hub where the device is not yet active, the user-group rotation waits for that hub's approval. Until then the stale generation stays refused there by `grant_stale_puk`, and nothing is sealed to the new one. An rkind-2 grant naming the new generation in such a hub is refused as `grant_puk_out_of_scope` (the PUK-scope check, built by the K-E PR in the same rkind-2 arm).
 - **#1295 and #1032:** recovery is reachable from the login screen on every client, and the mobile recovery-group models come from the schema. Neither changes the protocol.
 
 ---
@@ -201,7 +222,8 @@ split by dependency is in the briefs on #2975). The contract they carry:
 - the self-grant rule in the grant verifier;
 - `device_kem`;
 - the `pop` field and key uniqueness;
-- the removal job (user-group epoch per hub, plus role-group pending rotation);
+- the removal job (`device_remove`, then `puk_epoch`, then a user-group epoch per hub that names the new PUK generation, plus role-group pending rotation);
+- the rkind-2 freshness check in the grant verifier (`grant_stale_puk`, wire §2.8), enforced by the server's grant verification and by every client's grant open;
 - the recovery pending-grant path.
 
 **Vectors:**
@@ -210,7 +232,11 @@ split by dependency is in the briefs on #2975). The contract they carry:
 - a refused self-grant to another user, and a refused self-grant of an epoch the granter lacks;
 - `device_kem`;
 - a refused reused key;
-- a removal that yields a new user-group epoch.
+- a removal that yields a new `puk_epoch` and then a new user-group epoch. Over a user chain of `user_init` (seq 1), `puk_epoch` generation 1 (2), `device_add` D (3), `puk_epoch` generation 2 (4), `device_remove` D (5) and `puk_epoch` generation 3 (6), the `group-grant.json` cases are:
+  - `puk-grant-stale-after-removal`: an epoch created with `signerUserHead.seq = 6`, a grant naming generation 2. Refused, `grant_stale_puk`.
+  - `puk-grant-between-removal-and-rotation`: an epoch created with `signerUserHead.seq = 5`, a grant naming generation 2 (the newest at that head). Refused, `grant_stale_puk`.
+  - `puk-grant-fresh-after-removal` (positive): an epoch at head 6, a grant naming generation 3. Accepted, and it opens with generation 3's PUK.
+  - `puk-grant-no-removal` (positive): an epoch at head 4, a grant naming generation 2. Accepted.
 
 *Revised 2026-11-25 by operator decision.* The original heading said "Contract PR (one: crate, protocol,
 worker and vectors)", with clients following. L1–L7 are unchanged.
@@ -219,6 +245,12 @@ worker and vectors)", with clients following. L1–L7 are unchanged.
 - **Stage 2:** a second device, linked end to end, reads data the first wrote, in every hub the user belongs to, **with no admin online**. A captured payload contains no private key and no seed, and putting one back turns the test red.
 - **Stage 3:** recovery onto a new device works on all three clients. Other devices accept it from the chain alone. Its role-group access arrives from an admin's pending grant.
 - **Shared with #2961:** a removed device can't read anything written after the removal.
+- **Removal order, end to end** (worker, desktop, iOS and Android each run it):
+  - `removal_rotates_puk_before_user_group_epoch`: remove device D from a user who belongs to two hubs, then assert:
+    1. in the user's chain a `puk_epoch` follows the `device_remove`, and in each hub's chain the user-group `group_epoch` references a user head at or above that `puk_epoch`;
+    2. D's PUK generation fails to open the new epoch's rkind-2 grant (`decryption_failed`);
+    3. a grant naming D's generation for that epoch is refused (`grant_stale_puk`) by the server's grant verification and by the client's grant open.
+  - `recovery_removal_rotates_puk_before_user_group_epoch`: the same three assertions after L7's "remove every other device", signed by the recovered device in its approving hub. Also assert (4): in a second hub that has not approved the recovered device, no user-group `group_epoch` names the new generation, and an rkind-2 grant naming it there gets `grant_puk_out_of_scope`.
 
 ---
 
