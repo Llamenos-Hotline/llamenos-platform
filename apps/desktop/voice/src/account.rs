@@ -332,6 +332,22 @@ mod tests {
         }
     }
 
+    /// A credential-shaped value that exists only for this run: 128 bits from
+    /// the standard library's per-process random hasher keys, hex-encoded. The
+    /// tests that prove a credential is absent (from the core's memory, from
+    /// disk) must not plant a fixed one in the source, where a scanner — or a
+    /// reader — cannot tell it from a real secret.
+    fn fresh_secret(role: &str) -> String {
+        use std::hash::{BuildHasher, Hasher};
+        let word = |salt: u64| {
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u64(salt);
+            h.write(role.as_bytes());
+            h.finish()
+        };
+        format!("{role}-{:016x}{:016x}", word(1), word(2))
+    }
+
     const ANCHOR: &str = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
 
     #[test]
@@ -344,7 +360,12 @@ mod tests {
         ))
         .unwrap();
         let snapshot = core
-            .account_snapshot_for_test(params("secret", Some("turn"), Some(ANCHOR), 3600))
+            .account_snapshot_for_test(params(
+                &fresh_secret("sip"),
+                Some(&fresh_secret("turn")),
+                Some(ANCHOR),
+                3600,
+            ))
             .unwrap();
         assert_eq!(
             snapshot.transport,
@@ -374,7 +395,7 @@ mod tests {
         assert_eq!(snapshot.accounts, 1);
         // A second Register replaces the account, never adds one (spec §5.3).
         let again = core
-            .account_snapshot_for_test(params("secret2", None, None, 600))
+            .account_snapshot_for_test(params(&fresh_secret("sip"), None, None, 600))
             .unwrap();
         assert_eq!(again.accounts, 1, "one registration per device");
         assert!(!again.turn_enabled);
@@ -394,8 +415,13 @@ mod tests {
             Arc::new(|_| {}),
         ))
         .unwrap();
-        core.account_snapshot_for_test(params("secret", Some("turn"), None, 600))
-            .unwrap();
+        core.account_snapshot_for_test(params(
+            &fresh_secret("sip"),
+            Some(&fresh_secret("turn")),
+            None,
+            600,
+        ))
+        .unwrap();
         let registered = core.credential_footprint_for_test();
         assert_eq!(registered.accounts, 1);
         assert!(
@@ -419,8 +445,8 @@ mod tests {
         // Finding 1 on PR #1798: the credential must not be on disk at ANY
         // point — so the assertion runs while the account is configured and
         // BEFORE shutdown, the state a crash / SIGKILL / force-quit freezes.
-        const SIP_SENTINEL: &str = "sip-pw-SENTINEL-7f3c9a";
-        const TURN_SENTINEL: &str = "turn-cred-SENTINEL-41be0d";
+        let sip_sentinel = fresh_secret("sip");
+        let turn_sentinel = fresh_secret("turn");
         let dir = tempfile::tempdir().unwrap();
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = {
@@ -433,8 +459,8 @@ mod tests {
         ))
         .unwrap();
         core.post(VoiceCommand::Register(params(
-            SIP_SENTINEL,
-            Some(TURN_SENTINEL),
+            &sip_sentinel,
+            Some(&turn_sentinel),
             None,
             600,
         )));
@@ -468,7 +494,7 @@ mod tests {
         let scan = |when: &str| {
             for f in crate::tests::files_under(dir.path()) {
                 let bytes = std::fs::read(&f).unwrap();
-                for s in [SIP_SENTINEL, TURN_SENTINEL] {
+                for s in [&sip_sentinel, &turn_sentinel] {
                     assert!(
                         !bytes.windows(s.len()).any(|w| w == s.as_bytes()),
                         "{} contains a credential {when} — the core must have no writable config path",
