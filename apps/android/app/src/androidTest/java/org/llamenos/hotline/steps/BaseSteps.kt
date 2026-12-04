@@ -21,6 +21,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -208,7 +211,7 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
                     .fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: ComposeTimeoutException) {
-            throw AssertionError("No node tagged '$tag' appeared within ${timeoutMillis}ms", e)
+            throw AssertionError("No node tagged '$tag' appeared within ${timeoutMillis}ms. On screen: ${tagsOnScreen()}", e)
         }
     }
 
@@ -342,10 +345,15 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
     }
 
     /**
-     * Click the node tagged [tag] inside the lazy list tagged [listTag], with its item scrolled to
-     * the top of the list first. A floating action button sits over the bottom of such a list, and
-     * scrolling only until a node is visible leaves a trailing icon button of the last item beneath
-     * it, where the click lands on the button instead. Fails naming [tag] if it is not in the list.
+     * Click the node tagged [tag] inside the lazy list tagged [listTag], with nothing on top of it.
+     *
+     * A floating action button sits over the bottom of such a list. `performScrollToNode` does
+     * nothing for an item that is already composed, so a trailing icon button of the last item can
+     * stay beneath the FAB, and a click is injected at the node's centre: it lands on the FAB, not
+     * on the button. So when another clickable node covers the target, the list is scrolled to its
+     * end, where the list's [org.llamenos.hotline.ui.components.FabClearance] leaves the last item
+     * above the button. If something still covers it, this fails naming the target and what covers it.
+     * Fails naming [tag] if it is not in the list.
      */
     protected fun clickTagInList(listTag: String, tag: String, timeoutMillis: Long = 5_000) {
         waitForNode(listTag, timeoutMillis)
@@ -354,7 +362,35 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
         } catch (e: AssertionError) {
             throw AssertionError("List '$listTag' has no item holding '$tag'. On screen: ${tagsOnScreen()}", e)
         }
+        if (coveredBy(tag) != null) {
+            val rows = composeRule.onNodeWithTag(listTag).fetchSemanticsNode()
+                .config.getOrNull(SemanticsProperties.CollectionInfo)?.rowCount ?: 0
+            if (rows > 0) composeRule.onNodeWithTag(listTag).performScrollToIndex(rows - 1)
+            composeRule.waitForIdle()
+        }
+        val cover = coveredBy(tag)
+        check(cover == null) { "'$tag' is covered by $cover, so a click on it would land there. On screen: ${tagsOnScreen()}" }
         clickTag(tag, timeoutMillis)
+    }
+
+    /**
+     * Describe a clickable node that sits over the centre of the node tagged [tag] (and is neither
+     * one of its ancestors nor its descendants), or null if nothing does.
+     */
+    private fun coveredBy(tag: String): String? {
+        val target = composeRule.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().first()
+        val centre = target.boundsInRoot.center
+        fun related(a: SemanticsNode, b: SemanticsNode): Boolean {
+            var p: SemanticsNode? = a
+            while (p != null) { if (p.id == b.id) return true; p = p.parent }
+            return false
+        }
+        return composeRule.onAllNodes(hasClickAction(), useUnmergedTree = true).fetchSemanticsNodes()
+            .firstOrNull { it.boundsInRoot.contains(centre) && !related(target, it) && !related(it, target) }
+            ?.let { node ->
+                node.config.getOrNull(SemanticsProperties.TestTag)?.let { "'$it'" }
+                    ?: "an untagged clickable at ${node.boundsInRoot}"
+            }
     }
 
     /**
