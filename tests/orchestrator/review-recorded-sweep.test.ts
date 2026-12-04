@@ -93,6 +93,20 @@ describe('decideHeadRecord — a PR head', () => {
     expect(d).toMatchObject({ act: 'post', verdict: 'PASS', externalId: BINDING })
   })
 
+  it('NEVER posts over a reviewer\'s FAIL — not a skip, not a re-assert', () => {
+    const earlier = run({ id: 1 })
+    const reviewerFail = run({ id: 2, conclusion: 'failure' }) // binding matches: a real `--fresh` review found a problem
+    expect(decideHeadRecord({ ...base, verdict: none, recorded: [reviewerFail, earlier], skip: noSkip }).act).toBe('wait')
+    expect(decideHeadRecord({ ...base, verdict: none, recorded: [reviewerFail, earlier], skip }).act).toBe('wait')
+    const cancelled = run({ id: 3, conclusion: 'cancelled' })
+    expect(decideHeadRecord({ ...base, verdict: none, recorded: [cancelled], skip }).act).toBe('wait')
+  })
+
+  it('a skip may replace the recorder\'s own staleness failure', () => {
+    const own = run({ id: 2, conclusion: 'failure', externalId: 'stale:fleet-review:v1;set=general;claim=zzz' })
+    expect(decideHeadRecord({ ...base, verdict: none, recorded: [own], skip })).toMatchObject({ act: 'post', verdict: 'PASS' })
+  })
+
   it('invents no verdict for a PR that nothing reviewed and the gate does not skip', () => {
     const d = decideHeadRecord({ ...base, verdict: none, skip: noSkip })
     expect(d.act).toBe('wait')
@@ -172,7 +186,10 @@ function fake(over: Partial<RecordedSweepDeps> & { runs?: Record<string, HeadChe
     listOpenPrs: async () => [pr()],
     readPr: async () => pr(),
     readPrPatchFiles: async () => [file('apps/worker/x.ts', '@@ @@\n-a\n+b')],
-    readCompareFiles: async () => [file('apps/worker/x.ts', '@@ -9 +9 @@\n ctx\n-a\n+b')],
+    // The reviewed side compares the PR's own base branch with its head; the group side compares two SHAs.
+    readCompareFiles: async (base) => (base === BASE
+      ? [file('apps/worker/x.ts', '@@ -9 +9 @@\n ctx\n-a\n+b')]
+      : [file('apps/worker/x.ts', '@@ -1 +1 @@\n-a\n+b')]),
     listQueueEntries: async () => [],
     readCheckRuns: async (sha) => runs[sha] ?? [],
     resolveReviewer: async () => ({ ok: false, reason: 'no profiles in this test' }) as never,
@@ -201,7 +218,7 @@ describe('recordQueueVerdicts', () => {
   it('posts a FAILURE for a group that changed the PR differently', async () => {
     const { deps, posted } = fake({
       listQueueEntries: async () => [entry], runs: { [H]: [run({ id: 1 })] },
-      readCompareFiles: async () => [file('apps/worker/x.ts', '@@ @@\n-a\n+SOMETHING ELSE')],
+      readCompareFiles: async (base) => [file('apps/worker/x.ts', base === BASE ? '@@ @@\n-a\n+SOMETHING ELSE' : '@@ @@\n-a\n+b')],
     })
     await recordQueueVerdicts(deps, 'main')
     expect(posted).toHaveLength(1)
@@ -288,6 +305,17 @@ describe('recordHeadVerdicts', () => {
     const r = await recordHeadVerdicts(deps, 'main')
     expect(posted).toEqual([])
     expect(r.outcomes[0]?.act).toBe('present')
+  })
+
+  it('posts nothing for a head that moved while it was judged', async () => {
+    let reads = 0
+    const { deps, posted } = fake({
+      readPrPatchFiles: async () => [file('docs/guide.md', '@@ @@\n-a\n+b')],
+      readPr: async () => pr({ headRefOid: ++reads === 1 ? 'f'.repeat(40) : H }),
+    })
+    const r = await recordHeadVerdicts(deps, 'main')
+    expect(posted).toEqual([])
+    expect(r.outcomes[0]?.detail).toContain('head moved')
   })
 
   it('never judges a draft', async () => {

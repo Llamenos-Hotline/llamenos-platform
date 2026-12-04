@@ -33,7 +33,7 @@ It runs on the operator's host, not in Actions, because the App key must not be
 an Actions secret: a `merge_group` run executes the merge commit's own workflow
 files, so a secret there is a secret a PR can read.
 
-It never reads the Actions `fleet/review` carrier. A skip is re-derived from live
+It never posts over a reviewer's recorded FAIL (a skip or a re-assert yields to it), re-reads the PR's head immediately before every write and refuses to post if it moved, and compares both sides of a group's diff through commit-pinned `compare` listings. It never reads the Actions `fleet/review` carrier. A skip is re-derived from live
 reads under the gate's own rules (`releasePrSkip`, `botOrLowTierSkip` in
 `queue-feed.ts`), and a group inherits only the App's own bound PASS. A PR
 reviewed **only** through the Actions artifact (never `review-and-merge`) gets no

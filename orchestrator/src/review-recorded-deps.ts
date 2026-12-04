@@ -50,6 +50,7 @@ const toPatchFile = (f: RawPatchFile): PatchFile[] => (typeof f.filename === 'st
   : [])
 
 const SHA_RE = /^[0-9a-f]{40}$/
+const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 
 export function defaultRecordedSweepDeps(
   repoRoot: string,
@@ -109,8 +110,10 @@ export function defaultRecordedSweepDeps(
     readCompareFiles: async (base, head) => {
       let b: string, h: string
       try {
-        b = commitSha(base)
+        // `head` is always a commit; `base` is a commit or a branch name. Both
+        // end up in a URL path, so neither may be anything that could walk it.
         h = commitSha(head)
+        b = SHA_RE.test(base) ? base : BRANCH_RE.test(base) && !base.includes('..') ? encodeURIComponent(base) : commitSha(base)
       } catch (e) {
         log(`record-verdicts: refusing to compare ${base}...${head}: ${describeGhFailure(e)}`)
         return undefined

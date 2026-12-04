@@ -128,7 +128,8 @@ export function appRecordedRuns(runs: readonly HeadCheckRun[]): HeadCheckRun[] {
 
 /** The tag a head's STALE-verdict failure carries, so a pass that finds its own
  *  failure already latest posts nothing again. */
-const staleTag = (binding: string): string => `stale:${binding}`
+const STALE_PREFIX = 'stale:'
+const staleTag = (binding: string): string => `${STALE_PREFIX}${binding}`
 
 /** The tag a merge-group commit's run carries: which PR head's verdict it
  *  carries and the diff signature it carried it for. */
@@ -176,6 +177,14 @@ export function decideHeadRecord(i: HeadDecisionInput): RecordDecision {
   if (i.verdict.kind === 'pass') return { act: 'present', detail: `a bound PASS is latest (${i.verdict.url})` }
 
   const latest = i.recorded[0]
+  // A newest run that is NOT green and NOT the recorder's own staleness marker
+  // is a reviewer's FAIL (or a cancelled/errored record), and it stands: a
+  // skip or a re-assert posted over it would turn a rejection into a pass.
+  // The gate reads a recorded FAIL first for the same reason (`decideReviewGate`:
+  // a FAIL forbids every green).
+  if (latest !== undefined && latest.conclusion !== 'success' && !(latest.externalId ?? '').startsWith(STALE_PREFIX)) {
+    return { act: 'wait', reason: `the latest ${REVIEW_RECORDED_JOB} on ${i.head} (check run ${latest.id}) concluded ${latest.conclusion ?? '(none)'} and is not the recorder's own — a recorded failure stands until a review replaces it` }
+  }
   const earlierBoundPass = i.recorded.find((r) => r.conclusion === 'success' && r.externalId === i.binding)
   if (earlierBoundPass !== undefined && latest !== undefined && latest !== earlierBoundPass) {
     return {
@@ -275,7 +284,9 @@ export interface RecordedSweepDeps extends NoReviewNeededDeps {
   readPr(pr: number): Promise<SweepPr | undefined>
   /** A PR's whole diff listing. `undefined` on any failure. */
   readPrPatchFiles(pr: number): Promise<PatchFile[] | undefined>
-  /** `compare(base...head)`'s file listing. `undefined` on any failure. */
+  /** `compare(base...head)`'s file listing — `head` a commit SHA, `base` a commit SHA or a
+   *  branch name. Pinned to the commit, unlike a PR's own listing, which follows whatever
+   *  the PR's head is by the time it is read. `undefined` on any failure. */
   readCompareFiles(base: string, head: string): Promise<PatchFile[] | undefined>
   /** The merge queue's entries for `branch`. `undefined` when it cannot be read; `null` for no queue. */
   listQueueEntries(branch: string): Promise<QueueEntry[] | null | undefined>
@@ -358,6 +369,18 @@ async function postDecision(
   return { target, sha, act: d.verdict === 'PASS' ? 'posted-pass' : 'posted-fail', detail: d.title }
 }
 
+/** Whether the PR's head is still the commit this pass judged. A PR's files,
+ *  commits and diff are read from whatever its head is at that moment, so a
+ *  head that moved mid-pass would have a verdict judged on one commit posted
+ *  on another — and a head that moves back brings that record with it. Asked
+ *  immediately before every write. */
+async function headUnmoved(pr: SweepPr, deps: RecordedSweepDeps): Promise<boolean> {
+  const again = await deps.readPr(pr.number)
+  return again !== undefined && again.headRefOid === pr.headRefOid
+}
+
+const MOVED = (n: number): string => `PR #${n}'s head moved while it was being judged — retrying next pass`
+
 const outcomeOf = (target: string, sha: string, d: Exclude<RecordDecision, { act: 'post' }>): SweepOutcome =>
   d.act === 'present' ? { target, sha, act: 'present', detail: d.detail } : { target, sha, act: 'wait', detail: d.reason }
 
@@ -374,9 +397,12 @@ export async function recordHeadVerdicts(deps: RecordedSweepDeps, branch: string
       outcomes.push({ target, sha: pr.headRefOid, act: 'wait', detail: state })
       continue
     }
-    outcomes.push(state.decision.act === 'post'
-      ? await postDecision(target, pr.headRefOid, state.decision, deps)
-      : outcomeOf(target, pr.headRefOid, state.decision))
+    if (state.decision.act !== 'post') { outcomes.push(outcomeOf(target, pr.headRefOid, state.decision)); continue }
+    if (!(await headUnmoved(pr, deps))) {
+      outcomes.push({ target, sha: pr.headRefOid, act: 'wait', detail: MOVED(pr.number) })
+      continue
+    }
+    outcomes.push(await postDecision(target, pr.headRefOid, state.decision, deps))
   }
   return { halted: false, undecidable: [], outcomes }
 }
@@ -399,6 +425,7 @@ export async function recordQueueVerdicts(deps: RecordedSweepDeps, branch: strin
     // the moment a skipped PR was armed is not one pass behind.
     let verdict = state.verdict
     if (state.decision.act === 'post') {
+      if (!(await headUnmoved(pr, deps))) { wait(MOVED(e.pr)); continue }
       const posted = await postDecision(`PR #${pr.number}`, pr.headRefOid, state.decision, deps)
       outcomes.push(posted)
       if (posted.act === 'posted-pass') {
@@ -411,6 +438,9 @@ export async function recordQueueVerdicts(deps: RecordedSweepDeps, branch: strin
       wait(state.decision.act === 'wait' ? state.decision.reason : `PR #${e.pr}'s head has no bound ${REVIEW_RECORDED_JOB} PASS`)
       continue
     }
+    // Both sides of the comparison are read through the same pinned listing:
+    // the PR's own files follow its head, a commit's do not.
+    const reviewedFiles = await deps.readCompareFiles(pr.baseRefName, pr.headRefOid)
     const groupFiles = await deps.readCompareFiles(e.baseCommit, e.headCommit)
     let groupRecorded: HeadCheckRun[]
     try {
@@ -421,18 +451,14 @@ export async function recordQueueVerdicts(deps: RecordedSweepDeps, branch: strin
     }
     const decision = decideGroupRecord({
       pr: e.pr, prHead: pr.headRefOid, groupHead: e.headCommit, headVerdict: verdict,
-      reviewedSignature: diffSignature(state.patchFiles),
+      reviewedSignature: reviewedFiles === undefined ? undefined : diffSignature(reviewedFiles),
       groupSignature: groupFiles === undefined ? undefined : diffSignature(groupFiles),
       recorded: groupRecorded,
     })
     if (decision.act !== 'post') { outcomes.push(outcomeOf(target, e.headCommit, decision)); continue }
     // The head must not have moved under the comparison: a verdict is posted
     // for the head that was judged, and a moved head is a different PR state.
-    const again = await deps.readPr(e.pr)
-    if (again === undefined || again.headRefOid !== pr.headRefOid) {
-      wait(`PR #${e.pr}'s head moved while its group was being judged — retrying next pass`)
-      continue
-    }
+    if (!(await headUnmoved(pr, deps))) { wait(MOVED(e.pr)); continue }
     outcomes.push(await postDecision(target, e.headCommit, decision, deps))
   }
   return { halted: false, undecidable: [], outcomes }
