@@ -309,7 +309,7 @@ This entire section describes the OLD nsec-transfer model:
 **Current provisioning flow (actual):**
 
 ```
-1. New device generates Ed25519 signing + X25519 encryption keypairs locally
+1. New device generates Ed25519 signing + X25519 encryption keypairs locally *(Superseded: X-Wing `kemPk` in v2; see `2026-11-25-v2-device-linking-and-recovery.md` §4.1. #3393)*
 2. New device creates provisioning room with its X25519 ephemeral pubkey
 3. Primary device scans QR / enters short code
 4. SAS verification via HKDF-derived code (correct in doc, but uses wrong curve)
@@ -391,7 +391,7 @@ Complete rewrite:
 ### Phase 4: Provisioning Rewrite (Section 6)
 
 Complete rewrite of the protocol flow:
-- New device generates its own Ed25519/X25519 keys (no key transfer)
+- New device generates its own Ed25519/X25519 keys (no key transfer) *(Superseded: X-Wing `kemPk` in v2, and the linking protocol is fixed by `2026-10-10-device-link-protocol-decision.md`. #3393)*
 - SAS verification using X25519 ECDH (not secp256k1)
 - Sigchain authorization replaces nsec transfer
 - PUK wrapping for new device via `LABEL_PUK_WRAP_TO_DEVICE`

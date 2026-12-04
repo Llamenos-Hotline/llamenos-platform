@@ -103,7 +103,7 @@ If either returns results, the MLS feature may need those deps retained (gated b
 ### provisioning.rs Rewrite
 
 `provisioning.rs` currently uses secp256k1 ECDH. Rewrite to use HPKE:
-- Provisioner seals the provisioning payload to the new device's X25519 public key
+- Provisioner seals the provisioning payload to the new device's X25519 public key *(Superseded for the key shape: under the v2 wire format (D16) a device encryption key is an X-Wing `kemPk` and the PUK is wrapped to it; see `2026-11-25-v2-device-linking-and-recovery.md` §2 and §4.1. #3393)*
 - SAS (Short Authentication String) derivation uses HKDF with the HPKE `enc` value as input instead of secp256k1 shared secret
 
 This is a functional change, not just a delete — the provisioning protocol changes.
