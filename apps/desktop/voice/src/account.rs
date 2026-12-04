@@ -381,6 +381,38 @@ mod tests {
         core.shutdown();
     }
 
+    /// The shell's lock / wipe / clock-out teardown (apps/desktop/src/voice.rs)
+    /// posts exactly this command. What it promises — no registration left to
+    /// answer on, and the SIP password and TURN credential gone from the
+    /// core's memory — is asserted here against the real core.
+    #[test]
+    fn unregister_all_leaves_no_account_and_no_credential_in_the_core() {
+        let _serial = crate::tests::serial();
+        let dir = tempfile::tempdir().unwrap();
+        let core = VoiceCore::start(VoiceConfig::with_vendored_resources(
+            dir.path().into(),
+            Arc::new(|_| {}),
+        ))
+        .unwrap();
+        core.account_snapshot_for_test(params("secret", Some("turn"), None, 600))
+            .unwrap();
+        let registered = core.credential_footprint_for_test();
+        assert_eq!(registered.accounts, 1);
+        assert!(
+            registered.auth_infos >= 2,
+            "the SIP password and the TURN credential are both held: {registered:?}"
+        );
+        core.post(VoiceCommand::UnregisterAll);
+        assert_eq!(
+            core.credential_footprint_for_test(),
+            crate::core::CredentialFootprint {
+                accounts: 0,
+                auth_infos: 0
+            }
+        );
+        core.shutdown();
+    }
+
     #[test]
     fn no_file_ever_holds_the_credential_while_registered() {
         let _serial = crate::tests::serial();

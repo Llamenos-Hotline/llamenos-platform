@@ -323,6 +323,29 @@ impl VoiceCore {
             .expect("pump answered");
     }
 
+    /// How many accounts and auth-info records (the SIP password and the TURN
+    /// credential live in the latter) the core holds right now.
+    #[cfg(test)]
+    pub(crate) fn credential_footprint_for_test(&self) -> CredentialFootprint {
+        let (tx, rx) = channel();
+        self.post(VoiceCommand::RunOnPump(Box::new(move |core| unsafe {
+            let count = |mut it: *const ffi::bctbx_list_t| {
+                let mut n = 0;
+                while !it.is_null() {
+                    n += 1;
+                    it = (*it).next;
+                }
+                n
+            };
+            let _ = tx.send(CredentialFootprint {
+                accounts: count(ffi::linphone_core_get_account_list(core)),
+                auth_infos: count(ffi::linphone_core_get_auth_info_list(core)),
+            });
+        })));
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("pump answered")
+    }
+
     /// Apply `params` on the pump and read back what liblinphone was actually
     /// configured with (no network involved: account params are inspectable
     /// before any REGISTER completes).
@@ -375,6 +398,13 @@ impl Drop for VoiceCore {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CredentialFootprint {
+    pub accounts: usize,
+    pub auth_infos: usize,
 }
 
 #[cfg(test)]

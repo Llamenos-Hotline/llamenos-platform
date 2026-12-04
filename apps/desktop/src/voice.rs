@@ -354,6 +354,75 @@ fn shell(state: &VoiceState) -> std::sync::MutexGuard<'_, VoiceShell> {
     state.0.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+impl VoiceState {
+    /// The one teardown of the registration: invalidate every fetch or refresh
+    /// already in flight, stop the TURN refresh, and tell a running core to
+    /// unregister and clear its in-memory auth info (the SIP password and TURN
+    /// credential). There is no Rust-side credential to clear: the shell never
+    /// stores one (every transient copy is `Zeroizing` and was cleared when it
+    /// dropped). Returns whether a running core was told to unregister.
+    pub(crate) fn release(&self) -> bool {
+        let mut s = shell(self);
+        s.generation += 1;
+        s.policy.reset();
+        if let Some(r) = s.refresh.take() {
+            r.abort();
+        }
+        #[cfg(feature = "voice")]
+        {
+            s.core
+                .as_ref()
+                .and_then(llamenos_voice::VoiceCore::handle)
+                .map(|h| h.post(llamenos_voice::VoiceCommand::UnregisterAll))
+                .is_some()
+        }
+        #[cfg(not(feature = "voice"))]
+        {
+            false
+        }
+    }
+}
+
+/// Tell the webview a running core was unregistered ([`VoiceState::release`]
+/// returned true).
+pub(crate) fn announce_unregistered(app: &AppHandle) {
+    emit_registration(app, RegistrationState::Unregistered, None);
+}
+
+/// Clock-out of the last hub: [`VoiceState::release`], then tell the webview.
+/// Lock and wipe go through `crypto::end_session` instead, so the crypto state
+/// and the registration can never be torn down apart.
+pub fn unregister_and_zeroize(app: &AppHandle) {
+    if app.state::<VoiceState>().release() {
+        announce_unregistered(app);
+    }
+}
+
+#[cfg(test)]
+impl VoiceState {
+    /// A device mid-session: the lifecycle past a successful fetch and
+    /// registration, a TURN refresh scheduled. What a teardown must undo.
+    pub(crate) fn arm_for_test(&self) {
+        let mut s = shell(self);
+        s.policy.on_fetch_result(Ok(()));
+        s.policy.on_registered();
+        s.refresh = Some(tauri::async_runtime::spawn(async {
+            tokio::time::sleep(TURN_REFRESH_AFTER).await;
+        }));
+    }
+
+    /// `(generation, lifecycle state, refresh scheduled)`.
+    pub(crate) fn snapshot_for_test(&self) -> (u64, LifecycleState, bool) {
+        let s = shell(self);
+        (s.generation, s.policy.state(), s.refresh.is_some())
+    }
+
+    #[cfg(feature = "voice")]
+    pub(crate) fn install_core_for_test(&self, core: llamenos_voice::VoiceCore) {
+        shell(self).core = Some(core);
+    }
+}
+
 fn emit_registration(app: &AppHandle, state: RegistrationState, reason: Option<String>) {
     let _ = app.emit(
         EVENT_REGISTRATION,
@@ -398,17 +467,6 @@ fn request_sync(app: &AppHandle) {
         RegistrationState::Unavailable,
         Some(NOT_IN_THIS_BUILD.into()),
     );
-}
-
-#[cfg(not(feature = "voice"))]
-pub fn unregister_and_zeroize(app: &AppHandle) {
-    let state = app.state::<VoiceState>();
-    let mut s = shell(&state);
-    s.generation += 1;
-    s.policy.reset();
-    if let Some(r) = s.refresh.take() {
-        r.abort();
-    }
 }
 
 #[cfg(not(feature = "voice"))]
@@ -635,30 +693,6 @@ mod with_core {
         });
     }
 
-    /// Lock / clock-out of the last hub: stop the refresh, unregister, and
-    /// clear the core's in-memory auth info. There is no Rust-side credential
-    /// to clear: the shell never stores one (every transient copy is
-    /// `Zeroizing` and was cleared when it dropped).
-    pub fn unregister_and_zeroize(app: &AppHandle) {
-        let state = app.state::<VoiceState>();
-        let mut s = shell(&state);
-        s.generation += 1;
-        s.policy.reset();
-        if let Some(r) = s.refresh.take() {
-            r.abort();
-        }
-        let had_core = s
-            .core
-            .as_ref()
-            .and_then(VoiceCore::handle)
-            .map(|h| h.post(VoiceCommand::UnregisterAll))
-            .is_some();
-        drop(s);
-        if had_core {
-            emit_registration(app, RegistrationState::Unregistered, None);
-        }
-    }
-
     /// Quit: best-effort. Nothing on disk depends on this completing — the core
     /// has no config path, so a skipped or timed-out quit leaves no credential
     /// file; this governs only the network `REGISTER Expires: 0`. The core is
@@ -693,8 +727,17 @@ mod with_core {
             .ok_or_else(|| "in-app audio is not running".into())
     }
 
+    /// Answering is the one operation that acts AS the volunteer, so it needs
+    /// the device's secrets to be present: a locked or wiped device refuses,
+    /// even for a call that was already ringing when the teardown unregistered
+    /// the account. Decline and hangup stay available when locked — ending a
+    /// call exposes nothing and an auto-lock must not strand one in progress.
     #[tauri::command]
     pub async fn voice_answer(app: AppHandle, call_id: String) -> Result<(), String> {
+        match app.try_state::<crate::crypto::CryptoState>() {
+            Some(crypto) => crate::crypto::require_unlocked(&crypto)?,
+            None => return Err("device is locked".into()),
+        }
         // Command accepted; the outcome arrives as a voice:call event.
         handle(&app)?.post(VoiceCommand::Answer(call_id));
         Ok(())
