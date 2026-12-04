@@ -56,7 +56,7 @@ The crypto primitives were never the problem — the issue confirmed iOS and des
 
 ### 4.1 QR payload format
 
-**Decision: `llamenos-link://provision?r=<roomId>&t=<token>[&s=<origin>]` — PROTOCOL.md §6.4, ratified unchanged.**
+**Decision: `llamenos-link://provision?r=<roomId>&t=<token>[&s=<origin>]` — PROTOCOL.md §6.4, ratified unchanged.** *(That ratification is of the QR as it stood on 2026-10-10. The target profile adds the required `d` parameter (amended by #3366): PROTOCOL.md §6.4 and §6.12; the v2 linking spec §4.1.)*
 
 - One canonical form on all three platforms. Parsing rules per §6.4: scheme case-insensitive; unknown query parameters ignored; **any other content — raw JSON, `llamenos:provision:…`, a relay host in the authority position, a wrong scheme — MUST be rejected with a parse error, never interpreted.** This is what makes the three retired formats fail loudly instead of silently misparsing.
 - **Versioning.** The QR itself carries no version field, deliberately: `r` and `t` are opaque server-issued values, and the thing that can actually drift — the *payload* format — is version-detected by AEAD binding (§4.4): a payload sealed under any other provisioning AAD fails the GCM tag check. A QR version parameter would add a second, weaker version signal that can only disagree with the cryptographic one. If a future QR change is ever needed (new required parameter), it is detectable the same way: a parser that rejects unknown *shapes* (not just unknown keys) turns a silent misparse into an explicit error. This is the "detectable rather than silently incompatible" property, placed at the layer where incompatibility actually bites.
@@ -149,7 +149,7 @@ This makes #1026 and #1630 **unrepresentable**: the seal-side API takes (PUK env
 
 ## 7. Where PROTOCOL.md is silent, and the wording proposed
 
-This decision ratifies §6.1–§6.6, §6.8–§6.11 as written. The following are gaps or changes this decision creates; wording below is proposed for the follow-up spec PR (which also owns the §6.14 conformance-matrix update), **not** invented protocol:
+This decision ratifies §6.1–§6.6, §6.8–§6.11 as written on 2026-10-10 (the target profile later changes §6.4, §6.8 and §6.10, as amended by #3366). The following are gaps or changes this decision creates; wording below is proposed for the follow-up spec PR (which also owns the §6.14 conformance-matrix update), **not** invented protocol:
 
 1. **§6.7 ladder collapse.** §6.7.1 and §6.7.2 move to "retired — never ship" alongside the retired implementations table at the top of §6, and §6.12's sketch is promoted to a full subsection (proposed: **§6.7.3 Target Payload — identity-layer profile**, *the only conformant payload*) containing: the bundle layout (version byte; PUK envelope count + envelopes; sigchain link; device-registration record), the seal/open rules (tag → version → schema ordering, per §6.7.2's leak rule), the new AAD label's registration record, and a §6.13.3 test vector. The §6.12 paragraph "Implementations MUST therefore exchange the §6.7.1 payload…" is deleted.
 2. **Claim-body schema.** *(Superseded by #3349: the new device's keys are the room's `deviceKeys`, bound by the QR's `d`; `createRoomBodySchema` gains `deviceKeys`, and the claim stays the primary's.)* §6.3 step 7's claim body gains `deviceSigningPubkey` and `deviceEncryptionPubkey` (hex64 each) alongside `primaryEncryptionPubkey`; a Zod schema in `packages/protocol/schemas/provisioning.ts` (the file currently has no claim schema at all) plus codegen.
