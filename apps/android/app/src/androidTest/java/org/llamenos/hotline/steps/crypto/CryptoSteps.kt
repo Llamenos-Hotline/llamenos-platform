@@ -1,7 +1,5 @@
 package org.llamenos.hotline.steps.crypto
 
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.platform.app.InstrumentationRegistry
 import io.cucumber.datatable.DataTable
 import io.cucumber.java.en.Given
@@ -91,13 +89,9 @@ class CryptoSteps : BaseSteps() {
 
     @Then("the npub should start with {string}")
     fun theNpubShouldStartWith(prefix: String) {
-        if (generatedEncryptionPubkey != null) {
-            // V3: validate encryption pubkey is valid hex
-            assertTrue("Encryption pubkey should be hex", generatedEncryptionPubkey!!.matches(Regex("^[0-9a-f]+$")))
-        } else {
-            // Dashboard context: just verify the npub display node exists
-            onNodeWithTag("dashboard-npub").assertIsDisplayed()
-        }
+        // V3 has no npub: this step checks the key this scenario generated is valid hex.
+        val key = checkNotNull(generatedEncryptionPubkey) { "No device key was generated in this scenario" }
+        assertTrue("Encryption pubkey should be hex", key.matches(Regex("^[0-9a-f]+$")))
     }
 
     @Then("the signing key should be {int} characters long")

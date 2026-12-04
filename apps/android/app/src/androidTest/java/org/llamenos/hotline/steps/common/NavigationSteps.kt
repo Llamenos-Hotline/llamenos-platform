@@ -55,13 +55,13 @@ class NavigationSteps : BaseSteps() {
     @Given("I am authenticated and on the dashboard")
     fun iAmAuthenticatedAndOnTheDashboard() {
         navigateToMainScreen()
-        promoteCurrentIdentityToAdmin()
+        promoteCurrentIdentityToAdminAndReloadDashboard()
     }
 
     @Given("I am authenticated and on the main screen")
     fun iAmAuthenticatedAndOnTheMainScreen() {
         navigateToMainScreen()
-        promoteCurrentIdentityToAdmin()
+        promoteCurrentIdentityToAdminAndReloadDashboard()
     }
 
     @Given("I am authenticated")
@@ -133,7 +133,7 @@ class NavigationSteps : BaseSteps() {
     @Given("I am logged in as an admin")
     fun iAmLoggedInAsAnAdmin() {
         navigateToMainScreen()
-        promoteCurrentIdentityToAdmin()
+        promoteCurrentIdentityToAdminAndReloadDashboard()
     }
 
     @Given("I am logged in as a volunteer")

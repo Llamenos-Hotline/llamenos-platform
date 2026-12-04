@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.NoActiveHubException
+import org.llamenos.protocol.AdminErasureBody
 import org.llamenos.protocol.SharedEntry
 import org.llamenos.hotline.model.AuditLogResponse
 import org.llamenos.hotline.model.BanEntry
@@ -1510,7 +1511,7 @@ class AdminViewModel @Inject constructor(
                 apiService.requestNoContent(
                     "POST",
                     apiService.hp("/api/erasure/$userId"),
-                    mapOf("justification" to justification),
+                    AdminErasureBody(justification = justification),
                 )
                 _uiState.update {
                     it.copy(

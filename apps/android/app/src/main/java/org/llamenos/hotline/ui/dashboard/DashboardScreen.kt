@@ -52,6 +52,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -116,6 +118,7 @@ fun DashboardScreen(
     val uiState by viewModel.uiState.collectAsState()
     val notesUiState by notesViewModel.uiState.collectAsState()
     val requestMicrophone = rememberMicrophoneRequest()
+    val loadingDescription = stringResource(R.string.loading)
     var showLogoutDialog by remember { mutableStateOf(false) }
 
     if (showLogoutDialog) {
@@ -205,7 +208,9 @@ fun DashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .testTag("dashboard-pull-refresh"),
+                .testTag("dashboard-pull-refresh")
+                // The indicator is drawn, not announced: say that a load is under way.
+                .semantics { if (uiState.isRefreshing) stateDescription = loadingDescription },
         ) {
             Column(
                 modifier = Modifier

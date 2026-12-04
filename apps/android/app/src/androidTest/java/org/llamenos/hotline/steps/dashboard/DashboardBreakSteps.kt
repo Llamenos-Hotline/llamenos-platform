@@ -17,28 +17,33 @@ class DashboardBreakSteps : BaseSteps() {
 
     @Given("the volunteer is on shift")
     fun theVolunteerIsOnShift() {
-        // Clock in via the dashboard clock button to get on shift
+        // Clock in via the dashboard clock button, and go on once the server has taken it:
+        // the break button is only there for a volunteer who is on shift.
         clickTag("dashboard-clock-button")
+        waitForNode("dashboard-break-button", timeoutMillis = 15_000)
     }
 
     @Given("the volunteer is on break")
     fun theVolunteerIsOnBreak() {
-        // Clock in first, then toggle break
+        // Clock in first, then toggle break; the banner is the app saying the server took it.
         theVolunteerIsOnShift()
         clickTag("dashboard-break-button")
+        try {
+            waitForNode("break-banner", timeoutMillis = 15_000)
+        } catch (e: AssertionError) {
+            // When the server refuses the break, the card says what the app told the volunteer.
+            val said = if (tagExists("dashboard-error-text")) displayedText("dashboard-error-text") else "nothing"
+            throw AssertionError("The break was not taken; the dashboard said: $said", e)
+        }
     }
 
     @Then("I should see the break toggle button")
     fun iShouldSeeTheBreakToggleButton() {
-        // Break button only appears when on shift — use soft assertion
-        assertAnyTagDisplayed(
-            "dashboard-break-button", "dashboard-clock-button", "dashboard-title",
-        )
+        assertTagDisplayed("dashboard-break-button")
     }
 
     @Then("I should see the on-break banner")
     fun iShouldSeeTheOnBreakBanner() {
-        // Break banner only appears when on break — use soft assertion
-        assertAnyTagDisplayed("break-banner", "dashboard-clock-button", "dashboard-title")
+        assertTagDisplayed("break-banner")
     }
 }

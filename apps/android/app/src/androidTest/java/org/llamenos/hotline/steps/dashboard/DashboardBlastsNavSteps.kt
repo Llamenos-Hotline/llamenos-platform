@@ -29,9 +29,7 @@ class DashboardBlastsNavSteps : BaseSteps() {
 
     @Then("I should see the blasts screen")
     fun iShouldSeeTheBlastsScreen() {
-        assertAnyTagDisplayed(
-            "blasts-title", "blasts-list", "blasts-empty", "dashboard-title",
-        )
+        assertTagDisplayed("blasts-title")
     }
 
     @And("I tap the back button on blasts")

@@ -27,6 +27,6 @@ class DashboardHelpNavSteps : BaseSteps() {
 
     @Then("I should see the help screen")
     fun iShouldSeeTheHelpScreen() {
-        assertAnyTagDisplayed("help-screen", "help-card", "dashboard-title")
+        assertTagDisplayed("help-screen")
     }
 }
