@@ -92,6 +92,13 @@ final class EventsViewModel {
         decryptedDetails[eventId]?.title
     }
 
+    /// The event's location, read from the sealed details. The server never receives it
+    /// in the clear (#1683): `locationApproximate` is a cleartext column, and a location
+    /// is implicating data.
+    func decryptedLocation(for eventId: String) -> String? {
+        decryptedDetails[eventId]?.location
+    }
+
     // MARK: - Init
 
     init(apiService: APIService, cryptoService: CryptoService) {
@@ -384,8 +391,11 @@ final class EventsViewModel {
             endDate: endDate.map { isoFormatter.string(from: $0) },
             entityTypeID: entityTypeId,
             eventTypeHash: entityType.id,
-            locationApproximate: location,
-            locationPrecision: location != nil ? .neighborhood : .none,
+            // The location travels only inside `encryptedDetails`. The server stores
+            // `locationApproximate` as a plaintext column, so nothing is sent there and the
+            // precision says so (an omitted precision defaults to `neighborhood`) (#1683).
+            locationApproximate: nil,
+            locationPrecision: .none,
             parentEventID: nil,
             startDate: isoFormatter.string(from: startDate)
         )

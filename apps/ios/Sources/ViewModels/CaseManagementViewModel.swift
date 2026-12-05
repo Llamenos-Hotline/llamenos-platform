@@ -709,7 +709,7 @@ final class CaseManagementViewModel {
 
     /// Assign the current user to a record.
     func assignToMe(recordId: String) async {
-        guard let pubkey = cryptoService.pubkey else { return }
+        guard let pubkey = cryptoService.accountPubkey else { return }
         isActionInProgress = true
         defer { isActionInProgress = false }
 
@@ -736,7 +736,7 @@ final class CaseManagementViewModel {
 
     /// Unassign the current user from a record.
     func unassignFromMe(recordId: String) async {
-        guard let pubkey = cryptoService.pubkey else { return }
+        guard let pubkey = cryptoService.accountPubkey else { return }
         isActionInProgress = true
         defer { isActionInProgress = false }
 
@@ -871,5 +871,5 @@ struct DecryptedSummary {
 // MARK: - Request Bodies
 
 struct UnassignRecordRequest: Codable, Sendable {
-    let pubkey: String
+    let pubkey: AccountPubkey
 }

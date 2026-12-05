@@ -114,7 +114,7 @@ struct EventDetailView: View {
                 }
 
                 // Location
-                if let location = event.locationApproximate, !location.isEmpty {
+                if let location = viewModel.decryptedLocation(for: event.id), !location.isEmpty {
                     HStack(spacing: 6) {
                         Image(systemName: "mappin.and.ellipse")
                             .font(.system(size: 14))
