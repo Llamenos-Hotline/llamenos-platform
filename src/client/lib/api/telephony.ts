@@ -1,6 +1,6 @@
 import { request, hp } from './client'
 import type { TelephonyProviderConfig } from '@shared/types'
-import type { OkResponse, TelephonyProvider, TelephonyStatusResponse, WebrtcTokenResponse } from '@protocol/schemas'
+import type { OkResponse, TelephonyProvider, TelephonyStatusResponse } from '@protocol/schemas'
 
 export type { TelephonyProviderConfig, TelephonyProviderType } from '@shared/types'
 
@@ -38,12 +38,9 @@ export async function testTelephonyProvider(config: TelephonyProvider) {
   })
 }
 
-// --- WebRTC Token ---
+// --- In-app audio (SIP edge) ---
 
-export async function getWebRtcToken() {
-  return request<WebrtcTokenResponse>('/telephony/webrtc-token')
-}
-
-export async function getWebRtcStatus() {
-  return request<TelephonyStatusResponse>('/telephony/webrtc-status')
+/** Whether in-app audio is on offer for the caller: `GET /api/telephony/sip-status`. */
+export async function getSipStatus() {
+  return request<TelephonyStatusResponse>('/telephony/sip-status')
 }

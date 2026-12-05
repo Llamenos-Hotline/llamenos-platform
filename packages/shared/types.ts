@@ -55,12 +55,6 @@ export interface TelephonyProviderConfig {
   freeswitchBridgeUrl?: string  // URL the FreeSWITCH bridge posts webhooks to
   freeswitchBridgeSecret?: string // Shared secret for HMAC webhook validation
 
-  // WebRTC (Twilio/SignalWire require extra API keys; Vonage/Plivo use existing creds)
-  webrtcEnabled?: boolean
-  apiKeySid?: string        // Twilio/SignalWire API Key SID for Access Token generation
-  apiKeySecret?: string     // Twilio/SignalWire API Key Secret
-  twimlAppSid?: string      // Twilio/SignalWire TwiML App SID for browser calls
-
   // SIP VoIP (mobile native clients — Linphone SDK, Epic 91)
   sipDomain?: string            // SIP REGISTER domain
   sipUsername?: string          // SIP REGISTER username

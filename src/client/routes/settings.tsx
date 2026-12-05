@@ -6,7 +6,7 @@ import {
   updateMyTranscriptionPreference,
   updateMyProfile,
   getTranscriptionSettings,
-  getWebRtcStatus,
+  getSipStatus,
   getMyErasureRequest,
   createMyErasureRequest,
   cancelMyErasureRequest,
@@ -104,7 +104,7 @@ function SettingsPage() {
 
   useEffect(() => {
     const promises: Promise<void>[] = [
-      getWebRtcStatus().then(r => {
+      getSipStatus().then(r => {
         setWebrtcAvailable(r.available && supportsInAppAudio(r.provider))
         setInAppAudioUnsupported(r.provider !== null && !supportsInAppAudio(r.provider))
       }).catch(() => toast(t('common.error'), 'error')),
@@ -422,7 +422,7 @@ function SettingsPage() {
           <p className="text-sm text-muted-foreground" data-testid="webrtc-unavailable-notice">
             {inAppAudioUnsupported
               ? t('telephonyProvider.inAppAudioUnsupported')
-              : t('settings.webrtcNotConfigured')}
+              : t('settings.inAppAudioNotAvailable')}
           </p>
         )}
         <div className="space-y-2">

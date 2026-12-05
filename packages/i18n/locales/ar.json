@@ -3739,6 +3739,10 @@
     "autoLockDesc": "Automatically lock the app after inactivity",
     "autoLockNever": "Never",
     "biometric": "Biometric Unlock",
+    "biometricDesc": "افتح القفل ببصمتك أو وجهك بدلاً من كتابة رقم PIN. يظل رقم PIN يعمل ولا يتم تعطيله أبدًا.",
+    "biometricEnrolled": "فتح القفل البيومتري مفعّل على هذا الجهاز.",
+    "biometricInvalidated": "تغيّرت بيانات القياسات الحيوية على جهازك، لذا تم إيقاف فتح القفل البيومتري. أعد تفعيله أدناه أو تابع استخدام رقم PIN.",
+    "biometricPinPrompt": "أدخل رقم PIN لتفعيل فتح القفل البيومتري",
     "browserNotifications": "إشعارات المتصفح",
     "browserNotificationsDescription": "عرض إشعار النظام للمكالمات الواردة",
     "build": "Build",
@@ -3791,6 +3795,7 @@
     "hubUrl": "Hub URL",
     "identity": "Identity",
     "identityHeader": "Identity",
+    "inAppAudioNotAvailable": "In-app calling is not available for this deployment. Calls ring your phone.",
     "keyBackup": "Key Backup",
     "keyBackupDesc": "Back up your identity key",
     "keyBackupWarning": "Store your backup securely. Anyone with your key can access your account.",
@@ -3855,12 +3860,7 @@
     "transcriptionManaged": "Managed by admin",
     "transcriptionSettings": "النسخ",
     "version": "Version",
-    "voicemail": "Voicemail",
-    "webrtcNotConfigured": "الاتصال عبر المتصفح غير متاح. يحتاج المسؤول إلى تفعيل WebRTC في إعدادات مزود الاتصالات.",
-    "biometricDesc": "افتح القفل ببصمتك أو وجهك بدلاً من كتابة رقم PIN. يظل رقم PIN يعمل ولا يتم تعطيله أبدًا.",
-    "biometricEnrolled": "فتح القفل البيومتري مفعّل على هذا الجهاز.",
-    "biometricInvalidated": "تغيّرت بيانات القياسات الحيوية على جهازك، لذا تم إيقاف فتح القفل البيومتري. أعد تفعيله أدناه أو تابع استخدام رقم PIN.",
-    "biometricPinPrompt": "أدخل رقم PIN لتفعيل فتح القفل البيومتري"
+    "voicemail": "Voicemail"
   },
   "serverAddress": {
     "checking": "Checking...",
@@ -4462,9 +4462,6 @@
   "telephonyProvider": {
     "accountSid": "Account SID",
     "apiKey": "API Key",
-    "apiKeySecret": "API Key Secret",
-    "apiKeySid": "API Key SID",
-    "apiKeySidHelp": "أنشئ مفتاح API في وحدة تحكم Twilio/SignalWire",
     "apiSecret": "API Secret",
     "applicationId": "Application ID",
     "authId": "Auth ID",
@@ -4478,7 +4475,6 @@
     "currentProvider": "Current provider",
     "description": "Configure the telephony provider used for handling calls",
     "disconnected": "Not connected",
-    "enableWebrtc": "تفعيل WebRTC",
     "envFallback": "Using environment variable defaults (Twilio)",
     "error": "Connection error",
     "inAppAudioSupported": "يمكن للمتطوعين الرد على المكالمات داخل التطبيق (صوت داخل التطبيق).",
@@ -4505,11 +4501,7 @@
     "testFailed": "Connection failed",
     "testSuccess": "Connection successful",
     "testing": "Testing...",
-    "title": "Telephony Provider",
-    "twimlAppSid": "TwiML App SID",
-    "twimlAppSidHelp": "أنشئ تطبيق TwiML مع توجيه عنوان URL الصوتي إلى webhook الخاص بك",
-    "webrtcConfig": "تكوين WebRTC",
-    "webrtcConfigHelp": "تفعيل الاتصال عبر المتصفح للمتطوعين. يتطلب بيانات اعتماد إضافية."
+    "title": "Telephony Provider"
   },
   "testConnection": "Test Connection",
   "timeline": {

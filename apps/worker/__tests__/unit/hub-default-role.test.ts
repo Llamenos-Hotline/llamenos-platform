@@ -24,7 +24,7 @@ function template(id: string, defaultMemberRole?: string): CaseManagementTemplat
     extends: [],
     labels: {},
     defaultChannels: [],
-    providerDefaults: { a2pRequired: false, webrtcEnabled: false, sipTrunkEnabled: false },
+    providerDefaults: { a2pRequired: false, sipTrunkEnabled: false },
     allowSubAccounts: false,
     channelGuidance: [],
     ...(defaultMemberRole ? { defaultMemberRole } : {}),

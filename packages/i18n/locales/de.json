@@ -3739,6 +3739,10 @@
     "autoLockDesc": "Automatically lock the app after inactivity",
     "autoLockNever": "Never",
     "biometric": "Biometric Unlock",
+    "biometricDesc": "Entsperren Sie mit Fingerabdruck oder Gesicht, statt Ihre PIN einzugeben. Ihre PIN funktioniert weiterhin und wird nie deaktiviert.",
+    "biometricEnrolled": "Die biometrische Entsperrung ist für dieses Gerät aktiviert.",
+    "biometricInvalidated": "Die Biometrie Ihres Geräts hat sich geändert, daher wurde die biometrische Entsperrung deaktiviert. Aktivieren Sie sie unten erneut, oder verwenden Sie weiterhin Ihre PIN.",
+    "biometricPinPrompt": "Geben Sie Ihre PIN ein, um die biometrische Entsperrung zu aktivieren",
     "browserNotifications": "Browser-Benachrichtigungen",
     "browserNotificationsDescription": "Systembenachrichtigung bei eingehenden Anrufen anzeigen",
     "build": "Build",
@@ -3791,6 +3795,7 @@
     "hubUrl": "Hub URL",
     "identity": "Identity",
     "identityHeader": "Identity",
+    "inAppAudioNotAvailable": "In-app calling is not available for this deployment. Calls ring your phone.",
     "keyBackup": "Key Backup",
     "keyBackupDesc": "Back up your identity key",
     "keyBackupWarning": "Store your backup securely. Anyone with your key can access your account.",
@@ -3855,12 +3860,7 @@
     "transcriptionManaged": "Managed by admin",
     "transcriptionSettings": "Transkription",
     "version": "Version",
-    "voicemail": "Voicemail",
-    "webrtcNotConfigured": "Browser-Telefonie ist nicht verfügbar. Ihr Administrator muss WebRTC in den Telefonieanbieter-Einstellungen aktivieren.",
-    "biometricDesc": "Entsperren Sie mit Fingerabdruck oder Gesicht, statt Ihre PIN einzugeben. Ihre PIN funktioniert weiterhin und wird nie deaktiviert.",
-    "biometricEnrolled": "Die biometrische Entsperrung ist für dieses Gerät aktiviert.",
-    "biometricInvalidated": "Die Biometrie Ihres Geräts hat sich geändert, daher wurde die biometrische Entsperrung deaktiviert. Aktivieren Sie sie unten erneut, oder verwenden Sie weiterhin Ihre PIN.",
-    "biometricPinPrompt": "Geben Sie Ihre PIN ein, um die biometrische Entsperrung zu aktivieren"
+    "voicemail": "Voicemail"
   },
   "serverAddress": {
     "checking": "Checking...",
@@ -4462,9 +4462,6 @@
   "telephonyProvider": {
     "accountSid": "Account SID",
     "apiKey": "API Key",
-    "apiKeySecret": "API Key Secret",
-    "apiKeySid": "API Key SID",
-    "apiKeySidHelp": "Generieren Sie einen API Key in Ihrer Twilio/SignalWire-Konsole",
     "apiSecret": "API Secret",
     "applicationId": "Application ID",
     "authId": "Auth ID",
@@ -4478,7 +4475,6 @@
     "currentProvider": "Current provider",
     "description": "Configure the telephony provider used for handling calls",
     "disconnected": "Not connected",
-    "enableWebrtc": "WebRTC aktivieren",
     "envFallback": "Using environment variable defaults (Twilio)",
     "error": "Connection error",
     "inAppAudioSupported": "Freiwillige können Anrufe in der App annehmen (In-App-Audio).",
@@ -4505,11 +4501,7 @@
     "testFailed": "Connection failed",
     "testSuccess": "Connection successful",
     "testing": "Testing...",
-    "title": "Telephony Provider",
-    "twimlAppSid": "TwiML App SID",
-    "twimlAppSidHelp": "Erstellen Sie eine TwiML App mit der Sprach-URL, die auf Ihren Webhook zeigt",
-    "webrtcConfig": "WebRTC-Konfiguration",
-    "webrtcConfigHelp": "Browser-basierte Anrufe für Freiwillige aktivieren. Erfordert zusätzliche Anmeldedaten."
+    "title": "Telephony Provider"
   },
   "testConnection": "Test Connection",
   "timeline": {

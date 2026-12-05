@@ -370,7 +370,19 @@ export const messagingConfigSchema = z.looseObject({
 })
 export type MessagingConfig = z.input<typeof messagingConfigSchema>
 
-export const telephonyProviderSchema = z.object({
+/**
+ * Provider-WebRTC settings that no longer exist (#3441). In-app audio runs over
+ * our own SIP edge (#1147), which authenticates a volunteer with a per-volunteer
+ * SIP credential the platform mints itself — it never needs a provider API key,
+ * so these were a provider secret stored at rest for nothing, and `webrtcEnabled`
+ * a switch that promised browser answering the platform did not deliver.
+ *
+ * A stored config that still carries one is stripped at boot
+ * (`ProviderSetup.stripRetiredCredentials`) and a request naming one is refused.
+ */
+export const RETIRED_PROVIDER_FIELDS = ['webrtcEnabled', 'apiKeySid', 'apiKeySecret', 'twimlAppSid'] as const
+
+export const telephonyProviderSchema = z.strictObject({
   type: telephonyProviderTypeSchema,
   // HIGH-W5: Validate Account SID / Project ID format to prevent SSRF via crafted values.
   // Twilio uses AC + 32 hex chars; SignalWire uses UUID project IDs.
@@ -379,10 +391,7 @@ export const telephonyProviderSchema = z.object({
     'Invalid Account SID / Project ID format (must be Twilio AC+32hex or UUID)',
   ).optional(),
   authToken: z.string().optional(),
-  apiKeySid: z.string().optional(),
-  apiKeySecret: z.string().optional(),
   phoneNumber: z.string().regex(/^\+\d{7,15}$/).optional(),
-  twimlAppSid: z.string().optional(),
   projectId: z.string().optional(),
   spaceUrl: z.url().optional(),
   applicationId: z.string().optional(),

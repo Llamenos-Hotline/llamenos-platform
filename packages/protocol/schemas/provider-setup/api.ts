@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { telephonyProviderTypeSchema } from '@protocol/schemas/settings'
+import { RETIRED_PROVIDER_FIELDS, telephonyProviderTypeSchema } from '@protocol/schemas/settings'
 import { providerStatusSchema } from './provider-types'
 
 export const startOAuthRequestSchema = z.object({
@@ -18,7 +18,13 @@ export type StartOAuthResponse = z.infer<typeof startOAuthResponseSchema>
 
 export const configureProviderRequestSchema = z.object({
   provider: telephonyProviderTypeSchema,
-  credentials: z.record(z.string(), z.string()).optional(),
+  credentials: z.record(z.string(), z.string())
+    // A provider-WebRTC credential is never accepted: nothing reads it (#3441).
+    .refine(
+      (creds) => !RETIRED_PROVIDER_FIELDS.some((field) => field in creds),
+      { error: `credentials may not include ${RETIRED_PROVIDER_FIELDS.join(', ')}: in-app audio runs over the SIP edge and needs no provider API key` },
+    )
+    .optional(),
   hubId: z.string().optional(),
   /** The hub's hotline number — replaces its primary number. */
   phoneNumber: z.string().optional(),
