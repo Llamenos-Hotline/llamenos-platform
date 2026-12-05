@@ -4,6 +4,7 @@ import SwiftUI
 
 struct CustomFieldsView: View {
     @Bindable var viewModel: AdminViewModel
+    @State private var pendingDeletion: PendingDeletion?
 
     var body: some View {
         ZStack {
@@ -39,6 +40,9 @@ struct CustomFieldsView: View {
         .task {
             await viewModel.loadCustomFields()
         }
+        .deletionConfirmation($pendingDeletion) { confirmed in
+            Task { await viewModel.deleteField(name: confirmed.targetId, confirmed: confirmed) }
+        }
     }
 
     // MARK: - Fields List
@@ -55,7 +59,7 @@ struct CustomFieldsView: View {
                     }
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
-                            viewModel.confirmDelete(id: field.name, type: .customField)
+                            pendingDeletion = PendingDeletion(.customField, targetId: field.name, subject: field.label)
                         } label: {
                             Label(
                                 NSLocalizedString("delete", comment: "Delete"),

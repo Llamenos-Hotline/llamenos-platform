@@ -10,7 +10,7 @@ struct ShiftOverridesView: View {
     @Environment(HubContext.self) private var hubContext
 
     @State private var showCreateSheet = false
-    @State private var overridePendingDeletion: Override?
+    @State private var pendingDeletion: PendingDeletion?
 
     var body: some View {
         List {
@@ -55,21 +55,8 @@ struct ShiftOverridesView: View {
             await viewModel.loadShifts()
             await viewModel.loadUsers()
         }
-        .alert(
-            NSLocalizedString("shifts_overrides_delete", comment: "Delete Override"),
-            isPresented: Binding(
-                get: { overridePendingDeletion != nil },
-                set: { if !$0 { overridePendingDeletion = nil } }
-            )
-        ) {
-            Button(NSLocalizedString("cancel", comment: "Cancel"), role: .cancel) {}
-            Button(NSLocalizedString("common_delete", comment: "Delete"), role: .destructive) {
-                if let override = overridePendingDeletion {
-                    Task { await viewModel.deleteOverride(id: override.id) }
-                }
-            }
-        } message: {
-            Text(NSLocalizedString("shifts_overrides_delete_confirm", comment: "Delete confirmation"))
+        .deletionConfirmation($pendingDeletion) { confirmed in
+            Task { await viewModel.deleteOverride(id: confirmed.targetId, confirmed: confirmed) }
         }
     }
 
@@ -155,7 +142,7 @@ struct ShiftOverridesView: View {
             Spacer()
 
             Button {
-                overridePendingDeletion = override
+                pendingDeletion = PendingDeletion(.shiftOverride, targetId: override.id, subject: override.date)
             } label: {
                 Image(systemName: "trash")
                     .foregroundStyle(Color.brandDestructive)

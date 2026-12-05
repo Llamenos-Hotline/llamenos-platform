@@ -179,8 +179,13 @@ final class ShiftAdminViewModel {
     }
 
     /// The server restricts deletion of a group still referenced by a shift;
-    /// that 409 surfaces in `errorMessage` verbatim.
-    func deleteRingGroup(id: String) async {
+    /// that 409 surfaces in `errorMessage` verbatim. Needs the confirmation only its dialog
+    /// mints (#2575).
+    func deleteRingGroup(id: String, confirmed: DeletionConfirmed) async {
+        guard confirmed.authorises(.ringGroup, id) else {
+            errorMessage = DeletionConfirmed.mismatchMessage
+            return
+        }
         errorMessage = nil
         successMessage = nil
         do {
@@ -346,7 +351,12 @@ final class ShiftAdminViewModel {
         }
     }
 
-    func deleteOverride(id: String) async {
+    /// Delete a shift override. Needs the confirmation only its dialog mints (#2575).
+    func deleteOverride(id: String, confirmed: DeletionConfirmed) async {
+        guard confirmed.authorises(.shiftOverride, id) else {
+            errorMessage = DeletionConfirmed.mismatchMessage
+            return
+        }
         errorMessage = nil
         successMessage = nil
         do {
