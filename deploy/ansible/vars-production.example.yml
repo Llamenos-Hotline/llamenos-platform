@@ -238,6 +238,17 @@ app_download_url: ""
 # outside that range.
 # signal_queue_retention_days: 30
 
+# ─── SSRF guard: sidecar hostnames ───────────────────────────────
+# Hostnames of this stack's OWN sidecars that the worker's outbound-fetch SSRF
+# guard may reach although they resolve to private addresses. An exemption, not
+# a list of hosts the server may fetch from: every other name must still resolve
+# to a public address. Leave unset and the worker uses the compose service names
+# (signal-cli, signal-notifier, sip-bridge, asterisk) -- never "any host".
+# Setting it REPLACES that default. Bare DNS names only (a list, or a
+# comma-separated string); an IP literal, localhost, URL, port or wildcard fails
+# the render. Needed only when the sidecars are reached under other names.
+# ssrf_sidecar_hosts: [signal-notifier, sip-bridge]
+
 # ─── Clock-in liveness ───────────────────────────────────────────
 # A clock-in with no heartbeat for this many minutes stops ringing and is
 # removed from the roster (default 5; at least 90 seconds, i.e. three client
