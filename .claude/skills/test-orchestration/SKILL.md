@@ -266,11 +266,11 @@ cd apps/android && ./gradlew compileDebugAndroidTestKotlin
 
 Android emulator may have issues on some macOS versions due to HVF permission issues.
 
-**For E2E tests, use the Linux machine (192.168.50.95)**:
+**For E2E tests, use a Linux machine** (`<linux-dev-host>`):
 
 ```bash
-# On Linux machine
-ssh 192.168.50.95
+# On the Linux machine
+ssh <linux-dev-host>
 cd ~/projects/llamenos
 git pull
 scripts/android-parallel-e2e.sh  # 3 emulator shards
@@ -366,7 +366,7 @@ Production compose requires `.env` with `PG_PASSWORD`, `STORAGE_ACCESS_KEY`, `ST
 
 ## CI vs Local Differences
 
-| Aspect | Local (Mac M4) | CI (GitHub Actions) |
+| Aspect | Local (Mac) | CI (GitHub Actions) |
 |--------|---------------|---------------------|
 | **Desktop** | Playwright with mock IPC | Same |
 | **iOS** | Real simulator | `macos-26` runner + simulator |
