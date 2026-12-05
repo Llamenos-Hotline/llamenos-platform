@@ -210,6 +210,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Epic 54 Phase 3 — per-note ephemeral keys for forward secrecy
 - Epic 54 Phase 2 — Signal-style device linking via QR provisioning
 
+## 0.22.0 (2026-12-05)
+
+### Breaking Changes
+
+- `NOTIFIER_URL` and `NOTIFIER_API_KEY` are no longer read; rename them to `SIGNAL_NOTIFIER_URL` and `SIGNAL_NOTIFIER_BEARER_TOKEN` before upgrading (#3439)
+
+### Features
+
+- in-app audio over our SIP edge — liblinphone in the Rust shell (#1770) (#3402)
+
+### Fixes
+
+- one credential name across worker, sidecar, compose and Ansible (#3367)
+- blast-campaign and custom-fields pass only on what the app does (#3328) (#3391)
+- a failed click in a BDD step fails at that step, naming the node (#3397) (#3405)
+- ship core/dashboard.feature; dashboard reloads as the registered identity, break body serializes (#3322) (#3415)
+- BDD crypto steps assert instead of swallowing; StrongBox fallback they hid now works (#3406) (#3417)
+- a shift's ring group and every Wave 5 schedule/team/blast edge is in one hub (#3442) (#3452)
+
+### Privacy
+
+- every clipboard write is sensitive, local-only and expiring (#3169) (#3175)
+- keyboard/IME learning and dictation, Android + desktop (#3168) (#3221)
+
 ## 0.21.26 (2026-12-04)
 
 ### Features
