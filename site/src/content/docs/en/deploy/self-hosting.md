@@ -128,6 +128,14 @@ Settings renamed so far (the old names are no longer read):
 
 If an old name is still set, the server warns at boot and Signal notifications stop until you rename it.
 
+Settings that are newly required:
+
+| Setting | Required when | Generate with |
+|---|---|---|
+| `SIGNAL_NOTIFIER_AT_REST_SECRET` | you run the `signal` profile | `openssl rand -hex 32` |
+
+This affects only deployments that run the `signal` profile. Its secrets preflight refuses to pass while the value is empty, short or a placeholder, and the profile's services wait for it, so the stack does not come up until you set it in `.env`. Give it its own value; do not reuse `SIGNAL_NOTIFIER_BEARER_TOKEN` or `NOTIFIER_TOKEN_SECRET`.
+
 ## Next steps
 
 - [Docker Compose Deployment](/docs/deploy/docker) — single-server guide
