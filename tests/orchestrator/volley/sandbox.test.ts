@@ -625,6 +625,14 @@ describe('layer 2 argv (structural)', () => {
     expect(() => { assertLayer2Isolated(mutate(argv)) }).toThrow(why)
   })
 
+  it('carries a command full of shell metacharacters as literal argv elements, behind a fixed program', () => {
+    const hostile = '$(touch pwned); `id` | cat > x && echo "q" \'r\' \\ *'
+    const a = layer2Argv(['printf', '%s', hostile], '/var/tmp/rv-copy-1', limits, 'rv-run-fixture')
+    expect(a[0]).toBe(SYSTEMD_RUN)
+    expect(a.slice(-3)).toEqual(['printf', '%s', hostile])
+    expect(a.filter((x) => x === hostile)).toHaveLength(1)
+  })
+
   it('rejects non-positive or fractional limits, an empty command and a bad unit name', () => {
     expect(() => layer2Argv(['true'], '/var/tmp/c', { ...limits, memMiB: 0 })).toThrow(/limit/)
     expect(() => layer2Argv(['true'], '/var/tmp/c', { ...limits, wallSec: 1.5 })).toThrow(/limit/)
@@ -751,6 +759,14 @@ describe.skipIf(scopeSkip !== undefined)(titled('rvRun inside layer 2 (real bwra
   it('runs the command in the copy and returns its exit code and output', async () => {
     const r = await rvRun(['sh', '-c', 'cat orig.txt; cat src/link.ts >&2; exit 7'], worktree())
     expect(r).toEqual({ code: 7, stdout: 'original\n', stderr: 'export const a = 1\n' })
+  })
+
+  it('passes a value with shell metacharacters through as one literal argument, never to a shell', async () => {
+    const wt = worktree()
+    const hostile = '$(touch pwned); `touch pwned2` | cat > pwned3 && echo "q" \'r\' \\ *'
+    const r = await rvRun(['printf', '%s', hostile], wt)
+    expect(r).toEqual({ code: 0, stdout: hostile, stderr: '' })
+    expect(readdirSync(wt).sort()).toEqual(['orig.txt', 'src'])
   })
 
   it('has no network', async () => {

@@ -29,7 +29,7 @@
  * usage is recorded for every attempt.
  */
 import { spawn } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, posix, sep } from 'node:path'
 import { z } from 'zod'
 import { VOLLEY_JOBS_DIR } from '../paths.js'
@@ -535,6 +535,26 @@ export const spawnHarness: Launch = (argv, { timeoutMs }) => new Promise((resolv
 })
 
 /**
+ * The text of the regular file at `path`, or undefined when there is none, or
+ * its real path is not `path` (a symlink somewhere on the way). One open with
+ * O_NOFOLLOW (and O_NONBLOCK, so a planted FIFO is refused by the type check rather than
+ * hanging the open), then the type check and the read go through the descriptor, so a
+ * file swapped in after the open is never the one read.
+ */
+function readRegularFile(path: string): string | undefined {
+  let real: string
+  try { real = realpathSync(path) } catch { return undefined }
+  if (real !== path) return undefined
+  let fd: number
+  try { fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK) } catch { return undefined }
+  try {
+    return fstatSync(fd).isFile() ? readFileSync(fd, 'utf8') : undefined
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
  * kimi's session wire in a job HOME (one session per fresh HOME). The HOME
  * is the harness's to write, so the wire is read only when its real path is
  * inside it: a planted symlink anywhere on the way reads nothing.
@@ -546,7 +566,8 @@ function kimiWire(jobHome: string): string {
     if (!wd.startsWith('wd_')) continue
     for (const s of readdirSync(join(sessions, wd))) {
       const wire = join(sessions, wd, s, 'agents/main/wire.jsonl')
-      if (existsSync(wire) && realpathSync(wire) === wire && lstatSync(wire).isFile()) return readFileSync(wire, 'utf8')
+      const text = readRegularFile(wire)
+      if (text !== undefined) return text
     }
   }
   return ''

@@ -289,6 +289,12 @@ describe('scorecard', () => {
     expect(md).toContain('not confirmed')
   })
 
+  it('escapes a backslash and a pipe in a candidate\'s evidence, so a trailing backslash cannot undo the pipe escape', () => {
+    const evidence = 'a|b \\| c\\'
+    const md = renderScorecard(scorecard(goodWorld(), BASELINE, WINDOW, { candidates: [{ pr: 5, fixPr: 500, evidence }], ...MATURE }))
+    expect(md).toContain('| #5 | #500 | a\\|b \\\\\\| c\\\\ |')
+  })
+
   it('bench: a missed security/crypto defect fails the gate whatever the recall', () => {
     const sc = scorecard(goodWorld(), BASELINE, WINDOW, { bench: { ...BENCH_OK, recall: 0.9, missedCritical: 1 } })
     expect(sc.benchRecall.gate).toBe(false)

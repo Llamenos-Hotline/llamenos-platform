@@ -51,7 +51,7 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
 import { chmod, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { homedir, tmpdir, constants as osConstants } from 'node:os'
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
@@ -471,12 +471,38 @@ export function assertWorktreeGitShape(worktree: string): void {
 function gitMounts(worktree: string): Mount[] {
   assertWorktreeGitShape(worktree)
   const dotGit = join(worktree, '.git')
-  if (lstatSync(dotGit).isDirectory()) return [{ src: dotGit, dst: dotGit, mode: 'ro' }]
-  const m = /^gitdir: (.+)$/m.exec(readFileSync(dotGit, 'utf8'))
+  // One open, then every question is asked of the descriptor: nothing the
+  // author swaps in at `.git` after the open can change what is judged or read.
+  // O_NOFOLLOW makes a symlink at `.git` fail the open (ELOOP); O_NONBLOCK keeps a FIFO
+  // planted there from hanging it (the type check below then refuses it).
+  const fd = openSync(dotGit, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK)
+  let pointer: string
+  try {
+    const st = fstatSync(fd)
+    if (st.isDirectory()) return [{ src: dotGit, dst: dotGit, mode: 'ro' }]
+    if (!st.isFile()) throw new Error(`sandbox: ${dotGit} is neither a directory nor a gitdir file`)
+    pointer = readFileSync(fd, 'utf8')
+  } finally {
+    closeSync(fd)
+  }
+  const m = /^gitdir: (.+)$/m.exec(pointer)
   if (m?.[1] === undefined) throw new Error(`sandbox: ${dotGit} is not a gitdir pointer`)
   const named = resolve(worktree, m[1].trim())
-  if (!existsSync(named) || !lstatSync(realpathSync(named)).isDirectory()) throw new Error(`sandbox: gitdir ${named} is not a directory`)
-  return [{ src: dotGit, dst: dotGit, mode: 'ro' }, { src: realpathSync(named), dst: named, mode: 'ro' }]
+  return [{ src: dotGit, dst: dotGit, mode: 'ro' }, { src: realGitdir(named), dst: named, mode: 'ro' }]
+}
+
+/**
+ * The real path of the gitdir a pointer file names, once it has been opened
+ * as a directory (O_DIRECTORY fails for anything else, in the same call that
+ * opens it) rather than tested with a separate stat.
+ */
+function realGitdir(named: string): string {
+  let real: string
+  try { real = realpathSync(named) } catch { throw new Error(`sandbox: gitdir ${named} is not a directory`) }
+  let fd: number
+  try { fd = openSync(real, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW) } catch { throw new Error(`sandbox: gitdir ${named} is not a directory`) }
+  closeSync(fd)
+  return real
 }
 
 /**
@@ -939,10 +965,13 @@ async function killScope(unit: string, child: { kill: (s: NodeJS.Signals) => boo
 
 function runCapped(argv: string[], wallSec: number, unit: string, signal?: AbortSignal): Promise<RvResult & { cancelled: boolean }> {
   return new Promise((resolvePromise, reject) => {
+    // The program is the constant SYSTEMD_RUN, never an element of `argv`: the
+    // run's own command is in the tail of `argv` (it came over the bridge), and
+    // spawn() takes no shell, so every element after it is one literal argument.
     const [bin, ...args] = argv
-    if (bin === undefined) { reject(new Error('sandbox: empty argv')); return }
+    if (bin !== SYSTEMD_RUN) { reject(new Error(`sandbox: a layer-2 run starts with ${SYSTEMD_RUN}`)); return }
     // Backstop to the scope's RuntimeMaxSec: the daemon never waits forever.
-    const child = spawn(bin, args, { env: scopeEnv(), stdio: ['ignore', 'pipe', 'pipe'], timeout: (wallSec + 30) * 1000, killSignal: 'SIGKILL' })
+    const child = spawn(SYSTEMD_RUN, args, { env: scopeEnv(), stdio: ['ignore', 'pipe', 'pipe'], timeout: (wallSec + 30) * 1000, killSignal: 'SIGKILL' })
     let cancelled = false
     const onAbort = (): void => { cancelled = true; void killScope(unit, child) }
     signal?.addEventListener('abort', onAbort, { once: true })

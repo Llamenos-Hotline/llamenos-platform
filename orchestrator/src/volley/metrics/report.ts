@@ -416,7 +416,7 @@ export function renderScorecard(s: Scorecard): string {
   if (s.escapedCandidates.length === 0) out.push('None listed.')
   else {
     out.push('| PR | Fix PR | Evidence |', '|---|---|---|')
-    for (const c of s.escapedCandidates) out.push(`| #${c.pr} | #${c.fixPr} | ${c.evidence.replace(/\|/g, '\\|')} |`)
+    for (const c of s.escapedCandidates) out.push(`| #${c.pr} | #${c.fixPr} | ${c.evidence.replace(/[\\|]/g, '\\$&')} |`)
   }
   out.push('', '## Per expert', '',
     '| Expert | Jobs | Tokens | Comments | Tokens / comment | Blocking | Precision | Operator FP |', '|---|---|---|---|---|---|---|---|')
