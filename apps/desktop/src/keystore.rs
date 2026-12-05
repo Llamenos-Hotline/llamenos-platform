@@ -49,10 +49,13 @@ const KEYSTORE_SERVICE: &str = "org.llamenos.hotline.desktop";
 const FORMAT_VERSION: u8 = 1;
 const NONCE_LEN: usize = 12;
 
+/// The passphrase-encrypted device key blob. Rust reads it from here to unlock.
+pub const DEVICE_KEYS_RECORD: &str = "llamenos-encrypted-device-keys";
+
 /// The records the webview may keep in the vault. Anything else is refused: the
 /// vault is not a general key/value store a compromised renderer can fill.
 pub const ALLOWED_RECORDS: [&str; 3] = [
-    "llamenos-encrypted-device-keys",
+    DEVICE_KEYS_RECORD,
     "llamenos-verified-sigchain-head",
     "llamenos-verified-hub-chain-anchors",
 ];
