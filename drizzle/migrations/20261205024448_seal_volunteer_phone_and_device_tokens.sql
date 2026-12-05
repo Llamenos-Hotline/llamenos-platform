@@ -33,15 +33,19 @@
 -- allowed. The contract migration drops the three columns, both triggers and both
 -- functions.
 --
--- Every statement is re-runnable: the runner applies a file statement by statement
--- and records it only once all succeed, so a boot that dies partway through runs
--- the whole file again.
+-- Every statement is re-runnable (ADD COLUMN IF NOT EXISTS; each CHECK constraint is
+-- dropped IF EXISTS before it is added, since ADD CONSTRAINT has no IF NOT EXISTS;
+-- CREATE OR REPLACE for the functions and triggers). The runner applies a file
+-- statement by statement and records it only once all succeed, so a boot that dies
+-- partway through runs the whole file again.
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "phone_sealed" text;--> statement-breakpoint
 ALTER TABLE "devices" ADD COLUMN IF NOT EXISTS "push_token_sealed" text;--> statement-breakpoint
 ALTER TABLE "devices" ADD COLUMN IF NOT EXISTS "voip_token_sealed" text;--> statement-breakpoint
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "crypto_format" smallint DEFAULT 1 NOT NULL;--> statement-breakpoint
 ALTER TABLE "devices" ADD COLUMN IF NOT EXISTS "crypto_format" smallint DEFAULT 1 NOT NULL;--> statement-breakpoint
+ALTER TABLE "users" DROP CONSTRAINT IF EXISTS "users_crypto_format_known";--> statement-breakpoint
 ALTER TABLE "users" ADD CONSTRAINT "users_crypto_format_known" CHECK ("users"."crypto_format" IN (1));--> statement-breakpoint
+ALTER TABLE "devices" DROP CONSTRAINT IF EXISTS "devices_crypto_format_known";--> statement-breakpoint
 ALTER TABLE "devices" ADD CONSTRAINT "devices_crypto_format_known" CHECK ("devices"."crypto_format" IN (1));--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "refuse_plaintext_user_phone"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
