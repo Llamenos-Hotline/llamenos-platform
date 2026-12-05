@@ -118,6 +118,29 @@ export const hubNotFoundResponseSchema = errorResponseSchema.extend({
 })
 export type HubNotFoundResponse = z.infer<typeof hubNotFoundResponseSchema>
 
+/**
+ * The machine-readable `code` of the answer that means "the server could not check
+ * your credentials" (#2173): the session store, nonce store or user table was
+ * unreachable, so nothing is known about the caller. It travels with `503` and a
+ * `Retry-After`, and it states that the request was refused BEFORE any handler
+ * ran — so a client may retry it whatever its method, a write included, without
+ * the risk of doing it twice. A plain 503 (a handler failing part-way through) does
+ * not carry it, and a non-idempotent request is not retried on one.
+ *
+ * It is never an answer to "your credentials are wrong": that stays the uniform
+ * `401`, and only a `401` may end a session.
+ */
+export const AUTH_UNAVAILABLE_CODE = 'AUTH_UNAVAILABLE' as const
+
+/** The one value of `code` that means the auth backend was unreachable — a named type so mobile codegen names it. */
+export const authUnavailableCodeSchema = z.enum([AUTH_UNAVAILABLE_CODE])
+
+/** `errorResponseSchema` narrowed to the auth-backend-unavailable answer; its `code` is mandatory. */
+export const authUnavailableResponseSchema = errorResponseSchema.extend({
+  code: authUnavailableCodeSchema,
+})
+export type AuthUnavailableResponse = z.infer<typeof authUnavailableResponseSchema>
+
 /** Paginated response metadata — used across domains */
 export const paginatedMeta = {
   total: z.number(),

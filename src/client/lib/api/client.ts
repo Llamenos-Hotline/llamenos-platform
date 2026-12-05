@@ -4,7 +4,7 @@ import { APP_API_VERSION, emitUpdateRequired } from '../version'
 import { offlineQueue, isQueueableMethod, isNetworkError as isOfflineNetworkError } from '../offline-queue'
 import { getApiUrl, getApiPath, needsServerAddress } from '../api-config'
 import { netFetch } from '../net'
-import { HUB_NOT_FOUND_CODE } from '@protocol/schemas/common'
+import { AUTH_UNAVAILABLE_CODE, HUB_NOT_FOUND_CODE } from '@protocol/schemas/common'
 
 // Auth expiry callback — set by AuthProvider to handle 401s reactively
 let onAuthExpired: (() => void) | null = null
@@ -116,10 +116,62 @@ function isQueueablePath(path: string): boolean {
 
 export const REQUEST_TIMEOUT_MS = 15_000
 export const MAX_RETRIES = 3
-export const BASE_RETRY_DELAY = 500
+const BASE_RETRY_DELAY = 500
+
+/**
+ * The longest a server's `Retry-After` is honoured for, per attempt. The wait is
+ * the server's to ask for and the user's to bound: a volunteer mid-call cannot be
+ * held behind an unbounded wait, and a hostile or misconfigured proxy must not be
+ * able to park the client for an hour. With `MAX_RETRIES` attempts the worst case
+ * for one request is `MAX_RETRIES * MAX_RETRY_AFTER_MS`, after which the error
+ * reaches the caller.
+ */
+export const MAX_RETRY_AFTER_MS = 10_000
 
 export function isRetryable(status: number): boolean {
   return status === 502 || status === 503 || status === 504 || status === 429
+}
+
+/**
+ * The wait a response's `Retry-After` asks for, in ms, capped at
+ * `MAX_RETRY_AFTER_MS`. Accepts delta-seconds and an HTTP-date (RFC 9110 §10.2.3);
+ * `undefined` when absent or unusable, in which case the caller backs off on its own.
+ */
+export function retryAfterMs(res: Response): number | undefined {
+  const raw = res.headers.get('Retry-After')?.trim()
+  if (!raw) return undefined
+  // An HTTP-date names a weekday and month; a bare signed number is not one, whatever Date.parse makes of it.
+  const seconds = /^\d+$/.test(raw) ? Number(raw) : /^[A-Za-z]{3},/.test(raw) ? (Date.parse(raw) - Date.now()) / 1000 : NaN
+  if (!Number.isFinite(seconds)) return undefined
+  return Math.min(Math.max(seconds, 0) * 1000, MAX_RETRY_AFTER_MS)
+}
+
+/**
+ * How long to wait before retry number `attempt` (1-based): what the server asked
+ * for if it said, else exponential backoff. Jittered either way so that every
+ * client the same outage released does not return in the same instant.
+ */
+export function retryDelayMs(attempt: number, serverHintMs?: number): number {
+  const base = serverHintMs ?? BASE_RETRY_DELAY * Math.pow(2, attempt - 1)
+  return base + Math.random() * 200
+}
+
+/**
+ * Whether a response is the server refusing a request before any handler ran
+ * because it could not check the caller's credentials (#2173) — a `503` carrying
+ * `AUTH_UNAVAILABLE_CODE`. Nothing was done, so retrying is safe for every method,
+ * writes included; that is what separates it from a plain 503, which a handler can
+ * return part-way through and which is retried only for idempotent methods.
+ *
+ * This is never a verdict on the session: only a 401 ends one.
+ */
+export function isAuthUnavailableAnswer(status: number, body: string): boolean {
+  if (status !== 503) return false
+  try {
+    return (JSON.parse(body) as { code?: unknown }).code === AUTH_UNAVAILABLE_CODE
+  } catch {
+    return false
+  }
 }
 
 /** Check response headers for version mismatch and emit update-required if needed. */
@@ -138,15 +190,21 @@ export async function request<T>(path: string, options: RequestInit & { retries?
   const method = ((options.method as string) || 'GET').toUpperCase()
   const isIdempotent = method === 'GET' || method === 'HEAD'
   const maxRetries = options.retries ?? (isIdempotent ? MAX_RETRIES : 0)
+  // A request the server refused before running (`isAuthUnavailableAnswer`) is safe
+  // to repeat whatever its method, so a write — answering a call — rides out an
+  // outage of the auth backend instead of failing on it.
+  const maxRefusedRetries = options.retries ?? MAX_RETRIES
 
   // Strip query params from path for auth token signing (server uses url.pathname)
   const pathOnly = path.split('?')[0]
 
   let lastError: Error | null = null
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+  // The wait the last retryable answer asked for (`Retry-After`), spent before the next attempt.
+  let serverHintMs: number | undefined
+  for (let attempt = 0; attempt <= Math.max(maxRetries, maxRefusedRetries); attempt++) {
     if (attempt > 0) {
-      const delay = BASE_RETRY_DELAY * Math.pow(2, attempt - 1) + Math.random() * 200
-      await new Promise(r => setTimeout(r, delay))
+      await new Promise(r => setTimeout(r, retryDelayMs(attempt, serverHintMs)))
+      serverHintMs = undefined
     }
 
     const controller = new AbortController()
@@ -200,8 +258,13 @@ export async function request<T>(path: string, options: RequestInit & { retries?
           const goneHubId = hubIdOfPath(pathOnly)
           if (goneHubId) notifyHubGone(goneHubId)
         }
-        if (isRetryable(res.status) && attempt < maxRetries) {
+        // A 5xx is the server failing, never the session ending: it reaches neither
+        // `onAuthExpired` above nor the caller as anything but this error once the
+        // bounded retries are spent.
+        const retriesAllowed = isAuthUnavailableAnswer(res.status, body) ? maxRefusedRetries : isRetryable(res.status) ? maxRetries : 0
+        if (attempt < retriesAllowed) {
           lastError = err
+          serverHintMs = retryAfterMs(res)
           continue
         }
         throw err

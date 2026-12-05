@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { HUB_NOT_FOUND_CODE } from '@protocol/schemas/common'
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest'
+import { AUTH_UNAVAILABLE_CODE, HUB_NOT_FOUND_CODE } from '@protocol/schemas/common'
 import {
   request,
   ApiError,
@@ -14,6 +14,9 @@ import {
   setOnApiActivity,
   setActiveHub,
   bootstrapAdmin,
+  retryAfterMs,
+  MAX_RETRIES,
+  MAX_RETRY_AFTER_MS,
 } from './api'
 import * as keyManager from './key-manager'
 import { offlineQueue, OfflineQueueStorageError } from './offline-queue'
@@ -618,6 +621,221 @@ describe('request retry logic', () => {
 
     await expect(request('/test', { retries: 0 })).rejects.toBeInstanceOf(ApiError)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('retryAfterMs', () => {
+  const withHeader = (value?: string) => new Response('', { status: 503, headers: value === undefined ? {} : { 'Retry-After': value } })
+
+  it('reads delta-seconds as milliseconds', () => {
+    expect(retryAfterMs(withHeader('5'))).toBe(5_000)
+  })
+
+  it('reads an HTTP-date as the wait until then', () => {
+    vi.useFakeTimers({ now: new Date('2026-01-01T00:00:00Z') })
+    try {
+      expect(retryAfterMs(withHeader('Thu, 01 Jan 2026 00:00:03 GMT'))).toBe(3_000)
+      expect(retryAfterMs(withHeader('Wed, 31 Dec 2025 23:00:00 GMT'))).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('caps what a server may ask for', () => {
+    expect(retryAfterMs(withHeader('3600'))).toBe(MAX_RETRY_AFTER_MS)
+  })
+
+  it('is undefined when absent or unusable, so the caller backs off on its own', () => {
+    expect(retryAfterMs(withHeader())).toBeUndefined()
+    expect(retryAfterMs(withHeader('soon'))).toBeUndefined()
+    expect(retryAfterMs(withHeader('-5'))).toBeUndefined()
+  })
+})
+
+// #2173 — a database outage is answered 503 + Retry-After with AUTH_UNAVAILABLE_CODE, and
+// is never a session expiry: only a genuine 401 ends a session.
+describe('request during an auth-backend outage (#2173)', () => {
+  const unavailable = (retryAfter?: string) =>
+    new Response(JSON.stringify({ error: 'Service temporarily unavailable', code: AUTH_UNAVAILABLE_CODE }), {
+      status: 503,
+      headers: retryAfter === undefined ? {} : { 'Retry-After': retryAfter },
+    })
+  let onExpired: Mock<() => void>
+
+  beforeEach(async () => {
+    vi.stubGlobal('fetch', vi.fn())
+    // The jitter is the only randomness in the wait; pin it so the wait is exactly what the server asked.
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    sessionStorage.clear()
+    sessionStorage.setItem('llamenos-session-token', 'live-session')
+    keyManager.lock()
+    onExpired = vi.fn()
+    setOnAuthExpired(onExpired)
+    setOnHubGone(null)
+    setOnApiActivity(null)
+    setActiveHub(null)
+    await offlineQueue.clear()
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    setOnAuthExpired(null)
+  })
+
+  it('rides out the outage on a GET without ending the session', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch)
+    fetchMock
+      .mockResolvedValueOnce(unavailable('1'))
+      .mockResolvedValueOnce(new Response('{"ok":true}', { status: 200 }))
+
+    const result = request('/test')
+    await vi.runAllTimersAsync()
+
+    await expect(result).resolves.toEqual({ ok: true })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  it('rides out the outage on a write too: the server refused it before running it', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch)
+    fetchMock
+      .mockResolvedValueOnce(unavailable('1'))
+      .mockResolvedValueOnce(new Response('{"ok":true}', { status: 200 }))
+
+    const result = request('/calls/call-1/answer', { method: 'POST' })
+    await vi.runAllTimersAsync()
+
+    await expect(result).resolves.toEqual({ ok: true })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  it('does not repeat a write on a plain 503, which a handler can return part-way through', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch)
+    fetchMock.mockImplementation(() => Promise.resolve(new Response('{"error":"Service temporarily unavailable"}', { status: 503 })))
+
+    const result = request('/calls/call-1/answer', { method: 'POST' })
+    const settled = expect(result).rejects.toMatchObject({ status: 503 })
+    await vi.runAllTimersAsync()
+
+    await settled
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  it('waits the Retry-After the server asked for, not its own backoff', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch)
+    fetchMock
+      .mockResolvedValueOnce(unavailable('5'))
+      .mockResolvedValueOnce(new Response('{"ok":true}', { status: 200 }))
+
+    const result = request('/test')
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+
+    await expect(result).resolves.toEqual({ ok: true })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('never waits longer than the cap, whatever the server asks for', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch)
+    fetchMock
+      .mockResolvedValueOnce(unavailable('86400'))
+      .mockResolvedValueOnce(new Response('{"ok":true}', { status: 200 }))
+
+    const result = request('/test')
+    await vi.advanceTimersByTimeAsync(MAX_RETRY_AFTER_MS)
+
+    await expect(result).resolves.toEqual({ ok: true })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('is bounded: an outage that outlasts the retries surfaces the 503, and still does not end the session', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch)
+    fetchMock.mockImplementation(() => Promise.resolve(unavailable('1')))
+
+    const result = request('/calls/call-1/answer', { method: 'POST' })
+    const settled = expect(result).rejects.toMatchObject({ name: 'ApiError', status: 503 })
+    await vi.runAllTimersAsync()
+
+    await settled
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_RETRIES + 1)
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  it('honours an explicit retries: 0 even for an auth-backend outage', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch)
+    fetchMock.mockImplementation(() => Promise.resolve(unavailable('1')))
+
+    await expect(request('/test', { method: 'POST', retries: 0 })).rejects.toMatchObject({ status: 503 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  it('never reads any 5xx as the session ending', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch)
+    for (const status of [500, 502, 503, 504]) {
+      fetchMock.mockReset()
+      fetchMock.mockImplementation(() => Promise.resolve(new Response('down', { status })))
+      const result = request('/test')
+      const settled = expect(result).rejects.toMatchObject({ status })
+      await vi.runAllTimersAsync()
+      await settled
+    }
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  // The guarantee #2173 exists for, as one contrast: the same authenticated request, the same
+  // session, and only the status differs. A database outage (503) must never look like the
+  // session ending; a genuine 401 must still end it.
+  describe('which answers end the session', () => {
+    const answers: ReadonlyArray<{ name: string; respond: () => Response; endsSession: boolean }> = [
+      { name: '503 auth-backend outage with Retry-After', respond: () => unavailable('1'), endsSession: false },
+      { name: 'plain 503', respond: () => new Response('down', { status: 503 }), endsSession: false },
+      { name: '401 rejected credentials', respond: () => new Response('{"error":"Authentication failed"}', { status: 401 }), endsSession: true },
+    ]
+
+    it.each(answers)('$name → session ends: $endsSession', async ({ respond, endsSession }) => {
+      const fetchMock = vi.mocked(globalThis.fetch)
+      fetchMock.mockImplementation(() => Promise.resolve(respond()))
+
+      const result = request('/calls/call-1/answer', { method: 'POST' })
+      const settled = expect(result).rejects.toBeInstanceOf(ApiError)
+      await vi.runAllTimersAsync()
+      await settled
+
+      expect(onExpired).toHaveBeenCalledTimes(endsSession ? 1 : 0)
+    })
+  })
+
+  it('still ends the session on a genuine 401 that follows the outage', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch)
+    fetchMock
+      .mockResolvedValueOnce(unavailable('1'))
+      .mockImplementation(() => Promise.resolve(new Response('{"error":"Authentication failed"}', { status: 401 })))
+
+    const result = request('/calls/call-1/answer', { method: 'POST' })
+    const settled = expect(result).rejects.toMatchObject({ status: 401 })
+    await vi.runAllTimersAsync()
+
+    await settled
+    expect(onExpired).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not retry a 401 for the outage wait: it is not a "could not check"', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch)
+    fetchMock.mockImplementation(() => Promise.resolve(new Response('{"error":"Authentication failed"}', { status: 401, headers: { 'Retry-After': '5' } })))
+
+    const result = request('/calls/call-1/answer', { method: 'POST' })
+    const settled = expect(result).rejects.toMatchObject({ status: 401 })
+    await vi.runAllTimersAsync()
+
+    await settled
+    expect(onExpired).toHaveBeenCalledTimes(1)
   })
 })
 

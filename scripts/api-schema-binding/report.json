@@ -972,7 +972,7 @@
     {
       "functionName": "getUserPresence",
       "file": "src/client/lib/api/calls.ts",
-      "line": 101,
+      "line": 103,
       "method": "GET",
       "pathPattern": "/calls/presence",
       "serverPath": "/api/hubs/:hubId/calls/presence",
@@ -1115,7 +1115,49 @@
     {
       "functionName": "isRetryable",
       "file": "src/client/lib/api/client.ts",
-      "line": 121,
+      "line": 131,
+      "method": "GET",
+      "pathPattern": "",
+      "body": {
+        "verdict": "UNRESOLVED"
+      },
+      "response": {
+        "verdict": "UNRESOLVED"
+      },
+      "unresolvedReason": "no request() call in function body (custom fetch, pure helper, or delegates elsewhere)"
+    },
+    {
+      "functionName": "retryAfterMs",
+      "file": "src/client/lib/api/client.ts",
+      "line": 140,
+      "method": "GET",
+      "pathPattern": "",
+      "body": {
+        "verdict": "UNRESOLVED"
+      },
+      "response": {
+        "verdict": "UNRESOLVED"
+      },
+      "unresolvedReason": "no request() call in function body (custom fetch, pure helper, or delegates elsewhere)"
+    },
+    {
+      "functionName": "retryDelayMs",
+      "file": "src/client/lib/api/client.ts",
+      "line": 154,
+      "method": "GET",
+      "pathPattern": "",
+      "body": {
+        "verdict": "UNRESOLVED"
+      },
+      "response": {
+        "verdict": "UNRESOLVED"
+      },
+      "unresolvedReason": "no request() call in function body (custom fetch, pure helper, or delegates elsewhere)"
+    },
+    {
+      "functionName": "isAuthUnavailableAnswer",
+      "file": "src/client/lib/api/client.ts",
+      "line": 168,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1129,7 +1171,7 @@
     {
       "functionName": "request",
       "file": "src/client/lib/api/client.ts",
-      "line": 137,
+      "line": 189,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1143,7 +1185,7 @@
     {
       "functionName": "isHubNotFound",
       "file": "src/client/lib/api/client.ts",
-      "line": 271,
+      "line": 334,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1157,7 +1199,7 @@
     {
       "functionName": "getApiErrorCode",
       "file": "src/client/lib/api/client.ts",
-      "line": 282,
+      "line": 345,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1171,7 +1213,7 @@
     {
       "functionName": "isNetworkError",
       "file": "src/client/lib/api/client.ts",
-      "line": 323,
+      "line": 386,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1185,7 +1227,7 @@
     {
       "functionName": "isDeferredRequest",
       "file": "src/client/lib/api/client.ts",
-      "line": 335,
+      "line": 398,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1199,7 +1241,7 @@
     {
       "functionName": "setActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 354,
+      "line": 417,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1213,7 +1255,7 @@
     {
       "functionName": "getActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 359,
+      "line": 422,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1227,7 +1269,7 @@
     {
       "functionName": "subscribeActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 366,
+      "line": 429,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1241,7 +1283,7 @@
     {
       "functionName": "hp",
       "file": "src/client/lib/api/client.ts",
-      "line": 372,
+      "line": 435,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1255,7 +1297,7 @@
     {
       "functionName": "activeHubPath",
       "file": "src/client/lib/api/client.ts",
-      "line": 390,
+      "line": 453,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1269,7 +1311,7 @@
     {
       "functionName": "hubPath",
       "file": "src/client/lib/api/client.ts",
-      "line": 400,
+      "line": 463,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1283,7 +1325,7 @@
     {
       "functionName": "getConfig",
       "file": "src/client/lib/api/client.ts",
-      "line": 411,
+      "line": 474,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -2306,7 +2348,7 @@
     {
       "functionName": "completeUpload",
       "file": "src/client/lib/api/files.ts",
-      "line": 88,
+      "line": 90,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -2320,7 +2362,7 @@
     {
       "functionName": "getUploadStatus",
       "file": "src/client/lib/api/files.ts",
-      "line": 92,
+      "line": 94,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -2334,7 +2376,7 @@
     {
       "functionName": "downloadFile",
       "file": "src/client/lib/api/files.ts",
-      "line": 96,
+      "line": 98,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -2348,7 +2390,7 @@
     {
       "functionName": "getFileEnvelopes",
       "file": "src/client/lib/api/files.ts",
-      "line": 130,
+      "line": 134,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -2362,7 +2404,7 @@
     {
       "functionName": "getFileMetadata",
       "file": "src/client/lib/api/files.ts",
-      "line": 134,
+      "line": 138,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -2376,7 +2418,7 @@
     {
       "functionName": "shareFile",
       "file": "src/client/lib/api/files.ts",
-      "line": 138,
+      "line": 142,
       "method": "GET",
       "pathPattern": "",
       "body": {
