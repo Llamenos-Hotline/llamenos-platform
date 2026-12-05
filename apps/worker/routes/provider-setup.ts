@@ -882,7 +882,7 @@ providerSetup.get('/sip-trunk',
       return c.json(await services.providerSetup.getSipTrunkStatus(query.provider, hubId))
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 424 | 500)
+        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
       }
       throw err
     }

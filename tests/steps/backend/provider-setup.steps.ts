@@ -270,6 +270,25 @@ When('I GET the provider status for {string} under that hub', async ({ request, 
   setState(world, KEY, ps)
 })
 
+When('I GET the SIP trunk of provider {string} under that hub', async ({ request, world }, provider: string) => {
+  const ps = getPS(world)
+  const hubId = ps.hubId
+  if (!hubId) throw new Error('No hub ID in state')
+  const { status, data } = await apiGet(request, `/hubs/${hubId}/provider-setup/sip-trunk?provider=${provider}`, ADMIN_SEED)
+  ps.lastStatus = status
+  ps.lastData = data
+  setState(world, KEY, ps)
+})
+
+When('I GET the SIP trunk of provider {string} as a volunteer', async ({ request, world }, provider: string) => {
+  const seed = getPS(world).volunteerSeed ?? ADMIN_SEED
+  const { status, data } = await apiGet(request, `/provider-setup/sip-trunk?provider=${provider}`, seed)
+  const ps = getPS(world)
+  ps.lastStatus = status
+  ps.lastData = data
+  setState(world, KEY, ps)
+})
+
 When('I GET provider status for {string} without authentication', async ({ request, world }, provider: string) => {
   const res = await request.get(`/api/provider-setup/status/${provider}`)
   const ps = getPS(world)
@@ -568,6 +587,10 @@ Then('the webhooks response is {int}', ({ world }, expected: number) => {
 
 Then('the SIP trunk response is {int}', ({ world }, expected: number) => {
   expect(getPS(world).lastStatus).toBe(expected)
+})
+
+Then('the SIP trunk status says no trunk is provisioned', ({ world }) => {
+  expect(getPS(world).lastData).toEqual({ provisioned: false })
 })
 
 Then('the SIP trunk has sipProvider and sipUsername fields', ({ world }) => {

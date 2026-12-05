@@ -69,6 +69,7 @@ test.describe('Asterisk SIP trunk provisioning', () => {
 
   test('the ARI URL placeholder is the base URL the server appends /ari to', async ({ page }) => {
     await mockAdminSettingsApi(page, { type: 'asterisk' })
+    await mockPbx(page)
     await openTelephonySection(page)
 
     await expect(page.getByTestId('ari-url')).toHaveAttribute('placeholder', 'http://asterisk:8088')
