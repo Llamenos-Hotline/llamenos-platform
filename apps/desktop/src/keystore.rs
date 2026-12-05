@@ -35,6 +35,11 @@ use zeroize::Zeroizing;
 /// The sealed vault file, in the app data directory.
 pub const VAULT_FILE: &str = "vault.sealed";
 
+/// The Stronghold vault an earlier build wrote, opened with a password written
+/// in the source. Nothing reads it any more; a wipe still removes it, because a
+/// test install may have left one on disk holding a device key that constant opens.
+const RETIRED_VAULT_FILE: &str = "vault.hold";
+
 /// Keystore entry holding the 32-byte vault key.
 const VAULT_KEY_ENTRY: &str = "vault-key";
 /// Keystore entry holding the persisted [`Lockout`] record.
@@ -296,14 +301,14 @@ impl<K: KeyStore> Vault<K> {
     pub fn shred(&self) -> Result<(), VaultError> {
         let key = self.keys.delete(VAULT_KEY_ENTRY);
         let lockout = self.keys.delete(LOCKOUT_ENTRY);
-        let file = match std::fs::remove_file(self.path()) {
+        let remove = |name: &str| match std::fs::remove_file(self.dir.join(name)) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(VaultError::Failed(format!(
-                "Failed to delete vault file: {e}"
-            ))),
+            Err(e) => Err(VaultError::Failed(format!("Failed to delete {name}: {e}"))),
         };
-        key.and(lockout).and(file)
+        let file = remove(VAULT_FILE);
+        let retired = remove(RETIRED_VAULT_FILE);
+        key.and(lockout).and(file).and(retired)
     }
 
     // ── lockout ──
@@ -695,6 +700,15 @@ mod tests {
             None,
             "but the keystore no longer does"
         );
+    }
+
+    #[test]
+    fn shred_also_removes_a_retired_stronghold_vault() {
+        let dir = tmp_dir("retired");
+        std::fs::write(dir.join(RETIRED_VAULT_FILE), b"old snapshot").unwrap();
+        let vault = Vault::new(&dir, MemoryKeyStore::default());
+        vault.shred().unwrap();
+        assert!(!dir.join(RETIRED_VAULT_FILE).exists());
     }
 
     #[test]
