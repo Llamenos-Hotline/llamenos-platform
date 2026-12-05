@@ -1223,7 +1223,7 @@
     "hubUrl": "የሃብ URL",
     "identity": "ማንነት",
     "identityHeader": "ማንነት",
-    "inAppAudioNotAvailable": "In-app calling is not available for this deployment. Calls ring your phone.",
+    "inAppAudioNotAvailable": "በዚህ ማሰማራት ውስጥ በመተግበሪያ ውስጥ መደወል አይገኝም። ጥሪዎች ስልክዎን ያሰማሉ።",
     "keyBackup": "የቁልፍ መጠባበቂያ",
     "keyBackupDesc": "የማንነት ቁልፍዎን ያስቀምጡ",
     "keyBackupWarning": "መጠባበቂያዎን በደህና ያስቀምጡ። ቁልፍዎን ያገኘ ማንኛውም ሰው መለያዎን ሊደርስ ይችላል።",

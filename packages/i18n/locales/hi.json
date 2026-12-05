@@ -3790,7 +3790,7 @@
     "hubUrl": "Hub URL",
     "identity": "Identity",
     "identityHeader": "Identity",
-    "inAppAudioNotAvailable": "In-app calling is not available for this deployment. Calls ring your phone.",
+    "inAppAudioNotAvailable": "इस डिप्लॉयमेंट के लिए ऐप-में कॉलिंग उपलब्ध नहीं है। कॉल आपके फ़ोन पर बजती हैं।",
     "keyBackup": "Key Backup",
     "keyBackupDesc": "Back up your identity key",
     "keyBackupWarning": "Store your backup securely. Anyone with your key can access your account.",

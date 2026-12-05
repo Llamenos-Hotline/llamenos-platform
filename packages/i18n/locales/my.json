@@ -1223,7 +1223,7 @@
     "hubUrl": "ဟပ် URL",
     "identity": "အထောက်အထား",
     "identityHeader": "အထောက်အထား",
-    "inAppAudioNotAvailable": "In-app calling is not available for this deployment. Calls ring your phone.",
+    "inAppAudioNotAvailable": "ဤဖြန့်ချိမှုတွင် အက်ပ်အတွင်း ခေါ်ဆိုမှု မရနိုင်ပါ။ ခေါ်ဆိုမှုများသည် သင့်ဖုန်းတွင် မြည်ပါမည်။",
     "keyBackup": "သော့အရန်သိမ်း",
     "keyBackupDesc": "သင့်အထောက်အထားသော့ကို အရန်သိမ်းမည်",
     "keyBackupWarning": "အရန်ဖိုင်ကို လုံခြုံစွာ သိမ်းဆည်းပါ။ သင့်သော့ကို ရရှိသူ မည်သူမဆို သင့်အကောင့်ကို အသုံးပြုနိုင်သည်။",

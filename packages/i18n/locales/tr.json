@@ -1223,7 +1223,7 @@
     "hubUrl": "Merkez URL",
     "identity": "Kimlik",
     "identityHeader": "Kimlik",
-    "inAppAudioNotAvailable": "In-app calling is not available for this deployment. Calls ring your phone.",
+    "inAppAudioNotAvailable": "Uygulama içi arama bu dağıtım için kullanılamıyor. Çağrılar telefonunuzu çaldırır.",
     "keyBackup": "Anahtar Yedeği",
     "keyBackupDesc": "Kimlik anahtarınızı yedekleyin",
     "keyBackupWarning": "Yedeğinizi güvenli bir yerde saklayın. Anahtarınıza sahip olan herkes hesabınıza erişebilir.",
