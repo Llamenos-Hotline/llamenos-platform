@@ -32,54 +32,42 @@ Feature: WebRTC & Call Preference Settings
     When I navigate to "/settings?section=call-preference"
     Then I should see "Phone Only"
 
-  # --- Hub Settings: WebRTC Configuration ---
+  # --- Hub Settings: no provider-WebRTC configuration (#3441) ---
 
-  Scenario: WebRTC config section appears in telephony provider settings
+  # In-app audio runs over our own SIP edge (#1147), not a provider browser SDK.
+  # The WebRTC switch and the Twilio/SignalWire API key, secret and TwiML App SID
+  # it asked for are gone: the platform never used that secret, and the switch
+  # told admins volunteers could answer in the browser through the provider.
+  Scenario Outline: No WebRTC configuration is offered for any provider
     When I navigate to the "Hub Settings" page
     And I expand the "Telephony Provider" section
-    Then I should see "WebRTC Configuration"
+    And I switch the provider to "<provider>"
+    Then the WebRTC toggle should not be offered
+    And I should not see "WebRTC Configuration"
+    And I should not see "API Key SID"
+    And I should not see "API Key Secret"
+    And I should not see "TwiML App SID"
 
-  Scenario: WebRTC toggle enables API key fields for Twilio
-    When I navigate to the "Hub Settings" page
-    And I expand the "Telephony Provider" section
-    Then I should not see "API Key SID"
-    When I enable the WebRTC toggle
-    Then I should see "API Key SID"
-    And I should see "API Key Secret"
-    And I should see "TwiML App SID"
+    Examples:
+      | provider   |
+      | twilio     |
+      | signalwire |
+      | vonage     |
+      | asterisk   |
 
-  Scenario: WebRTC fields not shown for Asterisk provider
-    When I navigate to the "Hub Settings" page
-    And I expand the "Telephony Provider" section
-    And I switch the provider to "asterisk"
-    Then I should not see "WebRTC Configuration"
-
-  Scenario: WebRTC toggle shown for SignalWire provider
-    When I navigate to the "Hub Settings" page
-    And I expand the "Telephony Provider" section
-    And I switch the provider to "signalwire"
-    Then I should see "WebRTC Configuration"
-
-  # Vonage has no in-app audio in this codebase: its adapter only dials
-  # volunteers' phones and the client has no Vonage audio SDK (issue #728).
-  Scenario: WebRTC config not offered for Vonage, which rings phones only
+  # Only our own Asterisk can feed the SIP edge. Every vendor cloud rings
+  # volunteers' phones (issue #728).
+  Scenario: A provider that rings phones only is marked as carrying no in-app audio
     When I navigate to the "Hub Settings" page
     And I expand the "Telephony Provider" section
     And I switch the provider to "vonage"
     Then the in-app audio notice should mark "vonage" as "unsupported"
-    And the WebRTC toggle should not be offered
-    And I should not see "WebRTC Configuration"
 
-  Scenario: WebRTC config persists with provider save
+  Scenario: Asterisk is marked as carrying in-app audio
     When I navigate to the "Hub Settings" page
     And I expand the "Telephony Provider" section
-    And I fill in Twilio credentials with WebRTC config
-    And I click "Save Provider"
-    Then I should see a success message
-    When I reload and re-authenticate
-    And I navigate to the "Hub Settings" page
-    And I expand the "Telephony Provider" section
-    Then the WebRTC API key fields should be populated
+    And I switch the provider to "asterisk"
+    Then the in-app audio notice should mark "asterisk" as "supported"
 
   # --- initWebRtc honesty (issue #1741) ---
 

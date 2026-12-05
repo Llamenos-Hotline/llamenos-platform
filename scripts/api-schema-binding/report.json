@@ -6788,29 +6788,12 @@
       }
     },
     {
-      "functionName": "getWebRtcToken",
+      "functionName": "getSipStatus",
       "file": "src/client/lib/api/telephony.ts",
-      "line": 43,
+      "line": 44,
       "method": "GET",
-      "pathPattern": "/telephony/webrtc-token",
-      "serverPath": "/api/telephony/webrtc-token",
-      "body": {
-        "verdict": "N/A"
-      },
-      "response": {
-        "verdict": "BOUND",
-        "clientType": "WebrtcTokenResponse",
-        "schemaIdent": "webrtcTokenResponseSchema",
-        "schemaTypeAlias": "WebrtcTokenResponse"
-      }
-    },
-    {
-      "functionName": "getWebRtcStatus",
-      "file": "src/client/lib/api/telephony.ts",
-      "line": 47,
-      "method": "GET",
-      "pathPattern": "/telephony/webrtc-status",
-      "serverPath": "/api/telephony/webrtc-status",
+      "pathPattern": "/telephony/sip-status",
+      "serverPath": "/api/telephony/sip-status",
       "body": {
         "verdict": "N/A"
       },

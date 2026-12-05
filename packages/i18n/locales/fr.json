@@ -3734,6 +3734,10 @@
     "autoLockDesc": "Automatically lock the app after inactivity",
     "autoLockNever": "Never",
     "biometric": "Biometric Unlock",
+    "biometricDesc": "Déverrouillez avec votre empreinte digitale ou votre visage au lieu de saisir votre code PIN. Votre code PIN fonctionne toujours et n'est jamais désactivé.",
+    "biometricEnrolled": "Le déverrouillage biométrique est activé sur cet appareil.",
+    "biometricInvalidated": "La biométrie de votre appareil a changé, le déverrouillage biométrique a donc été désactivé. Réactivez-le ci-dessous ou continuez avec votre code PIN.",
+    "biometricPinPrompt": "Entrez votre code PIN pour activer le déverrouillage biométrique",
     "browserNotifications": "Notifications du navigateur",
     "browserNotificationsDescription": "Afficher une notification système pour les appels entrants",
     "build": "Build",
@@ -3786,6 +3790,7 @@
     "hubUrl": "Hub URL",
     "identity": "Identity",
     "identityHeader": "Identity",
+    "inAppAudioNotAvailable": "In-app calling is not available for this deployment. Calls ring your phone.",
     "keyBackup": "Key Backup",
     "keyBackupDesc": "Back up your identity key",
     "keyBackupWarning": "Store your backup securely. Anyone with your key can access your account.",
@@ -3850,12 +3855,7 @@
     "transcriptionManaged": "Managed by admin",
     "transcriptionSettings": "Transcription",
     "version": "Version",
-    "voicemail": "Voicemail",
-    "webrtcNotConfigured": "Les appels via le navigateur ne sont pas disponibles. Votre administrateur doit activer WebRTC dans les paramètres du fournisseur de téléphonie.",
-    "biometricDesc": "Déverrouillez avec votre empreinte digitale ou votre visage au lieu de saisir votre code PIN. Votre code PIN fonctionne toujours et n'est jamais désactivé.",
-    "biometricEnrolled": "Le déverrouillage biométrique est activé sur cet appareil.",
-    "biometricInvalidated": "La biométrie de votre appareil a changé, le déverrouillage biométrique a donc été désactivé. Réactivez-le ci-dessous ou continuez avec votre code PIN.",
-    "biometricPinPrompt": "Entrez votre code PIN pour activer le déverrouillage biométrique"
+    "voicemail": "Voicemail"
   },
   "serverAddress": {
     "checking": "Checking...",
@@ -4433,9 +4433,6 @@
   "telephonyProvider": {
     "accountSid": "Account SID",
     "apiKey": "API Key",
-    "apiKeySecret": "API Key Secret",
-    "apiKeySid": "API Key SID",
-    "apiKeySidHelp": "Générez une clé API dans votre console Twilio/SignalWire",
     "apiSecret": "API Secret",
     "applicationId": "Application ID",
     "ariPassword": "ARI Password",
@@ -4453,7 +4450,6 @@
     "currentProvider": "Current provider",
     "description": "Configure the telephony provider used for handling calls",
     "disconnected": "Not connected",
-    "enableWebrtc": "Activer WebRTC",
     "envFallback": "Using environment variable defaults (Twilio)",
     "error": "Connection error",
     "inAppAudioSupported": "Les bénévoles peuvent répondre aux appels dans l'application (audio dans l'application).",
@@ -4480,11 +4476,7 @@
     "testFailed": "Connection failed",
     "testSuccess": "Connection successful",
     "testing": "Testing...",
-    "title": "Telephony Provider",
-    "twimlAppSid": "TwiML App SID",
-    "twimlAppSidHelp": "Créez une TwiML App avec l'URL vocale pointant vers votre webhook",
-    "webrtcConfig": "Configuration WebRTC",
-    "webrtcConfigHelp": "Activer les appels via le navigateur pour les bénévoles. Nécessite des identifiants supplémentaires."
+    "title": "Telephony Provider"
   },
   "testConnection": "Test Connection",
   "timeline": {

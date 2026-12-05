@@ -3734,6 +3734,10 @@
     "autoLockDesc": "Automatically lock the app after inactivity",
     "autoLockNever": "Never",
     "biometric": "Biometric Unlock",
+    "biometricDesc": "Mở khóa bằng vân tay hoặc khuôn mặt thay vì nhập mã PIN. Mã PIN của bạn vẫn hoạt động và không bao giờ bị vô hiệu hóa.",
+    "biometricEnrolled": "Mở khóa sinh trắc học đang bật trên thiết bị này.",
+    "biometricInvalidated": "Dữ liệu sinh trắc học trên thiết bị của bạn đã thay đổi, vì vậy mở khóa sinh trắc học đã bị tắt. Bật lại bên dưới, hoặc tiếp tục dùng mã PIN.",
+    "biometricPinPrompt": "Nhập mã PIN để bật mở khóa sinh trắc học",
     "browserNotifications": "Thông báo trình duyệt",
     "browserNotificationsDescription": "Hiển thị thông báo hệ thống cho cuộc gọi đến",
     "build": "Build",
@@ -3786,6 +3790,7 @@
     "hubUrl": "Hub URL",
     "identity": "Identity",
     "identityHeader": "Identity",
+    "inAppAudioNotAvailable": "In-app calling is not available for this deployment. Calls ring your phone.",
     "keyBackup": "Key Backup",
     "keyBackupDesc": "Back up your identity key",
     "keyBackupWarning": "Store your backup securely. Anyone with your key can access your account.",
@@ -3850,12 +3855,7 @@
     "transcriptionManaged": "Managed by admin",
     "transcriptionSettings": "Phiên âm",
     "version": "Version",
-    "voicemail": "Voicemail",
-    "webrtcNotConfigured": "Gọi qua trình duyệt không khả dụng. Quản trị viên cần bật WebRTC trong cài đặt nhà cung cấp điện thoại.",
-    "biometricDesc": "Mở khóa bằng vân tay hoặc khuôn mặt thay vì nhập mã PIN. Mã PIN của bạn vẫn hoạt động và không bao giờ bị vô hiệu hóa.",
-    "biometricEnrolled": "Mở khóa sinh trắc học đang bật trên thiết bị này.",
-    "biometricInvalidated": "Dữ liệu sinh trắc học trên thiết bị của bạn đã thay đổi, vì vậy mở khóa sinh trắc học đã bị tắt. Bật lại bên dưới, hoặc tiếp tục dùng mã PIN.",
-    "biometricPinPrompt": "Nhập mã PIN để bật mở khóa sinh trắc học"
+    "voicemail": "Voicemail"
   },
   "serverAddress": {
     "checking": "Checking...",
@@ -4433,9 +4433,6 @@
   "telephonyProvider": {
     "accountSid": "Account SID",
     "apiKey": "API Key",
-    "apiKeySecret": "API Key Secret",
-    "apiKeySid": "API Key SID",
-    "apiKeySidHelp": "Tạo API Key trong bảng điều khiển Twilio/SignalWire của bạn",
     "apiSecret": "API Secret",
     "applicationId": "Application ID",
     "ariPassword": "ARI Password",
@@ -4453,7 +4450,6 @@
     "currentProvider": "Current provider",
     "description": "Configure the telephony provider used for handling calls",
     "disconnected": "Not connected",
-    "enableWebrtc": "Bật WebRTC",
     "envFallback": "Using environment variable defaults (Twilio)",
     "error": "Connection error",
     "inAppAudioSupported": "Tình nguyện viên có thể trả lời cuộc gọi ngay trong ứng dụng (âm thanh trong ứng dụng).",
@@ -4480,11 +4476,7 @@
     "testFailed": "Connection failed",
     "testSuccess": "Connection successful",
     "testing": "Testing...",
-    "title": "Telephony Provider",
-    "twimlAppSid": "TwiML App SID",
-    "twimlAppSidHelp": "Tạo TwiML App với URL giọng nói trỏ đến webhook của bạn",
-    "webrtcConfig": "Cấu hình WebRTC",
-    "webrtcConfigHelp": "Bật gọi qua trình duyệt cho tình nguyện viên. Yêu cầu thông tin xác thực bổ sung."
+    "title": "Telephony Provider"
   },
   "testConnection": "Test Connection",
   "timeline": {

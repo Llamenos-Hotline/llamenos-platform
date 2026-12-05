@@ -82,10 +82,6 @@ interface TelephonyProviderConfig {
   ariUsername?: string
   ariPassword?: string
   bridgeCallbackUrl?: string
-  webrtcEnabled?: boolean
-  apiKeySid?: string
-  apiKeySecret?: string
-  twimlAppSid?: string
 }
 ```
 

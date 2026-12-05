@@ -2,18 +2,15 @@
 
 > Part of the [Llamenos Interoperability Protocol](../PROTOCOL.md). Section numbers are stable identifiers; the index maps each one to its file.
 
-### 4.18 WebRTC
+### 4.18 In-app audio
 
-```
-GET /api/telephony/webrtc-token
-Auth: Required
-Response: { "token": string, "provider": string, "identity": string }
-Error: 400 "Call preference is set to phone only"
-
-GET /api/telephony/webrtc-status
-Auth: Required
-Response: { "available": boolean, "provider": "twilio"|"signalwire"|null }
-```
+In-app audio is carried by the hub's own SIP edge, not by a provider browser
+SDK. There is no provider-WebRTC path: the `GET /api/telephony/webrtc-token` and
+`GET /api/telephony/webrtc-status` routes, and the `webrtcEnabled`, `apiKeySid`,
+`apiKeySecret` and `twimlAppSid` provider settings they read, were removed
+(#3441). They answer `404`, and a provider config or `provider-setup/configure`
+request naming one of those settings is refused with `400`. A server strips them
+from any stored provider config at startup.
 
 #### SIP identity for in-app calling (self-hosted Asterisk)
 

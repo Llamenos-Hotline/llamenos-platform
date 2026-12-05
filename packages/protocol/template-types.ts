@@ -130,9 +130,8 @@ export const templateManifestSchema = z.object({
   defaultChannels: z.array(z.string()).optional().default([]),
   providerDefaults: z.object({
     a2pRequired: z.boolean().optional().default(false),
-    webrtcEnabled: z.boolean().optional().default(false),
     sipTrunkEnabled: z.boolean().optional().default(false),
-  }).optional().default({ a2pRequired: false, webrtcEnabled: false, sipTrunkEnabled: false }),
+  }).optional().default({ a2pRequired: false, sipTrunkEnabled: false }),
   allowSubAccounts: z.boolean().optional().default(false),
   channelGuidance: z.array(z.object({
     channel: z.string(),

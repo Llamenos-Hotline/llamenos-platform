@@ -51,7 +51,7 @@ function makeTemplate(overrides: Partial<CaseManagementTemplate> & { id: string 
     extends: [],
     labels: { en: {} },
     defaultChannels: [],
-    providerDefaults: { a2pRequired: false, webrtcEnabled: false, sipTrunkEnabled: false },
+    providerDefaults: { a2pRequired: false, sipTrunkEnabled: false },
     allowSubAccounts: false,
     channelGuidance: [],
     entityTypes: [],

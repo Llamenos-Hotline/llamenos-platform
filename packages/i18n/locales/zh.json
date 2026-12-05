@@ -3734,6 +3734,10 @@
     "autoLockDesc": "Automatically lock the app after inactivity",
     "autoLockNever": "Never",
     "biometric": "Biometric Unlock",
+    "biometricDesc": "使用指纹或面容解锁，而不必输入PIN码。您的PIN码仍然有效，且永远不会被禁用。",
+    "biometricEnrolled": "此设备已开启生物识别解锁。",
+    "biometricInvalidated": "您设备的生物识别信息已更改，因此生物识别解锁已关闭。请在下方重新启用，或继续使用PIN码。",
+    "biometricPinPrompt": "输入PIN码以启用生物识别解锁",
     "browserNotifications": "浏览器通知",
     "browserNotificationsDescription": "来电时显示系统通知",
     "build": "Build",
@@ -3786,6 +3790,7 @@
     "hubUrl": "Hub URL",
     "identity": "Identity",
     "identityHeader": "Identity",
+    "inAppAudioNotAvailable": "In-app calling is not available for this deployment. Calls ring your phone.",
     "keyBackup": "Key Backup",
     "keyBackupDesc": "Back up your identity key",
     "keyBackupWarning": "Store your backup securely. Anyone with your key can access your account.",
@@ -3850,12 +3855,7 @@
     "transcriptionManaged": "Managed by admin",
     "transcriptionSettings": "转录",
     "version": "Version",
-    "voicemail": "Voicemail",
-    "webrtcNotConfigured": "浏览器通话不可用。您的管理员需要在电话服务提供商设置中启用WebRTC。",
-    "biometricDesc": "使用指纹或面容解锁，而不必输入PIN码。您的PIN码仍然有效，且永远不会被禁用。",
-    "biometricEnrolled": "此设备已开启生物识别解锁。",
-    "biometricInvalidated": "您设备的生物识别信息已更改，因此生物识别解锁已关闭。请在下方重新启用，或继续使用PIN码。",
-    "biometricPinPrompt": "输入PIN码以启用生物识别解锁"
+    "voicemail": "Voicemail"
   },
   "serverAddress": {
     "checking": "Checking...",
@@ -4433,9 +4433,6 @@
   "telephonyProvider": {
     "accountSid": "Account SID",
     "apiKey": "API Key",
-    "apiKeySecret": "API Key Secret",
-    "apiKeySid": "API Key SID",
-    "apiKeySidHelp": "在您的 Twilio/SignalWire 控制台中生成 API Key",
     "apiSecret": "API Secret",
     "applicationId": "Application ID",
     "ariPassword": "ARI Password",
@@ -4453,7 +4450,6 @@
     "currentProvider": "Current provider",
     "description": "Configure the telephony provider used for handling calls",
     "disconnected": "Not connected",
-    "enableWebrtc": "启用 WebRTC",
     "envFallback": "Using environment variable defaults (Twilio)",
     "error": "Connection error",
     "inAppAudioSupported": "志愿者可以在应用内接听来电（应用内音频）。",
@@ -4480,11 +4476,7 @@
     "testFailed": "Connection failed",
     "testSuccess": "Connection successful",
     "testing": "Testing...",
-    "title": "Telephony Provider",
-    "twimlAppSid": "TwiML App SID",
-    "twimlAppSidHelp": "创建一个 TwiML App，将语音 URL 指向您的 webhook",
-    "webrtcConfig": "WebRTC 配置",
-    "webrtcConfigHelp": "为志愿者启用基于浏览器的通话。需要额外的凭据。"
+    "title": "Telephony Provider"
   },
   "testConnection": "Test Connection",
   "timeline": {
