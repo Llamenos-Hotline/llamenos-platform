@@ -28,22 +28,38 @@ changelog = "CHANGELOG.md"
 #      extra_changelog_sections below, which is the ONE place to add one.
 #      Everything else — test, ci, chore, build, docs, refactor, style, revert,
 #      any unknown type — is out, whatever its scope.
-#   2. SCOPE. The allowlist below. A scope not listed is out by default.
+#   2. SCOPE. `scopes` (product) or `tooling_scopes` below; breaking changes pass.
 #   3. PATHS. A commit whose every path is test code, CI or test tooling is out
 #      even under a product scope: `fix(ios): flaky XCUITest` shipped nothing.
 #
 # Internal tooling (fleet, orchestrator, ci, tests, e2e, bdd, release pipeline,
 # scripts, lint, deps, site, agents, codegen, …) is deliberately absent from the
 # scopes and must stay absent: a `feat(fleet)` once shipped under "### Features"
-# in a user-facing release.
+# in a user-facing release. It is listed in `tooling_scopes` below instead.
+#
+# EVERY scope is classified (#3424), in `scopes` or in `tooling_scopes`. An
+# allowlist alone dropped each new product scope silently, and a commit left out
+# of the notes added nothing to the version bump, could not trigger a release, and
+# lost its `!`. The release PR job (`bun scripts/release/notes-scope.ts check`)
+# FAILS, naming the commit, for a `feat`/`fix`/breaking commit that changes a path
+# which ships when its scope is
+#   - in neither list: classify it here, in the same PR that introduces the area; or
+#   - a tooling scope: re-scope the commit to the product area it changed. A
+#     `fix(infra)` that touches only workflows or tests stays silent; one that
+#     edits the docker env example fails, and becomes `fix(deploy)`, `fix(env)`,
+#     `fix(config)`, `fix(docker)` or `fix(signal-notifier)`.
+# Nothing is dropped silently and nothing new is published by default.
 #
 # knope no longer reads commits (see [changes] below); it still validates this
-# table, and notes-scope.ts applies it the way knope did (tested against 0.22.4):
-#   - `feat|fix(<scope>)` with <scope> in this list (case-insensitive) → in.
-#   - Any other scope → out, including a multi-scope `fix(desktop,worker)`: the
-#     whole scope string is compared. Give a product change ONE scope.
+# table, and notes-scope.ts applies it:
+#   - `feat|fix(<scope>)` with <scope> in `scopes` (case-insensitive) → in.
+#   - A scope in `tooling_scopes` → out (the commit is left out of the notes).
+#   - `fix(a,b)`: in when every part is classified and any part is a product
+#     scope; refused when a part is unclassified.
 #   - No scope at all → in. An unscoped `feat:`/`fix:` therefore claims to be a
 #     whole-product change.
+#   - A breaking marker (`!` or a `BREAKING CHANGE` footer) passes the scope gate,
+#     and is out only when every path it touches ships nothing (tests, CI).
 # Every commit the rule leaves out is listed in the release PR body
 # (knope-release-pr.yml → scripts/release/notes-scope.ts), so a misjudged commit
 # is visible at release review, not silently dropped.
@@ -54,18 +70,36 @@ scopes = [
     "desktop", "ios", "android", "mobile", "clients", "client", "ui", "a11y", "i18n",
     # Server, sidecars and the shared layer
     "worker", "backend", "server", "api", "crypto", "protocol", "schemas", "db",
-    "sip-bridge", "asterisk", "signal", "signal-notifier", "firehose", "cms",
+    "sip-bridge", "asterisk", "asterisk-bridge", "voice", "signal", "signal-notifier",
+    "signal-notifications", "firehose", "cms", "migrations", "migration-safety",
     # Product domains
     "telephony", "messaging", "calls", "calling", "ringing", "ivr", "turn", "relay", "push",
     "auth", "webauthn", "identity", "roles", "permissions", "provisioning", "devices",
-    "recovery", "recovery-group", "pin", "puk", "account", "hubs", "settings", "setup",
+    "recovery", "recovery-group", "pin", "puk", "account", "hubs", "hub-authority",
+    "hub-chain", "hub-key", "settings", "setup", "provider-setup", "admin",
     "bootstrap-admin", "shifts", "invites", "incidents", "notes", "readers", "records",
-    "contacts", "conversations", "channels", "events", "evidence", "files", "triage",
-    "bans", "blasts", "blast", "audit", "analytics", "erasure", "shred", "geocoding",
-    "templates", "teams", "entity", "contract", "scope", "config", "env", "cors",
-    "middleware", "logging", "observability", "health", "security", "ssrf",
-    # The self-hostable stack operators deploy from a release
-    "deploy", "ansible", "docker", "helm", "iso", "opentofu",
+    "contacts", "conversations", "channels", "events", "evidence", "files", "uploads",
+    "triage", "bans", "blasts", "blast", "audit", "analytics", "erasure", "shred",
+    "retention", "stt", "privacy", "geocoding", "templates", "teams", "entity", "contract",
+    "scope", "config", "env", "cors", "middleware", "logging", "observability",
+    "health", "security", "ssrf",
+    # The self-hostable stack operators deploy from a release, and its edge
+    "deploy", "ansible", "docker", "helm", "iso", "opentofu", "sip-edge",
+]
+# Scopes whose commits are never published: the project's own machinery. A commit
+# under one of these that changes a path that ships is refused (see above), so
+# `infra`, `release` and `deps` can sit here: their product commits must say what
+# they changed. An entry ending in `/*` is a whole family (`fleet/verify`, …).
+tooling_scopes = [
+    # The fleet and its orchestrator
+    "fleet", "fleet/*", "fleet-review", "review", "orchestrator", "board", "agents", "contract-guard",
+    "codeowners",
+    # CI, tests and the dev loop
+    "ci", "tests", "test", "test-specs", "e2e", "bdd", "ios-e2e", "android-e2e", "desktop-e2e",
+    "telephony-e2e", "desktop-unit",
+    "lint", "dev", "dev-db", "codegen", "trust",
+    # Release machinery, scripts, dependencies, the marketing site, documentation sweeps
+    "release", "scripts", "deps", "site", "docs-sweep", "infra",
 ]
 # THE type opt-in. A type listed here is a release-note type: nothing else
 # has to change for one to be added (notes-scope.ts reads this table, and has
@@ -76,6 +110,14 @@ extra_changelog_sections = [
     { name = "Privacy", types = ["privacy"] },
     { name = "Performance", types = ["perf"] },
 ]
+
+# Commits that merged under a tooling scope but changed a product path, and can no
+# longer be edited: sha prefix → the product scope they should have carried. Applied
+# before the rule runs, so the note appears through the normal path. Never a waiver:
+# the target must be a product scope. Add an entry only for a commit already on main.
+[package.rescoped_commits]
+"8970ad807b21" = "deploy"          # #3419: no default secrets on the compose path, verified SSH host keys
+"9d5fbd1622af" = "signal-notifier" # #3403: NOTIFIER_URL retired, SIGNAL_NOTIFIER_URL is the address
 
 # knope reads no commits: scripts/release/notes-scope.ts is the one thing that
 # decides what is in the notes, and writes a changeset per entry it admits. With

@@ -137,6 +137,17 @@ jobs:
         id: last
         run: echo "tag=$(bun scripts/release/notes-scope.ts last-tag)" >> "$GITHUB_OUTPUT"
 
+      # Fail closed (#3424): a feat/fix/breaking commit that changes a path that ships,
+      # under a scope that knope.toml lists nowhere (`scopes`, `tooling_scopes`) or lists
+      # as tooling, would be silently left out of the notes, add nothing to the version
+      # bump, and lose its `!`. Name the commit and stop; the author classifies the scope
+      # or re-scopes the commit, and the PR keeps updating once main is clean. The same
+      # check runs again inside knope's `changesets` step, so it cannot be skipped.
+      - name: Every release-note commit has a classified scope
+        env:
+          LAST_TAG: ${{ steps.last.outputs.tag }}
+        run: bun scripts/release/notes-scope.ts check "$LAST_TAG" HEAD
+
       # Tolerate exactly one failure: knope's `releases::no_release` when the
       # release-notes rule really admitted nothing since the last tag. That
       # error is raised by the PrepareRelease step, before anything is committed
@@ -178,8 +189,10 @@ jobs:
       # drops is listed in the release PR body, where the release is reviewed:
       # left-out security/perf-style commits first, then other release-note
       # types under a non-product scope, then every other type in a collapsed
-      # block. knope's CreatePullRequest rewrites the body on every run, so
-      # appending here is idempotent per run.
+      # block. The body also lists the environment variable names the range removed
+      # (#3424), so a rename no commit marks as breaking is reviewed. knope's
+      # CreatePullRequest rewrites the body on every run, so appending here is
+      # idempotent per run.
       #
       # The body is read and written through the REST pulls endpoint, never
       # `gh pr view` / `gh pr edit`: those go through GraphQL and `gh pr edit`
@@ -203,13 +216,16 @@ jobs:
           fi
           excluded=$(bun scripts/release/notes-scope.ts excluded "$LAST_TAG" "$MAIN_SHA")
           echo "$excluded"
+          # An environment variable renamed or dropped without a `!` is only visible here (#3424).
+          config_removed=$(bun scripts/release/notes-scope.ts config-removed "$LAST_TAG" "$MAIN_SHA")
+          echo "$config_removed"
           body="${RUNNER_TEMP}/release-pr-body.md"
           gh api "repos/${REPO}/pulls/${pr}" --jq '.body // ""' > "$body"
           # A run that hit `no_release` did not rewrite the body; replace the
           # previous section instead of stacking a second one under it.
           marker='<!-- notes-scope -->'
           sed -i "/^${marker}\$/,\$d" "$body"
-          printf '\n%s\n%s\n' "$marker" "$excluded" >> "$body"
+          printf '\n%s\n%s\n\n%s\n' "$marker" "$excluded" "$config_removed" >> "$body"
           gh api -X PATCH "repos/${REPO}/pulls/${pr}" -F "body=@${body}" --silent
 
       # #1817 / #1114: the release PR can never earn `fleet/review` on its
