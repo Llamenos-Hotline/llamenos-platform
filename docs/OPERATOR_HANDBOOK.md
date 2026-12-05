@@ -278,6 +278,17 @@ If any container consistently uses >80% of available memory, consider upgrading 
 
 ### 4.1 Update Docker Images
 
+**Read the release's Breaking Changes before you pull.** A breaking change can rename or retire a setting in `.env`. Make the change first, then update.
+
+Settings renamed so far (the old names are no longer read; the server warns once at boot if one is still set):
+
+| Old name | Rename to | Since |
+|---|---|---|
+| `NOTIFIER_API_KEY` | `SIGNAL_NOTIFIER_BEARER_TOKEN` | first release after 0.21.26 |
+| `NOTIFIER_URL` | `SIGNAL_NOTIFIER_URL` | first release after 0.21.26 |
+
+If you upgrade with an old name still set, Signal notifications stop until it is renamed.
+
 ```bash
 cd /opt/llamenos/deploy/docker
 docker compose pull
