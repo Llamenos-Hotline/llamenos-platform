@@ -11,9 +11,9 @@
  * (#2472, #2481, #2482, #2477, #2487, #2473, #2488).
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   type AttributedEntry,
   assertOnMain,
@@ -32,6 +32,8 @@ import {
   configNames,
   describeViolation,
   isConfigFile,
+  landingCommit,
+  pullRequestViolations,
   removedConfigNames,
   renderConfigRemoved,
   scopeViolations,
@@ -73,11 +75,18 @@ describe('knope.toml scope lists', () => {
   // Internal tooling: never in release notes, never a version bump, unless it breaks (see below).
   test.each([
     'fleet', 'fleet-review', 'orchestrator', 'ci', 'tests', 'test', 'e2e', 'bdd', 'ios-e2e',
-    'android-e2e', 'desktop-e2e', 'release', 'scripts', 'lint', 'dev', 'dev-db', 'deps', 'site', 'agents',
+    'android-e2e', 'desktop-e2e', 'release', 'scripts', 'lint', 'dev', 'dev-db', 'deps', 'agents',
     'codegen', 'board', 'contract-guard', 'infra', 'trust', 'docs-sweep',
   ])('%s is a tooling scope, and not a product scope', (scope) => {
     expect(classifyScope(scope, scopes)).toBe('tooling')
     expect(scopes.product.has(scope)).toBe(false)
+  })
+
+  // The operator deploys the site themselves, like the server, the apps, the ISOs and the
+  // images, so a change to it is a change to something shipped.
+  test('site is a product scope, and not a tooling scope', () => {
+    expect(classifyScope('site', scopes)).toBe('product')
+    expect(scopes.tooling.has('site')).toBe(false)
   })
 
   test('the fleet/* family is tooling', () => {
@@ -890,6 +899,17 @@ describe('fail closed: a classified scope, or nothing that ships', () => {
     expect(violationsOf('not a conventional commit')).toEqual([])
   })
 
+  // site is a product scope: its commits reach the notes, and the gate still bites everything else.
+  test('fix(site) and feat(site) are listed, whatever the site paths; fix(infra) on the same paths is still refused', () => {
+    const paths = ['site/src/components/Header.astro', 'site/package.json', 'bun.lockb', 'CLAUDE.md', '.github/workflows/ci.yml']
+    expect(violationsOf('feat(site): docs navigation (#3455)', paths)).toEqual([])
+    expect(kindOf('feat(site): docs navigation (#3455)', paths)).toBe('listed')
+    expect(kindOf('fix(site): guides give the mounted callback paths (#3448)', ['site/src/content/docs/en/deploy/providers/twilio.md'])).toBe('listed')
+    expect(violationsOf('fix(infra): docs navigation (#3455)', paths)).toMatchObject([{ scope: 'infra', why: 'tooling' }])
+    // site is not a way to hide a shipping path under a tooling scope: the same paths under `ci` still fail.
+    expect(violationsOf('fix(ci): x', paths)).toMatchObject([{ scope: 'ci', why: 'tooling' }])
+  })
+
   test('a multi-scope commit fails on an unclassified part, or when every part is tooling and it ships', () => {
     expect(violationsOf('fix(worker,fleet): x')).toEqual([])
     expect(violationsOf('fix(worker,newscope): x')).toMatchObject([{ why: 'unclassified', unclassified: ['newscope'] }])
@@ -937,11 +957,36 @@ describe('rescoped_commits — fixing the scope of a commit that already merged'
     expect(() => applyRescopes([infra], new Map([[sha.slice(0, 12), 'nonsense']]), scopes)).toThrow('product scope')
   })
 
-  test('knope.toml re-scopes the two merged commits that motivated this, to product scopes', () => {
+  test('knope.toml re-scopes the merged commits that motivated this, to product scopes', () => {
     const rescopes = loadRescopes()
     expect([...rescopes.keys()].every((k) => /^[0-9a-f]{12}$/.test(k))).toBe(true)
     applyRescopes([], rescopes, scopes)
-    expect([...rescopes.values()]).toEqual(['deploy', 'signal-notifier'])
+    expect([...rescopes.values()]).toEqual(['deploy', 'signal-notifier', 'deploy'])
+  })
+
+  // #3431 merged as `fix(infra)` and made SIGNAL_NOTIFIER_AT_REST_SECRET a required deployment secret.
+  // Its real file list: without the entry the gate refuses it; with it, the note reaches a self-hoster.
+  test("#3431's real commit is refused without its knope.toml entry and listed with it", () => {
+    const sha = 'd9187bc9fc751a986550b8194ed00f68d8420516'
+    const files = [
+      '.env.example',
+      '.github/workflows/ci.yml',
+      'deploy/PRODUCTION_CHECKLIST.md',
+      'deploy/ansible/scripts/check-no-default-secrets.py',
+      'deploy/docker/.env.example',
+      'deploy/docker/docker-compose.yml',
+      'deploy/docker/first-run.sh',
+      'deploy/docker/tests/no-default-secrets.test.ts',
+      'docs/QUICKSTART.md',
+    ]
+    const message = 'fix(infra): deploy SIGNAL_NOTIFIER_AT_REST_SECRET; pin every variable the notifier reads (#3422) (#3431)'
+    const as = (rescopes: ReadonlyMap<string, string>) => applyRescopes([commit(message, files, sha)], rescopes, scopes)
+    expect(scopeViolations(as(new Map()), scopes, sections)).toMatchObject([{ scope: 'infra', why: 'tooling' }])
+    const rescoped = as(loadRescopes())
+    expect(scopeViolations(rescoped, scopes, sections)).toEqual([])
+    expect(noteEntries(rescoped, scopes, sections).map((e) => [e.section, e.description])).toEqual([
+      ['Fixes', 'deploy SIGNAL_NOTIFIER_AT_REST_SECRET; pin every variable the notifier reads (#3422) (#3431)'],
+    ])
   })
 
   test('a malformed table is refused', () => {
@@ -1128,5 +1173,135 @@ describe('release boundaries must be reachable from main', () => {
     git('update-ref', '-d', 'refs/remotes/origin/main')
     git('branch', '-m', 'main', 'trunk')
     expect(() => assertOnMain('previous release', 'v0.21.26', dir)).toThrow(/none of refs\/remotes\/origin\/main, refs\/heads\/main exists/)
+  })
+})
+
+// The check that runs on the pull request, where the title can still be edited. Same rule as
+// `check` (scopeViolations); only the commit it judges differs: the squash commit the PR becomes.
+describe('check-pr — the same gate, before the merge', () => {
+  const repos: string[] = []
+  afterAll(() => {
+    for (const dir of repos) rmSync(dir, { recursive: true, force: true })
+  })
+
+  /** main (origin/main) with one commit, and a branch that adds `files`, one commit each. */
+  function pr(files: Record<string, string>, messages: readonly string[] = ['wip']) {
+    const dir = mkdtempSync(join(tmpdir(), 'notes-scope-pr-'))
+    repos.push(dir)
+    const git = (...args: string[]): string => {
+      const r = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, stderr: 'pipe' })
+      if (r.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr.toString()}`)
+      return r.stdout.toString().trim()
+    }
+    git('init', '-q', '-b', 'main')
+    writeFileSync(join(dir, 'README.md'), 'x')
+    git('add', '.')
+    git('commit', '-m', 'chore: base')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git('checkout', '-q', '-b', 'pr')
+    Object.entries(files).forEach(([path, content], i) => {
+      const full = join(dir, path)
+      mkdirSync(dirname(full), { recursive: true })
+      writeFileSync(full, content)
+      git('add', '.')
+      git('commit', '-m', messages[i] ?? messages[messages.length - 1])
+    })
+    // main moves on after the branch point: its commits are not the PR's.
+    git('checkout', '-q', 'main')
+    mkdirSync(join(dir, 'apps/worker'), { recursive: true })
+    writeFileSync(join(dir, 'apps/worker/other.ts'), 'y')
+    git('add', '.')
+    git('commit', '-m', 'fix(infra): someone else, already on main')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git('checkout', '-q', 'pr')
+    return { dir, git, run: (title: string, body = '') => pullRequestViolations('origin/main', 'HEAD', title, body, scopes, sections, dir) }
+  }
+
+  test('a mis-scoped title on a shipping path is refused, naming the scope and the range', () => {
+    const { run } = pr({ 'deploy/docker/.env.example': 'A=1' })
+    const { violations, range } = run('fix(infra): deploy a new required secret (#1)')
+    expect(violations).toMatchObject([{ scope: 'infra', why: 'tooling' }])
+    expect(describeViolation(violations[0])).toContain('"fix(infra): deploy a new required secret (#1)"')
+    expect(range).toMatch(/^[0-9a-f]{9}\.\.HEAD$/)
+  })
+
+  test('the same change under a product scope, or with a classified `site`, passes', () => {
+    expect(pr({ 'deploy/docker/.env.example': 'A=1' }).run('fix(deploy): a new required secret').violations).toEqual([])
+    expect(pr({ 'site/src/x.astro': 'a' }).run('feat(site): docs navigation').violations).toEqual([])
+  })
+
+  test('an unclassified scope on a shipping path is refused', () => {
+    expect(pr({ 'apps/worker/x.ts': 'a' }).run('feat(newscope): x').violations).toMatchObject([{ scope: 'newscope', why: 'unclassified' }])
+  })
+
+  test('a mis-scoped title that touches only CI stays silent, as it does on main', () => {
+    expect(pr({ '.github/workflows/x.yml': 'a' }).run('fix(infra): pin the runner').violations).toEqual([])
+  })
+
+  // Squash merging lands the title, not the branch commits: judging the branch's own messages
+  // would flag a commit that is squashed away and pass a title no commit mentions.
+  test('the title is judged, not the messages of the branch commits', () => {
+    const { run } = pr({ 'deploy/docker/.env.example': 'A=1' }, ['fix(infra): wip'])
+    expect(run('fix(deploy): a new required secret').violations).toEqual([])
+    expect(run('fix(infra): a new required secret').violations).toHaveLength(1)
+  })
+
+  test('the body is part of the message: a BREAKING CHANGE footer makes a tooling scope refused', () => {
+    const { run } = pr({ 'apps/worker/x.ts': 'a' })
+    expect(run('chore(infra): tidy').violations).toEqual([])
+    expect(run('chore(infra): tidy', '## Summary\n\nBREAKING CHANGE: the env var is renamed').violations).toHaveLength(1)
+  })
+
+  // Only the PR's own paths count: apps/worker/other.ts landed on main after the branch point.
+  test('the range is merge-base..HEAD, not main..HEAD, so commits already on main are not re-flagged', () => {
+    const { run } = pr({ '.github/workflows/x.yml': 'a' })
+    expect(run('fix(infra): pin the runner').violations).toEqual([])
+  })
+
+  test('it cannot pass vacuously: no commits, no changed files, no title, no merge base are errors', () => {
+    const { dir, git, run } = pr({ 'apps/worker/x.ts': 'a' })
+    expect(() => run('')).toThrow('no title')
+    expect(() => pullRequestViolations('origin/main', 'origin/main', 'fix(infra): x', '', scopes, sections, dir)).toThrow('holds no commits')
+    expect(() => pullRequestViolations('origin/nope', 'HEAD', 'fix(infra): x', '', scopes, sections, dir)).toThrow('merge-base')
+    git('checkout', '-q', '-b', 'empty', 'origin/main')
+    git('commit', '--allow-empty', '-m', 'fix(infra): nothing')
+    expect(() => pullRequestViolations('origin/main', 'HEAD', 'fix(infra): x', '', scopes, sections, dir)).toThrow('changes no files')
+  })
+
+  test('landingCommit joins the title and a non-empty body', () => {
+    expect(landingCommit('a', ' fix(x): t ', '', ['p']).message).toBe('fix(x): t')
+    expect(landingCommit('a', 'fix(x): t', '\n body \n', ['p']).message).toBe('fix(x): t\n\nbody')
+  })
+
+  // The shapes that broke main (#3431's deploy files, #3455's site + lockfile), as pull requests: refused at the PR.
+  test.each([
+    ['fix(infra): deploy SIGNAL_NOTIFIER_AT_REST_SECRET (#3431)', { 'deploy/docker/.env.example': 'A=1', 'deploy/PRODUCTION_CHECKLIST.md': 'a' }, 'infra'],
+    ['feat(infra): docs navigation (#3455)', { 'site/src/components/Header.astro': 'a', 'bun.lockb': 'b' }, 'infra'],
+  ] as const)('%s', (title, files, scope) => {
+    expect(pr({ ...files }).run(title).violations).toMatchObject([{ scope, why: 'tooling' }])
+  })
+})
+
+describe('the pull request workflow runs the same script', () => {
+  const read = (name: string) => readFileSync(join(import.meta.dir, '../../.github/workflows', name), 'utf8')
+  const pullRequest = read('release-notes-scope.yml')
+  const code = pullRequest.replace(/^\s*#.*$/gm, '')
+
+  test('on pull_request, from the PR head, with the full history for the merge base', () => {
+    expect(pullRequest).toMatch(/pull_request:\s*\n\s*types: \[[^\]]*synchronize[^\]]*edited[^\]]*\]/)
+    expect(pullRequest).toContain('ref: ${{ github.event.pull_request.head.sha }}')
+    expect(pullRequest).toContain('fetch-depth: 0')
+  })
+
+  test('it calls check-pr with the base ref, never $LAST_TAG, and the main job still calls check', () => {
+    expect(pullRequest).toContain('bun scripts/release/notes-scope.ts check-pr "origin/${BASE_REF}" "$HEAD_SHA"')
+    expect(code).not.toContain('LAST_TAG')
+    expect(read('knope-release-pr.yml')).toContain('bun scripts/release/notes-scope.ts check "$LAST_TAG" HEAD')
+  })
+
+  test('the title is read live and never interpolated into a shell command', () => {
+    expect(pullRequest).toContain('gh api "repos/$REPO/pulls/$PR" --jq \'.title\'')
+    const runBlocks = pullRequest.split(/\n\s*run: \|\n/).slice(1).join('\n')
+    expect(runBlocks).not.toMatch(/\$\{\{\s*github\.event\.pull_request\.(title|body)/)
   })
 })

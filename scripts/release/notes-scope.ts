@@ -1051,6 +1051,52 @@ export function releaseCommits(version: string, toRef?: string, cwd: string = RO
   return gitLog(`${previous}..${target}`, cwd)
 }
 
+/**
+ * What a pull request will leave on main, as one commit. This repository squash-merges with
+ * the PR title as the subject and the PR body as the body (repo setting, `PR_TITLE`/`PR_BODY`),
+ * so the commit messages on the branch never land: the title and body are the message
+ * `check` will judge on main, and the diff against the merge base is its path list. Judging the
+ * branch's own commits instead would flag intermediate commits that are squashed away and pass
+ * a title the branch commits never mention.
+ */
+export function landingCommit(sha: string, title: string, body: string, paths: readonly string[]): Commit {
+  const text = body.trim()
+  return { sha, message: text === '' ? title.trim() : `${title.trim()}\n\n${text}`, paths: [...paths] }
+}
+
+/**
+ * The same fail-closed rule as `check`, applied before the merge, while the author can still
+ * edit the title (#3424). It cannot pass vacuously: it throws, instead of returning no
+ * violations, when it has nothing to judge (no merge base, no commits or changed paths in
+ * `<merge-base>..<head>`, an empty title), so a shallow clone or a bad ref is a red job.
+ */
+export function pullRequestViolations(
+  base: string,
+  head: string,
+  title: string,
+  body: string,
+  scopes: ScopeLists,
+  noteSections: ReadonlyMap<string, string>,
+  cwd: string = ROOT,
+): { range: string; violations: ScopeViolation[] } {
+  const git = (...args: string[]): string => {
+    const r = Bun.spawnSync(['git', ...args], { cwd, stderr: 'pipe' })
+    if (r.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.stderr.toString().trim()}`)
+    return r.stdout.toString().trim()
+  }
+  const mergeBase = git('merge-base', base, head)
+  const range = `${mergeBase.slice(0, 9)}..${head}`
+  if (title.trim() === '') throw new Error('the pull request has no title, so there is no commit message to judge')
+  if (Number(git('rev-list', '--count', `${mergeBase}..${head}`)) === 0) {
+    throw new Error(`${range} holds no commits: nothing to judge, and a check that judges nothing must not pass. Is the checkout shallow, or is ${head} already on ${base}?`)
+  }
+  // --no-renames, as in `gitLog`: a file moved out of the product is a product change.
+  const paths = git('diff', '--no-renames', '--name-only', mergeBase, head).split('\n').filter(Boolean)
+  if (paths.length === 0) throw new Error(`${range} changes no files: nothing to judge, and a check that judges nothing must not pass.`)
+  const landing = landingCommit(git('rev-parse', head), title, body, paths)
+  return { range, violations: scopeViolations([landing], scopes, noteSections) }
+}
+
 /** The version PrepareRelease just bumped the working tree to. */
 function preparedVersion(): string {
   return semver(readFileSync(join(ROOT, 'package.json'), 'utf8'), 'package.json')
@@ -1062,6 +1108,7 @@ if (import.meta.main) {
     console.error(
       'usage: bun scripts/release/notes-scope.ts excluded <from-ref> [<to-ref>]\n' +
         '       bun scripts/release/notes-scope.ts check|changesets|verify|admitted|config-removed [<from-ref> [<to-ref>]]\n' +
+        '       PR_TITLE=… PR_BODY=… bun scripts/release/notes-scope.ts check-pr <base-ref> [<head-ref>]\n' +
         '       bun scripts/release/notes-scope.ts last-tag\n' +
         '       bun scripts/release/notes-scope.ts surface-notes <api|desktop|android|ios> <version> [<to-ref>]\n' +
         '       bun scripts/release/notes-scope.ts updater-notes <version> [<to-ref>]',
@@ -1078,6 +1125,21 @@ if (import.meta.main) {
   } else if (command === 'config-removed') {
     const from = fromArg ?? lastReleaseTag()
     console.log(renderConfigRemoved(removedConfigNames(configSnapshot(from), configSnapshot(to)), `${from}..${to}`))
+  } else if (command === 'check-pr') {
+    if (!fromArg) usage()
+    const title = process.env.PR_TITLE ?? ''
+    const { range, violations } = pullRequestViolations(fromArg, to, title, process.env.PR_BODY ?? '', scopes, noteSections)
+    if (violations.length > 0) {
+      for (const v of violations) console.error(`::error::release notes: ${describeViolation(v)}`)
+      console.error(
+        `This pull request would merge as "${title.trim()}", and ${range} changes a path that ships under a scope the release notes drop or refuse. ` +
+          'Squash merging uses the PR title as the commit message, so edit the title now: ' +
+          'once it is on main the message cannot change and only a `[package.rescoped_commits]` entry in knope.toml can fix it. ' +
+          'Or classify the scope in knope.toml; see scripts/release/notes-scope.ts.',
+      )
+      process.exit(1)
+    }
+    console.log(`"${title.trim()}" has a classified scope or touches nothing that ships (${range}).`)
   } else if (command === 'last-tag') {
     console.log(lastReleaseTag())
   } else if (command === 'surface-notes' || command === 'updater-notes') {

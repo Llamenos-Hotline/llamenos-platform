@@ -1,0 +1,76 @@
+# Run the release-notes scope gate on the pull request, where it is still cheap to fix.
+#
+# `knope-release-pr.yml` runs `notes-scope.ts check` on every push to main. By then
+# the commit is merged and its message is immutable, so a mis-scoped commit
+# (`fix(infra)` over deploy/, `fix(site)` while `site` was a tooling scope) can only
+# be repaired by a permanent `[package.rescoped_commits]` entry, and no release PR is
+# prepared until someone notices (run 47543200459, three commits at once). This runs
+# the SAME script and the SAME rule one step earlier, as `check-pr`, so the author
+# is told while the title can still be edited.
+#
+# What it judges is the commit the PR becomes. The repository squash-merges with the
+# PR title as the subject and the PR body as the body, so the branch's own commit
+# messages never reach main: `check-pr` takes the title and body as the message and
+# `git diff <merge-base>` as its paths. The range is `merge-base(base, head)..head`,
+# never `$LAST_TAG..HEAD`, which would re-flag history already on main on every
+# unrelated PR. It throws, rather than passes, when there is nothing to judge (no
+# merge base, no commits or changed files in the range, an empty title).
+#
+# The title is read from the API when the step runs, not from the event payload: a
+# re-run replays the payload as it was, so an author who fixes the title and re-runs
+# would be judged on the old one (the same reason secret-scan.yml reads the PR
+# description live, #3127). `edited` re-judges a title change on its own.
+#
+# The head SHA is checked out, not the default `refs/pull/N/merge`: on the merge ref
+# HEAD is a synthetic merge commit and the diff would include main's own changes.
+#
+# Hosted runner, nothing from the repository's secrets: a fork PR must not execute
+# on our own infrastructure. Not a required check by itself; it informs the author.
+name: Release notes scope
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}  # deny-all; per-job permissions below
+
+concurrency:
+  group: release-notes-scope-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  release-notes-scope:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read  # read the live title and body
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          # The merge base needs the history of both sides.
+          fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: "1.3.5"
+
+      - name: The commit this PR becomes has a classified scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Title and body are attacker-controlled text: they travel through the
+          # environment only, never through the shell's command line.
+          PR_TITLE="$(gh api "repos/$REPO/pulls/$PR" --jq '.title')"
+          PR_BODY="$(gh api "repos/$REPO/pulls/$PR" --jq '.body // ""')"
+          export PR_TITLE PR_BODY
+          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          bun scripts/release/notes-scope.ts check-pr "origin/${BASE_REF}" "$HEAD_SHA"
