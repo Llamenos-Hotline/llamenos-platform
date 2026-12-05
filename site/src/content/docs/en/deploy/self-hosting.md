@@ -111,6 +111,19 @@ ansible-playbook deploy/ansible/playbooks/preflight.yml -i your_inventory
 ansible-playbook deploy/ansible/playbooks/smoke-check.yml -i your_inventory
 ```
 
+## Upgrading
+
+Before you update to a new release, read its **Breaking Changes** in the [changelog](/changelog). A breaking change can rename or retire a setting in your `.env`; make that change first, then pull the new images.
+
+Settings renamed so far (the old names are no longer read):
+
+| Old name | Rename to |
+|---|---|
+| `NOTIFIER_API_KEY` | `SIGNAL_NOTIFIER_BEARER_TOKEN` |
+| `NOTIFIER_URL` | `SIGNAL_NOTIFIER_URL` |
+
+If an old name is still set, the server warns at boot and Signal notifications stop until you rename it.
+
 ## Next steps
 
 - [Docker Compose Deployment](/docs/deploy/docker) — single-server guide
