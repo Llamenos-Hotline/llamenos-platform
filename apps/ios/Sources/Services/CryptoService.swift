@@ -822,7 +822,8 @@ final class CryptoService: @unchecked Sendable {
     // MARK: - Test Support
 
     #if DEBUG
-    /// Store a hub key directly in Rust for testing (bypasses FFI envelope decryption).
+    /// Generate a throwaway admin-test device identity in Rust, protected by `XCTEST_MOCK_PIN`
+    /// (or the default test PIN), so a UI test launch holds a real device key.
     func setMockIdentity() {
         let pin = ProcessInfo.processInfo.environment["XCTEST_MOCK_PIN"] ?? "12345678"
         let deviceId = "xctest-device-\(UUID().uuidString)"
