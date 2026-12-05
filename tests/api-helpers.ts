@@ -30,6 +30,7 @@ import {
   encryptContent,
   wrapKeyForRecipient,
   hpkeRecipientForSeed,
+  importedDeviceHpkeRecipient,
   encryptMessageForDesktop,
   type DesktopReaderEnvelope,
 } from './crypto-helpers'
@@ -654,12 +655,16 @@ export async function createUserViaApi(
  * X25519 key comes from `hpkeRecipientForSeed`, the one place that knows how an
  * identity is addressed, so the key registered here is the key tests unwrap
  * with.
+ *
+ * `x25519Pubkey` overrides that default for an identity that a BROWSER signs in
+ * as: the device the webview imports holds the HKDF-derived key, not the seed
+ * as a raw scalar (see `createBrowserVolunteerViaApi`).
  */
 export async function registerDeviceKeyViaApi(
   request: APIRequestContext,
   seedHex: string,
+  x25519Pubkey: string = hpkeRecipientForSeed(seedHex).pubkeyHex,
 ): Promise<string> {
-  const x25519Pubkey = hpkeRecipientForSeed(seedHex).pubkeyHex
   const { status, data } = await apiPost(
     request,
     '/devices/register',
@@ -717,6 +722,29 @@ export async function deleteUserViaApi(
   if (status !== 200) {
     throw new Error(`Failed to delete user: ${status}`)
   }
+}
+
+/**
+ * Create a user a BROWSER signs in as (`loginAsVolunteer`) who is also a
+ * registered hub-key recipient (#3445).
+ *
+ * `createVolunteerViaApi` registers the seed as a raw X25519 scalar — the key
+ * the tests that unwrap IN TEST CODE hold. The webview instead imports the seed
+ * as a device (`device_import_and_load`), whose encryption key is
+ * HKDF(signingSeed, LABEL_DEVICE_ENCRYPTION_SEED). A hub key an admin device
+ * wraps for the registered key then opens for nobody: the volunteer's
+ * `useHubKeys` fails with `decryption_failed: HPKE open failed` as soon as any
+ * admin client distributes the key — a crypto error the registry, not the
+ * client, caused. A real device registers the key it holds, so this is the
+ * registry a real device would have written.
+ */
+export async function createBrowserVolunteerViaApi(
+  request: APIRequestContext,
+  options?: { name?: string; phone?: string; roleIds?: string[]; hubId?: string },
+): Promise<CreateUserResult> {
+  const user = await createUserViaApi(request, options)
+  await registerDeviceKeyViaApi(request, user.seedHex, importedDeviceHpkeRecipient(user.seedHex).pubkeyHex)
+  return user
 }
 
 /** @deprecated Use deleteUserViaApi instead */

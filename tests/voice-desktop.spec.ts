@@ -14,7 +14,7 @@
 import type { Page } from '@playwright/test'
 import { test, expect } from './console-guard'
 import { Timeouts, loginAsVolunteer, useScenarioHub } from './helpers'
-import { createHubViaApi, createVolunteerViaApi } from './api-helpers'
+import { createHubViaApi, createBrowserVolunteerViaApi } from './api-helpers'
 import { simulateIncomingCall, uniqueCallerNumber } from './simulation-helpers'
 
 test.setTimeout(90_000)
@@ -53,7 +53,7 @@ test.describe('desktop in-app voice (mock IPC)', () => {
     // the absence asserted below is only this test's to assert for a user no
     // other spec can clock in: a fresh volunteer whose only hub is this one.
     const hubId = await createHubViaApi(request, `voice-lifecycle-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
-    const volunteer = await createVolunteerViaApi(request, { hubId })
+    const volunteer = await createBrowserVolunteerViaApi(request, { hubId })
     await page.addInitScript((id) => {
       (window as unknown as Record<string, unknown>).__TEST_WORKER_HUB = id
     }, hubId)

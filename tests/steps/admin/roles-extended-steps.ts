@@ -13,6 +13,7 @@ import { TestIds, navTestIdMap, Timeouts, loginAsVolunteer } from '../../helpers
 import { Navigation, VolunteerPage } from '../../pages/index'
 import {
   seedHexToPubkey,
+  createBrowserVolunteerViaApi,
   createVolunteerViaApi,
   createRoleViaApi,
   listRolesViaApi,
@@ -30,7 +31,7 @@ import {
 Given('I am logged in as a volunteer', async ({ page, request, rolesWorld, workerHub }) => {
   // Create a real volunteer via API with proper auth, then login.
   // Also add them to workerHub so the hub-scoped CMS toggle takes effect for them.
-  const vol = await createVolunteerViaApi(request, {
+  const vol = await createBrowserVolunteerViaApi(request, {
     name: `RoleVol ${Date.now()}`,
     roleIds: ['role-volunteer'],
   })
@@ -43,7 +44,7 @@ Given('I am logged in as a reporter', async ({ page, request, rolesWorld, worker
   // Create a volunteer with reporter role, a reporter IN workerHub: a role grants
   // nothing in a hub its holder is not a member of, so a refusal there would be
   // for the membership, not the role (#2461).
-  const vol = await createVolunteerViaApi(request, {
+  const vol = await createBrowserVolunteerViaApi(request, {
     name: `Reporter ${Date.now()}`,
     roleIds: ['role-reporter'],
   })
