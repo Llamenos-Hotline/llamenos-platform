@@ -124,6 +124,7 @@
     "LABEL_DEVICE_PUSH_TOKEN_SEAL": "llamenos:device-push-token-seal:v1",
     "LABEL_USER_NAME_SEAL": "llamenos:user-name-seal:v1",
     "LABEL_INVITE_CONTACT_SEAL": "llamenos:invite-contact-seal:v1",
-    "LABEL_DEVICE_NAME_SEAL": "llamenos:device-name-seal:v1"
+    "LABEL_DEVICE_NAME_SEAL": "llamenos:device-name-seal:v1",
+    "LABEL_BAN_REASON": "llamenos:ban-reason:v1"
   }
 }

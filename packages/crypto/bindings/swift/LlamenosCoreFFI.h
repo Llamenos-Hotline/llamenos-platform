@@ -568,6 +568,11 @@ void uniffi_llamenos_core_fn_func_mobile_lock(RustCallStatus *_Nonnull out_statu
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_OPEN_BAN_REASON
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_OPEN_BAN_REASON
+RustBuffer uniffi_llamenos_core_fn_func_mobile_open_ban_reason(RustBuffer encrypted_content, RustBuffer envelopes, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_OPEN_CASE
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_OPEN_CASE
 RustBuffer uniffi_llamenos_core_fn_func_mobile_open_case(RustBuffer purpose, RustBuffer encrypted_content, RustBuffer envelopes, RustCallStatus *_Nonnull out_status
@@ -633,6 +638,11 @@ RustBuffer uniffi_llamenos_core_fn_func_mobile_resolve_admin_readers(RustBuffer 
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_RESTORE_BACKUP_AND_LOAD
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_RESTORE_BACKUP_AND_LOAD
 RustBuffer uniffi_llamenos_core_fn_func_mobile_restore_backup_and_load(RustBuffer backup_json, RustBuffer credential, int8_t is_recovery_key, RustBuffer new_pin, RustBuffer device_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_SEAL_BAN_REASON
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_SEAL_BAN_REASON
+RustBuffer uniffi_llamenos_core_fn_func_mobile_seal_ban_reason(RustBuffer plaintext, RustBuffer reader_pubkeys, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_SEAL_CASE
@@ -1349,6 +1359,12 @@ uint16_t uniffi_llamenos_core_checksum_func_mobile_lock(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_OPEN_BAN_REASON
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_OPEN_BAN_REASON
+uint16_t uniffi_llamenos_core_checksum_func_mobile_open_ban_reason(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_OPEN_CASE
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_OPEN_CASE
 uint16_t uniffi_llamenos_core_checksum_func_mobile_open_case(void
@@ -1424,6 +1440,12 @@ uint16_t uniffi_llamenos_core_checksum_func_mobile_resolve_admin_readers(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_RESTORE_BACKUP_AND_LOAD
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_RESTORE_BACKUP_AND_LOAD
 uint16_t uniffi_llamenos_core_checksum_func_mobile_restore_backup_and_load(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_SEAL_BAN_REASON
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_SEAL_BAN_REASON
+uint16_t uniffi_llamenos_core_checksum_func_mobile_seal_ban_reason(void
     
 );
 #endif

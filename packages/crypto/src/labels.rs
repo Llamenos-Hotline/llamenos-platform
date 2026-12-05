@@ -536,6 +536,12 @@ pub const LABEL_INVITE_CONTACT_SEAL: &str = "llamenos:invite-contact-seal:v1";
 /// AAD = the device id. OS-assigned device names routinely carry the owner's name.
 pub const LABEL_DEVICE_NAME_SEAL: &str = "llamenos:device-name-seal:v1";
 
+/// A hub ban's free-text reason (#2191): the admin's note about a caller, sealed
+/// per reader. The content AAD is `UTF-8(label)` and the key-wrap AAD is
+/// `label:key-wrap` (`crate::ban_reason`). Never used on a platform-wide ban,
+/// which carries no free text.
+pub const LABEL_BAN_REASON: &str = "llamenos:ban-reason:v1";
+
 // =============================================================================
 // LABEL REGISTRY — every label string at a fixed index (u8).
 //
@@ -733,6 +739,8 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_INVITE_CONTACT_SEAL, // 120
     // 121: Server seal of a device's name (#2181)
     LABEL_DEVICE_NAME_SEAL, // 121
+    // 122: A hub ban's sealed free-text reason (#2191)
+    LABEL_BAN_REASON, // 122
 ];
 
 /// Look up a label string by its registry index.
