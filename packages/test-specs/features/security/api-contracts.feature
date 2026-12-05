@@ -31,13 +31,11 @@ Feature: API Contract Validation
   Scenario: Create ban rejects non-E164 phone
     When an admin sends "POST" to "/api/hubs/:hubId/bans" with body:
       | phone  | 555-123-4567      |
-      | reason | invalid phone test |
     Then the response status should be 400
 
   Scenario: Create ban rejects phone without plus prefix
     When an admin sends "POST" to "/api/hubs/:hubId/bans" with body:
       | phone  | 15551234567       |
-      | reason | no plus prefix    |
     Then the response status should be 400
 
   # ─── Required Fields Missing ───────────────────────────────────────
@@ -189,10 +187,15 @@ Feature: API Contract Validation
     When an admin creates a shift with valid data
     Then the response status should not be 400
 
+  Scenario: Create ban refuses a plaintext reason
+    When an admin sends "POST" to "/api/hubs/:hubId/bans" with body:
+      | phone  | +15550003334        |
+      | reason | plaintext ban reason |
+    Then the response status should be 400
+
   Scenario: Create ban accepts valid E164 phone
     When an admin sends "POST" to "/api/hubs/:hubId/bans" with body:
       | phone  | +15550003333 |
-      | reason | valid test   |
     Then the response status should not be 400
 
   Scenario: Spam settings accepts valid bounds
@@ -215,7 +218,6 @@ Feature: API Contract Validation
     Given I am authenticated as admin
     When an admin sends "POST" to "/api/hubs/:hubId/bans" with body:
       | phone  | +15550001111   |
-      | reason | audit log test |
     Then the response status should be 200
     And the audit log entry for "numberBanned" should not contain the raw phone "+15550001111"
 
@@ -244,5 +246,4 @@ Feature: API Contract Validation
     Given I am authenticated as admin
     When an admin sends "POST" to "/api/hubs/:hubId/bans" with body:
       | phone  | +15550002222 |
-      | reason | admin ban    |
     Then the response status should be 200

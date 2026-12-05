@@ -12,7 +12,7 @@ import { Given, When, Then, getState, setState } from './fixtures'
 import { getScenarioState } from './common.steps'
 import { setLastResponse } from './shared-state'
 import type { CallRecord } from '@protocol/schemas/calls'
-import { apiPost, apiGet, listBansViaApi, listNotesViaApi, sealedNoteFields } from '../../api-helpers'
+import { apiPost, apiGet, listBansViaApi, listNotesViaApi, sealedNoteFields, sealBanReasonForTest } from '../../api-helpers'
 import {
   simulateIncomingCall,
   simulateAnswerCall,
@@ -98,7 +98,7 @@ When(
     const res = await apiPost(
       request,
       `/hubs/${state.hubId}/calls/${state.callId}/ban`,
-      { reason },
+      { encryptedReason: await sealBanReasonForTest(reason) },
       state.volunteers[volIndex].deviceKey,
     )
     state.lastApiResponse = res

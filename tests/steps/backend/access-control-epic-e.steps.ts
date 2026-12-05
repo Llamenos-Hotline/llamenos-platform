@@ -34,6 +34,7 @@ import {
   createRecordViaApi,
   linkContactToRecordViaApi,
   listBansViaApi,
+  sealBanReasonForTest,
   addHubMemberViaApi
 } from '../../api-helpers'
 import { TestDB } from '../../db-helpers'
@@ -759,7 +760,7 @@ Given('I am authenticated as an admin with {string} permission', async ({ reques
 
 When('I ban the phone number {string} with reason {string}', async ({ request, world }, phone: string, reason: string) => {
   const s = getS(world)
-  setLastResponse(world, await apiPost(request, `/hubs/${s.currentHubId}/bans`, { phone, reason }, s.currentActorSeed!))
+  setLastResponse(world, await apiPost(request, `/hubs/${s.currentHubId}/bans`, { phone, encryptedReason: await sealBanReasonForTest(reason) }, s.currentActorSeed!))
 })
 
 /** Digits that appear in the numbers these scenarios ban (last four of each, and the national number). */
@@ -770,7 +771,7 @@ Then('the ban response carries no phone number', ({ world }) => {
   const ban = (res.data as { ban?: Record<string, unknown> }).ban
   expect(ban).toBeDefined()
   expect(ban).not.toHaveProperty('phone')
-  expect(Object.keys(ban!).sort()).toEqual(['bannedAt', 'bannedBy', 'phoneHash', 'reason'])
+  expect(Object.keys(ban!).sort()).toEqual(['bannedAt', 'bannedBy', 'encryptedReason', 'phoneHash'])
   // phoneHash and bannedBy are hex strings of random digits: a run like "1234"
   // appears in one by chance (~1 in 500 responses), which is not the number
   // leaking. Their shape is pinned instead, and every other field is searched
@@ -785,7 +786,7 @@ When('I bulk ban phones [{string}, {string}]', async ({ request, world }, phone1
   const s = getS(world)
   setLastResponse(world, await apiPost(request, `/hubs/${s.currentHubId}/bans/bulk`, {
     phones: [phone1, phone2],
-    reason: 'epic-e bulk ban test',
+    encryptedReason: await sealBanReasonForTest('epic-e bulk ban test'),
   }, s.currentActorSeed!))
 })
 
@@ -796,7 +797,8 @@ Then('the ban list carries no phone number', async ({ request, world }) => {
   expect(bans.length).toBeGreaterThan(0)
   for (const ban of bans) {
     expect(ban).not.toHaveProperty('phone')
-    expect(Object.keys(ban).sort()).toEqual(['bannedAt', 'bannedBy', 'phoneHash', 'reason'])
+    // `reason` is the helper's view of `encryptedReason` opened as the hub admin; the server sends only the sealed one.
+    expect(Object.keys(ban).sort()).toEqual(['bannedAt', 'bannedBy', 'encryptedReason', 'phoneHash', 'reason'])
   }
   for (const digits of BANNED_DIGITS) expect(JSON.stringify(bans)).not.toContain(digits)
 })
