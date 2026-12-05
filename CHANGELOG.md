@@ -210,6 +210,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Epic 54 Phase 3 — per-note ephemeral keys for forward secrecy
 - Epic 54 Phase 2 — Signal-style device linking via QR provisioning
 
+## 0.22.0 (2026-12-05)
+
+### Breaking Changes
+
+- `NOTIFIER_URL` and `NOTIFIER_API_KEY` are no longer read; rename them to `SIGNAL_NOTIFIER_URL` and `SIGNAL_NOTIFIER_BEARER_TOKEN` before upgrading (#3439)
+- the signal profile now requires `SIGNAL_NOTIFIER_AT_REST_SECRET`; generate it with `openssl rand -hex 32` before upgrading (#3499)
+- `NOTIFIER_API_KEY_PREVIOUS` is no longer read; rename it to `SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS` before upgrading (#3515)
+
+### Features
+
+- in-app audio over our SIP edge — liblinphone in the Rust shell (#1770) (#3402)
+- docs navigation from the content collection — identity-based active state, hierarchy, breadcrumbs, prev/next, TOC (#3434) (#3455)
+
+### Fixes
+
+- one credential name across worker, sidecar, compose and Ansible (#3367)
+- blast-campaign and custom-fields pass only on what the app does (#3328) (#3391)
+- retire NOTIFIER_URL; the sidecar address is SIGNAL_NOTIFIER_URL, pinned (#3403)
+- a failed click in a BDD step fails at that step, naming the node (#3397) (#3405)
+- ship core/dashboard.feature; dashboard reloads as the registered identity, break body serializes (#3322) (#3415)
+- no default secrets on the compose path, verified SSH host keys, pinned collections, notifier DB role (#2147) (#3419)
+- inbound in-app calls key DTLS-SRTP — the PBX offers actpass when it rings the app (#3181) (#3420)
+- BDD crypto steps assert instead of swallowing; StrongBox fallback they hid now works (#3406) (#3417)
+- deploy SIGNAL_NOTIFIER_AT_REST_SECRET; pin every variable the notifier reads (#3422) (#3431)
+- guides give the mounted telephony callback paths in all locales; guard derives them from the worker (#3448)
+- a shift's ring group and every Wave 5 schedule/team/blast edge is in one hub (#3442) (#3452)
+- render SSRF_SIDECAR_HOSTS in the Ansible worker env (#3432) (#3456)
+- safeFetch SSRF guard resolves DNS, pins the checked address, re-checks redirects (#2155) (#3421)
+- ringing calls live as long as the hub's hold limit, not a fixed 3 min (#3444)
+- hub_id FK on the 17 Wave 3a tables — an orphan hub is unrepresentable, a deleted hub leaves nothing (#2510) (#3458)
+- a database outage is a 503 with Retry-After, not a 401 session expiry (#3450)
+- CHECK that sealed shift ciphertext never lands without its envelopes (#2820) (#3467)
+- ship core/contacts.feature; contacts steps read the screen, empty list can be pulled to refresh (#3323) (#3475)
+- admin deletes need a dialog-minted DeletionConfirmed (#2575) (#3471)
+
+### Privacy
+
+- every clipboard write is sensitive, local-only and expiring (#3169) (#3175)
+- keyboard/IME learning and dictation, Android + desktop (#3168) (#3221)
+
 ## 0.21.26 (2026-12-04)
 
 ### Features
