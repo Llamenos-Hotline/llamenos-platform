@@ -125,8 +125,9 @@ Settings renamed so far (the old names are no longer read):
 |---|---|
 | `NOTIFIER_API_KEY` | `SIGNAL_NOTIFIER_BEARER_TOKEN` |
 | `NOTIFIER_URL` | `SIGNAL_NOTIFIER_URL` |
+| `NOTIFIER_API_KEY_PREVIOUS` | `SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS` |
 
-If an old name is still set, the server warns at boot and Signal notifications stop until you rename it.
+If an old name is still set, the server warns at boot and Signal notifications stop until you rename it. The Signal notifier sidecar warns the same way, naming each old variable and its new name, even when `SIGNAL_NOTIFIER_BEARER_TOKEN` is set. In the middle of a token rotation that matters: with only `NOTIFIER_API_KEY_PREVIOUS` set, the sidecar starts but no longer accepts the previous token.
 
 Settings that are newly required:
 

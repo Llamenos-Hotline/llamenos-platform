@@ -286,8 +286,9 @@ Settings renamed so far (the old names are no longer read; the server warns once
 |---|---|---|
 | `NOTIFIER_API_KEY` | `SIGNAL_NOTIFIER_BEARER_TOKEN` | first release after 0.21.26 |
 | `NOTIFIER_URL` | `SIGNAL_NOTIFIER_URL` | first release after 0.21.26 |
+| `NOTIFIER_API_KEY_PREVIOUS` | `SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS` | first release after 0.21.26 |
 
-If you upgrade with an old name still set, Signal notifications stop until it is renamed.
+If you upgrade with an old name still set, Signal notifications stop until it is renamed. `NOTIFIER_API_KEY_PREVIOUS` is the one to check mid-rotation: with only the old name set, the sidecar still starts, but it no longer accepts the previous token, so anything still presenting it is rejected. The sidecar logs `NOTIFIER_API_KEY_PREVIOUS is no longer read: rename it to SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS` at boot, whether or not the main token is set.
 
 Settings that are newly required:
 
