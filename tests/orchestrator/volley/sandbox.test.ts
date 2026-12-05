@@ -18,6 +18,7 @@ import {
   FORWARDER_SCRIPT,
   SYSTEMD_RUN,
   assertLayer2Isolated,
+  assertToolchainBindable,
   assertNoCredentialMounts,
   forbiddenPaths,
   CLAUDE_LOCKDOWN_SETTINGS,
@@ -685,6 +686,24 @@ describe('layer 2 toolchains (structural)', () => {
     ['a PATH entry outside it', { name: 'x', src: '/usr/lib', path: ['/opt/evil'] }, /outside/],
   ])('FIXTURE: refuses %s as a toolchain', (_n, t, why) => {
     expect(() => layer2Argv(['true'], '/var/tmp/c', limits, 'rv-run-fixture', [t])).toThrow(why)
+  })
+
+  // The refusal is about the path, so it must not depend on the host having
+  // the forbidden directory: a path that does not exist is refused for being
+  // inside (or containing) a forbidden root, never for "does not exist".
+  it.each([
+    ['inside ~/.config', join(home, '.config/rv-absent-fixture')],
+    ['inside ~/.ssh', join(home, '.ssh/rv-absent-fixture')],
+    ['the ~/.cargo credentials file', join(home, '.cargo/credentials.toml')],
+    ['~/.npmrc', join(home, '.npmrc')],
+  ])('FIXTURE: refuses an absent path %s on containment, before it checks existence', (_n, src) => {
+    const t: Toolchain = { name: 'x', src, path: [] }
+    expect(() => { assertToolchainBindable(t) }).toThrow(/contains|inside/)
+  })
+
+  it('FIXTURE: still reports an absent path outside every forbidden root as absent', () => {
+    const d = scratch('rv-tc-')
+    expect(() => { assertToolchainBindable({ name: 'x', src: join(d, 'missing'), path: [] }) }).toThrow(/does not exist/)
   })
 
   it('FIXTURE: refuses a symlinked toolchain, and a toolchain bound read-write', () => {

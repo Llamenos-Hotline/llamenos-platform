@@ -709,13 +709,18 @@ const TOOLCHAIN_EXCLUDED = ['.config', '.npmrc', '.bunfig.toml', '.yarnrc', '.ya
  */
 export function assertToolchainBindable(t: Toolchain): void {
   requireAbsolute(`toolchain ${t.name}`, t.src)
-  requireNoSymlink(`toolchain ${t.name}`, t.src)
+  // Containment is a question about the path, not the filesystem, so it is
+  // answered BEFORE existence: a forbidden path must be refused as forbidden
+  // whether or not it exists on this host (a host with no ~/.ssh must not
+  // turn "this is ~/.ssh" into "this does not exist", which skips the check
+  // and reports a different reason than the one that matters).
   const home = homedir()
   const excluded = [home, ...FORBIDDEN_PATHS, ...TOOLCHAIN_EXCLUDED.map((r) => join(home, r))]
   for (const f of new Set(excluded.flatMap((x) => [x, canonical(x)]))) {
     if (within(f, t.src)) throw new Error(`sandbox: toolchain ${t.name} (${t.src}) contains ${f}`)
     if (f !== home && within(t.src, f)) throw new Error(`sandbox: toolchain ${t.name} (${t.src}) is inside ${f}`)
   }
+  requireNoSymlink(`toolchain ${t.name}`, t.src)
   for (const p of t.path) {
     if (!within(p, t.src) && !(lstatSync(t.src).isFile() && p === dirname(t.src))) {
       throw new Error(`sandbox: toolchain ${t.name} PATH entry ${p} is outside ${t.src}`)
