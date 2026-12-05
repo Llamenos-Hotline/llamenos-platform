@@ -43,11 +43,12 @@ final class TagsUITests: BaseUITest {
 
     /// The tag a UI create persists, read back through the API as another hub member would:
     /// `GET /api/hubs/:id/tags`, the row whose slug this test named.
-    private func persistedTag(slug: String) -> [String: Any]? {
-        guard let data = TestAdminAPI.send("GET", "/api/hubs/\(testHubId)/tags", baseURL: testHubURL),
+    private func persistedTag(slug: String, hubId: String? = nil) -> [String: Any]? {
+        let hub = hubId ?? testHubId
+        guard let data = TestAdminAPI.send("GET", "/api/hubs/\(hub)/tags", baseURL: testHubURL),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tags = json["tags"] as? [[String: Any]] else {
-            XCTFail("GET /api/hubs/\(testHubId)/tags did not return { tags: [...] }")
+            XCTFail("GET /api/hubs/\(hub)/tags did not return { tags: [...] }")
             return nil
         }
         return tags.first { $0["name"] as? String == slug }
@@ -137,12 +138,20 @@ final class TagsUITests: BaseUITest {
 
     /// The other half of the same instrument: a device no admin has granted the hub's
     /// `members` group must say so and store nothing, rather than succeed or fall silent.
-    /// This launch's device is new, so no grant reaches it (grants go to the member devices
-    /// a hub admin's app sees when it runs; `grantMembersGroup` is not called here).
+    ///
+    /// The hub is this test's own. A grant is addressed to the member's per-user key, which
+    /// every device of that user opens, so once any test in the class has granted `members`
+    /// (`testAdminCreatesATagWithLabelAndColor` does) a later launch of the same admin holds
+    /// the epoch and the save succeeds. Only a hub no grant has touched has none to hold.
     func testCreatingATagWithoutTheHubKeyIsRefusedAndStoresNothing() {
         let label = "nokey\(Int(Date().timeIntervalSince1970))"
-        given("I am authenticated as admin on a device that holds no members epoch") {
-            launchAsAdminWithAPI()
+        var hubId = ""
+        given("I am authenticated as admin on a device of a hub whose members group nobody has granted") {
+            guard let fresh = TestAdminAPI.createHub(
+                name: "ios-tags-nokey-\(UUID().uuidString.prefix(8))", baseURL: testHubURL
+            ) else { return }
+            hubId = fresh
+            launchAsAdminWithAPI(hubId: hubId)
         }
         when("I try to create a tag") {
             navigateToTagsAdmin()
@@ -158,7 +167,7 @@ final class TagsUITests: BaseUITest {
             XCTAssertEqual(error.label, "Hub key not available")
         }
         and("the server stored no tag") {
-            XCTAssertNil(persistedTag(slug: label), "A refused save still stored a tag")
+            XCTAssertNil(persistedTag(slug: label, hubId: hubId), "A refused save still stored a tag")
         }
     }
 
