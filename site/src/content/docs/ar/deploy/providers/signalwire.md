@@ -33,8 +33,8 @@ SignalWire هو بديل فعال من حيث التكلفة لـ Twilio مع و
 2. انقر على رقم خط الطوارئ الخاص بك
 3. ضمن **Voice Settings**، عيّن:
    - **Handle calls using**: LaML Webhooks
-   - **When a call comes in**: `https://your-worker-url.com/telephony/incoming` (POST)
-   - **Call status callback**: `https://your-worker-url.com/telephony/status` (POST)
+   - **When a call comes in**: `https://your-worker-url.com/api/telephony/incoming` (POST)
+   - **Call status callback**: `https://your-worker-url.com/api/telephony/call-status` (POST)
 
 ## 5. التكوين في Llamenos
 
@@ -57,14 +57,10 @@ SignalWire هو بديل فعال من حيث التكلفة لـ Twilio مع و
 يستخدم SignalWire WebRTC نفس نمط مفتاح API كـ Twilio:
 
 1. في لوحة تحكم SignalWire، أنشئ **API Key** ضمن **API** > **Tokens**
-2. أنشئ **تطبيق LaML**:
-   - انتقل إلى **LaML** > **LaML Applications**
-   - عيّن Voice URL إلى `https://your-worker-url.com/telephony/webrtc-incoming`
-   - لاحظ Application SID
-3. في Llamenos، انتقل إلى **الإعدادات** > **مزود خدمة الاتصالات**
-4. فعّل **الاتصال عبر WebRTC**
-5. أدخل API Key SID و API Key Secret و Application SID
-6. انقر على **حفظ**
+2. في Llamenos، انتقل إلى **الإعدادات** > **مزود خدمة الاتصالات**
+3. فعّل **الاتصال عبر WebRTC**
+4. أدخل API Key SID و API Key Secret و Application SID
+5. انقر على **حفظ**
 
 ## الاختلافات عن Twilio
 

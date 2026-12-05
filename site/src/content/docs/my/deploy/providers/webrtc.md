@@ -36,8 +36,7 @@ WebRTC (Web Real-Time Communication) သည် စေတနာ့ဝန်ထမ
 ### Twilio / SignalWire
 
 1. ဝန်ဆောင်မှုပေးသူ၏ ကွန်ဆိုးလ်တွင် **API Key** တစ်ခုဖန်တီးပါ
-2. Voice URL ကို `https://your-domain.com/api/telephony/webrtc-incoming` သို့ သတ်မှတ်ထားသော **TwiML/LaML Application** တစ်ခုဖန်တီးပါ
-3. Llamenos တွင် API Key SID၊ API Key Secret နှင့် Application SID တို့ကို ထည့်သွင်းပါ
+2. Llamenos တွင် API Key SID၊ API Key Secret နှင့် Application SID တို့ကို ထည့်သွင်းပါ
 
 ### Vonage
 

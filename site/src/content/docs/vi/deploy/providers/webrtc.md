@@ -36,8 +36,7 @@ Mỗi nhà cung cấp dịch vụ điện thoại yêu cầu thông tin xác th�
 ### Twilio / SignalWire
 
 1. Tạo **API Key** trong bảng điều khiển nhà cung cấp
-2. Tạo **TwiML/LaML Application** với Voice URL đặt thành `https://your-worker-url.com/telephony/webrtc-incoming`
-3. Trong Llamenos, nhập API Key SID, API Key Secret và Application SID
+2. Trong Llamenos, nhập API Key SID, API Key Secret và Application SID
 
 ### Vonage
 

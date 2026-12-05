@@ -29,7 +29,7 @@ Plivo waxay isticmaashaa "XML Applications" si ay u gudbiso calls:
 3. Configure:
    - **Application Name**: Llamenos Hotline
    - **Answer URL**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Hangup URL**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Hangup URL**: `https://your-domain.com/api/telephony/call-status` (POST)
 4. Keyd application-ka
 
 ## 4. Link the phone number

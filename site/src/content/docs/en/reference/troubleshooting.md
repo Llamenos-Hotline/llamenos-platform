@@ -183,8 +183,8 @@ Common causes:
 If calls are not routing to volunteers:
 
 1. Verify your webhook URLs are correct in the Twilio console:
-   - Voice webhook: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Status callback: `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Voice webhook: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Status callback: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. Check that the Twilio credentials in your settings match the console:
    - Account SID
    - Auth Token

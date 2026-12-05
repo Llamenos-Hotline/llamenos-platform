@@ -36,8 +36,7 @@ Junjun telephony provider nrajo' different taq ewan taq tzij richin WebRTC:
 ### Twilio / SignalWire
 
 1. Titz'uk jun **API Key** pa ri provider console
-2. Titz'uk jun **TwiML/LaML Application** rik'in ri Voice URL tiya' pa `https://your-domain.com/api/telephony/webrtc-incoming`
-3. Pa Llamenos, tiya' ri API Key SID, API Key Secret, chuqa' Application SID
+2. Pa Llamenos, tiya' ri API Key SID, API Key Secret, chuqa' Application SID
 
 ### Vonage
 

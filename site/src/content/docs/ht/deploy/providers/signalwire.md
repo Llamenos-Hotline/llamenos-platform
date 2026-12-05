@@ -33,8 +33,8 @@ Enskri nan [signalwire.com/signup](https://signalwire.com/signup). Pandan enskri
 2. Klike sou nimewo liy dirèk ou a
 3. Anba **Voice Settings**, mete:
    - **Handle calls using**: LaML Webhooks
-   - **When a call comes in**: `https://your-worker-url.com/telephony/incoming` (POST)
-   - **Call status callback**: `https://your-worker-url.com/telephony/status` (POST)
+   - **When a call comes in**: `https://your-worker-url.com/api/telephony/incoming` (POST)
+   - **Call status callback**: `https://your-worker-url.com/api/telephony/call-status` (POST)
 
 ## 5. Konfigire nan Llamenos
 
@@ -57,14 +57,10 @@ Rele nimewo liy dirèk ou a. Ou ta dwe tande meni seleksyon lang la ak tout pwos
 SignalWire WebRTC itilize menm modèl API key tankou Twilio:
 
 1. Nan SignalWire Dashboard ou a, kreye yon **API Key** anba **API** > **Tokens**
-2. Kreye yon **LaML Application**:
-   - Ale nan **LaML** > **LaML Applications**
-   - Mete Voice URL a `https://your-worker-url.com/telephony/webrtc-incoming`
-   - Note Application SID a
-3. Nan Llamenos, ale nan **Settings** > **Telephony Provider**
-4. Aktive **WebRTC Calling**
-5. Antre API Key SID, API Key Secret, ak Application SID
-6. Klike sou **Save**
+2. Nan Llamenos, ale nan **Settings** > **Telephony Provider**
+3. Aktive **WebRTC Calling**
+4. Antre API Key SID, API Key Secret, ak Application SID
+5. Klike sou **Save**
 
 ## Diferans ak Twilio
 

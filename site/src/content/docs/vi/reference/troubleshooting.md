@@ -131,8 +131,8 @@ Nguyên nhân phổ biến: mã QR hết hạn (5 phút), không có internet, p
 ### Cấu hình webhook Twilio
 
 1. Xác minh URL webhook trong Twilio console:
-   - Voice: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Status callback: `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Voice: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Status callback: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. Kiểm tra thông tin Twilio trong cài đặt:
    - Account SID, Auth Token
    - Số điện thoại (phải có mã quốc gia, ví dụ `+1234567890`)

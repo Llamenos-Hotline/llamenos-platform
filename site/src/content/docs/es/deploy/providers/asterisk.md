@@ -141,7 +141,7 @@ bun run build:ari-bridge
 ASTERISK_ARI_URL=https://tu-servidor-asterisk:8089/ari \
 ASTERISK_ARI_USERNAME=llamenos \
 ASTERISK_ARI_PASSWORD=tu-contrasena-ari-segura \
-LLAMENOS_CALLBACK_URL=https://tu-url-del-worker.com/telephony \
+LLAMENOS_CALLBACK_URL=https://tu-url-del-worker.com/api/telephony \
 bun run ari-bridge
 ```
 
@@ -153,7 +153,7 @@ docker run -d \
   -e ASTERISK_ARI_URL=https://tu-servidor-asterisk:8089/ari \
   -e ASTERISK_ARI_USERNAME=llamenos \
   -e ASTERISK_ARI_PASSWORD=tu-contrasena-ari-segura \
-  -e LLAMENOS_CALLBACK_URL=https://tu-url-del-worker.com/telephony \
+  -e LLAMENOS_CALLBACK_URL=https://tu-url-del-worker.com/api/telephony \
   llamenos/ari-bridge
 ```
 

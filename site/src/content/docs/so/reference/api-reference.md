@@ -1585,7 +1585,7 @@ Endpoint-yadan waxaa soo wacaa telephony providers, ma aha clients. Each request
 POST /api/telephony/incoming
 POST /api/telephony/language-selected
 POST /api/telephony/captcha
-POST /api/telephony/volunteer-answer
+POST /api/telephony/user-answer
 POST /api/telephony/call-status
 POST /api/telephony/wait-music          (sidoo kale GET)
 POST /api/telephony/queue-exit

@@ -183,8 +183,8 @@ Kòz kouran :
 Si apèl yo pa route pou vòlontè :
 
 1. Verifye URL webhook ou yo kòrèk nan konsòl Twilio :
-   - Webhook vwa : `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Callback estati : `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Webhook vwa : `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Callback estati : `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. Verifye kalifikasyon Twilio nan paramèt ou matche konsòl la :
    - Account SID
    - Auth Token

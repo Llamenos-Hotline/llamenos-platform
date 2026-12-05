@@ -34,7 +34,7 @@ SignalWire, uyumlu bir API ile Twilio'ya uygun maliyetli bir alternatiftir. LaML
 3. **Ses Ayarları** altında şunları ayarlayın:
    - **Çağrıları şunu kullanarak yönet**: LaML Webhook'ları
    - **Bir çağrı geldiğinde**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Çağrı durumu geri çağrısı**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Çağrı durumu geri çağrısı**: `https://your-domain.com/api/telephony/call-status` (POST)
 
 ## 5. Llamenos'ta yapılandırın
 
@@ -57,14 +57,10 @@ Yardım hattı numaranızı arayın. Dil seçimi menüsünü ve ardından çağr
 SignalWire WebRTC, Twilio ile aynı API anahtarı modelini kullanır:
 
 1. SignalWire Panelinizde, **API** > **Tokenlar** altında bir **API Anahtarı** oluşturun
-2. Bir **LaML Uygulaması** oluşturun:
-   - **LaML** > **LaML Uygulamaları** bölümüne gidin
-   - Ses URL'sini `https://your-domain.com/api/telephony/webrtc-incoming` olarak ayarlayın
-   - Uygulama SID'sini not edin
-3. Llamenos'ta, **Ayarlar** > **Telefon Sağlayıcısı** bölümüne gidin
-4. **WebRTC Çağrısı**'nı açın
-5. API Anahtarı SID, API Anahtarı Secret ve Uygulama SID'sini girin
-6. **Kaydet**'e tıklayın
+2. Llamenos'ta, **Ayarlar** > **Telefon Sağlayıcısı** bölümüne gidin
+3. **WebRTC Çağrısı**'nı açın
+4. API Anahtarı SID, API Anahtarı Secret ve Uygulama SID'sini girin
+5. **Kaydet**'e tıklayın
 
 ## Twilio'dan farklılıklar
 

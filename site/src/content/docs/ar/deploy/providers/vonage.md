@@ -27,8 +27,8 @@ description: دليل خطوة بخطوة لتكوين Vonage كمزود خدم�
 1. انتقل إلى **Applications** > **Create a new application**
 2. أدخل اسماً (مثال: "Llamenos Hotline")
 3. ضمن **Voice**، فعّله وعيّن:
-   - **Answer URL**: `https://your-worker-url.com/telephony/incoming` (POST)
-   - **Event URL**: `https://your-worker-url.com/telephony/status` (POST)
+   - **Answer URL**: `https://your-worker-url.com/api/telephony/incoming` (POST)
+   - **Event URL**: `https://your-worker-url.com/api/telephony/call-status` (POST)
 4. انقر على **Generate new application**
 5. احفظ **Application ID** المعروض في صفحة التأكيد
 6. حمّل ملف **المفتاح الخاص** — ستحتاج محتوياته للتكوين

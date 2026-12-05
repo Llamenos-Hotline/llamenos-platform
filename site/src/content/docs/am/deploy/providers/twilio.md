@@ -36,7 +36,7 @@ Twilio ለLlamenos ነባሪ የስልክ አቅራቢ እና ለመጀመር �
 2. Hotline ቁጥርዎን ይጫኑ
 3. በ**Voice Configuration** ስር ያዘጋጁ፦
    - **A call comes in**: Webhook፣ `https://your-domain.com/api/telephony/incoming`፣ HTTP POST
-   - **Call status changes**: `https://your-domain.com/api/telephony/status`፣ HTTP POST
+   - **Call status changes**: `https://your-domain.com/api/telephony/call-status`፣ HTTP POST
 
 `your-domain.com` ከእውነተኛው Llamenos መተግበሪያ URL ጋር ይተኩ።
 
@@ -65,13 +65,6 @@ Twilio ለLlamenos ነባሪ የስልክ አቅራቢ እና ለመጀመር �
 2. **Create API Key** ተጭነው
 3. **Standard** key አይነትን ይምረጡ
 4. **SID** እና **Secret** ያስታውሱ — ሚስጥሩ አንዴ ብቻ ይታያል
-
-### TwiML App ይፍጠሩ
-
-1. ወደ **Voice** > **Manage** > **TwiML Apps** ይሂዱ
-2. **Create new TwiML App** ተጭነው
-3. **Voice Request URL** ወደ `https://your-domain.com/api/telephony/webrtc-incoming` ያዘጋጁ
-4. ያስታውሱ እና **App SID** ይመዝገቡ
 
 ### በLlamenos ውስጥ ያንቁ
 

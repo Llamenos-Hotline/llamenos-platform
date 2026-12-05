@@ -36,7 +36,7 @@ Twilio ارائه‌دهنده تلفنی پیش‌فرض برای Llámenos و 
 2. روی شماره خط تلفن خود کلیک کنید
 3. در زیر **Voice Configuration**، تنظیم کنید:
    - **A call comes in**: Webhook، `https://your-domain.com/api/telephony/incoming`، HTTP POST
-   - **Call status changes**: `https://your-domain.com/api/telephony/status`، HTTP POST
+   - **Call status changes**: `https://your-domain.com/api/telephony/call-status`، HTTP POST
 
 `your-domain.com` را با آدرس استقرار واقعی Llámenos خود جایگزین کنید.
 
@@ -65,13 +65,6 @@ Twilio ارائه‌دهنده تلفنی پیش‌فرض برای Llámenos و 
 2. روی **Create API Key** کلیک کنید
 3. نوع کلید **Standard** را انتخاب کنید
 4. **SID** و **Secret** را ذخیره کنید — راز فقط یک بار نشان داده می‌شود
-
-### ایجاد یک TwiML App
-
-1. به **Voice** > **Manage** > **TwiML Apps** بروید
-2. روی **Create new TwiML App** کلیک کنید
-3. **Voice Request URL** را به `https://your-domain.com/api/telephony/webrtc-incoming` تنظیم کنید
-4. ذخیره کرده و **App SID** را یادداشت کنید
 
 ### فعال‌سازی در Llámenos
 

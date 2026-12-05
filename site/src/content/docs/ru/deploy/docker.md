@@ -123,7 +123,7 @@ curl https://hotline.yourdomain.com/api/health
 
 Укажите вебхуки вашего провайдера телефонии на ваш домен. Подробности смотрите в руководствах по конкретным провайдерам:
 
-- **Голос** (все провайдеры): `https://hotline.yourdomain.com/telephony/incoming`
+- **Голос** (все провайдеры): `https://hotline.yourdomain.com/api/telephony/incoming`
 - **SMS**: `https://hotline.yourdomain.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.yourdomain.com/api/messaging/whatsapp/webhook`
 - **Signal**: Настройте мост для перенаправления на `https://hotline.yourdomain.com/api/messaging/signal/webhook`
@@ -401,7 +401,7 @@ curl https://hotline.yourdomain.com/api/health
 
 Настройте вебхуки вашего провайдера телефонии на ваш домен. Подробности в руководствах по конкретным провайдерам:
 
-- **Голос** (все провайдеры): `https://hotline.yourdomain.com/telephony/incoming`
+- **Голос** (все провайдеры): `https://hotline.yourdomain.com/api/telephony/incoming`
 - **SMS**: `https://hotline.yourdomain.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.yourdomain.com/api/messaging/whatsapp/webhook`
 - **Signal**: Настройте мост для пересылки на `https://hotline.yourdomain.com/api/messaging/signal/webhook`

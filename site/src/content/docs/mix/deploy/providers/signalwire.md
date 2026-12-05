@@ -34,7 +34,7 @@ Regístrese en [signalwire.com/signup](https://signalwire.com/signup). Nu regist
 3. Debajo **Voice Settings**, establezca:
    - **Handle calls using**: LaML Webhooks
    - **When a call comes in**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Call status callback**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Call status callback**: `https://your-domain.com/api/telephony/call-status` (POST)
 
 ## 5. Ke configurar nuu Llámenos
 
@@ -57,14 +57,10 @@ Llame a número línea caliente. Debería escuchar menú selección idioma segui
 SignalWire WebRTC usa mismo patrón llave API nuu Twilio:
 
 1. Nu Panel SignalWire, cree iin **API Key** debajo **API** > **Tokens**
-2. Cree iin **LaML Application**:
-   - Vaya a **LaML** > **LaML Applications**
-   - Establezca Voice URL a `https://your-domain.com/api/telephony/webrtc-incoming`
-   - Anote Application SID
-3. Nu Llámenos, vaya a **Configuración** > **Proveedor Telefonía**
-4. Active **WebRTC Calling**
-5. Ke ingrese API Key SID, API Key Secret, ni Application SID
-6. Clic **Guardar**
+2. Nu Llámenos, vaya a **Configuración** > **Proveedor Telefonía**
+3. Active **WebRTC Calling**
+4. Ke ingrese API Key SID, API Key Secret, ni Application SID
+5. Clic **Guardar**
 
 ## Diferencias de Twilio
 

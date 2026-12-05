@@ -157,7 +157,7 @@ curl https://hotline.yourorg.com/health/ready
 | Webhook | URL |
 |---|---|
 | အသံ (ဝင်လာသော) | `https://hotline.yourorg.com/api/telephony/incoming` |
-| အသံ (အခြေအနေ) | `https://hotline.yourorg.com/api/telephony/status` |
+| အသံ (အခြေအနေ) | `https://hotline.yourorg.com/api/telephony/call-status` |
 | SMS | `https://hotline.yourorg.com/api/messaging/sms/webhook` |
 | WhatsApp | `https://hotline.yourorg.com/api/messaging/whatsapp/webhook` |
 | Signal | `https://hotline.yourorg.com/api/messaging/signal/webhook` သို့ ထပ်ဆင့်ပို့ပါ |

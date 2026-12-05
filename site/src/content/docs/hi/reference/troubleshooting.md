@@ -183,8 +183,8 @@ Llamenos single-instance mode enforce करता है। यदि app क�
 यदि calls volunteers को route नहीं हो रहीं:
 
 1. Twilio console में अपने webhook URLs सत्यापित करें:
-   - Voice webhook: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Status callback: `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Voice webhook: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Status callback: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. जांचें कि आपकी settings में Twilio credentials console से मेल खाते हैं:
    - Account SID
    - Auth Token

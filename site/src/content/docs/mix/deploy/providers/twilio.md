@@ -36,7 +36,7 @@ Nu Consola Twilio, navegue a configuración número teléfono:
 2. Clic número línea caliente
 3. Debajo **Voice Configuration**, establezca:
    - **A call comes in**: Webhook, `https://your-domain.com/api/telephony/incoming`, HTTP POST
-   - **Call status changes**: `https://your-domain.com/api/telephony/status`, HTTP POST
+   - **Call status changes**: `https://your-domain.com/api/telephony/call-status`, HTTP POST
 
 Reemplace `your-domain.com` nuu URL despliegue Llámenos real.
 
@@ -65,13 +65,6 @@ Nu habilitar voluntarios a ke skaka llamadas nuu navegador en lugar de teléfono
 2. Clic **Create API Key**
 3. Escoja tipo llave **Standard**
 4. Guarde **SID** ni **Secret** — secreto se muestra solo una vez
-
-### Crear iin TwiML App
-
-1. Vaya a **Voice** > **Manage** > **TwiML Apps**
-2. Clic **Create new TwiML App**
-3. Establezca **Voice Request URL** a `https://your-domain.com/api/telephony/webrtc-incoming`
-4. Guarde ni anote **App SID**
 
 ### Habilitar nuu Llámenos
 

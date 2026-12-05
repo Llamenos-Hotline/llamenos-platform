@@ -35,8 +35,8 @@ Sa Twilio Console, mag-navigate sa configuration ng iyong numero ng telepono:
 1. Pumunta sa **Phone Numbers** > **Manage** > **Active Numbers**
 2. I-click ang iyong numero ng hotline
 3. Sa ilalim ng **Voice Configuration**, itakda ang:
-   - **A call comes in**: Webhook, `https://your-worker-url.com/telephony/incoming`, HTTP POST
-   - **Call status changes**: `https://your-worker-url.com/telephony/status`, HTTP POST
+   - **A call comes in**: Webhook, `https://your-worker-url.com/api/telephony/incoming`, HTTP POST
+   - **Call status changes**: `https://your-worker-url.com/api/telephony/call-status`, HTTP POST
 
 Palitan ang `your-worker-url.com` ng iyong aktwal na Cloudflare Worker URL.
 
@@ -65,13 +65,6 @@ Para payagan ang mga boluntaryo na sagutin ang mga tawag sa kanilang browser sa 
 2. I-click ang **Create API Key**
 3. Piliin ang **Standard** key type
 4. I-save ang **SID** at **Secret** -- ang secret ay ipinapakita lamang nang isang beses
-
-### Lumikha ng TwiML App
-
-1. Pumunta sa **Voice** > **Manage** > **TwiML Apps**
-2. I-click ang **Create new TwiML App**
-3. Itakda ang **Voice Request URL** sa `https://your-worker-url.com/telephony/webrtc-incoming`
-4. I-save at tandaan ang **App SID**
 
 ### I-enable sa Llamenos
 

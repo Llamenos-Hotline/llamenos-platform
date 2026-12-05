@@ -29,7 +29,7 @@ Plivo သည် ခေါ်ဆိုမှုများကို လမ်း
 3. အောက်ပါတို့ကို သတ်မှတ်ပါ:
    - **Application Name**: Llamenos Hotline
    - **Answer URL**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Hangup URL**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Hangup URL**: `https://your-domain.com/api/telephony/call-status` (POST)
 4. အပလီကေးရှင်းကို သိမ်းပါ
 
 ## 4. ဖုန်းနံပါတ်ကို ချိတ်ဆက်ပါ

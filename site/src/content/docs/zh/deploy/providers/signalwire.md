@@ -33,8 +33,8 @@ SignalWire 是 Twilio 的一个经济实惠的替代方案，具有兼容的 API
 2. 点击您的热线号码
 3. 在 **Voice Settings** 下，设置：
    - **Handle calls using**：LaML Webhooks
-   - **When a call comes in**：`https://your-worker-url.com/telephony/incoming`（POST）
-   - **Call status callback**：`https://your-worker-url.com/telephony/status`（POST）
+   - **When a call comes in**：`https://your-worker-url.com/api/telephony/incoming`（POST）
+   - **Call status callback**：`https://your-worker-url.com/api/telephony/call-status`（POST）
 
 ## 5. 在 Llamenos 中配置
 
@@ -57,14 +57,10 @@ SignalWire 是 Twilio 的一个经济实惠的替代方案，具有兼容的 API
 SignalWire WebRTC 使用与 Twilio 相同的 API Key 模式：
 
 1. 在 SignalWire 仪表板中，在 **API** > **Tokens** 下创建一个 **API Key**
-2. 创建一个 **LaML Application**：
-   - 转到 **LaML** > **LaML Applications**
-   - 将 Voice URL 设置为 `https://your-worker-url.com/telephony/webrtc-incoming`
-   - 记录 Application SID
-3. 在 Llamenos 中，转到**设置** > **电话服务提供商**
-4. 开启 **WebRTC 通话**
-5. 输入 API Key SID、API Key Secret 和 Application SID
-6. 点击**保存**
+2. 在 Llamenos 中，转到**设置** > **电话服务提供商**
+3. 开启 **WebRTC 通话**
+4. 输入 API Key SID、API Key Secret 和 Application SID
+5. 点击**保存**
 
 ## 与 Twilio 的差异
 

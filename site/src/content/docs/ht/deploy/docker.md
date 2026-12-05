@@ -123,7 +123,7 @@ Ouvri `https://hotline.yourdomain.com` nan navigatè ou. Konekte ak nsec adminis
 
 Dirije webhook founisè telefoni ou a sou domèn ou. Gade gid espesifik pou chak founisè pou detay:
 
-- **Vwa** (tout founisè): `https://hotline.yourdomain.com/telephony/incoming`
+- **Vwa** (tout founisè): `https://hotline.yourdomain.com/api/telephony/incoming`
 - **SMS**: `https://hotline.yourdomain.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.yourdomain.com/api/messaging/whatsapp/webhook`
 - **Signal**: Konfigire bridge la pou transfere nan `https://hotline.yourdomain.com/api/messaging/signal/webhook`

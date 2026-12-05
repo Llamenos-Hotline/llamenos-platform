@@ -75,7 +75,7 @@ Nu desplegar, apunte webhooks proveedor telefonía a URL despliegue:
 | Webhook | URL |
 |---------|-----|
 | Voz (entrante) | `https://your-domain/api/telephony/incoming` |
-| Voz (estado) | `https://your-domain/api/telephony/status` |
+| Voz (estado) | `https://your-domain/api/telephony/call-status` |
 | SMS | `https://your-domain/api/messaging/sms/webhook` |
 | WhatsApp | `https://your-domain/api/messaging/whatsapp/webhook` |
 | Signal | Reenviar a `https://your-domain/api/messaging/signal/webhook` |

@@ -33,8 +33,8 @@ SignalWire एक संगत API के साथ Twilio का लागत-�
 2. अपने हॉटलाइन नंबर पर क्लिक करें
 3. **Voice Settings** के तहत, सेट करें:
    - **Handle calls using**: LaML Webhooks
-   - **When a call comes in**: `https://your-worker-url.com/telephony/incoming` (POST)
-   - **Call status callback**: `https://your-worker-url.com/telephony/status` (POST)
+   - **When a call comes in**: `https://your-worker-url.com/api/telephony/incoming` (POST)
+   - **Call status callback**: `https://your-worker-url.com/api/telephony/call-status` (POST)
 
 ## 5. Llamenos में कॉन्फ़िगर करें
 
@@ -57,14 +57,10 @@ SignalWire एक संगत API के साथ Twilio का लागत-�
 SignalWire WebRTC, Twilio के समान API की पैटर्न का उपयोग करता है:
 
 1. अपने SignalWire डैशबोर्ड में, **API** > **Tokens** के तहत एक **API Key** बनाएँ
-2. एक **LaML Application** बनाएँ:
-   - **LaML** > **LaML Applications** पर जाएँ
-   - Voice URL को `https://your-worker-url.com/telephony/webrtc-incoming` पर सेट करें
-   - Application SID नोट करें
-3. Llamenos में, **सेटिंग्स** > **टेलीफ़ोनी प्रदाता** पर जाएँ
-4. **WebRTC कॉलिंग** टॉगल ऑन करें
-5. API Key SID, API Key Secret, और Application SID दर्ज करें
-6. **सेव** पर क्लिक करें
+2. Llamenos में, **सेटिंग्स** > **टेलीफ़ोनी प्रदाता** पर जाएँ
+3. **WebRTC कॉलिंग** टॉगल ऑन करें
+4. API Key SID, API Key Secret, और Application SID दर्ज करें
+5. **सेव** पर क्लिक करें
 
 ## Twilio से अंतर
 

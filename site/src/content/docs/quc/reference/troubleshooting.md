@@ -183,8 +183,8 @@ Common causes:
 We calls majun routing to volunteers:
 
 1. Verify a webhook URLs correct pa ri Twilio console:
-   - Voice webhook: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Status callback: `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Voice webhook: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Status callback: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. Check chi re Twilio credentials pa a settings match ri console:
    - Account SID
    - Auth Token

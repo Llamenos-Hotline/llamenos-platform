@@ -34,7 +34,7 @@ SignalWire ከTwilio ጋር ሲወዳደር የበለጠ ዋጋ ቆጣቢ አማ
 3. በ**Voice Settings** ስር ያዘጋጁ፦
    - **Handle calls using**: LaML Webhooks
    - **When a call comes in**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Call status callback**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Call status callback**: `https://your-domain.com/api/telephony/call-status` (POST)
 
 ## 5. በLlamenos ውስጥ ያዋቅሩ
 
@@ -57,14 +57,10 @@ Hotline ቁጥርዎን ይደውሉ። የቋንቋ ምርጫ ማውጫ እና 
 SignalWire WebRTC ከTwilio ጋር ተመሳሳይ API key ስርዓት ይጠቀማል፦
 
 1. በSignalWire Dashboard ውስጥ፣ ከ**API** > **Tokens** ስር **API Key** ይፍጠሩ
-2. **LaML Application** ይፍጠሩ፦
-   - ወደ **LaML** > **LaML Applications** ይሂዱ
-   - Voice URL ወደ `https://your-domain.com/api/telephony/webrtc-incoming` ያዘጋጁ
-   - Application SID ይመዝገቡ
-3. በLlamenos ውስጥ፣ ወደ **Settings** > **Telephony Provider** ይሂዱ
-4. **WebRTC Calling**ን ያንቁ
-5. API Key SID፣ API Key Secret፣ እና Application SID ያስገቡ
-6. **Save** ተጭነው
+2. በLlamenos ውስጥ፣ ወደ **Settings** > **Telephony Provider** ይሂዱ
+3. **WebRTC Calling**ን ያንቁ
+4. API Key SID፣ API Key Secret፣ እና Application SID ያስገቡ
+5. **Save** ተጭነው
 
 ## ከTwilio ጋር ያሉ ልዩነቶች
 

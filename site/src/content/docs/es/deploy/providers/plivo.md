@@ -28,8 +28,8 @@ Plivo usa "Aplicaciones XML" para enrutar llamadas:
 2. Haz clic en **Add New Application**
 3. Configura:
    - **Application Name**: Linea Llamenos
-   - **Answer URL**: `https://tu-url-del-worker.com/telephony/incoming` (POST)
-   - **Hangup URL**: `https://tu-url-del-worker.com/telephony/status` (POST)
+   - **Answer URL**: `https://tu-url-del-worker.com/api/telephony/incoming` (POST)
+   - **Hangup URL**: `https://tu-url-del-worker.com/api/telephony/call-status` (POST)
 4. Guarda la aplicacion
 
 ## 4. Vincular el numero de telefono

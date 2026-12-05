@@ -36,7 +36,7 @@ Twilio ကွန်ဆိုးလ်တွင်၊ သင့်ဖုန်း
 2. သင့်ဟော့ပ်လိုင်းနံပါတ်ကိုနှိပ်ပါ
 3. **Voice Configuration** အောက်တွင်၊ အောက်ပါတို့ကို သတ်မှတ်ပါ:
    - **A call comes in**: Webhook, `https://your-domain.com/api/telephony/incoming`, HTTP POST
-   - **Call status changes**: `https://your-domain.com/api/telephony/status`, HTTP POST
+   - **Call status changes**: `https://your-domain.com/api/telephony/call-status`, HTTP POST
 
 `your-domain.com` ကို သင့်တကယ့် Llamenos ဖြန့်ကျက်မှု URL ဖြင့် အစားထိုးပါ။
 
@@ -65,13 +65,6 @@ Twilio ကွန်ဆိုးလ်တွင်၊ သင့်ဖုန်း
 2. **Create API Key** ကိုနှိပ်ပါ
 3. **Standard** သော့အမျိုးအစားကို ရွေးချယ်ပါ
 4. **SID** နှင့် **Secret** တို့ကို သိမ်းပါ -- လျှို့ဝှက်ချက်ကို တစ်ကြိမ်သာ ပြသပါမည်
-
-### TwiML အက်ပ်တစ်ခုဖန်တီးပါ
-
-1. **Voice** > **Manage** > **TwiML Apps** သို့ သွားပါ
-2. **Create new TwiML App** ကိုနှိပ်ပါ
-3. **Voice Request URL** ကို `https://your-domain.com/api/telephony/webrtc-incoming` သို့ သတ်မှတ်ပါ
-4. သိမ်းပြီး **App SID** ကို မှတ်သားပါ
 
 ### Llamenos တွင် ဖွင့်ပါ
 

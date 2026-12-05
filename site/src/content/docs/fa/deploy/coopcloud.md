@@ -135,7 +135,7 @@ SECRET_STORAGE_SECRET_VERSION=v1
 webhookهای ارائه‌دهنده تلفنی خود را به دامنه خود指向 کنید:
 
 - **صدا (ورودی)**: `https://hotline.example.com/api/telephony/incoming`
-- **صدا (وضعیت)**: `https://hotline.example.com/api/telephony/status`
+- **صدا (وضعیت)**: `https://hotline.example.com/api/telephony/call-status`
 - **SMS**: `https://hotline.example.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.example.com/api/messaging/whatsapp/webhook`
 - **Signal**: پل را برای ارسال به `https://hotline.example.com/api/messaging/signal/webhook` پیکربندی کنید

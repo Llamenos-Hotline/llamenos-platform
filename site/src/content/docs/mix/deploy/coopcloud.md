@@ -135,7 +135,7 @@ Nu desplegar, abra dominio nuu navegador ni siga asistente configuración:
 Apunte webhooks proveedor telefonía a dominio:
 
 - **Voz (entrante)**: `https://hotline.example.com/api/telephony/incoming`
-- **Voz (estado)**: `https://hotline.example.com/api/telephony/status`
+- **Voz (estado)**: `https://hotline.example.com/api/telephony/call-status`
 - **SMS**: `https://hotline.example.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.example.com/api/messaging/whatsapp/webhook`
 - **Signal**: Configurar bridge nuu reenviar a `https://hotline.example.com/api/messaging/signal/webhook`

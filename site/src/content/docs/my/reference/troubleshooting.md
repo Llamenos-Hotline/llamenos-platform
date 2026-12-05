@@ -183,8 +183,8 @@ Llámenos သည် တစ်ခုတည်းသော instance mode ကို
 ခေါ်ဆိုမှုများကိုစေတနာ့ဝန်ထမ်းများသို့လမ်းကြောင်းမသတ်မှတ်ပါက-
 
 ၁။ Twilio console တွင် သင့် webhook URL များမှန်ကန်ကြောင်းစစ်ဆေးပါ-
-   - Voice webhook: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Status callback: `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Voice webhook: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Status callback: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 ၂။ သင့်ဆက်တင်များရှိ Twilio အထောက်အထားများ console နှင့်ကိုက်ညီမှုရှိမရှိစစ်ဆေးပါ-
    - Account SID
    - Auth Token

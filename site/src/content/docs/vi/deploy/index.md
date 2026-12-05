@@ -59,8 +59,8 @@ bunx wrangler secret put TWILIO_PHONE_NUMBER
 
 Cấu hình nhà cung cấp dịch vụ điện thoại để gửi webhook thoại đến Worker của bạn. URL webhook giống nhau bất kể nhà cung cấp nào:
 
-- **URL cuộc gọi đến**: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-- **URL callback trạng thái**: `https://your-worker.your-domain.com/telephony/status` (POST)
+- **URL cuộc gọi đến**: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+- **URL callback trạng thái**: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 
 Để xem hướng dẫn thiết lập webhook theo từng nhà cung cấp, hãy tham khảo: [Twilio](/docs/deploy/providers/twilio), [SignalWire](/docs/deploy/providers/signalwire), [Vonage](/docs/deploy/providers/vonage), [Plivo](/docs/deploy/providers/plivo), hoặc [Asterisk](/docs/deploy/providers/asterisk).
 

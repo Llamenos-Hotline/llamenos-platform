@@ -123,7 +123,7 @@ curl https://hotline.yourdomain.com/api/health
 
 وجّه webhooks مزود الاتصالات إلى نطاقك. راجع أدلة المزود المحددة للتفاصيل:
 
-- **الصوت** (جميع المزودين): `https://hotline.yourdomain.com/telephony/incoming`
+- **الصوت** (جميع المزودين): `https://hotline.yourdomain.com/api/telephony/incoming`
 - **SMS**: `https://hotline.yourdomain.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.yourdomain.com/api/messaging/whatsapp/webhook`
 - **Signal**: كوّن الجسر للتوجيه إلى `https://hotline.yourdomain.com/api/messaging/signal/webhook`

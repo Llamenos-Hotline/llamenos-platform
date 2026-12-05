@@ -33,8 +33,8 @@ Registrate en [signalwire.com/signup](https://signalwire.com/signup). Durante el
 2. Haz clic en tu numero de linea
 3. En **Voice Settings**, configura:
    - **Handle calls using**: LaML Webhooks
-   - **When a call comes in**: `https://tu-url-del-worker.com/telephony/incoming` (POST)
-   - **Call status callback**: `https://tu-url-del-worker.com/telephony/status` (POST)
+   - **When a call comes in**: `https://tu-url-del-worker.com/api/telephony/incoming` (POST)
+   - **Call status callback**: `https://tu-url-del-worker.com/api/telephony/call-status` (POST)
 
 ## 5. Configurar en Llamenos
 
@@ -57,14 +57,10 @@ Llama a tu numero de linea. Deberia escucharse el menu de seleccion de idioma se
 SignalWire WebRTC usa el mismo patron de claves API que Twilio:
 
 1. En tu panel de SignalWire, crea una **clave API** en **API** > **Tokens**
-2. Crea una **aplicacion LaML**:
-   - Ve a **LaML** > **LaML Applications**
-   - Establece la URL de voz como `https://tu-url-del-worker.com/telephony/webrtc-incoming`
-   - Anota el Application SID
-3. En Llamenos, ve a **Configuracion** > **Proveedor de Telefonia**
-4. Activa **Llamadas WebRTC**
-5. Ingresa el API Key SID, API Key Secret y Application SID
-6. Haz clic en **Guardar**
+2. En Llamenos, ve a **Configuracion** > **Proveedor de Telefonia**
+3. Activa **Llamadas WebRTC**
+4. Ingresa el API Key SID, API Key Secret y Application SID
+5. Haz clic en **Guardar**
 
 ## Diferencias con Twilio
 

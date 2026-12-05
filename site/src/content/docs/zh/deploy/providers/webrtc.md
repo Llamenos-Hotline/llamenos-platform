@@ -36,8 +36,7 @@ WebRTC（Web 实时通信）让志愿者可以直接在浏览器中接听热线�
 ### Twilio / SignalWire
 
 1. 在提供商控制台中创建 **API Key**
-2. 创建 **TwiML/LaML Application**，将 Voice URL 设置为 `https://your-worker-url.com/telephony/webrtc-incoming`
-3. 在 Llamenos 中，输入 API Key SID、API Key Secret 和 Application SID
+2. 在 Llamenos 中，输入 API Key SID、API Key Secret 和 Application SID
 
 ### Vonage
 

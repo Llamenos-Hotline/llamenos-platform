@@ -36,7 +36,7 @@ Pa ri Twilio Console, katb'e pa aw phone number's ruchojmil:
 2. Tipitz' pa awachib'al hotline rajilab'al
 3. Pa **Voice Configuration**, tiya':
    - **A call comes in**: Webhook, `https://your-domain.com/api/telephony/incoming`, HTTP POST
-   - **Call status changes**: `https://your-domain.com/api/telephony/status`, HTTP POST
+   - **Call status changes**: `https://your-domain.com/api/telephony/call-status`, HTTP POST
 
 Tijal `your-domain.com` rik'in aw actual Llamenos deployment URL.
 
@@ -65,13 +65,6 @@ Richin nitz'ij'ij' chi ri volunteers yetikïr nik'ul taq tzij pa ri browser inst
 2. Tipitz' **Create API Key**
 3. Tacha' **Standard** key ruwäch
 4. Tiya' ri **SID** chuqa' **Secret** — ri secret nuk'ut xa jun k'ak'a'
-
-### Titz'uk jun TwiML App
-
-1. Katb'e pa **Voice** > **Manage** > **TwiML Apps**
-2. Tipitz' **Create new TwiML App**
-3. Tiya' ri **Voice Request URL** pa `https://your-domain.com/api/telephony/webrtc-incoming`
-4. Tiya' chuqa' tatz'eta' ri **App SID**
 
 ### Titz'ij'ij' pa Llamenos
 

@@ -75,7 +75,7 @@ Piştî deploykirinê, webhookên pêşkêşkerê telefoniya xwe ji URL ya deplo
 | Webhook | URL |
 |---------|-----|
 | Voice (incoming) | `https://your-domain/api/telephony/incoming` |
-| Voice (status) | `https://your-domain/api/telephony/status` |
+| Voice (status) | `https://your-domain/api/telephony/call-status` |
 | SMS | `https://your-domain/api/messaging/sms/webhook` |
 | WhatsApp | `https://your-domain/api/messaging/whatsapp/webhook` |
 | Signal | Ji bo `https://your-domain/api/messaging/signal/webhook` bireve

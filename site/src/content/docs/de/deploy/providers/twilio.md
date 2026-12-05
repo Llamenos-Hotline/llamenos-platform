@@ -35,8 +35,8 @@ Navigieren Sie in der Twilio-Konsole zur Konfiguration Ihrer Telefonnummer:
 1. Gehen Sie zu **Phone Numbers** > **Manage** > **Active Numbers**
 2. Klicken Sie auf Ihre Hotline-Nummer
 3. Unter **Voice Configuration** setzen Sie:
-   - **A call comes in**: Webhook, `https://your-worker-url.com/telephony/incoming`, HTTP POST
-   - **Call status changes**: `https://your-worker-url.com/telephony/status`, HTTP POST
+   - **A call comes in**: Webhook, `https://your-worker-url.com/api/telephony/incoming`, HTTP POST
+   - **Call status changes**: `https://your-worker-url.com/api/telephony/call-status`, HTTP POST
 
 Ersetzen Sie `your-worker-url.com` durch Ihre tatsaechliche Cloudflare Worker URL.
 
@@ -65,13 +65,6 @@ Um Freiwilligen zu ermoeglichen, Anrufe in ihrem Browser statt auf ihrem Telefon
 2. Klicken Sie auf **Create API Key**
 3. Waehlen Sie den Schluesseltyp **Standard**
 4. Speichern Sie die **SID** und das **Secret** -- das Secret wird nur einmal angezeigt
-
-### TwiML-App erstellen
-
-1. Gehen Sie zu **Voice** > **Manage** > **TwiML Apps**
-2. Klicken Sie auf **Create new TwiML App**
-3. Setzen Sie die **Voice Request URL** auf `https://your-worker-url.com/telephony/webrtc-incoming`
-4. Speichern Sie und notieren Sie die **App SID**
 
 ### In Llamenos aktivieren
 

@@ -59,8 +59,8 @@ bunx wrangler secret put TWILIO_PHONE_NUMBER
 
 配置您的电话服务提供商，使其将语音 Webhook 发送到您的 Worker。无论使用哪个提供商，Webhook URL 都是相同的：
 
-- **来电 URL**：`https://your-worker.your-domain.com/telephony/incoming`（POST）
-- **状态回调 URL**：`https://your-worker.your-domain.com/telephony/status`（POST）
+- **来电 URL**：`https://your-worker.your-domain.com/api/telephony/incoming`（POST）
+- **状态回调 URL**：`https://your-worker.your-domain.com/api/telephony/call-status`（POST）
 
 有关特定提供商的 Webhook 设置说明，请参阅：[Twilio](/docs/deploy/providers/twilio)、[SignalWire](/docs/deploy/providers/signalwire)、[Vonage](/docs/deploy/providers/vonage)、[Plivo](/docs/deploy/providers/plivo) 或 [Asterisk](/docs/deploy/providers/asterisk)。
 

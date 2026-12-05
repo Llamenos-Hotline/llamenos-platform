@@ -36,7 +36,7 @@ Di Console-a Twilio de, biçin mîhengkirina hejmara telefonê ya xwe:
 2. Li hejmara hotline ya xwe bikirtînin
 3. Di bin **Voice Configuration** de, saz bikin:
    - **A call comes in**: Webhook, `https://your-domain.com/api/telephony/incoming`, HTTP POST
-   - **Call status changes**: `https://your-domain.com/api/telephony/status`, HTTP POST
+   - **Call status changes**: `https://your-domain.com/api/telephony/call-status`, HTTP POST
 
 `your-domain.com` bi URL-ya rastîn a sazkirina Llamenos ya xwe biguherînin.
 
@@ -65,13 +65,6 @@ Ji bo çalakkirina bersiva bangên xwebexş di geroka xwe de li şûna telefona 
 2. **Create API Key** bikirtînin
 3. Cureyê kilîtê **Standard** hilbijêrin
 4. **SID** û **Secret** tomar bikin -- sir tenê carekê tê nîşandan
-
-### TwiML App çêbikin
-
-1. Biçin **Voice** > **Manage** > **TwiML Apps**
-2. **Create new TwiML App** bikirtînin
-3. **Voice Request URL** saz bikin li `https://your-domain.com/api/telephony/webrtc-incoming`
-4. Tomar bikin û **App SID** not bikin
 
 ### Di Llamenos de Çalak bikin
 

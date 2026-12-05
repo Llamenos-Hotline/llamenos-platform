@@ -75,7 +75,7 @@ Dağıttıktan sonra, telefon sağlayıcınızın webhook'larını dağıtım UR
 | Webhook | URL |
 |---------|-----|
 | Ses (gelen) | `https://your-domain/api/telephony/incoming` |
-| Ses (durum) | `https://your-domain/api/telephony/status` |
+| Ses (durum) | `https://your-domain/api/telephony/call-status` |
 | SMS | `https://your-domain/api/messaging/sms/webhook` |
 | WhatsApp | `https://your-domain/api/messaging/whatsapp/webhook` |
 | Signal | `https://your-domain/api/messaging/signal/webhook` adresine yönlendirin |

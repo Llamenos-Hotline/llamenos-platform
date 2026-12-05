@@ -29,7 +29,7 @@ Plivo, çağrıları yönlendirmek için "XML Uygulamaları" kullanır:
 3. Yapılandırın:
    - **Uygulama Adı**: Llamenos Yardım Hattı
    - **Yanıt URL'si**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Kapatma URL'si**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Kapatma URL'si**: `https://your-domain.com/api/telephony/call-status` (POST)
 4. Uygulamayı kaydedin
 
 ## 4. Telefon numarasını bağlayın

@@ -183,8 +183,8 @@ Causes caadi ah:
 Haddii calls aan u gudbin volunteers:
 
 1. Verify webhook URLs-kaaga sax yihiin in Twilio console:
-   - Voice webhook: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Status callback: `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Voice webhook: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Status callback: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. Hubi in Twilio credentials in your settings iswaafaqaqaan console:
    - Account SID
    - Auth Token

@@ -28,7 +28,7 @@ Vonage групує налаштування в "Applications":
 2. Введіть назву (наприклад, "Llamenos Hotline")
 3. У розділі **Voice** увімкніть його та встановіть:
    - **Answer URL**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Event URL**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Event URL**: `https://your-domain.com/api/telephony/call-status` (POST)
 4. Натисніть **Generate new application**
 5. Збережіть **Application ID**, показаний на сторінці підтвердження
 6. Завантажте файл **private key** — вам знадобиться його вміст для налаштування

@@ -183,8 +183,8 @@ Llamenos는 단일 인스턴스 모드를 적용합니다. 앱이 이미 실행 
 통화가 자원봉사자에게 라우팅되지 않는 경우:
 
 1. Twilio 콘솔에서 웹훅 URL이 올바른지 확인하세요:
-   - 음성 웹훅: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - 상태 콜백: `https://your-worker.your-domain.com/telephony/status` (POST)
+   - 음성 웹훅: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - 상태 콜백: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. 설정의 Twilio 자격 증명이 콘솔과 일치하는지 확인하세요:
    - Account SID
    - Auth Token

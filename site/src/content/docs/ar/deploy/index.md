@@ -59,8 +59,8 @@ bunx wrangler secret put TWILIO_PHONE_NUMBER
 
 قم بتكوين مزود خدمة الاتصالات لإرسال webhooks الصوتية إلى Worker الخاص بك. عناوين URL لـ webhook هي نفسها بغض النظر عن المزود:
 
-- **عنوان URL للمكالمات الواردة**: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-- **عنوان URL لإشعار الحالة**: `https://your-worker.your-domain.com/telephony/status` (POST)
+- **عنوان URL للمكالمات الواردة**: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+- **عنوان URL لإشعار الحالة**: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 
 لتعليمات إعداد webhook الخاصة بكل مزود، راجع: [Twilio](/docs/deploy/providers/twilio)، [SignalWire](/docs/deploy/providers/signalwire)، [Vonage](/docs/deploy/providers/vonage)، [Plivo](/docs/deploy/providers/plivo)، أو [Asterisk](/docs/deploy/providers/asterisk).
 

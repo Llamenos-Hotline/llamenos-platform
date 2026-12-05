@@ -34,7 +34,7 @@ Titz'ib'äx pa [signalwire.com/signup](https://signalwire.com/signup). Chuwäch 
 3. Pa **Voice Settings**, tiya':
    - **Handle calls using**: LaML Webhooks
    - **When a call comes in**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Call status callback**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Call status callback**: `https://your-domain.com/api/telephony/call-status` (POST)
 
 ## 5. Ruchojmil pa Llamenos
 
@@ -57,14 +57,10 @@ Tacha' awachib'al hotline rajilab'al. Yatikïr nab'än ri rucha'ik ch'ab'äl sel
 SignalWire WebRTC nrokisaj ri junam API key pattern achi'el Twilio:
 
 1. Pa aw SignalWire Dashboard, titz'uk jun **API Key** pa **API** > **Tokens**
-2. Titz'uk jun **LaML Application**:
-   - Katb'e pa **LaML** > **LaML Applications**
-   - Tiya' ri Voice URL pa `https://your-domain.com/api/telephony/webrtc-incoming`
-   - Tatz'eta' ri Application SID
-3. Pa Llamenos, katb'e pa **Settings** > **Telephony Provider**
-4. Titz'ij'ij' **WebRTC Calling**
-5. Tiya' ri API Key SID, API Key Secret, chuqa' Application SID
-6. Tipitz' **Save**
+2. Pa Llamenos, katb'e pa **Settings** > **Telephony Provider**
+3. Titz'ij'ij' **WebRTC Calling**
+4. Tiya' ri API Key SID, API Key Secret, chuqa' Application SID
+5. Tipitz' **Save**
 
 ## Taq ruk'ayewal pa Twilio
 

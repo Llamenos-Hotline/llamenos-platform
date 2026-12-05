@@ -123,7 +123,7 @@ curl https://hotline.yourdomain.com/api/health
 
 전화 서비스 제공업체의 웹훅을 도메인으로 설정하세요. 자세한 내용은 각 제공업체 가이드를 참조하세요:
 
-- **음성** (모든 제공업체): `https://hotline.yourdomain.com/telephony/incoming`
+- **음성** (모든 제공업체): `https://hotline.yourdomain.com/api/telephony/incoming`
 - **SMS**: `https://hotline.yourdomain.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.yourdomain.com/api/messaging/whatsapp/webhook`
 - **Signal**: 브리지가 `https://hotline.yourdomain.com/api/messaging/signal/webhook`으로 전달하도록 설정

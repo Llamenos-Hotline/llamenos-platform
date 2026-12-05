@@ -36,8 +36,7 @@ Her pêşkêşkarê telefoniyê ji bo WebRTC nasnameyên cuda hewce dike:
 ### Twilio / SignalWire
 
 1. **API Key**-ek di panela pêşkêşkar de çêbikin
-2. **TwiML/LaML Application** çêbikin ku Voice URL li `https://your-domain.com/api/telephony/webrtc-incoming` hatiye sazkirin
-3. Di Llamenos de, API Key SID, API Key Secret, û Application SID têkevin
+2. Di Llamenos de, API Key SID, API Key Secret, û Application SID têkevin
 
 ### Vonage
 

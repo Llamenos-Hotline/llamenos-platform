@@ -135,7 +135,7 @@ Chuwäch ri ch'akoj, tijaq awachib'al pa jun ruk'u'x samaj chuqa' katb'e pa ri r
 Tiya' ri ruk'u'x samaj telephony provider's webhooks pa awachib'al:
 
 - **Voice (incoming)**: `https://hotline.example.com/api/telephony/incoming`
-- **Voice (status)**: `https://hotline.example.com/api/telephony/status`
+- **Voice (status)**: `https://hotline.example.com/api/telephony/call-status`
 - **SMS**: `https://hotline.example.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.example.com/api/messaging/whatsapp/webhook`
 - **Signal**: Ruchojmil bridge richin nuya' pa `https://hotline.example.com/api/messaging/signal/webhook`

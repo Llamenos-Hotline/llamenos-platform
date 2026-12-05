@@ -1585,7 +1585,7 @@ Push အကြောင်းကြားချက်များသည် အ�
 POST /api/telephony/incoming
 POST /api/telephony/language-selected
 POST /api/telephony/captcha
-POST /api/telephony/volunteer-answer
+POST /api/telephony/user-answer
 POST /api/telephony/call-status
 POST /api/telephony/wait-music          (GET လည်းရ)
 POST /api/telephony/queue-exit

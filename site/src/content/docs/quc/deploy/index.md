@@ -75,7 +75,7 @@ Chrij tik'otob', tawokisaj ri ak'utunel telefonía wehbooks cho ri adeployment U
 | Webhook | URL |
 |---------|-----|
 | Ch'ab'äl (okisan) | `https://your-domain/api/telephony/incoming` |
-| Ch'ab'äl (rajal) | `https://your-domain/api/telephony/status` |
+| Ch'ab'äl (rajal) | `https://your-domain/api/telephony/call-status` |
 | SMS | `https://your-domain/api/messaging/sms/webhook` |
 | WhatsApp | `https://your-domain/api/messaging/whatsapp/webhook` |
 | Signal | Tak'ay cho `https://your-domain/api/messaging/signal/webhook` |

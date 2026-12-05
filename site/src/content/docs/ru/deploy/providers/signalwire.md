@@ -33,8 +33,8 @@ SignalWire — это экономичная альтернатива Twilio с 
 2. Нажмите на номер горячей линии
 3. В разделе **Voice Settings** установите:
    - **Handle calls using**: LaML Webhooks
-   - **When a call comes in**: `https://your-worker-url.com/telephony/incoming` (POST)
-   - **Call status callback**: `https://your-worker-url.com/telephony/status` (POST)
+   - **When a call comes in**: `https://your-worker-url.com/api/telephony/incoming` (POST)
+   - **Call status callback**: `https://your-worker-url.com/api/telephony/call-status` (POST)
 
 ## 5. Настройте в Llamenos
 
@@ -57,14 +57,10 @@ SignalWire — это экономичная альтернатива Twilio с 
 SignalWire WebRTC использует тот же шаблон API-ключей, что и Twilio:
 
 1. В панели управления SignalWire создайте **API Key** в разделе **API** > **Tokens**
-2. Создайте **приложение LaML**:
-   - Перейдите в **LaML** > **LaML Applications**
-   - Установите Voice URL на `https://your-worker-url.com/telephony/webrtc-incoming`
-   - Запишите Application SID
-3. В Llamenos перейдите в **Настройки** > **Провайдер телефонии**
-4. Включите **Звонки через WebRTC**
-5. Введите API Key SID, API Key Secret и Application SID
-6. Нажмите **Сохранить**
+2. В Llamenos перейдите в **Настройки** > **Провайдер телефонии**
+3. Включите **Звонки через WebRTC**
+4. Введите API Key SID, API Key Secret и Application SID
+5. Нажмите **Сохранить**
 
 ## Отличия от Twilio
 

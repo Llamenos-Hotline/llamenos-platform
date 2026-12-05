@@ -183,8 +183,8 @@ Causes courantes :
 Si les appels ne sont pas routés vers les bénévoles :
 
 1. Vérifiez les URLs de webhook dans la console Twilio :
-   - Voice webhook : `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Status callback : `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Voice webhook : `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Status callback : `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. Vérifiez que les identifiants Twilio dans vos paramètres correspondent à la console :
    - Account SID
    - Auth Token

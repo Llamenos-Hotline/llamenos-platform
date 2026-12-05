@@ -157,7 +157,7 @@ Tawokisaj ri ak'utunel telefonía webhooks cho ri adominio:
 | Webhook | URL |
 |---------|-----|
 | Ch'ab'äl (okisan) | `https://hotline.yourorg.com/api/telephony/incoming` |
-| Ch'ab'äl (rajal) | `https://hotline.yourorg.com/api/telephony/status` |
+| Ch'ab'äl (rajal) | `https://hotline.yourorg.com/api/telephony/call-status` |
 | SMS | `https://hotline.yourorg.com/api/messaging/sms/webhook` |
 | WhatsApp | `https://hotline.yourorg.com/api/messaging/whatsapp/webhook` |
 | Signal | Tak'ay cho `https://hotline.yourorg.com/api/messaging/signal/webhook` |

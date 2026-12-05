@@ -183,8 +183,8 @@ bun run deploy:site     # نشر موقع التسويق فقط
 إذا لم تُوجه المكالمات إلى المتطوعين:
 
 1. تحقق من صحة روابط الـ webhook في وحدة تحكم Twilio:
-   - Voice webhook: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Status callback: `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Voice webhook: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Status callback: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. تحقق من تطابق بيانات اعتماد Twilio في إعداداتك مع وحدة التحكم:
    - Account SID
    - Auth Token

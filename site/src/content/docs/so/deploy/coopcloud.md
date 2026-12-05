@@ -135,7 +135,7 @@ Kadib deployment, fur domain-kaaga browser-ka oo raac setup wizard:
 U jeedi webhooks-ka telephony provider-kaaga domain-kaaga:
 
 - **Voice (incoming)**: `https://hotline.example.com/api/telephony/incoming`
-- **Voice (status)**: `https://hotline.example.com/api/telephony/status`
+- **Voice (status)**: `https://hotline.example.com/api/telephony/call-status`
 - **SMS**: `https://hotline.example.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.example.com/api/messaging/whatsapp/webhook`
 - **Signal**: Configure bridge to forward to `https://hotline.example.com/api/messaging/signal/webhook`

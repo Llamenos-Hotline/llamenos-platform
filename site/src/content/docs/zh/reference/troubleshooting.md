@@ -183,8 +183,8 @@ Llamenos 强制单实例模式。如果应用提示已在运行但找不到窗�
 如果来电未路由到志愿者：
 
 1. 在 Twilio 控制台中验证 Webhook URL 是否正确：
-   - 语音 Webhook：`https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - 状态回调：`https://your-worker.your-domain.com/telephony/status` (POST)
+   - 语音 Webhook：`https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - 状态回调：`https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. 检查设置中的 Twilio 凭据是否与控制台一致：
    - Account SID
    - Auth Token

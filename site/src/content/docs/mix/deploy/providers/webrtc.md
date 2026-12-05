@@ -36,8 +36,7 @@ Cada proveedor telefonía requiere credenciales diferentes nuu WebRTC:
 ### Twilio / SignalWire
 
 1. Cree iin **API Key** nuu panel proveedor
-2. Cree iin **Aplicación TwiML/LaML** nuu Voice URL establecido a `https://your-domain.com/api/telephony/webrtc-incoming`
-3. Nu Llámenos, ingrese API Key SID, API Key Secret, ni Application SID
+2. Nu Llámenos, ingrese API Key SID, API Key Secret, ni Application SID
 
 ### Vonage
 

@@ -135,7 +135,7 @@ After deployment, open your domain in a browser and follow the setup wizard:
 Point your telephony provider's webhooks to your domain:
 
 - **Voice (incoming)**: `https://hotline.example.com/api/telephony/incoming`
-- **Voice (status)**: `https://hotline.example.com/api/telephony/status`
+- **Voice (status)**: `https://hotline.example.com/api/telephony/call-status`
 - **SMS**: `https://hotline.example.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.example.com/api/messaging/whatsapp/webhook`
 - **Signal**: Configure bridge to forward to `https://hotline.example.com/api/messaging/signal/webhook`

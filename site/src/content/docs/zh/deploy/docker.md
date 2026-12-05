@@ -123,7 +123,7 @@ curl https://hotline.yourdomain.com/api/health
 
 将您的电话服务提供商的 Webhook 指向您的域名。请参阅各提供商的具体指南了解详情：
 
-- **语音**（所有提供商）：`https://hotline.yourdomain.com/telephony/incoming`
+- **语音**（所有提供商）：`https://hotline.yourdomain.com/api/telephony/incoming`
 - **SMS**：`https://hotline.yourdomain.com/api/messaging/sms/webhook`
 - **WhatsApp**：`https://hotline.yourdomain.com/api/messaging/whatsapp/webhook`
 - **Signal**：配置桥接器转发到 `https://hotline.yourdomain.com/api/messaging/signal/webhook`

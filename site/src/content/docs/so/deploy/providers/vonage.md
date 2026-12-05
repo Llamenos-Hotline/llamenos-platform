@@ -28,7 +28,7 @@ Vonage waxay ururisaa configuration into "Applications":
 2. Geli magac (e.g., "Llamenos Hotline")
 3. Under **Voice**, toggle it on oo set:
    - **Answer URL**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Event URL**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Event URL**: `https://your-domain.com/api/telephony/call-status` (POST)
 4. Guji **Generate new application**
 5. Keyd **Application ID** shown on confirmation page
 6. Download **private key** file -- waxaad u baahan doontaa contents-kiisa for configuration

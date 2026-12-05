@@ -59,8 +59,8 @@ bunx wrangler secret put TWILIO_PHONE_NUMBER
 
 Настройте вашего провайдера телефонии для отправки голосовых вебхуков на ваш Worker. URL-адреса вебхуков одинаковы для всех провайдеров:
 
-- **URL входящего вызова**: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-- **URL обратного вызова статуса**: `https://your-worker.your-domain.com/telephony/status` (POST)
+- **URL входящего вызова**: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+- **URL обратного вызова статуса**: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 
 Инструкции по настройке вебхуков для конкретных провайдеров смотрите в: [Twilio](/docs/deploy/providers/twilio), [SignalWire](/docs/deploy/providers/signalwire), [Vonage](/docs/deploy/providers/vonage), [Plivo](/docs/deploy/providers/plivo) или [Asterisk](/docs/deploy/providers/asterisk).
 

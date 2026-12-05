@@ -35,8 +35,8 @@ Trong Twilio Console, điều hướng đến cấu hình số điện thoại c
 1. Vào **Phone Numbers** > **Manage** > **Active Numbers**
 2. Nhấn vào số đường dây nóng của bạn
 3. Trong phần **Voice Configuration**, thiết lập:
-   - **A call comes in**: Webhook, `https://your-worker-url.com/telephony/incoming`, HTTP POST
-   - **Call status changes**: `https://your-worker-url.com/telephony/status`, HTTP POST
+   - **A call comes in**: Webhook, `https://your-worker-url.com/api/telephony/incoming`, HTTP POST
+   - **Call status changes**: `https://your-worker-url.com/api/telephony/call-status`, HTTP POST
 
 Thay `your-worker-url.com` bằng URL Cloudflare Worker thực tế của bạn.
 
@@ -65,13 +65,6 @@ Gọi đến số đường dây nóng từ điện thoại. Bạn sẽ nghe th�
 2. Nhấn **Create API Key**
 3. Chọn loại khóa **Standard**
 4. Lưu **SID** và **Secret** -- Secret chỉ hiển thị một lần
-
-### Tạo TwiML App
-
-1. Vào **Voice** > **Manage** > **TwiML Apps**
-2. Nhấn **Create new TwiML App**
-3. Đặt **Voice Request URL** thành `https://your-worker-url.com/telephony/webrtc-incoming`
-4. Lưu và ghi lại **App SID**
 
 ### Kích hoạt trong Llamenos
 

@@ -183,8 +183,8 @@ Causas comunes:
 Si las llamadas no se enrutan a los voluntarios:
 
 1. Verifica que las URLs de webhook esten correctas en la consola de Twilio:
-   - Webhook de voz: `https://tu-worker.tu-dorustfs.com/telephony/incoming` (POST)
-   - Status callback: `https://tu-worker.tu-dorustfs.com/telephony/status` (POST)
+   - Webhook de voz: `https://tu-worker.tu-dorustfs.com/api/telephony/incoming` (POST)
+   - Status callback: `https://tu-worker.tu-dorustfs.com/api/telephony/call-status` (POST)
 2. Verifica que las credenciales de Twilio en tu configuracion coincidan con la consola:
    - Account SID
    - Auth Token

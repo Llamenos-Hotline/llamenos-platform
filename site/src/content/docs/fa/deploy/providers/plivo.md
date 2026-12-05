@@ -29,7 +29,7 @@ Plivo از «XML Applications» برای مسیریابی تماس‌ها است
 ۳. پیکربندی کنید:
    - **Application Name**: Llamenos Hotline
    - **Answer URL**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Hangup URL**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Hangup URL**: `https://your-domain.com/api/telephony/call-status` (POST)
 ۴. برنامه را ذخیره کنید
 
 ## ۴. پیوند شماره تلفن

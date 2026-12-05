@@ -35,8 +35,8 @@ En la Consola de Twilio, navega a la configuracion de tu numero de telefono:
 1. Ve a **Phone Numbers** > **Manage** > **Active Numbers**
 2. Haz clic en tu numero de linea
 3. En **Voice Configuration**, configura:
-   - **A call comes in**: Webhook, `https://tu-url-del-worker.com/telephony/incoming`, HTTP POST
-   - **Call status changes**: `https://tu-url-del-worker.com/telephony/status`, HTTP POST
+   - **A call comes in**: Webhook, `https://tu-url-del-worker.com/api/telephony/incoming`, HTTP POST
+   - **Call status changes**: `https://tu-url-del-worker.com/api/telephony/call-status`, HTTP POST
 
 Reemplaza `tu-url-del-worker.com` con la URL real de tu Cloudflare Worker.
 
@@ -65,13 +65,6 @@ Para permitir que los voluntarios contesten llamadas en el navegador en lugar de
 2. Haz clic en **Create API Key**
 3. Elige el tipo de clave **Standard**
 4. Guarda el **SID** y el **Secret** -- el secreto solo se muestra una vez
-
-### Crear una aplicacion TwiML
-
-1. Ve a **Voice** > **Manage** > **TwiML Apps**
-2. Haz clic en **Create new TwiML App**
-3. Establece la **Voice Request URL** como `https://tu-url-del-worker.com/telephony/webrtc-incoming`
-4. Guarda y anota el **App SID**
 
 ### Habilitar en Llamenos
 

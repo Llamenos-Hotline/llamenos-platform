@@ -75,7 +75,7 @@ Caddy автоматично забезпечує сертифікати TLS в�
 | Вебхук | URL |
 |--------|-----|
 | Голос (вхідний) | `https://your-domain/api/telephony/incoming` |
-| Голос (статус) | `https://your-domain/api/telephony/status` |
+| Голос (статус) | `https://your-domain/api/telephony/call-status` |
 | SMS | `https://your-domain/api/messaging/sms/webhook` |
 | WhatsApp | `https://your-domain/api/messaging/whatsapp/webhook` |
 | Signal | Перенаправити на `https://your-domain/api/messaging/signal/webhook` |

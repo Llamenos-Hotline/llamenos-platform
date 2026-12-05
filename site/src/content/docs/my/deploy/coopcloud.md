@@ -135,7 +135,7 @@ SECRET_STORAGE_SECRET_VERSION=v1
 သင့်တယ်လီဖုန်းဝန်ဆောင်မှုပေးသူ၏ webhook များကို သင့်ဒိုမိုင်းသို့ ညွှန်ပြပါ-
 
 - **အသံ (ဝင်လာသော)**: `https://hotline.example.com/api/telephony/incoming`
-- **အသံ (အခြေအနေ)**: `https://hotline.example.com/api/telephony/status`
+- **အသံ (အခြေအနေ)**: `https://hotline.example.com/api/telephony/call-status`
 - **SMS**: `https://hotline.example.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.example.com/api/messaging/whatsapp/webhook`
 - **Signal**: `https://hotline.example.com/api/messaging/signal/webhook` သို့ ထပ်ဆင့်ပို့ရန်တံတားကိုပြင်ဆင်ပါ

@@ -36,8 +36,7 @@ Each telephony provider requires different credentials for WebRTC:
 ### Twilio / SignalWire
 
 1. Create an **API Key** in the provider console
-2. Create a **TwiML/LaML Application** with the Voice URL set to `https://your-domain.com/api/telephony/webrtc-incoming`
-3. In Llamenos, enter the API Key SID, API Key Secret, and Application SID
+2. In Llamenos, enter the API Key SID, API Key Secret, and Application SID
 
 ### Vonage
 

@@ -123,7 +123,7 @@ Abra `https://hotline.seudorustfs.com` no seu navegador. Faca login com o nsec d
 
 Aponte os webhooks do seu provedor de telefonia para o seu dorustfs. Consulte os guias especificos de cada provedor para detalhes:
 
-- **Voz** (todos os provedores): `https://hotline.seudorustfs.com/telephony/incoming`
+- **Voz** (todos os provedores): `https://hotline.seudorustfs.com/api/telephony/incoming`
 - **SMS**: `https://hotline.seudorustfs.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.seudorustfs.com/api/messaging/whatsapp/webhook`
 - **Signal**: Configure o bridge para encaminhar para `https://hotline.seudorustfs.com/api/messaging/signal/webhook`

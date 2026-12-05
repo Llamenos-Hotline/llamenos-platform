@@ -36,7 +36,7 @@ Twilio — це телефонний провайдер за замовчува�
 2. Натисніть на номер вашої гарячої лінії
 3. У розділі **Voice Configuration** встановіть:
    - **A call comes in**: Webhook, `https://your-domain.com/api/telephony/incoming`, HTTP POST
-   - **Call status changes**: `https://your-domain.com/api/telephony/status`, HTTP POST
+   - **Call status changes**: `https://your-domain.com/api/telephony/call-status`, HTTP POST
 
 Замініть `your-domain.com` на фактичний URL вашого розгортання Llamenos.
 
@@ -65,13 +65,6 @@ Twilio — це телефонний провайдер за замовчува�
 2. Натисніть **Create API Key**
 3. Виберіть тип ключа **Standard**
 4. Збережіть **SID** та **Secret** — секрет показується лише один раз
-
-### Створіть TwiML App
-
-1. Перейдіть до **Voice** > **Manage** > **TwiML Apps**
-2. Натисніть **Create new TwiML App**
-3. Встановіть **Voice Request URL** на `https://your-domain.com/api/telephony/webrtc-incoming`
-4. Збережіть та запишіть **App SID**
 
 ### Увімкніть у Llamenos
 

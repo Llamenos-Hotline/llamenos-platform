@@ -135,7 +135,7 @@ SECRET_STORAGE_SECRET_VERSION=v1
 Вкажіть вебхуки вашого телефонного провайдера на ваш домен:
 
 - **Голос (вхідний)**: `https://hotline.example.com/api/telephony/incoming`
-- **Голос (статус)**: `https://hotline.example.com/api/telephony/status`
+- **Голос (статус)**: `https://hotline.example.com/api/telephony/call-status`
 - **SMS**: `https://hotline.example.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.example.com/api/messaging/whatsapp/webhook`
 - **Signal**: Налаштуйте міст для перенаправлення на `https://hotline.example.com/api/messaging/signal/webhook`

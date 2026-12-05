@@ -59,8 +59,8 @@ bunx wrangler secret put TWILIO_PHONE_NUMBER
 
 I-configure ang iyong telephony provider para magpadala ng voice webhook sa iyong Worker. Pareho ang mga webhook URL anuman ang provider:
 
-- **Incoming call URL**: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-- **Status callback URL**: `https://your-worker.your-domain.com/telephony/status` (POST)
+- **Incoming call URL**: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+- **Status callback URL**: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 
 Para sa mga tagubilin sa pag-setup ng webhook na tiyak sa provider, tingnan ang: [Twilio](/docs/deploy/providers/twilio), [SignalWire](/docs/deploy/providers/signalwire), [Vonage](/docs/deploy/providers/vonage), [Plivo](/docs/deploy/providers/plivo), o [Asterisk](/docs/deploy/providers/asterisk).
 
