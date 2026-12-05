@@ -57,7 +57,10 @@ import org.llamenos.protocol.SearchBansEvaluateBody
 import org.llamenos.protocol.SearchBansEvaluateResponse
 import org.llamenos.protocol.SearchBansResponse
 import org.llamenos.protocol.SearchBansResponseBan
+import org.llamenos.hotline.api.SessionState
+import org.llamenos.hotline.crypto.BanReason
 import org.llamenos.hotline.crypto.CryptoService
+import org.llamenos.hotline.crypto.OpenedBanReason
 import org.llamenos.hotline.hub.InviteSigner
 import org.llamenos.hotline.model.Member
 import org.llamenos.hotline.model.MemberDirectory
@@ -130,6 +133,8 @@ data class AdminUiState(
 
     // Ban list
     val bans: List<BanEntry> = emptyList(),
+    /** Each ban's reason as this device opened it, by `phoneHash` (#2191); a ban with none has no entry. */
+    val banReasons: Map<String, OpenedBanReason> = emptyMap(),
     val isLoadingBans: Boolean = false,
     val bansError: String? = null,
     val showAddBanDialog: Boolean = false,
@@ -315,6 +320,7 @@ class AdminViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val cryptoService: CryptoService,
     private val inviteSigner: InviteSigner,
+    private val sessionState: SessionState,
 ) : ViewModel() {
 
     companion object {
@@ -436,9 +442,16 @@ class AdminViewModel @Inject constructor(
                     "GET",
                     apiService.activeHubPath("/api/bans"),
                 )
+                // A ban's reason is sealed to the hub's admins (#2191): open each on this device.
+                val reasons = buildMap<String, OpenedBanReason> {
+                    response.bans.forEach { ban ->
+                        BanReason.open(ban.encryptedReason, cryptoService)?.let { put(ban.phoneHash, it) }
+                    }
+                }
                 _uiState.update {
                     it.copy(
                         bans = response.bans,
+                        banReasons = reasons,
                         isLoadingBans = false,
                     )
                 }
@@ -467,14 +480,19 @@ class AdminViewModel @Inject constructor(
      */
     fun addBan(phone: String, reason: String?) {
         viewModelScope.launch {
-            _uiState.update { it.copy(showAddBanDialog = false, bansError = null) }
+            _uiState.update { it.copy(bansError = null) }
 
             try {
+                // The reason leaves the phone sealed to this device and the hub's admins (#2191).
                 val request = CreateBanBody(
                     phone = phone.trim(),
-                    reason = reason?.takeIf { it.isNotBlank() },
+                    encryptedReason = BanReason.seal(reason.orEmpty(), cryptoService) {
+                        sessionState.adminReaders(apiService)
+                    },
                 )
                 apiService.requestNoContent("POST", apiService.activeHubPath("/api/bans"), request)
+                // Closed only once it is stored: a reason no admin could read keeps the dialog open.
+                _uiState.update { it.copy(showAddBanDialog = false) }
                 loadBans()
             } catch (e: Exception) {
                 _uiState.update {
@@ -733,13 +751,16 @@ class AdminViewModel @Inject constructor(
 
     fun bulkImportBans(phones: List<String>, reason: String?) {
         viewModelScope.launch {
-            _uiState.update { it.copy(showBulkImportDialog = false, bansError = null) }
+            _uiState.update { it.copy(bansError = null) }
             try {
                 val request = BulkBanRequest(
                     phones = phones,
-                    reason = reason?.takeIf { it.isNotBlank() },
+                    encryptedReason = BanReason.seal(reason.orEmpty(), cryptoService) {
+                        sessionState.adminReaders(apiService)
+                    },
                 )
                 apiService.requestNoContent("POST", apiService.activeHubPath("/api/bans/bulk"), request)
+                _uiState.update { it.copy(showBulkImportDialog = false) }
                 loadBans()
             } catch (e: Exception) {
                 _uiState.update {
@@ -1664,14 +1685,12 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    fun addPlatformBan(phone: String, reason: String?) {
+    /** A platform ban has no reader set to seal a reason to, so it carries none (#2191). */
+    fun addPlatformBan(phone: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(showAddPlatformBanDialog = false, platformBansError = null) }
             try {
-                val body = CreatePlatformBanBody(
-                    phoneHash = platformBanDigest(phone.trim()),
-                    reason = reason?.takeIf { it.isNotBlank() },
-                )
+                val body = CreatePlatformBanBody(phoneHash = platformBanDigest(phone.trim()))
                 apiService.requestNoContent("POST", "/api/admin/bans", body)
                 loadPlatformBans()
             } catch (e: Exception) {

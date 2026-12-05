@@ -14,7 +14,9 @@
  *     blinding the number, having the route evaluate it, and finalizing the digest.
  *  4. Banning a live caller opens the number from `caller_number_sealed`, and the
  *     sealed copy is gone once the call ends.
- *  5. The ban list carries a handle, a reason and a date: no number, masked or not.
+ *  5. The ban list carries a handle, a sealed reason and a date: no number, masked or not.
+ *  7. A hub ban's reason is stored only as ciphertext sealed to the hub's admins (#2191): the
+ *     plaintext is refused, no plaintext column exists, and a platform ban carries none.
  *
  * Requires postgres at DATABASE_URL. Own database, dropped on teardown.
  */
@@ -27,6 +29,7 @@ import { Hono } from 'hono'
 import { eq } from 'drizzle-orm'
 import * as schema from '../../db/schema'
 import { createServices, type Services } from '../../services'
+import { ServiceError } from '../../services/service-error'
 import { startParallelRinging } from '../../services/ringing'
 import { banHash, callBanLookup, hashPhone } from '../../lib/crypto'
 import { hubScope, PLATFORM_SCOPE } from '@shared/owner-scope'
@@ -47,7 +50,10 @@ afterAll(fresh.teardown, 60_000)
 const HMAC_SECRET = 'a'.repeat(64)
 const SERVER_KEK = 'c'.repeat(64)
 const BAN_HASH_KEY = 'e'.repeat(64)
-const ENV = { HMAC_SECRET, SERVER_KEK, BAN_HASH_KEY } as unknown as Env
+// The transitional instance recipient stands in for the hub's admin reader set: a sealed
+// ban reason must name an envelope addressed to it (`assertAdminCanRead`).
+const ADMIN_RECIPIENT = 'ad'.repeat(32)
+const ENV = { HMAC_SECRET, SERVER_KEK, BAN_HASH_KEY, ADMIN_DECRYPTION_PUBKEY: ADMIN_RECIPIENT } as unknown as Env
 
 const ADMIN = 'ad'.repeat(32)
 const VOLUNTEER = 'cd'.repeat(32)
@@ -55,6 +61,12 @@ const VOLUNTEER = 'cd'.repeat(32)
 const ORDINARY = '+15550100101'
 const BANNED = '+15550100202'
 const OTHER = '+15550100303'
+
+/** A sealed ban reason in wire shape. The service stores it as given and never opens it. */
+const sealed = (tag: string) => ({
+  encryptedContent: Buffer.from(`sealed:${tag}`).toString('hex').padEnd(56, '0'),
+  envelopes: [{ pubkey: ADMIN_RECIPIENT, enc: 'cd'.repeat(32), ct: 'ef'.repeat(48) }],
+})
 
 let services: Services
 
@@ -69,6 +81,11 @@ beforeAll(() => {
 /** A route app with the request context the auth/hub middleware would have set. */
 function appFor(route: Hono<AppEnv>, mount: string, hubId?: string, pubkey = ADMIN) {
   const app = new Hono<AppEnv>()
+  // As apps/worker/app.ts: a ServiceError is its own status.
+  app.onError((err, c) => {
+    if (err instanceof ServiceError) return c.json({ error: err.message }, err.status as 400 | 422 | 503)
+    throw err
+  })
   app.use('*', async (c, next) => {
     c.set('pubkey', pubkey)
     c.set('permissions', ['*'])
@@ -191,10 +208,10 @@ describe('an ordinary caller leaves no hash on the server', () => {
 describe('a banned number matches at hub scope and at platform scope', () => {
   it('a hub ban matches in that hub only, and the response and list carry no number', async () => {
     const hubA = appFor(bansRoutes, '/bans', 'hub-a')
-    const res = await post(hubA, '/bans', { phone: BANNED, reason: 'harassment' })
+    const res = await post(hubA, '/bans', { phone: BANNED, encryptedReason: sealed('harassment') })
     expect(res.status).toBe(200)
     const created = await res.json() as { ban: Record<string, unknown> }
-    expect(Object.keys(created.ban).sort()).toEqual(['bannedAt', 'bannedBy', 'phoneHash', 'reason'])
+    expect(Object.keys(created.ban).sort()).toEqual(['bannedAt', 'bannedBy', 'encryptedReason', 'phoneHash'])
     expect(JSON.stringify(created)).not.toContain(BANNED.slice(-4))
 
     expect(await services.records.checkBan(callBanLookup(BANNED, 'hub-a', BAN_HASH_KEY))).toBe(true)
@@ -203,7 +220,8 @@ describe('a banned number matches at hub scope and at platform scope', () => {
 
     const list = await (await hubA.request('/bans')).json() as { bans: Array<Record<string, unknown>> }
     expect(list.bans).toHaveLength(1)
-    expect(Object.keys(list.bans[0]!).sort()).toEqual(['bannedAt', 'bannedBy', 'phoneHash', 'reason'])
+    expect(Object.keys(list.bans[0]!).sort()).toEqual(['bannedAt', 'bannedBy', 'encryptedReason', 'phoneHash'])
+    expect(list.bans[0]!.encryptedReason).toEqual(sealed('harassment'))
     expect(JSON.stringify(list)).not.toContain(BANNED.slice(-4))
 
     // The stored row keeps no digits of the number beside the hash.
@@ -213,7 +231,12 @@ describe('a banned number matches at hub scope and at platform scope', () => {
   it('a platform ban matches in every hub, and platform and hub hashes of one number differ', async () => {
     const platform = appFor(platformBansRoutes, '/admin/bans')
     expect((await post(platform, '/admin/bans', { phone: OTHER, reason: 'plaintext' })).status).toBe(400)
-    const res = await post(platform, '/admin/bans', { phoneHash: await platformDigest(platform, OTHER), reason: 'known abuser' })
+    const digest = await platformDigest(platform, OTHER)
+    // A platform ban carries no free text: a reason, sealed or not, is refused, not dropped (#2191).
+    expect((await post(platform, '/admin/bans', { phoneHash: digest, reason: 'known abuser' })).status).toBe(400)
+    expect((await post(platform, '/admin/bans', { phoneHash: digest, encryptedReason: sealed('known abuser') })).status).toBe(400)
+    expect((await post(platform, '/admin/bans/bulk', { phoneHashes: [digest], reason: 'known abuser' })).status).toBe(400)
+    const res = await post(platform, '/admin/bans', { phoneHash: digest })
     expect(res.status).toBe(200)
 
     for (const hubId of ['hub-a', 'hub-b', 'hub-c']) {
@@ -248,10 +271,57 @@ describe('a banned number matches at hub scope and at platform scope', () => {
   })
 })
 
+describe("a hub ban's reason is stored only as ciphertext sealed to the hub's admins (#2191)", () => {
+  const TYPED = 'harassing caller named Bob'
+
+  it('has no plaintext reason column on either ban table', async () => {
+    for (const table of ['bans', 'ban_reentries']) {
+      const columns = await fresh.raw<{ column_name: string }[]>`
+        SELECT column_name FROM information_schema.columns WHERE table_name = ${table}`
+      const names = columns.map(c => c.column_name)
+      expect(names).not.toContain('reason')
+      expect(names).toEqual(expect.arrayContaining(['encrypted_reason', 'reason_envelopes']))
+    }
+  })
+
+  it('refuses a plaintext reason and writes nothing; stores the sealed one, never the text', async () => {
+    const hubD = appFor(bansRoutes, '/bans', 'hub-d')
+    const before = (await fresh.db.select().from(schema.bans)).length
+    expect((await post(hubD, '/bans', { phone: '+15550100505', reason: TYPED })).status).toBe(400)
+    expect((await post(hubD, '/bans/bulk', { phones: ['+15550100505'], reason: TYPED })).status).toBe(400)
+    expect((await fresh.db.select().from(schema.bans)).length).toBe(before)
+
+    const sealedReason = sealed(TYPED)
+    expect((await post(hubD, '/bans', { phone: '+15550100505', encryptedReason: sealedReason })).status).toBe(200)
+    expect((await post(hubD, '/bans/bulk', { phones: ['+15550100606', '+15550100707'], encryptedReason: sealedReason })).status).toBe(200)
+    const rows = await fresh.db.select().from(schema.bans).where(eq(schema.bans.hubId, 'hub-d'))
+    expect(rows).toHaveLength(3)
+    for (const row of rows) {
+      expect(row.encryptedReason).toBe(sealedReason.encryptedContent)
+      expect(row.reasonEnvelopes).toEqual(sealedReason.envelopes)
+    }
+    expect(await dumpDatabase()).not.toContain(TYPED)
+  })
+
+  it('refuses a sealed reason no admin can open, and a platform-scoped row that carries one', async () => {
+    const hubD = appFor(bansRoutes, '/bans', 'hub-d')
+    const unreadable = { ...sealed('x'), envelopes: [{ pubkey: 'be'.repeat(32), enc: 'e1'.repeat(32), ct: 'c7'.repeat(48) }] }
+    expect((await post(hubD, '/bans', { phone: '+15550100808', encryptedReason: unreadable })).status).toBe(422)
+    // The service refuses it too, and so does the database (bans_platform_has_no_reason).
+    await expect(services.records.addBan({ scope: PLATFORM_SCOPE, phoneHash: 'ee'.repeat(32), reason: sealed('x'), bannedBy: ADMIN })).rejects.toThrow()
+    await expect(fresh.raw.unsafe(
+      `INSERT INTO bans (id, hub_id, phone_hash, encrypted_reason, reason_envelopes) VALUES ('p-bad', NULL, '${'ff'.repeat(32)}', 'ab', '[]'::jsonb)`,
+    )).rejects.toThrow(/bans_platform_has_no_reason/)
+    await expect(fresh.raw.unsafe(
+      `INSERT INTO bans (id, hub_id, phone_hash, encrypted_reason) VALUES ('h-bad', 'hub-d', '${'fe'.repeat(32)}', 'ab')`,
+    )).rejects.toThrow(/bans_reason_is_sealed/)
+  })
+})
+
 describe('promoting a hub ban to the platform requires the number again', () => {
   it('refuses a missing or different number, then promotes with the right one', async () => {
     const hubA = appFor(bansRoutes, '/bans', 'hub-a')
-    await post(hubA, '/bans', { phone: BANNED, reason: 'repeat harassment' })
+    await post(hubA, '/bans', { phone: BANNED, encryptedReason: sealed('repeat harassment') })
     const [source] = await fresh.db.select().from(schema.bans).where(eq(schema.bans.hubId, 'hub-a'))
     expect(source).toBeTruthy()
 
@@ -279,6 +349,9 @@ describe('promoting a hub ban to the platform requires the number again', () => 
     const platformRows = await fresh.db.select().from(schema.bans).where(eq(schema.bans.phone, banHash(BANNED, PLATFORM_SCOPE, BAN_HASH_KEY)))
     expect(platformRows).toHaveLength(1)
     expect(platformRows[0]!.hubId).toBeNull()
+    // The hub's sealed note does not travel with the ban: a platform ban has no reader set (#2191).
+    expect(platformRows[0]!.encryptedReason).toBeNull()
+    expect(platformRows[0]!.reasonEnvelopes).toBeNull()
   })
 })
 
@@ -290,7 +363,7 @@ describe('banning a live caller', () => {
     await services.calls.answerCall('hub-live', callSid, VOLUNTEER)
 
     const calls = appFor(callsRoutes, '/calls', 'hub-live', VOLUNTEER)
-    const res = await post(calls, `/calls/${callSid}/ban`, { reason: 'abusive' })
+    const res = await post(calls, `/calls/${callSid}/ban`, { encryptedReason: sealed('abusive') })
     expect(res.status).toBe(200)
     expect((await res.json() as { banned: boolean }).banned).toBe(true)
 
@@ -306,6 +379,7 @@ describe('banning a live caller', () => {
   })
 })
 
+
 describe('a ban list is named by its scope, never by an absent hub (#2463)', () => {
   // One opaque handle in several scopes. Real hashes differ per scope (each has its
   // own key), so a shared handle is the only way to prove the scope alone separates rows.
@@ -315,14 +389,14 @@ describe('a ban list is named by its scope, never by an absent hub (#2463)', () 
   const rowsFor = (phone: string) => fresh.db.select().from(schema.bans).where(eq(schema.bans.phone, phone))
 
   it('keeps each scope to its own rows: list, add, bulk-add and remove never cross a scope', async () => {
-    await services.records.addBan({ scope: HUB_A, phoneHash: H, reason: 'a', bannedBy: ADMIN })
-    await services.records.addBan({ scope: HUB_B, phoneHash: H, reason: 'b', bannedBy: ADMIN })
-    await services.records.addBan({ scope: PLATFORM_SCOPE, phoneHash: H, reason: 'p', bannedBy: ADMIN })
+    await services.records.addBan({ scope: HUB_A, phoneHash: H, reason: sealed('a'), bannedBy: ADMIN })
+    await services.records.addBan({ scope: HUB_B, phoneHash: H, reason: sealed('b'), bannedBy: ADMIN })
+    await services.records.addBan({ scope: PLATFORM_SCOPE, phoneHash: H, reason: null, bannedBy: ADMIN })
     expect((await rowsFor(H)).map(r => r.hubId).sort()).toEqual([null, 'scope-hub-a', 'scope-hub-b'].sort())
 
-    expect((await services.records.listBans(HUB_A)).bans.map(b => b.reason)).toEqual(['a'])
+    expect((await services.records.listBans(HUB_A)).bans.map(b => b.encryptedReason)).toEqual([sealed('a')])
     const platform = (await services.records.listBans(PLATFORM_SCOPE)).bans.filter(b => b.phoneHash === H)
-    expect(platform.map(b => b.reason)).toEqual(['p'])
+    expect(platform.map(b => b.encryptedReason)).toEqual([null])
 
     await services.records.removeBan(HUB_A, H)
     expect((await rowsFor(H)).map(r => r.hubId).sort()).toEqual([null, 'scope-hub-b'].sort())
@@ -332,17 +406,17 @@ describe('a ban list is named by its scope, never by an absent hub (#2463)', () 
 
   it('dedupes within a scope, on that scope\'s own unique index, for single and bulk adds', async () => {
     const P = 'cd'.repeat(32)
-    const first = await services.records.addBan({ scope: PLATFORM_SCOPE, phoneHash: P, reason: 'one', bannedBy: ADMIN })
-    const again = await services.records.addBan({ scope: PLATFORM_SCOPE, phoneHash: P, reason: 'two', bannedBy: ADMIN })
+    const first = await services.records.addBan({ scope: PLATFORM_SCOPE, phoneHash: P, reason: null, bannedBy: ADMIN })
+    const again = await services.records.addBan({ scope: PLATFORM_SCOPE, phoneHash: P, reason: null, bannedBy: ADMIN })
     expect(again.id).toBe(first.id)
-    expect(await services.records.bulkAddBans(PLATFORM_SCOPE, [P, P], 'bulk', ADMIN)).toBe(0)
-    expect(await services.records.bulkAddBans(HUB_A, [P], 'bulk', ADMIN)).toBe(1)
-    expect(await services.records.bulkAddBans(HUB_A, [P], 'bulk', ADMIN)).toBe(0)
+    expect(await services.records.bulkAddBans(PLATFORM_SCOPE, [P, P], null, ADMIN)).toBe(0)
+    expect(await services.records.bulkAddBans(HUB_A, [P], sealed('bulk'), ADMIN)).toBe(1)
+    expect(await services.records.bulkAddBans(HUB_A, [P], sealed('bulk'), ADMIN)).toBe(0)
     expect((await rowsFor(P)).map(r => r.hubId).sort()).toEqual([null, 'scope-hub-a'].sort())
   })
 
   it('checks a call against exactly the scopes it is given', async () => {
-    await services.records.addBan({ scope: PLATFORM_SCOPE, phoneHash: banHash(OTHER, PLATFORM_SCOPE, BAN_HASH_KEY), reason: 'p', bannedBy: ADMIN })
+    await services.records.addBan({ scope: PLATFORM_SCOPE, phoneHash: banHash(OTHER, PLATFORM_SCOPE, BAN_HASH_KEY), reason: null, bannedBy: ADMIN })
     // A hub lookup alone does not see the platform list; the call lookup does.
     expect(await services.records.checkBan([{ scope: HUB_A, phoneHash: banHash(OTHER, HUB_A, BAN_HASH_KEY) }])).toBe(false)
     expect(await services.records.checkBan(callBanLookup(OTHER, HUB_A.hubId, BAN_HASH_KEY))).toBe(true)
@@ -353,7 +427,7 @@ describe('a ban list is named by its scope, never by an absent hub (#2463)', () 
     const before = (await fresh.db.select().from(schema.bans)).length
     const unscoped = appFor(bansRoutes, '/bans')
     expect((await unscoped.request('/bans')).status).toBe(404)
-    expect((await post(unscoped, '/bans', { phone: '+15550100404', reason: 'x' })).status).toBe(404)
+    expect((await post(unscoped, '/bans', { phone: '+15550100404', encryptedReason: sealed('x') })).status).toBe(404)
     expect((await post(unscoped, '/bans/bulk', { phones: ['+15550100404'] })).status).toBe(404)
     expect((await fresh.db.select().from(schema.bans)).length).toBe(before)
   })

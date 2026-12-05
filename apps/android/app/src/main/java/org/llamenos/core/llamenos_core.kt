@@ -759,6 +759,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_lock(
     ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_open_ban_reason(
+    ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_open_case(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_open_sealed_content(
@@ -784,6 +786,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_llamenos_core_checksum_func_mobile_resolve_admin_readers(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_restore_backup_and_load(
+    ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_seal_ban_reason(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_seal_case(
     ): Short
@@ -954,6 +958,8 @@ external fun uniffi_llamenos_core_fn_func_mobile_load_wake_key(`secretHex`: Rust
 ): Unit
 external fun uniffi_llamenos_core_fn_func_mobile_lock(uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+external fun uniffi_llamenos_core_fn_func_mobile_open_ban_reason(`encryptedContent`: RustBuffer.ByValue,`envelopes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_open_case(`purpose`: RustBuffer.ByValue,`encryptedContent`: RustBuffer.ByValue,`envelopes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_open_sealed_content(`shape`: RustBuffer.ByValue,`ciphertextHex`: RustBuffer.ByValue,`envelope`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -979,6 +985,8 @@ external fun uniffi_llamenos_core_fn_func_mobile_recovery_share_liveness_proof(`
 external fun uniffi_llamenos_core_fn_func_mobile_resolve_admin_readers(`serverRecipients`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_restore_backup_and_load(`backupJson`: RustBuffer.ByValue,`credential`: RustBuffer.ByValue,`isRecoveryKey`: Byte,`newPin`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_seal_ban_reason(`plaintext`: RustBuffer.ByValue,`readerPubkeys`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_seal_case(`purpose`: RustBuffer.ByValue,`plaintext`: RustBuffer.ByValue,`readerPubkeys`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1317,6 +1325,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_lock() != 62527.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_open_ban_reason() != 10784.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_open_case() != 8292.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1354,6 +1365,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_restore_backup_and_load() != 37284.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_seal_ban_reason() != 57998.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_seal_case() != 38711.toShort()) {
@@ -1943,6 +1957,55 @@ public object FfiConverterTypeDevicePukEnvelope: FfiConverterRustBuffer<DevicePu
     override fun write(value: DevicePukEnvelope, buf: ByteBuffer) {
             FfiConverterString.write(value.`deviceId`, buf)
             FfiConverterTypeHpkeEnvelope.write(value.`envelope`, buf)
+    }
+}
+
+
+
+/**
+ * A sealed ban reason in wire form: the ciphertext plus one envelope per
+ * reader. Maps onto the request body's `encryptedReason` as
+ * `{ encryptedContent, envelopes: readerEnvelopes }`.
+ */
+data class EncryptedBanReason (
+    /**
+     * hex: iv(12) || ciphertext || tag(16)
+     */
+    val `encryptedContent`: kotlin.String
+    , 
+    /**
+     * The content key wrapped for each reader, `pubkey` = the reader's X25519 key.
+     */
+    val `readerEnvelopes`: List<RecipientKeyEnvelope>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEncryptedBanReason: FfiConverterRustBuffer<EncryptedBanReason> {
+    override fun read(buf: ByteBuffer): EncryptedBanReason {
+        return EncryptedBanReason(
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeRecipientKeyEnvelope.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EncryptedBanReason) = (
+            FfiConverterString.allocationSize(value.`encryptedContent`) +
+            FfiConverterSequenceTypeRecipientKeyEnvelope.allocationSize(value.`readerEnvelopes`)
+    )
+
+    override fun write(value: EncryptedBanReason, buf: ByteBuffer) {
+            FfiConverterString.write(value.`encryptedContent`, buf)
+            FfiConverterSequenceTypeRecipientKeyEnvelope.write(value.`readerEnvelopes`, buf)
     }
 }
 
@@ -4638,6 +4701,21 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     
 
         /**
+         * Open a ban reason as this device from all of its envelopes; Rust picks the
+         * one addressed to this device's X25519 key.
+         */
+    @Throws(CryptoException::class) fun `mobileOpenBanReason`(`encryptedContent`: kotlin.String, `envelopes`: List<RecipientKeyEnvelope>): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_open_ban_reason(
+    
+        FfiConverterString.lower(`encryptedContent`),FfiConverterSequenceTypeRecipientKeyEnvelope.lower(`envelopes`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Open a case ciphertext as this device. Takes all of its envelopes; Rust
          * picks the one addressed to this device's X25519 key. Neither the device key
          * nor the content key reaches Swift or Kotlin.
@@ -4839,6 +4917,23 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_restore_backup_and_load(
     
         FfiConverterString.lower(`backupJson`),FfiConverterString.lower(`credential`),FfiConverterBoolean.lower(`isRecoveryKey`),FfiConverterString.lower(`newPin`),FfiConverterString.lower(`deviceId`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Seal a hub ban's reason as this device, for this device plus
+         * `reader_pubkeys` (X25519, hex). No label and no AAD argument:
+         * `crate::ban_reason` fixes both. The result maps onto the create-ban body's
+         * `encryptedReason` as `{ encryptedContent, envelopes: readerEnvelopes }`.
+         */
+    @Throws(CryptoException::class) fun `mobileSealBanReason`(`plaintext`: kotlin.String, `readerPubkeys`: List<kotlin.String>): EncryptedBanReason {
+            return FfiConverterTypeEncryptedBanReason.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_seal_ban_reason(
+    
+        FfiConverterString.lower(`plaintext`),FfiConverterSequenceString.lower(`readerPubkeys`),_status)
 }
     )
     }

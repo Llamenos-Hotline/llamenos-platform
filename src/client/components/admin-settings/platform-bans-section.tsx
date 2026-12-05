@@ -45,12 +45,10 @@ export function PlatformBansSection({ bans, total, reentries, onRefresh, expande
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   // The admin types numbers; only their ban digests are ever sent (#2759, lib/api/governance.ts).
   const [newPhone, setNewPhone] = useState('')
-  const [newReason, setNewReason] = useState('')
   const [creating, setCreating] = useState(false)
 
   const [showBulkDialog, setShowBulkDialog] = useState(false)
   const [bulkPhones, setBulkPhones] = useState('')
-  const [bulkReason, setBulkReason] = useState('')
   const [bulkImporting, setBulkImporting] = useState(false)
 
   const [searchQuery, setSearchQuery] = useState('')
@@ -62,18 +60,17 @@ export function PlatformBansSection({ bans, total, reentries, onRefresh, expande
 
   async function handleCreate() {
     const phone = newPhone.trim()
-    if (!phone || !newReason.trim()) return
+    if (!phone) return
     if (!E164.test(phone)) {
       toast(t('users.invalidPhone'), 'error')
       return
     }
     setCreating(true)
     try {
-      await createPlatformBan({ phone, reason: newReason.trim() })
+      await createPlatformBan({ phone })
       toast(t('platformBans.created'), 'success')
       setShowCreateDialog(false)
       setNewPhone('')
-      setNewReason('')
       onRefresh()
     } catch {
       toast(t('common.error'), 'error')
@@ -84,18 +81,17 @@ export function PlatformBansSection({ bans, total, reentries, onRefresh, expande
 
   async function handleBulkImport() {
     const phones = bulkPhones.split('\n').map(p => p.trim()).filter(Boolean)
-    if (phones.length === 0 || !bulkReason.trim()) return
+    if (phones.length === 0) return
     if (!phones.every((p) => E164.test(p))) {
       toast(t('users.invalidPhone'), 'error')
       return
     }
     setBulkImporting(true)
     try {
-      const { count } = await bulkImportPlatformBans({ phones, reason: bulkReason.trim() })
+      const { count } = await bulkImportPlatformBans({ phones })
       toast(t('platformBans.bulkImported', { count }), 'success')
       setShowBulkDialog(false)
       setBulkPhones('')
-      setBulkReason('')
       onRefresh()
     } catch {
       toast(t('common.error'), 'error')
@@ -185,7 +181,6 @@ export function PlatformBansSection({ bans, total, reentries, onRefresh, expande
                       {ban.hubId ? t('platformBans.scopeHub') : t('platformBans.scopePlatform')}
                     </Badge>
                   </div>
-                  <span className="text-muted-foreground">{ban.reason}</span>
                 </div>
               ))}
             </div>
@@ -216,7 +211,6 @@ export function PlatformBansSection({ bans, total, reentries, onRefresh, expande
             >
               <div className="space-y-0.5">
                 <div className="font-mono text-xs">{ban.phoneHash.slice(0, 16)}...</div>
-                <div className="text-xs text-muted-foreground">{ban.reason}</div>
                 <div className="text-xs text-muted-foreground">
                   {new Date(ban.bannedAt).toLocaleDateString()}
                 </div>
@@ -242,7 +236,7 @@ export function PlatformBansSection({ bans, total, reentries, onRefresh, expande
         <DeletionConfirmed.Dialog
           action="platformBan"
           targetId={confirmingDelete.id}
-          subject={confirmingDelete.reason}
+          subject={`${confirmingDelete.phoneHash.slice(0, 16)}...`}
           open
           onOpenChange={(open) => { if (!open) setConfirmingDelete(null) }}
           onConfirmed={(confirmed) => handleDelete(confirmingDelete.id, confirmed)}
@@ -277,15 +271,6 @@ export function PlatformBansSection({ bans, total, reentries, onRefresh, expande
                 onChange={(e) => setNewPhone(e.target.value)}
               />
             </SectionField>
-            <SectionField label={t('platformBans.reason')} htmlFor="ban-reason" required>
-              <Input
-                id="ban-reason"
-                data-testid="ban-reason-input"
-                value={newReason}
-                onChange={(e) => setNewReason(e.target.value)}
-                placeholder={t('platformBans.reasonPlaceholder')}
-              />
-            </SectionField>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowCreateDialog(false)}>
@@ -294,7 +279,7 @@ export function PlatformBansSection({ bans, total, reentries, onRefresh, expande
             <Button
               data-testid="ban-create-confirm-btn"
               onClick={handleCreate}
-              disabled={creating || !newPhone.trim() || !newReason.trim()}
+              disabled={creating || !newPhone.trim()}
             >
               {creating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {t('platformBans.confirmCreate')}
@@ -320,14 +305,6 @@ export function PlatformBansSection({ bans, total, reentries, onRefresh, expande
                 rows={6}
               />
             </SectionField>
-            <SectionField label={t('platformBans.reason')} htmlFor="bulk-reason" required>
-              <Input
-                id="bulk-reason"
-                data-testid="bulk-reason-input"
-                value={bulkReason}
-                onChange={(e) => setBulkReason(e.target.value)}
-              />
-            </SectionField>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowBulkDialog(false)}>
@@ -336,7 +313,7 @@ export function PlatformBansSection({ bans, total, reentries, onRefresh, expande
             <Button
               data-testid="bulk-import-confirm-btn"
               onClick={handleBulkImport}
-              disabled={bulkImporting || !bulkPhones.trim() || !bulkReason.trim()}
+              disabled={bulkImporting || !bulkPhones.trim()}
             >
               {bulkImporting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {t('platformBans.confirmBulkImport')}

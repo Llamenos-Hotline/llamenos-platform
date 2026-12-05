@@ -146,23 +146,25 @@ export async function banLookups(phone: string): Promise<BanLookup[]> {
   )
 }
 
-/** What an admin enters for a platform ban. The number stays on the device; only its digest is sent. */
+/**
+ * What an admin enters for a platform ban. The number stays on the device; only its digest is
+ * sent. A platform ban applies to every hub and so has no reader set: it carries no free-text
+ * reason, and the server refuses a body that names one (#2191).
+ */
 export interface PlatformBanEntry {
   phone: string
-  reason: string
 }
 
-/** What an admin enters for a bulk platform-ban import. */
+/** What an admin enters for a bulk platform-ban import: numbers only (see {@link PlatformBanEntry}). */
 export interface PlatformBanBulkEntry {
   phones: string[]
-  reason: string
 }
 
 export async function createPlatformBan(data: PlatformBanEntry) {
   const [phoneHash] = await platformBanDigests([data.phone])
   return request<OkResponse>('/admin/bans', {
     method: 'POST',
-    body: JSON.stringify({ phoneHash, reason: data.reason }),
+    body: JSON.stringify({ phoneHash }),
   })
 }
 
@@ -181,7 +183,7 @@ export async function bulkImportPlatformBans(data: PlatformBanBulkEntry) {
   const phoneHashes = await platformBanDigests(data.phones)
   return request<PlatformBulkBanResponse>('/admin/bans/bulk', {
     method: 'POST',
-    body: JSON.stringify({ phoneHashes, reason: data.reason }),
+    body: JSON.stringify({ phoneHashes }),
   })
 }
 

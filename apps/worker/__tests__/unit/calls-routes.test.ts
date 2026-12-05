@@ -88,6 +88,11 @@ function createTestApp(opts: {
   } = opts
 
   const app = new Hono<AppEnv>()
+  // As apps/worker/app.ts: a ServiceError is its own status.
+  app.onError((err, c) => {
+    if (err instanceof ServiceError) return c.json({ error: err.message }, err.status as 400 | 422 | 503)
+    throw err
+  })
 
   app.use('*', async (c, next) => {
     c.set('pubkey', pubkey)
@@ -203,7 +208,15 @@ function makeRingRoster(onShift: string[], users = onShift) {
   }
 }
 
+/** An admin reader of hub-1: a sealed ban reason must name it (#2191). */
+const ADMIN_RECIPIENT = 'ad'.repeat(32)
+const sealedReason = (readers: string[]) => ({
+  encryptedContent: 'f0'.repeat(40),
+  envelopes: readers.map((pubkey) => ({ pubkey, enc: 'e1'.repeat(32), ct: 'c7'.repeat(48) })),
+})
+
 function makeServices(overrides: Record<string, unknown> = {}) {
+  const roster = makeRingRoster(['a'.repeat(64)])
   return {
     calls: makeMockCallsService(),
     contacts: makeMockContactsService(),
@@ -211,7 +224,8 @@ function makeServices(overrides: Record<string, unknown> = {}) {
     records: makeMockRecordsService(),
     audit: makeMockAuditService(),
     ...makeMockSettingsDomain(),
-    ...makeRingRoster(['a'.repeat(64)]),
+    ...roster,
+    identity: { ...roster.identity, listAdminEnvelopeRecipients: vi.fn().mockResolvedValue([ADMIN_RECIPIENT]) },
     ...overrides,
   }
 }
@@ -931,7 +945,7 @@ describe('Calls Routes', () => {
       const res = await app.request('/call-1/ban', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: 'Harassment' }),
+        body: JSON.stringify({ encryptedReason: sealedReason([ADMIN_RECIPIENT]) }),
       })
       expect(res.status).toBe(200)
       const body = await res.json()
@@ -942,7 +956,7 @@ describe('Calls Routes', () => {
       expect(recordsSvc.addBan).toHaveBeenCalledWith({
         scope: hubScope('hub-1'),
         phoneHash: banHash('+15551234567', hubScope('hub-1'), TEST_BAN_HASH_KEY),
-        reason: 'Harassment',
+        reason: sealedReason([ADMIN_RECIPIENT]),
         bannedBy: pubkey,
       })
       expect(callsSvc.endCall).toHaveBeenCalledWith('hub-1', 'call-1')
@@ -974,14 +988,14 @@ describe('Calls Routes', () => {
       const res = await app.request('/call-1/ban', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: 'Harassment' }),
+        body: JSON.stringify({ encryptedReason: sealedReason([ADMIN_RECIPIENT]) }),
       })
       expect(res.status).toBe(200)
       expect((await res.json()).banned).toBe(false)
       expect(recordsSvc.addBan).not.toHaveBeenCalled()
     })
 
-    it('uses default reason when body reason is empty', async () => {
+    it('stores no reason when the volunteer gave none: no plaintext default is written (#2191)', async () => {
       const callsSvc = makeMockCallsService()
       const recordsSvc = makeMockRecordsService()
       const pubkey = 'a'.repeat(64)
@@ -1007,9 +1021,38 @@ describe('Calls Routes', () => {
         body: JSON.stringify({}),
       })
       expect(res.status).toBe(200)
-      expect(recordsSvc.addBan).toHaveBeenCalledWith(
-        expect.objectContaining({ reason: 'Banned during active call' }),
-      )
+      expect(recordsSvc.addBan).toHaveBeenCalledWith(expect.objectContaining({ reason: null }))
+    })
+
+    it('refuses a plaintext reason, and a sealed one no admin of the hub can open, before banning or hanging up', async () => {
+      const pubkey = 'a'.repeat(64)
+      for (const [body, status] of [
+        [{ reason: 'Harassment' }, 400],
+        [{ encryptedReason: sealedReason(['be'.repeat(32)]) }, 422],
+      ] as const) {
+        const callsSvc = makeMockCallsService()
+        const recordsSvc = makeMockRecordsService()
+        callsSvc.getActiveCallById.mockResolvedValue({
+          callId: 'call-1',
+          answeredBy: pubkey,
+          callerNumberSealed: sealCallerNumber('+15551234567', 'call-1', TEST_KEK),
+          hubId: 'hub-1',
+        })
+        const { app } = createTestApp({
+          permissions: ['bans:report'],
+          pubkey,
+          services: makeServices({ calls: callsSvc, records: recordsSvc }),
+          env: { SERVER_KEK: TEST_KEK, BAN_HASH_KEY: TEST_BAN_HASH_KEY } as AppEnv['Bindings'],
+        })
+        const res = await app.request('/call-1/ban', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        expect(res.status).toBe(status)
+        expect(recordsSvc.addBan).not.toHaveBeenCalled()
+        expect(callsSvc.endCall).not.toHaveBeenCalled()
+      }
     })
 
     it('returns 404 when call not found', async () => {

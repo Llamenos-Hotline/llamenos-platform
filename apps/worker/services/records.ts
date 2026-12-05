@@ -20,6 +20,8 @@ import { ServiceError } from './service-error'
 import type { ScopedBanHash } from '../lib/crypto'
 import { scopeColumns, scopeWhere } from '../lib/owner-scope'
 import { assertNeverScope, PLATFORM_SCOPE, type OwnerScope } from '@shared/owner-scope'
+import type { SealedShiftField } from '@protocol/schemas/shifts'
+import { sealedFieldColumns, sealedFieldFromColumns } from '../lib/sealed-shift-field'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -80,7 +82,11 @@ export interface AddBanInput {
   scope: OwnerScope
   /** `banHash` of the number under this ban's scope. The number itself is never stored. */
   phoneHash: string
-  reason: string
+  /**
+   * The admin's note, sealed to the hub's admin readers (#2191); `null` for none. A platform
+   * ban has no reader set and never carries one — passing one with a platform scope throws.
+   */
+  reason: SealedShiftField | null
   bannedBy: string
 }
 
@@ -120,6 +126,19 @@ type NoteRow = typeof notes.$inferSelect
 type NoteReplyRow = typeof noteReplies.$inferSelect
 type BanRow = typeof bans.$inferSelect
 type ContactMetaRow = typeof contactMetadata.$inferSelect
+
+/**
+ * A ban's sealed reason as its two columns, written and cleared together (#2191). A platform
+ * ban has no reader set to seal to, so one that names a reason is a caller bug, refused here
+ * as well as by the `bans_platform_has_no_reason` check.
+ */
+function bansReasonColumns(scope: OwnerScope, reason: SealedShiftField | null) {
+  if (reason && scope.kind === 'platform') {
+    throw new ServiceError(400, 'A platform-wide ban carries no free-text reason')
+  }
+  const { ciphertext, envelopes } = sealedFieldColumns(reason)
+  return { encryptedReason: ciphertext, reasonEnvelopes: envelopes }
+}
 
 /** The unique index that dedupes a ban in this scope (see the `bans` table). */
 function banConflictTarget(scope: OwnerScope) {
@@ -347,7 +366,7 @@ export class RecordsService {
       .values({
         ...scopeColumns(scope),
         phone: input.phoneHash,
-        reason: input.reason,
+        ...bansReasonColumns(scope, input.reason),
         bannedBy: input.bannedBy,
       })
       .onConflictDoNothing(banConflictTarget(scope))
@@ -373,7 +392,7 @@ export class RecordsService {
    * One scope's ban list. It carries no number, masked or otherwise:
    * `phoneHash` is an opaque handle for unbanning.
    */
-  async listBans(scope: OwnerScope): Promise<{ bans: Array<{ phoneHash: string; reason: string | null; bannedBy: string | null; bannedAt: Date }> }> {
+  async listBans(scope: OwnerScope): Promise<{ bans: Array<{ phoneHash: string; encryptedReason: SealedShiftField | null; bannedBy: string | null; bannedAt: Date }> }> {
     const rows = await this.db
       .select()
       .from(bans)
@@ -382,7 +401,7 @@ export class RecordsService {
     return {
       bans: rows.map(r => ({
         phoneHash: r.phone,
-        reason: r.reason,
+        encryptedReason: sealedFieldFromColumns(r.encryptedReason, r.reasonEnvelopes),
         bannedBy: r.bannedBy,
         bannedAt: r.bannedAt,
       })),
@@ -413,8 +432,8 @@ export class RecordsService {
 
       const cause: BanReentryCause = stored ? 'key-replaced' : 'digest-scheme'
       const retired = await tx.execute(sql`
-        INSERT INTO ban_reentries (id, hub_id, reason, banned_by, banned_at, cause)
-        SELECT gen_random_uuid()::text, hub_id, reason, banned_by, banned_at, ${cause} FROM bans
+        INSERT INTO ban_reentries (id, hub_id, encrypted_reason, reason_envelopes, banned_by, banned_at, cause)
+        SELECT gen_random_uuid()::text, hub_id, encrypted_reason, reason_envelopes, banned_by, banned_at, ${cause} FROM bans
         RETURNING id
       `)
       await tx.delete(bans)
@@ -433,7 +452,7 @@ export class RecordsService {
    */
   async listBanReentries(scope: OwnerScope): Promise<Array<{
     id: string
-    reason: string | null
+    encryptedReason: SealedShiftField | null
     bannedBy: string | null
     bannedAt: Date
     cause: BanReentryCause
@@ -446,7 +465,7 @@ export class RecordsService {
       .orderBy(desc(banReentries.bannedAt))
     return rows.map(r => ({
       id: r.id,
-      reason: r.reason,
+      encryptedReason: sealedFieldFromColumns(r.encryptedReason, r.reasonEnvelopes),
       bannedBy: r.bannedBy,
       bannedAt: r.bannedAt,
       cause: r.cause as BanReentryCause,
@@ -466,7 +485,7 @@ export class RecordsService {
   async bulkAddBans(
     scope: OwnerScope,
     phoneHashes: string[],
-    reason: string,
+    reason: SealedShiftField | null,
     bannedBy: string,
   ): Promise<number> {
     // RACE-13: Deduplicate within input, then INSERT...ON CONFLICT DO NOTHING
@@ -482,7 +501,7 @@ export class RecordsService {
         uniqueHashes.map((phoneHash) => ({
           ...owner,
           phone: phoneHash,
-          reason,
+          ...bansReasonColumns(scope, reason),
           bannedBy,
         })),
       )

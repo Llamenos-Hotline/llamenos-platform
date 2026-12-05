@@ -924,6 +924,77 @@ public func FfiConverterTypeDevicePukEnvelope_lower(_ value: DevicePukEnvelope) 
 
 
 /**
+ * A sealed ban reason in wire form: the ciphertext plus one envelope per
+ * reader. Maps onto the request body's `encryptedReason` as
+ * `{ encryptedContent, envelopes: readerEnvelopes }`.
+ */
+public struct EncryptedBanReason: Equatable, Hashable {
+    /**
+     * hex: iv(12) || ciphertext || tag(16)
+     */
+    public let encryptedContent: String
+    /**
+     * The content key wrapped for each reader, `pubkey` = the reader's X25519 key.
+     */
+    public let readerEnvelopes: [RecipientKeyEnvelope]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * hex: iv(12) || ciphertext || tag(16)
+         */encryptedContent: String, 
+        /**
+         * The content key wrapped for each reader, `pubkey` = the reader's X25519 key.
+         */readerEnvelopes: [RecipientKeyEnvelope]) {
+        self.encryptedContent = encryptedContent
+        self.readerEnvelopes = readerEnvelopes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension EncryptedBanReason: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeEncryptedBanReason: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> EncryptedBanReason {
+        return
+            try EncryptedBanReason(
+                encryptedContent: FfiConverterString.read(from: &buf), 
+                readerEnvelopes: FfiConverterSequenceTypeRecipientKeyEnvelope.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: EncryptedBanReason, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.encryptedContent, into: &buf)
+        FfiConverterSequenceTypeRecipientKeyEnvelope.write(value.readerEnvelopes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeEncryptedBanReason_lift(_ buf: RustBuffer) throws -> EncryptedBanReason {
+    return try FfiConverterTypeEncryptedBanReason.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeEncryptedBanReason_lower(_ value: EncryptedBanReason) -> RustBuffer {
+    return FfiConverterTypeEncryptedBanReason.lower(value)
+}
+
+
+/**
  * A sealed case ciphertext in wire form: `encryptedContent` plus one envelope
  * per reader. Maps directly onto `encryptedSummary`/`summaryEnvelopes`,
  * `encryptedFields`/`fieldEnvelopes` and `encryptedContent`/`contentEnvelopes`.
@@ -4074,6 +4145,18 @@ public func mobileLock()  {try! rustCall() {
 }
 }
 /**
+ * Open a ban reason as this device from all of its envelopes; Rust picks the
+ * one addressed to this device's X25519 key.
+ */
+public func mobileOpenBanReason(encryptedContent: String, envelopes: [RecipientKeyEnvelope])throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_open_ban_reason(
+        FfiConverterString.lower(encryptedContent),
+        FfiConverterSequenceTypeRecipientKeyEnvelope.lower(envelopes),$0
+    )
+})
+}
+/**
  * Open a case ciphertext as this device. Takes all of its envelopes; Rust
  * picks the one addressed to this device's X25519 key. Neither the device key
  * nor the content key reaches Swift or Kotlin.
@@ -4242,6 +4325,20 @@ public func mobileRestoreBackupAndLoad(backupJson: String, credential: String, i
         FfiConverterBool.lower(isRecoveryKey),
         FfiConverterString.lower(newPin),
         FfiConverterString.lower(deviceId),$0
+    )
+})
+}
+/**
+ * Seal a hub ban's reason as this device, for this device plus
+ * `reader_pubkeys` (X25519, hex). No label and no AAD argument:
+ * `crate::ban_reason` fixes both. The result maps onto the create-ban body's
+ * `encryptedReason` as `{ encryptedContent, envelopes: readerEnvelopes }`.
+ */
+public func mobileSealBanReason(plaintext: String, readerPubkeys: [String])throws  -> EncryptedBanReason  {
+    return try  FfiConverterTypeEncryptedBanReason_lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_seal_ban_reason(
+        FfiConverterString.lower(plaintext),
+        FfiConverterSequenceString.lower(readerPubkeys),$0
     )
 })
 }
@@ -4650,6 +4747,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_lock() != 62527) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_llamenos_core_checksum_func_mobile_open_ban_reason() != 10784) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_llamenos_core_checksum_func_mobile_open_case() != 8292) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4687,6 +4787,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_restore_backup_and_load() != 37284) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_func_mobile_seal_ban_reason() != 57998) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_seal_case() != 38711) {

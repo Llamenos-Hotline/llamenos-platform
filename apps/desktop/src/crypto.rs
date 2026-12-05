@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 use llamenos_core::{
-    auth, backup, case_record, device_keys, encryption,
+    auth, backup, ban_reason, case_record, device_keys, encryption,
     encryption::RecipientKeyEnvelope,
     events::{EventKeyring, ServerEventKey},
     hpke_envelope,
@@ -379,6 +379,30 @@ impl CryptoState {
         self.with_secrets(|secrets| {
             case_record::open_as_device(purpose, secrets, &ds, encrypted_content, envelopes)
                 .map_err(err_str)
+        })
+    }
+
+    /// Seal a hub ban's reason as this device — the inner half of
+    /// `seal_ban_reason_from_state`, callable without a Tauri runtime.
+    fn seal_ban_reason(
+        &self,
+        plaintext: &str,
+        reader_pubkeys: &[String],
+    ) -> Result<ban_reason::EncryptedBanReason, String> {
+        let ds = self.get_device_state()?;
+        ban_reason::seal_as_device(&ds, plaintext, reader_pubkeys).map_err(err_str)
+    }
+
+    /// Open a hub ban's reason as this device — the inner half of
+    /// `open_ban_reason_from_state`.
+    fn open_ban_reason(
+        &self,
+        encrypted_content: &str,
+        envelopes: &[RecipientKeyEnvelope],
+    ) -> Result<String, String> {
+        let ds = self.get_device_state()?;
+        self.with_secrets(|secrets| {
+            ban_reason::open_as_device(secrets, &ds, encrypted_content, envelopes).map_err(err_str)
         })
     }
 
@@ -783,6 +807,32 @@ pub fn open_case_from_state(
     envelopes: Vec<RecipientKeyEnvelope>,
 ) -> Result<String, String> {
     state.open_case(purpose, &encrypted_content, &envelopes)
+}
+
+// ── A hub ban's free-text reason, sealed (#2191) ────────────────────
+
+/// Seal a hub ban's reason as this device for this device plus `reader_pubkeys`
+/// (X25519, hex) — the hub's admin reader set. No label and no AAD argument:
+/// `llamenos_core::ban_reason` fixes both, the same code iOS and Android run.
+/// Neither the device key nor the content key crosses into the webview.
+#[tauri::command]
+pub fn seal_ban_reason_from_state(
+    state: tauri::State<'_, CryptoState>,
+    plaintext: String,
+    reader_pubkeys: Vec<String>,
+) -> Result<ban_reason::EncryptedBanReason, String> {
+    state.seal_ban_reason(&plaintext, &reader_pubkeys)
+}
+
+/// Open a hub ban's reason as this device. Takes all of its envelopes; Rust
+/// picks the one addressed to this device's X25519 key.
+#[tauri::command]
+pub fn open_ban_reason_from_state(
+    state: tauri::State<'_, CryptoState>,
+    encrypted_content: String,
+    envelopes: Vec<RecipientKeyEnvelope>,
+) -> Result<String, String> {
+    state.open_ban_reason(&encrypted_content, &envelopes)
 }
 
 // ── PUK (Per-User Key) ─────────────────────────────────────────────
@@ -3284,6 +3334,80 @@ mod case_record_conformance_tests {
                 .unwrap();
             assert_eq!(opened, "desktop-sealed");
         }
+    }
+}
+
+// ── #2191: a hub ban's reason is sealed in Rust, to the hub's admins ──
+//
+// The inner halves of `seal_ban_reason_from_state` / `open_ban_reason_from_state`, against
+// two real devices: what one desktop seals the other opens, and the sealing device is always
+// a reader even when the webview passes its Ed25519 account key.
+#[cfg(test)]
+mod ban_reason_tests {
+    use super::*;
+
+    fn device_state() -> (CryptoState, device_keys::DeviceKeyState) {
+        let secrets = device_keys::DeviceSecrets {
+            signing_seed: random_key(),
+            encryption_seed: random_key(),
+            kem_seed: random_key(),
+        };
+        let ds = device_keys::DeviceKeyState {
+            device_id: "ban-reason-test".into(),
+            signing_pubkey_hex: hex::encode(secrets.signing_pubkey().to_bytes()),
+            encryption_pubkey_hex: hex::encode(secrets.encryption_pubkey().to_bytes()),
+            kem_pubkey_hex: hex::encode(secrets.kem_pubkey()),
+        };
+        let state = CryptoState::new();
+        state.load_secrets_for_test(secrets, ds.clone());
+        (state, ds)
+    }
+
+    #[test]
+    fn a_ban_reason_one_desktop_seals_the_admin_desktop_opens() {
+        let (author, author_ds) = device_state();
+        let (admin, admin_ds) = device_state();
+        let sealed = author
+            .seal_ban_reason(
+                "harassing caller named Bob",
+                &[
+                    author_ds.signing_pubkey_hex.clone(),
+                    admin_ds.encryption_pubkey_hex.clone(),
+                ],
+            )
+            .unwrap();
+        let addressed: Vec<&str> = sealed
+            .reader_envelopes
+            .iter()
+            .map(|e| e.pubkey.as_str())
+            .collect();
+        assert_eq!(
+            addressed,
+            vec![
+                author_ds.encryption_pubkey_hex.as_str(),
+                admin_ds.encryption_pubkey_hex.as_str()
+            ]
+        );
+        for opener in [&author, &admin] {
+            assert_eq!(
+                opener
+                    .open_ban_reason(&sealed.encrypted_content, &sealed.reader_envelopes)
+                    .unwrap(),
+                "harassing caller named Bob"
+            );
+        }
+    }
+
+    #[test]
+    fn a_device_that_is_not_a_reader_cannot_open_it() {
+        let (author, _) = device_state();
+        let (outsider, _) = device_state();
+        let sealed = author.seal_ban_reason("x", &[]).unwrap();
+        assert!(
+            outsider
+                .open_ban_reason(&sealed.encrypted_content, &sealed.reader_envelopes)
+                .is_err()
+        );
     }
 }
 

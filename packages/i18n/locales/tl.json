@@ -2993,8 +2993,6 @@
     "promoteConfirmMessage": "This will apply this ban across all hubs. Continue?",
     "promoteConfirmTitle": "Promote Ban to Platform",
     "promotedFrom": "Promoted from hub",
-    "reason": "Reason",
-    "reasonPlaceholder": "Reason for ban",
     "removeConfirmMessage": "Muling makakatawag ang tumatawag na ito sa lahat ng hub sa deployment na ito, hindi lang sa isa. Isang one-way na hash lang ng numero ang iniingatan, kaya maaari mo lang itong harangin muli kung nasa iyo pa ang numero. Itinatala ang pag-alis sa audit log.",
     "removeConfirmTitle": "Alisin ang platform ban na ito?",
     "scopeHub": "Hub",

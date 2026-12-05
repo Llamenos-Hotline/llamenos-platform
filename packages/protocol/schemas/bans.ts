@@ -1,5 +1,22 @@
 import { z } from 'zod'
 import { e164PhoneSchema } from './common'
+import { sealedShiftFieldSchema, type SealedShiftField } from './shifts'
+
+// --- Sealed ban reason (#2191) ---
+
+/**
+ * A hub ban's free-text reason is sealed on the client: the server never sees the text, and a
+ * seized database holds ciphertext only. On the wire it is the same object as an availability
+ * reason or an override note — `{ encryptedContent, envelopes }` (`sealedShiftFieldSchema`) —
+ * produced by `packages/crypto/src/ban_reason.rs` under `LABEL_BAN_REASON` (PROTOCOL §2.20).
+ * One shape, so one generated type: Swift and Kotlin name it `SealedShiftField` wherever it
+ * appears, and a second structurally identical schema would only be deduplicated into it.
+ *
+ * At least one envelope must be addressed to an admin of the hub; the server refuses the write
+ * otherwise (`assertAdminCanRead`). A platform-wide ban has no reader set and carries no reason
+ * at all: its bodies name no such field and are strict, so one that does is refused.
+ */
+export type SealedBanReason = SealedShiftField
 
 // --- Response schemas ---
 
@@ -7,7 +24,8 @@ import { e164PhoneSchema } from './common'
 // keyed hash of a banned number. `phoneHash` is an opaque handle for unbanning.
 export const banResponseSchema = z.object({
   phoneHash: z.string(),
-  reason: z.string(),
+  /** The admin's note, sealed to the hub's admin readers; `null` when none was given. */
+  encryptedReason: sealedShiftFieldSchema.nullable(),
   bannedBy: z.string(),
   bannedAt: z.string(),
 })
@@ -20,11 +38,12 @@ export type BanEntry = z.infer<typeof banResponseSchema>
  * A ban that stopped enforcing and has to be entered again (#2829): the digest scheme changed
  * or the server's ban key was replaced, and the server cannot recompute a digest from a number
  * it never kept. It carries no number and no digest — only when it was banned, by whom, and
- * the admin's note, so re-entering it is deliberate. `id` dismisses it once it is re-entered.
+ * the admin's note (still sealed — a platform ban has none), so re-entering it is deliberate.
+ * `id` dismisses it once it is re-entered.
  */
 export const banReentryResponseSchema = z.object({
   id: z.string(),
-  reason: z.string().nullable(),
+  encryptedReason: sealedShiftFieldSchema.nullable(),
   bannedBy: z.string().nullable(),
   bannedAt: z.string(),
   cause: z.enum(['digest-scheme', 'key-replaced']),
@@ -53,22 +72,24 @@ export const bulkBanResponseSchema = z.object({
 
 // --- Input schemas ---
 
+// The bodies are strict: the retired plaintext `reason` is refused, not silently dropped.
 export const createBanBodySchema = z.object({
   phone: e164PhoneSchema,
-  reason: z.string().max(500).optional(),
-})
+  /** Sealed to the hub's admin readers; absent when the admin gave no reason. */
+  encryptedReason: sealedShiftFieldSchema.optional(),
+}).strict()
 export type CreateBanBody = z.input<typeof createBanBodySchema>
 
 export const bulkBanBodySchema = z.object({
   phones: z.array(e164PhoneSchema).min(1).max(500),
-  reason: z.string().max(500).optional(),
-})
+  /** One sealed reason shared by every number in the import. */
+  encryptedReason: sealedShiftFieldSchema.optional(),
+}).strict()
 export type BulkBanBody = z.input<typeof bulkBanBodySchema>
 
 export const platformBanResponseSchema = z.object({
   id: z.string(),
   phoneHash: z.string(),
-  reason: z.string().nullable(),
   bannedBy: z.string().nullable(),
   bannedAt: z.string(),
 })
@@ -116,8 +137,7 @@ export const banDigestEvaluateResponseSchema = z.object({
 export const createPlatformBanBodySchema = z.object({
   /** The number's platform ban digest (see `banDigestSchema`). Never the number. */
   phoneHash: banDigestSchema,
-  reason: z.string().max(500).optional(),
-})
+}).strict()
 
 /** `POST /admin/bans/bulk` answers the import tally together with the generic `ok`. */
 export const platformBulkBanResponseSchema = bulkBanResponseSchema.extend({ ok: z.boolean() })
@@ -125,8 +145,7 @@ export type PlatformBulkBanResponse = z.infer<typeof platformBulkBanResponseSche
 
 export const bulkPlatformBanBodySchema = z.object({
   phoneHashes: z.array(banDigestSchema).min(1).max(500),
-  reason: z.string().max(500).optional(),
-})
+}).strict()
 
 export const promoteBanBodySchema = z.object({
   banId: z.string().min(1),
@@ -137,7 +156,7 @@ export const promoteBanBodySchema = z.object({
   sourcePhoneHash: banDigestSchema,
   /** The same number's platform digest: what the new platform ban stores. */
   phoneHash: banDigestSchema,
-})
+}).strict()
 
 /** `POST /admin/bans/search/evaluate`: one blinded number, evaluated under every scope's key. */
 export const searchBansEvaluateBodySchema = z.object({
@@ -172,7 +191,6 @@ export const searchBansResponseSchema = z.object({
       id: z.string(),
       hubId: z.string().nullable(),
       phoneHash: z.string(),
-      reason: z.string().nullable(),
       bannedBy: z.string().nullable(),
       bannedAt: z.string(),
     }),

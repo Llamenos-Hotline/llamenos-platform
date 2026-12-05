@@ -29,11 +29,11 @@ When('I click the platform bans create button', async ({ page }) => {
   await page.getByTestId('platform-bans-create-btn').click()
 })
 
-Then('I should see a dialog for entering a phone number and reason', async ({ page }) => {
+Then('I should see a dialog for entering a phone number', async ({ page }) => {
   const phoneInput = page.getByTestId('ban-phone-input')
-  const reasonInput = page.getByTestId('ban-reason-input')
   await expect(phoneInput).toBeVisible({ timeout: Timeouts.ELEMENT })
-  await expect(reasonInput).toBeVisible({ timeout: Timeouts.ELEMENT })
+  // A platform ban has no reader set to seal a reason to, so the dialog offers no reason field.
+  await expect(page.getByTestId('ban-reason-input')).toHaveCount(0)
 })
 
 Then('I should see the platform bans search input', async ({ page }) => {

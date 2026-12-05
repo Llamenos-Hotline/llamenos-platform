@@ -1,5 +1,6 @@
 package org.llamenos.hotline.ui.dashboard
 
+import org.llamenos.hotline.api.SessionState
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +85,7 @@ class DashboardRefreshTest {
             mockk<HubRepository>(relaxed = true),
             mockPushRegistrationManager(),
             EndedCallHold(),
+            mockk<SessionState>(relaxed = true),
         )
     }
 

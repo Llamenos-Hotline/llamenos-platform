@@ -24,9 +24,21 @@ Feature: Platform-Scoped Ban Management
   @backend
   Scenario: Super admin creates a platform ban
     Given a super admin user
-    When the admin POSTs to "/admin/bans" with phone "+12125551234" and reason "Repeat offender"
+    When the admin POSTs to "/admin/bans" with phone "+12125551234"
     Then the response status should be 200
     And the response should contain ok true
+
+  @backend
+  Scenario: A platform ban refuses a plaintext reason
+    Given a super admin user
+    When the admin POSTs a plaintext reason with a ban digest to "/admin/bans"
+    Then the response status should be 400
+
+  @backend
+  Scenario: A platform ban refuses a sealed reason too, because it has no reader set to seal to
+    Given a super admin user
+    When the admin POSTs a sealed reason with a ban digest to "/admin/bans"
+    Then the response status should be 400
 
   @backend
   Scenario: Created platform ban appears in list

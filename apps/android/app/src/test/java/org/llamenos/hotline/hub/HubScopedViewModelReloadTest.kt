@@ -338,6 +338,7 @@ class HubScopedViewModelReloadTest {
                 mockk<HubRepository>(relaxed = true),
                 mockPushRegistrationManager(),
                 EndedCallHold(),
+                mockk<SessionState>(relaxed = true),
             )
             val getCount = countEmissionsInBackground(vm.uiState)
             assertTwoHubChangesProduceTwoLoadCycles(hubFlow, getCount, "DashboardViewModel")

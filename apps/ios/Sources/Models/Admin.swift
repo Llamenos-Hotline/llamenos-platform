@@ -118,7 +118,9 @@ struct ClientUser: Codable, Identifiable, Sendable {
 /// Display facade for a ban row from any of the three ban-list endpoints.
 protocol BanRowDisplay: Identifiable, Sendable {
     var phoneHash: String { get }
-    var reasonText: String? { get }
+    /// The reason sealed to the hub's admins (#2191); `nil` for a platform ban,
+    /// which carries none.
+    var sealedReason: SealedShiftField? { get }
     var bannedByDisplay: String { get }
     var bannedDate: Date? { get }
 }
@@ -127,7 +129,7 @@ extension BanListResponseBan: Identifiable, BanRowDisplay {
     /// Hub ban rows carry no server id; the phone hash is the unique key and
     /// is also what `DELETE /api/bans/:phoneHash` accepts.
     var id: String { phoneHash }
-    var reasonText: String? { reason.isEmpty ? nil : reason }
+    var sealedReason: SealedShiftField? { encryptedReason }
     var bannedByDisplay: String { Self.truncated(bannedBy) }
     var bannedDate: Date? { DateFormatting.parseISO(bannedAt) }
 
@@ -138,7 +140,7 @@ extension BanListResponseBan: Identifiable, BanRowDisplay {
 }
 
 extension PlatformBanListResponseBan: Identifiable, BanRowDisplay {
-    var reasonText: String? { reason }
+    var sealedReason: SealedShiftField? { nil }
     var bannedByDisplay: String { Self.truncated(bannedBy ?? "") }
     var bannedDate: Date? { DateFormatting.parseISO(bannedAt) }
 
@@ -149,7 +151,7 @@ extension PlatformBanListResponseBan: Identifiable, BanRowDisplay {
 }
 
 extension SearchBansResponseBan: Identifiable, BanRowDisplay {
-    var reasonText: String? { reason }
+    var sealedReason: SealedShiftField? { nil }
     var bannedByDisplay: String { Self.truncated(bannedBy ?? "") }
     var bannedDate: Date? { DateFormatting.parseISO(bannedAt) }
 
@@ -263,11 +265,8 @@ struct UsersListResponse: Codable, Sendable {
 
 // MARK: - Request Types
 
-/// Request body for `POST /api/bans`.
-struct CreateBanRequest: Encodable, Sendable {
-    let identifierHash: String
-    let reason: String?
-}
+// `POST /api/hubs/:hubId/bans` takes the generated `CreateBanBody` — the number and the
+// reason sealed to the hub's admins (#2191). There is no hand-written request type.
 
 // MARK: - Report Category
 // Client-only: generated `ReportTypeListResponseReportType` has a different shape.
