@@ -33,7 +33,7 @@ changelog = "CHANGELOG.md"
 #      even under a product scope: `fix(ios): flaky XCUITest` shipped nothing.
 #
 # Internal tooling (fleet, orchestrator, ci, tests, e2e, bdd, release pipeline,
-# scripts, lint, deps, site, agents, codegen, …) is deliberately absent from the
+# scripts, lint, deps, agents, codegen, …) is deliberately absent from the
 # scopes and must stay absent: a `feat(fleet)` once shipped under "### Features"
 # in a user-facing release. It is listed in `tooling_scopes` below instead.
 #
@@ -85,6 +85,10 @@ scopes = [
     "health", "security", "ssrf",
     # The self-hostable stack operators deploy from a release, and its edge
     "deploy", "ansible", "docker", "helm", "iso", "opentofu", "sip-edge",
+    # The marketing site and its documentation. The operator publishes it themselves, like
+    # the server, the apps, the ISOs and the images, so a change to it is a change to
+    # something shipped and belongs in the notes.
+    "site",
 ]
 # Scopes whose commits are never published: the project's own machinery. A commit
 # under one of these that changes a path that ships is refused (see above), so
@@ -98,8 +102,8 @@ tooling_scopes = [
     "ci", "tests", "test", "test-specs", "e2e", "bdd", "ios-e2e", "android-e2e", "desktop-e2e",
     "telephony-e2e", "desktop-unit",
     "lint", "dev", "dev-db", "codegen", "trust",
-    # Release machinery, scripts, dependencies, the marketing site, documentation sweeps
-    "release", "scripts", "deps", "site", "docs-sweep", "infra",
+    # Release machinery, scripts, dependencies, documentation sweeps
+    "release", "scripts", "deps", "docs-sweep", "infra",
 ]
 # THE type opt-in. A type listed here is a release-note type: nothing else
 # has to change for one to be added (notes-scope.ts reads this table, and has
@@ -118,6 +122,11 @@ extra_changelog_sections = [
 [package.rescoped_commits]
 "8970ad807b21" = "deploy"          # #3419: no default secrets on the compose path, verified SSH host keys
 "9d5fbd1622af" = "signal-notifier" # #3403: NOTIFIER_URL retired, SIGNAL_NOTIFIER_URL is the address
+# #3431 (merged as `fix(infra)`): SIGNAL_NOTIFIER_AT_REST_SECRET is now REQUIRED by the deployment
+# (ansible secret check, PRODUCTION_CHECKLIST, the compose files). A self-hoster upgrading must
+# provision it, so the note has to reach them. `deploy` because what changed is what an operator
+# deploys and must provide; the sidecar's own behaviour did not change.
+"d9187bc9fc75" = "deploy"
 
 # knope reads no commits: scripts/release/notes-scope.ts is the one thing that
 # decides what is in the notes, and writes a changeset per entry it admits. With
