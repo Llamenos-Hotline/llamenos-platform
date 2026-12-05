@@ -12,6 +12,7 @@
 import { test, expect } from './fixtures/auth'
 import { TestIds } from './test-ids'
 import { settleConsoleWatch, watchConsole } from './console-guard'
+import { MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY } from './mocks/vault-storage'
 
 test.describe('Session reuse via cached storageState', () => {
   test('a test body that never calls enterPin() still runs fully authenticated', async ({ adminPage }) => {
@@ -41,16 +42,11 @@ test.describe('Session reuse via cached storageState', () => {
     try {
       const page = await context.newPage()
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
-      // The mock Tauri Store (tests/mocks/tauri-store.ts) prefixes every key
-      // with `tauri-store:<name>:`, and the desktop key-manager store is named
-      // "stronghold" — so the real on-disk key is
-      // `stronghold:llamenos:llamenos-encrypted-device-keys`. Check the
-      // unprefixed legacy names too (same defensive check as
-      // pin-lockout-steps.ts's "the stored keys should be wiped" step).
-      const hasEncryptedKey = await page.evaluate(() =>
-        localStorage.getItem('stronghold:llamenos:llamenos-encrypted-device-keys') !== null ||
-        localStorage.getItem('llamenos:llamenos-encrypted-device-keys') !== null ||
-        localStorage.getItem('llamenos:llamenos-encrypted-key') !== null
+      // The device key lives in the mock vault (tests/mocks/vault-storage.ts),
+      // the stand-in for the OS-keystore-sealed vault.
+      const hasEncryptedKey = await page.evaluate(
+        key => localStorage.getItem(key) !== null,
+        MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY,
       )
       expect(hasEncryptedKey).toBe(true)
       await settleConsoleWatch(watch)

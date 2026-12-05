@@ -6,9 +6,10 @@
  *   const ok = await requirePin()
  *   if (!ok) return // user cancelled or max attempts exceeded
  *
- * Attempt counting and lockout enforcement are handled entirely in Rust CryptoState
- * (unlock_with_pin IPC command). The Rust counter persists across page refreshes
- * because the Tauri process remains alive. The React state only tracks UI display state.
+ * Attempt counting and lockout enforcement are handled entirely in Rust
+ * (unlock_with_pin IPC command). The counter lives in the OS keystore, so it
+ * survives page refreshes AND an app restart (#2145). The React state only tracks
+ * UI display state.
  */
 
 import { useState, useCallback, useRef } from 'react'

@@ -6,6 +6,7 @@ import { expect } from '@playwright/test'
 import { When, Then } from '../fixtures'
 import { TestIds } from '../../test-ids'
 import { Timeouts } from '../../helpers'
+import { MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY } from '../../mocks/vault-storage'
 
 When('I press Escape three times quickly', async ({ page }) => {
   // The panic wipe keyboard listener is disabled in PLAYWRIGHT_TEST builds to
@@ -65,11 +66,9 @@ When('I press Escape once more', async ({ page }) => {
 })
 
 Then('the encrypted key should still be in storage', async ({ page }) => {
-  const hasKey = await page.evaluate(() => {
-    return (
-      localStorage.getItem('stronghold:llamenos:llamenos-encrypted-device-keys') !== null ||
-      localStorage.getItem('llamenos:llamenos-encrypted-device-keys') !== null
-    )
-  })
+  const hasKey = await page.evaluate(
+    key => localStorage.getItem(key) !== null,
+    MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY,
+  )
   expect(hasKey).toBe(true)
 })

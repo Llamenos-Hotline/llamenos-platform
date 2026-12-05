@@ -12,8 +12,10 @@
 
 ```bash
 sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev \
-  libayatana-appindicator3-dev librsvg2-dev
+  libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
 ```
+
+`libdbus-1-dev` is for the OS keystore (see [OS keystore required](#os-keystore-required)).
 
 ### macOS
 
@@ -88,6 +90,34 @@ To run the full desktop E2E suite against the real Tauri app:
 ```bash
 bun run test:desktop
 ```
+
+## OS keystore required
+
+The desktop seals everything it keeps on disk — the passphrase-encrypted device key and
+the chain heads it has verified — with a random 32-byte key that lives **only in the
+operating system's keystore**: macOS Keychain, Windows Credential Manager, or the Linux
+Secret Service (GNOME Keyring, KWallet, KeePassXC). The key never crosses IPC to the
+webview. A copy of the disk without the keystore holds ciphertext that no passphrase guess
+can open, which the passphrase alone could not promise (#2145).
+
+The failed-unlock counter lives in a second keystore entry, so restarting the app does not
+reset it. The tenth failure crypto-shreds the vault: the keystore key, the file
+(`vault.sealed` in the app data directory) and the counter are all deleted.
+
+**There is no fallback.** With no keystore the app shows a blocking notice and refuses to
+enrol or unlock; a passphrase-only mode would be the offline-guessable state this exists to
+remove. On Linux, start a Secret Service provider in your session and unlock its default
+collection:
+
+- GNOME / most desktops: `gnome-keyring-daemon --start --components=secrets` (it is usually
+  already running; install `gnome-keyring` if it is not).
+- KDE: enable KWallet's Secret Service interface (System Settings → KDE Wallet).
+- Minimal window managers: run `gnome-keyring-daemon` from your session start-up and make
+  sure a D-Bus session bus is available (`dbus-run-session`).
+- Flatpak: the manifest grants `--talk-name=org.freedesktop.secrets`; the host still needs a
+  provider.
+
+Then choose **Try again** on the notice. Building needs `libdbus-1-dev` on Linux.
 
 ## Clipboard
 
