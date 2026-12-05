@@ -6,6 +6,7 @@ import SwiftUI
 /// swipe-to-delete and a toolbar button to add new categories via an alert.
 struct ReportCategoriesView: View {
     @Bindable var viewModel: AdminViewModel
+    @State private var pendingDeletion: PendingDeletion?
 
     var body: some View {
         ZStack {
@@ -64,6 +65,9 @@ struct ReportCategoriesView: View {
         .task {
             await viewModel.loadReportCategories()
         }
+        .deletionConfirmation($pendingDeletion) { confirmed in
+            Task { await viewModel.deleteReportCategory(id: confirmed.targetId, confirmed: confirmed) }
+        }
         .accessibilityIdentifier("report-categories-view")
     }
 
@@ -98,7 +102,7 @@ struct ReportCategoriesView: View {
                 .onDelete { indexSet in
                     for index in indexSet {
                         let category = viewModel.reportCategories[index]
-                        viewModel.confirmDelete(id: category.id, type: .reportCategory)
+                        pendingDeletion = PendingDeletion(.reportCategory, targetId: category.id, subject: category.name)
                     }
                 }
             } header: {

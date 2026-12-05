@@ -251,23 +251,6 @@ struct AdminTabView: View {
         }
         .navigationTitle(NSLocalizedString("admin_title", comment: "Admin"))
         .navigationBarTitleDisplayMode(.large)
-        .alert(
-            vm.pendingDeleteType?.confirmTitle
-                ?? NSLocalizedString("admin_delete_confirm_title", comment: "Confirm Deletion"),
-            isPresented: Binding(
-                get: { vm.showDeleteConfirmation },
-                set: { vm.showDeleteConfirmation = $0 }
-            )
-        ) {
-            Button(NSLocalizedString("cancel", comment: "Cancel"), role: .cancel) {
-                vm.cancelDelete()
-            }
-            Button(NSLocalizedString("delete", comment: "Delete"), role: .destructive) {
-                Task { await vm.executeDelete() }
-            }
-        } message: {
-            Text(vm.pendingDeleteType?.confirmMessage ?? DeleteType.ban.confirmMessage)
-        }
         .tint(Color.brandPrimary)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("admin-tab-view")
