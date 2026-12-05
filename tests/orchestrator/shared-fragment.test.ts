@@ -97,8 +97,8 @@ describe('assembled agent definitions stay in sync with all of their sources', (
       run.status,
       `an assembled .claude/agents/<lane>-supervisor.md is stale — run \`bun run agents:build\` and commit the result:\n${run.stderr}`,
     ).toBe(0)
-    // A check that built nothing compared nothing; pin that every lane, and the crypto reviewer, was assembled.
-    expect(run.stdout).toContain('Check passed: 8 agent definitions match their sources.')
+    // A check that built nothing compared nothing; pin that every lane was assembled.
+    expect(run.stdout).toContain('Check passed: 7 agent definitions match their sources.')
   })
 
   it.each(['desktop', 'ios', 'android', 'backend', 'shared', 'infra', 'mac'] as const)(
@@ -125,12 +125,8 @@ describe('build-agents.sh is atomic and reports every leak at its source (#1840)
   it('two planted leaks: exit 1, both named by source file:line, and no output rewritten', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'llamenos-build-agents-'))
     try {
-      // The tree the script expects: .claude/agents beside the crypto reviewer's
-      // source, orchestrator/volley/experts/crypto/prompt.md.
-      const agents = join(tmp, '.claude', 'agents')
+      const agents = join(tmp, 'agents')
       cpSync(join(FRAGMENTS_DIR, '..'), agents, { recursive: true })
-      const cryptoPrompt = join('orchestrator', 'volley', 'experts', 'crypto', 'prompt.md')
-      cpSync(join(FRAGMENTS_DIR, '..', '..', '..', cryptoPrompt), join(tmp, cryptoPrompt))
       const before = snapshot(agents)
       appendFileSync(join(agents, 'fragments', 'ios-supervisor.md'), '\nsee /home/operator/x\n')
       appendFileSync(join(agents, 'shared', 'model-routing.md'), '\nand /media/somebody/y\n')

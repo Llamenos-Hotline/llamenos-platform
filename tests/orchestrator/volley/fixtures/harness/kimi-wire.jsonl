@@ -1,8 +1,0 @@
-{"type": "metadata", "protocol_version": "1.5", "created_at": 1796336447437}
-{"type": "turn.prompt", "agentId": "main", "input": [{"type": "text", "text": "Read the file /JOB/in/prompt.md"}]}
-{"type": "usage.record", "agentId": "main", "usage": {"inputOther": 3851, "output": 702, "inputCacheRead": 1280, "inputCacheCreation": 0}, "usageScope": "turn"}
-{"type": "context.append_loop_event", "event": {"type": "tool.call", "name": "Read", "args": {"path": "/JOB/in/prompt.md"}}}
-{"type": "context.append_loop_event", "event": {"type": "tool.call", "name": "Read", "args": {"path": "/JOB/pack/skills/ponytail-review/SKILL.md"}}}
-{"type": "context.append_loop_event", "event": {"type": "step.end", "usage": {"inputOther": 3851, "output": 702, "inputCacheRead": 1280, "inputCacheCreation": 0}}}
-{"type": "usage.record", "agentId": "main", "usage": {"inputOther": 746, "output": 178, "inputCacheRead": 5131, "inputCacheCreation": 10}, "usageScope": "turn"}
-{"type": "usage.record", "agentId": "main", "usage": {"inputOther": 221, "output": 276, "inputCacheRead": 5877, "inputCacheCreation": 0}, "usageScope": "turn"}

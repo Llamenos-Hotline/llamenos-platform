@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import ts from 'typescript'
-import { CHECK_RUN_WRITERS, checkRunsViolations, orchestratorSources, statusesViolations, MISSING_CHECKS_FILE } from './forgery-rails.js'
+import { checkRunsViolations, orchestratorSources, statusesViolations, MISSING_CHECKS_FILE, REVIEW_AND_MERGE_FILE } from './forgery-rails.js'
 import { commitSha as commitShaOf } from '../../orchestrator/src/gh.js'
 import {
   runReviewCi, decideReviewGate, CI_DIFF_FLAGS, REVIEW_GATE_STANDING, reviewGateFailsClosed,
@@ -487,8 +487,7 @@ describe('rail: the fleet never bypasses a PR\'s checks, and never reviews', () 
   })
 
   /**
-   * Where `check-runs` may appear OUTSIDE its writers (`CHECK_RUN_WRITERS`:
-   * `review-and-merge.ts` and the volley's poster): only as the
+   * Where `check-runs` may appear OUTSIDE `review-and-merge.ts`: only as the
    * tail of the read `repos/${REPO}/commits/${commitSha(x)}/check-runs`, with
    * `REPO` and `commitSha` resolving to `gh.ts`'s own exports — see
    * `checkRunsViolations` in `forgery-rails.ts` for the full shape.
@@ -502,27 +501,24 @@ describe('rail: the fleet never bypasses a PR\'s checks, and never reviews', () 
    *
    * This is defence in depth, not the boundary. A text rail cannot see a path
    * assembled from pieces (`'check' + '-runs'`); what decides forgery
-   * resistance is that a PAT cannot create a check run, and only the writers
-   * may import the App credentials that can — the rail in
+   * resistance is that a PAT cannot create a check run, and only
+   * `review-and-merge.ts` may import the App credential that can — the rail in
    * `credential-boundary.test.ts`.
    */
-  it('creates a check-run from exactly the writers (review-and-merge.ts, volley/poster.ts)', () => {
+  it('creates a check-run from exactly one file (review-and-merge.ts)', () => {
     const sources = orchestratorSources()
 
     // Every other file naming the endpoint is confined to the pinned read.
-    expect(checkRunsViolations(sources, CHECK_RUN_WRITERS), 'a file other than the writers names check-runs outside the pinned read').toEqual([])
+    expect(checkRunsViolations(sources, REVIEW_AND_MERGE_FILE), 'a file other than review-and-merge.ts names check-runs outside the pinned read').toEqual([])
 
-    // And each writer must ACTUALLY post there. Deleting the request and
+    // And that one file must ACTUALLY post there. Deleting the request and
     // leaving the module comment behind kept this rail green when it was
     // deliberately sabotaged — the same false-green shape as a check once
     // satisfied by a YAML *comment* naming a config file. The endpoint in
     // prose is not the endpoint in a request.
-    expect(CHECK_RUN_WRITERS).toHaveLength(2)
-    for (const writer of CHECK_RUN_WRITERS) {
-      const permitted = sources.find((h) => h.file === writer)
-      expect(permitted?.text, `${writer} mentions the endpoint but does not POST to it`)
-        .toMatch(/method:\s*'POST'[\s\S]{0,200}check-runs`/)
-    }
+    const permitted = sources.find((h) => h.file === REVIEW_AND_MERGE_FILE)
+    expect(permitted?.text, 'the one permitted file mentions the endpoint but does not POST to it')
+      .toMatch(/method:\s*'POST'[\s\S]{0,200}check-runs`/)
 
     // The reader this rail was relaxed for must still be there and still be
     // admitted — a rail that admitted nobody would also pass the clause above.
@@ -539,10 +535,10 @@ describe('rail: the fleet never bypasses a PR\'s checks, and never reviews', () 
     // Probes are placed at missing-checks.ts's path: it is the one admitted
     // reader, so a forgery written there is the one this rail must still see.
     const IMPORTS = "import { REPO, commitSha } from './gh.js'\n"
-    const violationsOf = (text: string): string[] => checkRunsViolations([{ file: MISSING_CHECKS_FILE, text: IMPORTS + text }], CHECK_RUN_WRITERS)
+    const violationsOf = (text: string): string[] => checkRunsViolations([{ file: MISSING_CHECKS_FILE, text: IMPORTS + text }], REVIEW_AND_MERGE_FILE)
 
     it('admits missing-checks.ts exactly as it stands', () => {
-      expect(checkRunsViolations([{ file: MISSING_CHECKS_FILE, text: readFileSync(MISSING_CHECKS_FILE, 'utf8') }], CHECK_RUN_WRITERS)).toEqual([])
+      expect(checkRunsViolations([{ file: MISSING_CHECKS_FILE, text: readFileSync(MISSING_CHECKS_FILE, 'utf8') }], REVIEW_AND_MERGE_FILE)).toEqual([])
     })
 
     it('admits a pinned read in a request', () => {
@@ -552,7 +548,7 @@ describe('rail: the fleet never bypasses a PR\'s checks, and never reviews', () 
     it('refuses a pinned read in any file but missing-checks.ts — main admits none, and this admits one', () => {
       const other = join(process.cwd(), 'orchestrator', 'src', 'other.ts')
       const text = IMPORTS + 'const r = await pagedJson(`repos/${REPO}/commits/${commitSha(sha)}/check-runs?per_page=100`)'
-      expect(checkRunsViolations([{ file: other, text }], CHECK_RUN_WRITERS)).not.toEqual([])
+      expect(checkRunsViolations([{ file: other, text }], REVIEW_AND_MERGE_FILE)).not.toEqual([])
     })
 
     // The value is what the pin is for: commitSha must refuse every segment

@@ -2,9 +2,8 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  CHECK_RUN_WRITERS, CLI_FILE, CREDENTIAL_EXPORTS, INERT_EXPORTS, GITHUB_APP_FILE, MISSING_CHECKS_FILE, REVIEW_AND_MERGE_FILE, SRC, VERIFY_FILE,
-  VOLLEY_AUTHOR_FILE, VOLLEY_AUTHOR_TOKEN_FILE, VOLLEY_GITHUB_FILE, VOLLEY_POSTER_FILE, VOLLEY_STORE_FILE, checkRunsViolations, credentialBoundaryViolations, githubAppRuntimeImports, loadExtensionViolations, orchestratorSources,
-  runtimeExportsOf,
+  CLI_FILE, CREDENTIAL_EXPORTS, INERT_EXPORTS, GITHUB_APP_FILE, MISSING_CHECKS_FILE, REVIEW_AND_MERGE_FILE, SRC, VERIFY_FILE,
+  checkRunsViolations, credentialBoundaryViolations, githubAppRuntimeImports, orchestratorSources, runtimeExportsOf,
 } from './forgery-rails.js'
 
 /**
@@ -20,33 +19,6 @@ import {
  * needs the App installation token; the control that decides forgery
  * resistance is provenance verification at the gate (#2022), not this scan.
  */
-describe('rail: the author identity\'s write token (I6)', () => {
-  const DAEMON = join(SRC, 'volley', 'daemon.ts')
-  const CONTEXT = join(SRC, 'volley', 'context.ts')
-  const at = (file: string, text: string): string[] => credentialBoundaryViolations([{ file, text }])
-
-  it('admits author.ts and poster.ts importing the token, and author-token.ts its source', () => {
-    expect(at(VOLLEY_AUTHOR_FILE, "import { authorTokenFrom } from './author-token.js'\nauthorTokenFrom()")).toEqual([])
-    expect(at(VOLLEY_POSTER_FILE, 'import { authorTokenFrom } from "./author-token.js"\nauthorTokenFrom()')).toEqual([])
-    expect(at(VOLLEY_AUTHOR_TOKEN_FILE, "import { parseGhToken } from '../fleet-env.js'\nimport { FLEET_ENV_FILE } from '../paths.js'\nparseGhToken(FLEET_ENV_FILE)")).toEqual([])
-  })
-
-  it.each([
-    ['a single-quoted import in the daemon', DAEMON, "import { authorTokenFrom } from './author-token.js'"],
-    ['a double-quoted import in the context bundle', CONTEXT, 'import { authorTokenFrom } from "./author-token.js"'],
-    ['a dynamic import', DAEMON, 'const m = await import("./author-token.js")'],
-    ['a namespace import', DAEMON, "import * as t from './author-token.js'"],
-    ['the env file parser, read directly', DAEMON, 'import { parseGhToken } from "../fleet-env.js"'],
-    ['the env file path, read directly', CONTEXT, "import { FLEET_ENV_FILE } from '../paths.js'"],
-  ])('refuses %s', (_, file, text) => {
-    expect(at(file, text)).not.toEqual([])
-  })
-
-  it('still admits the other exports of fleet-env.ts and paths.ts anywhere', () => {
-    expect(at(DAEMON, "import { checkFleetEnvFile } from '../fleet-env.js'\nimport { VOLLEY_STORE_FILE } from '../paths.js'\ncheckFleetEnvFile(); VOLLEY_STORE_FILE")).toEqual([])
-  })
-})
-
 describe('rail: drift detection on imports of the GitHub App credential', () => {
   const OTHER = join(SRC, 'other.ts')
   const violationsOf = (text: string, file = OTHER): string[] => credentialBoundaryViolations([{ file, text }])
@@ -144,73 +116,16 @@ describe('rail: drift detection on imports of the GitHub App credential', () => 
     const rel = (f: string): string => f.slice(process.cwd().length + 1)
     const RAM = rel(REVIEW_AND_MERGE_FILE)
     const VERIFY = rel(VERIFY_FILE)
-    const VOLLEY = rel(VOLLEY_GITHUB_FILE)
-    const POSTER = rel(VOLLEY_POSTER_FILE)
 
-    it('is exactly {review-and-merge.ts, verify.ts, volley/github.ts, volley/poster.ts} on the real tree', () => {
+    it('is exactly {review-and-merge.ts, verify.ts} on the real tree', () => {
       const m = githubAppRuntimeImports(orchestratorSources())
-      expect([...m.keys()].sort()).toEqual([RAM, VERIFY, VOLLEY, POSTER].sort())
+      expect([...m.keys()].sort()).toEqual([RAM, VERIFY].sort())
     })
 
-    it('the credential surface itself is held by review-and-merge.ts, the volley client and the volley poster alone', () => {
+    it('the credential surface itself is held by review-and-merge.ts alone', () => {
       const m = githubAppRuntimeImports(orchestratorSources())
       const holders = [...m.entries()].filter(([, names]) => names.some((n) => n === '*' || CREDENTIAL_EXPORTS.has(n))).map(([f]) => f)
-      expect(holders.sort()).toEqual([RAM, VOLLEY, POSTER].sort())
-    })
-
-    it('the volley poster takes the gate App\'s mint and nothing else of the credential surface', () => {
-      const names = githubAppRuntimeImports(orchestratorSources()).get(POSTER) ?? []
-      expect(names.filter((n) => n === '*' || CREDENTIAL_EXPORTS.has(n))).toEqual(['mintInstallationToken'])
-    })
-
-    it('the SQLite drivers are admitted to the volley store alone', () => {
-      for (const spec of ['node:sqlite', 'bun:sqlite']) {
-        const text = `const { x } = await import('${spec}')\nexport const y = x`
-        expect(violationsOf(text, VOLLEY_STORE_FILE)).toEqual([])
-        expect(violationsOf(text)).not.toEqual([])
-        expect(violationsOf(`import { Database } from '${spec}'\nexport const D = Database`)).not.toEqual([])
-      }
-      // Node's driver through process.getBuiltinModule (Bun cannot transpile a
-      // file naming node:sqlite in an import()): the store alone, literal only.
-      const builtin = "export const D = process.getBuiltinModule('node:sqlite').DatabaseSync"
-      expect(violationsOf(builtin, VOLLEY_STORE_FILE)).toEqual([])
-      expect(violationsOf(builtin)).not.toEqual([])
-      expect(violationsOf("const id = 'node:sqlite'\nexport const D = process.getBuiltinModule(id)", VOLLEY_STORE_FILE)).not.toEqual([])
-      expect(violationsOf('export const g = process.getBuiltinModule', VOLLEY_STORE_FILE)).not.toEqual([])
-      expect(violationsOf("export const v = process.getBuiltinModule('node:vm')")).not.toEqual([])
-      expect(violationsOf("export const D = process['getBuiltinModule']('node:sqlite')", VOLLEY_STORE_FILE)).not.toEqual([])
-      expect(violationsOf("const { getBuiltinModule } = process\nexport const D = getBuiltinModule('node:sqlite')", VOLLEY_STORE_FILE)).not.toEqual([])
-      expect(violationsOf("const { getBuiltinModule: g } = process\nexport const D = g('node:sqlite')", VOLLEY_STORE_FILE)).not.toEqual([])
-    })
-
-    it.each([['restPost', "import { restPost } from './github.js'\nexport const w = (): unknown => restPost"], ['restPost, aliased', "import { restPost as post } from './github.js'\nexport const w = (): unknown => post"]])(
-      'the volley client\'s REST write (%s) goes to the poster alone', (_name, text) => {
-        expect(violationsOf(text, VOLLEY_POSTER_FILE)).toEqual([])
-        expect(violationsOf(text, join(SRC, 'volley', 'daemon.ts'))).not.toEqual([])
-        expect(violationsOf(text.replace("'./github.js'", "'./volley/github.js'"))).not.toEqual([])
-        expect(violationsOf("import { restPost } from './github.js'\nexport { restPost }", VOLLEY_POSTER_FILE)).not.toEqual([])
-      })
-
-    it('the volley read-token minter goes to the daemon\'s read path alone, and no gate read token exists', () => {
-      const IMPORT = "import { readToken } from './github.js'\nexport const t = (): unknown => readToken"
-      expect(violationsOf(IMPORT.replace('export const t = (): unknown => readToken', 'await readToken(e)'), join(SRC, 'volley', 'daemon.ts'))).toEqual([])
-      expect(violationsOf(IMPORT, VOLLEY_POSTER_FILE)).not.toEqual([])
-      expect(violationsOf(IMPORT, join(SRC, 'volley', 'cli.ts'))).not.toEqual([])
-      expect(violationsOf(IMPORT.replace("'./github.js'", "'./volley/github.js'"))).not.toEqual([])
-      const poster = readFileSync(VOLLEY_POSTER_FILE, 'utf8')
-      expect(poster).not.toMatch(/gateReadToken/)
-    })
-
-    it('the volley client\'s expert tokens go to the poster alone', () => {
-      const POSTER_IMPORT = "import { expertToken } from './github.js'\nexport const t = (): unknown => expertToken"
-      expect(violationsOf(POSTER_IMPORT.replace('export const t = (): unknown => expertToken', 'await expertToken(e)'), VOLLEY_POSTER_FILE)).toEqual([])
-      // The same import anywhere else under volley/, or elsewhere in the tree, is refused.
-      expect(violationsOf(POSTER_IMPORT, join(SRC, 'volley', 'daemon.ts'))).not.toEqual([])
-      expect(violationsOf(POSTER_IMPORT, join(SRC, 'volley', 'poller.ts'))).not.toEqual([])
-      expect(violationsOf("import { expertToken } from './volley/github.js'\nexport const t = expertToken")).not.toEqual([])
-      expect(violationsOf("import { etagGet } from './volley/github.js'\nexport const g = etagGet")).toEqual([])
-      // And the poster may hold a token, never hand it on.
-      expect(violationsOf("import { expertToken } from './github.js'\nexport { expertToken }", VOLLEY_POSTER_FILE)).not.toEqual([])
+      expect(holders).toEqual([RAM])
     })
 
     it('verify.ts holds inert names only — if it ever reaches for the mint, this and the refusal rail both fire', () => {
@@ -245,7 +160,7 @@ describe('rail: drift detection on imports of the GitHub App credential', () => 
 
     it('fails when an expected holder goes quiet — the pinned set shrinks and the exact-match assertion fails', () => {
       const tree = orchestratorSources().filter(({ file }) => file !== VERIFY_FILE)
-      expect([...githubAppRuntimeImports(tree).keys()].sort()).toEqual([RAM, VOLLEY, POSTER].sort())
+      expect([...githubAppRuntimeImports(tree).keys()]).toEqual([RAM])
     })
   })
 
@@ -278,7 +193,7 @@ describe('rail: drift detection on imports of the GitHub App credential', () => 
         "  await fetch(`https://api.github.com/repos/${REPO}/check-runs`, { method: 'POST', headers: { authorization: `token ${token}` }, body: '{}' })",
         '}',
       ].join('\n')
-      expect(checkRunsViolations([{ file: FORGE, text: noImport }], CHECK_RUN_WRITERS)).not.toEqual([])
+      expect(checkRunsViolations([{ file: FORGE, text: noImport }], REVIEW_AND_MERGE_FILE)).not.toEqual([])
     })
   })
 
@@ -321,7 +236,7 @@ describe('rail: drift detection on imports of the GitHub App credential', () => 
     const text = readFileSync(MISSING_CHECKS, 'utf8')
     const both = (t: string): string[] => [
       ...credentialBoundaryViolations([{ file: MISSING_CHECKS, text: t }]),
-      ...checkRunsViolations([{ file: MISSING_CHECKS, text: t }], CHECK_RUN_WRITERS),
+      ...checkRunsViolations([{ file: MISSING_CHECKS, text: t }], REVIEW_AND_MERGE_FILE),
     ]
     const HELPERS = "import { GITHUB_API, appApiRequest, fetchAppHttp, mintInstallationToken } from './github-app.js'\n"
 
@@ -341,22 +256,5 @@ describe('rail: drift detection on imports of the GitHub App credential', () => 
       ].join('\n')
       expect(credentialBoundaryViolations([{ file: MISSING_CHECKS, text: forged }])).not.toEqual([])
     })
-  })
-})
-
-describe('rail: no SQLite extension loading anywhere in the orchestrator', () => {
-  it('admits the real tree', () => {
-    expect(loadExtensionViolations(orchestratorSources())).toEqual([])
-  })
-
-  it.each([
-    ['Bun', 'db.loadExtension("./evil.so")'],
-    ['Node, the gate', 'db.enableLoadExtension(true)'],
-    ['Node, the constructor option', "new DatabaseSync(p, { allowExtension: true })"],
-    ['a computed member', "db['loadExtension']('./evil.so')"],
-    ['Bun, a custom SQLite library', "Database.setCustomSQLite('/tmp/libsqlite3.so')"],
-  ])('refuses %s', (_how, line) => {
-    const text = `export function f(db: any, p: string): void {\n  ${line}\n}`
-    expect(loadExtensionViolations([{ file: VOLLEY_STORE_FILE, text }])).toHaveLength(1)
   })
 })

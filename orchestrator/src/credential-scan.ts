@@ -1,14 +1,11 @@
 /**
- * The poster's last check before anything leaves for GitHub: a harness that
- * read a credential (its own model login, or one planted in the PR) could put
- * it in its result, and the poster would publish it on a public PR. Every
- * request body is scanned for credential-shaped strings and for the exact
- * login values the volley holds at that moment; a hit refuses the post.
+ * A last-check scan for credentials before text leaves for somewhere public
+ * (a PR comment, a review, a log line). It looks for credential-shaped strings
+ * and for the exact secret values the caller holds at that moment; a hit means
+ * the text must not be published.
  *
- * It is a backstop, not the boundary: claude's file tools are denied the job
- * HOME (claude-lockdown.json) and kimi is refused because its Read reaches
- * its token store (harness.ts). A deliberately encoded or split token is not
- * caught.
+ * It is a backstop, not a boundary: a deliberately encoded or split token is
+ * not caught.
  */
 
 /** A shape that is a credential wherever it appears. */
@@ -42,10 +39,10 @@ const mixedClass = (s: string): boolean => /[a-z]/.test(s) && /[A-Z]/.test(s) &&
 export const MIN_EXACT_SECRET = 16
 
 /**
- * `text` with what the poster's escaping and JSON encoding put between a
+ * `text` with what Markdown escaping and JSON encoding put between a
  * token's characters taken out: backslashes (JSON and Markdown escapes),
  * zero-width characters (mention and fence neutralising) and the HTML
- * entities `escapeMarkdown` writes.
+ * entities Markdown escaping writes.
  */
 export function normaliseForScan(text: string): string {
   return text.replace(/\\u200[b-d]|\\u2060|\\ufeff/gi, '').replace(/[\u200b-\u200d\u2060\ufeff]/g, '').replace(/\\/g, '')
@@ -54,12 +51,12 @@ export function normaliseForScan(text: string): string {
 
 /**
  * Why `text` must not be posted, or undefined. `exact` are the live secret
- * values (the volley's login tokens, read at post time). The reason never
+ * values the caller holds (read at scan time). The reason never
  * contains the secret.
  */
 export function credentialLeak(raw: string, exact: readonly string[] = []): string | undefined {
   const text = `${raw}\n${normaliseForScan(raw)}`
-  for (const v of exact) if (v.length >= MIN_EXACT_SECRET && text.includes(v)) return 'it contains a login token the volley holds'
+  for (const v of exact) if (v.length >= MIN_EXACT_SECRET && text.includes(v)) return 'it contains a live secret value the caller holds'
   for (const [what, re] of SHAPES) if (re.test(text)) return `it contains ${what}`
   for (const m of text.matchAll(NAMED_SECRET)) {
     const run = m[1] ?? ''

@@ -511,7 +511,7 @@ export const AGENT_INSTRUCTION_PATHS: readonly string[] = [
  */
 const AGENT_INSTRUCTION_BASENAMES: ReadonlySet<string> = new Set(['CLAUDE.md', 'AGENTS.md', 'GEMINI.md'])
 
-export function isAgentInstructionFile(f: string): boolean {
+function isAgentInstructionFile(f: string): boolean {
   const basename = f.slice(f.lastIndexOf('/') + 1)
   return AGENT_INSTRUCTION_BASENAMES.has(basename)
 }
@@ -550,7 +550,7 @@ function tier1Hit(f: string): string | undefined {
  * `tier1Hit` needs one for its repo-root file entries (`.editorconfig`,
  * `.gitattributes`).
  */
-export function agentInstructionHit(f: string): string | undefined {
+function agentInstructionHit(f: string): string | undefined {
   return AGENT_INSTRUCTION_PATHS.find((p) => f.startsWith(p))
 }
 
@@ -587,7 +587,7 @@ export function agentInstructionHit(f: string): string | undefined {
  *    residual case handled by falling through with no logic — it is this
  *    line, stated as code.
  */
-export function tierForFile(f: string): { tier: ImpactTier; reason: string } {
+function tierForFile(f: string): { tier: ImpactTier; reason: string } {
   // A shipped client's trust anchor is never demoted by any rule below (#2556).
   const anchor = trustAnchorEntry(f)
   if (anchor !== undefined) {

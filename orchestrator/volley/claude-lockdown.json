@@ -1,6 +1,0 @@
-{
-  "disableAllHooks": true,
-  "permissions": {
-    "deny": ["Read(~/**)", "Edit(~/**)", "Write(~/**)", "Read(//run/rv/**)", "Edit(//run/rv/**)", "Write(//run/rv/**)"]
-  }
-}

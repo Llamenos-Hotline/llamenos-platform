@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { join } from 'node:path'
 
 /**
  * The single resolution point every fleet STATE path below derives from.
@@ -75,51 +75,6 @@ export const LAST_DIGEST_AT_FILE = join(FLEET_DIR, 'last-digest-at')
  * `review-and-merge-guards.ts`.
  */
 export const REVIEW_AND_MERGE_DIR = join(FLEET_DIR, 'review-and-merge')
-
-/**
- * The review volley's state (spec §5.1): the poller's snapshots and the
- * daemon's per-PR, per-expert records, in one SQLite file. Under `FLEET_DIR`,
- * so `FLEET_HOME` isolates it in tests like every other state path.
- */
-export const VOLLEY_DIR = join(FLEET_DIR, 'volley')
-export const VOLLEY_STORE_FILE = join(VOLLEY_DIR, 'volley.db')
-/** One dir per sandboxed harness job (sandbox.ts): its HOME, worktree, pack and egress socket. */
-export const VOLLEY_JOBS_DIR = join(VOLLEY_DIR, 'jobs')
-/**
- * One dir per harness engine holding the volley's OWN model login
- * (`rv login <engine>`, logins.ts), bound into layer 1 in place of the
- * operator's. The operator's engine dirs are never mounted.
- */
-export const VOLLEY_LOGINS_DIR = join(VOLLEY_DIR, 'logins')
-/**
- * The daemon's own clone of the repository: the objects of every head it
- * judges, and the job worktrees' git dir. NOT under `FLEET_DIR`: the sandbox
- * refuses any mount inside it (a forbidden path), and a job worktree's gitdir
- * lives in this clone. `VOLLEY_REPO_DIR` overrides it;
- * `assertVolleyRepoOutsideFleet` refuses a value under `FLEET_DIR` at startup.
- */
-export const VOLLEY_REPO_DIR = resolve(process.env['VOLLEY_REPO_DIR'] ?? join(fleetHome(), '.llamenos-volley', 'repo'))
-
-/** Throws when the volley's clone sits at or under `FLEET_DIR` (or contains it), where no sandbox mount may be. */
-export function assertVolleyRepoOutsideFleet(repoDir: string = VOLLEY_REPO_DIR, fleetDir: string = FLEET_DIR): void {
-  const inside = (p: string, root: string): boolean => { const r = relative(root, p); return r === '' || (!r.startsWith('..') && !isAbsolute(r)) }
-  if (inside(repoDir, fleetDir) || inside(fleetDir, repoDir)) {
-    throw new Error(`VOLLEY_REPO_DIR ${repoDir} must not be under or contain FLEET_DIR ${fleetDir}: the sandbox refuses mounts there`)
-  }
-}
-/** Pinned upstream skill repos and the materialised packs (skills.ts). */
-export const VOLLEY_SKILLS_DIR = join(VOLLEY_DIR, 'skills')
-/** The daemon's env file: paths and logins only, never a key (systemd `EnvironmentFile=`). */
-export const VOLLEY_ENV_FILE = join(VOLLEY_DIR, 'env')
-
-/**
- * A config path written as `~/...` (the roster's `keyFile`), resolved against
- * the same home `FLEET_DIR` is, so `FLEET_HOME` redirects it too. Any other
- * path is returned unchanged.
- */
-export function resolveFleetHomePath(path: string): string {
-  return path.startsWith('~/') ? join(fleetHome(), path.slice(2)) : path
-}
 
 /** #2738: the in-flight lock and per-head attempt ledger of a re-verification
  *  pass (`claimReentry`, reverify.ts). Its own directory, not shared with

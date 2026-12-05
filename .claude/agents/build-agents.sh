@@ -15,9 +15,6 @@ set -euo pipefail
 # below or publishes them, and a build nobody else can run is a build nobody re-runs
 # (#2559: #2557 changed _worker-rules.md and the six outputs silently kept the old rules).
 #
-#   7. The crypto reviewer from the volley's crypto expert prompt
-#      (orchestrator/volley/experts/crypto/prompt.md)
-#
 # Output: .claude/agents/<name>.md (overwritten each run)
 #
 # Usage: bash .claude/agents/build-agents.sh          # regenerate in place
@@ -163,49 +160,6 @@ for name in "${SUPERVISORS[@]}"; do
   built=$((built + 1))
 done
 
-# The crypto reviewer subagent for interactive sessions. Its one source is the
-# review volley's crypto expert prompt, so the volley and interactive sessions
-# review crypto against the same checklist; only the frontmatter and the
-# output section below are added here. The body is also the instructions of
-# the fleet/review gate's crypto profile (orchestrator/src/specialist.ts).
-CRYPTO_SOURCE="$SCRIPT_DIR/../../orchestrator/volley/experts/crypto/prompt.md"
-if [[ ! -f "$CRYPTO_SOURCE" ]]; then
-  echo "ERROR: Crypto expert prompt not found: $CRYPTO_SOURCE" >&2
-  exit 1
-fi
-{
-  cat <<'FRONTMATTER'
----
-name: crypto-security-reviewer
-description: Reviews cryptographic code changes for security issues specific to the Llamenos crypto architecture. Use when modifying packages/crypto/, E2EE note/message/hub-key handling, sigchain/PUK/device-provisioning code, or any code touching HPKE/Ed25519/X25519/sigchain operations.
----
-
-FRONTMATTER
-  cat "$CRYPTO_SOURCE"
-  cat <<'OUTPUT'
-
-## Output
-
-Report each finding as a Conventional Comment under its location, labelled by severity as above (HIGH `issue (blocking, crypto)`, MEDIUM `issue (crypto)` or `question (crypto)`, LOW `issue (non-blocking, crypto)`):
-
-```
-`<file>:<line>`
-<label> (<decorations>): <one-line subject>
-
-<the invariant it breaks, the file you read to confirm it, and the fix>
-```
-
-With no findings, say: "No crypto security issues found in the reviewed changes."
-OUTPUT
-} > "$BUILD_DIR/crypto-security-reviewer.md"
-if hit="$(grep -nE "$LEAK_RE" "$CRYPTO_SOURCE")"; then
-  while IFS= read -r line; do
-    leaks+="  crypto-security-reviewer <- orchestrator/volley/experts/crypto/prompt.md:$line"$'\n'
-  done <<< "$hit"
-fi
-built=$((built + 1))
-OUTPUTS=("${SUPERVISORS[@]}" crypto-security-reviewer)
-
 if [[ -n "$leaks" ]]; then
   echo "ERROR: operator-specific absolute paths in the agent sources — nothing was written:" >&2
   # Shared sources feed every lane; print each source line once, with every lane it reaches.
@@ -216,7 +170,7 @@ fi
 
 if [[ "$CHECK_MODE" == "1" ]]; then
   drift=0
-  for name in "${OUTPUTS[@]}"; do
+  for name in "${SUPERVISORS[@]}"; do
     committed="$SCRIPT_DIR/$name.md"
     generated="$BUILD_DIR/$name.md"
     [[ -f "$generated" ]] || continue
@@ -236,7 +190,7 @@ if [[ "$CHECK_MODE" == "1" ]]; then
   exit 0
 fi
 
-for name in "${OUTPUTS[@]}"; do
+for name in "${SUPERVISORS[@]}"; do
   [[ -f "$BUILD_DIR/$name.md" ]] || continue
   cp "$BUILD_DIR/$name.md" "$SCRIPT_DIR/$name.md"
   echo "BUILT: $SCRIPT_DIR/$name.md"

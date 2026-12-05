@@ -1,5 +1,0 @@
-[
-  { "id": 7001, "user": { "login": "operator-user", "type": "User" }, "body": "/review crypto\nplease check the key schedule" },
-  { "id": 7002, "user": { "login": "outsider-user", "type": "User" }, "body": "/review security" },
-  { "id": 7003, "user": { "login": "octo-author", "type": "User" }, "body": "thanks, looking" }
-]

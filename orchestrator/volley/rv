@@ -1,7 +1,0 @@
-#!/bin/sh
-# The harness's one shell command inside layer 1: `rv run <argv...>`.
-# Bound read-only at /run/rv/bin/rv (sandbox.ts). It leaves the caller's cwd
-# (possibly the worktree) before bun starts, and bun loads no .env and no
-# bunfig, so nothing from the PR loads beside the bridge socket.
-cd /run/rv || exit 125
-exec /run/rv/bun --no-env-file --config=/dev/null /run/rv/rv-client.ts "$@"

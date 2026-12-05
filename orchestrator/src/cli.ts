@@ -1790,9 +1790,6 @@ export interface IntegrateDeps {
    *  current diff, and a push never starts a review on its own (#1760).
    *  Best-effort: a throw is logged, never propagated. */
   requestReview(pr: string, branch: string): Promise<void>
-  /** The review volley's write fence (spec §5.2): on a PR the daemon
-   *  manages, its per-PR push lock, refused while the daemon holds it. */
-  pushFence(pr: string): Promise<{ ok: true; release: () => void } | { ok: false; reason: string }>
   log(msg: string): void
 }
 
@@ -1820,17 +1817,7 @@ export async function runIntegrateWith(deps: IntegrateDeps): Promise<number> {
       deps.log(`integrate: no worktree found for dirty branch "${branch}" (pr ${pr}) — skipping`)
       continue
     }
-    const fence = await deps.pushFence(pr)
-    if (!fence.ok) {
-      deps.log(`integrate: skipping "${branch}" (pr ${pr}): ${fence.reason}`)
-      continue
-    }
-    let result: UpdateBranchResult
-    try {
-      result = await deps.updateBranch({ worktree, branch })
-    } finally {
-      fence.release()
-    }
+    const result = await deps.updateBranch({ worktree, branch })
     if (result.pushed) {
       updated++
       deps.log(`integrate: updated and re-pushed "${branch}" (pr ${pr})`)
@@ -1867,7 +1854,6 @@ function defaultIntegrateDeps(): IntegrateDeps {
     listDirtyFleetPrs: defaultListDirtyFleetPrs,
     findWorktreeForBranch: (branch) => findWorktreeForBranch(REPO_ROOT, branch),
     updateBranch: updateBranchFromMain,
-    pushFence: async (pr) => (await import('./volley/daemon.js')).acquirePushFence(Number(pr), 'integrator'),
     commentOnPr: async (pr, body) => { await gh(['pr', 'comment', pr, '--body', body]) },
     requestReview: async (pr, branch) => {
       await requestReviewAtOpen(
@@ -2470,9 +2456,6 @@ const HANDLERS: Record<string, CommandHandler> = {
   },
   digest: (rest) => runDigest(rest[0]),
   'merge-hold': (rest) => runMergeHoldCommand(rest),
-  // The local review volley's toolbox and daemon (volley/cli.ts), loaded on
-  // demand: no other command needs the volley, its store or its harness.
-  rv: async (rest) => (await import('./volley/cli.js')).runVolleyCli(rest),
   'verify-ci': asVerification(() => runCiGate(VERIFY_JOB, (ctx) => runVerifyCi({
     ctx,
     lanes: () => loadGrantableLanes(REPO_ROOT, LANE_MODES_FILE, rejectLogger),

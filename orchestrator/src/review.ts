@@ -396,7 +396,7 @@ export function parseVerdict(output: string): 'PASS' | 'FAIL' | 'UNREADABLE' {
  *  anyway must still have its findings reported rather than silently
  *  swallowed — a parser that drops a finding on a formatting near-miss is the
  *  same defect as not asking for the section at all. */
-export const OUT_OF_SCOPE_HEADING_RE = /^\s{0,3}#{1,6}\s*out[- ]of[- ]scope\s+findings\s*:?\s*(?:\(\d+\))?\s*$/i
+const OUT_OF_SCOPE_HEADING_RE = /^\s{0,3}#{1,6}\s*out[- ]of[- ]scope\s+findings\s*:?\s*(?:\(\d+\))?\s*$/i
 
 /** Where the out-of-scope section ENDS: any other markdown heading, a
  *  horizontal rule (ci.ts joins reviewers with `---`), or the verdict line
@@ -404,7 +404,7 @@ export const OUT_OF_SCOPE_HEADING_RE = /^\s{0,3}#{1,6}\s*out[- ]of[- ]scope\s+fi
  *  the response, so a section written just above it runs to end-of-text — and
  *  a parser that let the body run that far would absorb `VERDICT: PASS` into
  *  the final finding's text. Caught by its own test, not by reading. */
-export const SECTION_END_RE = /^(?:\s{0,3}#{1,6}\s+\S|\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$|VERDICT:)/
+const SECTION_END_RE = /^(?:\s{0,3}#{1,6}\s+\S|\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$|VERDICT:)/
 
 /**
  * The out-of-scope findings a reviewer reported under `OUT_OF_SCOPE_HEADING`
@@ -1944,16 +1944,8 @@ export async function exportReviewSnapshot(worktree: string, headSha: string): P
       tar.stderr.on('data', (d: Buffer) => { tarErr += d.toString() })
       git.on('error', (e) => fail(`git archive failed to start: ${e.message}`))
       tar.on('error', (e) => fail(`tar extract failed to start: ${e.message}`))
-      // tar sees a truncated stream the moment git dies and closes first; wait
-      // for git so its failure is reported, not tar's "Unexpected EOF".
-      const gitDone = new Promise<number | null>((done) => { git.on('close', done) })
-      tar.on('close', (tarCode) => {
-        void gitDone.then((gitCode) => {
-          if (gitCode !== 0) fail(`git archive exited ${gitCode}: ${gitErr}`)
-          else if (tarCode !== 0) fail(`tar extract exited ${tarCode}: ${tarErr}`)
-          else succeed()
-        })
-      })
+      git.on('close', (code) => { if (code !== 0) fail(`git archive exited ${code}: ${gitErr}`) })
+      tar.on('close', (code) => (code !== 0 ? fail(`tar extract exited ${code}: ${tarErr}`) : succeed()))
     })
     await stripReviewerControlFiles(dir)
   } catch (e) {

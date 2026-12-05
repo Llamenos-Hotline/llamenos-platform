@@ -1,8 +1,8 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { credentialLeak } from '../../../orchestrator/src/volley/credential-scan.js'
-import { fakeJwt } from '../fake-credentials.js'
-import { throwawayPrivateKeyPem, throwawayPublicKeyPem } from '../pem-fixtures.js'
+import { credentialLeak } from '../../orchestrator/src/credential-scan.js'
+import { fakeJwt } from './fake-credentials.js'
+import { throwawayPrivateKeyPem, throwawayPublicKeyPem } from './pem-fixtures.js'
 
 /**
  * Fixture tokens: the right shapes, never real, and assembled at runtime
@@ -33,14 +33,14 @@ describe('credentialLeak', () => {
     expect(credentialLeak(`see:\n${throwawayPublicKeyPem()}`)).toBeUndefined()
   })
 
-  it('refuses a high-entropy value labelled as a secret, and an exact live login value in any shape', () => {
+  it('refuses a high-entropy value labelled as a secret, and an exact live secret value in any shape', () => {
     const labelled = ['Zq8Kp2LmX9vB', '4nR7tY1wE6sD3fG5hJ0c'].join('')
     expect(credentialLeak(`refresh_token: "${labelled}"`)).toMatch(/labelled as a secret/)
     const live = 'opaque-live-token-7Qx2Lm9Vb4'
-    expect(credentialLeak(`summary: ${live}`, [live])).toMatch(/login token the volley holds/)
+    expect(credentialLeak(`summary: ${live}`, [live])).toMatch(/live secret value the caller holds/)
   })
 
-  it('sees through the poster\'s escaping and JSON encoding (backslashes, zero-width joiners, entities)', () => {
+  it('sees through Markdown escaping and JSON encoding (backslashes, zero-width joiners, entities)', () => {
     const escaped = JSON.stringify({ body: `x ${T.anthropic.replace('oat01', 'oat\\_01').split('').join('‍')}` })
     expect(credentialLeak(escaped)).toMatch(/Anthropic/)
     expect(credentialLeak(JSON.stringify({ body: T.github.replace(/(.)/g, '$1​') }))).toMatch(/GitHub/)

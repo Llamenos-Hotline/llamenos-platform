@@ -203,17 +203,6 @@ describe('mintInstallationToken', () => {
     }
   })
 
-  it('down-scopes the token when asked: the access-token request carries exactly the permissions given', async () => {
-    const { requests, http } = recordingHttp()
-    await mintInstallationToken({ env: env(), http, permissions: { contents: 'read', pull_requests: 'read', metadata: 'read' } })
-    const exchange = requests.find((r) => r.url.endsWith('/access_tokens'))
-    expect(JSON.parse(exchange?.body ?? 'null')).toEqual({ permissions: { contents: 'read', pull_requests: 'read', metadata: 'read' } })
-    // Without permissions, no body: the token is the App's own scope, as before.
-    const plain = recordingHttp()
-    await mintInstallationToken({ env: env(), http: plain.http })
-    expect(plain.requests.find((r) => r.url.endsWith('/access_tokens'))?.body).toBeUndefined()
-  })
-
   it('skips the installation lookup entirely when the id is configured', async () => {
     const { requests, http } = recordingHttp()
     const token = await mintInstallationToken({ env: env({ [APP_INSTALLATION_ENV]: '555' }), http })

@@ -1,2 +1,0 @@
-{"type": "assistant", "message": {"id": "m1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "/x"}}]}}
-{"type": "result", "subtype": "error_max_turns", "num_turns": 3, "usage": {"input_tokens": 5, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 9}}
