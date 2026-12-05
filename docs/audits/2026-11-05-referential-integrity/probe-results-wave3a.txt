@@ -1,0 +1,448 @@
+Pager usage is off.
+BEGIN
+CREATE TABLE
+CREATE TABLE
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+ seed 
+------
+ 
+(1 row)
+
+ seed 
+------
+ 
+(1 row)
+
+ seed 
+------
+ 
+(1 row)
+
+ seed 
+------
+ 
+(1 row)
+
+ seed 
+------
+ 
+(1 row)
+
+DO
+CREATE TABLE
+INSERT 0 63
+INSERT 0 84
+INSERT 0 67
+DO
+ probe 
+-------
+ 
+(1 row)
+
+ probe 
+-------
+ 
+(1 row)
+
+ probe 
+-------
+ 
+(1 row)
+
+ probe 
+-------
+ 
+(1 row)
+
+ probe 
+-------
+ 
+(1 row)
+
+ probe 
+-------
+ 
+(1 row)
+
+ probe 
+-------
+ 
+(1 row)
+
+ probe 
+-------
+ 
+(1 row)
+
+ probe 
+-------
+ 
+(1 row)
+
+ probe 
+-------
+ 
+(1 row)
+
+ probe 
+-------
+ 
+(1 row)
+
+ probe 
+-------
+ 
+(1 row)
+
+ probe 
+-------
+ 
+(1 row)
+
+==== probe results
+ seq |                                    probe                                    | verdict  |                                                                         detail                                                                         
+-----+-----------------------------------------------------------------------------+----------+--------------------------------------------------------------------------------------------------------------------------------------------------------
+   1 | a2p_registrations.hub_id orphan                                             | REJECTED | 23503 insert or update on table "a2p_registrations" violates foreign key constraint "a2p_registrations_hub_id_hubs_id_fk"
+   2 | a2p_registrations.hub_id empty-string hub                                   | REJECTED | 23503 insert or update on table "a2p_registrations" violates foreign key constraint "a2p_registrations_hub_id_hubs_id_fk"
+   3 | active_calls.answered_by orphan                                             | ACCEPTED | {"hub_id": "hub-A", "answered_by": "no-such-id"}
+   4 | active_calls.hub_id orphan                                                  | ACCEPTED | {"hub_id": "no-such-id"}
+   5 | active_calls.hub_id empty-string hub                                        | ACCEPTED | {"hub_id": ""}
+   6 | active_calls.reported_by orphan                                             | ACCEPTED | {"hub_id": "hub-A", "reported_by": "no-such-id"}
+   7 | active_shifts.hub_id orphan                                                 | REJECTED | 23503 insert or update on table "active_shifts" violates foreign key constraint "active_shifts_hub_id_hubs_id_fk"
+   8 | active_shifts.hub_id empty-string hub                                       | REJECTED | 23503 insert or update on table "active_shifts" violates foreign key constraint "active_shifts_hub_id_hubs_id_fk"
+   9 | active_shifts.pubkey orphan                                                 | ACCEPTED | {"hub_id": "hub-A", "pubkey": "no-such-id"}
+  10 | affinity_groups.created_by orphan                                           | ACCEPTED | {"hub_id": "hub-A", "created_by": "no-such-id"}
+  11 | affinity_groups.hub_id orphan                                               | REJECTED | 23503 insert or update on table "affinity_groups" violates foreign key constraint "affinity_groups_hub_id_hubs_id_fk"
+  12 | affinity_groups.hub_id empty-string hub                                     | REJECTED | 23503 insert or update on table "affinity_groups" violates foreign key constraint "affinity_groups_hub_id_hubs_id_fk"
+  13 | audit_log.actor_pubkey orphan                                               | ACCEPTED | {"hub_id": "hub-A", "actor_pubkey": "no-such-id"}
+  14 | audit_log.hub_id orphan                                                     | ACCEPTED | {"hub_id": "no-such-id"}
+  15 | audit_log.hub_id empty-string hub                                           | ACCEPTED | {"hub_id": ""}
+  16 | audit_user_keys.user_pubkey orphan                                          | ACCEPTED | {"user_pubkey": "no-such-id"}
+  17 | auth_nonces.pubkey orphan                                                   | ACCEPTED | {"pubkey": "no-such-id"}
+  18 | ban_reentries.banned_by orphan                                              | ACCEPTED | {"hub_id": "hub-A", "banned_by": "no-such-id"}
+  19 | ban_reentries.hub_id orphan                                                 | ACCEPTED | {"hub_id": "no-such-id"}
+  20 | ban_reentries.hub_id empty-string hub                                       | ACCEPTED | {"hub_id": ""}
+  21 | bans.banned_by orphan                                                       | ACCEPTED | {"hub_id": "hub-A", "banned_by": "no-such-id"}
+  22 | bans.hub_id orphan                                                          | ACCEPTED | {"hub_id": "no-such-id"}
+  23 | bans.hub_id empty-string hub                                                | ACCEPTED | {"hub_id": ""}
+  24 | blast_deliveries.blast_id orphan                                            | REJECTED | 23503 insert or update on table "blast_deliveries" violates foreign key constraint "blast_deliveries_blast_id_fkey"
+  25 | blast_deliveries.blast_id cross-hub                                         | REJECTED | 23503 insert or update on table "blast_deliveries" violates foreign key constraint "blast_deliveries_blast_hub_fk"
+  26 | blast_deliveries.hub_id orphan                                              | REJECTED | 23503 insert or update on table "blast_deliveries" violates foreign key constraint "blast_deliveries_blast_hub_fk"
+  27 | blast_deliveries.hub_id empty-string hub                                    | REJECTED | 23503 insert or update on table "blast_deliveries" violates foreign key constraint "blast_deliveries_blast_hub_fk"
+  28 | blast_deliveries.subscriber_id orphan                                       | REJECTED | 23503 insert or update on table "blast_deliveries" violates foreign key constraint "blast_deliveries_subscriber_id_fkey"
+  29 | blast_deliveries.subscriber_id cross-hub                                    | REJECTED | 23503 insert or update on table "blast_deliveries" violates foreign key constraint "blast_deliveries_subscriber_hub_fk"
+  30 | blast_settings.hub_id orphan                                                | REJECTED | 23503 insert or update on table "blast_settings" violates foreign key constraint "blast_settings_hub_id_hubs_id_fk"
+  31 | blast_settings.hub_id empty-string hub                                      | REJECTED | 23503 insert or update on table "blast_settings" violates foreign key constraint "blast_settings_hub_id_hubs_id_fk"
+  32 | blasts.created_by orphan                                                    | ACCEPTED | {"hub_id": "hub-A", "created_by": "no-such-id"}
+  33 | blasts.hub_id orphan                                                        | ACCEPTED | {"hub_id": "no-such-id"}
+  34 | blasts.hub_id empty-string hub                                              | ACCEPTED | {"hub_id": ""}
+  35 | call_records.answered_by orphan                                             | ACCEPTED | {"hub_id": "hub-A", "answered_by": "no-such-id"}
+  36 | call_records.hub_id orphan                                                  | ACCEPTED | {"hub_id": "no-such-id"}
+  37 | call_records.hub_id empty-string hub                                        | ACCEPTED | {"hub_id": ""}
+  38 | call_tokens.hub_id orphan                                                   | ACCEPTED | {"hub_id": "no-such-id"}
+  39 | call_tokens.hub_id empty-string hub                                         | ACCEPTED | {"hub_id": ""}
+  40 | call_tokens.volunteer_pubkey orphan                                         | ACCEPTED | {"hub_id": "hub-A", "volunteer_pubkey": "no-such-id"}
+  41 | case_contacts.added_by orphan                                               | ACCEPTED | {"added_by": "no-such-id"}
+  42 | case_contacts.case_id orphan                                                | ACCEPTED | {"case_id": "no-such-id", "contact_id": "ct-A"}
+  43 | case_contacts.case_id cross-hub                                             | ACCEPTED | {"case_id": "rec-B", "contact_id": "ct-A"}
+  44 | case_contacts.contact_id orphan                                             | ACCEPTED | {"case_id": "rec-A", "contact_id": "no-such-id"}
+  45 | case_contacts.contact_id cross-hub                                          | ACCEPTED | {"case_id": "rec-A", "contact_id": "ct-B"}
+  46 | case_events.case_id orphan                                                  | ACCEPTED | {"case_id": "no-such-id", "event_id": "ev-A"}
+  47 | case_events.case_id cross-hub                                               | ACCEPTED | {"case_id": "rec-B", "event_id": "ev-A"}
+  48 | case_events.event_id orphan                                                 | ACCEPTED | {"case_id": "rec-A", "event_id": "no-such-id"}
+  49 | case_events.event_id cross-hub                                              | ACCEPTED | {"case_id": "rec-A", "event_id": "ev-B"}
+  50 | case_events.linked_by orphan                                                | ACCEPTED | {"linked_by": "no-such-id"}
+  51 | case_interactions.author_pubkey orphan                                      | ACCEPTED | {"author_pubkey": "no-such-id"}
+  52 | case_interactions.case_id orphan                                            | ACCEPTED | {"case_id": "no-such-id"}
+  53 | case_number_sequences.hub_id orphan                                         | ACCEPTED | {"hub_id": "no-such-id"}
+  54 | case_number_sequences.hub_id empty-string hub                               | ACCEPTED | {"hub_id": ""}
+  55 | case_records.assigned_to orphan                                             | ACCEPTED | {"hub_id": "hub-A", "assigned_to": "{no-such-id}"}
+  56 | case_records.created_by orphan                                              | ACCEPTED | {"hub_id": "hub-A", "created_by": "no-such-id"}
+  57 | case_records.entity_type_id orphan                                          | ACCEPTED | {"hub_id": "hub-A", "entity_type_id": "no-such-id"}
+  58 | case_records.entity_type_id cross-hub                                       | ACCEPTED | {"hub_id": "hub-A", "entity_type_id": "etd-B"}
+  59 | case_records.event_ids orphan                                               | ACCEPTED | {"hub_id": "hub-A", "event_ids": "{no-such-id}"}
+  60 | case_records.event_ids cross-hub                                            | ACCEPTED | {"hub_id": "hub-A", "event_ids": "{ev-B}"}
+  61 | case_records.hub_id orphan                                                  | ACCEPTED | {"hub_id": "no-such-id"}
+  62 | case_records.hub_id empty-string hub                                        | ACCEPTED | {"hub_id": ""}
+  63 | case_records.merged_into_id orphan                                          | ACCEPTED | {"hub_id": "hub-A", "merged_into_id": "no-such-id"}
+  64 | case_records.merged_into_id cross-hub                                       | ACCEPTED | {"hub_id": "hub-A", "merged_into_id": "rec-B"}
+  65 | case_records.parent_record_id orphan                                        | ACCEPTED | {"hub_id": "hub-A", "parent_record_id": "no-such-id"}
+  66 | case_records.parent_record_id cross-hub                                     | ACCEPTED | {"hub_id": "hub-A", "parent_record_id": "rec-B"}
+  67 | case_records.report_ids orphan                                              | ACCEPTED | {"hub_id": "hub-A", "report_ids": "{no-such-id}"}
+  68 | case_records.report_ids cross-hub                                           | ACCEPTED | {"hub_id": "hub-A", "report_ids": "{cv-B}"}
+  69 | contact_metadata.hub_id orphan                                              | REJECTED | 23503 insert or update on table "contact_metadata" violates foreign key constraint "contact_metadata_hub_id_hubs_id_fk"
+  70 | contact_metadata.hub_id empty-string hub                                    | REJECTED | 23503 insert or update on table "contact_metadata" violates foreign key constraint "contact_metadata_hub_id_hubs_id_fk"
+  71 | contact_relationships.contact_id_a orphan                                   | ACCEPTED | {"hub_id": "hub-A", "contact_id_a": "no-such-id", "contact_id_b": "ct-A"}
+  72 | contact_relationships.contact_id_a cross-hub                                | ACCEPTED | {"hub_id": "hub-A", "contact_id_a": "ct-B", "contact_id_b": "ct-A"}
+  73 | contact_relationships.contact_id_b orphan                                   | ACCEPTED | {"hub_id": "hub-A", "contact_id_a": "ct-A", "contact_id_b": "no-such-id"}
+  74 | contact_relationships.contact_id_b cross-hub                                | ACCEPTED | {"hub_id": "hub-A", "contact_id_a": "ct-A", "contact_id_b": "ct-B"}
+  75 | contact_relationships.created_by orphan                                     | ACCEPTED | {"hub_id": "hub-A", "created_by": "no-such-id"}
+  76 | contact_relationships.hub_id orphan                                         | REJECTED | 23503 insert or update on table "contact_relationships" violates foreign key constraint "contact_relationships_hub_id_hubs_id_fk"
+  77 | contact_relationships.hub_id empty-string hub                               | REJECTED | 23503 insert or update on table "contact_relationships" violates foreign key constraint "contact_relationships_hub_id_hubs_id_fk"
+  78 | contact_team_assignments.assigned_by orphan                                 | REJECTED | 23503 insert or update on table "contact_team_assignments" violates foreign key constraint "contact_team_assignments_contact_hub_fk"
+  79 | contact_team_assignments.contact_id orphan                                  | REJECTED | 23503 insert or update on table "contact_team_assignments" violates foreign key constraint "contact_team_assignments_contact_hub_fk"
+  80 | contact_team_assignments.contact_id cross-hub                               | REJECTED | 23503 insert or update on table "contact_team_assignments" violates foreign key constraint "contact_team_assignments_contact_hub_fk"
+  81 | contact_team_assignments.hub_id orphan                                      | REJECTED | 23503 insert or update on table "contact_team_assignments" violates foreign key constraint "contact_team_assignments_contact_hub_fk"
+  82 | contact_team_assignments.hub_id empty-string hub                            | REJECTED | 23503 insert or update on table "contact_team_assignments" violates foreign key constraint "contact_team_assignments_contact_hub_fk"
+  83 | contact_team_assignments.team_id orphan                                     | REJECTED | 23503 insert or update on table "contact_team_assignments" violates foreign key constraint "contact_team_assignments_team_hub_fk"
+  84 | contact_team_assignments.team_id cross-hub                                  | REJECTED | 23503 insert or update on table "contact_team_assignments" violates foreign key constraint "contact_team_assignments_team_hub_fk"
+  85 | contacts.hub_id orphan                                                      | REJECTED | 23503 insert or update on table "contacts" violates foreign key constraint "contacts_hub_id_hubs_id_fk"
+  86 | contacts.hub_id empty-string hub                                            | REJECTED | 23503 insert or update on table "contacts" violates foreign key constraint "contacts_hub_id_hubs_id_fk"
+  87 | contacts.merged_into_id orphan                                              | ACCEPTED | {"hub_id": "hub-A", "merged_into_id": "no-such-id"}
+  88 | contacts.merged_into_id cross-hub                                           | ACCEPTED | {"hub_id": "hub-A", "merged_into_id": "ct-B"}
+  89 | conversations.assigned_to orphan                                            | ACCEPTED | {"hub_id": "hub-A", "assigned_to": "no-such-id"}
+  90 | conversations.hub_id orphan                                                 | REJECTED | 23503 insert or update on table "conversations" violates foreign key constraint "conversations_hub_id_hubs_id_fk"
+  91 | conversations.hub_id empty-string hub                                       | REJECTED | 23503 insert or update on table "conversations" violates foreign key constraint "conversations_hub_id_hubs_id_fk"
+  92 | custody_entries.actor_pubkey orphan                                         | ACCEPTED | {"actor_pubkey": "no-such-id"}
+  93 | custody_entries.evidence_id orphan                                          | ACCEPTED | {"evidence_id": "no-such-id"}
+  94 | deletion_pending.hub_id orphan                                              | ACCEPTED | {"hub_id": "no-such-id"}
+  95 | deletion_pending.hub_id empty-string hub                                    | ACCEPTED | {"hub_id": ""}
+  96 | device_key_claims.user_pubkey orphan                                        | ACCEPTED | {"user_pubkey": "no-such-id"}
+  97 | device_verifications.target_device_id orphan                                | ACCEPTED | {"target_device_id": "no-such-id"}
+  98 | device_verifications.target_pubkey orphan                                   | ACCEPTED | {"target_pubkey": "no-such-id"}
+  99 | device_verifications.verifier_pubkey orphan                                 | ACCEPTED | {"verifier_pubkey": "no-such-id"}
+ 100 | devices.pubkey orphan                                                       | REJECTED | 23503 insert or update on table "devices" violates foreign key constraint "devices_pubkey_users_pubkey_fk"
+ 101 | entity_type_definitions.hub_id orphan                                       | ACCEPTED | {"hub_id": "no-such-id"}
+ 102 | entity_type_definitions.hub_id empty-string hub                             | ACCEPTED | {"hub_id": ""}
+ 103 | entity_type_definitions.template_id orphan                                  | ACCEPTED | {"hub_id": "hub-A", "template_id": "no-such-id"}
+ 104 | envelope_revocation_jobs.hub_id orphan                                      | REJECTED | 23503 insert or update on table "envelope_revocation_jobs" violates foreign key constraint "envelope_revocation_jobs_hub_id_hubs_id_fk"
+ 105 | envelope_revocation_jobs.hub_id empty-string hub                            | REJECTED | 23503 insert or update on table "envelope_revocation_jobs" violates foreign key constraint "envelope_revocation_jobs_hub_id_hubs_id_fk"
+ 106 | envelope_revocation_jobs.user_id orphan                                     | ACCEPTED | {"hub_id": "hub-A", "user_id": "no-such-id"}
+ 107 | erasure_config.hub_id orphan                                                | REJECTED | 23503 insert or update on table "erasure_config" violates foreign key constraint "erasure_config_hub_id_hubs_id_fk"
+ 108 | erasure_config.hub_id empty-string hub                                      | REJECTED | 23503 insert or update on table "erasure_config" violates foreign key constraint "erasure_config_hub_id_hubs_id_fk"
+ 109 | erasure_config.updated_by orphan                                            | ACCEPTED | {"hub_id": "hub-A", "updated_by": "no-such-id"}
+ 110 | erasure_requests.abandoned_by orphan                                        | ACCEPTED | {"scope": "user", "hub_id": null, "user_id": "pk-u1", "abandoned_by": "no-such-id"}
+ 111 | erasure_requests.co_approver_pubkey orphan                                  | ACCEPTED | {"scope": "user", "hub_id": null, "user_id": "pk-u1", "co_approver_pubkey": "no-such-id"}
+ 112 | erasure_requests.hub_id orphan                                              | ACCEPTED | {"scope": "hub", "hub_id": "no-such-id"}
+ 113 | erasure_requests.hub_id empty-string hub                                    | ACCEPTED | {"scope": "hub", "hub_id": ""}
+ 114 | erasure_requests.requested_by orphan                                        | ACCEPTED | {"scope": "user", "hub_id": null, "user_id": "pk-u1", "requested_by": "no-such-id"}
+ 115 | erasure_requests.user_id orphan                                             | ACCEPTED | {"scope": "user", "hub_id": null, "user_id": "no-such-id"}
+ 116 | event_outbox.hub_id orphan                                                  | REJECTED | 23503 insert or update on table "event_outbox" violates foreign key constraint "event_outbox_hub_id_hubs_id_fk"
+ 117 | event_outbox.hub_id empty-string hub                                        | REJECTED | 23503 insert or update on table "event_outbox" violates foreign key constraint "event_outbox_hub_id_hubs_id_fk"
+ 118 | events.created_by orphan                                                    | ACCEPTED | {"hub_id": "hub-A", "created_by": "no-such-id"}
+ 119 | events.entity_type_id orphan                                                | ACCEPTED | {"hub_id": "hub-A", "entity_type_id": "no-such-id"}
+ 120 | events.entity_type_id cross-hub                                             | ACCEPTED | {"hub_id": "hub-A", "entity_type_id": "etd-B"}
+ 121 | events.hub_id orphan                                                        | ACCEPTED | {"hub_id": "no-such-id"}
+ 122 | events.hub_id empty-string hub                                              | ACCEPTED | {"hub_id": ""}
+ 123 | events.parent_event_id orphan                                               | ACCEPTED | {"hub_id": "hub-A", "parent_event_id": "no-such-id"}
+ 124 | events.parent_event_id cross-hub                                            | ACCEPTED | {"hub_id": "hub-A", "parent_event_id": "ev-B"}
+ 125 | evidence.case_id orphan                                                     | ACCEPTED | {"case_id": "no-such-id", "file_id": "file-A"}
+ 126 | evidence.case_id cross-hub                                                  | ACCEPTED | {"case_id": "rec-B", "file_id": "file-A"}
+ 127 | evidence.file_id orphan                                                     | REJECTED | 23503 insert or update on table "evidence" violates foreign key constraint "evidence_file_id_files_id_fk"
+ 128 | evidence.file_id cross-hub                                                  | ACCEPTED | {"case_id": "rec-A", "file_id": "file-B"}
+ 129 | evidence.uploaded_by orphan                                                 | ACCEPTED | {"uploaded_by": "no-such-id"}
+ 130 | files.hub_id orphan                                                         | REJECTED | 23503 insert or update on table "files" violates foreign key constraint "files_hub_id_hubs_id_fk"
+ 131 | files.hub_id empty-string hub                                               | REJECTED | 23503 insert or update on table "files" violates foreign key constraint "files_hub_id_hubs_id_fk"
+ 132 | files.message_id orphan                                                     | ACCEPTED | {"hub_id": "hub-A", "message_id": "no-such-id", "owner_kind": "conversation", "conversation_id": "cv-A"}
+ 133 | files.uploaded_by orphan                                                    | ACCEPTED | {"hub_id": "hub-A", "owner_kind": "entity_field", "uploaded_by": "no-such-id"}
+ 134 | firehose_connections.agent_pubkey orphan                                    | ACCEPTED | {"hub_id": "hub-A", "agent_pubkey": "no-such-id"}
+ 135 | firehose_connections.hub_id orphan                                          | REJECTED | 23503 insert or update on table "firehose_connections" violates foreign key constraint "firehose_connections_hub_id_hubs_id_fk"
+ 136 | firehose_connections.hub_id empty-string hub                                | REJECTED | 23503 insert or update on table "firehose_connections" violates foreign key constraint "firehose_connections_hub_id_hubs_id_fk"
+ 137 | firehose_connections.report_type_id orphan                                  | ACCEPTED | {"hub_id": "hub-A", "report_type_id": "no-such-id"}
+ 138 | firehose_connections.report_type_id cross-hub                               | ACCEPTED | {"hub_id": "hub-A", "report_type_id": "rtd-B"}
+ 139 | firehose_message_buffer.connection_id orphan                                | REJECTED | 23503 insert or update on table "firehose_message_buffer" violates foreign key constraint "firehose_message_buffer_connection_id_fkey"
+ 140 | firehose_message_buffer.extracted_report_id orphan                          | ACCEPTED | {"connection_id": "fc-A", "extracted_report_id": "no-such-id"}
+ 141 | firehose_message_buffer.extracted_report_id cross-hub                       | ACCEPTED | {"connection_id": "fc-A", "extracted_report_id": "cv-B"}
+ 142 | firehose_message_buffer.window_key_id orphan                                | ACCEPTED | {"connection_id": "fc-A", "window_key_id": "no-such-id"}
+ 143 | firehose_notification_optouts.connection_id orphan                          | REJECTED | 23503 insert or update on table "firehose_notification_optouts" violates foreign key constraint "firehose_notification_optouts_connection_id_fkey"
+ 144 | firehose_notification_optouts.user_id orphan                                | ACCEPTED | {"user_id": "no-such-id"}
+ 145 | firehose_window_keys.connection_id orphan                                   | REJECTED | 23503 insert or update on table "firehose_window_keys" violates foreign key constraint "firehose_window_keys_connection_id_fkey"
+ 146 | group_members.contact_id orphan                                             | ACCEPTED | {"group_id": "ag-A", "contact_id": "no-such-id"}
+ 147 | group_members.contact_id cross-hub                                          | ACCEPTED | {"group_id": "ag-A", "contact_id": "ct-B"}
+ 148 | group_members.group_id orphan                                               | ACCEPTED | {"group_id": "no-such-id", "contact_id": "ct-A"}
+ 149 | group_members.group_id cross-hub                                            | ACCEPTED | {"group_id": "ag-B", "contact_id": "ct-A"}
+ 150 | hub_chain_links.hub_id orphan                                               | REJECTED | 23514 new row for relation "hub_chain_links" violates check constraint "hub_chain_links_prev_hash_at_genesis"
+ 151 | hub_chain_links.hub_id empty-string hub                                     | REJECTED | 23514 new row for relation "hub_chain_links" violates check constraint "hub_chain_links_prev_hash_at_genesis"
+ 152 | hub_incidents.hub_id orphan                                                 | REJECTED | 23503 insert or update on table "hub_incidents" violates foreign key constraint "hub_incidents_hub_id_hubs_id_fk"
+ 153 | hub_incidents.hub_id empty-string hub                                       | REJECTED | 23503 insert or update on table "hub_incidents" violates foreign key constraint "hub_incidents_hub_id_hubs_id_fk"
+ 154 | hub_keys.hub_id orphan                                                      | REJECTED | 23503 insert or update on table "hub_keys" violates foreign key constraint "hub_keys_hub_id_hubs_id_fk"
+ 155 | hub_keys.hub_id empty-string hub                                            | REJECTED | 23503 insert or update on table "hub_keys" violates foreign key constraint "hub_keys_hub_id_hubs_id_fk"
+ 156 | hub_keys.recipient_pubkey orphan                                            | ACCEPTED | {"hub_id": "hub-A", "recipient_pubkey": "no-such-id"}
+ 157 | hub_numbers.hub_id orphan                                                   | REJECTED | 23514 new row for relation "hub_numbers" violates check constraint "hub_numbers_e164_check"
+ 158 | hub_numbers.hub_id empty-string hub                                         | REJECTED | 23514 new row for relation "hub_numbers" violates check constraint "hub_numbers_e164_check"
+ 159 | hub_onboarding_state.hub_id orphan                                          | REJECTED | 23503 insert or update on table "hub_onboarding_state" violates foreign key constraint "hub_onboarding_state_hub_id_hubs_id_fk"
+ 160 | hub_onboarding_state.hub_id empty-string hub                                | REJECTED | 23503 insert or update on table "hub_onboarding_state" violates foreign key constraint "hub_onboarding_state_hub_id_hubs_id_fk"
+ 161 | hub_onboarding_state.template_id orphan                                     | ACCEPTED | {"hub_id": "hub-A", "template_id": "no-such-id"}
+ 162 | hub_pending_invites.hub_id orphan                                           | REJECTED | 23503 insert or update on table "hub_pending_invites" violates foreign key constraint "hub_pending_invites_hub_id_pubkey_hub_pending_members_hub_id_pu
+ 163 | hub_pending_invites.hub_id empty-string hub                                 | REJECTED | 23503 insert or update on table "hub_pending_invites" violates foreign key constraint "hub_pending_invites_hub_id_pubkey_hub_pending_members_hub_id_pu
+ 164 | hub_pending_invites.pubkey orphan                                           | REJECTED | 23503 insert or update on table "hub_pending_invites" violates foreign key constraint "hub_pending_invites_hub_id_pubkey_hub_pending_members_hub_id_pu
+ 165 | hub_pending_members.hub_id orphan                                           | REJECTED | 23503 insert or update on table "hub_pending_members" violates foreign key constraint "hub_pending_members_hub_id_hubs_id_fk"
+ 166 | hub_pending_members.hub_id empty-string hub                                 | REJECTED | 23503 insert or update on table "hub_pending_members" violates foreign key constraint "hub_pending_members_hub_id_hubs_id_fk"
+ 167 | hub_pending_members.invited_by orphan                                       | ACCEPTED | {"hub_id": "hub-A", "invited_by": "no-such-id"}
+ 168 | hub_pending_members.pubkey orphan                                           | REJECTED | 23503 insert or update on table "hub_pending_members" violates foreign key constraint "hub_pending_members_pubkey_users_pubkey_fk"
+ 169 | hub_recovery_group_shares.holder_pubkey orphan                              | ACCEPTED | {"hub_id": "hub-A", "holder_pubkey": "no-such-id"}
+ 170 | hub_recovery_group_shares.hub_id orphan                                     | REJECTED | 23503 insert or update on table "hub_recovery_group_shares" violates foreign key constraint "hub_recovery_group_shares_hub_id_hub_recovery_groups_hub_
+ 171 | hub_recovery_groups.hub_id orphan                                           | REJECTED | 23503 insert or update on table "hub_recovery_groups" violates foreign key constraint "hub_recovery_groups_hub_id_hubs_id_fk"
+ 172 | hub_recovery_groups.hub_id empty-string hub                                 | REJECTED | 23503 insert or update on table "hub_recovery_groups" violates foreign key constraint "hub_recovery_groups_hub_id_hubs_id_fk"
+ 173 | hub_settings.hub_id orphan                                                  | REJECTED | 23503 insert or update on table "hub_settings" violates foreign key constraint "hub_settings_hub_id_hubs_id_fk"
+ 174 | hub_settings.hub_id empty-string hub                                        | REJECTED | 23503 insert or update on table "hub_settings" violates foreign key constraint "hub_settings_hub_id_hubs_id_fk"
+ 175 | hub_storage_credentials.hub_id orphan                                       | REJECTED | 23503 insert or update on table "hub_storage_credentials" violates foreign key constraint "hub_storage_credentials_hub_id_hubs_id_fk"
+ 176 | hub_storage_credentials.hub_id empty-string hub                             | REJECTED | 23503 insert or update on table "hub_storage_credentials" violates foreign key constraint "hub_storage_credentials_hub_id_hubs_id_fk"
+ 177 | hub_storage_settings.hub_id orphan                                          | REJECTED | 23503 insert or update on table "hub_storage_settings" violates foreign key constraint "hub_storage_settings_hub_id_hubs_id_fk"
+ 178 | hub_storage_settings.hub_id empty-string hub                                | REJECTED | 23503 insert or update on table "hub_storage_settings" violates foreign key constraint "hub_storage_settings_hub_id_hubs_id_fk"
+ 179 | hubs.created_by orphan                                                      | ACCEPTED | {"created_by": "no-such-id"}
+ 180 | invite_codes.created_by orphan                                              | ACCEPTED | {"hub_id": "hub-A", "created_by": "no-such-id"}
+ 181 | invite_codes.hub_id orphan                                                  | ACCEPTED | {"hub_id": "no-such-id"}
+ 182 | invite_codes.hub_id empty-string hub                                        | ACCEPTED | {"hub_id": ""}
+ 183 | invite_codes.used_by orphan                                                 | ACCEPTED | {"hub_id": "hub-A", "used_by": "no-such-id"}
+ 184 | ivr_audio.hub_id orphan                                                     | ACCEPTED | {"hub_id": "no-such-id"}
+ 185 | ivr_audio.hub_id empty-string hub                                           | ACCEPTED | {"hub_id": ""}
+ 186 | messages.attachment_ids orphan                                              | ACCEPTED | {"attachment_ids": "{no-such-id}", "conversation_id": "cv-A"}
+ 187 | messages.attachment_ids cross-hub                                           | ACCEPTED | {"attachment_ids": "{file-B}", "conversation_id": "cv-A"}
+ 188 | messages.author_pubkey orphan                                               | ACCEPTED | {"author_pubkey": "no-such-id"}
+ 189 | messages.conversation_id orphan                                             | REJECTED | 23503 insert or update on table "messages" violates foreign key constraint "messages_conversation_id_conversations_id_fk"
+ 190 | messaging_suppression_identifiers.suppression_id orphan                     | REJECTED | 23503 insert or update on table "messaging_suppression_identifiers" violates foreign key constraint "messaging_suppression_identifiers_suppression_id_
+ 191 | messaging_suppressions.source_hub_id orphan                                 | ACCEPTED | {"source_hub_id": "no-such-id"}
+ 192 | mls_pending_messages.hub_id orphan                                          | REJECTED | 23503 insert or update on table "mls_pending_messages" violates foreign key constraint "mls_pending_messages_hub_id_hubs_id_fk"
+ 193 | mls_pending_messages.hub_id empty-string hub                                | REJECTED | 23503 insert or update on table "mls_pending_messages" violates foreign key constraint "mls_pending_messages_hub_id_hubs_id_fk"
+ 194 | mls_pending_messages.recipient_device_id orphan                             | ACCEPTED | {"hub_id": "hub-A", "recipient_device_id": "no-such-id"}
+ 195 | note_replies.author_pubkey orphan                                           | ACCEPTED | {"author_pubkey": "no-such-id"}
+ 196 | note_replies.note_id orphan                                                 | REJECTED | 23503 insert or update on table "note_replies" violates foreign key constraint "note_replies_note_id_notes_id_fk"
+ 197 | notes.author_pubkey orphan                                                  | ACCEPTED | {"hub_id": "hub-A", "author_pubkey": "no-such-id"}
+ 198 | notes.call_id orphan                                                        | ACCEPTED | {"hub_id": "hub-A", "call_id": "no-such-id"}
+ 199 | notes.call_id cross-hub                                                     | ACCEPTED | {"hub_id": "hub-A", "call_id": "call-B"}
+ 200 | notes.conversation_id orphan                                                | ACCEPTED | {"hub_id": "hub-A", "conversation_id": "no-such-id"}
+ 201 | notes.conversation_id cross-hub                                             | ACCEPTED | {"hub_id": "hub-A", "conversation_id": "cv-B"}
+ 202 | notes.hub_id orphan                                                         | REJECTED | 23503 insert or update on table "notes" violates foreign key constraint "notes_hub_id_hubs_id_fk"
+ 203 | notes.hub_id empty-string hub                                               | REJECTED | 23503 insert or update on table "notes" violates foreign key constraint "notes_hub_id_hubs_id_fk"
+ 204 | oauth_states.hub_id orphan                                                  | REJECTED | 23503 insert or update on table "oauth_states" violates foreign key constraint "oauth_states_hub_id_hubs_id_fk"
+ 205 | oauth_states.hub_id empty-string hub                                        | REJECTED | 23503 insert or update on table "oauth_states" violates foreign key constraint "oauth_states_hub_id_hubs_id_fk"
+ 206 | platform_role_envelopes.admin_pubkey orphan                                 | ACCEPTED | {"admin_pubkey": "no-such-id"}
+ 207 | provider_configs.hub_id orphan                                              | REJECTED | 23503 insert or update on table "provider_configs" violates foreign key constraint "provider_configs_hub_id_hubs_id_fk"
+ 208 | provider_configs.hub_id empty-string hub                                    | REJECTED | 23503 insert or update on table "provider_configs" violates foreign key constraint "provider_configs_hub_id_hubs_id_fk"
+ 209 | provider_recordings.call_id orphan                                          | ACCEPTED | {"hub_id": "hub-A", "call_id": "no-such-id"}
+ 210 | provider_recordings.call_id cross-hub                                       | ACCEPTED | {"hub_id": "hub-A", "call_id": "call-B"}
+ 211 | provider_recordings.hub_id orphan                                           | ACCEPTED | {"hub_id": "no-such-id"}
+ 212 | provider_recordings.hub_id empty-string hub                                 | ACCEPTED | {"hub_id": ""}
+ 213 | provider_templates.created_by orphan                                        | ACCEPTED | {"created_by": "no-such-id"}
+ 214 | provision_rooms.primary_pubkey orphan                                       | ACCEPTED | {"primary_pubkey": "no-such-id"}
+ 215 | puk_envelopes.device_id orphan                                              | ACCEPTED | {"device_id": "no-such-id"}
+ 216 | puk_envelopes.user_pubkey orphan                                            | REJECTED | 23503 insert or update on table "puk_envelopes" violates foreign key constraint "puk_envelopes_user_pubkey_users_pubkey_fk"
+ 217 | push_reminders_sent.hub_id orphan                                           | REJECTED | 23503 insert or update on table "push_reminders_sent" violates foreign key constraint "push_reminders_sent_shift_hub_fk"
+ 218 | push_reminders_sent.hub_id empty-string hub                                 | REJECTED | 23503 insert or update on table "push_reminders_sent" violates foreign key constraint "push_reminders_sent_shift_hub_fk"
+ 219 | push_reminders_sent.pubkey orphan                                           | ACCEPTED | {"hub_id": "hub-A", "pubkey": "no-such-id"}
+ 220 | push_reminders_sent.shift_id orphan                                         | REJECTED | 23503 insert or update on table "push_reminders_sent" violates foreign key constraint "push_reminders_sent_shift_id_shifts_id_fk"
+ 221 | push_reminders_sent.shift_id cross-hub                                      | REJECTED | 23503 insert or update on table "push_reminders_sent" violates foreign key constraint "push_reminders_sent_shift_hub_fk"
+ 222 | re_encryption_jobs.hub_id orphan                                            | REJECTED | 23503 insert or update on table "envelope_revocation_jobs" violates foreign key constraint "envelope_revocation_jobs_hub_id_hubs_id_fk"
+ 223 | re_encryption_jobs.hub_id empty-string hub                                  | REJECTED | 23503 insert or update on table "envelope_revocation_jobs" violates foreign key constraint "envelope_revocation_jobs_hub_id_hubs_id_fk"
+ 224 | re_encryption_jobs.user_id orphan                                           | ACCEPTED | {"hub_id": "hub-A", "user_id": "no-such-id"}
+ 225 | recovery_liveness_challenges.holder_pubkey orphan                           | REJECTED | 23503 insert or update on table "recovery_liveness_challenges" violates foreign key constraint "recovery_liveness_challenges_share_fk"
+ 226 | recovery_liveness_challenges.hub_id orphan                                  | REJECTED | 23503 insert or update on table "recovery_liveness_challenges" violates foreign key constraint "recovery_liveness_challenges_share_fk"
+ 227 | recovery_liveness_challenges.hub_id empty-string hub                        | REJECTED | 23503 insert or update on table "recovery_liveness_challenges" violates foreign key constraint "recovery_liveness_challenges_share_fk"
+ 228 | recovery_session_contributions.contributor_pubkey orphan                    | ACCEPTED | {"contributor_pubkey": "no-such-id"}
+ 229 | recovery_session_contributions.session_id orphan                            | REJECTED | 23503 insert or update on table "recovery_session_contributions" violates foreign key constraint "recovery_session_contributions_session_id_recovery_s
+ 230 | recovery_sessions.cancelled_by orphan                                       | ACCEPTED | {"hub_id": "hub-A", "cancelled_by": "no-such-id"}
+ 231 | recovery_sessions.hub_id orphan                                             | REJECTED | 23503 insert or update on table "recovery_sessions" violates foreign key constraint "recovery_sessions_hub_id_hubs_id_fk"
+ 232 | recovery_sessions.hub_id empty-string hub                                   | REJECTED | 23503 insert or update on table "recovery_sessions" violates foreign key constraint "recovery_sessions_hub_id_hubs_id_fk"
+ 233 | recovery_sessions.user_pubkey orphan                                        | ACCEPTED | {"hub_id": "hub-A", "user_pubkey": "no-such-id"}
+ 234 | relationship_type_definitions.hub_id orphan                                 | ACCEPTED | {"hub_id": "no-such-id"}
+ 235 | relationship_type_definitions.hub_id empty-string hub                       | ACCEPTED | {"hub_id": ""}
+ 236 | relationship_type_definitions.source_entity_type_id orphan                  | ACCEPTED | {"hub_id": "hub-A", "source_entity_type_id": "no-such-id"}
+ 237 | relationship_type_definitions.source_entity_type_id cross-hub               | ACCEPTED | {"hub_id": "hub-A", "source_entity_type_id": "etd-B"}
+ 238 | relationship_type_definitions.target_entity_type_id orphan                  | ACCEPTED | {"hub_id": "hub-A", "target_entity_type_id": "no-such-id"}
+ 239 | relationship_type_definitions.target_entity_type_id cross-hub               | ACCEPTED | {"hub_id": "hub-A", "target_entity_type_id": "etd-B"}
+ 240 | relationship_type_definitions.template_id orphan                            | ACCEPTED | {"hub_id": "hub-A", "template_id": "no-such-id"}
+ 241 | report_cases.case_id orphan                                                 | ACCEPTED | {"case_id": "no-such-id", "report_id": "cv-A"}
+ 242 | report_cases.case_id cross-hub                                              | ACCEPTED | {"case_id": "rec-B", "report_id": "cv-A"}
+ 243 | report_cases.linked_by orphan                                               | ACCEPTED | {"linked_by": "no-such-id"}
+ 244 | report_cases.report_id orphan                                               | ACCEPTED | {"case_id": "rec-A", "report_id": "no-such-id"}
+ 245 | report_cases.report_id cross-hub                                            | ACCEPTED | {"case_id": "rec-A", "report_id": "cv-B"}
+ 246 | report_events.event_id orphan                                               | ACCEPTED | {"event_id": "no-such-id", "report_id": "cv-A"}
+ 247 | report_events.event_id cross-hub                                            | ACCEPTED | {"event_id": "ev-B", "report_id": "cv-A"}
+ 248 | report_events.linked_by orphan                                              | ACCEPTED | {"linked_by": "no-such-id"}
+ 249 | report_events.report_id orphan                                              | ACCEPTED | {"event_id": "ev-A", "report_id": "no-such-id"}
+ 250 | report_events.report_id cross-hub                                           | ACCEPTED | {"event_id": "ev-A", "report_id": "cv-B"}
+ 251 | report_type_definitions.hub_id orphan                                       | ACCEPTED | {"hub_id": "no-such-id"}
+ 252 | report_type_definitions.hub_id empty-string hub                             | ACCEPTED | {"hub_id": ""}
+ 253 | report_type_definitions.template_id orphan                                  | ACCEPTED | {"hub_id": "hub-A", "template_id": "no-such-id"}
+ 254 | retention_platform_floors.updated_by orphan                                 | ACCEPTED | {"updated_by": "no-such-id"}
+ 255 | retention_settings.hub_id orphan                                            | REJECTED | 23503 insert or update on table "retention_settings" violates foreign key constraint "retention_settings_hub_id_hubs_id_fk"
+ 256 | retention_settings.hub_id empty-string hub                                  | REJECTED | 23503 insert or update on table "retention_settings" violates foreign key constraint "retention_settings_hub_id_hubs_id_fk"
+ 257 | retention_settings.updated_by orphan                                        | ACCEPTED | {"hub_id": "hub-A", "updated_by": "no-such-id"}
+ 258 | ring_group_members.added_by orphan                                          | ACCEPTED | {"added_by": "no-such-id"}
+ 259 | ring_group_members.ring_group_id orphan                                     | REJECTED | 23503 insert or update on table "ring_group_members" violates foreign key constraint "ring_group_members_ring_group_id_ring_groups_id_fk"
+ 260 | ring_group_members.user_pubkey orphan                                       | ACCEPTED | {"user_pubkey": "no-such-id"}
+ 261 | ring_groups.hub_id orphan                                                   | REJECTED | 23503 insert or update on table "ring_groups" violates foreign key constraint "ring_groups_hub_id_hubs_id_fk"
+ 262 | ring_groups.hub_id empty-string hub                                         | REJECTED | 23503 insert or update on table "ring_groups" violates foreign key constraint "ring_groups_hub_id_hubs_id_fk"
+ 263 | roles.hub_id orphan                                                         | REJECTED | 23514 new row for relation "roles" violates check constraint "roles_custom_role_has_no_plaintext"
+ 264 | roles.hub_id empty-string hub                                               | REJECTED | 23514 new row for relation "roles" violates check constraint "roles_custom_role_has_no_plaintext"
+ 265 | security_events.device_id orphan                                            | ACCEPTED | {"device_id": "no-such-id"}
+ 266 | security_events.user_pubkey orphan                                          | REJECTED | 23503 insert or update on table "security_events" violates foreign key constraint "security_events_user_pubkey_users_pubkey_fk"
+ 267 | sessions.pubkey orphan                                                      | REJECTED | 23503 insert or update on table "sessions" violates foreign key constraint "sessions_pubkey_users_pubkey_fk"
+ 268 | shift_join_requests.hub_id orphan                                           | REJECTED | 23503 insert or update on table "shift_join_requests" violates foreign key constraint "shift_join_requests_shift_hub_fk"
+ 269 | shift_join_requests.hub_id empty-string hub                                 | REJECTED | 23503 insert or update on table "shift_join_requests" violates foreign key constraint "shift_join_requests_shift_hub_fk"
+ 270 | shift_join_requests.reviewed_by orphan                                      | REJECTED | 23503 insert or update on table "shift_join_requests" violates foreign key constraint "shift_join_requests_shift_hub_fk"
+ 271 | shift_join_requests.shift_id orphan                                         | REJECTED | 23503 insert or update on table "shift_join_requests" violates foreign key constraint "shift_join_requests_shift_hub_fk"
+ 272 | shift_join_requests.shift_id cross-hub                                      | REJECTED | 23503 insert or update on table "shift_join_requests" violates foreign key constraint "shift_join_requests_shift_hub_fk"
+ 273 | shift_join_requests.user_pubkey orphan                                      | REJECTED | 23503 insert or update on table "shift_join_requests" violates foreign key constraint "shift_join_requests_shift_hub_fk"
+ 274 | shift_overrides.created_by orphan                                           | ACCEPTED | {"hub_id": "hub-A", "created_by": "no-such-id"}
+ 275 | shift_overrides.hub_id orphan                                               | REJECTED | 23503 insert or update on table "shift_overrides" violates foreign key constraint "shift_overrides_hub_id_hubs_id_fk"
+ 276 | shift_overrides.hub_id empty-string hub                                     | REJECTED | 23503 insert or update on table "shift_overrides" violates foreign key constraint "shift_overrides_hub_id_hubs_id_fk"
+ 277 | shift_overrides.shift_id orphan                                             | REJECTED | 23503 insert or update on table "shift_overrides" violates foreign key constraint "shift_overrides_shift_hub_fk"
+ 278 | shift_overrides.shift_id cross-hub                                          | REJECTED | 23503 insert or update on table "shift_overrides" violates foreign key constraint "shift_overrides_shift_hub_fk"
+ 279 | shifts.created_by orphan                                                    | ACCEPTED | {"hub_id": "hub-A", "created_by": "no-such-id"}
+ 280 | shifts.hub_id orphan                                                        | ACCEPTED | {"hub_id": "no-such-id"}
+ 281 | shifts.hub_id empty-string hub                                              | ACCEPTED | {"hub_id": ""}
+ 282 | shifts.ring_group_id orphan                                                 | REJECTED | 23503 insert or update on table "shifts" violates foreign key constraint "shifts_ring_group_id_ring_groups_id_fk"
+ 283 | shifts.ring_group_id cross-hub                                              | REJECTED | 23503 insert or update on table "shifts" violates foreign key constraint "shifts_ring_group_hub_fk"
+ 284 | sigchain_links.signer_device_id orphan                                      | ACCEPTED | {"signer_device_id": "no-such-id"}
+ 285 | sigchain_links.signer_pubkey orphan                                         | ACCEPTED | {"signer_pubkey": "no-such-id"}
+ 286 | sigchain_links.user_pubkey orphan                                           | REJECTED | 23503 insert or update on table "sigchain_links" violates foreign key constraint "sigchain_links_user_pubkey_users_pubkey_fk"
+ 287 | signal_identities.hub_id orphan                                             | REJECTED | 23503 insert or update on table "signal_identities" violates foreign key constraint "signal_identities_hub_id_hubs_id_fk"
+ 288 | signal_identities.hub_id empty-string hub                                   | REJECTED | 23503 insert or update on table "signal_identities" violates foreign key constraint "signal_identities_hub_id_hubs_id_fk"
+ 289 | signal_identities.verified_by orphan                                        | ACCEPTED | {"hub_id": "hub-A", "verified_by": "no-such-id"}
+ 290 | signal_message_queue.conversation_id orphan                                 | ACCEPTED | {"hub_id": "hub-A", "conversation_id": "no-such-id"}
+ 291 | signal_message_queue.conversation_id cross-hub                              | ACCEPTED | {"hub_id": "hub-A", "conversation_id": "cv-B"}
+ 292 | signal_message_queue.hub_id orphan                                          | REJECTED | 23503 insert or update on table "signal_message_queue" violates foreign key constraint "signal_message_queue_hub_id_hubs_id_fk"
+ 293 | signal_message_queue.hub_id empty-string hub                                | REJECTED | 23503 insert or update on table "signal_message_queue" violates foreign key constraint "signal_message_queue_hub_id_hubs_id_fk"
+ 294 | signal_registrations.hub_id orphan                                          | REJECTED | 23503 insert or update on table "signal_registrations" violates foreign key constraint "signal_registrations_hub_id_hubs_id_fk"
+ 295 | signal_registrations.hub_id empty-string hub                                | REJECTED | 23503 insert or update on table "signal_registrations" violates foreign key constraint "signal_registrations_hub_id_hubs_id_fk"
+ 296 | subscribers.hub_id orphan                                                   | ACCEPTED | {"hub_id": "no-such-id"}
+ 297 | subscribers.hub_id empty-string hub                                         | ACCEPTED | {"hub_id": ""}
+ 298 | tags.created_by orphan                                                      | ACCEPTED | {"hub_id": "hub-A", "created_by": "no-such-id"}
+ 299 | tags.hub_id orphan                                                          | REJECTED | 23503 insert or update on table "tags" violates foreign key constraint "tags_hub_id_hubs_id_fk"
+ 300 | tags.hub_id empty-string hub                                                | REJECTED | 23503 insert or update on table "tags" violates foreign key constraint "tags_hub_id_hubs_id_fk"
+ 301 | team_members.added_by orphan                                                | ACCEPTED | {"added_by": "no-such-id"}
+ 302 | team_members.team_id orphan                                                 | REJECTED | 23503 insert or update on table "team_members" violates foreign key constraint "team_members_team_id_teams_id_fk"
+ 303 | team_members.user_pubkey orphan                                             | REJECTED | 23503 insert or update on table "team_members" violates foreign key constraint "team_members_user_pubkey_users_pubkey_fk"
+ 304 | teams.created_by orphan                                                     | ACCEPTED | {"hub_id": "hub-A", "created_by": "no-such-id"}
+ 305 | teams.hub_id orphan                                                         | REJECTED | 23503 insert or update on table "teams" violates foreign key constraint "teams_hub_id_hubs_id_fk"
+ 306 | teams.hub_id empty-string hub                                               | REJECTED | 23503 insert or update on table "teams" violates foreign key constraint "teams_hub_id_hubs_id_fk"
+ 307 | user_availability_blocks.hub_id orphan                                      | REJECTED | 23503 insert or update on table "user_availability_blocks" violates foreign key constraint "user_availability_blocks_hub_id_hubs_id_fk"
+ 308 | user_availability_blocks.hub_id empty-string hub                            | REJECTED | 23503 insert or update on table "user_availability_blocks" violates foreign key constraint "user_availability_blocks_hub_id_hubs_id_fk"
+ 309 | user_availability_blocks.user_pubkey orphan                                 | ACCEPTED | {"hub_id": "hub-A", "user_pubkey": "no-such-id"}
+ 310 | user_recovery_envelopes.hub_id orphan                                       | REJECTED | 23503 insert or update on table "user_recovery_envelopes" violates foreign key constraint "user_recovery_envelopes_hub_id_hubs_id_fk"
+ 311 | user_recovery_envelopes.hub_id empty-string hub                             | REJECTED | 23503 insert or update on table "user_recovery_envelopes" violates foreign key constraint "user_recovery_envelopes_hub_id_hubs_id_fk"
+ 312 | user_recovery_envelopes.user_pubkey orphan                                  | ACCEPTED | {"hub_id": "hub-A", "user_pubkey": "no-such-id"}
+ 313 | user_role_envelopes.user_pubkey orphan                                      | REJECTED | 23503 insert or update on table "user_role_envelopes" violates foreign key constraint "user_role_envelopes_user_pubkey_users_pubkey_fk"
+ 314 | user_security_prefs.user_pubkey orphan                                      | REJECTED | 23503 insert or update on table "user_security_prefs" violates foreign key constraint "user_security_prefs_user_pubkey_users_pubkey_fk"
+ 315 | user_signal_contacts.user_pubkey orphan                                     | REJECTED | 23503 insert or update on table "user_signal_contacts" violates foreign key constraint "user_signal_contacts_user_pubkey_users_pubkey_fk"
+ 316 | users.supervisor_pubkey orphan                                              | ACCEPTED | {"supervisor_pubkey": "no-such-id"}
+ 317 | users.team_id orphan                                                        | ACCEPTED | {"team_id": "no-such-id"}
+ 318 | webauthn_challenges.pubkey orphan                                           | ACCEPTED | {"pubkey": "no-such-id"}
+ 319 | webauthn_credentials.pubkey orphan                                          | REJECTED | 23503 insert or update on table "webauthn_credentials" violates foreign key constraint "webauthn_credentials_pubkey_users_pubkey_fk"
+ 320 | case_interactions.source_id note: orphan                                    | ACCEPTED | {"case_id": "rec-A", "source_id": "no-such-id", "interaction_type": "note"}
+ 321 | case_interactions.source_id note: hub-B note on hub-A record                | ACCEPTED | {"case_id": "rec-A", "source_id": "note-B", "interaction_type": "note"}
+ 322 | case_interactions.source_id call: hub-B call on hub-A record                | ACCEPTED | {"case_id": "rec-A", "source_id": "call-B", "interaction_type": "call"}
+ 323 | case_interactions.source_id report_conversion: hub-B report on hub-A record | ACCEPTED | {"case_id": "rec-A", "source_id": "cv-B", "interaction_type": "report_conversion"}
+ 324 | case_interactions.source_id note type naming a call id (type confusion)     | ACCEPTED | {"case_id": "rec-A", "source_id": "call-A", "interaction_type": "note"}
+ 325 | case_interactions.interaction_type outside the protocol enum                | ACCEPTED | {"case_id": "rec-A", "interaction_type": "no-such-type"}
+ 326 | files conversation-owned, hub-B conversation, hub-A                         | REJECTED | 23503 insert or update on table "files" violates foreign key constraint "files_conversation_hub_fk"
+ 327 | files case-owned, hub-B record, hub-A                                       | REJECTED | 23503 insert or update on table "files" violates foreign key constraint "files_case_record_hub_fk"
+ 328 | files case-owned, orphan record, hub NULL                                   | REJECTED | 23502 null value in column "hub_id" of relation "files" violates not-null constraint
+ 329 | files case-owned, hub-B record, hub NULL                                    | REJECTED | 23502 null value in column "hub_id" of relation "files" violates not-null constraint
+ 330 | files no owner, no parent, no hub                                           | REJECTED | 23502 null value in column "hub_id" of relation "files" violates not-null constraint
+ 331 | files owner_kind NULL, orphan case_record_id, hub NULL                      | REJECTED | 23502 null value in column "hub_id" of relation "files" violates not-null constraint
+ 332 | files entity_field owned, hub-A (names no parent at all)                    | ACCEPTED | {"hub_id": "hub-A", "owner_kind": "entity_field"}
+(332 rows)
+
+==== summary
+ verdict  | count 
+----------+-------
+ ACCEPTED |   191
+ REJECTED |   141
+(2 rows)
+
+ROLLBACK

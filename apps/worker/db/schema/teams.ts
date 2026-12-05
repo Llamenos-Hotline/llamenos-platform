@@ -83,7 +83,7 @@ export const contactTeamAssignments = pgTable(
       .$defaultFn(() => crypto.randomUUID()),
     contactId: text('contact_id').notNull(),
     teamId: text('team_id').notNull(),
-    hubId: text('hub_id').notNull(),
+    hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
     assignedBy: text('assigned_by').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()

@@ -29,7 +29,7 @@ import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
 export const hubRecoveryGroups = pgTable(
   'hub_recovery_groups',
   {
-    hubId: text('hub_id').primaryKey(),
+    hubId: text('hub_id').primaryKey().references(() => hubs.id, { onDelete: 'cascade' }),
     groupPublicKey: text('group_public_key').notNull(),
     threshold: integer('threshold').notNull(),
     totalShares: integer('total_shares').notNull(),
@@ -182,7 +182,7 @@ export const recoverySessions = pgTable(
     sessionId: text('session_id')
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID()),
-    hubId: text('hub_id').notNull(),
+    hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
     userPubkey: text('user_pubkey').notNull(),
     newDevicePubkey: text('new_device_pubkey').notNull(),
     signalVerified: boolean('signal_verified').notNull().default(false),

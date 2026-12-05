@@ -22,6 +22,7 @@ import { drizzle } from 'drizzle-orm/postgres-js'
 import type { Database } from '../../db'
 import * as schema from '../../db/schema'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { insertTestHub } from '../helpers/schema-ddl'
 
 const REPO_ROOT = path.resolve(__dirname, '../../../..')
 const DATABASE_URL = requireDatabaseUrl()
@@ -155,6 +156,7 @@ describe('erasure_requests carries hub scope', () => {
 
 describe('erasure_config carries the hub shred window', () => {
   it('defaults the hub shred window to 48 hours and leaves the user window at 72', async () => {
+    await insertTestHub(db, 'hub-c') // erasure_config.hub_id references hubs (#2510 Wave 3a)
     const [cfg] = await db.insert(schema.erasureConfig)
       .values({ hubId: 'hub-c', updatedBy: 'admin-pk' }).returning()
     expect(cfg.hubShredDelayHours).toBe(48)
@@ -173,6 +175,7 @@ describe('hubs carry a key generation', () => {
 
 describe('envelope_revocation_jobs carries scope', () => {
   it('accepts a hub-scoped job with no user', async () => {
+    await insertTestHub(db, 'hub-d') // envelope_revocation_jobs.hub_id references hubs (#2510 Wave 3a)
     const [job] = await db.insert(schema.envelopeRevocationJobs).values({
       scope: 'hub', hubId: 'hub-d', userId: null,
     }).returning()

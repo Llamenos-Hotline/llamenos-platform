@@ -10,6 +10,7 @@ import {
   text,
   timestamp,
 } from 'drizzle-orm/pg-core'
+import { hubs } from './settings'
 
 // ---------------------------------------------------------------------------
 // retention_settings (composite PK: hub_id + category)
@@ -18,7 +19,7 @@ import {
 export const retentionSettings = pgTable(
   'retention_settings',
   {
-    hubId: text('hub_id').notNull(),
+    hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
     category: text('category').notNull(),
     retentionDays: integer('retention_days').notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true })

@@ -2,11 +2,12 @@ import { pgTable, text, timestamp, index, unique, foreignKey } from 'drizzle-orm
 import type { RecipientEnvelope } from '@protocol/schemas/common'
 import { jsonb } from '../bun-jsonb'
 import { shifts } from './shifts'
+import { hubs } from './settings'
 import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
 
 export const shiftOverrides = pgTable('shift_overrides', {
   id: text('id').primaryKey(),
-  hubId: text('hub_id').notNull(),
+  hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
   shiftId: text('shift_id'),
   date: text('date').notNull(),
   type: text('type').notNull(),

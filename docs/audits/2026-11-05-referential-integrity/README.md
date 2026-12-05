@@ -3,6 +3,18 @@
 **Audited** 2026-11-05 at `origin/main` = `0210c9d9f` (after #2484 and #2485). Read-only: no schema, migration or application
 code changed. **Refs #2510.**
 
+## Status
+
+| Wave | State |
+|---|---|
+| 3a: `hub_id` FK on the 17 `NOT NULL`, no-default tables | **Landed** (#2510), migration `20261205070417_referential_integrity_wave3a.sql`. [`probe-results-wave3a.txt`](probe-results-wave3a.txt) is `probe.sql` re-run on it: every `hub_id orphan` and `empty-string hub` line of those tables flipped from ACCEPTED to REJECTED and names `<table>_hub_id_hubs_id_fk`, and no other line changed. `mls_pending_messages` is constrained, not dropped: `routes/mls.ts` and `crypto-keys.ts` still read and write it. |
+| 5: ring set and scheduling composite FKs | Landed (#3442) |
+| 1, 2, 3 (rest), 4, 6 | Open. Wave 1 (case join tables) waits for the generic store (#2961 v2). |
+
+`probe.sql` had drifted from the schema since it was written: the `roles` seed violated `roles_custom_role_has_no_plaintext`
+(a custom role has `slug = id`), so the script stopped at its first seed. That seed now names its slug. The probe is the
+instrument every later wave is proved with, so a probe that cannot run is a wave that cannot be shown to work.
+
 ## How this was measured
 
 Not by reading DDL. Each claim below comes from one of three instruments, all committed beside this file:

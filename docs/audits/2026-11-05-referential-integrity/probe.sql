@@ -91,7 +91,7 @@ END $f$;
 
 -- ---------------------------------------------------------------- seeds
 SELECT pg_temp.seed('users', NULL, 'pubkey', 'pk-u1', '{}');
-SELECT pg_temp.seed('roles', NULL, 'id', 'role-1', '{}');
+SELECT pg_temp.seed('roles', NULL, 'id', 'role-1', '{"slug":"role-1"}');
 SELECT pg_temp.seed('devices', NULL, 'id', 'dev-1', '{"pubkey":"pk-u1"}');
 SELECT pg_temp.seed('entity_type_templates', NULL, 'id', 'tpl-1', '{}');
 SELECT pg_temp.seed('messaging_suppressions', NULL, 'id', 'ms-1', '{}');

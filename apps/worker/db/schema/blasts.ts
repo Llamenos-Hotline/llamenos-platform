@@ -12,6 +12,7 @@ import {
   timestamp,
   unique,
 } from 'drizzle-orm/pg-core'
+import { hubs } from './settings'
 import { jsonb } from '../bun-jsonb'
 import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
 
@@ -148,7 +149,7 @@ export const blastDeliveries = pgTable(
 // ---------------------------------------------------------------------------
 
 export const blastSettings = pgTable('blast_settings', {
-  hubId: text('hub_id').primaryKey(),
+  hubId: text('hub_id').primaryKey().references(() => hubs.id, { onDelete: 'cascade' }),
   settings: jsonb('settings').notNull().default(sql`'{}'::jsonb`),
 })
 

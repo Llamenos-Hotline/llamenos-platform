@@ -29,7 +29,7 @@ import type { Database } from '../../db'
 import * as schema from '../../db/schema'
 import { ShiftRequestsService } from '../../services/shift-requests'
 import { requireDatabaseUrl } from '../helpers/database-url'
-import { createSchemaTables } from '../helpers/schema-ddl'
+import { createSchemaTables, insertTestHub } from '../helpers/schema-ddl'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -56,6 +56,8 @@ beforeAll(async () => {
   })
   const db = drizzle({ client: testSql, schema }) as unknown as Database
   service = new ShiftRequestsService(db)
+  // shift_join_requests and ring_groups reference hubs (#2510 Wave 3a): the hub has to exist.
+  await insertTestHub(db, 'hub-1')
 })
 
 afterAll(async () => {
