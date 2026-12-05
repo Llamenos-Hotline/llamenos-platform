@@ -134,12 +134,9 @@ export function buildBrief(item: WorkItem, lane: Lane, branch: string): Brief {
         `— say so explicitly in your status \`notes:\` so the supervisor can dequeue it.\n` +
         `- Your PR description MUST contain the line \`Closes #${item.id}\` on its own line. ` +
         `That is what closes issue #${item.id} when the PR merges; without it the issue stays ` +
-        `open after the work has landed. \`Closes\` says the PR finishes the issue, and \`fleet/verify\` ` +
-        `refuses it when the issue's target paths span platform trees the PR does not touch ` +
-        `(\`apps/android\`, \`apps/ios\`, \`apps/desktop\` with \`src/client\`, \`apps/worker\`, \`packages/\`). ` +
-        `If you find the issue needs more trees than you delivered, take them — full-stack is the default. ` +
-        `Only when you genuinely cannot, write \`Part of #${item.id}\` instead of \`Closes\` and add a line ` +
-        `\`Remainder: <what is left> #<M>\` naming the OPEN issue that carries the rest.\n` +
+        `open after the work has landed. If the fix needs files in more than one platform tree, take them — ` +
+        `full-stack is the default (#2979). Only when you genuinely cannot finish the issue, write ` +
+        `\`Part of #${item.id}\` instead of \`Closes\` and say in the PR body what is left.\n` +
         `- Before your first \`gh pr create\`, run \`bun orchestrator/src/cli.ts assert-identity\` from your ` +
         `worktree. It asks whether the PR you are about to open will be authored by the fleet bot — a PR ` +
         `authored by the codeowner cannot be reviewed by the codeowner and merges with no review recorded. ` +

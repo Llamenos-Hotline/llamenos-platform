@@ -683,8 +683,8 @@ describe('settleTargetFor', () => {
 })
 
 describe('ensureClosesLine', () => {
-  it('never appends Closes under a Part of for the same issue (#3219)', () => {
-    expect(ensureClosesLine('iOS half.\n\nPart of #12\nRemainder: Android #13', '12')).toBeNull()
+  it('never appends Closes under a Part of for the same issue', () => {
+    expect(ensureClosesLine('iOS half.\n\nPart of #12\nThe Android half is not done.', '12')).toBeNull()
   })
 
   it('a Part of for a DIFFERENT issue does not stand in for the claim', () => {
