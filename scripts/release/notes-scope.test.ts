@@ -10,12 +10,13 @@
  * under "### Features" and four fleet/board/test-infra fixes under "### Fixes"
  * (#2472, #2481, #2482, #2477, #2487, #2473, #2488).
  */
-import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   type AttributedEntry,
+  assertOnMain,
   attributedEntries,
   attributeSurfaces,
   changesetFileName,
@@ -41,6 +42,7 @@ import {
   parseSubject,
   placeCommit,
   previousReleaseTag,
+  releaseCommits,
   renderChangeset,
   renderExcluded,
   renderSurfaceNotes,
@@ -999,5 +1001,132 @@ describe('config names removed — the upgrade check on the release PR', () => {
       'deploy/docker/Caddyfile',
       'apps/worker/routes/health.ts',
     ]) expect([path, isConfigFile(path)]).toEqual([path, false])
+  })
+})
+
+// #3430: a clone made before the version reset holds tags the remote does not have, and tags
+// that share a name with a real release but point at another commit. Notes taken from either
+// are silently wrong, so a boundary that is not on main must fail, naming the tag.
+describe('release boundaries must be reachable from main', () => {
+  const repos: string[] = []
+  afterAll(() => {
+    for (const dir of repos) rmSync(dir, { recursive: true, force: true })
+  })
+
+  /**
+   * A real repository, so the guard is exercised against git, not a stub:
+   *
+   *   main:  c1(v0.20.1) ── c2(v0.21.26) ── c3 ── c4(HEAD, origin/main)
+   *   stale: c1 ── s1 ── s2     (never merged; origin/main is not built on it)
+   */
+  function fixture() {
+    const dir = mkdtempSync(join(tmpdir(), 'notes-scope-main-'))
+    repos.push(dir)
+    const git = (...args: string[]): string => {
+      const r = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], { cwd: dir, stderr: 'pipe' })
+      if (r.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr.toString()}`)
+      return r.stdout.toString().trim()
+    }
+    const commit = (message: string): string => {
+      git('commit', '--allow-empty', '-m', message)
+      return git('rev-parse', 'HEAD')
+    }
+    git('init', '-q', '-b', 'main')
+    commit('chore: c1')
+    git('tag', 'v0.20.1')
+    commit('fix(api): c2')
+    git('tag', 'v0.21.26')
+    commit('feat(api): c3')
+    commit('fix(api): c4')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git('checkout', '-q', '-b', 'stale', 'v0.20.1')
+    const s1 = commit('feat(api): stale one')
+    const s2 = commit('feat(api): stale two')
+    git('checkout', '-q', 'main')
+    return { dir, git, s1, s2 }
+  }
+  const messages = (cwd: string, version: string, toRef?: string): string[] => releaseCommits(version, toRef, cwd).map((c) => c.message)
+
+  test('a clean clone produces the notes range', () => {
+    const { dir } = fixture()
+    expect(messages(dir, '0.21.27')).toEqual(['fix(api): c4', 'feat(api): c3'])
+  })
+
+  test('an extra tag that does not exist on the remote fails and is named', () => {
+    const { dir, git, s2 } = fixture()
+    git('tag', 'v0.42.0', s2)
+    expect(() => releaseCommits('0.43.0', undefined, dir)).toThrow(/previous release v0\.42\.0 \(/)
+    expect(() => releaseCommits('0.43.0', undefined, dir)).toThrow(/not an ancestor of refs\/remotes\/origin\/main/)
+  })
+
+  test('the failure says what to do, including --force for a same-name tag', () => {
+    const { dir, git, s2 } = fixture()
+    git('tag', 'v0.42.0', s2)
+    expect(() => releaseCommits('0.43.0', undefined, dir)).toThrow('git fetch --force --prune --prune-tags origin')
+  })
+
+  // v0.20.0, v0.21.0 and v0.21.1 are names we really ship; only the commit differs. Pruning by
+  // name could not express this, and counting tags would never see it.
+  test('a same-name tag on a different commit fails as the baseline (v0.21.1)', () => {
+    const { dir, git, s2 } = fixture()
+    git('tag', '-d', 'v0.21.26')
+    git('tag', 'v0.21.1', s2)
+    expect(() => releaseCommits('0.21.2', undefined, dir)).toThrow(/previous release v0\.21\.1 \(/)
+  })
+
+  test('a same-name tag on a different commit fails as the baseline (v0.20.0)', () => {
+    const { dir, git, s1 } = fixture()
+    git('tag', '-d', 'v0.20.1')
+    git('tag', '-d', 'v0.21.26')
+    git('tag', 'v0.20.0', s1)
+    expect(() => releaseCommits('0.20.1', undefined, dir)).toThrow(/previous release v0\.20\.0 \(/)
+  })
+
+  test('a same-name tag on a different commit fails as the target (v0.21.0)', () => {
+    const { dir, git, s2 } = fixture()
+    git('tag', 'v0.21.0', s2)
+    // The baseline v0.20.1 is fine; the tag the client release checks out is the one that is wrong.
+    expect(() => releaseCommits('0.21.0', undefined, dir)).toThrow(/release target v0\.21\.0 \(/)
+  })
+
+  test('a local target tag that points off main fails and is named', () => {
+    const { dir, git, s2 } = fixture()
+    git('tag', 'v0.22.0', s2)
+    expect(() => releaseCommits('0.22.0', undefined, dir)).toThrow(/release target v0\.22\.0 \(/)
+  })
+
+  test('an explicit target ref off main fails', () => {
+    const { dir, s2 } = fixture()
+    expect(() => releaseCommits('0.21.27', s2, dir)).toThrow(/release target /)
+  })
+
+  // The case the guard makes safe rather than lucky: stale tags below the version exist, but a
+  // newer real one wins, so they are never the boundary and must not break a good release.
+  test('a divergent tag that is not selected does not fail the release', () => {
+    const { dir, git, s2 } = fixture()
+    git('tag', 'v0.21.1', s2)
+    expect(messages(dir, '0.21.27')).toEqual(['fix(api): c4', 'feat(api): c3'])
+  })
+
+  test('the guard never deletes or moves the ref it rejects', () => {
+    const { dir, git, s2 } = fixture()
+    git('tag', 'v0.42.0', s2)
+    expect(() => releaseCommits('0.43.0', undefined, dir)).toThrow()
+    expect(git('rev-parse', 'v0.42.0^{commit}')).toBe(s2)
+  })
+
+  test('a clone that can be repaired generates notes again', () => {
+    const { dir, git, s2 } = fixture()
+    git('tag', 'v0.42.0', s2)
+    expect(() => releaseCommits('0.43.0', undefined, dir)).toThrow()
+    git('tag', '-d', 'v0.42.0')
+    expect(messages(dir, '0.43.0')).toEqual(['fix(api): c4', 'feat(api): c3'])
+  })
+
+  test('without a main ref the boundary cannot be checked, and that is an error, not a pass', () => {
+    const { dir, git } = fixture()
+    git('update-ref', '-d', 'refs/remotes/origin/main')
+    git('branch', '-m', 'main', 'trunk')
+    expect(() => assertOnMain('previous release', 'v0.21.26', dir)).toThrow(/none of refs\/remotes\/origin\/main, refs\/heads\/main exists/)
   })
 })

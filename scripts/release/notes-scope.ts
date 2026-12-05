@@ -904,14 +904,14 @@ export function verifyEntries(changelog: string, version: string, entries: reado
   return problems
 }
 
-function gitLog(range: string): Commit[] {
-  return applyRescopes(rawGitLog(range), loadRescopes(), loadScopes())
+function gitLog(range: string, cwd: string = ROOT): Commit[] {
+  return applyRescopes(rawGitLog(range, cwd), loadRescopes(), loadScopes())
 }
 
-function rawGitLog(range: string): Commit[] {
+function rawGitLog(range: string, cwd: string = ROOT): Commit[] {
   // --no-renames: a file moved out of the product into tests/ is a product change.
   const r = Bun.spawnSync(['git', 'log', '--no-renames', '--name-only', '--format=%x01%H%x00%P%x00%B%x02', range], {
-    cwd: ROOT,
+    cwd,
     stderr: 'pipe',
   })
   if (r.exitCode !== 0) throw new Error(`git log ${range} failed: ${r.stderr.toString().trim()}`)
@@ -995,20 +995,60 @@ export function previousReleaseTag(tags: readonly string[], version: string): st
 }
 
 /**
+ * The branch every release boundary must be reachable from. Releases are cut from `main`,
+ * so a boundary that is not an ancestor of it was never part of the history being released.
+ */
+export const RELEASE_MAIN_REFS = ['refs/remotes/origin/main', 'refs/heads/main'] as const
+
+/**
+ * Fail unless `ref` is an ancestor of `main` (#3430). Release boundaries are read from local
+ * tags, and a long-lived clone can hold tags the remote no longer has, or tags that share a
+ * name with a real release and point at another commit (a version reset leaves both). Neither
+ * shows up as an error: the log is simply taken from a commit that was never on `main`, and
+ * the notes are wrong. Reachability from `main` is the one property that tells a good ref from
+ * every such bad one, whatever its name. This never deletes or moves a ref: the operator's
+ * local state is theirs to fix.
+ */
+export function assertOnMain(role: 'previous release' | 'release target', ref: string, cwd: string = ROOT, mainRefs: readonly string[] = RELEASE_MAIN_REFS): void {
+  const run = (...args: string[]) => Bun.spawnSync(['git', ...args], { cwd, stderr: 'pipe' })
+  const mainRef = mainRefs.find((m) => run('rev-parse', '-q', '--verify', m).exitCode === 0)
+  if (mainRef === undefined) {
+    throw new Error(
+      `cannot check that the ${role} ${ref} is on main: none of ${mainRefs.join(', ')} exists in this clone. ` +
+        'Run `git fetch origin main` (CI checks out with fetch-depth: 0, which fetches it).',
+    )
+  }
+  const r = run('merge-base', '--is-ancestor', `${ref}^{commit}`, mainRef)
+  if (r.exitCode === 0) return
+  if (r.exitCode !== 1) throw new Error(`git merge-base --is-ancestor ${ref} ${mainRef} failed: ${r.stderr.toString().trim()}`)
+  const sha = run('rev-parse', '--short', `${ref}^{commit}`).stdout.toString().trim()
+  throw new Error(
+    `the ${role} ${ref} (${sha}) is not an ancestor of ${mainRef}, so release notes taken from it would describe commits that were never on main. ` +
+      'This clone holds a tag the remote does not have, or one that shares a name with a real release but points at another commit ' +
+      '(typical of a clone made before the version reset). Refresh the tags: `git fetch --force --prune --prune-tags origin` ' +
+      `(--force is what moves a tag that points at the wrong commit), then re-run. If ${ref} is a ref you made on purpose, it cannot be a release boundary. ` +
+      'Nothing was deleted or moved.',
+  )
+}
+
+/**
  * The commits of the release `version`: from the release before it to `toRef`, which
  * defaults to the `v<version>` tag (the client releases check that tag out) or, when it
- * does not exist yet, HEAD. Newest first, like `gitLog`.
+ * does not exist yet, HEAD. Newest first, like `gitLog`. Both ends must be reachable from
+ * `main` (`assertOnMain`); the failure names the offending ref.
  */
-function releaseCommits(version: string, toRef?: string): Commit[] {
+export function releaseCommits(version: string, toRef?: string, cwd: string = ROOT, mainRefs: readonly string[] = RELEASE_MAIN_REFS): Commit[] {
   const git = (...args: string[]): string => {
-    const r = Bun.spawnSync(['git', ...args], { cwd: ROOT, stderr: 'pipe' })
+    const r = Bun.spawnSync(['git', ...args], { cwd, stderr: 'pipe' })
     if (r.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.stderr.toString().trim()}`)
     return r.stdout.toString()
   }
   const previous = previousReleaseTag(git('tag', '--list', 'v*').split('\n'), version)
   if (previous === null) throw new Error(`no v<semver> release tag below ${version}: nothing to take the release notes from`)
-  const target = toRef ?? (Bun.spawnSync(['git', 'rev-parse', '-q', '--verify', `refs/tags/v${version}`], { cwd: ROOT }).exitCode === 0 ? `v${version}` : 'HEAD')
-  return gitLog(`${previous}..${target}`)
+  const target = toRef ?? (Bun.spawnSync(['git', 'rev-parse', '-q', '--verify', `refs/tags/v${version}`], { cwd }).exitCode === 0 ? `v${version}` : 'HEAD')
+  assertOnMain('previous release', previous, cwd, mainRefs)
+  assertOnMain('release target', target, cwd, mainRefs)
+  return gitLog(`${previous}..${target}`, cwd)
 }
 
 /** The version PrepareRelease just bumped the working tree to. */
