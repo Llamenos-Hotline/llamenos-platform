@@ -696,7 +696,8 @@ private struct CreateCaseSheet: View {
         do {
             let cryptoService = appState.cryptoService
             guard cryptoService.isUnlocked,
-                  let encPubkey = cryptoService.encryptionPubkeyHex else {
+                  let encPubkey = cryptoService.encryptionPubkeyHex,
+                  let accountPubkey = cryptoService.accountPubkey else {
                 errorMessage = NSLocalizedString("cases_error_no_key", comment: "Encryption key not available")
                 isSubmitting = false
                 return
@@ -716,7 +717,7 @@ private struct CreateCaseSheet: View {
                 try await RecordReaderSet.lookupCreationTiers(
                     apiService: apiService,
                     entityTypeId: entityType.id,
-                    assignedTo: cryptoService.signingPubkeyHex.map { [$0] } ?? []
+                    assignedTo: cryptoService.accountPubkey.map { [$0] } ?? []
                 )
             }
 
@@ -748,7 +749,10 @@ private struct CreateCaseSheet: View {
                 "entityTypeId": entityType.id,
                 "encryptedSummary": encrypted.encryptedContent,
                 "summaryEnvelopes": summaryEnvelopes,
-                "assignedTo": [encPubkey],
+                // The assignee is the account id (Ed25519), not the device key the summary is
+                // sealed to: an X25519 key names no user, so the record was assigned to
+                // nobody (#1683).
+                "assignedTo": [accountPubkey.hex],
             ]
 
             let jsonData = try JSONSerialization.data(withJSONObject: body)

@@ -265,7 +265,7 @@ struct EventListView: View {
                caseNumber.lowercased().contains(query) {
                 return true
             }
-            if let location = event.locationApproximate,
+            if let location = vm.decryptedLocation(for: event.id),
                location.lowercased().contains(query) {
                 return true
             }
@@ -305,7 +305,7 @@ private struct EventRow: View {
                     }
                     .foregroundStyle(Color.brandMutedForeground)
 
-                    if let location = event.locationApproximate, !location.isEmpty {
+                    if let location = viewModel.decryptedLocation(for: event.id), !location.isEmpty {
                         HStack(spacing: 3) {
                             Image(systemName: "mappin")
                                 .font(.system(size: 10))
