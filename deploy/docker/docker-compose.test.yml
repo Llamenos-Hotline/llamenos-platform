@@ -156,6 +156,7 @@ services:
       - PORT=3100
       - SIGNAL_NOTIFIER_BEARER_TOKEN=${SIGNAL_NOTIFIER_BEARER_TOKEN:-ci-test-notifier-key}
       - NOTIFIER_TOKEN_SECRET=${NOTIFIER_TOKEN_SECRET:-ci-test-token-secret}
+      - SIGNAL_NOTIFIER_AT_REST_SECRET=${SIGNAL_NOTIFIER_AT_REST_SECRET:-ci-test-at-rest-secret}
       - DATABASE_URL=postgres://llamenos:${PG_PASSWORD:-dev}@postgres:5432/llamenos?sslmode=disable
       - SIGNAL_BRIDGE_URL=http://signal-cli:8080
       - SIGNAL_REGISTERED_NUMBER=${SIGNAL_REGISTERED_NUMBER:-+15550000000}

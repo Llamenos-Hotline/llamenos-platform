@@ -23,7 +23,14 @@
  *      the health probe consume it), and both compose files hand the app that name;
  *   5. neither deploy path gives the credential a default in the base files, and the
  *      sidecar still refuses to start without it. A placeholder would turn "fails
- *      closed" into "every deployment shares one well-known token".
+ *      closed" into "every deployment shares one well-known token";
+ *   6. EVERY variable the sidecar reads, not just the two named above, is deployed (#3422).
+ *      The sidecar's own source is walked for what it reads, whatever shape the read has,
+ *      and each name must be in the base compose file, in every stack that runs the
+ *      sidecar when it is required, in its secrets preflight, in both .env.example files
+ *      and in first-run.sh. A variable added to the sidecar and not to the templates
+ *      made it refuse to start in every stack, which is an unreachable service rather
+ *      than a configuration error.
  */
 import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
@@ -33,10 +40,55 @@ import { parse as parseYaml } from 'yaml'
 const ROOT = resolve(__dirname, '../../..')
 const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8')
 
-/** The name the sidecar reads, taken from the sidecar's own source. */
-const sidecarSource = read('signal-notifier/src/index.ts')
-const CREDENTIAL = /const apiKey = process\.env\.([A-Z_]+) \?\? ''/.exec(sidecarSource)?.[1] ?? ''
-const PREVIOUS = /const apiKeyPrevious = process\.env\.([A-Z_]+) \?\? ''/.exec(sidecarSource)?.[1] ?? ''
+/**
+ * The sidecar's own source, comments stripped: where it reads its environment is the
+ * authority for every name below. Test files and the test helper are not the sidecar.
+ */
+const SIDECAR_SRC = 'signal-notifier/src'
+function sidecarFiles(dir = join(ROOT, SIDECAR_SRC), out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name)
+    if (statSync(full).isDirectory()) sidecarFiles(full, out)
+    else if (name.endsWith('.ts') && !name.endsWith('.test.ts') && name !== 'test-helpers.ts') out.push(full)
+  }
+  return out
+}
+const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+const sidecarSources = sidecarFiles().map((f) => ({ rel: relative(ROOT, f), text: stripComments(readFileSync(f, 'utf8')) }))
+const sidecarSource = sidecarSources.map((s) => s.text).join('\n')
+
+/**
+ * A read of the environment: `process.env.X`, `env.X` (a config loader handed the map)
+ * or `env['X']`. `c.env.X` and `obj.env.X` are not it (the lookbehind). A read through a
+ * variable (`env[name]`) names nothing and is not matched, which is why the retired-name
+ * warnings do not show up as reads.
+ */
+const ENV_READ = /(?<![\w.])(?:process\.)?env(?:\.([A-Z][A-Z0-9_]*)|\[\s*['"]([A-Z][A-Z0-9_]*)['"]\s*\])/g
+const envReadsIn = (text: string): string[] =>
+  [...new Set([...stripComments(text).matchAll(ENV_READ)].map((m) => (m[1] ?? m[2])!))].sort()
+const SIDECAR_READS = envReadsIn(sidecarSource)
+
+/**
+ * The variable a local is initialised from, wherever the sidecar reads it: `const apiKey =
+ * process.env.X ?? ''` in the entry point, or `const apiKey = env.X ?? ''` in a config
+ * loader. This used to be one regex over index.ts alone, so moving the read into a config
+ * module left it with nothing to match, and every name interpolated from it became the
+ * empty string (`/^=/` matched any line). A shape this cannot read now fails here, naming
+ * the local and the files looked in, instead of passing a blank name down to its callers.
+ */
+function envNameOf(local: string): string {
+  const name = new RegExp(`\\b${local}\\s*=\\s*(?:process\\.)?env\\.([A-Z][A-Z0-9_]*)`).exec(sidecarSource)?.[1]
+  if (!name) {
+    throw new Error(
+      `cannot work out which environment variable the sidecar assigns to \`${local}\` ` +
+        `(looked in ${sidecarSources.map((s) => s.rel).join(', ')}); teach envNameOf this shape rather than pinning a blank name`,
+    )
+  }
+  return name
+}
+
+const CREDENTIAL = envNameOf('apiKey')
+const PREVIOUS = envNameOf('apiKeyPrevious')
 
 /**
  * The retired names: the credential (`NOTIFIER_API_KEY`, #3340) and the sidecar address
@@ -85,8 +137,18 @@ describe('Signal notifier credential and address: one name each, end to end (#33
   })
 
   it('the sidecar still refuses to start on an empty credential, and gives it no default', () => {
-    expect(sidecarSource).toMatch(new RegExp(`if \\(!apiKey\\) \\{[\\s\\S]*?process\\.exit\\(1\\)`))
-    expect(sidecarSource).toMatch(/const apiKey = process\.env\.[A-Z_]+ \?\? ''/)
+    // Either shape: the entry point exits itself, or a config loader throws and the entry
+    // point exits on what it threw.
+    expect(sidecarSource).toMatch(/if \(!apiKey\) \{[\s\S]*?(?:process\.exit\(1\)|throw new \w+\()/)
+    expect(sidecarSource).toMatch(/process\.exit\(1\)/)
+    expect(sidecarSource).toMatch(/\bapiKey\s*=\s*(?:process\.)?env\.[A-Z_]+ \?\? ''/)
+  })
+
+  it('the names are resolved, not blank (a blank would make every pin below match anything)', () => {
+    expect(CREDENTIAL).toMatch(/^[A-Z][A-Z0-9_]+$/)
+    expect(PREVIOUS).toMatch(/^[A-Z][A-Z0-9_]+$/)
+    expect(SIDECAR_READS).toContain(CREDENTIAL)
+    expect(SIDECAR_READS).toContain(PREVIOUS)
   })
 
   describe('no worker module reads a deprecated name', () => {
@@ -214,6 +276,89 @@ describe('Signal notifier credential and address: one name each, end to end (#33
       expect(app?.[CREDENTIAL]).toBe(`\${${CREDENTIAL}:-}`)
       expect(sidecar?.[CREDENTIAL]).toBe(`\${${CREDENTIAL}:-}`)
       expect(sidecar?.[PREVIOUS]).toBe(`\${${PREVIOUS}:-}`)
+    })
+  })
+
+  /**
+   * Every variable the sidecar reads, deployed (#3422). Derived from the sidecar's source
+   * (SIDECAR_READS), never from a list kept here, so the next variable it reads is held to
+   * the same rule the moment it is read. Only what is OPTIONAL is named below, because
+   * "optional" is a decision and a new variable is required until someone makes it.
+   */
+  describe('every variable the sidecar reads is deployed (#3422)', () => {
+    /** Read with a working default: the sidecar starts without them. */
+    const OPTIONAL = new Set(['PORT', 'SIGNAL_BRIDGE_URL', 'SIGNAL_BRIDGE_API_KEY', 'SIGNAL_REGISTERED_NUMBER'])
+    /** Rotation slots: empty means "no rotation in progress". */
+    const isRotationSlot = (name: string) => name.endsWith('_PREVIOUS')
+    const REQUIRED = SIDECAR_READS.filter((n) => !OPTIONAL.has(n) && !isRotationSlot(n))
+    /** Required but not a secret: nothing for a preflight or an example file to hold. */
+    const NOT_A_SECRET = new Set(['DATABASE_URL'])
+    const REQUIRED_SECRETS = REQUIRED.filter((n) => !NOT_A_SECRET.has(n))
+
+    it('reads the environment the way the extractor can see (a walk that found little would pass vacuously)', () => {
+      expect(SIDECAR_READS).toEqual(expect.arrayContaining([CREDENTIAL, PREVIOUS, 'NOTIFIER_TOKEN_SECRET', 'DATABASE_URL', 'PORT']))
+      expect(REQUIRED_SECRETS).toEqual(expect.arrayContaining([CREDENTIAL, 'NOTIFIER_TOKEN_SECRET']))
+      // The retired names appear in the sidecar only as string literals in a warning
+      // and are never read.
+      expect(SIDECAR_READS.filter((n) => DEPRECATED.test(n))).toEqual([])
+    })
+
+    it('the extractor sees every shape a read can take, and nothing that is not one', () => {
+      expect(envReadsIn(`const a = process.env.ONE ?? ''`)).toEqual(['ONE'])
+      expect(envReadsIn(`const a = env.TWO || undefined`)).toEqual(['TWO'])
+      expect(envReadsIn(`const a = process.env['THREE']`)).toEqual(['THREE'])
+      expect(envReadsIn(`const a = env["FOUR"]`)).toEqual(['FOUR'])
+      expect(envReadsIn(`port: Number(env.FIVE ?? 3100)`)).toEqual(['FIVE'])
+      // not reads
+      expect(envReadsIn(`// process.env.COMMENTED\n/* env.BLOCK */`)).toEqual([])
+      expect(envReadsIn(`c.env.CLOUD_BINDING`)).toEqual([])
+      expect(envReadsIn(`env[name]`)).toEqual([])
+      expect(envReadsIn(`'http://x//process.env.NOT_A_COMMENT_START'`)).toEqual([])
+    })
+
+    it('the base compose file passes every one of them to the sidecar', () => {
+      const keys = Object.keys(composeEnv('deploy/docker/docker-compose.yml', 'signal-notifier') ?? {})
+      expect(SIDECAR_READS.filter((n) => !keys.includes(n))).toEqual([])
+    })
+
+    for (const file of ['deploy/docker/docker-compose.ci.yml', 'deploy/docker/docker-compose.test.yml', 'deploy/docker/docker-compose.dev.yml']) {
+      it(`${file}: the stack that runs the sidecar gives it every variable it refuses to start without`, () => {
+        const keys = Object.keys(composeEnv(file, 'signal-notifier') ?? {})
+        expect(keys.length).toBeGreaterThan(0)
+        expect(REQUIRED.filter((n) => !keys.includes(n))).toEqual([])
+      })
+    }
+
+    it('the signal profile preflight checks every required secret, and is handed the raw value', () => {
+      const doc = parseYaml(read('deploy/docker/docker-compose.yml')) as {
+        services: Record<string, { command?: string[]; environment?: string[] }>
+      }
+      const preflight = doc.services['secrets-preflight-signal']
+      expect(preflight.command).toEqual(expect.arrayContaining(REQUIRED_SECRETS))
+      for (const name of REQUIRED_SECRETS) {
+        expect(preflight.environment).toContain(`${name}=\${${name}:-}`)
+      }
+    })
+
+    for (const file of ['.env.example', 'deploy/docker/.env.example']) {
+      it(`${file} lists every required secret, empty`, () => {
+        const text = read(file)
+        expect(REQUIRED_SECRETS.filter((n) => !new RegExp(`^${n}=$`, 'm').test(text))).toEqual([])
+      })
+    }
+
+    it('first-run.sh generates every required secret', () => {
+      const loop = /for var in ([\s\S]*?); do/.exec(read('deploy/docker/first-run.sh').slice(read('deploy/docker/first-run.sh').indexOf('Per-profile secrets')))?.[1] ?? ''
+      const generated = loop.replace(/\\\n/g, ' ').split(/\s+/).filter(Boolean)
+      expect(REQUIRED_SECRETS.filter((n) => !generated.includes(n))).toEqual([])
+    })
+
+    it('the production smoke job writes every required secret into the .env it deploys', () => {
+      const ci = read('.github/workflows/ci.yml')
+      const start = ci.indexOf('name: Write a production .env')
+      const heredoc = ci.slice(start, ci.indexOf('ENVEOF\n', ci.indexOf('ENVEOF', start) + 6))
+      expect(start).toBeGreaterThan(-1)
+      expect(REQUIRED_SECRETS.filter((n) => !new RegExp(`^\\s*${n}=`, 'm').test(heredoc))).toEqual([])
     })
   })
 

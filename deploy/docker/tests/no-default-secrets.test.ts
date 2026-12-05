@@ -156,6 +156,16 @@ describe('check-no-default-secrets.py', () => {
       /TURN_SECRET has a default/,
     ],
     [
+      'the notifier at-rest secret dropped from the signal preflight (#3422)',
+      (p) =>
+        edit(p('deploy/docker/docker-compose.yml'), (t) => {
+          const line = '      - "SIGNAL_NOTIFIER_AT_REST_SECRET=${SIGNAL_NOTIFIER_AT_REST_SECRET:-}"\n'
+          const i = t.lastIndexOf(line) // the preflight's copy comes after the sidecar's
+          return t.slice(0, i) + t.slice(i + line.length)
+        }),
+      /signal-notifier consumes SIGNAL_NOTIFIER_AT_REST_SECRET but does not wait/,
+    ],
+    [
       'the notifier connecting as the database owner again',
       (p) => edit(p('deploy/docker/docker-compose.yml'), (t) => t.replace('postgres://llamenos_notifier:${NOTIFIER_DB_PASSWORD:-}@', 'postgres://llamenos:${PG_PASSWORD}@')),
       /connects as the database owner/,
