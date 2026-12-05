@@ -29,6 +29,8 @@ import {
   apiPut,
   apiDelete,
   createShiftViaApi,
+  createHubViaApi,
+  uniqueName,
   createUserViaApi,
   generateTestKeypair,
   encryptForTest,
@@ -203,6 +205,51 @@ Given('a ring group exists in the hub', async ({ request, world, workerHub }) =>
   expect(status).toBe(200)
   s.ringGroupId = (data as { id: string }).id
   setPathParam(world, 'ringGroupId', s.ringGroupId)
+})
+
+Given('a ring group exists in another hub', async ({ request, world }) => {
+  const s = getEP07State(world)
+  const otherHubId = await createHubViaApi(request, uniqueName('ring-group-other-hub'))
+  const { status, data } = await apiPost<{ id: string }>(
+    request,
+    `/hubs/${otherHubId}/ring-groups`,
+    { id: crypto.randomUUID(), encryptedName: 'other-hub-ring-group' },
+    ADMIN_SEED,
+  )
+  expect(status).toBe(200)
+  s.ringGroupId = (data as { id: string }).id
+})
+
+async function createShiftNamingRingGroup(
+  request: APIRequestContext,
+  world: Parameters<typeof setLastResponse>[0],
+  hubId: string,
+  ringGroupId: string,
+): Promise<void> {
+  setLastResponse(world, await apiPost(
+    request,
+    `/hubs/${hubId}/shifts`,
+    {
+      id: crypto.randomUUID(),
+      encryptedName: 'ring-group-hub-shift',
+      startTime: '09:00',
+      endTime: '17:00',
+      days: [1],
+      userPubkeys: [],
+      ringGroupId,
+    },
+    ADMIN_SEED,
+  ))
+}
+
+When('I create a shift in the hub naming that ring group', async ({ request, world, workerHub }) => {
+  const ringGroupId = getEP07State(world).ringGroupId
+  if (!ringGroupId) throw new Error('a ring group was not set up')
+  await createShiftNamingRingGroup(request, world, workerHub, ringGroupId)
+})
+
+When('I create a shift in the hub naming a ring group that does not exist', async ({ request, world, workerHub }) => {
+  await createShiftNamingRingGroup(request, world, workerHub, crypto.randomUUID())
 })
 
 Given('a ring group exists with {int} members', async ({ request, world, workerHub }, count: number) => {

@@ -11,6 +11,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
 } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
 import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
@@ -70,6 +71,9 @@ export const contacts = pgTable(
       .on(table.nameHash)
       .where(sql`name_hash IS NOT NULL`),
     index('contacts_tag_hashes_idx').using('gin', table.tagHashes),
+    // The target of contact_team_assignments' composite (contact_id, hub_id) FK (#3442).
+    // `id` is the primary key, so the pair is unique by construction.
+    unique('contacts_id_hub_id_unique').on(table.id, table.hubId),
   ],
 )
 

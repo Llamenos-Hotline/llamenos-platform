@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, index, unique } from 'drizzle-orm/pg-core'
+import { pgTable, text, timestamp, index, unique, foreignKey } from 'drizzle-orm/pg-core'
 import type { RecipientEnvelope } from '@protocol/schemas/common'
 import { jsonb } from '../bun-jsonb'
 import { shifts } from './shifts'
@@ -7,7 +7,7 @@ import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
 export const shiftOverrides = pgTable('shift_overrides', {
   id: text('id').primaryKey(),
   hubId: text('hub_id').notNull(),
-  shiftId: text('shift_id').references(() => shifts.id, { onDelete: 'cascade' }),
+  shiftId: text('shift_id'),
   date: text('date').notNull(),
   type: text('type').notNull(),
   userPubkeys: text('user_pubkeys').array(),
@@ -23,5 +23,13 @@ export const shiftOverrides = pgTable('shift_overrides', {
   cryptoFormatCheck('shift_overrides', table.cryptoFormat),
   unique('shift_overrides_hub_shift_date').on(table.hubId, table.shiftId, table.date),
   index('shift_overrides_hub_date_idx').on(table.hubId, table.date),
+  // An override's shift is in the override's hub (#3442). hub_id is NOT NULL here, so
+  // this alone also refuses an orphan shift_id: no shift row carries a hub the override
+  // could match, and a NULL shift_id (an override of no shift) skips the FK as before.
+  foreignKey({
+    name: 'shift_overrides_shift_hub_fk',
+    columns: [table.shiftId, table.hubId],
+    foreignColumns: [shifts.id, shifts.hubId],
+  }).onDelete('cascade'),
 ])
 

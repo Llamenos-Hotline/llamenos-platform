@@ -6,7 +6,7 @@
  */
 import { eq, and, count, inArray } from 'drizzle-orm'
 import type { Database } from '../db'
-import { teams, teamMembers, contactTeamAssignments } from '../db/schema'
+import { teams, teamMembers, contactTeamAssignments, contacts } from '../db/schema'
 import { ServiceError } from './service-error'
 
 // ---------------------------------------------------------------------------
@@ -202,6 +202,16 @@ export class TeamsService {
     await this.getTeam(teamId, hubId)
 
     if (contactIds.length === 0) return
+
+    // Every contact must be this hub's, with the same 404 whether it does not exist or
+    // lives in another hub (#3442). The database refuses it too
+    // (contact_team_assignments_contact_hub_fk).
+    const wanted = [...new Set(contactIds)]
+    const found = await this.db
+      .select({ id: contacts.id })
+      .from(contacts)
+      .where(and(inArray(contacts.id, wanted), eq(contacts.hubId, hubId)))
+    if (found.length !== wanted.length) throw new ServiceError(404, 'Contact not found')
 
     await this.db
       .insert(contactTeamAssignments)

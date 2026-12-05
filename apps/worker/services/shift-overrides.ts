@@ -7,7 +7,7 @@
  */
 import { eq, and, gte, lte } from 'drizzle-orm'
 import type { Database } from '../db'
-import { shiftOverrides } from '../db/schema'
+import { shiftOverrides, shifts } from '../db/schema'
 import { ServiceError } from './service-error'
 import type { SealedShiftField } from '@protocol/schemas/shifts'
 import { sealedFieldColumns } from '../lib/sealed-shift-field'
@@ -74,6 +74,19 @@ export class ShiftOverridesService {
     // Validate override type
     if (!['cancel', 'substitute'].includes(data.type)) {
       throw new ServiceError(400, "type must be 'cancel' or 'substitute'")
+    }
+
+    // The shift must be this hub's. The same 404 for "no such shift" and "another
+    // hub's shift" (#3442); the database refuses it too (shift_overrides_shift_hub_fk).
+    if (data.shiftId) {
+      const [shift] = await this.db
+        .select({ id: shifts.id })
+        .from(shifts)
+        .where(and(eq(shifts.id, data.shiftId), eq(shifts.hubId, hubId)))
+        .limit(1)
+      if (!shift) {
+        throw new ServiceError(404, 'Shift not found')
+      }
     }
 
     const id = crypto.randomUUID()

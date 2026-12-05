@@ -8,7 +8,7 @@
  */
 import { eq, and, sql } from 'drizzle-orm'
 import type { Database } from '../db'
-import { shiftJoinRequests, shifts, ringGroupMembers } from '../db/schema'
+import { shiftJoinRequests, shifts, ringGroupMembers, ringGroups } from '../db/schema'
 import { ServiceError } from './service-error'
 
 // ---------------------------------------------------------------------------
@@ -179,11 +179,26 @@ export class ShiftRequestsService {
       const [shift] = await tx
         .select({ id: shifts.id, ringGroupId: shifts.ringGroupId })
         .from(shifts)
-        .where(eq(shifts.id, request.shiftId))
+        .where(and(eq(shifts.id, request.shiftId), eq(shifts.hubId, hubId)))
         .limit(1)
 
       if (!shift) {
         throw new ServiceError(404, 'Referenced shift not found')
+      }
+
+      // The roster below is written into the shift's ring group, so it must be this
+      // hub's: a shift row that names another hub's group (one that predates
+      // shifts_ring_group_hub_fk) must not carry this hub's user into it (#3442).
+      // Thrown inside the transaction, so the request stays pending.
+      if (shift.ringGroupId) {
+        const [ringGroup] = await tx
+          .select({ id: ringGroups.id })
+          .from(ringGroups)
+          .where(and(eq(ringGroups.id, shift.ringGroupId), eq(ringGroups.hubId, hubId)))
+          .limit(1)
+        if (!ringGroup) {
+          throw new ServiceError(404, 'Ring group not found')
+        }
       }
 
       if (request.type === 'join') {

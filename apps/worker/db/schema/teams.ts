@@ -4,6 +4,7 @@
  */
 import { relations } from 'drizzle-orm'
 import {
+  foreignKey,
   index,
   pgTable,
   primaryKey,
@@ -41,6 +42,8 @@ export const teams = pgTable(
   (table) => [
     cryptoFormatCheck('teams', table.cryptoFormat),
     index('teams_hub_idx').on(table.hubId),
+    // The target of contact_team_assignments' composite (team_id, hub_id) FK (#3442).
+    unique('teams_id_hub_id_unique').on(table.id, table.hubId),
   ],
 )
 
@@ -78,12 +81,8 @@ export const contactTeamAssignments = pgTable(
     id: text('id')
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID()),
-    contactId: text('contact_id')
-      .notNull()
-      .references(() => contacts.id, { onDelete: 'cascade' }),
-    teamId: text('team_id')
-      .notNull()
-      .references(() => teams.id, { onDelete: 'cascade' }),
+    contactId: text('contact_id').notNull(),
+    teamId: text('team_id').notNull(),
     hubId: text('hub_id').notNull(),
     assignedBy: text('assigned_by').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
@@ -95,6 +94,19 @@ export const contactTeamAssignments = pgTable(
     index('contact_team_contact_idx').on(table.contactId),
     index('contact_team_team_idx').on(table.teamId),
     index('contact_team_hub_idx').on(table.hubId),
+    // Both edges are composite, so an assignment's contact and team are in the
+    // assignment's hub, and so in each other's (#3442). All three columns are NOT NULL,
+    // so the composites also refuse an orphan contact_id or team_id.
+    foreignKey({
+      name: 'contact_team_assignments_contact_hub_fk',
+      columns: [table.contactId, table.hubId],
+      foreignColumns: [contacts.id, contacts.hubId],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'contact_team_assignments_team_hub_fk',
+      columns: [table.teamId, table.hubId],
+      foreignColumns: [teams.id, teams.hubId],
+    }).onDelete('cascade'),
   ],
 )
 

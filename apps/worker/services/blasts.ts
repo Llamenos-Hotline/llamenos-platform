@@ -829,6 +829,7 @@ export class BlastsService {
         if (hasVerifiedChannel) {
           deliveryValues.push({
             blastId,
+            hubId: blast.hubId,
             subscriberId: sub.id,
             channel: targetChannel,
             status: 'pending',

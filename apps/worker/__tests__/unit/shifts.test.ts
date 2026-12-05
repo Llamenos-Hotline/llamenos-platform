@@ -485,7 +485,7 @@ describe('ShiftsService', () => {
   describe('reminder tracking', () => {
     it('marks reminder as sent', async () => {
       const { service } = setup()
-      await expect(service.markReminderSent('shift-1', '2024-01-01', 'pk1'))
+      await expect(service.markReminderSent('hub-1', 'shift-1', '2024-01-01', 'pk1'))
         .resolves.toBeUndefined()
     })
 
