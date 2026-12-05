@@ -5634,7 +5634,7 @@
     {
       "functionName": "completeSetup",
       "file": "src/client/lib/api/setup.ts",
-      "line": 25,
+      "line": 27,
       "method": "POST",
       "pathPattern": "/setup/complete",
       "serverPath": "/api/setup/complete",
@@ -5655,7 +5655,7 @@
     {
       "functionName": "testSignalBridge",
       "file": "src/client/lib/api/setup.ts",
-      "line": 34,
+      "line": 38,
       "method": "POST",
       "pathPattern": "/setup/test/signal",
       "serverPath": "/api/setup/test/signal",
@@ -5675,7 +5675,7 @@
     {
       "functionName": "testWhatsAppConnection",
       "file": "src/client/lib/api/setup.ts",
-      "line": 41,
+      "line": 45,
       "method": "POST",
       "pathPattern": "/setup/test/whatsapp",
       "serverPath": "/api/setup/test/whatsapp",
