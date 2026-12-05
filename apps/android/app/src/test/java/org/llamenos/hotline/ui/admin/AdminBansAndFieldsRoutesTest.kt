@@ -1,7 +1,14 @@
 package org.llamenos.hotline.ui.admin
 
-import org.llamenos.hotline.crypto.CryptoService
 import androidx.lifecycle.SavedStateHandle
+import io.mockk.coEvery
+import io.mockk.mockk
+import org.llamenos.hotline.api.SessionState
+import org.llamenos.hotline.crypto.CryptoService
+import org.llamenos.hotline.crypto.EncryptedCase
+import org.llamenos.hotline.crypto.NoAdminReaderException
+import org.llamenos.hotline.crypto.OpenedBanReason
+import org.llamenos.protocol.RecipientEnvelope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -11,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -63,10 +71,39 @@ class AdminBansAndFieldsRoutesTest {
     /** The server's keyed ban hash stands in as a stable 64-hex digest of the number; the response carries no digits of it. */
     private fun hashOf(phone: String) = "%064x".format(phone.filter { it.isDigit() }.toBigInteger())
 
-    private fun ban(phone: String, reason: String): JsonObject = Json.parseToJsonElement(
-        """{"phoneHash":"${hashOf(phone)}","reason":"$reason",
-        |"bannedBy":"${"aa".repeat(32)}","bannedAt":"2026-10-20T10:00:00.000Z"}""".trimMargin(),
+    /** A ban row as the hub stores it: the reason, when there is one, is only ciphertext (#2191). */
+    private fun ban(phone: String, encryptedReason: JsonElement?): JsonObject = Json.parseToJsonElement(
+        """{"phoneHash":"${hashOf(phone)}",
+        |"bannedBy":"${"aa".repeat(32)}","bannedAt":"2026-10-20T10:00:00.000Z"
+        |${encryptedReason?.let { ""","encryptedReason":$it""" }.orEmpty()}}""".trimMargin(),
     ).jsonObject
+
+    /** The one admin reader of the hub; a stand-in device key the sealed reason is addressed to. */
+    private val adminReader = "ad".repeat(32)
+
+    private fun hex(text: String) = text.encodeToByteArray().joinToString("") { "%02x".format(it) }
+
+    private fun unhex(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray().decodeToString()
+
+    /**
+     * The crate is native and not loaded in a unit test, so seal and open are a reversible stand-in:
+     * the "ciphertext" is the hex of the text, which is never the text itself on the wire.
+     */
+    private val crypto: CryptoService = mockk<CryptoService>(relaxed = true).also { c ->
+        coEvery { c.sealBanReason(any(), any()) } answers {
+            EncryptedCase(
+                ciphertextHex = hex(firstArg()),
+                envelopes = secondArg<List<String>>().map { RecipientEnvelope(pubkey = it, enc = "e1".repeat(32), ct = "c1".repeat(48)) },
+            )
+        }
+        coEvery { c.openBanReason(any(), any()) } answers { unhex(firstArg()) }
+    }
+
+    private var adminReaders: suspend () -> List<String> = { listOf(adminReader) }
+
+    private val sessionState: SessionState = mockk<SessionState>().also { s ->
+        coEvery { s.adminReaders(any(), any()) } coAnswers { adminReaders() }
+    }
 
     @Before
     fun setUp() {
@@ -78,11 +115,12 @@ class AdminBansAndFieldsRoutesTest {
                 val body = Json.parseToJsonElement(call.body).jsonObject
                 val phone = body["phone"]?.jsonPrimitive?.content
                 when {
-                    (body.keys - setOf("phone", "reason")).isNotEmpty() ->
+                    // The body is strict: a plaintext `reason` is an unrecognised key (#2191).
+                    (body.keys - setOf("phone", "encryptedReason")).isNotEmpty() ->
                         json("""{"error":"unrecognised keys"}""", 400)
                     phone == null || !e164.matches(phone) -> json("""{"error":"Invalid phone"}""", 400)
                     else -> {
-                        val row = ban(phone, body["reason"]?.jsonPrimitive?.content.orEmpty())
+                        val row = ban(phone, body["encryptedReason"])
                         bans += row
                         json("""{"ban":$row}""")
                     }
@@ -91,12 +129,12 @@ class AdminBansAndFieldsRoutesTest {
             Route("POST", "/api/hubs/:hubId/bans/bulk") { call ->
                 val body = Json.parseToJsonElement(call.body).jsonObject
                 val phones = body["phones"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
-                if ((body.keys - setOf("phones", "reason")).isNotEmpty() || phones.isEmpty() ||
+                if ((body.keys - setOf("phones", "encryptedReason")).isNotEmpty() || phones.isEmpty() ||
                     phones.any { !e164.matches(it) }
                 ) {
                     json("""{"error":"Invalid body"}""", 400)
                 } else {
-                    phones.forEach { bans += ban(it, body["reason"]?.jsonPrimitive?.content.orEmpty()) }
+                    phones.forEach { bans += ban(it, body["encryptedReason"]) }
                     json("""{"count":${phones.size}}""")
                 }
             },
@@ -129,7 +167,7 @@ class AdminBansAndFieldsRoutesTest {
         server.shutdown()
     }
 
-    private fun viewModel() = AdminViewModel(server.apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS)
+    private fun viewModel() = AdminViewModel(server.apiService, SavedStateHandle(), crypto, TEST_INVITE_ANCHORS, sessionState)
 
     // ── Ban list ─────────────────────────────────────────────────────────────
 
@@ -147,20 +185,57 @@ class AdminBansAndFieldsRoutesTest {
             )
             val sent = Json.parseToJsonElement(routes.bodiesSentTo("POST /api/hubs/hub-a/bans").single()).jsonObject
             assertEquals("+15551234567", sent.getValue("phone").jsonPrimitive.content)
-            assertEquals("harassing calls", sent.getValue("reason").jsonPrimitive.content)
+            // The reason leaves the phone sealed; the typed text is never a key of the body (#2191).
+            assertTrue("a plaintext reason must not be sent: $sent", "reason" !in sent)
+            val sealed = sent.getValue("encryptedReason").jsonObject
+            assertTrue("the ciphertext is not the text", sealed.getValue("encryptedContent").jsonPrimitive.content != "harassing calls")
+            assertEquals(
+                "sealed to the hub's admin reader, and to nobody else the caller named",
+                listOf(adminReader),
+                sealed.getValue("envelopes").jsonArray.map { it.jsonObject.getValue("pubkey").jsonPrimitive.content },
+            )
             assertTrue("`identifier` is not a field createBanBodySchema declares: $sent", "identifier" !in sent)
             assertNull(vm.uiState.value.bansError)
             // Round trip: the server holds it and the screen shows what the server holds.
             assertEquals(1, bans.size)
             val shown = vm.uiState.value.bans.single()
-            // The list holds a reason and a date and no number, masked or not.
-            assertEquals("harassing calls", shown.reason)
+            // The list holds the sealed reason, which this device opens, and no number, masked or not.
+            assertEquals(OpenedBanReason.Text("harassing calls"), vm.uiState.value.banReasons[shown.phoneHash])
             assertEquals(bans.single().getValue("phoneHash").jsonPrimitive.content, shown.phoneHash)
         }
 
     // Removing a ban and deleting a custom field are destructive, so they only run behind the
     // confirmation dialog (#2540) and are asserted through the real tabs, route and all, in
     // AdminDeletionConfirmationTest — a ViewModel call can no longer reach them without it.
+
+    @Test
+    fun `a ban with no reason posts none and shows none`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = viewModel()
+
+        vm.addBan("+15551234568", "   ")
+        advanceUntilIdle()
+
+        val sent = Json.parseToJsonElement(routes.bodiesSentTo("POST /api/hubs/hub-a/bans").single()).jsonObject
+        assertTrue("no reason, nothing sealed: $sent", "encryptedReason" !in sent && "reason" !in sent)
+        assertTrue(vm.uiState.value.banReasons.isEmpty())
+        assertEquals(1, vm.uiState.value.bans.size)
+    }
+
+    @Test
+    fun `a reason no admin of the hub could read is not sent and the dialog stays open`() =
+        runTest(UnconfinedTestDispatcher()) {
+            adminReaders = { throw NoAdminReaderException() }
+            val vm = viewModel()
+            vm.showAddBanDialog()
+
+            vm.addBan("+15551234569", "harassing calls")
+            advanceUntilIdle()
+
+            assertTrue("nothing is posted", routes.bodiesSentTo("POST /api/hubs/hub-a/bans").isEmpty())
+            assertTrue("the refusal reaches the screen", vm.uiState.value.bansError?.isNotBlank() == true)
+            assertTrue("the typed input is still on screen", vm.uiState.value.showAddBanDialog)
+            assertTrue(bans.isEmpty())
+        }
 
     @Test
     fun `bulk import posts the phones and every one is banned`() = runTest(UnconfinedTestDispatcher()) {
@@ -176,6 +251,8 @@ class AdminBansAndFieldsRoutesTest {
         assertNull(vm.uiState.value.bansError)
         assertEquals(2, bans.size)
         assertEquals(2, vm.uiState.value.bans.size)
+        val sent = Json.parseToJsonElement(routes.bodiesSentTo("POST /api/hubs/hub-a/bans/bulk").single()).jsonObject
+        assertTrue("a plaintext reason must not be sent: $sent", "reason" !in sent && "encryptedReason" in sent)
     }
 
     @Test

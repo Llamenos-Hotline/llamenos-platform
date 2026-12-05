@@ -30,7 +30,7 @@ Every file below is part of the normative specification.
 | 2.7–2.9 | [crypto/hub-keys-and-ws-encryption.md](crypto/hub-keys-and-ws-encryption.md) | Hub key management and rotation, WebSocket event encryption, server keypair |
 | 2.10–2.12 | [crypto/hmac-and-device-keys.md](crypto/hmac-and-device-keys.md) | HMAC operations, per-device key storage, audit log hash chain |
 | 2.13–2.17 | [crypto/transcripts-drafts-exports-uploads.md](crypto/transcripts-drafts-exports-uploads.md) | Legacy V1 note decryption, transcription, drafts, exports, encrypted file uploads |
-| 2.18–2.19 | [crypto/case-records-and-availability.md](crypto/case-records-and-availability.md) | Case record and comment encryption, availability reasons and shift override notes |
+| 2.18–2.20 | [crypto/case-records-and-availability.md](crypto/case-records-and-availability.md) | Case record and comment encryption, availability reasons and shift override notes, hub ban reasons |
 | 3 | [websocket.md](websocket.md) | Relay event schema |
 | 4 | [rest/overview.md](rest/overview.md) | Base path and conventions for every REST endpoint |
 | 4.1–4.4 | [rest/public-and-authentication.md](rest/public-and-authentication.md) | Public endpoints, auth, WebAuthn, invites |

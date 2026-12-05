@@ -92,8 +92,10 @@ final class AdminViewModelPromoteBanTests: XCTestCase {
         let body = try XCTUnwrap(
             try JSONSerialization.jsonObject(with: MockURLProtocol.capturedBodies[index]) as? [String: Any]
         )
-        // createPlatformBanBodySchema: {phoneHash, reason?}.
-        XCTAssertEqual(Set(body.keys), ["phoneHash", "reason"], "got \(body)")
+        // createPlatformBanBodySchema is strict: {phoneHash} and nothing else. A platform
+        // ban has no reader set to seal a reason to (#2191), so the typed reason above
+        // must not travel — as text or as ciphertext.
+        XCTAssertEqual(Set(body.keys), ["phoneHash"], "got \(body)")
         XCTAssertEqual((body["phoneHash"] as? String)?.count, 128)
         assertNumberNeverSent()
     }

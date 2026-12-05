@@ -1,5 +1,6 @@
 package org.llamenos.hotline.ui.dashboard
 
+import org.llamenos.hotline.api.SessionState
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -147,6 +148,7 @@ class DashboardInitialHubSelectionTest {
                 hubRepository,
                 mockPushRegistrationManager(),
                 EndedCallHold(),
+                mockk<SessionState>(relaxed = true),
             )
             advanceUntilIdle()
 
@@ -182,6 +184,7 @@ class DashboardInitialHubSelectionTest {
                 hubRepository,
                 mockPushRegistrationManager(),
                 EndedCallHold(),
+                mockk<SessionState>(relaxed = true),
             )
             advanceUntilIdle()
 

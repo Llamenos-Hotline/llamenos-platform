@@ -2999,8 +2999,6 @@
     "promoteConfirmMessage": "This will apply this ban across all hubs. Continue?",
     "promoteConfirmTitle": "Promote Ban to Platform",
     "promotedFrom": "Promoted from hub",
-    "reason": "Reason",
-    "reasonPlaceholder": "Reason for ban",
     "removeConfirmMessage": "यह कॉलर इस डिप्लॉयमेंट के सभी हब तक फिर से पहुँच सकेगा, केवल एक तक नहीं। नंबर का केवल एक एकतरफ़ा हैश रखा जाता है, इसलिए आप उसे दोबारा तभी प्रतिबंधित कर सकते हैं जब नंबर अब भी आपके पास हो। हटाने की प्रक्रिया ऑडिट लॉग में दर्ज होती है।",
     "removeConfirmTitle": "यह प्लेटफ़ॉर्म प्रतिबंध हटाएँ?",
     "scopeHub": "Hub",

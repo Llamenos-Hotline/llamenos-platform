@@ -58,7 +58,6 @@ fun PlatformBansTab(
     val uiState by viewModel.uiState.collectAsState()
     // The admin types a number; only its ban digest is ever sent (#2759, AdminViewModel).
     var addPhone by remember { mutableStateOf("") }
-    var addReason by remember { mutableStateOf("") }
     var banToRemove by remember { mutableStateOf<PlatformBanRow?>(null) }
 
     // Removing a platform ban re-admits the caller on every hub: ask first (#2540). The dialog is
@@ -68,8 +67,7 @@ fun PlatformBansTab(
         DeletionConfirmed.Dialog(
             action = AdminDeletion.PLATFORM_BAN,
             targetId = ban.id,
-            subject = listOfNotNull(ban.phoneHash.take(16) + "...", ban.reason?.takeIf { it.isNotBlank() })
-                .joinToString(" · "),
+            subject = ban.phoneHash.take(16) + "...",
             onConfirmed = {
                 banToRemove = null
                 viewModel.removePlatformBan(ban.id, it)
@@ -95,24 +93,13 @@ fun PlatformBansTab(
                             .fillMaxWidth()
                             .testTag("platform-ban-phone-input"),
                     )
-                    Spacer(Modifier.height(8.dp))
-                    PrivateOutlinedTextField(
-                        value = addReason,
-                        onValueChange = { addReason = it },
-                        label = { Text(stringResource(R.string.admin_ban_reason_label)) },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("platform-ban-reason-input"),
-                    )
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.addPlatformBan(addPhone, addReason)
+                        viewModel.addPlatformBan(addPhone)
                         addPhone = ""
-                        addReason = ""
                     },
                     enabled = E164.matches(addPhone.trim()),
                     modifier = Modifier.testTag("confirm-platform-ban"),
@@ -225,7 +212,7 @@ fun PlatformBansTab(
                             modifier = Modifier.testTag("platform-ban-search-results"),
                         ) {
                             items(
-                                items = uiState.platformBanSearchResults.map { PlatformBanRow(it.id, it.phoneHash, it.reason) },
+                                items = uiState.platformBanSearchResults.map { PlatformBanRow(it.id, it.phoneHash) },
                                 key = { it.id },
                             ) { ban ->
                                 PlatformBanCard(
@@ -245,7 +232,7 @@ fun PlatformBansTab(
                             .testTag("platform-bans-list"),
                     ) {
                         items(
-                            items = uiState.platformBans.map { PlatformBanRow(it.id, it.phoneHash, it.reason) },
+                            items = uiState.platformBans.map { PlatformBanRow(it.id, it.phoneHash) },
                             key = { it.id },
                         ) { ban ->
                             PlatformBanCard(
@@ -282,7 +269,8 @@ fun PlatformBansTab(
 private val E164 = Regex("^\\+\\d{7,15}$")
 
 /** One platform-ban row, from the list (`PlatformBanListResponseBan`) or a search result. */
-private data class PlatformBanRow(val id: String, val phoneHash: String, val reason: String?)
+/** A platform ban has no reason: it has no reader set to seal one to (#2191). */
+private data class PlatformBanRow(val id: String, val phoneHash: String)
 
 @Composable
 private fun PlatformBanCard(
@@ -321,17 +309,6 @@ private fun PlatformBanCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("platform-ban-hash-${ban.id}"),
                 )
-
-                if (!ban.reason.isNullOrBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = ban.reason,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
 
             IconButton(

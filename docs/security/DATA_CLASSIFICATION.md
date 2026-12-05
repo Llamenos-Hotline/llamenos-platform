@@ -298,7 +298,8 @@ Complete inventory of all data stored and processed by Llamenos, with classifica
 | `device_wipe_records[].acknowledgment` | Plaintext | Indefinite | Signed wipe confirmation (`LABEL_DEVICE_WIPE_SIG`) |
 | `platform_bans[].phoneHash` | Hashed (HMAC-SHA256) | Indefinite | Cross-hub aggregated ban; HMAC-SHA256 with operator secret |
 | `platform_bans[].scope` | Plaintext | Indefinite | `hub` or `platform` |
-| `platform_bans[].reason` | Plaintext | Indefinite | Admin-provided reason |
+| `bans[].encryptedReason` | **E2EE** | Indefinite | Hub ban reason, HPKE-sealed to the author and the hub's `admin` reader set under `LABEL_BAN_REASON` by `ban_reason.rs`; stored as `encrypted_reason` + `reason_envelopes` (PROTOCOL §2.20). Plaintext until #2191 |
+| `platform_bans[].reason` | — | — | Does not exist: a platform ban has no reader set to seal a reason to, and carries none (#2191) |
 | `platform_bans[].createdBy` | Plaintext | Indefinite | Admin pubkey |
 | Per-user audit envelope key | **E2EE** | Account lifetime (destroyed on erasure) | HPKE-wrapped per admin (label: `LABEL_AUDIT_USER_KEY_WRAP`); destruction = crypto-shredding |
 

@@ -53,8 +53,11 @@ struct BanListView: View {
         List {
             Section {
                 ForEach(viewModel.bans) { ban in
-                    BanRowView(ban: ban) {
-                        pendingDeletion = PendingDeletion(.ban, targetId: ban.id, subject: ban.reasonText ?? "")
+                    let reason = viewModel.reason(of: ban)
+                    BanRowView(ban: ban, reason: reason) {
+                        // The subject is the reason as opened on this device (#2191): the
+                        // server holds only ciphertext, so there is no plaintext to name it by.
+                        pendingDeletion = PendingDeletion(.ban, targetId: ban.id, subject: reason?.openedText ?? "")
                     }
                     .accessibilityIdentifier("ban-row-\(ban.id)")
                 }
@@ -84,7 +87,7 @@ struct BanListView: View {
 
                         TextField(
                             NSLocalizedString("admin_ban_hash_placeholder", comment: "SHA-256 hash of phone number or identifier"),
-                            text: $viewModel.newBanIdentifierHash
+                            text: $viewModel.newBanPhone
                         )
                         .font(.brandMono(.body))
                         .autocorrectionDisabled()
@@ -129,7 +132,7 @@ struct BanListView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(NSLocalizedString("cancel", comment: "Cancel")) {
-                        viewModel.newBanIdentifierHash = ""
+                        viewModel.newBanPhone = ""
                         viewModel.newBanReason = ""
                         viewModel.showAddBanSheet = false
                     }
@@ -142,7 +145,7 @@ struct BanListView: View {
                     }
                     .fontWeight(.semibold)
                     .disabled(
-                        viewModel.newBanIdentifierHash
+                        viewModel.newBanPhone
                             .trimmingCharacters(in: .whitespacesAndNewlines)
                             .isEmpty
                     )
@@ -199,6 +202,10 @@ struct BanListView: View {
 /// number for a ban, so there is none to show, masked or otherwise.
 struct BanRowView<Row: BanRowDisplay>: View {
     let ban: Row
+    /// The ban's reason, opened on this device (#2191). `nil` for a ban with none, and
+    /// for every platform ban, which carries none: the row then names the ban by the
+    /// start of its digest instead.
+    var reason: OpenedShiftField?
     let onDelete: () -> Void
 
     var body: some View {
@@ -209,7 +216,7 @@ struct BanRowView<Row: BanRowDisplay>: View {
                     .foregroundStyle(Color.brandDestructive)
 
                 // Reason
-                Text(ban.reasonText ?? "")
+                Text(reason?.displayText ?? String(ban.phoneHash.prefix(12)))
                     .font(.brand(.subheadline))
                     .foregroundStyle(Color.brandForeground)
                     .lineLimit(2)

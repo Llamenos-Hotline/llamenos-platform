@@ -84,6 +84,12 @@ enum OpenedShiftField: Equatable, Sendable {
         return text.isEmpty ? nil : .text(text)
     }
 
+    /// The opened text, or `nil` when this device could not open it.
+    var openedText: String? {
+        if case .text(let text) = self { return text }
+        return nil
+    }
+
     /// What a row renders for this field.
     var displayText: String {
         switch self {

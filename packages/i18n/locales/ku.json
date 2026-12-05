@@ -3556,7 +3556,6 @@
   "cancel": "Betal bike",
   "deepLinkConfirmCancel": "Betal bike",
   "platformBans": {
-    "reason": "Sedem",
     "confirmBulkImport": "Têxe",
     "scopeHub": "Navend",
     "scopePlatform": "Platform",
@@ -3587,7 +3586,6 @@
     "promoteConfirmMessage": "This will apply this ban across all hubs. Continue?",
     "promoteConfirmTitle": "Promote Ban to Platform",
     "promotedFrom": "Promoted from hub",
-    "reasonPlaceholder": "Reason for ban",
     "searchPlaceholder": "Search bans by identifier hash...",
     "searchResults": "{{count}} results",
     "searchTitle": "Search All Bans",

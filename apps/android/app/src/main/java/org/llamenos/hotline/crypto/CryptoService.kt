@@ -722,6 +722,63 @@ class CryptoService @Inject constructor() {
         }
     }
 
+    // ---- Hub ban reasons (sealed, #2191) ----
+
+    /**
+     * Seal a hub ban's free-text reason as this device for this device plus
+     * [readerPubkeys] (X25519, the hub's admin readers).
+     *
+     * The label and AAD are not arguments: [org.llamenos.core.mobileSealBanReason]
+     * derives both inside `packages/crypto/src/ban_reason.rs`, so a ban reason does
+     * not open as a case record, a shift field or a note.
+     */
+    suspend fun sealBanReason(
+        plaintext: String,
+        readerPubkeys: List<String>,
+    ): EncryptedCase = withContext(computeDispatcher) {
+        NativeCryptoLibrary.require()
+        if (!isUnlocked) throw CryptoException("No key loaded")
+        try {
+            val sealed = org.llamenos.core.mobileSealBanReason(
+                plaintext = plaintext,
+                readerPubkeys = readerPubkeys,
+            )
+            EncryptedCase(
+                ciphertextHex = sealed.encryptedContent,
+                envelopes = sealed.readerEnvelopes.map {
+                    RecipientEnvelope(pubkey = it.pubkey, enc = it.enc, ct = it.ct)
+                },
+            )
+        } catch (e: org.llamenos.core.CryptoException) {
+            throw CryptoException("Ban reason encryption failed: ${e.message}", e)
+        }
+    }
+
+    /**
+     * Open a sealed ban reason as this device. [envelopes] are all of its envelopes
+     * as they arrive on the wire; Rust picks the one addressed to this device.
+     * Returns null when none is ours — this device is not a reader. An envelope that
+     * IS ours but will not open throws, exactly as [openCase] does.
+     */
+    suspend fun openBanReason(
+        encryptedContent: String,
+        envelopes: List<RecipientEnvelope>,
+    ): String? = withContext(computeDispatcher) {
+        NativeCryptoLibrary.require()
+        val ours = encryptionPubkeyHex ?: return@withContext null
+        if (!isUnlocked || envelopes.none { it.pubkey.equals(ours, ignoreCase = true) }) {
+            return@withContext null
+        }
+        try {
+            org.llamenos.core.mobileOpenBanReason(
+                encryptedContent = encryptedContent,
+                envelopes = envelopes.map { it.toFfiRecipientEnvelope() },
+            )
+        } catch (e: org.llamenos.core.CryptoException) {
+            throw CryptoException("Ban reason decryption failed: ${e.message}", e)
+        }
+    }
+
     private fun RecipientEnvelope.toFfiRecipientEnvelope() =
         org.llamenos.core.RecipientKeyEnvelope(pubkey = pubkey, enc = enc, ct = ct)
 
