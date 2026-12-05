@@ -9,9 +9,11 @@
  * NO VERDICT". The cause is GitHub's, not ours (#3495): every such job carries
  * GitHub's own annotations "The job was not acquired by Runner of type hosted
  * even after multiple attempts" and "Due to capacity constraints, jobs
- * targeting macOS arm64 runners may experience longer queue times", and each
- * was abandoned with the org's 5-job macOS cap NOT spent (2 of 5 in use at
- * most). Nothing we configure — cap, timeout-minutes, concurrency — moves it.
+ * targeting macOS arm64 runners may experience longer queue times", and none
+ * was abandoned with the org's 5-job macOS cap spent: at most 2 hosted macOS
+ * jobs were running, and in 6 of 12 none at all. Nothing we configure — cap,
+ * timeout-minutes, concurrency — moves it. Evidence and rates:
+ * docs/runbooks/hosted-macos-abandonment.md.
  * Its guard read ios-e2e.yml alone. ci.yml's `ios-compile-check`
  * was still on `macos-15`, and PR #2749 was blocked by exactly that mechanism
  * while the guard passed. A guard scoped narrower than the class reports
