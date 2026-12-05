@@ -137,3 +137,42 @@ export function supplyChainWaiverLines(report: Pick<VerifyReport, 'supplyChainWa
   const w = report.supplyChainWaivedFor
   return w === undefined ? [] : [`- supply-chain refusal lifted: ${w.kind} — ${w.reason}`]
 }
+
+/**
+ * The fragment route says so when it lifts the supply-chain refusal (#3537),
+ * for the same reason the automation waiver does: a lifted refusal that leaves
+ * no trace in the check's output is a defence nobody can see.
+ */
+export function fragmentRouteLines(report: Pick<VerifyReport, 'fragmentRoute'>): string[] {
+  const r = report.fragmentRoute
+  if (r === undefined) return []
+  const files = [...r.fragments, ...r.definitions].join(', ')
+  return [
+    `- supply-chain refusal lifted: fragment route (#3537) — a lane-less PR whose only grant-excluded files are ` +
+    `fragments and their byte-identical rendered definitions (${files}); the sign-off is the CODEOWNERS approval on .claude/agents/`,
+  ]
+}
+
+const ticked = (paths: readonly string[]): string => paths.map((p) => `\`${p}\``).join(', ')
+
+/**
+ * The change in authority a fragment edit makes, one line per lane (#3537): what
+ * it adds to and removes from the lane's owned and not-owned paths, merge base
+ * to head. Shown whenever the diff touches a fragment — also when it changes no
+ * scope, which a reviewer of a prose-only edit should be able to see as well.
+ */
+export function laneScopeDeltaLines(report: Pick<VerifyReport, 'laneScopeDelta'>): string[] {
+  const delta = report.laneScopeDelta
+  if (delta === undefined) return []
+  if (delta.length === 0) return ['- lane scope change: none — no lane\'s owned or not-owned paths change']
+  const lines = ['- lane scope change (owned-path delta per lane, merge base → head):']
+  for (const d of delta) {
+    const parts: string[] = []
+    if (d.owned.added.length > 0) parts.push(`owned + ${ticked(d.owned.added)}`)
+    if (d.owned.removed.length > 0) parts.push(`owned − ${ticked(d.owned.removed)}`)
+    if (d.notOwned.added.length > 0) parts.push(`not owned + ${ticked(d.notOwned.added)}`)
+    if (d.notOwned.removed.length > 0) parts.push(`not owned − ${ticked(d.notOwned.removed)}`)
+    lines.push(`  - ${d.lane}: ${parts.join('; ')}`)
+  }
+  return lines
+}

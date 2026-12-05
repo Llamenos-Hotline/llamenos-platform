@@ -580,14 +580,125 @@ export function matchesSecretPath(
   return true
 }
 
-export async function loadLaneScopes(repoRoot: string): Promise<Record<string, LaneScope>> {
-  const dir = join(repoRoot, '.claude', 'agents', 'fragments')
-  const files = await readdir(dir)
+/** The directory of lane-scope fragments, repo-relative. */
+export const FRAGMENTS_DIR = '.claude/agents/fragments/'
+
+/** A fragment: a `.md` file directly inside `FRAGMENTS_DIR` — a lane's
+ *  `<id>-supervisor.md` or the shared `_worker-rules.md`. Nothing nested. */
+export function isFragmentPath(file: string): boolean {
+  if (!file.startsWith(FRAGMENTS_DIR)) return false
+  const name = file.slice(FRAGMENTS_DIR.length)
+  return name.length > '.md'.length && !name.includes('/') && name.endsWith('.md')
+}
+
+/** One fragment file: its repo-relative path and its text. */
+export interface FragmentSource {
+  file: string
+  markdown: string
+}
+
+/** The lane a fragment declares the scope of, or `undefined` for a fragment
+ *  that declares none (`_worker-rules.md`). */
+export function laneOfFragment(file: string): string | undefined {
+  if (!isFragmentPath(file) || !file.endsWith('-supervisor.md')) return undefined
+  return file.slice(FRAGMENTS_DIR.length).replace(/-supervisor\.md$/, '')
+}
+
+/** Every lane's scope as parsed from `sources`. The ONE parse: the gate's
+ *  loader (`loadLanes`) and the scope delta `fleet/verify` shows for a
+ *  fragment change (`fragment-route.ts`) both read scope through it. */
+export function laneScopesFrom(sources: readonly FragmentSource[]): Record<string, LaneScope> {
   const out: Record<string, LaneScope> = {}
-  for (const f of files) {
-    if (!f.endsWith('-supervisor.md')) continue
-    const lane = f.replace(/-supervisor\.md$/, '')
-    out[lane] = parseOwnedPaths(await readFile(join(dir, f), 'utf8'))
+  for (const s of sources) {
+    const lane = laneOfFragment(s.file)
+    if (lane !== undefined) out[lane] = parseOwnedPaths(s.markdown)
+  }
+  return out
+}
+
+export async function readFragmentSources(repoRoot: string): Promise<FragmentSource[]> {
+  const dir = join(repoRoot, FRAGMENTS_DIR)
+  const out: FragmentSource[] = []
+  for (const f of (await readdir(dir)).sort()) {
+    const file = FRAGMENTS_DIR + f
+    if (isFragmentPath(file)) out.push({ file, markdown: await readFile(join(dir, f), 'utf8') })
+  }
+  return out
+}
+
+/** The raw parse of the fragments on disk. Validated only by the gate's
+ *  loader (`loadLanes` in config.ts, via `laneScopeViolations`). */
+export async function loadLaneScopes(repoRoot: string): Promise<Record<string, LaneScope>> {
+  return laneScopesFrom(await readFragmentSources(repoRoot))
+}
+
+function longestMatch(file: string, patterns: readonly string[]): string | undefined {
+  let best: string | undefined
+  for (const p of patterns) {
+    if (matchesPath(file, p) && (best === undefined || p.length > best.length)) best = p
+  }
+  return best
+}
+
+/**
+ * Whether `scope` OWNS `file`: an owned pattern matches it and is more specific
+ * than any not-owned pattern that also matches (longest match wins; an exact
+ * tie goes to not-owned, deny being the safe default). The ownership rule of
+ * `checkScope` (scope.ts), which calls this — kept here so the loader's limits
+ * below decide ownership exactly as the gate does.
+ */
+export function scopeOwns(scope: LaneScope, file: string): boolean {
+  const owned = longestMatch(file, scope.owned)
+  if (owned === undefined) return false
+  const notOwned = longestMatch(file, scope.notOwned)
+  return notOwned === undefined || notOwned.length < owned.length
+}
+
+/** A fragment path that exists in no tree: an ownership probe for a fragment
+ *  that has not been written yet. */
+const NEW_FRAGMENT_PROBE = `${FRAGMENTS_DIR}new-supervisor.md`
+
+/**
+ * What no fragment may grant, whatever a reviewer approves (#3537). Two limits,
+ * each a sentence of refusal per offending owned entry:
+ *
+ * 1. A NEVER-WRITE path. An owned entry that itself names one — `.env`,
+ *    `deploy/ansible/vars-production.yml`, `*.pem` — is refused. The entry is
+ *    read as a path (a leading `/` anchor dropped) and compared with the
+ *    never-write gate's own matcher, so a committed template such as
+ *    `/.env.example` is not a secret here either. A directory grant is not
+ *    refused for CONTAINING a secret-shaped file: the never-write gate binds
+ *    every lane absolutely at write time, whatever it owns. This limit refuses
+ *    a fragment that says it grants one.
+ * 2. A FRAGMENT. A lane that owns a fragment could widen its own authority.
+ *    Decided by `scopeOwns` — the gate's own ownership rule, not a prefix test
+ *    — over every fragment path in `sources` plus one that does not exist yet,
+ *    so infra's `.claude/` with `.claude/agents/fragments/` under "Does NOT
+ *    own" passes, and `.claude/`, `*.md` or a named fragment without that
+ *    carve-out is refused.
+ *
+ * Pure. `loadLanes` throws on any violation (a bad fragment on `main` stops the
+ * fleet, never runs it unscoped), and `fleet/verify` refuses a PR whose HEAD
+ * fragments have one, so a bad fragment cannot merge in the first place.
+ */
+export function laneScopeViolations(sources: readonly FragmentSource[], neverWrite: readonly string[]): string[] {
+  const probes = [...new Set([...sources.map((s) => s.file), NEW_FRAGMENT_PROBE])]
+  const out: string[] = []
+  for (const s of sources) {
+    const lane = laneOfFragment(s.file)
+    if (lane === undefined) continue
+    const scope = parseOwnedPaths(s.markdown)
+    for (const entry of scope.owned) {
+      const asPath = entry.startsWith('/') ? entry.slice(1) : entry
+      const secret = neverWrite.find((nw) => matchesSecretPath(asPath, nw))
+      if (secret !== undefined) {
+        out.push(`${s.file}: lane "${lane}" owns \`${entry}\`, a never-write path (\`${secret}\`)`)
+      }
+      const fragment = probes.find((f) => scopeOwns({ owned: [entry], notOwned: scope.notOwned }, f))
+      if (fragment !== undefined) {
+        out.push(`${s.file}: lane "${lane}" owns \`${entry}\`, which grants the fragment \`${fragment}\``)
+      }
+    }
   }
   return out
 }

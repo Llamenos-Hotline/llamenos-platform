@@ -1,13 +1,5 @@
-import { isGrantExcluded, matchesPath, type GrantException, type LaneScope } from './fragments.js'
+import { isGrantExcluded, matchesPath, scopeOwns, type GrantException, type LaneScope } from './fragments.js'
 import { secretFinding, type FileContent } from './write-gate.js'
-
-function longestMatch(file: string, patterns: string[]): string | undefined {
-  let best: string | undefined
-  for (const p of patterns) {
-    if (matchesPath(file, p) && (best === undefined || p.length > best.length)) best = p
-  }
-  return best
-}
 
 /**
  * Two rulings correct the brief this was drafted from:
@@ -81,13 +73,11 @@ export function checkScope(
       forbidden.push(f)
       continue
     }
-    const ownedMatch = longestMatch(f, scope.owned)
-    const notOwnedMatch = longestMatch(f, scope.notOwned)
-    if (notOwnedMatch !== undefined && (ownedMatch === undefined || notOwnedMatch.length >= ownedMatch.length)) {
-      strayed.push(f)
-      continue
-    }
-    if (scope.owned.length > 0 && ownedMatch === undefined) strayed.push(f)
+    // An empty `owned` list is unrestricted: only a not-owned match strays.
+    const strays = scope.owned.length === 0
+      ? scope.notOwned.some((p) => matchesPath(f, p))
+      : !scopeOwns(scope, f)
+    if (strays) strayed.push(f)
   }
   return { forbidden, strayed }
 }
