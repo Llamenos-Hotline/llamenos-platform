@@ -4,7 +4,7 @@ import type {
 } from '@protocol/schemas/provider-setup'
 import type { ProviderCapabilityImpl, ConnectionTestResult, SipTrunkConfig, SipTrunkRequest } from '../types'
 import { ProviderApiError } from '../types'
-import { validateExternalUrl } from '../../../lib/ssrf-guard'
+import { validateExternalUrlWithDns } from '../../../lib/ssrf-guard'
 import { safeFetch } from '../../../lib/safe-fetch'
 
 export const asteriskProvider: ProviderCapabilityImpl = {
@@ -15,7 +15,7 @@ export const asteriskProvider: ProviderCapabilityImpl = {
     const ariUrl = String(credentials.ariUrl ?? '')
     const ariUsername = String(credentials.ariUsername ?? '')
     const ariPassword = String(credentials.ariPassword ?? '')
-    const ssrfError = validateExternalUrl(ariUrl, 'Asterisk ARI URL')
+    const ssrfError = await validateExternalUrlWithDns(ariUrl, 'Asterisk ARI URL')
     if (ssrfError) {
       return { connected: false, latencyMs: 0, error: ssrfError, errorType: 'unknown' }
     }
@@ -25,7 +25,6 @@ export const asteriskProvider: ProviderCapabilityImpl = {
         headers: {
           Authorization: `Basic ${btoa(`${ariUsername}:${ariPassword}`)}`,
         },
-        ssrfGuard: false,
       })
       if (!res.ok) {
         await res.text()
@@ -88,7 +87,7 @@ export const asteriskProvider: ProviderCapabilityImpl = {
     request: SipTrunkRequest,
   ): Promise<SipTrunkConfig> {
     const ariUrl = String(credentials.ariUrl ?? '')
-    const ssrfError = validateExternalUrl(ariUrl, 'Asterisk ARI URL')
+    const ssrfError = await validateExternalUrlWithDns(ariUrl, 'Asterisk ARI URL')
     if (ssrfError) {
       throw new ProviderApiError(ssrfError, 400, 'SSRF validation failed')
     }
@@ -272,7 +271,6 @@ function ariConfigClient(ariUrl: string, ariUsername: string, ariPassword: strin
         body: JSON.stringify({
           fields: Object.entries(fields).map(([attribute, value]) => ({ attribute, value })),
         }),
-        ssrfGuard: false,
       })
       // The success body echoes every field back, auth passwords included: never read it.
       if (!res.ok) {
@@ -283,7 +281,7 @@ function ariConfigClient(ariUrl: string, ariUsername: string, ariPassword: strin
 
     /** Delete the object if it exists */
     async remove(type: TrunkObjectType, id: string): Promise<void> {
-      const res = await safeFetch(url(type, id), { method: 'DELETE', headers, ssrfGuard: false })
+      const res = await safeFetch(url(type, id), { method: 'DELETE', headers })
       if (!res.ok && res.status !== 404) {
         throw new ProviderApiError(`Asterisk refused to remove the SIP trunk's ${type}`, res.status, await res.text())
       }

@@ -5,7 +5,7 @@ import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
 import { requirePermission } from '../middleware/permission-guard'
 import { audit } from '../services/audit'
-import { validateExternalUrl } from '../lib/ssrf-guard'
+import { validateExternalUrlWithDns } from '../lib/ssrf-guard'
 import { setupStateSchema, setupCompleteBodySchema } from '@protocol/schemas/settings'
 import {
   setupStateResponseSchema,
@@ -199,7 +199,7 @@ setup.post('/test/signal', requirePermission('settings:manage-messaging'),
   async (c) => {
     const body = c.req.valid('json')
 
-    const bridgeError = validateExternalUrl(body.bridgeUrl, 'Bridge URL')
+    const bridgeError = await validateExternalUrlWithDns(body.bridgeUrl, 'Bridge URL')
     if (bridgeError) {
       return c.json({ ok: false, error: bridgeError }, 400)
     }
@@ -211,7 +211,6 @@ setup.post('/test/signal', requirePermission('settings:manage-messaging'),
       const res = await safeFetch(`${body.bridgeUrl}/v1/about`, {
         headers,
         timeoutMs: 10_000,
-        ssrfGuard: false,
       })
 
       if (res.ok) {
@@ -287,7 +286,7 @@ setup.post('/signal/register', requirePermission('settings:manage-messaging'),
   async (c) => {
     const body = c.req.valid('json')
 
-    const bridgeError = validateExternalUrl(body.bridgeUrl, 'Bridge URL')
+    const bridgeError = await validateExternalUrlWithDns(body.bridgeUrl, 'Bridge URL')
     if (bridgeError) {
       return c.json({ step: 'failed' as const, error: bridgeError }, 400)
     }
@@ -331,7 +330,7 @@ setup.post('/signal/verify', requirePermission('settings:manage-messaging'),
   async (c) => {
     const body = c.req.valid('json')
 
-    const bridgeError = validateExternalUrl(body.bridgeUrl, 'Bridge URL')
+    const bridgeError = await validateExternalUrlWithDns(body.bridgeUrl, 'Bridge URL')
     if (bridgeError) {
       return c.json({ step: 'failed' as const, error: bridgeError }, 400)
     }
@@ -374,7 +373,7 @@ setup.post('/signal/unregister', requirePermission('settings:manage-messaging'),
   async (c) => {
     const body = c.req.valid('json')
 
-    const bridgeError = validateExternalUrl(body.bridgeUrl, 'Bridge URL')
+    const bridgeError = await validateExternalUrlWithDns(body.bridgeUrl, 'Bridge URL')
     if (bridgeError) {
       return c.json({ ok: false, error: bridgeError }, 400)
     }
