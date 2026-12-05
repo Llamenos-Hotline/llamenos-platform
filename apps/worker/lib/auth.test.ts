@@ -25,6 +25,7 @@ import {
   authenticateRequest,
 } from './auth'
 import type { AuthPayload } from '../types'
+import { ServiceError } from '../services/service-error'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -318,12 +319,30 @@ describe('authenticateRequest', () => {
     if (result.ok) expect(result.pubkey).toBe(pubkey)
   })
 
-  it('fails with invalid_session when session token validation fails', async () => {
+  it('fails with invalid_session when the session store rejects the token', async () => {
     const svc = makeIdentityService({
-      validateSession: vi.fn().mockRejectedValue(new Error('invalid')),
+      validateSession: vi.fn().mockRejectedValue(new ServiceError(401, 'Invalid session')),
     })
     const req = makeRequest({ Authorization: 'Session badtoken' })
     expect(await authenticateRequest(req, svc as never)).toEqual({ ok: false, reason: 'invalid_session' })
+  })
+
+  it('fails with auth_store_unavailable — not invalid_session — when the session lookup itself throws (#2173)', async () => {
+    const svc = makeIdentityService({
+      validateSession: vi.fn().mockRejectedValue(new Error('Connection terminated unexpectedly')),
+    })
+    const req = makeRequest({ Authorization: 'Session validtoken' })
+    expect(await authenticateRequest(req, svc as never)).toEqual({ ok: false, reason: 'auth_store_unavailable' })
+  })
+
+  it('fails with user_lookup_failed when the user lookup throws after a valid session (#2173)', async () => {
+    const pubkey = 'a'.repeat(64)
+    const svc = makeIdentityService({
+      validateSession: vi.fn().mockResolvedValue({ pubkey }),
+      getUserInternal: vi.fn().mockRejectedValue(new Error('Connection terminated unexpectedly')),
+    })
+    const req = makeRequest({ Authorization: 'Session validtoken' })
+    expect(await authenticateRequest(req, svc as never)).toEqual({ ok: false, reason: 'user_lookup_failed' })
   })
 
   it('fails with inactive_user when session user is inactive', async () => {
@@ -405,6 +424,20 @@ describe('authenticateRequest', () => {
       headers: { Authorization: `Bearer ${JSON.stringify(payload)}` },
     })
     expect(await authenticateRequest(req, svc as never)).toEqual({ ok: false, reason: 'nonce_store_unavailable' })
+  })
+
+  it('fails with user_lookup_failed when the Ed25519 user lookup throws (#2173)', async () => {
+    const { privKey, pubkeyHex } = makeEd25519Keys()
+    const ts = Date.now()
+    const token = await makeEd25519Token(privKey, pubkeyHex, ts, 'GET', '/api/me')
+    const payload: AuthPayload = { pubkey: pubkeyHex, timestamp: ts, token, nonce: ED25519_TEST_NONCE }
+    const svc = makeIdentityService({
+      getUserInternal: vi.fn().mockRejectedValue(new Error('db down')),
+    })
+    const req = new Request('http://localhost/api/me', {
+      headers: { Authorization: `Bearer ${JSON.stringify(payload)}` },
+    })
+    expect(await authenticateRequest(req, svc as never)).toEqual({ ok: false, reason: 'user_lookup_failed' })
   })
 
   it('calls checkAndMarkAuthNonce with SHA-256 hash of the token signature', async () => {

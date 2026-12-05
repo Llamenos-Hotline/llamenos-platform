@@ -6,6 +6,7 @@ import { buildAuthMessage, isCanonicalAuthNonce } from '@shared/auth-message'
 import type { IdentityService } from '../services/identity'
 import { createLogger } from './logger'
 import { isRevokedSigningKey } from './revoked-signing-keys'
+import { ServiceError } from '../services/service-error'
 
 const logger = createLogger('auth')
 
@@ -147,16 +148,39 @@ export async function consumeAuthToken(auth: AuthPayload, identityService: Ident
     }
     return 'consumed'
   } catch (e) {
-    logger.warn('Auth nonce check failed', { error: e })
+    logger.error('Auth nonce check failed', e)
     return 'nonce_store_unavailable'
   }
 }
 
 /**
+ * Reasons that mean "the request could not be checked", not "the request failed
+ * the check" (#2173). The session store, nonce store or user table was
+ * unreachable, so nothing is known about the caller's credentials. The answer
+ * is `503` + `Retry-After`, never `401`: every client treats a final 401 as
+ * session expiry and pushes the user through re-authentication, so an outage of
+ * seconds would sign out every volunteer mid-call. Saying "the server is
+ * unavailable" discloses nothing about any account, so it is no enumeration oracle.
+ */
+export const AUTH_UNAVAILABLE_REASONS = [
+  'auth_store_unavailable',
+  'nonce_store_unavailable',
+  'user_lookup_failed',
+] as const
+
+export type AuthUnavailableReason = (typeof AUTH_UNAVAILABLE_REASONS)[number]
+
+export function isAuthUnavailable(reason: AuthFailureReason): reason is AuthUnavailableReason {
+  return (AUTH_UNAVAILABLE_REASONS as readonly string[]).includes(reason)
+}
+
+/**
  * Why a request did not authenticate. Server-log vocabulary only: the HTTP
- * answer stays the uniform `401 {"error":"Authentication failed"}` in every
- * case, because distinguishing "unknown key" from "bad signature" to the
- * caller is a user-enumeration oracle. The reason exists for the server's own
+ * answer for a credential failure stays the uniform
+ * `401 {"error":"Authentication failed"}` in every case, because distinguishing
+ * "unknown key" from "bad signature" to the caller is a user-enumeration oracle.
+ * The `AuthUnavailableReason` members are the exception — they are not a verdict
+ * on the credentials at all and are answered `503`. The reason exists for the server's own
  * privileged log — before #1700 every Bearer-side failure, including "this
  * pubkey has never been enrolled", was logged as `signature_verification_failed`,
  * which points the reader at the wrong subsystem.
@@ -167,10 +191,9 @@ export type AuthFailureReason =
   | 'invalid_session'
   | VerifyTokenFailure
   | 'replay_detected'
-  | 'nonce_store_unavailable'
   | 'unregistered_pubkey'
   | 'inactive_user'
-  | 'user_lookup_failed'
+  | AuthUnavailableReason
 
 export interface AuthSuccess {
   pubkey: string
@@ -187,7 +210,9 @@ export type AuthResult =
  *
  * Returns `newSessionToken` when the session was rotated during renewal —
  * the caller should forward this to the client via `X-New-Session-Token` header.
- * On failure, returns WHY it failed (for the server log; never the response).
+ * On failure, returns WHY it failed. A credential failure's reason is for the
+ * server log only (the response is a uniform 401); an `AuthUnavailableReason`
+ * is answered 503 by the middleware.
  */
 export async function authenticateRequest(
   request: Request,
@@ -198,9 +223,22 @@ export async function authenticateRequest(
   // Try session token auth first (WebAuthn-based sessions)
   const sessionToken = parseSessionHeader(authHeader)
   if (sessionToken) {
+    let session: Awaited<ReturnType<IdentityService['validateSession']>>
     try {
-      const session = await identityService.validateSession(sessionToken)
-      if (isRevokedSigningKey(session.pubkey)) return { ok: false, reason: 'revoked_signing_key' }
+      session = await identityService.validateSession(sessionToken)
+    } catch (e) {
+      // `validateSession` states every verdict on the token as a ServiceError
+      // (unknown, expired, revoked, max lifetime). Anything else is the lookup
+      // itself failing — we do not know the token is bad (#2173).
+      if (e instanceof ServiceError) {
+        logger.warn('Session token validation failed', { error: e })
+        return { ok: false, reason: 'invalid_session' }
+      }
+      logger.error('Session store unavailable', e)
+      return { ok: false, reason: 'auth_store_unavailable' }
+    }
+    if (isRevokedSigningKey(session.pubkey)) return { ok: false, reason: 'revoked_signing_key' }
+    try {
       const user = await identityService.getUserInternal(session.pubkey)
       if (!user) return { ok: false, reason: 'unregistered_pubkey' }
       if (user.active === false) return { ok: false, reason: 'inactive_user' }
@@ -212,8 +250,8 @@ export async function authenticateRequest(
         newSessionToken: session.newToken,
       }
     } catch (e) {
-      logger.warn('Session token validation failed', { error: e })
-      return { ok: false, reason: 'invalid_session' }
+      logger.error('User lookup failed', e)
+      return { ok: false, reason: 'user_lookup_failed' }
     }
   }
 
@@ -239,7 +277,7 @@ export async function authenticateRequest(
     if (user.active === false) return { ok: false, reason: 'inactive_user' }
     return { ok: true, pubkey: auth.pubkey, user }
   } catch (e) {
-    logger.warn('User lookup failed', { error: e })
+    logger.error('User lookup failed', e)
     return { ok: false, reason: 'user_lookup_failed' }
   }
 }
