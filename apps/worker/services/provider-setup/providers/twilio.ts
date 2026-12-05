@@ -205,10 +205,11 @@ export const twilioProvider: ProviderCapabilityImpl = {
       params.set('SmsUrl', urls.sms)
       params.set('SmsMethod', 'POST')
     }
-    // A static document: fetched by GET, since a file host has no use for a POST body.
+    // POST, never GET: the provider sends the caller's number (From, To) with the request, and a GET puts
+    // them in the query string — in the fallback host's access log. A POST body is not logged (#2170).
     if (urls.voiceFallback) {
       params.set('VoiceFallbackUrl', urls.voiceFallback)
-      params.set('VoiceFallbackMethod', 'GET')
+      params.set('VoiceFallbackMethod', 'POST')
     }
 
     const res = await safeFetch(

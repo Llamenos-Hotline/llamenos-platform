@@ -12,6 +12,13 @@ import { webhookOrigin } from './provider-webhook-urls'
  * documents `OutageFallbackService` exports: no credentials, no caller data and
  * no way back to the origin.
  *
+ * The provider requests that URL with the CALLER'S NUMBER (`From`, `To`) and call id,
+ * so the fallback host is not entirely free of caller data: it is handed some, per
+ * request. Two things keep it out of anything that persists. Every provider is told
+ * to POST (a GET would carry the number in the query string, which a file host logs;
+ * a body it does not), and the host must answer a POST with the document and keep no
+ * request log beyond what its operator is willing to hold on the origin.
+ *
  *   FALLBACK_BASE_URL     the https origin of that host
  *   OUTAGE_EXPORT_DIR     where the exporter writes the documents the relay copies there
  */

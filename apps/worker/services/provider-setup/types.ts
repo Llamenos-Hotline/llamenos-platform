@@ -15,7 +15,9 @@ export interface WebhookUrls {
   voiceStatus: string
   /**
    * Where the provider asks when `voiceIncoming` is down or answers with an
-   * error: a static document on a host other than the origin (#2170). Absent
+   * error: a static document on a host other than the origin (#2170). Providers
+   * send the caller's number to it, so every provider is told to POST — never
+   * GET, which would put the number in that host's access log. Absent
    * when no fallback host is configured, or the provider answers in its own
    * dialplan.
    */

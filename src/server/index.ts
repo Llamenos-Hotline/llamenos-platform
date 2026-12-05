@@ -110,6 +110,13 @@ const services: Services = createServices(db, {
     SERVER_SECRET: serverSecret || undefined,
     ENVIRONMENT: process.env.ENVIRONMENT || undefined,
     DOMAIN: process.env.DOMAIN || undefined,
+    // The origin providers deliver webhooks to, which numbers are registered on
+    // (ProviderSetup) and which the fallback host must differ from (#2170).
+    WEBHOOK_BASE_URL: process.env.WEBHOOK_BASE_URL || undefined,
+    // The caller-facing fallback while this origin is down — lib/outage-fallback.ts.
+    // validateConfig() has already refused a malformed value.
+    FALLBACK_BASE_URL: process.env.FALLBACK_BASE_URL || undefined,
+    OUTAGE_EXPORT_DIR: process.env.OUTAGE_EXPORT_DIR || undefined,
     // The dev-surface factors, for services that decide per request whether a
     // caller is the test harness (services/provider-setup/signal-registration.ts).
     // All three are needed: `devSurfaceRequestAuthorized` wants the environment
@@ -215,6 +222,8 @@ const env: Record<string, unknown> = {
   DEV_AUTH_BYPASS: process.env.DEV_AUTH_BYPASS || undefined,
   DOMAIN: process.env.DOMAIN || undefined,
   WEBHOOK_BASE_URL: process.env.WEBHOOK_BASE_URL || undefined,
+  FALLBACK_BASE_URL: process.env.FALLBACK_BASE_URL || undefined,
+  OUTAGE_EXPORT_DIR: process.env.OUTAGE_EXPORT_DIR || undefined,
   CORS_ALLOWED_ORIGINS: process.env.CORS_ALLOWED_ORIGINS || undefined,
   METRICS_SCRAPE_TOKEN: process.env.METRICS_SCRAPE_TOKEN || undefined,
   SIP_BRIDGE_URL: process.env.SIP_BRIDGE_URL || undefined,

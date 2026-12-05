@@ -93,6 +93,20 @@ describe('every provisioned number has a fallback URL on a host other than the o
     expect(sent).toContain(`${ORIGIN}/api/telephony/incoming`)
   })
 
+  it.each(HOSTED)('%s is told to POST to it, so the caller\'s number never lands in a query string', async (provider) => {
+    const sent = decodeURIComponent(await provision(provider, FALLBACK))
+    expect(sent).not.toMatch(/fallback[a-z_]*method[^,<&]*get/i)
+    const explicit = {
+      twilio: 'VoiceFallbackMethod=POST',
+      signalwire: undefined, // the provider's default is POST
+      vonage: `"fallback_answer_url":{"address":"${FALLBACK}/outage/${HUB}/answer.json","http_method":"POST"}`,
+      plivo: '"fallback_method":"POST"',
+      telnyx: '"voice_method":"post"',
+      bandwidth: '<CallInitiatedFallbackMethod>POST</CallInitiatedFallbackMethod>',
+    }[provider]
+    if (explicit) expect(sent).toContain(explicit)
+  })
+
   it.each(HOSTED)('%s registers no fallback when none is configured', async (provider) => {
     expect(await provision(provider, undefined)).not.toMatch(/fallback/i)
   })

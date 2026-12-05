@@ -54,7 +54,7 @@ function escapeXml(s: string): string {
 export function outageLanguages(hubLanguages: readonly string[], catalog: IvrVoiceCatalog<unknown>): string[] {
   const spoken = hubLanguages.filter((lang) => catalog.speaks(lang) && getPrompt(OUTAGE_PROMPT_KEY, lang) !== '')
   if (spoken.length > 0) return spoken
-  return [catalog.speaks(DEFAULT_LANGUAGE) ? DEFAULT_LANGUAGE : catalog.languages[0]!]
+  return [catalog.speaks(DEFAULT_LANGUAGE) ? DEFAULT_LANGUAGE : (catalog.languages[0] ?? DEFAULT_LANGUAGE)]
 }
 
 const XML_HEADER = '<?xml version="1.0" encoding="UTF-8"?>'

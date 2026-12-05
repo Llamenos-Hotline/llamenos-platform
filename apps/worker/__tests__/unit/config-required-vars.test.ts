@@ -105,6 +105,25 @@ describe('validateConfig: the required-variable list', () => {
   ])('refuses to start with APP_DOWNLOAD_URL=%s, and names it', (value) => {
     expect(() => validateConfig({ ...completeEnv(), APP_DOWNLOAD_URL: value })).toThrow(/APP_DOWNLOAD_URL/)
   })
+
+  // The caller-facing fallback (#2170): optional, but a value that cannot work is refused
+  // at startup instead of being registered on every number the server provisions.
+  it('leaves FALLBACK_BASE_URL optional, and accepts an https host other than the webhook host', () => {
+    expect(() => validateConfig({ ...completeEnv(), FALLBACK_BASE_URL: '   ' })).not.toThrow()
+    expect(() => validateConfig({ ...completeEnv(), FALLBACK_BASE_URL: 'https://fallback.example.test' })).not.toThrow()
+  })
+
+  it.each(['http://fallback.example.test', 'fallback.example.test', 'https://'])(
+    'refuses to start with FALLBACK_BASE_URL=%s, and names it',
+    (value) => {
+      expect(() => validateConfig({ ...completeEnv(), FALLBACK_BASE_URL: value })).toThrow(/FALLBACK_BASE_URL/)
+    },
+  )
+
+  it('refuses a FALLBACK_BASE_URL on the host the providers deliver webhooks to', () => {
+    const env = { ...completeEnv(), WEBHOOK_BASE_URL: 'https://hotline.example.test' }
+    expect(() => validateConfig({ ...env, FALLBACK_BASE_URL: 'https://hotline.example.test' })).toThrow(/different host/)
+  })
 })
 
 describe('validateConfig: one role per secret (D6, #2171)', () => {
