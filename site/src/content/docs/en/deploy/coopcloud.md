@@ -1,6 +1,11 @@
 ---
 title: "Deploy: Co-op Cloud"
 description: Deploy Llamenos as a Co-op Cloud recipe for cooperative hosting collectives.
+nav:
+  section: setup
+  order: 3
+  label: "Co-op Cloud"
+  parent: deploy/self-hosting
 ---
 
 This guide walks you through deploying Llamenos as a [Co-op Cloud](https://coopcloud.tech) recipe. Co-op Cloud uses Docker Swarm with Traefik for TLS termination and the `abra` CLI for standardized app management — ideal for tech co-ops and small hosting collectives.

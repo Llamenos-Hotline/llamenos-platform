@@ -1,0 +1,61 @@
+---
+import type { DocsNode } from '../../utils/docs-nav';
+import DocsNavLink from './DocsNavLink.astro';
+
+interface Props {
+  nodes: DocsNode[];
+  currentSlug: string;
+  ancestorSlugs: string[];
+  untranslatedMarker: string;
+  nested?: boolean;
+}
+
+const { nodes, currentSlug, ancestorSlugs, untranslatedMarker, nested = false } = Astro.props;
+const stateOf = (node: DocsNode) =>
+  node.slug === currentSlug ? 'current' : ancestorSlugs.includes(node.slug) ? 'ancestor' : 'other';
+---
+
+<ul class:list={['space-y-0.5', nested && 'ms-3 mt-0.5 border-s border-border ps-2']}>
+  {nodes.map(node => (
+    <li>
+      {node.children.length > 0 ? (
+        <details open={node.slug === currentSlug || ancestorSlugs.includes(node.slug)}>
+          <summary class="flex cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
+            <svg class="docs-chevron h-3 w-3 shrink-0 text-fg-dim" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7" />
+            </svg>
+            <DocsNavLink node={node} state={stateOf(node)} untranslatedMarker={untranslatedMarker} />
+          </summary>
+          <Astro.self
+            nodes={node.children}
+            currentSlug={currentSlug}
+            ancestorSlugs={ancestorSlugs}
+            untranslatedMarker={untranslatedMarker}
+            nested
+          />
+        </details>
+      ) : (
+        <div class="flex items-center gap-1">
+          <span class="h-3 w-3 shrink-0" aria-hidden="true"></span>
+          <DocsNavLink node={node} state={stateOf(node)} untranslatedMarker={untranslatedMarker} />
+        </div>
+      )}
+    </li>
+  ))}
+</ul>
+
+<style>
+  .docs-chevron {
+    transition: transform 0.15s ease;
+  }
+  details[open] > summary > .docs-chevron {
+    transform: rotate(90deg);
+  }
+  /* The closed chevron points toward the reading end: mirror it for right-to-left locales. */
+  :global([dir='rtl']) .docs-chevron {
+    transform: scaleX(-1);
+  }
+  :global([dir='rtl']) details[open] > summary > .docs-chevron {
+    transform: rotate(90deg);
+  }
+</style>

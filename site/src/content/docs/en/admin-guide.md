@@ -1,6 +1,9 @@
 ---
 title: Admin Guide
 description: Manage everything — volunteers, shifts, channels, conversations, reports, ban lists, and custom fields.
+nav:
+  section: guides
+  order: 2
 ---
 
 As an admin, you manage everything: volunteers, shifts, communication channels, conversations, reports, ban lists, and custom fields. This guide covers the key admin workflows.

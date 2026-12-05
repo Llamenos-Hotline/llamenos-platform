@@ -199,6 +199,7 @@ jobs:
       crypto: ${{ steps.filter.outputs.crypto }}
       orchestrator: ${{ steps.filter.outputs.orchestrator }}
       audit: ${{ steps.filter.outputs.audit }}
+      site: ${{ steps.filter.outputs.site }}
 
     steps:
       - name: Checkout
@@ -1931,6 +1932,100 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: repo-test-log
+          path: test-results/
+          retention-days: 7
+
+  # ─── Marketing site tests (site/) ─────────────────────────
+  #
+  # Four suites that ran in NO workflow until #3455's review found it: the docs
+  # navigation's unit tests (site/src/utils/docs-nav.test.ts, and the older
+  # changelog / legal-pages / releases tests beside it), the built-route
+  # invariants (site/tests/docs-built.test.ts) and the viewport run
+  # (site/tests/docs-viewport.test.ts, a real chromium over the built site).
+  # Nothing else builds site/: the root `typecheck` does not include it and the
+  # repo-level tier discovers only `// @suite: repo` files, so a change that broke
+  # the docs navigation, or a locale's translations, merged with every check green.
+  #
+  # Gated on its own `site` flag (site/, CHANGELOG.md, this file), not on
+  # `docs_only`: a site change is "not docs-only", but that says nothing about
+  # which suite should look at it.
+  #
+  # The build runs under bun (`--bun`): the site's `astro build` needs Node
+  # >= 22.23.4 and the runner's Node is not pinned by this repo. `bun test` exits
+  # 0 when its path matches nothing, so each step reads bun's own summary line
+  # and refuses a run that collected no tests.
+  site-tests:
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install dependencies
+        uses: ./.github/actions/bun-install
+
+      - name: Get Playwright version
+        id: playwright-version
+        run: echo "version=$(bunx playwright --version | awk '{print $2}')" >> $GITHUB_OUTPUT
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
+
+      - name: Install Playwright browsers
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: bunx playwright install chromium
+
+      - name: Install Playwright OS deps
+        run: bash scripts/ci/playwright-deps.sh
+
+      - name: Build the site
+        working-directory: site
+        run: bunx --bun astro build
+
+      # src/ is the unit tier (docs-nav, changelog, releases, legal pages); tests/ runs
+      # against the BUILT site (every docs page in every locale, then the viewport run).
+      - name: Run the site tests
+        working-directory: site
+        run: |
+          set -o pipefail
+          mkdir -p ../test-results
+          for tier in src tests; do
+            rc=0
+            bun test "$tier" 2>&1 | tee "../test-results/site-tests-$tier.log" || rc=$?
+            summary=$(grep -oE 'Ran [0-9]+ tests across [0-9]+ files' "../test-results/site-tests-$tier.log" | tail -1 || true)
+            if [ -z "$summary" ]; then
+              echo "::error::bun printed no run summary for site/$tier — the tier did not execute at all"
+              exit 1
+            fi
+            echo "site-tests ($tier): $summary."
+            if [ "$(echo "$summary" | awk '{print $2}')" -eq 0 ]; then
+              echo "::error::bun collected no tests in site/$tier"
+              exit 1
+            fi
+            [ "$rc" -eq 0 ] || exit "$rc"
+          done
+
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site-test-log
           path: test-results/
           retention-days: 7
 
@@ -4245,7 +4340,7 @@ jobs:
           echo "coverage audit: event=$EVENT_NAME gap='${gap:-none}' deferred='${deferred:-none}'"
 
   ci-status:
-    needs: [no-generated-files-in-git, verify-updater-config, build, audit, lint, crypto-tests, backend-bdd, backend-bdd-opt-in, backend-unit, backend-integration-bun, backend-integration, sidecar-tests, repo-tests, desktop-unit, desktop-rust, android-build-test, android-compile-check, android-e2e, e2e, desktop-e2e, ios-build-test, ios-compile-check, ios-e2e, crypto-guardrails, migration-drift, ansible-validate, backup-restore-roundtrip, docs-guard, authorship, production-smoke, platform-suite-coverage]
+    needs: [no-generated-files-in-git, verify-updater-config, build, audit, lint, crypto-tests, backend-bdd, backend-bdd-opt-in, backend-unit, backend-integration-bun, backend-integration, sidecar-tests, repo-tests, site-tests, desktop-unit, desktop-rust, android-build-test, android-compile-check, android-e2e, e2e, desktop-e2e, ios-build-test, ios-compile-check, ios-e2e, crypto-guardrails, migration-drift, ansible-validate, backup-restore-roundtrip, docs-guard, authorship, production-smoke, platform-suite-coverage]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -4306,6 +4401,7 @@ jobs:
           check_job "backend-integration" "${{ needs.backend-integration.result }}"
           check_job "sidecar-tests" "${{ needs.sidecar-tests.result }}"
           check_job "repo-tests" "${{ needs.repo-tests.result }}"
+          check_job "site-tests" "${{ needs.site-tests.result }}"
           check_job "desktop-unit" "${{ needs.desktop-unit.result }}"
           check_job "desktop-rust" "${{ needs.desktop-rust.result }}"
           check_job "android-build-test" "${{ needs.android-build-test.result }}"

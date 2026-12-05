@@ -1,6 +1,11 @@
 ---
 title: "Setup: SignalWire"
 description: Step-by-step guide to configure SignalWire as your telephony provider.
+nav:
+  section: telephony
+  order: 2
+  label: "SignalWire"
+  parent: deploy/providers
 ---
 
 SignalWire is a cost-effective alternative to Twilio with a compatible API. It uses LaML (a TwiML-compatible markup language), so migrating between Twilio and SignalWire is straightforward.

@@ -1,0 +1,33 @@
+---
+// Two tiny enhancements, both optional: without JavaScript the sidebar simply opens at the top and
+// the menu still toggles. Astro's CSP hashes (or self-hosts) this script, so `script-src` never
+// needs 'unsafe-inline'.
+---
+
+<script>
+  /** Put the current item in view inside its own scroll container, without scrolling the page. */
+  function revealCurrent(container: HTMLElement) {
+    const current = container.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!current || container.offsetParent === null) return;
+    const box = container.getBoundingClientRect();
+    const at = current.getBoundingClientRect();
+    if (at.top < box.top || at.bottom > box.bottom) {
+      container.scrollTop += at.top - box.top - (box.height - at.height) / 2;
+    }
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-docs-scroll]').forEach(revealCurrent);
+
+  document.querySelectorAll<HTMLDetailsElement>('[data-docs-menu]').forEach(menu => {
+    menu.addEventListener('toggle', () => {
+      if (menu.open) menu.querySelectorAll<HTMLElement>('[data-docs-scroll]').forEach(revealCurrent);
+    });
+    // Escape closes the menu and hands focus back to its button.
+    menu.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && menu.open) {
+        menu.open = false;
+        menu.querySelector<HTMLElement>('summary')?.focus();
+      }
+    });
+  });
+</script>

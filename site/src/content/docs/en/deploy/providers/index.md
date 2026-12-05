@@ -1,6 +1,9 @@
 ---
 title: Telephony Providers
 description: Compare supported telephony providers and choose the best fit for your hotline.
+nav:
+  section: telephony
+  order: 1
 ---
 
 Llamenos supports multiple telephony providers through its **TelephonyAdapter** interface. You can switch providers at any time from admin settings without changing application code.

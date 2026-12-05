@@ -1,6 +1,9 @@
 ---
 title: Architecture
 description: System architecture overview — repositories, data flow, encryption layers, and real-time communication.
+nav:
+  section: reference
+  order: 2
 ---
 
 This page explains how Llamenos is structured, how data flows through the system, and where encryption is applied.

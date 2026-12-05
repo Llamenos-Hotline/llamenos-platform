@@ -213,6 +213,13 @@ ANSIBLE_RE='^deploy/ansible/'
 # docs- or workflow-only PR must not be blocked by a dependency advisory it
 # could not possibly have introduced.
 AUDIT_RE='^(package\.json$|bun\.lock)'
+# The marketing site (site/) and the one file outside it that it reads at build
+# time (CHANGELOG.md, imported raw by pages/changelog.astro and read by
+# site/src/utils/changelog.test.ts). `site-tests` builds the site and runs its
+# own suites; no other job looks at site/, and DOCS_ONLY_EXEMPT_RE only makes a
+# site change count as "not docs-only" — it names no suite. ci.yml is here because
+# the job's definition lives in it: a gate whose own definition changed has to run.
+SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$)'
 # The fleet orchestrator has no backend/DB dependency and its safety-rail
 # tests run inside the backend-unit job (see that job's own comment in
 # ci.yml) — its own source and tests must gate that job too, independent of
@@ -569,6 +576,7 @@ backend=false
 crypto=false
 ansible=false
 audit=false
+site=false
 orchestrator=false
 
 while IFS= read -r file; do
@@ -607,6 +615,7 @@ while IFS= read -r file; do
   echo "$file" | grep -qE "$CRYPTO_RE" && { crypto=true; echo "Crypto file changed: $file" >&2; }
   echo "$file" | grep -qE "$ANSIBLE_RE" && { ansible=true; echo "Ansible file changed: $file" >&2; }
   echo "$file" | grep -qE "$AUDIT_RE" && { audit=true; echo "Dependency manifest changed: $file" >&2; }
+  echo "$file" | grep -qE "$SITE_RE" && { site=true; echo "Marketing site file changed: $file" >&2; }
   echo "$file" | grep -qE "$ORCHESTRATOR_RE" && { orchestrator=true; echo "Fleet orchestrator file changed: $file" >&2; }
   echo "$file" | grep -qE "$E2E_INFRA_RE" && { desktop=true; backend=true; echo "E2E test infra file changed: $file" >&2; }
   echo "$file" | grep -qE "$E2E_INFRA_ANDROID_RE" && { android=true; echo "Android-visible E2E infra file changed: $file" >&2; }
@@ -634,5 +643,6 @@ backend=$backend
 crypto=$crypto
 ansible=$ansible
 audit=$audit
+site=$site
 orchestrator=$orchestrator
 EOF

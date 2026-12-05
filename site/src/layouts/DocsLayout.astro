@@ -2,78 +2,55 @@
 import Header from '../components/Header.astro';
 import Footer from '../components/Footer.astro';
 import SearchBar from '../components/SearchBar.astro';
+import TableOfContents from '../components/TableOfContents.astro';
+import PrevNext from '../components/PrevNext.astro';
+import DocsSidebar from '../components/docs/DocsSidebar.astro';
+import DocsMenu from '../components/docs/DocsMenu.astro';
+import DocsBreadcrumbs from '../components/docs/DocsBreadcrumbs.astro';
+import DocsScripts from '../components/docs/DocsScripts.astro';
 import '../styles/global.css';
 import { type Lang, defaultLang, languages } from '../i18n/config';
 import { getTranslation } from '../i18n/utils';
 import { common } from '../i18n/translations/common';
+import { docsUi } from '../i18n/translations/docs-ui';
+import { SECTION_HEADING, adjacentPages, locatePage } from '../utils/docs-nav';
+import { getDocsTree } from '../utils/docs-routes';
 
 interface Props {
   title: string;
   description?: string;
   lang?: Lang;
+  /** The page's locale-free slug — the identity the whole navigation is derived from. */
+  slug: string;
+  headings?: { depth: number; slug: string; text: string }[];
+  /** The language the article body is written in; differs from `lang` on a fallback page. */
+  contentLang?: Lang;
 }
 
-const { title, description = 'Llámenos documentation', lang = defaultLang } = Astro.props;
+const {
+  title,
+  description = 'Llámenos documentation',
+  lang = defaultLang,
+  slug,
+  headings = [],
+  contentLang = lang,
+} = Astro.props;
 const dir = languages[lang].dir;
 const t = getTranslation(common, lang);
+const ui = getTranslation(docsUi, lang);
 
-function lp(path: string) {
-  return lang === defaultLang ? path : `/${lang}${path}`;
-}
+const tree = await getDocsTree(lang);
+const position = locatePage(tree, slug);
+const { prev, next } = adjacentPages(tree, slug);
+const fellBack = contentLang !== lang;
 
-const sections = [
-  {
-    heading: t.docs.setupDeployment,
-    items: [
-      { href: lp('/docs'), label: t.docs.overview },
-      { href: lp('/docs/deploy'), label: t.docs.gettingStarted },
-      { href: lp('/docs/deploy/self-hosting'), label: t.docs.selfHosting },
-      { href: lp('/docs/deploy/docker'), label: t.docs.deployDocker },
-      { href: lp('/docs/deploy/kubernetes'), label: t.docs.deployKubernetes },
-      { href: lp('/docs/deploy/coopcloud'), label: 'Co-op Cloud' },
-    ],
-  },
-  {
-    heading: t.docs.userGuides,
-    items: [
-      { href: lp('/docs/guides'), label: t.docs.guides },
-      { href: lp('/docs/admin-guide'), label: t.docs.adminGuide },
-      { href: lp('/docs/volunteer-guide'), label: t.docs.volunteerGuide },
-      { href: lp('/docs/reporter-guide'), label: t.docs.reporterGuide },
-      { href: lp('/docs/mobile-guide'), label: t.docs.mobileGuide },
-    ],
-  },
-  {
-    heading: t.docs.voiceProviders,
-    items: [
-      { href: lp('/docs/deploy/providers'), label: t.docs.telephonyProviders },
-      { href: lp('/docs/deploy/providers/twilio'), label: t.docs.setupTwilio },
-      { href: lp('/docs/deploy/providers/signalwire'), label: t.docs.setupSignalwire },
-      { href: lp('/docs/deploy/providers/vonage'), label: t.docs.setupVonage },
-      { href: lp('/docs/deploy/providers/plivo'), label: t.docs.setupPlivo },
-      { href: lp('/docs/deploy/providers/asterisk'), label: t.docs.setupAsterisk },
-      { href: lp('/docs/deploy/providers/webrtc'), label: t.docs.webrtcCalling },
-    ],
-  },
-  {
-    heading: t.docs.messagingChannels,
-    items: [
-      { href: lp('/docs/deploy/providers/sms'), label: t.docs.setupSms },
-      { href: lp('/docs/deploy/providers/whatsapp'), label: t.docs.setupWhatsapp },
-      { href: lp('/docs/deploy/providers/signal'), label: t.docs.setupSignal },
-    ],
-  },
-  {
-    heading: t.docs.reference,
-    items: [
-      { href: lp('/docs/reference/api-reference'), label: t.docs.apiReference },
-      { href: lp('/docs/reference/architecture'), label: t.docs.architecture },
-      { href: lp('/docs/reference/troubleshooting'), label: t.docs.troubleshooting },
-    ],
-  },
-];
-
-const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/docs';
+const link = (step: typeof prev) =>
+  step && {
+    href: step.node.href,
+    title: step.node.title,
+    kicker: step.section === position.current.section ? undefined : t.docs[SECTION_HEADING[step.section]],
+    titleLang: step.node.translated ? undefined : 'en',
+  };
 ---
 
 <!DOCTYPE html>
@@ -89,45 +66,43 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/docs';
 <body class="min-h-screen flex flex-col">
   <Header lang={lang} />
   <div class="flex-1 pt-20">
-    <div class="mx-auto max-w-6xl px-6 py-10 lg:flex lg:gap-10">
-      <!-- Sidebar -->
-      <aside class="mb-8 lg:mb-0 lg:w-56 lg:shrink-0">
-        <nav class="lg:sticky lg:top-24 space-y-6">
+    <div class="mx-auto max-w-6xl px-6 py-10 lg:flex lg:gap-8">
+      <!-- Sidebar column: search always; the full tree from `lg` up (DocsMenu stands in below it). -->
+      <aside class="mb-4 lg:mb-0 lg:w-56 lg:shrink-0">
+        <div class="lg:sticky lg:top-24">
           <SearchBar placeholder={t.searchPlaceholder} />
-          {sections.map(section => (
-            <div>
-              <h2 class="text-xs font-semibold uppercase tracking-wider text-fg-dim mb-3">{section.heading}</h2>
-              <ul class="space-y-1">
-                {section.items.map(item => (
-                  <li>
-                    <a
-                      href={item.href}
-                      class:list={[
-                        'block px-3 py-2 rounded-lg text-sm transition-colors',
-                        (() => {
-                          const href = item.href.replace(/\/$/, '');
-                          return currentPath === href || currentPath.startsWith(href + '/');
-                        })()
-                          ? 'text-accent-bright bg-accent/10 font-medium border-l-2 border-accent'
-                          : 'text-fg-muted hover:text-fg hover:bg-bg-soft/50'
-                      ]}
-                    >
-                      {item.label}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </nav>
+          <DocsSidebar tree={tree} position={position} />
+        </div>
       </aside>
 
-      <!-- Content -->
-      <article class="prose min-w-0 flex-1">
-        <slot />
-      </article>
+      <div class="min-w-0 flex-1">
+        <DocsMenu tree={tree} position={position} />
+        <DocsBreadcrumbs lang={lang} trail={position.trail} />
+
+        {fellBack && (
+          <p role="note" data-docs-untranslated class="mb-6 rounded-lg border border-amber/40 bg-amber/10 px-4 py-3 text-sm text-fg">
+            {ui.untranslatedNotice}
+          </p>
+        )}
+
+        <!-- The body is in `contentLang`: on a fallback page that is English, inside a page whose chrome is not. -->
+        <article lang={contentLang} dir={languages[contentLang].dir} data-docs-article class="prose">
+          <slot />
+        </article>
+
+        <PrevNext
+          label={`${ui.previous} / ${ui.next}`}
+          prevLabel={ui.previous}
+          nextLabel={ui.next}
+          prev={link(prev)}
+          next={link(next)}
+        />
+      </div>
+
+      <TableOfContents headings={headings} heading={ui.onThisPage} variant="rail" breakpoint="xl" />
     </div>
   </div>
   <Footer lang={lang} />
+  <DocsScripts />
 </body>
 </html>

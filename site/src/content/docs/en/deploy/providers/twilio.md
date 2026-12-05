@@ -1,6 +1,11 @@
 ---
 title: "Setup: Twilio"
 description: Step-by-step guide to configure Twilio as your telephony provider.
+nav:
+  section: telephony
+  order: 1
+  label: "Twilio"
+  parent: deploy/providers
 ---
 
 Twilio is the default telephony provider for Llamenos and the easiest to get started with. This guide walks through account creation, phone number setup, and webhook configuration.

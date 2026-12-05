@@ -1,0 +1,13 @@
+---
+import DocsPage from '../../components/docs/DocsPage.astro';
+import { defaultLang } from '../../i18n/config';
+import { getDocsStaticPaths } from '../../utils/docs-routes';
+
+// Every docs page — overview, guides and their children included — is this one route; the paths
+// come from the docs tree, so a page added to the collection is routed with no edit here.
+export const getStaticPaths = () => getDocsStaticPaths(defaultLang);
+
+const { slug } = Astro.props;
+---
+
+<DocsPage lang={defaultLang} slug={slug} />

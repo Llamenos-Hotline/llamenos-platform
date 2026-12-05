@@ -11,7 +11,10 @@ interface Props {
 
 const { lang = defaultLang } = Astro.props;
 const t = getTranslation(common, lang);
-const currentPath = Astro.url.pathname;
+
+// The active entry is the section of the current ROUTE — its first locale-free path segment — not a
+// string prefix of the URL. `/uk/docs/deploy` and `/docs/deploy` are both `docs`; nothing else is.
+const routeSection = getLocalizedPath(Astro.url.pathname, defaultLang).split('/').filter(Boolean)[0];
 
 function lp(path: string) {
   return getLocalizedPath('/', lang) === '/' && lang === defaultLang
@@ -20,12 +23,12 @@ function lp(path: string) {
 }
 
 const navItems = [
-  { href: lp('/features'), label: t.nav.features },
-  { href: lp('/security'), label: t.nav.security },
-  { href: lp('/download'), label: t.nav.download },
-  { href: lp('/docs'), label: t.nav.docs },
-  { href: '/blog', label: 'Blog' },
-];
+  { section: 'features', href: lp('/features'), label: t.nav.features },
+  { section: 'security', href: lp('/security'), label: t.nav.security },
+  { section: 'download', href: lp('/download'), label: t.nav.download },
+  { section: 'docs', href: lp('/docs'), label: t.nav.docs },
+  { section: 'blog', href: '/blog', label: 'Blog' },
+].map(item => ({ ...item, current: item.section === routeSection }));
 ---
 
 <header class="fixed top-0 left-0 right-0 z-50 border-b border-border bg-bg/80 backdrop-blur-xl">
@@ -45,13 +48,14 @@ const navItems = [
     </a>
 
     <!-- Desktop nav -->
-    <div class="hidden md:flex items-center gap-1">
+    <div data-nav-surface="header-desktop" class="hidden md:flex items-center gap-1">
       {navItems.map(item => (
         <a
           href={item.href}
+          aria-current={item.current ? 'page' : undefined}
           class:list={[
             'px-3.5 py-2 rounded-lg text-sm font-medium transition-colors',
-            currentPath.startsWith(item.href)
+            item.current
               ? 'text-accent-bright bg-accent/10'
               : 'text-fg-muted hover:text-fg hover:bg-bg-soft/50'
           ]}
@@ -87,14 +91,15 @@ const navItems = [
   </nav>
 
   <!-- Mobile nav -->
-  <div id="mobile-menu" class="mobile-menu-panel md:hidden" aria-hidden="true">
+  <div id="mobile-menu" data-nav-surface="header-mobile" class="mobile-menu-panel" aria-hidden="true" inert>
     <div class="flex flex-col px-6 py-3 gap-0.5">
       {navItems.map(item => (
         <a
           href={item.href}
+          aria-current={item.current ? 'page' : undefined}
           class:list={[
             'mobile-nav-link px-4 py-3 rounded-lg text-[15px] font-medium transition-all',
-            currentPath.startsWith(item.href)
+            item.current
               ? 'text-accent-bright bg-accent/10'
               : 'text-fg-muted hover:text-fg hover:bg-bg-soft/50'
           ]}
@@ -155,6 +160,14 @@ const navItems = [
   .mobile-menu-panel > div {
     overflow: hidden;
   }
+  /* From `md` the desktop menu shows, so this one is display:none — not merely collapsed — and a
+     screen reader meets exactly one header menu at a time. (A scoped rule outranks Tailwind's
+     `md:hidden` utility, which is why this is a media query and not a class.) */
+  @media (min-width: 48rem) {
+    .mobile-menu-panel {
+      display: none;
+    }
+  }
   .mobile-menu-panel.mobile-menu-visible {
     grid-template-rows: 1fr;
     border-top-color: var(--color-border);
@@ -197,6 +210,7 @@ const navItems = [
     btn?.classList.remove('mobile-menu-open');
     btn?.setAttribute('aria-expanded', 'false');
     menu?.setAttribute('aria-hidden', 'true');
+    menu?.setAttribute('inert', '');
   }
 
   function openMenu() {
@@ -204,6 +218,7 @@ const navItems = [
     btn?.classList.add('mobile-menu-open');
     btn?.setAttribute('aria-expanded', 'true');
     menu?.setAttribute('aria-hidden', 'false');
+    menu?.removeAttribute('inert');
   }
 
   btn?.addEventListener('click', () => {

@@ -1,6 +1,9 @@
 ---
 title: Getting Started
 description: Deploy your own Llamenos hotline in minutes.
+nav:
+  section: setup
+  order: 2
 ---
 
 Get a Llamenos hotline running locally or on a server. Only Docker is required — no Node.js, Bun, or other runtimes needed on the host.

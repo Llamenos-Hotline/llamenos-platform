@@ -1,6 +1,11 @@
 ---
 title: "Deploy: Kubernetes (Helm)"
 description: Deploy Llamenos to Kubernetes using the official Helm chart.
+nav:
+  section: setup
+  order: 2
+  label: "Kubernetes (Helm)"
+  parent: deploy/self-hosting
 ---
 
 This guide covers deploying Llamenos to a Kubernetes cluster using the official Helm chart. The chart manages the application, RustFS storage, and an optional Whisper transcription service as separate deployments. You provide a PostgreSQL database.

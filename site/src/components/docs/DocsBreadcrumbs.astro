@@ -1,0 +1,62 @@
+---
+import { type DocsNode, INDEX_SLUG, docsHref } from '../../utils/docs-nav';
+import type { Lang } from '../../i18n/config';
+import { common } from '../../i18n/translations/common';
+import { docsUi } from '../../i18n/translations/docs-ui';
+import { getTranslation } from '../../i18n/utils';
+
+interface Props {
+  lang: Lang;
+  /** Root-to-page chain from `locatePage`. */
+  trail: DocsNode[];
+}
+
+const { lang, trail } = Astro.props;
+const t = getTranslation(common, lang);
+const ui = getTranslation(docsUi, lang);
+const page = trail[trail.length - 1];
+
+interface Crumb {
+  label: string;
+  href?: string;
+  translated: boolean;
+}
+
+// "Docs" is the way back to the overview; on the overview itself the trail already starts there.
+const crumbs: Crumb[] = [
+  ...(trail[0].slug === INDEX_SLUG ? [] : [{ label: t.nav.docs, href: docsHref(INDEX_SLUG, lang), translated: true }]),
+  ...trail.slice(0, -1).map(node => ({ label: node.label, href: node.href, translated: node.translated })),
+  { label: page.title, translated: page.translated },
+];
+
+const jsonLd = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: crumbs.map((crumb, i) => ({
+    '@type': 'ListItem',
+    position: i + 1,
+    name: crumb.label,
+    ...(crumb.href ? { item: new URL(crumb.href, Astro.site).href } : {}),
+  })),
+}).replace(/</g, '\\u003c');
+---
+
+<nav aria-label={ui.breadcrumb} data-docs-breadcrumb class="mb-4 text-sm text-fg-muted">
+  <ol class="flex flex-wrap items-center gap-x-2 gap-y-1">
+    {crumbs.map((crumb, i) => (
+      <li class="flex items-center gap-2">
+        {i > 0 && (
+          <svg class="h-3 w-3 shrink-0 text-fg-dim rtl:-scale-x-100" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+          </svg>
+        )}
+        {crumb.href ? (
+          <a href={crumb.href} class="transition-colors hover:text-fg" lang={crumb.translated ? undefined : 'en'} dir={crumb.translated ? undefined : 'ltr'}>{crumb.label}</a>
+        ) : (
+          <span aria-current="page" class="font-medium text-fg" lang={crumb.translated ? undefined : 'en'} dir={crumb.translated ? undefined : 'ltr'}>{crumb.label}</span>
+        )}
+      </li>
+    ))}
+  </ol>
+  <script type="application/ld+json" set:html={jsonLd} />
+</nav>

@@ -1,0 +1,24 @@
+---
+import type { DocsPosition, DocsTree } from '../../utils/docs-nav';
+import { common } from '../../i18n/translations/common';
+import { getTranslation } from '../../i18n/utils';
+import DocsTreeSections from './DocsTreeSections.astro';
+
+interface Props {
+  tree: DocsTree;
+  position: DocsPosition;
+}
+
+const { tree, position } = Astro.props;
+const t = getTranslation(common, tree.lang);
+---
+
+<!-- Large viewports only: display:none below `lg`, where DocsMenu takes over. -->
+<nav
+  aria-label={t.docs.sidebarTitle}
+  data-docs-surface="sidebar"
+  data-docs-scroll
+  class="hidden space-y-6 overflow-y-auto lg:block lg:max-h-[calc(100vh-14rem)]"
+>
+  <DocsTreeSections tree={tree} position={position} />
+</nav>

@@ -1,0 +1,32 @@
+---
+import type { DocsNode } from '../../utils/docs-nav';
+
+interface Props {
+  node: DocsNode;
+  /** `current` is the one page the reader is on; `ancestor` is on its parent chain. */
+  state: 'current' | 'ancestor' | 'other';
+  untranslatedMarker: string;
+}
+
+const { node, state, untranslatedMarker } = Astro.props;
+---
+
+<a
+  href={node.href}
+  aria-current={state === 'current' ? 'page' : undefined}
+  data-docs-link={state}
+  class:list={[
+    'block min-w-0 flex-1 rounded-lg border-s-2 px-3 py-2 text-sm transition-colors',
+    state === 'current' && 'border-accent bg-accent/10 font-medium text-accent-bright',
+    state === 'ancestor' && 'border-transparent font-medium text-fg',
+    state === 'other' && 'border-transparent text-fg-muted hover:bg-bg-soft/50 hover:text-fg',
+  ]}
+>
+  <span lang={node.translated ? undefined : 'en'} dir={node.translated ? undefined : 'ltr'}>{node.label}</span>
+  {!node.translated && (
+    <span data-untranslated-marker class="ms-2 rounded border border-border px-1 text-[10px] uppercase leading-4 text-fg-dim">
+      <span aria-hidden="true">en</span>
+      <span class="sr-only">{untranslatedMarker}</span>
+    </span>
+  )}
+</a>

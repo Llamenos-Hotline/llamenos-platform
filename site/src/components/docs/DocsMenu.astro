@@ -1,0 +1,45 @@
+---
+import type { DocsPosition, DocsTree } from '../../utils/docs-nav';
+import { common } from '../../i18n/translations/common';
+import { docsUi } from '../../i18n/translations/docs-ui';
+import { getTranslation } from '../../i18n/utils';
+import DocsTreeSections from './DocsTreeSections.astro';
+
+interface Props {
+  tree: DocsTree;
+  position: DocsPosition;
+}
+
+const { tree, position } = Astro.props;
+const t = getTranslation(common, tree.lang);
+const ui = getTranslation(docsUi, tree.lang);
+const { page } = position;
+---
+
+<!-- Below `lg` only (display:none from lg up, where the sidebar takes over). Native <details>: it
+     works without JavaScript, the summary is a keyboard-operable button, and it is a bar in the
+     flow, never a layer over the content. -->
+<details
+  data-docs-surface="docs-menu"
+  data-docs-menu
+  class="docs-menu mb-6 rounded-xl border border-border bg-bg-soft/40 lg:hidden"
+>
+  <summary class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+    <span class="min-w-0">
+      <span class="block text-xs font-semibold uppercase tracking-wider text-fg-dim">{ui.docsMenu}</span>
+      <span class="block truncate text-sm font-medium text-fg" lang={position.page.translated ? undefined : 'en'} dir={position.page.translated ? undefined : 'ltr'}>{page.title}</span>
+    </span>
+    <svg class="docs-menu-chevron h-4 w-4 shrink-0 text-fg-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+    </svg>
+  </summary>
+  <nav aria-label={t.docs.sidebarTitle} data-docs-scroll class="max-h-[60vh] space-y-5 overflow-y-auto border-t border-border px-2 py-4">
+    <DocsTreeSections tree={tree} position={position} />
+  </nav>
+</details>
+
+<style>
+  .docs-menu[open] .docs-menu-chevron {
+    transform: rotate(180deg);
+  }
+</style>

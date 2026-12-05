@@ -1,6 +1,9 @@
 ---
 title: Mobile Guide
 description: Install and set up the Llamenos mobile app on iOS and Android.
+nav:
+  section: guides
+  order: 5
 ---
 
 The Llamenos mobile app lets volunteers answer calls, respond to messages, and write encrypted notes from their phone. It is built with React Native and shares the same Rust cryptographic core as the desktop app.

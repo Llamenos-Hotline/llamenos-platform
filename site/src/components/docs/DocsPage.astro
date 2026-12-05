@@ -1,0 +1,180 @@
+---
+import { render } from 'astro:content';
+import DocsLayout from '../../layouts/DocsLayout.astro';
+import TableOfContents from '../TableOfContents.astro';
+import TagFilter from '../TagFilter.astro';
+import { type Lang, defaultLang } from '../../i18n/config';
+import { common } from '../../i18n/translations/common';
+import { docsUi } from '../../i18n/translations/docs-ui';
+import { getTranslation } from '../../i18n/utils';
+import { SECTION_HEADING, docsHref } from '../../utils/docs-nav';
+import { resolveDocsPage } from '../../utils/docs-routes';
+
+interface Props {
+  lang: Lang;
+  /** Locale-free slug of the page; `index` is the docs overview. */
+  slug: string;
+}
+
+const { lang, slug } = Astro.props;
+const data = await resolveDocsPage(lang, slug);
+const t = getTranslation(common, lang);
+const ui = getTranslation(docsUi, lang);
+const { page } = data.position;
+
+const rendered =
+  data.kind === 'overview' || data.kind === 'doc'
+    ? await render(data.entry)
+    : data.kind === 'guide'
+      ? await render(data.guide.entry)
+      : undefined;
+const Content = rendered?.Content;
+const headings = rendered?.headings ?? [];
+
+const audienceLabels: Record<string, string> = {
+  admin: t.docs.audienceAdmin,
+  user: t.docs.audienceUser,
+  caller: t.docs.audienceCaller,
+};
+const taskLabels: Record<string, string> = {
+  setup: t.docs.taskSetup,
+  'daily-use': t.docs.taskDailyUse,
+  configuration: t.docs.taskConfiguration,
+  troubleshooting: t.docs.taskTroubleshooting,
+  security: t.docs.taskSecurity,
+};
+const guideHref = (guideSlug: string) => docsHref(`guides/${guideSlug}`, lang);
+
+const description =
+  data.kind === 'guide'
+    ? data.guide.entry.data.description
+    : data.kind === 'overview' || data.kind === 'doc'
+      ? data.entry.data.description
+      : undefined;
+---
+
+<DocsLayout
+  title={page.title}
+  description={description}
+  lang={lang}
+  slug={slug}
+  headings={headings}
+  contentLang={data.contentLang}
+>
+  {data.kind === 'overview' && Content && (
+    <>
+      <h1>{page.title}</h1>
+      <p class="mb-8 text-lg text-fg-muted">{data.entry.data.description}</p>
+      <TableOfContents headings={headings} heading={ui.onThisPage} variant="inline" breakpoint="xl" />
+
+      <!-- Cards come from the same tree as the sidebar: a page added to the collection appears here. -->
+      <div class="not-prose space-y-8">
+        {data.tree.sections.map(section => (
+          <div>
+            <h2 class="mb-3 text-lg font-semibold text-fg">{t.docs[SECTION_HEADING[section.id]]}</h2>
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {section.nodes.filter(node => node.slug !== slug).map(node => (
+                <div class="rounded-xl border border-border bg-bg-card p-4 transition-colors hover:border-border-bright group">
+                  <a href={node.href} class="block">
+                    <h3 class="text-sm font-semibold text-fg transition-colors group-hover:text-accent-bright" lang={node.translated ? undefined : 'en'}>{node.title}</h3>
+                    {node.description && <p class="mt-1 text-xs text-fg-muted" lang={node.translated ? undefined : 'en'}>{node.description}</p>}
+                  </a>
+                  {node.children.length > 0 && (
+                    <ul class="mt-3 flex flex-wrap gap-1.5">
+                      {node.children.map(child => (
+                        <li>
+                          <a href={child.href} lang={child.translated ? undefined : 'en'} class="inline-flex rounded-full border border-border bg-bg-soft px-2 py-0.5 text-xs text-fg-muted transition-colors hover:border-border-bright hover:text-fg">{child.label}</a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div class="mt-12">
+        <Content />
+      </div>
+    </>
+  )}
+
+  {data.kind === 'doc' && Content && (
+    <>
+      <h1>{page.title}</h1>
+      <TableOfContents headings={headings} heading={ui.onThisPage} variant="inline" breakpoint="xl" />
+      <Content />
+    </>
+  )}
+
+  {data.kind === 'guides' && (
+    <>
+      <h1>{page.title}</h1>
+      <p class="mb-6 text-fg-muted">{t.docs.browseAllGuides}</p>
+
+      <div class="not-prose">
+        <TagFilter lang={lang} />
+
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {data.guides.map(({ slug: guideSlug, entry, translated }) => (
+            <a
+              href={guideHref(guideSlug)}
+              lang={translated ? undefined : 'en'}
+              dir={translated ? undefined : 'ltr'}
+              class="rounded-xl border border-border bg-bg-card p-5 transition-colors hover:border-border-bright group"
+              data-guide-card
+              data-audience={entry.data.audience.join(',')}
+              data-task={entry.data.task.join(',')}
+            >
+              <h3 class="mb-1 text-base font-semibold text-fg transition-colors group-hover:text-accent-bright">{entry.data.title}</h3>
+              <p class="mb-3 text-sm text-fg-muted">{entry.data.description}</p>
+              <div class="flex flex-wrap gap-1.5">
+                {entry.data.audience.map(a => (
+                  <span class="inline-flex items-center rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent-bright">{audienceLabels[a] ?? a}</span>
+                ))}
+                {entry.data.task.map(tk => (
+                  <span class="inline-flex items-center rounded-full border border-border bg-bg-soft px-2 py-0.5 text-xs font-medium text-fg-muted">{taskLabels[tk] ?? tk}</span>
+                ))}
+              </div>
+            </a>
+          ))}
+        </div>
+      </div>
+    </>
+  )}
+
+  {data.kind === 'guide' && Content && (
+    <>
+      <div class="not-prose mb-6 flex flex-wrap gap-1.5">
+        {data.guide.entry.data.audience.map(a => (
+          <span class="inline-flex items-center rounded-full bg-accent/10 px-2.5 py-1 text-xs font-medium text-accent-bright">{audienceLabels[a] ?? a}</span>
+        ))}
+        {data.guide.entry.data.task.map(tk => (
+          <span class="inline-flex items-center rounded-full border border-border bg-bg-soft px-2.5 py-1 text-xs font-medium text-fg-muted">{taskLabels[tk] ?? tk}</span>
+        ))}
+      </div>
+
+      <h1>{page.title}</h1>
+      <p class="lead">{data.guide.entry.data.description}</p>
+      <TableOfContents headings={headings} heading={ui.onThisPage} variant="inline" breakpoint="xl" />
+
+      <Content />
+
+      {data.related.length > 0 && (
+        <div class="not-prose mt-12 border-t border-border pt-8">
+          <h2 class="mb-4 text-lg font-semibold text-fg">Related Guides</h2>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {data.related.map(r => (
+              <a href={guideHref(r.slug)} class="group rounded-lg border border-border bg-bg-card p-4 transition-colors hover:border-border-bright">
+                <h3 class="text-sm font-semibold text-fg transition-colors group-hover:text-accent-bright">{r.entry.data.title}</h3>
+                <p class="mt-1 text-xs text-fg-muted">{r.entry.data.description}</p>
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  )}
+</DocsLayout>

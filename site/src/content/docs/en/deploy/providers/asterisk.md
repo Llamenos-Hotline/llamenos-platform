@@ -1,6 +1,11 @@
 ---
 title: "Setup: Asterisk (Self-Hosted)"
 description: Step-by-step guide to deploy Asterisk with the sip-bridge for Llamenos.
+nav:
+  section: telephony
+  order: 5
+  label: "Asterisk"
+  parent: deploy/providers
 ---
 
 Asterisk is an open-source telephony platform that you host on your own infrastructure. This gives you maximum control over your data and eliminates per-minute cloud fees. Llamenos connects to Asterisk via the `sip-bridge` service using the Asterisk REST Interface (ARI).
