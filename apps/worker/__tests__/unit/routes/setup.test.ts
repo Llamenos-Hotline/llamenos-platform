@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Hono } from 'hono'
 import type { AppEnv } from '@worker/types'
 import setupRoutes from '@worker/routes/setup'
-import { validateExternalUrl } from '@worker/lib/ssrf-guard'
+import { validateExternalUrlWithDns } from '@worker/lib/ssrf-guard'
 import * as signalRegistration from '@worker/messaging/signal/registration'
 import { settingsDomainMock } from '../../helpers/settings-domain-mock'
 
@@ -22,11 +22,11 @@ vi.mock('@worker/messaging/signal/registration', () => ({
   getAccountInfo: vi.fn(),
 }))
 
-// Mock SSRF guard
-vi.mock('@worker/lib/ssrf-guard', () => ({
-  validateExternalUrl: vi.fn().mockReturnValue(null), // null = valid URL
-  isInternalAddress: vi.fn().mockReturnValue(false), // B-M16: safeFetch now uses this by default
-  validateExternalUrlWithDns: vi.fn().mockResolvedValue(null),
+// The routes judge a bridge URL with the resolving check (#2155). Everything
+// else in the guard stays real; only that verdict is the test's to set.
+vi.mock('@worker/lib/ssrf-guard', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@worker/lib/ssrf-guard')>()),
+  validateExternalUrlWithDns: vi.fn().mockResolvedValue(null), // null = valid URL
 }))
 
 // ---------------------------------------------------------------------------
@@ -326,11 +326,11 @@ describe('POST /setup/complete', () => {
 
 describe('POST /setup/test/signal', () => {
   beforeEach(() => {
-    vi.mocked(validateExternalUrl).mockReturnValue(null)
+    vi.mocked(validateExternalUrlWithDns).mockResolvedValue(null)
   })
 
   it('rejects SSRF-risky URLs', async () => {
-    vi.mocked(validateExternalUrl).mockReturnValueOnce('SSRF not allowed: private IP range')
+    vi.mocked(validateExternalUrlWithDns).mockResolvedValueOnce('SSRF not allowed: private IP range')
 
     const { app } = makeApp({ permissions: ['settings:manage-messaging'] })
 
@@ -486,7 +486,7 @@ describe('POST /setup/signal/register', () => {
   })
 
   it('returns 400 on SSRF-risky bridge URL', async () => {
-    vi.mocked(validateExternalUrl).mockReturnValueOnce('Not allowed')
+    vi.mocked(validateExternalUrlWithDns).mockResolvedValueOnce('Not allowed')
 
     const { app } = makeApp({ permissions: ['settings:manage-messaging'] })
 

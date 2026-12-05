@@ -121,6 +121,14 @@ export interface Env {
   // Asterisk SIP bridge (optional — only when using Asterisk telephony adapter)
   SIP_BRIDGE_URL?: string         // HTTP base URL of the asterisk-bridge sidecar (e.g. http://asterisk-bridge:3000)
 
+  // SSRF guard: hostnames of the stack's own sidecars that safeFetch's guard may reach although they
+  // resolve to private (compose-network) addresses. Read from the process environment by
+  // lib/ssrf-guard.ts, declared by the DEPLOY and never editable by an admin. Comma-separated; unset =
+  // the compose service names (signal-cli, signal-notifier, sip-bridge, asterisk). When set it REPLACES
+  // that default; the hosts of SIGNAL_NOTIFIER_URL, SIP_BRIDGE_URL and SIGNAL_BRIDGE_URL are always added.
+  // Only needed when the sidecars are reached under other names (e.g. Helm service names). IP literals are ignored.
+  SSRF_SIDECAR_HOSTS?: string
+
   // Signal notifier sidecar (signal notification service)
   SIGNAL_NOTIFIER_URL?: string         // HTTP base URL of the signal-notifier sidecar (canonical)
   SIGNAL_NOTIFIER_BEARER_TOKEN?: string // Shared bearer token for server→sidecar API auth (canonical)

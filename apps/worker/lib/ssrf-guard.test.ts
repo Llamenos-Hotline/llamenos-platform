@@ -4,15 +4,28 @@
  * Covers isInternalAddress and validateExternalUrl.
  */
 
-import { describe, it, expect, vi } from 'vitest'
-import { isInternalAddress, validateExternalUrl, validateExternalUrlWithDns } from './ssrf-guard'
+import { afterEach, describe, it, expect, vi } from 'vitest'
+import {
+  isInternalAddress,
+  resolveExternalTarget,
+  sidecarHostAllowlist,
+  validateExternalUrl,
+  validateExternalUrlWithDns,
+} from './ssrf-guard'
 
-// Mock node:dns/promises so the DNS-failure test doesn't make real network calls.
-// Both resolve4 and resolve6 are set to reject to simulate NXDOMAIN / network failure.
-vi.mock('node:dns/promises', () => ({
-  resolve4: vi.fn().mockRejectedValue(new Error('ENOTFOUND test.invalid')),
-  resolve6: vi.fn().mockRejectedValue(new Error('ENOTFOUND test.invalid')),
-}))
+// getaddrinfo is the resolver under test; no real network calls. Each test says
+// what a name resolves to (or that resolution fails).
+const lookup = vi.fn()
+vi.mock('node:dns/promises', () => ({ lookup: (...args: unknown[]) => lookup(...args) }))
+
+function resolvesTo(...addresses: string[]) {
+  lookup.mockResolvedValue(addresses.map((address) => ({ address, family: address.includes(':') ? 6 : 4 })))
+}
+
+afterEach(() => {
+  lookup.mockReset()
+  vi.unstubAllEnvs()
+})
 
 // ---------------------------------------------------------------------------
 // isInternalAddress
@@ -123,15 +136,170 @@ describe('validateExternalUrl', () => {
 })
 
 // ---------------------------------------------------------------------------
-// validateExternalUrlWithDns — H07 fail-closed on DNS failure
+// isInternalAddress — IPv6 forms the URL parser and getaddrinfo produce
+// ---------------------------------------------------------------------------
+
+describe('isInternalAddress — IPv6 forms', () => {
+  it('blocks the hex form of an IPv4-mapped loopback (what new URL() normalises ::ffff:127.0.0.1 to)', () => {
+    expect(new URL('http://[::ffff:127.0.0.1]/').hostname).toBe('[::ffff:7f00:1]')
+    expect(isInternalAddress('[::ffff:7f00:1]')).toBe(true)
+    expect(isInternalAddress('::ffff:a9fe:a9fe')).toBe(true) // 169.254.169.254
+  })
+
+  it('judges a mapped public address by the IPv4 inside', () => {
+    expect(isInternalAddress('::ffff:808:808')).toBe(false) // 8.8.8.8
+  })
+
+  it('blocks the whole fe80::/10 link-local range and fec0::/10', () => {
+    expect(isInternalAddress('fe90::1')).toBe(true)
+    expect(isInternalAddress('febf::1')).toBe(true)
+    expect(isInternalAddress('fec0::1')).toBe(true)
+  })
+
+  it('blocks fully expanded loopback and NAT64 of a private address', () => {
+    expect(isInternalAddress('0:0:0:0:0:0:0:1')).toBe(true)
+    expect(isInternalAddress('64:ff9b::7f00:1')).toBe(true)
+    expect(isInternalAddress('64:ff9b::808:808')).toBe(false)
+  })
+
+  it('judges fc00::/7 by its bits, not by the letters fc/fd', () => {
+    expect(isInternalAddress('fcff:1::1')).toBe(true) // fc00::/7 covers fc00-fdff
+    expect(isInternalAddress('2a00:fc00::1')).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// sidecarHostAllowlist — declared by the deploy, never by an admin
+// ---------------------------------------------------------------------------
+
+describe('sidecarHostAllowlist', () => {
+  it('defaults to the compose service names of the stack\'s own sidecars', () => {
+    const hosts = sidecarHostAllowlist({})
+    expect([...hosts].sort()).toEqual(['asterisk', 'signal-cli', 'signal-notifier', 'sip-bridge'])
+  })
+
+  it('adds the hosts of the sidecar URLs the deploy already hands the app', () => {
+    const hosts = sidecarHostAllowlist({
+      SIGNAL_NOTIFIER_URL: 'http://notifier.internal.example:3100',
+      SIP_BRIDGE_URL: 'http://Bridge.Local:3000',
+    })
+    expect(hosts.has('notifier.internal.example')).toBe(true)
+    expect(hosts.has('bridge.local')).toBe(true)
+  })
+
+  it('SSRF_SIDECAR_HOSTS replaces the defaults wholesale', () => {
+    const hosts = sidecarHostAllowlist({ SSRF_SIDECAR_HOSTS: ' Ari.Edge , signal.edge ' })
+    expect([...hosts].sort()).toEqual(['ari.edge', 'signal.edge'])
+  })
+
+  it('never lets an IP literal or localhost onto the list', () => {
+    const hosts = sidecarHostAllowlist({ SSRF_SIDECAR_HOSTS: '127.0.0.1,localhost,::1,asterisk' })
+    expect([...hosts]).toEqual(['asterisk'])
+  })
+
+  it('ignores a malformed sidecar URL', () => {
+    expect(() => sidecarHostAllowlist({ SIP_BRIDGE_URL: 'not a url' })).not.toThrow()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// validateExternalUrlWithDns / resolveExternalTarget
 // ---------------------------------------------------------------------------
 
 describe('validateExternalUrlWithDns — DNS failure behavior (H07)', () => {
-  it('blocks request when both DNS lookups fail (fail-closed)', async () => {
-    // The module-level vi.mock above makes resolve4/resolve6 reject,
-    // simulating NXDOMAIN or a network outage.
+  it('blocks request when the lookup fails (fail-closed)', async () => {
+    lookup.mockRejectedValue(new Error('ENOTFOUND test.invalid'))
     const result = await validateExternalUrlWithDns('https://nonexistent.example.invalid/path')
     expect(result).not.toBeNull()
     expect(result).toContain('DNS')
+  })
+
+  it('blocks a name that resolves to nothing (fail-closed)', async () => {
+    resolvesTo()
+    expect(await validateExternalUrlWithDns('https://empty.example/')).toContain('DNS')
+  })
+})
+
+describe('validateExternalUrlWithDns — a name that resolves into internal space (#2155)', () => {
+  it('refuses a public-looking hostname that resolves to loopback', async () => {
+    resolvesTo('127.0.0.1')
+    expect(validateExternalUrl('http://localtest.me/')).toBeNull() // the lexical check cannot see it
+    expect(await validateExternalUrlWithDns('http://localtest.me/')).toContain('resolves to internal address')
+  })
+
+  it('refuses cloud metadata reached by name', async () => {
+    resolvesTo('169.254.169.254')
+    expect(await validateExternalUrlWithDns('http://metadata.google.internal/')).toContain('internal')
+  })
+
+  it('refuses a name when ANY of its addresses is internal', async () => {
+    resolvesTo('93.184.216.34', '10.0.0.5')
+    expect(await validateExternalUrlWithDns('https://mixed.example/')).toContain('internal')
+  })
+
+  it('refuses a name that resolves to an IPv6 loopback or mapped address', async () => {
+    resolvesTo('::1')
+    expect(await validateExternalUrlWithDns('https://v6.example/')).toContain('internal')
+    resolvesTo('::ffff:127.0.0.1')
+    expect(await validateExternalUrlWithDns('https://mapped.example/')).toContain('internal')
+  })
+
+  it('allows a name whose every address is public', async () => {
+    resolvesTo('93.184.216.34', '2606:2800:220:1::1')
+    expect(await validateExternalUrlWithDns('https://example.com/')).toBeNull()
+  })
+
+  it('still refuses a literal internal address without resolving', async () => {
+    expect(await validateExternalUrlWithDns('http://169.254.169.254/')).toContain('internal')
+    expect(lookup).not.toHaveBeenCalled()
+  })
+})
+
+describe('validateExternalUrlWithDns — the deploy-declared sidecar allowlist', () => {
+  it('allows a sidecar hostname that resolves to a compose-network address', async () => {
+    resolvesTo('172.18.0.7')
+    expect(await validateExternalUrlWithDns('http://signal-cli:8080/')).toBeNull()
+    expect(await validateExternalUrlWithDns('http://asterisk:8088/')).toBeNull()
+  })
+
+  it('does not extend to a look-alike or a sub/parent domain of a sidecar name', async () => {
+    resolvesTo('172.18.0.7')
+    expect(await validateExternalUrlWithDns('http://signal-cli.evil.example/')).toContain('internal')
+    expect(await validateExternalUrlWithDns('http://evil-asterisk/')).toContain('internal')
+  })
+
+  it('does not let a literal address stand in for a sidecar name', async () => {
+    expect(await validateExternalUrlWithDns('http://172.18.0.7:8080/')).toContain('internal')
+  })
+
+  it('an allowlisted name is still refused when it does not resolve (fail-closed)', async () => {
+    lookup.mockRejectedValue(new Error('ENOTFOUND'))
+    expect(await validateExternalUrlWithDns('http://signal-cli:8080/')).toContain('DNS')
+  })
+
+  it('SSRF_SIDECAR_HOSTS retires a default name', async () => {
+    vi.stubEnv('SSRF_SIDECAR_HOSTS', 'ari.edge')
+    resolvesTo('172.18.0.7')
+    expect(await validateExternalUrlWithDns('http://signal-cli:8080/')).toContain('internal')
+    expect(await validateExternalUrlWithDns('http://ari.edge:8088/')).toBeNull()
+  })
+})
+
+describe('resolveExternalTarget', () => {
+  it('returns the address that was checked, for the caller to connect to', async () => {
+    resolvesTo('93.184.216.34', '2606:2800:220:1::1')
+    const { target } = await resolveExternalTarget('https://Example.COM/x')
+    expect(target).toEqual({ hostname: 'example.com', address: '93.184.216.34', literal: false, sidecar: false })
+  })
+
+  it('marks a public IP literal as a literal (nothing to pin)', async () => {
+    const { target } = await resolveExternalTarget('http://[2606:2800:220:1::1]/')
+    expect(target?.literal).toBe(true)
+    expect(target?.address).toBe('2606:2800:220:1::1')
+  })
+
+  it('refuses a non-HTTP(S) scheme and an unparseable URL', async () => {
+    expect((await resolveExternalTarget('ftp://example.com')).error).toContain('HTTP')
+    expect((await resolveExternalTarget('nope', 'Bridge URL')).error).toBe('Invalid Bridge URL')
   })
 })

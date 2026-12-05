@@ -6,7 +6,7 @@ import type {
 } from '@protocol/schemas/provider-setup'
 import type { ProviderCapabilityImpl, ConnectionTestResult, WebhookUrls } from '../types'
 import { ProviderApiError } from '../types'
-import { validateExternalUrl } from '../../../lib/ssrf-guard'
+import { validateExternalUrlWithDns } from '../../../lib/ssrf-guard'
 import { basicAuth, nowISO } from '../utils'
 import { safeFetch } from '../../../lib/safe-fetch'
 
@@ -19,7 +19,7 @@ export const signalwireProvider: ProviderCapabilityImpl = {
     const apiToken = String(credentials.apiToken ?? '')
     const spaceUrl = String(credentials.spaceUrl ?? credentials.signalwireSpace ?? '')
     const fullUrl = `https://${spaceUrl}/api/relay/rest/phone_numbers?page_size=1`
-    const ssrfError = validateExternalUrl(fullUrl, 'SignalWire space URL')
+    const ssrfError = await validateExternalUrlWithDns(fullUrl, 'SignalWire space URL')
     if (ssrfError) {
       return { connected: false, latencyMs: 0, error: ssrfError, errorType: 'unknown' }
     }

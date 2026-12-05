@@ -19,7 +19,7 @@ import { randomBytes } from 'node:crypto'
 import type { Database } from '../../db'
 import { signalRegistrations } from '../../db/schema'
 import { encryptCredentials, decryptCredentials } from './crypto'
-import { validateExternalUrl } from '../../lib/ssrf-guard'
+import { validateExternalUrl, validateExternalUrlWithDns } from '../../lib/ssrf-guard'
 import { safeFetch } from '../../lib/safe-fetch'
 import { devSurfaceRequestAuthorized, type DevSurfacesEnv } from '../../lib/dev-surfaces'
 import type {
@@ -141,7 +141,13 @@ export class SignalRegistrationService {
    * the record, then calls the bridge to initiate SMS or voice verification.
    */
   async startRegistration(params: StartRegistrationParams): Promise<SignalRegistration> {
-    const ssrfError = validateExternalUrl(params.bridgeUrl, 'Bridge URL')
+    // The synthetic path never contacts the bridge, so there is no connection
+    // for DNS to steer — it keeps the lexical check (a loopback literal is still
+    // refused) and does not need the bridge name to resolve. Every other
+    // request resolves the name and refuses internal space.
+    const ssrfError = this.syntheticBridge(params.harnessSecret)
+      ? validateExternalUrl(params.bridgeUrl, 'Bridge URL')
+      : await validateExternalUrlWithDns(params.bridgeUrl, 'Bridge URL')
     if (ssrfError) {
       throw new SignalRegistrationError(ssrfError, 400)
     }
@@ -424,13 +430,17 @@ export class SignalRegistrationService {
 
   // ── Private helpers ──────────────────────────────────────────────────────
 
-  /** Validate bridge URL for SSRF safety, then fetch. */
+  /**
+   * Fetch the admin-entered bridge. The guard resolves the host, refuses
+   * internal space (the deploy-declared sidecar hosts excepted), connects to
+   * the address it checked and re-judges every redirect hop.
+   */
   private async fetchBridge(url: string, opts?: RequestInit): Promise<Response> {
-    const ssrfError = validateExternalUrl(url, 'Bridge URL')
+    const ssrfError = await validateExternalUrlWithDns(url, 'Bridge URL')
     if (ssrfError) {
       throw new SignalRegistrationError(ssrfError, 400)
     }
-    return safeFetch(url, { ...opts, timeoutMs: 10_000, ssrfGuard: false })
+    return safeFetch(url, { ...opts, timeoutMs: 10_000 })
   }
 
   private async loadRow(id: string) {
@@ -522,7 +532,7 @@ export class SignalRegistrationService {
     try {
       const res = await safeFetch(
         `${bridgeUrl}/v1/register/${encodeURIComponent(phone)}/verify/${encodeURIComponent(params.code)}`,
-        { method: 'POST', headers: { 'Content-Type': 'application/json' }, timeoutMs: 10_000, ssrfGuard: false },
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, timeoutMs: 10_000 },
       )
       return res.ok
     } catch (err) {
