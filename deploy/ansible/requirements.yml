@@ -1,0 +1,28 @@
+---
+# Ansible collections the roles use, pinned to EXACT versions (#2147).
+#
+#   ansible-galaxy collection install -r requirements.yml
+#
+# These are the versions bundled in the `ansible==14.1.0` package that CI validates
+# the roles with (requirements.txt), so the operator's controller and CI run the same
+# modules. You only need this file if you installed `ansible-core` instead of the full
+# package; installing from it also stops a later `ansible-galaxy collection install
+# community.docker` from silently pulling whatever is newest onto the machine that
+# holds your SSH keys. Bump a pin by bumping requirements.txt first, then copy the
+# versions `ansible-galaxy collection list` reports.
+#
+# `deploy/ansible/scripts/check-no-default-secrets.py` fails if a collection the
+# roles use is missing here or is not an exact x.y.z.
+collections:
+  - name: ansible.posix
+    version: 2.2.0
+  - name: community.crypto
+    version: 3.2.2
+  - name: community.docker
+    version: 5.2.1
+  - name: community.general
+    version: 13.1.0
+  # community.docker depends on it (>=1.0.0); pinned so the dependency resolver
+  # cannot float it.
+  - name: community.library_inventory_filtering_v1
+    version: 1.1.5

@@ -64,4 +64,6 @@ module "inventory" {
   server_name = local.server_name
   domain      = var.domain
   ansible_dir = var.ansible_dir
+
+  known_hosts_file = var.known_hosts_file
 }

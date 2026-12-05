@@ -59,6 +59,15 @@ else
   sed -i "s|^SERVER_SECRET=.*|SERVER_SECRET=${SERVER_SECRET_VAL}|" .env
   sed -i "s|^SERVER_KEK=.*|SERVER_KEK=${SERVER_KEK_VAL}|" .env
 
+  # Per-profile secrets. None has a default in docker-compose.yml: each profile's
+  # secrets-preflight one-shot refuses an empty, short or placeholder value (#2147), so
+  # generate every one now rather than let the first `--profile ... up` refuse. hex
+  # keeps them URL-safe (NOTIFIER_DB_PASSWORD is embedded in a connection URL).
+  for var in TURN_SECRET ARI_PASSWORD BRIDGE_SECRET GLITCHTIP_SECRET_KEY \
+             SIGNAL_NOTIFIER_BEARER_TOKEN NOTIFIER_TOKEN_SECRET NOTIFIER_DB_PASSWORD; do
+    sed -i "s|^${var}=.*|${var}=$(openssl rand -hex 32)|" .env
+  done
+
   echo "Generated .env with random secrets."
   echo ""
   echo "IMPORTANT: You still need to set these manually:"

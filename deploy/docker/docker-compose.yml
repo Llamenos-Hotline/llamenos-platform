@@ -25,10 +25,36 @@
 #   docker compose --profile monitoring up -d            # + GlitchTip
 #   COMPOSE_PROFILES=asterisk,telephony,signal docker compose up -d
 #
-# IMPORTANT: You MUST set PG_PASSWORD, STORAGE_ACCESS_KEY, STORAGE_SECRET_KEY,
-# and BRIDGE_SECRET (if using Asterisk) in your .env file before starting.
+# IMPORTANT: You MUST set PG_PASSWORD, STORAGE_ACCESS_KEY and STORAGE_SECRET_KEY
+# in your .env file before starting. Each optional profile has secrets of its own
+# (ARI_PASSWORD + BRIDGE_SECRET for asterisk, TURN_SECRET for telephony,
+# GLITCHTIP_SECRET_KEY for monitoring, SIGNAL_NOTIFIER_BEARER_TOKEN +
+# NOTIFIER_TOKEN_SECRET + NOTIFIER_DB_PASSWORD for signal). None has a default:
+# a `secrets-preflight-*` one-shot per profile refuses an empty, short or
+# placeholder value, and the profile's services wait for it (#2147).
 
 name: llamenos
+
+# Secret preflight (#2147). Every secret below that guards a profile's service has
+# NO default: Compose reads an empty variable as unset, so a `:-changeme` fallback
+# started coturn, GlitchTip, Asterisk's ARI and the SIP bridge on a public string
+# whenever the operator copied .env.example and left a blank. `:?` is not the
+# answer — it fails interpolation of the WHOLE file, so a deployment that never
+# enables the profile would be refused too. Instead each profile gets a one-shot
+# that checks only its own secrets (secrets-preflight.sh), and its services wait
+# for it to exit 0. It runs in the postgres image already pulled for the core
+# stack, with no network. Test overlays (docker-compose.test.yml / .ci.yml) replace
+# its entrypoint: they run on throwaway values by design and are never a deployment.
+x-secrets-preflight: &secrets-preflight
+  image: postgres:17-alpine@sha256:979c4379dd698aba0b890599a6104e082035f98ef31d9b9291ec22f2b13059ca
+  restart: "no"
+  network_mode: none
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  entrypoint: ["/bin/sh", "/usr/local/share/llamenos/secrets-preflight.sh"]
+  volumes:
+    - ./secrets-preflight.sh:/usr/local/share/llamenos/secrets-preflight.sh:ro
 
 services:
   # ── Core ──────────────────────────────────────────────────
@@ -405,6 +431,10 @@ services:
         target: /run/llamenos/ari-credentials.conf
     networks:
       - internal
+    # No ARI user until ARI_PASSWORD is a real secret (#2147).
+    depends_on:
+      secrets-preflight-pbx:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "asterisk", "-rx", "core show version"]
       interval: 30s
@@ -423,13 +453,15 @@ services:
       - ARI_URL=ws://asterisk:8088/ari/events
       - ARI_REST_URL=http://asterisk:8088/ari
       - ARI_USERNAME=${ARI_USERNAME:-llamenos}
-      - ARI_PASSWORD=${ARI_PASSWORD:-changeme}
+      - ARI_PASSWORD=${ARI_PASSWORD:-}
       - WORKER_WEBHOOK_URL=http://app:3000
-      - BRIDGE_SECRET=${BRIDGE_SECRET:-changeme}
+      - BRIDGE_SECRET=${BRIDGE_SECRET:-}
       - BRIDGE_HOST=0.0.0.0
     networks:
       - internal
     depends_on:
+      secrets-preflight-bridge:
+        condition: service_completed_successfully
       asterisk:
         condition: service_healthy
       app:
@@ -528,6 +560,11 @@ services:
     image: coturn/coturn:4@sha256:867607152c6ed9504a0b59a2546a9bd2872dcf74313b3bc6cf9b69cc81be6fb3  # pinned 2026-05-18
     profiles: ["telephony"]
     restart: unless-stopped
+    # A static-auth-secret of `changeme` let anyone mint TURN credentials once the
+    # relay listened on a public address (#2147): it starts only on a real one.
+    depends_on:
+      secrets-preflight-turn:
+        condition: service_completed_successfully
     # Host networking, not published ports. A TURN server must advertise an
     # address the client can actually reach in its RELAY candidate, and on a
     # bridge network it advertises its 172.x container address — so relay
@@ -597,7 +634,7 @@ services:
       --realm=${DOMAIN:-localhost}
       --fingerprint
       --use-auth-secret
-      --static-auth-secret=${TURN_SECRET:-changeme}
+      --static-auth-secret=${TURN_SECRET:-}
       --listening-port=${TURN_PORT:-3478}
       --min-port=${TURN_RELAY_MIN_PORT:-49160}
       --max-port=${TURN_RELAY_MAX_PORT:-49200}
@@ -652,7 +689,7 @@ services:
     restart: unless-stopped
     environment:
       - DATABASE_URL=postgresql://llamenos:${PG_PASSWORD:?PG_PASSWORD is required}@postgres:5432/glitchtip
-      - SECRET_KEY=${GLITCHTIP_SECRET_KEY:-changeme}
+      - SECRET_KEY=${GLITCHTIP_SECRET_KEY:-}
       - PORT=8000
       - EMAIL_URL=${GLITCHTIP_EMAIL_URL:-consolemail://}
       - GLITCHTIP_DOMAIN=${GLITCHTIP_DOMAIN:-http://localhost:8000}
@@ -663,6 +700,8 @@ services:
       - web
       - internal
     depends_on:
+      secrets-preflight-glitchtip:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       glitchtip-redis:
@@ -681,7 +720,7 @@ services:
     command: ./bin/run-celery-with-beat.sh
     environment:
       - DATABASE_URL=postgresql://llamenos:${PG_PASSWORD:?PG_PASSWORD is required}@postgres:5432/glitchtip
-      - SECRET_KEY=${GLITCHTIP_SECRET_KEY:-changeme}
+      - SECRET_KEY=${GLITCHTIP_SECRET_KEY:-}
       - EMAIL_URL=${GLITCHTIP_EMAIL_URL:-consolemail://}
       - GLITCHTIP_DOMAIN=${GLITCHTIP_DOMAIN:-http://localhost:8000}
       - DEFAULT_FROM_EMAIL=${GLITCHTIP_FROM_EMAIL:-noreply@localhost}
@@ -690,6 +729,8 @@ services:
     networks:
       - internal
     depends_on:
+      secrets-preflight-glitchtip:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       glitchtip-redis:
@@ -755,13 +796,23 @@ services:
       # it. (Not `:?` — compose interpolates the whole file, so that would demand
       # it of every deployment that never enables the `signal` profile.)
       - "NOTIFIER_TOKEN_SECRET=${NOTIFIER_TOKEN_SECRET:-}"
-      - "DATABASE_URL=postgres://llamenos:${PG_PASSWORD}@postgres:5432/llamenos?sslmode=disable"
+      # Its OWN database role (#2147), not the owner the app uses: llamenos_notifier
+      # owns the signal_notifier schema and nothing else, so a compromised sidecar
+      # — the one service that holds decryptable volunteer Signal identifiers —
+      # reaches no other table. notifier-db-init creates the role, from
+      # NOTIFIER_DB_PASSWORD, and the role's search_path puts the sidecar's
+      # tables in its own schema.
+      - "DATABASE_URL=postgres://llamenos_notifier:${NOTIFIER_DB_PASSWORD:-}@postgres:5432/llamenos?sslmode=disable"
       - SIGNAL_BRIDGE_URL=http://signal-cli:8080
       - SIGNAL_BRIDGE_API_KEY=${SIGNAL_BRIDGE_API_KEY:-}
       - "SIGNAL_REGISTERED_NUMBER=${SIGNAL_REGISTERED_NUMBER:-}"
     networks:
       - internal
     depends_on:
+      secrets-preflight-signal:
+        condition: service_completed_successfully
+      notifier-db-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       signal-cli:
@@ -773,6 +824,77 @@ services:
       retries: 3
       start_period: 10s
 
+  # ── Secret preflight (one per profile, see x-secrets-preflight above) ──
+  # Each is told the raw value of the secrets its profile needs and exits non-zero,
+  # naming the variable and the reason (never the value), when one is empty, short,
+  # a placeholder or not random. `docker compose up` then stops at the first
+  # refusal instead of starting a service on whatever was left blank.
+  secrets-preflight-pbx:
+    <<: *secrets-preflight
+    # Asterisk starts in both profiles (kamailio waits on it), so both check it.
+    profiles: ["asterisk", "telephony"]
+    command: ["ARI_PASSWORD"]
+    environment:
+      - "ARI_PASSWORD=${ARI_PASSWORD:-}"
+
+  secrets-preflight-bridge:
+    <<: *secrets-preflight
+    profiles: ["asterisk"]
+    command: ["ARI_PASSWORD", "BRIDGE_SECRET"]
+    environment:
+      - "ARI_PASSWORD=${ARI_PASSWORD:-}"
+      - "BRIDGE_SECRET=${BRIDGE_SECRET:-}"
+
+  secrets-preflight-turn:
+    <<: *secrets-preflight
+    profiles: ["telephony"]
+    command: ["TURN_SECRET"]
+    environment:
+      - "TURN_SECRET=${TURN_SECRET:-}"
+
+  secrets-preflight-glitchtip:
+    <<: *secrets-preflight
+    profiles: ["monitoring"]
+    command: ["GLITCHTIP_SECRET_KEY"]
+    environment:
+      - "GLITCHTIP_SECRET_KEY=${GLITCHTIP_SECRET_KEY:-}"
+
+  secrets-preflight-signal:
+    <<: *secrets-preflight
+    profiles: ["signal"]
+    command: ["SIGNAL_NOTIFIER_BEARER_TOKEN", "NOTIFIER_TOKEN_SECRET", "NOTIFIER_DB_PASSWORD"]
+    environment:
+      - "SIGNAL_NOTIFIER_BEARER_TOKEN=${SIGNAL_NOTIFIER_BEARER_TOKEN:-}"
+      - "NOTIFIER_TOKEN_SECRET=${NOTIFIER_TOKEN_SECRET:-}"
+      - "NOTIFIER_DB_PASSWORD=${NOTIFIER_DB_PASSWORD:-}"
+
+  # Creates the notifier's own database role and schema (idempotent: it also
+  # re-sets the password, so rotating NOTIFIER_DB_PASSWORD is "edit .env, up").
+  # Connects as the database owner, which only this one-shot ever does besides the app.
+  notifier-db-init:
+    image: postgres:17-alpine@sha256:979c4379dd698aba0b890599a6104e082035f98ef31d9b9291ec22f2b13059ca
+    profiles: ["signal"]
+    restart: "no"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["/bin/sh", "/usr/local/share/llamenos/notifier-db-init.sh"]
+    environment:
+      - PGHOST=postgres
+      - PGUSER=llamenos
+      - PGDATABASE=llamenos
+      - "PGPASSWORD=${PG_PASSWORD:?PG_PASSWORD is required}"
+      - "NOTIFIER_DB_PASSWORD=${NOTIFIER_DB_PASSWORD:-}"
+    volumes:
+      - ./notifier-db-init.sh:/usr/local/share/llamenos/notifier-db-init.sh:ro
+    networks:
+      - internal
+    depends_on:
+      secrets-preflight-signal:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+
 secrets:
   ban-hash-key:
     file: ./secrets/ban-hash-key
@@ -783,7 +905,7 @@ configs:
   # Rendered from ARI_PASSWORD so asterisk and sip-bridge share one credential.
   ari_credentials:
     content: |
-      password = ${ARI_PASSWORD:-changeme}
+      password = ${ARI_PASSWORD:-}
 
 volumes:
   asterisk-db:

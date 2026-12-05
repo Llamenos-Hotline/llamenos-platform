@@ -33,6 +33,14 @@ all:
   vars:
     # Global variables shared across all hosts
     ansible_python_interpreter: /usr/bin/python3
+    # Host keys are VERIFIED, never trusted on first use (ansible.cfg has
+    # host_key_checking on). Ansible reads host keys ONLY from this file, which you
+    # fill from a source you trust before the first run: see "Pin the host keys" in
+    # docs/deployment/first-deploy.md. Entries are per host AND port, so pin both the
+    # installer's port 22 and `ssh_port`. Never commit the filled-in file.
+    ansible_ssh_common_args: >-
+      -o StrictHostKeyChecking=yes
+      -o UserKnownHostsFile=~/.ssh/llamenos_known_hosts
 
   children:
     # Every Llamenos host must be in this group
