@@ -31,7 +31,7 @@ chown -R "${USERNAME}:${USERNAME}" "${USER_HOME}/.ssh"
 # The preseed locks the account password (passwd/user-password-crypted = '!')
 # for key-only SSH access. Without NOPASSWD, sudo prompts for a password that
 # doesn't exist — a catch-22 that locks the operator out of admin operations.
-# Discovered during T14 on 1984 Hosting (2026-04-19).
+# Discovered during T14 on a KVM VPS.
 echo "${USERNAME} ALL=(ALL) NOPASSWD:ALL" > "/etc/sudoers.d/${USERNAME}"
 chmod 440 "/etc/sudoers.d/${USERNAME}"
 

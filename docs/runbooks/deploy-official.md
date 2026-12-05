@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Deploy the Llamenos project's production servers: the platform host on 1984 Hosting (Iceland; full-disk encryption) with the app, PostgreSQL, RustFS, Caddy and the desktop update origin (`updates.`/`releases.`), and the ntfy push relay on its own unencrypted FlokiNET host (see [Two hosts, two tiers](../deployment/first-deploy.md#2-two-hosts-two-tiers)). Monitoring and the Signal notifier are opt-in (`observability_enabled`, `llamenos_signal_enabled`).
+Deploy the Llamenos project's production servers: the platform host (full-disk encryption) with the app, PostgreSQL, RustFS, Caddy and the desktop update origin (`updates.`/`releases.`), and the ntfy push relay on its own unencrypted host (see [Two hosts, two tiers](../deployment/first-deploy.md#2-two-hosts-two-tiers)). Monitoring and the Signal notifier are opt-in (`observability_enabled`, `llamenos_signal_enabled`).
 
 > **First deploy on a fresh VPS?** Follow [`docs/deployment/first-deploy.md`](../deployment/first-deploy.md)
 > — the full ordered sequence (FDE install → DNS → config → preflight → harden →

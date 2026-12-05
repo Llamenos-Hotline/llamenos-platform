@@ -96,7 +96,7 @@ Determines available platforms and runs them with maximum parallelism:
 
 ```
 Platform detection:
-  - Mac M4: iOS + crypto + worker (+ Android if emulator running)
+  - Mac: iOS + crypto + worker (+ Android if emulator running)
   - Linux: desktop + Android + worker + crypto
   - Either: crypto (always available)
 

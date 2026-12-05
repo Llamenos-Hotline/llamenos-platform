@@ -1,53 +1,55 @@
-# DNS Migration: Cloudflare to 1984 Hosting
+# DNS Migration: moving to a new DNS provider
 
 ## Purpose
 
-Migrate DNS for `api.llamenos-hotline.org`, `updates.llamenos-hotline.org`, and `releases.llamenos-hotline.org` from Cloudflare to 1984 Hosting DNS.
+Migrate DNS for `api.example.org`, `updates.example.org`, and `releases.example.org` from your current DNS provider to a new one.
 
 ## Prerequisites
 
-- 1984 Hosting account with DNS management enabled
-- Access to Cloudflare dashboard (current DNS)
+- An account with the new DNS provider, with DNS management enabled
+- Access to the current DNS provider's dashboard
 - Access to domain registrar (for NS record changes)
-- 1984 VPS already provisioned and accessible
+- The target VPS already provisioned and accessible
 
 ## Steps
 
 ### Phase 1: Preparation (1 day before cutover)
 
-#### 1. Lower TTLs on Cloudflare
+#### 1. Lower TTLs at the current provider
 
-In Cloudflare DNS dashboard, set TTL to 60 seconds for:
-- `api.llamenos-hotline.org` A record
-- `updates.llamenos-hotline.org` A record (if exists)
-- `releases.llamenos-hotline.org` A record (if exists)
+In the current provider's DNS dashboard, set TTL to 60 seconds for:
+- `api.example.org` A record
+- `updates.example.org` A record (if exists)
+- `releases.example.org` A record (if exists)
 
 #### 2. Document current records
 
 ```bash
-dig +short api.llamenos-hotline.org A
-dig +short api.llamenos-hotline.org AAAA
+dig +short api.example.org A
+dig +short api.example.org AAAA
 # Record all values for rollback
 ```
 
-#### 3. Create records in 1984 panel
+#### 3. Create records at the new provider
 
-Log into 1984 Hosting control panel > Domains > DNS Management:
+In the new provider's DNS management panel:
 
 | Type | Name | Value | TTL |
 |---|---|---|---|
-| A | api | `<1984_VPS_IPv4>` | 300 |
-| A | updates | `<1984_VPS_IPv4>` | 300 |
-| A | releases | `<1984_VPS_IPv4>` | 300 |
-| AAAA | api | `<1984_VPS_IPv6>` | 300 |
-| AAAA | updates | `<1984_VPS_IPv6>` | 300 |
-| AAAA | releases | `<1984_VPS_IPv6>` | 300 |
+| A | api | `<VPS_IPv4>` | 300 |
+| A | updates | `<VPS_IPv4>` | 300 |
+| A | releases | `<VPS_IPv4>` | 300 |
+| AAAA | api | `<VPS_IPv6>` | 300 |
+| AAAA | updates | `<VPS_IPv6>` | 300 |
+| AAAA | releases | `<VPS_IPv6>` | 300 |
+
+Records must be DNS-only (not proxied): the Android client pins the Let's Encrypt chain.
 
 ### Phase 2: Cutover
 
 #### 4. Update NS records at registrar
 
-Change nameservers from Cloudflare to 1984 Hosting nameservers. Find 1984's nameservers in their control panel.
+Change nameservers to the new provider's nameservers, as listed in its control panel.
 
 #### 5. Verify propagation
 
@@ -55,13 +57,13 @@ Change nameservers from Cloudflare to 1984 Hosting nameservers. Find 1984's name
 # Check from multiple resolvers
 for ns in 8.8.8.8 1.1.1.1 9.9.9.9; do
   echo "=== $ns ==="
-  dig @$ns +short api.llamenos-hotline.org A
-  dig @$ns +short updates.llamenos-hotline.org A
-  dig @$ns +short releases.llamenos-hotline.org A
+  dig @$ns +short api.example.org A
+  dig @$ns +short updates.example.org A
+  dig @$ns +short releases.example.org A
 done
 
 # Full trace
-dig +trace api.llamenos-hotline.org
+dig +trace api.example.org
 ```
 
 #### 6. Run Ansible preflight DNS validation
@@ -76,28 +78,28 @@ Expected: all DNS assertions pass.
 
 #### 7. Raise TTLs
 
-After 24h of stable operation, update TTLs to 3600 in 1984 panel.
+After 24h of stable operation, update TTLs to 3600 at the new provider.
 
-#### 8. Retire FLOKInet
+#### 8. Retire the old host
 
-After 48h monitoring:
-- Verify no traffic reaches FLOKInet server
-- Decommission FLOKInet VPS
-- Remove FLOKInet from any remaining configuration
+If the cutover also moved the service to a new VPS, after 48h monitoring:
+- Verify no traffic reaches the old server
+- Decommission the old VPS
+- Remove it from any remaining configuration
 
 ## Rollback
 
 If issues arise during cutover:
 
-1. Revert NS records at registrar to Cloudflare nameservers
-2. Cloudflare records are still present (not deleted) — traffic resumes within TTL
+1. Revert NS records at registrar to the previous provider's nameservers
+2. The previous provider's records are still present (not deleted) — traffic resumes within TTL
 3. Investigate and retry migration
 
 ## Verification
 
 ```bash
-# All three domains resolve to 1984 VPS IP
-curl -s https://api.llamenos-hotline.org/api/health/ready
-curl -s https://updates.llamenos-hotline.org/health
-curl -s https://releases.llamenos-hotline.org/desktop/latest.json | jq .version
+# All three names resolve to the target VPS IP
+curl -s https://api.example.org/api/health/ready
+curl -s https://updates.example.org/health
+curl -s https://releases.example.org/desktop/latest.json | jq .version
 ```

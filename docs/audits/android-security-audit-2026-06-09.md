@@ -71,14 +71,14 @@ The Android client demonstrates strong security architecture. Device key materia
 ### Status: STRONG
 
 - **Release** (`main/res/xml/network_security_config.xml`): `cleartextTrafficPermitted="false"`, certificate pins for ISRG Root X1 (RSA 4096) and X2 (ECDSA P-384) on `*.llamenos.org`, expiry 2027-01-01.
-- **Debug** (`debug/res/xml/network_security_config.xml`): Cleartext allowed only for `localhost`, `10.0.2.2`, `192.168.50.95`. No wildcard. No debug trust-anchors (`<certificates src="user" />` is absent — good).
+- **Debug** (`debug/res/xml/network_security_config.xml`): Cleartext allowed only for `localhost`, `10.0.2.2`, `<dev-host-lan-ip>`. No wildcard. No debug trust-anchors (`<certificates src="user" />` is absent — good).
 - **OkHttp CertificatePinner** (`ApiService.kt:86-117`): Dual Let's Encrypt root CA pins, hard-fail mode. Dynamically configured per hub hostname. Localhost exempted for development only.
 - **WebSocket** (`WebSocketService.kt:124-131`): Refuses non-HTTPS hub URLs in release builds. `BuildConfig.DEBUG` gates HTTP→ws:// for local dev.
 
 ### Findings
 
 **(L03) LOW — Debug network config has hardcoded LAN IP**
-`debug/network_security_config.xml:22`: `192.168.50.95` is hardcoded. This is debug-only and has `includeSubdomains="true"`, which is fine for a single LAN address but could be cleaner as a range comment.
+`debug/network_security_config.xml:22`: `<dev-host-lan-ip>` is hardcoded. This is debug-only and has `includeSubdomains="true"`, which is fine for a single LAN address but could be cleaner as a range comment.
 
 **(I02) INFO — Certificate pin expiry 2027-01-01**
 Pin-set expiration is ~6 months away. Needs a calendar reminder for renewal. The ISRG roots themselves expire 2035/2040.

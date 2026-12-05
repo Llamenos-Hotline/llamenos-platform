@@ -6,7 +6,7 @@ Connect iOS XCUITests to the live Docker Compose API backend, matching the patte
 
 ## Context
 
-- **Android**: `BaseSteps.kt` reads `testHubUrl` instrumentation arg, defaults to `http://192.168.50.95:3000`. Calls `POST /api/test-reset` before each scenario.
+- **Android**: `BaseSteps.kt` reads `testHubUrl` instrumentation arg, defaults to `http://<dev-host-lan-ip>:3000`. Calls `POST /api/test-reset` before each scenario.
 - **Playwright**: Vite proxies `/api` to Docker at `localhost:3000`. `global-setup.ts` calls `POST /api/test-reset`.
 - **iOS currently**: `--test-authenticated` flag generates a keypair in-memory. No hub URL set. All API calls silently fail (show empty states). Tests only verify UI structure, not data flow.
 - **Docker test stack**: `docker-compose.test.yml` exposes app on port 3000, sets `ENVIRONMENT=development` (enables `/api/test-reset`).
@@ -57,7 +57,7 @@ func resetServerState() {
 ### Hub URL Configuration
 
 The test hub URL varies by environment:
-- **Local dev (Mac M4)**: `http://192.168.50.95:3000` (Linux dev machine IP on LAN)
+- **Local dev (Mac)**: `http://<dev-host-lan-ip>:3000` (Linux dev machine IP on LAN)
 - **CI (GitHub Actions macOS runner)**: `http://localhost:3000` (Docker runs on same runner or sidecar)
 
 Pass via launch argument in test setUp:
@@ -73,7 +73,7 @@ func launchWithAPI() {
 
 var testHubURL: String {
     ProcessInfo.processInfo.environment["TEST_HUB_URL"]
-        ?? "http://192.168.50.95:3000"
+        ?? "http://<dev-host-lan-ip>:3000"
 }
 ```
 
@@ -116,11 +116,11 @@ All existing test classes that use `launchAuthenticated()` should be migrated to
 ## Verification
 
 1. `docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.test.yml up -d`
-2. `ssh mac "cd ~/projects/llamenos/apps/ios && TEST_HUB_URL=http://192.168.50.95:3000 xcodebuild test -project Llamenos.xcodeproj -scheme Llamenos -only-testing:LlamenosUITests -destination 'platform=iOS Simulator,name=iPhone 17'"`
+2. `ssh mac "cd ~/projects/llamenos/apps/ios && TEST_HUB_URL=http://<dev-host-lan-ip>:3000 xcodebuild test -project Llamenos.xcodeproj -scheme Llamenos -only-testing:LlamenosUITests -destination 'platform=iOS Simulator,name=iPhone 17'"`
 3. Tests should create real data via the API and verify it appears in the UI
 
 ## Dependencies
 
 - Docker Compose test stack must be running
-- Network connectivity from Mac M4 to Linux dev machine (LAN)
+- Network connectivity from Mac to Linux dev machine (LAN)
 - No other epics depend on this, but all subsequent epics benefit from it

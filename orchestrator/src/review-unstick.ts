@@ -45,7 +45,7 @@ import { rerunReview, type RerunDeps, type RerunResult, type RerunRun } from './
  * PR — a COMMENT, never an approval: it asserts nothing about the code and
  * only empties the pending list. The reviewer's credential comes from the
  * operator's own `gh` keyring (`gh auth token -u <login>`), the same place
- * the operator-side `as-rhonda` wrapper reads it, is handed to the child
+ * the operator-side reviewer wrapper reads it, is handed to the child
  * through its environment only, and is identity-checked before any write. A
  * machine that does not hold it reports the PR as stalled and names the
  * missing credential; it never falls back to anything else.

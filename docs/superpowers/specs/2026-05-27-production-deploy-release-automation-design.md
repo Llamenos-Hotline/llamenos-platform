@@ -5,7 +5,7 @@
 
 ## Overview
 
-Bring the Llamenos platform to production on 1984 Hosting (Iceland VPS), with DNS migration from Cloudflare to 1984, desktop update server infrastructure, automated Android Play Console publishing for internal testing, and comprehensive operational runbooks.
+Bring the Llamenos platform to production on a hand-ordered VPS, with DNS migration from the old DNS provider to the new one, desktop update server infrastructure, automated Android Play Console publishing for internal testing, and comprehensive operational runbooks.
 
 ## Deployment Profiles
 
@@ -30,7 +30,7 @@ Full deployment for the Llamenos project's own production server. Includes every
 - Desktop update server (static Caddy site)
 - Monitoring (Prometheus/Alertmanager)
 - Signal notifier sidecar
-- 1984 DNS management
+- provider DNS management
 
 ### Wrapper Scripts
 
@@ -75,21 +75,21 @@ Update server role is skipped. Self-hosters point their Tauri config at their ow
 
 ### Current State
 
-- `api.llamenos.org` -> Cloudflare -> FLOKInet (retiring)
-- `updates.llamenos.org` -> Cloudflare (not yet serving)
-- `releases.llamenos.org` -> Cloudflare (not yet serving)
+- `api.llamenos.org` -> the previous DNS provider -> the previous host (retiring)
+- `updates.llamenos.org` -> the previous DNS provider (not yet serving)
+- `releases.llamenos.org` -> the previous DNS provider (not yet serving)
 
 ### Target State
 
-All records managed by 1984 DNS, pointing to 1984 VPS:
+All records managed by provider DNS, pointing to platform VPS:
 
-- `api.llamenos.org` -> 1984 DNS -> 1984 VPS
-- `updates.llamenos.org` -> 1984 DNS -> 1984 VPS
-- `releases.llamenos.org` -> 1984 DNS -> 1984 VPS
+- `api.llamenos.org` -> provider DNS -> platform VPS
+- `updates.llamenos.org` -> provider DNS -> platform VPS
+- `releases.llamenos.org` -> provider DNS -> platform VPS
 
 ### Implementation
 
-- Extend existing OpenTofu 1984 module (`deploy/opentofu/modules/1984/`) with DNS record management, or add a dedicated `dns` module
+- Extend existing OpenTofu hand-ordered-VPS module (`deploy/opentofu/modules/1984hosting/`) with DNS record management, or add a dedicated `dns` module
 - `deploy-official.sh` validates DNS records point to the correct VPS IP as part of Ansible preflight
 - Migration runbook covers: lower TTLs -> update NS records -> verify propagation -> raise TTLs
 
@@ -124,7 +124,7 @@ All runbooks live in `docs/runbooks/` with consistent format: **Purpose -> Prere
 |---|---|---|
 | `deploy-self-hosted.md` | Self-hosters | Prerequisites, script walkthrough, required DNS records, env vars, first deploy, verify |
 | `deploy-official.md` | Maintainers | Vault setup, GitHub Environment config, CI workflow trigger, preflight/smoke expectations |
-| `dns-migration.md` | Maintainers | TTL lowering, NS record cutover from Cloudflare to 1984, propagation verification, rollback |
+| `dns-migration.md` | Maintainers | TTL lowering, NS record cutover from the old DNS provider to the new one, propagation verification, rollback |
 | `desktop-update-release.md` | Maintainers | How `tauri-release.yml` publishes to update server, manual re-upload if needed, manifest format reference |
 | `android-release.md` | Maintainers | CI auto-upload to internal track, manual production promote steps, Play Console verification |
 | `rollback.md` | Both | Ansible rollback procedure, DB migration rollback, version pinning |
@@ -137,4 +137,4 @@ The existing `PRODUCTION_CHECKLIST.md` gets updated to reference these runbooks 
 - iOS TestFlight automation (separate initiative)
 - Kubernetes/Helm production deploy (VPS + Docker Compose is the production target)
 - Staged desktop update rollouts (can be added later if needed)
-- FLOKInet decommission procedures (handled after DNS migration is verified)
+- the previous host decommission procedures (handled after DNS migration is verified)

@@ -218,7 +218,7 @@ Any party who knows the relay URL can connect and observe encrypted event metada
 
 **File**: `apps/android/app/src/debug/res/xml/network_security_config.xml:22`
 
-**Description**: Debug config allows cleartext to `192.168.50.95` with `includeSubdomains="true"` (meaningless on IP). Debug-only, not a production risk.
+**Description**: Debug config allows cleartext to `<dev-host-lan-ip>` with `includeSubdomains="true"` (meaningless on IP). Debug-only, not a production risk.
 
 **Recommendation**: Minor cleanup — use `includeSubdomains="false"` for IP addresses.
 

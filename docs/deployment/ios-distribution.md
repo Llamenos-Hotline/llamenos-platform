@@ -10,7 +10,7 @@ Every claim is tagged where it matters:
 
 - **Verified (repo)** — read from a file in this repository at the commit this
   document was written against.
-- **Verified (Mac)** — observed on the Mac mini (`ssh mac`) on 2026-09-25.
+- **Verified (Mac)** — observed on the Mac (`ssh mac`) on 2026-09-25.
 - **Apple-published** — a limit Apple documents; not something this repo can
   demonstrate. Re-check it in App Store Connect / the developer portal before
   relying on it, because Apple changes these numbers.
@@ -97,11 +97,11 @@ and only an app-store release undoes it. There is no bypass; `sign-artifacts.sh`
 `security find-identity -v -p codesigning` on the Mac shows two valid identities:
 
 ```
-Apple Development: Richard Schulte (6SAFC2RF3X)
-Apple Distribution: Richard Schulte (KN6NH935ZU)
+Apple Development: <Your Name> (<CERT_ID>)
+Apple Distribution: <Your Name> (<TEAM_ID>)
 ```
 
-A `KN6NH935ZU` distribution certificate is present, i.e. the developer-program
+A distribution certificate for the team is present, i.e. the developer-program
 membership exists and works. **Issue #745's claim that the account is not active is
 stale**; #745 is really about getting this existing material into CI secrets.
 
@@ -257,7 +257,7 @@ commands.
 **Requirements**
 
 - A Mac with Xcode signed into the team, with the **Apple Development** identity
-  (Verified present on the Mac: `Apple Development: Richard Schulte (6SAFC2RF3X)`).
+  (Verified present on the Mac: `Apple Development: <Your Name> (<CERT_ID>)`).
   `project.yml` already sets `DEVELOPMENT_TEAM: KN6NH935ZU` and
   `CODE_SIGN_STYLE: Automatic`, so no CI secrets and no profile files are needed.
 - The device plugged into that Mac. Xcode can register the device to the team
@@ -270,11 +270,11 @@ commands.
   the app must be re-installed when it expires.
 - A person, not a pipeline, does each install. Doesn't scale to a "download and
   install" workflow; it is a *developer* path.
-- **Unverified end-to-end on the Mac mini.** On 2026-09-25 `xcrun devicectl list
+- **Unverified end-to-end on the Mac.** On 2026-09-25 `xcrun devicectl list
   devices` on the Mac returned "Timed out waiting for CoreDeviceService to fully
   initialize", and `xcrun simctl` prints "Install Failed: Authorization is required to
   install the packages" — the Xcode 26.6 / CoreSimulator package mismatch recorded by
-  earlier workers. So installing to a device *from the Mac mini over SSH* is likely
+  earlier workers. So installing to a device *from the Mac over SSH* is likely
   blocked until that host issue is fixed (needs an admin/sudo action). The same
   commands on a developer's own Mac with Xcode are unaffected by this host issue.
 

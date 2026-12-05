@@ -184,7 +184,7 @@ echo "==> Patching boot menus"
 # boot config files (gtk.cfg, spkgtk.cfg, adgtk.cfg, adtxt.cfg, etc.) so that
 # the only menu entry is ours. Without this cleanup, the speech-synthesis entry
 # in spkgtk.cfg can win the `menu default` race and auto-boot into the wrong
-# mode. Discovered during T14 on 1984 Hosting (2026-04-19).
+# mode. Discovered during T14 on a KVM VPS.
 if [ -f "${WORK_DIR}/iso-root/isolinux/txt.cfg" ]; then
   cat > "${WORK_DIR}/iso-root/isolinux/txt.cfg" <<'EOF'
 default install

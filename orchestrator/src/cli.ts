@@ -2531,7 +2531,7 @@ const HANDLERS: Record<string, CommandHandler> = {
   // 1 blocked, 2 a verdict could not be observed.
   'pr-why': (rest) => runPrWhy(rest),
   // #1868: cancel orphaned merge_group runs — a queue reshuffle (dequeue,
-  // ejection, rebuild) leaves the old entry's run EXECUTING on a Mac mini
+  // ejection, rebuild) leaves the old entry's run EXECUTING on a Mac
   // whose results can never be used. Also runs automatically at the start
   // of every `tick` pass; this command is the on-demand form. Cancels only
   // runs whose (pr, basesha) no longer matches a live queue entry AND that

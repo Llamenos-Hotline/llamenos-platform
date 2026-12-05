@@ -6,7 +6,7 @@ Fix structural issues in the Android BDD E2E test suite that prevent accurate te
 
 ## Context
 
-The Android BDD test suite runs 381 Cucumber scenarios on a Pixel 6a against a Docker Compose backend over LAN (`http://192.168.50.95:3000`). Current results: 210 pass, 171 fail. Analysis reveals these root causes:
+The Android BDD test suite runs 381 Cucumber scenarios on a physical device against a Docker Compose backend over LAN (`http://<dev-host>:3000`). Current results: 210 pass, 171 fail. Analysis reveals these root causes:
 
 | Root Cause | Failures | Fix Location |
 |---|---|---|
@@ -126,7 +126,7 @@ After each phase:
 ## Dependencies
 
 - Epic 237 (iOS build pipeline) blocks crypto interop tests (2 failures) — those are expected to fail until JNI `.so` files are linked
-- Docker Compose backend must be running at `192.168.50.95:3000`
+- Docker Compose backend must be running at `<dev-host>:3000`
 
 ## Risk: Low-Medium
 

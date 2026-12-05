@@ -252,8 +252,8 @@ describe('matchesSecretPath — the never-write matcher (#1253)', () => {
       'deploy/docker/.env.production',
       // The environment name nobody has added yet: the whole reason this is a
       // suffix EXCLUSION and not an enumeration of known environments.
-      'deploy/docker/.env.1984',
-      '.env.flokinet',
+      'deploy/docker/.env.platform1',
+      '.env.relay1',
     ]) {
       expect(matchesSecretPath(f, '.env'), `${f} must still be refused`).toBe(true)
     }

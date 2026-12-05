@@ -8,7 +8,7 @@ import { ciJobBlocks } from '../../orchestrator/src/ios-isolation'
 
 /**
  * Rail for #3012: `ios-compile-check` runs on one of the only two self-hosted
- * Macs (16 GiB, swapping at two concurrent iOS jobs), so it is gated on the
+ * Macs (memory-bound, swapping at two concurrent iOS jobs), so it is gated on the
  * NARROW `ios_compile` flag rather than the blast-radius `ios` flag. That is
  * only safe while the flag's regex covers every path the job actually builds
  * from — and a hand-kept list silently rots the first time the build grows a

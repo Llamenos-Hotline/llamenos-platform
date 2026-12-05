@@ -15,7 +15,7 @@
 #
 # Why this exists (#661): GitHub-hosted macOS runners have no Docker, so the
 # compose-based .github/actions/bootstrap-backend exits 125 before a single
-# test runs. The Mac mini used for local iOS work has no Docker either. This
+# test runs. The Mac used for local iOS work has no Docker either. This
 # starts the same server the compose `app` service runs — same source, the
 # same migration runner the Docker image uses (scripts/run-migrations.ts), the
 # same dev-route gates as deploy/docker/docker-compose.test.yml — against a

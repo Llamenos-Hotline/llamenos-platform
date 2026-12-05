@@ -8,7 +8,7 @@ import { gh, ghJson, describeGhFailure, REPO } from './gh.js'
  * exactly one (PR, baseCommit) pair on a `gh-readonly-queue/<base>/pr-<n>-
  * <basesha>` branch; when the entry is dequeued, ejected, or REBUILT (the PR
  * is still queued, only its base changed), the run's results can never be
- * used — yet it keeps occupying the two Mac minis, the fleet's throughput
+ * used — yet it keeps occupying the two Macs, the fleet's throughput
  * constraint (#1665, #1861). Observed three times in one evening on
  * 2026-10-14; one held BOTH Macs for ~90 minutes until cancelled by hand,
  * and the live position-1 entry's `ios-e2e / build (mac)` started the

@@ -4,7 +4,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Port the mature VPS deployment infrastructure from V1 (`<v1-llamenos-platform>/`) to V2 (`<v2-worktree>/`), adapting for V2 architecture: RustFS (not MinIO), 1984 Hosting Iceland (not Hetzner), and updated service names.
+**Goal:** Port the mature VPS deployment infrastructure from V1 (`<v1-llamenos-platform>/`) to V2 (`<v2-worktree>/`), adapting for V2 architecture: RustFS (not MinIO), a hand-ordered VPS as well as Hetzner, and updated service names.
 
 **Spec reference:** `docs/superpowers/specs/2026-04-30-desktop-distribution-design.md` (Section 9: Port V1 VPS Infrastructure, Section 3: Serving Infrastructure)
 
@@ -939,7 +939,7 @@
   ```markdown
   ## Infrastructure
 
-  - [ ] Server provisioned in Iceland (1984 Hosting) — GDPR compliance + privacy jurisdiction
+  - [ ] Server provisioned with a provider whose jurisdiction passes the provider test
   - [ ] SSH access restricted to admin IPs only (not 0.0.0.0/0)
   - [ ] SSH key authentication only (password auth disabled)
   - [ ] Firewall rules: only 80, 443, and SSH port open
@@ -1290,26 +1290,26 @@
 
 ---
 
-## Task 7: OpenTofu IaC (1984 Hosting Iceland)
+## Task 7: OpenTofu IaC (hand-ordered VPS)
 
 **V1 source:** `deploy/opentofu/` — Hetzner Cloud module
 **V2 already has:** `deploy/opentofu/` with Hetzner module
 
 **Modifications:**
-- 1984 Hosting does not have a Terraform/OpenTofu provider. Document as manual provisioning.
+- the hosting provider does not have a Terraform/OpenTofu provider. Document as manual provisioning.
 - Create a `modules/1984hosting/` module that outputs placeholder documentation
 - Update root `main.tf` to support provider selection via variable
 
 - [ ] Create `deploy/opentofu/modules/1984hosting/main.tf`:
   ```hcl
-  # 1984 Hosting (Iceland) Module
+  # the hosting provider Module
   #
-  # 1984 Hosting does not provide a Terraform/OpenTofu provider.
+  # the hosting provider does not provide a Terraform/OpenTofu provider.
   # This module documents the manual provisioning steps and outputs
   # a generated Ansible inventory for use after manual setup.
   #
   # Manual provisioning steps:
-  #   1. Order VPS at https://1984.hosting/ (select Iceland datacenter)
+  #   1. Order VPS at the provider's site 
   #   2. Choose Debian 13 (trixie) as the OS image
   #   3. Add your SSH public key during ordering
   #   4. Note the assigned IPv4 address from the confirmation email
@@ -1318,7 +1318,7 @@
   #
   # For FDE (Full Disk Encryption):
   #   1. Build the FDE ISO: scripts/build-iso.sh --hostname <host> --ssh-key <pubkey>
-  #   2. Mount the ISO via 1984 Hosting's remote console (VNC/iKVM)
+  #   2. Mount the ISO via the hosting provider's remote console (VNC/iKVM)
   #   3. Boot from ISO and complete the LUKS2 installation
   #   4. Configure dropbear-initramfs for remote LUKS unlock
   #   5. Unlock remotely: ssh -p 2222 deploy@<ip> cryptroot-unlock
@@ -1334,14 +1334,14 @@
 - [ ] Create `deploy/opentofu/modules/1984hosting/variables.tf`:
   ```hcl
   variable "server_ip" {
-    description = "IPv4 address assigned by 1984 Hosting after manual provisioning"
+    description = "IPv4 address assigned by the hosting provider after manual provisioning"
     type        = string
   }
 
   variable "server_name" {
     description = "Server hostname"
     type        = string
-    default     = "llamenos-iceland"
+    default     = "llamenos-platform"
   }
 
   variable "domain" {
@@ -1383,7 +1383,7 @@
   #
   # Providers:
   #   - hetzner     — Hetzner Cloud (Germany/Finland)
-  #   - 1984hosting — 1984 Hosting (Iceland) — manual provisioning
+  #   - 1984hosting — the hosting provider — manual provisioning
   #
   # Usage:
   #   cd deploy/opentofu
@@ -1450,7 +1450,7 @@
   # Hosting provider selection
   provider_name = "1984hosting"  # or "hetzner"
 
-  # For 1984 Hosting (manual provisioning required)
+  # For the hosting provider (manual provisioning required)
   server_ip = "203.0.113.10"  # Fill in after ordering VPS
 
   # For Hetzner (automated provisioning)
@@ -1472,7 +1472,7 @@ Before marking this plan complete, verify:
 - [ ] All MinIO references replaced with RustFS
 - [ ] All `llamenos-platform` branding updated to `llamenos`
 - [ ] All repository references updated to `llamenos/llamenos`
-- [ ] 1984 Hosting module documented with manual provisioning steps
+- [ ] the hosting provider module documented with manual provisioning steps
 - [ ] New Caddy vhosts (downloads, updates) included in both production Caddyfile and Ansible Jinja2 template
 - [ ] RustFS buckets (files, staging, releases) created at deploy time
 - [ ] Backup role uses RustFS S3 API (not MinIO mc)

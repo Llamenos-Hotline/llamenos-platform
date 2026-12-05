@@ -143,7 +143,7 @@ describe('config', () => {
       'deploy/docker/.env.production',
       // An environment name that does not exist yet must not need a code
       // change to be caught.
-      'deploy/docker/.env.1984',
+      'deploy/docker/.env.platform1',
       'apps/worker/.dev.vars',
       'apps/android/keystore.properties',
       'deploy/secrets/prod.pem',

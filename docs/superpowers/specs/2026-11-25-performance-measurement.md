@@ -232,7 +232,7 @@ Why wall clock never gates: two back-to-back runs on the measurement host differ
 
 ### 4.3 Where each benchmark runs, and why not the Mac
 
-The iOS Mac is memory-bound: 16 GiB, with the CI scratch volume at risk (#2401), and jetsam has
+The iOS Mac is memory-bound, with the CI scratch volume at risk (#2401), and jetsam has
 already killed a green PR's job (#2243). **Nothing in this spec runs on it.** Simulator timings are
 not representative of phones anyway, because they run on the host CPU.
 

@@ -1,6 +1,6 @@
 ---
 date: 2026-05-01
-reviewer: ios-full-test-review worker (Claude Opus 4.7, on Mac M4)
+reviewer: ios-full-test-review worker (Claude Opus 4.7, on Mac)
 branch: ios-full-test-review
 inputs:
   - origin/ios-privacy-compliance (b3b0b6eb — Privacy Manifest, code signing, entitlements)
