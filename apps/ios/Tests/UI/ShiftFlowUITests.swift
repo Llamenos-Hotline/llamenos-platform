@@ -133,6 +133,10 @@ final class ShiftFlowUITests: BaseUITest {
             let card = scrollToFind("shift-card-\(shiftId)", maxSwipes: 6)
             XCTAssertTrue(card.exists, "The seeded shift should be listed in the schedule")
             XCTAssertFalse(find("shifts-empty-state").exists, "A loaded schedule is not the empty state")
+            // The times are the hub's wall clock, so the screen says which zone (#2625). The
+            // zone itself is pinned against the hub record in HubMembershipServiceTests.
+            let note = scrollToFind("shift-timezone-note", maxSwipes: 6)
+            XCTAssertTrue(note.exists, "A schedule's times must be labelled with the hub's time zone")
         }
     }
 

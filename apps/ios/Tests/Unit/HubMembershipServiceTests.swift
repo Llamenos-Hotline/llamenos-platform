@@ -100,9 +100,9 @@ private func makeMemberHub(id: String) -> SharedHub {
 }
 
 /// Hub-list JSON the real APIService decodes into HubsListResponse.
-private func hubListJSON(_ ids: [String]) -> String {
+private func hubListJSON(_ ids: [String], timezones: [String: String] = [:]) -> String {
     let hubs = ids.map { id in
-        #"{"createdAt":"2026-01-01T00:00:00Z","createdBy":"pub001","description":null,"id":"\#(id)","name":"Hub \#(id)","phoneNumber":null,"slug":"hub-\#(id)","status":"active","timezone":"UTC","updatedAt":"2026-01-01T00:00:00Z"}"#
+        #"{"createdAt":"2026-01-01T00:00:00Z","createdBy":"pub001","description":null,"id":"\#(id)","name":"Hub \#(id)","phoneNumber":null,"slug":"hub-\#(id)","status":"active","timezone":"\#(timezones[id] ?? "UTC")","updatedAt":"2026-01-01T00:00:00Z"}"#
     }.joined(separator: ",")
     return #"{"hubs":[\#(hubs)]}"#
 }
@@ -349,6 +349,77 @@ final class HubMembershipServiceTests: XCTestCase {
 
         XCTAssertFalse(service.hasLoaded)
         XCTAssertTrue(service.memberHubs.isEmpty)
+    }
+
+    // MARK: - Hub time zone (#2625)
+
+    /// A zone that is never the device's, so a read from `TimeZone.current` cannot pass.
+    private static var zoneOtherThanTheDevices: String {
+        TimeZone.current.identifier == "Pacific/Kiritimati" ? "Pacific/Pago_Pago" : "Pacific/Kiritimati"
+    }
+
+    /// Scenario: "A hub in a zone other than the device's shows the hub's zone".
+    /// Fails if `activeHubTimezone` is read from the device (`TimeZone.current`) instead of
+    /// the hub's own record.
+    func testAHubInAZoneOtherThanTheDevicesShowsTheHubsZone() async throws {
+        let hubZone = Self.zoneOtherThanTheDevices
+        let api = try makeStubbedAPI()
+        MembershipStubURLProtocol.reset([
+            "/api/hubs": hubListJSON(["hub-A", "hub-B"], timezones: ["hub-A": hubZone, "hub-B": "UTC"]),
+        ])
+        let ctx = HubContext()
+        ctx.setActiveHub("hub-A")
+        let service = HubMembershipService(
+            apiService: api, cryptoService: RecordingHubCrypto(), hubContext: ctx
+        )
+
+        XCTAssertNil(service.activeHubTimezone, "No zone is known before the hub list has loaded")
+
+        let loaded = await service.loadMembership()
+        XCTAssertTrue(loaded)
+
+        XCTAssertEqual(service.activeHubTimezone, hubZone)
+        XCTAssertNotEqual(service.activeHubTimezone, TimeZone.current.identifier)
+        let note = HubTimezoneNote.text(timezone: service.activeHubTimezone)
+        XCTAssertTrue(
+            note?.contains(hubZone) == true,
+            "The shift screens' note must name the hub's zone. Got: \(note ?? "nil")"
+        )
+        XCTAssertFalse(
+            note?.contains(TimeZone.current.identifier) == true,
+            "The note must not name the device's zone"
+        )
+    }
+
+    /// The zone follows the hub being browsed — switching hubs switches the zone.
+    func testTheShiftTimeZoneNoteFollowsTheActiveHub() async throws {
+        let hubZone = Self.zoneOtherThanTheDevices
+        let api = try makeStubbedAPI()
+        MembershipStubURLProtocol.reset([
+            "/api/hubs": hubListJSON(["hub-A", "hub-B"], timezones: ["hub-A": hubZone, "hub-B": "UTC"]),
+        ])
+        let ctx = HubContext()
+        ctx.setActiveHub("hub-A")
+        let service = HubMembershipService(
+            apiService: api, cryptoService: RecordingHubCrypto(), hubContext: ctx
+        )
+        _ = await service.loadMembership()
+        XCTAssertEqual(service.activeHubTimezone, hubZone)
+
+        ctx.setActiveHub("hub-B")
+        XCTAssertEqual(service.activeHubTimezone, "UTC")
+
+        ctx.clearActiveHub()
+        XCTAssertNil(service.activeHubTimezone, "No active hub, no zone — never the device's")
+    }
+
+    /// The note is omitted, not guessed, when the hub's zone is unknown.
+    func testTheShiftTimeZoneNoteIsOmittedWithoutAHubZone() {
+        XCTAssertNil(HubTimezoneNote.text(timezone: nil))
+        XCTAssertNil(HubTimezoneNote.text(timezone: ""))
+        XCTAssertEqual(
+            HubTimezoneNote.text(timezone: "America/New_York")?.contains("America/New_York"), true
+        )
     }
 
     // MARK: - Wiring (scenario-named)
