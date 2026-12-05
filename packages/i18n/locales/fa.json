@@ -3944,7 +3944,9 @@
     "detailCreated": "Created",
     "detailMetadata": "Info",
     "detailTitle": "Note",
-    "detailUpdated": "Updated"
+    "detailUpdated": "Updated",
+    "createCallEmpty": "There is no call to file this note against, so it can't be saved yet. A note belongs to a call, and none is available to you right now.",
+    "createCallLoadFailed": "Couldn't load your calls. Check your connection and try again."
   },
   "error": {
     "emptyDisplayName": "Display name is required",

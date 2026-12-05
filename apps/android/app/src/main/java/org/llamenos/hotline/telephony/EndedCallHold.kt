@@ -12,8 +12,11 @@ import javax.inject.Singleton
  * A note is posted to the hub the call lives in — the server refuses a call id that is
  * not that hub's (#2125) — and that hub need not be the one being browsed, so the hub
  * travels with the id. Never the caller's number.
+ *
+ * [startedAt] is the call's start (ISO-8601) when the app knows it: the note editor names a
+ * call by its state and time.
  */
-data class CallRef(val id: String, val hubId: String)
+data class CallRef(val id: String, val hubId: String, val startedAt: String? = null)
 
 /**
  * The volunteer's own call that just ended, held so the dashboard can offer "Add Note"

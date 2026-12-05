@@ -127,7 +127,7 @@ class DashboardEndedCallTest {
             routes.seen().filter { it.startsWith("POST") },
         )
         assertNull(vm.uiState.value.currentCall)
-        assertEquals(CallRef("call-1", "hub-b"), vm.uiState.value.endedCall)
+        assertEquals(CallRef("call-1", "hub-b", "2026-10-26T10:00:00.000Z"), vm.uiState.value.endedCall)
     }
 
     @Test
@@ -162,7 +162,7 @@ class DashboardEndedCallTest {
         advanceUntilIdle()
 
         assertNull(vm.uiState.value.currentCall)
-        assertEquals(CallRef("call-2", "hub-a"), vm.uiState.value.endedCall)
+        assertEquals(CallRef("call-2", "hub-a", "2026-10-26T10:00:00.000Z"), vm.uiState.value.endedCall)
     }
 
     @Test
@@ -227,11 +227,11 @@ class DashboardEndedCallTest {
             activeCalls["hub-a"] = inProgress("call-5", me)
             events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallAnswered("call-5", me)))
             advanceUntilIdle()
-            assertEquals(CallRef("call-5", "hub-a"), vm.noteTargetCall())
+            assertEquals(CallRef("call-5", "hub-a", "2026-10-26T10:00:00.000Z"), vm.noteTargetCall())
 
             events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallEnded("call-5")))
             advanceUntilIdle()
-            assertEquals(CallRef("call-5", "hub-a"), vm.noteTargetCall())
+            assertEquals(CallRef("call-5", "hub-a", "2026-10-26T10:00:00.000Z"), vm.noteTargetCall())
 
             vm.dismissEndedCall()
             assertNull(vm.noteTargetCall())

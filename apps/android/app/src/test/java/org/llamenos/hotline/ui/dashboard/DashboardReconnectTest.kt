@@ -126,6 +126,6 @@ class DashboardReconnectTest {
             advanceUntilIdle()
 
             assertNull(vm.uiState.value.currentCall)
-            assertEquals(CallRef("call-4", "hub-a"), vm.uiState.value.endedCall)
+            assertEquals(CallRef("call-4", "hub-a", "2026-11-29T10:00:00.000Z"), vm.uiState.value.endedCall)
         }
 }
