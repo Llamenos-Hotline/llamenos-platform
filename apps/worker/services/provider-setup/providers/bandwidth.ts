@@ -199,6 +199,7 @@ export const bandwidthProvider: ProviderCapabilityImpl = {
           <AppName>${escapeXml(`Llamenos - ${urls.voiceIncoming}`)}</AppName>
           <CallInitiatedCallbackUrl>${escapeXml(urls.voiceIncoming)}</CallInitiatedCallbackUrl>
           <CallStatusCallbackUrl>${escapeXml(urls.voiceStatus)}</CallStatusCallbackUrl>
+          ${urls.voiceFallback ? `<CallInitiatedFallbackUrl>${escapeXml(urls.voiceFallback)}</CallInitiatedFallbackUrl><CallInitiatedFallbackMethod>GET</CallInitiatedFallbackMethod>` : ''}
           ${urls.sms ? `<MessageCallbackUrl>${escapeXml(urls.sms)}</MessageCallbackUrl>` : ''}
         </Application>`,
       },

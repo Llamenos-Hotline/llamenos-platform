@@ -176,6 +176,8 @@ export const telnyxProvider: ProviderCapabilityImpl = {
       voice_method: 'post',
       active: true,
     }
+    // Telnyx has one method for voice_url and voice_fallback_url, so the fallback host must answer POST as well as GET.
+    if (urls.voiceFallback) appBody.voice_fallback_url = urls.voiceFallback
 
     const appRes = await safeFetch('https://api.telnyx.com/v2/texml_applications', {
       method: 'POST',

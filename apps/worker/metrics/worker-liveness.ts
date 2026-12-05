@@ -60,6 +60,9 @@ export const WORKER_TICK_INTERVAL_MS = {
   // (ACTIVE_SHIFT_REAP_INTERVAL_SECONDS) and overrides this at start-up via
   // `setWorkerTickInterval`, so the gauge always names the period it runs at.
   'active-shift-reaper': MINUTE_MS,
+  // A language a hub enables reaches the fallback host within one tick; an outage
+  // is not waiting on the next one, since the last export keeps answering.
+  'outage-fallback-export': 5 * MINUTE_MS,
 } as const satisfies Record<SchedulerWorkerName, number>
 
 /**

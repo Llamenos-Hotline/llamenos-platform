@@ -15,6 +15,8 @@ import type {
   SipTrunkStatus,
 } from '@protocol/schemas/provider-setup'
 import { buildProviderWebhookUrls } from '../../lib/provider-webhook-urls'
+import { buildFallbackUrl } from '../../lib/outage-fallback'
+import { createLogger } from '../../lib/logger'
 import { ProviderConfigService } from '../provider-config'
 import { loadHubNumbers, recordProvisionedNumber, replaceDeclaredNumbers, setPrimaryDeclaredNumber, type HubNumber } from '../hub-numbers'
 import type { HubNumberScope } from '../../db/schema'
@@ -26,6 +28,8 @@ import { ProviderApiError } from './types'
 /** Fields a hub admin used to type for Asterisk that the deployment now owns (#1332) */
 const ASTERISK_DEPLOYMENT_FIELDS = ['ariUrl', 'ariUsername', 'ariPassword'] as const
 
+const logger = createLogger('services.provider-setup')
+
 export class ProviderSetup {
   private readonly providerConfig: ProviderConfigService
 
@@ -34,6 +38,12 @@ export class ProviderSetup {
     private readonly serverKek: string,
     /** Public webhook origin — see `webhookOrigin` in lib/provider-webhook-urls.ts. */
     private readonly webhookOrigin: string,
+    /**
+     * Origin of the static host a provider asks when the webhook origin is
+     * down (`FALLBACK_BASE_URL`, #2170). Unset: numbers are configured without
+     * a fallback, and that is logged.
+     */
+    private readonly fallbackOrigin?: string,
   ) {
     this.providerConfig = new ProviderConfigService(db)
   }
@@ -256,6 +266,18 @@ export class ProviderSetup {
     }
     if (options.enableSms) {
       urls.sms = all.messaging.sms
+    }
+
+    const voiceFallback = this.fallbackOrigin ? buildFallbackUrl(this.fallbackOrigin, options.hubId, provider) : null
+    if (voiceFallback) {
+      urls.voiceFallback = voiceFallback
+    } else if (!this.fallbackOrigin) {
+      // Loud on purpose: the number works, and the first outage is when anyone learns it has no fallback.
+      logger.warn(
+        'Configuring a number with NO fallback URL: FALLBACK_BASE_URL is not set, so callers hear the provider\'s ' +
+        'generic error while this server is down',
+        { provider, hubId: options.hubId },
+      )
     }
 
     await impl.configureWebhooks(creds, numberId, urls)
