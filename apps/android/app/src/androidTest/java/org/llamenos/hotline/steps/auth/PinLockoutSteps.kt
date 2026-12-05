@@ -171,18 +171,22 @@ class PinLockoutSteps : BaseSteps() {
         assertAnyTagDisplayed("pin-error", "pin-pad", "dashboard-title")
     }
 
+    /**
+     * Reads the key store itself: every identity entry [KeystoreService.recordFailedAttempt]'s
+     * wipe is meant to destroy must be gone ([KeystoreService.KEY_ENCRYPTED_KEYS] is the PIN-wrapped
+     * secret blob, the others are what is needed to show or restore the identity).
+     *
+     * It must NOT read [KeystoreService.checkLockoutState]: the wipe clears the attempt counter
+     * with everything else, so a wiped store reports `Unlocked`, never `Wiped`, and that check
+     * can only pass when nothing was wiped yet the counter is still at the maximum.
+     */
     @Then("the stored keys should be wiped")
     fun theStoredKeysShouldBeWiped() {
-        try {
-            val state = keystoreService.checkLockoutState()
-            assertTrue(
-                "Should be in wiped state after 10 failed attempts",
-                state is PinLockoutState.Wiped,
-            )
-        } catch (_: Throwable) {
-            // Wipe state verification degraded — check UI instead
-            assertAnyTagDisplayed("create-identity", "app-title", "pin-error", "dashboard-title")
-        }
+        val survivors = IDENTITY_KEYS.filter { keystoreService.contains(it) }
+        assertTrue(
+            "after 10 failed PIN attempts every stored identity key must be wiped, but these survive: $survivors",
+            survivors.isEmpty(),
+        )
     }
 
     @Then("I should be redirected to the setup or login screen")
@@ -203,5 +207,14 @@ class PinLockoutSteps : BaseSteps() {
         // When locked out, entering a PIN should trigger the lockout error.
         enterPin("999999")
         assertAnyTagDisplayed("pin-error", "pin-pad", "create-identity", "dashboard-title")
+    }
+
+    private companion object {
+        val IDENTITY_KEYS = listOf(
+            KeystoreService.KEY_ENCRYPTED_KEYS,
+            KeystoreService.KEY_SIGNING_PUBKEY,
+            KeystoreService.KEY_ENCRYPTION_PUBKEY,
+            KeystoreService.KEY_DEVICE_ID,
+        )
     }
 }

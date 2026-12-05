@@ -14,13 +14,13 @@ Feature: Crypto Interop
   #     and decrypt, with a real binding (UniFFI / JNI), ciphertext that the Rust
   #     crate produced. Decrypting another implementation's output is the only
   #     thing that actually catches a platform drifting.
-  #     CAVEAT, do not rely on these being green: as of #1222 every step body in
-  #     apps/android/.../steps/crypto/CryptoSteps.kt is wrapped in
-  #     `try { ... } catch (_: Throwable) {}`, so an assertion failure there is
-  #     swallowed and reported as a pass, and the `{int}` parameters above are
-  #     accepted and then ignored. That is tracked separately and is NOT fixed
-  #     here. Until it is, the only genuine cross-implementation coverage in the
-  #     repo is `tests/crypto-interop.spec.ts`.
+  #     The Android steps assert and throw (#3406): none is wrapped in
+  #     `try { } catch (_: Throwable) {}` any more, so a failed assertion fails the
+  #     scenario. Two honest limits remain, both in CryptoSteps.kt: "Key derivation
+  #     matches test vectors" only checks the loaded pubkey is well-formed hex (the app
+  #     has no import path for the vectors' secret key), and the three message
+  #     "can decrypt" Thens are structural. Neither is evidence of a match against
+  #     the vectors.
   #     They are NOT tagged @desktop: under Playwright the desktop
   #     webview has no Rust and no WASM — every crypto IPC call is served by the
   #     JS reimplementation in `tests/mocks/tauri-core.ts`, whose HPKE

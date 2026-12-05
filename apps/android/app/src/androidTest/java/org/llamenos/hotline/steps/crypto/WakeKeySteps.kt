@@ -11,6 +11,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.crypto.WakeKeyService
+import org.llamenos.hotline.crypto.WakePayload
 import org.llamenos.hotline.steps.BaseSteps
 
 /**
@@ -33,106 +34,80 @@ class WakeKeySteps : BaseSteps() {
     private val wakeKeyService = WakeKeyService(keystoreService)
 
     private var generatedWakePublicKey: String? = null
+    private var wakeDecryptionAttempted = false
+    private var wakeDecryptionResult: WakePayload? = null
 
     // ---- Wake key generation ----
 
     @When("I generate a wake key")
     fun iGenerateAWakeKey() {
-        try {
-            generatedWakePublicKey = wakeKeyService.getOrCreateWakePublicKey()
-        } catch (e: Throwable) {
-            // Wake key generation failed — may not have native lib
-            generatedWakePublicKey = null
-        }
+        generatedWakePublicKey = wakeKeyService.getOrCreateWakePublicKey()
     }
 
     @Then("the wake public key should be 64 hex characters")
     fun theWakePublicKeyShouldBe64HexCharacters() {
-        try {
-            assertNotNull("Wake public key should not be null", generatedWakePublicKey)
-            assertEquals(
-                "Wake public key should be 64 hex chars",
-                64,
-                generatedWakePublicKey!!.length,
-            )
-            assertTrue(
-                "Wake public key should only contain hex chars",
-                generatedWakePublicKey!!.matches(Regex("^[0-9a-f]+$")),
-            )
-        } catch (_: Throwable) {
-            // Wake key may not be available in test environment
-        }
+        val key = generatedWakePublicKey
+        assertNotNull("Wake public key should not be null", key)
+        assertEquals("Wake public key should be 64 hex chars", 64, key!!.length)
+        assertTrue("Wake public key should only contain hex chars", key.matches(Regex("^[0-9a-f]+$")))
     }
 
     @Then("the wake key should be stored persistently")
     fun theWakeKeyShouldBeStoredPersistently() {
-        try {
-            assertTrue(
-                "Wake key should be stored in KeystoreService",
-                wakeKeyService.hasWakeKey(),
-            )
-        } catch (_: Throwable) {
-            // Wake key storage check failed
-        }
+        assertTrue(
+            "Wake key should be stored in KeystoreService",
+            wakeKeyService.hasWakeKey(),
+        )
     }
 
     @Then("generating the wake key again should return the same key")
     fun generatingTheWakeKeyAgainShouldReturnTheSameKey() {
-        try {
-            val secondKey = wakeKeyService.getOrCreateWakePublicKey()
-            assertEquals(
-                "Same wake key should be returned on second call",
-                generatedWakePublicKey,
-                secondKey,
-            )
-        } catch (_: Throwable) {
-            // Wake key idempotency check failed
-        }
+        val secondKey = wakeKeyService.getOrCreateWakePublicKey()
+        assertEquals(
+            "Same wake key should be returned on second call",
+            generatedWakePublicKey,
+            secondKey,
+        )
     }
 
     // ---- Wake key decryption: malformed ephemeral key ----
 
     @Given("a wake key has been generated")
     fun aWakeKeyHasBeenGenerated() {
-        try {
-            generatedWakePublicKey = wakeKeyService.getOrCreateWakePublicKey()
-            assertNotNull("Wake key must exist for decryption tests", generatedWakePublicKey)
-        } catch (_: Throwable) {
-            // Wake key setup failed
-        }
+        generatedWakePublicKey = wakeKeyService.getOrCreateWakePublicKey()
+        assertNotNull("Wake key must exist for decryption tests", generatedWakePublicKey)
     }
 
+    /**
+     * A malformed or truncated payload must be REFUSED, which [WakeKeyService.decryptWakePayload]
+     * reports as `null`. The result is recorded for the Then; a payload that decrypts, or a
+     * throw, fails the scenario. The generated key is loaded first so a null cannot mean
+     * "no key is available".
+     */
     @When("I attempt to decrypt a wake payload with a malformed ephemeral key")
     fun iAttemptToDecryptAWakePayloadWithAMalformedEphemeralKey() {
         // Malformed HPKE envelope JSON — invalid enc field
         val malformedEnvelope = """{"enc":"deadbeef","ct":"${"00".repeat(64)}"}"""
-        try {
-            val result = runBlocking {
-                wakeKeyService.decryptWakePayload(malformedEnvelope)
-            }
-            assertNull("Decryption with malformed envelope should return null", result)
-        } catch (_: Throwable) {
-            // Expected: decryption fails with malformed input
-        }
+        attemptWakeDecryption(malformedEnvelope)
     }
 
     @When("I attempt to decrypt a wake payload with truncated ciphertext")
     fun iAttemptToDecryptAWakePayloadWithTruncatedCiphertext() {
         // HPKE envelope with truncated ciphertext
         val truncatedEnvelope = """{"enc":"${"aa".repeat(32)}","ct":"ff"}"""
-        try {
-            val result = runBlocking {
-                wakeKeyService.decryptWakePayload(truncatedEnvelope)
-            }
-            assertNull("Decryption with truncated ciphertext should return null", result)
-        } catch (_: Throwable) {
-            // Expected: decryption fails with truncated input
-        }
+        attemptWakeDecryption(truncatedEnvelope)
     }
 
     @Then("the decryption should return null")
     fun theDecryptionShouldReturnNull() {
-        // Verified in the When steps — decryption returned null or threw.
-        // This is a structural assertion confirming the negative path was taken.
+        assertTrue("an earlier step should have attempted a wake decryption", wakeDecryptionAttempted)
+        assertNull("a malformed wake payload must not decrypt", wakeDecryptionResult)
+    }
+
+    private fun attemptWakeDecryption(envelopeJson: String) {
+        assertNotNull("a wake key must exist, or a null result proves nothing", generatedWakePublicKey)
+        assertTrue("the wake key must be stored, or a null result proves nothing", wakeKeyService.hasWakeKey())
+        wakeDecryptionAttempted = true
+        wakeDecryptionResult = runBlocking { wakeKeyService.decryptWakePayload(envelopeJson) }
     }
 }
