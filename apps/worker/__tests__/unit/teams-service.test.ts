@@ -403,8 +403,8 @@ describe('TeamsService — contact assignments', () => {
       select: vi.fn().mockReturnValue({ from: vi.fn().mockReturnValue({ where: selectWhere }) }),
       insert: vi.fn().mockReturnValue({ values: insertValues }),
     }
-    const svc = new TeamsService(db as never)
-    vi.spyOn(svc, 'getTeam').mockResolvedValue({ ...teamRow, memberCount: 0, contactCount: 0 })
+    const svc = new TeamsService(withTx(db) as never, fakeGroupKeys() as never)
+    vi.spyOn(svc, 'getTeam').mockResolvedValue({ ...teamWithSealed(teamRow), memberCount: 0, contactCount: 0 })
 
     await expect(svc.assignContacts('team-1', 'hub-1', ['contact-1', 'contact-other-hub'], 'pk-admin'))
       .rejects.toMatchObject({ status: 404 })

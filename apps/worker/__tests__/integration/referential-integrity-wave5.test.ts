@@ -30,6 +30,7 @@ import * as schema from '../../db/schema'
 import { ShiftsService } from '../../services/shifts'
 import { ShiftRequestsService } from '../../services/shift-requests'
 import { ShiftOverridesService } from '../../services/shift-overrides'
+import { GroupKeysService } from '../../services/group-keys'
 import { TeamsService } from '../../services/teams'
 import { BlastsService } from '../../services/blasts'
 import { ServiceError } from '../../services/service-error'
@@ -84,7 +85,7 @@ beforeEach(async () => {
     await sql`INSERT INTO ring_groups (id, hub_id, encrypted_name) VALUES (${'rg-' + h}, ${hub}, 'enc')`
     await sql`INSERT INTO shifts (id, hub_id, encrypted_name, start_time, end_time)
       VALUES (${'sh-' + h}, ${hub}, 'enc', '09:00', '17:00')`
-    await sql`INSERT INTO teams (id, hub_id, encrypted_name, created_by) VALUES (${'tm-' + h}, ${hub}, 'enc', 'admin')`
+    await sql`INSERT INTO teams (id, hub_id, sealed_blob, created_by) VALUES (${'tm-' + h}, ${hub}, 'enc', 'admin')`
     await sql`INSERT INTO contacts (id, hub_id, encrypted_summary) VALUES (${'ct-' + h}, ${hub}, 'enc')`
     await sql`INSERT INTO blasts (id, hub_id, name) VALUES (${'bl-' + h}, ${hub}, 'blast')`
     await sql`INSERT INTO subscribers (id, hub_id, identifier_hash) VALUES (${'sub-' + h}, ${hub}, ${'hash-' + h})`
@@ -156,7 +157,7 @@ describe('services: a cross-hub id is the same 404 as a missing one, and writes 
   })
 
   it("TeamsService.assignContacts refuses another hub's contact and writes none of the batch", async () => {
-    const teams = new TeamsService(db)
+    const teams = new TeamsService(db, new GroupKeysService(db))
     await expect(teams.assignContacts('tm-a', 'hub-a', ['ct-a', 'ct-b'], 'admin')).rejects.toMatchObject({ status: 404 })
     expect(await count('contact_team_assignments')).toBe(0)
 
