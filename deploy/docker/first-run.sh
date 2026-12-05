@@ -64,7 +64,7 @@ else
   # generate every one now rather than let the first `--profile ... up` refuse. hex
   # keeps them URL-safe (NOTIFIER_DB_PASSWORD is embedded in a connection URL).
   for var in TURN_SECRET ARI_PASSWORD BRIDGE_SECRET GLITCHTIP_SECRET_KEY \
-             SIGNAL_NOTIFIER_BEARER_TOKEN NOTIFIER_TOKEN_SECRET NOTIFIER_DB_PASSWORD; do
+             SIGNAL_NOTIFIER_BEARER_TOKEN NOTIFIER_TOKEN_SECRET SIGNAL_NOTIFIER_AT_REST_SECRET NOTIFIER_DB_PASSWORD; do
     sed -i "s|^${var}=.*|${var}=$(openssl rand -hex 32)|" .env
   done
 

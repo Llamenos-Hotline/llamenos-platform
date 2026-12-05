@@ -84,6 +84,7 @@ services:
       - PORT=3100
       - SIGNAL_NOTIFIER_BEARER_TOKEN=${SIGNAL_NOTIFIER_BEARER_TOKEN:-ci-notifier-key}
       - NOTIFIER_TOKEN_SECRET=${NOTIFIER_TOKEN_SECRET:-ci-test-token-secret}
+      - SIGNAL_NOTIFIER_AT_REST_SECRET=${SIGNAL_NOTIFIER_AT_REST_SECRET:-ci-test-at-rest-secret}
       # The base file's llamenos_notifier role is created by notifier-db-init, which
       # this stack turns off; CI connects as the throwaway database owner instead.
       - DATABASE_URL=postgres://llamenos:${PG_PASSWORD:-dev}@postgres:5432/llamenos?sslmode=disable

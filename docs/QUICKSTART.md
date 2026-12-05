@@ -377,7 +377,7 @@ the profile's services do not start until it passes:
 | `asterisk` | `ARI_PASSWORD`, `BRIDGE_SECRET` |
 | `telephony` | `TURN_SECRET`, `ARI_PASSWORD` |
 | `monitoring` | `GLITCHTIP_SECRET_KEY` |
-| `signal` | `SIGNAL_NOTIFIER_BEARER_TOKEN`, `NOTIFIER_TOKEN_SECRET`, `NOTIFIER_DB_PASSWORD` (the sidecar's own database role) |
+| `signal` | `SIGNAL_NOTIFIER_BEARER_TOKEN`, `NOTIFIER_TOKEN_SECRET`, `SIGNAL_NOTIFIER_AT_REST_SECRET` (encrypts the stored identifiers), `NOTIFIER_DB_PASSWORD` (the sidecar's own database role) |
 
 `deploy/docker/first-run.sh` generates all of them into `.env` for you.
 

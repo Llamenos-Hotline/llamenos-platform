@@ -29,7 +29,8 @@
 # in your .env file before starting. Each optional profile has secrets of its own
 # (ARI_PASSWORD + BRIDGE_SECRET for asterisk, TURN_SECRET for telephony,
 # GLITCHTIP_SECRET_KEY for monitoring, SIGNAL_NOTIFIER_BEARER_TOKEN +
-# NOTIFIER_TOKEN_SECRET + NOTIFIER_DB_PASSWORD for signal). None has a default:
+# NOTIFIER_TOKEN_SECRET + SIGNAL_NOTIFIER_AT_REST_SECRET + NOTIFIER_DB_PASSWORD
+# for signal). None has a default:
 # a `secrets-preflight-*` one-shot per profile refuses an empty, short or
 # placeholder value, and the profile's services wait for it (#2147).
 
@@ -796,6 +797,14 @@ services:
       # it. (Not `:?` — compose interpolates the whole file, so that would demand
       # it of every deployment that never enables the `signal` profile.)
       - "NOTIFIER_TOKEN_SECRET=${NOTIFIER_TOKEN_SECRET:-}"
+      # The key the stored Signal identifiers are encrypted under (#2138). Its OWN
+      # secret: never derived from the bearer token or the token secret, so leaking or
+      # rotating one does not move the others, and the sidecar refuses to start with
+      # one equal to another. No default, for the reason NOTIFIER_TOKEN_SECRET gives.
+      # _PREVIOUS is the rotation slot: set it to the old value while this holds the
+      # new one, and the sidecar re-encrypts the store at boot.
+      - "SIGNAL_NOTIFIER_AT_REST_SECRET=${SIGNAL_NOTIFIER_AT_REST_SECRET:-}"
+      - SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS=${SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS:-}
       # Its OWN database role (#2147), not the owner the app uses: llamenos_notifier
       # owns the signal_notifier schema and nothing else, so a compromised sidecar
       # — the one service that holds decryptable volunteer Signal identifiers —
@@ -862,10 +871,11 @@ services:
   secrets-preflight-signal:
     <<: *secrets-preflight
     profiles: ["signal"]
-    command: ["SIGNAL_NOTIFIER_BEARER_TOKEN", "NOTIFIER_TOKEN_SECRET", "NOTIFIER_DB_PASSWORD"]
+    command: ["SIGNAL_NOTIFIER_BEARER_TOKEN", "NOTIFIER_TOKEN_SECRET", "SIGNAL_NOTIFIER_AT_REST_SECRET", "NOTIFIER_DB_PASSWORD"]
     environment:
       - "SIGNAL_NOTIFIER_BEARER_TOKEN=${SIGNAL_NOTIFIER_BEARER_TOKEN:-}"
       - "NOTIFIER_TOKEN_SECRET=${NOTIFIER_TOKEN_SECRET:-}"
+      - "SIGNAL_NOTIFIER_AT_REST_SECRET=${SIGNAL_NOTIFIER_AT_REST_SECRET:-}"
       - "NOTIFIER_DB_PASSWORD=${NOTIFIER_DB_PASSWORD:-}"
 
   # Creates the notifier's own database role and schema (idempotent: it also

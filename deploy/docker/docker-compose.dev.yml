@@ -125,6 +125,7 @@ services:
       - SIGNAL_NOTIFIER_BEARER_TOKEN=${SIGNAL_NOTIFIER_BEARER_TOKEN:-dev-notifier-key}
       - SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS=${SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS:-}
       - NOTIFIER_TOKEN_SECRET=${NOTIFIER_TOKEN_SECRET:-dev-token-secret}
+      - SIGNAL_NOTIFIER_AT_REST_SECRET=${SIGNAL_NOTIFIER_AT_REST_SECRET:-dev-at-rest-secret}
       # Its own database, not the shared app one: the well-known role is read-only
       # there on the dev cluster (#2705), and this sidecar writes its own tables.
       # `bun scripts/worktree-db.ts secure-shared` (run by `bun run dev:server`)
