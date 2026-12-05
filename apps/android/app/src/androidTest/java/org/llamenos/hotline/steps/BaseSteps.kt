@@ -1,5 +1,6 @@
 package org.llamenos.hotline.steps
 
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -474,6 +475,23 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
             throw e
         }
         throw AssertionError("$what was not refused with ${T::class.java.simpleName}")
+    }
+
+    /**
+     * A real touch swipe down the node tagged [tag] (`input swipe`: a Compose-injected swipe
+     * never started a pull-to-refresh), returning once the finger has lifted.
+     */
+    protected fun swipeDownOver(tag: String) {
+        waitForNode(tag)
+        val node = onNodeWithTag(tag).fetchSemanticsNode()
+        val x = (node.positionOnScreen.x + node.size.width / 2).toInt()
+        val fromY = (node.positionOnScreen.y + node.size.height * 0.2f).toInt()
+        val toY = (node.positionOnScreen.y + node.size.height * 0.8f).toInt()
+        val swipe = InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand("input swipe $x $fromY $x $toY 600")
+        // Reading to EOF waits for the gesture to finish.
+        ParcelFileDescriptor.AutoCloseInputStream(swipe).use { it.readBytes() }
+        composeRule.waitForIdle()
     }
 
     /** The app's own string [id], in the language it is showing: what a screen reads when it shows that text. */

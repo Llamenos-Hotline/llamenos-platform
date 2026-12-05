@@ -150,17 +150,20 @@ object SimulationClient {
      * Simulate an incoming text message.
      *
      * Corresponds to `POST /api/test-simulate/incoming-message`.
-     * [channel] defaults to "sms" on the server if omitted.
+     * [channel] defaults to "sms" on the server if omitted. The server refuses a message that
+     * names no hub (#2395), so pass the scenario's [hubId].
      */
     fun simulateIncomingMessage(
         senderNumber: String,
         body: String,
         channel: String? = null,
+        hubId: String? = null,
     ): MessageSimulationResponse {
         val bodyMap = buildMap {
             put("senderNumber", senderNumber)
             put("body", body)
             if (channel != null) put("channel", channel)
+            if (hubId != null) put("hubId", hubId)
         }
         val responseText = post("/api/test-simulate/incoming-message", toJson(bodyMap))
         return json.decodeFromString<MessageSimulationResponse>(responseText)
