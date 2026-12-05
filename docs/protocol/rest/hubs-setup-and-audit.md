@@ -99,7 +99,7 @@ Response: as GET /api/hubs/:hubId/chain
 // global role-super-admin confers no admin authority here, is not counted, and is not a recipient. A
 // super-admin counts only for a hub in which it also holds an admin role in hub_roles, like any member.
 // A hub whose only "admin" is a super-admin therefore has no admin, and its real hub admin cannot leave.
-// The admin readers of a hub are its admins' devices plus its optional escrow key (§2.4.2).
+// The admin readers of a hub are its admins' devices (§2.4.2).
 // POST /hubs creates the hub and its creator's admin assignment atomically, and every change that would
 // leave a hub with none of those -- PATCH/DELETE /api/users/:pubkey (deactivate, delete), editing or
 // deleting the role that confers admin, and account erasure -- is refused with 409 and leaves nothing
@@ -108,7 +108,7 @@ Response: as GET /api/hubs/:hubId/chain
 // admin is deferred, not denied: it succeeds once another admin exists.
 // Envelope guard, same set: POST /notes (and note edit, note replies, client-sealed outbound messages,
 // reports) require at least one envelope addressed to a member of the RECORD'S hub's admin reader set
-// (readersFor(hub, admin), §2.4.2: its admins' device keys and its escrow key), or, TRANSITIONALLY, to
+// (readersFor(hub, admin), §2.4.2: its admins' device keys), or, TRANSITIONALLY, to
 // ADMIN_DECRYPTION_PUBKEY, which every shipped client still seals to and which is in no reader set
 // (422 otherwise). A record with no hub has no reader set, so only the transitional key is accepted.
 // If none exists, the write is REFUSED with 503 and an operator-visible error is logged; it is not stored.
@@ -154,28 +154,11 @@ GET /api/hubs/:hubId/readers?purpose=admin|call-history|shift-overrides
 Auth: Required (hub member)
 Response: { "hubId": string, "purpose": "admin" | "call-history" | "shift-overrides", "recipients": hex64[] }  // HubReadersResponse
 // The hub's reader set for the purpose (§2.4.2): X25519 device keys of every member holding the
-// purpose's permissions in this hub's own role assignments, then the hub escrow key. Never an Ed25519
+// purpose's permissions in this hub's own role assignments. Never an Ed25519
 // identity key, never ADMIN_DECRYPTION_PUBKEY, never a super-admin's device unless it holds the
-// permissions through a role in this hub. `purpose` outside the enum is 400.
-
-GET /api/hubs/:hubId/escrow-key
-Permission: hubs:read
-Response: { "escrowPubkey"?: hex64 }  // HubEscrowKeyResponse; absent when the hub has none
-
-PUT /api/hubs/:hubId/escrow-key
-Authority: hubs:manage-keys AND every reader purpose's permissions, held through roles IN THIS HUB
-           (users.hub_roles only; a global super-admin's `*` does not count)
-Body: { "escrowPubkey": hex64 }  // SetHubEscrowKeyBody; X25519
-Response: { "ok": true }
-// Installs or rotates the escrow key. 403 without the authority above. 409 when the key is a registered
-// device's X25519 key, a user's Ed25519 identity key, or ADMIN_DECRYPTION_PUBKEY. Audited (hubEscrowKeySet). Rotation does not
-// re-seal history.
-
-DELETE /api/hubs/:hubId/escrow-key
-Authority: as PUT
-Response: { "ok": true }
-// 409 when the escrow key is the hub's only admin reader (no hub admin has a registered device):
-// removing it would empty the admin reader set (A8). Audited (hubEscrowKeyCleared).
+// permissions through a role in this hub. `purpose` outside the enum is 400. The hub's escrow key is
+// not in it: escrow is an rkind 3 grant of every format-2 group epoch to the chain's `escrow_set` key
+// (§2.7), and there is no escrow-key route.
 ```
 
 ### 4.16 Setup Wizard

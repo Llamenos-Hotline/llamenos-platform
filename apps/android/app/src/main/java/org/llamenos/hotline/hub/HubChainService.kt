@@ -1,5 +1,6 @@
 package org.llamenos.hotline.hub
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +79,8 @@ class HubChainService @Inject constructor(
     private val apiService: ApiService,
     private val cryptoService: CryptoService,
     private val keyValueStore: KeyValueStore,
+    /** The format-2 keyring, which follows every verification of every member hub (#2961). */
+    val groupKeys: GroupKeysService,
 ) : InviteSigner {
     sealed interface Status {
         data class Verified(
@@ -205,24 +208,45 @@ class HubChainService @Inject constructor(
         return pending.await()
     }
 
+    /**
+     * Verify [hubId]'s chain afresh after something changed it (the hub-keys doorbell).
+     * Unlike [load], never answers with a verification already in flight: that one may
+     * have read the chain before the change, and its grants before they were stored.
+     */
+    suspend fun reload(hubId: String): Status {
+        val running = queuesLock.withLock { inFlight[hubId] }
+        if (running != null) runCatching { running.await() }
+        return load(hubId)
+    }
+
     private suspend fun loadNow(hubId: String): Status {
         val links = fetchLinks(hubId)
         val anchor = anchor(hubId)
         if (links.isEmpty()) {
             return record(hubId, if (anchor != null) Status.Fork("the server serves no chain, but this device verified one") else Status.None)
         }
-        val request = buildJsonObject {
-            put("op", "verify")
+        val chain = buildJsonObject {
             put("links", JsonArray(links))
             put("userChains", userChains(links))
             if (anchor != null) put("anchor", json.encodeToJsonElement(ChainHead.serializer(), anchor))
         }
+        val request = JsonObject(chain + ("op" to JsonPrimitive("verify")))
         return try {
             val verified = json.decodeFromString<HubChainVerified>(crate(request))
             // A valid chain of ANOTHER hub, served for this one, is refused.
             if (verified.hub != hubId) return record(hubId, Status.Refused("chain_hub_mismatch", "the served chain is hub ${verified.hub}'s"))
             advanceAnchor(hubId, verified.head)
             _verified.value = _verified.value + (hubId to verified)
+            // The keyring follows every verification: a new epoch is adopted on the chain
+            // event, not at the next unlock (#2831). A key failure is logged and retried on
+            // the next verification. It never turns a verified chain into a refused one.
+            try {
+                groupKeys.sync(hubId, chain)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("HubChainService", "hub $hubId: the keyring did not load this verification: ${e.message}")
+            }
             record(hubId, Status.Verified(verified.head.seq, verified.head.hash, verified.alerts.size))
         } catch (e: AnchorForkException) {
             record(hubId, Status.Fork(e.message ?: "chain_fork"))
@@ -320,6 +344,43 @@ class HubChainService @Inject constructor(
                 break
             }
             result ?: throw WriteRefusedException(hubId, Status.None)
+        }
+    }
+
+    /**
+     * Append the `group_epoch` links [next] returns, one at a time, until it returns
+     * null (#2961). The crate's keyring builds and signs each one (`rotateGroup`) and
+     * keeps the fresh secret, so no host assembles a signed field. Each decision is
+     * made on the head this device has just verified. A lost head race (409)
+     * re-verifies and re-decides, as [appendIntents] does. The next verification
+     * advances the anchor to the new link and reloads the keyring, which keeps the new
+     * epoch's secret now that the chain signs it.
+     */
+    suspend fun appendKeyringLinks(hubId: String, next: suspend (HubChainVerified, ChainHead) -> JsonElement?): HubChainVerified {
+        val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
+        return serialised(hubId) {
+            var lost = 0
+            var appended = 0
+            var done: HubChainVerified? = null
+            while (done == null) {
+                val status = loadNow(hubId)
+                val verified = _verified.value[hubId]
+                if (status !is Status.Verified || verified == null) throw WriteRefusedException(hubId, status)
+                val link = next(verified, ownHead(signer))
+                if (link == null) {
+                    done = verified
+                    continue
+                }
+                // A decision that never converges must not grow the chain without bound.
+                check(appended < KEYRING_LINKS_PER_RUN) { "hub $hubId: more than $KEYRING_LINKS_PER_RUN keyring links in one run" }
+                try {
+                    apiService.request<JsonObject>("POST", apiService.hubPath(hubId, "/api/chain"), buildJsonObject { put("link", link) })
+                    appended++
+                } catch (e: ApiException) {
+                    if (e.code != 409 || ++lost >= APPEND_ATTEMPTS) throw e
+                }
+            }
+            done
         }
     }
 
@@ -505,6 +566,7 @@ class HubChainService @Inject constructor(
         private const val KEY_ANCHORS = "hub-chain-anchors"
         private const val VERIFIED_TTL_MS = 5 * 60 * 1000L
         private const val APPEND_ATTEMPTS = 3
+        private const val KEYRING_LINKS_PER_RUN = 32
 
         /** The crate's closed rejection code of an error (`chain_fork`, …). */
         fun rejectionCode(e: Throwable): String {

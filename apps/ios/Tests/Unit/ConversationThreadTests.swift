@@ -10,13 +10,10 @@ struct ConversationThreadTests {
     private static let device = String(repeating: "ab", count: 32)
     private static let other = String(repeating: "cd", count: 32)
 
-    private struct DecryptFailure: Error {}
-
-    private func message(id: String = "m1", envelopePubkeys: [String]) throws -> ConversationMessage {
-        let envelopes = envelopePubkeys.map { ["pubkey": $0, "enc": "e", "ct": "c"] }
+    private func message(id: String = "m1") throws -> ConversationMessage {
         let json: [String: Any] = [
             "id": id, "conversationId": "c1", "direction": "inbound",
-            "encryptedContent": "cipher", "readerEnvelopes": envelopes,
+            "cryptoFormat": 2, "encryptedContent": "cipher", "readerEnvelopes": [], "headers": [],
             "createdAt": "2026-10-25T10:00:00.000Z",
         ]
         return try JSONDecoder().decode(
@@ -39,51 +36,82 @@ struct ConversationThreadTests {
 
     // MARK: - Unreadable messages stay in the thread
 
-    @Test func aMessageWithNoEnvelopeForThisDeviceIsAnExplicitUnreadableRow() throws {
-        let row = ThreadMessage(
-            try message(envelopePubkeys: [Self.other]), devicePubkey: Self.device
-        ) { _ in Issue.record("must not try to open an envelope that is not ours"); return "" }
-
+    @Test func aMessageNoSecretOfThisDeviceOpensIsAnExplicitUnreadableRow() throws {
+        let row = ThreadMessage(try message(), outcome: .noKeyForThisDevice)
         guard case .unreadable(let unreadable) = row else {
             Issue.record("expected an unreadable row"); return
         }
-        #expect(unreadable.reason == .noEnvelopeForThisDevice)
+        #expect(unreadable.reason == .noKeyForThisDevice)
         #expect(unreadable.id == "m1")
     }
 
-    @Test func aMessageWithNoEnvelopesAtAllIsUnreadableNotDropped() throws {
-        let row = ThreadMessage(try message(envelopePubkeys: []), devicePubkey: Self.device) { _ in "x" }
-        guard case .unreadable(let unreadable) = row else {
-            Issue.record("expected an unreadable row"); return
-        }
-        #expect(unreadable.reason == .noEnvelopeForThisDevice)
-    }
-
-    @Test func anEnvelopeForThisDeviceThatDoesNotOpenIsADecryptionFailure() throws {
-        let row = ThreadMessage(
-            try message(envelopePubkeys: [Self.other, Self.device]), devicePubkey: Self.device
-        ) { _ in throw DecryptFailure() }
-
+    @Test func aSecretThatDoesNotOpenItIsADecryptionFailure() throws {
+        let row = ThreadMessage(try message(), outcome: .failed(code: "decryption_failed"))
         guard case .unreadable(let unreadable) = row else {
             Issue.record("expected an unreadable row"); return
         }
         #expect(unreadable.reason == .decryptionFailed)
     }
 
-    @Test func aMessageSealedToThisDeviceIsReadable() throws {
-        let row = ThreadMessage(
-            try message(envelopePubkeys: [Self.device.uppercased()]), devicePubkey: Self.device
-        ) { _ in "hello" }
-
+    @Test func anOpenedMessageIsReadable() throws {
+        let row = ThreadMessage(try message(), outcome: .opened("hello"))
         guard case .readable(let readable) = row else {
             Issue.record("expected a readable row"); return
         }
         #expect(readable.text == "hello")
     }
 
-    @Test func withNoDeviceKeyLoadedNothingIsClaimedReadable() throws {
-        let row = ThreadMessage(try message(envelopePubkeys: [Self.device]), devicePubkey: nil) { _ in "x" }
-        guard case .unreadable = row else { Issue.record("expected an unreadable row"); return }
+    // MARK: - The thread's readers (#2961, wire §2.7)
+
+    @Test func aWaitingThreadIsReadByItsChannelsRespondersAndAdmins() {
+        let readers = ThreadKeysService.threadReaders(channelType: "whatsapp", assignedTo: nil)
+        #expect(readers.map(\.kind) == ["purpose", "purpose"])
+        #expect(readers.map(\.subject) == ["perm:conversations:claim-whatsapp", "admin"])
+    }
+
+    @Test func aClaimedThreadIsReadByTheAssigneesUserGroupAndAdmins() {
+        let readers = ThreadKeysService.threadReaders(channelType: "sms", assignedTo: Self.device)
+        #expect(readers.map(\.kind) == ["user", "purpose"])
+        #expect(readers.map(\.subject) == [Self.device, "admin"])
+    }
+
+    private func generation(signed: Bool, headers: [(rid: String, epoch: Int)]) throws -> ThreadGeneration {
+        let json: [String: Any] = [
+            "record": [
+                "thread": "c1", "gen": 2, "format": 2, "pk": "00",
+                "signer": signed ? Self.device as Any : NSNull(), "signerUser": signed ? Self.device as Any : NSNull(),
+                "sig": signed ? String(repeating: "0", count: 128) as Any : NSNull(),
+            ],
+            "sealed": [
+                "tier": 5, "blob": "00",
+                "headers": headers.map { ["tier": 5, "rk": 1, "rid": $0.rid, "epoch": $0.epoch, "head": ["seq": 1, "hash": "00"], "enc": "00", "ct": "00"] },
+            ],
+        ]
+        return try JSONDecoder().decode(ThreadGeneration.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func group(_ id: String, _ kind: String, _ subject: String, epoch: Int) throws -> HubChainGroup {
+        let json: [String: Any] = [
+            "group": id, "kind": kind, "subject": subject, "epoch": epoch, "format": 2, "pk": "00",
+            "reason": "create", "members": [String](),
+        ]
+        return try JSONDecoder().decode(HubChainGroup.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    @Test func aGenerationIsFreshOnlyWhenSignedAndSealedToExactlyTheReadersCurrentEpochs() throws {
+        let readers = ThreadKeysService.threadReaders(channelType: "sms", assignedTo: nil)
+        let groups = [
+            try group("aa", "purpose", "perm:conversations:claim-sms", epoch: 2),
+            try group("bb", "purpose", "admin", epoch: 1),
+        ]
+        #expect(ThreadKeysService.isFresh(try generation(signed: true, headers: [("aa", 2), ("bb", 1)]), readers: readers, groups: groups))
+        // Generation 1 is the server's: no client seals to it.
+        #expect(!ThreadKeysService.isFresh(try generation(signed: false, headers: [("aa", 2), ("bb", 1)]), readers: readers, groups: groups))
+        // The responders rotated since it was minted: a removed member still holds epoch 1.
+        #expect(!ThreadKeysService.isFresh(try generation(signed: true, headers: [("aa", 1), ("bb", 1)]), readers: readers, groups: groups))
+        // A reader too many, or one missing.
+        #expect(!ThreadKeysService.isFresh(try generation(signed: true, headers: [("aa", 2), ("bb", 1), ("cc", 1)]), readers: readers, groups: groups))
+        #expect(!ThreadKeysService.isFresh(try generation(signed: true, headers: [("bb", 1)]), readers: readers, groups: groups))
     }
 
     // MARK: - Claim

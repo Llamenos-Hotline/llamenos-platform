@@ -75,7 +75,7 @@ const list = (ids: readonly string[]) => sql.join(ids.map((id) => sql`${id}`), s
 export const RETENTION_PURGE_TABLES: Record<RetentionCategory, readonly string[]> = {
   call_records: ['call_records', 'call_tokens', 'provider_recordings'],
   notes: ['notes', 'note_replies'],
-  messages: ['conversations', 'messages', 'contact_identifiers', 'files', 'signal_message_queue'],
+  messages: ['conversations', 'messages', 'contact_identifiers', 'files', 'signal_message_queue', 'thread_key_generations'],
   audit_log: ['audit_log'],
   records: [
     'case_records', 'events', 'contacts', 'case_contacts', 'case_events', 'case_interactions',
@@ -542,6 +542,10 @@ export class RetentionService {
             // The Signal queue names its conversation without a foreign key.
             await this.db.execute(sql`
               DELETE FROM signal_message_queue WHERE hub_id = ${hubId} AND conversation_id IN (${list(batch)})
+            `)
+            // Nor do the thread-key generations (#2961): no key outlives its thread.
+            await this.db.execute(sql`
+              DELETE FROM thread_key_generations WHERE hub_id = ${hubId} AND thread_id IN (${list(batch)})
             `)
             // messages, contact_identifiers and files follow by foreign-key cascade.
             await this.db.execute(sql`DELETE FROM conversations WHERE hub_id = ${hubId} AND id IN (${list(batch)})`)

@@ -21,7 +21,10 @@ import {
   hubChainQuerySchema,
   hubChainRejectedResponseSchema,
   hubChainResponseSchema,
+  hubKeysRelayEventSchema,
 } from '@protocol/schemas/hub-chain'
+import { KIND_HUB_KEYS } from '@shared/event-kinds'
+import { publishEvent } from '../lib/ws-events'
 import { HubChainConflictError, HubChainRejectedError } from '../services/hub-chain'
 import { audit } from '../services/audit'
 import { ServiceError } from '../services/service-error'
@@ -99,6 +102,11 @@ routes.post('/',
         await revokeSipIdentityIfRoleless(services, c.env.SERVER_KEK, user, c.get('allRoles'))
         await audit(services.audit, 'userRemoved', actor, { target: user, via: 'chain', seq: link.seq }, undefined, hubId)
       }
+      // Every remaining member device re-verifies and re-adopts its grants
+      // now: a new epoch (a rotation, a new group) is held mid-session, on
+      // the event, not at the next unlock (#2831). After the evictions above,
+      // so a departed member's subscription no longer hears it.
+      publishEvent(c.env, KIND_HUB_KEYS, hubKeysRelayEventSchema.parse({ change: 'chain' }), hubId)
       return c.json({ head: effects.head }, 201)
     } catch (err) {
       if (err instanceof HubChainConflictError) {

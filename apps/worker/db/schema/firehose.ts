@@ -16,7 +16,7 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // firehose_connections
@@ -44,7 +44,7 @@ export const firehoseConnections = pgTable(
     status: text('status').notNull().default('pending'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('firehose_connections', table.cryptoFormat),
@@ -72,7 +72,7 @@ export const firehoseMessageBuffer = pgTable(
     extractedReportId: text('extracted_report_id'),
     receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('firehose_message_buffer', table.cryptoFormat),
@@ -99,7 +99,7 @@ export const firehoseWindowKeys = pgTable(
     windowEnd: timestamp('window_end', { withTimezone: true }).notNull(),
     messageCount: integer('message_count').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('firehose_window_keys', table.cryptoFormat),

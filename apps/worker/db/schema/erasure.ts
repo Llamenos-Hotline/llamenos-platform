@@ -13,7 +13,7 @@ import {
   timestamp,
 } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // erasure_requests
@@ -151,5 +151,5 @@ export const auditUserKeys = pgTable('audit_user_keys', {
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
-  cryptoFormat: cryptoFormatColumn(),
+  cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
 }, (table) => [cryptoFormatCheck('audit_user_keys', table.cryptoFormat)])

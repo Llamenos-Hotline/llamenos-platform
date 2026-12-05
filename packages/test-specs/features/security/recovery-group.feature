@@ -41,6 +41,9 @@ Feature: Recovery Group Lifecycle
     Then the recovery group has the new share holders
 
   # -- Permission Enforcement --
+  # recovery:* are hub permissions (#3292). The refused user below is a member
+  # of the hub holding role-volunteer, so the permission check refuses them,
+  # not a missing membership.
 
   @backend
   Scenario: Enrollment requires recovery:manage permission
@@ -53,6 +56,22 @@ Feature: Recovery Group Lifecycle
     Given a recovery group is enrolled for the hub
     And a user without "recovery:view" permission
     When that user fetches the recovery group for the hub
+    Then the response status is 403
+
+  # -- The hub-admin template (#3292) --
+  # The seeded hub-admin role carries recovery:manage, :view and :approve, but
+  # not :hold-share — share holders are chosen people, granted it through a hub
+  # role. Being enrolled as a holder does not stand in for the permission.
+
+  @backend
+  Scenario: A hub admin manages the hub's recovery group through the hub-admin role, but holds no share by it
+    Given a hub admin holding the seeded hub-admin role in the hub
+    When the hub admin enrolls a 2-of-3 recovery group for the hub, naming themselves a share holder
+    Then the response status is 200
+    When the hub admin fetches the recovery group for the hub
+    Then the response status is 200
+    And the recovery group has 3 share holders
+    When the hub admin reads their own share envelope
     Then the response status is 403
 
   # -- User Envelope --
@@ -223,23 +242,35 @@ Feature: Recovery Group Lifecycle
     When that user lists recovery sessions for the hub
     Then the response status is 403
 
-  # -- Cross-hub scoping (issue #847: recovery:view is a global permission grant
-  #    and says nothing about which hub(s) the caller is actually a member of) --
+  # -- Cross-hub scoping (issue #847; #3292: recovery:* are hub permissions,
+  #    checked in the hub the request names, and membership of that hub is
+  #    checked as well). Holding a permission through one hub's role says
+  #    nothing about another hub — neither for a non-member, nor for a member
+  #    who holds no recovery role there. --
 
   @backend
   Scenario: A recovery:view holder scoped to one hub cannot list another hub's sessions
     Given a recovery session exists for the hub
     And a second hub with a seeded recovery session
-    And a user with global "recovery:view" permission who is only a member of the first hub
+    And a user holding "recovery:view" through a hub role in the first hub only
     When the cross-hub viewer lists recovery sessions for the second hub
     Then the response status is 403
 
   @backend
-  Scenario: A recovery:view holder who is a member of both hubs can list sessions for either
+  Scenario: A recovery:view holder in one hub who is a plain member of another cannot list its sessions
     Given a recovery session exists for the hub
     And a second hub with a seeded recovery session
-    And a user with global "recovery:view" permission who is only a member of the first hub
-    And the cross-hub viewer is also added as a member of the second hub
+    And a user holding "recovery:view" through a hub role in the first hub only
+    And the cross-hub viewer is also a member of the second hub without that permission
+    When the cross-hub viewer lists recovery sessions for the second hub
+    Then the response status is 403
+
+  @backend
+  Scenario: A recovery:view holder in both hubs can list sessions for either
+    Given a recovery session exists for the hub
+    And a second hub with a seeded recovery session
+    And a user holding "recovery:view" through a hub role in the first hub only
+    And the cross-hub viewer also holds that permission through a hub role in the second hub
     When the cross-hub viewer lists recovery sessions for the second hub
     Then the response status is 200
     And the listed sessions include the seeded session for the second hub
@@ -250,24 +281,34 @@ Feature: Recovery Group Lifecycle
   # -- Cross-hub scoping, round 2 (issue #847 review round 2): POST /rotate,
   #    POST /enroll, GET /:hubId, POST /session/:id/emergency, and
   #    POST /session/:id/cancel all omitted the hub-membership check present
-  #    on GET /sessions — letting a holder of the GLOBAL recovery:manage /
-  #    recovery:view / recovery:approve permission, scoped to only one hub,
-  #    write to or read another hub's recovery group entirely. --
+  #    on GET /sessions — letting a holder of recovery:manage /
+  #    recovery:view / recovery:approve in one hub write to or read another
+  #    hub's recovery group entirely. Since #3292 the permission itself is
+  #    checked in the named hub too. --
 
   @backend @crypto
   Scenario: A recovery:manage holder scoped to one hub cannot rotate another hub's recovery group
     Given a recovery group is enrolled for the hub
     And a second hub with a recovery group enrolled
-    And a user with global "recovery:manage" permission who is only a member of the first hub
+    And a user holding "recovery:manage" through a hub role in the first hub only
+    When the cross-hub viewer rotates the second hub's recovery group
+    Then the response status is 403
+
+  @backend
+  Scenario: A recovery:manage holder in one hub who is a plain member of another cannot rotate its recovery group
+    Given a recovery group is enrolled for the hub
+    And a second hub with a recovery group enrolled
+    And a user holding "recovery:manage" through a hub role in the first hub only
+    And the cross-hub viewer is also a member of the second hub without that permission
     When the cross-hub viewer rotates the second hub's recovery group
     Then the response status is 403
 
   @backend @crypto
-  Scenario: A recovery:manage holder who is a member of both hubs can rotate either hub's recovery group
+  Scenario: A recovery:manage holder in both hubs can rotate either hub's recovery group
     Given a recovery group is enrolled for the hub
     And a second hub with a recovery group enrolled
-    And a user with global "recovery:manage" permission who is only a member of the first hub
-    And the cross-hub viewer is also added as a member of the second hub
+    And a user holding "recovery:manage" through a hub role in the first hub only
+    And the cross-hub viewer also holds that permission through a hub role in the second hub
     When the cross-hub viewer rotates the second hub's recovery group
     Then the response status is 200
     When the cross-hub viewer rotates the hub's recovery group
@@ -275,16 +316,24 @@ Feature: Recovery Group Lifecycle
 
   @backend
   Scenario: A recovery:manage holder scoped to one hub cannot enroll a recovery group for another hub
-    Given a user with global "recovery:manage" permission who is only a member of the first hub
+    Given a user holding "recovery:manage" through a hub role in the first hub only
     And a second hub with a seeded recovery session
     When the cross-hub viewer enrolls a recovery group for the second hub
     Then the response status is 403
 
   @backend
-  Scenario: A recovery:manage holder who is a member of both hubs can enroll a recovery group for either hub
-    Given a user with global "recovery:manage" permission who is only a member of the first hub
+  Scenario: A recovery:manage holder in one hub who is a plain member of another cannot enroll a recovery group for it
+    Given a user holding "recovery:manage" through a hub role in the first hub only
     And a second hub with a seeded recovery session
-    And the cross-hub viewer is also added as a member of the second hub
+    And the cross-hub viewer is also a member of the second hub without that permission
+    When the cross-hub viewer enrolls a recovery group for the second hub
+    Then the response status is 403
+
+  @backend
+  Scenario: A recovery:manage holder in both hubs can enroll a recovery group for either hub
+    Given a user holding "recovery:manage" through a hub role in the first hub only
+    And a second hub with a seeded recovery session
+    And the cross-hub viewer also holds that permission through a hub role in the second hub
     When the cross-hub viewer enrolls a recovery group for the second hub
     Then the response status is 200
     When the cross-hub viewer enrolls a recovery group for the hub
@@ -294,16 +343,25 @@ Feature: Recovery Group Lifecycle
   Scenario: A recovery:view holder scoped to one hub cannot fetch another hub's recovery group config
     Given a recovery group is enrolled for the hub
     And a second hub with a recovery group enrolled
-    And a user with global "recovery:view" permission who is only a member of the first hub
+    And a user holding "recovery:view" through a hub role in the first hub only
     When the cross-hub viewer fetches the recovery group for the second hub
     Then the response status is 403
 
   @backend
-  Scenario: A recovery:view holder who is a member of both hubs can fetch either hub's recovery group config
+  Scenario: A recovery:view holder in one hub who is a plain member of another cannot fetch its recovery group config
     Given a recovery group is enrolled for the hub
     And a second hub with a recovery group enrolled
-    And a user with global "recovery:view" permission who is only a member of the first hub
-    And the cross-hub viewer is also added as a member of the second hub
+    And a user holding "recovery:view" through a hub role in the first hub only
+    And the cross-hub viewer is also a member of the second hub without that permission
+    When the cross-hub viewer fetches the recovery group for the second hub
+    Then the response status is 403
+
+  @backend
+  Scenario: A recovery:view holder in both hubs can fetch either hub's recovery group config
+    Given a recovery group is enrolled for the hub
+    And a second hub with a recovery group enrolled
+    And a user holding "recovery:view" through a hub role in the first hub only
+    And the cross-hub viewer also holds that permission through a hub role in the second hub
     When the cross-hub viewer fetches the recovery group for the second hub
     Then the response status is 200
     When the cross-hub viewer fetches the recovery group for the hub
@@ -313,16 +371,25 @@ Feature: Recovery Group Lifecycle
   Scenario: A recovery:approve holder scoped to one hub cannot apply emergency override to another hub's session
     Given a verified recovery session exists for the hub
     And a verified recovery session exists for the second hub
-    And a user with global "recovery:approve" permission who is only a member of the first hub
+    And a user holding "recovery:approve" through a hub role in the first hub only
     When the cross-hub viewer applies emergency override to the second hub's session
     Then the response status is 404
 
   @backend
-  Scenario: A recovery:approve holder who is a member of both hubs can apply emergency override to either hub's session
+  Scenario: A recovery:approve holder in one hub who is a plain member of another cannot apply emergency override to its session
     Given a verified recovery session exists for the hub
     And a verified recovery session exists for the second hub
-    And a user with global "recovery:approve" permission who is only a member of the first hub
-    And the cross-hub viewer is also added as a member of the second hub
+    And a user holding "recovery:approve" through a hub role in the first hub only
+    And the cross-hub viewer is also a member of the second hub without that permission
+    When the cross-hub viewer applies emergency override to the second hub's session
+    Then the response status is 403
+
+  @backend
+  Scenario: A recovery:approve holder in both hubs can apply emergency override to either hub's session
+    Given a verified recovery session exists for the hub
+    And a verified recovery session exists for the second hub
+    And a user holding "recovery:approve" through a hub role in the first hub only
+    And the cross-hub viewer also holds that permission through a hub role in the second hub
     When the cross-hub viewer applies emergency override to the second hub's session
     Then the response status is 200
     When the cross-hub viewer applies emergency override to the hub's session
@@ -332,16 +399,25 @@ Feature: Recovery Group Lifecycle
   Scenario: A recovery:manage holder scoped to one hub cannot cancel another hub's recovery session
     Given a recovery session exists for the hub
     And a second hub with a seeded recovery session
-    And a user with global "recovery:manage" permission who is only a member of the first hub
+    And a user holding "recovery:manage" through a hub role in the first hub only
     When the cross-hub viewer cancels the second hub's session
     Then the response status is 404
 
   @backend
-  Scenario: A recovery:manage holder who is a member of both hubs can cancel either hub's recovery session
+  Scenario: A recovery:manage holder in one hub who is a plain member of another cannot cancel its recovery session
     Given a recovery session exists for the hub
     And a second hub with a seeded recovery session
-    And a user with global "recovery:manage" permission who is only a member of the first hub
-    And the cross-hub viewer is also added as a member of the second hub
+    And a user holding "recovery:manage" through a hub role in the first hub only
+    And the cross-hub viewer is also a member of the second hub without that permission
+    When the cross-hub viewer cancels the second hub's session
+    Then the response status is 403
+
+  @backend
+  Scenario: A recovery:manage holder in both hubs can cancel either hub's recovery session
+    Given a recovery session exists for the hub
+    And a second hub with a seeded recovery session
+    And a user holding "recovery:manage" through a hub role in the first hub only
+    And the cross-hub viewer also holds that permission through a hub role in the second hub
     When the cross-hub viewer cancels the second hub's session
     Then the response status is 200
     When the cross-hub viewer cancels the hub's session

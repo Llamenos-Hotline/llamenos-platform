@@ -96,11 +96,12 @@ Given('a volunteer exists without cases:update permission', async ({ request, wo
   // A member of the scenario hub holding only cases:read-own there, so the refusal
   // is for the missing permission, not for being outside the hub (#2461).
   const role = await createRoleViaApi(request, {
+    hubId: getScenarioState(world).hubId,
     permissions: ['cases:read-own'],
   })
   const vol = await createVolunteerViaApi(request, {
     name: `vol-readonly-${Date.now()}`,
-    roleIds: [role.id],
+    roleIds: [],
   })
   await addHubMemberViaApi(request, getScenarioState(world).hubId, vol.pubkey, [role.id])
   getNotificationState(world).volunteerDeviceKey = vol.deviceKey

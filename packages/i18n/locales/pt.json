@@ -2893,6 +2893,7 @@
       "messaging": "Messaging",
       "metrics": "Metrics",
       "notes": "Notes",
+      "recovery": "Recuperação",
       "reports": "Reports",
       "settings": "Settings",
       "shifts": "Shifts",
@@ -4931,6 +4932,21 @@
       "call-not-found": "Essa chamada não está mais ativa.",
       "not-a-simulated-call": "Essa não é uma chamada simulada.",
       "unknown-hub": "Este hub não existe."
+    }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Uma chave para este hub foi recusada ({{count}})",
+      "grantRefusedBody": "Este dispositivo não aceitou uma chave que recebeu, porque ela falhou numa verificação ({{codes}}). Um administrador deve verificar: o servidor pode ter oferecido uma chave que o registo do hub não assina."
+    },
+    "waiting": {
+      "title": "Aguardando que um administrador conclua a configuração",
+      "body": "O dispositivo de um administrador ainda não deu a este dispositivo as chaves deste hub. Até lá, você não pode ler o que está criptografado aqui."
+    },
+    "admin": {
+      "unreachable": "Membros aguardando que um administrador conclua a configuração: {{count}}. Eles precisam entrar num dispositivo compatível com a criptografia atual.",
+      "rotationPending": "Rotação de chaves pendente para {{count}} grupo(s): alguém que saiu ainda pode lê-los até que o dispositivo de um administrador troque as chaves.",
+      "rewrapPending": "Reembalagem pendente para {{count}} item(ns): eles passarão para as chaves atuais na próxima vez que o dispositivo de um administrador for executado."
     }
   }
 }

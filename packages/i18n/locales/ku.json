@@ -2566,6 +2566,7 @@
       "telephony": "Têlefonî",
       "settings": "Mîheng",
       "notes": "Not",
+      "recovery": "Vegerandin",
       "users": "Bikarhêner",
       "contacts": "Têkilî",
       "firehose": "Firehose",
@@ -4929,6 +4930,21 @@
       "call-not-found": "Ev bang êdî ne çalak e.",
       "not-a-simulated-call": "Ev ne bangeke simulekirî ye.",
       "unknown-hub": "Ev navend tune ye."
+    }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Mifteyek ji bo vê navendê hate redkirin ({{count}})",
+      "grantRefusedBody": "Vê amûrê mifteyeke ku jê re hatibû dayîn qebûl nekir, ji ber ku ew di kontrolekê de bi ser neket ({{codes}}). Divê rêveberek lê binêre: dibe ku server mifteyek pêşkêş kiribe ku tomara navendê îmze nake."
+    },
+    "waiting": {
+      "title": "Li benda rêveberekî ku sazkirinê biqedîne",
+      "body": "Amûra rêveberekî hîn mifteyên vê navendê nedane vê amûrê. Heta ku bide, tu nikarî tiştên ku li vir şîfrekirî ne bixwînî."
+    },
+    "admin": {
+      "unreachable": "Endamên li benda rêveberekî ku sazkirinê biqedîne: {{count}}. Divê ew li ser amûreke ku şîfrekirina niha piştgirî dike têkevin.",
+      "rotationPending": "Guhertina mifteyan ji bo {{count}} komê li bendê ye: kesê ku derketiye dikare wan hîn bixwîne heta ku amûra rêveberekî mifteyan biguherîne.",
+      "rewrapPending": "Ji nû ve pêçandin ji bo {{count}} hêmanê li bendê ye: cara din ku amûra rêveberekî bixebite, ew ê derbasî mifteyên niha bibin."
     }
   }
 }

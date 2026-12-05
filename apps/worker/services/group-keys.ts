@@ -1,0 +1,496 @@
+/**
+ * Format-2 key material on the server (#2961; wire spec §2.7–§2.9).
+ *
+ * The server stores and serves grants, headers and thread-key generations, and
+ * seals server-written content (`sealFor`) to chain-signed public keys. It
+ * holds no epoch or thread secret, and it decides nothing the crate does not:
+ *
+ * - a grant is stored only if it passes checks 1–3 against the stored chain
+ *   (`ffi_v2` `verifyGrant`; #2961 Model 4, A2) — clients still run all four;
+ * - a thread-key generation is stored only if its record verifies and it is
+ *   the next generation (`(thread_id, gen)` is the compare-and-set);
+ * - a write of a ported type is refused unless, for every declared group,
+ *   a header exists at that group's CURRENT epoch per the chain (the write
+ *   guard, §2.7: it reads only clear columns).
+ */
+import { and, asc, desc, eq, inArray } from 'drizzle-orm'
+import { CryptoError, v2ServerCall, type HubChainInput } from '@llamenos/crypto/ffi'
+import type {
+  CurrentEpochGroup,
+  DocRef,
+  GroupGrant,
+  GroupGrantIndex,
+  GroupRef,
+  HubTier,
+  HubValueType,
+  MintedGeneration1,
+  SealedHeader,
+  SealedTier,
+  SealedTierName,
+  ThreadGeneration,
+  ThreadGenerationRecord,
+} from '@protocol/schemas/sealed'
+import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
+import { HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, SEALED_TIER_NUMBER, type StoredSealedTier } from '@protocol/schemas/sealed'
+import type { Database } from '../db'
+import { groupGrants, hubs, sealedDocumentHeaders, threadKeyGenerations } from '../db/schema'
+import { allHubLinks, userChainsFor } from './hub-chain'
+import { ServiceError } from './service-error'
+
+type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
+type Reader = Pick<Database, 'select'>
+type Writer = Pick<Database, 'insert' | 'delete' | 'select'>
+
+/** A crate refusal, by its closed rejection code. */
+export class V2RejectedError extends ServiceError {
+  constructor(public readonly reason: string, message: string) {
+    super(400, message)
+    this.name = 'V2RejectedError'
+  }
+}
+
+function crate<T>(f: () => T): T {
+  try {
+    return f()
+  } catch (e) {
+    if (e instanceof CryptoError) throw new V2RejectedError(e.reason ?? 'invalid_input', e.message)
+    throw e
+  }
+}
+
+/** The declared readers of a server-written or guarded tier. */
+export interface DeclaredReaders {
+  tier: SealedTierName
+  groups: GroupRef[]
+}
+
+export class GroupKeysService {
+  constructor(private readonly db: Database) {}
+
+  /** The stored chain and its signers' user chains: the input every check verifies. */
+  async chainInput(db: Reader, hubId: string): Promise<HubChainInput> {
+    // A shredded hub's key material is destroyed: nothing may be granted,
+    // sealed or minted against its chain again (the shred's replay guard).
+    const [hub] = await db.select({ status: hubs.status }).from(hubs).where(eq(hubs.id, hubId))
+    if (hub?.status === 'shredded') throw new ServiceError(409, 'Hub is shredded — its keys are destroyed', 'hub_shredded')
+    const links = await allHubLinks(db, hubId)
+    if (links.length === 0) throw new ServiceError(409, 'This hub has no authority chain yet', 'no_hub_chain')
+    return { links, userChains: await userChainsFor(db, links) }
+  }
+
+  /** Every group's current epoch, per the chain. */
+  async currentEpochs(hubId: string, db: Reader = this.db): Promise<{ head: { seq: number; hash: string }; groups: CurrentEpochGroup[] }> {
+    const { head, groups } = await this.chainView(hubId, db)
+    return { head, groups }
+  }
+
+  /**
+   * The hub's chain as one operation sees it: the verifier input and what the
+   * crate derived from it. An operation that checks headers and then seals
+   * reads and verifies the chain once, so the check and the seal agree on the
+   * epochs — and a webhook does not pay for the verification several times.
+   */
+  async chainView(hubId: string, db: Reader = this.db): Promise<ChainView> {
+    const chain = await this.chainInput(db, hubId)
+    const { head, groups } = crate(() => v2ServerCall('currentEpochs', { chain }))
+    return { chain, head, groups }
+  }
+
+  // --- Grants (§2.8) ---
+
+  /**
+   * Store grants an admin (or, for a user group, its own) device made. Each
+   * passes checks 1–3 against the stored chain or the whole batch is refused.
+   * The caller must be the granter: a grant is accountable to who uploaded it.
+   * Idempotent: a grant already stored is left as it is.
+   */
+  async putGrants(hubId: string, caller: string, grants: GroupGrant[]): Promise<number> {
+    return this.db.transaction(async (tx) => {
+      const chain = await this.chainInput(tx, hubId)
+      for (const g of grants) {
+        if (g.hub !== hubId) throw new V2RejectedError('grant_wrong_hub', 'A grant names another hub')
+        if (g.granterUser !== caller) throw new ServiceError(403, 'A grant is uploaded by its granter')
+        crate(() => v2ServerCall('verifyGrant', { chain, grant: g }))
+      }
+      const rows = grants.map(g => ({
+        hubId,
+        groupId: g.group,
+        epoch: g.epoch,
+        cryptoFormat: g.format,
+        rkind: g.rkind,
+        rkeyId: g.rkeyId,
+        ownerUser: g.ownerUser,
+        pukGeneration: g.pukGeneration,
+        enc: g.enc,
+        ct: g.ct,
+        granterUser: g.granterUser,
+        granterDevice: g.granterDevice,
+        granterHeadSeq: g.granterHead.seq,
+        granterHeadHash: g.granterHead.hash,
+        sig: g.sig,
+      }))
+      const inserted = await tx.insert(groupGrants).values(rows).onConflictDoNothing().returning({ g: groupGrants.groupId })
+      return inserted.length
+    })
+  }
+
+  /** The grants addressed to `owner` (every device of theirs; the crate picks its own). */
+  async grantsFor(hubId: string, owner: string): Promise<GroupGrant[]> {
+    const rows = await this.db
+      .select()
+      .from(groupGrants)
+      .where(and(eq(groupGrants.hubId, hubId), eq(groupGrants.ownerUser, owner)))
+      .orderBy(asc(groupGrants.groupId), asc(groupGrants.epoch))
+    return rows.map(rowToGrant)
+  }
+
+  /** Every grant's index — what the pending-grant job diffs against. Reveals no key. */
+  async grantIndex(hubId: string): Promise<GroupGrantIndex[]> {
+    const rows = await this.db
+      .select({ group: groupGrants.groupId, epoch: groupGrants.epoch, rkeyId: groupGrants.rkeyId })
+      .from(groupGrants)
+      .where(eq(groupGrants.hubId, hubId))
+    return rows
+  }
+
+  // --- Headers and the write guard (§2.7) ---
+
+  /**
+   * Refuse a write whose headers do not cover every declared group at its
+   * current epoch per the chain. One key id, known from the chain: the guard
+   * reads only clear columns.
+   */
+  async assertHeadersCurrent(hubId: string, tiers: { tier: SealedTierName; headers: SealedHeader[] }[], declared: DeclaredReaders[], db: Reader = this.db): Promise<void> {
+    checkHeadersCurrent((await this.chainView(hubId, db)).groups, tiers, declared)
+  }
+
+  /**
+   * {@link assertHeadersCurrent}, and nothing more: exactly one header per
+   * declared group, at its current epoch. A tier whose readers are a rule (a
+   * thread key) must not carry one more reader, nor an old epoch of one.
+   */
+  async assertHeadersExactly(hubId: string, tier: SealedTierName, headers: SealedHeader[], groups: GroupRef[], db: Reader = this.db): Promise<void> {
+    checkHeadersExactly((await this.chainView(hubId, db)).groups, tier, headers, groups)
+  }
+
+  /** Store a document's headers, replacing any it had (a write is a fresh DEK, D5). */
+  async putHeaders(db: Writer, doc: DocRef, tiers: SealedTier[]): Promise<void> {
+    await db.delete(sealedDocumentHeaders).where(eq(sealedDocumentHeaders.docId, doc.doc))
+    const rows = tiers.flatMap(t => t.headers.map(h => ({
+      hubId: doc.hub,
+      docId: doc.doc,
+      typeRef: doc.typeRef,
+      schemaVersion: doc.schemaVersion,
+      tier: h.tier,
+      rk: h.rk,
+      rid: h.rid,
+      epoch: h.epoch,
+      headSeq: h.head.seq,
+      headHash: h.head.hash,
+      enc: h.enc,
+      ct: h.ct,
+    })))
+    if (rows.length > 0) await db.insert(sealedDocumentHeaders).values(rows)
+  }
+
+  /** A document's headers, by tier. */
+  async headersOf(docIds: readonly string[], db: Reader = this.db): Promise<Map<string, SealedHeader[]>> {
+    const out = new Map<string, SealedHeader[]>()
+    if (docIds.length === 0) return out
+    const rows = await db.select().from(sealedDocumentHeaders).where(inArray(sealedDocumentHeaders.docId, [...docIds]))
+    for (const r of rows) {
+      const list = out.get(r.docId) ?? []
+      list.push({ tier: r.tier, rk: r.rk, rid: r.rid, epoch: r.epoch, head: { seq: r.headSeq, hash: r.headHash }, enc: r.enc, ct: r.ct })
+      out.set(r.docId, list)
+    }
+    return out
+  }
+
+  /** Delete a document's headers with the document (no header outlives its document). */
+  async deleteHeaders(db: Writer, docIds: readonly string[]): Promise<void> {
+    if (docIds.length === 0) return
+    await db.delete(sealedDocumentHeaders).where(inArray(sealedDocumentHeaders.docId, [...docIds]))
+  }
+
+  /** Re-wrap: replace one header, compare-and-set on its old epoch (idempotent, resumable). */
+  async replaceHeader(hubId: string, docId: string, from: { tier: number; rk: number; rid: string; epoch: number }, to: SealedHeader): Promise<boolean> {
+    const rows = await this.db.transaction(async (tx) => {
+      const deleted = await tx
+        .delete(sealedDocumentHeaders)
+        .where(and(
+          eq(sealedDocumentHeaders.hubId, hubId),
+          eq(sealedDocumentHeaders.docId, docId),
+          eq(sealedDocumentHeaders.tier, from.tier),
+          eq(sealedDocumentHeaders.rk, from.rk),
+          eq(sealedDocumentHeaders.rid, from.rid),
+          eq(sealedDocumentHeaders.epoch, from.epoch),
+        ))
+        .returning({ typeRef: sealedDocumentHeaders.typeRef, schemaVersion: sealedDocumentHeaders.schemaVersion })
+      if (deleted.length === 0) return 0
+      await tx.insert(sealedDocumentHeaders).values({
+        hubId, docId, typeRef: deleted[0]!.typeRef, schemaVersion: deleted[0]!.schemaVersion,
+        tier: to.tier, rk: to.rk, rid: to.rid, epoch: to.epoch,
+        headSeq: to.head.seq, headHash: to.head.hash, enc: to.enc, ct: to.ct,
+      }).onConflictDoNothing()
+      return deleted.length
+    })
+    return rows > 0
+  }
+
+  /** Headers at an epoch older than their group's current one: the re-wrap job's queue, each with the document it seals. */
+  async staleHeaders(hubId: string, limit = 200): Promise<{ doc: DocRef; header: SealedHeader }[]> {
+    const { groups } = await this.currentEpochs(hubId)
+    const out: { doc: DocRef; header: SealedHeader }[] = []
+    for (const g of groups) {
+      const rows = await this.db
+        .select()
+        .from(sealedDocumentHeaders)
+        .where(and(eq(sealedDocumentHeaders.hubId, hubId), eq(sealedDocumentHeaders.rk, 1), eq(sealedDocumentHeaders.rid, g.group)))
+        .limit(limit)
+      for (const r of rows) {
+        if (r.epoch >= g.epoch) continue
+        out.push({ doc: { hub: r.hubId, typeRef: r.typeRef, doc: r.docId, schemaVersion: r.schemaVersion }, header: { tier: r.tier, rk: r.rk, rid: r.rid, epoch: r.epoch, head: { seq: r.headSeq, hash: r.headHash }, enc: r.enc, ct: r.ct } })
+      }
+    }
+    return out.slice(0, limit)
+  }
+
+  // --- Hub vocabulary (#2961 "The hub key today, and the move") ---
+
+  /**
+   * Store a hub-vocabulary value's headers — a tag, team or hub role, sealed
+   * by a member's device to `members` — after the write guard: its one tier is
+   * `hub`, and it carries a header for `members` at that group's current epoch
+   * per the chain. Run it in the transaction that writes the row's blob.
+   */
+  async putHubValue(tx: Tx, hubId: string, type: HubValueType, docId: string, sealed: HubTier): Promise<void> {
+    if (sealed.headers.some(h => h.tier !== SEALED_TIER_NUMBER.hub)) {
+      throw new V2RejectedError('tier_mismatch', 'Every header of a hub value is at the hub tier')
+    }
+    await this.assertHeadersCurrent(hubId, [{ tier: 'hub', headers: sealed.headers }], [{ tier: 'hub', groups: [MEMBERS_GROUP] }], tx)
+    await this.putHeaders(tx, { hub: hubId, typeRef: type, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION }, [sealed])
+  }
+
+  /** Each hub value's stored tier, by document id, as a read returns it. */
+  async hubValues(rows: readonly { id: string; sealedBlob: string }[], db: Reader = this.db): Promise<Map<string, StoredSealedTier>> {
+    const headers = await this.headersOf(rows.map(r => r.id), db)
+    return new Map(rows.map(r => [r.id, {
+      format: CRYPTO_FORMAT_V2,
+      tier: SEALED_TIER_NUMBER.hub,
+      blob: r.sealedBlob,
+      headers: (headers.get(r.id) ?? []).filter(h => h.tier === SEALED_TIER_NUMBER.hub),
+    }]))
+  }
+
+  // --- sealFor (§2.7 "Server-written headers") ---
+
+  /**
+   * Seal server-written content (inbound messages, voicemail, transcription)
+   * to the chain-signed current epochs of `groups` and/or the current
+   * generation of `threads`. The plaintext never leaves this call except
+   * sealed; the server holds no secret that opens the result.
+   */
+  async sealFor(hubId: string, doc: DocRef, tier: SealedTierName, plaintext: Uint8Array, readers: { groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }, db: Reader = this.db, view?: ChainView): Promise<SealedTier> {
+    const chain = view?.chain ?? await this.chainInput(db, hubId)
+    return crate(() => v2ServerCall('sealFor', {
+      chain,
+      doc,
+      tier,
+      plaintextHex: Buffer.from(plaintext).toString('hex'),
+      groups: readers.groups ?? [],
+      threads: readers.threads ?? [],
+    }))
+  }
+
+  // --- Thread keys (§2.7) ---
+
+  /** Every generation of `threadId`, in order. */
+  async generations(threadId: string, db: Reader = this.db): Promise<ThreadGeneration[]> {
+    const rows = await db.select().from(threadKeyGenerations).where(eq(threadKeyGenerations.threadId, threadId)).orderBy(asc(threadKeyGenerations.gen))
+    return rows.map(r => ({
+      record: { thread: r.threadId, gen: r.gen, format: r.cryptoFormat, pk: r.pk, signer: r.signer, signerUser: r.signerUser, sig: r.sig },
+      sealed: r.sealed as SealedTier,
+    }))
+  }
+
+  /** The current (latest) generation's record, or `null` for a thread with none. */
+  async currentGeneration(threadId: string, db: Reader = this.db): Promise<ThreadGenerationRecord | null> {
+    const [r] = await db.select().from(threadKeyGenerations).where(eq(threadKeyGenerations.threadId, threadId)).orderBy(desc(threadKeyGenerations.gen)).limit(1)
+    return r ? { thread: r.threadId, gen: r.gen, format: r.cryptoFormat, pk: r.pk, signer: r.signer, signerUser: r.signerUser, sig: r.sig } : null
+  }
+
+  /**
+   * Whether `threadId`'s current generation still serves its readers: its
+   * thread-key tier is sealed to exactly `readers`, each at its current epoch
+   * per the chain. A claim changes the readers, and a removal rotates a
+   * group; either leaves the generation stale until a client mints the next.
+   */
+  async currentGenerationIfFresh(view: ChainView, threadId: string, readers: GroupRef[], db: Reader = this.db): Promise<ThreadGenerationRecord | null> {
+    const [r] = await db.select().from(threadKeyGenerations).where(eq(threadKeyGenerations.threadId, threadId)).orderBy(desc(threadKeyGenerations.gen)).limit(1)
+    if (!r) return null
+    try {
+      checkHeadersExactly(view.groups, 'thread-key', (r.sealed as SealedTier).headers, readers)
+    } catch (err) {
+      if (err instanceof V2RejectedError) return null
+      throw err
+    }
+    return { thread: r.threadId, gen: r.gen, format: r.cryptoFormat, pk: r.pk, signer: r.signer, signerUser: r.signerUser, sig: r.sig }
+  }
+
+  /**
+   * Seal server-written content of a thread (an inbound message, the carrier
+   * copy of an outbound one): to the thread's current generation while it is
+   * fresh, and otherwise straight to `readers` at their current epochs. A
+   * stale generation is still held by whoever could read it before — a
+   * departed member whose group has since rotated, or the responders of a
+   * thread now claimed — so nothing new is sealed to it; the header names the
+   * groups instead until a client mints the next generation.
+   */
+  async sealToThread(hubId: string, threadId: string, doc: DocRef, plaintext: Uint8Array, readers: GroupRef[], db: Reader = this.db): Promise<SealedTier> {
+    const view = await this.chainView(hubId, db)
+    const fresh = await this.currentGenerationIfFresh(view, threadId, readers, db)
+    return this.sealFor(hubId, doc, 'message', plaintext, fresh ? { threads: [fresh] } : { groups: readers }, db, view)
+  }
+
+  /**
+   * Refuse a client-sealed `message` tier unless its one header is the
+   * thread's current generation and that generation is fresh: a client seals
+   * only to a generation it can verify (`thread_unsigned_seal` refuses
+   * generation 1 in the crate), and never to one its readers have outgrown.
+   */
+  async assertSealedToFreshThread(hubId: string, threadId: string, sealed: SealedTier, readers: GroupRef[], db: Reader = this.db): Promise<void> {
+    if (sealed.tier !== SEALED_TIER_NUMBER.message) throw new V2RejectedError('tier_mismatch', 'A message is the message tier')
+    const fresh = await this.currentGenerationIfFresh(await this.chainView(hubId, db), threadId, readers, db)
+    if (!fresh) throw new V2RejectedError('thread_stale', 'The thread has no fresh generation: mint the next one, then seal to it')
+    const { rid } = crate(() => v2ServerCall('threadRid', { hub: hubId, thread: threadId }))
+    const ok = sealed.headers.length === 1 && sealed.headers.every(h => h.rk === 2 && h.rid === rid && h.epoch === fresh.gen && h.tier === SEALED_TIER_NUMBER.message)
+    if (!ok) throw new V2RejectedError('thread_stale', `A message is sealed to the thread's current generation ${fresh.gen} and nothing else`)
+  }
+
+  /**
+   * Mint generation 1 for a new thread (rule 1): the crate mints, seals the
+   * secret to `readers` and wipes it in one call; only the public key, the
+   * record and the sealed tier come back.
+   */
+  async mintGeneration1(tx: Tx, hubId: string, threadId: string, readers: GroupRef[]): Promise<ThreadGenerationRecord> {
+    const chain = await this.chainInput(tx, hubId)
+    const minted: MintedGeneration1 = crate(() => v2ServerCall('mintThreadGen1', { chain, thread: threadId, readers }))
+    await tx.insert(threadKeyGenerations).values({
+      hubId,
+      threadId,
+      gen: 1,
+      cryptoFormat: minted.record.format,
+      pk: minted.record.pk,
+      signer: null,
+      signerUser: null,
+      sig: null,
+      sealed: minted.sealed,
+    })
+    return minted.record
+  }
+
+  /**
+   * Store a client-minted generation (rules 3, 4): its record verifies against
+   * the chain, it is the next generation, its signer is the caller, and its
+   * thread-key tier is sealed to exactly `readers` at their current epochs.
+   * A racing mint loses on `(thread_id, gen)` with a 409; the loser re-reads.
+   * Run it in the transaction that holds the thread's row, so the readers
+   * cannot change between the check and the write.
+   */
+  async putGeneration(tx: Tx, hubId: string, caller: string, threadId: string, generation: ThreadGeneration, readers: GroupRef[]): Promise<void> {
+    const { record } = generation
+    if (record.thread !== threadId) throw new V2RejectedError('thread_mismatch', 'The generation names another thread')
+    if (record.signerUser !== caller) throw new ServiceError(403, 'A generation is uploaded by its signer')
+    const view = await this.chainView(hubId, tx)
+    checkHeadersExactly(view.groups, 'thread-key', generation.sealed.headers, readers)
+    {
+      const { chain } = view
+      crate(() => v2ServerCall('verifyThreadRecord', { chain, record }))
+      const current = await this.currentGeneration(threadId, tx)
+      if (record.gen !== (current?.gen ?? 0) + 1) {
+        throw new ServiceError(409, `Generation ${record.gen} does not follow ${current?.gen ?? 0}`, 'thread_generation_conflict')
+      }
+      const inserted = await tx.insert(threadKeyGenerations).values({
+        hubId,
+        threadId,
+        gen: record.gen,
+        cryptoFormat: record.format,
+        pk: record.pk,
+        signer: record.signer,
+        signerUser: record.signerUser,
+        sig: record.sig,
+        sealed: generation.sealed,
+      }).onConflictDoNothing().returning({ g: threadKeyGenerations.gen })
+      if (inserted.length === 0) throw new ServiceError(409, `Generation ${record.gen} already exists`, 'thread_generation_conflict')
+    }
+  }
+}
+
+/** A hub's verified chain and its groups' current epochs, as one operation reads them. */
+export interface ChainView {
+  chain: HubChainInput
+  head: { seq: number; hash: string }
+  groups: CurrentEpochGroup[]
+}
+
+/** The write guard over a chain view: every declared group has a header at its current epoch. */
+function checkHeadersCurrent(groups: CurrentEpochGroup[], tiers: { tier: SealedTierName; headers: SealedHeader[] }[], declared: DeclaredReaders[]): void {
+  for (const d of declared) {
+    const t = tiers.find(x => x.tier === d.tier)
+    if (!t) throw new V2RejectedError('missing_tier', `The write carries no ${d.tier} tier`)
+    for (const ref of d.groups) {
+      const g = resolveGroup(groups, ref)
+      if (!g) throw new V2RejectedError('unknown_group', `The chain declares no group for ${JSON.stringify(ref)}`)
+      const ok = t.headers.some(h => h.rk === 1 && h.rid === g.group && h.epoch === g.epoch && h.tier === SEALED_TIER_NUMBER[d.tier])
+      if (!ok) {
+        throw new V2RejectedError('stale_epoch', `The ${d.tier} tier has no header for group ${g.group} at its current epoch ${g.epoch}`)
+      }
+    }
+  }
+}
+
+/** {@link checkHeadersCurrent}, and exactly one header per declared group at its current epoch. */
+function checkHeadersExactly(current: CurrentEpochGroup[], tier: SealedTierName, headers: SealedHeader[], groups: GroupRef[]): void {
+  // A reader outside the set is the graver fault, and named first: a stale
+  // epoch is a client one rotation behind; an extra reader is a wider audience.
+  const declared = new Map<string, number>()
+  for (const ref of groups) {
+    const g = resolveGroup(current, ref)
+    if (g) declared.set(g.group, g.epoch)
+  }
+  const extra = headers.find(h => h.rk !== 1 || !declared.has(h.rid) || h.tier !== SEALED_TIER_NUMBER[tier])
+  if (extra) throw new V2RejectedError('reader_not_declared', `The ${tier} tier has a header for a reader outside its declared set (rk ${extra.rk}, ${extra.rid})`)
+  checkHeadersCurrent(current, [{ tier, headers }], [{ tier, groups }])
+  // Exactly one header per declared group, at its current epoch: a second
+  // header for the same group at an OLD epoch would open the tier to every
+  // member that epoch had — a member since removed among them.
+  const stale = headers.find(h => h.epoch !== declared.get(h.rid))
+  if (stale) throw new V2RejectedError('stale_epoch', `The ${tier} tier has a header for group ${stale.rid} at epoch ${stale.epoch}, not its current epoch ${declared.get(stale.rid)}`)
+  if (new Set(headers.map(h => h.rid)).size !== headers.length) {
+    throw new V2RejectedError('reader_not_declared', `The ${tier} tier has more than one header for a group`)
+  }
+}
+
+function resolveGroup(groups: CurrentEpochGroup[], ref: GroupRef): CurrentEpochGroup | undefined {
+  if ('group' in ref) return groups.find(g => g.group === ref.group)
+  return groups.find(g => g.kind === ref.kind && g.subject === ref.subject)
+}
+
+function rowToGrant(r: typeof groupGrants.$inferSelect): GroupGrant {
+  return {
+    hub: r.hubId,
+    group: r.groupId,
+    epoch: r.epoch,
+    format: r.cryptoFormat,
+    rkind: r.rkind,
+    rkeyId: r.rkeyId,
+    ownerUser: r.ownerUser,
+    pukGeneration: r.pukGeneration,
+    enc: r.enc,
+    ct: r.ct,
+    granterUser: r.granterUser,
+    granterDevice: r.granterDevice,
+    granterHead: { seq: r.granterHeadSeq, hash: r.granterHeadHash },
+    sig: r.sig,
+  }
+}

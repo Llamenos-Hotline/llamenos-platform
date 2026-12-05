@@ -65,56 +65,83 @@ final class TagsUITests: BaseUITest {
         tapWhenSettled(app.buttons["tag-create-save"])
     }
 
+    /// The `members` group of this class's hub, as the chain names it: `(group id, current epoch)`.
+    private func membersGroup() -> (group: String, epoch: Int)? {
+        guard let data = TestAdminAPI.send("GET", "/api/hubs/\(testHubId)/keys/epochs", baseURL: testHubURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let groups = json["groups"] as? [[String: Any]],
+              let members = groups.first(where: { $0["kind"] as? String == "purpose" && $0["subject"] as? String == "members" }),
+              let group = members["group"] as? String, let epoch = members["epoch"] as? Int else {
+            XCTFail("GET /api/hubs/\(testHubId)/keys/epochs names no `members` group")
+            return nil
+        }
+        return (group, epoch)
+    }
+
     /// The scenario #2792 is about: submit the form, then look at what the SERVER kept. The
     /// old version stopped at "the form opens" and passed while every save was refused.
+    ///
+    /// The label is mixed-case so it differs from its slug: a row that shows the label shows a
+    /// value this device opened, not the server-visible slug a value it cannot open falls back to.
     func testAdminCreatesATagWithLabelAndColor() {
-        let hubKey = TestAdminAPI.randomHubKeyHex()
-        let label = "urgent\(Int(Date().timeIntervalSince1970))"
-        let slug = label
-        given("I am authenticated as admin on a device that holds the hub's key") {
-            launchAsAdminWithAPI(hubKeyHex: hubKey)
+        let label = "Urgent\(Int(Date().timeIntervalSince1970))"
+        let slug = label.lowercased()
+        given("I am authenticated as admin on a device the hub admin has granted the hub's members group") {
+            launchAsAdminWithAPI()
+            grantMembersGroup()
         }
         when("I create a tag with a label and a color") {
             navigateToTagsAdmin()
             fillAndSaveTheCreateForm(label: label)
         }
-        then("the tag is listed") {
+        then("the tag is listed under the label this device sealed") {
             XCTAssertTrue(
                 find("tag-row-\(slug)").waitForExistence(timeout: BaseUITest.eventBackstop),
                 "The saved tag should be listed — a refused save leaves the sheet open instead"
             )
+            XCTAssertTrue(
+                app.staticTexts.matching(NSPredicate(format: "label == %@", label)).firstMatch.exists,
+                "The listed tag should show its opened label, not its slug"
+            )
         }
-        and("the server holds its color and a label only the hub's key opens, which another member can open") {
-            guard let row = persistedTag(slug: slug) else {
+        and("the server holds its color and a value sealed to the members group only, which another member opens") {
+            guard let row = persistedTag(slug: slug), let id = row["id"] as? String else {
                 XCTFail("The server has no tag named \(slug)")
                 return
             }
             XCTAssertEqual(row["color"] as? String, "#ef4444")
-            let stored = row["encryptedLabel"] as? String ?? ""
-            XCTAssertNotEqual(stored, label, "The label was stored in the clear")
-            XCTAssertEqual(
-                TestAdminAPI.openHubField(
-                    packedHex: stored, hubKeyHex: hubKey, label: CryptoLabels.LABEL_TAG_ENCRYPT
-                ),
-                label,
-                "A member holding the hub key could not open the stored label"
-            )
-            XCTAssertNil(
-                TestAdminAPI.openHubField(
-                    packedHex: stored, hubKeyHex: TestAdminAPI.randomHubKeyHex(), label: CryptoLabels.LABEL_TAG_ENCRYPT
-                ),
-                "A key that is not the hub's opened the stored label"
-            )
+            guard let sealed = row["sealed"] as? [String: Any],
+                  let blob = sealed["blob"] as? String,
+                  let headers = sealed["headers"] as? [[String: Any]] else {
+                XCTFail("The stored tag carries no sealed value: \(row)")
+                return
+            }
+            XCTAssertEqual(sealed["format"] as? Int, 2, "A tag is a format-2 sealed document")
+            XCTAssertEqual(sealed["tier"] as? Int, 4, "A tag is sealed as the hub tier")
+            let labelHex = Data(label.utf8).map { String(format: "%02x", $0) }.joined()
+            XCTAssertFalse(blob.lowercased().contains(labelHex), "The label was stored in the clear")
+            // One reader: the members group at its current epoch — no other group, no device.
+            if let members = membersGroup() {
+                XCTAssertEqual(headers.count, 1, "The value should be sealed to exactly one reader")
+                XCTAssertEqual(headers.first?["rk"] as? Int, 1, "The reader should be a group")
+                XCTAssertEqual(headers.first?["rid"] as? String, members.group, "The reader should be the members group")
+                XCTAssertEqual(headers.first?["epoch"] as? Int, members.epoch, "Sealed to a members epoch that is not current")
+            }
+            let opened = openHubValue(typeRef: "tag", docId: id, sealed: sealed)
+            XCTAssertEqual(opened?["label"] as? String, label, "Another member could not open the stored label")
+            XCTAssertNil(opened?["category"] as? String, "A tag created with no category was stored with one")
         }
     }
 
-    // MARK: - Scenario: A device without the hub key refuses the save
+    // MARK: - Scenario: A device without a members epoch refuses the save
 
-    /// The other half of the same instrument: with no key the save must say so and store
-    /// nothing, rather than succeed or fall silent.
+    /// The other half of the same instrument: a device no admin has granted the hub's
+    /// `members` group must say so and store nothing, rather than succeed or fall silent.
+    /// This launch's device is new, so no grant reaches it (grants go to the member devices
+    /// a hub admin's app sees when it runs; `grantMembersGroup` is not called here).
     func testCreatingATagWithoutTheHubKeyIsRefusedAndStoresNothing() {
         let label = "nokey\(Int(Date().timeIntervalSince1970))"
-        given("I am authenticated as admin on a device that holds no hub key") {
+        given("I am authenticated as admin on a device that holds no members epoch") {
             launchAsAdminWithAPI()
         }
         when("I try to create a tag") {
@@ -154,16 +181,21 @@ final class TagsUITests: BaseUITest {
 
     // MARK: - Helper: Contact form + tag picker
 
-    /// Seed a hub tag through the real API, as the test admin ("Given a tag
-    /// exists in the hub"). The label is stored as given: the test hub has no
-    /// hub key (#1042), so the app shows the stored value, exactly as it does
-    /// for any tag whose ciphertext it cannot open. Returns the tag's slug.
+    /// Seed a hub tag as another admin's app creates one ("Given a tag exists in the hub"): its
+    /// `{ label, category }` sealed to the hub's `members` group by the hub admin's app —
+    /// which also grants that group to every member device, this launch's included — then
+    /// stored through the real route. Returns the tag's slug.
     @discardableResult
     private func seedTag(label: String) -> String {
         let slug = label.lowercased()
+        let id = UUID().uuidString.lowercased()
+        guard let sealed = sealHubValue(typeRef: "tag", docId: id, value: ["label": label, "category": NSNull()]) else {
+            XCTFail("The hub admin's app could not seal the tag \(label)")
+            return slug
+        }
         TestAdminAPI.send(
             "POST", "/api/hubs/\(testHubId)/tags",
-            ["id": UUID().uuidString, "name": slug, "encryptedLabel": label, "color": "#6b7280"],
+            ["id": id, "name": slug, "color": "#6b7280", "sealed": sealed],
             baseURL: testHubURL
         )
         return slug
@@ -171,12 +203,16 @@ final class TagsUITests: BaseUITest {
 
     // MARK: - Scenario: Tag picker in contact form shows selected tags as badges
 
+    /// The label is mixed-case so its badge (`tag-badge-<label>`) differs from the slug a
+    /// value this device cannot open falls back to: the badge proves the picker opened it.
     func testTagPickerInContactFormShowsSelectedTagsAsBadges() {
-        let label = "urgent\(Int(Date().timeIntervalSince1970))"
+        let label = "Urgent\(Int(Date().timeIntervalSince1970))"
         var slug = ""
-        given("I am authenticated as admin and a tag exists in the hub") {
-            slug = seedTag(label: label)
+        given("I am authenticated as admin and a tag another admin sealed to the hub's members exists") {
+            // Launch first: the seal grants the members group to the hub's member devices,
+            // and this launch's device becomes one only when it registers.
             launchAsAdminWithAPI()
+            slug = seedTag(label: label)
         }
         when("I open the new contact form and select the tag in the picker") {
             openNewContactForm()
@@ -206,10 +242,10 @@ final class TagsUITests: BaseUITest {
             }
             done.tap()
         }
-        then("the selected tag should appear as a badge in the form") {
+        then("the selected tag should appear as a badge in the form, under its opened label") {
             XCTAssertTrue(
                 find("tag-badge-\(label)").waitForExistence(timeout: 5),
-                "The selected tag should render as a badge in the contact form"
+                "The selected tag should render as a badge with the label this device opened"
             )
         }
     }

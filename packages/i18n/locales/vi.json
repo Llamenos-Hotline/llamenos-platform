@@ -2893,6 +2893,7 @@
       "messaging": "Messaging",
       "metrics": "Metrics",
       "notes": "Notes",
+      "recovery": "Khôi phục",
       "reports": "Reports",
       "settings": "Settings",
       "shifts": "Shifts",
@@ -4931,6 +4932,21 @@
       "call-not-found": "Cuộc gọi đó không còn hoạt động.",
       "not-a-simulated-call": "Đó không phải là cuộc gọi mô phỏng.",
       "unknown-hub": "Trung tâm này không tồn tại."
+    }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Một khóa của trung tâm này đã bị từ chối ({{count}})",
+      "grantRefusedBody": "Thiết bị này đã không chấp nhận một khóa được trao cho nó vì khóa đó không vượt qua một bước kiểm tra ({{codes}}). Quản trị viên nên xem xét: máy chủ có thể đã đưa ra một khóa mà hồ sơ của trung tâm không ký."
+    },
+    "waiting": {
+      "title": "Đang chờ quản trị viên hoàn tất thiết lập",
+      "body": "Thiết bị của quản trị viên chưa trao cho thiết bị này các khóa của trung tâm này. Cho đến khi đó, bạn không thể đọc những gì được mã hóa ở đây."
+    },
+    "admin": {
+      "unreachable": "Thành viên đang chờ quản trị viên hoàn tất thiết lập: {{count}}. Họ cần đăng nhập trên thiết bị hỗ trợ mã hóa hiện tại.",
+      "rotationPending": "Đang chờ xoay vòng khóa cho {{count}} nhóm: người đã rời đi vẫn có thể đọc chúng cho đến khi thiết bị của quản trị viên xoay vòng khóa.",
+      "rewrapPending": "Đang chờ bọc lại cho {{count}} mục: chúng sẽ chuyển sang các khóa hiện tại vào lần tới thiết bị của quản trị viên chạy."
     }
   }
 }

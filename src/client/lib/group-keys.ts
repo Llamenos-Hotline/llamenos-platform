@@ -1,0 +1,366 @@
+/**
+ * Format-2 group keys on desktop (#2961; wire spec §2.7–§2.9).
+ *
+ * The keyring lives in Rust (`v2_call`): epoch and thread-key secrets never
+ * enter the webview. This module keeps it in step with the hub chain:
+ *
+ * - every verification of a hub's chain (`loadHubChain`, the one entry point)
+ *   loads that chain into the keyring and adopts the grants addressed to this
+ *   device — in EVERY member hub, not only the one on screen (multi-hub axiom);
+ *   a new epoch is adopted on the chain event, never at the next unlock (#2831);
+ * - each grant passes all four checks in the crate; a refused one is a
+ *   visible alert, never a silent skip (#2961 A2);
+ * - sealing goes to the declared groups' CURRENT epochs per the chain, and a
+ *   forked hub refuses (the crate's `chain_fork`).
+ */
+import type { ChainHead, HubChainInput, HubChainLink, HubChainState } from '@protocol/schemas/hub-chain'
+import {
+  ADMINS_GROUP,
+  HUB_VALUE_SCHEMA_VERSION,
+  MEMBERS_GROUP,
+  NOTES_EXPORT_TYPE,
+  RESPONDER_GROUPS,
+  SEALED_TIER_NUMBER,
+  type NotesExportFile,
+  type DocRef,
+  type SealedHeader,
+  type SealedTier,
+  type SealedTierName,
+  type V2KeyAlert,
+  type V2RotationPending,
+  type V2Unreachable,
+} from '@protocol/schemas/sealed'
+import { getGrantIndex, getMyGrants, getStaleHeaders, postGrants, postRewrap } from './api'
+import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
+import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
+import { v2Call } from './platform'
+import { KeyLockedError, getPublicKeyHex, isUnlocked, onLock } from './key-manager'
+import { bytesToHex, hexToBytes, utf8ToBytes, bytesToUtf8 } from '@shared/encoding'
+
+/**
+ * The unlocked user, whose devices' grants the keyring adopts — the key
+ * manager's state, never a second copy of it. `null` while locked.
+ */
+function keyringUser(): string | null {
+  return isUnlocked() ? getPublicKeyHex() : null
+}
+
+function user(): string {
+  const pubkey = keyringUser()
+  if (!pubkey) throw new KeyLockedError()
+  return pubkey
+}
+
+/** Per hub, the grant alerts of the last adoption (the alert banner's source). */
+const alerts = new Map<string, V2KeyAlert[]>()
+/** Per hub, the `(group, epoch)` pairs this device holds. */
+const held = new Map<string, { group: string; epoch: number }[]>()
+/** Per hub, the admin jobs' outstanding work, as the last run left it (admin view). */
+const pendingWork = new Map<string, GroupKeysPendingWork>()
+
+/** What the admin-client jobs could not finish in a hub. */
+export interface GroupKeysPendingWork {
+  /** Members the pending-grant job could not reach: "waiting for an admin to finish setup" (#1105). */
+  unreachable: V2Unreachable[]
+  /** Groups whose current epoch a departed member still holds: "rotation pending". */
+  rotationPending: V2RotationPending[]
+  /** Headers still below their group's current epoch: "re-wrap pending". */
+  rewrapPending: number
+}
+const listeners = new Set<(hubId: string) => void>()
+
+// Locking drops what this module remembers about the keyring; Rust zeroes the
+// secrets themselves (`lockCrypto`).
+onLock(() => {
+  const hubs = [...held.keys(), ...alerts.keys(), ...pendingWork.keys()]
+  alerts.clear()
+  held.clear()
+  pendingWork.clear()
+  for (const hubId of new Set(hubs)) changed(hubId)
+})
+
+export function onGroupKeysChange(listener: (hubId: string) => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+function changed(hubId: string): void {
+  for (const l of listeners) l(hubId)
+}
+
+/** The grant alerts for `hubId`: each a refused grant, by the crate's closed code. */
+export function groupKeyAlerts(hubId: string): readonly V2KeyAlert[] {
+  return alerts.get(hubId) ?? []
+}
+
+/** Whether the keyring has loaded `hubId` since unlock — before that, holding nothing says nothing. */
+export function keyringLoaded(hubId: string): boolean {
+  return held.has(hubId)
+}
+
+/** The epochs this device holds in `hubId`. Empty = "waiting for an admin to finish setup". */
+export function heldEpochs(hubId: string): readonly { group: string; epoch: number }[] {
+  return held.get(hubId) ?? []
+}
+
+/** The admin jobs' outstanding work in `hubId`, or `undefined` before their first run. */
+export function groupKeysPendingWork(hubId: string): GroupKeysPendingWork | undefined {
+  return pendingWork.get(hubId)
+}
+
+function notePending(hubId: string, patch: Partial<GroupKeysPendingWork>): void {
+  const prev = pendingWork.get(hubId) ?? { unreachable: [], rotationPending: [], rewrapPending: 0 }
+  pendingWork.set(hubId, { ...prev, ...patch })
+  changed(hubId)
+}
+
+/**
+ * Load a just-verified chain into the keyring and adopt this device's grants.
+ * Called by `loadHubChain` inside the hub's serialised section, with exactly
+ * the input the crate verified. Does nothing while locked.
+ */
+export async function syncKeyring(hubId: string, input: HubChainInput): Promise<void> {
+  const pubkey = keyringUser()
+  if (!pubkey) return
+  await v2Call(pubkey, 'loadHub', { chain: input })
+  const { grants } = await getMyGrants(hubId)
+  const adopted = await v2Call(pubkey, 'adoptGrants', { hub: hubId, grants })
+  if (adopted.alerts.length > 0) {
+    console.error(`[group-keys] hub ${hubId}: ${adopted.alerts.length} grant(s) refused`, adopted.alerts.map(a => a.code))
+  }
+  alerts.set(hubId, adopted.alerts)
+  held.set(hubId, (await v2Call(pubkey, 'heldEpochs', { hub: hubId })).held)
+  changed(hubId)
+}
+
+/** The members group: every user holding a role grant in the hub (#2961 decision 1). */
+export const MEMBERS = MEMBERS_GROUP
+/** The admins group. */
+export const ADMINS = ADMINS_GROUP
+
+/**
+ * Seal a hub-vocabulary value (a tag, team, role bundle or shift name) as the
+ * `hub` tier of `(hub, typeRef, docId)`, to the `members` group's current
+ * epoch. A fresh DEK every write (D5); the head is the one this device verified.
+ */
+export async function sealHubValue(hubId: string, typeRef: string, docId: string, value: unknown): Promise<SealedTier> {
+  return v2Call(user(), 'sealTier', {
+    doc: hubDoc(hubId, typeRef, docId),
+    tier: 'hub',
+    plaintextHex: bytesToHex(utf8ToBytes(JSON.stringify(value))),
+    groups: [MEMBERS],
+  })
+}
+
+/** Open a hub-vocabulary value sealed by {@link sealHubValue}. */
+export async function openHubValue<T>(hubId: string, typeRef: string, docId: string, sealed: { format: number; blob: string; headers: SealedHeader[] }): Promise<T> {
+  const { plaintextHex } = await v2Call(user(), 'openTier', {
+    format: sealed.format,
+    doc: hubDoc(hubId, typeRef, docId),
+    tier: 'hub',
+    blob: sealed.blob,
+    headers: sealed.headers,
+  })
+  return JSON.parse(bytesToUtf8(hexToBytes(plaintextHex))) as T
+}
+
+/**
+ * Open a hub-vocabulary value, or `null` when this device holds no epoch that
+ * opens it yet — a member whose grant an admin's device has not made
+ * ("waiting for an admin to finish setup"). The failure is logged with the
+ * crate's code; any other failure is a real fault and still reported.
+ */
+export async function openHubValueOrNull<T>(hubId: string, typeRef: string, docId: string, sealed: { format: number; blob: string; headers: SealedHeader[] }): Promise<T | null> {
+  try {
+    return await openHubValue<T>(hubId, typeRef, docId, sealed)
+  } catch (err) {
+    console.warn(`[group-keys] hub ${hubId}: ${typeRef} ${docId} is not readable on this device`, err)
+    return null
+  }
+}
+
+/** Seal any tier to the given groups' current epochs. */
+export async function sealTier(doc: DocRef, tier: SealedTierName, plaintext: Uint8Array, groups: { kind: string; subject: string }[], sensitive = false): Promise<SealedTier> {
+  return v2Call(user(), 'sealTier', {
+    doc,
+    tier,
+    plaintextHex: bytesToHex(plaintext),
+    groups: groups.map(g => ({ kind: g.kind as 'purpose' | 'user', subject: g.subject })),
+    sensitive,
+  })
+}
+
+/**
+ * Seal a notes export (#2961 decision 2): the `export` tier, at format 2, to
+ * the exporting user's own user group in `hubId` — a personal artifact only
+ * that user's devices open. Throws when the user group has no epoch yet.
+ */
+export async function sealNotesExport(hubId: string, plaintext: Uint8Array): Promise<NotesExportFile> {
+  const me = user()
+  const doc: DocRef = { hub: hubId, typeRef: NOTES_EXPORT_TYPE, doc: crypto.randomUUID(), schemaVersion: HUB_VALUE_SCHEMA_VERSION }
+  const tier = await sealTier(doc, 'export', plaintext, [{ kind: 'user', subject: me }])
+  return { doc, sealed: { ...tier, format: CRYPTO_FORMAT_V2 } }
+}
+
+/** Open a notes export sealed by {@link sealNotesExport} on one of its user's devices. */
+export async function openNotesExport(file: NotesExportFile): Promise<Uint8Array> {
+  return openTier(file.doc, 'export', file.sealed)
+}
+
+/** Open any tier with whichever epoch or thread secret this device holds. */
+export async function openTier(doc: DocRef, tier: SealedTierName, sealed: { format: number; blob: string; headers: SealedHeader[] }): Promise<Uint8Array> {
+  const { plaintextHex } = await v2Call(user(), 'openTier', { format: sealed.format, doc, tier, blob: sealed.blob, headers: sealed.headers })
+  return hexToBytes(plaintextHex)
+}
+
+function hubDoc(hubId: string, typeRef: string, docId: string): DocRef {
+  return { hub: hubId, typeRef, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION }
+}
+
+// --- The admin-client jobs' steps (#2961 Models 3 and 5, A3, A4; run by lib/admin-jobs.ts) ---
+
+/** Every reader purpose the hub keeps a group for (`hub-chain-permissions.json` `readerPurposes`). */
+export const READER_PURPOSES: readonly string[] = Object.keys(vocabulary.readerPurposes).sort()
+
+/**
+ * Every purpose group an admin's app keeps in a hub: the reader purposes, then
+ * each channel's responders (`perm:conversations:claim-<channel>`), which a
+ * waiting conversation's thread key is sealed to (#2961 decision 1, §2.7).
+ */
+export const HUB_PURPOSE_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: string }> = [
+  ...READER_PURPOSES.map(subject => ({ kind: 'purpose' as const, subject })),
+  ...RESPONDER_GROUPS,
+]
+
+/** The groups a scheduled rotation is declared for at creation, and its period (#2961 decision 4). */
+export const SCHEDULED_ROTATION = { subjects: ['admin', 'members'], periodDays: 7 } as const
+
+/**
+ * The next `group_epoch` link this device should sign in a hub whose chain it
+ * has just verified, or `null`: first a missing purpose group — a reader
+ * purpose or a channel's responders (reason `create`), then a group a departed member can still read (reason
+ * `removal`, #2961 Model 3), then a group whose declared rotation period has
+ * passed (reason `schedule`, decision 4). The crate's keyring builds and signs the link and
+ * keeps the fresh secret; the caller appends it ({@link appendKeyringLinks}).
+ */
+export async function nextGroupEpochLink(hubId: string, state: HubChainState, signerUserHead: ChainHead): Promise<HubChainLink | null> {
+  const signer = user()
+  const missing = HUB_PURPOSE_GROUPS.find(target => !state.groups.some(g => g.kind === target.kind && g.subject === target.subject))
+  if (missing !== undefined) {
+    return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: missing, reason: 'create' })
+  }
+  const { pending } = await v2Call(signer, 'rotationPending', { hub: hubId })
+  notePending(hubId, { rotationPending: pending })
+  const first = pending[0]
+  if (first) {
+    return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: first.group }, reason: 'removal' })
+  }
+  const scheduled = scheduledRotationDue(hubId, state, Date.now())
+  if (scheduled === null) return null
+  return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: scheduled }, reason: 'schedule' })
+}
+
+/** Where a device records when it first saw a group epoch: what the schedule is measured from. */
+export interface EpochClock {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * The first purpose group whose declared rotation period (a `policy {kind:
+ * rotation}` link, #2961 decision 4) has passed since THIS device first saw
+ * its current epoch, or `null`. Chain links carry no signed time, so the
+ * schedule is measured on the device's own clock rather than on a time the
+ * server serves: a server can delay no rotation by more than one period after
+ * an admin device first sees the epoch. Several admin devices may all find it
+ * due; the first append wins and the rest re-decide against the new epoch.
+ */
+export function scheduledRotationDue(hubId: string, state: HubChainState, now: number, clock: EpochClock = localStorage): string | null {
+  for (const policy of state.rotations) {
+    const group = state.groups.find(g => g.group === policy.group && g.kind === 'purpose')
+    if (!group || policy.periodDays <= 0) continue
+    const key = `llamenos:epoch-first-seen:${hubId}:${group.group}:${group.epoch}`
+    const seen = Number(clock.getItem(key))
+    if (!Number.isFinite(seen) || seen <= 0) {
+      clock.setItem(key, String(now))
+      continue
+    }
+    if (now - seen >= policy.periodDays * DAY_MS) return group.group
+  }
+  return null
+}
+
+/**
+ * The next `group_epoch` link that creates THIS user's own user group, or
+ * `null` once it exists. A user group's epochs are signed by its subject's own
+ * device (§5.6), so every member's client runs this, not an admin's.
+ */
+export async function nextOwnUserGroupLink(hubId: string, state: HubChainState, signerUserHead: ChainHead): Promise<HubChainLink | null> {
+  const signer = user()
+  if (state.groups.some(g => g.kind === 'user' && g.subject === signer)) return null
+  return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { kind: 'user', subject: signer }, reason: 'create' })
+}
+
+/** The rotation policies decision 4 declares, for the scheduled groups that have none yet. */
+export function missingRotationPolicies(state: HubChainState): { type: 'rotationPolicy'; group: string; periodDays: number }[] {
+  return state.groups
+    .filter(g => g.kind === 'purpose' && (SCHEDULED_ROTATION.subjects as readonly string[]).includes(g.subject))
+    .filter(g => !state.rotations.some(r => r.group === g.group))
+    .map(g => ({ type: 'rotationPolicy' as const, group: g.group, periodDays: SCHEDULED_ROTATION.periodDays }))
+}
+
+/**
+ * The pending-grant job (#2961 Model 5): grant every epoch this device holds
+ * to every member device and the escrow key that has none. Members the crate
+ * could not reach (no format-2 device key) are kept for the admin view —
+ * reported, never skipped silently (#1105).
+ */
+export async function grantPendingEpochs(hubId: string): Promise<number> {
+  const signer = user()
+  const { existing } = await getGrantIndex(hubId)
+  const { grants, unreachable } = await v2Call(signer, 'pendingGrants', { hub: hubId, existing })
+  notePending(hubId, { unreachable })
+  let stored = 0
+  // The route takes at most 500 grants a request.
+  for (let i = 0; i < grants.length; i += GRANT_BATCH) {
+    stored += (await postGrants(hubId, { grants: grants.slice(i, i + GRANT_BATCH) })).stored
+  }
+  return stored
+}
+
+const GRANT_BATCH = 500
+
+const TIER_NAME = Object.fromEntries(
+  Object.entries(SEALED_TIER_NUMBER).map(([name, n]) => [n, name as SealedTierName]),
+) as Record<number, SealedTierName>
+
+/**
+ * The A4 header re-wrap (#2961): move each header below its group's current
+ * epoch to that epoch, keeping the DEK and the blob. Each replacement is a
+ * compare-and-set on the old epoch, so a lost race is skipped and the next run
+ * picks up whatever is still stale. A header this device holds no secret for
+ * stays pending for a device that does.
+ */
+export async function rewrapStaleHeaders(hubId: string): Promise<{ replaced: number; pending: number }> {
+  const signer = user()
+  const { stale } = await getStaleHeaders(hubId)
+  let replaced = 0
+  for (const { doc, header } of stale) {
+    const tier = TIER_NAME[header.tier]
+    if (!tier || header.rk !== 1) continue
+    let to: SealedHeader
+    try {
+      to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, to: { group: header.rid } })
+    } catch (err) {
+      console.warn(`[group-keys] hub ${hubId}: header ${doc.doc}/${tier} was not re-wrapped`, err)
+      continue
+    }
+    const from = { tier: header.tier, rk: header.rk, rid: header.rid, epoch: header.epoch }
+    if ((await postRewrap(hubId, { docId: doc.doc, from, to })).replaced) replaced++
+  }
+  const pending = stale.length - replaced
+  notePending(hubId, { rewrapPending: pending })
+  return { replaced, pending }
+}

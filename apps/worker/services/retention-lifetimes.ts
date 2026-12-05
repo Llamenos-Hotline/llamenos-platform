@@ -52,6 +52,8 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   conversations: category('messages'),
   messages: child('conversations'),
   contact_identifiers: child('conversations'),
+  // A conversation's thread-key generations (#2961): no key outlives its thread.
+  thread_key_generations: child('conversations'),
   files: child('conversations', 'case_records'),
   signal_message_queue: ttl('signal queue drain: expires undelivered messages (#1845)'),
 
@@ -130,7 +132,11 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   // --- owned: configuration and key material --------------------------------
   hubs: owned('hub'),
   hub_settings: owned('hub'),
-  hub_keys: owned('hub'),
+  // Format-2 key material (#2961): epoch grants and index-key wraps live as
+  // long as the hub (FK-cascaded on its purge); an erased user's grants go in
+  // the erasure cascade.
+  group_grants: owned('hub'),
+  index_key_wraps: owned('hub'),
   hub_chain_links: owned('hub'),
   hub_incidents: owned('hub'),
   hub_numbers: owned('hub'),
@@ -151,6 +157,9 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   tags: owned('hub'),
   teams: owned('hub'),
   team_members: child('teams'),
+  // One header per (document, tier, recipient) of a hub value: removed with the
+  // tag, team or role it seals (GroupKeysService.deleteHeaders), and with the hub.
+  sealed_document_headers: child('tags', 'teams', 'roles'),
   a2p_registrations: owned('hub'),
   provider_configs: owned('hub'),
   signal_registrations: owned('hub'),
@@ -175,7 +184,6 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   sigchain_links: owned('user'),
   user_security_prefs: owned('user'),
   user_role_envelopes: owned('user'),
-  platform_role_envelopes: owned('platform'),
   system_settings: owned('platform'),
   retention_platform_floors: owned('platform'),
   provider_templates: owned('platform'),

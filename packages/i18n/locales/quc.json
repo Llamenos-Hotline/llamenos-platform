@@ -3345,6 +3345,7 @@
       "system": "Rech K'uxlab'al",
       "firehose": "Firehose",
       "notes": "Taq Tz'ib'atajem",
+      "recovery": "Koltajem",
       "users": "Aj samajela'",
       "bans": "Bans",
       "hubs": "Taq Hub",
@@ -4935,6 +4936,21 @@
       "call-not-found": "We oyonik ri' man k'o ta chi.",
       "not-a-simulated-call": "We ri' man are ta jun oyonik ri xb'an.",
       "unknown-hub": "We hub ri' maj."
+    }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Xtzolq'ij jun lawe re we jun k'olib'al ({{count}})",
+      "grantRefusedBody": "We ch'akb'al ri' man xuk'am ta jun lawe ri xya chire, rumal chi man xik' ta pa jun nik'oxik ({{codes}}). Jun ajchak'ib' rajawaxik kunik'oj: rik'in jub'iq' ri server xuya jun lawe ri man ujikib'am ta ri utz'ib'axik ri k'olib'al."
+    },
+    "waiting": {
+      "title": "Tajin kak'iy chi jun b'anel kutz'aqatisaj ri nuk'b'al",
+      "body": "Ri uch'akb'al jun b'anel k'a man uya'om ta ri ulawe we jun k'olib'al chire we ch'akb'al ri'. K'a te' chi', man kakwin ta kasik'ij ri ewam waral."
+    },
+    "admin": {
+      "unreachable": "Ri e k'o pa ri k'olib'al ri tajin kek'iy chi jun b'anel kutz'aqatisaj ri nuk'b'al: {{count}}. Rajawaxik keok pa jun ch'akb'al ri kuto' ri ewab'al re kamik.",
+      "rotationPending": "Ri ujalik ri lawe re {{count}} molaj k'a tajin kak'iy: jun ri xel b'i kakwin na kusik'ij k'a xtujal na ri uch'akb'al jun b'anel ri lawe.",
+      "rewrapPending": "Ri jun mul chik b'otik re {{count}} jastaq k'a tajin kak'iy: xkeq'ax pa ri lawe re kamik ri jun mul chik kachakun ri uch'akb'al jun b'anel."
     }
   }
 }

@@ -29,6 +29,9 @@ import {
 import { simulateCallForNote, simulateIncomingMessage } from '../../simulation-helpers'
 import { TestDB } from '../../db-helpers'
 import { LABEL_NOTE_KEY } from '@shared/crypto-labels'
+import { loadHubKeyringViaApi, sealThreadMessageViaApi, v2CallViaApi } from '../../v2-keyring-helpers'
+import { ADMINS_GROUP, messageDocRef } from '@protocol/schemas/sealed'
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 
 interface Volunteer {
   seedHex: string
@@ -216,39 +219,43 @@ When('{string} edits that note with new content and no admin envelopes', async (
   s(world).lastStatus = res.status
 })
 
-async function sendMessage(
+/**
+ * Send a client-sealed message into the scenario's SMS conversation. A
+ * conversation message is the `message` tier sealed to its thread's readers
+ * (#2961 §2.7); the conversation is on an external channel, so the carrier's
+ * plaintext rides beside it (#2500) and the reader rule is what decides.
+ */
+async function sendSealed(
   request: import('@playwright/test').APIRequestContext,
   world: Record<string, unknown>,
-  recipient: { pubkeyHex: string; skHex: string },
+  body: { id: string; sealed: unknown },
 ) {
-  const contentKey = generateContentKey()
-  const encryptedContent = encryptContent('a client-sealed reply', contentKey, LABEL_NOTE_KEY)
-  const envelope = await wrapKeyForRecipient(contentKey, recipient.pubkeyHex, recipient.skHex, LABEL_NOTE_KEY)
   const hub = hubId(world, 'Alpha')
   const res = await apiPost(
     request,
     `/hubs/${hub}/conversations/${s(world).conversationId}/messages`,
-    {
-      encryptedContent,
-      readerEnvelopes: [{ pubkey: recipient.pubkeyHex, ...envelope }],
-      // The conversation is on an external channel: the carrier transmits the
-      // plaintext, the sealed copy is for the hub's readers, and the server
-      // refuses a send without it (#2500) — so the admin-key guard under test
-      // is what decides this request, not the missing plaintext.
-      plaintextForSending: 'a client-sealed reply',
-    },
+    { ...body, plaintextForSending: 'a client-sealed reply' },
     ADMIN_SEED,
   )
   s(world).lastStatus = res.status
 }
 
-When('the admin sends a message into that conversation sealed only to a non-admin key', async ({ request, world }) => {
-  const other = hpkeRecipientForSeed(volunteer(world, 'Vera').seedHex)
-  await sendMessage(request, world, other)
+When('the admin sends a message into that conversation sealed only to the admins group', async ({ request, world }) => {
+  const hub = hubId(world, 'Alpha')
+  await loadHubKeyringViaApi(request, hub)
+  const id = crypto.randomUUID()
+  const sealed = await v2CallViaApi(request, ADMIN_SEED, 'sealTier', {
+    doc: messageDocRef(hub, id),
+    tier: 'message',
+    plaintextHex: bytesToHex(utf8ToBytes('a reply the responders could not read')),
+    groups: [ADMINS_GROUP],
+  })
+  await sendSealed(request, world, { id, sealed })
 })
 
-When('the admin sends a message into that conversation sealed to the admin key', async ({ request, world }) => {
-  await sendMessage(request, world, adminHpkeRecipient())
+When('the admin sends a message into that conversation sealed to its thread key', async ({ request, world }) => {
+  const hub = hubId(world, 'Alpha')
+  await sendSealed(request, world, await sealThreadMessageViaApi(request, hub, { id: s(world).conversationId!, channelType: 'sms' }, 'a client-sealed reply'))
 })
 
 // ── Then ────────────────────────────────────────────────────────────

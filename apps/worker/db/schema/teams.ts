@@ -14,7 +14,7 @@ import {
 import { contacts } from './contacts'
 import { hubs } from './settings'
 import { users } from './users'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V2 } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // teams
@@ -27,8 +27,12 @@ export const teams = pgTable(
     hubId: text('hub_id')
       .notNull()
       .references(() => hubs.id, { onDelete: 'cascade' }),
-    encryptedName: text('encrypted_name').notNull(),
-    encryptedDescription: text('encrypted_description'),
+    /**
+     * `{ name, description }` as one `hub`-tier document (type `team`, format
+     * 2), sealed to the hub's `members` group (#2961); its headers are in
+     * `sealed_document_headers`.
+     */
+    sealedBlob: text('sealed_blob').notNull(),
     createdBy: text('created_by').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
@@ -36,7 +40,7 @@ export const teams = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V2),
   },
   (table) => [
     cryptoFormatCheck('teams', table.cryptoFormat),

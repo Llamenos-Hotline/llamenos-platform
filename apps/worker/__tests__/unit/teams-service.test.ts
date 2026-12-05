@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { TeamsService } from '../../services/teams'
 import { ServiceError } from '../../services/service-error'
 import { CRYPTO_FORMAT_CURRENT } from '@protocol/crypto-format'
+import type { HubTier, StoredSealedTier } from '@protocol/schemas/sealed'
 
 // ---------------------------------------------------------------------------
 // Row helpers
@@ -10,8 +11,7 @@ import { CRYPTO_FORMAT_CURRENT } from '@protocol/crypto-format'
 function makeTeamRow(overrides: Partial<{
   id: string
   hubId: string
-  encryptedName: string
-  encryptedDescription: string | null
+  sealedBlob: string
   createdBy: string
   createdAt: Date
   updatedAt: Date
@@ -19,14 +19,40 @@ function makeTeamRow(overrides: Partial<{
   return {
     id: 'team-1',
     hubId: 'hub-1',
-    encryptedName: 'enc-name',
-    encryptedDescription: null,
+    sealedBlob: 'ab'.repeat(542),
     createdBy: 'pk-admin',
     createdAt: new Date('2026-01-01'),
     updatedAt: new Date('2026-01-01'),
     cryptoFormat: CRYPTO_FORMAT_CURRENT,
     ...overrides,
   }
+}
+
+/** A `hub`-tier value as a write carries it; the write guard is the fake's. */
+const SEALED: HubTier = { tier: 4, blob: 'cd'.repeat(542), headers: [] }
+
+/**
+ * The group-keys service as TeamsService uses it: the write guard and header
+ * store (exercised against the chain in the integration tier), and the read
+ * of each row's stored tier.
+ */
+function fakeGroupKeys() {
+  return {
+    putHubValue: vi.fn().mockResolvedValue(undefined),
+    deleteHeaders: vi.fn().mockResolvedValue(undefined),
+    hubValues: vi.fn(async (rows: { id: string; sealedBlob: string }[]) =>
+      new Map<string, StoredSealedTier>(rows.map(r => [r.id, { format: 2, tier: 4, blob: r.sealedBlob, headers: [] }]))),
+  }
+}
+
+/** The mock with `transaction` running its callback on the mock itself. */
+function withTx<T extends object>(db: T): T & { transaction: (cb: (tx: T) => Promise<unknown>) => Promise<unknown> } {
+  return Object.assign(db, { transaction: (cb: (tx: T) => Promise<unknown>) => cb(db) })
+}
+
+/** A row as getTeam returns it: its blob as the stored tier. */
+function teamWithSealed({ sealedBlob, ...row }: ReturnType<typeof makeTeamRow>) {
+  return { ...row, sealed: { format: 2, tier: 4, blob: sealedBlob, headers: [] } }
 }
 
 function makeMemberRow(overrides: Partial<{
@@ -49,25 +75,31 @@ function makeMemberRow(overrides: Partial<{
 // ---------------------------------------------------------------------------
 
 describe('TeamsService — createTeam', () => {
-  it('inserts a team row and returns it with zero counts', async () => {
-    const row = makeTeamRow({ id: 'team-new' })
-    const db = {
-      insert: vi.fn().mockReturnValue({
-        values: vi.fn().mockReturnValue({
-          returning: vi.fn().mockResolvedValue([row]),
-        }),
+  it('inserts the row with its blob, guards the headers, and returns it with zero counts', async () => {
+    const insertValues = vi.fn().mockResolvedValue(undefined)
+    let selectCall = 0
+    const db = withTx({
+      insert: vi.fn().mockReturnValue({ values: insertValues }),
+      select: vi.fn().mockImplementation(() => {
+        const n = ++selectCall
+        return {
+          from: vi.fn().mockReturnValue({
+            where: vi.fn().mockResolvedValue(
+              n === 1 ? [makeTeamRow({ id: 'team-new', sealedBlob: SEALED.blob })] : n === 2 ? [{ memberCount: 0 }] : [{ contactCount: 0 }],
+            ),
+          }),
+        }
       }),
-    }
-
-    const svc = new TeamsService(db as never)
-    const result = await svc.createTeam({
-      id: 'team-new',
-      hubId: 'hub-1',
-      encryptedName: 'enc-name',
-      createdBy: 'pk-admin',
     })
+    const keys = fakeGroupKeys()
 
+    const svc = new TeamsService(db as never, keys as never)
+    const result = await svc.createTeam({ id: 'team-new', hubId: 'hub-1', sealed: SEALED, createdBy: 'pk-admin' })
+
+    expect(insertValues.mock.calls[0]![0]).toMatchObject({ id: 'team-new', hubId: 'hub-1', sealedBlob: SEALED.blob })
+    expect(keys.putHubValue).toHaveBeenCalledWith(db, 'hub-1', 'team', 'team-new', SEALED)
     expect(result.id).toBe('team-new')
+    expect(result.sealed.blob).toBe(SEALED.blob)
     expect(result.memberCount).toBe(0)
     expect(result.contactCount).toBe(0)
   })
@@ -99,7 +131,7 @@ describe('TeamsService — getTeam', () => {
       }),
     }
 
-    const svc = new TeamsService(db as never)
+    const svc = new TeamsService(withTx(db) as never, fakeGroupKeys() as never)
     const result = await svc.getTeam('team-1', 'hub-1')
 
     expect(result.id).toBe('team-1')
@@ -116,7 +148,7 @@ describe('TeamsService — getTeam', () => {
       }),
     }
 
-    const svc = new TeamsService(db as never)
+    const svc = new TeamsService(withTx(db) as never, fakeGroupKeys() as never)
     await expect(svc.getTeam('nonexistent', 'hub-1')).rejects.toThrow(ServiceError)
     await expect(svc.getTeam('nonexistent', 'hub-1')).rejects.toMatchObject({ status: 404 })
   })
@@ -138,7 +170,7 @@ describe('TeamsService — listTeams', () => {
       }),
     }
 
-    const svc = new TeamsService(db as never)
+    const svc = new TeamsService(withTx(db) as never, fakeGroupKeys() as never)
     const result = await svc.listTeams('hub-1')
     expect(result).toEqual([])
   })
@@ -168,7 +200,7 @@ describe('TeamsService — listTeams', () => {
       }),
     }
 
-    const svc = new TeamsService(db as never)
+    const svc = new TeamsService(withTx(db) as never, fakeGroupKeys() as never)
     const result = await svc.listTeams('hub-1')
     expect(result).toHaveLength(2)
     expect(result[0].id).toBe('team-1')
@@ -192,8 +224,8 @@ describe('TeamsService — updateTeam', () => {
       }),
     }
 
-    const svc = new TeamsService(db as never)
-    await expect(svc.updateTeam('nonexistent', 'hub-1', { encryptedName: 'new' }))
+    const svc = new TeamsService(withTx(db) as never, fakeGroupKeys() as never)
+    await expect(svc.updateTeam('nonexistent', 'hub-1', { sealed: SEALED }))
       .rejects.toThrow(ServiceError)
   })
 })
@@ -212,7 +244,7 @@ describe('TeamsService — deleteTeam', () => {
       }),
     }
 
-    const svc = new TeamsService(db as never)
+    const svc = new TeamsService(withTx(db) as never, fakeGroupKeys() as never)
     await expect(svc.deleteTeam('team-1', 'hub-1')).resolves.toBeUndefined()
   })
 
@@ -225,7 +257,7 @@ describe('TeamsService — deleteTeam', () => {
       }),
     }
 
-    const svc = new TeamsService(db as never)
+    const svc = new TeamsService(withTx(db) as never, fakeGroupKeys() as never)
     await expect(svc.deleteTeam('nonexistent', 'hub-1')).rejects.toThrow(ServiceError)
   })
 })
@@ -250,7 +282,7 @@ describe('TeamsService — membership', () => {
       }),
       insert: vi.fn(),
     }
-    const svc = new TeamsService(db as never)
+    const svc = new TeamsService(withTx(db) as never, fakeGroupKeys() as never)
     await svc.addMembers('team-1', 'hub-1', [], 'pk-admin')
     expect(db.insert).not.toHaveBeenCalled()
   })
@@ -274,7 +306,7 @@ describe('TeamsService — membership', () => {
       insert: vi.fn().mockReturnValue({ values: insertValues }),
     }
 
-    const svc = new TeamsService(db as never)
+    const svc = new TeamsService(withTx(db) as never, fakeGroupKeys() as never)
     await svc.addMembers('team-1', 'hub-1', ['pk-user-1', 'pk-user-2'], 'pk-admin')
     expect(insertValues).toHaveBeenCalledWith([
       { teamId: 'team-1', userPubkey: 'pk-user-1', addedBy: 'pk-admin' },
@@ -305,9 +337,9 @@ describe('TeamsService — membership', () => {
     }
 
     // Simpler approach: mock getTeam call separately
-    const svc = new TeamsService(db as never)
+    const svc = new TeamsService(withTx(db) as never, fakeGroupKeys() as never)
     // Override getTeam so it doesn't interfere with listMembers mock
-    vi.spyOn(svc, 'getTeam').mockResolvedValue({ ...teamRow, memberCount: 0, contactCount: 0 })
+    vi.spyOn(svc, 'getTeam').mockResolvedValue({ ...teamWithSealed(teamRow), memberCount: 0, contactCount: 0 })
     const listDb = {
       select: vi.fn().mockReturnValue({
         from: vi.fn().mockReturnValue({
@@ -317,8 +349,8 @@ describe('TeamsService — membership', () => {
         }),
       }),
     }
-    const svc2 = new TeamsService(listDb as never)
-    vi.spyOn(svc2, 'getTeam').mockResolvedValue({ ...teamRow, memberCount: 0, contactCount: 0 })
+    const svc2 = new TeamsService(listDb as never, fakeGroupKeys() as never)
+    vi.spyOn(svc2, 'getTeam').mockResolvedValue({ ...teamWithSealed(teamRow), memberCount: 0, contactCount: 0 })
 
     const result = await svc2.listMembers('team-1', 'hub-1')
     expect(result).toHaveLength(1)
@@ -334,8 +366,8 @@ describe('TeamsService — contact assignments', () => {
   it('assignContacts returns early with empty contactIds', async () => {
     const teamRow = makeTeamRow()
     const db = { insert: vi.fn() }
-    const svc = new TeamsService(db as never)
-    vi.spyOn(svc, 'getTeam').mockResolvedValue({ ...teamRow, memberCount: 0, contactCount: 0 })
+    const svc = new TeamsService(withTx(db) as never, fakeGroupKeys() as never)
+    vi.spyOn(svc, 'getTeam').mockResolvedValue({ ...teamWithSealed(teamRow), memberCount: 0, contactCount: 0 })
 
     await svc.assignContacts('team-1', 'hub-1', [], 'pk-admin')
     expect(db.insert).not.toHaveBeenCalled()
@@ -349,8 +381,8 @@ describe('TeamsService — contact assignments', () => {
     const db = {
       insert: vi.fn().mockReturnValue({ values: insertValues }),
     }
-    const svc = new TeamsService(db as never)
-    vi.spyOn(svc, 'getTeam').mockResolvedValue({ ...teamRow, memberCount: 0, contactCount: 0 })
+    const svc = new TeamsService(withTx(db) as never, fakeGroupKeys() as never)
+    vi.spyOn(svc, 'getTeam').mockResolvedValue({ ...teamWithSealed(teamRow), memberCount: 0, contactCount: 0 })
 
     await svc.assignContacts('team-1', 'hub-1', ['contact-1', 'contact-2'], 'pk-admin')
     expect(insertValues).toHaveBeenCalledWith([
@@ -365,8 +397,8 @@ describe('TeamsService — contact assignments', () => {
     const db = {
       delete: vi.fn().mockReturnValue({ where: deleteWhere }),
     }
-    const svc = new TeamsService(db as never)
-    vi.spyOn(svc, 'getTeam').mockResolvedValue({ ...teamRow, memberCount: 0, contactCount: 0 })
+    const svc = new TeamsService(withTx(db) as never, fakeGroupKeys() as never)
+    vi.spyOn(svc, 'getTeam').mockResolvedValue({ ...teamWithSealed(teamRow), memberCount: 0, contactCount: 0 })
 
     await svc.unassignContact('team-1', 'hub-1', 'contact-1')
     expect(db.delete).toHaveBeenCalled()

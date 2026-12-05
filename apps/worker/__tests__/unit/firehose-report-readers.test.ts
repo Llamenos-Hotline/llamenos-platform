@@ -54,8 +54,11 @@ describe('firehose report recipients (#1034)', () => {
     await submit()
 
     expect(readersFor).toHaveBeenCalledWith(expect.anything(), 'hub-1', 'admin')
-    const message = conversations.addMessage.mock.calls[0][0] as { readerEnvelopes: Array<{ pubkey: string }> }
-    expect(message.readerEnvelopes.map(e => e.pubkey)).toEqual([AGENT, ADMIN_ONE, ADMIN_TWO])
+    // A report's message is format 1 until reports are ported (#2961 keeps
+    // reports out of the thread-key port): one envelope per reader.
+    const message = conversations.addMessage.mock.calls[0][0] as { content: { format: number; readerEnvelopes: Array<{ pubkey: string }> } }
+    expect(message.content.format).toBe(1)
+    expect(message.content.readerEnvelopes.map(e => e.pubkey)).toEqual([AGENT, ADMIN_ONE, ADMIN_TWO])
   })
 
   it('refuses a report no admin of the hub could read, so its messages are retried', async () => {

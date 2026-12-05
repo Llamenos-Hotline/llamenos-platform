@@ -162,15 +162,6 @@ describe('erasure_config carries the hub shred window', () => {
   })
 })
 
-describe('hubs carry a key generation', () => {
-  it('starts at 0 — no key yet', async () => {
-    const [hub] = await db.insert(schema.hubs).values({
-      id: 'hub-gen', name: 'Gen', slug: 'gen', createdBy: 'admin-pk',
-    }).returning()
-    expect(hub.hubKeyGeneration).toBe(0)
-  })
-})
-
 describe('envelope_revocation_jobs carries scope', () => {
   it('accepts a hub-scoped job with no user', async () => {
     const [job] = await db.insert(schema.envelopeRevocationJobs).values({

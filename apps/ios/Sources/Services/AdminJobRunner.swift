@@ -20,7 +20,11 @@ final class AdminJobRunner: @unchecked Sendable {
     private let lock = NSLock()
     private var running = false
 
-    init(hubChain: HubChainService, apiService: APIService, jobs: [Job] = [AdminJobRunner.signPendingMembers]) {
+    /// In order: members first (a member must exist before a grant can reach it), then
+    /// this member's own user group (an epoch must exist before it is granted), then grants.
+    static let defaultJobs: [Job] = [signPendingMembers, createOwnUserGroup, grantPendingEpochs]
+
+    init(hubChain: HubChainService, apiService: APIService, jobs: [Job] = AdminJobRunner.defaultJobs) {
         self.hubChain = hubChain
         self.apiService = apiService
         self.jobs = jobs
@@ -60,6 +64,33 @@ final class AdminJobRunner: @unchecked Sendable {
         let readers = Set(vocabulary.readerPurposes.values.flatMap { $0 })
         return !def.permissions.contains { $0 == vocabulary.roleManagement || readers.contains($0) }
     }
+
+    /// Whether `signer` holds a role grant in the verified `state`: a member of the hub.
+    static func isMember(_ state: HubChainState, signer: String) -> Bool {
+        state.members.contains { $0.user == signer && !$0.bundles.isEmpty }
+    }
+
+    /// Create this member's own user group (§5.6: only its subject's device signs its
+    /// epochs). Every member runs it. It is the one job that needs no role.
+    static let createOwnUserGroup = Job(
+        id: "create-own-user-group",
+        applies: { _, state, signer in isMember(state, signer: signer) },
+        run: { hubChain, _, hubId, _, _ in
+            let keys = hubChain.groupKeys
+            try await hubChain.appendKeyringLinks(hubId: hubId) { verified, head in
+                try keys.nextOwnUserGroupLink(hubId: hubId, state: verified.state, signerUserHead: head)
+            }
+        }
+    )
+
+    /// Grant every epoch this device holds and may grant to every member device that has
+    /// none (#2961 Model 5). An admin grants the purpose groups, and every member its own
+    /// user group, so a user's other devices read what is sealed to them.
+    static let grantPendingEpochs = Job(
+        id: "grant-pending-epochs",
+        applies: { _, state, signer in isMember(state, signer: signer) },
+        run: { hubChain, _, hubId, _, _ in try await hubChain.groupKeys.grantPendingEpochs(hubId: hubId) }
+    )
 
     // MARK: - Pending members (#3142)
 

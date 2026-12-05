@@ -33,7 +33,12 @@ class AdminJobRunner @Inject constructor(
         val run: suspend (HubChainService, ApiService, String, String, HubChainState) -> Unit,
     )
 
-    private val jobs: List<Job> = listOf(SIGN_PENDING_MEMBERS)
+    /**
+     * In order: members first (a member must exist before a grant can reach it), then
+     * this member's own user group (an epoch must exist before it is granted), then
+     * grants.
+     */
+    private val jobs: List<Job> = listOf(SIGN_PENDING_MEMBERS, CREATE_OWN_USER_GROUP, GRANT_PENDING_EPOCHS)
     private val running = Mutex()
 
     /** Run every applicable job in every hub of [hubIds]; one failure never stops the others. */
@@ -72,6 +77,35 @@ class AdminJobRunner @Inject constructor(
             val readers = vocabulary.readerPurposes.values.flatten().toSet()
             return def.permissions.none { it == vocabulary.roleManagement || it in readers }
         }
+
+        /** Whether [signer] holds a role grant in the verified [state]: a member of the hub. */
+        fun isMember(state: HubChainState, signer: String): Boolean =
+            state.members.any { it.user == signer && it.bundles.isNotEmpty() }
+
+        /**
+         * Create this member's own user group (§5.6: only its subject's device signs
+         * its epochs). Every member runs it. It is the one job that needs no role.
+         */
+        val CREATE_OWN_USER_GROUP = Job(
+            id = "create-own-user-group",
+            applies = { _, state, signer -> isMember(state, signer) },
+            run = { hubChain, _, hubId, _, _ ->
+                hubChain.appendKeyringLinks(hubId) { verified, head ->
+                    hubChain.groupKeys.nextOwnUserGroupLink(hubId, verified.state, head)
+                }
+            },
+        )
+
+        /**
+         * Grant every epoch this device holds and may grant to every member device that
+         * has none (#2961 Model 5). An admin grants the purpose groups, and every member
+         * its own user group, so a user's other devices read what is sealed to them.
+         */
+        val GRANT_PENDING_EPOCHS = Job(
+            id = "grant-pending-epochs",
+            applies = { _, state, signer -> isMember(state, signer) },
+            run = { hubChain, _, hubId, _, _ -> hubChain.groupKeys.grantPendingEpochs(hubId) },
+        )
 
         /**
          * What an admin device may do with one pending member, decided from inviter

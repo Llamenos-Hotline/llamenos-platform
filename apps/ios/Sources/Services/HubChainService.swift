@@ -45,6 +45,8 @@ final class HubChainService: @unchecked Sendable {
     private let apiService: APIService
     private let cryptoService: CryptoService
     private let keychainService: KeychainService
+    /// The format-2 keyring, which follows every verification of every member hub (#2961).
+    let groupKeys: GroupKeysService
     private let lock = NSLock()
     private var statuses: [String: Status] = [:]
 
@@ -52,6 +54,7 @@ final class HubChainService: @unchecked Sendable {
         self.apiService = apiService
         self.cryptoService = cryptoService
         self.keychainService = keychainService
+        self.groupKeys = GroupKeysService(apiService: apiService, cryptoService: cryptoService)
     }
 
     func status(hubId: String) -> Status? {
@@ -217,14 +220,31 @@ final class HubChainService: @unchecked Sendable {
         return try await task.value
     }
 
+    /// Verify `hubId`'s chain afresh after something changed it (the hub-keys doorbell).
+    /// Unlike `load`, never answers with a verification already in flight: that one may
+    /// have read the chain before the change, and its grants before they were stored.
+    /// "Could not check" is not a verdict — it is logged, and the next ring or the
+    /// sealing gate verifies again.
+    func reload(hubId: String) async {
+        let running = lock.withLock { inFlight[hubId] }
+        _ = try? await running?.value
+        do {
+            try await load(hubId: hubId)
+        } catch {
+            print("[hub-keys] hub \(hubId): could not re-verify after a key change: \(error)")
+        }
+    }
+
     private func loadNow(hubId: String) async throws -> Status {
         let links = try await fetchLinks(hubId: hubId)
         let anchor = try anchor(hubId: hubId)
         if links.isEmpty {
             return record(hubId, anchor.map { .fork("the server serves no chain, but this device verified seq \($0.seq)") } ?? .none)
         }
-        var request: [String: Any] = ["op": "verify", "links": links, "userChains": try await userChains(for: links)]
-        if let anchor { request["anchor"] = ["seq": anchor.seq, "hash": anchor.hash] }
+        var chain: [String: Any] = ["links": links, "userChains": try await userChains(for: links)]
+        if let anchor { chain["anchor"] = ["seq": anchor.seq, "hash": anchor.hash] }
+        var request = chain
+        request["op"] = "verify"
         do {
             let verified = try JSONDecoder().decode(HubChainVerified.self, from: try crate(request))
             // A valid chain of ANOTHER hub, served for this one, is refused.
@@ -234,6 +254,15 @@ final class HubChainService: @unchecked Sendable {
             let head = Head(seq: verified.head.seq, hash: verified.head.hash)
             try advanceAnchor(hubId: hubId, head: head)
             lock.withLock { verifiedStates[hubId] = verified }
+            // The keyring follows every verification: a new epoch is adopted on the
+            // chain event, not at the next unlock (#2831). A key failure is logged and
+            // retried on the next verification; it never turns a verified chain into a
+            // refused one.
+            do { try await groupKeys.sync(hubId: hubId, chain: chain) } catch {
+                #if DEBUG
+                print("[group-keys] hub \(hubId): the keyring did not load this verification: \(error)")
+                #endif
+            }
             return record(hubId, .verified(head: head, staleSigners: verified.alerts.count))
         } catch let fork as AnchorFork {
             return record(hubId, .fork(fork.description))
@@ -244,6 +273,16 @@ final class HubChainService: @unchecked Sendable {
             let detail = String(describing: error)
             return record(hubId, code == "chain_fork" ? .fork(detail) : .refused(code: code, detail: detail))
         }
+    }
+
+    /// Re-verify `hubId`'s chain now, which adopts every grant made to this device since
+    /// (``GroupKeysService/sync(hubId:chain:)`` runs inside each verification), so a seal
+    /// goes to each group's epoch as the chain names it now and an open sees what was
+    /// granted. A grant is not announced to a device whose relay socket missed the
+    /// doorbell; reading at the point of use is what makes it count. Throws unless the
+    /// chain verifies: nothing is sealed to a hub that did not.
+    func refreshKeyring(hubId: String) async throws {
+        guard case .verified = try await load(hubId: hubId) else { throw ChainError.sealingStopped(hubId: hubId) }
     }
 
     /// Refuse to seal in a hub unless this device has VERIFIED its chain. With no
@@ -363,6 +402,51 @@ final class HubChainService: @unchecked Sendable {
     }
 
     static let appendAttempts = 3
+
+    /// The most links one ``appendKeyringLinks(hubId:next:)`` run may append.
+    static let keyringLinksPerRun = 32
+
+    /// A keyring decision that kept asking for links: it never converged.
+    struct KeyringLinksUnbounded: Error { let hubId: String }
+
+    /// Append the `group_epoch` links `next` returns, one at a time, until it returns
+    /// nil (#2961). The crate's keyring builds and signs each one (`rotateGroup`) and
+    /// keeps the fresh secret, so no host assembles a signed field. Each decision is
+    /// made on the head this device has just verified. A lost head race (409)
+    /// re-verifies and re-decides, as ``appendIntents(hubId:intents:)`` does. The next
+    /// verification advances the anchor to the new link and reloads the keyring,
+    /// which keeps the new epoch's secret now that the chain signs it.
+    @discardableResult
+    func appendKeyringLinks(
+        hubId: String,
+        next: @escaping @Sendable (HubChainVerified, Head) async throws -> Any?
+    ) async throws -> HubChainVerified {
+        guard let signer = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
+        return try await serialised(hubId) {
+            var lost = 0
+            var appended = 0
+            while true {
+                let status = try await self.loadNow(hubId: hubId)
+                guard case .verified = status, let verified = self.verified(hubId: hubId) else {
+                    throw WriteRefused(hubId: hubId, status: status)
+                }
+                guard let link = try await next(verified, try await self.ownHead(user: signer)) else { return verified }
+                // A decision that never converges must not grow the chain without bound.
+                guard appended < Self.keyringLinksPerRun else { throw KeyringLinksUnbounded(hubId: hubId) }
+                let (code, body) = try await self.apiService.rawRequest(
+                    method: "POST", path: APIService.hubPath(hubId, "/api/chain"),
+                    body: String(decoding: try JSONSerialization.data(withJSONObject: ["link": link]), as: UTF8.self)
+                )
+                if code == 201 {
+                    appended += 1
+                    continue
+                }
+                lost += 1
+                if code == 409 && lost < Self.appendAttempts { continue }
+                throw APIError.requestFailed(statusCode: code, body: body)
+            }
+        }
+    }
 
     // MARK: - Role writes (#3133): every one a signed link, built in the crate
 

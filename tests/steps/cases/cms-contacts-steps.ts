@@ -636,6 +636,7 @@ Given('I am logged in as a volunteer without PII access', async ({ page, backend
   const { createRoleViaApi, createVolunteerViaApi } = await import('../../api-helpers')
   const { loginAsVolunteer } = await import('../../helpers')
   const role = await createRoleViaApi(request, {
+    hubId: workerHub,
     permissions: [
       'calls:answer', 'calls:read-active',
       'notes:read-own', 'shifts:read-own',

@@ -241,6 +241,36 @@ class WebSocketServiceTest {
         received.cancel()
     }
 
+    // ---- Hub keys doorbell (KIND_HUB_KEYS, #2961) ----
+
+    @Test
+    fun `hub keys kinds are subscribed on every member hub`() {
+        assertTrue(WebSocketService.KIND_HUB_KEYS in WebSocketService.RELAY_EVENT_KINDS)
+    }
+
+    @Test
+    fun `a type-less hub keys doorbell is delivered by kind and attributed to its hub`() = runBlocking {
+        val (service, _) = makeService("""{"change":"grants"}""")
+
+        val received = async(Dispatchers.Unconfined) { service.typedEvents.first() }
+        service.handleServerMessage(eventFrame("hub-b", kind = WebSocketService.KIND_HUB_KEYS))
+
+        val attributed = withTimeout(2_000) { received.await() }
+        assertEquals("hub-b", attributed.hubId)
+        assertEquals(LlamenosEvent.HubKeysChanged("grants"), attributed.event)
+    }
+
+    @Test
+    fun `a hub keys doorbell carrying anything beyond change is dropped`() = runBlocking {
+        val (service, _) = makeService("""{"change":"chain","group":"members","epoch":2}""")
+
+        val received = async(Dispatchers.Unconfined) { service.typedEvents.first() }
+        service.handleServerMessage(eventFrame("hub-a", kind = WebSocketService.KIND_HUB_KEYS))
+
+        assertNull(withTimeoutOrNull(200) { received.await() })
+        received.cancel()
+    }
+
     // ---- Hub membership gained while connected ----
 
     /**

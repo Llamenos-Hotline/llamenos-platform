@@ -223,7 +223,7 @@ export function validateConfig(
   //
   // ADMIN_PUBKEY is Ed25519: it verifies the admin's request signatures.
   // ADMIN_DECRYPTION_PUBKEY is X25519: it is the HPKE recipient that note,
-  // message and hub-key envelopes are sealed to. `bun run bootstrap-admin`
+  // and message envelopes are sealed to. `bun run bootstrap-admin`
   // derives both from one seed and prints both.
   //
   // These assertions exist because the consequence of getting it wrong is
@@ -256,7 +256,7 @@ export function validateConfig(
   if (adminPubkey.length > 0 && adminDecryptionPubkey.length === 0) {
     throw new Error(
       `[llamenos] ADMIN_PUBKEY is set but ADMIN_DECRYPTION_PUBKEY is missing or empty. ` +
-      `The admin cannot be a recipient of any encrypted note, message or hub key without it, ` +
+      `The admin cannot be a recipient of any encrypted note or message without it, ` +
       `and the server will not substitute ADMIN_PUBKEY — that is an Ed25519 signing key, not ` +
       `an X25519 HPKE recipient, and envelopes sealed to it are silently undecryptable forever. ` +
       `Run: bun run bootstrap-admin and set BOTH values it prints.`
