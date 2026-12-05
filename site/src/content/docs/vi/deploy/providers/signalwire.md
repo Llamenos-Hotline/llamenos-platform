@@ -52,16 +52,6 @@ SignalWire là giải pháp thay thế tiết kiệm chi phí cho Twilio với A
 
 Gọi đến số đường dây nóng. Bạn sẽ nghe thấy menu chọn ngôn ngữ và luồng cuộc gọi.
 
-## Thiết lập WebRTC (tùy chọn)
-
-SignalWire WebRTC sử dụng cùng mẫu API Key như Twilio:
-
-1. Trong bảng điều khiển SignalWire, tạo **API Key** dưới **API** > **Tokens**
-2. Trong Llamenos, vào **Cài đặt** > **Nhà cung cấp dịch vụ điện thoại**
-3. Bật **Gọi WebRTC**
-4. Nhập API Key SID, API Key Secret và Application SID
-5. Nhấn **Lưu**
-
 ## Khác biệt với Twilio
 
 - **LaML so với TwiML**: SignalWire sử dụng LaML, về chức năng giống hệt TwiML. Llamenos tự động xử lý điều này.

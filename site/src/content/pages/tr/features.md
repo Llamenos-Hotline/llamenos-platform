@@ -39,8 +39,8 @@ Llámenos, arayanları ve gönüllüleri iyi finanse edilmiş düşmanlara karş
 
 ### Bulut Sağlayıcılar (6)
 
-- **Twilio** — Tam WebRTC, programlanabilir ses, SIP trunking
-- **SignalWire** — Twilio uyumlu API, daha düşük maliyet, WebRTC desteği
+- **Twilio** — programlanabilir ses, SIP trunking
+- **SignalWire** — Twilio uyumlu API, daha düşük maliyet
 - **Vonage** (Nexmo) — Avrupa veri ikamet seçeneği
 - **Plivo** — Maliyet etkin, küresel kapsama
 - **Telnyx** — Rekabetçi fiyatlandırma, Mission Control Portal entegrasyonu
@@ -62,8 +62,6 @@ Her ikisi de `SipBridgeAdapter` temel sınıfını kullanır ve `PBX_TYPE` ortam
 **Bekleme müzikli kuyruk** — Tüm gönüllüler meşgulse, arayanlar yapılandırılabilir bekleme müziği olan bir kuyruğa girer. Zaman aşımı ayarlanabilir (30–300 saniye). Cevapsız kalırsa sesli mesaja düşer.
 
 **Sesli mesaj yedekleme** — Arayanlar sesli mesaj bırakabilir (en fazla 5 dakika). Sesli mesajlar, istemci tarafı Whisper ile transkribe edilir ve yönetici incelemesi için şifrelenir.
-
-**WebRTC tarayıcı çağrısı** — Gönüllüler, telefona gerek kalmadan doğrudan tarayıcıdan çağrıları yanıtlar. Twilio, SignalWire, Vonage ve Plivo için sağlayıcıya özgü WebRTC token üretimi.
 
 **Spam azaltma** — Ses CAPTCHA (rastgele 4 haneli tuş takımı girişi), telefon numarası başına kayan pencere hız sınırlandırma ve gerçek zamanlı yasak listeleri. Yöneticiler her kontrolü bağımsız olarak, yeniden başlatma gerektirmeden açıp kapatabilir. TTS yedekli özel IVR komutları.
 

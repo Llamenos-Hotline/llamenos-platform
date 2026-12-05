@@ -54,18 +54,6 @@ Plivo sử dụng "XML Applications" để định tuyến cuộc gọi:
 
 Gọi đến số đường dây nóng. Bạn sẽ nghe thấy menu chọn ngôn ngữ và được chuyển qua luồng cuộc gọi bình thường.
 
-## Thiết lập WebRTC (tùy chọn)
-
-Plivo WebRTC sử dụng Browser SDK với thông tin xác thực hiện có:
-
-1. Trong Plivo Console, vào **Voice** > **Endpoints**
-2. Tạo endpoint mới (đóng vai trò danh tính điện thoại trình duyệt)
-3. Trong Llamenos, vào **Cài đặt** > **Nhà cung cấp dịch vụ điện thoại**
-4. Bật **Gọi WebRTC**
-5. Nhấn **Lưu**
-
-Bộ điều hợp tạo token HMAC có giới hạn thời gian từ Auth ID và Auth Token để xác thực trình duyệt an toàn.
-
 ## Lưu ý riêng cho Plivo
 
 - **XML so với TwiML**: Plivo sử dụng định dạng XML riêng cho điều khiển cuộc gọi, tương tự nhưng không giống hệt TwiML. Bộ điều hợp Llamenos tự động tạo XML Plivo chính xác.

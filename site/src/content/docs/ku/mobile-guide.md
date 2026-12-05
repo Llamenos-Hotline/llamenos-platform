@@ -83,7 +83,6 @@ Ev rêbaz xweseriya bi nsec-a we ya rasterast hewce dike, ji ber vê yekê tenê
 | Mîhengên rêveberiyê | Erê (tevahî) | Erê (sînorkirî) |
 | Birêvebirina xwebexşan | Erê | Tenê dîtin |
 | Dîtinên têketina çavdêriyê | Erê | Erê |
-| Bangkirina gerokê ya WebRTC | Erê | Na (telefona zadî bikar tîne) |
 | Agahdarkirinên push | Agahdarkirinên OS-ê | Push a zadî (FCM/APNS) |
 | Xwe-nûvekirin | Nûvekerê Tauri | App Store / TestFlight |
 | Pelên pêvekê (rapor) | Erê | Erê |
@@ -93,7 +92,6 @@ Ev rêbaz xweseriya bi nsec-a we ya rasterast hewce dike, ji ber vê yekê tenê
 - **Transkripsiyona alîgir tune** — Modela WASM Whisper ji bo bîra û hêza CPU ya giran hewce dike ku li ser mobîlê pratîkî ne. Transkripsiyona bang tenê li ser sermaseyê heye.
 - **Performansa kêmtir a şîfrekirinê** — Hekarî sepana mobîl heman navika şîfrekirina Rust bi riya UniFFI bikar tîne, çalakiyên dibe ku li ser cihazên kêmtir hînîtir bin li gorî performansa zadî ya sermaseyê.
 - **Taybetmendiyên sînorkirî yên rêveberiyê** — Hin çalakiyên rêveberiyê (birêvebirina girseyî ya xwebexşan, mîhengkirina sûdmend a sûk) tenê di sepana sermaseyê de hene. Sepana mobîl ji bo piraniya ekranên rêveberiyê dîtinên tenê-xwendinê pêşkêş dike.
-- **Bangkirina WebRTC tune** — Xwebexşên mobîl bang li ser hejmara telefona xwe ya zadî bi riya pêşkêşkerê telefonî digirin, ne bi riya gerokê. Bangkirina WebRTC ya di-sepanê tenê li ser sermaseyê ye.
 - **Pîl û girêdan** — Sepan pêwisteke domdar hewce dike da ku nûvekirinên bi-dem bistîne. Moda paşrû dikare ji hêla rêveberiya hêza OS ve sînorkirî be. Sepanê di dema nobetan de ji bo agahdarkirinên pêbawer li pêşîn bigirin.
 
 ## Çareserkirina pirsgirêkên mobîlê

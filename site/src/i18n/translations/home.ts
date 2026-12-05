@@ -136,8 +136,8 @@ export const home: Record<string, {
             },
             {
               icon: icons.monitor,
-              title: 'WebRTC browser calling',
-              description: 'Volunteers answer calls directly in the browser. No phone required. Provider-specific WebRTC token generation.',
+              title: 'In-app calling',
+              description: 'Volunteers answer calls inside the app over your own SIP edge. No personal phone required. Needs self-hosted Asterisk.',
             },
           ],
         },

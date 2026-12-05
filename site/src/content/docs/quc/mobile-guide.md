@@ -83,7 +83,6 @@ Ri b'ey re' k'atz'in chike tach'aj ri nsec, rumal ri xwi tik'oj we man k'oj ta r
 | Runik'oj k'amalb'e | Je' (konojel) | Je' (xwi) |
 | Tak'axaj ajpatanib' | Je' | Xwi k'utik |
 | Tak'ut etal raqan | Je' | Je' |
-| WebRTC siponik pa nuk'samaj chib'äl | Je' | Maj (ruxwach ateléfono) |
 | Tzijol okisan | OS taq tzijol | Native push (FCM/APNS) |
 | Tik'otob' chik | Tauri updater | App Store / TestFlight |
 | Taq wuj e tz'aq (q'axeb'al tzij) | Je' | Je' |
@@ -93,7 +92,6 @@ Ri b'ey re' k'atz'in chike tach'aj ri nsec, rumal ri xwi tik'oj we man k'oj ta r
 - **Majun tzijtz'ib'axik pa rokiyonel nuk'samaj chib'äl** — Ri WASM Whisper k'atz'in nim raqän ch'obonic chuqa' CPU chak ri man k'oj ta pa chapb'äl. Ri tzijtz'ib'axik siponik xwi k'oj pa desktop.
 - **Ch'in etz'apwach chak** — We taq chapb'äl kuk'ay ri junam Rust etz'apwach ruk' UniFFI, ri taq chak kakowin keb'e ch'in uxe'k pa taq chapb'äl ri majun nim raqän.
 - **Xwi taq patan k'amalb'e** — Jujun taq chak k'amalb'e (tak'axaj ajpatanib' ruk' oyob'al, nik'oj taq runik'oj) xwi k'oj pa desktop. Ri chapb'äl kuk'ay k'utik xwi.
-- **Majun WebRTC siponik** — Ri ajpatanib' ruk' chapb'äl kek'ul taq siponik pa kichapb'äl ruk' ri k'utunel telefonía, man pa nuk'samaj chib'äl ta.
 - **Ch'alku' chuqa' k'ayb'al** — Ri runik'oj k'atz'in jun k'oj k'ayb'al chike k'ulik taq k'ak' tzij. Ri k'olol chak pa ruxak tikowin tik'otob' chike ri k'olol Chajinik Ch'alku'. Tachajij ri runik'oj pa ri nuk'samaj chib'äl pa ri ach'akul ri' chike k'oj taq tzijol.
 
 ## Ruchojmil taq jastaq ruk' chapb'äl

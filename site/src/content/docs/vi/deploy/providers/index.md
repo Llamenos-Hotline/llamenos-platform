@@ -7,13 +7,13 @@ Llamenos hỗ trợ nhiều nhà cung cấp dịch vụ điện thoại thông q
 
 ## Nhà cung cấp được hỗ trợ
 
-| Nhà cung cấp | Loại | Mô hình tính phí | Hỗ trợ WebRTC | Độ khó thiết lập | Phù hợp nhất cho |
-|---|---|---|---|---|---|
-| **Twilio** | Đám mây | Tính phí theo phút | Có | Dễ | Bắt đầu nhanh |
-| **SignalWire** | Đám mây | Tính phí theo phút (rẻ hơn) | Có | Dễ | Tổ chức tiết kiệm chi phí |
-| **Vonage** | Đám mây | Tính phí theo phút | Có | Trung bình | Phủ sóng quốc tế |
-| **Plivo** | Đám mây | Tính phí theo phút | Có | Trung bình | Tùy chọn đám mây tiết kiệm |
-| **Asterisk** | Tự lưu trữ | Chỉ chi phí SIP trunk | Có (SIP.js) | Khó | Bảo mật tối đa, triển khai quy mô lớn |
+| Nhà cung cấp | Loại | Mô hình tính phí | Độ khó thiết lập | Phù hợp nhất cho |
+|---|---|---|---|---|
+| **Twilio** | Đám mây | Tính phí theo phút | Dễ | Bắt đầu nhanh |
+| **SignalWire** | Đám mây | Tính phí theo phút (rẻ hơn) | Dễ | Tổ chức tiết kiệm chi phí |
+| **Vonage** | Đám mây | Tính phí theo phút | Trung bình | Phủ sóng quốc tế |
+| **Plivo** | Đám mây | Tính phí theo phút | Trung bình | Tùy chọn đám mây tiết kiệm |
+| **Asterisk** | Tự lưu trữ | Chỉ chi phí SIP trunk | Khó | Bảo mật tối đa, triển khai quy mô lớn |
 
 ## So sánh giá
 
@@ -37,7 +37,6 @@ Tất cả nhà cung cấp đám mây tính phí theo phút với độ chính x
 | Chuyển đổi giọng nói trực tiếp | Có | Có | Có | Có | Có (qua cầu nối) |
 | CAPTCHA giọng nói | Có | Có | Có | Có | Có |
 | Hộp thư thoại | Có | Có | Có | Có | Có |
-| Gọi qua trình duyệt WebRTC | Có | Có | Có | Có | Có (SIP.js) |
 | Xác thực webhook | Có | Có | Có | Có | Tùy chỉnh (HMAC) |
 | Đổ chuông song song | Có | Có | Có | Có | Có |
 | Hàng đợi / nhạc chờ | Có | Có | Có | Có | Có |
@@ -59,4 +58,3 @@ Xem hướng dẫn thiết lập chi tiết cho từng nhà cung cấp:
 - [Thiết lập: Vonage](/docs/deploy/providers/vonage)
 - [Thiết lập: Plivo](/docs/deploy/providers/plivo)
 - [Thiết lập: Asterisk (Tự lưu trữ)](/docs/deploy/providers/asterisk)
-- [Gọi qua trình duyệt WebRTC](/docs/deploy/providers/webrtc)

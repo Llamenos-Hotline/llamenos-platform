@@ -30,7 +30,6 @@ Votre exposition à la vie privée dépend des canaux que vous activez :
 |---------------------|----------------|------------------|--------------------------------|
 | Twilio/SignalWire/Vonage/Plivo | Audio d'appel (en direct), enregistrements | Métadonnées d'appel | Notes, transcriptions |
 | Asterisk auto-hébergé | Rien (vous le contrôlez) | Métadonnées d'appel | Notes, transcriptions |
-| Navigateur à navigateur (WebRTC) | Rien | Métadonnées d'appel | Notes, transcriptions |
 
 **Assignation au fournisseur de téléphonie** : Ils ont des enregistrements d'appels (horaires, numéros, durées). Ils N'ONT PAS les notes d'appels ni les transcriptions. L'enregistrement est désactivé par défaut.
 
@@ -160,10 +159,7 @@ Quand les bénévoles reçoivent des appels sur leurs téléphones personnels, l
 | Scénario | Numéro de téléphone visible par |
 |----------|--------------------------------|
 | Appel PSTN vers le téléphone du bénévole | Fournisseur de téléphonie, opérateur téléphonique |
-| Navigateur à navigateur (WebRTC) | Personne (l'audio reste dans le navigateur) |
 | Asterisk auto-hébergé + téléphone SIP | Uniquement votre serveur Asterisk |
-
-**Pour protéger les numéros de téléphone des bénévoles** : Utilisez les appels basés sur navigateur (WebRTC) ou fournissez des téléphones SIP connectés à Asterisk auto-hébergé.
 
 ---
 

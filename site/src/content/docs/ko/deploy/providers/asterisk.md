@@ -222,17 +222,6 @@ media_encryption_optimistic=yes
 sudo apt update && sudo apt upgrade asterisk
 ```
 
-## Asterisk WebRTC
-
-Asterisk는 내장된 WebSocket 전송과 브라우저의 SIP.js를 통해 WebRTC를 지원합니다. 추가 구성이 필요합니다:
-
-1. `http.conf`에서 WebSocket 전송 활성화
-2. WebRTC 클라이언트용 PJSIP 엔드포인트 생성
-3. 미디어 암호화를 위한 DTLS-SRTP 구성
-4. 클라이언트 측에서 SIP.js 사용 (Asterisk 선택 시 Llamenos가 자동 구성)
-
-Asterisk의 WebRTC 설정은 클라우드 제공업체보다 더 복잡합니다. 자세한 내용은 [WebRTC 브라우저 통화](/docs/deploy/providers/webrtc) 가이드를 참조하세요.
-
 ## 문제 해결
 
 - **ARI 연결 거부**: `http.conf`의 `enabled=yes` 및 바인드 주소가 올바른지 확인하세요.

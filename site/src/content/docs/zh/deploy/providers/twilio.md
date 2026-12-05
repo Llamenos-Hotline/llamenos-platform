@@ -55,29 +55,6 @@ Twilio 是 Llamenos 的默认电话服务提供商，也是最容易上手的选
 
 用手机拨打您的热线号码。您应该会听到语言选择菜单。如果有志愿者在班，来电将被转接。
 
-## WebRTC 设置（可选）
-
-要让志愿者能在浏览器中接听来电而不是使用手机：
-
-### 创建 API Key
-
-1. 在 Twilio Console 中，转到 **Account** > **API keys & tokens**
-2. 点击 **Create API Key**
-3. 选择 **Standard** 密钥类型
-4. 保存 **SID** 和 **Secret** -- Secret 仅显示一次
-
-### 在 Llamenos 中启用
-
-1. 转到**设置** > **电话服务提供商**
-2. 开启 **WebRTC 通话**
-3. 输入：
-   - **API Key SID**：来自您创建的 API Key
-   - **API Key Secret**：来自您创建的 API Key
-   - **TwiML App SID**：来自您创建的 TwiML App
-4. 点击**保存**
-
-请参阅 [WebRTC 浏览器通话](/docs/deploy/providers/webrtc)了解志愿者设置和故障排除。
-
 ## 故障排除
 
 - **来电未到达**：验证 Webhook URL 是否正确以及 Worker 是否已部署。检查 Twilio Console 的错误日志。

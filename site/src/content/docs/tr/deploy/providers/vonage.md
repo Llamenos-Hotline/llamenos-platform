@@ -56,17 +56,6 @@ Vonage, yapılandırmayı "Uygulamalar" halinde gruplandırır:
 
 Yardım hattı numaranızı arayın. Dil seçimi menüsünü duymalısınız. Çağrıların vardiyadaki gönüllülere yönlendirildiğini doğrulayın.
 
-## WebRTC kurulumu (isteğe bağlı)
-
-Vonage WebRTC, zaten oluşturduğunuz Uygulama kimlik bilgilerini kullanır:
-
-1. Llamenos'ta, **Ayarlar** > **Telefon Sağlayıcısı** bölümüne gidin
-2. **WebRTC Çağrısı**'nı açın
-3. **Özel Anahtar** içeriğini girin (indirdiğiniz dosyadan tam PEM metni)
-4. **Kaydet**'e tıklayın
-
-Uygulama Kimliği zaten yapılandırılmıştır. Vonage, tarayıcı kimlik doğrulaması için özel anahtarı kullanarak RS256 JWT'leri oluşturur.
-
 ## Vonage'a özel notlar
 
 - **NCCO vs TwiML**: Vonage, XML işaretleme yerine JSON formatında NCCO (Nexmo Çağrı Kontrol Nesneleri) kullanır. Llamenos adaptörü doğru formatı otomatik olarak oluşturur.

@@ -54,18 +54,6 @@ Plivo "XML Applications" bikar tîne da ku bangan bi rê ve bibe:
 
 Ji hejmara hotline ya xwe bang bikin. Hûn divê menuya hilbijartina zimanê bibihîzin û bi riya riya normal a bangê were rêvebirin.
 
-## Sazkirina WebRTC (bijarte)
-
-Plivo WebRTC Browser SDK bi nasnameyên heyî yên we bikar tîne:
-
-1. Biçin **Voice** > **Endpoints** di Console-a Plivo de
-2. Endpointek nû çêbikin (ev wekî nasnameya telefona gerokê tevdigere)
-3. Di Llamenos de, biçin **Settings** > **Telephony Provider**
-4. **WebRTC Calling** çalak bikin
-5. **Save** bikirtînin
-
-Adapter ji Auth ID û Auth Token-a we tokenên HMAC bi dema sînorkirî ji bo erêkirina gerokê ya ewle çêdike.
-
 ## Notên taybet ên Plivo
 
 - **XML vs TwiML**: Plivo ji bo kontrola bangê formata xwe ya XML bikar tîne, ku bi TwiML re hevseng e lê ne yek e. Adaptera Llamenos bi xweber XML-a rast a Plivo çêdike.

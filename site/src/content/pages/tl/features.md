@@ -7,8 +7,6 @@ subtitle: Lahat ng kailangan ng isang crisis response platform, sa isang open-so
 
 **5 voice provider** — Pumili mula sa Twilio, SignalWire, Vonage, Plivo, o self-hosted Asterisk. I-configure ang iyong provider sa admin settings UI o sa setup wizard. Magpalit ng provider kahit kailan nang walang pagbabago sa code.
 
-**WebRTC browser calling** — Maaaring sumagot ang mga volunteer ng mga tawag nang direkta sa browser nang walang telepono. Provider-specific na WebRTC token generation para sa Twilio, SignalWire, Vonage, at Plivo. Nako-configure ang call preference bawat volunteer (telepono, browser, o pareho).
-
 ## Call Routing
 
 **Parallel ringing** — Kapag tumawag ang isang caller, sabay-sabay na tumutunog ang lahat ng on-shift at available na volunteer. Ang unang volunteer na sumagot ang kukuha ng tawag; agad na humihinto ang pag-ring sa iba.

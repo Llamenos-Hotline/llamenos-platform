@@ -77,7 +77,6 @@ Nếu không thể quét mã QR:
 | Cài đặt quản trị | Có (đầy đủ) | Có (giới hạn) |
 | Quản lý tình nguyện viên | Có | Chỉ xem |
 | Xem nhật ký kiểm toán | Có | Có |
-| Gọi WebRTC trình duyệt | Có | Không (dùng điện thoại gốc) |
 | Thông báo đẩy | Thông báo OS | Push gốc (FCM/APNS) |
 | Cập nhật tự động | Tauri updater | App Store / TestFlight |
 | Tệp đính kèm (báo cáo) | Có | Có |
@@ -87,7 +86,6 @@ Nếu không thể quét mã QR:
 - **Không có chuyển đổi giọng nói phía máy khách** — Mô hình WASM Whisper yêu cầu bộ nhớ và CPU lớn, không thực tế trên di động.
 - **Hiệu suất mật mã thấp hơn** — Trên thiết bị cũ có thể chậm hơn desktop.
 - **Tính năng quản trị giới hạn** — Một số thao tác quản trị chỉ khả dụng trên desktop.
-- **Không có gọi WebRTC** — Tình nguyện viên di động nhận cuộc gọi qua số điện thoại.
 - **Pin và kết nối** — Ứng dụng cần kết nối liên tục. Giữ ứng dụng ở foreground trong ca trực.
 
 ## Khắc phục sự cố di động

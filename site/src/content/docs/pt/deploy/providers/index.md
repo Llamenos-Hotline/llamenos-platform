@@ -7,13 +7,13 @@ O Llamenos suporta multiplos provedores de telefonia atraves de sua interface **
 
 ## Provedores suportados
 
-| Provedor | Tipo | Modelo de precos | Suporte WebRTC | Dificuldade de configuracao | Ideal para |
-|---|---|---|---|---|---|
-| **Twilio** | Cloud | Por minuto | Sim | Facil | Comecar rapidamente |
-| **SignalWire** | Cloud | Por minuto (mais barato) | Sim | Facil | Organizacoes conscientes dos custos |
-| **Vonage** | Cloud | Por minuto | Sim | Medio | Cobertura internacional |
-| **Plivo** | Cloud | Por minuto | Sim | Medio | Opcao cloud economica |
-| **Asterisk** | Auto-hospedado | Apenas custo do trunk SIP | Sim (SIP.js) | Dificil | Maxima privacidade, implantacao em larga escala |
+| Provedor | Tipo | Modelo de precos | Dificuldade de configuracao | Ideal para |
+|---|---|---|---|---|
+| **Twilio** | Cloud | Por minuto | Facil | Comecar rapidamente |
+| **SignalWire** | Cloud | Por minuto (mais barato) | Facil | Organizacoes conscientes dos custos |
+| **Vonage** | Cloud | Por minuto | Medio | Cobertura internacional |
+| **Plivo** | Cloud | Por minuto | Medio | Opcao cloud economica |
+| **Asterisk** | Auto-hospedado | Apenas custo do trunk SIP | Dificil | Maxima privacidade, implantacao em larga escala |
 
 ## Comparacao de precos
 
@@ -37,7 +37,6 @@ Todos os provedores cloud cobram por minuto com granularidade por segundo. Os cu
 | Transcricao ao vivo | Sim | Sim | Sim | Sim | Sim (via bridge) |
 | CAPTCHA por voz | Sim | Sim | Sim | Sim | Sim |
 | Correio de voz | Sim | Sim | Sim | Sim | Sim |
-| Chamadas WebRTC no navegador | Sim | Sim | Sim | Sim | Sim (SIP.js) |
 | Validacao de webhooks | Sim | Sim | Sim | Sim | Personalizada (HMAC) |
 | Toque simultaneo | Sim | Sim | Sim | Sim | Sim |
 | Fila / musica de espera | Sim | Sim | Sim | Sim | Sim |
@@ -59,4 +58,3 @@ Consulte os guias de configuracao individuais para instrucoes passo a passo:
 - [Configuracao: Vonage](/docs/deploy/providers/vonage)
 - [Configuracao: Plivo](/docs/deploy/providers/plivo)
 - [Configuracao: Asterisk (auto-hospedado)](/docs/deploy/providers/asterisk)
-- [Chamadas WebRTC no navegador](/docs/deploy/providers/webrtc)

@@ -56,17 +56,6 @@ Vonage nhóm cấu hình vào "Applications":
 
 Gọi đến số đường dây nóng. Bạn sẽ nghe thấy menu chọn ngôn ngữ. Xác minh rằng cuộc gọi được chuyển đến tình nguyện viên đang trực.
 
-## Thiết lập WebRTC (tùy chọn)
-
-Vonage WebRTC sử dụng thông tin xác thực Application bạn đã tạo:
-
-1. Trong Llamenos, vào **Cài đặt** > **Nhà cung cấp dịch vụ điện thoại**
-2. Bật **Gọi WebRTC**
-3. Nhập nội dung **Private Key** (toàn bộ văn bản PEM từ tệp bạn đã tải xuống)
-4. Nhấn **Lưu**
-
-Application ID đã được cấu hình từ thiết lập ban đầu. Vonage tạo RS256 JWT sử dụng private key để xác thực trình duyệt.
-
 ## Lưu ý riêng cho Vonage
 
 - **NCCO so với TwiML**: Vonage sử dụng NCCO (Nexmo Call Control Objects) ở định dạng JSON thay vì đánh dấu XML. Bộ điều hợp Llamenos tự động tạo định dạng chính xác.

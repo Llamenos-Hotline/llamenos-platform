@@ -54,18 +54,6 @@ Plivo, çağrıları yönlendirmek için "XML Uygulamaları" kullanır:
 
 Yardım hattı numaranızı arayın. Dil seçimi menüsünü ve normal çağrı akışı üzerinden yönlendirildiğinizi duymalısınız.
 
-## WebRTC kurulumu (isteğe bağlı)
-
-Plivo WebRTC, mevcut kimlik bilgilerinizle Tarayıcı SDK'sını kullanır:
-
-1. Plivo Konsolunda **Ses** > **Uç Noktalar** bölümüne gidin
-2. Yeni bir uç nokta oluşturun (bu, tarayıcı telefon kimliği olarak işlev görür)
-3. Llamenos'ta, **Ayarlar** > **Telefon Sağlayıcısı** bölümüne gidin
-4. **WebRTC Çağrısı**'nı açın
-5. **Kaydet**'e tıklayın
-
-Adaptör, güvenli tarayıcı kimlik doğrulaması için Auth ID ve Auth Token'ınızdan zaman sınırlı HMAC tokenları oluşturur.
-
 ## Plivo'ya özel notlar
 
 - **XML vs TwiML**: Plivo, çağrı kontrolü için kendi XML formatını kullanır; bu, TwiML'e benzer ancak aynı değildir. Llamenos adaptörü doğru Plivo XML'ini otomatik olarak oluşturur.

@@ -52,16 +52,6 @@ Regístrese en [signalwire.com/signup](https://signalwire.com/signup). Nu regist
 
 Llame a número línea caliente. Debería escuchar menú selección idioma seguido por flujo llamada.
 
-## Configuración WebRTC (opcional)
-
-SignalWire WebRTC usa mismo patrón llave API nuu Twilio:
-
-1. Nu Panel SignalWire, cree iin **API Key** debajo **API** > **Tokens**
-2. Nu Llámenos, vaya a **Configuración** > **Proveedor Telefonía**
-3. Active **WebRTC Calling**
-4. Ke ingrese API Key SID, API Key Secret, ni Application SID
-5. Clic **Guardar**
-
 ## Diferencias de Twilio
 
 - **LaML vs TwiML**: SignalWire usa LaML, ke es funcionalmente idéntico a TwiML. Llámenos gestiona yaa automáticamente.

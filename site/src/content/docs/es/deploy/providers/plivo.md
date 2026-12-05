@@ -54,18 +54,6 @@ Plivo usa "Aplicaciones XML" para enrutar llamadas:
 
 Llama a tu numero de linea. Deberia escucharse el menu de seleccion de idioma y ser enrutado a traves del flujo normal de llamada.
 
-## Configuracion de WebRTC (opcional)
-
-Plivo WebRTC usa el SDK de navegador con tus credenciales existentes:
-
-1. Ve a **Voice** > **Endpoints** en la Consola de Plivo
-2. Crea un nuevo endpoint (esto actua como la identidad del telefono en el navegador)
-3. En Llamenos, ve a **Configuracion** > **Proveedor de Telefonia**
-4. Activa **Llamadas WebRTC**
-5. Haz clic en **Guardar**
-
-El adaptador genera tokens HMAC de duracion limitada a partir de tu Auth ID y Auth Token para una autenticacion segura en el navegador.
-
 ## Notas especificas de Plivo
 
 - **XML vs TwiML**: Plivo usa su propio formato XML para el control de llamadas, que es similar pero no identico a TwiML. El adaptador de Llamenos genera el XML de Plivo correcto automaticamente.

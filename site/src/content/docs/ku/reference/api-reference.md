@@ -1443,38 +1443,6 @@ Log-a kontrolê zincîrek hash-a SHA-256 (`previousEntryHash` + `entryHash`) ji 
 
 ---
 
-## WebRTC
-
-```
-GET /api/telephony/webrtc-token
-```
-
-**Erêkirin:** Pêwîst e
-
-Tokenek WebRTC ya taybetî ji bo bersiva bangê di gerokê de vedigere.
-
-**Bersiv:**
-
-```json
-{ "token": "string", "provider": "twilio", "identity": "hex64" }
-```
-
-`400` vedigere heke tercîha bangê tenê li ser telefonê hatibe sazkirin.
-
-```
-GET /api/telephony/webrtc-status
-```
-
-**Erêkirin:** Pêwîst e
-
-**Bersiv:**
-
-```json
-{ "available": true, "provider": "twilio" }
-```
-
----
-
 ## Provisioninga amûrê
 
 Ji bo girêdana amûrên nû bi hesabek heyî bi navgîniya guhertoyek ECDH-ê ya demkî.

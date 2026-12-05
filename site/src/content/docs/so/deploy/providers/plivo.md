@@ -54,18 +54,6 @@ Plivo waxay isticmaashaa "XML Applications" si ay u gudbiso calls:
 
 Wac hotline number-kaaga. Waa inaad maqashaa language selection menu oo aad u gudubto normal call flow.
 
-## WebRTC setup (optional)
-
-Plivo WebRTC waxay isticmaashaa Browser SDK with your existing credentials:
-
-1. Aad u guur **Voice** > **Endpoints** in Plivo Console
-2. Create a new endpoint (tani waxay howl gelisaa browser phone identity)
-3. In Llamenos, aad u guur **Settings** > **Telephony Provider**
-4. Toggle **WebRTC Calling** on
-5. Guji **Save**
-
-Adapter-ka waxay soo saartaa time-limited HMAC tokens from your Auth ID and Auth Token for secure browser authentication.
-
 ## Plivo-specific notes
 
 - **XML vs TwiML**: Plivo waxay isticmaashaa XML format-kaaga u gaarka ah for call control, taas oo la mid laakiin aan isku mid ahayn TwiML. Llamenos adapter-ka waxay si otomaatig ah u soo saartaa saxda ah Plivo XML.

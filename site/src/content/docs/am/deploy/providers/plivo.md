@@ -54,18 +54,6 @@ Plivo ጥሪዎችን ለማስተላለፍ "XML Applications" ይጠቀማል�
 
 Hotline ቁጥርዎን ይደውሉ። የቋንቋ ምርጫ ማውጫ እና ተለማማዲ ጥሪ ፍሰት መስማት አለብዎት።
 
-## WebRTC ማዋቀር (አማራጭ)
-
-Plivo WebRTC ከነባሪ መረጃዎችዎ ጋር Browser SDK ይጠቀማል፦
-
-1. በPlivo Console ውስጥ፣ ወደ **Voice** > **Endpoints** ይሂዱ
-2. አዲስ endpoint ይፍጠሩ (ይህ የአሳሽ ስልክ ማንነት ይሆናል)
-3. በLlamenos ውስጥ፣ ወደ **Settings** > **Telephony Provider** ይሂዱ
-4. **WebRTC Calling**ን ያንቁ
-5. **Save** ተጭነው
-
-Adapter ከAuth ID እና Auth Token ጋር ለደህንነታዊ አሳሽ ማረጋገጫ የጊዜ-ተገደብ HMAC tokens ያመነጫል።
-
 ## Plivo-ተናዳድ ማስታወሻዎች
 
 - **XML vs TwiML**: Plivo ለጥሪ ቁጥር የራሱን XML ቅርጸት ይጠቀማል፣ ከTwilio ጋር ተመሳሳይ ነገር ነው። Llamenos adapter ትክክለኛውን Plivo XML በራስ-ሰር ያመነጫል።

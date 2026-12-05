@@ -222,17 +222,6 @@ Panatilihing updated ang Asterisk para sa mga security vulnerability patch:
 sudo apt update && sudo apt upgrade asterisk
 ```
 
-## WebRTC kasama ang Asterisk
-
-Sinusuportahan ng Asterisk ang WebRTC sa pamamagitan ng built-in na WebSocket transport at SIP.js sa browser. Nangangailangan ito ng karagdagang configuration:
-
-1. I-enable ang WebSocket transport sa `http.conf`
-2. Lumikha ng mga PJSIP endpoint para sa mga WebRTC client
-3. I-configure ang DTLS-SRTP para sa media encryption
-4. Gamitin ang SIP.js sa client side (awtomatikong kinokonpigura ng Llamenos kapag napili ang Asterisk)
-
-Ang WebRTC setup kasama ang Asterisk ay mas komplikado kaysa sa mga cloud provider. Tingnan ang gabay sa [WebRTC Browser Calling](/docs/deploy/providers/webrtc) para sa mga detalye.
-
 ## Pag-troubleshoot
 
 - **Tinanggihan ang ARI connection**: I-verify na ang `http.conf` ay may `enabled=yes` at tama ang bind address.

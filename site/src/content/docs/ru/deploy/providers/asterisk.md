@@ -222,17 +222,6 @@ media_encryption_optimistic=yes
 sudo apt update && sudo apt upgrade asterisk
 ```
 
-## WebRTC с Asterisk
-
-Asterisk поддерживает WebRTC через встроенный WebSocket-транспорт и SIP.js в браузере. Это требует дополнительной настройки:
-
-1. Включите WebSocket-транспорт в `http.conf`
-2. Создайте конечные точки PJSIP для WebRTC-клиентов
-3. Настройте DTLS-SRTP для шифрования медиа
-4. Используйте SIP.js на стороне клиента (автоматически настраивается Llamenos при выборе Asterisk)
-
-Настройка WebRTC с Asterisk сложнее, чем с облачными провайдерами. Подробности в руководстве [Звонки через браузер (WebRTC)](/docs/deploy/providers/webrtc).
-
 ## Устранение неполадок
 
 - **Отказ подключения ARI**: Убедитесь, что в `http.conf` установлено `enabled=yes` и адрес привязки правильный.

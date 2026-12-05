@@ -54,18 +54,6 @@ Plivo nrokisaj "XML Applications" richin nub'än taq tzij:
 
 Tacha' awachib'al hotline rajilab'al. Yatikïr nab'än ri rucha'ik ch'ab'äl selection menu chuqa' tib'e' pa ri normal call flow.
 
-## WebRTC ruchojmil (rucha'ik)
-
-Plivo WebRTC nrokisaj ri Browser SDK rik'in aw existing taq ewan taq tzij:
-
-1. Katb'e pa **Voice** > **Endpoints** pa ri Plivo Console
-2. Titz'uk jun k'ak'a' endpoint (re' nusamaj achi'el ri browser phone identity)
-3. Pa Llamenos, katb'e pa **Settings** > **Telephony Provider**
-4. Titz'ij'ij' **WebRTC Calling**
-5. Tipitz' **Save**
-
-Ri adapter nitz'uk time-limited HMAC tokens pa aw Auth ID chuqa' Auth Token richin secure browser authentication.
-
 ## Plivo-specific taq rutzijol
 
 - **XML vs TwiML**: Plivo nrokisaj ri ruk'u'x XML ruwäch richin call control, ri nusamaj achi'el pero man junam ta rik'in TwiML. Ri Llamenos adapter nitz'uk ri correct Plivo XML automatically.

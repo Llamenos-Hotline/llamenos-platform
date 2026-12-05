@@ -30,7 +30,6 @@ Mức độ phơi lộ quyền riêng tư của bạn phụ thuộc vào kênh b
 |--------------------|--------------------------|------------------------|--------------------------|
 | Twilio/SignalWire/Vonage/Plivo | Âm thanh cuộc gọi (trực tiếp), hồ sơ | Siêu dữ liệu cuộc gọi | Ghi chú, bản ghi |
 | Asterisk tự lưu trữ | Không có gì (bạn kiểm soát) | Siêu dữ liệu cuộc gọi | Ghi chú, bản ghi |
-| Trình duyệt-đến-trình duyệt (WebRTC) | Không có gì | Siêu dữ liệu cuộc gọi | Ghi chú, bản ghi |
 
 **Trát hầu tòa với nhà cung cấp điện thoại**: Họ có hồ sơ chi tiết cuộc gọi (thời gian, số điện thoại, thời lượng). Họ KHÔNG có ghi chú hoặc bản ghi. Ghi âm bị tắt theo mặc định.
 
@@ -160,10 +159,7 @@ Khi tình nguyện viên nhận cuộc gọi trên điện thoại cá nhân, s�
 | Kịch bản | Số điện thoại hiển thị với |
 |----------|--------------------------|
 | Cuộc gọi PSTN đến điện thoại tình nguyện viên | Nhà cung cấp điện thoại, nhà mạng |
-| Trình duyệt đến trình duyệt (WebRTC) | Không ai (âm thanh ở lại trong trình duyệt) |
 | Asterisk tự lưu trữ + điện thoại SIP | Chỉ máy chủ Asterisk của bạn |
-
-**Để bảo vệ số điện thoại tình nguyện viên**: Sử dụng cuộc gọi qua trình duyệt (WebRTC) hoặc cung cấp điện thoại SIP kết nối với Asterisk tự lưu trữ.
 
 ---
 

@@ -83,7 +83,6 @@ Este metodo requiere manejar tu nsec directamente, asi que usalo solo si la vinc
 | Configuracion de admin | Si (completa) | Si (limitada) |
 | Gestionar voluntarios | Si | Solo visualizacion |
 | Ver logs de auditoria | Si | Si |
-| Llamadas WebRTC en el navegador | Si | No (usa telefono nativo) |
 | Notificaciones push | Notificaciones del SO | Push nativo (FCM/APNS) |
 | Actualizacion automatica | Tauri updater | App Store / TestFlight |
 | Archivos adjuntos (reportes) | Si | Si |
@@ -93,7 +92,6 @@ Este metodo requiere manejar tu nsec directamente, asi que usalo solo si la vinc
 - **Sin transcripcion del lado del cliente** -- El modelo WASM Whisper requiere recursos significativos de memoria y CPU que son impracticos en dispositivos moviles. La transcripcion de llamadas solo esta disponible en escritorio.
 - **Rendimiento criptografico reducido** -- Aunque la aplicacion movil usa el mismo nucleo Rust de criptografia via UniFFI, las operaciones pueden ser mas lentas en dispositivos antiguos comparado con el rendimiento nativo de escritorio.
 - **Funciones de admin limitadas** -- Algunas operaciones de administrador (gestion masiva de voluntarios, configuracion detallada) solo estan disponibles en la aplicacion de escritorio. La aplicacion movil proporciona vistas de solo lectura para la mayoria de las pantallas de administracion.
-- **Sin llamadas WebRTC** -- Los voluntarios en movil reciben llamadas en su numero de telefono via el proveedor de telefonia, no a traves del navegador. Las llamadas WebRTC dentro de la app son exclusivas del escritorio.
 - **Bateria y conectividad** -- La aplicacion necesita una conexion persistente para recibir actualizaciones en tiempo real. El modo en segundo plano puede estar limitado por la gestion de energia del SO. Manten la aplicacion en primer plano durante los turnos para notificaciones confiables.
 
 ## Solucion de problemas de la aplicacion movil

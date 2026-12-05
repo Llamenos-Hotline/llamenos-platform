@@ -1443,38 +1443,6 @@ GET /api/hubs/:hubId/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dat
 
 ---
 
-## WebRTC
-
-```
-GET /api/telephony/webrtc-token
-```
-
-**Аутентифікація:** Обов'язкова
-
-Повертає токен WebRTC від провайдера для відповіді на дзвінки в браузері.
-
-**Відповідь:**
-
-```json
-{ "token": "string", "provider": "twilio", "identity": "hex64" }
-```
-
-Повертає `400`, якщо налаштування дзвінків встановлено лише на телефон.
-
-```
-GET /api/telephony/webrtc-status
-```
-
-**Аутентифікація:** Обов'язкова
-
-**Відповідь:**
-
-```json
-{ "available": true, "provider": "twilio" }
-```
-
----
-
 ## Підготовка пристрою
 
 Для прив'язки нових пристроїв до існуючого облікового запису через епемеральний обмін ключами ECDH.

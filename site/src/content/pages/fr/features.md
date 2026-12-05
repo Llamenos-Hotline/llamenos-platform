@@ -7,8 +7,6 @@ subtitle: Tout ce dont une plateforme de réponse aux crises a besoin, dans un s
 
 **5 fournisseurs vocaux** — Choisissez parmi Twilio, SignalWire, Vonage, Plivo ou Asterisk auto-hébergé. Configurez votre fournisseur dans l'interface des paramètres administrateur ou lors de l'assistant de configuration. Changez de fournisseur à tout moment sans modification de code.
 
-**Appels WebRTC via le navigateur** — Les bénévoles peuvent répondre aux appels directement dans le navigateur sans téléphone. Génération de jetons WebRTC spécifique au fournisseur pour Twilio, SignalWire, Vonage et Plivo. Préférence d'appel configurable par bénévole (téléphone, navigateur, ou les deux).
-
 ## Routage des appels
 
 **Sonnerie parallèle** — Lorsqu'un appelant compose le numéro, chaque bénévole en service et disponible sonne simultanément. Le premier bénévole à décrocher reçoit l'appel ; les autres sonneries s'arrêtent immédiatement.

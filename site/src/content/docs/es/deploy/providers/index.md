@@ -7,13 +7,13 @@ Llamenos soporta multiples proveedores de telefonia a traves de su interfaz **Te
 
 ## Proveedores soportados
 
-| Proveedor | Tipo | Modelo de Precios | Soporte WebRTC | Dificultad | Ideal Para |
-|---|---|---|---|---|---|
-| **Twilio** | Nube | Por minuto | Si | Facil | Comenzar rapidamente |
-| **SignalWire** | Nube | Por minuto (mas barato) | Si | Facil | Organizaciones con presupuesto limitado |
-| **Vonage** | Nube | Por minuto | Si | Medio | Cobertura internacional |
-| **Plivo** | Nube | Por minuto | Si | Medio | Opcion economica en la nube |
-| **Asterisk** | Autoalojado | Solo costo del trunk SIP | Si (SIP.js) | Dificil | Maxima privacidad, despliegue a escala |
+| Proveedor | Tipo | Modelo de Precios | Dificultad | Ideal Para |
+|---|---|---|---|---|
+| **Twilio** | Nube | Por minuto | Facil | Comenzar rapidamente |
+| **SignalWire** | Nube | Por minuto (mas barato) | Facil | Organizaciones con presupuesto limitado |
+| **Vonage** | Nube | Por minuto | Medio | Cobertura internacional |
+| **Plivo** | Nube | Por minuto | Medio | Opcion economica en la nube |
+| **Asterisk** | Autoalojado | Solo costo del trunk SIP | Dificil | Maxima privacidad, despliegue a escala |
 
 ## Comparacion de precios
 
@@ -37,7 +37,6 @@ Todos los proveedores en la nube facturan por minuto con granularidad por segund
 | Transcripcion en vivo | Si | Si | Si | Si | Si (via bridge) |
 | CAPTCHA de voz | Si | Si | Si | Si | Si |
 | Buzon de voz | Si | Si | Si | Si | Si |
-| Llamadas WebRTC en navegador | Si | Si | Si | Si | Si (SIP.js) |
 | Validacion de webhooks | Si | Si | Si | Si | Personalizada (HMAC) |
 | Timbre en paralelo | Si | Si | Si | Si | Si |
 | Cola / musica en espera | Si | Si | Si | Si | Si |
@@ -59,4 +58,3 @@ Consulta las guias individuales de configuracion para instrucciones paso a paso:
 - [Configurar Vonage](/docs/deploy/providers/vonage)
 - [Configurar Plivo](/docs/deploy/providers/plivo)
 - [Configurar Asterisk (Autoalojado)](/docs/deploy/providers/asterisk)
-- [Llamadas WebRTC en el Navegador](/docs/deploy/providers/webrtc)

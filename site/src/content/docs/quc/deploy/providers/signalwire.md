@@ -52,16 +52,6 @@ Titz'ib'äx pa [signalwire.com/signup](https://signalwire.com/signup). Chuwäch 
 
 Tacha' awachib'al hotline rajilab'al. Yatikïr nab'än ri rucha'ik ch'ab'äl selection menu chuqa' tib'e' pa ri call flow.
 
-## WebRTC ruchojmil (rucha'ik)
-
-SignalWire WebRTC nrokisaj ri junam API key pattern achi'el Twilio:
-
-1. Pa aw SignalWire Dashboard, titz'uk jun **API Key** pa **API** > **Tokens**
-2. Pa Llamenos, katb'e pa **Settings** > **Telephony Provider**
-3. Titz'ij'ij' **WebRTC Calling**
-4. Tiya' ri API Key SID, API Key Secret, chuqa' Application SID
-5. Tipitz' **Save**
-
 ## Taq ruk'ayewal pa Twilio
 
 - **LaML vs TwiML**: SignalWire nrokisaj LaML, ri nusamaj functionally identical pa TwiML. Llamenos nub'än re' automatically.

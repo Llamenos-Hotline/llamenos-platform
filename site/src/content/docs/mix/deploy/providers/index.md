@@ -7,16 +7,16 @@ Llámenos soporta múltiples proveedores telefonía través interfaz **Telephony
 
 ## Proveedores soportados
 
-| Proveedor | Tipo | Modelo Precios | Soporte WebRTC | Dificultad Configuración | Mejor nuu |
-|---|---|---|---|---|---|
-| **Twilio** | Nube | Por minuto | Saa | Fácil | Inicio rápido |
-| **SignalWire** | Nube | Por minuto (más barato) | Saa | Fácil | Organizaciones conscientes costos |
-| **Vonage** | Nube | Por minuto | Saa | Media | Cobertura internacional |
-| **Plivo** | Nube | Por minuto | Saa | Media | Opción nube económica |
-| **Telnyx** | Nube | Por minuto | Saa | Media | Amigable desarrolladores |
-| **Bandwidth** | Nube | Por minuto | Saa | Media | Grado operador EE.UU. |
-| **Asterisk** | Autoalojado | Solo costo SIP trunk | Saa (vía sip-bridge) | Difícil | Máxima privacidad |
-| **FreeSWITCH** | Autoalojado | Solo costo SIP trunk | Saa (vía sip-bridge) | Difícil | Alto volumen |
+| Proveedor | Tipo | Modelo Precios | Dificultad Configuración | Mejor nuu |
+|---|---|---|---|---|
+| **Twilio** | Nube | Por minuto | Fácil | Inicio rápido |
+| **SignalWire** | Nube | Por minuto (más barato) | Fácil | Organizaciones conscientes costos |
+| **Vonage** | Nube | Por minuto | Media | Cobertura internacional |
+| **Plivo** | Nube | Por minuto | Media | Opción nube económica |
+| **Telnyx** | Nube | Por minuto | Media | Amigable desarrolladores |
+| **Bandwidth** | Nube | Por minuto | Media | Grado operador EE.UU. |
+| **Asterisk** | Autoalojado | Solo costo SIP trunk | Difícil | Máxima privacidad |
+| **FreeSWITCH** | Autoalojado | Solo costo SIP trunk | Difícil | Alto volumen |
 
 ## Comparación precios
 
@@ -39,7 +39,6 @@ Costos aproximados por minuto nuu llamadas voz EE.UU. (varían por región ni vo
 | Transcripción en vivo | Saa | Saa | Saa | Saa | Saa (vía bridge) |
 | CAPTCHA voz | Saa | Saa | Saa | Saa | Saa |
 | Buzón voz | Saa | Saa | Saa | Saa | Saa |
-| Llamadas WebRTC navegador | Saa | Saa | Saa | Saa | Saa (SIP.js) |
 | Validación webhook | Saa | Saa | Saa | Saa | Personalizado (HMAC) |
 | Timbrado paralelo | Saa | Saa | Saa | Saa | Saa |
 
@@ -73,4 +72,3 @@ Ver guías configuración individuales:
 - [Configurar: SMS](/docs/en/deploy/providers/sms)
 - [Configurar: WhatsApp](/docs/en/deploy/providers/whatsapp)
 - [Configurar: Signal](/docs/en/deploy/providers/signal)
-- [Llamadas WebRTC Navegador](/docs/en/deploy/providers/webrtc)

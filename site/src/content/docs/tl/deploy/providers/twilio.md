@@ -55,29 +55,6 @@ Palitan ang `your-worker-url.com` ng iyong aktwal na Cloudflare Worker URL.
 
 Tawagan ang numero ng iyong hotline mula sa isang telepono. Dapat marinig mo ang menu ng pagpili ng wika. Kung may mga boluntaryo sa shift, dadaan ang tawag.
 
-## WebRTC setup (opsyonal)
-
-Para payagan ang mga boluntaryo na sagutin ang mga tawag sa kanilang browser sa halip na sa kanilang telepono:
-
-### Lumikha ng API Key
-
-1. Pumunta sa **Account** > **API keys & tokens** sa Twilio Console
-2. I-click ang **Create API Key**
-3. Piliin ang **Standard** key type
-4. I-save ang **SID** at **Secret** -- ang secret ay ipinapakita lamang nang isang beses
-
-### I-enable sa Llamenos
-
-1. Pumunta sa **Settings** > **Telephony Provider**
-2. I-toggle on ang **WebRTC Calling**
-3. Ilagay ang:
-   - **API Key SID**: mula sa API key na ginawa mo
-   - **API Key Secret**: mula sa API key na ginawa mo
-   - **TwiML App SID**: mula sa TwiML App na ginawa mo
-4. I-click ang **Save**
-
-Tingnan ang [WebRTC Browser Calling](/docs/deploy/providers/webrtc) para sa setup ng boluntaryo at pag-troubleshoot.
-
 ## Pag-troubleshoot
 
 - **Hindi dumarating ang mga tawag**: I-verify na tama ang webhook URL at naka-deploy ang iyong Worker. Suriin ang Twilio Console error logs.

@@ -52,16 +52,6 @@ SignalWire, uyumlu bir API ile Twilio'ya uygun maliyetli bir alternatiftir. LaML
 
 Yardım hattı numaranızı arayın. Dil seçimi menüsünü ve ardından çağrı akışını duymalısınız.
 
-## WebRTC kurulumu (isteğe bağlı)
-
-SignalWire WebRTC, Twilio ile aynı API anahtarı modelini kullanır:
-
-1. SignalWire Panelinizde, **API** > **Tokenlar** altında bir **API Anahtarı** oluşturun
-2. Llamenos'ta, **Ayarlar** > **Telefon Sağlayıcısı** bölümüne gidin
-3. **WebRTC Çağrısı**'nı açın
-4. API Anahtarı SID, API Anahtarı Secret ve Uygulama SID'sini girin
-5. **Kaydet**'e tıklayın
-
 ## Twilio'dan farklılıklar
 
 - **LaML vs TwiML**: SignalWire, işlevsel olarak TwiML ile aynı olan LaML kullanır. Llamenos bunu otomatik olarak işler.

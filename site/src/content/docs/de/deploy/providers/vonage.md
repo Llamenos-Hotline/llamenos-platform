@@ -56,17 +56,6 @@ Vonage buendelt die Konfiguration in "Anwendungen":
 
 Rufen Sie Ihre Hotline-Nummer an. Sie sollten das Sprachauswahlmenue hoeren. Ueberpruefen Sie, ob Anrufe an die Freiwilligen im Dienst weitergeleitet werden.
 
-## WebRTC-Einrichtung (optional)
-
-Vonage WebRTC verwendet die bereits erstellten Anwendungszugangsdaten:
-
-1. Gehen Sie in Llamenos zu **Einstellungen** > **Telefonieanbieter**
-2. Aktivieren Sie **WebRTC-Anrufe**
-3. Geben Sie den Inhalt des **Private Key** ein (der vollstaendige PEM-Text aus der heruntergeladenen Datei)
-4. Klicken Sie auf **Speichern**
-
-Die Application ID ist bereits konfiguriert. Vonage generiert RS256-JWTs mit dem privaten Schluessel fuer die Browser-Authentifizierung.
-
 ## Vonage-spezifische Hinweise
 
 - **NCCO vs TwiML**: Vonage verwendet NCCO (Nexmo Call Control Objects) im JSON-Format statt XML-Markup. Der Llamenos-Adapter generiert das korrekte Format automatisch.

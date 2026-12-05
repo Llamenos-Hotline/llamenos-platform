@@ -7,16 +7,16 @@ Llamenos በ**TelephonyAdapter** በተሰኘው በይነገጽ በኩል ብ�
 
 ## የተደገፉ አቅራቢዎች
 
-| አቅራቢ | አይነት | የዋጋ ሞዴል | WebRTC ድጋፍ | የማዋቀር ውስብስብነት | ለምን ጥሩ ነው |
-|---|---|---|---|---|---|
-| **Twilio** | Cloud | በደቂቃ | አዎ | ቀላል | በፍጥነት መጀመር |
-| **SignalWire** | Cloud | በደቂቃ (ያነሰ) | አዎ | ቀላል | ዋጋን የሚጠብቁ ድርጅቶች |
-| **Vonage** | Cloud | በደቂቃ | አዎ | መካከለኛ | ዓለም አቀፍ ድጋፍ |
-| **Plivo** | Cloud | በደቂቃ | አዎ | መካከለኛ | በጀት የሚስማማ አማራጭ |
-| **Telnyx** | Cloud | በደቂቃ | አዎ | መካከለኛ | ለገንቢዎች ተስማሚ |
-| **Bandwidth** | Cloud | በደቂቃ | አዎ | መካከለኛ | የአሜሪካ ጥራት |
-| **Asterisk** | ራስ-ማስተናገድ | SIP trunk ዋጋ ብቻ | አዎ (sip-bridge በኩል) | ከባድ | ከፍተኛ ግላዊነት |
-| **FreeSWITCH** | ራስ-ማስተናገድ | SIP trunk ዋጋ ብቻ | አዎ (sip-bridge በኩል) | ከባድ | ከፍተኛ መጠን |
+| አቅራቢ | አይነት | የዋጋ ሞዴል | የማዋቀር ውስብስብነት | ለምን ጥሩ ነው |
+|---|---|---|---|---|
+| **Twilio** | Cloud | በደቂቃ | ቀላል | በፍጥነት መጀመር |
+| **SignalWire** | Cloud | በደቂቃ (ያነሰ) | ቀላል | ዋጋን የሚጠብቁ ድርጅቶች |
+| **Vonage** | Cloud | በደቂቃ | መካከለኛ | ዓለም አቀፍ ድጋፍ |
+| **Plivo** | Cloud | በደቂቃ | መካከለኛ | በጀት የሚስማማ አማራጭ |
+| **Telnyx** | Cloud | በደቂቃ | መካከለኛ | ለገንቢዎች ተስማሚ |
+| **Bandwidth** | Cloud | በደቂቃ | መካከለኛ | የአሜሪካ ጥራት |
+| **Asterisk** | ራስ-ማስተናገድ | SIP trunk ዋጋ ብቻ | ከባድ | ከፍተኛ ግላዊነት |
+| **FreeSWITCH** | ራስ-ማስተናገድ | SIP trunk ዋጋ ብቻ | ከባድ | ከፍተኛ መጠን |
 
 ## የዋጋ ውድድር
 
@@ -39,7 +39,6 @@ Llamenos በ**TelephonyAdapter** በተሰኘው በይነገጽ በኩል ብ�
 | በጊዜ-እውነታ transcription | አዎ | አዎ | አዎ | አዎ | አዎ (bridge በኩል) |
 | Voice CAPTCHA | አዎ | አዎ | አዎ | አዎ | አዎ |
 | Voicemail | አዎ | አዎ | አዎ | አዎ | አዎ |
-| WebRTC አሳሽ ጥሪ | አዎ | አዎ | አዎ | አዎ | አዎ (SIP.js) |
 | Webhook ማረጋገጫ | አዎ | አዎ | አዎ | አዎ | ብጁ (HMAC) |
 | ተመሳሳይ ጊዜ መደወል | አዎ | አዎ | አዎ | አዎ | አዎ |
 
@@ -73,4 +72,3 @@ PBX_TYPE=kamailio      # Kamailio
 - [SMS ማዋቀር](/docs/en/deploy/providers/sms)
 - [WhatsApp ማዋቀር](/docs/en/deploy/providers/whatsapp)
 - [Signal ማዋቀር](/docs/en/deploy/providers/signal)
-- [WebRTC አሳሽ ጥሪ](/docs/en/deploy/providers/webrtc)

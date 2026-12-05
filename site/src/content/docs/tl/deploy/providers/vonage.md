@@ -56,17 +56,6 @@ Nagsasama ang Vonage ng configuration sa "Applications":
 
 Tawagan ang numero ng iyong hotline. Dapat marinig mo ang menu ng pagpili ng wika. I-verify na naru-route ang mga tawag sa mga boluntaryo na nasa shift.
 
-## WebRTC setup (opsyonal)
-
-Ang Vonage WebRTC ay gumagamit ng mga Application credential na nagawa mo na:
-
-1. Sa Llamenos, pumunta sa **Settings** > **Telephony Provider**
-2. I-toggle on ang **WebRTC Calling**
-3. Ilagay ang nilalaman ng **Private Key** (ang buong PEM text mula sa file na na-download mo)
-4. I-click ang **Save**
-
-Naka-configure na ang Application ID. Gumagawa ang Vonage ng mga RS256 JWT gamit ang private key para sa browser authentication.
-
 ## Mga tala na tiyak sa Vonage
 
 - **NCCO vs TwiML**: Gumagamit ang Vonage ng NCCO (Nexmo Call Control Objects) sa JSON format sa halip na XML markup. Awtomatikong bumubuo ang Llamenos adapter ng tamang format.

@@ -7,8 +7,6 @@ subtitle: Mọi thứ một nền tảng ứng phó khủng hoảng cần, trong
 
 **5 nhà cung cấp thoại** — Chọn từ Twilio, SignalWire, Vonage, Plivo hoặc Asterisk tự lưu trữ. Cấu hình nhà cung cấp trong giao diện quản trị hoặc trình hướng dẫn. Chuyển đổi nhà cung cấp bất kỳ lúc nào mà không cần thay đổi mã.
 
-**Gọi WebRTC qua trình duyệt** — Tình nguyện viên có thể nhận cuộc gọi trực tiếp trong trình duyệt mà không cần điện thoại. Tạo token WebRTC theo nhà cung cấp cho Twilio, SignalWire, Vonage và Plivo. Tùy chọn gọi cấu hình theo tình nguyện viên (điện thoại, trình duyệt hoặc cả hai).
-
 ## Định tuyến cuộc gọi
 
 **Chuông song song** — Khi người gọi quay số, tất cả tình nguyện viên đang trực và rảnh chuông cùng lúc. Tình nguyện viên đầu tiên nhấc máy nhận cuộc gọi; chuông khác dừng ngay.

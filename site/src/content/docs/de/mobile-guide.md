@@ -83,7 +83,6 @@ Diese Methode erfordert den direkten Umgang mit Ihrem nsec, verwenden Sie sie da
 | Admin-Einstellungen | Ja (vollstaendig) | Ja (eingeschraenkt) |
 | Freiwillige verwalten | Ja | Nur Ansicht |
 | Audit-Logs anzeigen | Ja | Ja |
-| WebRTC-Browseranrufe | Ja | Nein (verwendet natives Telefon) |
 | Push-Benachrichtigungen | OS-Benachrichtigungen | Natives Push (FCM/APNS) |
 | Auto-Update | Tauri Updater | App Store / TestFlight |
 | Dateianbhaenge (Berichte) | Ja | Ja |
@@ -93,7 +92,6 @@ Diese Methode erfordert den direkten Umgang mit Ihrem nsec, verwenden Sie sie da
 - **Keine client-seitige Transkription** -- Das WASM Whisper-Modell erfordert erhebliche Speicher- und CPU-Ressourcen, die auf Mobilgeraeten unpraktisch sind. Anruftranskription ist nur auf dem Desktop verfuegbar.
 - **Reduzierte Krypto-Leistung** -- Obwohl die Mobile-App denselben Rust-Kryptokern ueber UniFFI verwendet, koennen Operationen auf aelteren Geraeten im Vergleich zur nativen Desktop-Leistung langsamer sein.
 - **Eingeschraenkte Admin-Funktionen** -- Einige Admin-Operationen (Massen-Freiwilligenverwaltung, detaillierte Einstellungskonfiguration) sind nur in der Desktop-App verfuegbar. Die Mobile-App bietet Nur-Lese-Ansichten fuer die meisten Admin-Bildschirme.
-- **Keine WebRTC-Anrufe** -- Mobile Freiwillige empfangen Anrufe auf ihrer Telefonnummer ueber den Telefonieanbieter, nicht ueber den Browser. WebRTC-In-App-Anrufe sind nur auf dem Desktop verfuegbar.
 - **Akku und Konnektivitaet** -- Die App benoetigt eine dauerhafte Verbindung, um Echtzeit-Updates zu empfangen. Der Hintergrundmodus kann durch das OS-Energiemanagement eingeschraenkt sein. Halten Sie die App waehrend der Schichten im Vordergrund fuer zuverlaessige Benachrichtigungen.
 
 ## Fehlerbehebung der Mobile-App

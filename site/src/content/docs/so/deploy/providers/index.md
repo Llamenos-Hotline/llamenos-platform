@@ -7,16 +7,16 @@ Llamenos waxay taageertaa multiple telephony providers iyadoo loo marayo **Telep
 
 ## Supported providers
 
-| Provider | Nooc | Pricing Model | WebRTC Support | Setup Difficulty | Ugu Fiican |
-|---|---|---|---|---|---|
-| **Twilio** | Cloud | Per-minute | Yes | Easy | Getting started quickly |
-| **SignalWire** | Cloud | Per-minute (cheaper) | Yes | Easy | Cost-conscious organizations |
-| **Vonage** | Cloud | Per-minute | Yes | Medium | International coverage |
-| **Plivo** | Cloud | Per-minute | Yes | Medium | Budget cloud option |
-| **Telnyx** | Cloud | Per-minute | Yes | Medium | Developer-friendly |
-| **Bandwidth** | Cloud | Per-minute | Yes | Medium | US carrier-grade |
-| **Asterisk** | Self-hosted | SIP trunk cost only | Yes (via sip-bridge) | Hard | Maximum privacy |
-| **FreeSWITCH** | Self-hosted | SIP trunk cost only | Yes (via sip-bridge) | Hard | High-volume |
+| Provider | Nooc | Pricing Model | Setup Difficulty | Ugu Fiican |
+|---|---|---|---|---|
+| **Twilio** | Cloud | Per-minute | Easy | Getting started quickly |
+| **SignalWire** | Cloud | Per-minute (cheaper) | Easy | Cost-conscious organizations |
+| **Vonage** | Cloud | Per-minute | Medium | International coverage |
+| **Plivo** | Cloud | Per-minute | Medium | Budget cloud option |
+| **Telnyx** | Cloud | Per-minute | Medium | Developer-friendly |
+| **Bandwidth** | Cloud | Per-minute | Medium | US carrier-grade |
+| **Asterisk** | Self-hosted | SIP trunk cost only | Hard | Maximum privacy |
+| **FreeSWITCH** | Self-hosted | SIP trunk cost only | Hard | High-volume |
 
 ## Pricing comparison
 
@@ -39,7 +39,6 @@ Qiimaha qiyaastiga ah ee US voice calls per-minute (ku kala duwan region iyo vol
 | Live transcription | Yes | Yes | Yes | Yes | Yes (via bridge) |
 | Voice CAPTCHA | Yes | Yes | Yes | Yes | Yes |
 | Voicemail | Yes | Yes | Yes | Yes | Yes |
-| WebRTC browser calling | Yes | Yes | Yes | Yes | Yes (SIP.js) |
 | Webhook validation | Yes | Yes | Yes | Yes | Custom (HMAC) |
 | Parallel ringing | Yes | Yes | Yes | Yes | Yes |
 
@@ -73,4 +72,3 @@ Eeg tilmaamayaasha gaarka ah:
 - [Setup: SMS](/docs/en/deploy/providers/sms)
 - [Setup: WhatsApp](/docs/en/deploy/providers/whatsapp)
 - [Setup: Signal](/docs/en/deploy/providers/signal)
-- [WebRTC Browser Calling](/docs/en/deploy/providers/webrtc)

@@ -7,13 +7,13 @@ Llamenos unterstuetzt mehrere Telefonieanbieter ueber seine **TelephonyAdapter**
 
 ## Unterstuetzte Anbieter
 
-| Anbieter | Typ | Preismodell | WebRTC-Unterstuetzung | Einrichtungsschwierigkeit | Ideal fuer |
-|---|---|---|---|---|---|
-| **Twilio** | Cloud | Pro Minute | Ja | Einfach | Schneller Einstieg |
-| **SignalWire** | Cloud | Pro Minute (guenstiger) | Ja | Einfach | Kostenbewusste Organisationen |
-| **Vonage** | Cloud | Pro Minute | Ja | Mittel | Internationale Abdeckung |
-| **Plivo** | Cloud | Pro Minute | Ja | Mittel | Guenstige Cloud-Option |
-| **Asterisk** | Selbst gehostet | Nur SIP-Trunk-Kosten | Ja (SIP.js) | Schwer | Maximale Privatsphaere, Deployment im grossen Massstab |
+| Anbieter | Typ | Preismodell | Einrichtungsschwierigkeit | Ideal fuer |
+|---|---|---|---|---|
+| **Twilio** | Cloud | Pro Minute | Einfach | Schneller Einstieg |
+| **SignalWire** | Cloud | Pro Minute (guenstiger) | Einfach | Kostenbewusste Organisationen |
+| **Vonage** | Cloud | Pro Minute | Mittel | Internationale Abdeckung |
+| **Plivo** | Cloud | Pro Minute | Mittel | Guenstige Cloud-Option |
+| **Asterisk** | Selbst gehostet | Nur SIP-Trunk-Kosten | Schwer | Maximale Privatsphaere, Deployment im grossen Massstab |
 
 ## Preisvergleich
 
@@ -37,7 +37,6 @@ Alle Cloud-Anbieter rechnen pro Minute mit sekundengenauer Abrechnung ab. Die Ko
 | Live-Transkription | Ja | Ja | Ja | Ja | Ja (ueber Bridge) |
 | Sprach-CAPTCHA | Ja | Ja | Ja | Ja | Ja |
 | Voicemail | Ja | Ja | Ja | Ja | Ja |
-| WebRTC-Browseranrufe | Ja | Ja | Ja | Ja | Ja (SIP.js) |
 | Webhook-Validierung | Ja | Ja | Ja | Ja | Benutzerdefiniert (HMAC) |
 | Paralleles Klingeln | Ja | Ja | Ja | Ja | Ja |
 | Warteschlange / Wartemusik | Ja | Ja | Ja | Ja | Ja |
@@ -59,4 +58,3 @@ Siehe die einzelnen Einrichtungsanleitungen fuer Schritt-fuer-Schritt-Anweisunge
 - [Einrichtung: Vonage](/docs/deploy/providers/vonage)
 - [Einrichtung: Plivo](/docs/deploy/providers/plivo)
 - [Einrichtung: Asterisk (selbst gehostet)](/docs/deploy/providers/asterisk)
-- [WebRTC-Browseranrufe](/docs/deploy/providers/webrtc)

@@ -39,8 +39,8 @@ Llámenos fue diseñado desde inicio proteger llamantes ni voluntarios contra ad
 
 ### Proveedores Nube (6)
 
-- **Twilio** — WebRTC completo, voz programable, SIP trunking
-- **SignalWire** — API compatible Twilio, menor costo, soporte WebRTC
+- **Twilio** — voz programable, SIP trunking
+- **SignalWire** — API compatible Twilio, menor costo
 - **Vonage** (Nexmo) — Opción residencia datos europea
 - **Plivo** — Costo-efectivo, cobertura global
 - **Telnyx** — Precios competitivos, integración Mission Control Portal
@@ -62,8 +62,6 @@ Ambos usan clase base `SipBridgeAdapter` nuu variable entorno `PBX_TYPE` selecci
 **Cola nuu música espera** — Si todos voluntarios ocupados, llamantes entran cola nuu música espera configurable. Timeout ajustable (30–300 segundos). Pasa buzón voz si no hay respuesta.
 
 **Fallback buzón voz** — Llamantes pueden dejar buzón voz (hasta 5 minutos). Buzones voz transcritos vía Whisper lado cliente ni cifrados nuu revisión ña'a.
-
-**Llamadas navegador WebRTC** — Voluntarios responden llamadas directamente nuu navegador sin teléfono. Generación token WebRTC específica proveedor nuu Twilio, SignalWire, Vonage, ni Plivo.
 
 **Mitigación spam** — CAPTCHA voz (entrada teclado 4 dígitos aleatorios), limitación tasa ventana deslizante por número teléfono, ni listas bloqueo tiempo real. Ña'as alternan cada control independientemente sin reinicios. Indicaciones IVR personalizadas nuu fallback TTS.
 

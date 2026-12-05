@@ -30,7 +30,6 @@ Ekspozisyon vi prive ou depann de ki chanèl ou aktive:
 |----------------|----------------------|--------------|--------------------------|
 | Twilio/SignalWire/Vonage/Plivo | Odyo apèl (an dirèk), dosye | Metadata apèl | Nòt, transkripyon |
 | Asterisk otojere | Anyen (ou kontwole li) | Metadata apèl | Nòt, transkripyon |
-| Navigatè-a-navigatè (WebRTC) | Anyen | Metadata apèl | Nòt, transkripyon |
 
 **Sibpena founisè telefoni**: Yo gen dosye apèl detaye (lè, nimewo, dire). Yo PA gen nòt apèl oswa transkripyon. Anrejistreman dezaktive pa defò.
 
@@ -160,10 +159,7 @@ Lè volontè yo resevwa apèl sou telefòn pèsonèl yo, nimewo yo ekspòze bay 
 | Sena | Nimewo telefòn vizib pou |
 |------|------------------------|
 | Apèl PSTN nan telefòn volontè | Founisè telefoni, operatè selilè |
-| Navigatè-a-navigatè (WebRTC) | Pèsonn (odyo rete nan navigatè) |
 | Asterisk otojere + telefòn SIP | Sèlman sèvè Asterisk ou a |
-
-**Pou pwoteje nimewo telefòn volontè**: Itilize apèl ki baze sou navigatè (WebRTC) oswa bay telefòn SIP ki konekte ak Asterisk otojere.
 
 ---
 

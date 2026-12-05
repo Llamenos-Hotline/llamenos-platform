@@ -55,29 +55,6 @@ Ranplase `your-worker-url.com` ak URL Cloudflare Worker reyèl ou a.
 
 Rele nimewo liy dirèk ou a soti nan yon telefòn. Ou ta dwe tande meni seleksyon lang la. Si gen volontè nan ekip travay, apèl la ap pase.
 
-## WebRTC setup (opsyonèl)
-
-Pou pèmèt volontè yo reponn apèl nan navigatè yo olye ke nan telefòn yo:
-
-### Kreye yon API Key
-
-1. Ale nan **Account** > **API keys & tokens** nan Twilio Console
-2. Klike sou **Create API Key**
-3. Chwazi tip kle **Standard**
-4. Sere **SID** ak **Secret** -- sekrè a montre yon sèl fwa
-
-### Aktive nan Llamenos
-
-1. Ale nan **Settings** > **Telephony Provider**
-2. Aktive **WebRTC Calling**
-3. Antre:
-   - **API Key SID**: nan API key ou te kreye a
-   - **API Key Secret**: nan API key ou te kreye a
-   - **TwiML App SID**: nan TwiML App ou te kreye a
-4. Klike sou **Save**
-
-Gade [Apèl nan Navigatè ak WebRTC](/docs/deploy/providers/webrtc) pou konfigirasyon volontè ak depannaj.
-
 ## Depannaj
 
 - **Apèl pa rive**: Verifye ke URL webhook la kòrèk epi Worker ou a deplwaye. Tcheke jounal erè Twilio Console.
