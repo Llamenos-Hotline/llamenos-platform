@@ -3,6 +3,7 @@ import type {
   AvailableNumber,
   NumberSearchQuery,
   NumberProvisionRequest,
+  SipTrunkStatus,
 } from '@protocol/schemas/provider-setup'
 import type { TelephonyProviderType } from '@protocol/schemas/settings'
 import type { ProviderCapability } from '@protocol/schemas/provider-setup'
@@ -131,4 +132,10 @@ export interface ProviderCapabilityImpl {
     credentials: Record<string, unknown>,
     request: SipTrunkRequest,
   ): Promise<SipTrunkConfig>
+
+  /**
+   * Read the trunk back from the provider (providers whose trunk can be read).
+   * Never returns a password: carrier-issued ones are write-only.
+   */
+  getSipTrunkStatus?(credentials: Record<string, unknown>): Promise<SipTrunkStatus>
 }

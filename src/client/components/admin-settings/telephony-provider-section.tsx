@@ -19,6 +19,7 @@ import { Radio, Save, Loader2, RefreshCw } from 'lucide-react'
 import { ProviderStatusBadge } from '@/components/setup/ProviderStatusBadge'
 import { VoiceWebhookConfirmation } from '@/components/setup/VoiceWebhookConfirmation'
 import { InAppAudioNotice } from '@/components/setup/InAppAudioNotice'
+import { SipTrunkForm } from '@/components/setup/SipTrunkForm'
 import { supportsInAppAudio } from '@/lib/in-app-audio'
 
 interface Props {
@@ -217,7 +218,8 @@ export function TelephonyProviderSection({ config, draft, onConfigChange, onDraf
               <Input
                 value={draft.ariUrl || ''}
                 onChange={(e) => updateDraft({ ariUrl: e.target.value })}
-                placeholder="https://asterisk.example.com:8089/ari"
+                placeholder="http://asterisk:8088"
+                data-testid="ari-url"
               />
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -237,6 +239,7 @@ export function TelephonyProviderSection({ config, draft, onConfigChange, onDraf
                 />
               </div>
             </div>
+            <SipTrunkForm providerSaved={config?.type === 'asterisk'} />
             <div className="space-y-1">
               <Label>{t('telephonyProvider.bridgeCallbackUrl')}</Label>
               <p className="text-xs text-muted-foreground">{t('telephonyProvider.bridgeCallbackUrlHelp')}</p>

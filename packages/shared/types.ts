@@ -38,7 +38,7 @@ export interface TelephonyProviderConfig {
   // authToken shared with Twilio field
 
   // Asterisk ARI
-  ariUrl?: string           // e.g. https://asterisk.example.com:8089/ari
+  ariUrl?: string           // the ARI base URL, without /ari (the server appends it): http://asterisk:8088 on the shipped compose
   ariUsername?: string
   ariPassword?: string
   bridgeCallbackUrl?: string // URL the ARI bridge posts webhooks to

@@ -1,6 +1,8 @@
 import type {
   OwnedNumber,
   AvailableNumber,
+  SipTrunkCarrierState,
+  SipTrunkStatus,
 } from '@protocol/schemas/provider-setup'
 import type { ProviderCapabilityImpl, ConnectionTestResult, SipTrunkConfig, SipTrunkRequest } from '../types'
 import { ProviderApiError } from '../types'
@@ -161,6 +163,37 @@ export const asteriskProvider: ProviderCapabilityImpl = {
 
     return { sipProvider: trunk.domain, sipUsername: trunk.auth?.username }
   },
+
+  /**
+   * Read the trunk back out of the PBX: whether one is written, who it points at, how it
+   * authenticates and whether the PBX can reach the carrier.
+   *
+   * Only the objects that carry no secret are read — the `auth` object holds the carrier
+   * password and is never fetched. ARI reports no outbound-registration state, so the carrier
+   * is "reachable" when the PBX's qualify probe of it succeeds, which is as far as ARI can say.
+   */
+  async getSipTrunkStatus(credentials: Record<string, unknown>): Promise<SipTrunkStatus> {
+    const ariUrl = String(credentials.ariUrl ?? '')
+    const ssrfError = await validateExternalUrlWithDns(ariUrl, 'Asterisk ARI URL')
+    if (ssrfError) {
+      throw new ProviderApiError(ssrfError, 400, 'SSRF validation failed')
+    }
+    const ari = ariConfigClient(ariUrl, String(credentials.ariUsername ?? ''), String(credentials.ariPassword ?? ''))
+
+    const aor = await ari.read('aor', TRUNK)
+    if (!aor) return { provisioned: false }
+    const registration = await ari.read('registration', TRUNK)
+
+    const domain = aor.get('contact')?.replace(/^sip:/, '')
+    const username = registration?.get('client_uri')?.match(/^sip:([^@]+)@/)?.[1]
+    return {
+      provisioned: true,
+      domain,
+      authentication: registration ? 'registration' : 'ip',
+      username,
+      carrier: await ari.carrierState(TRUNK),
+    }
+  },
 }
 
 /**
@@ -277,6 +310,31 @@ function ariConfigClient(ariUrl: string, ariUsername: string, ariPassword: strin
         throw new ProviderApiError(`Asterisk rejected the SIP trunk's ${type}`, res.status, await res.text())
       }
       await res.body?.cancel()
+    },
+
+    /** The object's fields, or undefined when it does not exist */
+    async read(type: TrunkObjectType, id: string): Promise<Map<string, string> | undefined> {
+      const res = await safeFetch(url(type, id), { headers })
+      if (res.status === 404) {
+        await res.body?.cancel()
+        return undefined
+      }
+      if (!res.ok) {
+        throw new ProviderApiError(`Asterisk refused to read the SIP trunk's ${type}`, res.status, await res.text())
+      }
+      const tuples = (await res.json()) as { attribute: string; value: string }[]
+      return new Map(tuples.map(({ attribute, value }) => [attribute, value]))
+    },
+
+    /** The PBX's own view of the endpoint, from its qualify probe of the carrier */
+    async carrierState(endpoint: string): Promise<SipTrunkCarrierState> {
+      const res = await safeFetch(`${ariUrl}/ari/endpoints/PJSIP/${encodeURIComponent(endpoint)}`, { headers })
+      if (!res.ok) {
+        await res.body?.cancel()
+        return 'unknown'
+      }
+      const { state } = (await res.json()) as { state?: string }
+      return state === 'online' ? 'reachable' : state === 'offline' ? 'unreachable' : 'unknown'
     },
 
     /** Delete the object if it exists */

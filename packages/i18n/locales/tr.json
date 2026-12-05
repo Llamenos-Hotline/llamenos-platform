@@ -1770,6 +1770,28 @@
     "contactId": "Contact ID...",
     "contactCount": "{{count}} contacts"
   },
+  "sipTrunk": {
+    "title": "SIP trunk",
+    "host": "Operatörün SIP sunucusu",
+    "hostHelp": "Sunucu veya sunucu:port, operatörünüzün verdiği haliyle.",
+    "authentication": "Kimlik doğrulama",
+    "authIp": "IP ile doğrulanan",
+    "authRegistration": "Kayıt",
+    "username": "Operatör kullanıcı adı",
+    "password": "Operatör parolası",
+    "passwordHelp": "Operatörün verdiği haliyle girin. Santrale (PBX) gönderilir ve bir daha gösterilmez.",
+    "inbound": "Gelen adresler (isteğe bağlı)",
+    "inboundHelp": "Operatörün çağrı gönderdiği IP adresleri, CIDR aralıkları veya sunucu adları.",
+    "addInbound": "Adres ekle",
+    "removeInbound": "Adresi kaldır",
+    "provision": "Trunk'ı hazırla",
+    "provisioned": "SIP trunk hazırlandı",
+    "saveFirst": "Önce sağlayıcıyı kaydedin: trunk, kayıtlı ARI kimlik bilgileriyle yazılır.",
+    "statusNone": "Henüz hazırlanmış trunk yok",
+    "carrierReachable": "Operatöre ulaşılabiliyor",
+    "carrierUnreachable": "Operatöre ulaşılamıyor",
+    "carrierUnknown": "Operatör durumu bilinmiyor"
+  },
   "telephonyProvider": {
     "accountSid": "Hesap SID",
     "apiKey": "API Key",
@@ -1780,7 +1802,7 @@
     "applicationId": "Uygulama Kimliği",
     "ariPassword": "ARI Parola",
     "ariUrl": "ARI URL",
-    "ariUrlHelp": "Asterisk REST Arayüzü URL (ör. https://asterisk.example.com:8089/ari)",
+    "ariUrlHelp": "Asterisk REST Arayüzü temel URL'si, /ari olmadan (ör. http://asterisk:8088)",
     "ariUsername": "ARI Kullanıcı Adı",
     "authId": "Kimlik Doğrulama Kimliği",
     "authToken": "Kimlik Doğrulama Jetonu",
@@ -4890,7 +4912,8 @@
     }
   },
   "_same_as_en": [
-    "userProfile.channelTelegram"
+    "userProfile.channelTelegram",
+    "sipTrunk.title"
   ],
   "testTools": {
     "description": "Yardım hattını bir telefon hattı olmadan deneyin. Hayali bir arayandan gelen bir aramayı veya mesajı simüle edin ve gerçek yönlendirme yolu üzerinden vardiyadaki gönüllülere ulaşmasını izleyin.",
