@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { CallsService } from '../../services/calls'
+import { CallsService, ringingTtlMs } from '../../services/calls'
 
 // ---------------------------------------------------------------------------
 // Simplified mock for drizzle-style calls
@@ -338,6 +338,81 @@ describe('CallsService', () => {
 
       // Stale call should have been moved to call_records via transaction
       expect(db.transaction).toHaveBeenCalled()
+    })
+
+    describe('ringing life follows the hub hold limit (#2172)', () => {
+      const ringingRow = (callId: string, hubId: string, ageSeconds: number) => ({
+        callId,
+        hubId,
+        status: 'ringing',
+        startedAt: new Date(Date.now() - ageSeconds * 1000),
+        answeredBy: null,
+        endedAt: null,
+        duration: null,
+        hasTranscription: false,
+        hasVoicemail: false,
+        hasRecording: false,
+        recordingSid: null,
+      })
+
+      function dbReturning(rows: unknown[]) {
+        return {
+          select: vi.fn().mockReturnValue({
+            // `where` for the hub-scoped read, a bare await for the instance-wide reap
+            from: vi.fn().mockReturnValue(
+              Object.assign(Promise.resolve(rows), { where: vi.fn().mockResolvedValue(rows) }),
+            ),
+          }),
+          transaction: vi.fn().mockImplementation(async (fn: (tx: unknown) => unknown) =>
+            fn({
+              insert: vi.fn().mockReturnValue({
+                values: vi.fn().mockReturnValue({ onConflictDoNothing: vi.fn().mockResolvedValue(undefined) }),
+              }),
+              delete: vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue(undefined) }),
+            }),
+          ),
+        }
+      }
+
+      it('keeps a call that has rung 200 s while its hub holds callers for 300 s', async () => {
+        const db = dbReturning([ringingRow('held', 'hub-slow', 200)])
+        const svc = new CallsService(db as never, { getQueueTimeoutSeconds: async () => 300 })
+
+        const result = await svc.getActiveCalls('hub-slow')
+
+        expect(result.map((r) => r.callId)).toEqual(['held'])
+        expect(db.transaction).not.toHaveBeenCalled()
+      })
+
+      it('reaps it once the 300 s hold limit plus the margin has passed', async () => {
+        const db = dbReturning([ringingRow('gone', 'hub-slow', ringingTtlMs(300) / 1000 + 5)])
+        const svc = new CallsService(db as never, { getQueueTimeoutSeconds: async () => 300 })
+
+        expect(await svc.getActiveCalls('hub-slow')).toHaveLength(0)
+        expect(db.transaction).toHaveBeenCalled()
+      })
+
+      it('applies each hub\'s own limit in one scheduled pass', async () => {
+        const db = dbReturning([
+          ringingRow('slow-hub-call', 'hub-slow', 300),
+          ringingRow('fast-hub-call', 'hub-fast', 300),
+        ])
+        const limits: Record<string, number> = { 'hub-slow': 300, 'hub-fast': 30 }
+        const svc = new CallsService(db as never, { getQueueTimeoutSeconds: async (h) => limits[h] })
+
+        // hub-fast's limit is 30 s (+ margin = 150 s): its 300 s-old call is stale; hub-slow's is not.
+        expect(await svc.reapStaleCalls()).toBe(1)
+      })
+
+      it('keeps a ringing call whose hub limit cannot be read, rather than reaping on a guess', async () => {
+        const db = dbReturning([ringingRow('unknown', 'hub-x', 1000)])
+        const svc = new CallsService(db as never, {
+          getQueueTimeoutSeconds: async () => { throw new Error('settings unavailable') },
+        })
+
+        expect(await svc.getActiveCalls('hub-x')).toHaveLength(1)
+        expect(db.transaction).not.toHaveBeenCalled()
+      })
     })
 
     it('expires in-progress calls older than 2 hours', async () => {
