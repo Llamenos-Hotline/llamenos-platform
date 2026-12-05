@@ -505,6 +505,12 @@ pub const LABEL_RECOVERY_APPROVAL: &str = "llamenos:recovery-approval:v1";
 /// hash the record names.
 pub const LABEL_HUB_INVITE_SIG: &str = "llamenos:hub-invite-sig:v1";
 
+/// A hub ban's free-text reason (#2191): the admin's note about a caller, sealed
+/// per reader. The content AAD is `UTF-8(label)` and the key-wrap AAD is
+/// `label:key-wrap` (`crate::ban_reason`). Never used on a platform-wide ban,
+/// which carries no free text.
+pub const LABEL_BAN_REASON: &str = "llamenos:ban-reason:v1";
+
 // =============================================================================
 // LABEL REGISTRY — maps numeric IDs (u8) to label strings.
 //
@@ -708,6 +714,8 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_RECOVERY_APPROVAL, // 115
     // 116: Hub invite record signature (#3142, wire spec §5.7)
     LABEL_HUB_INVITE_SIG, // 116
+    // 117: A hub ban's sealed free-text reason (#2191)
+    LABEL_BAN_REASON, // 117
 ];
 
 /// Look up a label string by its numeric ID.
