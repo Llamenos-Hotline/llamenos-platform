@@ -12,6 +12,8 @@ export const setupStateResponseSchema = z.object({
   hotlineName: z.string().optional(),
   /** The unfinished wizard answers, so the wizard resumes. Absent once none were saved. */
   draft: setupDraftSchema.optional(),
+  /** The hub completing setup founded; absent until it founds one. */
+  foundingHubId: z.string().optional(),
 })
 export type SetupStateResponse = z.infer<typeof setupStateResponseSchema>
 

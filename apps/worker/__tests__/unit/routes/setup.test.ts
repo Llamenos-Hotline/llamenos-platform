@@ -291,7 +291,9 @@ describe('POST /setup/complete', () => {
     })
 
     expect(res.status).toBe(500)
-    expect(mockSettings.updateSetupState).not.toHaveBeenCalled()
+    // The one write is the founding record made before the hub is created; none marks setup complete.
+    expect(mockSettings.updateSetupState).toHaveBeenCalledTimes(1)
+    expect(mockSettings.updateSetupState).toHaveBeenCalledWith({ foundingHubId: VALID_HUB_FOUNDING.id })
   })
 
   it('uses Hotline as default name when HOTLINE_NAME not set', async () => {
@@ -411,15 +413,48 @@ describe('POST /setup/complete', () => {
       expect(mockSettings.updateCallSettings).not.toHaveBeenCalled()
     })
 
-    it('applies the settings again when an earlier attempt already founded the hub but failed after it', async () => {
+    it('puts the call settings in force on the founded hub when a retry arrives with a different hub id', async () => {
+      // The real client sequence. Attempt 1 founds the hub and fails after it
+      // (its call settings cannot be stored); the retry carries a hub id of its
+      // own, as a client that reloaded mints a fresh one. The state is shared
+      // across both requests, as the database is.
       const { app, mockSettings } = makeApp()
+      const hubs: { id: string }[] = []
+      let state: Record<string, unknown> = { setupCompleted: false }
+      mockSettings.getHubs.mockImplementation(async () => ({ hubs: [...hubs] }))
+      mockSettings.createHub.mockImplementation(async (hub: { id: string }) => { hubs.push({ id: hub.id }) })
+      mockSettings.getSetupState.mockImplementation(async () => state)
+      mockSettings.updateSetupState.mockImplementation(async (patch: Record<string, unknown>) => (state = { ...state, ...patch }))
+      mockSettings.updateCallSettings.mockRejectedValueOnce(new Error('db down'))
+      const settings = { queueTimeoutSeconds: 60, voicemailMaxSeconds: 45 }
+
+      const first = await post(app, { settings })
+      expect(first.status).toBe(500)
+      expect(hubs).toEqual([{ id: VALID_HUB_FOUNDING.id }])
+      expect(state.setupCompleted).toBe(false)
+
+      const retryHubId = '7d1c2f4e-0b7a-4e44-9a51-3c2b8e6f0d19'
+      expect(retryHubId).not.toBe(VALID_HUB_FOUNDING.id)
+      const retry = await post(app, { hub: { ...VALID_HUB_FOUNDING, id: retryHubId }, settings })
+
+      expect(retry.status).toBe(200)
+      expect(mockSettings.createHub).toHaveBeenCalledTimes(1)
+      expect(mockSettings.updateCallSettings).toHaveBeenCalledTimes(2)
+      expect(mockSettings.updateCallSettings).toHaveBeenLastCalledWith(settings, VALID_HUB_FOUNDING.id)
+      expect(state.setupCompleted).toBe(true)
+    })
+
+    it('applies no call settings to a hub that setup did not found', async () => {
+      // A request may name an existing hub's id; only the hub setup founded takes the settings.
+      const { app, mockSettings } = makeApp()
+      mockSettings.getSetupState.mockResolvedValue({ setupCompleted: false })
       mockSettings.getHubs.mockResolvedValue({ hubs: [{ id: VALID_HUB_FOUNDING.id }] })
 
       const res = await post(app, { settings: { queueTimeoutSeconds: 60 } })
 
       expect(res.status).toBe(200)
       expect(mockSettings.createHub).not.toHaveBeenCalled()
-      expect(mockSettings.updateCallSettings).toHaveBeenCalledWith(expect.objectContaining({ queueTimeoutSeconds: 60 }), VALID_HUB_FOUNDING.id)
+      expect(mockSettings.updateCallSettings).not.toHaveBeenCalled()
     })
 
     it('refuses to rename the hotline or change settings once setup is complete — those belong to their own permissions', async () => {
@@ -458,7 +493,9 @@ describe('POST /setup/complete', () => {
       const res = await post(app, { settings: { queueTimeoutSeconds: 60 } })
 
       expect(res.status).toBe(500)
-      expect(mockSettings.updateSetupState).not.toHaveBeenCalled()
+      // Only the founded hub's record was written, never completion.
+      expect(mockSettings.updateSetupState).toHaveBeenCalledTimes(1)
+      expect(mockSettings.updateSetupState).toHaveBeenCalledWith({ foundingHubId: VALID_HUB_FOUNDING.id })
     })
   })
 

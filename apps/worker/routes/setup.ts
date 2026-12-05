@@ -158,6 +158,7 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
     // (Issue #1150: this used to swallow the error and mark setup complete
     // anyway.)
     const { hubs } = await services.hubs.getHubs()
+    const state = await services.setupState.getSetupState()
     // The answers below name the instance and change settings that other
     // permissions guard (calls, messaging, reports). Setup holds that authority
     // only while it is in progress, i.e. until it is complete AND has founded a
@@ -168,17 +169,24 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
     if (
       (named !== undefined || quick !== undefined) &&
       hubs.length > 0 &&
-      (await services.setupState.getSetupState()).setupCompleted
+      state.setupCompleted
     ) {
       return c.json({
         error: 'Setup is already complete: rename the hotline and change its settings where they live, not by completing setup again',
       }, 409)
     }
 
-    // The hub the quick settings belong to: the one this request founds, or one
-    // an earlier attempt of it already founded (settings are applied again on a
-    // retry rather than lost with the failed attempt).
-    let quickSettingsHubId = founded && hubs.some((h) => h.id === founded.id) ? founded.id : undefined
+    // The hub the call settings belong to is the one setup founds. An attempt
+    // can found it and then fail (a setting that cannot be stored), and the
+    // retry carries a hub id of its own: a client that reloaded mints a fresh
+    // one. So that hub is the one the server recorded when founding it — never
+    // the id the request names, and never "the only hub", since a user may sit
+    // in several. A retry puts the settings in force there instead of losing
+    // them with the failed attempt. Hubs that predate setup (it founded none)
+    // have no founded hub: their call settings are each hub's own to change.
+    let quickSettingsHubId = state.foundingHubId && hubs.some((h) => h.id === state.foundingHubId)
+      ? state.foundingHubId
+      : undefined
     if (hubs.length === 0) {
       // The setup admin founds the hub as its admin, and must be a READER of it
       // from the first message (#1034, operator ruling 2026-11-05): their own
@@ -238,6 +246,10 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
       // permission (`hubFounderRoleIds`), never a role id. Their instance-wide
       // authority is their global role; inside the hub they hold exactly what
       // any hub admin holds, which is what makes them its reader (D1).
+      // Recorded before the hub is created, so a hub this founds never exists
+      // without the record a retry finds it by. A record whose hub was never
+      // created names no hub and is replaced by the next founding.
+      await services.setupState.updateSetupState({ foundingHubId: defaultHub.id })
       await services.hubs.createHub(defaultHub, { pubkey, genesis: founded.genesis })
       quickSettingsHubId = defaultHub.id
     }

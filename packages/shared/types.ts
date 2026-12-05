@@ -385,6 +385,11 @@ export interface SetupState {
   hotlineName?: string
   /** The wizard's unfinished answers, kept so it resumes where the admin stopped. */
   draft?: SetupDraft
+  /**
+   * The hub completing setup founded (recorded as it founds it), so a retry of a
+   * completion that failed after founding puts the call settings in force there.
+   */
+  foundingHubId?: string
 }
 
 export const DEFAULT_SETUP_STATE: SetupState = {
