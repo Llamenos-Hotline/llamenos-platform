@@ -39,8 +39,8 @@ subtitle: አንድ የአደጋ ጊዜ ምላሽ መድረክ የሚያስፈ�
 
 ### የክላውድ አቅራቢዎች (6)
 
-- **Twilio** — ሙሉ WebRTC፣ programmable voice፣ SIP trunking
-- **SignalWire** — Twilio-compatible API፣ ዝቅተኛ ዋጋ፣ WebRTC ድጋፍ
+- **Twilio** — programmable voice፣ SIP trunking
+- **SignalWire** — Twilio-compatible API፣ ዝቅተኛ ዋጋ
 - **Vonage** (Nexmo) — የአውሮፓ ውሂብ መኖሪያ አማራጭ
 - **Plivo** — ዋጋ-በቂ፣ ዓለም አቀፍ ሽፋን
 - **Telnyx** — ተወዳዳሪ ዋጋ፣ Mission Control Portal integration
@@ -62,8 +62,6 @@ subtitle: አንድ የአደጋ ጊዜ ምላሽ መድረክ የሚያስፈ�
 **በእጥረት ያለ music queue** — ሁሉም ፍቃደኞች ከቢዙ፣ ደዋዮች configurable hold music ያለው queue ውስጥ ይገባሉ። Timeout ተስተካክሏል (30–300 ሰከንዶች)። በምላሽ absence ላይ ወደ voicemail ይወርዳል።
 
 **Voicemail fallback** — ደዋዮች voicemail መተው ይችላሉ (እስከ 5 ደቂቃዎች)። Voicemails በመሳሪያ ላይ Whisper ትራንስክሪፕት ይደረጋሉ እና ለአስተዳዳሪ review የተመሰጠሩ ናቸው።
-
-**WebRTC browser calling** — ፍቃደኞች ጥሪዎችን በብራውዘር ውስጥ በቀጥታ ያለ ስልክ ይመልሳሉ። Provider-specific WebRTC token generation ለTwilio፣ SignalWire፣ Vonage፣ እና Plivo።
 
 **Spam mitigation** — Voice CAPTCHA (randomized 4-digit keypad input)፣ sliding-window rate limiting በስልክ ቁጥር፣ እና በጊዜ-እውነታ ban lists። አስተዳዳሪዎች እያንዳንዱን ቁጥጥር በነጻ ሳያስጀምሩ ያብሩ ወይም ያጥፉ። Custom IVR prompts ከTTS fallback ጋር።
 

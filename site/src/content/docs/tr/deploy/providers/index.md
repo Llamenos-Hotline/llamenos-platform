@@ -7,16 +7,16 @@ Llamenos, **TelephonyAdapter** arayüzü aracılığıyla birden fazla telefon s
 
 ## Desteklenen sağlayıcılar
 
-| Sağlayıcı | Tür | Fiyatlandırma Modeli | WebRTC Desteği | Kurulum Zorluğu | En İyi Şu Durumlar İçin |
-|---|---|---|---|---|---|
-| **Twilio** | Bulut | Dakika başına | Evet | Kolay | Hızlı başlangıç |
-| **SignalWire** | Bulut | Dakika başına (daha ucuz) | Evet | Kolay | Maliyet bilinçli kuruluşlar |
-| **Vonage** | Bulut | Dakika başına | Evet | Orta | Uluslararası kapsama |
-| **Plivo** | Bulut | Dakika başına | Evet | Orta | Bütçe dostu bulut seçeneği |
-| **Telnyx** | Bulut | Dakika başına | Evet | Orta | Geliştirici dostu |
-| **Bandwidth** | Bulut | Dakika başına | Evet | Orta | ABD taşıyıcı kalitesi |
-| **Asterisk** | Kendi sunucunuzda | Sadece SIP trunk maliyeti | Evet (sip-bridge aracılığıyla) | Zor | Maksimum gizlilik |
-| **FreeSWITCH** | Kendi sunucunuzda | Sadece SIP trunk maliyeti | Evet (sip-bridge aracılığıyla) | Zor | Yüksek hacim |
+| Sağlayıcı | Tür | Fiyatlandırma Modeli | Kurulum Zorluğu | En İyi Şu Durumlar İçin |
+|---|---|---|---|---|
+| **Twilio** | Bulut | Dakika başına | Kolay | Hızlı başlangıç |
+| **SignalWire** | Bulut | Dakika başına (daha ucuz) | Kolay | Maliyet bilinçli kuruluşlar |
+| **Vonage** | Bulut | Dakika başına | Orta | Uluslararası kapsama |
+| **Plivo** | Bulut | Dakika başına | Orta | Bütçe dostu bulut seçeneği |
+| **Telnyx** | Bulut | Dakika başına | Orta | Geliştirici dostu |
+| **Bandwidth** | Bulut | Dakika başına | Orta | ABD taşıyıcı kalitesi |
+| **Asterisk** | Kendi sunucunuzda | Sadece SIP trunk maliyeti | Zor | Maksimum gizlilik |
+| **FreeSWITCH** | Kendi sunucunuzda | Sadece SIP trunk maliyeti | Zor | Yüksek hacim |
 
 ## Fiyat karşılaştırması
 
@@ -39,7 +39,6 @@ ABD sesli aramaları için yaklaşık dakika başına maliyetler (bölge ve hacm
 | Canlı transkripsiyon | Evet | Evet | Evet | Evet | Evet (köprü aracılığıyla) |
 | Sesli CAPTCHA | Evet | Evet | Evet | Evet | Evet |
 | Sesli mesaj | Evet | Evet | Evet | Evet | Evet |
-| WebRTC tarayıcı çağrısı | Evet | Evet | Evet | Evet | Evet (SIP.js) |
 | Webhook doğrulama | Evet | Evet | Evet | Evet | Özel (HMAC) |
 | Paralel çalma | Evet | Evet | Evet | Evet | Evet |
 
@@ -73,4 +72,3 @@ Bireysel kurulum kılavuzlarına bakın:
 - [Kurulum: SMS](/docs/en/deploy/providers/sms)
 - [Kurulum: WhatsApp](/docs/en/deploy/providers/whatsapp)
 - [Kurulum: Signal](/docs/en/deploy/providers/signal)
-- [WebRTC Tarayıcı Çağrıları](/docs/en/deploy/providers/webrtc)

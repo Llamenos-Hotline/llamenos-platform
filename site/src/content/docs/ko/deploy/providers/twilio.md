@@ -55,29 +55,6 @@ Twilio Console에서 전화번호 구성으로 이동합니다:
 
 전화기에서 핫라인 번호로 전화를 겁니다. 언어 선택 메뉴가 들려야 합니다. 근무 중인 자원봉사자가 있으면 전화가 연결됩니다.
 
-## WebRTC 설정 (선택 사항)
-
-자원봉사자가 전화기 대신 브라우저에서 전화를 받을 수 있도록 설정하려면:
-
-### API Key 생성
-
-1. Twilio Console에서 **Account** > **API keys & tokens**로 이동
-2. **Create API Key** 클릭
-3. **Standard** 키 유형 선택
-4. **SID**와 **Secret** 저장 -- Secret은 한 번만 표시됩니다
-
-### Llamenos에서 활성화
-
-1. **설정** > **전화 서비스 제공업체**로 이동
-2. **WebRTC 통화** 토글 켜기
-3. 입력:
-   - **API Key SID**: 생성한 API Key에서 확인
-   - **API Key Secret**: 생성한 API Key에서 확인
-   - **TwiML App SID**: 생성한 TwiML App에서 확인
-4. **저장** 클릭
-
-자원봉사자 설정 및 문제 해결은 [WebRTC 브라우저 통화](/docs/deploy/providers/webrtc)를 참조하세요.
-
 ## 문제 해결
 
 - **전화가 도착하지 않음**: 웹훅 URL이 올바르고 Worker가 배포되었는지 확인하세요. Twilio Console 오류 로그를 확인하세요.

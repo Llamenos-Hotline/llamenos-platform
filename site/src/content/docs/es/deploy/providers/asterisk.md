@@ -222,17 +222,6 @@ Manten Asterisk actualizado para corregir vulnerabilidades de seguridad:
 sudo apt update && sudo apt upgrade asterisk
 ```
 
-## WebRTC con Asterisk
-
-Asterisk soporta WebRTC mediante su transporte WebSocket integrado y SIP.js en el navegador. Esto requiere configuracion adicional:
-
-1. Habilitar el transporte WebSocket en `http.conf`
-2. Crear endpoints PJSIP para clientes WebRTC
-3. Configurar DTLS-SRTP para cifrado de medios
-4. Usar SIP.js en el lado del cliente (configurado automaticamente por Llamenos cuando se selecciona Asterisk)
-
-La configuracion de WebRTC con Asterisk es mas compleja que con proveedores en la nube. Consulta la guia de [Llamadas WebRTC en el Navegador](/docs/deploy/providers/webrtc) para mas detalles.
-
 ## Solucion de problemas
 
 - **Conexion ARI rechazada**: Verifica que `http.conf` tenga `enabled=yes` y que la direccion de enlace sea correcta.

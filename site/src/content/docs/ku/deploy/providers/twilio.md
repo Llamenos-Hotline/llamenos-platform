@@ -55,29 +55,6 @@ Di Console-a Twilio de, biçin mîhengkirina hejmara telefonê ya xwe:
 
 Ji telefonekê hejmara hotline ya xwe biqeyd bikin. Hûn divê menuya hilbijartina zimanê bibihîzin. Heke hûn xwebexş li ser şevê ne, bang dê were rêvebirin.
 
-## Sazkirina WebRTC (bijarte)
-
-Ji bo çalakkirina bersiva bangên xwebexş di geroka xwe de li şûna telefona xwe:
-
-### API Key çêbikin
-
-1. Biçin **Account** > **API keys & tokens** di Console-a Twilio de
-2. **Create API Key** bikirtînin
-3. Cureyê kilîtê **Standard** hilbijêrin
-4. **SID** û **Secret** tomar bikin -- sir tenê carekê tê nîşandan
-
-### Di Llamenos de Çalak bikin
-
-1. Biçin **Settings** > **Telephony Provider**
-2. **WebRTC Calling** çalak bikin
-3. Têkevin:
-   - **API Key SID**: ji API key-a ku we çêkir
-   - **API Key Secret**: ji API key-a ku we çêkir
-   - **TwiML App SID**: ji TwiML App-a ku we çêkir
-4. **Save** bikirtînin
-
-Ji bo sazkirina xwebexş û çareserkirina arîşeyan, [WebRTC Browser Calling](/docs/deploy/providers/webrtc) bibînin.
-
 ## Çareserkirina Arîşeyan
 
 - **Bangan nagihin**: URL-ya webhookê piştrast bikin û servera we hatiye sazkirin. Logên çewtiyên Console-a Twilio kontrol bikin.

@@ -222,17 +222,6 @@ media_encryption_optimistic=yes
 sudo apt update && sudo apt upgrade asterisk
 ```
 
-## Asterisk 的 WebRTC
-
-Asterisk 通过内置的 WebSocket 传输和浏览器中的 SIP.js 支持 WebRTC。这需要额外的配置：
-
-1. 在 `http.conf` 中启用 WebSocket 传输
-2. 为 WebRTC 客户端创建 PJSIP endpoint
-3. 配置 DTLS-SRTP 用于媒体加密
-4. 在客户端使用 SIP.js（选择 Asterisk 时 Llamenos 会自动配置）
-
-Asterisk 的 WebRTC 设置比云端提供商更复杂。详情请参阅 [WebRTC 浏览器通话](/docs/deploy/providers/webrtc)指南。
-
 ## 故障排除
 
 - **ARI 连接被拒**：验证 `http.conf` 中的 `enabled=yes` 和绑定地址是否正确。

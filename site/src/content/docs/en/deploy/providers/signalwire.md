@@ -57,15 +57,11 @@ Sign up at [signalwire.com/signup](https://signalwire.com/signup). During signup
 
 Call your hotline number. You should hear the language selection menu followed by the call flow.
 
-## WebRTC setup (optional)
+## In-app calling
 
-SignalWire WebRTC uses the same API key pattern as Twilio:
+Calls through SignalWire ring volunteers' phones. Volunteers cannot answer them in a browser through SignalWire: Llámenos has no SignalWire browser calling. If the admin settings show WebRTC fields for this provider (an API key, an API secret or a TwiML App SID), leave them blank, because nothing uses them.
 
-1. In your SignalWire Dashboard, create an **API Key** under **API** > **Tokens**
-2. In Llamenos, go to **Settings** > **Telephony Provider**
-3. Toggle **WebRTC Calling** on
-4. Enter the API Key SID, API Key Secret, and Application SID
-5. Click **Save**
+Answering calls inside the app is available only with a self-hosted Asterisk PBX and the SIP edge. See [In-app calling](/docs/deploy/providers/in-app-calling).
 
 ## Differences from Twilio
 

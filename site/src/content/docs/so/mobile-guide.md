@@ -83,7 +83,6 @@ Habkani wuxuu u baahan yahay inaad si toos ah u maamusho nsec-kaaga, markaa kali
 | Dejinta maamulka | Haa (buuxda) | Haa (xaddidan) |
 | Maamul tabaruceyaasha | Haa | Daavo oo keliya |
 | Daavo diiwaanada hubinta | Haa | Haa |
-| Wicitaannada WebRTC ee browserka | Haa | Maya (isticmaalo taleefanka dabiiciga ah) |
 | Ogeysiisyada riixista | Ogeysiisyada OS | Riixis dabiici ah (FCM/APNS) |
 | Cusboonaysiinta tooska ah | Tauri updater | App Store / TestFlight |
 | Lifaaqyada faylka (warbixinada) | Haa | Haa |
@@ -93,7 +92,6 @@ Habkani wuxuu u baahan yahay inaad si toos ah u maamusho nsec-kaaga, markaa kali
 - **Ma jiro qoraal-qaadista dhinaca macmiilka** — Moodhka WASM Whisper wuxuu u baahan yahay xusuus iyo kheyraad CPU oo muhiim ah oo aan ku habboonayn mobilka. Qoraal-qaadista wicitaanka waxaa laga heli karaa oo keliya desktop-ka.
 - **Waxqabadka sirta oo yaraaday** — In kasta oo abka mobilku isticmaalo isla xudunta Rust sirta iyada oo loo marayo UniFFI, hawlgalladu way gaabin karaan qalabka hoose marka la barbar dhigo waxqabadka desktop-ka dabiiciga ah.
 - **Astaamaha maamulka oo xaddidan** — Hawlgallada maamulka qaar (maamulka tabaruceyaasha ee badan, qaabeynta dejinta faahfaahsan) waxaa laga heli karaa oo keliya abka desktop-ka. Abka mobilku wuxuu bixiyaa aragtida akhriska oo keliya inta badan muraayadaha maamulka.
-- **Ma jiro wicitaannada WebRTC** — Tabaruceyaasha mobilku waxay ku helaan wicitaannada lambarka taleefankooda iyada oo loo marayo bixiyaha telefoonada, ma aha browser-ka. Wicitaannada WebRTC ee abka dhexdiisa waa desktop oo keliya.
 - **Battery iyo xiriirka** — Abku wuxuu u baahan yahay xiriir joogto ah si uu u helo cusboonaysiinta wakhtiga-dhabta ah. Habka asalka (background) waxaa xaddidi kara maamulka tamarta OS-ka. Ha ku hay abka horudhaca inta aad shifta ku jirto si aad u hesho ogeysiisyo la isku halayn karo.
 
 ## Cillad-xallinta arrimaha mobilka

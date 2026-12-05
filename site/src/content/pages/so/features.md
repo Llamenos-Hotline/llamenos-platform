@@ -39,8 +39,8 @@ Llámenos waxaa laga soo qaabiyay bilowga si ay u ilaaliso gacanta iyo tabarucey
 
 ### Bixiyeyaasha Daruuraha (6)
 
-- **Twilio** — WebRTC buuxda, cod barnaamij-kar ah, SIP trunking
-- **SignalWire** — API la jaan-qaadi kara Twilio, qiimo jaban, taageerada WebRTC
+- **Twilio** — cod barnaamij-kar ah, SIP trunking
+- **SignalWire** — API la jaan-qaadi kara Twilio, qiimo jaban
 - **Vonage** (Nexmo) — Ikhtiyaarka deganaanshaha xogta Yurub
 - **Plivo** — Qiimo-ku-ool ah, dabool caalami ah
 - **Telnyx** — Qiimo tartan leh, isdhexgalka Mission Control Portal
@@ -62,8 +62,6 @@ Labaduba waxay isticmaalaan heerka asaasiga ah ee `SipBridgeAdapter` oo leh door
 **Saf oo leh muusig suga** — Haddii dhammaan tabaruceyaashu mashquul yihiin, gacantu waxay gashaa saf leh muusig suga oo la qaabeyn karo. Wakhtigu waa la hagaajin karaa (30-300 ilbiriqsi). Wuxuu u gudbaa farriinta codka haddii aan wax laga jawaabin.
 
 **Ku-dhaca farriinta codka** — Gacantu waxay ka tagi kartaa farriin cod ah (ilaa 5 daqiiqo). Farriimaha codka waxaa qoraa Whisper-ka dhinaca macmiilka waxaana loo siriyay dib-u-eegista maamulka.
-
-**Wicitaannada WebRTC ee browser-ka** — Tabaruceyaashu waxay si toos ah ugaga jawaabaan wicitaannada browser-ka iyada oo aan taleefan loo baahnayn. Soo-saarista calanka WebRTC ee bixiye-gaar ah Twilio, SignalWire, Vonage, iyo Plivo.
 
 **Xakamaynta spam-ka** — CAPTCHA codka (geli 4-god oo random ah), xaddidida heerka daaqad-simbeerta ah ee lambar taleefan kasta, iyo liisaska mamnuuca wakhtiga-dhabta ah. Maamulayaashu waxay shidi/kari karaan kontorool kasta si madax-bannaan iyada oo aan dib-u-bilow loo baahnayn. Codadka IVR ee caadada ah oo leh ku-dhaca TTS.
 

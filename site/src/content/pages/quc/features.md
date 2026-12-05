@@ -39,8 +39,8 @@ Llámenos xtz'uk pa rutikirib'al richin nuchajij' callers chuqa' volunteers chi 
 
 ### Cloud Providers (6)
 
-- **Twilio** — Full WebRTC, programmable voice, SIP trunking
-- **SignalWire** — Twilio-compatible API, lower cost, WebRTC support
+- **Twilio** — programmable voice, SIP trunking
+- **SignalWire** — Twilio-compatible API, lower cost
 - **Vonage** (Nexmo) — European data residency rucha'ik
 - **Plivo** — Cost-effective, global coverage
 - **Telnyx** — Competitive pricing, Mission Control Portal integration
@@ -62,8 +62,6 @@ Ka'i' nik'oj ri `SipBridgeAdapter` base class rik'in `PBX_TYPE` env var nucha' r
 **Queue rik'in hold music** — We konojel volunteers e busy, callers ok pa jun queue rik'in configurable hold music. Timeout adjustable (30–300 seconds). Falls through pa voicemail pa majun answer.
 
 **Voicemail fallback** — Callers yetikïr niya' jun voicemail (up pa 5 minutes). Voicemails e transcribed via client-side Whisper chuqa' encrypted richin admin review.
-
-**WebRTC browser calling** — Volunteers answer taq tzij directly pa ri browser majun jun ch'ich'. Provider-specific WebRTC token generation richin Twilio, SignalWire, Vonage, chuqa' Plivo.
 
 **Spam mitigation** — Voice CAPTCHA (randomized 4-digit keypad input), sliding-window rate limiting per phone number, chuqa' real-time ban lists. Admins toggle junjun control independently majun restarts. Custom IVR prompts rik'in TTS fallback.
 

@@ -52,16 +52,6 @@ Inscrivez-vous sur [signalwire.com/signup](https://signalwire.com/signup). Lors 
 
 Appelez votre numero de ligne. Vous devriez entendre le menu de selection de langue suivi du flux d'appel.
 
-## Configuration WebRTC (optionnel)
-
-SignalWire WebRTC utilise le meme schema de cle API que Twilio :
-
-1. Dans votre tableau de bord SignalWire, creez une **cle API** sous **API** > **Tokens**
-2. Dans Llamenos, allez dans **Parametres** > **Fournisseur de telephonie**
-3. Activez **Appels WebRTC**
-4. Saisissez le API Key SID, le API Key Secret et le Application SID
-5. Cliquez sur **Enregistrer**
-
 ## Differences avec Twilio
 
 - **LaML vs TwiML** : SignalWire utilise LaML, qui est fonctionnellement identique a TwiML. Llamenos gere cela automatiquement.

@@ -86,7 +86,7 @@ This method requires handling your nsec directly, so only use it if device linki
 | Admin settings | Yes (full) | Yes (limited) |
 | Manage volunteers | Yes | View only |
 | View audit logs | Yes | Yes |
-| WebRTC browser calling | Yes | No (uses native phone) |
+| In-app calling | Yes, with a self-hosted Asterisk PBX and SIP edge | Yes, with a self-hosted Asterisk PBX and SIP edge |
 | Push notifications | OS notifications | Native push (FCM/APNS) |
 | Auto-update | Tauri updater | App Store / TestFlight |
 | File attachments (reports) | Yes | Yes |
@@ -96,7 +96,7 @@ This method requires handling your nsec directly, so only use it if device linki
 - **No client-side transcription** — The WASM Whisper model requires significant memory and CPU resources that are impractical on mobile. Call transcription is only available on desktop.
 - **Reduced crypto performance** — While the mobile app uses the same Rust crypto core via UniFFI, operations may be slower on lower-end devices compared to desktop native performance.
 - **Limited admin features** — Some admin operations (bulk volunteer management, detailed settings configuration) are only available in the desktop app. The mobile app provides read-only views for most admin screens.
-- **No WebRTC calling** — Mobile volunteers receive calls on their phone number via the telephony provider, not through the browser. WebRTC in-app calling is desktop-only.
+- **In-app calling needs your own SIP edge** — Mobile volunteers answer in the app only when the hotline uses a self-hosted Asterisk PBX with the SIP edge, and only while the app is running; iOS does not ring on the lock screen yet. On any other provider, calls ring the volunteer's phone. See [In-app calling](/docs/deploy/providers/in-app-calling).
 - **Battery and connectivity** — The app needs a persistent connection to receive real-time updates. Background mode may be limited by OS power management. Keep the app in the foreground during shifts for reliable notifications.
 
 ## Troubleshooting mobile issues

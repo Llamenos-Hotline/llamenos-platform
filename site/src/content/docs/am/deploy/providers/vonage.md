@@ -56,17 +56,6 @@ Vonage ማዋቀሪያዎችን ወደ "Applications" ያጣምራል፦
 
 Hotline ቁጥርዎን ይደውሉ። የቋንቋ ምርጫ ማውጫ መስማት አለብዎት። ጥሪዎች ወደ ፊት ለፊት ላይ ያሉ በጎ ፈቃደኞች መሄዳቸውን ያረጋግጡ።
 
-## WebRTC ማዋቀር (አማራጭ)
-
-Vonage WebRTC ከዚህ በፊት ከፈጠሩት Application መረጃዎች ይጠቀማል፦
-
-1. በLlamenos ውስጥ፣ ወደ **Settings** > **Telephony Provider** ይሂዱ
-2. **WebRTC Calling**ን ያንቁ
-3. **Private Key** ይዘት ያስገቡ (ያወረዱት ፋይል ሙሉ PEM ጽሑፍ)
-4. **Save** ተጭነው
-
-Application ID ከዚህ በፊት ተዋቅሯል። Vonage ለአሳሽ ማረጋገጫ RS256 JWTs ከprivate key በመጠቀም ያመነጫል።
-
 ## Vonage-ተናዳድ ማስታወሻዎች
 
 - **NCCO vs TwiML**: Vonage NCCO (Nexmo Call Control Objects) በJSON ቅርጸት ፋንታ XML markup ይጠቀማል። Llamenos adapter ትክክለኛውን ቅርጸት በራስ-ሰር ያመነጫል።

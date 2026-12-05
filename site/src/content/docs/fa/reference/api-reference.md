@@ -1443,38 +1443,6 @@ GET /api/hubs/:hubId/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dat
 
 ---
 
-## WebRTC
-
-```
-GET /api/telephony/webrtc-token
-```
-
-**احراز هویت:** الزامی
-
-یک توکن WebRTC مخصوص ارائه‌دهنده برای پاسخ‌گویی به تماس در مرورگر برمی‌گرداند.
-
-**پاسخ:**
-
-```json
-{ "token": "string", "provider": "twilio", "identity": "hex64" }
-```
-
-`400` را برمی‌گرداند اگر ترجیح تماس روی تلفن تنظیم شده باشد.
-
-```
-GET /api/telephony/webrtc-status
-```
-
-**احراز هویت:** الزامی
-
-**پاسخ:**
-
-```json
-{ "available": true, "provider": "twilio" }
-```
-
----
-
 ## تدارک دستگاه
 
 برای پیوند دادن دستگاه‌های جدید به یک حساب موجود از طریق تبادل کلید ephemeral ECDH.

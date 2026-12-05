@@ -1443,38 +1443,6 @@ Ri audit log okisax SHA-256 hash chain (`previousEntryHash` + `entryHash`) richi
 
 ---
 
-## WebRTC
-
-```
-GET /api/telephony/webrtc-token
-```
-
-**Auth:** Required
-
-Returns jun provider-specific WebRTC token richin in-browser call answering.
-
-**Response:**
-
-```json
-{ "token": "string", "provider": "twilio", "identity": "hex64" }
-```
-
-Returns `400` we call preference set to phone only.
-
-```
-GET /api/telephony/webrtc-status
-```
-
-**Auth:** Required
-
-**Response:**
-
-```json
-{ "available": true, "provider": "twilio" }
-```
-
----
-
 ## Device provisioning
 
 Richin linking new devices to jun existing account via ephemeral ECDH key exchange.

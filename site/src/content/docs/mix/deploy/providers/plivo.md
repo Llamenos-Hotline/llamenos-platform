@@ -54,18 +54,6 @@ Plivo usa "Aplicaciones XML" nuu enrutar llamadas:
 
 Llame a número línea caliente. Debería escuchar menú selección idioma ni ser enrutado nuu flujo llamada normal.
 
-## Configuración WebRTC (opcional)
-
-Plivo WebRTC usa Browser SDK nuu credenciales existentes:
-
-1. Vaya a **Voice** > **Endpoints** nuu Consola Plivo
-2. Cree nuevo endpoint (actúa como identidad teléfono navegador)
-3. Nu Llámenos, vaya a **Configuración** > **Proveedor Telefonía**
-4. Active **WebRTC Calling**
-5. Clic **Guardar**
-
-Adaptador genera tokens HMAC de duración limitada desde Auth ID ni Auth Token nuu autenticación navegador segura.
-
 ## Notas específicas Plivo
 
 - **XML vs TwiML**: Plivo usa formato XML propio nuu control llamadas, similar pero no idéntico a TwiML. Adaptador Llámenos genera XML Plivo correcto automáticamente.

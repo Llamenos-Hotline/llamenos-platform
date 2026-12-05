@@ -7,8 +7,6 @@ subtitle: Tudo o que uma plataforma de resposta a crises precisa, em um pacote d
 
 **5 provedores de voz** -- Escolha entre Twilio, SignalWire, Vonage, Plivo ou Asterisk auto-hospedado. Configure seu provedor na interface de administracao ou durante o assistente de configuracao. Troque de provedor a qualquer momento sem alteracoes no codigo.
 
-**Chamadas WebRTC no navegador** -- Os voluntarios podem atender chamadas diretamente no navegador sem telefone. Geracao de tokens WebRTC especificos por provedor para Twilio, SignalWire, Vonage e Plivo. Preferencia de chamada configuravel por voluntario (telefone, navegador ou ambos).
-
 ## Roteamento de chamadas
 
 **Toque simultaneo** -- Quando um chamador liga, todos os voluntarios em turno e disponiveis tocam simultaneamente. O primeiro voluntario a atender recebe a chamada; o toque dos demais para imediatamente.

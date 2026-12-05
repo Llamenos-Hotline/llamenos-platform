@@ -55,29 +55,6 @@ Beddel `your-domain.com` with your actual Llamenos deployment URL.
 
 Wac hotline number-kaaga from a phone. Waa inaad maqashaa language selection menu. Haddii aad leedahay volunteers on shift, call-ka wuu u gudbin doonaa.
 
-## WebRTC setup (optional)
-
-Si aad u awoodiso volunteers inay jawaabayaan calls in their browser instead of their phone:
-
-### Create an API Key
-
-1. Aad u guur **Account** > **API keys & tokens** in Twilio Console
-2. Guji **Create API Key**
-3. Dooro **Standard** key type
-4. Keyd **SID** iyo **Secret** -- secret-ka waxaa la muujiyaa mar kaliya
-
-### Enable in Llamenos
-
-1. Aad u guur **Settings** > **Telephony Provider**
-2. Toggle **WebRTC Calling** on
-3. Geli:
-   - **API Key SID**: from API key aad sameysay
-   - **API Key Secret**: from API key aad sameysay
-   - **TwiML App SID**: from TwiML App aad sameysay
-4. Guji **Save**
-
-Eeg [WebRTC Browser Calling](/docs/deploy/providers/webrtc) for volunteer setup and troubleshooting.
-
 ## Troubleshooting
 
 - **Calls not arriving**: Verify webhook URL-ka sax yahay oo server-kaagu deployed yahay. Check Twilio Console error logs.

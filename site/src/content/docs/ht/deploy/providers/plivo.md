@@ -54,18 +54,6 @@ Plivo itilize "XML Applications" pou dirije apèl yo:
 
 Rele nimewo liy dirèk ou a. Ou ta dwe tande meni seleksyon lang la epi pase nan pwosesis apèl nòmal la.
 
-## WebRTC setup (opsyonèl)
-
-Plivo WebRTC itilize Browser SDK ak idantifyan ou deja genyen yo:
-
-1. Ale nan **Voice** > **Endpoints** nan Plivo Console
-2. Kreye yon nouvo endpoint (sa aji kòm idantite telefòn navigatè a)
-3. Nan Llamenos, ale nan **Settings** > **Telephony Provider**
-4. Aktive **WebRTC Calling**
-5. Klike sou **Save**
-
-Adaptatè a jenere jeton HMAC ki gen limite tan soti nan Auth ID ak Auth Token ou pou otantifikasyon navigatè an sekirite.
-
 ## Nòt espesifik pou Plivo
 
 - **XML vs TwiML**: Plivo itilize pwòp fòma XML pa li pou kontwòl apèl, ki sanble men pa idantik ak TwiML. Adaptatè Llamenos a jenere bon XML Plivo a otomatikman.

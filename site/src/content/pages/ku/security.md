@@ -30,7 +30,6 @@ Eşkerekirina nepeniya we li ser kîjan kanalan hûn çalak dikin girêdayî ye:
 |---------------|-------------------------|-------------------|------------------------------|
 | Twilio/SignalWire/Vonage/Plivo | Dengê bangê (zindî), tomarên bangê | Metadata-ya bangê | Nîşok, transkripsiyon |
 | Asterisk-ê xweser | Tiştek (hûn kontrol dikin) | Metadata-ya bangê | Nîşok, transkripsiyon |
-| Gerok-ber bi-gerok (WebRTC) | Tiştek | Metadata-ya bangê | Nîşok, transkripsiyon |
 
 **Subpoena pêşkêşkarê telefoniyê**: Ew tomarên kîjan bang (dem, hejmar, demjimêr) hene. Ew NÎŞOK an TRANSKRİPSİYON nagirin. Tomarkirin bi xwerû ne çalak e.
 
@@ -177,10 +176,7 @@ Dema ku xwebexş bangên ber bi telefonên xwe yên şexsî werdigirin, hejmarê
 | Senaryo | Hejmara telefonê xuya dibe ji bo |
 |----------|------------------------|
 | Bang PSTN ber bi telefona xwebexş | Pêşkêşkarê telefoniyê, operatorê telefonê |
-| Gerok-ber bi-gerok (WebRTC) | Kesek (deng di gerokê de dimîne) |
 | Asterisk-ê xweser + telefona SIP | Tenê servera Asterisk-a we |
-
-**Ji bo parastina hejmarên telefonê yên xwebexş**: Bersiva bangên li ser bingeha gerokê (WebRTC) bikar bînin an jî telefonên SIP-ê yên girêdayî Asterisk-ê xweser peyda bikin.
 
 ---
 

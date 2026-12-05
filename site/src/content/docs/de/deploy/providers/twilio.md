@@ -55,29 +55,6 @@ Ersetzen Sie `your-worker-url.com` durch Ihre tatsaechliche Cloudflare Worker UR
 
 Rufen Sie Ihre Hotline-Nummer von einem Telefon aus an. Sie sollten das Sprachauswahlmenue hoeren. Wenn Freiwillige im Dienst sind, wird der Anruf durchgestellt.
 
-## WebRTC-Einrichtung (optional)
-
-Um Freiwilligen zu ermoeglichen, Anrufe in ihrem Browser statt auf ihrem Telefon anzunehmen:
-
-### API-Schluessel erstellen
-
-1. Gehen Sie zu **Account** > **API keys & tokens** in der Twilio-Konsole
-2. Klicken Sie auf **Create API Key**
-3. Waehlen Sie den Schluesseltyp **Standard**
-4. Speichern Sie die **SID** und das **Secret** -- das Secret wird nur einmal angezeigt
-
-### In Llamenos aktivieren
-
-1. Gehen Sie zu **Einstellungen** > **Telefonieanbieter**
-2. Aktivieren Sie **WebRTC-Anrufe**
-3. Geben Sie ein:
-   - **API Key SID**: vom erstellten API-Schluessel
-   - **API Key Secret**: vom erstellten API-Schluessel
-   - **TwiML App SID**: von der erstellten TwiML-App
-4. Klicken Sie auf **Speichern**
-
-Siehe [WebRTC-Browseranrufe](/docs/deploy/providers/webrtc) fuer die Einrichtung der Freiwilligen und Fehlerbehebung.
-
 ## Fehlerbehebung
 
 - **Anrufe kommen nicht an**: Ueberpruefen Sie, ob die Webhook-URL korrekt ist und Ihr Worker bereitgestellt wurde. Pruefen Sie die Fehlerprotokolle der Twilio-Konsole.

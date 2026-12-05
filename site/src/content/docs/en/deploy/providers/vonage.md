@@ -61,16 +61,11 @@ Vonage groups configuration into "Applications":
 
 Call your hotline number. You should hear the language selection menu. Verify that calls route to on-shift volunteers.
 
-## WebRTC setup (optional)
+## In-app calling
 
-Vonage WebRTC uses the Application credentials you already created:
+Calls through Vonage ring volunteers' phones. Volunteers cannot answer them in a browser through Vonage: Llámenos has no Vonage browser calling. If the admin settings show WebRTC fields for this provider (an API key, an API secret or a TwiML App SID), leave them blank, because nothing uses them.
 
-1. In Llamenos, go to **Settings** > **Telephony Provider**
-2. Toggle **WebRTC Calling** on
-3. Enter the **Private Key** contents (the full PEM text from the file you downloaded)
-4. Click **Save**
-
-The Application ID is already configured. Vonage generates RS256 JWTs using the private key for browser authentication.
+Answering calls inside the app is available only with a self-hosted Asterisk PBX and the SIP edge. See [In-app calling](/docs/deploy/providers/in-app-calling).
 
 ## Vonage-specific notes
 

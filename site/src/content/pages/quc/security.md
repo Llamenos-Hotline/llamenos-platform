@@ -30,7 +30,6 @@ A privacy exposure depends pa which channels you enable:
 |-----------------|-------------------------|-------------------|------------------------------|
 | Twilio/SignalWire/Vonage/Plivo | Call audio (live), call records | Call metadata | Notes, transcripts |
 | Self-hosted Asterisk | Majun (you control it) | Call metadata | Notes, transcripts |
-| Browser-to-browser (WebRTC) | Majun | Call metadata | Notes, transcripts |
 
 **Telephony provider subpoena**: Ri have call detail records (times, phone numbers, durations). Ri do NOT have call notes o transcripts. Recording disabled by default.
 
@@ -177,10 +176,7 @@ We volunteers receive calls to ri personal phones, ri numbers exposed to a telep
 | Scenario | Phone number visible to |
 |----------|------------------------|
 | PSTN call to volunteer's phone | Telephony provider, phone carrier |
-| Browser-to-browser (WebRTC) | Majun (audio stays pa browser) |
 | Self-hosted Asterisk + SIP phone | Only a Asterisk server |
-
-**To protect volunteer phone numbers**: Okisax browser-based calling (WebRTC) o provide SIP phones connected to self-hosted Asterisk.
 
 ---
 

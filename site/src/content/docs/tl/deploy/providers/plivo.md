@@ -54,18 +54,6 @@ Gumagamit ang Plivo ng "XML Applications" para i-route ang mga tawag:
 
 Tawagan ang numero ng iyong hotline. Dapat marinig mo ang menu ng pagpili ng wika at ma-route ka sa normal na daloy ng tawag.
 
-## WebRTC setup (opsyonal)
-
-Ang Plivo WebRTC ay gumagamit ng Browser SDK kasama ang iyong kasalukuyang mga kredensyal:
-
-1. Pumunta sa **Voice** > **Endpoints** sa Plivo Console
-2. Lumikha ng bagong endpoint (ito ang nagsisilbing pagkakakilanlan ng browser phone)
-3. Sa Llamenos, pumunta sa **Settings** > **Telephony Provider**
-4. I-toggle on ang **WebRTC Calling**
-5. I-click ang **Save**
-
-Ang adapter ay bumubuo ng time-limited na HMAC token mula sa iyong Auth ID at Auth Token para sa secure na browser authentication.
-
 ## Mga tala na tiyak sa Plivo
 
 - **XML vs TwiML**: Gumagamit ang Plivo ng sarili nitong XML format para sa call control, na katulad pero hindi eksaktong kapareho ng TwiML. Awtomatikong bumubuo ang Llamenos adapter ng tamang Plivo XML.

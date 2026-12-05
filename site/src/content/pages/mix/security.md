@@ -30,7 +30,6 @@ Exposición privacidad depende canales ke habilita:
 |---------------|-------------------------|-------------------|------------------------------|
 | Twilio/SignalWire/Vonage/Plivo | Audio llamada (tiempo real), registros llamada | Metadatos llamada | Notas, transcripciones |
 | Asterisk autoalojado | Nada (usted lo controla) | Metadatos llamada | Notas, transcripciones |
-| Navegador-a-navegador (WebRTC) | Nada | Metadatos llamada | Notas, transcripciones |
 
 **Subpoena proveedor telefonía**: Tienen registros detalle llamada (tiempos, números teléfono, duraciones). No tienen notas llamada ni transcripciones. Grabación está deshabilitada por defecto.
 
@@ -177,10 +176,7 @@ Cuando voluntarios reciben llamadas a teléfonos personales, números expuestos 
 | Escenario | Número teléfono visible a |
 |----------|------------------------|
 | Llamada PSTN a teléfono voluntario | Proveedor telefonía, carrier teléfono |
-| Navegador-a-navegador (WebRTC) | Nadie (audio permanece nuu navegador) |
 | Asterisk autoalojado + teléfono SIP | Solo servidor Asterisk |
-
-**Nu proteger números teléfono voluntarios**: Use llamadas basadas navegador (WebRTC) o proporcione teléfonos SIP conectados a Asterisk autoalojado.
 
 ---
 

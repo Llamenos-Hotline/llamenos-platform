@@ -222,17 +222,6 @@ Kenbe Asterisk ajou pou korije vilnerabilite sekirite:
 sudo apt update && sudo apt upgrade asterisk
 ```
 
-## WebRTC ak Asterisk
-
-Asterisk sipòte WebRTC atravè transpò WebSocket entegre ak SIP.js nan navigatè a. Sa mande konfigirasyon adisyonèl:
-
-1. Aktive transpò WebSocket nan `http.conf`
-2. Kreye endpoint PJSIP pou kliyan WebRTC
-3. Konfigire DTLS-SRTP pou chifraj medya
-4. Itilize SIP.js sou bò kliyan an (Llamenos konfigire otomatikman lè Asterisk chwazi)
-
-Setup WebRTC ak Asterisk pi konplike pase ak founisè cloud. Gade gid [Apèl nan Navigatè ak WebRTC](/docs/deploy/providers/webrtc) pou detay.
-
 ## Depannaj
 
 - **Koneksyon ARI refize**: Verifye ke `http.conf` gen `enabled=yes` epi adrès bind la kòrèk.

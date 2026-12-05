@@ -83,7 +83,6 @@ Ang paraang ito ay nangangailangan ng direktang pag-handle ng iyong nsec, kaya g
 | Admin settings | Oo (buo) | Oo (limitado) |
 | Pamahalaan ang mga volunteer | Oo | Tingnan lamang |
 | Tingnan ang mga audit log | Oo | Oo |
-| WebRTC browser calling | Oo | Hindi (gumagamit ng native phone) |
 | Push notifications | OS notifications | Native push (FCM/APNS) |
 | Auto-update | Tauri updater | App Store / TestFlight |
 | Mga file attachment (reports) | Oo | Oo |
@@ -93,7 +92,6 @@ Ang paraang ito ay nangangailangan ng direktang pag-handle ng iyong nsec, kaya g
 - **Walang client-side transcription** — Ang WASM Whisper model ay nangangailangan ng malaking memory at CPU resources na hindi praktikal sa mobile. Ang call transcription ay available lamang sa desktop.
 - **Mas mababang crypto performance** — Bagaman gumagamit ang mobile app ng parehong Rust crypto core sa pamamagitan ng UniFFI, maaaring mas mabagal ang mga operasyon sa mas lumang mga device kumpara sa desktop native performance.
 - **Limitadong admin features** — Ang ilang admin operations (bulk volunteer management, detalyadong settings configuration) ay available lamang sa desktop app. Nagbibigay ang mobile app ng read-only views para sa karamihan ng admin screens.
-- **Walang WebRTC calling** — Tumatanggap ang mga mobile volunteer ng mga tawag sa kanilang phone number sa pamamagitan ng telephony provider, hindi sa browser. Ang in-app WebRTC calling ay para sa desktop lamang.
 - **Battery at connectivity** — Kailangan ng app ang persistent connection para makatanggap ng real-time updates. Maaaring limitado ang background mode ng OS power management. Panatilihin ang app sa foreground sa panahon ng shift para sa maaasahang mga notification.
 
 ## Troubleshooting ng mga isyu sa mobile

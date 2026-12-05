@@ -55,29 +55,6 @@ Tijal `your-domain.com` rik'in aw actual Llamenos deployment URL.
 
 Tacha' awachib'al hotline rajilab'al pa jun ch'ich'. Yatikïr nab'än ri rucha'ik ch'ab'äl selection menu. We awetaman taq volunteers on shift, ri tzij b'ey b'ey.
 
-## WebRTC ruchojmil (rucha'ik)
-
-Richin nitz'ij'ij' chi ri volunteers yetikïr nik'ul taq tzij pa ri browser instead of ri phone:
-
-### Titz'uk jun API Key
-
-1. Katb'e pa **Account** > **API keys & tokens** pa ri Twilio Console
-2. Tipitz' **Create API Key**
-3. Tacha' **Standard** key ruwäch
-4. Tiya' ri **SID** chuqa' **Secret** — ri secret nuk'ut xa jun k'ak'a'
-
-### Titz'ij'ij' pa Llamenos
-
-1. Katb'e pa **Settings** > **Telephony Provider**
-2. Titz'ij'ij' **WebRTC Calling**
-3. Tiya':
-   - **API Key SID**: pa ri API key xatz'uk
-   - **API Key Secret**: pa ri API key xatz'uk
-   - **TwiML App SID**: pa ri TwiML App xatz'uk
-4. Tipitz' **Save**
-
-Katz'eto' [WebRTC Browser Calling](/docs/deploy/providers/webrtc) richin volunteer setup chuqa' ruch'utik ruk'ayewal.
-
 ## Ruch'utik ruk'ayewal
 
 - **Taq tzij man e ta**: Ketz'et chi ri webhook URL tz'aqat chuqa' awachib'al tz'aqat. Kek'ut ri Twilio Console error taq tz'ib'anik.

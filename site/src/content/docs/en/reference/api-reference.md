@@ -1446,35 +1446,48 @@ The audit log uses a SHA-256 hash chain (`previousEntryHash` + `entryHash`) for 
 
 ---
 
-## WebRTC
+## In-app calling
 
 ```
-GET /api/telephony/webrtc-token
-```
-
-**Auth:** Required
-
-Returns a provider-specific WebRTC token for in-browser call answering.
-
-**Response:**
-
-```json
-{ "token": "string", "provider": "twilio", "identity": "hex64" }
-```
-
-Returns `400` if call preference is set to phone only.
-
-```
-GET /api/telephony/webrtc-status
+GET /api/telephony/sip-token
 ```
 
 **Auth:** Required
 
+Issues the caller's own SIP credential for in-app calling over the SIP edge. Available only when the telephony provider is Asterisk, the caller holds a role in at least one hub, and `SIP_REGISTRAR_SECRET` is set.
+
 **Response:**
 
 ```json
-{ "available": true, "provider": "twilio" }
+{
+  "provider": "asterisk",
+  "sip": {
+    "domain": "string",
+    "transport": "tls",
+    "username": "string",
+    "password": "string",
+    "iceServers": [{ "url": "turn:host:3478?transport=udp", "username": "string", "credential": "string" }],
+    "mediaEncryption": "dtls-srtp",
+    "tlsTrustAnchorPem": "string (optional)"
+  }
+}
 ```
+
+Returns `400` if call preference is set to phone only, `403` if the caller has no hub role, and `503` when the provider cannot issue a per-volunteer credential or the SIP registrar is unreachable.
+
+```
+GET /api/telephony/sip-status
+```
+
+**Auth:** Required
+
+**Response:**
+
+```json
+{ "available": true, "provider": "asterisk" }
+```
+
+`available` is `true` only when `GET /api/telephony/sip-token` would issue a credential for the caller.
 
 ---
 

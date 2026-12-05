@@ -59,17 +59,11 @@ Plivo uses "XML Applications" to route calls:
 
 Call your hotline number. You should hear the language selection menu and be routed through the normal call flow.
 
-## WebRTC setup (optional)
+## In-app calling
 
-Plivo WebRTC uses the Browser SDK with your existing credentials:
+Calls through Plivo ring volunteers' phones. Volunteers cannot answer them in a browser through Plivo: Llámenos has no Plivo browser calling. If the admin settings show WebRTC fields for this provider (an API key, an API secret or a TwiML App SID), leave them blank, because nothing uses them.
 
-1. Go to **Voice** > **Endpoints** in the Plivo Console
-2. Create a new endpoint (this acts as the browser phone identity)
-3. In Llamenos, go to **Settings** > **Telephony Provider**
-4. Toggle **WebRTC Calling** on
-5. Click **Save**
-
-The adapter generates time-limited HMAC tokens from your Auth ID and Auth Token for secure browser authentication.
+Answering calls inside the app is available only with a self-hosted Asterisk PBX and the SIP edge. See [In-app calling](/docs/deploy/providers/in-app-calling).
 
 ## Plivo-specific notes
 

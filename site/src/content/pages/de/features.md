@@ -7,8 +7,6 @@ subtitle: Alles, was eine Krisenreaktionsplattform braucht, in einem Open-Source
 
 **5 Sprachanbieter** -- Waehlen Sie aus Twilio, SignalWire, Vonage, Plivo oder selbst gehostetem Asterisk. Konfigurieren Sie Ihren Anbieter in der Admin-Oberflaeche oder waehrend des Einrichtungsassistenten. Wechseln Sie den Anbieter jederzeit ohne Codeaenderungen.
 
-**WebRTC-Browseranrufe** -- Freiwillige koennen Anrufe direkt im Browser ohne Telefon entgegennehmen. Anbieterspezifische WebRTC-Token-Generierung fuer Twilio, SignalWire, Vonage und Plivo. Konfigurierbare Anrufpraeferenz pro Freiwilligem (Telefon, Browser oder beides).
-
 ## Anrufweiterleitung
 
 **Paralleles Klingeln** -- Wenn ein Anrufer anruft, klingeln alle diensthabenden, nicht besetzten Freiwilligen gleichzeitig. Der erste Freiwillige, der abnimmt, erhaelt den Anruf; das Klingeln bei den anderen stoppt sofort.

@@ -83,7 +83,6 @@ Cette méthode nécessite de manipuler votre nsec directement, ne l'utilisez que
 | Paramètres admin | Oui (complet) | Oui (limité) |
 | Gestion des bénévoles | Oui | Lecture seule |
 | Voir les journaux d'audit | Oui | Oui |
-| Appel navigateur WebRTC | Oui | Non (utilise le téléphone natif) |
 | Notifications push | Notifications OS | Push natif (FCM/APNS) |
 | Mise à jour auto | Updater Tauri | App Store / TestFlight |
 | Pièces jointes (rapports) | Oui | Oui |
@@ -93,7 +92,6 @@ Cette méthode nécessite de manipuler votre nsec directement, ne l'utilisez que
 - **Pas de transcription côté client** — Le modèle WASM Whisper nécessite des ressources mémoire et CPU significatives, impraticables sur mobile. La transcription des appels est uniquement disponible sur bureau.
 - **Performance crypto réduite** — Bien que l'application mobile utilise le même coeur crypto Rust via UniFFI, les opérations peuvent être plus lentes sur les appareils d'entrée de gamme par rapport aux performances natives du bureau.
 - **Fonctionnalités admin limitées** — Certaines opérations admin (gestion en masse des bénévoles, configuration détaillée des paramètres) ne sont disponibles que dans l'application de bureau. L'application mobile fournit des vues en lecture seule pour la plupart des écrans admin.
-- **Pas d'appel WebRTC** — Les bénévoles mobiles reçoivent les appels sur leur numéro de téléphone via le fournisseur de téléphonie, pas via le navigateur. L'appel WebRTC en application est réservé au bureau.
 - **Batterie et connectivité** — L'application a besoin d'une connexion persistante pour recevoir les mises à jour en temps réel. Le mode arrière-plan peut être limité par la gestion d'énergie de l'OS. Gardez l'application au premier plan pendant les équipes pour des notifications fiables.
 
 ## Dépannage mobile

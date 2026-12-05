@@ -7,13 +7,13 @@ Llamenos prend en charge plusieurs fournisseurs de telephonie grace a son interf
 
 ## Fournisseurs pris en charge
 
-| Fournisseur | Type | Modele tarifaire | Support WebRTC | Difficulte de mise en place | Ideal pour |
-|---|---|---|---|---|---|
-| **Twilio** | Cloud | A la minute | Oui | Facile | Demarrer rapidement |
-| **SignalWire** | Cloud | A la minute (moins cher) | Oui | Facile | Organisations soucieuses des couts |
-| **Vonage** | Cloud | A la minute | Oui | Moyen | Couverture internationale |
-| **Plivo** | Cloud | A la minute | Oui | Moyen | Option cloud economique |
-| **Asterisk** | Auto-heberge | Cout du trunk SIP uniquement | Oui (SIP.js) | Difficile | Confidentialite maximale, deploiement a grande echelle |
+| Fournisseur | Type | Modele tarifaire | Difficulte de mise en place | Ideal pour |
+|---|---|---|---|---|
+| **Twilio** | Cloud | A la minute | Facile | Demarrer rapidement |
+| **SignalWire** | Cloud | A la minute (moins cher) | Facile | Organisations soucieuses des couts |
+| **Vonage** | Cloud | A la minute | Moyen | Couverture internationale |
+| **Plivo** | Cloud | A la minute | Moyen | Option cloud economique |
+| **Asterisk** | Auto-heberge | Cout du trunk SIP uniquement | Difficile | Confidentialite maximale, deploiement a grande echelle |
 
 ## Comparaison des tarifs
 
@@ -37,7 +37,6 @@ Tous les fournisseurs cloud facturent a la minute avec une granularite a la seco
 | Transcription en direct | Oui | Oui | Oui | Oui | Oui (via bridge) |
 | CAPTCHA vocal | Oui | Oui | Oui | Oui | Oui |
 | Messagerie vocale | Oui | Oui | Oui | Oui | Oui |
-| Appels WebRTC depuis le navigateur | Oui | Oui | Oui | Oui | Oui (SIP.js) |
 | Validation des webhooks | Oui | Oui | Oui | Oui | Personnalisee (HMAC) |
 | Sonnerie simultanee | Oui | Oui | Oui | Oui | Oui |
 | File d'attente / musique d'attente | Oui | Oui | Oui | Oui | Oui |
@@ -59,4 +58,3 @@ Consultez les guides de configuration individuels pour des instructions etape pa
 - [Configuration : Vonage](/docs/deploy/providers/vonage)
 - [Configuration : Plivo](/docs/deploy/providers/plivo)
 - [Configuration : Asterisk (auto-heberge)](/docs/deploy/providers/asterisk)
-- [Appels WebRTC dans le navigateur](/docs/deploy/providers/webrtc)

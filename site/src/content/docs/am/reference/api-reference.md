@@ -1443,38 +1443,6 @@ Audit log SHA-256 hash chain (`previousEntryHash` + `entryHash`) ለtamper detec
 
 ---
 
-## WebRTC
-
-```
-GET /api/telephony/webrtc-token
-```
-
-**Auth:** Required
-
-ለአሳሽ ጥሪ መመለስ provider-specific WebRTC token ይመልሳል።
-
-**Response:**
-
-```json
-{ "token": "string", "provider": "twilio", "identity": "hex64" }
-```
-
-ጥሪ ምርጫ phone only ከሆነ `400` ይመልሳል።
-
-```
-GET /api/telephony/webrtc-status
-```
-
-**Auth:** Required
-
-**Response:**
-
-```json
-{ "available": true, "provider": "twilio" }
-```
-
----
-
 ## Device provisioning
 
 አዲስ መሳሪያዎችን በephemeral ECDH key exchange በኩል ወደ አሁኑ መለያ ለማጣመር።

@@ -54,18 +54,6 @@ Plivo verwendet "XML-Anwendungen" zur Anrufweiterleitung:
 
 Rufen Sie Ihre Hotline-Nummer an. Sie sollten das Sprachauswahlmenue hoeren und durch den normalen Anrufablauf geleitet werden.
 
-## WebRTC-Einrichtung (optional)
-
-Plivo WebRTC verwendet das Browser-SDK mit Ihren vorhandenen Zugangsdaten:
-
-1. Gehen Sie zu **Voice** > **Endpoints** in der Plivo-Konsole
-2. Erstellen Sie einen neuen Endpoint (dieser dient als Browser-Telefonidentitaet)
-3. Gehen Sie in Llamenos zu **Einstellungen** > **Telefonieanbieter**
-4. Aktivieren Sie **WebRTC-Anrufe**
-5. Klicken Sie auf **Speichern**
-
-Der Adapter generiert zeitbegrenzte HMAC-Tokens aus Ihrer Auth ID und Ihrem Auth Token fuer sichere Browser-Authentifizierung.
-
 ## Plivo-spezifische Hinweise
 
 - **XML vs TwiML**: Plivo verwendet sein eigenes XML-Format fuer die Anrufsteuerung, das TwiML aehnlich, aber nicht identisch ist. Der Llamenos-Adapter generiert automatisch das korrekte Plivo-XML.

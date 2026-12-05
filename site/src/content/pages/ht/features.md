@@ -7,8 +7,6 @@ subtitle: Tout sa yon platfòm repons kriz bezwen, nan yon sèl pakèt sous louv
 
 **5 founisè vwa** — Chwazi pami Twilio, SignalWire, Vonage, Plivo, oswa Asterisk otojere. Konfigire founisè ou nan UI paramèt admin oswa pandan asistan konfigirasyon an. Chanje founisè nenpòt ki lè san chanjman kòd.
 
-**Apèl WebRTC via navigatè** — Vòlontè yo ka reponn apèl dirèkteman nan navigatè san telefòn. Jenerasyon jeton WebRTC espesifik founisè pou Twilio, SignalWire, Vonage, ak Plivo. Preferans apèl konfigurab pa vòlontè (telefòn, navigatè, oswa tou de).
-
 ## Routaj Apèl
 
 **Sonn an paralèl** — Lè yon moun rele, chak vòlontè ki nan sèvis ki pa okipe sonne an menm tan. Premye vòlontè ki pran apèl a jwenn li ; lòt sonn yo kanpe imedyatman.

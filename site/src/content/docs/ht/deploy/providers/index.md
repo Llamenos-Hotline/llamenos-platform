@@ -7,13 +7,13 @@ Llamenos sipòte plizyè founisè telefoni atravè **TelephonyAdapter** interfac
 
 ## Founisè ki sipòte
 
-| Founisè | Tip | Modèl Pri | Sipò WebRTC | Difikilte Setup | Pi Bon Pou |
-|---|---|---|---|---|---|
-| **Twilio** | Cloud | Pa minit | Wi | Fasil | Kòmanse rapid |
-| **SignalWire** | Cloud | Pa minit (pi bon mache) | Wi | Fasil | Òganizasyon ki vle ekonomize |
-| **Vonage** | Cloud | Pa minit | Wi | Mwayen | Kouvèti entènasyonal |
-| **Plivo** | Cloud | Pa minit | Wi | Mwayen | Opsyon cloud ekonomik |
-| **Asterisk** | Ebèje pa ou menm | Koût SIP trunk sèlman | Wi (SIP.js) | Difisil | Maksimòm konfidansyalite, deplwaman a gran echèl |
+| Founisè | Tip | Modèl Pri | Difikilte Setup | Pi Bon Pou |
+|---|---|---|---|---|
+| **Twilio** | Cloud | Pa minit | Fasil | Kòmanse rapid |
+| **SignalWire** | Cloud | Pa minit (pi bon mache) | Fasil | Òganizasyon ki vle ekonomize |
+| **Vonage** | Cloud | Pa minit | Mwayen | Kouvèti entènasyonal |
+| **Plivo** | Cloud | Pa minit | Mwayen | Opsyon cloud ekonomik |
+| **Asterisk** | Ebèje pa ou menm | Koût SIP trunk sèlman | Difisil | Maksimòm konfidansyalite, deplwaman a gran echèl |
 
 ## Konparezon pri
 
@@ -37,7 +37,6 @@ Tout founisè cloud yo fakture pa minit ak presizyon pa segonn. Koût Asterisk d
 | Transkripsyon an dirèk | Wi | Wi | Wi | Wi | Wi (atravè pon) |
 | Voice CAPTCHA | Wi | Wi | Wi | Wi | Wi |
 | Mesajri vokal | Wi | Wi | Wi | Wi | Wi |
-| Apèl navigatè WebRTC | Wi | Wi | Wi | Wi | Wi (SIP.js) |
 | Validasyon webhook | Wi | Wi | Wi | Wi | Pèsonalize (HMAC) |
 | Sonnen plizyè moun anmenmtan | Wi | Wi | Wi | Wi | Wi |
 | Fil datant / mizik datant | Wi | Wi | Wi | Wi | Wi |
@@ -59,4 +58,3 @@ Gade gid setup endividyèl yo pou enstriksyon etap pa etap:
 - [Setup: Vonage](/docs/deploy/providers/vonage)
 - [Setup: Plivo](/docs/deploy/providers/plivo)
 - [Setup: Asterisk (Ebèje Pa Ou Menm)](/docs/deploy/providers/asterisk)
-- [Apèl nan Navigatè ak WebRTC](/docs/deploy/providers/webrtc)

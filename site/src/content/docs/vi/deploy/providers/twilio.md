@@ -55,29 +55,6 @@ Thay `your-worker-url.com` bằng URL Cloudflare Worker thực tế của bạn.
 
 Gọi đến số đường dây nóng từ điện thoại. Bạn sẽ nghe thấy menu chọn ngôn ngữ. Nếu có tình nguyện viên đang trực, cuộc gọi sẽ được chuyển tiếp.
 
-## Thiết lập WebRTC (tùy chọn)
-
-Để cho phép tình nguyện viên trả lời cuộc gọi trong trình duyệt thay vì điện thoại:
-
-### Tạo API Key
-
-1. Trong Twilio Console, vào **Account** > **API keys & tokens**
-2. Nhấn **Create API Key**
-3. Chọn loại khóa **Standard**
-4. Lưu **SID** và **Secret** -- Secret chỉ hiển thị một lần
-
-### Kích hoạt trong Llamenos
-
-1. Vào **Cài đặt** > **Nhà cung cấp dịch vụ điện thoại**
-2. Bật **Gọi WebRTC**
-3. Nhập:
-   - **API Key SID**: từ API Key bạn đã tạo
-   - **API Key Secret**: từ API Key bạn đã tạo
-   - **TwiML App SID**: từ TwiML App bạn đã tạo
-4. Nhấn **Lưu**
-
-Xem [Gọi qua trình duyệt WebRTC](/docs/deploy/providers/webrtc) để biết cách thiết lập cho tình nguyện viên và xử lý sự cố.
-
 ## Xử lý sự cố
 
 - **Cuộc gọi không đến**: Xác minh URL webhook chính xác và Worker đã được triển khai. Kiểm tra nhật ký lỗi trong Twilio Console.

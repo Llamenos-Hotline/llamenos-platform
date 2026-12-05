@@ -52,16 +52,6 @@ Registrieren Sie sich auf [signalwire.com/signup](https://signalwire.com/signup)
 
 Rufen Sie Ihre Hotline-Nummer an. Sie sollten das Sprachauswahlmenue gefolgt vom Anrufablauf hoeren.
 
-## WebRTC-Einrichtung (optional)
-
-SignalWire WebRTC verwendet das gleiche API-Schluessel-Muster wie Twilio:
-
-1. Erstellen Sie in Ihrem SignalWire-Dashboard einen **API-Schluessel** unter **API** > **Tokens**
-2. Gehen Sie in Llamenos zu **Einstellungen** > **Telefonieanbieter**
-3. Aktivieren Sie **WebRTC-Anrufe**
-4. Geben Sie API Key SID, API Key Secret und Application SID ein
-5. Klicken Sie auf **Speichern**
-
 ## Unterschiede zu Twilio
 
 - **LaML vs TwiML**: SignalWire verwendet LaML, das funktional mit TwiML identisch ist. Llamenos handhabt dies automatisch.

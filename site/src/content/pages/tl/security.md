@@ -30,7 +30,6 @@ Ang iyong privacy exposure ay depende sa kung aling mga channel ang iyong pinaga
 |---------------------|-------------------------------------|----------------------------|----------------------------------------|
 | Twilio/SignalWire/Vonage/Plivo | Call audio (live), mga rekord | Call metadata | Mga tala, transkripsyon |
 | Self-hosted na Asterisk | Wala (ikaw ang kumokontrol) | Call metadata | Mga tala, transkripsyon |
-| Browser-to-browser (WebRTC) | Wala | Call metadata | Mga tala, transkripsyon |
 
 **Subpoena sa telephony provider**: Mayroon silang mga detalyadong rekord ng tawag (oras, numero, tagal). WALA silang mga tala ng tawag o transkripsyon. Ang recording ay disabled bilang default.
 
@@ -160,10 +159,7 @@ Kapag natanggap ng mga boluntaryo ang mga tawag sa kanilang personal na mga tele
 | Sitwasyon | Numero ng telepono na nakikita ng |
 |-----------|----------------------------------|
 | PSTN na tawag sa telepono ng boluntaryo | Telephony provider, carrier ng telepono |
-| Browser-to-browser (WebRTC) | Walang sinuman (nananatili ang audio sa browser) |
 | Self-hosted na Asterisk + SIP na telepono | Ang iyong Asterisk server lamang |
-
-**Upang maprotektahan ang mga numero ng telepono ng boluntaryo**: Gumamit ng browser-based na pagtawag (WebRTC) o magbigay ng mga SIP na telepono na konektado sa self-hosted na Asterisk.
 
 ---
 

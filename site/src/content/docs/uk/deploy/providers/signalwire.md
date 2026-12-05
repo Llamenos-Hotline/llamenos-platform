@@ -52,16 +52,6 @@ SignalWire — це економічно вигідна альтернатива
 
 Подзвоніть на номер гарячої лінії. Ви повинні почути меню вибору мови, а потім потрапити до сценарію виклику.
 
-## Налаштування WebRTC (необов'язково)
-
-WebRTC від SignalWire використовує той самий шаблон API-ключа, що й Twilio:
-
-1. У панелі керування SignalWire створіть **API Key** у розділі **API** > **Tokens**
-2. У Llamenos перейдіть до **Settings** > **Telephony Provider**
-3. Увімкніть перемикач **WebRTC Calling**
-4. Введіть API Key SID, API Key Secret та Application SID
-5. Натисніть **Save**
-
 ## Відмінності від Twilio
 
 - **LaML проти TwiML**: SignalWire використовує LaML, який функціонально ідентичний до TwiML. Llamenos обробляє це автоматично.

@@ -56,17 +56,6 @@ Vonage 将配置归类到"Applications"中：
 
 拨打您的热线号码。您应该会听到语言选择菜单。验证来电是否路由到在班的志愿者。
 
-## WebRTC 设置（可选）
-
-Vonage WebRTC 使用您已创建的 Application 凭证：
-
-1. 在 Llamenos 中，转到**设置** > **电话服务提供商**
-2. 开启 **WebRTC 通话**
-3. 输入**私钥**内容（您下载的文件中的完整 PEM 文本）
-4. 点击**保存**
-
-Application ID 已在初始设置中配置。Vonage 使用私钥生成 RS256 JWT 用于浏览器身份验证。
-
 ## Vonage 特定说明
 
 - **NCCO 与 TwiML**：Vonage 使用 JSON 格式的 NCCO（Nexmo Call Control Objects）而非 XML 标记。Llamenos 适配器会自动生成正确的格式。
