@@ -130,7 +130,13 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   // --- owned: configuration and key material --------------------------------
   hubs: owned('hub'),
   hub_settings: owned('hub'),
-  hub_keys: owned('hub'),
+  // Format-2 key material (#2961): every row is hub-scoped and cascades from `hubs`. A grant
+  // is also deleted when its recipient is erased (erasure.ts). A document's headers go with
+  // the document where its service deletes it (tags, teams); the rest go with the hub.
+  group_grants: owned('hub'),
+  index_key_wraps: owned('hub'),
+  sealed_document_headers: owned('hub'),
+  thread_key_generations: owned('hub'),
   hub_chain_links: owned('hub'),
   hub_incidents: owned('hub'),
   hub_numbers: owned('hub'),
@@ -175,7 +181,6 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   sigchain_links: owned('user'),
   user_security_prefs: owned('user'),
   user_role_envelopes: owned('user'),
-  platform_role_envelopes: owned('platform'),
   system_settings: owned('platform'),
   retention_platform_floors: owned('platform'),
   provider_templates: owned('platform'),

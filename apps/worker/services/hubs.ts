@@ -555,7 +555,7 @@ export class HubService {
         await tx.execute(sql`DELETE FROM ${sql.identifier(table)} WHERE hub_id = ${id}`)
       }
 
-      // 13. Delete hub (hub_settings and hub_keys cascade via FK)
+      // 13. Delete hub (hub_settings and group_grants cascade via FK)
       await tx.delete(hubsTable).where(eq(hubsTable.id, id))
     })
 
