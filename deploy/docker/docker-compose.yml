@@ -386,12 +386,22 @@ services:
     # arrangement — but then ARI is no longer reachable at `asterisk:8088`
     # from the app and the provider configuration has to name the host.
     #
-    # NOT YET VALIDATED ON A DEPLOYED VPS. These ports are published from a
-    # service attached only to `internal` (an internal: true network), exactly
-    # as kamailio's 5060/5061 already are. If published ports turn out not to
-    # be routable from there, both services need `web` adding to `networks` —
-    # one change, affecting both, which is why it is not pre-emptively made
-    # here for one of them.
+    # NETWORKS (#1319). `internal` is `internal: true`: it has no route out, and
+    # Docker installs no port mapping for a container attached ONLY to such a
+    # network (it accepts the `ports:` entry, records the binding and listens
+    # nowhere — measured). So this service is also attached to `pbx-egress`, an
+    # ordinary bridge that is attached to nothing else. It carries the two things
+    # the PBX needs from outside the stack: the published RTP range below, and a
+    # route to the carrier (the trunk's REGISTER and the INVITEs for a volunteer's
+    # outbound leg go from here to the carrier directly, not through Kamailio).
+    # ARI (8088) is published nowhere, and nothing but this service is on
+    # `pbx-egress`, so no other CONTAINER can reach it there (measured: another
+    # bridge cannot). What a non-internal bridge does add is that the HOST can
+    # reach the PBX's address on it — `internal` was unreachable even from the
+    # host — and so can any host-network container (coturn is one). That is why
+    # coturn denies private peers and TURN_MEDIA_PEER_IP must never name an
+    # address Asterisk's SIP or ARI ports answer on. SIP signalling is not
+    # published here either: it enters through Kamailio.
     ports:
       - "${RTP_MIN_PORT:-10000}-${RTP_MAX_PORT:-10199}:10000-10199/udp"
     environment:
@@ -415,8 +425,8 @@ services:
     volumes:
       - ./asterisk-config:/etc/asterisk:ro
       - ./asterisk-entrypoint.sh:/usr/local/share/llamenos/asterisk-entrypoint.sh:ro
-      # Same read-only certificate mount as kamailio. Asterisk publishes no
-      # ports in this deployment, so Kamailio is the edge and this matters only
+      # Same read-only certificate mount as kamailio. Asterisk publishes no SIP
+      # port in this deployment, so Kamailio is the edge and this matters only
       # if that changes — but the paths stay configurable either way.
       - ${SIP_TLS_CERT_DIR:-./sip-tls-mount}:/etc/llamenos/sip-tls:ro
       - ./sip-tls-cert.sh:/usr/local/share/llamenos/sip-tls-cert.sh:ro
@@ -432,6 +442,7 @@ services:
         target: /run/llamenos/ari-credentials.conf
     networks:
       - internal
+      - pbx-egress
     # No ARI user until ARI_PASSWORD is a real secret (#2147).
     depends_on:
       secrets-preflight-pbx:
@@ -544,8 +555,13 @@ services:
       # certificate (e.g. Caddy's Let's Encrypt storage) to use one.
       - ${SIP_TLS_CERT_DIR:-./sip-tls-mount}:/etc/llamenos/sip-tls:ro
       - sip-tls-anchor:/var/lib/llamenos/sip-tls
+    # `internal` reaches the PBX and the app. `sip-edge` is what makes the
+    # published SIP ports above real: Docker publishes nothing for a container
+    # attached only to an `internal: true` network (#1319). It is attached to
+    # nothing else, so a request on it can only be one Kamailio itself accepted.
     networks:
       - internal
+      - sip-edge
     depends_on:
       asterisk:
         condition: service_healthy
@@ -623,10 +639,12 @@ services:
     # matches by IP only, so the allowance cannot be scoped to the RTP ports, and
     # once it is set every other peer is refused. It is not pinned in this file
     # because a fixed subnet would collide between parallel compose projects; the
-    # Ansible path pins Asterisk's address. Note Asterisk sits on the `internal:
-    # true` network below, which the host (and so this container) cannot route to
-    # — measured — so relayed media does not reach it on this path with or
-    # without the allowance.
+    # Ansible path pins Asterisk's address. Note Asterisk's `internal` address is
+    # on an `internal: true` network the host (and so this container) cannot route
+    # to — measured — so relayed media cannot be sent to THAT address on this path
+    # with or without the allowance. Asterisk's RTP is reachable at the host's own
+    # published range (see the asterisk service), which is not an address this
+    # allowance names; relaying to it is not validated here.
     #
     # Behind 1:1 NAT (--external-ip), coturn exempts the host's own addresses from
     # this ACL whatever is denied — measured. Do not treat the host-address denial
@@ -937,3 +955,14 @@ networks:
   internal:
     driver: bridge
     internal: true
+  # The two telephony network edges (#1319). Each is a plain bridge attached to
+  # ONE service, so the only thing either adds is what `internal: true` removes:
+  # published ports and a route to the carrier. They are two networks and not
+  # one shared by Kamailio and Asterisk on purpose: Kamailio authenticates the
+  # PBX by the address `asterisk` resolves to (`ds_is_from_list`) and the PBX
+  # dials `kamailio` the same way, so the two must share exactly one network or
+  # a name resolves to an address the packets do not come from.
+  sip-edge:
+    driver: bridge
+  pbx-egress:
+    driver: bridge
