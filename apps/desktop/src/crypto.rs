@@ -27,7 +27,9 @@ use llamenos_core::{
 };
 use tauri::Manager;
 
-use crate::keystore::{KeyStore, Lockout, Penalty, Vault, VaultState, penalty_for};
+use crate::keystore::{
+    DEVICE_KEYS_RECORD, KeyStore, Lockout, Penalty, Vault, VaultState, penalty_for,
+};
 
 use aes_gcm::{
     Aes256Gcm, Nonce,
@@ -520,8 +522,12 @@ pub fn device_generate_and_load(
     Ok(result)
 }
 
-/// Decrypt device keys from PIN-encrypted storage, load into CryptoState.
+/// Decrypt the stored device keys with the passphrase, load into CryptoState.
 /// Returns only the device state (public keys) — secrets NEVER leave the Rust process.
+///
+/// The blob is read from the vault here, never taken from the caller: a blob the
+/// webview supplied could be one it made itself under a passphrase it knows, and
+/// a success on that would clear the failure count that guards the real one.
 /// Unlocking only reads the device's X-Wing seed; it is never redrawn (spec
 /// 2026-11-25-v2-device-linking-and-recovery §5 as revised 2026-11-26).
 ///
@@ -540,10 +546,9 @@ pub fn device_generate_and_load(
 pub fn unlock_with_pin(
     state: tauri::State<'_, CryptoState>,
     vault: tauri::State<'_, VaultState>,
-    data: device_keys::EncryptedDeviceKeys,
     pin: String,
 ) -> Result<serde_json::Value, String> {
-    state.unlock(&vault, &data, &pin, unix_now_millis())
+    state.unlock(&vault, &pin, unix_now_millis())
 }
 
 impl CryptoState {
@@ -551,10 +556,14 @@ impl CryptoState {
     fn unlock<K: KeyStore>(
         &self,
         vault: &Vault<K>,
-        data: &device_keys::EncryptedDeviceKeys,
         pin: &str,
         now_ms: u64,
     ) -> Result<serde_json::Value, String> {
+        let data: device_keys::EncryptedDeviceKeys = match vault.get(DEVICE_KEYS_RECORD)? {
+            Some(record) => serde_json::from_value(record)
+                .map_err(|e| format!("The stored device key is unreadable: {e}"))?,
+            None => return Err("No device key is stored".to_string()),
+        };
         let lockout = vault.lockout()?;
         if now_ms < lockout.until_ms {
             let remaining = (lockout.until_ms - now_ms) / 1000;
@@ -567,7 +576,7 @@ impl CryptoState {
             until_ms: lockout.until_ms,
         })?;
 
-        match device_keys::unlock_device_keys(data, pin) {
+        match device_keys::unlock_device_keys(&data, pin) {
             Ok(secrets) => {
                 vault.clear_lockout()?;
                 let device_state = data.state.clone();
@@ -3673,22 +3682,24 @@ mod session_teardown_tests {
     const PASSPHRASE: &str = "correct horse battery";
     const NOW: u64 = 1_800_000_000_000;
 
-    fn enrolled() -> (device_keys::EncryptedDeviceKeys, CryptoState) {
+    /// A device key encrypted under [`PASSPHRASE`] and sealed into `vault`.
+    fn enrol(vault: &Vault<MemoryKeyStore>) {
         let blob = device_keys::generate_device_keys("unlock-test", PASSPHRASE).unwrap();
-        (blob, CryptoState::new())
+        vault
+            .set(DEVICE_KEYS_RECORD, serde_json::to_value(&blob).unwrap())
+            .unwrap();
     }
 
     #[test]
     fn a_wrong_passphrase_is_counted_and_the_count_survives_a_restart() {
-        let (blob, state) = enrolled();
         let dir = scratch_dir("restart");
         let keys = MemoryKeyStore::default();
         let vault = Vault::new(&dir, keys.clone());
+        enrol(&vault);
+        let state = CryptoState::new();
         for _ in 0..4 {
             assert_eq!(
-                state
-                    .unlock(&vault, &blob, "wrong passphrase", NOW)
-                    .unwrap_err(),
+                state.unlock(&vault, "wrong passphrase", NOW).unwrap_err(),
                 "Wrong PIN"
             );
         }
@@ -3700,13 +3711,12 @@ mod session_teardown_tests {
         // The fifth failure on the new process is the fifth overall, with its lockout.
         assert_eq!(
             restarted
-                .unlock(&vault, &blob, "wrong passphrase", NOW)
+                .unlock(&vault, "wrong passphrase", NOW)
                 .unwrap_err(),
             "Wrong PIN"
         );
-        let after = vault.lockout().unwrap();
         assert_eq!(
-            after,
+            vault.lockout().unwrap(),
             Lockout {
                 failed: 5,
                 until_ms: NOW + 30_000
@@ -3714,41 +3724,47 @@ mod session_teardown_tests {
         );
         // And the lockout holds across another restart, even for the right passphrase.
         let again = CryptoState::new();
-        let err = again
-            .unlock(&vault, &blob, PASSPHRASE, NOW + 1_000)
-            .unwrap_err();
+        let err = again.unlock(&vault, PASSPHRASE, NOW + 1_000).unwrap_err();
         assert!(err.starts_with("Locked out. Try again in"), "{err}");
         assert!(!again.is_unlocked());
     }
 
     #[test]
     fn the_right_passphrase_clears_the_count() {
-        let (blob, state) = enrolled();
         let vault = Vault::new(scratch_dir("clear"), MemoryKeyStore::default());
-        state
-            .unlock(&vault, &blob, "wrong passphrase", NOW)
-            .unwrap_err();
-        state.unlock(&vault, &blob, PASSPHRASE, NOW).unwrap();
+        enrol(&vault);
+        let state = CryptoState::new();
+        state.unlock(&vault, "wrong passphrase", NOW).unwrap_err();
+        state.unlock(&vault, PASSPHRASE, NOW).unwrap();
         assert!(state.is_unlocked());
+        assert_eq!(vault.lockout().unwrap(), Lockout::default());
+    }
+
+    /// The blob comes from the vault, so a caller cannot reset the count by
+    /// bringing a key of its own: with nothing enrolled there is nothing to unlock.
+    #[test]
+    fn unlocking_reads_the_vault_and_nothing_else() {
+        let vault = Vault::new(scratch_dir("nothing"), MemoryKeyStore::default());
+        let state = CryptoState::new();
+        assert_eq!(
+            state.unlock(&vault, PASSPHRASE, NOW).unwrap_err(),
+            "No device key is stored"
+        );
         assert_eq!(vault.lockout().unwrap(), Lockout::default());
     }
 
     #[test]
     fn the_tenth_failure_crypto_shreds_even_across_restarts() {
-        let (blob, _) = enrolled();
         let dir = scratch_dir("shred10");
         let keys = MemoryKeyStore::default();
-        let vault = vault_with_keys(&dir, keys.clone());
-        vault.set_lockout(Lockout::default()).unwrap();
+        enrol(&Vault::new(&dir, keys.clone()));
         let mut now = NOW;
         for attempt in 1..=10 {
             // A new process for every guess; waiting out each lockout.
             let state = CryptoState::new();
             let vault = Vault::new(&dir, keys.clone());
             now += 700_000;
-            let err = state
-                .unlock(&vault, &blob, "wrong passphrase", now)
-                .unwrap_err();
+            let err = state.unlock(&vault, "wrong passphrase", now).unwrap_err();
             if attempt < 10 {
                 assert_eq!(err, "Wrong PIN", "attempt {attempt}");
             } else {
@@ -3762,11 +3778,12 @@ mod session_teardown_tests {
 
     #[test]
     fn with_no_keystore_nothing_unlocks() {
-        let (blob, state) = enrolled();
         let keys = MemoryKeyStore::default();
+        enrol(&Vault::new(scratch_dir("nokeystore"), keys.clone()));
         keys.set_unavailable(true);
-        let vault = Vault::new(scratch_dir("nokeystore"), keys);
-        let err = state.unlock(&vault, &blob, PASSPHRASE, NOW).unwrap_err();
+        let vault = Vault::new(scratch_dir("nokeystore-2"), keys);
+        let state = CryptoState::new();
+        let err = state.unlock(&vault, PASSPHRASE, NOW).unwrap_err();
         assert!(err.starts_with("keystore_unavailable:"), "{err}");
         assert!(
             !state.is_unlocked(),
