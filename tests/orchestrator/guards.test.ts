@@ -4255,7 +4255,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
 
     it('names no hosted host in either matrix, in either tier', () => {
       const hosts = matrixHosts().join(' ')
-      expect(hosts, 'a shard routed to a hosted runner is abandoned whenever the repo-wide macOS cap is spent').not.toMatch(/hosted/)
+      expect(hosts, 'a shard routed to a hosted runner is abandoned whenever GitHub\'s arm64 macOS pool is out of capacity — our own cap need not be spent (#3495)').not.toMatch(/hosted/)
       expect(matrixHosts().length, 'the host scan found nothing, so this rail proves nothing').toBeGreaterThanOrEqual(4)
     })
 
@@ -4366,6 +4366,11 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       expect(r({ 'runs-on': '${{ matrix.os }}', strategy: { matrix: { include: `\${{ fromJSON('[{"os":"macos-15"}]') }}` } } })).toHaveLength(1)
       expect(r({ 'runs-on': "${{ matrix.host == 'mac' && fromJSON('[\"self-hosted\",\"macOS\"]') || 'macos-15' }}", strategy: { matrix: { host: ['mac'] } } })).toHaveLength(1)
       expect(r({ 'runs-on': "${{ inputs.fast && 'ubuntu-latest' || 'macos-15' }}" })).toHaveLength(1)
+      // GitHub's Xcode-named images (GA 2026-10-15) are the same hosted arm64
+      // macOS pool under a name that does not start with `macos-` (#3495).
+      expect(r({ 'runs-on': 'xcode-27' }), 'xcode-27 is a hosted macOS image').toHaveLength(1)
+      expect(r({ 'runs-on': ['xcode-27-xlarge'] }), 'xcode-27-xlarge is a hosted macOS image').toHaveLength(1)
+      expect(r({ 'runs-on': "${{ matrix.host == 'mac' && fromJSON('[\"self-hosted\",\"macOS\"]') || 'xcode-27' }}", strategy: { matrix: { host: ['mac'] } } })).toHaveLength(1)
       expect(r({ 'runs-on': [ 'self-hosted', 'macOS', 'ARM64', 'ios-e2e' ] })).toHaveLength(0)
       expect(resolveJob('x.yml', 'j', { 'runs-on': '${{ inputs.runner }}' }).unresolved, 'an unresolvable runs-on must be refused, not passed').toBeDefined()
     })
