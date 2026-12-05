@@ -98,8 +98,8 @@ jobs:
     # start until 20:14:07 — where android-e2e's shards were already working
     # at 20:13:46. Deleting it lets the build dispatch immediately, which is
     # what pulls the whole iOS gate forward.
-    # The Mac, not `macos-latest`. Runners `ios-runner-1` and `-2`
-    # serve; 3 and 4 are registered but deliberately not running (four
+    # The Mac, not `macos-latest`. The two runners whose registered names
+    # end in `-1` and `-2` serve; any ending in `-3` or `-4` are registered but deliberately not running (four
     # shards on this host completed zero tests in 20 minutes).
     #
     # GitHub's macOS concurrency cap is 5 jobs REPO-WIDE, and money does not
@@ -219,7 +219,7 @@ jobs:
       # the shortfall is a co-tenant that will be gone in minutes.
       #
       # Measured, 2026-10-18 15:44-15:47 UTC: with one `ui (3)` holding the
-      # disk on ios-runner-1, ios-runner-2 refused SIX jobs from three
+      # disk on the `-1` runner, the `-2` runner refused SIX jobs from three
       # merge groups in under three minutes (10.8-10.9 GiB free, 12 needed),
       # ~15 s each. A runner that refuses in seconds immediately takes the next
       # queued job and refuses that too, so one co-tenant drained the queue
@@ -876,7 +876,7 @@ jobs:
           # inside run blocks too, including in shell comments, so an empty
           # one written here as an example would break it the same way.)
           #
-          # Trailing digits of the runner name: ios-runner-2 -> 2, which
+          # Trailing digits of the runner name: a name ending in `-2` -> 2, which
           # keeps the ports readable against the runner in the log. The 10#0
           # prefix forces base 10 and makes an empty match 0 rather than a
           # syntax error. A name with no usable index hashes the whole name
@@ -1271,11 +1271,11 @@ jobs:
           # Reads the port the allocation step chose. It must NOT recompute it
           # from the shard index: the backend's port is derived from the
           # RUNNER, and shard N does not run on runner N. When this line did
-          # its own `3100 + SHARD` arithmetic, shard 3 on ios-runner-1
+          # its own `3100 + SHARD` arithmetic, shard 3 on the `-1` runner
           # started a backend on 3101 and then pointed the test runner at
           # 3103, and all 33 of that shard's tests failed with "No test hub
           # for <class>". Shard 2 passed only because it happened to land on
-          # ios-runner-2, where the two numbers coincide — which is exactly
+          # the `-2` runner, where the two numbers coincide — which is exactly
           # how a mismatch like this hides.
           export TEST_RUNNER_TEST_HUB_URL="http://127.0.0.1:$NATIVE_BACKEND_PORT"
 
