@@ -12,7 +12,7 @@ import {
   banDigestBlindEvaluate,
 } from '@llamenos/crypto/ffi'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
-import { LABEL_CONTACT_ID, LABEL_STORAGE_CREDENTIAL_WRAP, LABEL_AUDIT_USER_KEY_SERVER_SEAL, LABEL_AUDIT_DETAILS, HMAC_PHONE_PREFIX, HMAC_IP_PREFIX, LABEL_CALLER_NUMBER_SEAL, LABEL_CALL_RECORDING_SEAL } from '@shared/crypto-labels'
+import { LABEL_CONTACT_ID, LABEL_STORAGE_CREDENTIAL_WRAP, LABEL_AUDIT_USER_KEY_SERVER_SEAL, LABEL_AUDIT_DETAILS, HMAC_PHONE_PREFIX, HMAC_IP_PREFIX, LABEL_CALLER_NUMBER_SEAL, LABEL_CALL_RECORDING_SEAL, LABEL_USER_PHONE_SEAL, LABEL_DEVICE_PUSH_TOKEN_SEAL } from '@shared/crypto-labels'
 import type { RecipientEnvelope } from '@shared/types'
 import { assertNeverScope, hubScope, PLATFORM_SCOPE, type OwnerScope } from '@shared/owner-scope'
 
@@ -376,6 +376,38 @@ export function sealCallerNumber(phone: string, callId: string, serverKek: strin
 /** Open a number sealed by sealCallerNumber. Throws on a wrong key, wrong call, or tampered value. */
 export function openCallerNumber(sealed: string, callId: string, serverKek: string): string {
   return new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_CALLER_NUMBER_SEAL, hexToBytes(serverKek), callId))
+}
+
+// --- Volunteer Phone and Device Push Tokens (#2181, D3) ---
+
+/**
+ * Seal a volunteer's personal phone number for the `users` row. The server must
+ * read it to dial the PSTN ring leg, so it is sealed to the server (SERVER_KEK,
+ * its own label) rather than to a reader, and bound to the user's pubkey: a value
+ * copied onto another user's row fails to open.
+ */
+export function sealUserPhone(phone: string, userPubkey: string, serverKek: string): string {
+  return bytesToHex(serverEncrypt(utf8ToBytes(phone), LABEL_USER_PHONE_SEAL, hexToBytes(serverKek), userPubkey))
+}
+
+/** Open a number sealed by sealUserPhone. Throws on a wrong key, wrong user, or tampered value. */
+export function openUserPhone(sealed: string, userPubkey: string, serverKek: string): string {
+  return new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_USER_PHONE_SEAL, hexToBytes(serverKek), userPubkey))
+}
+
+/**
+ * Seal a device's push or VoIP token (an FCM/APNs registration token, or a
+ * UnifiedPush endpoint URL) for the `devices` row: SERVER_KEK, its own label,
+ * bound to the device id. Both token columns share the label and the id, so a
+ * token copied onto another device's row fails to open.
+ */
+export function sealPushToken(token: string, deviceId: string, serverKek: string): string {
+  return bytesToHex(serverEncrypt(utf8ToBytes(token), LABEL_DEVICE_PUSH_TOKEN_SEAL, hexToBytes(serverKek), deviceId))
+}
+
+/** Open a token sealed by sealPushToken. Throws on a wrong key, wrong device, or tampered value. */
+export function openPushToken(sealed: string, deviceId: string, serverKek: string): string {
+  return new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_DEVICE_PUSH_TOKEN_SEAL, hexToBytes(serverKek), deviceId))
 }
 
 // --- Stored Call Recording ---
