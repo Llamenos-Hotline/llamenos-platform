@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+ (API 31+) backup and device-transfer policy (#2167).
+
+  android:allowBackup="false" disables cloud backup but NOT device-to-device transfer on apps
+  targeting API 31+; this file closes that gap. Nothing leaves the device by either route:
+  crash logs, transcription prefs and every other private file stay on this phone, and
+  keystore-wrapped data would be undecryptable on a new device anyway.
+
+  A new domain added to the platform must be added here — BackupExtractionRulesTest fails
+  until it is.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="device_file" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="device_file" path="." />
+    </device-transfer>
+</data-extraction-rules>
