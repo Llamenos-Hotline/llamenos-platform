@@ -76,6 +76,9 @@ function createApp(pubkey = 'user-pk-1', permissions: string[] = []) {
       deleteWebAuthnCredential: vi.fn().mockResolvedValue(undefined),
       renameWebAuthnCredential: vi.fn().mockResolvedValue(undefined),
     },
+    setupState: {
+      getHotlineName: vi.fn().mockResolvedValue('Audit Crisis Line'),
+    },
     rateLimits: {
       checkRateLimit: vi.fn().mockResolvedValue({ limited: false }),
     },
@@ -245,6 +248,8 @@ describe('webauthn routes', () => {
       const body = await res.json()
       expect(body.challenge).toBe('reg-ch')
       expect(body.challengeId).toBeDefined()
+      // The passkey is named for the hotline the admin named, not the deployment default.
+      expect(mockGenerateRegOptions).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.anything(), 'Audit Crisis Line')
     })
   })
 

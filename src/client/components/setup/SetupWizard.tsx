@@ -2,9 +2,11 @@ import { useState, useCallback, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from '@tanstack/react-router'
 import { useAuth } from '@/lib/auth'
+import { useConfig } from '@/lib/config'
 import { completeFounding, signGenesis } from '@/lib/hub-chain'
 import { useToast } from '@/lib/toast'
 import {
+  getSetupState,
   updateSetupState,
   completeSetup,
   listHubs,
@@ -13,6 +15,7 @@ import {
 import * as keyManager from '@/lib/key-manager'
 import { ensureDeviceRegistered } from '@/lib/device-registration'
 import type { ChannelType } from '@shared/types'
+import type { SetupDraft } from '@protocol/schemas/settings'
 import type { TelephonyProviderConfig, WhatsAppConfig, SignalConfig } from '@shared/types'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -45,7 +48,7 @@ export interface SetupData {
   telephonyProvider: Partial<TelephonyProviderConfig> | null
   whatsappConfig: Partial<WhatsAppConfig> | null
   signalConfig: Partial<SignalConfig> | null
-  voiceSettings: { queueTimeout: number; voicemailEnabled: boolean; voicemailMaxDuration: number }
+  voiceSettings: { queueTimeout: number; voicemailMaxDuration: number }
   messagingSettings: { autoResponse: string; inactivityTimeout: number; maxConcurrent: number }
   reportCategories: string[]
   providerValidated: boolean
@@ -62,7 +65,7 @@ const DEFAULT_SETUP_DATA: SetupData = {
   telephonyProvider: null,
   whatsappConfig: null,
   signalConfig: null,
-  voiceSettings: { queueTimeout: 60, voicemailEnabled: true, voicemailMaxDuration: 120 },
+  voiceSettings: { queueTimeout: 60, voicemailMaxDuration: 120 },
   messagingSettings: { autoResponse: '', inactivityTimeout: 60, maxConcurrent: 3 },
   reportCategories: [],
   providerValidated: false,
@@ -94,11 +97,78 @@ export function validateHubUrl(url: string): string | null {
   }
 }
 
+/**
+ * The ranges the server accepts for the quick settings (the same bounds as
+ * `setupQuickSettingsSchema`). The wizard holds the admin to them before it
+ * completes, so what the summary shows is exactly what comes into force.
+ */
+export const QUICK_SETTING_RANGES = {
+  queueTimeout: { min: 30, max: 300 },
+  voicemailMaxDuration: { min: 30, max: 300 },
+  inactivityTimeout: { min: 5, max: 1440 },
+  maxConcurrent: { min: 1, max: 20 },
+} as const
+
+export function inRange(value: number, range: { min: number; max: number }): boolean {
+  return Number.isInteger(value) && value >= range.min && value <= range.max
+}
+
+/** The channel groups a selection turns on, i.e. which quick settings apply. */
+function channelGroups(channels: ChannelType[]) {
+  return {
+    voice: channels.includes('voice'),
+    messaging: channels.includes('sms') || channels.includes('whatsapp') || channels.includes('signal'),
+    reports: channels.includes('reports'),
+  }
+}
+
+/** Whether every quick setting the selected channels ask for is inside its range. */
+export function quickSettingsValid(data: SetupData): boolean {
+  const groups = channelGroups(data.selectedChannels)
+  const r = QUICK_SETTING_RANGES
+  if (groups.voice && !(inRange(data.voiceSettings.queueTimeout, r.queueTimeout) && inRange(data.voiceSettings.voicemailMaxDuration, r.voicemailMaxDuration))) return false
+  if (groups.messaging && !(inRange(data.messagingSettings.inactivityTimeout, r.inactivityTimeout) && inRange(data.messagingSettings.maxConcurrent, r.maxConcurrent))) return false
+  return true
+}
+
+/** The quick settings the server puts in force on completion: only the groups the admin was asked about. */
+function quickSettingsOf(data: SetupData) {
+  const groups = channelGroups(data.selectedChannels)
+  const autoResponse = data.messagingSettings.autoResponse.trim()
+  return {
+    ...(groups.voice ? {
+      queueTimeoutSeconds: data.voiceSettings.queueTimeout,
+      voicemailMaxSeconds: data.voiceSettings.voicemailMaxDuration,
+    } : {}),
+    ...(groups.messaging ? {
+      inactivityTimeout: data.messagingSettings.inactivityTimeout,
+      maxConcurrentPerUser: data.messagingSettings.maxConcurrent,
+      ...(autoResponse ? { autoResponse } : {}),
+    } : {}),
+    ...(groups.reports && data.reportCategories.length > 0 ? { reportCategories: data.reportCategories } : {}),
+  }
+}
+
+/** The answers worth keeping if the admin leaves and comes back: everything but what a step saves itself. */
+function draftOf(data: SetupData, step: number): SetupDraft {
+  return {
+    step,
+    hotlineName: data.hotlineName,
+    organization: data.organization,
+    hubUrl: data.hubUrl,
+    language: data.language,
+    voiceSettings: data.voiceSettings,
+    messagingSettings: data.messagingSettings,
+    reportCategories: data.reportCategories,
+  }
+}
+
 export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boolean }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { unlockWithPin, isKeyUnlocked, publicKey } = useAuth()
   const { toast } = useToast()
+  const { refreshConfig } = useConfig()
   const [bootstrapComplete, setBootstrapComplete] = useState(
     !needsBootstrap || sessionStorage.getItem('bootstrapComplete') === '1'
   )
@@ -108,9 +178,19 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
   const [pinValue, setPinValue] = useState('')
   const [pinError, setPinError] = useState('')
   const [pinLoading, setPinLoading] = useState(false)
-  const [hasStoredKey, setHasStoredKey] = useState(false)
+  // null until the async check below has answered: "no key" and "not checked yet"
+  // must not look alike, or the progress gate cannot tell when to stop waiting.
+  const [hasStoredKey, setHasStoredKey] = useState<boolean | null>(null)
   const [hubId, setHubId] = useState<string | null>(null)
+  // Progress is read back from the server once this admin's key is unlocked, so
+  // the wizard resumes where it was left (#2195) instead of at an empty step 1.
+  const [progressLoaded, setProgressLoaded] = useState(false)
   const stepHeadingRef = useRef<HTMLHeadingElement>(null)
+  // The default hub's founding, signed once and kept for every completion
+  // attempt. An attempt can found the hub on the server and then fail; its
+  // retry must name that same hub, so that the founding policies this device
+  // commits (`completeFounding`) are that hub's and this device anchors it.
+  const foundingRef = useRef<{ founder: string; hubId: string; founding: Awaited<ReturnType<typeof signGenesis>> } | null>(null)
 
   // Check for stored keys asynchronously (hasStoredKey is async)
   useEffect(() => {
@@ -118,6 +198,42 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
       keyManager.hasStoredKey().then(setHasStoredKey)
     }
   }, [bootstrapComplete, isKeyUnlocked])
+
+  useEffect(() => {
+    if (!bootstrapComplete || progressLoaded) return
+    if (!isKeyUnlocked) {
+      // No device key on this device at all: there is nothing to unlock, so no
+      // saved progress can be read. Start at the first step, as when the server
+      // cannot be reached, instead of waiting on an unlock that cannot happen.
+      // With a stored key (or before the check has answered) wait for the PIN.
+      if (hasStoredKey === false) setProgressLoaded(true)
+      return
+    }
+    let cancelled = false
+    getSetupState()
+      .then(state => {
+        if (cancelled) return
+        const { draft } = state
+        if (draft) {
+          setData(prev => ({
+            ...prev,
+            hotlineName: draft.hotlineName,
+            organization: draft.organization,
+            hubUrl: draft.hubUrl,
+            language: draft.language,
+            voiceSettings: draft.voiceSettings,
+            messagingSettings: draft.messagingSettings,
+            reportCategories: draft.reportCategories,
+            selectedChannels: state.selectedChannels ?? prev.selectedChannels,
+          }))
+          setStep(draft.step)
+        }
+      })
+      // No saved progress to read (or the server could not be reached): start at the first step.
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setProgressLoaded(true) })
+    return () => { cancelled = true }
+  }, [bootstrapComplete, isKeyUnlocked, hasStoredKey, progressLoaded])
 
   // Focus step heading on step change
   useEffect(() => {
@@ -140,7 +256,7 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
   }, [step])
 
   // After hard refresh, key is locked but stored — need PIN to re-authenticate
-  const needsPinUnlock = bootstrapComplete && !isKeyUnlocked && hasStoredKey
+  const needsPinUnlock = bootstrapComplete && !isKeyUnlocked && hasStoredKey === true
 
   async function handlePinUnlock(pin: string) {
     setPinLoading(true)
@@ -167,9 +283,10 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
     switch (step) {
       case 0: return data.hotlineName.trim().length > 0 && (!data.hubUrl || isValidHubUrl(data.hubUrl))
       case 1: return data.selectedChannels.length > 0
+      case 3: return quickSettingsValid(data)
       default: return true
     }
-  }, [step, data.hotlineName, data.hubUrl, data.selectedChannels])
+  }, [step, data])
 
   async function handleNext() {
     if (step >= SUMMARY_STEP) return
@@ -178,6 +295,7 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
       await updateSetupState({
         selectedChannels: data.selectedChannels,
         completedSteps: Array.from({ length: step + 1 }, (_, i) => String(i)),
+        draft: draftOf(data, step + 1),
       })
       setStep(s => s + 1)
     } catch {
@@ -196,6 +314,13 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
   }
 
   async function handleComplete() {
+    // Never found a hub with settings the server would refuse: send the admin
+    // back to the step that holds them (it names the values out of range).
+    if (!quickSettingsValid(data)) {
+      setStep(3)
+      toast(t('setup.settingsOutOfRange'), 'error')
+      return
+    }
     setSaving(true)
     try {
       // The hub this creates is founded by this admin, and they are its READER
@@ -206,12 +331,24 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
       // is locked: there is nothing to register, and completing would fail.
       if (!(await ensureDeviceRegistered())) throw new Error('device key locked')
       // This device signs the default hub's genesis (#2963); the server founds
-      // the hub with it only if setup creates one.
+      // the hub with it only if setup creates one. Signed on the first attempt
+      // and reused by every retry, so a retry after an attempt that founded the
+      // hub and failed names the hub that exists.
       if (!publicKey) throw new Error('device key locked')
-      const hubId = crypto.randomUUID()
-      const founding = await signGenesis(hubId, publicKey)
-      await completeSetup({ id: hubId, genesis: founding.genesis })
+      if (foundingRef.current?.founder !== publicKey) {
+        const id = crypto.randomUUID()
+        foundingRef.current = { founder: publicKey, hubId: id, founding: await signGenesis(id, publicKey) }
+      }
+      const { hubId, founding } = foundingRef.current
+      await completeSetup({
+        hub: { id: hubId, genesis: founding.genesis },
+        hotlineName: data.hotlineName.trim(),
+        settings: quickSettingsOf(data),
+      })
       sessionStorage.removeItem('bootstrapComplete')
+      // The hotline is named and setup is done: the dashboard's checklist and the
+      // sign-in screen read both from the config this client fetched at launch.
+      await refreshConfig()
       // Activate the hub `POST /api/setup/complete` just created. Read from the
       // AUTHENTICATED hub list, which the server filters to this admin's
       // memberships — `/api/config` no longer publishes a hub roster (#1710),
@@ -296,6 +433,14 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
             {pinLoading && <p role="status" className="text-center text-sm text-muted-foreground">{t('common.loading')}</p>}
           </div>
         </div>
+      </Card>
+    )
+  }
+
+  if (!progressLoaded) {
+    return (
+      <Card className="w-full max-w-2xl" data-testid="setup-wizard-loading">
+        <div className="px-6 py-6 text-sm text-muted-foreground" role="status">{t('common.loading')}</div>
       </Card>
     )
   }

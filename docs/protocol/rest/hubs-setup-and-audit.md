@@ -189,14 +189,30 @@ PATCH /api/setup/state
 Permission: settings:manage
 Body: partial SetupState
 Response: SetupState
+// `draft` is the wizard's unfinished answers (step, hotlineName, organization, hubUrl, language, voice and
+// messaging quick settings, reportCategories), read back by `GET` so leaving the wizard and returning
+// resumes where the admin stopped (#2195). It never holds provider credentials.
 
 POST /api/setup/complete
 Permission: settings:manage-setup
-Body: { "timezone"?: string, "hub"?: { "id": hubId, "genesis": HubChainLink } }
+Body: { "timezone"?: string, "hotlineName"?: string, "settings"?: QuickSettings, "hub"?: { "id": hubId, "genesis": HubChainLink } }
 Response: SetupState
 // Also creates a default hub if none exists. That hub is founded like any other (#2963): `hub` carries
 // the client-minted id and the setup admin's signed genesis, and completing setup without it when a hub
 // must be created is refused with 400 chain_genesis.
+// `hotlineName` is what the admin named the hotline (#2195): it names the default hub (so it is what that
+// hub's callers hear in the greeting) and the instance on the sign-in screen (`GET /api/config`). Absent,
+// the deployment's HOTLINE_NAME is the default. A hub's callers always hear that hub's own name.
+// `settings` are the wizard's quick settings, put in force by completing: { queueTimeoutSeconds 30-300 and
+// voicemailMaxSeconds 30-300 (the founded hub's), inactivityTimeout 5-1440 and maxConcurrentPerUser 1-20
+// (instance-wide messaging), autoResponse (every channel already configured), reportCategories }.
+// The founded hub is the one setup created, recorded as `SetupState.foundingHubId` as it is founded. A
+// completion that founded it and then failed is retried against that hub whatever `hub.id` the retry
+// carries (a client that reloaded mints a fresh one), so the call settings are applied, not dropped. When
+// the hubs predate setup (it founded none), the call settings belong to no hub and are left to each hub.
+// A value outside its range is refused with 400, never clamped. Once setup is complete, a body carrying
+// `hotlineName` or `settings` is refused with 409 (those change where they live); a bare re-completion
+// stays a harmless 200. Completing clears `SetupState.draft`.
 
 POST /api/setup/test/signal
 Permission: settings:manage-messaging

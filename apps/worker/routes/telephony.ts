@@ -47,6 +47,15 @@ async function audioUrlsFor(c: Context<AppEnv>, hubId: string) {
 }
 
 /**
+ * The name a caller hears: the hub they dialled (#2195). Every hub is its own
+ * hotline with its own name, so the instance-wide HOTLINE_NAME (a deployment
+ * default) would have every hub's callers hear the same one.
+ */
+async function hubGreetingName(services: Services, hubId: string): Promise<string> {
+  return (await services.hubs.getHub(hubId)).hub.name
+}
+
+/**
  * Generated speech, for a provider with no speech engine of its own (the
  * self-hosted PBXs); cloud providers speak prompts themselves.
  */
@@ -121,7 +130,7 @@ async function refuseLiveCall(
         voiceCaptchaEnabled: false,
         rateLimited: true,
         callerLanguage: call.callerLanguage,
-        hotlineName: c.env.HOTLINE_NAME || 'Llamenos',
+        hotlineName: await hubGreetingName(services, call.hubId),
         // Hung up before anyone could answer, so never recorded.
         callRecordingEnabled: false,
         audioUrls: await audioUrlsFor(c, call.hubId),
@@ -548,7 +557,7 @@ telephony.post('/incoming',
   const response = await adapter.handleLanguageMenu({
     callSid,
     callerNumber,
-    hotlineName: c.env.HOTLINE_NAME || 'Llamenos',
+    hotlineName: await hubGreetingName(services, hubId),
     enabledLanguages,
     hubId,
     speechUrl: await speechUrlFor(c, adapter),
@@ -653,7 +662,7 @@ telephony.post('/language-selected',
     voiceCaptchaEnabled: spamSettings.voiceCaptchaEnabled,
     rateLimited: false,
     callerLanguage,
-    hotlineName: c.env.HOTLINE_NAME || 'Llamenos',
+    hotlineName: await hubGreetingName(services, hubId),
     callRecordingEnabled: recordCalls === true,
     audioUrls,
     speechUrl: await speechUrlFor(c, adapter),

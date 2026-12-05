@@ -150,9 +150,40 @@ export type UpdateReportTypeBody = z.input<typeof updateReportTypeBodySchema>
 
 export const ttlOverridesBodySchema = z.record(z.string(), z.number().int().min(0))
 
+/**
+ * The settings the wizard's "quick settings" step collects, in the units the
+ * server stores them in and inside the bounds it enforces (a value outside them
+ * is refused, not silently clamped to something the admin did not choose).
+ * Each group is sent only when its channel was selected; what is absent is left
+ * as it is.
+ */
+export const setupQuickSettingsSchema = z.object({
+  /** Seconds a caller waits for a volunteer before voicemail; the founded hub's. */
+  queueTimeoutSeconds: z.number().int().min(30).max(300).optional(),
+  /** Longest voicemail, in seconds; the founded hub's. */
+  voicemailMaxSeconds: z.number().int().min(30).max(300).optional(),
+  /** Minutes of silence before a conversation auto-closes. */
+  inactivityTimeout: z.number().int().min(5).max(1440).optional(),
+  /** Conversations one volunteer may hold at once. */
+  maxConcurrentPerUser: z.number().int().min(1).max(20).optional(),
+  /** First-contact reply for every messaging channel already configured. */
+  autoResponse: z.string().max(1000).optional(),
+  /** Report categories offered to reporters. */
+  reportCategories: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
+})
+export type SetupQuickSettings = z.infer<typeof setupQuickSettingsSchema>
+
 export const setupCompleteBodySchema = z.object({
   /** Zone for the default hub created on completion; the setup admin's device zone. */
   timezone: ianaTimezoneSchema.optional().default(DEFAULT_HUB_TIMEZONE),
+  /**
+   * What the admin named the hotline. It names the default hub (and so what its
+   * callers hear in the greeting) and the instance on the sign-in screen. Absent,
+   * the deployment's own `HOTLINE_NAME` names them.
+   */
+  hotlineName: z.string().trim().min(1).max(100).optional(),
+  /** The wizard's quick settings, applied as part of completing. */
+  settings: setupQuickSettingsSchema.optional(),
   /**
    * The default hub's id and the setup admin's signed new-hub genesis for it
    * (#2963). Required when setup creates the first hub, which every hub
@@ -488,12 +519,39 @@ export const hubIvrLanguagesSchema = z.object({
  * stripped by the validator, so the wizard's choices would never be stored (and
  * `MessagingConfigService` reads `selectedChannels` back to decide which channels exist).
  */
+/**
+ * The wizard's unfinished answers, kept on the server so that leaving the
+ * wizard and coming back (or opening it on another device) resumes where the
+ * admin stopped instead of at an empty first step. Nothing secret lives here:
+ * provider credentials are saved by their own steps, never in a draft.
+ */
+export const setupDraftSchema = z.object({
+  /** Zero-based wizard step the admin was on. */
+  step: z.number().int().min(0).max(4),
+  hotlineName: z.string().max(100),
+  organization: z.string().max(200),
+  hubUrl: z.string().max(2048),
+  language: z.string().max(16),
+  voiceSettings: z.object({
+    queueTimeout: z.number().int(),
+    voicemailMaxDuration: z.number().int(),
+  }),
+  messagingSettings: z.object({
+    autoResponse: z.string().max(1000),
+    inactivityTimeout: z.number().int(),
+    maxConcurrent: z.number().int(),
+  }),
+  reportCategories: z.array(z.string().max(100)).max(50),
+})
+export type SetupDraft = z.infer<typeof setupDraftSchema>
+
 export const setupStateSchema = z.object({
   completed: z.boolean().optional(),
   step: z.string().optional(),
   completedSteps: z.array(z.string()).optional(),
   pendingChannels: z.array(channelTypeSchema).optional(),
   selectedChannels: z.array(channelTypeSchema).optional(),
+  draft: setupDraftSchema.optional(),
 })
 export type SetupState = z.input<typeof setupStateSchema>
 

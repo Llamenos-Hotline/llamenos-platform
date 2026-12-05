@@ -2,6 +2,7 @@ import { type APIRequestContext } from '@playwright/test'
 import { test as base, createBdd } from 'playwright-bdd'
 import { ADMIN_SEED, createHubViaApi, ensureAdminRole, registerDeviceKeyViaApi, type RoleDefinition } from '../api-helpers'
 import type { SeededConversation } from '../conversation-seeding'
+import type { JSONValue } from 'postgres'
 import { devSurfaceHeaders } from '../dev-surface-secret'
 
 // ── Scenario-scoped World types ──────────────────────────────────────
@@ -24,6 +25,8 @@ export type AdminWorld = {
   spamCaptchaHubId?: string
   /** Volunteer name typed by 'I fill in the volunteer name' (setup wizard invite step). */
   setupVolunteerName?: string
+  /** The deployment's setup state before a scenario put setup back in progress; `After` restores it. */
+  setupStateBefore?: { [key: string]: JSONValue }
   /** Blast name composed by 'I compose a blast message', checked in the blast list. */
   blastName?: string
   /** Whether a locked-crypto operation was rejected ('I attempt to create an auth token' etc.). */

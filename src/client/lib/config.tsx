@@ -31,6 +31,12 @@ interface ConfigContextValue {
    * member-hub poll reads `hubs`, so this is what stops them asking about it.
    */
   dropMemberHub: (hubId: string) => void
+  /**
+   * Read the public config again. The values above come from one fetch at
+   * launch, so anything that changes them (the setup wizard completing, which
+   * names the hotline and flips `setupCompleted`) must ask for it.
+   */
+  refreshConfig: () => Promise<void>
   /** Server's Ed25519 pubkey for verifying event signatures */
   serverPubkey: string | undefined
   /** WebSocket relay URL */
@@ -126,6 +132,7 @@ const ConfigContext = createContext<ConfigContextValue>({
   refreshMemberHubs: async () => {},
   clearMemberHubs: () => {},
   dropMemberHub: () => {},
+  refreshConfig: async () => {},
   serverPubkey: undefined,
   wsRelayUrl: undefined,
 })
@@ -226,28 +233,32 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     return () => setOnHubGone(null)
   }, [dropMemberHub])
 
-  useEffect(() => {
-    getConfig()
-      .then(config => {
-        setHotlineName(config.hotlineName)
-        setHotlineNumber(config.hotlineNumber || '')
-        if (config.channels) setChannels(config.channels)
-        if (config.setupCompleted !== undefined) setSetupCompleted(config.setupCompleted)
-        setNeedsBootstrap(!!config.needsBootstrap)
-        const pubkey = config.serverPubkey
-        const relayUrl = config.wsRelayUrl
-        if (pubkey) setServerPubkey(pubkey)
-        if (relayUrl) setWsRelayUrl(relayUrl)
-        // Wire Sentry/GlitchTip DSN for crash reporting (if configured server-side)
-        if (config.sentryDsn) {
-          import('@/lib/crash-reporting').then(({ setSentryDsn }) => {
-            setSentryDsn(config.sentryDsn ?? null)
-          })
-        }
-        setIsLoading(false)
-      })
-      .catch(() => setIsLoading(false))
+  const refreshConfig = useCallback(async () => {
+    try {
+      const config = await getConfig()
+      setHotlineName(config.hotlineName)
+      setHotlineNumber(config.hotlineNumber || '')
+      if (config.channels) setChannels(config.channels)
+      if (config.setupCompleted !== undefined) setSetupCompleted(config.setupCompleted)
+      setNeedsBootstrap(!!config.needsBootstrap)
+      const pubkey = config.serverPubkey
+      const relayUrl = config.wsRelayUrl
+      if (pubkey) setServerPubkey(pubkey)
+      if (relayUrl) setWsRelayUrl(relayUrl)
+      // Wire Sentry/GlitchTip DSN for crash reporting (if configured server-side)
+      if (config.sentryDsn) {
+        import('@/lib/crash-reporting').then(({ setSentryDsn }) => {
+          setSentryDsn(config.sentryDsn ?? null)
+        })
+      }
+    } finally {
+      setIsLoading(false)
+    }
   }, [])
+
+  useEffect(() => {
+    refreshConfig().catch(() => {})
+  }, [refreshConfig])
 
   // Set document title
   useEffect(() => {
@@ -262,7 +273,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       needsBootstrap, isLoading,
       hubs, hubsResolved, hubsError, currentHubId,
       setCurrentHubId, isMultiHub, refreshMemberHubs, clearMemberHubs, dropMemberHub,
-      serverPubkey, wsRelayUrl,
+      refreshConfig, serverPubkey, wsRelayUrl,
     }}>
       {children}
     </ConfigContext.Provider>

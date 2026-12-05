@@ -342,9 +342,9 @@ Server mount targets that could not be statically resolved: **0**
 | `getPermissionsCatalog` | src/client/lib/api/roles.ts:85 | GET | `/settings/permissions` | N/A | BOUND |  |
 | `getSetupState` | src/client/lib/api/setup.ts:9 | GET | `/setup/state` | N/A | BOUND |  |
 | `updateSetupState` | src/client/lib/api/setup.ts:13 | PATCH | `/setup/state` | BOUND | BOUND |  |
-| `completeSetup` | src/client/lib/api/setup.ts:25 | POST | `/setup/complete` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `testSignalBridge` | src/client/lib/api/setup.ts:34 | POST | `/setup/test/signal` | BOUND | BOUND |  |
-| `testWhatsAppConnection` | src/client/lib/api/setup.ts:41 | POST | `/setup/test/whatsapp` | BOUND | BOUND |  |
+| `completeSetup` | src/client/lib/api/setup.ts:27 | POST | `/setup/complete` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `testSignalBridge` | src/client/lib/api/setup.ts:38 | POST | `/setup/test/signal` | BOUND | BOUND |  |
+| `testWhatsAppConnection` | src/client/lib/api/setup.ts:45 | POST | `/setup/test/whatsapp` | BOUND | BOUND |  |
 | `getMyShiftStatus` | src/client/lib/api/shifts.ts:12 | GET | `/shifts/my-status` | N/A | BOUND |  |
 | `getMyShiftStatusIn` | src/client/lib/api/shifts.ts:22 | GET | `/shifts/my-status` | N/A | BOUND |  |
 | `listShifts` | src/client/lib/api/shifts.ts:28 | GET | `/shifts` | N/A | BOUND |  |

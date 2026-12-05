@@ -1,9 +1,19 @@
 import { z } from 'zod'
+import { channelTypeSchema, setupDraftSchema } from './settings'
 
 // --- Response schemas ---
 
 export const setupStateResponseSchema = z.object({
   setupCompleted: z.boolean(),
+  completedSteps: z.array(z.string()).optional(),
+  pendingChannels: z.array(channelTypeSchema).optional(),
+  selectedChannels: z.array(channelTypeSchema).optional(),
+  /** What the admin named the hotline when completing setup; absent until then. */
+  hotlineName: z.string().optional(),
+  /** The unfinished wizard answers, so the wizard resumes. Absent once none were saved. */
+  draft: setupDraftSchema.optional(),
+  /** The hub completing setup founded; absent until it founds one. */
+  foundingHubId: z.string().optional(),
 })
 export type SetupStateResponse = z.infer<typeof setupStateResponseSchema>
 

@@ -1,8 +1,13 @@
-@desktop
+@desktop @mode:default
 Feature: Setup Wizard
   As a new admin
   I want to configure the hotline through a guided wizard
   So that the system is set up correctly for my organization
+
+  # The wizard resumes from progress saved on the server (#2195), and that
+  # progress is one per deployment. Every scenario therefore opens the wizard
+  # with no saved progress, and the scenarios run one after another
+  # (@mode:default) so one cannot save progress while another is opening it.
 
   Background:
     Given I am logged in as an admin
@@ -92,7 +97,8 @@ Feature: Setup Wizard
   # Inviting comes after launch: an invite admits someone into a hub, and the
   # hub only exists once setup completes (#2194).
   Scenario: Step 6 - after launch, invite a volunteer into the new hub
-    Given I have launched the hotline from the setup wizard
+    Given setup on this deployment is still in progress
+    And I have launched the hotline from the setup wizard
     When I fill in the volunteer name
     And I fill in the volunteer phone
     And I choose the volunteer role in the form
@@ -111,6 +117,26 @@ Feature: Setup Wizard
     When I clear the hotline name
     Then the "Next" button should be disabled
 
+  Scenario: Step 1 - an unnamed hotline is refused with the reason
+    When I navigate to the setup wizard
+    Then the hotline name should be refused as missing
+    When I type a hotline name
+    Then the hotline name should be accepted
+    When I enter a hotline name of only spaces
+    Then the hotline name should be refused as missing
+    When I clear the hotline name
+    Then the hotline name should be refused as missing
+
+  Scenario: Step 4 - a quick setting outside its range is refused with the reason
+    Given I selected "Voice Calls" and advanced to settings step
+    Then the quick settings should be accepted
+    When I set the queue timeout to 10 seconds
+    Then the quick settings should be refused as out of range
+    When I set the queue timeout to 301 seconds
+    Then the quick settings should be refused as out of range
+    When I set the queue timeout to 90 seconds
+    Then the quick settings should be accepted
+
   Scenario: Back navigation returns to previous steps
     Given I have advanced to the providers step
     When I click "Back"
@@ -121,6 +147,7 @@ Feature: Setup Wizard
     And the previously entered hotline name should still be filled
 
   Scenario: Complete setup - full flow to dashboard
+    Given setup on this deployment is still in progress
     When I complete the entire setup wizard
     And I click "Launch Hotline"
     And I click "Go to Dashboard"

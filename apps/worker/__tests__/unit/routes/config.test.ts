@@ -52,6 +52,8 @@ function createMockServices(overrides: MockServiceOverrides = {}) {
     },
     setupState: {
       getSetupState: vi.fn().mockResolvedValue({ setupCompleted: true }),
+      // The deployment's name unless the wizard stored one.
+      getHotlineName: vi.fn().mockImplementation(async (deploymentDefault: string) => deploymentDefault),
       ...(overrides.setupState || {}),
     },
     hubs: {
@@ -95,6 +97,25 @@ describe('config route', () => {
       expect(body.minApiVersion).toBeDefined()
       expect(body.sentryDsn).toBe('https://example.com/dsn')
       expect(body.serverPubkey).toBeDefined()
+    })
+
+    it('serves the name the admin gave the hotline in the setup wizard, not the deployment default (#2195)', async () => {
+      const getHotlineName = vi.fn().mockResolvedValue('Audit Crisis Line')
+      const app = createTestApp({ services: createMockServices({ setupState: { getHotlineName } }) })
+
+      const body = await (await app.request('/')).json()
+
+      expect(body.hotlineName).toBe('Audit Crisis Line')
+      expect(getHotlineName).toHaveBeenCalledWith('Test Hotline')
+    })
+
+    it('falls back to the deployment name when the stored one cannot be read', async () => {
+      const getHotlineName = vi.fn().mockRejectedValue(new Error('db down'))
+      const app = createTestApp({ services: createMockServices({ setupState: { getHotlineName } }) })
+
+      const body = await (await app.request('/')).json()
+
+      expect(body.hotlineName).toBe('Test Hotline')
     })
 
     it('falls back to env phone number when telephony provider fails', async () => {

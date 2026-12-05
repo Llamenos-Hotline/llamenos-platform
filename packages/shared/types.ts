@@ -141,7 +141,7 @@ export const CUSTOM_FIELD_CONTEXT_LABELS: Record<CustomFieldContext, string> = {
 // --- Messaging Channel Types ---
 // Canonical definitions are in @protocol/schemas/settings
 export type { MessagingChannelType, ChannelType } from '@protocol/schemas/settings'
-import type { MessagingChannelType, ChannelType } from '@protocol/schemas/settings'
+import type { MessagingChannelType, ChannelType, SetupDraft } from '@protocol/schemas/settings'
 
 /** Transport security level for each channel */
 export type TransportSecurity = 'none' | 'provider-encrypted' | 'e2ee-to-bridge' | 'e2ee'
@@ -381,6 +381,15 @@ export interface SetupState {
   completedSteps: string[]
   pendingChannels: ChannelType[]
   selectedChannels: ChannelType[]
+  /** What the admin named the hotline when completing setup (absent until then). */
+  hotlineName?: string
+  /** The wizard's unfinished answers, kept so it resumes where the admin stopped. */
+  draft?: SetupDraft
+  /**
+   * The hub completing setup founded (recorded as it founds it), so a retry of a
+   * completion that failed after founding puts the call settings in force there.
+   */
+  foundingHubId?: string
 }
 
 export const DEFAULT_SETUP_STATE: SetupState = {

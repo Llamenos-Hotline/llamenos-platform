@@ -3,6 +3,9 @@ import { Hono } from 'hono'
 import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
+import type { MessagingConfig } from '@shared/types'
+import type { Services } from '../services'
+import type { SetupQuickSettings } from '@protocol/schemas/settings'
 import { requirePermission } from '../middleware/permission-guard'
 import { audit } from '../services/audit'
 import { validateExternalUrlWithDns } from '../lib/ssrf-guard'
@@ -31,6 +34,49 @@ import { createLogger } from '../lib/logger'
 const logger = createLogger('routes.setup')
 
 const setup = new Hono<AppEnv>()
+
+/** URL slug for a hub named `name`; a name with no latin letters or digits still gets one. */
+function slugFromName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'hotline'
+}
+
+/**
+ * Put the wizard's quick settings in force. Call-handling values belong to the
+ * hub the wizard founded; conversation limits, the first-contact reply and the
+ * report categories are instance-wide. A group the admin was never asked for
+ * (its channel was not selected) is absent and left as it is.
+ */
+async function applyQuickSettings(
+  services: Services,
+  quick: SetupQuickSettings,
+  hubId: string | undefined,
+): Promise<void> {
+  const { queueTimeoutSeconds, voicemailMaxSeconds, inactivityTimeout, maxConcurrentPerUser, autoResponse, reportCategories } = quick
+
+  if (hubId && (queueTimeoutSeconds !== undefined || voicemailMaxSeconds !== undefined)) {
+    await services.callSettings.updateCallSettings({ queueTimeoutSeconds, voicemailMaxSeconds }, hubId)
+  }
+
+  if (inactivityTimeout !== undefined || maxConcurrentPerUser !== undefined || autoResponse !== undefined) {
+    const current = await services.messagingConfig.getMessagingConfig()
+    const patch: Partial<MessagingConfig> = {}
+    if (inactivityTimeout !== undefined) patch.inactivityTimeout = inactivityTimeout
+    if (maxConcurrentPerUser !== undefined) patch.maxConcurrentPerUser = maxConcurrentPerUser
+    if (autoResponse !== undefined) {
+      // Every channel already set up answers a first contact with this reply.
+      if (current.sms) patch.sms = { ...current.sms, autoResponse }
+      if (current.whatsapp) patch.whatsapp = { ...current.whatsapp, autoResponse }
+      if (current.signal) patch.signal = { ...current.signal, autoResponse }
+      if (current.rcs) patch.rcs = { ...current.rcs, autoResponse }
+      if (current.telegram) patch.telegram = { ...current.telegram, autoResponse }
+    }
+    await services.messagingConfig.updateMessagingConfig(patch)
+  }
+
+  if (reportCategories !== undefined) {
+    await services.reportTypes.updateReportCategories({ categories: reportCategories })
+  }
+}
 
 // Get setup state (admin only — gated for defense-in-depth)
 setup.get('/state', requirePermission('settings:manage-setup'),
@@ -103,7 +149,7 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
   async (c) => {
     const pubkey = c.get('pubkey')
     const services = c.get('services')
-    const { timezone, hub: founded } = c.req.valid('json')
+    const { timezone, hub: founded, hotlineName: named, settings: quick } = c.req.valid('json')
 
     // Create default hub if none exists. Deliberately NOT caught here: if hub
     // creation or admin-role assignment fails, the request must fail too —
@@ -112,6 +158,35 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
     // (Issue #1150: this used to swallow the error and mark setup complete
     // anyway.)
     const { hubs } = await services.hubs.getHubs()
+    const state = await services.setupState.getSetupState()
+    // The answers below name the instance and change settings that other
+    // permissions guard (calls, messaging, reports). Setup holds that authority
+    // only while it is in progress, i.e. until it is complete AND has founded a
+    // hub (a development deployment starts out marked complete with no hub yet,
+    // and its wizard must still be able to name it). After that the name and
+    // settings change where they live, by whoever holds that setting's
+    // permission. A bare re-completion stays harmless and idempotent.
+    if (
+      (named !== undefined || quick !== undefined) &&
+      hubs.length > 0 &&
+      state.setupCompleted
+    ) {
+      return c.json({
+        error: 'Setup is already complete: rename the hotline and change its settings where they live, not by completing setup again',
+      }, 409)
+    }
+
+    // The hub the call settings belong to is the one setup founds. An attempt
+    // can found it and then fail (a setting that cannot be stored), and the
+    // retry carries a hub id of its own: a client that reloaded mints a fresh
+    // one. So that hub is the one the server recorded when founding it — never
+    // the id the request names, and never "the only hub", since a user may sit
+    // in several. A retry puts the settings in force there instead of losing
+    // them with the failed attempt. Hubs that predate setup (it founded none)
+    // have no founded hub: their call settings are each hub's own to change.
+    let quickSettingsHubId = state.foundingHubId && hubs.some((h) => h.id === state.foundingHubId)
+      ? state.foundingHubId
+      : undefined
     if (hubs.length === 0) {
       // The setup admin founds the hub as its admin, and must be a READER of it
       // from the first message (#1034, operator ruling 2026-11-05): their own
@@ -134,7 +209,9 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
           code: 'chain_genesis',
         }, 400)
       }
-      const hotlineName = c.env.HOTLINE_NAME || 'Hotline'
+      // What the admin typed names the hub; the deployment's HOTLINE_NAME is
+      // only the default for a client that named nothing.
+      const hotlineName = named ?? (c.env.HOTLINE_NAME || 'Hotline')
       // The default hub answers the hotline number — the one routing matches an
       // incoming call against (`hub_numbers`). It is the number of the
       // provider the platform's calls actually go through, in the precedence
@@ -155,7 +232,7 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
         // Minted by the client: the founder's genesis names it (#2963).
         id: founded.id,
         name: hotlineName,
-        slug: hotlineName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+        slug: slugFromName(hotlineName),
         status: 'active' as const,
         phoneNumber: hotlineNumber,
         description: '',
@@ -169,10 +246,22 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
       // permission (`hubFounderRoleIds`), never a role id. Their instance-wide
       // authority is their global role; inside the hub they hold exactly what
       // any hub admin holds, which is what makes them its reader (D1).
+      // Recorded before the hub is created, so a hub this founds never exists
+      // without the record a retry finds it by. A record whose hub was never
+      // created names no hub and is replaced by the next founding.
+      await services.setupState.updateSetupState({ foundingHubId: defaultHub.id })
       await services.hubs.createHub(defaultHub, { pubkey, genesis: founded.genesis })
+      quickSettingsHubId = defaultHub.id
     }
 
-    const result = await services.setupState.updateSetupState({ setupCompleted: true })
+    if (quick) await applyQuickSettings(services, quick, quickSettingsHubId)
+
+    // The wizard is done: its draft is no longer progress to resume.
+    const result = await services.setupState.updateSetupState({
+      setupCompleted: true,
+      ...(named ? { hotlineName: named } : {}),
+      draft: undefined,
+    })
 
     await audit(services.audit, 'setupCompleted', pubkey, {}, undefined, null)
     return c.json(result)
