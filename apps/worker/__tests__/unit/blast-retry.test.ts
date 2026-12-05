@@ -75,6 +75,7 @@ function mockDelivery(status: string, attempts: number, error?: string): typeof 
   return {
     id: 'delivery-1',
     blastId: 'blast-1',
+    hubId: 'hub-1',
     subscriberId: 'sub-1',
     channel: 'sms',
     status,

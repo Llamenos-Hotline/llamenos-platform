@@ -1,11 +1,11 @@
 import { sql } from 'drizzle-orm'
-import { pgTable, text, timestamp, index, uniqueIndex } from 'drizzle-orm/pg-core'
+import { pgTable, text, timestamp, index, uniqueIndex, foreignKey } from 'drizzle-orm/pg-core'
 import { shifts } from './shifts'
 
 export const shiftJoinRequests = pgTable('shift_join_requests', {
   id: text('id').primaryKey(),
   hubId: text('hub_id').notNull(),
-  shiftId: text('shift_id').notNull().references(() => shifts.id, { onDelete: 'cascade' }),
+  shiftId: text('shift_id').notNull(),
   userPubkey: text('user_pubkey').notNull(),
   type: text('type').notNull(),
   status: text('status').notNull().default('pending'),
@@ -21,4 +21,11 @@ export const shiftJoinRequests = pgTable('shift_join_requests', {
   uniqueIndex('shift_join_requests_pending_unique_idx')
     .on(table.shiftId, table.userPubkey, table.type)
     .where(sql`status = 'pending'`),
+  // A request's shift is in the request's hub (#3442). Both columns are NOT NULL, so
+  // this alone also refuses an orphan shift_id.
+  foreignKey({
+    name: 'shift_join_requests_shift_hub_fk',
+    columns: [table.shiftId, table.hubId],
+    foreignColumns: [shifts.id, shifts.hubId],
+  }).onDelete('cascade'),
 ])

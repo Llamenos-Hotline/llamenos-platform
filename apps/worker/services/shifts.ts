@@ -5,9 +5,9 @@
  * and tracks push reminder delivery.
  * All state is stored in PostgreSQL via Drizzle ORM.
  */
-import { eq, and, sql } from 'drizzle-orm'
+import { eq, and } from 'drizzle-orm'
 import type { Database } from '../db'
-import { shifts, pushRemindersSent, hubs } from '../db/schema'
+import { shifts, pushRemindersSent, hubs, ringGroups } from '../db/schema'
 import { HubNotFoundError, ServiceError } from './service-error'
 import { permissionGranted } from '@shared/permissions'
 
@@ -115,6 +115,24 @@ export class ShiftsService {
     return row.timezone
   }
 
+  /**
+   * A shift's ring group must be this hub's. The same 404 for "no such ring group"
+   * and "another hub's ring group", so the response never says whether an id exists
+   * elsewhere (#3442). The database refuses it too (shifts_ring_group_hub_fk); this
+   * is the answer a client can read.
+   */
+  private async assertRingGroupInHub(hubId: string, ringGroupId: string | null | undefined): Promise<void> {
+    if (!ringGroupId) return
+    const [ringGroup] = await this.db
+      .select({ id: ringGroups.id })
+      .from(ringGroups)
+      .where(and(eq(ringGroups.id, ringGroupId), eq(ringGroups.hubId, hubId)))
+      .limit(1)
+    if (!ringGroup) {
+      throw new ServiceError(404, 'Ring group not found')
+    }
+  }
+
   // =========================================================================
   // CRUD
   // =========================================================================
@@ -134,6 +152,8 @@ export class ShiftsService {
       throw new ServiceError(400, 'Invalid time format — expected HH:MM (00:00-23:59)')
     }
 
+    await this.assertRingGroupInHub(hubId, data.ringGroupId)
+
     const [row] = await this.db
       .insert(shifts)
       .values({
@@ -150,7 +170,7 @@ export class ShiftsService {
   async update(
     hubId: string,
     shiftId: string,
-    data: Partial<Pick<ShiftInsert, 'encryptedName' | 'startTime' | 'endTime' | 'days' | 'userPubkeys'>>,
+    data: Partial<Pick<ShiftInsert, 'encryptedName' | 'startTime' | 'endTime' | 'days' | 'userPubkeys' | 'ringGroupId'>>,
     caller?: CallerContext,
   ): Promise<ShiftRow> {
     if (data.startTime && !isValidTimeFormat(data.startTime)) {
@@ -159,6 +179,7 @@ export class ShiftsService {
     if (data.endTime && !isValidTimeFormat(data.endTime)) {
       throw new ServiceError(400, 'Invalid time format — expected HH:MM (00:00-23:59)')
     }
+    await this.assertRingGroupInHub(hubId, data.ringGroupId)
 
     if (caller) {
       const [existing] = await this.db
@@ -310,10 +331,10 @@ export class ShiftsService {
   // =========================================================================
 
   /** Record that a reminder was sent for a shift/date/volunteer */
-  async markReminderSent(shiftId: string, date: string, pubkey: string): Promise<void> {
+  async markReminderSent(hubId: string, shiftId: string, date: string, pubkey: string): Promise<void> {
     await this.db
       .insert(pushRemindersSent)
-      .values({ shiftId, reminderDate: date, pubkey })
+      .values({ hubId, shiftId, reminderDate: date, pubkey })
       .onConflictDoNothing()
   }
 
@@ -340,13 +361,8 @@ export class ShiftsService {
 
   /** Truncate all shifts and reminder tracking for a hub */
   async reset(hubId: string): Promise<{ ok: true }> {
+    // A shift's reminders, overrides and join requests go with it (ON DELETE CASCADE).
     await this.db.delete(shifts).where(eq(shifts.hubId, hubId))
-    // Clean up orphaned reminders for deleted shifts
-    // (pushRemindersSent has no hubId — delete all for shift IDs that no longer exist)
-    await this.db.execute(sql`
-      DELETE FROM push_reminders_sent
-      WHERE shift_id NOT IN (SELECT id FROM shifts)
-    `)
     return { ok: true }
   }
 }

@@ -4,6 +4,7 @@
 import { relations, sql } from 'drizzle-orm'
 import {
   boolean,
+  foreignKey,
   index,
   integer,
   pgTable,
@@ -44,6 +45,8 @@ export const subscribers = pgTable(
       table.hubId,
       table.identifierHash,
     ),
+    // The target of blast_deliveries' composite (subscriber_id, hub_id) FK (#3442).
+    unique('subscribers_id_hub_id_unique').on(table.id, table.hubId),
   ],
 )
 
@@ -81,7 +84,10 @@ export const blasts = pgTable('blasts', {
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
-})
+}, (table) => [
+  // The target of blast_deliveries' composite (blast_id, hub_id) FK (#3442).
+  unique('blasts_id_hub_id_unique').on(table.id, table.hubId),
+])
 
 // ---------------------------------------------------------------------------
 // blast_deliveries — per-recipient delivery tracking
@@ -99,6 +105,11 @@ export const blastDeliveries = pgTable(
     subscriberId: text('subscriber_id')
       .notNull()
       .references(() => subscribers.id, { onDelete: 'cascade' }),
+    // The blast's hub, written with every row. Nullable because blasts.hub_id and
+    // subscribers.hub_id are (#2404) and because the release this one replaces inserts
+    // without it; a NULL hub skips the composite FKs, so the plain ones on blast_id and
+    // subscriber_id stay as the orphan guard.
+    hubId: text('hub_id'),
     channel: text('channel').notNull(),
     status: text('status').notNull().default('pending'),
     externalId: text('external_id'),
@@ -117,6 +128,18 @@ export const blastDeliveries = pgTable(
     index('blast_deliveries_pending_idx').on(table.nextRetryAt).where(sql`status IN ('pending', 'sending')`),
     index('blast_deliveries_external_id_idx').on(table.externalId),
     unique('blast_delivery_unique').on(table.blastId, table.subscriberId, table.channel),
+    // A delivery's blast and subscriber are in the delivery's hub, and so in each
+    // other's (#3442).
+    foreignKey({
+      name: 'blast_deliveries_blast_hub_fk',
+      columns: [table.blastId, table.hubId],
+      foreignColumns: [blasts.id, blasts.hubId],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'blast_deliveries_subscriber_hub_fk',
+      columns: [table.subscriberId, table.hubId],
+      foreignColumns: [subscribers.id, subscribers.hubId],
+    }).onDelete('cascade'),
   ],
 )
 

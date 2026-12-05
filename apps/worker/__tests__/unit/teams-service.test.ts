@@ -346,7 +346,10 @@ describe('TeamsService — contact assignments', () => {
     const insertValues = vi.fn().mockReturnValue({
       onConflictDoNothing: vi.fn().mockResolvedValue(undefined),
     })
+    // The hub's own contacts: the lookup that proves every id belongs to this hub.
+    const selectWhere = vi.fn().mockResolvedValue([{ id: 'contact-1' }, { id: 'contact-2' }])
     const db = {
+      select: vi.fn().mockReturnValue({ from: vi.fn().mockReturnValue({ where: selectWhere }) }),
       insert: vi.fn().mockReturnValue({ values: insertValues }),
     }
     const svc = new TeamsService(db as never)
@@ -357,6 +360,23 @@ describe('TeamsService — contact assignments', () => {
       { contactId: 'contact-1', teamId: 'team-1', hubId: 'hub-1', assignedBy: 'pk-admin' },
       { contactId: 'contact-2', teamId: 'team-1', hubId: 'hub-1', assignedBy: 'pk-admin' },
     ])
+  })
+
+  it("assignContacts refuses a contact outside the hub with a 404 and inserts nothing (#3442)", async () => {
+    const teamRow = makeTeamRow()
+    const insertValues = vi.fn()
+    // Only one of the two ids is this hub's.
+    const selectWhere = vi.fn().mockResolvedValue([{ id: 'contact-1' }])
+    const db = {
+      select: vi.fn().mockReturnValue({ from: vi.fn().mockReturnValue({ where: selectWhere }) }),
+      insert: vi.fn().mockReturnValue({ values: insertValues }),
+    }
+    const svc = new TeamsService(db as never)
+    vi.spyOn(svc, 'getTeam').mockResolvedValue({ ...teamRow, memberCount: 0, contactCount: 0 })
+
+    await expect(svc.assignContacts('team-1', 'hub-1', ['contact-1', 'contact-other-hub'], 'pk-admin'))
+      .rejects.toMatchObject({ status: 404 })
+    expect(db.insert).not.toHaveBeenCalled()
   })
 
   it('unassignContact calls delete with correct conditions', async () => {
