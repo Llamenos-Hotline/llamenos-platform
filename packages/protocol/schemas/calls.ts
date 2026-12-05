@@ -28,6 +28,12 @@ export const callRecordResponseSchema = z.object({
   endedAt: z.string().optional(),
   duration: z.number().optional(),
   status: callRecordStatusSchema.optional(),
+  /**
+   * Whether a volunteer has reported this call as spam. Active calls only. A flag beside
+   * `status`, not a value of it: the report does not end or change the call, and the server
+   * never says WHO reported it.
+   */
+  spamReported: z.boolean().optional(),
   hasTranscription: z.boolean().optional(),
   hasVoicemail: z.boolean().optional(),
   hasRecording: z.boolean().optional(),

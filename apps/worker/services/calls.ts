@@ -232,11 +232,9 @@ export class CallsService {
       const ringingTtl = ringingTtlByHub.get(row.hubId ?? '')
       if (
         (row.status === 'ringing' && ringingTtl !== undefined && age > ringingTtl) ||
-        // A spam-reported call stays in active_calls with its status changed; it
-        // ages out like an in-progress one, so its sealed caller number cannot outlive it.
-        // So does a call parked on voicemail, whose end the provider normally reports
-        // but may not (the caller can hang up mid-message with no further callback).
-        ((row.status === 'in-progress' || row.status === 'spam' || row.status === 'voicemail') && age > IN_PROGRESS_TTL_MS)
+        // A call parked on voicemail ages out like an in-progress one: the provider normally
+        // reports its end but may not (the caller can hang up mid-message with no further callback).
+        ((row.status === 'in-progress' || row.status === 'voicemail') && age > IN_PROGRESS_TTL_MS)
       ) {
         stale.push(row)
       } else {
@@ -905,11 +903,18 @@ export class CallsService {
     return { ok: true }
   }
 
-  /** Report a call as spam, recording who reported it for audit trail */
+  /**
+   * Report a call as spam, recording who reported it for audit trail.
+   *
+   * `reportedBy` IS the flag. The call's `status` is the telephony lifecycle (ringing,
+   * in-progress, ...) and stays what it was: a reported call is still the same call, it can
+   * still be hung up, and every status the API sends is one of `callRecordStatusSchema`'s —
+   * overloading `status` with `'spam'` made `GET /calls/active` throw for the whole hub (#2028).
+   */
   async reportSpam(hubId: string, callId: string, pubkey: string): Promise<{ ok: true }> {
     await this.db
       .update(activeCalls)
-      .set({ status: 'spam', reportedBy: pubkey })
+      .set({ reportedBy: pubkey })
       .where(
         and(
           eq(activeCalls.callId, callId),

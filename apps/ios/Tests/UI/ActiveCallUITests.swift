@@ -354,12 +354,9 @@ final class ActiveCallUITests: BaseUITest {
     // MARK: - Scenario: Report spam button visible during active call
 
     /// Reporting spam flags the call as spam on the server.
-    ///
-    /// Skipped while #2028 stands: a spam-flagged call makes `GET /calls/active` answer 500,
-    /// so the server state this test reads back cannot be read at all. Delete the
-    /// `XCTSkipIf` line when #2028 is fixed — the assertions below are the ones to keep.
+    /// The flag is `spamReported`, beside the call's status — not a value of it (#2028): the call
+    /// is still in progress, and `GET /calls/active` still answers for the whole hub.
     func testReportSpamButtonVisible() throws {
-        try XCTSkipIf(true, "Reporting spam makes GET /calls/active 500 for the whole hub (#2028)")
         var callId = ""
         given("I am authenticated as admin with API and I am on a call") {
             launchOnFreshHub()
@@ -371,16 +368,17 @@ final class ActiveCallUITests: BaseUITest {
         }
         then("the server flags the call as spam") {
             // The app shows nothing when a report lands, so the server's own record is the only
-            // thing there is to wait on; the wait ends the moment it says "spam".
+            // thing there is to wait on; the wait ends the moment it says so.
             let hubId = callHubId
             let reported = NSPredicate { _, _ in
-                self.serverActiveCalls(hubId: hubId).first { $0.id == callId }?.status == "spam"
+                self.serverActiveCalls(hubId: hubId).first { $0.id == callId }?.spamReported == true
             }
             _ = XCTWaiter().wait(
                 for: [XCTNSPredicateExpectation(predicate: reported, object: nil)], timeout: Self.eventBackstop
             )
             let flagged = serverActiveCalls(hubId: hubId).first { $0.id == callId }
-            XCTAssertEqual(flagged?.status, "spam", "The server should flag call \(callId) as spam")
+            XCTAssertEqual(flagged?.spamReported, true, "The server should flag call \(callId) as spam")
+            XCTAssertEqual(flagged?.status, "in-progress", "Reporting spam should not change the call's status")
         }
     }
 }

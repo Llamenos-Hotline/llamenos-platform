@@ -48,7 +48,7 @@ const RECORDING_SID = 'RE-provider-handle-1'
 
 const ACTIVE_CALL_KEYS = [
   'answeredBy', 'hasRecording', 'hasTranscription', 'hasVoicemail',
-  'hubId', 'id', 'pushRef', 'startedAt', 'status',
+  'hubId', 'id', 'pushRef', 'spamReported', 'startedAt', 'status',
 ]
 
 function activeRow(overrides: Partial<ActiveCallRow> = {}): ActiveCallRow {
@@ -181,6 +181,7 @@ describe('GET /active — projects rows onto the active-call shape', () => {
       const [call] = (JSON.parse(raw) as { calls: Record<string, unknown>[] }).calls
       expect(Object.keys(call).sort()).toEqual(ACTIVE_CALL_KEYS)
       expect(body.calls[0]).toMatchObject({
+        spamReported: true, // the row carries a reporter; who it is never reaches the wire
         id: 'CA-active-1',
         hubId: 'hub-1',
         answeredBy: VOLUNTEER,

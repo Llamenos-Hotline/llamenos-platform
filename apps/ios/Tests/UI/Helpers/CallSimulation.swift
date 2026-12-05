@@ -14,6 +14,7 @@ extension BaseUITest {
         let id: String
         let status: String
         let answeredBy: String?
+        let spamReported: Bool
     }
 
     /// Create a hub just for this test and launch the app as a super-admin of it.
@@ -40,7 +41,12 @@ extension BaseUITest {
         }
         return calls.compactMap { row in
             guard let id = row["id"] as? String else { return nil }
-            return ServerCall(id: id, status: row["status"] as? String ?? "", answeredBy: row["answeredBy"] as? String)
+            return ServerCall(
+                id: id,
+                status: row["status"] as? String ?? "",
+                answeredBy: row["answeredBy"] as? String,
+                spamReported: row["spamReported"] as? Bool ?? false
+            )
         }
     }
 
