@@ -15,18 +15,6 @@ const REPO = join(import.meta.dir, '..', '..', '..');
 const WORKER = join(REPO, 'apps', 'worker');
 const CONTENT = join(import.meta.dir, '..', 'content');
 
-/**
- * The webhook surfaces: what an operator pastes into a provider or PBX console,
- * where a wrong path is silent until the first call or message fails. Other
- * prefixes name client-facing routes whose guides still cite pre-hub-scoping
- * paths (`/api/shifts`, `/api/notes`, …) — tracked separately, not hidden here.
- */
-const CHECKED_PREFIXES = ['/api/telephony', '/api/messaging'] as const;
-const inScope = (path: string) => {
-  const api = path.startsWith('/api') ? path : `/api${path}`;
-  return CHECKED_PREFIXES.some((p) => api === p || api.startsWith(`${p}/`));
-};
-
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
@@ -51,19 +39,19 @@ describe('the mounted set is read from the worker, not listed here', () => {
   });
 });
 
-describe('site content names only mounted webhook paths', () => {
+describe('site content names only mounted worker paths', () => {
   const docs = walk(CONTENT)
     .filter((f) => /\.(md|mdx)$/.test(f))
     .map((f) => ({ file: relative(REPO, f), text: readFileSync(f, 'utf8') }));
 
   test('collects the paths (not vacuous)', () => {
-    const named = docs.flatMap((d) => documentedApiPaths(d.file, d.text)).filter((p) => inScope(p.path));
+    const named = docs.flatMap((d) => documentedApiPaths(d.file, d.text));
     expect(docs.length).toBeGreaterThan(100);
-    expect(named.length).toBeGreaterThan(100);
+    expect(named.length).toBeGreaterThan(1000);
   });
 
-  test('every /api/telephony and /api/messaging path a guide names is mounted', () => {
-    const bad = findUnmounted(docs, mounted).filter((p) => inScope(p.path));
+  test('every /api path a guide names is mounted', () => {
+    const bad = findUnmounted(docs, mounted);
     expect(bad.map((p) => `${p.file}:${p.line} ${p.path}`)).toEqual([]);
   });
 
@@ -87,6 +75,13 @@ describe('the guard fails on an unmounted path (fixture)', () => {
       ].join('\n'),
     },
   ];
+
+  test('hub data lives only under /api/hubs/:hubId — the pre-hub-scoping paths are not mounted', () => {
+    for (const route of ['/api/shifts', '/api/notes', '/api/calls/active', '/api/conversations', '/api/reports', '/api/bans', '/api/uploads/init', '/api/files/:id/content', '/api/audit']) {
+      expect(isMounted(route, mounted)).toBe(false);
+      expect(isMounted(route.replace('/api/', '/api/hubs/:hubId/'), mounted)).toBe(true);
+    }
+  });
 
   test('names file:line for every unmounted path and only those', () => {
     const bad = findUnmounted(fixture, mounted).map((p) => `${p.file}:${p.line} ${p.path}`);

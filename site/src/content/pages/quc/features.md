@@ -276,7 +276,7 @@ Llámenos man hardcoded ta pa jun specific use case. Konojel template-driven.
 ### Kubernetes (Helm)
 
 - Production Helm chart rik'in configurable replicas
-- Health probes: `/health/ready` chuqa' `/health/live`
+- Health probes: `/api/health/ready` chuqa' `/api/health/live`
 - Prometheus ServiceMonitor richin metrics scraping
 - Caddyfile.production rik'in HSTS, CSP, chuqa' security headers
 - Ansible preflight + smoke-check playbooks richin pre-deployment validation

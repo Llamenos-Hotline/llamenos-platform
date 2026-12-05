@@ -133,11 +133,11 @@ SIGNAL_NOTIFIER_BEARER_TOKEN=your_shared_token  # በመተግበሪያ እና s
 ## የጤና ፍተሻዎች
 
 መተግበሪያው ያጋራል፦
-- `GET /health/ready` — DB ተገናኝ ሲሆን እና migrations ሲተገበሩ ዝግጁ ነው
-- `GET /health/live` — የህይወት ፍተሻ
+- `GET /api/health/ready` — DB ተገናኝ ሲሆን እና migrations ሲተገበሩ ዝግጁ ነው
+- `GET /api/health/live` — የህይወት ፍተሻ
 
 ```bash
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 # {"status":"ok"}
 ```
 
@@ -147,7 +147,7 @@ curl https://hotline.yourorg.com/health/ready
 cd deploy/docker
 docker compose -f docker-compose.yml -f docker-compose.production.yml ps
 docker compose -f docker-compose.yml -f docker-compose.production.yml logs app --tail 50
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 ```
 
 ## Webhooks ያዋቅሩ

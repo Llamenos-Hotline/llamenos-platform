@@ -117,7 +117,7 @@ kubectl get pods -l app.kubernetes.io/instance=llamenos
 
 # 检查应用健康状态
 kubectl port-forward svc/llamenos 3000:3000
-curl http://localhost:3000/health/ready
+curl http://localhost:3000/api/health/ready
 # → {"status":"ok"}
 ```
 
@@ -289,19 +289,19 @@ Chart 针对 `/api/health` 配置了存活、就绪和启动探针：
 # 内置于部署模板中
 livenessProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   initialDelaySeconds: 15
   periodSeconds: 15
 readinessProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   initialDelaySeconds: 10
   periodSeconds: 10
 startupProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   failureThreshold: 30
   periodSeconds: 5

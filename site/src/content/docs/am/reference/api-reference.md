@@ -432,19 +432,19 @@ DELETE /api/volunteers/:targetPubkey
 ## Shifts
 
 ```
-GET /api/shifts/my-status
+GET /api/hubs/:hubId/shifts/my-status
 ```
 
 **Auth:** Required (ማንኛውም ሚና)። የአሁኑ ተጠቃሚ shift ሁኔታ ይመልሳል።
 
 ```
-GET /api/shifts
+GET /api/hubs/:hubId/shifts
 ```
 
 **Permission:** `shifts:read`
 
 ```
-POST /api/shifts
+POST /api/hubs/:hubId/shifts
 ```
 
 **Permission:** `shifts:create`
@@ -462,13 +462,13 @@ POST /api/shifts
 ```
 
 ```
-PATCH /api/shifts/:id
+PATCH /api/hubs/:hubId/shifts/:id
 ```
 
 **Permission:** `shifts:update`
 
 ```
-DELETE /api/shifts/:id
+DELETE /api/hubs/:hubId/shifts/:id
 ```
 
 **Permission:** `shifts:delete`
@@ -476,13 +476,13 @@ DELETE /api/shifts/:id
 ### Fallback ring group
 
 ```
-GET /api/shifts/fallback
+GET /api/hubs/:hubId/shifts/fallback
 ```
 
 **Permission:** `shifts:manage-fallback`
 
 ```
-PUT /api/shifts/fallback
+PUT /api/hubs/:hubId/shifts/fallback
 ```
 
 **Permission:** `shifts:manage-fallback`
@@ -493,8 +493,6 @@ PUT /api/shifts/fallback
 { "fallbackPubkeys": ["hex64", "hex64"] }
 ```
 
-Hub-scoped: ሁሉም shift endpoints በ`/api/hubs/:hubId/shifts/*` ላይ ይገኛሉ።
-
 ---
 
 ## Notes
@@ -502,7 +500,7 @@ Hub-scoped: ሁሉም shift endpoints በ`/api/hubs/:hubId/shifts/*` ላይ ይ�
 ሁሉም note endpoints `notes:read-own` እንደ baseline ይጠይቃሉ። Clients notes ከመላክ በፊት መመስጠን አለባቸው (ECIES envelope format ለማየት [protocol specification](https://github.com/rhonda-rodododo/llamenos-platform/blob/main/docs/protocol/PROTOCOL.md) ይመልከቱ)።
 
 ```
-GET /api/notes?callId=...&page=1&limit=50
+GET /api/hubs/:hubId/notes?callId=...&page=1&limit=50
 ```
 
 **Permission:** `notes:read-own` (የራስ ብቻ) ወይም `notes:read-all` (ሁሉም notes)
@@ -514,7 +512,7 @@ GET /api/notes?callId=...&page=1&limit=50
 ```
 
 ```
-POST /api/notes
+POST /api/hubs/:hubId/notes
 ```
 
 **Permission:** `notes:create`
@@ -531,63 +529,61 @@ POST /api/notes
 ```
 
 ```
-PATCH /api/notes/:id
+PATCH /api/hubs/:hubId/notes/:id
 ```
 
 **Permission:** `notes:update-own`
 
 **Body:** POST ጋር ተመሳሳይ ቅርጸት (የተዘመነ encrypted content እና envelopes ጋር)።
 
-Hub-scoped: `/api/hubs/:hubId/notes/*`
-
 ---
 
 ## Calls
 
 ```
-GET /api/calls/active
+GET /api/hubs/:hubId/calls/active
 ```
 
 **Permission:** `calls:read-active` (caller info redacted) ወይም `calls:read-active-full`
 
 ```
-GET /api/calls/today-count
+GET /api/hubs/:hubId/calls/today-count
 ```
 
 **Permission:** `calls:read-active`
 
 ```
-GET /api/calls/presence
+GET /api/hubs/:hubId/calls/presence
 ```
 
 **Permission:** `calls:read-presence`። የበጎ ፈቃደኛ online/busy ሁኔታ ይመልሳል።
 
 ```
-GET /api/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
+GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
 **Permission:** `calls:read-history`
 
 ```
-POST /api/calls/:callId/answer
+POST /api/hubs/:hubId/calls/:callId/answer
 ```
 
 **Permission:** `calls:answer`። ከቀድሞ የተመለሰ ከሆነ `409` ይመልሳል።
 
 ```
-POST /api/calls/:callId/hangup
+POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
 **Permission:** `calls:answer`። የእርስዎ ጥሪ ካልሆነ `403`።
 
 ```
-POST /api/calls/:callId/spam
+POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
 **Permission:** `calls:answer`። ጥሪውን እንደ spam ያመለክታል።
 
 ```
-GET /api/calls/:callId/recording
+GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
 **Permission:** `calls:read-recording` ወይም የመለሰው በጎ ፈቃደኛ።
@@ -595,19 +591,17 @@ GET /api/calls/:callId/recording
 **Response:** `audio/wav` binary ከ`Cache-Control: private, no-store`።
 
 ```
-GET /api/calls/debug
+GET /api/hubs/:hubId/calls/debug
 ```
 
 **Permission:** `calls:debug`። ለtroubleshooting ውስጣዊ ጥሪ ሁኔታ ይመልሳል።
-
-Hub-scoped: `/api/hubs/:hubId/calls/*`
 
 ---
 
 ## Conversations
 
 ```
-GET /api/conversations?status=&channel=&page=1&limit=50
+GET /api/hubs/:hubId/conversations?status=&channel=&page=1&limit=50
 ```
 
 **Permission:** `conversations:read-all` ወይም `conversations:read-assigned` (የራስ + የሚጠባበቁ)
@@ -625,7 +619,7 @@ GET /api/conversations?status=&channel=&page=1&limit=50
 ```
 
 ```
-GET /api/conversations/stats
+GET /api/hubs/:hubId/conversations/stats
 ```
 
 **Auth:** Required
@@ -637,25 +631,25 @@ GET /api/conversations/stats
 ```
 
 ```
-GET /api/conversations/load
+GET /api/hubs/:hubId/conversations/load
 ```
 
 **Permission:** `conversations:read-all`። በበጎ ፈቃደኛ የconversation ብዛቶችን ይመልሳል።
 
 ```
-GET /api/conversations/:id
+GET /api/hubs/:hubId/conversations/:id
 ```
 
 **Auth:** Required (per conversation access-checked)።
 
 ```
-GET /api/conversations/:id/messages?page=1&limit=50
+GET /api/hubs/:hubId/conversations/:id/messages?page=1&limit=50
 ```
 
 **Auth:** Required (access-checked)። የተመሰጠሩ መልእክቶችን ይመልሳል።
 
 ```
-POST /api/conversations/:id/messages
+POST /api/hubs/:hubId/conversations/:id/messages
 ```
 
 **Permission:** `conversations:send` ወይም `conversations:send-any`
@@ -673,7 +667,7 @@ POST /api/conversations/:id/messages
 `plaintextForSending` field ለውጫዊ ሰርጦች (SMS፣ WhatsApp፣ Signal) ይጠቀማል። ሰርቨሩ መልእክቱን በchannel adapter በኩል ይልካል እና ከዚያ plaintext ያጥፋል።
 
 ```
-PATCH /api/conversations/:id
+PATCH /api/hubs/:hubId/conversations/:id
 ```
 
 **Permission:** `conversations:update` ወይም የተመደበ በጎ ፈቃደኛ
@@ -685,12 +679,10 @@ PATCH /api/conversations/:id
 ```
 
 ```
-POST /api/conversations/:id/claim
+POST /api/hubs/:hubId/conversations/:id/claim
 ```
 
 **Permission:** `conversations:claim` + channel-specific (ለምሳሌ፣ `conversations:claim-sms`)
-
-Hub-scoped: `/api/hubs/:hubId/conversations/*`
 
 ---
 
@@ -699,13 +691,13 @@ Hub-scoped: `/api/hubs/:hubId/conversations/*`
 Reports `metadata.type = "report"` ያላቸው የተለዩ የconversation አይነቶች ናቸው።
 
 ```
-GET /api/reports?status=&category=&page=1&limit=50
+GET /api/hubs/:hubId/reports?status=&category=&page=1&limit=50
 ```
 
 **Permission:** `reports:read-all`፣ `reports:read-assigned`፣ ወይም `reports:read-own`
 
 ```
-POST /api/reports
+POST /api/hubs/:hubId/reports
 ```
 
 **Permission:** `reports:create`
@@ -722,19 +714,19 @@ POST /api/reports
 ```
 
 ```
-GET /api/reports/:id
+GET /api/hubs/:hubId/reports/:id
 ```
 
 **Permission:** `reports:read-all`፣ `reports:read-assigned`፣ ወይም የራስ report
 
 ```
-GET /api/reports/:id/messages?page=1&limit=100
+GET /api/hubs/:hubId/reports/:id/messages?page=1&limit=100
 ```
 
 **Auth:** Required (access-checked)
 
 ```
-POST /api/reports/:id/messages
+POST /api/hubs/:hubId/reports/:id/messages
 ```
 
 **Permission:** `reports:send-message`፣ `reports:send-message-own`፣ ወይም የተመደበ
@@ -750,7 +742,7 @@ POST /api/reports/:id/messages
 ```
 
 ```
-POST /api/reports/:id/assign
+POST /api/hubs/:hubId/reports/:id/assign
 ```
 
 **Permission:** `reports:assign`
@@ -762,31 +754,29 @@ POST /api/reports/:id/assign
 ```
 
 ```
-PATCH /api/reports/:id
+PATCH /api/hubs/:hubId/reports/:id
 ```
 
 **Permission:** `reports:update`
 
 ```
-GET /api/reports/categories
+GET /api/hubs/:hubId/reports/categories
 ```
 
 **Auth:** Required
 
 ```
-GET /api/reports/:id/files
+GET /api/hubs/:hubId/reports/:id/files
 ```
 
 **Auth:** Required (access-checked)
-
-Hub-scoped: `/api/hubs/:hubId/reports/*`
 
 ---
 
 ## Bans
 
 ```
-POST /api/bans
+POST /api/hubs/:hubId/bans
 ```
 
 **Permission:** `bans:report`
@@ -798,13 +788,13 @@ POST /api/bans
 ```
 
 ```
-GET /api/bans
+GET /api/hubs/:hubId/bans
 ```
 
 **Permission:** `bans:read`
 
 ```
-POST /api/bans/bulk
+POST /api/hubs/:hubId/bans/bulk
 ```
 
 **Permission:** `bans:bulk-create`
@@ -816,14 +806,12 @@ POST /api/bans/bulk
 ```
 
 ```
-DELETE /api/bans/:phone
+DELETE /api/hubs/:hubId/bans/:phoneHash
 ```
 
 **Permission:** `bans:delete`
 
-`:phone` parameter URL-encoded E.164 ነው (ለምሳሌ፣ `%2B12125551234`)።
-
-Hub-scoped: `/api/hubs/:hubId/bans/*`
+The `:phoneHash` parameter is the opaque ban handle (the `phoneHash` value the ban list returns), never a raw phone number.
 
 ---
 
@@ -1066,7 +1054,7 @@ PATCH /api/settings/setup
 ለተመሰጠረ ፋይል አባሪዎች chunked upload።
 
 ```
-POST /api/uploads/init
+POST /api/hubs/:hubId/uploads/init
 ```
 
 **Permission:** `files:upload`
@@ -1090,7 +1078,7 @@ POST /api/uploads/init
 ```
 
 ```
-PUT /api/uploads/:id/chunks/:chunkIndex
+PUT /api/hubs/:hubId/uploads/:id/chunks/:chunkIndex
 ```
 
 **Permission:** `files:upload`
@@ -1103,7 +1091,7 @@ PUT /api/uploads/:id/chunks/:chunkIndex
 ```
 
 ```
-POST /api/uploads/:id/complete
+POST /api/hubs/:hubId/uploads/:id/complete
 ```
 
 **Permission:** `files:upload`
@@ -1117,7 +1105,7 @@ POST /api/uploads/:id/complete
 ሁሉም chunks ካልተጫኑ `400` ይመልሳል።
 
 ```
-GET /api/uploads/:id/status
+GET /api/hubs/:hubId/uploads/:id/status
 ```
 
 **Permission:** `files:upload`
@@ -1125,7 +1113,7 @@ GET /api/uploads/:id/status
 ### Download
 
 ```
-GET /api/files/:id/content
+GET /api/hubs/:hubId/files/:id/content
 ```
 
 **Permission:** `files:download-own` (ከrecipient ከሆነ) ወይም `files:download-all`
@@ -1133,7 +1121,7 @@ GET /api/files/:id/content
 **Response:** `application/octet-stream` (encrypted file bytes)
 
 ```
-GET /api/files/:id/envelopes
+GET /api/hubs/:hubId/files/:id/envelopes
 ```
 
 **Permission:** `files:download-own` ወይም `files:download-all`
@@ -1141,13 +1129,13 @@ GET /api/files/:id/envelopes
 Non-admin users የራሳቸውን envelope ብቻ ይቀበላሉ።
 
 ```
-GET /api/files/:id/metadata
+GET /api/hubs/:hubId/files/:id/metadata
 ```
 
 **Permission:** `files:download-own` ወይም `files:download-all`
 
 ```
-POST /api/files/:id/share
+POST /api/hubs/:hubId/files/:id/share
 ```
 
 **Permission:** `files:share`
@@ -1429,7 +1417,7 @@ POST /api/setup/test/whatsapp
 ## Audit log
 
 ```
-GET /api/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
+GET /api/hubs/:hubId/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
 ```
 
 **Permission:** `audit:read`
@@ -1452,8 +1440,6 @@ GET /api/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
 ```
 
 Audit log SHA-256 hash chain (`previousEntryHash` + `entryHash`) ለtamper detection ይጠቀማል።
-
-Hub-scoped: `/api/hubs/:hubId/audit/*`
 
 ---
 
@@ -1614,7 +1600,7 @@ POST /api/messaging/:channel/webhook?hub=<hubId>
 
 ## Hub-scoped routes
 
-ሁሉንም የሚከተሉ routes በ`/api/hubs/:hubId/` ቅድመ ቅጥያ ጋር ይገኛሉ፣ ይህም ወደ ተወሰነ hub ያጣማል፦
+All of the following routes are served under a `/api/hubs/:hubId/` prefix, which scopes them to a specific hub (blasts are also served unscoped at `/api/blasts/*`):
 
 - `/api/hubs/:hubId/shifts/*`
 - `/api/hubs/:hubId/bans/*`

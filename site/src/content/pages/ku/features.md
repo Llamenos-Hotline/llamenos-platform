@@ -276,7 +276,7 @@ Llámenos bi tu senaryoyekî taybetî ve ne hatiye kodandin. Her tişt bi şablo
 ### Kubernetes (Helm)
 
 - Chart-a Helm ya hilberînê bi replîkayên mîhengkirî
-- Probes-ên tenduristiyê: `/health/ready` û `/health/live`
+- Probes-ên tenduristiyê: `/api/health/ready` û `/api/health/live`
 - Prometheus ServiceMonitor ji bo scraping-a metrîkan
 - Caddyfile.production bi HSTS, CSP, û header-ên ewlehiyê
 - Playbook-ên Ansible preflight + smoke-check ji bo erêkirina berî-sazkirinê

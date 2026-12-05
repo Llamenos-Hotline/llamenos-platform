@@ -276,7 +276,7 @@ PostgreSQL-backed delivery queue ለbulk messaging፦
 ### Kubernetes (Helm)
 
 - Production Helm chart ከconfigurable replicas ጋር
-- Health probes፦ `/health/ready` እና `/health/live`
+- Health probes፦ `/api/health/ready` እና `/api/health/live`
 - Prometheus ServiceMonitor ለmetrics scraping
 - Caddyfile.production ከHSTS፣ CSP፣ እና security headers ጋር
 - Ansible preflight + smoke-check playbooks ለpre-deployment validation

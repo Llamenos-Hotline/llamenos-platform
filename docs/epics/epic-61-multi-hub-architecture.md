@@ -136,7 +136,7 @@ Incoming call → Worker
 Webhook URLs include hub context:
 ```
 /api/telephony/incoming?hub={hubId}
-/api/telephony/volunteer-answer?hub={hubId}&callId={callId}
+/api/telephony/user-answer?hub={hubId}&callId={callId}
 ```
 
 ### Messaging Routing

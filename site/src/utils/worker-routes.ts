@@ -32,6 +32,12 @@ interface FileGraph {
   instances: Map<string, { regs: Registration[]; mounts: Mount[] }>;
   /** Imported identifier → resolved absolute file. */
   imports: Map<string, string>;
+  /**
+   * Local `const x = importedFactory(...)` → the factory's file. A router built by
+   * a factory (`createEntityRouter`) is not `new Hono` here, so its routes are the
+   * factory file's (`PATCH /shifts/:id` is registered there, not in `shifts.ts`).
+   */
+  factories: Map<string, string>;
 }
 
 const METHODS = 'get|post|put|patch|delete|all|on';
@@ -55,7 +61,7 @@ function parseFile(file: string): FileGraph {
     // segment ('/auth/*') is a wildcard in a string, not a comment opener.
     .replace(/(?<![\w'"`/])\/\*[\s\S]*?\*\//g, '')
     .replace(/^\s*\/\/.*$/gm, '');
-  const graph: FileGraph = { file, instances: new Map(), imports: new Map() };
+  const graph: FileGraph = { file, instances: new Map(), imports: new Map(), factories: new Map() };
   graphCache.set(file, graph);
 
   for (const m of src.matchAll(/import\s+(?:type\s+)?([\w$]+)?\s*,?\s*(?:\{([^}]*)\})?\s*from\s+['"](\.[^'"]*)['"]/g)) {
@@ -66,6 +72,11 @@ function parseFile(file: string): FileGraph {
       const local = named.trim().split(/\s+as\s+/).pop()?.trim();
       if (local) graph.imports.set(local, resolved);
     }
+  }
+
+  for (const m of src.matchAll(/(?:const|let|var)\s+([\w$]+)\s*(?::[^=\n]+)?=\s*([\w$]+)\s*(?:<[^>\n]*>)?\s*\(/g)) {
+    const factory = graph.imports.get(m[2]!);
+    if (factory) graph.factories.set(m[1]!, factory);
   }
 
   for (const m of src.matchAll(/(?:const|let|var)\s+([\w$]+)\s*(?::[^=\n]+)?=\s*new\s+Hono\b/g)) {
@@ -99,7 +110,7 @@ function expandInstance(graph: FileGraph, name: string, prefix: string, out: Set
       expandInstance(graph, mount.target, next, out, mounts, seen);
       continue;
     }
-    const imported = graph.imports.get(mount.target);
+    const imported = graph.imports.get(mount.target) ?? graph.factories.get(mount.target);
     if (!imported) continue;
     const child = parseFile(imported);
     for (const childName of child.instances.keys()) expandInstance(child, childName, next, out, mounts, seen);
@@ -171,7 +182,11 @@ export function documentedApiPaths(file: string, text: string): DocumentedPath[]
 
 // A router's own path written without the `/api` it is mounted under:
 // `https://host/telephony/incoming`, or a bare `/telephony/incoming` in prose.
-const BARE_PATH = /(?:https?:\/\/[^\s/`'"<>)\]]+|(?<![\w./-]))(\/[A-Za-z0-9_\-:{}<>$.*]+(?:\/[A-Za-z0-9_\-:{}<>$.*]*)*)/g;
+const BARE_PATH = /(?:https?:\/\/([^\s/`'"<>)\]]+)|(?<![\w./-]))(\/[A-Za-z0-9_\-:{}<>$.*]+(?:\/[A-Za-z0-9_\-:{}<>$.*]*)*)/g;
+
+// Hosts that are not ours, whose own paths a guide may legitimately quote
+// (`https://acme-v02.api.letsencrypt.org/directory` in a cert-manager issuer).
+const THIRD_PARTY_HOST = /(^|\.)letsencrypt\.org$/;
 
 /**
  * Paths a document names that no worker route is mounted at: an `/api/...` path
@@ -186,8 +201,10 @@ export function findUnmounted(
   for (const d of docs) {
     d.text.split('\n').forEach((lineText, i) => {
       for (const m of lineText.matchAll(BARE_PATH)) {
-        const path = m[1]!.replace(/[.,;:]+$/, '');
-        if (path === '/api' || path.startsWith('/api/')) continue;
+        const path = m[2]!.replace(/[.,;:]+$/, '');
+        // `https://github.com/...` leaves a bare `/` once the ellipsis is trimmed: no route.
+        if (path === '/' || path === '/api' || path.startsWith('/api/')) continue;
+        if (m[1] && THIRD_PARTY_HOST.test(m[1].replace(/:\d+$/, ''))) continue;
         if (isMounted(`/api${path}`, mounted)) found.push({ file: d.file, line: i + 1, path });
       }
     });

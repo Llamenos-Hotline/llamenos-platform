@@ -148,11 +148,11 @@ SIGNAL_NOTIFIER_BEARER_TOKEN=your_shared_token  # divê li her du app û sidecar
 ## Kontrolên tenduristiyê
 
 Sepan eşkere dike:
-- `GET /health/ready` — amade dema ku DB girêdayî ye û guhertinên hatine sepandin
-- `GET /health/live` — kontrola zindî
+- `GET /api/health/ready` — amade dema ku DB girêdayî ye û guhertinên hatine sepandin
+- `GET /api/health/live` — kontrola zindî
 
 ```bash
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 # {"status":"ok"}
 ```
 
@@ -162,7 +162,7 @@ curl https://hotline.yourorg.com/health/ready
 cd deploy/docker
 docker compose -f docker-compose.yml -f docker-compose.production.yml ps
 docker compose -f docker-compose.yml -f docker-compose.production.yml logs app --tail 50
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 ```
 
 ## Webhookan mîheng bikin

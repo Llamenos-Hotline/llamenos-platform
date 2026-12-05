@@ -276,7 +276,7 @@ Llámenos သည် တစ်ခုခု သတ်မှတ်ထားသေ�
 ### Kubernetes (Helm)
 
 - ပြုပြင်နိုင်သော replicas ဖြင့် ထုတ်လုပ်မှု Helm chart
-- ကျန်းမာရေး probes: `/health/ready` နှင့် `/health/live`
+- ကျန်းမာရေး probes: `/api/health/ready` နှင့် `/api/health/live`
 - Metrics scraping အတွက် Prometheus ServiceMonitor
 - HSTS၊ CSP၊ နှင့် လုံခြုံရေး header များဖြင့် Caddyfile.production
 - တပ်ဆင်မှု မတိုင်မီ အတည်ပြုရန် Ansible preflight + smoke-check playbooks

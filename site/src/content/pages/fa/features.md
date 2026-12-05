@@ -276,7 +276,7 @@ Llámenos برای هیچ مورد استفاده خاصی سخت‌کدگذار
 ### Kubernetes (Helm)
 
 - چارت Helm تولید با replicas قابل تنظیم
-- پروب‌های سلامت: `/health/ready` و `/health/live`
+- پروب‌های سلامت: `/api/health/ready` و `/api/health/live`
 - ServiceMonitor Prometheus برای جمع‌آوری معیارها
 - Caddyfile.production با HSTS، CSP، و هدرهای امنیتی
 - پلی‌بوک‌های پیش‌پرواز و بررسی سلامت Ansible برای اعتبارسنجی پیش از استقرار

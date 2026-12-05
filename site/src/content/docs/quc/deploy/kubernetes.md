@@ -137,7 +137,7 @@ kubectl get pods -l app.kubernetes.io/instance=llamenos
 
 # Tachajij ri chajinik runik'oj
 kubectl port-forward svc/llamenos 3000:3000
-curl http://localhost:3000/health/ready
+curl http://localhost:3000/api/health/ready
 # -> {"status":"ok"}
 ```
 
@@ -265,28 +265,28 @@ monitoring:
       release: kube-prometheus-stack
 ```
 
-Ri wuj kuk'ut `/metrics` pa ri app patan chuqa' kuk'oj ri `ServiceMonitor` chike k'ayew ruk' ri aPrometheus selector.
+Ri wuj kuk'ut `metrics.path` pa ri app patan chuqa' kuk'oj ri `ServiceMonitor` chike k'ayew ruk' ri aPrometheus selector.
 
 ### Chajinik taq probe
 
-Ri wuj kuk'oj liveness, readiness, chuqa' startup probes pa ruwi' `/health/live` chuqa' `/health/ready`:
+Ri wuj kuk'oj liveness, readiness, chuqa' startup probes pa ruwi' `/api/health/live` chuqa' `/api/health/ready`:
 
 ```yaml
 livenessProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   initialDelaySeconds: 15
   periodSeconds: 15
 readinessProbe:
   httpGet:
-    path: /health/ready
+    path: /api/health/ready
     port: http
   initialDelaySeconds: 10
   periodSeconds: 10
 startupProbe:
   httpGet:
-    path: /health/ready
+    path: /api/health/ready
     port: http
   failureThreshold: 30
   periodSeconds: 5

@@ -276,7 +276,7 @@ Llámenos no está codificado nuu caso uso específico. Todo es template-driven.
 ### Kubernetes (Helm)
 
 - Chart Helm producción nuu réplicas configurables
-- Sondas salud: `/health/ready` ni `/health/live`
+- Sondas salud: `/api/health/ready` ni `/api/health/live`
 - Prometheus ServiceMonitor nuu scraping métricas
 - Caddyfile.production nuu HSTS, CSP, ni encabezados seguridad
 - Playbooks Ansible preflight + smoke-check nuu validación pre-despliegue

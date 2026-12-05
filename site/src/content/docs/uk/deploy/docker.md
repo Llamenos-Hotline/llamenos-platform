@@ -133,11 +133,11 @@ SIGNAL_NOTIFIER_BEARER_TOKEN=ваш_спільний_токен  # має збі
 ## Перевірки справності
 
 Додаток надає:
-- `GET /health/ready` — готовий, коли БД підключено та міграції застосовано
-- `GET /health/live` — перевірка живості
+- `GET /api/health/ready` — готовий, коли БД підключено та міграції застосовано
+- `GET /api/health/live` — перевірка живості
 
 ```bash
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 # {"status":"ok"}
 ```
 
@@ -147,7 +147,7 @@ curl https://hotline.yourorg.com/health/ready
 cd deploy/docker
 docker compose -f docker-compose.yml -f docker-compose.production.yml ps
 docker compose -f docker-compose.yml -f docker-compose.production.yml logs app --tail 50
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 ```
 
 ## Налаштування вебхуків

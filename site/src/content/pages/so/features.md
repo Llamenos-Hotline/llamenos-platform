@@ -276,7 +276,7 @@ Llámenos kuma xidhna mid kasta oo isticmaal oo gaar ah. Wax walba waa qaab-dhal
 ### Kubernetes (Helm)
 
 - Jaantuska Helm wax-soo-saarka oo leh nuqullo la qaabeyn karo
-- Baaritaannada caafimaadka: `/health/ready` iyo `/health/live`
+- Baaritaannada caafimaadka: `/api/health/ready` iyo `/api/health/live`
 - Prometheus ServiceMonitor soo-qaadista cabbirada
 - Caddyfile.production oo leh HSTS, CSP, iyo madaxyada amniga
 - Heesaha Ansible ee hubinta ka-hor-hawlgalka iyo hubinta ka-dib-hawlgalka

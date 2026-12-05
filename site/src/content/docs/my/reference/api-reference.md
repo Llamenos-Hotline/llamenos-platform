@@ -432,19 +432,19 @@ DELETE /api/volunteers/:targetPubkey
 ## အလုပ်ချိန်များ
 
 ```
-GET /api/shifts/my-status
+GET /api/hubs/:hubId/shifts/my-status
 ```
 
 **စစ်မှန်ကြောင်းအထောက်အထားပြခြင်း:** လိုအပ်သည် (မည်သည့်အခန်းကဏ္ဍမဆို)။ လက်ရှိအသုံးပြုသူ၏ အလုပ်ချိန်အခြေအနေကို ပြန်ပေးသည်။
 
 ```
-GET /api/shifts
+GET /api/hubs/:hubId/shifts
 ```
 
 **ခွင့်ပြုချက်:** `shifts:read`
 
 ```
-POST /api/shifts
+POST /api/hubs/:hubId/shifts
 ```
 
 **ခွင့်ပြုချက်:** `shifts:create`
@@ -462,13 +462,13 @@ POST /api/shifts
 ```
 
 ```
-PATCH /api/shifts/:id
+PATCH /api/hubs/:hubId/shifts/:id
 ```
 
 **ခွင့်ပြုချက်:** `shifts:update`
 
 ```
-DELETE /api/shifts/:id
+DELETE /api/hubs/:hubId/shifts/:id
 ```
 
 **ခွင့်ပြုချက်:** `shifts:delete`
@@ -476,13 +476,13 @@ DELETE /api/shifts/:id
 ### အရန်ခေါ်ဆိုမှုအဖွဲ့
 
 ```
-GET /api/shifts/fallback
+GET /api/hubs/:hubId/shifts/fallback
 ```
 
 **ခွင့်ပြုချက်:** `shifts:manage-fallback`
 
 ```
-PUT /api/shifts/fallback
+PUT /api/hubs/:hubId/shifts/fallback
 ```
 
 **ခွင့်ပြုချက်:** `shifts:manage-fallback`
@@ -493,8 +493,6 @@ PUT /api/shifts/fallback
 { "fallbackPubkeys": ["hex64", "hex64"] }
 ```
 
-Hub-ဘောင်သတ်မှတ်ထား: အလုပ်ချိန် endpoint အားလုံးသည် ` /api/hubs/:hubId/shifts/*` တွင်လည်း ရရှိနိုင်သည်။
-
 ---
 
 ## မှတ်စုများ
@@ -502,7 +500,7 @@ Hub-ဘောင်သတ်မှတ်ထား: အလုပ်ချိန�
 မှတ်စု endpoint အားလုံးသည် အခြေခံအဖြစ် `notes:read-own` လိုအပ်သည်။ Client များသည် မပို့မီ မှတ်စုများကို ကုဒ်ဝှက်ရမည် (ECIES စာအိတ်ပုံစံအတွက် [ပရိုတိုကောသတ်မှတ်ချက်](https://github.com/rhonda-rodododo/llamenos-platform/blob/main/docs/protocol/PROTOCOL.md) ကို ကြည့်ပါ)။
 
 ```
-GET /api/notes?callId=...&page=1&limit=50
+GET /api/hubs/:hubId/notes?callId=...&page=1&limit=50
 ```
 
 **ခွင့်ပြုချက်:** `notes:read-own` (ကိုယ်ပိုင်သာ) သို့မဟုတ် `notes:read-all` (မှတ်စုအားလုံး)
@@ -514,7 +512,7 @@ GET /api/notes?callId=...&page=1&limit=50
 ```
 
 ```
-POST /api/notes
+POST /api/hubs/:hubId/notes
 ```
 
 **ခွင့်ပြုချက်:** `notes:create`
@@ -531,63 +529,61 @@ POST /api/notes
 ```
 
 ```
-PATCH /api/notes/:id
+PATCH /api/hubs/:hubId/notes/:id
 ```
 
 **ခွင့်ပြုချက်:** `notes:update-own`
 
 **ကိုယ်ထည်:** POST နှင့် ပုံစံတူ (အပ်ဒိတ်လုပ်ထားသော ကုဒ်ဝှက်ထားသောအကြောင်းအရာနှင့် စာအိတ်များဖြင့်)။
 
-Hub-ဘောင်သတ်မှတ်ထား: `/api/hubs/:hubId/notes/*`
-
 ---
 
 ## ခေါ်ဆိုမှုများ
 
 ```
-GET /api/calls/active
+GET /api/hubs/:hubId/calls/active
 ```
 
 **ခွင့်ပြုချက်:** `calls:read-active` (ခေါ်ဆိုသူအချက်အလက် ဖျောက်ထား) သို့မဟုတ် `calls:read-active-full`
 
 ```
-GET /api/calls/today-count
+GET /api/hubs/:hubId/calls/today-count
 ```
 
 **ခွင့်ပြုချက်:** `calls:read-active`
 
 ```
-GET /api/calls/presence
+GET /api/hubs/:hubId/calls/presence
 ```
 
 **ခွင့်ပြုချက်:** `calls:read-presence`။ စေတနာ့ဝန်ထမ်း အွန်လိုင်း/အလုပ်များ အခြေအနေကို ပြန်ပေးသည်။
 
 ```
-GET /api/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
+GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
 **ခွင့်ပြုချက်:** `calls:read-history`
 
 ```
-POST /api/calls/:callId/answer
+POST /api/hubs/:hubId/calls/:callId/answer
 ```
 
 **ခွင့်ပြုချက်:** `calls:answer`။ ခေါ်ဆိုမှုကို ဖြေကြားပြီးသားဖြစ်ပါက `409` ကို ပြန်ပေးသည်။
 
 ```
-POST /api/calls/:callId/hangup
+POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
 **ခွင့်ပြုချက်:** `calls:answer`။ သင့်ခေါ်ဆိုမှုမဟုတ်ပါက `403` ကို ပြန်ပေးသည်။
 
 ```
-POST /api/calls/:callId/spam
+POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
 **ခွင့်ပြုချက်:** `calls:answer`။ ခေါ်ဆိုမှုကို စပမ်းအဖြစ် မှတ်သားသည်။
 
 ```
-GET /api/calls/:callId/recording
+GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
 **ခွင့်ပြုချက်:** `calls:read-recording` သို့မဟုတ် ဖြေကြားသော စေတနာ့ဝန်ထမ်း။
@@ -595,19 +591,17 @@ GET /api/calls/:callId/recording
 **တုံ့ပြန်မှု:** `Cache-Control: private, no-store` ပါသော `audio/wav` binary။
 
 ```
-GET /api/calls/debug
+GET /api/hubs/:hubId/calls/debug
 ```
 
 **ခွင့်ပြုချက်:** `calls:debug`။ ပြဿနာဖြေရှင်းခြင်းအတွက် အတွင်းပိုင်းခေါ်ဆိုမှုအခြေအနေကို ပြန်ပေးသည်။
-
-Hub-ဘောင်သတ်မှတ်ထား: `/api/hubs/:hubId/calls/*`
 
 ---
 
 ## ဆွေးနွေးမှုများ
 
 ```
-GET /api/conversations?status=&channel=&page=1&limit=50
+GET /api/hubs/:hubId/conversations?status=&channel=&page=1&limit=50
 ```
 
 **ခွင့်ပြုချက်:** `conversations:read-all` သို့မဟုတ် `conversations:read-assigned` (ကိုယ်ပိုင် + စောင့်ဆိုင်းနေသော)
@@ -625,7 +619,7 @@ GET /api/conversations?status=&channel=&page=1&limit=50
 ```
 
 ```
-GET /api/conversations/stats
+GET /api/hubs/:hubId/conversations/stats
 ```
 
 **စစ်မှန်ကြောင်းအထောက်အထားပြခြင်း:** လိုအပ်သည်
@@ -637,25 +631,25 @@ GET /api/conversations/stats
 ```
 
 ```
-GET /api/conversations/load
+GET /api/hubs/:hubId/conversations/load
 ```
 
 **ခွင့်ပြုချက်:** `conversations:read-all`။ စေတနာ့ဝန်ထမ်းတစ်ဦးချင်းအလိုက် ဆွေးနွေးမှုအရေအတွက်များကို ပြန်ပေးသည်။
 
 ```
-GET /api/conversations/:id
+GET /api/hubs/:hubId/conversations/:id
 ```
 
 **စစ်မှန်ကြောင်းအထောက်အထားပြခြင်း:** လိုအပ်သည် (ဆွေးနွေးမှုအလိုက် ဝင်ရောက်ခွင့်စစ်ဆေးထား)။
 
 ```
-GET /api/conversations/:id/messages?page=1&limit=50
+GET /api/hubs/:hubId/conversations/:id/messages?page=1&limit=50
 ```
 
 **စစ်မှန်ကြောင်းအထောက်အထားပြခြင်း:** လိုအပ်သည် (ဝင်ရောက်ခွင့်စစ်ဆေးထား)။ ကုဒ်ဝှက်ထားသော မက်ဆေ့ချ်များကို ပြန်ပေးသည်။
 
 ```
-POST /api/conversations/:id/messages
+POST /api/hubs/:hubId/conversations/:id/messages
 ```
 
 **ခွင့်ပြုချက်:** `conversations:send` သို့မဟုတ် `conversations:send-any`
@@ -673,7 +667,7 @@ POST /api/conversations/:id/messages
 `plaintextForSending` အကွက်ကို ပြင်ပချန်နယ်များ (SMS, WhatsApp, Signal) အတွက် အသုံးပြုသည်။ ဆာဗာသည် ချန်နယ် adapter မှတစ်ဆင့် မက်ဆေ့ချ်ကိုပို့ပြီး ရိုးရိုးစာသားကို စွန့်ပစ်သည်။
 
 ```
-PATCH /api/conversations/:id
+PATCH /api/hubs/:hubId/conversations/:id
 ```
 
 **ခွင့်ပြုချက်:** `conversations:update` သို့မဟုတ် သတ်မှတ်ထားသော စေတနာ့ဝန်ထမ်း
@@ -685,12 +679,10 @@ PATCH /api/conversations/:id
 ```
 
 ```
-POST /api/conversations/:id/claim
+POST /api/hubs/:hubId/conversations/:id/claim
 ```
 
 **ခွင့်ပြုချက်:** `conversations:claim` + ချန်နယ်အလိုက် (ဥပမာ၊ `conversations:claim-sms`)
-
-Hub-ဘောင်သတ်မှတ်ထား: `/api/hubs/:hubId/conversations/*`
 
 ---
 
@@ -699,13 +691,13 @@ Hub-ဘောင်သတ်မှတ်ထား: `/api/hubs/:hubId/conversatio
 အစီရင်ခံစာများသည် `metadata.type = "report"` ပါသော အထူးပြုဆွေးနွေးမှုအမျိုးအစားတစ်ခုဖြစ်သည်။
 
 ```
-GET /api/reports?status=&category=&page=1&limit=50
+GET /api/hubs/:hubId/reports?status=&category=&page=1&limit=50
 ```
 
 **ခွင့်ပြုချက်:** `reports:read-all`, `reports:read-assigned` သို့မဟုတ် `reports:read-own`
 
 ```
-POST /api/reports
+POST /api/hubs/:hubId/reports
 ```
 
 **ခွင့်ပြုချက်:** `reports:create`
@@ -722,19 +714,19 @@ POST /api/reports
 ```
 
 ```
-GET /api/reports/:id
+GET /api/hubs/:hubId/reports/:id
 ```
 
 **ခွင့်ပြုချက်:** `reports:read-all`, `reports:read-assigned` သို့မဟုတ် ကိုယ်ပိုင်အစီရင်ခံစာ
 
 ```
-GET /api/reports/:id/messages?page=1&limit=100
+GET /api/hubs/:hubId/reports/:id/messages?page=1&limit=100
 ```
 
 **စစ်မှန်ကြောင်းအထောက်အထားပြခြင်း:** လိုအပ်သည် (ဝင်ရောက်ခွင့်စစ်ဆေးထား)
 
 ```
-POST /api/reports/:id/messages
+POST /api/hubs/:hubId/reports/:id/messages
 ```
 
 **ခွင့်ပြုချက်:** `reports:send-message`, `reports:send-message-own` သို့မဟုတ် သတ်မှတ်ထား
@@ -750,7 +742,7 @@ POST /api/reports/:id/messages
 ```
 
 ```
-POST /api/reports/:id/assign
+POST /api/hubs/:hubId/reports/:id/assign
 ```
 
 **ခွင့်ပြုချက်:** `reports:assign`
@@ -762,31 +754,29 @@ POST /api/reports/:id/assign
 ```
 
 ```
-PATCH /api/reports/:id
+PATCH /api/hubs/:hubId/reports/:id
 ```
 
 **ခွင့်ပြုချက်:** `reports:update`
 
 ```
-GET /api/reports/categories
+GET /api/hubs/:hubId/reports/categories
 ```
 
 **စစ်မှန်ကြောင်းအထောက်အထားပြခြင်း:** လိုအပ်သည်
 
 ```
-GET /api/reports/:id/files
+GET /api/hubs/:hubId/reports/:id/files
 ```
 
 **စစ်မှန်ကြောင်းအထောက်အထားပြခြင်း:** လိုအပ်သည် (ဝင်ရောက်ခွင့်စစ်ဆေးထား)
-
-Hub-ဘောင်သတ်မှတ်ထား: `/api/hubs/:hubId/reports/*`
 
 ---
 
 ## တားမြစ်စာရင်းများ
 
 ```
-POST /api/bans
+POST /api/hubs/:hubId/bans
 ```
 
 **ခွင့်ပြုချက်:** `bans:report`
@@ -798,13 +788,13 @@ POST /api/bans
 ```
 
 ```
-GET /api/bans
+GET /api/hubs/:hubId/bans
 ```
 
 **ခွင့်ပြုချက်:** `bans:read`
 
 ```
-POST /api/bans/bulk
+POST /api/hubs/:hubId/bans/bulk
 ```
 
 **ခွင့်ပြုချက်:** `bans:bulk-create`
@@ -816,14 +806,12 @@ POST /api/bans/bulk
 ```
 
 ```
-DELETE /api/bans/:phone
+DELETE /api/hubs/:hubId/bans/:phoneHash
 ```
 
 **ခွင့်ပြုချက်:** `bans:delete`
 
-`:phone` ကန့်သတ်ချက်သည် URL-ကုဒ်လုပ်ထားသော E.164 (ဥပမာ၊ `%2B12125551234`) ဖြစ်သည်။
-
-Hub-ဘောင်သတ်မှတ်ထား: `/api/hubs/:hubId/bans/*`
+The `:phoneHash` parameter is the opaque ban handle (the `phoneHash` value the ban list returns), never a raw phone number.
 
 ---
 
@@ -1066,7 +1054,7 @@ PATCH /api/settings/setup
 ကုဒ်ဝှက်ထားသော ဖိုင်ပူးတွဲမှုများအတွက် အပိုင်းလိုက်အပ်လုဒ်။
 
 ```
-POST /api/uploads/init
+POST /api/hubs/:hubId/uploads/init
 ```
 
 **ခွင့်ပြုချက်:** `files:upload`
@@ -1090,7 +1078,7 @@ POST /api/uploads/init
 ```
 
 ```
-PUT /api/uploads/:id/chunks/:chunkIndex
+PUT /api/hubs/:hubId/uploads/:id/chunks/:chunkIndex
 ```
 
 **ခွင့်ပြုချက်:** `files:upload`
@@ -1103,7 +1091,7 @@ PUT /api/uploads/:id/chunks/:chunkIndex
 ```
 
 ```
-POST /api/uploads/:id/complete
+POST /api/hubs/:hubId/uploads/:id/complete
 ```
 
 **ခွင့်ပြုချက်:** `files:upload`
@@ -1117,7 +1105,7 @@ POST /api/uploads/:id/complete
 အပိုင်းအားလုံးကို အပ်လုဒ်မလုပ်ရသေးပါက `400` ကို ပြန်ပေးသည်။
 
 ```
-GET /api/uploads/:id/status
+GET /api/hubs/:hubId/uploads/:id/status
 ```
 
 **ခွင့်ပြုချက်:** `files:upload`
@@ -1125,7 +1113,7 @@ GET /api/uploads/:id/status
 ### ဒေါင်းလုဒ်
 
 ```
-GET /api/files/:id/content
+GET /api/hubs/:hubId/files/:id/content
 ```
 
 **ခွင့်ပြုချက်:** `files:download-own` (လက်ခံသူဖြစ်ပါက) သို့မဟုတ် `files:download-all`
@@ -1133,7 +1121,7 @@ GET /api/files/:id/content
 **တုံ့ပြန်မှု:** `application/octet-stream` (ကုဒ်ဝှက်ထားသော ဖိုင် bytes)
 
 ```
-GET /api/files/:id/envelopes
+GET /api/hubs/:hubId/files/:id/envelopes
 ```
 
 **ခွင့်ပြုချက်:** `files:download-own` သို့မဟုတ် `files:download-all`
@@ -1141,13 +1129,13 @@ GET /api/files/:id/envelopes
 အက်ဒမင်မဟုတ်သော သုံးစွဲသူများသည် ၎င်းတို့၏ ကိုယ်ပိုင်စာအိတ်ကိုသာ ရရှိသည်။
 
 ```
-GET /api/files/:id/metadata
+GET /api/hubs/:hubId/files/:id/metadata
 ```
 
 **ခွင့်ပြုချက်:** `files:download-own` သို့မဟုတ် `files:download-all`
 
 ```
-POST /api/files/:id/share
+POST /api/hubs/:hubId/files/:id/share
 ```
 
 **ခွင့်ပြုချက်:** `files:share`
@@ -1429,7 +1417,7 @@ POST /api/setup/test/whatsapp
 ## စာရင်းစစ်မှတ်တမ်း
 
 ```
-GET /api/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
+GET /api/hubs/:hubId/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
 ```
 
 **ခွင့်ပြုချက်:** `audit:read`
@@ -1452,8 +1440,6 @@ GET /api/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
 ```
 
 စာရင်းစစ်မှတ်တမ်းသည် အနှောင့်အယှက်ရှာဖွေခြင်းအတွက် SHA-256 hash ကွင်းဆက် (`previousEntryHash` + `entryHash`) ကို အသုံးပြုသည်။
-
-Hub-ဘောင်သတ်မှတ်ထား: `/api/hubs/:hubId/audit/*`
 
 ---
 
@@ -1614,7 +1600,7 @@ POST /api/messaging/:channel/webhook?hub=<hubId>
 
 ## Hub-ဘောင်သတ်မှတ်ထားသော လမ်းကြောင်းများ
 
-အောက်ပါလမ်းကြောင်းအားလုံးသည် `/api/hubs/:hubId/` ရှေ့ဆွဲဖြင့်လည်း ရရှိနိုင်ပြီး ၎င်းတို့ကို သတ်မှတ် hub တစ်ခုတွင် ဘောင်သတ်မှတ်သည်-
+All of the following routes are served under a `/api/hubs/:hubId/` prefix, which scopes them to a specific hub (blasts are also served unscoped at `/api/blasts/*`):
 
 - `/api/hubs/:hubId/shifts/*`
 - `/api/hubs/:hubId/bans/*`

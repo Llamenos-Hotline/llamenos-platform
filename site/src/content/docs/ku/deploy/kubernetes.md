@@ -137,7 +137,7 @@ kubectl get pods -l app.kubernetes.io/instance=llamenos
 
 # Tenduristiya sepana kontrol bike
 kubectl port-forward svc/llamenos 3000:3000
-curl http://localhost:3000/health/ready
+curl http://localhost:3000/api/health/ready
 # -> {"status":"ok"}
 ```
 
@@ -265,28 +265,28 @@ monitoring:
       release: kube-prometheus-stack
 ```
 
-Şema `/metrics` li ser karûbara sepanê eşkere dike û `ServiceMonitor` mîheng dike ku bi bijartekera Prometheus-a we re lihev bike.
+Şema `metrics.path` li ser karûbara sepanê eşkere dike û `ServiceMonitor` mîheng dike ku bi bijartekera Prometheus-a we re lihev bike.
 
 ### Pîşesaziyên tenduristiyê
 
-Şema pîşesaziyên jîngehê, amadehiyê û destpêkirinê li dijî `/health/live` û `/health/ready` mîheng dike:
+Şema pîşesaziyên jîngehê, amadehiyê û destpêkirinê li dijî `/api/health/live` û `/api/health/ready` mîheng dike:
 
 ```yaml
 livenessProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   initialDelaySeconds: 15
   periodSeconds: 15
 readinessProbe:
   httpGet:
-    path: /health/ready
+    path: /api/health/ready
     port: http
   initialDelaySeconds: 10
   periodSeconds: 10
 startupProbe:
   httpGet:
-    path: /health/ready
+    path: /api/health/ready
     port: http
   failureThreshold: 30
   periodSeconds: 5

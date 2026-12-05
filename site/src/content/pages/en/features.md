@@ -276,7 +276,7 @@ Llámenos is not hardcoded to any specific use case. Everything is template-driv
 ### Kubernetes (Helm)
 
 - Production Helm chart with configurable replicas
-- Health probes: `/health/ready` and `/health/live`
+- Health probes: `/api/health/ready` and `/api/health/live`
 - Prometheus ServiceMonitor for metrics scraping
 - Caddyfile.production with HSTS, CSP, and security headers
 - Ansible preflight + smoke-check playbooks for pre-deployment validation

@@ -133,11 +133,11 @@ SIGNAL_NOTIFIER_BEARER_TOKEN=your_shared_token  # debe coincidir nuu aplicación
 ## Verificaciones salud
 
 Aplicación expone:
-- `GET /health/ready` — listo nuu BD conectada ni migraciones aplicadas
-- `GET /health/live` — verificación vida
+- `GET /api/health/ready` — listo nuu BD conectada ni migraciones aplicadas
+- `GET /api/health/live` — verificación vida
 
 ```bash
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 # {"status":"ok"}
 ```
 
@@ -147,7 +147,7 @@ curl https://hotline.yourorg.com/health/ready
 cd deploy/docker
 docker compose -f docker-compose.yml -f docker-compose.production.yml ps
 docker compose -f docker-compose.yml -f docker-compose.production.yml logs app --tail 50
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 ```
 
 ## Ke configurar webhooks

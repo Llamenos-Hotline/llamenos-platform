@@ -65,8 +65,8 @@ Caddy በራስ-ሰር Let's Encrypt የTLS ሰርተፊኬቶችን ያዘጋ�
 
 መተግበሪያው ሁለት የጤና መጨረሻዎችን ያጋራል፣ እነዚህም በDocker health checks እና Kubernetes probes ይጠቀማሉ፦
 
-- `GET /health/ready` — መተግበሪያው ትራፊክ ለማስተናገድ ዝግጁ ሲሆን 200 ይመልሳል (DB ተገናኝቷል፣ migrations ተተግብረዋል)
-- `GET /health/live` — የመተግበሪያ ሂደት ሲኖር 200 ይመልሳል
+- `GET /api/health/ready` — መተግበሪያው ትራፊክ ለማስተናገድ ዝግጁ ሲሆን 200 ይመልሳል (DB ተገናኝቷል፣ migrations ተተግብረዋል)
+- `GET /api/health/live` — የመተግበሪያ ሂደት ሲኖር 200 ይመልሳል
 
 ## Webhooks ያዋቅሩ
 

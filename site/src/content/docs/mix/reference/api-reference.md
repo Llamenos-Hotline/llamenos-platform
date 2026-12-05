@@ -432,19 +432,19 @@ DELETE /api/volunteers/:targetPubkey
 ## Turnos
 
 ```
-GET /api/shifts/my-status
+GET /api/hubs/:hubId/shifts/my-status
 ```
 
 **Auth:** Requerido (cualquier rol). Devuelve estado turno usuario actual.
 
 ```
-GET /api/shifts
+GET /api/hubs/:hubId/shifts
 ```
 
 **Permiso:** `shifts:read`
 
 ```
-POST /api/shifts
+POST /api/hubs/:hubId/shifts
 ```
 
 **Permiso:** `shifts:create`
@@ -462,13 +462,13 @@ POST /api/shifts
 ```
 
 ```
-PATCH /api/shifts/:id
+PATCH /api/hubs/:hubId/shifts/:id
 ```
 
 **Permiso:** `shifts:update`
 
 ```
-DELETE /api/shifts/:id
+DELETE /api/hubs/:hubId/shifts/:id
 ```
 
 **Permiso:** `shifts:delete`
@@ -476,13 +476,13 @@ DELETE /api/shifts/:id
 ### Grupo timbrado respaldo
 
 ```
-GET /api/shifts/fallback
+GET /api/hubs/:hubId/shifts/fallback
 ```
 
 **Permiso:** `shifts:manage-fallback`
 
 ```
-PUT /api/shifts/fallback
+PUT /api/hubs/:hubId/shifts/fallback
 ```
 
 **Permiso:** `shifts:manage-fallback`
@@ -493,8 +493,6 @@ PUT /api/shifts/fallback
 { "fallbackPubkeys": ["hex64", "hex64"] }
 ```
 
-Ámbito hub: Todos endpoints turnos también disponibles nuu `/api/hubs/:hubId/shifts/*`.
-
 ---
 
 ## Notas
@@ -502,7 +500,7 @@ PUT /api/shifts/fallback
 Todos endpoints nota requieren `notes:read-own` como base. Clientes deben cifrar notas antes enviar (ver [especificación protocolo](https://github.com/rhonda-rodododo/llamenos-platform/blob/main/docs/protocol/PROTOCOL.md) nuu formato sobre ECIES).
 
 ```
-GET /api/notes?callId=...&page=1&limit=50
+GET /api/hubs/:hubId/notes?callId=...&page=1&limit=50
 ```
 
 **Permiso:** `notes:read-own` (solo propias) o `notes:read-all` (todas notas)
@@ -514,7 +512,7 @@ GET /api/notes?callId=...&page=1&limit=50
 ```
 
 ```
-POST /api/notes
+POST /api/hubs/:hubId/notes
 ```
 
 **Permiso:** `notes:create`
@@ -531,63 +529,61 @@ POST /api/notes
 ```
 
 ```
-PATCH /api/notes/:id
+PATCH /api/hubs/:hubId/notes/:id
 ```
 
 **Permiso:** `notes:update-own`
 
 **Cuerpo:** Misma forma que POST (nuu contenido cifrado actualizado ni sobres).
 
-Ámbito hub: `/api/hubs/:hubId/notes/*`
-
 ---
 
 ## Llamadas
 
 ```
-GET /api/calls/active
+GET /api/hubs/:hubId/calls/active
 ```
 
 **Permiso:** `calls:read-active` (info llamante redactada) o `calls:read-active-full`
 
 ```
-GET /api/calls/today-count
+GET /api/hubs/:hubId/calls/today-count
 ```
 
 **Permiso:** `calls:read-active`
 
 ```
-GET /api/calls/presence
+GET /api/hubs/:hubId/calls/presence
 ```
 
 **Permiso:** `calls:read-presence`. Devuelve estado en línea/ocupado voluntarios.
 
 ```
-GET /api/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
+GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
 **Permiso:** `calls:read-history`
 
 ```
-POST /api/calls/:callId/answer
+POST /api/hubs/:hubId/calls/:callId/answer
 ```
 
 **Permiso:** `calls:answer`. Devuelve `409` si llamada ya fue respondida.
 
 ```
-POST /api/calls/:callId/hangup
+POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
 **Permiso:** `calls:answer`. Devuelve `403` si no es su llamada.
 
 ```
-POST /api/calls/:callId/spam
+POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
 **Permiso:** `calls:answer`. Marca llamada como spam.
 
 ```
-GET /api/calls/:callId/recording
+GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
 **Permiso:** `calls:read-recording` o voluntario respondiente.
@@ -595,19 +591,17 @@ GET /api/calls/:callId/recording
 **Respuesta:** binario `audio/wav` nuu `Cache-Control: private, no-store`.
 
 ```
-GET /api/calls/debug
+GET /api/hubs/:hubId/calls/debug
 ```
 
 **Permiso:** `calls:debug`. Devuelve estado interno llamada nuu solución problemas.
-
-Ámbito hub: `/api/hubs/:hubId/calls/*`
 
 ---
 
 ## Conversaciones
 
 ```
-GET /api/conversations?status=&channel=&page=1&limit=50
+GET /api/hubs/:hubId/conversations?status=&channel=&page=1&limit=50
 ```
 
 **Permiso:** `conversations:read-all` o `conversations:read-assigned` (propias + esperando)
@@ -625,7 +619,7 @@ GET /api/conversations?status=&channel=&page=1&limit=50
 ```
 
 ```
-GET /api/conversations/stats
+GET /api/hubs/:hubId/conversations/stats
 ```
 
 **Auth:** Requerido
@@ -637,25 +631,25 @@ GET /api/conversations/stats
 ```
 
 ```
-GET /api/conversations/load
+GET /api/hubs/:hubId/conversations/load
 ```
 
 **Permiso:** `conversations:read-all`. Devuelve conteos conversación por voluntario.
 
 ```
-GET /api/conversations/:id
+GET /api/hubs/:hubId/conversations/:id
 ```
 
 **Auth:** Requerido (acceso verificado por conversación).
 
 ```
-GET /api/conversations/:id/messages?page=1&limit=50
+GET /api/hubs/:hubId/conversations/:id/messages?page=1&limit=50
 ```
 
 **Auth:** Requerido (acceso verificado). Devuelve mensajes cifrados.
 
 ```
-POST /api/conversations/:id/messages
+POST /api/hubs/:hubId/conversations/:id/messages
 ```
 
 **Permiso:** `conversations:send` o `conversations:send-any`
@@ -673,7 +667,7 @@ POST /api/conversations/:id/messages
 Campo `plaintextForSending` se usa nuu canales externos (SMS, WhatsApp, Signal). Servidor envía mensaje vía adaptador canal ni luego descarta texto plano.
 
 ```
-PATCH /api/conversations/:id
+PATCH /api/hubs/:hubId/conversations/:id
 ```
 
 **Permiso:** `conversations:update` o voluntario asignado
@@ -685,12 +679,10 @@ PATCH /api/conversations/:id
 ```
 
 ```
-POST /api/conversations/:id/claim
+POST /api/hubs/:hubId/conversations/:id/claim
 ```
 
 **Permiso:** `conversations:claim` + específico canal (ej., `conversations:claim-sms`)
-
-Ámbito hub: `/api/hubs/:hubId/conversations/*`
 
 ---
 
@@ -699,13 +691,13 @@ POST /api/conversations/:id/claim
 Reportes son tipo especial conversación nuu `metadata.type = "report"`.
 
 ```
-GET /api/reports?status=&category=&page=1&limit=50
+GET /api/hubs/:hubId/reports?status=&category=&page=1&limit=50
 ```
 
 **Permiso:** `reports:read-all`, `reports:read-assigned`, o `reports:read-own`
 
 ```
-POST /api/reports
+POST /api/hubs/:hubId/reports
 ```
 
 **Permiso:** `reports:create`
@@ -722,19 +714,19 @@ POST /api/reports
 ```
 
 ```
-GET /api/reports/:id
+GET /api/hubs/:hubId/reports/:id
 ```
 
 **Permiso:** `reports:read-all`, `reports:read-assigned`, o reporte propio
 
 ```
-GET /api/reports/:id/messages?page=1&limit=100
+GET /api/hubs/:hubId/reports/:id/messages?page=1&limit=100
 ```
 
 **Auth:** Requerido (acceso verificado)
 
 ```
-POST /api/reports/:id/messages
+POST /api/hubs/:hubId/reports/:id/messages
 ```
 
 **Permiso:** `reports:send-message`, `reports:send-message-own`, o asignado
@@ -750,7 +742,7 @@ POST /api/reports/:id/messages
 ```
 
 ```
-POST /api/reports/:id/assign
+POST /api/hubs/:hubId/reports/:id/assign
 ```
 
 **Permiso:** `reports:assign`
@@ -762,31 +754,29 @@ POST /api/reports/:id/assign
 ```
 
 ```
-PATCH /api/reports/:id
+PATCH /api/hubs/:hubId/reports/:id
 ```
 
 **Permiso:** `reports:update`
 
 ```
-GET /api/reports/categories
+GET /api/hubs/:hubId/reports/categories
 ```
 
 **Auth:** Requerido
 
 ```
-GET /api/reports/:id/files
+GET /api/hubs/:hubId/reports/:id/files
 ```
 
 **Auth:** Requerido (acceso verificado)
-
-Ámbito hub: `/api/hubs/:hubId/reports/*`
 
 ---
 
 ## Bloqueos
 
 ```
-POST /api/bans
+POST /api/hubs/:hubId/bans
 ```
 
 **Permiso:** `bans:report`
@@ -798,13 +788,13 @@ POST /api/bans
 ```
 
 ```
-GET /api/bans
+GET /api/hubs/:hubId/bans
 ```
 
 **Permiso:** `bans:read`
 
 ```
-POST /api/bans/bulk
+POST /api/hubs/:hubId/bans/bulk
 ```
 
 **Permiso:** `bans:bulk-create`
@@ -816,14 +806,12 @@ POST /api/bans/bulk
 ```
 
 ```
-DELETE /api/bans/:phone
+DELETE /api/hubs/:hubId/bans/:phoneHash
 ```
 
 **Permiso:** `bans:delete`
 
-Parámetro `:phone` es E.164 codificado URL (ej., `%2B12125551234`).
-
-Ámbito hub: `/api/hubs/:hubId/bans/*`
+The `:phoneHash` parameter is the opaque ban handle (the `phoneHash` value the ban list returns), never a raw phone number.
 
 ---
 
@@ -1066,7 +1054,7 @@ PATCH /api/settings/setup
 Subida por chunks nuu archivos adjuntos cifrados.
 
 ```
-POST /api/uploads/init
+POST /api/hubs/:hubId/uploads/init
 ```
 
 **Permiso:** `files:upload`
@@ -1090,7 +1078,7 @@ POST /api/uploads/init
 ```
 
 ```
-PUT /api/uploads/:id/chunks/:chunkIndex
+PUT /api/hubs/:hubId/uploads/:id/chunks/:chunkIndex
 ```
 
 **Permiso:** `files:upload`
@@ -1103,7 +1091,7 @@ PUT /api/uploads/:id/chunks/:chunkIndex
 ```
 
 ```
-POST /api/uploads/:id/complete
+POST /api/hubs/:hubId/uploads/:id/complete
 ```
 
 **Permiso:** `files:upload`
@@ -1117,7 +1105,7 @@ POST /api/uploads/:id/complete
 Devuelve `400` si no todos chunks han sido subidos.
 
 ```
-GET /api/uploads/:id/status
+GET /api/hubs/:hubId/uploads/:id/status
 ```
 
 **Permiso:** `files:upload`
@@ -1125,7 +1113,7 @@ GET /api/uploads/:id/status
 ### Descarga
 
 ```
-GET /api/files/:id/content
+GET /api/hubs/:hubId/files/:id/content
 ```
 
 **Permiso:** `files:download-own` (si destinatario) o `files:download-all`
@@ -1133,7 +1121,7 @@ GET /api/files/:id/content
 **Respuesta:** `application/octet-stream` (bytes archivo cifrado)
 
 ```
-GET /api/files/:id/envelopes
+GET /api/hubs/:hubId/files/:id/envelopes
 ```
 
 **Permiso:** `files:download-own` o `files:download-all`
@@ -1141,13 +1129,13 @@ GET /api/files/:id/envelopes
 Usuarios no-ña'a reciben solo su propio sobre.
 
 ```
-GET /api/files/:id/metadata
+GET /api/hubs/:hubId/files/:id/metadata
 ```
 
 **Permiso:** `files:download-own` o `files:download-all`
 
 ```
-POST /api/files/:id/share
+POST /api/hubs/:hubId/files/:id/share
 ```
 
 **Permiso:** `files:share`
@@ -1429,7 +1417,7 @@ POST /api/setup/test/whatsapp
 ## Log auditoría
 
 ```
-GET /api/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
+GET /api/hubs/:hubId/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
 ```
 
 **Permiso:** `audit:read`
@@ -1452,8 +1440,6 @@ GET /api/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
 ```
 
 Log auditoría usa cadena hash SHA-256 (`previousEntryHash` + `entryHash`) nuu detección manipulación.
-
-Ámbito hub: `/api/hubs/:hubId/audit/*`
 
 ---
 
@@ -1614,7 +1600,7 @@ Canales soportados: `sms`, `whatsapp`, `signal`, `rcs`.
 
 ## Rutas ámbito hub
 
-Todas rutas siguientes también disponibles nuu prefijo `/api/hubs/:hubId/`, ke las ámbita a hub específico:
+All of the following routes are served under a `/api/hubs/:hubId/` prefix, which scopes them to a specific hub (blasts are also served unscoped at `/api/blasts/*`):
 
 - `/api/hubs/:hubId/shifts/*`
 - `/api/hubs/:hubId/bans/*`

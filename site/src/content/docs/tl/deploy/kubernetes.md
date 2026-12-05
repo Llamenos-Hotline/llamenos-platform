@@ -117,7 +117,7 @@ kubectl get pods -l app.kubernetes.io/instance=llamenos
 
 # Suriin ang app health
 kubectl port-forward svc/llamenos 3000:3000
-curl http://localhost:3000/health/ready
+curl http://localhost:3000/api/health/ready
 # → {"status":"ok"}
 ```
 
@@ -289,19 +289,19 @@ Nag-co-configure ang chart ng liveness, readiness, at startup probes laban sa `/
 # Built into the deployment template
 livenessProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   initialDelaySeconds: 15
   periodSeconds: 15
 readinessProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   initialDelaySeconds: 10
   periodSeconds: 10
 startupProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   failureThreshold: 30
   periodSeconds: 5

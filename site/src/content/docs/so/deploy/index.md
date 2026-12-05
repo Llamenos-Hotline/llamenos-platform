@@ -65,8 +65,8 @@ Optional profiles waxay ku daraan: signal-notifier sidecar, sip-bridge (Asterisk
 
 App-ka waxa uu soo bandhigayaa laba health endpoints oo loo isticmaalo by Docker health checks iyo Kubernetes probes:
 
-- `GET /health/ready` — returns 200 marka app-ku diyaar u yahay inuu soo saaro traffic (DB connected, migrations applied)
-- `GET /health/live` — returns 200 marka app process-ku nool yahay
+- `GET /api/health/ready` — returns 200 marka app-ku diyaar u yahay inuu soo saaro traffic (DB connected, migrations applied)
+- `GET /api/health/live` — returns 200 marka app process-ku nool yahay
 
 ## Configure webhooks
 

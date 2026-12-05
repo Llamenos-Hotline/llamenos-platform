@@ -65,8 +65,8 @@ Profîlên bijarte zêde dikin: signal-notifier sidecar, sip-bridge (Asterisk/Fr
 
 Sepan du endpointên tenduristiyê ji bo kontrolên tenduristiyê yên Docker û probesên Kubernetesê eşkere dike:
 
-- `GET /health/ready` — dema ku sepana amade ye ji bo ku xizmetê bide (DB girêdayî ye, migrations hatine sepandin) 200 vedigere
-- `GET /health/live` — dema ku pêvajoya sepana zindî ye 200 vedigere
+- `GET /api/health/ready` — dema ku sepana amade ye ji bo ku xizmetê bide (DB girêdayî ye, migrations hatine sepandin) 200 vedigere
+- `GET /api/health/live` — dema ku pêvajoya sepana zindî ye 200 vedigere
 
 ## Webhookan mîheng bike
 

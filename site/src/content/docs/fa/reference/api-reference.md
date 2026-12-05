@@ -432,19 +432,19 @@ DELETE /api/volunteers/:targetPubkey
 ## شیفت‌ها
 
 ```
-GET /api/shifts/my-status
+GET /api/hubs/:hubId/shifts/my-status
 ```
 
 **احراز هویت:** الزامی (هر نقشی). وضعیت شیفت فعلی کاربر را برمی‌گرداند.
 
 ```
-GET /api/shifts
+GET /api/hubs/:hubId/shifts
 ```
 
 **مجوز:** `shifts:read`
 
 ```
-POST /api/shifts
+POST /api/hubs/:hubId/shifts
 ```
 
 **مجوز:** `shifts:create`
@@ -462,13 +462,13 @@ POST /api/shifts
 ```
 
 ```
-PATCH /api/shifts/:id
+PATCH /api/hubs/:hubId/shifts/:id
 ```
 
 **مجوز:** `shifts:update`
 
 ```
-DELETE /api/shifts/:id
+DELETE /api/hubs/:hubId/shifts/:id
 ```
 
 **مجوز:** `shifts:delete`
@@ -476,13 +476,13 @@ DELETE /api/shifts/:id
 ### گروه زنگ بازگشتی
 
 ```
-GET /api/shifts/fallback
+GET /api/hubs/:hubId/shifts/fallback
 ```
 
 **مجوز:** `shifts:manage-fallback`
 
 ```
-PUT /api/shifts/fallback
+PUT /api/hubs/:hubId/shifts/fallback
 ```
 
 **مجوز:** `shifts:manage-fallback`
@@ -493,8 +493,6 @@ PUT /api/shifts/fallback
 { "fallbackPubkeys": ["hex64", "hex64"] }
 ```
 
-محدود به hub: همه endpointهای شیفت همچنین در `/api/hubs/:hubId/shifts/*` در دسترس هستند.
-
 ---
 
 ## یادداشت‌ها
@@ -502,7 +500,7 @@ PUT /api/shifts/fallback
 همه endpointهای یادداشت به `notes:read-own` به عنوان پایه نیاز دارند. کلاینت‌ها باید یادداشت‌ها را قبل از ارسال رمزنگاری کنند (برای قالب envelope ECIES به [مشخصات پروتکل](https://github.com/rhonda-rodododo/llamenos-platform/blob/main/docs/protocol/PROTOCOL.md) مراجعه کنید).
 
 ```
-GET /api/notes?callId=...&page=1&limit=50
+GET /api/hubs/:hubId/notes?callId=...&page=1&limit=50
 ```
 
 **مجوز:** `notes:read-own` (فقط خود) یا `notes:read-all` (همه یادداشت‌ها)
@@ -514,7 +512,7 @@ GET /api/notes?callId=...&page=1&limit=50
 ```
 
 ```
-POST /api/notes
+POST /api/hubs/:hubId/notes
 ```
 
 **مجوز:** `notes:create`
@@ -531,63 +529,61 @@ POST /api/notes
 ```
 
 ```
-PATCH /api/notes/:id
+PATCH /api/hubs/:hubId/notes/:id
 ```
 
 **مجوز:** `notes:update-own`
 
 **بدنه:** همان شکل POST (با محتوای رمزنگاری شده و envelopeهای به‌روزرسانی‌شده).
 
-محدود به hub: `/api/hubs/:hubId/notes/*`
-
 ---
 
 ## تماس‌ها
 
 ```
-GET /api/calls/active
+GET /api/hubs/:hubId/calls/active
 ```
 
 **مجوز:** `calls:read-active` (اطلاعات تماس‌گیرنده حذف شده) یا `calls:read-active-full`
 
 ```
-GET /api/calls/today-count
+GET /api/hubs/:hubId/calls/today-count
 ```
 
 **مجوز:** `calls:read-active`
 
 ```
-GET /api/calls/presence
+GET /api/hubs/:hubId/calls/presence
 ```
 
 **مجوز:** `calls:read-presence`. وضعیت آنلاین/مشغول داوطلب را برمی‌گرداند.
 
 ```
-GET /api/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
+GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
 **مجوز:** `calls:read-history`
 
 ```
-POST /api/calls/:callId/answer
+POST /api/hubs/:hubId/calls/:callId/answer
 ```
 
 **مجوز:** `calls:answer`. `409` را برمی‌گرداند اگر تماس قبلاً پاسخ داده شده باشد.
 
 ```
-POST /api/calls/:callId/hangup
+POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
 **مجوز:** `calls:answer`. `403` را برمی‌گرداند اگر تماس شما نباشد.
 
 ```
-POST /api/calls/:callId/spam
+POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
 **مجوز:** `calls:answer`. تماس را به عنوان هرزنامه علامت‌گذاری می‌کند.
 
 ```
-GET /api/calls/:callId/recording
+GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
 **مجوز:** `calls:read-recording` یا داوطلب پاسخ‌دهنده.
@@ -595,19 +591,17 @@ GET /api/calls/:callId/recording
 **پاسخ:** باینری `audio/wav` با `Cache-Control: private, no-store`.
 
 ```
-GET /api/calls/debug
+GET /api/hubs/:hubId/calls/debug
 ```
 
 **مجوز:** `calls:debug`. وضعیت داخلی تماس را برای عیب‌یابی برمی‌گرداند.
-
-محدود به hub: `/api/hubs/:hubId/calls/*`
 
 ---
 
 ## مکالمات
 
 ```
-GET /api/conversations?status=&channel=&page=1&limit=50
+GET /api/hubs/:hubId/conversations?status=&channel=&page=1&limit=50
 ```
 
 **مجوز:** `conversations:read-all` یا `conversations:read-assigned` (خود + در انتظار)
@@ -625,7 +619,7 @@ GET /api/conversations?status=&channel=&page=1&limit=50
 ```
 
 ```
-GET /api/conversations/stats
+GET /api/hubs/:hubId/conversations/stats
 ```
 
 **احراز هویت:** الزامی
@@ -637,25 +631,25 @@ GET /api/conversations/stats
 ```
 
 ```
-GET /api/conversations/load
+GET /api/hubs/:hubId/conversations/load
 ```
 
 **مجوز:** `conversations:read-all`. تعداد مکالمات برای هر داوطلب را برمی‌گرداند.
 
 ```
-GET /api/conversations/:id
+GET /api/hubs/:hubId/conversations/:id
 ```
 
 **احراز هویت:** الزامی (دسترسی برای هر مکالمه بررسی می‌شود).
 
 ```
-GET /api/conversations/:id/messages?page=1&limit=50
+GET /api/hubs/:hubId/conversations/:id/messages?page=1&limit=50
 ```
 
 **احراز هویت:** الزامی (دسترسی بررسی می‌شود). پیام‌های رمزنگاری شده را برمی‌گرداند.
 
 ```
-POST /api/conversations/:id/messages
+POST /api/hubs/:hubId/conversations/:id/messages
 ```
 
 **مجوز:** `conversations:send` یا `conversations:send-any`
@@ -673,7 +667,7 @@ POST /api/conversations/:id/messages
 فیلد `plaintextForSending` برای کانال‌های خارجی (SMS، WhatsApp، Signal) استفاده می‌شود. سرور پیام را از طریق آداپتور کانال ارسال می‌کند و سپس متن ساده را دور می‌ریزد.
 
 ```
-PATCH /api/conversations/:id
+PATCH /api/hubs/:hubId/conversations/:id
 ```
 
 **مجوز:** `conversations:update` یا داوطلب تعیین‌شده
@@ -685,12 +679,10 @@ PATCH /api/conversations/:id
 ```
 
 ```
-POST /api/conversations/:id/claim
+POST /api/hubs/:hubId/conversations/:id/claim
 ```
 
 **مجوز:** `conversations:claim` + مخصوص کانال (مثلاً `conversations:claim-sms`)
-
-محدود به hub: `/api/hubs/:hubId/conversations/*`
 
 ---
 
@@ -699,13 +691,13 @@ POST /api/conversations/:id/claim
 گزارش‌ها یک نوع تخصصی مکالمه با `metadata.type = "report"` هستند.
 
 ```
-GET /api/reports?status=&category=&page=1&limit=50
+GET /api/hubs/:hubId/reports?status=&category=&page=1&limit=50
 ```
 
 **مجوز:** `reports:read-all`، `reports:read-assigned` یا `reports:read-own`
 
 ```
-POST /api/reports
+POST /api/hubs/:hubId/reports
 ```
 
 **مجوز:** `reports:create`
@@ -722,19 +714,19 @@ POST /api/reports
 ```
 
 ```
-GET /api/reports/:id
+GET /api/hubs/:hubId/reports/:id
 ```
 
 **مجوز:** `reports:read-all`، `reports:read-assigned` یا گزارش خود
 
 ```
-GET /api/reports/:id/messages?page=1&limit=100
+GET /api/hubs/:hubId/reports/:id/messages?page=1&limit=100
 ```
 
 **احراز هویت:** الزامی (دسترسی بررسی می‌شود)
 
 ```
-POST /api/reports/:id/messages
+POST /api/hubs/:hubId/reports/:id/messages
 ```
 
 **مجوز:** `reports:send-message`، `reports:send-message-own` یا تعیین‌شده
@@ -750,7 +742,7 @@ POST /api/reports/:id/messages
 ```
 
 ```
-POST /api/reports/:id/assign
+POST /api/hubs/:hubId/reports/:id/assign
 ```
 
 **مجوز:** `reports:assign`
@@ -762,31 +754,29 @@ POST /api/reports/:id/assign
 ```
 
 ```
-PATCH /api/reports/:id
+PATCH /api/hubs/:hubId/reports/:id
 ```
 
 **مجوز:** `reports:update`
 
 ```
-GET /api/reports/categories
+GET /api/hubs/:hubId/reports/categories
 ```
 
 **احراز هویت:** الزامی
 
 ```
-GET /api/reports/:id/files
+GET /api/hubs/:hubId/reports/:id/files
 ```
 
 **احراز هویت:** الزامی (دسترسی بررسی می‌شود)
-
-محدود به hub: `/api/hubs/:hubId/reports/*`
 
 ---
 
 ## مسدودها
 
 ```
-POST /api/bans
+POST /api/hubs/:hubId/bans
 ```
 
 **مجوز:** `bans:report`
@@ -798,13 +788,13 @@ POST /api/bans
 ```
 
 ```
-GET /api/bans
+GET /api/hubs/:hubId/bans
 ```
 
 **مجوز:** `bans:read`
 
 ```
-POST /api/bans/bulk
+POST /api/hubs/:hubId/bans/bulk
 ```
 
 **مجوز:** `bans:bulk-create`
@@ -816,14 +806,12 @@ POST /api/bans/bulk
 ```
 
 ```
-DELETE /api/bans/:phone
+DELETE /api/hubs/:hubId/bans/:phoneHash
 ```
 
 **مجوز:** `bans:delete`
 
-پارامتر `:phone` به صورت URL-encoded E.164 است (مثلاً `%2B12125551234`).
-
-محدود به hub: `/api/hubs/:hubId/bans/*`
+The `:phoneHash` parameter is the opaque ban handle (the `phoneHash` value the ban list returns), never a raw phone number.
 
 ---
 
@@ -1066,7 +1054,7 @@ PATCH /api/settings/setup
 آپلود تکه‌تکه برای پیوست‌های فایل رمزنگاری شده.
 
 ```
-POST /api/uploads/init
+POST /api/hubs/:hubId/uploads/init
 ```
 
 **مجوز:** `files:upload`
@@ -1090,7 +1078,7 @@ POST /api/uploads/init
 ```
 
 ```
-PUT /api/uploads/:id/chunks/:chunkIndex
+PUT /api/hubs/:hubId/uploads/:id/chunks/:chunkIndex
 ```
 
 **مجوز:** `files:upload`
@@ -1103,7 +1091,7 @@ PUT /api/uploads/:id/chunks/:chunkIndex
 ```
 
 ```
-POST /api/uploads/:id/complete
+POST /api/hubs/:hubId/uploads/:id/complete
 ```
 
 **مجوز:** `files:upload`
@@ -1117,7 +1105,7 @@ POST /api/uploads/:id/complete
 `400` را برمی‌گرداند اگر همه تکه‌ها آپلود نشده باشند.
 
 ```
-GET /api/uploads/:id/status
+GET /api/hubs/:hubId/uploads/:id/status
 ```
 
 **مجوز:** `files:upload`
@@ -1125,7 +1113,7 @@ GET /api/uploads/:id/status
 ### دانلود
 
 ```
-GET /api/files/:id/content
+GET /api/hubs/:hubId/files/:id/content
 ```
 
 **مجوز:** `files:download-own` (اگر گیرنده) یا `files:download-all`
@@ -1133,7 +1121,7 @@ GET /api/files/:id/content
 **پاسخ:** `application/octet-stream` (بایت‌های فایل رمزنگاری شده)
 
 ```
-GET /api/files/:id/envelopes
+GET /api/hubs/:hubId/files/:id/envelopes
 ```
 
 **مجوز:** `files:download-own` یا `files:download-all`
@@ -1141,13 +1129,13 @@ GET /api/files/:id/envelopes
 کاربران غیرمدیر فقط envelope خود را دریافت می‌کنند.
 
 ```
-GET /api/files/:id/metadata
+GET /api/hubs/:hubId/files/:id/metadata
 ```
 
 **مجوز:** `files:download-own` یا `files:download-all`
 
 ```
-POST /api/files/:id/share
+POST /api/hubs/:hubId/files/:id/share
 ```
 
 **مجوز:** `files:share`
@@ -1429,7 +1417,7 @@ POST /api/setup/test/whatsapp
 ## گزارش حسابرسی
 
 ```
-GET /api/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
+GET /api/hubs/:hubId/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
 ```
 
 **مجوز:** `audit:read`
@@ -1452,8 +1440,6 @@ GET /api/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
 ```
 
 گزارش حسابرسی از یک زنجیره هش SHA-256 (`previousEntryHash` + `entryHash`) برای تشخیص دستکاری استفاده می‌کند.
-
-محدود به hub: `/api/hubs/:hubId/audit/*`
 
 ---
 
@@ -1614,7 +1600,7 @@ POST /api/messaging/:channel/webhook?hub=<hubId>
 
 ## مسیرهای محدود به hub
 
-همه مسیرهای زیر همچنین با پیشوند `/api/hubs/:hubId/` در دسترس هستند که آنها را به یک hub خاص محدود می‌کند:
+All of the following routes are served under a `/api/hubs/:hubId/` prefix, which scopes them to a specific hub (blasts are also served unscoped at `/api/blasts/*`):
 
 - `/api/hubs/:hubId/shifts/*`
 - `/api/hubs/:hubId/bans/*`
