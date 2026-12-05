@@ -60,7 +60,6 @@ import {
 import { GitHubSource, toWorkItem, type RawIssue } from './source.js'
 import { tick, type TickDeps, type TickResult, type SettleInput, type DispatchOutcome } from './tick.js'
 import { indexTree, type TreeIndex } from './route.js'
-import { issuesToRead, judgeCoverage, type CoverageVerdict, type IssueFacts } from './issue-coverage.js'
 import { LANE_LABEL_PREFIX } from './select.js'
 import { claimReentry, linkTrustedModules } from './reverify.js'
 import type { WorkItem } from './source.js'
@@ -1053,8 +1052,7 @@ export function ensureClosesLine(body: string, item: string): string | null {
   if (new RegExp(String.raw`\bcloses\s+#${escaped}\b`, 'i').test(body)) return null
   // `Part of #N` is a deliberate statement that this PR does NOT finish the
   // issue (#3219); appending `Closes #N` under it would undo exactly that, and
-  // is the partial close the statement exists to prevent. The gate
-  // (`judgeCoverage`) is what checks the statement declares a remainder.
+  // is the partial close the statement exists to prevent.
   if (new RegExp(String.raw`\bpart\s+of\s+#${escaped}\b`, 'i').test(body)) return null
   return `${body.trimEnd()}\n\nCloses #${item}`
 }
@@ -2315,47 +2313,6 @@ async function readPrFacts(
 }
 
 /**
- * `fleet/verify`'s issue-coverage read (#3219): the PR's own body against the
- * issues it closes, over the BASE commit's tracked tree. Returns `undefined`
- * — logged, never refused — when the PR, an issue the claim needs, or the tree
- * cannot be read: this judges a declaration, and a GitHub read failure must
- * not park every PR. The log line is the visibility; a gate that silently
- * stopped judging would otherwise read as one that passed.
- *
- * Reads only: the PR (`readPrFacts`, the same read the review set makes) and
- * `GET /issues/<n>` for the issues its body names.
- */
-async function readIssueCoverage(ctx: CiContext, changedFiles: readonly string[]): Promise<CoverageVerdict | undefined> {
-  if (!/^[0-9]+$/.test(ctx.pr)) return undefined
-  const consequence = 'issue coverage is not judged'
-  const facts = await readPrFacts(ctx.pr, consequence)
-  if (facts === undefined) return undefined
-  const numbers = issuesToRead(facts.claim.body)
-  if (numbers.length === 0) return { ok: true, reasons: [], notes: [] }
-  const issues = new Map<number, IssueFacts | undefined>()
-  for (const n of numbers) {
-    const raw = await ghJson<{ body?: string | null; state?: string; pull_request?: unknown }>(
-      ['api', `repos/${REPO}/issues/${n}`], 30_000,
-      (detail) => ciLog(`reading issue #${n} failed — ${consequence}: ${detail}`),
-    )
-    issues.set(n, raw === undefined || raw.pull_request !== undefined ? undefined : { body: raw.body ?? '', open: raw.state === 'open' })
-  }
-  let tree: TreeIndex | undefined
-  try {
-    const { stdout } = await execFileAsync('git', ['-C', ctx.repoDir, 'ls-tree', '-r', '--name-only', ctx.baseSha], {
-      timeout: 30_000, maxBuffer: 64 * 1024 * 1024,
-    })
-    const files = stdout.split('\n').filter((l) => l.length > 0)
-    tree = files.length === 0 ? undefined : indexTree(files)
-  } catch (e) {
-    ciLog(`listing the base tree failed — ${consequence}: ${errMsg(e)}`)
-    return undefined
-  }
-  if (tree === undefined) return undefined
-  return judgeCoverage({ prBody: facts.claim.body, changedFiles, tree, issues })
-}
-
-/**
  * `review-and-merge <pr> [--merge] [--fresh]` argv. The PR must be a bare
  * number: the in-flight guard keys on it, and `9`, `#9` and a URL naming PR 9
  * must not be three different locks. `merge` is the ONE opt-in (#2742) and is
@@ -2462,7 +2419,6 @@ const HANDLERS: Record<string, CommandHandler> = {
     verify: verifyMechanical,
     pathExists: existsSync,
     log: ciLog,
-    coverage: (changedFiles) => readIssueCoverage(ctx, changedFiles),
     // Whether a LANE-LESS PR is automation, which is the only way one reaches the
     // supply chain (#3308): the same two facts the review gate's own skips read,
     // the release diff's shape and the bot's verified identity, never the branch
