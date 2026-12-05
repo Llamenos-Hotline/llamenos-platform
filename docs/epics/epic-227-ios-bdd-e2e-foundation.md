@@ -305,13 +305,13 @@ cp ../../packages/crypto/tests/fixtures/test-vectors.json Tests/Resources/
 ## Dependencies
 
 - Epic 223 (platform tags must be applied)
-- Mac Mini availability for building and running tests
+- Mac availability for building and running tests
 - iOS app must have accessibility identifiers matching `data-testid` values
 
 ## Verification
 
 ```bash
-# On macOS (Mac Mini):
+# On macOS (Mac):
 cd apps/ios && swift build          # Compile
 cd apps/ios && swift test           # Run all tests
 xcodebuild test -scheme Llamenos -destination 'platform=iOS Simulator,name=iPhone 16'
@@ -322,6 +322,6 @@ bun run test-specs:validate --platform ios  # 102/102 scenarios
 
 ## Notes
 
-- **Blocked on Mac Mini**: This epic can be fully authored (test files written) but cannot be verified until the Mac Mini is connected. The structure and naming conventions are defined here so that when the Mac Mini arrives, it's plug-and-play.
+- **Blocked on Mac**: This epic can be fully authored (test files written) but cannot be verified until the Mac is connected. The structure and naming conventions are defined here so that when the Mac arrives, it's plug-and-play.
 - **Accessibility identifiers**: iOS uses `accessibilityIdentifier` which maps to Android's `testTag`. The shared test-id values must be consistent across platforms. This is already the convention.
 - **No third-party BDD dependency**: Using native XCTest + `XCTContext.runActivity` avoids all maintenance burden from dead BDD frameworks.

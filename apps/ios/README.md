@@ -4,7 +4,7 @@ Native SwiftUI iOS client for Llamenos (iOS 17+). Uses `@Observable`, modern Swi
 
 ## Prerequisites
 
-- **macOS** with Xcode 26+ (builds run on the Mac M4 — `ssh mac`)
+- **macOS** with Xcode 26+ (builds run on a Mac — `ssh mac`)
 - Rust + `cargo` (for building the XCFramework)
 - `xcodegen` (`brew install xcodegen`)
 

@@ -460,7 +460,7 @@ Scenario: Valid WebSocket event is accepted by client
 # Desktop
 bun run test:desktop
 
-# iOS (on Mac M4)
+# iOS (on Mac)
 bun run ios:test
 
 # Android

@@ -235,7 +235,7 @@ Suggested screenshot set:
 
 **Chosen**: Build with iOS 26 SDK (Xcode 26.4.1) targeting iOS 17.0 deployment
 **Alternatives**: Build with iOS 18 SDK (would be rejected after April 28, 2026)
-**Rationale**: Apple requires iOS 26 SDK as of April 28, 2026. The Mac M4 already has Xcode 26.4.1 installed. Deployment target remains iOS 17.0 for broad compatibility.
+**Rationale**: Apple requires iOS 26 SDK as of April 28, 2026. The Mac already has Xcode 26.4.1 installed. Deployment target remains iOS 17.0 for broad compatibility.
 **Risk**: NONE. Xcode 26 is already installed on the build machine.
 
 ## Gap Analysis Summary
@@ -296,7 +296,7 @@ Suggested screenshot set:
    - Create App ID: `org.llamenos.hotline`
    - Enable capabilities: Push Notifications, Background Modes (VoIP, remote-notification, audio)
    - Create App Store provisioning profile for `org.llamenos.hotline`
-   - Download and install on the Mac M4
+   - Download and install on the Mac
 
 3. **Create App Store Connect record**
    - Log into App Store Connect
@@ -456,7 +456,7 @@ All changes in `apps/ios/`:
 
 ### Phase 6: Build and Archive (Days 12-14)
 
-1. **Build XCFramework** (on Mac M4)
+1. **Build XCFramework** (on Mac)
    ```
    cd packages/crypto && ./scripts/build-mobile.sh ios
    ```

@@ -502,7 +502,7 @@ The `DeepLinkActivity` for OAuth callbacks (`llamenos://oauth/callback`) properl
 **File(s)**: `apps/android/app/src/debug/res/xml/network_security_config.xml:21`
 **Description**: The debug network security config allows cleartext traffic to a specific IP:
 ```xml
-<domain includeSubdomains="true">192.168.50.95</domain>
+<domain includeSubdomains="true"><dev-host-lan-ip></domain>
 ```
 This is a developer's local IP address. While only present in debug builds, it reveals internal network topology and creates a fixed cleartext exception.
 

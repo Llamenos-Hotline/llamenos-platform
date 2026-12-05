@@ -47,7 +47,7 @@ object SimulationClient {
     /** Hub base URL — mirrors [BaseSteps.TEST_HUB_URL]. */
     val hubUrl: String by lazy {
         val args = InstrumentationRegistry.getArguments()
-        args.getString("testHubUrl", "http://192.168.50.95:3000")
+        args.getString("testHubUrl", "http://10.0.2.2:3000")
     }
 
     /**

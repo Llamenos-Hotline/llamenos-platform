@@ -34,10 +34,9 @@
 #   Also required by policy: provider jurisdiction must pass the strict test in
 #   docs/deployment/iso-install.md ("Choosing a provider"; zero US operations).
 #
-#   OPEN QUESTION (unverified): FlokiNET is on the jurisdiction "clean list" but
-#   nobody has confirmed that it offers custom-ISO boot AND a remote console.
-#   If it does not, FDE with remote unlock is not achievable there. Verify
-#   before ordering; do not assume.
+#   Before ordering from any provider, confirm that it offers custom-ISO boot
+#   AND a remote console. Without both, FDE with remote unlock is not
+#   achievable there. Verify; do not assume.
 #
 # ── Steps ──
 #
@@ -64,8 +63,8 @@
 #
 # ── DNS records ──
 #
-# 1984 provides authoritative DNS (control panel → Domains → DNS), which is why
-# it can host the zone itself. Records must be DNS-only (no proxying) and must
+# Use any authoritative DNS you can edit (many VPS providers include it in
+# their control panel). Records must be DNS-only (no proxying) and must
 # exist BEFORE the deploy: Caddy obtains certificates by ACME on first start and
 # preflight's DNS validation fails the run if a name does not resolve here.
 #

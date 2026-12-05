@@ -345,7 +345,7 @@ cd apps/android && ./gradlew clean assembleDebugAndroidTest
 # Lint
 cd apps/android && ./gradlew lintDebug
 
-# Run on device (Pixel 6a)
+# Run on a physical device
 cd apps/android && ./gradlew connectedDebugAndroidTest
 
 # Validate coverage

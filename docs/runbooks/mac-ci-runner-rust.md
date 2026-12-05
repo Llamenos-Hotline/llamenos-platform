@@ -53,4 +53,4 @@ bootstrap pass: a digest that no longer matches is the check working.
 
 Pinned at 1.29.3, compared on 2026-12-03: the archive `.sha256` for both triples,
 `static.rust-lang.org/rustup/dist` (the same release then), and a download made on
-`rhondas-Mac-mini.local` all gave the committed digests.
+the CI Mac all gave the committed digests.

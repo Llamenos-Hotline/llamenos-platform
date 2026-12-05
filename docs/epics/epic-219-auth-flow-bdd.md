@@ -7,7 +7,7 @@
 
 ## Summary
 
-Write comprehensive Gherkin feature files for all authentication flows and implement the corresponding Android Compose UI E2E tests. This covers: login screen, identity creation, onboarding (nsec backup), key import, PIN setup, PIN unlock, and identity reset. Tests run on the Pixel 6a via `connectedDebugAndroidTest`.
+Write comprehensive Gherkin feature files for all authentication flows and implement the corresponding Android Compose UI E2E tests. This covers: login screen, identity creation, onboarding (nsec backup), key import, PIN setup, PIN unlock, and identity reset. Tests run on a physical device via `connectedDebugAndroidTest`.
 
 ## Feature Files
 
@@ -348,7 +348,7 @@ The old files are deleted after migration — no parallel test hierarchies.
 ## Verification
 
 ```bash
-# Run auth E2E tests on Pixel 6a
+# Run auth E2E tests on a physical device
 cd apps/android && ./gradlew connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=org.llamenos.hotline.e2e.auth
 

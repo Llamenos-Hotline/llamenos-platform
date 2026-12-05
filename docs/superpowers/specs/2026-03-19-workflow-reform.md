@@ -83,7 +83,7 @@ The result: Claude gets conflicting instructions, self-corrects in loops, and ad
 
 5. **Durable Objects section in architecture table** — 7 DO singletons table needs to be replaced with the actual current backend architecture.
 
-6. **Multi-machine workflow** — the Mac M4 + Linux 192.168.50.95 section is operational state, not architecture guidance. Move to a separate `docs/DEVELOPMENT_SETUP.md`.
+6. **Multi-machine workflow** — the Mac + Linux host section is operational state, not architecture guidance. Move to a separate `docs/DEVELOPMENT_SETUP.md`.
 
 ### Sections to Rewrite
 

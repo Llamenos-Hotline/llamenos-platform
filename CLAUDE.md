@@ -237,7 +237,7 @@ scripts/test-integration-full.sh
 **NEVER use the production compose** (`deploy/docker/docker-compose.yml`) for local development or testing. It bundles the app into a Docker image that won't reflect code changes until rebuilt. The `docker-compose.ci.yml` overlay is for CI; `docker-compose.production.yml` overlay is for production.
 
 ```bash
-# iOS (runs locally on Mac M4)
+# iOS (runs on a Mac)
 bun run ios:status                       # Check Xcode, Rust, xcodegen status
 bun run ios:setup                        # First-time: install Rust targets, xcodegen, xcbeautify
 bun run ios:build                        # Build iOS app (auto-generates .xcodeproj)

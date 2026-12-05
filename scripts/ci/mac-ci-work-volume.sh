@@ -6,8 +6,7 @@
 #
 # WHY A DISK IMAGE, AND NOT THE SSD DIRECTLY (measured 2026-11-14)
 # ----------------------------------------------------------------
-# The Mac has one extra disk: a 2 TB SABRENT USB SSD, APFS volume `CIScratch`,
-# 1.8 TiB free. The runner service cannot use it. macOS TCC "Removable Volumes"
+# The Mac has one extra disk: an external USB SSD, APFS volume `CIScratch`. The runner service cannot use it. macOS TCC "Removable Volumes"
 # is DENIED for the runner's node binary, and a launchd-started process gets
 # `Operation not permitted` on `ls` and `touch` in /Volumes/CIScratch while an
 # ssh session is allowed, so every shell-side check looks healthy. A grant is

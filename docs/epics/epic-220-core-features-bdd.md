@@ -7,7 +7,7 @@
 
 ## Summary
 
-Write Gherkin feature files and Android Compose UI E2E tests for the four primary tabs: Dashboard, Notes, Conversations, and Shifts. These are the features volunteers interact with most. Tests exercise real navigation, UI rendering, and user interactions on the Pixel 6a.
+Write Gherkin feature files and Android Compose UI E2E tests for the four primary tabs: Dashboard, Notes, Conversations, and Shifts. These are the features volunteers interact with most. Tests exercise real navigation, UI rendering, and user interactions on a physical device.
 
 ## Feature Files
 
@@ -376,7 +376,7 @@ Feature: Bottom Navigation
 ## Verification
 
 ```bash
-# Run all core feature E2E tests on Pixel 6a
+# Run all core feature E2E tests on a physical device
 cd apps/android && ./gradlew connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=org.llamenos.hotline.e2e.dashboard,org.llamenos.hotline.e2e.notes,org.llamenos.hotline.e2e.conversations,org.llamenos.hotline.e2e.shifts
 

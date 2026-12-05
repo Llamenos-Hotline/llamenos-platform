@@ -98,7 +98,7 @@ jobs:
     # start until 20:14:07 — where android-e2e's shards were already working
     # at 20:13:46. Deleting it lets the build dispatch immediately, which is
     # what pulls the whole iOS gate forward.
-    # The Mac mini, not `macos-latest`. Runners `mac-mini-ios-1` and `-2`
+    # The Mac, not `macos-latest`. Runners `ios-runner-1` and `-2`
     # serve; 3 and 4 are registered but deliberately not running (four
     # shards on this host completed zero tests in 20 minutes).
     #
@@ -116,7 +116,7 @@ jobs:
     # Built ONCE, on the Mac, and never on a GitHub-hosted macOS runner.
     #
     # This used to build twice -- once per runner class, because an
-    # `.xctestrun` is bound to the SDK it was built against (the Mac mini is on
+    # `.xctestrun` is bound to the SDK it was built against (the Mac is on
     # Xcode 27.0, GitHub's macOS image on 26.6) and a bundle cannot cross
     # between them -- so that two `ui` shards could run on `macos-15`. That
     # whole arm is gone: see the `ui` matrix for why no job in this workflow
@@ -219,7 +219,7 @@ jobs:
       # the shortfall is a co-tenant that will be gone in minutes.
       #
       # Measured, 2026-10-18 15:44-15:47 UTC: with one `ui (3)` holding the
-      # disk on mac-mini-ios-1, mac-mini-ios-2 refused SIX jobs from three
+      # disk on ios-runner-1, ios-runner-2 refused SIX jobs from three
       # merge groups in under three minutes (10.8-10.9 GiB free, 12 needed),
       # ~15 s each. A runner that refuses in seconds immediately takes the next
       # queued job and refuses that too, so one co-tenant drained the queue
@@ -596,7 +596,7 @@ jobs:
 
       # The runners on this box share one /opt/homebrew prefix, and
       # concurrent `brew install` against a shared prefix is not safe. This
-      # is a no-op on the Mac mini (xcodegen 2.44.1 is installed) and still
+      # is a no-op on the Mac (xcodegen 2.44.1 is installed) and still
       # installs normally anywhere it is genuinely absent.
       - name: Install xcodegen
         run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
@@ -847,7 +847,7 @@ jobs:
       # Each concurrent job on this host needs its own HTTP and PostgreSQL
       # port. The number MUST come from the RUNNER, not from the shard index.
       #
-      # Both runners live on the same Mac mini, so shard-derived ports are
+      # Both runners live on the same Mac, so shard-derived ports are
       # only disjoint WITHIN one run. Two overlapping runs — a `pull_request`
       # run and a `merge_group` run, say — each have a shard 2; they land one
       # on each runner and both bind the same port on one machine. That is
@@ -876,7 +876,7 @@ jobs:
           # inside run blocks too, including in shell comments, so an empty
           # one written here as an example would break it the same way.)
           #
-          # Trailing digits of the runner name: mac-mini-ios-2 -> 2, which
+          # Trailing digits of the runner name: ios-runner-2 -> 2, which
           # keeps the ports readable against the runner in the log. The 10#0
           # prefix forces base 10 and makes an empty match 0 rather than a
           # syntax error. A name with no usable index hashes the whole name
@@ -1040,7 +1040,7 @@ jobs:
       # library and, on a 3-core hosted VM or a Mac running two shards, takes
       # most of the machine: measured on the self-hosted Mac, it accounted for
       # 230-430 of the first ~830 CPU-seconds of every shard's simulator
-      # (about half), peaking near 660% of one core's worth of the 10-core host
+      # (about half), peaking near 660% of one core's worth on the host
       # while shards were mid-run. Against the same boot WITHOUT it, the first
       # 5.5 minutes cost 151 CPU-seconds against 596 for a normal shard device.
       # Nothing in the XCUITest suite uses media analysis.
@@ -1230,7 +1230,7 @@ jobs:
       # persisted to the log store, so only a live stream sees them. It writes line
       # by line, so a shard that times out still has everything up to the stall.
       # `xcrun` execs `simctl` in place, so $! is the stream; SIGINT stops it and
-      # its in-simulator `log` child (checked on the Mac mini), and the simulator's
+      # its in-simulator `log` child (checked on the Mac), and the simulator's
       # deletion below would end it regardless.
       - name: Start the app log capture
         run: |
@@ -1271,11 +1271,11 @@ jobs:
           # Reads the port the allocation step chose. It must NOT recompute it
           # from the shard index: the backend's port is derived from the
           # RUNNER, and shard N does not run on runner N. When this line did
-          # its own `3100 + SHARD` arithmetic, shard 3 on mac-mini-ios-1
+          # its own `3100 + SHARD` arithmetic, shard 3 on ios-runner-1
           # started a backend on 3101 and then pointed the test runner at
           # 3103, and all 33 of that shard's tests failed with "No test hub
           # for <class>". Shard 2 passed only because it happened to land on
-          # mac-mini-ios-2, where the two numbers coincide — which is exactly
+          # ios-runner-2, where the two numbers coincide — which is exactly
           # how a mismatch like this hides.
           export TEST_RUNNER_TEST_HUB_URL="http://127.0.0.1:$NATIVE_BACKEND_PORT"
 
@@ -1552,7 +1552,7 @@ jobs:
 
       # How much headroom did four concurrent shards actually leave? A hosted
       # macOS runner gives a shard 3 cores and 7 GB to itself; four shards on
-      # this 10-core/16 GB host get ~2.5 cores and ~4 GB each, which is LESS
+      # this host get fewer cores and less memory each than that, which is LESS
       # memory per shard than hosted. Whether that matters is a measurement,
       # not an opinion — and the tests are known to be resource-sensitive
       # (see the "Boot simulator" comment: a starved backend took 30-49s to

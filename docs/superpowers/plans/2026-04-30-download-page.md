@@ -58,7 +58,7 @@ export const siteConfig = {
   license: 'AGPL-3.0',
 
   distribution: {
-    // Self-hosted update and download servers (Iceland VPS)
+    // Self-hosted update and download servers (platform VPS)
     updateServerUrl: 'https://updates.llamenos.org/desktop',
     downloadServerUrl: 'https://downloads.llamenos.org',
 

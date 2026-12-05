@@ -54,7 +54,7 @@ If codegen produces different output, the protocol schemas changed. Verify the c
 ### Phase 3: iOS Client Verification
 
 ```bash
-# On Mac M4:
+# On Mac:
 ssh mac 'cd ~/projects/llamenos && git pull && bun run codegen'
 
 # Rebuild iOS

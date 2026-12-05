@@ -24,7 +24,7 @@ command -v sha256sum || { echo "FATAL: sha256sum not installed."; exit 1; }
 
 Also verify:
 - `RUSTFS_ENDPOINT`, `RUSTFS_ACCESS_KEY`, `RUSTFS_SECRET_KEY`, `RUSTFS_BUCKET` are set (or in `~/.llamenos-release.env`)
-- The minisign private key is accessible (typically on a USB drive, e.g., `/media/operator/SIGNING_KEY/llamenos-release.key`)
+- The minisign private key is accessible (kept by the operator, offline; e.g., `/path/to/release.key`)
 - The `llamenos-releases` audit repo is cloned locally
 
 ## Arguments
@@ -97,7 +97,7 @@ Ask the operator to confirm they've reviewed the verification output before proc
 **Gate:** Every artifact must be signed. The operator must provide the key path.
 
 Ask the operator:
-> Where is your minisign private key? (e.g., /media/operator/SIGNING_KEY/llamenos-release.key)
+> Where is your minisign private key? (e.g., /path/to/release.key)
 
 Store as `MINISIGN_KEY`.
 
@@ -150,7 +150,7 @@ echo "All signatures verified."
 
 ### Windows Authenticode (Optional)
 
-If the operator has a Windows EV code signing certificate on a YubiKey:
+If the operator has a Windows EV code signing certificate (kept by the operator, offline):
 
 ```bash
 # Only if osslsigncode is available and the operator confirms they have an EV cert
@@ -258,7 +258,7 @@ echo "latest.json uploaded to both release-specific and canonical paths."
 **Gate:** Manifest uploaded.
 
 Ask the operator:
-> Where is your local clone of the `llamenos-releases` audit repo? (e.g., ~/projects/llamenos-releases)
+> Where is your local clone of the `llamenos-releases` audit repo? (e.g., /path/to/your-releases-audit-repo)
 
 Store as `AUDIT_REPO`.
 

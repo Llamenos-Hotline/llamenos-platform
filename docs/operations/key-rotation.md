@@ -21,7 +21,7 @@ is embedded in `apps/desktop/tauri.conf.json` at `plugins.updater.pubkey` (base6
 minisign -G -s ~/new-llamenos-release.key -p ~/new-llamenos-release.pub
 ```
 
-Store the new private key on the same offline media as the old key (USB/air-gapped).
+Keep the new private key with the old one: kept by the operator, offline.
 
 #### 2. Prepare transition release
 
@@ -59,7 +59,7 @@ After the transition release is published and clients have updated:
 #### 5. Document in audit repo
 
 ```bash
-cd ~/projects/llamenos-releases
+cd /path/to/your-releases-audit-repo
 cat > KEY_ROTATION.md << 'EOF'
 # Key Rotation Log
 

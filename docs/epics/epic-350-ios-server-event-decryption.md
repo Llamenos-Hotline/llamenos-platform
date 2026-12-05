@@ -31,7 +31,7 @@ private func ffiDecryptServerEventHex(encryptedHex: String, keyHex: String) thro
 
 ### Phase 1: Regenerate UniFFI Bindings
 
-1. Pull latest code on Mac M4:
+1. Pull latest code on Mac:
    ```bash
    ssh mac 'cd ~/projects/llamenos && git pull'
    ```
@@ -95,13 +95,13 @@ This mirrors the pattern used by every other `ffi*` method in the same file (e.g
 |------|--------|
 | `apps/ios/Sources/Services/CryptoService.swift` | Replace stub with real FFI call (1 line) |
 | `apps/ios/Sources/Generated/LlamenosCore.swift` | Regenerate from Rust (adds `decryptServerEventHex`) |
-| `apps/ios/LlamenosCoreFFI.xcframework/` | Rebuild from Rust on Mac M4 |
+| `apps/ios/LlamenosCoreFFI.xcframework/` | Rebuild from Rust on Mac |
 | `packages/crypto/src/ffi.rs` | Reference only — no changes needed |
 
 ## Risk
 
 - **Low**. The function is fully tested in Rust, Android uses it in production, and the wiring pattern is identical to every other FFI method in `CryptoService.swift`.
-- XCFramework rebuild takes ~5-10 minutes on Mac M4.
+- XCFramework rebuild takes ~5-10 minutes on Mac.
 - Bindings and XCFramework must match (same build) or UniFFI checksum mismatch will crash at runtime.
 
 ## Acceptance Criteria

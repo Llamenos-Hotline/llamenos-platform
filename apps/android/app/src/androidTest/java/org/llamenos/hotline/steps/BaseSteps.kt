@@ -745,12 +745,13 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
          * Configurable via instrumentation argument `testHubUrl`:
          *   adb shell am instrument -e testHubUrl http://10.0.2.2:3001 ...
          *
-         * Defaults to the LAN address for the physical Pixel 6a over WiFi.
-         * Emulators use 10.0.2.2 (host loopback alias) with per-shard ports.
+         * Defaults to the emulator's host loopback alias, 10.0.2.2; CI passes
+         * per-shard ports. A physical device uses `adb reverse` or a
+         * `testHubUrl` pointing at your own dev server.
          */
         val TEST_HUB_URL: String by lazy {
             val args = InstrumentationRegistry.getArguments()
-            args.getString("testHubUrl", "http://192.168.50.95:3000")
+            args.getString("testHubUrl", "http://10.0.2.2:3000")
         }
 
         // Well-known bottom navigation tab test tags

@@ -821,7 +821,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - make the self-hosted deploy runnable — Debian 13 fixes, first-deploy runbook (#973)
 - rename FDE ISO to debian13-fde-<unlock>.iso + warn on unsafe defaults (#974)
-- ntfy push relay on the FlokiNET host as an explicit no-secrets-at-rest tier (#976)
+- ntfy push relay on its own host as an explicit no-secrets-at-rest tier (#976)
 - manage system hostname declaratively (#984)
 - POST /api/security-events ingestion for client-reported cert pin mismatches (#989)
 - deterministic route->schema binding report, lint rail, and codemod (#879)
@@ -1669,7 +1669,7 @@ Also shipped in 0.19.6, which has no release of its own:
 - Epics 247-251 — recover behavioral depth in 28 BDD step definition files
 - iOS Epics 242 (Help Screen) + 246 (Panic Wipe) with BDD tests
 - iOS Epic 241 (Reports) + replace FFI stubs with real Rust crypto
-- iOS Epics 243 (Contacts), 244 (Custom Fields), 245 (Blasts) + Mac M4 native setup
+- iOS Epics 243 (Contacts), 244 (Custom Fields), 245 (Blasts) + Mac native setup
 - iOS native design overhaul — Epics 252-255
 - iOS Epics 243-245 (Contacts, Custom Fields, Blasts) + screenshots + Android updates
 - security E2E tests for all platforms + fix desktop PIN validation
@@ -1970,7 +1970,7 @@ Also shipped in 0.19.6, which has no release of its own:
 - shift-scheduling navigates to admin tab + parallel script NUM_EMU_SHARDS fix
 - Android E2E — inverted assertions, discarded returns, feature paths
 - Android E2E batch 4 — scrollTo for admin tabs, tag mismatches, script exit codes
-- iOS build + test verification on Mac M4 (Xcode 26.2)
+- iOS build + test verification on Mac (Xcode 26.2)
 - Android E2E batch 5 — CameraX crash guard, tag fixes, nav routing
 - sync router to initial auth state on app launch
 - add lock-app button and dashboard-title identifier to DashboardView
@@ -2339,7 +2339,7 @@ Also shipped in 0.19.6, which has no release of its own:
 - Epics 247-251 — recover behavioral depth in 28 BDD step definition files
 - iOS Epics 242 (Help Screen) + 246 (Panic Wipe) with BDD tests
 - iOS Epic 241 (Reports) + replace FFI stubs with real Rust crypto
-- iOS Epics 243 (Contacts), 244 (Custom Fields), 245 (Blasts) + Mac M4 native setup
+- iOS Epics 243 (Contacts), 244 (Custom Fields), 245 (Blasts) + Mac native setup
 - iOS native design overhaul — Epics 252-255
 - iOS Epics 243-245 (Contacts, Custom Fields, Blasts) + screenshots + Android updates
 - security E2E tests for all platforms + fix desktop PIN validation
@@ -2640,7 +2640,7 @@ Also shipped in 0.19.6, which has no release of its own:
 - shift-scheduling navigates to admin tab + parallel script NUM_EMU_SHARDS fix
 - Android E2E — inverted assertions, discarded returns, feature paths
 - Android E2E batch 4 — scrollTo for admin tabs, tag mismatches, script exit codes
-- iOS build + test verification on Mac M4 (Xcode 26.2)
+- iOS build + test verification on Mac (Xcode 26.2)
 - Android E2E batch 5 — CameraX crash guard, tag fixes, nav routing
 - sync router to initial auth state on app launch
 - add lock-app button and dashboard-title identifier to DashboardView
@@ -2997,7 +2997,7 @@ Also shipped in 0.19.6, which has no release of its own:
 - Epics 247-251 — recover behavioral depth in 28 BDD step definition files
 - iOS Epics 242 (Help Screen) + 246 (Panic Wipe) with BDD tests
 - iOS Epic 241 (Reports) + replace FFI stubs with real Rust crypto
-- iOS Epics 243 (Contacts), 244 (Custom Fields), 245 (Blasts) + Mac M4 native setup
+- iOS Epics 243 (Contacts), 244 (Custom Fields), 245 (Blasts) + Mac native setup
 - iOS native design overhaul — Epics 252-255
 - iOS Epics 243-245 (Contacts, Custom Fields, Blasts) + screenshots + Android updates
 - security E2E tests for all platforms + fix desktop PIN validation
@@ -3298,7 +3298,7 @@ Also shipped in 0.19.6, which has no release of its own:
 - shift-scheduling navigates to admin tab + parallel script NUM_EMU_SHARDS fix
 - Android E2E — inverted assertions, discarded returns, feature paths
 - Android E2E batch 4 — scrollTo for admin tabs, tag mismatches, script exit codes
-- iOS build + test verification on Mac M4 (Xcode 26.2)
+- iOS build + test verification on Mac (Xcode 26.2)
 - Android E2E batch 5 — CameraX crash guard, tag fixes, nav routing
 - sync router to initial auth state on app launch
 - add lock-app button and dashboard-title identifier to DashboardView
