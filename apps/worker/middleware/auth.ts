@@ -1,12 +1,15 @@
 import { createMiddleware } from 'hono/factory'
 import type { AppEnv } from '../types'
-import { authenticateRequest, parseAuthHeader, parseSessionHeader, validateToken } from '../lib/auth'
+import { authenticateRequest, isAuthUnavailable, parseAuthHeader, parseSessionHeader, validateToken } from '../lib/auth'
 import type { AuthSuccess } from '../lib/auth'
 import { resolveAllRoleIds, resolvePermissions, permissionGranted } from '@shared/permissions'
 import { createLogger } from '../lib/logger'
 import { incError } from '../lib/error-counter'
 
 const log = createLogger('auth')
+
+/** Seconds a client should wait before retrying after an auth-backend outage. */
+const AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS = 5
 
 export const auth = createMiddleware<AppEnv>(async (c, next) => {
   const services = c.get('services')
@@ -33,6 +36,23 @@ export const auth = createMiddleware<AppEnv>(async (c, next) => {
   // so they can update their stored credential and avoid a forced re-authentication.
   if (authResult?.newSessionToken) {
     c.header('X-New-Session-Token', authResult.newSessionToken)
+  }
+
+  // "Could not check" is not "failed the check" (#2173): when the session
+  // store, nonce store or user table is unreachable nothing is known about the
+  // caller. A 401 here is read by every client as session expiry and signs the
+  // volunteer out mid-call, so it is a retryable 503 and counts as a storage
+  // fault — never an auth failure, which would also bury real credential
+  // stuffing under outage noise in the auth-failure alerts.
+  if (!result.ok && isAuthUnavailable(result.reason)) {
+    reqLog.error('Auth backend unavailable', {
+      reason: result.reason,
+      method: c.req.method,
+      path: new URL(c.req.url).pathname,
+    })
+    incError('storage')
+    c.header('Retry-After', String(AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS))
+    return c.json({ error: 'Service temporarily unavailable' }, 503)
   }
 
   // Dev-mode signature bypass: explicit opt-in via DEV_AUTH_BYPASS=true env var.

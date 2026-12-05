@@ -23,7 +23,9 @@ const { mockLoggerWarn, mockLoggerError } = vi.hoisted(() => ({
   mockLoggerError: vi.fn(),
 }))
 
-vi.mock('@worker/lib/auth', () => ({
+vi.mock('@worker/lib/auth', async () => ({
+  // The real predicate: which reasons mean "could not check" is the contract under test.
+  isAuthUnavailable: (await vi.importActual<typeof import('@worker/lib/auth')>('@worker/lib/auth')).isAuthUnavailable,
   authenticateRequest: (...args: unknown[]) => mockAuthenticateRequest(...args),
   parseAuthHeader: (...args: unknown[]) => mockParseAuthHeader(...args),
   parseSessionHeader: (...args: unknown[]) => mockParseSessionHeader(...args),
@@ -45,6 +47,7 @@ vi.mock('@worker/lib/error-counter', () => ({
 
 // Import after mocks
 import { auth } from '@worker/middleware/auth'
+import { incError as mockIncError } from '@worker/lib/error-counter'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -124,6 +127,45 @@ describe('auth middleware', () => {
     expect(res.status).toBe(401)
     const body = await res.json()
     expect(body.error).toBe('Authentication failed')
+  })
+
+  describe('auth backend unavailable (#2173)', () => {
+    it.each(['auth_store_unavailable', 'nonce_store_unavailable', 'user_lookup_failed'])(
+      'answers %s with 503 + Retry-After, never 401, and counts a storage fault not an auth failure',
+      async (reason) => {
+        mockAuthenticateRequest.mockResolvedValue({ ok: false, reason })
+        const { app } = createApp()
+
+        const res = await req(app, '/test', { Authorization: 'Session sometoken' })
+        expect(res.status).toBe(503)
+        expect(res.headers.get('Retry-After')).toBe('5')
+        expect(await res.json()).toEqual({ error: 'Service temporarily unavailable' })
+        expect(mockIncError).toHaveBeenCalledWith('storage')
+        expect(mockIncError).not.toHaveBeenCalledWith('auth')
+      },
+    )
+
+    it('does not consult the dev bypass for an outage', async () => {
+      mockAuthenticateRequest.mockResolvedValue({ ok: false, reason: 'user_lookup_failed' })
+      mockParseAuthHeader.mockReturnValue({ pubkey: 'aabbccdd11223344', timestamp: Date.now(), token: 'abc' })
+      mockValidateToken.mockReturnValue(true)
+      const { app, services } = createApp()
+
+      const res = await req(app, '/test', { Authorization: 'Bearer {}' },
+        { ENVIRONMENT: 'development', DEV_AUTH_BYPASS: 'true' })
+      expect(res.status).toBe(503)
+      expect(services.identity.getUserInternal).not.toHaveBeenCalled()
+    })
+
+    it('still answers a credential failure with the uniform 401 and counts it as auth', async () => {
+      mockAuthenticateRequest.mockResolvedValue({ ok: false, reason: 'invalid_session' })
+      const { app } = createApp()
+
+      const res = await req(app, '/test', { Authorization: 'Session badtoken' })
+      expect(res.status).toBe(401)
+      expect(res.headers.get('Retry-After')).toBeNull()
+      expect(mockIncError).toHaveBeenCalledWith('auth')
+    })
   })
 
   it('returns 401 for invalid auth token', async () => {

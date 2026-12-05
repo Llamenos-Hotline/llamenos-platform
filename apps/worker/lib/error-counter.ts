@@ -4,7 +4,8 @@
  * Categories cover the main failure domains:
  * - auth: authentication/authorization failures
  * - validation: input validation errors
- * - storage: DO storage or R2 errors
+ * - storage: database or object-storage errors, including an auth lookup that
+ *   could not reach the database (#2173) — an outage, not an authentication failure
  * - telephony: Twilio/provider failures
  * - crypto: encryption/decryption errors
  * - alarm: DO alarm handler errors
