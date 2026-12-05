@@ -447,7 +447,9 @@ Feature: Authentication & Login
 
   # ── Desktop/Mobile: Panic Wipe ────────────────────────────────────
 
-  @desktop @ios @android @smoke
+  # Desktop has its own panic wipe gesture (Escape closes dialogs there, #2199):
+  # see platform/desktop/auth/panic-wipe.feature.
+  @ios @android @smoke
   Scenario: Triple-Escape triggers panic wipe
     Given I am logged in as an admin
     And I am on the dashboard
@@ -457,7 +459,7 @@ Feature: Authentication & Login
     And all local storage should be cleared
     And all session storage should be cleared
 
-  @desktop @ios @android @smoke
+  @ios @android @smoke
   Scenario: Two Escapes then pause does not trigger wipe
     Given I am logged in as an admin
     And I am on the dashboard

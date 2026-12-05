@@ -257,6 +257,15 @@ fn clear(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| format!("could not save config store: {e}"))
 }
 
+/// Forgets the configured address, its pins and the live pinned client without
+/// asking — the panic wipe's half of [`api_config_clear`] (`crypto::wipe_device`).
+/// Every other caller goes through the confirmation gate.
+pub(crate) fn forget_server(app: &AppHandle) -> Result<(), String> {
+    let cleared = clear(app);
+    app.state::<crate::net::PinnedNet>().clear();
+    cleared
+}
+
 /// Logs `reason` and clears the stored config — the shared fail-closed path
 /// for an origin or pin set that no longer validates. Public so `net.rs` can
 /// reach it from `load_or_reset_pinned_net` without duplicating the log +
@@ -364,9 +373,7 @@ pub fn api_config_clear(
     token: String,
 ) -> Result<(), String> {
     consume_clear_token(&state, &token)?;
-    clear(&app)?;
-    app.state::<crate::net::PinnedNet>().clear();
-    Ok(())
+    forget_server(&app)
 }
 
 #[cfg(test)]

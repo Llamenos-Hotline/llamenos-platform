@@ -2364,6 +2364,7 @@
     "shortcutHelp": "Show shortcuts",
     "shortcutNewNote": "New note",
     "shortcutPalette": "Command palette",
+    "shortcutPanicWipe": "Emergency wipe (press three times)",
     "shortcutSaveNote": "Save note",
     "shortcutsCard": "Keyboard Shortcuts",
     "statusPill": "انقر لتغيير حالة القضية. يتم تسجيل تغييرات الحالة تلقائياً في الخط الزمني.",
@@ -2872,7 +2873,9 @@
     "confirmInputHint": "Type WIPE to confirm",
     "confirmInputPlaceholder": "WIPE",
     "description": "This will permanently delete ALL data including your identity keys. This cannot be undone. Make sure you have backed up your secret key.",
+    "forgetsServer": "The server address and organisation name are removed from this device too, so a wiped device does not show where it belonged.",
     "message": "All data has been wiped",
+    "shortcutHint": "In an emergency, press Ctrl+Alt+Shift+W (⌘⌥⇧W on macOS) three times in a row. That wipes at once, without asking.",
     "title": "Emergency Data Wipe",
     "wiping": "Emergency wipe in progress..."
   },

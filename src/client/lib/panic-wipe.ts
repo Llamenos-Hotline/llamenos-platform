@@ -1,31 +1,76 @@
 /**
- * Panic Wipe — triple-Escape detector and emergency key destruction.
+ * Panic Wipe — emergency key and server-address destruction.
  *
- * For device seizure scenarios: user taps Escape 3 times within 1 second,
- * all cryptographic material is zeroed, storage is cleared, and the app
- * redirects to the login page. No confirmation dialog is shown.
+ * For device seizure scenarios. There are two ways in, and both end in
+ * `performPanicWipe`:
+ *
+ * - the shortcut: Ctrl+Alt+Shift+W (Cmd+Option+Shift+W on macOS) pressed three
+ *   times within two seconds, anywhere in the app, with no confirmation — the
+ *   point is that it works under stress;
+ * - the "Emergency wipe" control in Settings, which asks for confirmation.
+ *
+ * The shortcut deliberately is not Escape (#2199): Escape closes dialogs,
+ * popovers, the command palette and selects, so dismissing a few stacked popups
+ * quickly destroyed a volunteer's device identity. Three presses of a
+ * three-modifier chord cannot happen by accident.
+ *
+ * A wipe zeroes the keys, deletes the vault, clears browser storage and the
+ * cached drafts, and forgets the configured server address, so the wiped device
+ * names neither the volunteer nor the organisation. The app then restarts at the
+ * login page, which on a packaged build is the first-run server screen.
  */
 
 import * as keyManager from './key-manager'
 
-const REQUIRED_TAPS = 3
-const WINDOW_MS = 1000
+const REQUIRED_PRESSES = 3
+const WINDOW_MS = 2000
 const FLASH_DURATION_MS = 200
 
-let escapeTimes: number[] = []
+let chordTimes: number[] = []
 let panicWipeCallback: (() => void) | null = null
+let wipeInProgress = false
 
 /**
- * Execute the panic wipe: zero keys, clear all storage, redirect.
+ * True from the moment a wipe starts until the page is replaced. The wipe's own
+ * teardown flips auth state, which makes the root layout redirect to /login —
+ * and remember the route the volunteer was on in `returnTo`. That would write the
+ * last page visited back into the storage the wipe has just emptied, so it checks
+ * this and leaves nothing behind.
+ */
+export function isPanicWipeInProgress(): boolean {
+  return wipeInProgress
+}
+
+/**
+ * Empty what the browser and the router write while the page unloads (the
+ * TanStack router saves scroll positions, keyed by route, on `pagehide`).
+ * Registered after the router's own listeners, so it runs after them.
+ */
+function clearStorageOnUnload(): void {
+  const clear = () => {
+    try { localStorage.clear() } catch { /* Storage may be unavailable */ }
+    try { sessionStorage.clear() } catch { /* Storage may be unavailable */ }
+  }
+  window.addEventListener('beforeunload', clear, { once: true })
+  window.addEventListener('pagehide', clear, { once: true })
+}
+
+/**
+ * Execute the panic wipe: zero keys, clear all storage, forget the server,
+ * redirect.
  */
 export function performPanicWipe(): void {
+  wipeInProgress = true
+
   // 1. Fire the UI flash callback FIRST so the overlay renders
   //    before storage clearing triggers React auth redirect
   panicWipeCallback?.()
 
   // 2. Zero out the cryptographic key in memory immediately
   try {
-    keyManager.wipeKey()
+    void keyManager.wipeKey().catch(() => {
+      // The vault deletion is retried below through `wipeDevice` — continue
+    })
   } catch {
     // Key may already be wiped or locked — continue
   }
@@ -48,11 +93,13 @@ export function performPanicWipe(): void {
 
   // 4. Defer redirect — gives React one frame to paint the overlay
   setTimeout(async () => {
-    // H17: Wipe Stronghold vault file from disk (secure deletion)
+    // H17: Wipe the Stronghold vault file from disk and forget the configured
+    // server address (#2199) — one Rust command, so neither can be left behind
+    // by the other failing.
     try {
-      const { wipeVaultFile } = await import('./platform')
-      await wipeVaultFile()
-    } catch { /* Vault wipe may be unavailable */ }
+      const { wipeDevice } = await import('./platform')
+      await wipeDevice()
+    } catch { /* Device wipe may be unavailable */ }
 
     // Clear Tauri Store (non-security preferences)
     try {
@@ -67,40 +114,38 @@ export function performPanicWipe(): void {
     } catch { /* Tauri Store may be unavailable */ }
 
     // Full-page redirect (destroys all React state)
+    clearStorageOnUnload()
     window.location.href = '/login'
   }, FLASH_DURATION_MS)
 }
 
+/** Ctrl+Alt+Shift+W, or Cmd+Option+Shift+W on macOS. `code`, because Option rewrites `key`. */
+function isPanicChord(e: KeyboardEvent): boolean {
+  return (e.ctrlKey || e.metaKey) && e.altKey && e.shiftKey && e.code === 'KeyW' && !e.repeat
+}
+
 function handleKeyDown(e: KeyboardEvent): void {
-  if (e.key !== 'Escape') {
-    escapeTimes = []
-    return
-  }
+  if (!isPanicChord(e)) return
 
+  e.preventDefault()
   const now = Date.now()
-  escapeTimes.push(now)
+  chordTimes.push(now)
 
-  // Remove taps outside the window
-  escapeTimes = escapeTimes.filter(t => now - t <= WINDOW_MS)
+  // Remove presses outside the window
+  chordTimes = chordTimes.filter(t => now - t <= WINDOW_MS)
 
-  if (escapeTimes.length >= REQUIRED_TAPS) {
-    escapeTimes = []
+  if (chordTimes.length >= REQUIRED_PRESSES) {
+    chordTimes = []
     performPanicWipe()
   }
 }
 
 /**
- * Initialize the panic wipe keyboard listener.
+ * Initialize the panic wipe keyboard listener and register the callback that
+ * shows the wipe overlay (also used by the Settings control).
  * Call once at app startup (root layout).
  */
 export function initPanicWipe(onWipe?: () => void): () => void {
-  // In test builds (Playwright), disable the panic wipe detector entirely.
-  // Tests press Escape to close Radix Select dropdowns, which triggers the
-  // triple-Escape detector and wipes crypto mid-scenario.
-  if (import.meta.env.PLAYWRIGHT_TEST) {
-    return () => {}
-  }
-
   panicWipeCallback = onWipe ?? null
   document.addEventListener('keydown', handleKeyDown)
 
@@ -111,5 +156,6 @@ export function initPanicWipe(onWipe?: () => void): () => void {
 }
 
 export function _resetPanicWipeState(): void {
-  escapeTimes = []
+  chordTimes = []
+  wipeInProgress = false
 }

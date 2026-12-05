@@ -46,6 +46,7 @@ import {
   clearPendingReports,
 } from '@/lib/crash-reporting'
 import { SignalNotificationSection } from '@/components/signal-notification-section'
+import { EmergencyWipeSection } from '@/components/emergency-wipe-section'
 import { RecoveryStatusSection } from '@/components/recovery-status-section'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { SectionBanner } from '@/components/admin-shell/section-layout'
@@ -558,6 +559,12 @@ function SettingsPage() {
           />
         </SettingsSection>
       )}
+
+      {/* Emergency wipe — the visible control for the shortcut-triggered panic wipe (#2199) */}
+      <EmergencyWipeSection
+        expanded={expanded.has('emergency-wipe')}
+        onToggle={(open) => toggleSection('emergency-wipe', open)}
+      />
 
       {/* Account Erasure */}
       <SettingsSection

@@ -115,6 +115,7 @@ export type TauriIpcCommand =
   | 'backup_verify_credential'
   | 'restore_backup_and_load'
   | 'wipe_keys'
+  | 'wipe_device'
   | 'provision_create_session'
   | 'provision_compute_sas'
   | 'provision_decrypt_and_import'
@@ -955,6 +956,21 @@ export async function wipeVaultFile(): Promise<void> {
     return
   }
   throw new Error('Vault wipe unavailable — Tauri required')
+}
+
+/**
+ * The panic wipe (#2199): everything `wipeVaultFile` destroys, plus the
+ * configured server address and its certificate pins — a wiped device must not
+ * name the organisation it belonged to. Deliberately not behind the native
+ * confirmation `clearConfiguredApiBase` needs: it is the emergency path, and
+ * whoever can call it can already destroy the identity (see `wipe_device`).
+ */
+export async function wipeDevice(): Promise<void> {
+  if (useTauri) {
+    await tauriInvoke<void>('wipe_device')
+    return
+  }
+  throw new Error('Device wipe unavailable — Tauri required')
 }
 
 // ══════════════════════════════════════════════════════════════════════

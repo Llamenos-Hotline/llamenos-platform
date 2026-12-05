@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { initPanicWipe, performPanicWipe, _resetPanicWipeState } from './panic-wipe'
+import { initPanicWipe, isPanicWipeInProgress, performPanicWipe, _resetPanicWipeState } from './panic-wipe'
 import * as keyManager from './key-manager'
 
 vi.mock('./platform', async importOriginal => ({
@@ -8,7 +8,17 @@ vi.mock('./platform', async importOriginal => ({
   decryptWithPin: vi.fn(async () => null),
   clearStoredKey: vi.fn(async () => {}),
   wipeVaultFile: vi.fn(async () => {}),
+  wipeDevice: vi.fn(async () => {}),
 }))
+
+/** The panic chord: Ctrl+Alt+Shift+W (Cmd+Option+Shift+W on macOS). */
+function chord(init: KeyboardEventInit = {}): KeyboardEvent {
+  return new KeyboardEvent('keydown', { code: 'KeyW', key: 'W', ctrlKey: true, altKey: true, shiftKey: true, cancelable: true, ...init })
+}
+
+function escape(): void {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', cancelable: true }))
+}
 
 describe('initPanicWipe', () => {
   let cleanup: (() => void) | null = null
@@ -25,70 +35,97 @@ describe('initPanicWipe', () => {
     vi.useRealTimers()
   })
 
-  it('triggers wipe on 3 Escape presses within 1s', () => {
+  it('triggers wipe on 3 chord presses within the window', () => {
     const wipeSpy = vi.fn()
     cleanup = initPanicWipe(wipeSpy)
 
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    for (let i = 0; i < 3; i++) document.dispatchEvent(chord())
 
     expect(wipeSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('does not trigger on 2 Escape presses', () => {
+  it('accepts the macOS chord (Cmd instead of Ctrl) even though Option rewrites key', () => {
     const wipeSpy = vi.fn()
     cleanup = initPanicWipe(wipeSpy)
 
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    for (let i = 0; i < 3; i++) document.dispatchEvent(chord({ ctrlKey: false, metaKey: true, key: '∑' }))
+
+    expect(wipeSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('does NOT trigger on three rapid Escapes — Escape closes dialogs (#2199)', () => {
+    const wipeSpy = vi.fn()
+    cleanup = initPanicWipe(wipeSpy)
+
+    for (let i = 0; i < 6; i++) escape()
 
     expect(wipeSpy).not.toHaveBeenCalled()
   })
 
-  it('does not trigger on non-Escape keys', () => {
+  it('does not trigger on 2 chord presses', () => {
     const wipeSpy = vi.fn()
     cleanup = initPanicWipe(wipeSpy)
 
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
+    document.dispatchEvent(chord())
+    document.dispatchEvent(chord())
 
     expect(wipeSpy).not.toHaveBeenCalled()
   })
 
-  it('resets counter on non-Escape key between escapes', () => {
+  it.each([
+    ['W alone', { ctrlKey: false, altKey: false, shiftKey: false }],
+    ['Ctrl+Shift+W', { altKey: false }],
+    ['Ctrl+Alt+W', { shiftKey: false }],
+    ['Alt+Shift+W', { ctrlKey: false }],
+    ['another key under the same modifiers', { code: 'KeyQ', key: 'Q' }],
+  ])('does not count %s', (_name, init) => {
     const wipeSpy = vi.fn()
     cleanup = initPanicWipe(wipeSpy)
 
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    for (let i = 0; i < 5; i++) document.dispatchEvent(chord(init))
 
     expect(wipeSpy).not.toHaveBeenCalled()
   })
 
-  it('ignores escapes outside 1s window', () => {
+  it('ignores auto-repeat from holding the chord down', () => {
     const wipeSpy = vi.fn()
     cleanup = initPanicWipe(wipeSpy)
 
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    vi.advanceTimersByTime(501)
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    vi.advanceTimersByTime(501)
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    for (let i = 0; i < 10; i++) document.dispatchEvent(chord({ repeat: true }))
 
     expect(wipeSpy).not.toHaveBeenCalled()
   })
 
-  it('triggers on rapid 4+ escapes', () => {
+  it('is not reset by the modifier keydowns that precede each chord press', () => {
     const wipeSpy = vi.fn()
     cleanup = initPanicWipe(wipeSpy)
 
-    for (let i = 0; i < 4; i++) {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    for (let i = 0; i < 3; i++) {
+      for (const key of ['Control', 'Alt', 'Shift']) document.dispatchEvent(new KeyboardEvent('keydown', { key }))
+      document.dispatchEvent(chord())
     }
+
+    expect(wipeSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores presses outside the window', () => {
+    const wipeSpy = vi.fn()
+    cleanup = initPanicWipe(wipeSpy)
+
+    document.dispatchEvent(chord())
+    vi.advanceTimersByTime(1001)
+    document.dispatchEvent(chord())
+    vi.advanceTimersByTime(1001)
+    document.dispatchEvent(chord())
+
+    expect(wipeSpy).not.toHaveBeenCalled()
+  })
+
+  it('triggers on rapid 4+ presses once', () => {
+    const wipeSpy = vi.fn()
+    cleanup = initPanicWipe(wipeSpy)
+
+    for (let i = 0; i < 4; i++) document.dispatchEvent(chord())
 
     expect(wipeSpy).toHaveBeenCalledTimes(1)
   })
@@ -97,15 +134,11 @@ describe('initPanicWipe', () => {
     const wipeSpy = vi.fn()
     cleanup = initPanicWipe(wipeSpy)
 
-    for (let i = 0; i < 3; i++) {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    }
+    for (let i = 0; i < 3; i++) document.dispatchEvent(chord())
     expect(wipeSpy).toHaveBeenCalledTimes(1)
 
     wipeSpy.mockClear()
-    for (let i = 0; i < 3; i++) {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    }
+    for (let i = 0; i < 3; i++) document.dispatchEvent(chord())
     expect(wipeSpy).toHaveBeenCalledTimes(1)
   })
 
@@ -114,9 +147,7 @@ describe('initPanicWipe', () => {
     cleanup = initPanicWipe(wipeSpy)
     cleanup()
 
-    for (let i = 0; i < 3; i++) {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    }
+    for (let i = 0; i < 3; i++) document.dispatchEvent(chord())
     expect(wipeSpy).not.toHaveBeenCalled()
   })
 })
@@ -179,6 +210,49 @@ describe('performPanicWipe', () => {
     // Wait long enough for FLASH_DURATION_MS (200) + async dynamic imports to settle
     await new Promise(r => setTimeout(r, 500))
     expect(hrefSpy).toHaveBeenCalledWith('/login')
+
+    hrefSpy.mockRestore()
+  })
+
+  it('forgets the server address and wipes the vault through one device wipe (#2199)', async () => {
+    const platform = await import('./platform')
+    vi.mocked(platform.wipeDevice).mockClear()
+    const hrefSpy = vi.spyOn(window.location, 'href', 'set').mockImplementation(() => {})
+
+    performPanicWipe()
+    await vi.waitFor(() => expect(hrefSpy).toHaveBeenCalledWith('/login'))
+
+    expect(platform.wipeDevice).toHaveBeenCalledTimes(1)
+    hrefSpy.mockRestore()
+  })
+
+  it('reports a wipe in progress so the auth redirect does not remember the route', () => {
+    _resetPanicWipeState()
+    expect(isPanicWipeInProgress()).toBe(false)
+    performPanicWipe()
+    expect(isPanicWipeInProgress()).toBe(true)
+  })
+
+  it('empties storage again while the page unloads, after the router has written its own', async () => {
+    const hrefSpy = vi.spyOn(window.location, 'href', 'set').mockImplementation(() => {})
+    performPanicWipe()
+    await vi.waitFor(() => expect(hrefSpy).toHaveBeenCalledWith('/login'))
+
+    // The TanStack router saves scroll positions (keyed by route) on pagehide.
+    sessionStorage.setItem('tsr-scroll-restoration-v1_3', '{"/settings":{}}')
+    window.dispatchEvent(new Event('pagehide'))
+
+    expect(sessionStorage.length).toBe(0)
+    hrefSpy.mockRestore()
+  })
+
+  it('still redirects when the device wipe fails', async () => {
+    const platform = await import('./platform')
+    vi.mocked(platform.wipeDevice).mockRejectedValueOnce(new Error('vault locked by another process'))
+    const hrefSpy = vi.spyOn(window.location, 'href', 'set').mockImplementation(() => {})
+
+    performPanicWipe()
+    await vi.waitFor(() => expect(hrefSpy).toHaveBeenCalledWith('/login'))
 
     hrefSpy.mockRestore()
   })

@@ -1,29 +1,32 @@
 /**
  * Panic wipe step definitions.
- * Matches steps from: packages/test-specs/features/auth/panic-wipe.feature
+ * Matches steps from: packages/test-specs/features/platform/desktop/auth/panic-wipe.feature
  */
 import { expect } from '@playwright/test'
 import { When, Then } from '../fixtures'
 import { TestIds } from '../../test-ids'
 import { Timeouts } from '../../helpers'
 
-When('I press Escape three times quickly', async ({ page }) => {
-  // The panic wipe keyboard listener is disabled in PLAYWRIGHT_TEST builds to
-  // prevent accidental triggers from Radix Select Escape handlers in other
-  // scenarios. Use the test-only direct trigger when available; fall back to
-  // real keyboard events in non-PLAYWRIGHT_TEST environments.
-  const hasTrigger = await page.evaluate(
-    () => typeof (window as unknown as Record<string, unknown>).__TEST_TRIGGER_PANIC_WIPE__ === 'function',
-  )
-  if (hasTrigger) {
-    await page.evaluate(() => {
-      ;((window as unknown as Record<string, unknown>).__TEST_TRIGGER_PANIC_WIPE__ as () => void)()
-    })
-  } else {
-    await page.keyboard.press('Escape')
-    await page.keyboard.press('Escape')
-    await page.keyboard.press('Escape')
-  }
+// Ctrl+Alt+Shift+W (Cmd+Option+Shift+W on macOS) — the desktop panic wipe chord.
+// Real keyboard events: the listener runs in test builds exactly as in a packaged
+// app, so this exercises the same code path a volunteer's fingers do.
+const PANIC_CHORD = 'Control+Alt+Shift+KeyW'
+
+When('I press the panic wipe shortcut three times quickly', async ({ page }) => {
+  for (let i = 0; i < 3; i++) await page.keyboard.press(PANIC_CHORD)
+})
+
+When('I press the panic wipe shortcut twice', async ({ page }) => {
+  for (let i = 0; i < 2; i++) await page.keyboard.press(PANIC_CHORD)
+})
+
+// Escape closes dialogs, popovers and selects, so people hit it in bursts (#2199).
+When('I press Escape six times quickly', async ({ page }) => {
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Escape')
+})
+
+Then('the panic wipe overlay should not appear', async ({ page }) => {
+  await expect(page.getByTestId(TestIds.PANIC_WIPE_OVERLAY)).toHaveCount(0)
 })
 
 Then('the panic wipe overlay should appear', async ({ page }) => {
@@ -50,18 +53,6 @@ Then('all session storage should be cleared', async ({ page }) => {
     const count = await page.evaluate(() => sessionStorage.length)
     expect(count).toBe(0)
   }).toPass({ timeout: Timeouts.ELEMENT })
-})
-
-When('I press Escape twice then wait over one second', async ({ page }) => {
-  await page.keyboard.press('Escape')
-  await page.keyboard.press('Escape')
-  // Wait >1 second so the panic wipe window expires before the next Escape.
-  // Use 2s in CI to account for event loop lag under heavy parallel load.
-  await page.waitForTimeout(2000)
-})
-
-When('I press Escape once more', async ({ page }) => {
-  await page.keyboard.press('Escape')
 })
 
 Then('the encrypted key should still be in storage', async ({ page }) => {
