@@ -132,3 +132,4 @@
 114	llamenos:hub-bundle-perms:v1
 115	llamenos:recovery-approval:v1
 116	llamenos:hub-invite-sig:v1
+117	llamenos:device-keystore-wrap:v1
