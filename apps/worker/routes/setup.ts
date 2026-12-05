@@ -151,17 +151,6 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
     const services = c.get('services')
     const { timezone, hub: founded, hotlineName: named, settings: quick } = c.req.valid('json')
 
-    // The answers below name the instance and change settings that other
-    // permissions guard (calls, messaging, reports). Setup holds that authority
-    // only while it is in progress; a completed setup is changed where each
-    // setting lives, by whoever holds that setting's permission. A bare
-    // re-completion stays harmless and idempotent.
-    if ((named !== undefined || quick !== undefined) && (await services.setupState.getSetupState()).setupCompleted) {
-      return c.json({
-        error: 'Setup is already complete: rename the hotline and change its settings where they live, not by completing setup again',
-      }, 409)
-    }
-
     // Create default hub if none exists. Deliberately NOT caught here: if hub
     // creation or admin-role assignment fails, the request must fail too —
     // `setupCompleted` is never written, so the operator lands back on the
@@ -169,6 +158,23 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
     // (Issue #1150: this used to swallow the error and mark setup complete
     // anyway.)
     const { hubs } = await services.hubs.getHubs()
+    // The answers below name the instance and change settings that other
+    // permissions guard (calls, messaging, reports). Setup holds that authority
+    // only while it is in progress, i.e. until it is complete AND has founded a
+    // hub (a development deployment starts out marked complete with no hub yet,
+    // and its wizard must still be able to name it). After that the name and
+    // settings change where they live, by whoever holds that setting's
+    // permission. A bare re-completion stays harmless and idempotent.
+    if (
+      (named !== undefined || quick !== undefined) &&
+      hubs.length > 0 &&
+      (await services.setupState.getSetupState()).setupCompleted
+    ) {
+      return c.json({
+        error: 'Setup is already complete: rename the hotline and change its settings where they live, not by completing setup again',
+      }, 409)
+    }
+
     // The hub the quick settings belong to: the one this request founds, or one
     // an earlier attempt of it already founded (settings are applied again on a
     // retry rather than lost with the failed attempt).

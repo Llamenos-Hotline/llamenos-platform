@@ -425,6 +425,7 @@ describe('POST /setup/complete', () => {
     it('refuses to rename the hotline or change settings once setup is complete — those belong to their own permissions', async () => {
       const { app, mockSettings } = makeApp()
       mockSettings.getSetupState.mockResolvedValue({ setupCompleted: true })
+      mockSettings.getHubs.mockResolvedValue({ hubs: [{ id: VALID_HUB_FOUNDING.id }] })
 
       for (const extra of [{ hotlineName: 'Renamed' }, { settings: { queueTimeoutSeconds: 60 } }]) {
         const res = await post(app, extra)
@@ -436,6 +437,17 @@ describe('POST /setup/complete', () => {
       expect(mockSettings.updateMessagingConfig).not.toHaveBeenCalled()
       expect(mockSettings.updateReportCategories).not.toHaveBeenCalled()
       expect(mockSettings.updateSetupState).not.toHaveBeenCalled()
+    })
+
+    it('still lets a deployment that starts out marked complete but has no hub name its first hub', async () => {
+      const { app, mockSettings } = makeApp()
+      mockSettings.getSetupState.mockResolvedValue({ setupCompleted: true })
+      mockSettings.getHubs.mockResolvedValue({ hubs: [] })
+
+      const res = await post(app, { hotlineName: 'First Line' })
+
+      expect(res.status).toBe(200)
+      expect(mockSettings.createHub).toHaveBeenCalledWith(expect.objectContaining({ name: 'First Line' }), expect.anything())
     })
 
     it('does not mark setup complete when a setting cannot be applied', async () => {
