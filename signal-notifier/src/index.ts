@@ -6,6 +6,7 @@ import { createConnection } from './db/connection'
 import { signalIdentifiers } from './db/schema'
 import type { BridgeConfig } from './signal-client'
 import { sql } from 'drizzle-orm'
+import { legacyNamesNotice, legacyNamesSet } from './config'
 
 const port = Number(process.env.PORT ?? 3100)
 const apiKey = process.env.SIGNAL_NOTIFIER_BEARER_TOKEN ?? ''
@@ -16,15 +17,17 @@ const bridgeUrl = process.env.SIGNAL_BRIDGE_URL ?? 'http://signal-cli-rest-api:8
 const bridgeApiKey = process.env.SIGNAL_BRIDGE_API_KEY ?? ''
 const registeredNumber = process.env.SIGNAL_REGISTERED_NUMBER ?? ''
 
+// A legacy name is reported whether or not the main token is set (#3514). Warn, do not
+// refuse: a boot failure mid-upgrade takes every notification down to flag one stale
+// rotation slot, and the restart loop that follows hides the message under noise.
+const legacyNames = legacyNamesSet(process.env)
+if (legacyNames.length > 0) {
+  console.warn(`[signal-notifier] WARNING: ${legacyNamesNotice(legacyNames)}`)
+}
 if (!apiKey) {
-  // One name end to end (#3340). The previous names are NOT read — no fallback, no
-  // default — but a deployment still setting one is told what to rename it to.
-  const legacy = ['NOTIFIER_API_KEY', 'NOTIFIER_API_KEY_PREVIOUS'].filter((name) => process.env[name])
   console.error(
     '[signal-notifier] SIGNAL_NOTIFIER_BEARER_TOKEN is required' +
-      (legacy.length > 0
-        ? ` (${legacy.join(', ')} is no longer read: rename it to ${legacy.map((n) => n.replace('NOTIFIER_API_KEY', 'SIGNAL_NOTIFIER_BEARER_TOKEN')).join(', ')})`
-        : ''),
+      (legacyNames.length > 0 ? ` (${legacyNamesNotice(legacyNames)})` : ''),
   )
   process.exit(1)
 }
