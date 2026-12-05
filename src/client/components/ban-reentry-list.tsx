@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { TriangleAlert, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/lib/toast'
+import { BanReasonText } from '@/components/ban-reason-text'
 import type { BanReentry } from '@protocol/schemas'
 
 interface Props {
@@ -48,7 +49,7 @@ export function BanReentryList({ reentries, onDismiss, onDismissed }: Props) {
       <ul className="mt-3 divide-y divide-border">
         {reentries.map((entry) => (
           <li key={entry.id} data-testid="ban-reentry-row" className="flex flex-wrap items-center gap-3 py-2 text-sm">
-            <span className="flex-1">{entry.reason}</span>
+            <span className="flex-1"><BanReasonText sealed={entry.encryptedReason} testId="ban-reentry-reason" /></span>
             <span className="text-xs text-muted-foreground">{new Date(entry.bannedAt).toLocaleDateString()}</span>
             <Button
               data-testid="ban-reentry-dismiss-btn"

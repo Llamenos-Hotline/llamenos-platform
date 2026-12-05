@@ -25,6 +25,7 @@ import {
   updateUserViaApi,
   createShiftViaApi,
   createBanViaApi,
+  sealBanReasonForTest,
   generateTestKeypair,
   uniquePhone,
   uniqueName,
@@ -313,7 +314,7 @@ When('the {string} user sends {string} to {string} with valid ban body', async (
 
   getSharedState(world).lastResponse = await apiPost(request, `/hubs/${getScenarioState(world).hubId}/bans`, {
     phone: uniquePhone(),
-    reason: 'PM test ban',
+    encryptedReason: await sealBanReasonForTest('PM test ban'),
   }, user.deviceKey)
 })
 
@@ -323,7 +324,7 @@ When('the {string} user sends {string} to {string} with valid bulk ban body', as
 
   getSharedState(world).lastResponse = await apiPost(request, `/hubs/${getScenarioState(world).hubId}/bans/bulk`, {
     phones: [uniquePhone()],
-    reason: 'PM bulk test',
+    encryptedReason: await sealBanReasonForTest('PM bulk test'),
   }, user.deviceKey)
 })
 

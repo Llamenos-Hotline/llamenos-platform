@@ -11,6 +11,7 @@ import { activeInAppLeg, useVoiceStore } from '@/lib/voice'
 import { CallEndedPrompt } from '@/components/call/call-ended-prompt'
 import { callReadiness } from '@/lib/call-readiness'
 import { useClockIn, useClockOut } from '@/lib/queries/shifts'
+import { sealBanReason } from '@/lib/ban-reason'
 import { createNote, banAndHangup, getUserPresence, listUsers, type HubCall, type UserPresence, type User } from '@/lib/api'
 import { usePersonalStats } from '@/lib/queries/analytics'
 import { encryptNote } from '@/lib/platform'
@@ -288,10 +289,12 @@ function DashboardPage() {
           onReportSpam={() => reportSpam(currentCall.id)}
           onBanNumber={async (reason) => {
             try {
-              await banAndHangup(currentCall.id, currentCall.hubId, reason)
+              // Sealed to the CALL's hub's admins — the hub the ban lands in (#2191).
+              const encryptedReason = await sealBanReason(reason ?? '', currentCall.hubId)
+              await banAndHangup(currentCall.id, currentCall.hubId, encryptedReason)
               toast(t('common.success'), 'success')
-            } catch {
-              toast(t('common.error'), 'error')
+            } catch (err) {
+              toast(err instanceof NoAdminReaderError ? t('shifts.noAdminReader') : t('common.error'), 'error')
             }
           }}
           authorPubkey={publicKey}
