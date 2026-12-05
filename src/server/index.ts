@@ -144,6 +144,13 @@ if (await services.messagingConfig.sealStoredSecrets()) {
   const stripped = await services.providerSetup.stripRetiredCredentials()
   if (stripped > 0) console.log(`[llamenos] Removed retired provider-WebRTC credentials from ${stripped} provider config(s)`)
 }
+// Seal the volunteer phones and device push tokens an older release stored in the clear (#2181).
+{
+  const sealed = await services.identity.sealStoredContactDetails()
+  if (sealed.phones > 0 || sealed.devices > 0) {
+    console.log(`[llamenos] Sealed ${sealed.phones} volunteer phone(s) and ${sealed.devices} device push token row(s) at rest`)
+  }
+}
 console.log('[llamenos] Default settings, roles and platform admin ensured')
 
 // --- Ban list vs ban key (#2829) ---

@@ -47,6 +47,7 @@ import { hubContext } from '../../middleware/hub'
 import usersRoutes from '../../routes/users'
 import type { AppEnv } from '../../types'
 import { DEFAULT_ROLES, resolvePermissions, type Role } from '@shared/permissions'
+import { openUserPhone } from '../../lib/crypto'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { seedHubRolesCache } from '../helpers/hub-roles-cache'
 
@@ -54,7 +55,8 @@ const DATABASE_URL = requireDatabaseUrl()
 
 const db = createDatabase(DATABASE_URL)
 const audit = new AuditService(db)
-const identity = new IdentityService(db)
+const KEK = 'a'.repeat(64)
+const identity = new IdentityService(db, undefined, KEK)
 const svc = {
   identity,
   ...createSettingsDomain(db),
@@ -131,7 +133,8 @@ async function call(as: string, method: string, path: string, body?: unknown) {
 
 async function row(pubkey: string) {
   const [r] = await db.select().from(users).where(eq(users.pubkey, pubkey))
-  return r
+  // The stored number is sealed (#2181); `phone` is what it opens to.
+  return { ...r, phone: r.phoneSealed ? openUserPhone(r.phoneSealed, pubkey, KEK) : '' }
 }
 
 function createBody(pubkey: string, name: string, roleIds: string[]) {
@@ -140,7 +143,7 @@ function createBody(pubkey: string, name: string, roleIds: string[]) {
 
 beforeAll(async () => {
   await db.insert(users).values({
-    pubkey: SUPER, displayName: 'Super', phone: '', roles: ['role-super-admin'], encryptedSecretKey: '',
+    pubkey: SUPER, displayName: 'Super', roles: ['role-super-admin'], encryptedSecretKey: '',
   })
   for (const id of [HUB_A, HUB_B]) {
     await db.insert(hubs).values({ id, name: id, slug: id, createdBy: SUPER })

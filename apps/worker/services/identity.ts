@@ -6,9 +6,10 @@
  * All state is stored in PostgreSQL via Drizzle ORM.
  */
 import { clearTables } from '../db/reset-tables'
-import { eq, and, or, lt, sql, inArray, asc, type SQL } from 'drizzle-orm'
+import { eq, and, or, lt, sql, inArray, asc, isNotNull, ne, type SQL } from 'drizzle-orm'
 import { timingSafeCompare } from '../lib/timing-safe'
 import { isHubMember } from '../lib/hub-membership'
+import { openPushToken, openUserPhone, sealPushToken, sealUserPhone } from '../lib/crypto'
 import { buildReaderPubkeys, resolveEncryptionPubkeys } from '../lib/encryption-keys'
 import { getHubKeyRecipients, getHubKeyRotation, markHubKeyRotationDue, rotateHubKey } from '../lib/hub-key'
 import type { HubKeyRecipientsResponse, HubKeyRotateBody, HubKeyRotateResponse, HubKeyRotationResponse } from '@protocol/schemas/hubs'
@@ -16,6 +17,7 @@ import { clearHubEscrowKey, contactReadersFor, getHubEscrowKey, readersFor, setH
 import { hpkeRecipientPubkey } from '../lib/hpke-recipient'
 import type { ReaderPurpose } from '@protocol/schemas/hubs'
 import type { Database } from '../db'
+import { legacyDeviceTokens, legacyUserPhones } from '../db/legacy-plaintext-columns'
 import { signedHubInviteSchema, type SignedHubInvite } from '@protocol/schemas/hub-chain'
 import {
   users,
@@ -106,12 +108,23 @@ function randomHexToken(bytes: number): string {
   return Array.from(buf).map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** Map a DB volunteer row to the legacy User interface shape */
-function rowToUser(row: typeof users.$inferSelect): User {
+/**
+ * A call preference that rings the volunteer's own phone over the PSTN (#2181).
+ * The server needs their number only for that leg, so it keeps one only while the
+ * preference is one of these; `browser` clears it. An unset preference reads as
+ * `phone`, the account default.
+ */
+const PSTN_CALL_PREFERENCES: ReadonlySet<string> = new Set(['phone', 'both'])
+function ringsPstn(callPreference: string | null | undefined): boolean {
+  return PSTN_CALL_PREFERENCES.has(callPreference ?? 'phone')
+}
+
+/** Map a DB volunteer row to the legacy User interface shape; `phone` is the opened number. */
+function rowToUser(row: typeof users.$inferSelect, phone: string): User {
   return {
     pubkey: row.pubkey,
     name: row.displayName ?? '',
-    phone: row.phone ?? '',
+    phone,
     roles: row.roles,
     hubRoles: (row.hubRoles as User['hubRoles']) ?? [],
     active: row.active,
@@ -137,7 +150,6 @@ function platformAdminRow(pubkey: string): typeof users.$inferInsert {
   return {
     pubkey,
     displayName: 'Admin',
-    phone: '',
     roles: ['role-super-admin'],
     active: true,
     encryptedSecretKey: '',
@@ -319,11 +331,11 @@ function rowToWebAuthnCredential(row: typeof webauthnCredentials.$inferSelect): 
   }
 }
 
-/** Map a DB device row to DeviceRecord interface */
-function rowToDevice(row: typeof devices.$inferSelect): DeviceRecord {
+/** Map a DB device row to DeviceRecord interface; `pushToken` is the opened token. */
+function rowToDevice(row: typeof devices.$inferSelect, pushToken: string): DeviceRecord {
   return {
     platform: row.platform as DeviceRecord['platform'],
-    pushToken: row.pushToken ?? '',
+    pushToken,
     wakeKeyPublic: row.wakeKeyPublic ?? '',
     x25519Pubkey: row.x25519Pubkey ?? null,
     registeredAt: row.registeredAt.toISOString(),
@@ -340,8 +352,56 @@ export class IdentityService {
    * @param adminPubkey The platform admin configured via ADMIN_PUBKEY. This user
    *   is the root of trust for the deployment and must always hold
    *   role-super-admin — see `enforceAdminRoles`.
+   * @param serverKek SERVER_KEK, which seals what the server must read back to
+   *   act on it: a volunteer's phone (to dial it) and a device's push tokens (to
+   *   send to them) — #2181. Without it nothing can be sealed or opened, and a
+   *   write or read that needs it is refused, never stored or returned in the clear.
    */
-  constructor(protected db: Database, protected adminPubkey?: string) {}
+  constructor(protected db: Database, protected adminPubkey?: string, protected serverKek?: string) {}
+
+  private kekFor(what: string): string {
+    if (!this.serverKek) throw new ServiceError(500, `SERVER_KEK is not configured: cannot handle ${what}`)
+    return this.serverKek
+  }
+
+  /** Seal a phone for the user's row; an empty number is stored as nothing. */
+  private sealPhone(userPubkey: string, phone: string | null | undefined): string | null {
+    if (!phone) return null
+    return sealUserPhone(phone, userPubkey, this.kekFor(`the phone of user ${userPubkey}`))
+  }
+
+  /** Open a user's stored phone ('' when none). A row that will not open is an error naming the user, never ''. */
+  private openPhone(row: { pubkey: string; phoneSealed: string | null }): string {
+    if (!row.phoneSealed) return ''
+    const kek = this.kekFor(`the phone of user ${row.pubkey}`)
+    try {
+      return openUserPhone(row.phoneSealed, row.pubkey, kek)
+    } catch (err) {
+      log.error('Sealed phone does not open', { pubkeyPrefix: row.pubkey.slice(0, 8), error: err instanceof Error ? err.message : String(err) })
+      throw new ServiceError(500, `The sealed phone number of user ${row.pubkey} does not open`)
+    }
+  }
+
+  private toUser(row: typeof users.$inferSelect): User {
+    return rowToUser(row, this.openPhone(row))
+  }
+
+  private sealToken(deviceId: string, token: string | null | undefined): string | null {
+    if (!token) return null
+    return sealPushToken(token, deviceId, this.kekFor(`a push token of device ${deviceId}`))
+  }
+
+  /** Open a device's stored token ('' when none). A row that will not open is an error naming the device, never ''. */
+  private openToken(deviceId: string, sealed: string | null): string {
+    if (!sealed) return ''
+    const kek = this.kekFor(`a push token of device ${deviceId}`)
+    try {
+      return openPushToken(sealed, deviceId, kek)
+    } catch (err) {
+      log.error('Sealed push token does not open', { deviceId, error: err instanceof Error ? err.message : String(err) })
+      throw new ServiceError(500, `The sealed push token of device ${deviceId} does not open`)
+    }
+  }
 
   /**
    * Enforce the platform-admin invariant: the user identified by ADMIN_PUBKEY
@@ -549,7 +609,6 @@ export class IdentityService {
     await this.db.insert(users).values({
       pubkey,
       displayName: 'Admin',
-      phone: '',
       roles: ['role-super-admin'],
       active: true,
       encryptedSecretKey: '',
@@ -610,7 +669,7 @@ export class IdentityService {
       await this.db.insert(users).values({
         pubkey: account.pubkey,
         displayName: account.name,
-        phone: account.phone,
+        phoneSealed: this.sealPhone(account.pubkey, account.phone),
         roles: account.roleIds,
         active: account.name !== 'Fatima Al-Rashid',
         encryptedSecretKey: '',
@@ -625,7 +684,7 @@ export class IdentityService {
         set: {
           roles: excluded(users.roles),
           displayName: excluded(users.displayName),
-          phone: excluded(users.phone),
+          phoneSealed: excluded(users.phoneSealed),
           status: excluded(users.status),
           availability: excluded(users.availability),
           onBreak: excluded(users.onBreak),
@@ -669,6 +728,67 @@ export class IdentityService {
     })
   }
 
+  /**
+   * Seal the phone numbers and push tokens an older release stored in the clear
+   * (#2181). Run at boot, before the server takes a request: the migration added
+   * the sealed columns but cannot fill them, because SERVER_KEK lives in the
+   * application's environment, not in the database. Each row is sealed and its
+   * legacy column NULLed in ONE statement guarded on the value it read, so a row
+   * is never both, and a row a concurrent write changed is left for the next boot.
+   * Idempotent. A volunteer whose call preference no longer rings the PSTN has
+   * their number dropped, not sealed (the same rule `updateUser` applies).
+   *
+   * The legacy columns are not declared in the drizzle schema (the previous
+   * release still owns them), hence the raw SQL. Fails closed: a row that cannot
+   * be sealed stops the boot rather than staying in the clear.
+   */
+  async sealStoredContactDetails(): Promise<{ phones: number; devices: number }> {
+    const phoneRows = await this.db
+      .select({ pubkey: legacyUserPhones.pubkey, phone: legacyUserPhones.phone, callPreference: legacyUserPhones.callPreference })
+      .from(legacyUserPhones)
+      .where(and(isNotNull(legacyUserPhones.phone), ne(legacyUserPhones.phone, '')))
+    let phones = 0
+    for (const row of phoneRows) {
+      const phone = row.phone as string
+      const sealed = ringsPstn(row.callPreference) ? this.sealPhone(row.pubkey, phone) : null
+      const done = await this.db
+        .update(legacyUserPhones)
+        .set({ phoneSealed: sql`COALESCE(${legacyUserPhones.phoneSealed}, ${sealed}::text)`, phone: null })
+        .where(and(eq(legacyUserPhones.pubkey, row.pubkey), eq(legacyUserPhones.phone, phone)))
+        .returning({ pubkey: legacyUserPhones.pubkey })
+      phones += done.length
+    }
+
+    const deviceRows = await this.db
+      .select({ id: legacyDeviceTokens.id, pushToken: legacyDeviceTokens.pushToken, voipToken: legacyDeviceTokens.voipToken })
+      .from(legacyDeviceTokens)
+      .where(or(
+        and(isNotNull(legacyDeviceTokens.pushToken), ne(legacyDeviceTokens.pushToken, '')),
+        and(isNotNull(legacyDeviceTokens.voipToken), ne(legacyDeviceTokens.voipToken, '')),
+      ))
+    let sealedDevices = 0
+    for (const row of deviceRows) {
+      const push = this.sealToken(row.id, row.pushToken)
+      const voip = this.sealToken(row.id, row.voipToken)
+      const done = await this.db
+        .update(legacyDeviceTokens)
+        .set({
+          pushTokenSealed: sql`COALESCE(${legacyDeviceTokens.pushTokenSealed}, ${push}::text)`,
+          voipTokenSealed: sql`COALESCE(${legacyDeviceTokens.voipTokenSealed}, ${voip}::text)`,
+          pushToken: null,
+          voipToken: null,
+        })
+        .where(and(
+          eq(legacyDeviceTokens.id, row.id),
+          sql`${legacyDeviceTokens.pushToken} IS NOT DISTINCT FROM ${row.pushToken}::text`,
+          sql`${legacyDeviceTokens.voipToken} IS NOT DISTINCT FROM ${row.voipToken}::text`,
+        ))
+        .returning({ id: legacyDeviceTokens.id })
+      sealedDevices += done.length
+    }
+    return { phones, devices: sealedDevices }
+  }
+
   // =========================================================================
   // User CRUD
   // =========================================================================
@@ -681,14 +801,15 @@ export class IdentityService {
    * their role assignment in that hub. Without one: every user on the instance.
    */
   async getUsers(hubId?: string): Promise<{ users: ReturnType<typeof sanitizeUser>[] }> {
+    const rows = await this.listableUserRows(hubId)
+    return { users: rows.map(r => sanitizeUser(scopeToHub(this.toUser(r), hubId))) }
+  }
+
+  private async listableUserRows(hubId?: string): Promise<(typeof users.$inferSelect)[]> {
     const rows = hubId
       ? await this.db.select().from(users).where(hubMember(hubId))
       : await this.db.select().from(users)
-    return {
-      users: rows
-        .filter(r => !isRevokedSigningKey(r.pubkey))
-        .map(r => sanitizeUser(scopeToHub(rowToUser(r), hubId))),
-    }
+    return rows.filter(r => !isRevokedSigningKey(r.pubkey))
   }
 
   /**
@@ -698,7 +819,7 @@ export class IdentityService {
   async getHubUsers(hubId: string, allRoles: Role[]): Promise<{ users: ReturnType<typeof sanitizeUser>[] }> {
     const rows = await this.db.select().from(users).where(isHubMember(hubId))
     return {
-      users: rows.map(r => sanitizeUserForHub(rowToUser(r), hubId, allRoles)),
+      users: rows.map(r => sanitizeUserForHub(this.toUser(r), hubId, allRoles)),
     }
   }
 
@@ -708,8 +829,9 @@ export class IdentityService {
    * never a revoked signing key — projected to {@link MemberDirectoryEntry}.
    */
   async getMemberDirectory(allRoles: Role[], hubId?: string): Promise<{ members: MemberDirectoryEntry[] }> {
-    const { users: listed } = await this.getUsers(hubId)
-    return { members: listed.map(u => toMemberDirectoryEntry(u, allRoles, hubId)) }
+    // The directory carries no phone, so no stored number is opened for it.
+    const rows = await this.listableUserRows(hubId)
+    return { members: rows.map(r => toMemberDirectoryEntry(scopeToHub(rowToUser(r, ''), hubId), allRoles, hubId)) }
   }
 
   /**
@@ -723,7 +845,7 @@ export class IdentityService {
       .where(and(eq(users.pubkey, pubkey), hubId ? hubMember(hubId) : undefined))
       .limit(1)
     if (rows.length === 0) throw new ServiceError(404, 'Not found')
-    return sanitizeUser(scopeToHub(rowToUser(rows[0]), hubId))
+    return sanitizeUser(scopeToHub(this.toUser(rows[0]), hubId))
   }
 
   /**
@@ -738,7 +860,7 @@ export class IdentityService {
       .where(and(eq(users.pubkey, pubkey), isHubMember(hubId)))
       .limit(1)
     if (rows.length === 0) throw new ServiceError(404, 'Not found')
-    return sanitizeUserForHub(rowToUser(rows[0]), hubId, allRoles)
+    return sanitizeUserForHub(this.toUser(rows[0]), hubId, allRoles)
   }
 
   /**
@@ -753,7 +875,7 @@ export class IdentityService {
       .from(users)
       .where(eq(users.pubkey, pubkey))
       .limit(1)
-    return rows.length > 0 ? rowToUser(rows[0]) : null
+    return rows.length > 0 ? this.toUser(rows[0]) : null
   }
 
   /**
@@ -792,7 +914,8 @@ export class IdentityService {
       const [inserted] = await tx.insert(users).values({
         pubkey: data.pubkey,
         displayName: data.name,
-        phone: data.phone ?? '',
+        // callPreference below is 'phone', so the number is kept (#2181).
+        phoneSealed: this.sealPhone(data.pubkey, data.phone),
         roles,
         encryptedSecretKey: data.encryptedSecretKey,
         transcriptionEnabled: true,
@@ -815,7 +938,7 @@ export class IdentityService {
       return cached
     })
 
-    return { volunteer: sanitizeUser(rowToUser(row)) }
+    return { volunteer: sanitizeUser(this.toUser(row)) }
   }
 
   /**
@@ -837,12 +960,14 @@ export class IdentityService {
     // added latency without value.
 
     // Build update payload — map User fields to DB columns
-    const updates: Partial<typeof users.$inferInsert> = {}
+    // `phoneSealed` may be a SQL expression (see below), which the insert type does not allow.
+    const updates: Partial<Omit<typeof users.$inferInsert, 'phoneSealed'> & { phoneSealed: string | SQL | null }> = {}
+    let phoneInput: string | undefined
 
     const applyField = (key: string, value: unknown) => {
       switch (key) {
         case 'name': updates.displayName = value as string; break
-        case 'phone': updates.phone = value as string; break
+        case 'phone': phoneInput = value as string; break
         case 'roles':
           // A hub role is a signed link on the hub's chain (#3133); the route
           // refuses one under a hub, and nothing here writes `hub_roles`.
@@ -875,6 +1000,18 @@ export class IdentityService {
         applyField(key, value)
       }
     }
+    // The number is kept only while the call preference rings the PSTN (#2181):
+    // moving to `browser` clears it, whatever the same request says about it.
+    // A request that sets the number but not the preference is judged against the
+    // stored preference, in the UPDATE itself, so it cannot race a preference change.
+    if (updates.callPreference !== undefined && !ringsPstn(updates.callPreference)) {
+      updates.phoneSealed = null
+    } else if (phoneInput !== undefined) {
+      const sealed = this.sealPhone(pubkey, phoneInput)
+      updates.phoneSealed = updates.callPreference !== undefined
+        ? sealed
+        : sql`CASE WHEN COALESCE(${users.callPreference}, 'phone') IN ('phone', 'both') THEN ${sealed}::text ELSE NULL END`
+    }
     updates.updatedAt = new Date()
 
     // Deactivating can take away admin authority; that update runs under the
@@ -901,7 +1038,7 @@ export class IdentityService {
       : await this.db.update(users).set(updates).where(eq(users.pubkey, pubkey)).returning()
 
     if (!row) throw new ServiceError(404, 'Not found')
-    return { volunteer: sanitizeUser(scopeToHub(rowToUser(row), hubId)) }
+    return { volunteer: sanitizeUser(scopeToHub(this.toUser(row), hubId)) }
   }
 
   /**
@@ -1081,7 +1218,7 @@ export class IdentityService {
       let volunteer: ReturnType<typeof sanitizeUser>
       const registers = existing.length === 0
       if (!registers) {
-        volunteer = sanitizeUser(rowToUser(existing[0]))
+        volunteer = sanitizeUser(this.toUser(existing[0]))
       } else {
         // Create the volunteer. The SELECT above is not a lock on a row that
         // does not exist, so a concurrent redemption can still insert first: ON
@@ -1090,7 +1227,8 @@ export class IdentityService {
         const [volRow] = await tx.insert(users).values({
           pubkey: data.pubkey,
           displayName: invite.name,
-          phone: invite.phone,
+          // callPreference below is 'phone', so the number is kept (#2181).
+          phoneSealed: this.sealPhone(data.pubkey, invite.phone),
           // Global roles stay empty (#2153); the configured platform admin is
           // the one exception — enforceAdminRoles keeps their super-admin role.
           roles: this.enforceAdminRoles(data.pubkey, []),
@@ -1106,7 +1244,7 @@ export class IdentityService {
           callPreference: 'phone',
         }).onConflictDoNothing({ target: users.pubkey }).returning()
         if (!volRow) throw new ServiceError(409, 'A user with this key already exists')
-        volunteer = sanitizeUser(rowToUser(volRow))
+        volunteer = sanitizeUser(this.toUser(volRow))
       }
 
       // A pending member: no chain-derived permission until an admin device
@@ -1146,7 +1284,7 @@ export class IdentityService {
       if (registers) {
         await cacheChainRolesOfRegistrant(tx, data.pubkey)
         const [row] = await tx.select().from(users).where(eq(users.pubkey, data.pubkey)).limit(1)
-        volunteer = sanitizeUser(rowToUser(row))
+        volunteer = sanitizeUser(this.toUser(row))
       }
 
       return { volunteer, admission }
@@ -1513,7 +1651,7 @@ export class IdentityService {
       .select()
       .from(devices)
       .where(eq(devices.pubkey, pubkey))
-    return { devices: rows.map(rowToDevice) }
+    return { devices: rows.map(r => rowToDevice(r, this.openToken(r.id, r.pushTokenSealed))) }
   }
 
   /**
@@ -1586,14 +1724,21 @@ export class IdentityService {
         .select({
           id: devices.id,
           lastSeenAt: devices.lastSeenAt,
-          pushToken: devices.pushToken,
+          pushTokenSealed: devices.pushTokenSealed,
           ed25519Pubkey: devices.ed25519Pubkey,
           x25519Pubkey: devices.x25519Pubkey,
         })
         .from(devices)
         .where(eq(devices.pubkey, pubkey))
 
-      const decision = decideDeviceRegistration(allDevices, {
+      // A sealed token cannot be matched in SQL (every seal is randomised), so the
+      // registration opens the user's own rows — at most five — and compares here.
+      const known = allDevices.map(({ pushTokenSealed, ...d }) => ({
+        ...d,
+        pushToken: pushTokenSealed ? this.openToken(d.id, pushTokenSealed) : null,
+      }))
+
+      const decision = decideDeviceRegistration(known, {
         ed25519Pubkey: data.ed25519Pubkey,
         pushToken: data.pushToken,
       })
@@ -1605,13 +1750,13 @@ export class IdentityService {
         // overwritten (#2143). Stamped by the database clock, the one
         // `messages.created_at` also uses, so the re-wrap gate compares two
         // times from the same source and app/database skew cannot reorder them.
-        const current = allDevices.find((d) => d.id === decision.deviceId)
+        const current = known.find((d) => d.id === decision.deviceId)
         const x25519Changed =
           data.x25519Pubkey !== undefined && data.x25519Pubkey !== current?.x25519Pubkey
         await tx
           .update(devices)
           .set({
-            ...(data.pushToken !== undefined && { pushToken: data.pushToken }),
+            ...(data.pushToken !== undefined && { pushTokenSealed: this.sealToken(decision.deviceId, data.pushToken) }),
             ...(data.wakeKeyPublic !== undefined && { wakeKeyPublic: data.wakeKeyPublic }),
             ...(data.ed25519Pubkey !== undefined && { ed25519Pubkey: data.ed25519Pubkey }),
             ...(data.x25519Pubkey !== undefined && { x25519Pubkey: data.x25519Pubkey }),
@@ -1630,10 +1775,14 @@ export class IdentityService {
         await tx.delete(devices).where(eq(devices.id, decision.evictDeviceId))
       }
 
+      // The id is chosen here, not by the column default, because the sealed
+      // token is bound to it.
+      const deviceId = crypto.randomUUID()
       await tx.insert(devices).values({
+        id: deviceId,
         pubkey,
         platform: data.platform,
-        pushToken: data.pushToken,
+        pushTokenSealed: this.sealToken(deviceId, data.pushToken),
         wakeKeyPublic: data.wakeKeyPublic,
         ed25519Pubkey: data.ed25519Pubkey,
         x25519Pubkey: data.x25519Pubkey,
@@ -1923,14 +2072,20 @@ export class IdentityService {
   async cleanupDevices(pubkey: string, tokens: string[]): Promise<{ removed: number }> {
     if (tokens.length === 0) return { removed: 0 }
 
+    // Sealed tokens cannot be matched in SQL: open the user's devices and compare.
+    const rows = await this.db
+      .select({ id: devices.id, pushTokenSealed: devices.pushTokenSealed })
+      .from(devices)
+      .where(eq(devices.pubkey, pubkey))
+    const stale = new Set(tokens)
+    const ids = rows
+      .filter((r) => r.pushTokenSealed && stale.has(this.openToken(r.id, r.pushTokenSealed)))
+      .map((r) => r.id)
+    if (ids.length === 0) return { removed: 0 }
+
     const deleted = await this.db
       .delete(devices)
-      .where(
-        and(
-          eq(devices.pubkey, pubkey),
-          inArray(devices.pushToken, tokens),
-        ),
-      )
+      .where(and(eq(devices.pubkey, pubkey), inArray(devices.id, ids)))
       .returning({ id: devices.id })
 
     return { removed: deleted.length }
@@ -1969,14 +2124,17 @@ export class IdentityService {
     if (existing.length > 0) {
       await this.db
         .update(devices)
-        .set({ voipToken: data.voipToken, lastSeenAt: now })
+        .set({ voipTokenSealed: this.sealToken(existing[0].id, data.voipToken), lastSeenAt: now })
         .where(eq(devices.id, existing[0].id))
     } else {
-      // Create a device record just for the voip token
+      // Create a device record just for the voip token. The id is chosen here
+      // because the sealed token is bound to it.
+      const deviceId = crypto.randomUUID()
       await this.db.insert(devices).values({
+        id: deviceId,
         pubkey,
         platform: data.platform,
-        voipToken: data.voipToken,
+        voipTokenSealed: this.sealToken(deviceId, data.voipToken),
         registeredAt: now,
         lastSeenAt: now,
       })
@@ -1994,25 +2152,26 @@ export class IdentityService {
 
     const rows = await this.db
       .select({
+        id: devices.id,
         pubkey: devices.pubkey,
         platform: devices.platform,
-        voipToken: devices.voipToken,
+        voipTokenSealed: devices.voipTokenSealed,
       })
       .from(devices)
       .where(
         and(
           inArray(devices.pubkey, pubkeys),
-          sql`${devices.voipToken} IS NOT NULL`,
+          sql`${devices.voipTokenSealed} IS NOT NULL`,
         ),
       )
 
     return {
       devices: rows
-        .filter((r): r is typeof r & { voipToken: string } => r.voipToken !== null)
+        .filter((r): r is typeof r & { voipTokenSealed: string } => r.voipTokenSealed !== null)
         .map(r => ({
           pubkey: r.pubkey,
           platform: r.platform as 'ios' | 'android',
-          voipToken: r.voipToken,
+          voipToken: this.openToken(r.id, r.voipTokenSealed),
         })),
     }
   }
@@ -2023,7 +2182,7 @@ export class IdentityService {
   async deleteVoipToken(pubkey: string): Promise<void> {
     await this.db
       .update(devices)
-      .set({ voipToken: null })
+      .set({ voipTokenSealed: null })
       .where(eq(devices.pubkey, pubkey))
   }
 

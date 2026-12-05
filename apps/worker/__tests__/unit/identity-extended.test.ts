@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi } from 'vitest'
 import { IdentityService } from '@worker/services/identity'
+import { sealPushToken } from '@worker/lib/crypto'
 import { createMockDb } from './mock-db'
 import { storedInvite } from '../helpers/signed-invite'
 
@@ -154,13 +155,17 @@ function makeChallengeRow(overrides: Record<string, unknown> = {}) {
   }
 }
 
+/** SERVER_KEK the service under test seals and opens with. */
+const KEK = 'a'.repeat(64)
+
 function makeDeviceRow(overrides: Record<string, unknown> = {}) {
   return {
     id: 'device-1',
     pubkey: 'pk-1',
     platform: 'ios',
-    pushToken: 'push-tok-1',
-    voipToken: null,
+    // Stored sealed to the server, bound to the device id (#2181).
+    pushTokenSealed: sealPushToken('push-tok-1', 'device-1', KEK),
+    voipTokenSealed: null,
     wakeKeyPublic: 'wake-key-pub',
     ed25519Pubkey: null,
     x25519Pubkey: null,
@@ -173,7 +178,7 @@ function makeDeviceRow(overrides: Record<string, unknown> = {}) {
 function setup() {
   const { db } = createMockDb()
   ;(db as any).transaction = vi.fn().mockImplementation((fn: (tx: unknown) => Promise<unknown>) => fn(db))
-  const service = new IdentityService(db as any)
+  const service = new IdentityService(db as any, undefined, KEK)
   return { db, service }
 }
 
@@ -708,11 +713,26 @@ describe('IdentityService.cleanupDevices', () => {
 
   it('deletes matching devices and returns count', async () => {
     const { db, service } = setup()
+    // Sealed tokens cannot be matched in SQL, so the devices are read, opened and compared.
+    db.$setSelectResult([
+      makeDeviceRow(),
+      makeDeviceRow({ id: 'device-2', pushTokenSealed: sealPushToken('push-tok-2', 'device-2', KEK) }),
+      makeDeviceRow({ id: 'device-3', pushTokenSealed: sealPushToken('still-good', 'device-3', KEK) }),
+    ])
     db.$setDeleteResult([{ id: 'device-1' }, { id: 'device-2' }])
 
     const result = await service.cleanupDevices('pk-1', ['push-tok-1', 'push-tok-2'])
     expect(result.removed).toBe(2)
     expect(db.delete).toHaveBeenCalled()
+  })
+
+  it('deletes nothing when no stored token matches', async () => {
+    const { db, service } = setup()
+    db.$setSelectResult([makeDeviceRow()])
+
+    const result = await service.cleanupDevices('pk-1', ['some-other-token'])
+    expect(result.removed).toBe(0)
+    expect(db.delete).not.toHaveBeenCalled()
   })
 })
 
@@ -758,8 +778,8 @@ describe('IdentityService.getVoipTokens', () => {
   it('returns devices with voip tokens', async () => {
     const { db, service } = setup()
     db.$setSelectResult([
-      { pubkey: 'pk-1', platform: 'ios', voipToken: 'voip-tok-1' },
-      { pubkey: 'pk-2', platform: 'android', voipToken: 'voip-tok-2' },
+      { id: 'device-1', pubkey: 'pk-1', platform: 'ios', voipTokenSealed: sealPushToken('voip-tok-1', 'device-1', KEK) },
+      { id: 'device-2', pubkey: 'pk-2', platform: 'android', voipTokenSealed: sealPushToken('voip-tok-2', 'device-2', KEK) },
     ])
 
     const result = await service.getVoipTokens(['pk-1', 'pk-2'])
@@ -770,7 +790,7 @@ describe('IdentityService.getVoipTokens', () => {
   it('filters out devices with null voip token', async () => {
     const { db, service } = setup()
     db.$setSelectResult([
-      { pubkey: 'pk-1', platform: 'ios', voipToken: null },
+      { id: 'device-1', pubkey: 'pk-1', platform: 'ios', voipTokenSealed: null },
     ])
 
     const result = await service.getVoipTokens(['pk-1'])

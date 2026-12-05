@@ -21,6 +21,10 @@ import {
   callerRateLimitDigest,
   sealCallerNumber,
   openCallerNumber,
+  sealUserPhone,
+  openUserPhone,
+  sealPushToken,
+  openPushToken,
   sealCallRecording,
   openCallRecording,
   hashIP,
@@ -637,6 +641,50 @@ describe('sealCallerNumber / openCallerNumber', () => {
   it('is not openable as a contact identifier: it has its own derived key', () => {
     const sealed = sealCallerNumber('+15551234567', 'call-1', KEK)
     expect(() => decryptContactIdentifier(`enc:${sealed}`, KEK)).toThrow()
+  })
+})
+
+describe('sealUserPhone / openUserPhone (#2181)', () => {
+  const KEK = 'a'.repeat(64) // gitleaks:allow
+  const USER = 'e1'.repeat(32)
+
+  it('round-trips for the user it was sealed for, and hides the number', () => {
+    const sealed = sealUserPhone('+34611222333', USER, KEK)
+    expect(openUserPhone(sealed, USER, KEK)).toBe('+34611222333')
+    expect(sealed).not.toContain('611222333')
+  })
+
+  it('refuses a value copied onto another user, or opened with another key', () => {
+    const sealed = sealUserPhone('+34611222333', USER, KEK)
+    expect(() => openUserPhone(sealed, 'e2'.repeat(32), KEK)).toThrow()
+    expect(() => openUserPhone(sealed, USER, 'c'.repeat(64))).toThrow()
+  })
+
+  it('is not openable as a caller number or a contact identifier: it has its own label', () => {
+    const sealed = sealUserPhone('+34611222333', USER, KEK)
+    expect(() => openCallerNumber(sealed, USER, KEK)).toThrow()
+    expect(() => decryptContactIdentifier(`enc:${sealed}`, KEK)).toThrow()
+  })
+})
+
+describe('sealPushToken / openPushToken (#2181)', () => {
+  const KEK = 'a'.repeat(64) // gitleaks:allow
+
+  it('round-trips for the device it was sealed for, and hides the token', () => {
+    const sealed = sealPushToken('fcm-token-PROBE-abc123', 'device-1', KEK)
+    expect(openPushToken(sealed, 'device-1', KEK)).toBe('fcm-token-PROBE-abc123')
+    expect(sealed).not.toContain('PROBE')
+  })
+
+  it('refuses a value copied onto another device, or opened with another key', () => {
+    const sealed = sealPushToken('fcm-token-PROBE-abc123', 'device-1', KEK)
+    expect(() => openPushToken(sealed, 'device-2', KEK)).toThrow()
+    expect(() => openPushToken(sealed, 'device-1', 'c'.repeat(64))).toThrow()
+  })
+
+  it('is not openable as a user phone: the two seals have their own labels', () => {
+    const sealed = sealPushToken('+34611222333', 'device-1', KEK)
+    expect(() => openUserPhone(sealed, 'device-1', KEK)).toThrow()
   })
 })
 
