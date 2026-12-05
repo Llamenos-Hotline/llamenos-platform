@@ -33,8 +33,8 @@
 # not gated on #719). The digest is what is trusted, not the host: the fetch
 # gate refuses any byte that does not hash to the pin. When #719's RustFS
 # origin exists the tarball moves there with the SAME digest — only the URL
-# changes. Publishing the asset is a local operator step (CLAUDE.md
-# "Publishing vs deploying"); `scripts/fetch-linphone-sdk.sh linux-x86_64
+# changes. Publishing the asset is an operator-side step (CLAUDE.md
+# "What this repo holds"); `scripts/fetch-linphone-sdk.sh linux-x86_64
 # --local <tarball>` installs a locally built tarball through the SAME gate.
 #
 # Format: <target>  <url>  <sha256>
