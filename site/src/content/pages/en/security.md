@@ -7,10 +7,10 @@ subtitle: What's protected, what's visible, and what can be obtained under subpo
 
 | They CAN provide | They CANNOT provide |
 |------------------|---------------------|
-| Call/message metadata (times, durations) | Note content, transcripts, report bodies |
+| Call/message metadata (times, durations) | Note content, report bodies |
 | Encrypted database blobs | Volunteer names (end-to-end encrypted) |
 | Which volunteer accounts were active when | Contact directory records (end-to-end encrypted) |
-| Broadcast message delivery records | Message content (encrypted on arrival, stored as ciphertext) |
+| Broadcast message delivery records | Inbound message content (encrypted on arrival, stored as ciphertext) |
 | | Decryption keys (protected by your PIN, your identity provider account, and optionally your hardware security key) |
 | | Per-note encryption keys (ephemeral — destroyed after wrapping) |
 | | Your HMAC secret for reversing phone hashes |
@@ -28,13 +28,13 @@ Your privacy exposure depends on which channels you enable:
 
 | If you use... | Third parties can access | Server can access | End-to-end encrypted content |
 |---------------|-------------------------|-------------------|------------------------------|
-| Twilio/SignalWire/Vonage/Plivo | Call audio (live), call records | Call metadata | Notes, transcripts |
-| Self-hosted Asterisk | Nothing (you control it) | Call metadata | Notes, transcripts |
-| Browser-to-browser (WebRTC) | Nothing | Call metadata | Notes, transcripts |
+| Twilio/SignalWire/Vonage/Plivo | Call audio (live), call records | Call metadata; call recordings and transcripts, if your hub enables them | Notes |
+| Self-hosted Asterisk | Nothing (you control it) | Call metadata; call recordings and transcripts, if your hub enables them | Notes |
+| Browser-to-browser (WebRTC) | Nothing | Call metadata | Notes |
 
-**Telephony provider subpoena**: They have call detail records (times, phone numbers, durations). They do NOT have call notes or transcripts. Recording is disabled by default.
+**Telephony provider subpoena**: They have call detail records (times, phone numbers, durations). They do NOT have your call notes. Recording is disabled by default. If your hub enables it, the provider records the call, the server downloads the audio and asks the provider to delete its copy.
 
-**Transcription**: Transcription happens entirely in your browser using on-device AI. **Audio never leaves your device.** Only the encrypted transcript is stored.
+**Transcription**: Transcripts of recorded calls and voicemails are produced **on the server**, which sends the audio to its speech-to-text service. **The server holds the recording, and the audio and transcript text while the transcript is made, in readable form.** Only then is the transcript encrypted and stored. Call recordings and transcripts are currently readable by the server.
 
 ### Text messaging (one-to-one)
 
@@ -65,9 +65,9 @@ Admins can send broadcast messages to subscribers via SMS, WhatsApp, Signal, or 
 
 **What this means**: Broadcast messages should not contain sensitive caller information. Use them for announcements, scheduling notices, and resources — not for case details or anything that could identify callers or volunteers.
 
-Subscriber phone numbers are stored as hashed identifiers — your database never contains a plaintext subscriber list. Opt-out (STOP) requests are processed immediately and subscriber status updated.
+Subscriber phone numbers are not stored as plain text, but they are sealed with a key the server holds, so anyone with access to the server can read the list. Broadcast message content is stored in readable form until your hub's broadcast retention period removes it. Opt-out (STOP) requests are processed immediately and subscriber status updated.
 
-### Notes, transcripts, and reports
+### Notes and reports
 
 All volunteer-written content is end-to-end encrypted:
 
@@ -113,16 +113,15 @@ This protects against an attacker who has registered a fake device under someone
 
 ### Self-service erasure
 
-You can request that your account and all data associated with it be permanently deleted. By default there is a delay (set by your hub admin, typically 72 hours) before erasure completes — this gives you time to cancel if the request was made under duress.
+You can request erasure of your account. By default there is a delay (set by your hub admin, 72 hours unless changed) before erasure completes — this gives you time to cancel if the request was made under duress.
 
 **What gets deleted:**
-- Your device keys (rendering all encrypted content permanently unreadable, even from backups)
-- Your account record, role assignments, and shift history
-- Your push notification tokens
+- Your sessions, device registrations, and push notification tokens
+- Your name, personal phone number, roles, and hub memberships (your public key stays on a stripped-down record)
 
-**What happens to encrypted content you created**: Notes, transcripts, and reports you authored are re-encrypted for the remaining authorized readers (other admins). Your copy of the decryption key is destroyed. The content itself persists for other authorized viewers — it is not bulk-deleted, because callers and case history belong to the hub, not to you personally.
+**What happens to content you created**: Notes and reports you authored are not deleted and are not re-encrypted. Your own access is removed; the hub's administrators can still read them until your hub's retention period ends or an administrator deletes them. Callers and case history belong to the hub, not to you personally.
 
-**Audit logs**: Your audit log entries are crypto-shredded — the per-user encryption key is destroyed, making your entries unreadable. The hash chain (the tamper-evident structure) remains intact.
+**Audit logs**: In your own audit log entries your identifier is replaced with `[erased]` and the per-user key protecting their details is destroyed. Entries made by other people can still contain your public key or a name they typed. The hash chain (the tamper-evident structure) remains intact.
 
 ### Emergency erasure
 
@@ -207,7 +206,6 @@ These improvements are live today:
 | Cryptography in Rust on all platforms | Desktop, iOS, and Android all run the same audited Rust cryptography library — keys never enter JavaScript, Swift, or Kotlin code |
 | Restricted relay access | Your WebSocket relay accepts events only from your server — no outside party can inject fake notifications |
 | Encrypted message storage | SMS, WhatsApp, and Signal messages stored as ciphertext on your server |
-| On-device transcription | Audio never leaves your device — processed entirely on-device using local AI |
 | Multi-factor key protection | Your encryption keys are protected by your PIN, your identity provider, and optionally a hardware security key |
 | Hardware security keys | Physical keys add a third factor that cannot be remotely compromised |
 | Reproducible builds | Verify that deployed code matches the public source |

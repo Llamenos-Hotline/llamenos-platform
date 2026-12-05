@@ -72,7 +72,7 @@ After the configured timeout, the call goes to voicemail (if configured) or disc
 
 **Can the server read my notes?**
 
-No. Notes, transcripts, reports, and messages are end-to-end encrypted. The server stores only ciphertext. Your hub operator cannot read the content. See our [Privacy Policy](/privacy) and [Security page](/security) for technical details.
+Notes, reports, and messages are end-to-end encrypted: the server stores only ciphertext and your hub operator cannot read them. Call recordings and call transcripts are different — the server produces and can read them while your hub has recording or transcription turned on. See our [Privacy Policy](/privacy) and [Security page](/security) for technical details.
 
 **What happens if I forget my PIN?**
 
@@ -80,7 +80,7 @@ Your PIN protects your encryption keys. If you forget it, your encrypted data ca
 
 **Is my call audio recorded?**
 
-Recording is disabled by default. If your administrator has enabled recording, they must disclose this to volunteers. In-browser transcription uses on-device AI — audio never leaves your device.
+Recording is disabled by default. If your administrator has enabled recording, they must disclose this to volunteers. Transcripts of recorded calls are made on the server, which can read the recording and the transcript text.
 
 ---
 

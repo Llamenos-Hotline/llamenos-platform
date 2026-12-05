@@ -8,7 +8,11 @@ export function getStaticPaths() {
 }
 
 const lang = Astro.params.lang as Lang;
+// Translated copies of this page were removed (#2189): the English page is the
+// authoritative text, so every locale serves it, marked as English for readers
+// and assistive technology.
 const entry = (await getEntry('pages', `${lang}/privacy`)) ?? (await getEntry('pages', 'en/privacy'))!;
+const contentLang = entry.id.startsWith(`${lang}/`) ? lang : 'en';
 const { Content } = await render(entry);
 ---
 
@@ -19,7 +23,7 @@ const { Content } = await render(entry);
         <h1 class="text-3xl font-bold tracking-tight text-fg sm:text-4xl lg:text-5xl">{entry.data.title}</h1>
         <p class="mt-4 text-lg text-fg-muted leading-relaxed">{entry.data.subtitle}</p>
       </div>
-      <article class="prose max-w-3xl">
+      <article class="prose max-w-3xl" lang={contentLang}>
         <Content />
       </article>
     </div>
