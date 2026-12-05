@@ -338,6 +338,10 @@ export const TestIds = {
   SETUP_COMPLETE_BTN: 'setup-complete-btn',
   SETUP_GENERATE_INVITE_BTN: 'setup-generate-invite-btn',
   SETUP_FINISH_BTN: 'setup-finish-btn',
+  SETUP_HOTLINE_NAME_INPUT: 'hotline-name-input',
+  SETUP_HOTLINE_NAME_ERROR: 'hotline-name-error',
+  SETUP_QUEUE_TIMEOUT_INPUT: 'queue-timeout-input',
+  SETUP_SETTINGS_RANGE_ERROR: 'settings-range-error',
 
   // ============ Forms (Generic) ============
   FORM_SAVE_BTN: 'form-save-btn',

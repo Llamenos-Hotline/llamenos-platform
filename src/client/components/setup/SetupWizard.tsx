@@ -178,7 +178,9 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
   const [pinValue, setPinValue] = useState('')
   const [pinError, setPinError] = useState('')
   const [pinLoading, setPinLoading] = useState(false)
-  const [hasStoredKey, setHasStoredKey] = useState(false)
+  // null until the async check below has answered: "no key" and "not checked yet"
+  // must not look alike, or the progress gate cannot tell when to stop waiting.
+  const [hasStoredKey, setHasStoredKey] = useState<boolean | null>(null)
   const [hubId, setHubId] = useState<string | null>(null)
   // Progress is read back from the server once this admin's key is unlocked, so
   // the wizard resumes where it was left (#2195) instead of at an empty step 1.
@@ -193,7 +195,15 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
   }, [bootstrapComplete, isKeyUnlocked])
 
   useEffect(() => {
-    if (!bootstrapComplete || !isKeyUnlocked || progressLoaded) return
+    if (!bootstrapComplete || progressLoaded) return
+    if (!isKeyUnlocked) {
+      // No device key on this device at all: there is nothing to unlock, so no
+      // saved progress can be read. Start at the first step, as when the server
+      // cannot be reached, instead of waiting on an unlock that cannot happen.
+      // With a stored key (or before the check has answered) wait for the PIN.
+      if (hasStoredKey === false) setProgressLoaded(true)
+      return
+    }
     let cancelled = false
     getSetupState()
       .then(state => {
@@ -218,7 +228,7 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
       .catch(() => {})
       .finally(() => { if (!cancelled) setProgressLoaded(true) })
     return () => { cancelled = true }
-  }, [bootstrapComplete, isKeyUnlocked, progressLoaded])
+  }, [bootstrapComplete, isKeyUnlocked, hasStoredKey, progressLoaded])
 
   // Focus step heading on step change
   useEffect(() => {
@@ -241,7 +251,7 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
   }, [step])
 
   // After hard refresh, key is locked but stored — need PIN to re-authenticate
-  const needsPinUnlock = bootstrapComplete && !isKeyUnlocked && hasStoredKey
+  const needsPinUnlock = bootstrapComplete && !isKeyUnlocked && hasStoredKey === true
 
   async function handlePinUnlock(pin: string) {
     setPinLoading(true)

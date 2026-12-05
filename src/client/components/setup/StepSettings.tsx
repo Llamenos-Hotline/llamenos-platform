@@ -70,6 +70,7 @@ export function StepSettings({ data, onChange, headingRef }: Props) {
                 min={QUICK_SETTING_RANGES.queueTimeout.min}
                 max={QUICK_SETTING_RANGES.queueTimeout.max}
                 value={data.voiceSettings.queueTimeout}
+                data-testid="queue-timeout-input"
                 aria-invalid={!inRange(data.voiceSettings.queueTimeout, QUICK_SETTING_RANGES.queueTimeout)}
                 onChange={e => onChange({
                   voiceSettings: { ...data.voiceSettings, queueTimeout: parseInt(e.target.value) || 60 },

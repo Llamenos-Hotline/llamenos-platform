@@ -10,10 +10,23 @@
  *   - packages/test-specs/features/admin/reports.feature
  *   - packages/test-specs/features/messaging/blasts.feature
  */
-import { expect, type Page } from '@playwright/test'
-import { Given, When, Then } from '../fixtures'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { expect, type APIRequestContext, type Page } from '@playwright/test'
+import type { JSONValue } from 'postgres'
+import { Given, When, Then, After } from '../fixtures'
 import { TestIds, navTestIdMap } from '../../test-ids'
 import { Timeouts, navigateAfterLogin, reenterPinAfterReload } from '../../helpers'
+
+/** A `setup.*` string as the English locale states it — the text the wizard shows. */
+function setupString(key: string): string {
+  const en = JSON.parse(readFileSync(resolve(process.cwd(), 'packages/i18n/locales/en.json'), 'utf8')) as {
+    setup?: Record<string, unknown>
+  }
+  const text = en.setup?.[key]
+  if (typeof text !== 'string') throw new Error(`en.json has no setup.${key}`)
+  return text
+}
 
 /**
  * Select a channel card in the setup wizard by label.
@@ -25,22 +38,89 @@ async function selectWizardChannel(page: Page, channelLabel: string) {
   await card.click()
 }
 
+/** system_settings is a singleton row (SINGLETON_ID in apps/worker/services/system-settings-row.ts). */
+const SETTINGS_ROW_ID = '1'
+
+type SetupStateRow = { [key: string]: JSONValue }
+
+async function readSetupState(): Promise<SetupStateRow> {
+  const { TestDB } = await import('../../db-helpers')
+  const row = await TestDB.getRow('system_settings', SETTINGS_ROW_ID)
+  expect(row, 'system_settings singleton row is missing — is the suite pointed at the right database?').not.toBeNull()
+  return (row!.setup_state ?? {}) as SetupStateRow
+}
+
+async function writeSetupState(state: SetupStateRow): Promise<void> {
+  const { TestDB } = await import('../../db-helpers')
+  await TestDB.updateJsonbColumn('system_settings', SETTINGS_ROW_ID, 'setup_state', state)
+}
+
 /**
- * Navigate through the setup wizard to a target step (0-indexed).
- * Starts at step 0 (Identity), advances through prior steps automatically.
- * @param channel - channel to select on step 1 (default: 'Reports')
+ * Open the setup wizard at its first step with nothing carried over.
+ *
+ * The wizard keeps its unfinished answers on the server and resumes from them
+ * (#2195): every Next saves a `draft` (the step reached and the answers so far)
+ * on the setup state, and opening /setup restores it. There is one setup state
+ * per deployment, so a draft an earlier scenario left behind would open this
+ * one mid-wizard. The API ends a draft only by completing setup, which would
+ * also mark setup complete; so the draft — and nothing else — is removed
+ * directly, and the removal is proved through the API the wizard reads.
  */
-async function advanceWizardToStep(page: Page, targetStep: number, channel = 'Reports') {
+async function openFreshSetupWizard(page: Page, request: APIRequestContext) {
+  const state = await readSetupState()
+  delete state.draft
+  await writeSetupState(state)
+  const { apiGet } = await import('../../api-helpers')
+  const { status, data } = await apiGet<{ draft?: unknown }>(request, '/setup/state')
+  expect(status).toBe(200)
+  expect(data.draft, 'no wizard progress is left to resume').toBeUndefined()
+
   // Navigate away first to force SetupWizard remount and reset local step state.
   // TanStack Router won't remount the component on same-URL navigation, so if we're
   // already on /setup the wizard local state (step, data) would carry over.
   await navigateAfterLogin(page, '/')
   await navigateAfterLogin(page, '/setup')
+  // The wizard renders once it has read the (now empty) saved progress: step 1 of 6.
+  await expect(page.getByTestId(TestIds.SETUP_WIZARD)).toBeVisible({ timeout: Timeouts.ELEMENT })
+  await expect(page.locator('[role="progressbar"][aria-valuenow="1"]')).toBeVisible({ timeout: Timeouts.ELEMENT })
+}
+
+/**
+ * Launching applies the wizard's answers (the hotline name, the quick settings),
+ * and the server accepts them only while setup is in progress (#2195): once a
+ * deployment is set up, they change where they live. The test deployment is set
+ * up before any scenario runs (tests/global-setup.ts), so a scenario that
+ * launches puts setup back in progress first — only the flag; channels and
+ * everything else stay — and `After` puts the original state back, the name the
+ * launch gave the hotline included.
+ */
+Given('setup on this deployment is still in progress', async ({ adminWorld, backendRequest }) => {
+  const before = await readSetupState()
+  adminWorld.setupStateBefore = before
+  await writeSetupState({ ...before, setupCompleted: false })
+  // Proved at the public surface, not assumed from the write.
+  const res = await backendRequest.get('/api/config')
+  expect(res.status()).toBe(200)
+  expect(((await res.json()) as { setupCompleted?: unknown }).setupCompleted, 'the deployment reports setup as not completed').toBe(false)
+})
+
+After(async ({ adminWorld }) => {
+  if (adminWorld.setupStateBefore === undefined) return
+  await writeSetupState(adminWorld.setupStateBefore)
+})
+
+/**
+ * Navigate through the setup wizard to a target step (0-indexed).
+ * Starts at step 0 (Identity), advances through prior steps automatically.
+ * @param channel - channel to select on step 1 (default: 'Reports')
+ */
+async function advanceWizardToStep(page: Page, request: APIRequestContext, targetStep: number, channel = 'Reports') {
+  await openFreshSetupWizard(page, request)
 
   // Step 0 – Identity: fill hotline name. The Organization field (StepIdentity.tsx) is
   // optional to fill but always rendered — the old isVisible/catch probe just raced the
   // wizard's remount instead of guarding a genuinely conditional field.
-  await page.getByLabel(/hotline name|name/i).first().fill(`TestHotline ${Date.now()}`)
+  await page.getByTestId(TestIds.SETUP_HOTLINE_NAME_INPUT).fill(`TestHotline ${Date.now()}`)
   const orgInput = page.getByLabel(/organization/i)
   await expect(orgInput).toBeVisible({ timeout: Timeouts.ELEMENT })
   await orgInput.fill('Test Org')
@@ -343,8 +423,8 @@ Then('the hub should be removed', async ({ page, adminWorld }) => {
 
 // --- Setup wizard ---
 
-When('I navigate to the setup wizard', async ({ page }) => {
-  await navigateAfterLogin(page, '/setup')
+When('I navigate to the setup wizard', async ({ page, backendRequest }) => {
+  await openFreshSetupWizard(page, backendRequest)
 })
 
 Then('the hotline name input should be visible', async ({ page }) => {
@@ -352,7 +432,7 @@ Then('the hotline name input should be visible', async ({ page }) => {
 })
 
 When('I fill in the hotline name', async ({ page }) => {
-  await page.getByLabel(/hotline name|name/i).first().fill(`TestHotline ${Date.now()}`)
+  await page.getByTestId(TestIds.SETUP_HOTLINE_NAME_INPUT).fill(`TestHotline ${Date.now()}`)
 })
 
 When('I fill in the organization name', async ({ page }) => {
@@ -362,8 +442,8 @@ When('I fill in the organization name', async ({ page }) => {
   await orgInput.fill('Test Organization')
 })
 
-Given('I am on the channels step', async ({ page }) => {
-  await advanceWizardToStep(page, 1)
+Given('I am on the channels step', async ({ page, backendRequest }) => {
+  await advanceWizardToStep(page, backendRequest, 1)
 })
 
 When('I select the {string} channel', async ({ page }, channel: string) => {
@@ -404,17 +484,17 @@ Then('the validation error should reappear', async ({ page }) => {
   await expect(page.getByText(/select at least/i).first()).toBeVisible({ timeout: Timeouts.ELEMENT })
 })
 
-Given('I am on the providers step', async ({ page }) => {
-  await advanceWizardToStep(page, 2)
+Given('I am on the providers step', async ({ page, backendRequest }) => {
+  await advanceWizardToStep(page, backendRequest, 2)
 })
 
-Given('I selected only {string} on the channels step', async ({ page }, channel: string) => {
-  await advanceWizardToStep(page, 1)
+Given('I selected only {string} on the channels step', async ({ page, backendRequest }, channel: string) => {
+  await advanceWizardToStep(page, backendRequest, 1)
   await selectWizardChannel(page, channel)
 })
 
-Given('I selected {string} on the channels step', async ({ page }, channel: string) => {
-  await advanceWizardToStep(page, 1)
+Given('I selected {string} on the channels step', async ({ page, backendRequest }, channel: string) => {
+  await advanceWizardToStep(page, backendRequest, 1)
   await selectWizardChannel(page, channel)
 })
 
@@ -422,12 +502,12 @@ When('I advance to the providers step', async ({ page }) => {
   await page.getByTestId(TestIds.SETUP_NEXT_BTN).click()
 })
 
-Given('I selected {string} and advanced to settings step', async ({ page }, channel: string) => {
-  await advanceWizardToStep(page, 3, channel)
+Given('I selected {string} and advanced to settings step', async ({ page, backendRequest }, channel: string) => {
+  await advanceWizardToStep(page, backendRequest, 3, channel)
 })
 
-Given('I have launched the hotline from the setup wizard', async ({ page }) => {
-  await advanceWizardToStep(page, 4)
+Given('I have launched the hotline from the setup wizard', async ({ page, backendRequest }) => {
+  await advanceWizardToStep(page, backendRequest, 4)
   await page.getByTestId(TestIds.SETUP_COMPLETE_BTN).click()
   // Step 5, the invite step, renders only once `POST /api/setup/complete` succeeded.
   await expect(page.locator('[role="progressbar"][aria-valuenow="6"]')).toBeVisible({ timeout: Timeouts.API })
@@ -464,8 +544,8 @@ Then('the volunteer name should appear with an invite code', async ({ page }) =>
   await expect(page.getByText(/SetupVol/).first()).toBeVisible({ timeout: Timeouts.ELEMENT })
 })
 
-Given('I have completed all wizard steps', async ({ page }) => {
-  await advanceWizardToStep(page, 4)
+Given('I have completed all wizard steps', async ({ page, backendRequest }) => {
+  await advanceWizardToStep(page, backendRequest, 4)
 })
 
 Then('I should see the configured hotline name', async ({ page }) => {
@@ -479,15 +559,57 @@ Then('I should see the selected channels', async ({ page }) => {
 })
 
 When('I type a hotline name', async ({ page }) => {
-  await page.getByLabel(/hotline name|name/i).first().fill('Test')
+  await page.getByTestId(TestIds.SETUP_HOTLINE_NAME_INPUT).fill('Test')
 })
 
 When('I clear the hotline name', async ({ page }) => {
-  await page.getByLabel(/hotline name|name/i).first().clear()
+  await page.getByTestId(TestIds.SETUP_HOTLINE_NAME_INPUT).clear()
 })
 
-Given('I have advanced to the providers step', async ({ page }) => {
-  await advanceWizardToStep(page, 2)
+// The wizard refuses an unnamed hotline (StepIdentity.tsx): Next stays off and the
+// field says why, in the admin's language, wired to the input for assistive tech.
+Then('the hotline name should be refused as missing', async ({ page }) => {
+  const input = page.getByTestId(TestIds.SETUP_HOTLINE_NAME_INPUT)
+  const error = page.getByTestId(TestIds.SETUP_HOTLINE_NAME_ERROR)
+  await expect(error).toHaveText(setupString('hotlineNameRequired'), { timeout: Timeouts.ELEMENT })
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+  await expect(input).toHaveAttribute('aria-describedby', 'hotline-name-error')
+  await expect(page.getByTestId(TestIds.SETUP_NEXT_BTN)).toBeDisabled()
+})
+
+Then('the hotline name should be accepted', async ({ page }) => {
+  const input = page.getByTestId(TestIds.SETUP_HOTLINE_NAME_INPUT)
+  await expect(page.getByTestId(TestIds.SETUP_HOTLINE_NAME_ERROR)).toHaveCount(0, { timeout: Timeouts.ELEMENT })
+  await expect(input).toHaveAttribute('aria-invalid', 'false')
+  await expect(input).not.toHaveAttribute('aria-describedby', /./)
+  await expect(page.getByTestId(TestIds.SETUP_NEXT_BTN)).toBeEnabled()
+})
+
+When('I enter a hotline name of only spaces', async ({ page }) => {
+  await page.getByTestId(TestIds.SETUP_HOTLINE_NAME_INPUT).fill('   ')
+})
+
+// The quick settings are held to the ranges the server accepts (QUICK_SETTING_RANGES
+// in SetupWizard.tsx, the bounds of setupQuickSettingsSchema): a value outside them
+// is refused before anything is sent, not silently clamped.
+When('I set the queue timeout to {int} seconds', async ({ page }, seconds: number) => {
+  await page.getByTestId(TestIds.SETUP_QUEUE_TIMEOUT_INPUT).fill(String(seconds))
+})
+
+Then('the quick settings should be refused as out of range', async ({ page }) => {
+  await expect(page.getByTestId(TestIds.SETUP_SETTINGS_RANGE_ERROR)).toHaveText(setupString('settingsOutOfRange'), { timeout: Timeouts.ELEMENT })
+  await expect(page.getByTestId(TestIds.SETUP_QUEUE_TIMEOUT_INPUT)).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.getByTestId(TestIds.SETUP_NEXT_BTN)).toBeDisabled()
+})
+
+Then('the quick settings should be accepted', async ({ page }) => {
+  await expect(page.getByTestId(TestIds.SETUP_SETTINGS_RANGE_ERROR)).toHaveCount(0, { timeout: Timeouts.ELEMENT })
+  await expect(page.getByTestId(TestIds.SETUP_QUEUE_TIMEOUT_INPUT)).toHaveAttribute('aria-invalid', 'false')
+  await expect(page.getByTestId(TestIds.SETUP_NEXT_BTN)).toBeEnabled()
+})
+
+Given('I have advanced to the providers step', async ({ page, backendRequest }) => {
+  await advanceWizardToStep(page, backendRequest, 2)
 })
 
 Then('the previously selected channel should still be selected', async ({ page }) => {
@@ -497,13 +619,13 @@ Then('the previously selected channel should still be selected', async ({ page }
 })
 
 Then('the previously entered hotline name should still be filled', async ({ page }) => {
-  const input = page.getByLabel(/hotline name|name/i).first()
+  const input = page.getByTestId(TestIds.SETUP_HOTLINE_NAME_INPUT)
   const value = await input.inputValue()
   expect(value.length).toBeGreaterThan(0)
 })
 
-When('I complete the entire setup wizard', async ({ page }) => {
-  await advanceWizardToStep(page, 4)
+When('I complete the entire setup wizard', async ({ page, backendRequest }) => {
+  await advanceWizardToStep(page, backendRequest, 4)
   // Should now be on the summary, with its "Launch Hotline" button
   await expect(page.getByText(/review|summary|launch/i).first()).toBeVisible({ timeout: Timeouts.ELEMENT })
 })
@@ -568,8 +690,8 @@ Then('I should see the report content', async ({ page }) => {
 
 // --- Setup wizard ---
 
-When('I navigate to the setup wizard summary step', async ({ page }) => {
-  await advanceWizardToStep(page, 4)
+When('I navigate to the setup wizard summary step', async ({ page, backendRequest }) => {
+  await advanceWizardToStep(page, backendRequest, 4)
 })
 
 // 'I visit the login page' -> defined in common/navigation-steps.ts
