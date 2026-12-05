@@ -2,10 +2,11 @@ import { pgTable, text, timestamp, index } from 'drizzle-orm/pg-core'
 import type { RecipientEnvelope } from '@protocol/schemas/common'
 import { jsonb } from '../bun-jsonb'
 import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { hubs } from './settings'
 
 export const userAvailabilityBlocks = pgTable('user_availability_blocks', {
   id: text('id').primaryKey(),
-  hubId: text('hub_id').notNull(),
+  hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
   userPubkey: text('user_pubkey').notNull(),
   startDate: text('start_date').notNull(),
   endDate: text('end_date').notNull(),

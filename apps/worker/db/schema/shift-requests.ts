@@ -1,10 +1,11 @@
 import { sql } from 'drizzle-orm'
 import { pgTable, text, timestamp, index, uniqueIndex, foreignKey } from 'drizzle-orm/pg-core'
 import { shifts } from './shifts'
+import { hubs } from './settings'
 
 export const shiftJoinRequests = pgTable('shift_join_requests', {
   id: text('id').primaryKey(),
-  hubId: text('hub_id').notNull(),
+  hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
   shiftId: text('shift_id').notNull(),
   userPubkey: text('user_pubkey').notNull(),
   type: text('type').notNull(),

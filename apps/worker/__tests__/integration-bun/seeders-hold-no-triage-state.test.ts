@@ -37,6 +37,7 @@ import { sampleIdentities } from '../../lib/sample-identities'
 import dev from '../../routes/dev'
 import type { AppEnv } from '../../types'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { insertTestHub } from '../helpers/schema-ddl'
 
 const db = createDatabase(requireDatabaseUrl())
 
@@ -101,6 +102,8 @@ afterAll(async () => {
 
 describe('POST /api/test-seed', () => {
   it('writes no status, severity or contact type, and no name slug as an identifier index', async () => {
+    // The seeded contact's hub_id references hubs (#2510 Wave 3a): the hub is a real one.
+    await insertTestHub(db, HUB_ID)
     const res = await devApp().request('/test-seed', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'X-Test-Secret': SECRET },

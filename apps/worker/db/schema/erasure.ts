@@ -12,6 +12,7 @@ import {
   text,
   timestamp,
 } from 'drizzle-orm/pg-core'
+import { hubs } from './settings'
 import { jsonb } from '../bun-jsonb'
 import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
 
@@ -86,7 +87,7 @@ export const erasureRequests = pgTable(
 // ---------------------------------------------------------------------------
 
 export const erasureConfig = pgTable('erasure_config', {
-  hubId: text('hub_id').primaryKey(),
+  hubId: text('hub_id').primaryKey().references(() => hubs.id, { onDelete: 'cascade' }),
   /** The delay before a person's erasure executes. */
   delayHours: integer('delay_hours').notNull().default(72),
   /**
@@ -124,7 +125,7 @@ export const envelopeRevocationJobs = pgTable(
     scope: text('scope').notNull().default('user'),
     /** The departed member when scope = 'user'. Null for a hub shred. */
     userId: text('user_id'),
-    hubId: text('hub_id').notNull(),
+    hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
     status: text('status').notNull().default('queued'),
     totalEnvelopes: integer('total_envelopes').notNull().default(0),
     processedEnvelopes: integer('processed_envelopes').notNull().default(0),

@@ -15,6 +15,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
 import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { hubs } from './settings'
 
 // ---------------------------------------------------------------------------
 // contacts
@@ -26,7 +27,7 @@ export const contacts = pgTable(
     id: text('id')
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID()),
-    hubId: text('hub_id').notNull(),
+    hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
     identifierHashes: text('identifier_hashes')
       .array()
       .notNull()
@@ -87,7 +88,7 @@ export const contactRelationships = pgTable(
     id: text('id')
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID()),
-    hubId: text('hub_id').notNull(),
+    hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
     contactIdA: text('contact_id_a').notNull(),
     contactIdB: text('contact_id_b').notNull(),
     relationshipType: text('relationship_type').notNull(),
@@ -115,7 +116,7 @@ export const affinityGroups = pgTable('affinity_groups', {
   id: text('id')
     .primaryKey()
     .$defaultFn(() => crypto.randomUUID()),
-  hubId: text('hub_id').notNull(),
+  hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
   encryptedDetails: text('encrypted_details').notNull(),
   detailEnvelopes: jsonb('detail_envelopes').notNull().default([]),
   memberCount: integer('member_count').notNull().default(0),

@@ -17,6 +17,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
 import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { hubs } from './settings'
 
 // ---------------------------------------------------------------------------
 // firehose_connections
@@ -26,7 +27,7 @@ export const firehoseConnections = pgTable(
   'firehose_connections',
   {
     id: text('id').primaryKey(),
-    hubId: text('hub_id').notNull(),
+    hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
     signalGroupId: text('signal_group_id'),
     displayName: text('display_name').notNull().default(''),
     encryptedDisplayName: jsonb('encrypted_display_name'),

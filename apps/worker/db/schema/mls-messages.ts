@@ -13,6 +13,7 @@ import {
   text,
   timestamp,
 } from 'drizzle-orm/pg-core'
+import { hubs } from './settings'
 import { jsonb } from '../bun-jsonb'
 import { devices } from './users'
 // devices import retained for the mlsPendingMessagesRelations soft relation
@@ -28,7 +29,7 @@ export const mlsPendingMessages = pgTable(
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID()),
     /** Hub whose MLS group this message belongs to. */
-    hubId: text('hub_id').notNull(),
+    hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
     /**
      * Device that must receive and process this message.
      * No FK constraint — MLS device IDs are cryptographic identifiers that may
