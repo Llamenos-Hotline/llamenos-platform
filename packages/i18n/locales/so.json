@@ -1225,7 +1225,7 @@
     "hubUrl": "URL-ka Xarunta",
     "identity": "Aqoonsi",
     "identityHeader": "Aqoonsi",
-    "inAppAudioNotAvailable": "In-app calling is not available for this deployment. Calls ring your phone.",
+    "inAppAudioNotAvailable": "Wicitaanka gudaha app-ka looma heli karo geynta (deployment) tan. Wicitaannadu waxay ka dhawaaqayaan taleefankaaga.",
     "keyBackup": "Kaydka Furaha",
     "keyBackupDesc": "U kaydi furuhaaga aqoonsiga",
     "keyBackupWarning": "Si amaan ah u kaydi kaydkaaga. Qof kasta oo furuhaa haya wuxuu geli karaa xisaabtaada.",

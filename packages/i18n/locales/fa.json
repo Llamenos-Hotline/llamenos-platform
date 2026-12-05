@@ -1225,7 +1225,7 @@
     "hubUrl": "نشانی هاب",
     "identity": "هویت",
     "identityHeader": "هویت",
-    "inAppAudioNotAvailable": "In-app calling is not available for this deployment. Calls ring your phone.",
+    "inAppAudioNotAvailable": "تماس درون‌برنامه‌ای در این استقرار در دسترس نیست. تماس‌ها روی تلفن شما زنگ می‌خورند.",
     "keyBackup": "پشتیبان کلید",
     "keyBackupDesc": "پشتیبان‌گیری از کلید هویت شما",
     "keyBackupWarning": "پشتیبان خود را در جای امن نگه دارید. هر کسی که کلید شما را داشته باشد می‌تواند به حساب شما دسترسی پیدا کند.",

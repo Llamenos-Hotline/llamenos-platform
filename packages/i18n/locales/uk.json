@@ -1225,7 +1225,7 @@
     "hubUrl": "URL хабу",
     "identity": "Ідентифікація",
     "identityHeader": "Ідентифікація",
-    "inAppAudioNotAvailable": "In-app calling is not available for this deployment. Calls ring your phone.",
+    "inAppAudioNotAvailable": "Дзвінки в застосунку недоступні для цього розгортання. Виклики дзвонять на ваш телефон.",
     "keyBackup": "Резервна копія ключа",
     "keyBackupDesc": "Створити резервну копію вашого ключа ідентифікації",
     "keyBackupWarning": "Зберігайте резервну копію надійно. Будь-хто з вашим ключем може отримати доступ до акаунту.",
