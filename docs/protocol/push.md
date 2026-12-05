@@ -21,6 +21,8 @@ Body: {
 Response: 204 No Content (empty body)
 ```
 
+The server stores `pushToken` (and the VoIP token) sealed under `SERVER_KEK` (`LABEL_DEVICE_PUSH_TOKEN_SEAL`, AAD = the device id), never in the clear — see §2.11. The request and response shapes are unchanged.
+
 ### 5.2 Two-Tier Encryption
 
 Push notifications use a two-tier encryption scheme to balance security with usability:

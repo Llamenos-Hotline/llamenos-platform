@@ -118,7 +118,7 @@ beforeAll(async () => {
   sql = postgres(urlFor(DB_NAME), { max: 4 })
   db = drizzle(sql, { schema }) as unknown as Database
   settings = createSettingsDomain(db)
-  identity = new IdentityService(db)
+  identity = new IdentityService(db, undefined, 'a'.repeat(64))
 }, 180_000)
 
 afterAll(async () => {
@@ -316,7 +316,7 @@ describe('redeemInvite makes a pending member, never a member', () => {
     // strip it, and must not be the reason it is missing.
     const hubId = await createHub()
     const adminPubkey = freshPubkey()
-    const withAdmin = new IdentityService(db, adminPubkey)
+    const withAdmin = new IdentityService(db, adminPubkey, 'a'.repeat(64))
 
     const { volunteer } = await withAdmin.redeemInvite({ code: await invite(hubId, ['role-volunteer']), pubkey: adminPubkey })
 

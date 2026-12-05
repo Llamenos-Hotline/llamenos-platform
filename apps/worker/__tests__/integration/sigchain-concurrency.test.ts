@@ -185,7 +185,7 @@ beforeAll(async () => {
   })
   db = drizzle({ client: testSql, schema }) as unknown as Database
   service = new CryptoKeysService(db)
-  identity = new IdentityService(db)
+  identity = new IdentityService(db, undefined, 'a'.repeat(64))
 
   await testSql`INSERT INTO users (pubkey) VALUES (${USER_PUBKEY})`
 })

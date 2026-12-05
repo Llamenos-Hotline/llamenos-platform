@@ -19,7 +19,6 @@ const SEALED_COLUMN = /(^|_)(encrypted|envelopes?|ciphertext|sealed|wrapped)(_|$
  * each with the reason. Keep this list short and argued.
  */
 const EXEMPT: Record<string, string> = {
-  users: '`encrypted_secret_key` is a retired column the service always writes as an empty string',
   provision_rooms: 'ephemeral device-linking rooms, expired within minutes; nothing outlives a session',
   envelope_revocation_jobs: '`total_envelopes`/`processed_envelopes` are counters, not ciphertext',
 }

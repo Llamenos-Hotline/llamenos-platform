@@ -79,7 +79,7 @@ beforeAll(async () => {
 
   sql = postgres(urlFor(DB_NAME), { max: 4 })
   db = drizzle(sql, { schema }) as unknown as Database
-  identity = new IdentityService(db)
+  identity = new IdentityService(db, undefined, 'a'.repeat(64))
 }, 180_000)
 
 afterAll(async () => {

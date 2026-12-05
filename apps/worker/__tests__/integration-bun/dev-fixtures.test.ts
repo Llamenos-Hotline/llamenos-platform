@@ -27,6 +27,7 @@ import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import { hubs, sigchainLinks, users } from '../../db/schema'
 import { createServices } from '../../services'
+import { openUserPhone } from '../../lib/crypto'
 import { seedSampleDataset } from '../../services/sample-seeder'
 import { sampleIdentities } from '../../lib/sample-identities'
 import { SAMPLE_HUB } from '../../lib/sample-dataset'
@@ -56,6 +57,10 @@ const createdHubs: string[] = []
 
 afterAll(async () => {
   if (createdHubs.length > 0) await db.delete(hubs).where(inArray(hubs.id, createdHubs))
+  // The sample cast is seeded by several tests here and was never removed. Each row
+  // holds a phone sealed under THIS file's SERVER_KEK, which no other file can open,
+  // so a leftover one fails every later test that lists the instance's users (#2181).
+  for (const account of sampleIdentities(ENV)) if (!createdUsers.includes(account.pubkey)) createdUsers.push(account.pubkey)
   if (createdUsers.length > 0) {
     await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, createdUsers))
     await db.delete(users).where(inArray(users.pubkey, createdUsers))
@@ -233,7 +238,12 @@ describe('seedSampleDataset', () => {
     const adminRow = async () => (await db.select().from(users).where(eq(users.pubkey, admin.pubkey)))[0]
     const chain = () => db.select({ id: sigchainLinks.id, hash: sigchainLinks.hash })
       .from(sigchainLinks).where(eq(sigchainLinks.userPubkey, admin.pubkey)).orderBy(sigchainLinks.seqNo)
-    const comparable = ({ createdAt: _c, updatedAt: _u, ...rest }: typeof users.$inferSelect) => rest
+    // The stored phone is sealed afresh on every write (a random nonce), so two rows
+    // that hold the same number differ in `phoneSealed`: compare what it opens to.
+    const comparable = ({ createdAt: _c, updatedAt: _u, phoneSealed, ...rest }: typeof users.$inferSelect) => ({
+      ...rest,
+      phone: phoneSealed ? openUserPhone(phoneSealed, rest.pubkey, ENV.SERVER_KEK) : null,
+    })
 
     expect((await app.request('/test-seed-sample', { method: 'POST', headers, body: '{}' }, ENV)).status).toBe(200)
     const seeded = await adminRow()

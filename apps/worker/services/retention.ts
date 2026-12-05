@@ -818,9 +818,9 @@ export class RetentionService {
   private async purgeDevices({ cutoff }: PurgeContext): Promise<PurgeOutcome> {
     const scrubbed = (await this.db.execute<{ id: string }>(sql`
       UPDATE devices
-      SET push_token = NULL, voip_token = NULL, wake_key_public = NULL, last_ip_hash = NULL
+      SET push_token_sealed = NULL, voip_token_sealed = NULL, wake_key_public = NULL, last_ip_hash = NULL
       WHERE COALESCE(last_seen_at, registered_at) < ${cutoff.toISOString()}::timestamptz
-        AND (push_token IS NOT NULL OR voip_token IS NOT NULL OR wake_key_public IS NOT NULL OR last_ip_hash IS NOT NULL)
+        AND (push_token_sealed IS NOT NULL OR voip_token_sealed IS NOT NULL OR wake_key_public IS NOT NULL OR last_ip_hash IS NOT NULL)
       RETURNING id
     `)) as unknown as { id: string }[]
     return { deleted: scrubbed.length, kept: 0 }

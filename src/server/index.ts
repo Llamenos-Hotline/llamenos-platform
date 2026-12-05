@@ -139,6 +139,13 @@ await services.identity.ensurePlatformAdmin()
 if (await services.messagingConfig.sealStoredSecrets()) {
   console.log('[llamenos] Sealed plaintext messaging credentials at rest')
 }
+// Seal the volunteer phones and device push tokens an older release stored in the clear (#2181).
+{
+  const sealed = await services.identity.sealStoredContactDetails()
+  if (sealed.phones > 0 || sealed.devices > 0) {
+    console.log(`[llamenos] Sealed ${sealed.phones} volunteer phone(s) and ${sealed.devices} device push token row(s) at rest`)
+  }
+}
 console.log('[llamenos] Default settings, roles and platform admin ensured')
 
 // --- Ban list vs ban key (#2829) ---
