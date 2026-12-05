@@ -1,7 +1,6 @@
 import { Hono } from 'hono'
 import { describeRoute, resolver } from 'hono-openapi'
 import type { AppEnv } from '../types'
-import { generateWebRtcToken, isWebRtcConfigured } from '../telephony/webrtc-tokens'
 import { generateSipParams, isSipConfigured, sipCredentialsMayBeIssued } from '../telephony/sip-tokens'
 import {
   buildVolunteerSipParams,
@@ -14,7 +13,7 @@ import {
   type SipTlsAnchorEnv,
   type TurnCredentials,
 } from '../telephony/registrar'
-import { webrtcTokenResponseSchema, sipTokenResponseSchema, telephonyStatusResponseSchema } from '@protocol/schemas/webrtc'
+import { sipTokenResponseSchema, telephonyStatusResponseSchema } from '@protocol/schemas/webrtc'
 import { callerHasAnyHubAccess } from '../lib/hub-scope'
 import type { TelephonyProviderConfig } from '@shared/types'
 import { authErrors } from '../openapi/helpers'
@@ -22,6 +21,14 @@ import { createLogger } from '../lib/logger'
 
 const logger = createLogger('routes.webrtc')
 
+/**
+ * In-app audio is carried by our own SIP edge (#1147): a volunteer's client
+ * registers with the per-volunteer credential `/sip-token` issues, and
+ * `/sip-status` says whether that is on offer. There is no provider-WebRTC
+ * path — the `/webrtc-token` and `/webrtc-status` routes that minted a
+ * Twilio/SignalWire access token from an admin-supplied API secret were removed
+ * (#3441): nothing consumed them.
+ */
 const webrtc = new Hono<AppEnv>()
 
 /**
@@ -37,67 +44,6 @@ const webrtc = new Hono<AppEnv>()
 function sipRegistrarSecretPresent(config: TelephonyProviderConfig | null, env: AppEnv['Bindings']): boolean {
   return config?.type !== 'asterisk' || Boolean(env.SIP_REGISTRAR_SECRET)
 }
-
-/**
- * GET /api/telephony/webrtc-token
- * Generate a provider-specific WebRTC access token for the authenticated volunteer.
- * Requires: provider config with webrtcEnabled=true and appropriate credentials.
- */
-webrtc.get('/webrtc-token',
-  describeRoute({
-    tags: ['WebRTC'],
-    summary: 'Generate WebRTC access token',
-    responses: {
-      ...authErrors,
-      200: {
-        description: 'WebRTC token with provider info',
-        content: {
-          'application/json': {
-            schema: resolver(webrtcTokenResponseSchema),
-          },
-        },
-      },
-      400: { description: 'Call preference is phone only or WebRTC not configured' },
-      404: { description: 'No telephony provider configured' },
-    },
-  }),
-  async (c) => {
-    const services = c.get('services')
-    const pubkey = c.get('pubkey')
-    const user = c.get('user')
-
-    // Check user's call preference allows browser calls
-    const callPref = user.callPreference ?? 'phone'
-    if (callPref === 'phone') {
-      return c.json({ error: 'Call preference is set to phone only. Enable browser calling in settings.' }, 400)
-    }
-
-    // Same authority as /sip-token: a live calling credential belongs only to
-    // someone who still holds a role in some hub (#1540).
-    if (!callerHasAnyHubAccess(c)) {
-      logger.warn('WebRTC token refused: no remaining hub role', { pubkey: pubkey.slice(0, 16) })
-      return c.json({ error: 'No hub membership — browser calling is not available for this account.' }, 403)
-    }
-
-    // Get provider config
-    const config = await services.providerConfig.getTelephonyProvider(c.env.SERVER_KEK)
-    if (!config) {
-      return c.json({ error: 'No telephony provider configured' }, 404)
-    }
-    if (!isWebRtcConfigured(config)) {
-      return c.json({ error: 'WebRTC is not configured for the current provider. Admin must enable it in settings.' }, 400)
-    }
-
-    try {
-      // Use a sanitized identity (pubkey prefix — unique per volunteer)
-      const identity = `vol_${pubkey.slice(0, 16)}`
-      const result = await generateWebRtcToken(config, identity)
-      return c.json({ token: result.token, provider: result.provider, identity })
-    } catch (err) {
-      logger.error('Token generation failed', err)
-      return c.json({ error: 'Failed to generate WebRTC token' }, 500)
-    }
-  })
 
 /**
  * GET /api/telephony/sip-token
@@ -240,35 +186,6 @@ webrtc.get('/sip-status',
         && sipCredentialsMayBeIssued(config)
         && sipRegistrarSecretPresent(config, c.env)
         && callerHasAnyHubAccess(c),
-      provider: config?.type ?? null,
-    })
-  })
-
-/**
- * GET /api/telephony/webrtc-status
- * Check whether WebRTC is available for the current provider.
- */
-webrtc.get('/webrtc-status',
-  describeRoute({
-    tags: ['WebRTC'],
-    summary: 'Check WebRTC availability',
-    responses: {
-      200: {
-        description: 'WebRTC availability status',
-        content: {
-          'application/json': {
-            schema: resolver(telephonyStatusResponseSchema),
-          },
-        },
-      },
-      ...authErrors,
-    },
-  }),
-  async (c) => {
-    const services = c.get('services')
-    const config = await services.providerConfig.getTelephonyProvider(c.env.SERVER_KEK)
-    return c.json({
-      available: isWebRtcConfigured(config),
       provider: config?.type ?? null,
     })
   })

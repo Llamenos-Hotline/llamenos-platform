@@ -139,6 +139,11 @@ await services.identity.ensurePlatformAdmin()
 if (await services.messagingConfig.sealStoredSecrets()) {
   console.log('[llamenos] Sealed plaintext messaging credentials at rest')
 }
+// Drop the provider-WebRTC credentials an admin may have saved before in-app audio moved to the SIP edge (#3441).
+{
+  const stripped = await services.providerSetup.stripRetiredCredentials()
+  if (stripped > 0) console.log(`[llamenos] Removed retired provider-WebRTC credentials from ${stripped} provider config(s)`)
+}
 console.log('[llamenos] Default settings, roles and platform admin ensured')
 
 // --- Ban list vs ban key (#2829) ---

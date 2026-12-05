@@ -10,7 +10,6 @@ import {
 import { testProviderConnection } from '@/lib/api/provider-setup'
 import { TELEPHONY_PROVIDER_LABELS } from '@shared/types'
 import { SettingsSection } from '@/components/settings-section'
-import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
@@ -91,9 +90,7 @@ export function TelephonyProviderSection({ config, draft, onConfigChange, onDraf
             value={draft.type || 'twilio'}
             onChange={(e) => {
               const type = e.target.value as TelephonyProviderType
-              // In-app audio (WebRTC) only exists for some providers; never
-              // carry the flag over to one that cannot honour it.
-              onDraftChange({ type, ...(supportsInAppAudio(type) ? {} : { webrtcEnabled: false }) })
+              onDraftChange({ type })
               setTestResult(null)
             }}
             className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
@@ -256,55 +253,6 @@ export function TelephonyProviderSection({ config, draft, onConfigChange, onDraf
               />
             </div>
           </>
-        )}
-
-        {/* WebRTC Config — only for providers that carry in-app audio */}
-        {supportsInAppAudio(draft.type || 'twilio') && (
-          <div className="space-y-3 rounded-lg border border-border p-4">
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <Label className="text-sm font-medium">{t('telephonyProvider.webrtcConfig')}</Label>
-                <p className="text-xs text-muted-foreground">{t('telephonyProvider.webrtcConfigHelp')}</p>
-              </div>
-              <Switch
-                checked={draft.webrtcEnabled || false}
-                onCheckedChange={(checked) => updateDraft({ webrtcEnabled: checked })}
-                data-testid="webrtc-enabled-switch"
-              />
-            </div>
-            {draft.webrtcEnabled && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <Label>{t('telephonyProvider.apiKeySid')}</Label>
-                  <p className="text-xs text-muted-foreground">{t('telephonyProvider.apiKeySidHelp')}</p>
-                  <Input
-                    value={draft.apiKeySid || ''}
-                    onChange={(e) => updateDraft({ apiKeySid: e.target.value })}
-                    placeholder="SK..."
-                    data-testid="api-key-sid"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label>{t('telephonyProvider.apiKeySecret')}</Label>
-                  <Input
-                    type="password"
-                    value={draft.apiKeySecret || ''}
-                    onChange={(e) => updateDraft({ apiKeySecret: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1 sm:col-span-2">
-                  <Label>{t('telephonyProvider.twimlAppSid')}</Label>
-                  <p className="text-xs text-muted-foreground">{t('telephonyProvider.twimlAppSidHelp')}</p>
-                  <Input
-                    value={draft.twimlAppSid || ''}
-                    onChange={(e) => updateDraft({ twimlAppSid: e.target.value })}
-                    placeholder="AP..."
-                    data-testid="twiml-app-sid"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
         )}
 
         {/* Test result */}

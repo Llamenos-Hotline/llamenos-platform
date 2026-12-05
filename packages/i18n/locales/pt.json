@@ -3734,6 +3734,10 @@
     "autoLockDesc": "Automatically lock the app after inactivity",
     "autoLockNever": "Never",
     "biometric": "Biometric Unlock",
+    "biometricDesc": "Desbloqueie com sua impressão digital ou rosto em vez de digitar seu PIN. Seu PIN continua funcionando e nunca é desativado.",
+    "biometricEnrolled": "O desbloqueio biométrico está ativado neste dispositivo.",
+    "biometricInvalidated": "A biometria do seu dispositivo mudou, então o desbloqueio biométrico foi desativado. Reative-o abaixo ou continue usando seu PIN.",
+    "biometricPinPrompt": "Digite seu PIN para ativar o desbloqueio biométrico",
     "browserNotifications": "Notificações do navegador",
     "browserNotificationsDescription": "Exibir uma notificação do sistema para chamadas recebidas",
     "build": "Build",
@@ -3786,6 +3790,7 @@
     "hubUrl": "Hub URL",
     "identity": "Identity",
     "identityHeader": "Identity",
+    "inAppAudioNotAvailable": "As chamadas dentro do app não estão disponíveis nesta implantação. As chamadas tocam no seu telefone.",
     "keyBackup": "Key Backup",
     "keyBackupDesc": "Back up your identity key",
     "keyBackupWarning": "Store your backup securely. Anyone with your key can access your account.",
@@ -3850,12 +3855,7 @@
     "transcriptionManaged": "Managed by admin",
     "transcriptionSettings": "Transcrição",
     "version": "Version",
-    "voicemail": "Voicemail",
-    "webrtcNotConfigured": "Chamadas pelo navegador não estão disponíveis. Seu administrador precisa ativar WebRTC nas configurações do provedor de telefonia.",
-    "biometricDesc": "Desbloqueie com sua impressão digital ou rosto em vez de digitar seu PIN. Seu PIN continua funcionando e nunca é desativado.",
-    "biometricEnrolled": "O desbloqueio biométrico está ativado neste dispositivo.",
-    "biometricInvalidated": "A biometria do seu dispositivo mudou, então o desbloqueio biométrico foi desativado. Reative-o abaixo ou continue usando seu PIN.",
-    "biometricPinPrompt": "Digite seu PIN para ativar o desbloqueio biométrico"
+    "voicemail": "Voicemail"
   },
   "serverAddress": {
     "checking": "Checking...",
@@ -4433,9 +4433,6 @@
   "telephonyProvider": {
     "accountSid": "Account SID",
     "apiKey": "API Key",
-    "apiKeySecret": "API Key Secret",
-    "apiKeySid": "API Key SID",
-    "apiKeySidHelp": "Gere uma API Key no seu console Twilio/SignalWire",
     "apiSecret": "API Secret",
     "applicationId": "Application ID",
     "ariPassword": "ARI Password",
@@ -4453,7 +4450,6 @@
     "currentProvider": "Current provider",
     "description": "Configure the telephony provider used for handling calls",
     "disconnected": "Not connected",
-    "enableWebrtc": "Ativar WebRTC",
     "envFallback": "Using environment variable defaults (Twilio)",
     "error": "Connection error",
     "inAppAudioSupported": "Os voluntários podem atender chamadas no app (áudio no app).",
@@ -4480,11 +4476,7 @@
     "testFailed": "Connection failed",
     "testSuccess": "Connection successful",
     "testing": "Testing...",
-    "title": "Telephony Provider",
-    "twimlAppSid": "TwiML App SID",
-    "twimlAppSidHelp": "Crie um TwiML App com a URL de voz apontando para seu webhook",
-    "webrtcConfig": "Configuração WebRTC",
-    "webrtcConfigHelp": "Ativar chamadas baseadas em navegador para voluntários. Requer credenciais adicionais."
+    "title": "Telephony Provider"
   },
   "testConnection": "Test Connection",
   "timeline": {

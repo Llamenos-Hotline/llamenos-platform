@@ -1,23 +1,21 @@
 /**
- * WebRTC call handling for in-browser calling.
+ * Call-audio lifecycle for in-app calling.
  *
- * No provider currently ships a browser audio client in this repo: the
- * client SDK that would carry in-app audio (e.g. `@twilio/voice-sdk` for
- * Twilio/SignalWire, see `in-app-audio.ts` for which providers are capable
- * of it in principle) is not installed anywhere in the monorepo. Until one
- * is, `initWebRtc` always reports the `unsupported` state — never `ready`
- * (nothing would carry the audio) and never `error` (there is nothing to
- * fail at loading). See issue #1147: an earlier version of this file loaded
- * `@twilio/voice-sdk` through a deliberately unresolvable `@vite-ignore`
- * dynamic import, which meant a `browser`/`both` volunteer could press
- * Answer — flipping the call to in-progress server-side with no media
- * bridge — while the caller heard silence.
+ * No audio client ships in this module: `initWebRtc` always reports the
+ * `unsupported` state — never `ready` (nothing would carry the audio) and never
+ * `error` (there is nothing to fail at loading). See issue #1147: an earlier
+ * version of this file loaded `@twilio/voice-sdk` through a deliberately
+ * unresolvable `@vite-ignore` dynamic import, which meant a `browser`/`both`
+ * volunteer could press Answer — flipping the call to in-progress server-side
+ * with no media bridge — while the caller heard silence.
+ *
+ * In-app audio is carried over our own SIP edge, not a provider browser SDK
+ * (#1147, #3441): the credential comes from `GET /api/telephony/sip-token` and
+ * `in-app-audio.ts` says which providers can issue one. The provider-WebRTC
+ * token routes this module once anticipated no longer exist.
  *
  * For every provider, calls still ring volunteers' phones (PSTN parallel
  * ringing carries that leg's audio regardless of this module).
- *
- * The actual media handling is done by the provider's SDK — this module
- * manages lifecycle (init, accept, hangup, mute) and exposes events.
  */
 
 export type WebRtcState = 'idle' | 'initializing' | 'ready' | 'ringing' | 'connected' | 'error' | 'unsupported'

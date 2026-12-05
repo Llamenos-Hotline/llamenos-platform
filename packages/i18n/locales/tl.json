@@ -3734,6 +3734,10 @@
     "autoLockDesc": "Automatically lock the app after inactivity",
     "autoLockNever": "Never",
     "biometric": "Biometric Unlock",
+    "biometricDesc": "Unlock with your fingerprint or face instead of typing your PIN. Your PIN still works and is never disabled.",
+    "biometricEnrolled": "Biometric unlock is on for this device.",
+    "biometricInvalidated": "Your device's biometrics changed, so biometric unlock was turned off. Re-enable it below, or continue using your PIN.",
+    "biometricPinPrompt": "Enter your PIN to enable biometric unlock",
     "browserNotifications": "Mga notipikasyon ng browser",
     "browserNotificationsDescription": "Magpakita ng notipikasyon ng system para sa papasok na tawag",
     "build": "Build",
@@ -3786,6 +3790,7 @@
     "hubUrl": "Hub URL",
     "identity": "Identity",
     "identityHeader": "Identity",
+    "inAppAudioNotAvailable": "Hindi available ang pagtawag sa loob ng app para sa deployment na ito. Magri-ring ang mga tawag sa iyong telepono.",
     "keyBackup": "Key Backup",
     "keyBackupDesc": "Back up your identity key",
     "keyBackupWarning": "Store your backup securely. Anyone with your key can access your account.",
@@ -3850,12 +3855,7 @@
     "transcriptionManaged": "Managed by admin",
     "transcriptionSettings": "Transkripsyon",
     "version": "Version",
-    "voicemail": "Voicemail",
-    "webrtcNotConfigured": "Hindi available ang pagtawag sa browser. Kailangang i-enable ng iyong admin ang WebRTC sa mga setting ng telephony provider.",
-    "biometricDesc": "Unlock with your fingerprint or face instead of typing your PIN. Your PIN still works and is never disabled.",
-    "biometricEnrolled": "Biometric unlock is on for this device.",
-    "biometricInvalidated": "Your device's biometrics changed, so biometric unlock was turned off. Re-enable it below, or continue using your PIN.",
-    "biometricPinPrompt": "Enter your PIN to enable biometric unlock"
+    "voicemail": "Voicemail"
   },
   "serverAddress": {
     "checking": "Checking...",
@@ -4433,9 +4433,6 @@
   "telephonyProvider": {
     "accountSid": "Account SID",
     "apiKey": "API Key",
-    "apiKeySecret": "API Key Secret",
-    "apiKeySid": "API Key SID",
-    "apiKeySidHelp": "Bumuo ng API Key sa iyong Twilio/SignalWire console",
     "apiSecret": "API Secret",
     "applicationId": "Application ID",
     "ariPassword": "ARI Password",
@@ -4453,7 +4450,6 @@
     "currentProvider": "Current provider",
     "description": "Configure the telephony provider used for handling calls",
     "disconnected": "Not connected",
-    "enableWebrtc": "I-enable ang WebRTC",
     "envFallback": "Using environment variable defaults (Twilio)",
     "error": "Connection error",
     "inAppAudioSupported": "Maaaring sagutin ng mga boluntaryo ang mga tawag sa app (audio sa app).",
@@ -4480,11 +4476,7 @@
     "testFailed": "Connection failed",
     "testSuccess": "Connection successful",
     "testing": "Testing...",
-    "title": "Telephony Provider",
-    "twimlAppSid": "TwiML App SID",
-    "twimlAppSidHelp": "Gumawa ng TwiML App na may voice URL na nakaturo sa iyong webhook",
-    "webrtcConfig": "Konfigurasyong WebRTC",
-    "webrtcConfigHelp": "I-enable ang pagtawag gamit ang browser para sa mga boluntaryo. Nangangailangan ng karagdagang mga kredensyal."
+    "title": "Telephony Provider"
   },
   "testConnection": "Test Connection",
   "timeline": {

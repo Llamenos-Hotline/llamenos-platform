@@ -3734,6 +3734,10 @@
     "autoLockDesc": "Automatically lock the app after inactivity",
     "autoLockNever": "Never",
     "biometric": "Biometric Unlock",
+    "biometricDesc": "Unlock with your fingerprint or face instead of typing your PIN. Your PIN still works and is never disabled.",
+    "biometricEnrolled": "Biometric unlock is on for this device.",
+    "biometricInvalidated": "Your device's biometrics changed, so biometric unlock was turned off. Re-enable it below, or continue using your PIN.",
+    "biometricPinPrompt": "Enter your PIN to enable biometric unlock",
     "browserNotifications": "Notifikasyon navigatè",
     "browserNotificationsDescription": "Montre yon notifikasyon sistèm pou apèl ki antre",
     "build": "Build",
@@ -3786,6 +3790,7 @@
     "hubUrl": "Hub URL",
     "identity": "Identity",
     "identityHeader": "Identity",
+    "inAppAudioNotAvailable": "Apèl andedan aplikasyon an pa disponib pou deplwaman sa a. Apèl yo sonnen sou telefòn ou.",
     "keyBackup": "Key Backup",
     "keyBackupDesc": "Back up your identity key",
     "keyBackupWarning": "Store your backup securely. Anyone with your key can access your account.",
@@ -3850,12 +3855,7 @@
     "transcriptionManaged": "Managed by admin",
     "transcriptionSettings": "Transkripsyon",
     "version": "Version",
-    "voicemail": "Voicemail",
-    "webrtcNotConfigured": "Apèl nan navigatè pa disponib. Admin ou bezwen aktive WebRTC nan paramèt founisè telefoni a.",
-    "biometricDesc": "Unlock with your fingerprint or face instead of typing your PIN. Your PIN still works and is never disabled.",
-    "biometricEnrolled": "Biometric unlock is on for this device.",
-    "biometricInvalidated": "Your device's biometrics changed, so biometric unlock was turned off. Re-enable it below, or continue using your PIN.",
-    "biometricPinPrompt": "Enter your PIN to enable biometric unlock"
+    "voicemail": "Voicemail"
   },
   "serverAddress": {
     "checking": "Checking...",
@@ -4433,9 +4433,6 @@
   "telephonyProvider": {
     "accountSid": "Account SID",
     "apiKey": "API Key",
-    "apiKeySecret": "API Key Secret",
-    "apiKeySid": "API Key SID",
-    "apiKeySidHelp": "Jenere yon API Key nan konsol Twilio/SignalWire ou",
     "apiSecret": "API Secret",
     "applicationId": "Application ID",
     "ariPassword": "ARI Password",
@@ -4453,7 +4450,6 @@
     "currentProvider": "Current provider",
     "description": "Configure the telephony provider used for handling calls",
     "disconnected": "Not connected",
-    "enableWebrtc": "Aktive WebRTC",
     "envFallback": "Using environment variable defaults (Twilio)",
     "error": "Connection error",
     "inAppAudioSupported": "Volontè yo ka reponn apèl yo andedan app la (odyo andedan app la).",
@@ -4480,11 +4476,7 @@
     "testFailed": "Connection failed",
     "testSuccess": "Connection successful",
     "testing": "Testing...",
-    "title": "Telephony Provider",
-    "twimlAppSid": "TwiML App SID",
-    "twimlAppSidHelp": "Kreye yon TwiML App avèk URL vwa ki dirije nan webhook ou",
-    "webrtcConfig": "Konfigirasyon WebRTC",
-    "webrtcConfigHelp": "Aktive apèl nan navigatè pou volontè yo. Mande plis enfòmasyon koneksyon."
+    "title": "Telephony Provider"
   },
   "testConnection": "Test Connection",
   "timeline": {

@@ -2,6 +2,7 @@ import { clearTables } from '../../db/reset-tables'
 import { eq, and, desc, sql } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
 import type { Database } from '../../db'
+import { RETIRED_PROVIDER_FIELDS } from '@protocol/schemas/settings'
 import { providerConfigs, oauthStates, signalRegistrations, a2pRegistrations } from '../../db/schema'
 import type { TelephonyProviderType } from '@protocol/schemas/settings'
 import type {
@@ -82,6 +83,48 @@ export class ProviderSetup {
     })
 
     return { ok: true }
+  }
+
+  /**
+   * Remove the provider-WebRTC fields (`RETIRED_PROVIDER_FIELDS`) from every
+   * stored provider config (#3441). An admin who switched provider WebRTC on
+   * during the pilot saved a Twilio/SignalWire API key secret the platform never
+   * uses; it must not linger at rest. Run at boot: the credentials are sealed
+   * under SERVER_KEK, which lives in the application's environment, so a SQL
+   * migration cannot reach inside them. Idempotent; returns how many rows were
+   * rewritten. A row that cannot be opened (a rotated key) is left as it is and
+   * reported — one unreadable row must not stop the server booting.
+   */
+  async stripRetiredCredentials(): Promise<number> {
+    const rows = await this.db
+      .select({ id: providerConfigs.id, credentials: providerConfigs.credentials })
+      .from(providerConfigs)
+    let rewritten = 0
+    for (const row of rows) {
+      if (!row.credentials) continue
+      let creds: Record<string, unknown>
+      let sealed = true
+      try {
+        creds = decryptCredentials(row.credentials, this.serverKek)
+      } catch {
+        try {
+          // A mock provider's credentials are stored as plain JSON (no secret to seal).
+          creds = JSON.parse(row.credentials) as Record<string, unknown>
+          sealed = false
+        } catch {
+          console.warn(`[llamenos] provider config ${row.id}: credentials could not be opened; retired fields not checked`)
+          continue
+        }
+      }
+      if (!RETIRED_PROVIDER_FIELDS.some((field) => field in creds)) continue
+      for (const field of RETIRED_PROVIDER_FIELDS) delete creds[field]
+      await this.db
+        .update(providerConfigs)
+        .set({ credentials: sealed ? encryptCredentials(creds, this.serverKek) : JSON.stringify(creds) })
+        .where(eq(providerConfigs.id, row.id))
+      rewritten++
+    }
+    return rewritten
   }
 
   async testConnection(

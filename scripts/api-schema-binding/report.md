@@ -7,12 +7,12 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 
 | Verdict | Count |
 |---|---|
-| BOUND | 411 |
-| N/A | 230 |
+| BOUND | 410 |
+| N/A | 229 |
 | UNRESOLVED | 153 |
 | NO_SERVER_ROUTE | 2 |
 
-Client functions analyzed: **398**
+Client functions analyzed: **397**
 Server mount targets that could not be statically resolved: **0**
 
 ## Per-function bindings
@@ -405,8 +405,7 @@ Server mount targets that could not be statically resolved: **0**
 | `getTelephonyProvider` | src/client/lib/api/telephony.ts:9 | GET | `/settings/telephony-provider` | N/A | N/A |  |
 | `updateTelephonyProvider` | src/client/lib/api/telephony.ts:13 | POST | `/provider-setup/configure` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `testTelephonyProvider` | src/client/lib/api/telephony.ts:34 | POST | `/settings/telephony-provider/test` | BOUND | BOUND |  |
-| `getWebRtcToken` | src/client/lib/api/telephony.ts:43 | GET | `/telephony/webrtc-token` | N/A | BOUND |  |
-| `getWebRtcStatus` | src/client/lib/api/telephony.ts:47 | GET | `/telephony/webrtc-status` | N/A | BOUND |  |
+| `getSipStatus` | src/client/lib/api/telephony.ts:44 | GET | `/telephony/sip-status` | N/A | BOUND |  |
 | `listTriageQueue` | src/client/lib/api/triage.ts:9 | GET | `/reports` | N/A | BOUND |  |
 | `updateReportConversionStatus` | src/client/lib/api/triage.ts:17 | PATCH | `/reports/:param` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `getLinkedCasesForReport` | src/client/lib/api/triage.ts:24 | GET | `/reports/:param/records` | N/A | BOUND |  |
