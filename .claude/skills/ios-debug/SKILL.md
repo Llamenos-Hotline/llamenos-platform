@@ -1,6 +1,6 @@
 ---
 name: ios-debug
-description: iOS build, test, and debugging workflows for the Llamenos project. Covers SSH to the Mac, xcodebuild commands, simulator selection, XCFramework rebuilds, and UniFFI binding sync. Use when building iOS, running XCUITests, debugging crypto FFI issues, or troubleshooting Xcode/SPM problems.
+description: iOS build, test, and debugging workflows for the Llamenos project. Covers SSH to Mac M4, xcodebuild commands, simulator selection, XCFramework rebuilds, and UniFFI binding sync. Use when building iOS, running XCUITests, debugging crypto FFI issues, or troubleshooting Xcode/SPM problems.
 user-invocable: false
 ---
 
@@ -9,7 +9,7 @@ user-invocable: false
 ## Mac SSH Setup
 
 **Host alias**: `ssh mac`
-**Toolchain**: macOS 15.x, Xcode 16+
+**Hardware**: Mac mini M4, macOS 15.x, Xcode 16+
 **iOS Simulator runtime**: iOS 17+ — available: iPhone 15 series, iPhone 16 series, iPad Pro/Air/mini
 **Worktree path**: `~/.worktrees/<branch-name>` (NOT `~/projects/llamenos/.worktrees/`)
 

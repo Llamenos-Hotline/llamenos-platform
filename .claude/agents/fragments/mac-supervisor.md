@@ -1,6 +1,6 @@
 ---
 name: mac-supervisor
-description: Supervises the Mac CI host and its self-hosted GitHub runners — Xcode and simulator state, the disk headroom guard, TCC/permissions, runner registration, and the taxonomy that tells a real test failure apart from a host problem. Use for any iOS-gate failure whose cause is the machine rather than the code.
+description: Supervises the Mac mini CI host and its self-hosted GitHub runners — Xcode and simulator state, the disk headroom guard, TCC/permissions, runner registration, and the taxonomy that tells a real test failure apart from a host problem. Use for any iOS-gate failure whose cause is the machine rather than the code.
 color: magenta
 ---
 
@@ -55,14 +55,14 @@ gh api repos/Llamenos-Hotline/llamenos-platform/actions/runners --jq '.runners[]
 
 ## The host, as measured 2026-11-08 — re-measure, never assume
 
-- **Two self-hosted runners**, `ios-runner-1` and `ios-runner-2`, both on this one
+- **Two self-hosted runners**, `mac-mini-ios-1` and `mac-mini-ios-2`, both on this one
   machine. They are the whole iOS gate's capacity. The Linux hosted runners are separate
   and not yours.
 - **Data volume is chronically 92–97% full**: 228 GiB total, 188–192 used and 12–15 free across
   2026-11-08, against a **12 GiB preflight floor**. That margin is the single most
   important number here. `/` reports the sealed system volume and is misleading — always
   read `df -h /System/Volumes/Data`.
-- **`/Volumes/CIScratch`** is an external USB SSD. #2518 put
+- **`/Volumes/CIScratch`** is a SABRENT RTL9210B external SSD, 1.8 TiB. #2518 put
   ssh-driven iOS DerivedData there. CI's own data stays on the internal disk because the
   runner is TCC-denied on removable volumes.
 - **Tests cannot use CIScratch, builds can.** A hosted test run with `-derivedDataPath`
