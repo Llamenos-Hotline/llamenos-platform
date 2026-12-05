@@ -587,6 +587,9 @@ describe('layer 2 argv (structural)', () => {
 
   it('runs under a named systemd scope with CPU, memory and wall limits and an RLIMIT_CPU', () => {
     expect(argv.slice(0, 3)).toEqual([SYSTEMD_RUN, '--user', '--scope'])
+    // Pinned, not left to the systemd default (which differs between versions): see layer2Argv.
+    expect(argv.indexOf('--expand-environment=no')).toBeGreaterThan(2)
+    expect(argv.indexOf('--expand-environment=no')).toBeLessThan(argv.indexOf('--'))
     expect(argv).toContain('--unit=rv-run-fixture')
     expect(argv).not.toContain('--collect')
     expect(argv).toContain('MemoryMax=512M')
@@ -767,6 +770,16 @@ describe.skipIf(scopeSkip !== undefined)(titled('rvRun inside layer 2 (real bwra
     const r = await rvRun(['printf', '%s', hostile], wt)
     expect(r).toEqual({ code: 0, stdout: hostile, stderr: '' })
     expect(readdirSync(wt).sort()).toEqual(['orig.txt', 'src'])
+  })
+
+  it('does not let systemd-run expand $VAR, ${VAR} or $$ in the command (the argument arrives byte for byte)', async () => {
+    // `systemd-run --scope` expands environment references in the command
+    // itself unless told not to; `HOME` is set in its own environment so a
+    // reference that was expanded would come back as that value, not literally.
+    const wt = worktree()
+    const refs = '${HOME} ${PATH} $HOME $PATH $$ ${UNSET:-x} ${'
+    const r = await rvRun(['printf', '%s', refs], wt)
+    expect(r).toEqual({ code: 0, stdout: refs, stderr: '' })
   })
 
   it('has no network', async () => {

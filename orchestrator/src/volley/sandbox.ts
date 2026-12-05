@@ -781,7 +781,12 @@ export function layer2Argv(cmd: string[], worktreeCopy: string, limits: RunLimit
     ...toolchains.flatMap((t) => (t.env ?? []).map(([k, v]): [string, string] => [k, v])),
   ]
   const argv = [
-    SYSTEMD_RUN, '--user', '--scope', '--quiet', `--unit=${unit}`,
+    // `--expand-environment=no`: with it on, systemd-run itself rewrites `$VAR`,
+    // `${VAR}` and `$$` in the command's arguments (and refuses `$(`) from ITS
+    // environment, so a run's argument would not arrive as written and a `${HOME}`
+    // would name the host's. `--scope` has defaulted to off, but the man page says
+    // that will flip, and a newer systemd already has. Never leave it to the default.
+    SYSTEMD_RUN, '--user', '--scope', '--quiet', '--expand-environment=no', `--unit=${unit}`,
     '-p', `CPUQuota=${RV_CPU_QUOTA}`, '-p', `MemoryMax=${limits.memMiB}M`, '-p', 'MemorySwapMax=0',
     '-p', `TasksMax=${RV_TASKS_MAX}`, '-p', `RuntimeMaxSec=${limits.wallSec}`, '--',
     BWRAP, '--unshare-all', '--unshare-net', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--clearenv',
