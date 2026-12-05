@@ -24,7 +24,7 @@ const { node, state, untranslatedMarker } = Astro.props;
 >
   <span lang={node.translated ? undefined : 'en'} dir={node.translated ? undefined : 'ltr'}>{node.label}</span>
   {!node.translated && (
-    <span class="ms-2 rounded border border-border px-1 text-[10px] uppercase leading-4 text-fg-dim">
+    <span data-untranslated-marker class="ms-2 rounded border border-border px-1 text-[10px] uppercase leading-4 text-fg-dim">
       <span aria-hidden="true">en</span>
       <span class="sr-only">{untranslatedMarker}</span>
     </span>

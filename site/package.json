@@ -6,7 +6,8 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "test": "bun test",
+    "test": "bun test src",
+    "test:built": "bun test tests",
     "check:privacy": "bun scripts/check-no-third-party.ts",
     "check:privacy:browser": "bun scripts/check-no-third-party.ts --browser",
     "deploy": "astro build && bun run check:privacy && bunx wrangler pages deploy dist --project-name llamenos-site"
