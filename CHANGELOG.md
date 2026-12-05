@@ -257,6 +257,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - crate benches at production parameters, instruction-count and payload-size snapshots as the PR gate (#3014 stage 2) (#3285)
 
+### Privacy
+
+- no decrypted content capturable on any client (#3171)
+
 ## 0.21.25 (2026-11-26)
 
 ### Features
