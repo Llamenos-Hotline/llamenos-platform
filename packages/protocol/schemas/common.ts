@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { parsePhoneNumberFromString } from 'libphonenumber-js/min'
 
 /** Hex-encoded 32-byte Nostr public key (x-only, 64 hex chars) */
 export const pubkeySchema = z.string().regex(/^[0-9a-f]{64}$/, 'Must be a 64-character hex string')
@@ -64,6 +65,33 @@ export const DEFAULT_HUB_TIMEZONE = 'UTC'
 
 /** E.164 phone number */
 export const e164PhoneSchema = z.string().regex(/^\+\d{7,15}$/, 'Must be E.164 format (+XXXXXXXXXXX)')
+
+/**
+ * Whether `phone` is an E.164 number a carrier could route: `+`, a real country
+ * calling code and a national number of a length that country allows (#2192).
+ *
+ * "Possible", not "valid": reserved and test ranges (the 555 block) are
+ * legitimate DIDs on a private PBX, so the public numbering plan's allocation is
+ * not a requirement. What it does refuse is the shape that rings a stranger — a
+ * national-format number read as international (`(555) 555-0133` became
+ * `+5555550133`, Brazil) — wherever the digits do not fit the country they
+ * claim. It cannot tell a mobile from a landline in a numbering plan that does
+ * not separate them (NANP); that remains the admin's to confirm.
+ */
+export function isDialablePhone(phone: string): boolean {
+  if (!/^\+[1-9]\d{6,14}$/.test(phone)) return false
+  return parsePhoneNumberFromString(phone)?.isPossible() === true
+}
+
+/**
+ * The number the organisation will ring a user on: E.164 and dialable. Every
+ * surface that stores a user's or invitee's phone declares this, so a
+ * malformed number is refused at the boundary, never stored and dialled.
+ */
+export const dialablePhoneSchema = z
+  .string()
+  .max(20)
+  .refine(isDialablePhone, 'Must be a dialable E.164 number (+ country code, then the national number)')
 
 /** Pagination parameters — bounded and defaulted */
 export const paginationSchema = z.object({
@@ -203,3 +231,10 @@ export type RecipientKeyEnvelope = RecipientEnvelope
 
 /** HPKE-wrapped file encryption key for one recipient. */
 export type FileKeyEnvelope = z.infer<typeof fileKeyEnvelopeSchema>
+
+/**
+ * `dialablePhoneSchema`, or the empty string — the way an update clears the
+ * number it holds. An update omits the key to leave the number alone; `''` is
+ * the one explicit "ring nothing", never a malformed number.
+ */
+export const dialablePhoneOrEmptySchema = dialablePhoneSchema.or(z.literal(''))

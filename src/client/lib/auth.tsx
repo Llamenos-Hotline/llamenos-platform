@@ -43,6 +43,8 @@ interface AuthState {
   profileCompleted: boolean
   onBreak: boolean
   callPreference: 'phone' | 'browser' | 'both'
+  /** The E.164 number the organisation rings for this user; empty when none is held (#2192). */
+  phone: string
   sessionExpiring: boolean
   sessionExpired: boolean
   adminPubkey: string
@@ -108,6 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     profileCompleted: true,
     onBreak: false,
     callPreference: 'phone',
+    phone: '',
     sessionExpiring: false,
     sessionExpired: false,
     adminPubkey: '',
@@ -282,6 +285,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             profileCompleted: me.profileCompleted ?? true,
             onBreak: me.onBreak ?? false,
             callPreference: me.callPreference ?? 'phone',
+            phone: me.phone ?? '',
             adminPubkey: me.adminDecryptionPubkey || '',
             adminDecryptionPubkey: me.adminDecryptionPubkey || '',
             serverEventKeys: me.serverEventKeys,
@@ -323,6 +327,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             profileCompleted: me.profileCompleted ?? true,
             onBreak: me.onBreak ?? false,
             callPreference: me.callPreference ?? 'phone',
+            phone: me.phone ?? '',
             adminPubkey: me.adminDecryptionPubkey || '',
             adminDecryptionPubkey: me.adminDecryptionPubkey || '',
             serverEventKeys: me.serverEventKeys,
@@ -382,6 +387,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profileCompleted: me.profileCompleted ?? true,
         onBreak: me.onBreak ?? false,
         callPreference: me.callPreference ?? 'phone',
+        phone: me.phone ?? '',
         adminPubkey: me.adminDecryptionPubkey || '',
         adminDecryptionPubkey: me.adminDecryptionPubkey || '',
         serverEventKeys: me.serverEventKeys,
@@ -431,6 +437,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profileCompleted: me.profileCompleted ?? true,
         onBreak: me.onBreak ?? false,
         callPreference: me.callPreference ?? 'phone',
+        phone: me.phone ?? '',
         adminPubkey: me.adminDecryptionPubkey || '',
         adminDecryptionPubkey: me.adminDecryptionPubkey || '',
         serverEventKeys: me.serverEventKeys,
@@ -474,6 +481,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profileCompleted: me.profileCompleted ?? true,
         onBreak: me.onBreak ?? false,
         callPreference: me.callPreference ?? 'phone',
+        phone: me.phone ?? '',
         adminPubkey: me.adminDecryptionPubkey || '',
         adminDecryptionPubkey: me.adminDecryptionPubkey || '',
         serverEventKeys: me.serverEventKeys,
@@ -519,6 +527,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profileCompleted: me.profileCompleted ?? true,
         onBreak: me.onBreak ?? false,
         callPreference: me.callPreference ?? 'phone',
+        phone: me.phone ?? '',
         adminPubkey: me.adminDecryptionPubkey || '',
         adminDecryptionPubkey: me.adminDecryptionPubkey || '',
         serverEventKeys: me.serverEventKeys,
@@ -556,6 +565,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profileCompleted: me.profileCompleted ?? true,
         onBreak: me.onBreak ?? false,
         callPreference: me.callPreference ?? 'phone',
+        phone: me.phone ?? '',
         adminPubkey: me.adminDecryptionPubkey || '',
         adminDecryptionPubkey: me.adminDecryptionPubkey || '',
         serverEventKeys: me.serverEventKeys,
@@ -589,6 +599,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profileCompleted: me.profileCompleted ?? true,
         onBreak: me.onBreak ?? false,
         callPreference: me.callPreference ?? 'phone',
+        phone: me.phone ?? '',
         adminPubkey: me.adminDecryptionPubkey || '',
         adminDecryptionPubkey: me.adminDecryptionPubkey || '',
         serverEventKeys: me.serverEventKeys,
@@ -648,6 +659,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profileCompleted: true,
       onBreak: false,
       callPreference: 'phone',
+      phone: '',
       adminPubkey: '',
       adminDecryptionPubkey: '',
       serverEventKeys: [],

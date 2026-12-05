@@ -247,6 +247,13 @@ Body: { "name": string, "phone": string (E.164), "roleIds": string[], "hubId"?: 
         "anchor": { hub, seq, hash }, "code": uuid,
         "inviterSignature": { "inviterDevice", "inviterUserHead": { seq, hash }, "sig" } }
 Response: { "invite": InviteCode }
+`phone` is the number the hotline will RING the redeemer on, so it is refused (400) unless it
+is a dialable E.164 number (#2192): `+`, a real country calling code, and a national number
+of a length that country allows. A national-format number, one with separators, or one whose
+digits fit no country is never stored. Reserved ranges (the 555 block) pass — they are
+legitimate DIDs on a private PBX. The same rule applies to `POST /api/users`,
+`PATCH /api/users/:pubkey` and `PATCH /api/auth/me/profile`; the two updates also accept `""`
+to clear the held number (`dialablePhoneOrEmptySchema`).
 An invite always names a hub and at least one role (#2194). An omitted hubId
 resolves to the sole active hub, else the caller's sole membership, else 400; a
 server with no hub yet answers 409. `roleIds` must be non-empty: they are what the

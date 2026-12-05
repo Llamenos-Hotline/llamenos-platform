@@ -3,7 +3,6 @@ import { useState, forwardRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import PhoneInputPrimitive, {
   getCountryCallingCode,
-  isValidPhoneNumber,
   type Country,
   type Value,
 } from 'react-phone-number-input'
@@ -25,14 +24,13 @@ import {
   CommandList,
 } from '@/components/ui/command'
 import { cn } from '@/lib/utils'
-
-const E164_REGEX = /^\+\d{7,15}$/
+import { isDialablePhone } from '@protocol/schemas/common'
 
 type ValidationState = 'empty' | 'partial' | 'valid' | 'invalid'
 
 function getValidationState(value: string): ValidationState {
   if (!value || value === '+') return 'empty'
-  if (isValidPhoneNumber(value)) return 'valid'
+  if (isDialablePhone(value)) return 'valid'
   // Still typing — don't show error for short partial numbers
   const digits = value.replace(/\D/g, '')
   if (digits.length < 7) return 'partial'
@@ -85,6 +83,7 @@ function CountrySelect({ disabled, value: selectedCountry, options, onChange }: 
           disabled={disabled}
         >
           <FlagComponent country={selectedCountry} countryName={selectedCountry} />
+          <span className="text-sm tabular-nums" data-testid="phone-calling-code">+{getCountryCallingCode(selectedCountry)}</span>
           <ChevronsUpDown className={cn('-mr-2 size-4 opacity-50', disabled ? 'hidden' : 'opacity-100')} />
         </Button>
       </PopoverTrigger>
@@ -166,7 +165,6 @@ export function PhoneInput({
     >
       <PhoneInputPrimitive
         className="flex"
-        international
         defaultCountry={defaultCountry}
         value={(value || undefined) as Value | undefined}
         onChange={(val?: Value) => onChange(val || '')}
@@ -192,6 +190,11 @@ export function PhoneInput({
   )
 }
 
+/**
+ * Whether `phone` is a number the server will accept and a carrier could route
+ * (#2192) — the same check the protocol schemas apply, so a number the field
+ * calls valid is never refused at submit.
+ */
 export function isValidE164(phone: string): boolean {
-  return E164_REGEX.test(phone)
+  return isDialablePhone(phone)
 }

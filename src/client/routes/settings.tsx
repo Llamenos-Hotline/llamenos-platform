@@ -22,7 +22,7 @@ import { leaveServer } from '@/lib/server-switch'
 import { ServerAddressForm } from '@/components/setup/ServerAddressForm'
 import { isWebAuthnAvailable, registerCredential, listCredentials, deleteCredential } from '@/lib/webauthn'
 import type { WebAuthnCredentialInfo } from '@protocol/schemas/webauthn'
-import { PhoneInput } from '@/components/phone-input'
+import { PhoneInput, isValidE164 } from '@/components/phone-input'
 import { getNotificationPrefs, setNotificationPrefs } from '@/lib/notifications'
 import { useNotificationPermission } from '@/lib/use-notification-permission'
 import { LANGUAGES } from '@shared/languages'
@@ -60,7 +60,7 @@ export const Route = createFileRoute('/settings')({
 function SettingsPage() {
   const { t } = useTranslation()
   const { section } = useSearch({ from: '/settings' })
-  const { transcriptionEnabled, name: authName, spokenLanguages, callPreference, refreshProfile, publicKey, hasPermission } = useAuth()
+  const { transcriptionEnabled, name: authName, spokenLanguages, callPreference, phone: heldPhone, refreshProfile, publicKey, hasPermission } = useAuth()
   const navigate = useNavigate()
   const { toast } = useToast()
   const logoutAndRemoveKey = useLogoutAndRemoveKey()
@@ -91,7 +91,7 @@ function SettingsPage() {
 
   // Profile state
   const [profileName, setProfileName] = useState(authName || '')
-  const [profilePhone, setProfilePhone] = useState('')
+  const [profilePhone, setProfilePhone] = useState(heldPhone)
   const [profileError, setProfileError] = useState('')
   const [selectedLanguages, setSelectedLanguages] = useState<string[]>(spokenLanguages || ['en'])
 
@@ -154,7 +154,7 @@ function SettingsPage() {
 
   async function handleUpdateProfile() {
     setProfileError('')
-    if (profilePhone && !/^\+\d{7,15}$/.test(profilePhone)) {
+    if (profilePhone && !isValidE164(profilePhone)) {
       setProfileError(t('profileSettings.invalidPhone'))
       return
     }
@@ -168,7 +168,7 @@ function SettingsPage() {
     const changes = {
       ...(languagesChanged && { spokenLanguages: selectedLanguages }),
       ...(profileName && profileName !== (authName || '') && { name: profileName }),
-      ...(profilePhone && { phone: profilePhone }),
+      ...(profilePhone && profilePhone !== heldPhone && { phone: profilePhone }),
     }
     try {
       if (Object.keys(changes).length > 0) {

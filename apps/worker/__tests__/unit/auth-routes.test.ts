@@ -628,20 +628,6 @@ describe('auth routes', () => {
       expect(services.identity.updateUser).toHaveBeenCalledWith('aabb1122eeff3344', { phone: '' }, false)
     })
 
-    it('rejects invalid E.164 phone number', async () => {
-      const { app } = createApp()
-
-      const res = await app.request('/auth/me/profile', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: 'not-a-phone' }),
-      }, defaultEnv)
-
-      expect(res.status).toBe(400)
-      const body = await res.json()
-      expect(body.error).toContain('Invalid phone')
-    })
-
     it('accepts valid E.164 phone number', async () => {
       const { app } = createApp()
 

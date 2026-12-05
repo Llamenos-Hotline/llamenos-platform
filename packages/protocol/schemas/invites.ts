@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { pubkeySchema } from './common'
+import { dialablePhoneSchema, pubkeySchema } from './common'
 import { signedHubInviteSchema } from './hub-chain'
 
 /**
@@ -89,7 +89,7 @@ export type InviterSignature = z.infer<typeof inviterSignatureSchema>
 
 export const createInviteBodySchema = z.object({
   name: z.string().min(1).max(200),
-  phone: z.string().max(20),
+  phone: dialablePhoneSchema,
   /**
    * Roles the redeemer receives in the invite's hub. Omitted or empty means
    * "whatever the hub's template designates for a new member" — see
