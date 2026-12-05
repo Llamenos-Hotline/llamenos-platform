@@ -80,6 +80,14 @@ Feature: First-run setup completion
     When the admin reads the setup state
     Then the setup state body holds no wizard progress
 
+  Scenario: A completed setup cannot be used to rename the hotline
+    Given the deployment is in its first-run state
+    When the admin completes setup
+    Then the response status should be 200
+    When the admin completes setup naming the hotline "Hijacked Line"
+    Then the response status should be 409
+    And the public config names the hotline with the deployment default
+
   Scenario: Setup refuses a quick setting outside its range and stays incomplete
     Given the deployment is in its first-run state
     When the admin completes setup with a queue timeout of 10 seconds

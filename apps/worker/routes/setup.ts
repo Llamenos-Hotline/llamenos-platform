@@ -151,6 +151,17 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
     const services = c.get('services')
     const { timezone, hub: founded, hotlineName: named, settings: quick } = c.req.valid('json')
 
+    // The answers below name the instance and change settings that other
+    // permissions guard (calls, messaging, reports). Setup holds that authority
+    // only while it is in progress; a completed setup is changed where each
+    // setting lives, by whoever holds that setting's permission. A bare
+    // re-completion stays harmless and idempotent.
+    if ((named !== undefined || quick !== undefined) && (await services.setupState.getSetupState()).setupCompleted) {
+      return c.json({
+        error: 'Setup is already complete: rename the hotline and change its settings where they live, not by completing setup again',
+      }, 409)
+    }
+
     // Create default hub if none exists. Deliberately NOT caught here: if hub
     // creation or admin-role assignment fails, the request must fail too —
     // `setupCompleted` is never written, so the operator lands back on the

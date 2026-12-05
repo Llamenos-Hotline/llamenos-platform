@@ -237,6 +237,7 @@ Then('the public config names the hotline with the deployment default', async ({
   expect(hotlineName, 'a first-run deployment names the hotline from HOTLINE_NAME').toBeTruthy()
   expect(hotlineName).not.toBe('Audit Crisis Line')
   expect(hotlineName).not.toBe('Half Done Line')
+  expect(hotlineName).not.toBe('Hijacked Line')
 })
 
 Then('the completion body reports setupCompleted true', ({ world }) => {

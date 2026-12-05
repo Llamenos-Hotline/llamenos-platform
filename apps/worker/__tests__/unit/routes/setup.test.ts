@@ -422,6 +422,22 @@ describe('POST /setup/complete', () => {
       expect(mockSettings.updateCallSettings).toHaveBeenCalledWith(expect.objectContaining({ queueTimeoutSeconds: 60 }), VALID_HUB_FOUNDING.id)
     })
 
+    it('refuses to rename the hotline or change settings once setup is complete — those belong to their own permissions', async () => {
+      const { app, mockSettings } = makeApp()
+      mockSettings.getSetupState.mockResolvedValue({ setupCompleted: true })
+
+      for (const extra of [{ hotlineName: 'Renamed' }, { settings: { queueTimeoutSeconds: 60 } }]) {
+        const res = await post(app, extra)
+        expect(res.status).toBe(409)
+      }
+
+      expect(mockSettings.createHub).not.toHaveBeenCalled()
+      expect(mockSettings.updateCallSettings).not.toHaveBeenCalled()
+      expect(mockSettings.updateMessagingConfig).not.toHaveBeenCalled()
+      expect(mockSettings.updateReportCategories).not.toHaveBeenCalled()
+      expect(mockSettings.updateSetupState).not.toHaveBeenCalled()
+    })
+
     it('does not mark setup complete when a setting cannot be applied', async () => {
       const { app, mockSettings } = makeApp()
       mockSettings.getHubs.mockResolvedValue({ hubs: [] })
