@@ -11,7 +11,7 @@ Roll back a failed deployment to the previous working state.
 Releases 0.19.19 and later are published to `ghcr.io/llamenos-hotline/llamenos-platform`.
 Releases up to 0.19.18 were published before the repository moved to the
 `Llamenos-Hotline` org, and exist only under the pre-move owner: to roll back to
-one of those, put `rhonda-rodododo` in place of `llamenos-hotline` below (a
+one of those, put the pre-move owner (`<previous-registry-owner>`) in place of `llamenos-hotline` below (a
 repository transfer does not move its container packages).
 
 ```bash
