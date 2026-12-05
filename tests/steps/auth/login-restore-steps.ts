@@ -9,30 +9,25 @@ import { expect } from '@playwright/test'
 import { Given, Then } from '../fixtures'
 import { TestIds } from '../../test-ids'
 import { Timeouts } from '../../helpers'
+import { MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY } from '../../mocks/vault-storage'
 
 // --- Stored key setup ---
 
 Given('I have a stored encrypted key', async ({ page }) => {
   await page.goto('/login')
-  // Inject a fake encrypted key blob to trigger the PIN entry UI.
-  // In test builds (PLAYWRIGHT_TEST=true), useTauri is true and getSecureStore() goes through
-  // the Stronghold mock (@tauri-apps/plugin-stronghold aliased to tests/mocks/tauri-stronghold.ts).
-  // The mock stores at `stronghold:{client}:{key}` with values as JSON-encoded number[].
-  // We also set the `llamenos:` prefixed key as a fallback for the localStorage-only path.
-  await page.evaluate(() => {
-    const data = JSON.stringify({
+  // Inject a fake encrypted key blob to trigger the PIN entry UI. In test builds
+  // (PLAYWRIGHT_TEST=true) the vault is a mock (tests/mocks/vault-storage.ts):
+  // each record is plain JSON in localStorage.
+  await page.evaluate(([key, data]) => localStorage.setItem(key, data), [
+    MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY,
+    JSON.stringify({
       salt: 'aa'.repeat(16),
       iterations: 600000,
       nonce: 'bb'.repeat(24),
       ciphertext: 'cc'.repeat(32),
       state: { signingPubkeyHex: 'dd'.repeat(32) },
-    })
-    // Stronghold mock format: number[] (TextEncoder output)
-    const encoded = Array.from(new TextEncoder().encode(data))
-    // Set both prefixes to cover Stronghold mock path and localStorage fallback path
-    localStorage.setItem('stronghold:llamenos:llamenos-encrypted-device-keys', JSON.stringify(encoded))
-    localStorage.setItem('llamenos:llamenos-encrypted-device-keys', data)
-  })
+    }),
+  ])
 })
 
 // "I visit the login page" is defined in navigation-steps.ts

@@ -51,8 +51,8 @@ export function createTwilioClient() {
 /**
  * Login as the staging admin using the raw Ed25519 signing seed hex from
  * STAGING_ADMIN_SEED (the same identity seed hex `bun run bootstrap-admin`
- * prints — see scripts/bootstrap-admin.ts). Device keys live behind Tauri
- * Stronghold (src/client/lib/platform.ts getSecureStore()), so there is no
+ * prints — see scripts/bootstrap-admin.ts). Device keys live in the
+ * OS-keystore-sealed vault (src/client/lib/platform.ts getSecureStore()), so there is no
  * localStorage blob to hand-roll (that was the pre-per-device-key nsec/ECIES
  * model) — import through the same `window.__TEST_PLATFORM` bridge the
  * desktop E2E suite uses in tests/helpers.ts loginAsAdmin's key-import path.

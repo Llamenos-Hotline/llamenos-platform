@@ -32,7 +32,6 @@ async function reachRecoveryKey() {
   vi.doMock('@tauri-apps/api/core', async () => await import('../../../../../tests/mocks/tauri-core'))
   vi.doMock('@tauri-apps/api/path', async () => await import('../../../../../tests/mocks/tauri-path'))
   vi.doMock('@tauri-apps/plugin-store', async () => await import('../../../../../tests/mocks/tauri-store'))
-  vi.doMock('@tauri-apps/plugin-stronghold', async () => await import('../../../../../tests/mocks/tauri-stronghold'))
   const { ToastProvider } = await import('@/lib/toast')
   const { AdminBootstrap } = await import('../AdminBootstrap')
 
@@ -64,7 +63,7 @@ describe('AdminBootstrap recovery key copy', () => {
   afterEach(() => {
     vi.useRealTimers()
     cleanup()
-    for (const id of ['api/core', 'api/path', 'plugin-store', 'plugin-stronghold']) vi.doUnmock(`@tauri-apps/${id}`)
+    for (const id of ['api/core', 'api/path', 'plugin-store']) vi.doUnmock(`@tauri-apps/${id}`)
     vi.unstubAllEnvs()
   })
 

@@ -61,6 +61,10 @@ export type TauriIpcCommand =
   | 'capture_protection_status'
   | 'device_generate_and_load'
   | 'unlock_with_pin'
+  | 'keystore_status'
+  | 'secure_store_get'
+  | 'secure_store_set'
+  | 'secure_store_delete'
   | 'lock_crypto'
   | 'is_crypto_unlocked'
   | 'get_device_pubkeys'
@@ -243,27 +247,26 @@ export async function deviceImportAndLoad(
 }
 
 /**
- * Decrypt device keys from PIN-encrypted storage, load into CryptoState.
+ * Decrypt the stored device keys with the passphrase and load them into
+ * CryptoState. Rust reads the encrypted blob from the vault itself — the
+ * webview never supplies the key it is unlocking.
  * Returns only the device state (public keys) — secrets NEVER leave Rust.
- * Throws on lockout or key wipe. Returns null only for wrong PIN.
+ * Throws on lockout, key wipe, or a missing OS keystore. Returns null only for
+ * a wrong passphrase.
  */
-export async function unlockWithPin(
-  data: EncryptedDeviceKeys,
-  pin: string,
-): Promise<DeviceKeyState | null> {
+export async function unlockWithPin(pin: string): Promise<DeviceKeyState | null> {
   if (useTauri) {
     try {
-      return await tauriInvoke<DeviceKeyState>('unlock_with_pin', { data, pin })
+      return await tauriInvoke<DeviceKeyState>('unlock_with_pin', { pin })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      if (msg.includes('Keys wiped')) {
-        // Rust signals key wipe — clear encrypted keys from Stronghold
-        const store = await getSecureStore()
-        await store.delete(STORE_KEY)
+      // Rust counted the tenth failure and shredded the vault (key, file and
+      // lockout record) before answering; nothing is left for the webview to clear.
+      if (msg.includes('Keys wiped') || msg.includes('Locked out')) {
         throw new Error(msg)
       }
-      if (msg.includes('Locked out')) {
-        throw new Error(msg)
+      if (isKeystoreUnavailableMessage(msg)) {
+        throw new KeystoreUnavailableError(msg)
       }
       return null
     }
@@ -783,63 +786,72 @@ export async function deriveSas(
 // ── Key persistence ─────────────────────────────────────────────────
 
 const STORE_KEY = 'llamenos-encrypted-device-keys'
-const STRONGHOLD_CLIENT = 'llamenos'
 
 /**
- * Get the Stronghold store for encrypted device key persistence.
+ * The OS has no keystore this app can use (no Secret Service running, access
+ * refused). Enrolment and unlocking both stop: the vault key lives only there,
+ * and without it the device key would rest on the passphrase alone.
+ */
+export class KeystoreUnavailableError extends Error {
+  constructor(reason: string) {
+    super(reason)
+    this.name = 'KeystoreUnavailableError'
+  }
+}
+
+/** Rust prefixes every keystore refusal with `keystore_unavailable:`. */
+function isKeystoreUnavailableMessage(msg: string): boolean {
+  return msg.includes('keystore_unavailable')
+}
+
+/** Rethrow a vault command's failure as the typed error when it is the keystore's. */
+async function vaultCall<T>(cmd: 'secure_store_get' | 'secure_store_set' | 'secure_store_delete', args: Record<string, unknown>): Promise<T> {
+  try {
+    return await tauriInvoke<T>(cmd, args)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    throw isKeystoreUnavailableMessage(msg) ? new KeystoreUnavailableError(msg) : err
+  }
+}
+
+export interface KeystoreStatus {
+  available: boolean
+  /** The OS's own words, when it is not. */
+  reason?: string
+}
+
+/** Whether the OS keystore can hold the vault key right now. */
+export async function getKeystoreStatus(): Promise<KeystoreStatus> {
+  if (!useTauri) return { available: false, reason: 'Tauri required' }
+  return tauriInvoke<KeystoreStatus>('keystore_status')
+}
+
+/**
+ * The vault for the device key and the chain heads this device has verified.
  *
- * In Tauri: uses Stronghold encrypted vault (PBKDF2-SHA256 key derivation).
- * In test/browser: localStorage fallback.
- *
- * The Stronghold vault is initialized in lib.rs with LABEL_STRONGHOLD domain
- * separation. This replaces the previous tauri-plugin-store (keys.json)
- * approach, providing encrypted-at-rest storage instead of plain JSON.
+ * Sealed in Rust under a key that lives only in the OS keystore (macOS Keychain,
+ * Windows Credential Manager, Linux Secret Service). The key never crosses IPC:
+ * the webview names a record and gets its value back, nothing else. A copy of
+ * the disk without the keystore holds ciphertext no passphrase guess can open
+ * (#2145). Records are JSON; Rust refuses any name outside its short allowlist.
  */
 async function getSecureStore() {
   if (useTauri) {
-    const { Stronghold } = await import('@tauri-apps/plugin-stronghold')
-    const { appDataDir } = await import('@tauri-apps/api/path')
-    const vaultPath = `${await appDataDir()}/vault.hold`
-    const stronghold = await Stronghold.load(vaultPath, 'llamenos-device-keys')
-
-    let client
-    try {
-      client = await stronghold.loadClient(STRONGHOLD_CLIENT)
-    } catch {
-      client = await stronghold.createClient(STRONGHOLD_CLIENT)
-    }
-
-    const store = client.getStore()
-
     return {
       async get<T>(key: string): Promise<T | null> {
-        try {
-          const data = await store.get(key)
-          if (!data || data.length === 0) return null
-          const json = new TextDecoder().decode(new Uint8Array(data))
-          return JSON.parse(json) as T
-        } catch {
-          return null
-        }
+        return (await vaultCall<T | null>('secure_store_get', { name: key })) ?? null
       },
       async set(key: string, value: unknown): Promise<void> {
-        const encoded = new TextEncoder().encode(JSON.stringify(value))
-        await store.insert(key, Array.from(encoded))
-        await stronghold.save()
+        await vaultCall<void>('secure_store_set', { name: key, value })
       },
       async delete(key: string): Promise<void> {
-        try {
-          await store.remove(key)
-          await stronghold.save()
-        } catch {
-          // Key may not exist — ignore
-        }
+        await vaultCall<void>('secure_store_delete', { name: key })
       },
     }
   }
-  // H21: No localStorage fallback — Tauri Stronghold is required for device key storage.
+  // H21: no localStorage fallback — the Tauri vault is required for device key storage.
   // Test builds have __TAURI_INTERNALS__ registered so useTauri is true.
-  throw new Error('Secure storage unavailable — Tauri Stronghold required for device key storage')
+  throw new Error('Secure storage unavailable — the Tauri vault is required for device key storage')
 }
 
 /**
@@ -850,13 +862,21 @@ export async function persistAndUnlockDeviceKeys(
   encrypted: EncryptedDeviceKeys,
   pin: string,
 ): Promise<DeviceKeyState | null> {
-  const store = await getSecureStore()
-  // A head recorded for ANOTHER identity is not this one's; a restore or import
-  // of the same identity keeps it, so its rollback guard survives.
-  const head = await store.get<VerifiedSigchainHead>(SIGCHAIN_HEAD_KEY)
-  if (head && head.userPubkey !== encrypted.state.signingPubkeyHex) await store.delete(SIGCHAIN_HEAD_KEY)
-  await store.set(STORE_KEY, encrypted)
-  return unlockWithPin(encrypted, pin)
+  try {
+    const store = await getSecureStore()
+    // A head recorded for ANOTHER identity is not this one's; a restore or import
+    // of the same identity keeps it, so its rollback guard survives.
+    const head = await store.get<VerifiedSigchainHead>(SIGCHAIN_HEAD_KEY)
+    if (head && head.userPubkey !== encrypted.state.signingPubkeyHex) await store.delete(SIGCHAIN_HEAD_KEY)
+    await store.set(STORE_KEY, encrypted)
+  } catch (err) {
+    // The key was generated, imported or restored into CryptoState before it was
+    // stored. A key that could not be stored (no OS keystore) is refused, not
+    // kept live in memory with nothing behind it.
+    await lockCrypto().catch(() => undefined)
+    throw err
+  }
+  return unlockWithPin(pin)
 }
 
 /**
@@ -864,10 +884,8 @@ export async function persistAndUnlockDeviceKeys(
  * Returns null for wrong PIN, throws on lockout/wipe.
  */
 export async function unlockStoredKeys(pin: string): Promise<DeviceKeyState | null> {
-  const store = await getSecureStore()
-  const data = await store.get<EncryptedDeviceKeys>(STORE_KEY)
-  if (!data) return null
-  return unlockWithPin(data, pin)
+  if (!(await hasStoredKey())) return null
+  return unlockWithPin(pin)
 }
 
 const SIGCHAIN_HEAD_KEY = 'llamenos-verified-sigchain-head'
@@ -947,8 +965,8 @@ export async function clearStoredKey(): Promise<void> {
 }
 
 /**
- * H17: Wipe the Stronghold vault file from disk and zeroize all CryptoState.
- * This is the secure wipe path — deletes the encrypted vault file entirely.
+ * H17: Crypto-shred the vault — delete its key from the OS keystore, the sealed
+ * file from disk and the lockout record — and zeroize all CryptoState.
  */
 export async function wipeVaultFile(): Promise<void> {
   if (useTauri) {
@@ -1699,7 +1717,7 @@ export type ProvisioningImportResult = EncryptedDeviceKeys
  * New device: decrypt the provisioned signing seed and import as device keys.
  * The decrypted signing seed NEVER enters JavaScript — it goes directly from
  * decryption into CryptoState, encrypted with the user's PIN.
- * Returns the encrypted device key blob for Stronghold persistence.
+ * Returns the encrypted device key blob for persistence in the vault.
  */
 export async function provisionDecryptAndImport(
   encryptedHex: string,
