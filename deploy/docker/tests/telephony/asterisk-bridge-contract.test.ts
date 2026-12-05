@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Hono } from 'hono'
 import { AsteriskAdapter } from '@worker/telephony/asterisk'
 import { AllDialsFailedError, type TelephonyResponse } from '@worker/telephony/adapter'
+import { volunteerRingEndpoint, volunteerSipUsername } from '@worker/telephony/registrar'
 import { fakeSpeech, spoken } from '@worker/__tests__/helpers/fake-speech'
 import { classifyCaptchaSubmission, type CaptchaChallengeState } from '@worker/services/captcha-outcome'
 import { CommandHandler, ringResponse } from '../../../../sip-bridge/src/command-handler'
@@ -445,6 +446,29 @@ describe('AsteriskAdapter ⇄ sip-bridge CommandHandler', () => {
       bridgeAnswersRing(handler)
 
       await expect(adapter.ringVolunteers(ringParams)).resolves.toEqual(['leg-ok'])
+    })
+
+    // #3181: the endpoint the bridge dials for an in-app leg is the one the
+    // registrar provisioned to OFFER (dtls_setup actpass), not the one the
+    // volunteer registers through (passive, which offers a role liblinphone
+    // cannot answer with a fingerprint). The name crosses three hand-kept
+    // vocabularies — registrar, adapter, bridge — so it is checked end to end.
+    it('an in-app leg dials the ring endpoint the registrar provisions for that volunteer', async () => {
+      const worker = fakeWorker({ enabledLanguages: ['en'] })
+      handler = new CommandHandler(pbx.client, worker.webhook, bridgeConfig)
+      await handler.handleEvent(incoming)
+      bridgeAnswersRing(handler)
+      const username = volunteerSipUsername('ab'.repeat(32))
+
+      await adapter.ringVolunteers({
+        ...ringParams,
+        volunteers: [],
+        appTargets: [{ sipEndpoint: volunteerRingEndpoint(username), callToken: 'token-app' }],
+      })
+
+      expect(pbx.of('originate').map(([opts]) => (opts as { endpoint: string }).endpoint)).toEqual([
+        `PJSIP/${username}_ring`,
+      ])
     })
   })
 

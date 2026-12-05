@@ -56,6 +56,19 @@ export function volunteerSipUsername(pubkey: string): string {
   return `${VOLUNTEER_USERNAME_PREFIX}${pubkey.slice(0, 16)}`
 }
 
+const VOLUNTEER_RING_ENDPOINT_SUFFIX = '_ring'
+
+/**
+ * The PJSIP endpoint the PBX DIALS to ring a volunteer's app. It shares the
+ * volunteer's AOR (and so their registered contact and its Path), and differs
+ * from the endpoint the volunteer registers and calls through only in its
+ * DTLS role. `provisionVolunteerEndpoint` explains why the two directions
+ * need different roles (#3181).
+ */
+export function volunteerRingEndpoint(username: string): string {
+  return `${username}${VOLUNTEER_RING_ENDPOINT_SUFFIX}`
+}
+
 function base64url(bytes: Uint8Array): string {
   let bin = ''
   for (const b of bytes) bin += String.fromCharCode(b)
@@ -358,10 +371,34 @@ function requireAri(config: TelephonyProviderConfig): AriCredentials {
 }
 
 /**
- * Provision (idempotently) the PJSIP objects for one volunteer endpoint:
- * auth (userpass against the derived secret), aor (single contact — one
- * device per volunteer, a new registration evicts the stale one), endpoint
- * (inbound auth, volunteer dialplan context, NAT handling, DTLS-SRTP).
+ * Provision (idempotently) the PJSIP objects for one volunteer: auth
+ * (userpass against the derived secret), aor (single contact — one device per
+ * volunteer, a new registration evicts the stale one), and TWO endpoints on
+ * that one aor, which differ only in their DTLS-SRTP role:
+ *
+ *  - `<username>` is the endpoint the volunteer's client registers and calls
+ *    through (identified by its username). Asterisk ANSWERS the client's offers
+ *    here, so it is `dtls_setup: passive`;
+ *  - `<username>_ring` (`volunteerRingEndpoint`) is the endpoint the PBX
+ *    DIALS to ring the volunteer's app. Asterisk OFFERS here, so it is
+ *    `dtls_setup: actpass`, and it can never be identified for an inbound
+ *    request.
+ *
+ * In both directions the volunteer's client ends up the DTLS `active` side,
+ * and so the side that starts the handshake. That is what `passive` was chosen
+ * for: the client sits behind the NAT, so a handshake it starts goes outbound
+ * and opens the mapping on the way. One the PBX starts has to arrive at a
+ * mapping that does not exist yet. With `actpass` on the volunteer's endpoint,
+ * Asterisk answered the client's actpass offer as `active`, and no media moved
+ * at all on a live NATed run.
+ *
+ * Asterisk has one `dtls_setup` per endpoint, used as both its offer and its
+ * answer preference, and no per-call override. That is why there are two
+ * endpoints. A single `passive` endpoint OFFERS `setup:passive` when it rings
+ * the app, which RFC 5763 §5 does not permit an offerer. liblinphone answers
+ * that offer with no `a=setup` and no `a=fingerprint`, so DTLS can never start
+ * and inbound in-app calls never connect (#3181, measured at Tier 2). The
+ * client now refuses such an offer outright (apps/desktop/voice/src/offer.rs).
  *
  * sorcery.conf backs these objects with astdb on the asterisk-db volume, so
  * a provisioned endpoint survives a PBX restart; contacts stay in memory, so
@@ -396,12 +433,14 @@ export async function provisionVolunteerEndpoint(
     // binding + 60 s qualify) depends on this cap.
     maximum_expiration: String(REGISTRATION_MAX_EXPIRY_SECONDS),
   })
-  await ari.put('endpoint', username, {
+  // What both endpoints share: one aor, one auth, one media and NAT policy.
+  const shared = {
     // Name-only caller ID round-trips astdb cleanly — a bare name cannot be
     // re-parsed as the number "unknown" (the trunk endpoint documents why).
     callerid: 'Llamenos volunteer',
     context: VOLUNTEER_DIALPLAN_CONTEXT,
     aors: username,
+    // Inbound requests on either endpoint authenticate as the volunteer.
     auth: username,
     disallow: 'all',
     allow: 'ulaw,alaw,opus',
@@ -457,21 +496,24 @@ export async function provisionVolunteerEndpoint(
     // place. `dtls_verify: fingerprint` is the matching check on the client's.
     dtls_auto_generate_cert: 'yes',
     dtls_verify: 'fingerprint',
-    // `passive`, so the VOLUNTEER's client initiates the DTLS handshake.
-    //
-    // The active side initiates (RFC 5763 §5), and here the offerer is the
-    // volunteer — the side behind the NAT. A handshake that starts there goes
-    // outbound and opens the mapping on its way; one the PBX starts has to
-    // arrive at a mapping that does not exist yet. `actpass` made Asterisk
-    // answer `active` and no media moved at all on a live run; `passive`
-    // started it.
-    dtls_setup: 'passive',
+  }
+  // Answers the volunteer's offers: passive, so the client starts the handshake.
+  await ari.put('endpoint', username, { ...shared, dtls_setup: 'passive' })
+  // Offers to the volunteer's app: actpass, the one role an offerer may use
+  // (RFC 5763 §5). The client answers `active` and starts the handshake. This
+  // endpoint is only ever dialled: `identify_by: ip` with no `identify` object
+  // naming it means no inbound request can ever be matched to it. `auth` is
+  // still the volunteer's, as a second guard.
+  await ari.put('endpoint', volunteerRingEndpoint(username), {
+    ...shared,
+    dtls_setup: 'actpass',
+    identify_by: 'ip',
   })
 }
 
 /**
- * Revoke a volunteer's SIP identity: remove the endpoint, its aor and its
- * auth from the PBX. Deleting the objects — not the secret — is the
+ * Revoke a volunteer's SIP identity: remove both endpoints, their aor and
+ * their auth from the PBX. Deleting the objects — not the secret — is the
  * revocation: the derived secret becomes a string nothing accepts. Removal is
  * dependent-objects-first; a 404 counts as already gone.
  */
@@ -480,6 +522,7 @@ export async function removeVolunteerEndpoint(
   username: string,
 ): Promise<void> {
   const ari = ariConfigClient(requireAri(config))
+  await ari.remove('endpoint', volunteerRingEndpoint(username))
   for (const type of [...VOLUNTEER_OBJECT_TYPES].reverse() as VolunteerObjectType[]) {
     await ari.remove(type, username)
   }
@@ -502,7 +545,8 @@ interface AriEndpointState {
 
 /**
  * The volunteer SIP usernames the PBX holds a **reachable** registration for
- * right now — the set the ringing path may send an INVITE to.
+ * right now — the set the ringing path may send an INVITE to (through each
+ * one's `volunteerRingEndpoint`).
  *
  * Registration state lives at the PBX, not in our database, and this asks the
  * PBX rather than recording a registration event of our own. That choice is
@@ -540,8 +584,14 @@ export async function listReachableVolunteerEndpoints(
     const resource = endpoint.resource
     if (typeof resource !== 'string') continue
     if (!resource.startsWith(VOLUNTEER_USERNAME_PREFIX)) continue
+    // Judged on the RING endpoint, because that is the one the ringing path
+    // dials. It shares the volunteer's aor, so its state is their
+    // registration's. A volunteer whose ring endpoint is missing (provisioned
+    // before it existed, or half-removed) reads unreachable: their phone still
+    // rings, rather than an INVITE to an endpoint the PBX does not have.
+    if (!resource.endsWith(VOLUNTEER_RING_ENDPOINT_SUFFIX)) continue
     if (endpoint.state !== 'online') continue
-    reachable.add(resource)
+    reachable.add(resource.slice(0, -VOLUNTEER_RING_ENDPOINT_SUFFIX.length))
   }
   return reachable
 }

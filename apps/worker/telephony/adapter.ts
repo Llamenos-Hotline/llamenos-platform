@@ -403,8 +403,9 @@ export interface RingVolunteersParams {
   volunteers: Array<{ phone: string; callToken: string }>
   /**
    * Volunteers whose in-app SIP endpoint is registered and reachable on the
-   * PBX we run: one more parallel leg each, dialled as an INVITE to their AOR
-   * instead of an outbound call to a phone number. Same first-pickup-wins
+   * PBX we run: one more parallel leg each, dialled as an INVITE through
+   * `sipEndpoint` (the PBX endpoint that rings their registered app) instead
+   * of an outbound call to a phone number. Same first-pickup-wins
    * registry and the same `cancelRinging`, so whichever leg answers cancels
    * the rest — including a volunteer's own other leg.
    *
@@ -413,7 +414,7 @@ export interface RingVolunteersParams {
    * PBX, and no vendor has a per-volunteer AOR to dial. Adapters for vendor
    * providers therefore never receive a non-empty list.
    */
-  appTargets?: Array<{ sipAor: string; callToken: string }>
+  appTargets?: Array<{ sipEndpoint: string; callToken: string }>
   /**
    * The call's opaque push reference (services/calls.ts `pushRef`) — what its VoIP push
    * carries as `call-id`. Stamped on each in-app leg's INVITE so the app can join the ring
