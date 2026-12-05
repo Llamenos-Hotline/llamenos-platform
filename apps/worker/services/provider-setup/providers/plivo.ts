@@ -182,8 +182,9 @@ export const plivoProvider: ProviderCapabilityImpl = {
       hangup_method: 'POST',
     }
     if (urls.voiceFallback) {
+      // POST: a GET would put the caller's number in the fallback host's access log (#2170).
       appBody.fallback_answer_url = urls.voiceFallback
-      appBody.fallback_method = 'GET'
+      appBody.fallback_method = 'POST'
     }
     if (urls.sms) {
       appBody.message_url = urls.sms

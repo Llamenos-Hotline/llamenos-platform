@@ -177,7 +177,7 @@ export const signalwireProvider: ProviderCapabilityImpl = {
       call_status_callback_url: urls.voiceStatus,
     }
     if (urls.voiceFallback) {
-      // The method is left at the provider's default: the fallback host answers GET and POST alike.
+      // The method is left at the provider's default, POST: a GET would put the caller's number in the fallback host's access log.
       body.call_fallback_url = urls.voiceFallback
     }
     if (urls.sms) {

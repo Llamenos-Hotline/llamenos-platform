@@ -165,7 +165,7 @@ export const vonageProvider: ProviderCapabilityImpl = {
             answer_url: { address: urls.voiceIncoming, http_method: 'POST' },
             event_url: { address: urls.voiceStatus, http_method: 'POST' },
             ...(urls.voiceFallback
-              ? { fallback_answer_url: { address: urls.voiceFallback, http_method: 'GET' } }
+              ? { fallback_answer_url: { address: urls.voiceFallback, http_method: 'POST' } }
               : {}),
           },
         },
