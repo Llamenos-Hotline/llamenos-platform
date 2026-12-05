@@ -150,16 +150,25 @@ bun run start
 
 ## 6. Configure in Llamenos
 
+The Llamenos server reaches your PBX's ARI through three settings **on the server's own environment**, the same ones the sip-bridge uses. They are deployment configuration, not something an admin types into the app: the PBX and its SIP trunk are shared by every hub, so no hub administrator gets to point the server at a different PBX.
+
+```bash
+ARI_REST_URL=http://asterisk:8088/ari   # where the app reaches ARI (a private address is fine)
+ARI_USERNAME=llamenos
+ARI_PASSWORD=your-strong-ari-password
+```
+
+With the Docker Compose or Ansible deployment these are wired from `ARI_PASSWORD` / `ari_password` for you; set `ARI_REST_URL` (Ansible: `ari_rest_url`) only when the PBX is on another machine.
+
 1. Log in as admin
 2. Go to **Settings** → **Telephony Provider**
 3. Select **Asterisk (Self-Hosted)**
 4. Enter:
-   - **ARI URL**: `https://your-asterisk-server:8089/ari`
-   - **ARI Username**: `llamenos`
-   - **ARI Password**: your ARI password
    - **Bridge Secret**: your bridge secret
    - **Phone Number**: your SIP trunk number (E.164 format)
 5. Click **Save**
+
+Pointing the PBX's SIP trunk at your carrier (`POST /api/provider-setup/create-sip-trunk`) changes where **every** volunteer's phone call is sent, so it needs the instance-level `system:manage-instance` permission (a super admin) and is not available to a hub administrator.
 
 ## 7. Test the setup
 
@@ -207,4 +216,4 @@ media_encryption_optimistic=yes
 - **ARI connection refused**: Verify `http.conf` has `enabled=yes`
 - **No audio**: Check RTP ports (10000-20000/udp) are open and NAT is configured
 - **SIP registration failures**: Verify SIP trunk credentials and DNS
-- **sip-bridge not connecting**: Check `PBX_TYPE=asterisk` is set, and that ARI_PASSWORD and BRIDGE_SECRET match in both the bridge and Llamenos admin settings
+- **sip-bridge not connecting**: Check `PBX_TYPE=asterisk` is set, and that `ARI_PASSWORD` is the same on the bridge and on the Llamenos server, and that `BRIDGE_SECRET` matches in both the bridge and Llamenos admin settings

@@ -99,7 +99,7 @@ describe('one store for the hotline number (#1331)', () => {
   it('routes a call to a number an operator declared through the provider form', async () => {
     const hubId = await createHub()
     // The provider form: credentials plus the DIDs the carrier delivers.
-    await services.providerSetup.configure('asterisk', { ariUrl: 'http://pbx:8088' }, hubId, undefined, ['+15551000001', '+15551000002'], 'platform')
+    await services.providerSetup.configure('asterisk', {}, hubId, undefined, ['+15551000001', '+15551000002'], 'platform')
 
     const adapter = fakeProvider()
     expect(await incomingCall(adapter, '+15551000001')).toContain('<Gather')
@@ -111,7 +111,7 @@ describe('one store for the hotline number (#1331)', () => {
 
   it('routes the single-number form of the provider setup the same way', async () => {
     const hubId = await createHub()
-    await services.providerSetup.configure('asterisk', { ariUrl: 'http://pbx:8088' }, hubId, '+15551000003', undefined, 'platform')
+    await services.providerSetup.configure('asterisk', {}, hubId, '+15551000003', undefined, 'platform')
     const adapter = fakeProvider()
     expect(await incomingCall(adapter, '+15551000003')).toContain('<Gather')
     expect(adapter.handleLanguageMenu).toHaveBeenLastCalledWith(expect.objectContaining({ hubId }))
@@ -188,7 +188,7 @@ describe('one store for the hotline number (#1331)', () => {
 
   it('reports the hub number as the number a hub-scoped provider dials from', async () => {
     const hubId = await createHub()
-    await services.providerSetup.configure('asterisk', { ariUrl: 'http://pbx:8088' }, hubId, undefined, ['+15551000070'], 'platform')
+    await services.providerSetup.configure('asterisk', {}, hubId, undefined, ['+15551000070'], 'platform')
     const provider = await services.providerConfig.getTelephonyProvider(ENV.SERVER_KEK, hubId)
     expect(provider?.phoneNumber).toBe('+15551000070')
     const status = await services.providerSetup.getProviderStatus('asterisk', hubId)
@@ -208,7 +208,7 @@ describe('one store for the hotline number (#1331)', () => {
   describe('authority: a hub administrator cannot capture calls the platform account carries', () => {
     it("a number a hub's own administrator declares routes only calls that hub's own account delivers", async () => {
       const hubId = await createHub()
-      await services.providerSetup.configure('asterisk', { ariUrl: 'http://pbx:8088' }, hubId, undefined, ['+15551000090'], 'hub')
+      await services.providerSetup.configure('asterisk', {}, hubId, undefined, ['+15551000090'], 'hub')
       const adapter = fakeProvider()
 
       // Through the hub's own provider account: routed.

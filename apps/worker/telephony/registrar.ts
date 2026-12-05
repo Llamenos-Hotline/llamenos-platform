@@ -8,7 +8,7 @@ import { hasAnyHubAccess, type Role } from '@shared/permissions'
 import { HMAC_SIP_VOLUNTEER_SECRET } from '@shared/crypto-labels'
 import { SipConnectionParams } from './sip-tokens'
 import { safeFetch } from '../lib/safe-fetch'
-import { validateExternalUrl } from '../lib/ssrf-guard'
+import { ariAuthorization, requireDeploymentAri, type DeploymentAri } from '../lib/deployment-ari'
 import { createLogger } from '../lib/logger'
 
 const logger = createLogger('telephony.registrar')
@@ -317,20 +317,14 @@ export function buildVolunteerSipParams(
 // ARI provisioning
 // ---------------------------------------------------------------------------
 
-export interface AriCredentials {
-  ariUrl: string
-  ariUsername: string
-  ariPassword: string
-}
-
 const VOLUNTEER_OBJECT_TYPES = ['auth', 'aor', 'endpoint'] as const
 type VolunteerObjectType = (typeof VOLUNTEER_OBJECT_TYPES)[number]
 
 /** ARI's dynamic config API for the res_pjsip objects of one volunteer endpoint. */
-function ariConfigClient(ari: AriCredentials) {
-  const headers = { Authorization: `Basic ${btoa(`${ari.ariUsername}:${ari.ariPassword}`)}` }
+function ariConfigClient(ari: DeploymentAri) {
+  const headers = { Authorization: ariAuthorization(ari) }
   const url = (type: VolunteerObjectType, id: string) =>
-    `${ari.ariUrl}/ari/asterisk/config/dynamic/res_pjsip/${type}/${encodeURIComponent(id)}`
+    `${ari.ariUrl}/asterisk/config/dynamic/res_pjsip/${type}/${encodeURIComponent(id)}`
 
   return {
     async put(type: VolunteerObjectType, id: string, fields: Record<string, string>): Promise<void> {
@@ -360,14 +354,14 @@ function ariConfigClient(ari: AriCredentials) {
   }
 }
 
-function requireAri(config: TelephonyProviderConfig): AriCredentials {
+/**
+ * The PBX's ARI endpoint — the deployment's (see lib/deployment-ari.ts), never
+ * a field of the provider config the admin saved. `config` only says whether
+ * this deployment's provider is the self-hosted PBX at all.
+ */
+function requireAri(config: TelephonyProviderConfig): DeploymentAri {
   if (config.type !== 'asterisk') throw new Error(`No SIP registrar for provider: ${config.type}`)
-  if (!config.ariUrl || !config.ariUsername || !config.ariPassword) {
-    throw new Error('Missing Asterisk ARI credentials — cannot reach the registrar')
-  }
-  const ssrfError = validateExternalUrl(config.ariUrl, 'Asterisk ARI URL')
-  if (ssrfError) throw new Error(ssrfError)
-  return { ariUrl: config.ariUrl, ariUsername: config.ariUsername, ariPassword: config.ariPassword }
+  return requireDeploymentAri()
 }
 
 /**
@@ -570,8 +564,8 @@ export async function listReachableVolunteerEndpoints(
   config: TelephonyProviderConfig,
 ): Promise<Set<string>> {
   const ari = requireAri(config)
-  const res = await safeFetch(`${ari.ariUrl}/ari/endpoints/PJSIP`, {
-    headers: { Authorization: `Basic ${btoa(`${ari.ariUsername}:${ari.ariPassword}`)}` },
+  const res = await safeFetch(`${ari.ariUrl}/endpoints/PJSIP`, {
+    headers: { Authorization: ariAuthorization(ari) },
     ssrfGuard: false,
   })
   if (!res.ok) {

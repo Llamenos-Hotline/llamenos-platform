@@ -37,12 +37,10 @@ export interface TelephonyProviderConfig {
   authId?: string
   // authToken shared with Twilio field
 
-  // Asterisk ARI
-  ariUrl?: string           // e.g. https://asterisk.example.com:8089/ari
-  ariUsername?: string
-  ariPassword?: string
+  // Asterisk — its ARI endpoint is the deployment's (ARI_REST_URL, ARI_USERNAME,
+  // ARI_PASSWORD on the app), never a field of this config (#1332)
   bridgeCallbackUrl?: string // URL the ARI bridge posts webhooks to
-  bridgeSecret?: string      // Separate HMAC secret for bridge<->worker auth (never reuse ariPassword)
+  bridgeSecret?: string      // Separate HMAC secret for bridge<->worker auth (never reuse the ARI password)
 
   // Telnyx
   connectionId?: string     // Telnyx TeXML application id
@@ -85,7 +83,7 @@ export const PROVIDER_REQUIRED_FIELDS: Record<TelephonyProviderType, (keyof Tele
   signalwire: ['accountSid', 'authToken', 'signalwireSpace', 'phoneNumber'],
   vonage: ['apiKey', 'apiSecret', 'applicationId', 'phoneNumber'],
   plivo: ['authId', 'authToken', 'phoneNumber'],
-  asterisk: ['ariUrl', 'ariUsername', 'ariPassword', 'bridgeSecret', 'phoneNumber'],
+  asterisk: ['bridgeSecret', 'phoneNumber'],
   telnyx: ['apiKey', 'connectionId', 'phoneNumber'],
   bandwidth: ['authId', 'authToken', 'bandwidthAppId', 'phoneNumber'],
   freeswitch: ['freeswitchBridgeUrl', 'freeswitchBridgeSecret', 'phoneNumber'],

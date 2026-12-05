@@ -169,6 +169,17 @@ services:
       # not the ARI password. No fallback to another secret: in-app SIP is
       # refused while it is unset. Required with the asterisk profile.
       - "SIP_REGISTRAR_SECRET=${SIP_REGISTRAR_SECRET:-}"
+      # The PBX's ARI endpoint as the app reaches it (#1332). The worker writes the
+      # SIP trunk and every volunteer's endpoint through it, so it is deployment
+      # configuration, not a field a hub admin types: the trunk is one object for
+      # the whole PBX, and a hub-supplied endpoint let any hub re-point every other
+      # hub's carrier. Same names and credential as the sip-bridge below. No
+      # ARI_PASSWORD = no self-hosted PBX declared: the app reports so rather than
+      # guess. Put the PBX on another host by setting ARI_REST_URL — a private
+      # address is fine, you declared it.
+      - ARI_REST_URL=${ARI_REST_URL:-http://asterisk:8088/ari}
+      - ARI_USERNAME=${ARI_USERNAME:-llamenos}
+      - ARI_PASSWORD=${ARI_PASSWORD:-}
       # CoTURN relay (profile: telephony). Both must be set for /sip-token
       # to return time-limited TURN credentials; TURN_SECRET must equal the
       # coturn --static-auth-secret above. Unset = STUN-only ICE servers.

@@ -212,32 +212,6 @@ export function TelephonyProviderSection({ config, draft, onConfigChange, onDraf
         {draft.type === 'asterisk' && (
           <>
             <div className="space-y-1">
-              <Label>{t('telephonyProvider.ariUrl')}</Label>
-              <p className="text-xs text-muted-foreground">{t('telephonyProvider.ariUrlHelp')}</p>
-              <Input
-                value={draft.ariUrl || ''}
-                onChange={(e) => updateDraft({ ariUrl: e.target.value })}
-                placeholder="https://asterisk.example.com:8089/ari"
-              />
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label>{t('telephonyProvider.ariUsername')}</Label>
-                <Input
-                  value={draft.ariUsername || ''}
-                  onChange={(e) => updateDraft({ ariUsername: e.target.value })}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>{t('telephonyProvider.ariPassword')}</Label>
-                <Input
-                  type="password"
-                  value={draft.ariPassword || ''}
-                  onChange={(e) => updateDraft({ ariPassword: e.target.value })}
-                />
-              </div>
-            </div>
-            <div className="space-y-1">
               <Label>{t('telephonyProvider.bridgeCallbackUrl')}</Label>
               <p className="text-xs text-muted-foreground">{t('telephonyProvider.bridgeCallbackUrlHelp')}</p>
               <Input

@@ -13,9 +13,6 @@ const spokenBy = (commands: Command[]) => commands.flatMap((c) => (c.url && spok
 
 function createAdapter() {
   return new AsteriskAdapter(
-    'http://ari.local:8088',
-    'admin',
-    'password',
     '+15551234567',
     'http://callback.local/webhooks',
     'bridge-secret-123'

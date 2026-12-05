@@ -303,7 +303,11 @@ final class ProviderSetupViewModel {
                 ("authId", NSLocalizedString("provider_field_auth_id", comment: "Auth ID"), false),
                 ("authToken", NSLocalizedString("provider_field_auth_token", comment: "Auth Token"), true),
             ]
-        case .asterisk, .freeswitch:
+        case .asterisk:
+            // The PBX's ARI endpoint is the deployment's (ARI_REST_URL, ARI_USERNAME,
+            // ARI_PASSWORD on the app), not something an admin types (#1332).
+            return []
+        case .freeswitch:
             return [
                 ("ariUrl", NSLocalizedString("provider_field_ari_url", comment: "ARI URL"), false),
                 ("ariUsername", NSLocalizedString("provider_field_ari_username", comment: "ARI Username"), false),

@@ -34,7 +34,7 @@ vi.mock('@worker/db', () => ({ getDb: vi.fn().mockReturnValue({}) }))
 const HUB = 'hub-1'
 const CALLER = '1790000000.1'
 const BRIDGE_URL = 'http://bridge:3000'
-const adapter = new AsteriskAdapter('http://asterisk:8088', 'llamenos', 'pw', '+15550100', BRIDGE_URL, 'bridge-secret')
+const adapter = new AsteriskAdapter('+15550100', BRIDGE_URL, 'bridge-secret')
 
 // ---- a PBX that just records what the bridge asked of it ----
 

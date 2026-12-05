@@ -294,6 +294,12 @@ whisper_device: cpu
 # there is no separate toggle for it.
 ari_username: llamenos
 ari_password: ""
+# Where the APP reaches the PBX's ARI (#1332): the worker provisions the SIP trunk and every
+# volunteer's endpoint through it, so it is deployment configuration — never a provider field a
+# hub admin types. The default is the compose-network name, right whenever the app and the PBX
+# share a host. Set it when the PBX is on another machine; a private address is fine, because the
+# deployment declared it.
+# ari_rest_url: http://asterisk:8088/ari
 bridge_secret: ""
 # pbx_type: asterisk              # roles/llamenos-asterisk/defaults/main.yml
 # sip_bridge_local_port: 3101     # roles/llamenos-asterisk/defaults/main.yml

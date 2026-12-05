@@ -22,9 +22,6 @@ import { writeFileSync } from 'node:fs'
 import { expect, test, type APIRequestContext } from '@playwright/test'
 import { apiGet, apiPost, createUserViaApi, updateUserViaApi } from '../../../../tests/api-helpers'
 
-const ARI_USERNAME = process.env.ARI_USERNAME ?? 'llamenos'
-const ARI_PASSWORD = process.env.ARI_PASSWORD ?? ''
-const WORKER_ARI_URL = process.env.E2E_WORKER_ARI_URL ?? 'http://asterisk:8088'
 const WORKER_BRIDGE_URL = process.env.E2E_WORKER_BRIDGE_URL ?? 'http://sip-bridge:3000'
 const BRIDGE_SECRET = process.env.BRIDGE_SECRET ?? ''
 
@@ -56,9 +53,6 @@ async function configureAsteriskProvider(request: APIRequestContext): Promise<vo
     provider: 'asterisk',
     phoneNumber: '+15550155555',
     credentials: {
-      ariUrl: WORKER_ARI_URL,
-      ariUsername: ARI_USERNAME,
-      ariPassword: ARI_PASSWORD,
       bridgeCallbackUrl: WORKER_BRIDGE_URL,
       bridgeSecret: BRIDGE_SECRET,
       sipDomain: REGISTRAR_DOMAIN,

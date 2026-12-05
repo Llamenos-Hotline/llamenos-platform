@@ -40,10 +40,11 @@ describe('TelephonyAdapter configuration', () => {
       expect(PROVIDER_REQUIRED_FIELDS.plivo).toContain('authToken')
     })
 
-    it('Asterisk requires ariUrl, ariUsername, ariPassword', () => {
-      expect(PROVIDER_REQUIRED_FIELDS.asterisk).toContain('ariUrl')
-      expect(PROVIDER_REQUIRED_FIELDS.asterisk).toContain('ariUsername')
-      expect(PROVIDER_REQUIRED_FIELDS.asterisk).toContain('ariPassword')
+    it('Asterisk requires the bridge secret and number — its ARI endpoint is the deployment\'s, not a field (#1332)', () => {
+      expect(PROVIDER_REQUIRED_FIELDS.asterisk).toContain('bridgeSecret')
+      for (const field of ['ariUrl', 'ariUsername', 'ariPassword']) {
+        expect(PROVIDER_REQUIRED_FIELDS.asterisk).not.toContain(field)
+      }
     })
   })
 
@@ -133,9 +134,6 @@ describe('TelephonyAdapter configuration', () => {
       const config: TelephonyProviderConfig = {
         type: 'asterisk',
         phoneNumber: '+15551234567',
-        ariUrl: 'https://asterisk.local:8089/ari',
-        ariUsername: 'admin',
-        ariPassword: 'secret',
         bridgeSecret: 'test-secret-key',
       }
       expect(validateConfig(config)).toEqual([])

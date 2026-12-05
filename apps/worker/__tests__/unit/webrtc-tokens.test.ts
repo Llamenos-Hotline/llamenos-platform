@@ -76,9 +76,6 @@ function asteriskConfig(overrides?: Partial<TelephonyProviderConfig>): Telephony
   return {
     type: 'asterisk',
     phoneNumber: '+1234567890',
-    ariUrl: 'https://asterisk.test:8089/ari',
-    ariUsername: 'ari_user',
-    ariPassword: 'ari_pass',
     bridgeSecret: 'bridge_secret',
     webrtcEnabled: true,
     ...overrides,

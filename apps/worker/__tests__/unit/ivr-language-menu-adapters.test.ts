@@ -17,7 +17,7 @@ function twilio() {
 }
 
 function asterisk() {
-  return new AsteriskAdapter('http://ari', 'u', 'p', '+15551234567', 'http://cb', 'secret')
+  return new AsteriskAdapter('+15551234567', 'http://cb', 'secret')
 }
 
 /** Every `<Say language="…">text</Say>` in a TwiML document, in document order. */
