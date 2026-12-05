@@ -139,7 +139,7 @@ describe('auth middleware', () => {
         const res = await req(app, '/test', { Authorization: 'Session sometoken' })
         expect(res.status).toBe(503)
         expect(res.headers.get('Retry-After')).toBe('5')
-        expect(await res.json()).toEqual({ error: 'Service temporarily unavailable' })
+        expect(await res.json()).toEqual({ error: 'Service temporarily unavailable', code: 'AUTH_UNAVAILABLE' })
         expect(mockIncError).toHaveBeenCalledWith('storage')
         expect(mockIncError).not.toHaveBeenCalledWith('auth')
       },
@@ -164,6 +164,7 @@ describe('auth middleware', () => {
       const res = await req(app, '/test', { Authorization: 'Session badtoken' })
       expect(res.status).toBe(401)
       expect(res.headers.get('Retry-After')).toBeNull()
+      expect(await res.json()).toEqual({ error: 'Authentication failed' })
       expect(mockIncError).toHaveBeenCalledWith('auth')
     })
   })

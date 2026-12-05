@@ -5,6 +5,7 @@ import type { AuthSuccess } from '../lib/auth'
 import { resolveAllRoleIds, resolvePermissions, permissionGranted } from '@shared/permissions'
 import { createLogger } from '../lib/logger'
 import { incError } from '../lib/error-counter'
+import { AUTH_UNAVAILABLE_CODE, type AuthUnavailableResponse } from '@protocol/schemas/common'
 
 const log = createLogger('auth')
 
@@ -52,7 +53,8 @@ export const auth = createMiddleware<AppEnv>(async (c, next) => {
     })
     incError('storage')
     c.header('Retry-After', String(AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS))
-    return c.json({ error: 'Service temporarily unavailable' }, 503)
+    const body: AuthUnavailableResponse = { error: 'Service temporarily unavailable', code: AUTH_UNAVAILABLE_CODE }
+    return c.json(body, 503)
   }
 
   // Dev-mode signature bypass: explicit opt-in via DEV_AUTH_BYPASS=true env var.

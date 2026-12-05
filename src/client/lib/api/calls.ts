@@ -1,4 +1,4 @@
-import { request, activeHubPath, hubPath, getAuthHeaders, notifyAuthExpired, notifyApiActivity, ApiError, NetworkError, isRetryable, MAX_RETRIES, BASE_RETRY_DELAY } from './client'
+import { request, activeHubPath, hubPath, getAuthHeaders, notifyAuthExpired, notifyApiActivity, ApiError, NetworkError, isRetryable, MAX_RETRIES, retryDelayMs, retryAfterMs } from './client'
 import { getApiUrl } from '../api-config'
 import { netFetch } from '../net'
 import type { CallRecord, UserPresence, ActiveCallsResponse, CallActionResponse, CallHistoryResponse, CallPresenceResponse, OkResponse, TodayCountResponse } from '@protocol/schemas'
@@ -64,9 +64,11 @@ export async function getCallsTodayCount() {
 
 export async function getCallRecording(callId: string): Promise<ArrayBuffer> {
   const pathOnly = activeHubPath(`/calls/${callId}/recording`).split('?')[0]
+  let serverHintMs: number | undefined
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     if (attempt > 0) {
-      await new Promise(r => setTimeout(r, BASE_RETRY_DELAY * Math.pow(2, attempt - 1)))
+      await new Promise(r => setTimeout(r, retryDelayMs(attempt, serverHintMs)))
+      serverHintMs = undefined
     }
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 30_000)
@@ -79,7 +81,7 @@ export async function getCallRecording(callId: string): Promise<ArrayBuffer> {
           notifyAuthExpired()
         }
         const err = new ApiError(res.status, await res.text())
-        if (isRetryable(res.status) && attempt < MAX_RETRIES) continue
+        if (isRetryable(res.status) && attempt < MAX_RETRIES) { serverHintMs = retryAfterMs(res); continue }
         throw err
       }
       notifyApiActivity()
