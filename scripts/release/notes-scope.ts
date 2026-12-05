@@ -11,17 +11,34 @@
  *      `[package] extra_changelog_sections`. Everything else — test, ci, chore,
  *      build, docs, refactor, style, revert, any unknown type, any
  *      non-conventional subject — is out, whatever its scope.
- *   2. Scope. `[package] scopes` is the allowlist, or the commit has no scope.
+ *   2. Scope. `[package] scopes` is the allowlist of product scopes, or the commit
+ *      has no scope. A breaking marker (`!` or a `BREAKING CHANGE` footer) passes
+ *      this gate, as it passed the type gate: a break is never filtered by name.
  *   3. Paths. A commit whose every changed path is test code, CI or test tooling
  *      is out even under a product scope: `fix(ios): flaky XCUITest` and
  *      `perf(ios): parallelize XCUITests` shipped nothing to anyone.
  *
- * knope.toml is the single source of truth for both configured lists; nothing
+ * knope.toml is the single source of truth for the configured lists; nothing
  * here keeps a second copy. Opting a new type in is one edit there.
+ *
+ * Fail closed (#3424). The scope gate is an allowlist because a `feat(fleet)` once
+ * shipped under "Features": a note naming internal machinery cannot be unpublished,
+ * a missing one can be backfilled. But an allowlist alone drops every NEW product
+ * scope silently, and a dropped commit adds nothing to the version bump either.
+ * So every scope must be classified, in `[package] scopes` (product) or in
+ * `[package] tooling_scopes` (never published), and `check` fails the release PR job
+ * for a release-note type or a breaking marker on a path that ships when its scope
+ * is in neither list, or is a tooling scope. The author then classifies the
+ * scope or, for a product change under a tooling name, re-scopes the commit.
+ * A multi-scope `a,b` commit is admitted when every part is classified and any
+ * part is product; it fails the job when any part is unclassified, or when every
+ * part is tooling and the commit ships.
  *
  *   bun scripts/release/notes-scope.ts excluded   <from-ref> [<to-ref>]
  *   bun scripts/release/notes-scope.ts changesets [<from-ref> [<to-ref>]]
  *   bun scripts/release/notes-scope.ts verify     [<from-ref> [<to-ref>]]
+ *   bun scripts/release/notes-scope.ts check     [<from-ref> [<to-ref>]]
+ *   bun scripts/release/notes-scope.ts config-removed [<from-ref> [<to-ref>]]
  *   bun scripts/release/notes-scope.ts last-tag
  *   bun scripts/release/notes-scope.ts admitted [<from-ref> [<to-ref>]]
  *   bun scripts/release/notes-scope.ts surface-notes <surface> <version> [<to-ref>]
@@ -31,6 +48,11 @@
  * HEAD) that the rule keeps OUT of the notes. knope-release-pr.yml appends it
  * to the release PR body, so a product change the rule misjudged is seen at
  * release review instead of vanishing.
+ *
+ * `check` prints one `::error::` per commit the fail-closed rule rejects and exits 1.
+ * `config-removed` prints, as Markdown, every environment variable name the env
+ * examples, compose files and Ansible env templates stopped mentioning in the range,
+ * for the release PR body: a rename that no commit marks as breaking is seen there.
  *
  * `surface-notes` and `updater-notes` print the "What's new" a client release carries
  * (#3343): only the admitted entries that ship in that surface, by `attributeSurfaces`.
@@ -158,6 +180,8 @@ export function parseMessage(message: string): ConventionalMessage | null {
 
 interface KnopePackage {
   scopes?: unknown
+  tooling_scopes?: unknown
+  rescoped_commits?: unknown
   extra_changelog_sections?: unknown
 }
 
@@ -166,12 +190,70 @@ function loadPackage(path: string): KnopePackage {
   return config.package ?? {}
 }
 
-export function loadProductScopes(path: string = KNOPE_TOML): ReadonlySet<string> {
-  const scopes = loadPackage(path).scopes
-  if (!Array.isArray(scopes) || scopes.length === 0 || !scopes.every((s) => typeof s === 'string')) {
-    throw new Error(`${path}: [package] scopes must be a non-empty array of strings`)
+/**
+ * The two classified scope lists, lower-cased. `product` scopes reach the notes;
+ * `tooling` scopes never do. A `tooling` entry ending in `/*` names a whole family
+ * (`fleet/*` is `fleet/verify`, `fleet/review`, …). A scope in neither list is
+ * unclassified, which `check` refuses when the commit ships.
+ */
+export interface ScopeLists {
+  product: ReadonlySet<string>
+  tooling: ReadonlySet<string>
+}
+
+export function loadScopes(path: string = KNOPE_TOML): ScopeLists {
+  const pkg = loadPackage(path)
+  const list = (key: 'scopes' | 'tooling_scopes'): Set<string> => {
+    const value = pkg[key]
+    if (!Array.isArray(value) || value.length === 0 || !value.every((s) => typeof s === 'string')) {
+      throw new Error(`${path}: [package] ${key} must be a non-empty array of strings`)
+    }
+    return new Set(value.map((s: string) => s.toLowerCase()))
   }
-  return new Set(scopes.map((s: string) => s.toLowerCase()))
+  const product = list('scopes')
+  const tooling = list('tooling_scopes')
+  const both = [...product].filter((s) => tooling.has(s))
+  if (both.length > 0) {
+    throw new Error(`${path}: ${both.join(', ')} listed in both [package] scopes and tooling_scopes — a scope is one or the other`)
+  }
+  return { product, tooling }
+}
+
+/**
+ * `[package] rescoped_commits`: commit sha (a prefix of at least 12 hex digits) → the
+ * product scope it should have carried. The only way to fix the scope of a commit that
+ * already merged and can no longer be edited, so the fail-closed check (`check`) can
+ * pass and the commit's note appears through the normal path instead of a backfill.
+ * Not a waiver: a commit is re-scoped to a product scope, never silenced.
+ */
+export function loadRescopes(path: string = KNOPE_TOML): ReadonlyMap<string, string> {
+  const table = loadPackage(path).rescoped_commits ?? {}
+  if (typeof table !== 'object' || table === null || Array.isArray(table)) {
+    throw new Error(`${path}: [package.rescoped_commits] must be a table of sha = "scope"`)
+  }
+  const out = new Map<string, string>()
+  for (const [sha, scope] of Object.entries(table)) {
+    if (!/^[0-9a-f]{12,40}$/.test(sha) || typeof scope !== 'string' || scope.trim() === '') {
+      throw new Error(`${path}: [package.rescoped_commits] ${sha} = ${JSON.stringify(scope)} must be a sha of at least 12 hex digits and a scope`)
+    }
+    out.set(sha, scope.trim())
+  }
+  return out
+}
+
+/** The commits with the subject scope of each re-scoped one replaced; a non-product target is an error. */
+export function applyRescopes(commits: readonly Commit[], rescopes: ReadonlyMap<string, string>, scopes: ScopeLists): Commit[] {
+  for (const [sha, scope] of rescopes) {
+    if (classifyScope(scope, scopes) !== 'product') {
+      throw new Error(`knope.toml: rescoped_commits ${sha} → "${scope}": a commit can only be re-scoped to a product scope`)
+    }
+  }
+  return commits.map((c) => {
+    const to = [...rescopes].find(([sha]) => c.sha.startsWith(sha))?.[1]
+    if (to === undefined) return c
+    const message = c.message.replace(/^([\w-]+)(?:\([^()]*\))?(!)?:/, (_m, type: string, bang?: string) => `${type}(${to})${bang ?? ''}:`)
+    return { ...c, message }
+  })
 }
 
 /**
@@ -195,13 +277,34 @@ export function loadNoteSections(path: string = KNOPE_TOML): ReadonlyMap<string,
   return out
 }
 
+export type ScopeClass = 'none' | 'product' | 'tooling' | 'unclassified'
+
+/** One part of a scope, against the tooling list and its `family/*` entries. */
+function isToolingPart(part: string, tooling: ReadonlySet<string>): boolean {
+  if (tooling.has(part)) return true
+  for (const entry of tooling) if (entry.endsWith('/*') && part.startsWith(entry.slice(0, -1))) return true
+  return false
+}
+
 /**
- * knope's scope rule: no scope → considered; otherwise the WHOLE scope string
- * must be in the allowlist (so `desktop,worker` is out even though both parts
- * are product scopes). Matching is case-insensitive, as knope's is.
+ * What a commit's scope says about it. A scope is split on `,` and each part
+ * classified, case-insensitively. Any unclassified part makes the whole scope
+ * `unclassified`; otherwise any product part makes it `product` (a change both
+ * to a product area and to its tooling is a product change); otherwise it is
+ * `tooling`. No scope at all is `none`: an unscoped `feat:`/`fix:` claims to be a
+ * whole-product change.
  */
-export function scopeIsProduct(scope: string | null, productScopes: ReadonlySet<string>): boolean {
-  return scope === null || productScopes.has(scope.toLowerCase())
+export function classifyScope(scope: string | null, lists: ScopeLists): ScopeClass {
+  if (scope === null) return 'none'
+  const parts = scope.toLowerCase().split(',').map((p) => p.trim())
+  const classes = parts.map((p) => (lists.product.has(p) ? 'product' : isToolingPart(p, lists.tooling) ? 'tooling' : 'unclassified'))
+  if (classes.includes('unclassified')) return 'unclassified'
+  return classes.includes('product') ? 'product' : 'tooling'
+}
+
+/** The parts of a scope that are in neither list, for the failure message. */
+export function unclassifiedParts(scope: string, lists: ScopeLists): string[] {
+  return scope.split(',').map((p) => p.trim()).filter((p) => classifyScope(p, lists) === 'unclassified')
 }
 
 /**
@@ -239,6 +342,31 @@ const NON_SHIPPING_PATHS: readonly RegExp[] = [
   /^apps\/ios\/project\.yml$/,
   /^orchestrator\//,
   /^\.claude\//,
+  // The project's own machinery, which no client or deployment contains (#3424). Each entry
+  // is here because a tooling-scoped commit touching only it failed the fail-closed check
+  // (`check`, see the header) over a path that ships nothing; entries stay this narrow.
+  //   - The fleet's scripts and the fleet, Mac CI host and trust-release runbooks and
+  //     design docs. Not the self-hoster runbooks (deploy-*, rollback, migrations, …).
+  /^scripts\/(fleet-[^/]*|docs-sweep\/.*|worktree-[^/]*|extract-ios-screenshots\.sh)$/,
+  /^scripts\/lib\/(worktree-db\.sh|ios-simulator\.sh|ios-build-data\.sh|test-reporter\.sh)$/,
+  /^docs\/(superpowers\/|runbooks\/(fleet-|mac-ci-|trust-signoff)|operations\/fleet-)/,
+  //   - The trust control's own ledger, extractor and recorded snapshot: they judge a
+  //     release, they are not in one. A change to what a client trusts also changes a
+  //     client path, which does ship.
+  /^docs\/security\/(trust-signoffs\.json|CERTIFICATE_PINS\.md)$/,
+  /^packages\/protocol\/(tools\/trust-[^/]*|trust\.snapshot\.json)$/,
+  //   - The release notes and the rule that writes them, and ownership and scanner
+  //     configuration: they decide what is reviewed or published, and ship nothing.
+  /^(knope\.toml|CHANGELOG\.md|CODEOWNERS|deny\.toml|\.gitignore)$/,
+  /^scripts\/release\/notes-scope(\.test)?\.ts$/,
+  /(^|\/)\.cargo\/audit\.toml$/,
+  //   - CI gates, and the operator-run release publishing scripts (they run on the operator's
+  //     machine and are in no artifact; the updater manifest and build verifier are NOT here).
+  /^scripts\/(check-codeql-languages\.ts|ci-run-gate\.sh)$/,
+  /^scripts\/release\/(release-assets|promote-release|sign-artifacts|trust-check|fetch-staging|verify-live)\.sh$/,
+  //   - The compose overlays for tests, CI and development; production deploys from
+  //     docker-compose.yml and docker-compose.production.yml.
+  /^deploy\/docker\/docker-compose\.(test|ci|dev|prove-e2e)\.yml$/,
 ]
 
 /** True only when there is at least one path and none of them ships. */
@@ -261,7 +389,7 @@ function subjectOf(commit: Commit): string {
 export type ExclusionReason =
   /** Not a release-note type, or not a conventional subject at all. */
   | 'type'
-  /** A release-note type under a scope outside the allowlist. */
+  /** A release-note type under a tooling scope, or one in neither list (which `check` refuses when it ships). */
   | 'scope'
   /** A release-note type under a product scope that changed nothing that ships. */
   | 'non-shipping-paths'
@@ -285,7 +413,7 @@ export type Placement =
  */
 export function placeCommit(
   commit: Commit,
-  productScopes: ReadonlySet<string>,
+  scopes: ScopeLists,
   noteSections: ReadonlyMap<string, string>,
 ): Placement {
   const c = parseMessage(commit.message)
@@ -296,7 +424,11 @@ export function placeCommit(
   const listing = KNOPE_LISTINGS.get(c.type) ?? (extraSection === undefined ? undefined : { type: c.type, section: extraSection })
   const hasFooter = c.breakingFooters.length > 0
   if (listing === undefined && !c.breaking && !hasFooter) return excluded('type')
-  if (!scopeIsProduct(c.scope, productScopes)) return excluded('scope')
+  // A breaking marker passes this gate, as it passed the type gate: a break is
+  // not filtered by the name its author gave the area. The paths gate below
+  // still applies, so a break that touches only tests or CI ships nothing.
+  const scopeClass = classifyScope(c.scope, scopes)
+  if (!c.breaking && !hasFooter && scopeClass !== 'none' && scopeClass !== 'product') return excluded('scope')
   if (touchesOnlyNonShippingPaths(commit.paths)) return excluded('non-shipping-paths')
 
   const entries: ListedEntry[] = c.breakingFooters.map((description) => ({ ...BREAKING, description }))
@@ -413,12 +545,12 @@ export interface AttributedEntry extends NoteEntry {
 
 export function attributedEntries(
   commits: readonly Commit[],
-  productScopes: ReadonlySet<string>,
+  scopes: ScopeLists,
   noteSections: ReadonlyMap<string, string>,
 ): AttributedEntry[] {
   const out: AttributedEntry[] = []
   for (const commit of commits) {
-    const placement = placeCommit(commit, productScopes, noteSections)
+    const placement = placeCommit(commit, scopes, noteSections)
     if (placement.kind !== 'listed') continue
     const surfaces = attributeSurfaces(parseSubject(subjectOf(commit))?.scope ?? null, commit.paths)
     for (const entry of placement.entries) out.push({ ...entry, sha: commit.sha, surfaces })
@@ -504,12 +636,12 @@ export interface Excluded {
 
 export function excludedCommits(
   commits: readonly Commit[],
-  productScopes: ReadonlySet<string>,
+  scopes: ScopeLists,
   noteSections: ReadonlyMap<string, string>,
 ): Excluded[] {
   const out: Excluded[] = []
   for (const commit of commits) {
-    const placement = placeCommit(commit, productScopes, noteSections)
+    const placement = placeCommit(commit, scopes, noteSections)
     if (placement.kind !== 'excluded') continue
     const { reason, type, scope } = placement
     out.push({ sha: commit.sha, subject: subjectOf(commit), reason, type, scope })
@@ -542,7 +674,7 @@ export function renderExcluded(
     '### Left out of these notes',
     '',
     `Commits in \`${range}\` that the release-notes rule (knope.toml, \`scripts/release/notes-scope.ts\`) keeps out of the changelog. ` +
-      'If one of these changed the product, fix its scope or type: a scope belongs in the `scopes` allowlist (multi-scope commits are always left out), a type in `extra_changelog_sections`, and a path that really ships must not be listed as test or CI tooling in `NON_SHIPPING_PATHS`.',
+      'If one of these changed the product, fix its scope or type: a scope belongs in `scopes` (product) or `tooling_scopes` (never published) in knope.toml, a type in `extra_changelog_sections`, and a path that really ships must not be listed as test or CI tooling in `NON_SHIPPING_PATHS`.',
     '',
   ]
   if (excluded.length === 0) {
@@ -573,6 +705,127 @@ export function renderExcluded(
   return lines.join('\n').trimEnd()
 }
 
+/** A commit the fail-closed rule refuses: it would publish, or silently drop, a change that ships. */
+export interface ScopeViolation {
+  sha: string
+  subject: string
+  scope: string
+  /** `unclassified`: a part of the scope is in neither list. `tooling`: every part is tooling. */
+  why: 'unclassified' | 'tooling'
+  /** The parts that are in neither list; empty for `tooling`. */
+  unclassified: readonly string[]
+}
+
+/**
+ * The fail-closed half of the rule (#3424). A release-note type, or a breaking
+ * marker, on a path that ships, under a scope that is not product, is refused:
+ *
+ *   - `unclassified`: some part of the scope is in neither list. Classify it.
+ *   - `tooling`: every part is a tooling scope, yet the commit changes something
+ *     that ships. Re-scope it to the product area it changed.
+ *
+ * "Ships" is the negation of `touchesOnlyNonShippingPaths`, so a `fix(infra)`
+ * touching only workflows or tests is silent. Nothing is dropped silently, and
+ * nothing new is published by default.
+ */
+export function scopeViolations(commits: readonly Commit[], scopes: ScopeLists, noteSections: ReadonlyMap<string, string>): ScopeViolation[] {
+  const out: ScopeViolation[] = []
+  for (const commit of commits) {
+    const c = parseMessage(commit.message)
+    if (!c || c.scope === null) continue
+    const isNoteType = KNOPE_LISTINGS.has(c.type) || noteSections.has(c.type) || c.breaking || c.breakingFooters.length > 0
+    if (!isNoteType) continue
+    const cls = classifyScope(c.scope, scopes)
+    if (cls !== 'unclassified' && cls !== 'tooling') continue
+    if (touchesOnlyNonShippingPaths(commit.paths)) continue
+    out.push({
+      sha: commit.sha,
+      subject: subjectOf(commit),
+      scope: c.scope,
+      why: cls,
+      unclassified: cls === 'unclassified' ? unclassifiedParts(c.scope, scopes) : [],
+    })
+  }
+  return out
+}
+
+export function describeViolation(v: ScopeViolation): string {
+  const head = `${v.sha.slice(0, 9)} "${v.subject}"`
+  return v.why === 'unclassified'
+    ? `${head}: scope ${v.unclassified.map((p) => `\`${p}\``).join(', ')} is in neither [package] scopes nor tooling_scopes in knope.toml. ` +
+        'Add it to one: `scopes` if users or self-hosters would care about this change, `tooling_scopes` if not.'
+    : `${head}: scope \`${v.scope}\` is a tooling scope, but the commit changes a path that ships. ` +
+        'Re-scope the commit to the product area it changed (deploy, env, config, docker, signal-notifier, …) so it reaches the notes; ' +
+        'if the path ships nothing, add it to NON_SHIPPING_PATHS in scripts/release/notes-scope.ts, with the reason.'
+}
+
+/** Files whose environment variable names an operator sets: the surface a rename breaks. */
+const CONFIG_FILES: readonly RegExp[] = [
+  /(^|\/)\.env[^/]*\.example$/,
+  /^deploy\/docker\/docker-compose[^/]*\.ya?ml$/,
+  /^deploy\/ansible\/(.*\/)?templates\/(env|compose)\//,
+  /^deploy\/ansible\/(.*\/)?templates\/[^/]*env[^/]*\.j2$/,
+]
+
+export function isConfigFile(path: string): boolean {
+  return CONFIG_FILES.some((re) => re.test(path)) && !touchesOnlyNonShippingPaths([path])
+}
+
+/**
+ * Names a config file defines or reads: `NAME=` (env files, `- NAME=` and `NAME:` compose
+ * entries, commented-out examples included, because an example documents the name) and
+ * `${NAME…}` interpolations. Three or more characters, upper snake case.
+ */
+export function configNames(content: string): Set<string> {
+  const names = new Set<string>()
+  for (const line of content.split('\n')) {
+    const def = /^\s*(?:#\s*|-\s*)?["']?([A-Z][A-Z0-9_]{2,})["']?\s*[=:]/.exec(line)
+    if (def) names.add(def[1])
+    for (const ref of line.matchAll(/\$\{([A-Z][A-Z0-9_]{2,})/g)) names.add(ref[1])
+  }
+  return names
+}
+
+export interface ConfigSnapshot {
+  /** path → content, for every config file at one ref. */
+  files: ReadonlyMap<string, string>
+}
+
+/** A name the `from` config files had and the `to` ones do not, with the files that had it. */
+export interface RemovedName {
+  name: string
+  files: readonly string[]
+}
+
+/**
+ * Names present in any config file at `from` and in none at `to`. Pooled across files, so a
+ * name that moved from one file to another is not removed. A rename is seen as the old name
+ * removed, which is the point: the commit carrying it need not say `!`.
+ */
+export function removedConfigNames(from: ConfigSnapshot, to: ConfigSnapshot): RemovedName[] {
+  const after = new Set<string>()
+  for (const content of to.files.values()) for (const n of configNames(content)) after.add(n)
+  const where = new Map<string, string[]>()
+  for (const [path, content] of from.files) {
+    for (const n of configNames(content)) if (!after.has(n)) where.set(n, [...(where.get(n) ?? []), path])
+  }
+  return [...where].sort(([a], [b]) => a.localeCompare(b)).map(([name, files]) => ({ name, files: files.sort() }))
+}
+
+export function renderConfigRemoved(removed: readonly RemovedName[], range: string): string {
+  const lines = [
+    '### Config names removed — confirm an upgrade note',
+    '',
+    `Environment variable names in the env examples, compose files and Ansible env templates in \`${range}\` that no longer appear there. ` +
+      'A rename that no commit marks as breaking is only visible here: a self-hoster who does not rename the variable silently loses the feature. ' +
+      'Each needs an upgrade note in the release, or a reason it needs none.',
+    '',
+  ]
+  if (removed.length === 0) lines.push('_None._')
+  else lines.push(...removed.map((r) => `- \`${r.name}\` (was in ${r.files.map((f) => `\`${f}\``).join(', ')})`))
+  return lines.join('\n')
+}
+
 /** One changeset the rule asks for — and that `verify` then expects in the notes. */
 export interface NoteEntry extends ListedEntry {
   sha: string
@@ -580,12 +833,12 @@ export interface NoteEntry extends ListedEntry {
 
 export function noteEntries(
   commits: readonly Commit[],
-  productScopes: ReadonlySet<string>,
+  scopes: ScopeLists,
   noteSections: ReadonlyMap<string, string>,
 ): NoteEntry[] {
   const out: NoteEntry[] = []
   for (const commit of commits) {
-    const placement = placeCommit(commit, productScopes, noteSections)
+    const placement = placeCommit(commit, scopes, noteSections)
     if (placement.kind !== 'listed') continue
     for (const entry of placement.entries) out.push({ ...entry, sha: commit.sha })
   }
@@ -652,6 +905,10 @@ export function verifyEntries(changelog: string, version: string, entries: reado
 }
 
 function gitLog(range: string): Commit[] {
+  return applyRescopes(rawGitLog(range), loadRescopes(), loadScopes())
+}
+
+function rawGitLog(range: string): Commit[] {
   // --no-renames: a file moved out of the product into tests/ is a product change.
   const r = Bun.spawnSync(['git', 'log', '--no-renames', '--name-only', '--format=%x01%H%x00%P%x00%B%x02', range], {
     cwd: ROOT,
@@ -677,6 +934,17 @@ function gitLog(range: string): Commit[] {
  */
 export function isListableCommit(commit: Commit, isMerge: boolean): boolean {
   return !isMerge || parseMessage(commit.message) !== null
+}
+
+function gitOut(...args: string[]): string {
+  const r = Bun.spawnSync(['git', ...args], { cwd: ROOT, stderr: 'pipe' })
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.stderr.toString().trim()}`)
+  return r.stdout.toString()
+}
+
+function configSnapshot(ref: string): ConfigSnapshot {
+  const paths = gitOut('ls-tree', '-r', '--name-only', ref).split('\n').filter(isConfigFile)
+  return { files: new Map(paths.map((p) => [p, gitOut('show', `${ref}:${p}`)])) }
 }
 
 function semver(json: string, where: string): string {
@@ -753,33 +1021,51 @@ if (import.meta.main) {
   const usage = (): never => {
     console.error(
       'usage: bun scripts/release/notes-scope.ts excluded <from-ref> [<to-ref>]\n' +
-        '       bun scripts/release/notes-scope.ts changesets|verify|admitted [<from-ref> [<to-ref>]]\n' +
+        '       bun scripts/release/notes-scope.ts check|changesets|verify|admitted|config-removed [<from-ref> [<to-ref>]]\n' +
         '       bun scripts/release/notes-scope.ts last-tag\n' +
         '       bun scripts/release/notes-scope.ts surface-notes <api|desktop|android|ios> <version> [<to-ref>]\n' +
         '       bun scripts/release/notes-scope.ts updater-notes <version> [<to-ref>]',
     )
     process.exit(2)
   }
-  const productScopes = loadProductScopes()
+  const scopes = loadScopes()
   const noteSections = loadNoteSections()
 
   if (command === 'excluded') {
     if (!fromArg) usage()
     const range = `${fromArg}..${to}`
-    console.log(renderExcluded(excludedCommits(gitLog(range), productScopes, noteSections), range, noteSections))
+    console.log(renderExcluded(excludedCommits(gitLog(range), scopes, noteSections), range, noteSections))
+  } else if (command === 'config-removed') {
+    const from = fromArg ?? lastReleaseTag()
+    console.log(renderConfigRemoved(removedConfigNames(configSnapshot(from), configSnapshot(to)), `${from}..${to}`))
   } else if (command === 'last-tag') {
     console.log(lastReleaseTag())
   } else if (command === 'surface-notes' || command === 'updater-notes') {
     const [surface, version, toRef] = command === 'updater-notes' ? ['desktop', ...process.argv.slice(3)] : process.argv.slice(3)
     if (!SURFACES.includes(surface as Surface) || !version || !/^\d+\.\d+\.\d+(-[a-zA-Z0-9.]+)?$/.test(version)) usage()
-    const entries = attributedEntries(releaseCommits(version, toRef).reverse(), productScopes, noteSections)
+    const entries = attributedEntries(releaseCommits(version, toRef).reverse(), scopes, noteSections)
     const url = `https://github.com/${process.env.GITHUB_REPOSITORY ?? 'Llamenos-Hotline/llamenos-platform'}/releases/tag/v${version}`
     console.log(command === 'updater-notes' ? renderUpdaterNotes(entries, url) : renderSurfaceNotes(entries, surface as Surface, url))
-  } else if (command === 'changesets' || command === 'verify' || command === 'admitted') {
+  } else if (command === 'check' || command === 'changesets' || command === 'verify' || command === 'admitted') {
     const from = fromArg ?? lastReleaseTag()
     const range = `${from}..${to}`
+    // Fail closed before any changeset is written: a commit the rule would drop silently,
+    // or publish by default, stops the release PR instead (#3424).
+    const violations = command === 'verify' || command === 'admitted' ? [] : scopeViolations(gitLog(range), scopes, noteSections)
+    if (violations.length > 0) {
+      for (const v of violations) console.error(`::error::release notes: ${describeViolation(v)}`)
+      console.error(
+        `${violations.length} commit${violations.length === 1 ? '' : 's'} in ${range} would be dropped from the notes, or published, by accident. ` +
+          'Classify the scope in knope.toml, or re-scope the commit; see scripts/release/notes-scope.ts.',
+      )
+      process.exit(1)
+    }
+    if (command === 'check') {
+      console.log(`Every release-note commit in ${range} has a classified scope or touches nothing that ships.`)
+      process.exit(0)
+    }
     // git log is newest-first; the changeset file names fix the order in the notes.
-    const entries = noteEntries(gitLog(range).reverse(), productScopes, noteSections)
+    const entries = noteEntries(gitLog(range).reverse(), scopes, noteSections)
     if (command === 'admitted') {
       console.log(entries.length)
     } else if (command === 'changesets') {

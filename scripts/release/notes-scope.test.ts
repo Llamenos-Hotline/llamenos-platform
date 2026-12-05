@@ -24,7 +24,16 @@ import {
   highestReleaseTag,
   isListableCommit,
   loadNoteSections,
-  loadProductScopes,
+  loadScopes,
+  loadRescopes,
+  applyRescopes,
+  classifyScope,
+  configNames,
+  describeViolation,
+  isConfigFile,
+  removedConfigNames,
+  renderConfigRemoved,
+  scopeViolations,
   MAX_LISTED_OTHER_TYPES,
   MAX_UPDATER_NOTES_CHARS,
   noteEntries,
@@ -36,14 +45,13 @@ import {
   renderExcluded,
   renderSurfaceNotes,
   renderUpdaterNotes,
-  scopeIsProduct,
   type Surface,
   SURFACES,
   touchesOnlyNonShippingPaths,
   verifyEntries,
 } from './notes-scope'
 
-const scopes = loadProductScopes()
+const scopes = loadScopes()
 const sections = loadNoteSections()
 
 const SHIPPING = ['apps/worker/services/settings.ts']
@@ -59,22 +67,62 @@ const listedAs = (message: string, paths?: readonly string[]): string[][] => {
   return p.entries.map((e) => [e.type, e.section, e.description])
 }
 
-describe('knope.toml scopes allowlist', () => {
-  // Internal tooling: never in release notes, never a version bump.
+describe('knope.toml scope lists', () => {
+  // Internal tooling: never in release notes, never a version bump, unless it breaks (see below).
   test.each([
     'fleet', 'fleet-review', 'orchestrator', 'ci', 'tests', 'test', 'e2e', 'bdd', 'ios-e2e',
-    'android-e2e', 'desktop-e2e', 'release', 'scripts', 'lint', 'dev', 'deps', 'site', 'agents',
-    'codegen', 'board', 'migration-safety', 'contract-guard', 'infra',
-  ])('%s is not a product scope', (scope) => {
-    expect(scopes.has(scope)).toBe(false)
+    'android-e2e', 'desktop-e2e', 'release', 'scripts', 'lint', 'dev', 'dev-db', 'deps', 'site', 'agents',
+    'codegen', 'board', 'contract-guard', 'infra', 'trust', 'docs-sweep',
+  ])('%s is a tooling scope, and not a product scope', (scope) => {
+    expect(classifyScope(scope, scopes)).toBe('tooling')
+    expect(scopes.product.has(scope)).toBe(false)
+  })
+
+  test('the fleet/* family is tooling', () => {
+    expect(classifyScope('fleet/verify', scopes)).toBe('tooling')
+    expect(classifyScope('fleet/review', scopes)).toBe('tooling')
+    expect(classifyScope('fleetish', scopes)).toBe('unclassified')
   })
 
   test.each(['desktop', 'ios', 'android', 'worker', 'crypto', 'protocol', 'i18n', 'telephony', 'messaging', 'deploy', 'db'])(
     '%s is a product scope',
     (scope) => {
-      expect(scopes.has(scope)).toBe(true)
+      expect(scopes.product.has(scope)).toBe(true)
     },
   )
+
+  // #3424: every one of these shipped in 0.21.26 or 0.21.27 and was left out of the notes.
+  test.each([
+    'admin', 'stt', 'retention', 'migration-safety', 'sip-edge', 'uploads', 'hub-authority', 'hub-chain',
+    'signal-notifications', 'asterisk-bridge', 'provider-setup', 'hub-key', 'migrations',
+  ])('%s is a product scope', (scope) => {
+    expect(classifyScope(scope, scopes)).toBe('product')
+  })
+
+  test('a scope is on one list only, and a list that overlaps is refused', () => {
+    expect([...scopes.product].filter((s) => scopes.tooling.has(s))).toEqual([])
+    const toml = join(mkdtempSync(join(tmpdir(), 'notes-scope-')), 'knope.toml')
+    writeFileSync(toml, '[package]\nscopes = ["a", "b"]\ntooling_scopes = ["b"]\n')
+    expect(() => loadScopes(toml)).toThrow('both')
+  })
+})
+
+describe('classifyScope', () => {
+  test('unscoped, product, tooling and unclassified; case-insensitive', () => {
+    expect(classifyScope(null, scopes)).toBe('none')
+    expect(classifyScope('ios', scopes)).toBe('product')
+    expect(classifyScope('iOS', scopes)).toBe('product')
+    expect(classifyScope('fleet', scopes)).toBe('tooling')
+    expect(classifyScope('newscope', scopes)).toBe('unclassified')
+  })
+
+  test('a multi-scope commit: any unclassified part fails it, any product part admits it, all tooling is tooling', () => {
+    expect(classifyScope('desktop,worker', scopes)).toBe('product')
+    expect(classifyScope('worker, fleet', scopes)).toBe('product')
+    expect(classifyScope('fleet,ci', scopes)).toBe('tooling')
+    expect(classifyScope('worker,newscope', scopes)).toBe('unclassified')
+    expect(classifyScope('fleet,newscope', scopes)).toBe('unclassified')
+  })
 })
 
 describe('parseSubject', () => {
@@ -137,16 +185,6 @@ describe('parseMessage — BREAKING CHANGE footers', () => {
   })
 })
 
-describe('the rule knope applies', () => {
-  test('unscoped is considered; the whole scope string must be listed; case-insensitive', () => {
-    expect(scopeIsProduct(null, scopes)).toBe(true)
-    expect(scopeIsProduct('ios', scopes)).toBe(true)
-    expect(scopeIsProduct('iOS', scopes)).toBe(true)
-    expect(scopeIsProduct('desktop,worker', scopes)).toBe(false)
-    expect(scopeIsProduct('fleet', scopes)).toBe(false)
-  })
-})
-
 describe('placeCommit — the type allowlist', () => {
   test('feat, fix and any breaking change under a product scope, or none, are listed', () => {
     expect(kindOf('feat(ios): x')).toBe('listed')
@@ -193,9 +231,15 @@ describe('placeCommit — the type allowlist', () => {
 
   test('a scope outside the allowlist excludes every release-note type', () => {
     expect(kindOf('feat(fleet): x')).toBe('excluded:scope')
-    expect(kindOf('fix(desktop,worker): x')).toBe('excluded:scope')
+    expect(kindOf('fix(fleet,ci): x')).toBe('excluded:scope')
     expect(kindOf('security(fleet): x')).toBe('excluded:scope')
-    expect(kindOf('refactor(fleet)!: x')).toBe('excluded:scope')
+    expect(kindOf('feat(newscope): x')).toBe('excluded:scope')
+  })
+
+  test('a multi-scope commit is listed when every part is classified and any part is product', () => {
+    expect(kindOf('fix(desktop,worker): x')).toBe('listed')
+    expect(kindOf('fix(worker,fleet): x')).toBe('listed')
+    expect(kindOf('fix(worker,newscope): x')).toBe('excluded:scope')
   })
 })
 
@@ -206,8 +250,8 @@ describe('placeCommit — the type allowlist', () => {
  */
 describe('the extra types are configuration', () => {
   const toml = join(mkdtempSync(join(tmpdir(), 'notes-scope-')), 'knope.toml')
-  writeFileSync(toml, '[package]\nscopes = ["worker"]\nextra_changelog_sections = [{ name = "Accessibility", types = ["a11y"] }]\n')
-  const customScopes = loadProductScopes(toml)
+  writeFileSync(toml, '[package]\nscopes = ["worker"]\ntooling_scopes = ["fleet"]\nextra_changelog_sections = [{ name = "Accessibility", types = ["a11y"] }]\n')
+  const customScopes = loadScopes(toml)
   const customSections = loadNoteSections(toml)
   const place = (subject: string) => placeCommit(commit(subject), customScopes, customSections)
 
@@ -264,7 +308,7 @@ describe('placeCommit — the changesets a commit produces', () => {
   })
 
   test('a footer does not get past the scope or path checks', () => {
-    expect(kindOf('fix(fleet): a\n\nBREAKING CHANGE: b')).toBe('excluded:scope')
+    expect(kindOf('fix(fleet): a\n\nBREAKING CHANGE: b', ['orchestrator/src/x.ts'])).toBe('excluded:non-shipping-paths')
     expect(kindOf('ci: a\n\nBREAKING CHANGE: b', ['.github/workflows/ci.yml'])).toBe('excluded:non-shipping-paths')
   })
 })
@@ -389,7 +433,7 @@ describe('excludedCommits — what the release PR body lists', () => {
     commit('feat(fleet): llamenos-fleet pr-why <pr> — named verdicts (#2472)', ['orchestrator/src/x.ts'], 'a'.repeat(40)),
     commit('fix(db): notes always have a hub (#2464) (#2485)', ['apps/worker/db/x.ts'], 'b'.repeat(40)),
     commit('fix(scripts): git-ancestry flake (#2477) (#2487)', ['scripts/x.ts'], 'c'.repeat(40)),
-    commit('fix(desktop,android): both clients (#9)', ['src/client/x.ts'], 'd'.repeat(40)),
+    commit('fix(fleet,ci): both tooling (#9)', ['orchestrator/x.ts'], 'd'.repeat(40)),
     commit('test(worker): not a changelog type (#2561)', ['apps/worker/__tests__/x.test.ts'], 'e'.repeat(40)),
     commit('fix: unscoped whole-product (#1220)', ['apps/worker/x.ts'], 'f'.repeat(40)),
     commit('security(fleet): token scope (#1)', ['orchestrator/src/y.ts'], '1'.repeat(40)),
@@ -636,13 +680,13 @@ describe('attributeSurfaces — where a change ships', () => {
       ['packages/i18n/locales/en.json'], ['deploy/docker/docker-compose.yml'], [ANDROID, 'apps/ios/Tests/AppTests.swift'],
     ]
     let checked = 0
-    for (const scope of [null, ...scopes]) {
+    for (const scope of [null, ...scopes.product]) {
       for (const paths of pathSets) {
         expect(attributeSurfaces(scope, paths).size).toBeGreaterThan(0)
         checked++
       }
     }
-    expect(checked).toBeGreaterThan(scopes.size)
+    expect(checked).toBeGreaterThan(scopes.product.size)
   })
 
   test('attributedEntries gives every entry of a commit the commit surfaces', () => {
@@ -724,5 +768,236 @@ describe('client release notes', () => {
     expect(previousReleaseTag(tags, '0.22.0')).toBe('v0.21.10')
     expect(previousReleaseTag(tags, '0.21.7')).toBeNull()
     expect(previousReleaseTag(tags, '0.22.1-rc.1')).toBe('v0.22.0')
+  })
+})
+
+/**
+ * #3424. The scope gate is an allowlist, so a new product scope was dropped
+ * silently, and a commit left out of the notes also added nothing to the version
+ * bump, could not trigger a release, and lost its `!`. Every scope is now
+ * classified, and `check` fails for a release-note commit that ships under a scope
+ * that is not product.
+ */
+describe('fail closed: a classified scope, or nothing that ships', () => {
+  const CLIENT = ['apps/ios/Sources/Services/SpeechService.swift', 'apps/android/app/src/main/java/org/llamenos/hotline/stt/Speech.kt']
+  const DEPLOY = ['deploy/docker/kamailio/kamailio.cfg', 'deploy/ansible/roles/kamailio/templates/kamailio.cfg.j2']
+  const violationsOf = (message: string, paths: readonly string[] = SHIPPING) => scopeViolations([commit(message, paths)], scopes, sections)
+
+  test('feat(admin) on a shipping path is listed once admin is classified as product', () => {
+    expect(listedAs('feat(admin): Test tools section to simulate a call (#3164)', ['src/client/routes/admin/test-tools.tsx'])).toEqual([
+      ['minor', 'Features', 'Test tools section to simulate a call (#3164)'],
+    ])
+    expect(violationsOf('feat(admin): x')).toEqual([])
+  })
+
+  test('feat(newscope) on a shipping path fails the job and names the commit and the scope', () => {
+    const sha = 'c'.repeat(40)
+    const [v, ...rest] = scopeViolations([commit('feat(newscope): x (#1)', SHIPPING, sha)], scopes, sections)
+    expect(rest).toEqual([])
+    expect(v).toMatchObject({ sha, scope: 'newscope', why: 'unclassified', unclassified: ['newscope'] })
+    expect(describeViolation(v)).toContain('ccccccccc "feat(newscope): x (#1)"')
+    expect(describeViolation(v)).toContain('`newscope`')
+    // Nothing new is published by default while it fails.
+    expect(kindOf('feat(newscope): x')).toBe('excluded:scope')
+  })
+
+  test('feat(fleet) is still left out, and silent when it touches nothing that ships', () => {
+    expect(kindOf('feat(fleet): x', ['orchestrator/src/x.ts'])).toBe('excluded:scope')
+    expect(violationsOf('feat(fleet): x', ['orchestrator/src/x.ts'])).toEqual([])
+  })
+
+  test('feat(fleet) that changes a shipping path fails the job: re-scope it', () => {
+    expect(violationsOf('feat(fleet): x', ['apps/worker/services/settings.ts'])).toMatchObject([{ scope: 'fleet', why: 'tooling' }])
+    expect(kindOf('feat(fleet): x', ['apps/worker/services/settings.ts'])).toBe('excluded:scope')
+  })
+
+  test('feat(stt)! on a client path is a breaking entry, and a major changeset is a minor bump on 0.x', () => {
+    expect(listedAs('feat(stt)!: on-device speech recognition only', CLIENT)).toEqual([
+      ['major', 'Breaking Changes', 'on-device speech recognition only'],
+    ])
+  })
+
+  // A breaking marker passes the scope gate as it passes the type gate; paths are the one gate left.
+  test('a breaking marker passes the scope gate, whatever the scope, and is stopped only by its paths', () => {
+    expect(kindOf('feat(fleet)!: x', ['apps/worker/services/settings.ts'])).toBe('listed')
+    expect(kindOf('feat(newscope)!: x')).toBe('listed')
+    expect(kindOf('fix(fleet): a\n\nBREAKING CHANGE: b')).toBe('listed')
+    expect(violationsOf('feat(fleet)!: x', ['apps/worker/services/settings.ts'])).toHaveLength(1)
+  })
+
+  test('feat(fleet)! touching only orchestrator paths is left out', () => {
+    expect(kindOf('feat(fleet)!: x', ['orchestrator/src/x.ts', 'tests/orchestrator/x.test.ts'])).toBe('excluded:non-shipping-paths')
+    expect(violationsOf('feat(fleet)!: x', ['orchestrator/src/x.ts'])).toEqual([])
+    // A break that touches only tests or CI ships nothing, under any scope.
+    expect(kindOf('feat(stt)!: x', ['apps/ios/Tests/UI/FooTests.swift'])).toBe('excluded:non-shipping-paths')
+  })
+
+  test('a range whose only commit is fix(sip-edge) on deploy paths produces a release', () => {
+    const entries = noteEntries([commit('fix(sip-edge): authenticate the carrier at the edge (#3232)', DEPLOY)], scopes, sections)
+    expect(entries.map((e) => [e.type, e.section])).toEqual([['patch', 'Fixes']])
+  })
+
+  // The motivating case: the real commit, the real file list. It must fail, naming the commit.
+  test("#3403's real commit and file list fails the job, naming the commit", () => {
+    const sha = '9d5fbd1622afa239012416113596ca470aef9fec'
+    const files = [
+      '.github/workflows/ci.yml',
+      'apps/worker/__tests__/unit/routes/health.test.ts',
+      'apps/worker/routes/conversations.ts',
+      'apps/worker/routes/health.ts',
+      'apps/worker/types/infra.ts',
+      'deploy/docker/.env.example',
+      'deploy/docker/docker-compose.test.yml',
+      'deploy/docker/docker-compose.yml',
+      'deploy/docker/tests/signal-notifier-credential.test.ts',
+      'docs/superpowers/plans/2026-04-27-signal-notification-service.md',
+      'docs/superpowers/specs/2026-04-27-signal-notification-service.md',
+      'scripts/check-consumed-env.py',
+      'src/client/components/signal-notification-section.tsx',
+      'src/server/index.ts',
+    ]
+    const message = 'fix(infra): retire NOTIFIER_URL; the sidecar address is SIGNAL_NOTIFIER_URL, pinned (#3403)\n\n## Summary\n\nThe sidecar address had two names.'
+    const [v, ...rest] = scopeViolations([commit(message, files, sha)], scopes, sections)
+    expect(rest).toEqual([])
+    expect(v).toMatchObject({ sha, scope: 'infra', why: 'tooling' })
+    expect(describeViolation(v)).toContain(`${sha.slice(0, 9)} "fix(infra): retire NOTIFIER_URL`)
+    // Re-scoped to an allowlisted product scope, the same commit reaches the notes through the normal path.
+    expect(scopeViolations([commit(message.replace('(infra)', '(signal-notifier)'), files, sha)], scopes, sections)).toEqual([])
+    expect(kindOf(message.replace('(infra)', '(signal-notifier)'), files)).toBe('listed')
+  })
+
+  test('fix(infra) touching only workflow files stays silent', () => {
+    expect(violationsOf('fix(infra): pin the runner image', ['.github/workflows/ci.yml'])).toEqual([])
+    expect(violationsOf('fix(infra): x', ['.github/workflows/ci.yml', 'scripts/ci/mac-runner-disk-guard.sh', 'tests/helpers.ts'])).toEqual([])
+    // Left out, and not a failure: it ships nothing, so nothing is lost.
+    expect(kindOf('fix(infra): pin the runner image', ['.github/workflows/ci.yml'])).toBe('excluded:scope')
+  })
+
+  test('fix(infra) that edits the docker env example fails; re-scoped to deploy it does not', () => {
+    expect(violationsOf('fix(infra): x', ['deploy/docker/.env.example'])).toHaveLength(1)
+    expect(violationsOf('fix(deploy): x', ['deploy/docker/.env.example'])).toEqual([])
+  })
+
+  test('only release-note types and breaking markers are checked', () => {
+    expect(violationsOf('chore(newscope): x')).toEqual([])
+    expect(violationsOf('docs(newscope): x')).toEqual([])
+    expect(violationsOf('chore(newscope): x\n\nBREAKING CHANGE: y')).toHaveLength(1)
+    expect(violationsOf('security(newscope): x')).toHaveLength(1)
+    expect(violationsOf('privacy(newscope): x')).toHaveLength(1)
+    expect(violationsOf('fix: unscoped is whole-product')).toEqual([])
+    expect(violationsOf('not a conventional commit')).toEqual([])
+  })
+
+  test('a multi-scope commit fails on an unclassified part, or when every part is tooling and it ships', () => {
+    expect(violationsOf('fix(worker,fleet): x')).toEqual([])
+    expect(violationsOf('fix(worker,newscope): x')).toMatchObject([{ why: 'unclassified', unclassified: ['newscope'] }])
+    expect(violationsOf('fix(fleet,ci): x')).toMatchObject([{ why: 'tooling' }])
+    expect(violationsOf('fix(fleet,ci): x', ['orchestrator/src/x.ts'])).toEqual([])
+  })
+
+  test('the new product scopes from the table in #3424 are all admitted', () => {
+    const table: [string, readonly string[]][] = [
+      ['feat(admin): Test tools section to simulate a call, hang-up, voicemail and message (#3164)', ['src/client/routes/admin.tsx']],
+      ['fix(admin): show no-hub notice when the active hub is dropped (#3183)', ['src/client/routes/admin.tsx']],
+      ['fix(stt): on-device-only speech recognition on iOS/Android; bundled Whisper on desktop (#3099)', CLIENT],
+      ['feat(retention): every table has a lifetime; defaults with no admin action (#3259)', ['apps/worker/services/retention.ts']],
+      ['feat(migration-safety): a release can declare itself a reset release (#3272)', ['scripts/run-migrations.ts']],
+      ['fix(sip-edge): authenticate the carrier at the edge (#3238)', DEPLOY],
+      ['fix(uploads): idempotent chunk counting, limits, validated attachments (#3202)', ['apps/worker/routes/uploads.ts']],
+      ['fix(hub-authority): role-grant guard (#3248)', ['apps/worker/services/hub-roles.ts']],
+      ['fix(hub-chain): chain-derived writer (#3233)', ['apps/worker/services/hub-chain.ts']],
+    ]
+    for (const [message, paths] of table) expect([message, kindOf(message, paths)]).toEqual([message, 'listed'])
+    expect(noteEntries(table.map(([m, p], i) => commit(m, p, String(i).repeat(40))), scopes, sections)).toHaveLength(table.length)
+  })
+
+  test('the three scopes the issue puts on the tooling list fail on their product commits', () => {
+    expect(violationsOf('feat(release): per-client release notes (#3353)', ['scripts/generate-update-manifest.sh'])).toHaveLength(1)
+    expect(violationsOf('fix(infra): retire NOTIFIER_URL (#3403)', ['deploy/docker/docker-compose.yml'])).toHaveLength(1)
+    expect(violationsOf('fix(deps): upgrade packages closing published advisories (#3390)', ['Dockerfile.build', 'signal-notifier/package.json'])).toHaveLength(1)
+  })
+})
+
+describe('rescoped_commits — fixing the scope of a commit that already merged', () => {
+  const sha = 'd'.repeat(40)
+  const infra = commit('fix(infra)!: retire NOTIFIER_URL (#3403)', ['deploy/docker/docker-compose.yml'], sha)
+
+  test('replaces the subject scope, keeps the bang and the body, and leaves other commits alone', () => {
+    const other = commit('fix(infra): other', ['deploy/docker/docker-compose.yml'], 'e'.repeat(40))
+    const [a, b] = applyRescopes([commit(`${infra.message}\n\nbody`, infra.paths, sha), other], new Map([[sha.slice(0, 12), 'signal-notifier']]), scopes)
+    expect(a.message).toBe('fix(signal-notifier)!: retire NOTIFIER_URL (#3403)\n\nbody')
+    expect(b).toBe(other)
+    expect(scopeViolations([a], scopes, sections)).toEqual([])
+  })
+
+  test('only to a product scope: a re-scope is not a way to silence a commit', () => {
+    expect(() => applyRescopes([infra], new Map([[sha.slice(0, 12), 'fleet']]), scopes)).toThrow('product scope')
+    expect(() => applyRescopes([infra], new Map([[sha.slice(0, 12), 'nonsense']]), scopes)).toThrow('product scope')
+  })
+
+  test('knope.toml re-scopes the two merged commits that motivated this, to product scopes', () => {
+    const rescopes = loadRescopes()
+    expect([...rescopes.keys()].every((k) => /^[0-9a-f]{12}$/.test(k))).toBe(true)
+    applyRescopes([], rescopes, scopes)
+    expect([...rescopes.values()]).toEqual(['deploy', 'signal-notifier'])
+  })
+
+  test('a malformed table is refused', () => {
+    const toml = join(mkdtempSync(join(tmpdir(), 'notes-scope-')), 'knope.toml')
+    writeFileSync(toml, '[package]\nscopes = ["a"]\n[package.rescoped_commits]\nabc = "a"\n')
+    expect(() => loadRescopes(toml)).toThrow('at least 12 hex digits')
+  })
+})
+
+describe('config names removed — the upgrade check on the release PR', () => {
+  const snapshot = (files: Record<string, string>) => ({ files: new Map(Object.entries(files)) })
+
+  test('names come from env files, compose entries and interpolations; commented examples count', () => {
+    expect([...configNames('ADMIN_PUBKEY=\n# HTTP_PORT=80\n  - SIGNAL_NOTIFIER_URL=${SIGNAL_NOTIFIER_URL:-http://x}\n  NOTIFIER_TOKEN_SECRET: ${NOTIFIER_TOKEN_SECRET:-}\n- "SIGNAL_NOTIFIER_BEARER_TOKEN=${SIGNAL_NOTIFIER_BEARER_TOKEN:-}"\nnot_a_name=1\nAB=1\n')].sort()).toEqual([
+      'ADMIN_PUBKEY',
+      'HTTP_PORT',
+      'NOTIFIER_TOKEN_SECRET',
+      'SIGNAL_NOTIFIER_BEARER_TOKEN',
+      'SIGNAL_NOTIFIER_URL',
+    ])
+  })
+
+  test('#3403: the retired name is listed, the canonical one is not', () => {
+    const removed = removedConfigNames(
+      snapshot({ 'deploy/docker/docker-compose.yml': '  - NOTIFIER_URL=${NOTIFIER_URL:-http://signal-notifier:3100}\n', 'deploy/docker/.env.example': 'ADMIN_PUBKEY=\n' }),
+      snapshot({ 'deploy/docker/docker-compose.yml': '  - SIGNAL_NOTIFIER_URL=${SIGNAL_NOTIFIER_URL:-http://signal-notifier:3100}\n', 'deploy/docker/.env.example': 'ADMIN_PUBKEY=\n' }),
+    )
+    expect(removed).toEqual([{ name: 'NOTIFIER_URL', files: ['deploy/docker/docker-compose.yml'] }])
+    expect(renderConfigRemoved(removed, 'v1..v2')).toContain('### Config names removed — confirm an upgrade note')
+    expect(renderConfigRemoved(removed, 'v1..v2')).toContain('- `NOTIFIER_URL` (was in `deploy/docker/docker-compose.yml`)')
+  })
+
+  test('a name that moved to another file, or a file that was added, removes nothing', () => {
+    expect(removedConfigNames(snapshot({ '.env.example': 'FOO_BAR=1\n' }), snapshot({ 'deploy/docker/.env.example': 'FOO_BAR=1\nNEW_NAME=2\n' }))).toEqual([])
+    expect(renderConfigRemoved([], 'v1..v2')).toContain('_None._')
+  })
+
+  test('a deleted file removes its names', () => {
+    expect(removedConfigNames(snapshot({ '.env.live.example': 'LIVE_ONLY=1\n' }), snapshot({})).map((r) => r.name)).toEqual(['LIVE_ONLY'])
+  })
+
+  test('which files are config: env examples, compose files, Ansible env and compose templates; not test overlays', () => {
+    for (const path of [
+      '.env.example',
+      '.env.live.example',
+      'deploy/docker/.env.example',
+      'deploy/docker/docker-compose.yml',
+      'deploy/docker/docker-compose.production.yml',
+      'deploy/ansible/roles/llamenos-app/templates/env/app.env.j2',
+      'deploy/ansible/roles/llamenos-app/templates/compose/app.yml.j2',
+      'deploy/ansible/templates/env/_worker-required-env.j2',
+      'deploy/ansible/roles/llamenos/templates/env.j2',
+    ]) expect([path, isConfigFile(path)]).toEqual([path, true])
+    for (const path of [
+      'deploy/docker/docker-compose.test.yml',
+      'deploy/docker/tests/telephony/docker-compose.desktop-sip.yml',
+      'deploy/docker/Caddyfile',
+      'apps/worker/routes/health.ts',
+    ]) expect([path, isConfigFile(path)]).toEqual([path, false])
   })
 })
