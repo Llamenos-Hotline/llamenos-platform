@@ -314,7 +314,7 @@ describe('the rest of the table list', () => {
 
   it('never rewinds a volunteer SIP credential epoch: revocations outlive the security window', async () => {
     const { retention } = build(new ListableStore())
-    const identity = new IdentityService(fresh.db)
+    const identity = new IdentityService(fresh.db, undefined, 'a'.repeat(64))
     const pubkey = `sip-epoch-${Math.random().toString(36).slice(2, 10)}`
     await fresh.db.insert(schema.securityEvents).values([
       // Two revocations far older than the window, after the user row is gone (user_pubkey NULL).

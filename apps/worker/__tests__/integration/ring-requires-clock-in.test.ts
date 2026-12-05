@@ -169,7 +169,7 @@ beforeAll(async () => {
     shifts: shiftsService,
     activeShifts: activeShiftsService,
     ...settings,
-    identity: new IdentityService(db),
+    identity: new IdentityService(db, undefined, 'a'.repeat(64)),
     calls: new CallsService(db),
   } as unknown as Services
 
