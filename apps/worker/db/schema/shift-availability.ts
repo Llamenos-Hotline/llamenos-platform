@@ -1,4 +1,5 @@
-import { pgTable, text, timestamp, index } from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
+import { pgTable, text, timestamp, index, check } from 'drizzle-orm/pg-core'
 import type { RecipientEnvelope } from '@protocol/schemas/common'
 import { jsonb } from '../bun-jsonb'
 import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
@@ -18,6 +19,12 @@ export const userAvailabilityBlocks = pgTable('user_availability_blocks', {
   cryptoFormat: cryptoFormatColumn(),
 }, (table) => [
   cryptoFormatCheck('user_availability_blocks', table.cryptoFormat),
+  // #2820: ciphertext never lands without the envelopes that let anyone open it.
+  // A bare encrypted_reason is unreadable and was how plaintext got stored (#2777).
+  check(
+    'user_availability_blocks_reason_sealed',
+    sql`${table.encryptedReason} IS NULL OR ${table.reasonEnvelopes} IS NOT NULL`,
+  ),
   index('availability_blocks_hub_user_idx').on(table.hubId, table.userPubkey),
   index('availability_blocks_hub_date_idx').on(table.hubId, table.startDate, table.endDate),
 ])
