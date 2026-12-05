@@ -170,7 +170,7 @@ final class HubManagementViewModel {
     /// written in until the admin picks another one in the create form. Falls back
     /// to the server's own default when the device reports a zone the server's
     /// IANA validation would refuse (e.g. a fixed-offset "GMT+5:30").
-    static func deviceTimezone() -> String {
+    nonisolated static func deviceTimezone() -> String {
         let identifier = TimeZone.current.identifier
         return TimeZone.knownTimeZoneIdentifiers.contains(identifier) ? identifier : "UTC"
     }
@@ -184,7 +184,7 @@ final class HubManagementViewModel {
         slug: String?,
         description: String?,
         phoneNumber: String?,
-        timezone: String = HubManagementViewModel.deviceTimezone()
+        timezone: String
     ) async -> Bool {
         isSaving = true
         defer { isSaving = false }
