@@ -960,3 +960,58 @@ test('a caller whose language no offline voice speaks is spoken to in the hub\'s
     generatedSpeech('es', 'prompt:pleaseHold'),
   ])
 })
+
+/** A file from the PBX image, as the PBX itself plays it */
+function pbxFile(path: string): Buffer {
+  return execFileSync('docker', ['exec', HOTLINE_PBX, 'cat', path], { maxBuffer: 1 << 24 })
+}
+
+/** A caller dials the hotline and stays on until `holdSeconds` pass; returns what they heard once the carrier's leg ended */
+async function callAndListen(caller: string, hotline: string, name: string, holdSeconds: number): Promise<Int16Array> {
+  recordNextCallAs(name)
+  const before = carrierCallCounts().processed
+  placeCall(caller, hotline, holdSeconds)
+  // The carrier counts the caller's call and each volunteer leg the hotline dials, so only "started, and none left" is stable.
+  await expect
+    .poll(() => { const c = carrierCallCounts(); return c.processed > before && c.active === 0 }, { timeout: (holdSeconds + 30) * 1000, message: `call ${name} ended` })
+    .toBe(true)
+  await expect.poll(() => heard(name) !== null, { timeout: 5_000, message: `the carrier's recording of ${name}` }).toBe(true)
+  const audio = heard(name)
+  if (!audio) throw new Error(`the carrier's recording of ${name} disappeared`)
+  return audio
+}
+
+test('a queued caller hears the hold music, and again after every wait message that cuts it off (#1316)', async ({ request }) => {
+  const { hotline } = await provisionHotline(request, uniqueNumber(UNANSWERED_PREFIX))
+  const audio = await callAndListen(uniqueNumber('+1555030'), hotline, 'hold-music', 35)
+
+  // The track the PBX itself plays on the `default` class, not a stand-in: its opening seconds.
+  const track = wavSamples(pbxFile('/var/lib/asterisk/moh/hold-music.wav'))
+  const opening = track.subarray(0, 3 * IVR_WAV_SAMPLE_RATE)
+  const waitMessage = generatedSpeech('en', 'prompt:waitMessage')
+  const message = findClip(audio, waitMessage.samples)
+  expect(message?.score ?? 0, 'the caller heard the wait message').toBeGreaterThan(0.9)
+
+  // Music started when the caller was queued; a playback ends it. Hearing the track AFTER the
+  // message is what proves it was started again.
+  const afterMessage = audio.subarray(Math.round((message!.at + waitMessage.samples.length / IVR_WAV_SAMPLE_RATE) * IVR_WAV_SAMPLE_RATE))
+  const music = findClip(afterMessage, opening)
+  expect(music?.score ?? 0, 'the caller heard the hold music after the wait message').toBeGreaterThan(0.9)
+})
+
+test('a caller who is sent to voicemail hears the prompt and then the beep (#1316)', async ({ request }) => {
+  const { hotline, hubId } = await provisionHotline(request, uniqueNumber(UNANSWERED_PREFIX))
+  // The shortest queue the settings allow: nobody answers, so the caller is sent to voicemail.
+  expect((await apiPatch(request, `/hubs/${hubId}/settings/call`, { queueTimeoutSeconds: 30 })).status).toBe(200)
+  const audio = await callAndListen(uniqueNumber('+1555030'), hotline, 'voicemail-beep', 75)
+
+  const prompt = generatedSpeech('en', 'prompt:voicemailPrompt')
+  const spoken = findClip(audio, prompt.samples)
+  expect(spoken?.score ?? 0, 'the caller heard the voicemail prompt').toBeGreaterThan(0.9)
+
+  // ARI plays Asterisk's `beep` sound before it records. The image ships it (a quarter second
+  // at 1 kHz); with no such file the recording starts with no cue at all.
+  const promptEnd = spoken!.at + prompt.samples.length / IVR_WAV_SAMPLE_RATE
+  const afterPrompt = audio.subarray(Math.round(promptEnd * IVR_WAV_SAMPLE_RATE))
+  expect(toneSeconds(afterPrompt, TONE_HZ), 'the caller heard the beep after the prompt').toBeGreaterThanOrEqual(0.2)
+})

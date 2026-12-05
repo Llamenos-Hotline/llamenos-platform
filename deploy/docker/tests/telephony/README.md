@@ -245,11 +245,15 @@ takes several minutes; later runs reuse Docker's cache.
 - **Intelligibility.** A clip found in the recording is the clip the app
   synthesised; whether a listener understands it is measured separately
   (#1347: ASR over the G.711 channel), not here.
-- **Hold music and the voicemail beep.** The image ships no sound files and
-  no music-on-hold class.
+- **Whether the hold music is pleasant.** The track is synthesised into the
+  image (`Dockerfile.asterisk`, stage `pbx-audio`); the suite proves the caller
+  hears it — again after each wait message, which ends it — and hears the
+  voicemail beep (#1316), not how either sounds.
 - **DTMF input.** The captcha and multi-digit menu paths are covered by the
   bridge's unit tests, not driven over SIP here.
-- **Voicemail.** Covered by unit tests only.
+- **The voicemail recording itself.** The caller is driven into voicemail and
+  hears its prompt and beep; the recording the bridge fetches afterwards is
+  covered by unit tests only.
 - **A real carrier or NAT.** Both PBXs share one Docker network.
 
 ## Why the app runs in the stack

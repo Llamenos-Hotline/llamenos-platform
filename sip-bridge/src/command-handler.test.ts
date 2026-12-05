@@ -394,6 +394,26 @@ describe('CommandHandler', () => {
       expect(worker.to('/api/telephony/wait-music')[1].payload.queueTime).toBe(10)
     })
 
+    it('puts the caller back on music when a wait message that interrupted it finishes (#1316)', async () => {
+      worker.reply('/api/telephony/wait-music', [{ action: 'play', url: 'http://app:3000/api/ivr-speech/wait.wav' }])
+      await queuedCaller()
+      expect(pbx.of('startMoh')).toEqual([[CALLER]])
+
+      // The PBX ends music on hold when a prompt starts: nothing but this brings it back.
+      await handler.handleEvent(playbackDone('pb-1'))
+      expect(pbx.of('startMoh')).toEqual([[CALLER], [CALLER]])
+    })
+
+    it('does not start music for a caller who is no longer queued', async () => {
+      worker.reply('/api/telephony/wait-music', [{ action: 'play', url: 'http://app:3000/api/ivr-speech/wait.wav' }])
+      await queuedCaller()
+      worker.reply('/api/telephony/wait-music', [{ action: 'leave_queue' }])
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      await handler.handleEvent(playbackDone('pb-1'))
+      expect(pbx.of('startMoh')).toEqual([[CALLER]])
+    })
+
     it('leaves the queue for voicemail when the worker says so', async () => {
       worker.reply('/api/telephony/queue-exit', [
         { action: 'record', maxDuration: 120, finishOnKey: '#', callbackEvent: 'recording_complete', metadata: CONTEXT },

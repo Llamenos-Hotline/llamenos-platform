@@ -67,6 +67,83 @@ RUN menuselect/menuselect --disable-category MENUSELECT_RES menuselect.makeopts 
     && make -j"$(nproc)" res \
     && test -s res/res_resolver_unbound.so
 
+# ── Audio the PBX plays itself (#1316) ───────────────────────────────────────
+# The upstream image ships /var/lib/asterisk/sounds empty and no music-on-hold
+# class, so two things a caller must hear were silent: the `beep` ARI plays
+# before it starts a voicemail recording, and the hold music `moh` starts on a
+# queued caller (musiconhold.conf: "No music on hold classes configured").
+#
+# Both are synthesised here from a few constants — no file to license, nothing
+# binary in the repo, and the same bytes on every build (pure arithmetic, no
+# clock and no RNG). The script is inline because the Ansible path builds this
+# Dockerfile with NOTHING else in its context (roles/llamenos-asterisk copies
+# only this file), so it cannot COPY a script from beside it. The class that
+# plays the track is declared in asterisk-config/musiconhold.conf.
+#
+# 8 kHz mono 16-bit PCM is the one WAV layout Asterisk's format_wav reads
+# (16 kHz needs the `.wav16` extension).
+FROM debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS pbx-audio
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3-minimal \
+    && rm -rf /var/lib/apt/lists/*
+RUN mkdir -p /out/sounds /out/moh && python3 - <<'PY'
+import math, struct
+
+RATE = 8000
+
+
+def write(path, samples):
+    # A canonical 44-byte RIFF header: python3-minimal has no `wave` module.
+    peak = max(abs(v) for v in samples)
+    pcm = b"".join(struct.pack("<h", round(v / peak * 0.5 * 32767)) for v in samples)
+    header = b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt "
+    header += struct.pack("<IHHIIHH", 16, 1, 1, RATE, RATE * 2, 2, 16) + b"data" + struct.pack("<I", len(pcm))
+    with open(path, "wb") as f:
+        f.write(header + pcm)
+
+
+def hz(midi):
+    return 440.0 * 2 ** ((midi - 69) / 12)
+
+
+# The tone before a voicemail recording: 1 kHz for a quarter of a second.
+beep = [math.sin(2 * math.pi * 1000 * i / RATE) for i in range(RATE // 4)]
+write("/out/sounds/beep.wav", beep)
+
+# Hold music: four slow seventh chords (Cmaj7 - Am7 - Fmaj7 - G6) arpeggiated
+# over a soft bass, one beat a second. Notes decay, so the loop point is silent
+# enough not to click.
+CHORDS = [
+    (36, (60, 64, 67, 71)),
+    (33, (57, 60, 64, 67)),
+    (29, (53, 57, 60, 64)),
+    (31, (55, 59, 62, 64)),
+]
+ARPEGGIO = (0, 1, 2, 3, 2, 1, 2, 1)
+BEATS = 4
+total = len(CHORDS) * BEATS * RATE
+mix = [0.0] * total
+
+
+def note(freq, start, level, seconds):
+    for i in range(int(seconds * RATE)):
+        t = i / RATE
+        attack = min(1.0, t / 0.02)
+        tail = min(1.0, (int(seconds * RATE) - i) / (0.05 * RATE))
+        phase = 2 * math.pi * freq * t
+        voice = math.sin(phase) + 0.25 * math.sin(2 * phase) + 0.08 * math.sin(3 * phase)
+        mix[(start + i) % total] += level * attack * math.exp(-t * 2.2) * tail * voice
+
+
+for index, (bass, tones) in enumerate(CHORDS):
+    chord_start = index * BEATS * RATE
+    note(hz(bass), chord_start, 0.5, BEATS + 1)
+    for step, tone in enumerate(ARPEGGIO):
+        note(hz(tones[tone]), chord_start + step * RATE // 2, 0.45, 2.5)
+write("/out/moh/hold-music.wav", mix)
+PY
+
 # ── Debian archive state: the cache key for the security upgrade ────────────
 # Same mechanism as deploy/docker/Dockerfile's `debian-archive-state` stage
 # (#2564): a cached `apt-get upgrade` layer never re-runs, so the mount of these
@@ -90,6 +167,8 @@ RUN --mount=type=bind,from=debian-archive-state,target=/run/debian-archive-state
     && rm -rf /var/lib/apt/lists/*
 COPY --from=resolver-builder --chown=asterisk:asterisk /usr/src/asterisk/res/res_resolver_unbound.so /usr/lib/asterisk/modules/res_resolver_unbound.so
 RUN strip --strip-unneeded /usr/lib/asterisk/modules/res_resolver_unbound.so
+COPY --from=pbx-audio --chown=asterisk:asterisk /out/sounds/ /var/lib/asterisk/sounds/
+COPY --from=pbx-audio --chown=asterisk:asterisk /out/moh/ /var/lib/asterisk/moh/
 
 # The image's default user is the one Asterisk runs as. The upstream image has no
 # USER and relies on Asterisk dropping privilege itself (-U); compose still sets
