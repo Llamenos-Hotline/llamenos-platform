@@ -789,6 +789,29 @@ describe('request during an auth-backend outage (#2173)', () => {
     expect(onExpired).not.toHaveBeenCalled()
   })
 
+  // The guarantee #2173 exists for, as one contrast: the same authenticated request, the same
+  // session, and only the status differs. A database outage (503) must never look like the
+  // session ending; a genuine 401 must still end it.
+  describe('which answers end the session', () => {
+    const answers: ReadonlyArray<{ name: string; respond: () => Response; endsSession: boolean }> = [
+      { name: '503 auth-backend outage with Retry-After', respond: () => unavailable('1'), endsSession: false },
+      { name: 'plain 503', respond: () => new Response('down', { status: 503 }), endsSession: false },
+      { name: '401 rejected credentials', respond: () => new Response('{"error":"Authentication failed"}', { status: 401 }), endsSession: true },
+    ]
+
+    it.each(answers)('$name → session ends: $endsSession', async ({ respond, endsSession }) => {
+      const fetchMock = vi.mocked(globalThis.fetch)
+      fetchMock.mockImplementation(() => Promise.resolve(respond()))
+
+      const result = request('/calls/call-1/answer', { method: 'POST' })
+      const settled = expect(result).rejects.toBeInstanceOf(ApiError)
+      await vi.runAllTimersAsync()
+      await settled
+
+      expect(onExpired).toHaveBeenCalledTimes(endsSession ? 1 : 0)
+    })
+  })
+
   it('still ends the session on a genuine 401 that follows the outage', async () => {
     const fetchMock = vi.mocked(globalThis.fetch)
     fetchMock
