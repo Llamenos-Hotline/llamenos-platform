@@ -6,6 +6,7 @@ import SwiftUI
 /// and allows adding/removing bans.
 struct BanListView: View {
     @Bindable var viewModel: AdminViewModel
+    @State private var pendingDeletion: PendingDeletion?
     @Environment(HubContext.self) private var hubContext
 
     var body: some View {
@@ -41,6 +42,9 @@ struct BanListView: View {
         .task(id: hubContext.browsing) {
             await viewModel.loadBans()
         }
+        .deletionConfirmation($pendingDeletion) { confirmed in
+            Task { await viewModel.removeBan(id: confirmed.targetId, confirmed: confirmed) }
+        }
     }
 
     // MARK: - Ban List
@@ -50,7 +54,7 @@ struct BanListView: View {
             Section {
                 ForEach(viewModel.bans) { ban in
                     BanRowView(ban: ban) {
-                        viewModel.confirmDelete(id: ban.id, type: .ban)
+                        pendingDeletion = PendingDeletion(.ban, targetId: ban.id, subject: ban.reasonText ?? "")
                     }
                     .accessibilityIdentifier("ban-row-\(ban.id)")
                 }
