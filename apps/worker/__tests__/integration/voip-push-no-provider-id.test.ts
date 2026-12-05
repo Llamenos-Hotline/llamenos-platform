@@ -80,8 +80,8 @@ const CLOCK_HORIZON_SECONDS = 120
  * whose every timestamp over the next {@link CLOCK_HORIZON_SECONDS} lacks `digits`, so what the
  * wire scan finds is the push's own content and not the time of day the suite happened to run.
  *
- * Backwards, never forwards: a ringing call is reaped as stale after `RINGING_TTL_MS` (3 min) of
- * age, and an earlier clock can only make the call younger. The skip is at most one window of
+ * Backwards, never forwards: a ringing call is reaped as stale after `ringingTtlMs` (the hub's hold
+ * limit plus two minutes, 3.5 min by default) of age, and an earlier clock can only make the call younger. The skip is at most one window of
  * the digits in a ten-digit timestamp: 1000 s in the widest case, 0 s nearly always.
  */
 function freezeClockClearOf(digits: string): void {

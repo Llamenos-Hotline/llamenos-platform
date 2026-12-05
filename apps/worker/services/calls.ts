@@ -18,11 +18,28 @@ import { createLogger } from '../lib/logger'
 import { ServiceError } from './service-error'
 import { recordCallAnswered, recordCallInbound } from '../routes/metrics'
 import type { SealedRecordingEraser } from './call-recordings'
+import { DEFAULT_CALL_SETTINGS } from './call-settings'
 
 const logger = createLogger('services.calls')
 
-/** Ringing calls older than 3 minutes are stale */
-const RINGING_TTL_MS = 3 * 60 * 1000
+/**
+ * Time a `ringing` call can legitimately spend OUTSIDE the hub's hold limit: the language menu,
+ * the CAPTCHA, the greeting and the wait-music poll that notices the limit has passed. The caller
+ * is then moved to voicemail, which changes the row's status, so the voicemail window is not part
+ * of a ringing call's life.
+ */
+const RINGING_MARGIN_MS = 2 * 60 * 1000
+
+/**
+ * How long a call may stay `ringing` before it is stale: the hub's own hold limit
+ * (`queueTimeoutSeconds`, up to 300 s) plus {@link RINGING_MARGIN_MS}. A fixed number reaped a
+ * call whose caller was still on hold (#2172). The phone-leg answer token lives exactly as long
+ * (see {@link CallsService.answerCallWithToken}), so a token can neither outlive nor expire
+ * before the call it answers.
+ */
+export function ringingTtlMs(queueTimeoutSeconds: number): number {
+  return queueTimeoutSeconds * 1000 + RINGING_MARGIN_MS
+}
 
 /** In-progress calls older than 2 hours are stale */
 const IN_PROGRESS_TTL_MS = 2 * 60 * 60 * 1000
@@ -54,6 +71,12 @@ export interface CallsServiceDeps {
    * (unit-test construction only) a finished call's record carries no number.
    */
   serverKek?: string
+  /**
+   * The hub's hold limit in seconds (`queueTimeoutSeconds`), which sets how long its calls may
+   * stay `ringing` (see {@link ringingTtlMs}). createServices supplies it from `CallSettingsService`.
+   * When absent (unit-test construction only) the platform default applies.
+   */
+  getQueueTimeoutSeconds?: (hubId: string) => Promise<number>
 }
 
 /**
@@ -73,6 +96,14 @@ export class CallsService {
     protected db: Database,
     private readonly deps?: CallsServiceDeps,
   ) {}
+
+  /** How long a ringing call of `hubId` lives: its hold limit plus the margin (see {@link ringingTtlMs}). */
+  private async ringingTtlFor(hubId: string | null): Promise<number> {
+    const seconds = hubId && this.deps?.getQueueTimeoutSeconds
+      ? await this.deps.getQueueTimeoutSeconds(hubId)
+      : DEFAULT_CALL_SETTINGS.queueTimeoutSeconds
+    return ringingTtlMs(seconds)
+  }
 
   /**
    * Resolve one call's §2.5 envelope recipients, or null when the service was
@@ -140,7 +171,8 @@ export class CallsService {
 
   /**
    * List active calls for a hub, automatically expiring stale entries.
-   * - Ringing calls > 3 min old -> status 'unanswered', moved to call_records
+   * - Ringing calls past their hub's hold limit plus margin ({@link ringingTtlMs}) -> status
+   *   'unanswered', moved to call_records
    * - In-progress calls > 2 hours old -> status 'completed', moved to call_records
    */
   async getActiveCalls(hubId: string): Promise<ActiveCallRow[]> {
@@ -180,10 +212,26 @@ export class CallsService {
     const active: ActiveCallRow[] = []
     const stale: ActiveCallRow[] = []
 
+    // A ringing row's limit is its hub's; resolve it once per hub, and only for a row old enough
+    // that any hold limit could have passed (the common poll reads nothing).
+    const ringingTtlByHub = new Map<string, number>()
+    for (const row of rows) {
+      const hubKey = row.hubId ?? ''
+      if (row.status !== 'ringing' || ringingTtlByHub.has(hubKey)) continue
+      if (now - new Date(row.startedAt).getTime() <= RINGING_MARGIN_MS) continue
+      try {
+        ringingTtlByHub.set(hubKey, await this.ringingTtlFor(row.hubId))
+      } catch (err) {
+        // Unknown limit: keep the call. The next pass retries; reaping on a guess is how a held caller was lost.
+        logger.error('hold limit unreadable; ringing call kept until it can be read', err, { hubId: row.hubId })
+      }
+    }
+
     for (const row of rows) {
       const age = now - new Date(row.startedAt).getTime()
+      const ringingTtl = ringingTtlByHub.get(row.hubId ?? '')
       if (
-        (row.status === 'ringing' && age > RINGING_TTL_MS) ||
+        (row.status === 'ringing' && ringingTtl !== undefined && age > ringingTtl) ||
         // A spam-reported call stays in active_calls with its status changed; it
         // ages out like an in-progress one, so its sealed caller number cannot outlive it.
         // So does a call parked on voicemail, whose end the provider normally reports
@@ -919,8 +967,8 @@ export class CallsService {
   /**
    * Answer a call via a volunteer-leg token — the single-use path.
    *
-   * The token must exist and be younger than 5 minutes, and the call must
-   * still be `ringing`. The `ringing` → `in-progress` transition is a single
+   * The token must exist and be younger than its call's ringing life
+   * ({@link ringingTtlMs}), and the call must still be `ringing`. The `ringing` → `in-progress` transition is a single
    * conditional UPDATE, so exactly one caller can win it: a replayed answer
    * (same token) or a second volunteer racing for the same call gets null.
    * The token itself is NOT deleted — the answered leg's later status
@@ -929,18 +977,13 @@ export class CallsService {
   async answerCallWithToken(
     token: string,
   ): Promise<{ callSid: string; volunteerPubkey: string; hubId: string } | null> {
-    const TOKEN_TTL_MS = 5 * 60 * 1000
     const [tokenRow] = await this.db
       .select()
       .from(callTokens)
-      .where(
-        and(
-          eq(callTokens.token, token),
-          gte(callTokens.createdAt, new Date(Date.now() - TOKEN_TTL_MS)),
-        ),
-      )
+      .where(eq(callTokens.token, token))
       .limit(1)
     if (!tokenRow) return null
+    if (Date.now() - new Date(tokenRow.createdAt).getTime() > (await this.ringingTtlFor(tokenRow.hubId))) return null
 
     const claimed = await this.db
       .update(activeCalls)

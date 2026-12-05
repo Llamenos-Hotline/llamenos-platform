@@ -30,7 +30,7 @@ import type { Services } from '@worker/services'
 import type { TelephonyAdapter } from '@worker/telephony/adapter'
 import type { Database } from '../../db'
 import * as schema from '../../db/schema'
-import { CallsService } from '../../services/calls'
+import { CallsService, ringingTtlMs } from '../../services/calls'
 
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
 vi.mock('@worker/lib/service-factories')
@@ -305,7 +305,22 @@ describe('volunteer call token across the provider callback order (#1038)', () =
     expect(await recordRow('CA-5')).toMatchObject({ status: 'completed', answered_by: V1 })
   })
 
-  it('rejects an answer once the token is older than 5 minutes', async () => {
+  it('a token lives as long as its call may ring: past the old fixed 5 minutes for a 300 s hold limit, not past the default limit (#2172)', async () => {
+    const [token] = await seedRingingCall('CA-6b', [V1])
+    // Six minutes old: inside 300 s + the margin, outside the default 90 s + the margin.
+    await testSql`UPDATE call_tokens SET created_at = NOW() - INTERVAL '6 minutes' WHERE token = ${token}`
+    expect(ringingTtlMs(300)).toBeGreaterThan(6 * 60 * 1000)
+    expect(ringingTtlMs(90)).toBeLessThan(6 * 60 * 1000)
+
+    expect(await calls.answerCallWithToken(token)).toBeNull()
+    expect(await activeRow('CA-6b')).toMatchObject({ status: 'ringing', answered_by: null })
+
+    const slowHubCalls = new CallsService(db, { getQueueTimeoutSeconds: async () => 300 })
+    expect(await slowHubCalls.answerCallWithToken(token)).toMatchObject({ callSid: 'CA-6b', volunteerPubkey: V1 })
+    expect(await activeRow('CA-6b')).toMatchObject({ status: 'in-progress', answered_by: V1 })
+  })
+
+  it('rejects an answer once the token is older than the call\'s ringing life (3.5 min at the default hold limit)', async () => {
     const app = await makeApp(makeAdapter())
     const [token] = await seedRingingCall('CA-6', [V1])
     await testSql`UPDATE call_tokens SET created_at = NOW() - INTERVAL '6 minutes' WHERE token = ${token}`

@@ -196,6 +196,8 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
       getRecordRecipients: (hubId, answeredBy) =>
         identity.listCallRecordRecipients(opts?.env?.ADMIN_DECRYPTION_PUBKEY, hubId, answeredBy),
       serverKek: opts?.serverKek,
+      getQueueTimeoutSeconds: async (hubId) =>
+        (await settingsDomain.callSettings.getCallSettings(hubId)).queueTimeoutSeconds,
     }),
     conversations,
     blasts: new BlastsService(db, opts?.hmacSecret, opts?.serverKek, opts?.messagingHashKey, messagingSuppression),
