@@ -215,6 +215,12 @@ struct ShiftsView: View {
                     .listRowBackground(Color.clear)
                 }
             } else {
+                // The schedule's times are the hub's wall clock, not the device's (#2625).
+                Section {
+                    HubTimezoneNote(timezone: appState.hubMembershipService.activeHubTimezone)
+                }
+                .listRowBackground(Color.clear)
+
                 ForEach(vm.shiftDays) { shiftDay in
                     Section {
                         if shiftDay.shifts.isEmpty {
