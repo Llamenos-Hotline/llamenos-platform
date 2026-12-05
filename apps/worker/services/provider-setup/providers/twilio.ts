@@ -205,6 +205,11 @@ export const twilioProvider: ProviderCapabilityImpl = {
       params.set('SmsUrl', urls.sms)
       params.set('SmsMethod', 'POST')
     }
+    // A static document: fetched by GET, since a file host has no use for a POST body.
+    if (urls.voiceFallback) {
+      params.set('VoiceFallbackUrl', urls.voiceFallback)
+      params.set('VoiceFallbackMethod', 'GET')
+    }
 
     const res = await safeFetch(
       `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/IncomingPhoneNumbers/${numberId}.json`,

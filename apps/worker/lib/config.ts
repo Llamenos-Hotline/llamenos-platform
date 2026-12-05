@@ -174,6 +174,7 @@ export function parseAppDownloadUrl(value: string | undefined): string | undefin
 
 import { createLogger } from './logger'
 import { MIN_DEPLOYED_SECRET_LENGTH } from './dev-surfaces'
+import { fallbackOrigin } from './outage-fallback'
 
 const logger = createLogger('config')
 
@@ -341,6 +342,12 @@ export function validateConfig(
   warnIfAbsent(env, 'APNS_KEY_P8', 'iOS push notifications disabled')
   warnIfAbsent(env, 'APNS_KEY_ID', 'iOS push notifications disabled')
   warnIfAbsent(env, 'APNS_TEAM_ID', 'iOS push notifications disabled')
+  // The caller-facing fallback (#2170). Absent is a deployment where a caller hears the
+  // provider's generic error whenever this origin is down; malformed, or naming the
+  // webhook host itself, is refused rather than registered on every number.
+  fallbackOrigin(env)
+  warnIfAbsent(env, 'FALLBACK_BASE_URL', 'no provider fallback URL is registered, so callers hear the provider\'s generic error while this server is down — point it at the static fallback host')
+  warnIfAbsent(env, 'OUTAGE_EXPORT_DIR', 'no outage fallback documents are exported for the fallback host to serve')
   // Absent is a supported deployment; malformed is not, so it throws.
   parseAppDownloadUrl(env['APP_DOWNLOAD_URL'])
   warnIfAbsent(env, 'APP_DOWNLOAD_URL', 'the invite page offers no app download link, only "Open in app"')

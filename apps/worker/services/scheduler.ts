@@ -67,7 +67,12 @@ import {
   startActiveShiftReaperWorker,
   stopActiveShiftReaperWorker,
 } from '../lib/active-shift-reaper-worker'
+import {
+  startOutageFallbackExportWorker,
+  stopOutageFallbackExportWorker,
+} from '../lib/outage-fallback-export-worker'
 import type { ProviderMediaEraser } from './provider-recordings'
+import type { OutageFallbackService } from './outage-fallback'
 import type { IncidentNotifier, IncidentService } from './incidents'
 import type { RetentionService } from './retention'
 import type { ErasureService } from './erasure'
@@ -102,6 +107,7 @@ export const SCHEDULER_WORKER_NAMES = [
   'incident-checks',
   'incident-closer',
   'active-shift-reaper',
+  'outage-fallback-export',
 ] as const
 
 export type SchedulerWorkerName = (typeof SCHEDULER_WORKER_NAMES)[number]
@@ -130,6 +136,7 @@ export type TaskSchedulerServiceDeps = {
   callsService: CallsService
   activeShiftsService: ActiveShiftsService
   incidents: IncidentService
+  outageFallback: OutageFallbackService
 }
 
 export interface TaskSchedulerDeps extends TaskSchedulerServiceDeps {
@@ -283,6 +290,10 @@ export class TaskScheduler {
     })
     started.push('active-shift-reaper')
 
+    // Static per-hub documents a provider plays while this app is down (#2170).
+    startOutageFallbackExportWorker(deps.outageFallback)
+    started.push('outage-fallback-export')
+
     this.startedWorkers = started
 
     const missing = SCHEDULER_WORKER_NAMES.filter((name) => !started.includes(name))
@@ -318,6 +329,7 @@ export class TaskScheduler {
     stopIncidentChecksWorker()
     stopIncidentCloserWorker()
     stopActiveShiftReaperWorker()
+    stopOutageFallbackExportWorker()
 
     logger.info('Stopped')
   }

@@ -181,6 +181,10 @@ export const plivoProvider: ProviderCapabilityImpl = {
       hangup_url: urls.voiceStatus,
       hangup_method: 'POST',
     }
+    if (urls.voiceFallback) {
+      appBody.fallback_answer_url = urls.voiceFallback
+      appBody.fallback_method = 'GET'
+    }
     if (urls.sms) {
       appBody.message_url = urls.sms
       appBody.message_method = 'POST'

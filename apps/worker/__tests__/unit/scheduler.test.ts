@@ -75,6 +75,11 @@ vi.mock('@worker/lib/active-shift-reaper-worker', () => ({
   stopActiveShiftReaperWorker: vi.fn(),
 }))
 
+vi.mock('@worker/lib/outage-fallback-export-worker', () => ({
+  startOutageFallbackExportWorker: vi.fn(),
+  stopOutageFallbackExportWorker: vi.fn(),
+}))
+
 import { startBlastWorker, stopBlastWorker } from '@worker/lib/blast-delivery-worker'
 import { startScheduledBlastPoller, stopScheduledBlastPoller } from '@worker/lib/blast-scheduled-poller'
 import { startRetentionPurgeWorker, stopRetentionPurgeWorker } from '@worker/lib/retention-purge-worker'
@@ -95,6 +100,7 @@ import {
 import { startIncidentChecksWorker, stopIncidentChecksWorker } from '@worker/lib/incident-checks-worker'
 import { startIncidentCloserWorker, stopIncidentCloserWorker } from '@worker/lib/incident-closer-worker'
 import { startActiveShiftReaperWorker, stopActiveShiftReaperWorker } from '@worker/lib/active-shift-reaper-worker'
+import { startOutageFallbackExportWorker, stopOutageFallbackExportWorker } from '@worker/lib/outage-fallback-export-worker'
 
 /**
  * Every worker the scheduler owns, with the dependency whose absence used to
@@ -116,6 +122,7 @@ const WORKERS = [
   { name: 'incident checks', start: startIncidentChecksWorker, stop: stopIncidentChecksWorker, dep: 'incidents' },
   { name: 'incident closer', start: startIncidentCloserWorker, stop: stopIncidentCloserWorker, dep: 'incidents' },
   { name: 'active shift reaper', start: startActiveShiftReaperWorker, stop: stopActiveShiftReaperWorker, dep: 'activeShiftsService' },
+  { name: 'outage fallback export', start: startOutageFallbackExportWorker, stop: stopOutageFallbackExportWorker, dep: 'outageFallback' },
 ] as const
 
 /** Distinguishable sentinels, so a mis-wired field is visible in the assertion. */
@@ -134,6 +141,7 @@ function serviceDeps(): TaskSchedulerServiceDeps {
     callsService: { __svc: 'calls' } as never,
     activeShiftsService: { __svc: 'activeShifts' } as never,
     incidents: { __svc: 'incidents', setNotifier: vi.fn() } as never,
+    outageFallback: { __svc: 'outageFallback' } as never,
   }
 }
 

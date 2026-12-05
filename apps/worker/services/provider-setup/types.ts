@@ -13,6 +13,13 @@ import type { ProviderCapability } from '@protocol/schemas/provider-setup'
 export interface WebhookUrls {
   voiceIncoming: string
   voiceStatus: string
+  /**
+   * Where the provider asks when `voiceIncoming` is down or answers with an
+   * error: a static document on a host other than the origin (#2170). Absent
+   * when no fallback host is configured, or the provider answers in its own
+   * dialplan.
+   */
+  voiceFallback?: string
   sms?: string
 }
 
