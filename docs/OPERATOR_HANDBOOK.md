@@ -703,6 +703,14 @@ When nothing else is salvageable:
 6. Notify volunteers to re-authenticate.
 7. Admin re-wraps note envelopes (requires volunteers online).
 
+### 7.10 Data-Subject Access Request
+
+A volunteer or a caller asks what the instance holds about them (GDPR Art. 15). The reply period is one month from
+receipt, so start the clock on the day the request arrives. Follow the
+[DSAR runbook](runbooks/dsar.md): it lists, per table, what exists, where, and whether you, the hub's admins, or only a
+provider can read it. There is no data-export feature, and erasing the data of one caller on request is not yet available.
+Do not promise either.
+
 ---
 
 ## 8. Architecture Overview
