@@ -2993,8 +2993,6 @@
     "promoteConfirmMessage": "This will apply this ban across all hubs. Continue?",
     "promoteConfirmTitle": "Promote Ban to Platform",
     "promotedFrom": "Promoted from hub",
-    "reason": "Reason",
-    "reasonPlaceholder": "Reason for ban",
     "removeConfirmMessage": "Người gọi này sẽ có thể gọi lại tất cả các hub trong hệ thống này, không chỉ một hub. Chỉ một mã băm một chiều của số được lưu, nên bạn chỉ có thể chặn lại nếu vẫn còn giữ số đó. Việc gỡ chặn được ghi vào nhật ký kiểm toán.",
     "removeConfirmTitle": "Gỡ chặn nền tảng này?",
     "scopeHub": "Hub",

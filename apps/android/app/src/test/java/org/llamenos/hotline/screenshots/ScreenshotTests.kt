@@ -13,6 +13,7 @@ import org.llamenos.protocol.SharedEntry
 import org.llamenos.protocol.SharedReportResponseStatus
 import org.llamenos.protocol.SharedMemberDirectoryEntryStatus
 import org.llamenos.protocol.SharedRole
+import org.llamenos.hotline.crypto.OpenedBanReason
 import org.llamenos.hotline.model.BanEntry
 import org.llamenos.hotline.model.ContactSummary
 import org.llamenos.hotline.model.DecryptedMessage
@@ -409,14 +410,18 @@ class ScreenshotTests {
             bannedAt = "2026-04-15T10:00:00Z",
             bannedBy = samplePubkey,
             phoneHash = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
-            reason = "Repeated abusive calls targeting volunteers",
         ),
         BanEntry(
             bannedAt = "2026-04-10T14:30:00Z",
             bannedBy = samplePubkey2,
             phoneHash = "d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5",
-            reason = "Spam calls",
         ),
+    )
+
+    /** The reasons as this device opened them (#2191): a ban's reason is sealed on the wire. */
+    private val sampleBanReasons = mapOf(
+        sampleBans[0].phoneHash to OpenedBanReason.Text("Repeated abusive calls targeting volunteers"),
+        sampleBans[1].phoneHash to OpenedBanReason.Text("Spam calls"),
     )
 
     private val sampleAuditEntries = listOf(
@@ -795,6 +800,7 @@ class ScreenshotTests {
             AdminUiState(
                 volunteers = sampleUsers,
                 bans = sampleBans,
+                banReasons = sampleBanReasons,
                 auditEntries = sampleAuditEntries,
                 auditTotal = sampleAuditEntries.size,
             )

@@ -2993,8 +2993,6 @@
     "promoteConfirmMessage": "This will apply this ban across all hubs. Continue?",
     "promoteConfirmTitle": "Promote Ban to Platform",
     "promotedFrom": "Promoted from hub",
-    "reason": "Reason",
-    "reasonPlaceholder": "Reason for ban",
     "removeConfirmMessage": "该来电者将可以再次联系此部署下的所有中心，而不仅是一个。系统只保存号码的单向哈希，因此只有在您仍持有该号码时才能再次封禁。解除操作会记录在审计日志中。",
     "removeConfirmTitle": "解除此平台封禁？",
     "scopeHub": "Hub",

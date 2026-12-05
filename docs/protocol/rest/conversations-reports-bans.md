@@ -127,19 +127,19 @@ Hub-only: there is no unscoped `/api/reports` (#2395). `metadata.reportTitle` an
 ```
 POST /api/hubs/:hubId/bans
 Permission: bans:create
-Body: { "phone": string (E.164), "reason": string }
+Body: { "phone": string (E.164), "encryptedReason"?: SealedShiftField }   // §2.20; a plaintext "reason" is refused (400)
 Response: { "ban": BanEntry }
 
 GET /api/hubs/:hubId/bans
 Permission: bans:read
 Response: { "bans": BanEntry[] }
 
-// BanEntry = { "phoneHash": string, "reason": string, "bannedBy": string, "bannedAt": string }
+// BanEntry = { "phoneHash": string, "encryptedReason": SealedShiftField | null, "bannedBy": string, "bannedAt": string }
 // phoneHash is the §2.10 banHash for the hub: an opaque unban handle. No number, masked or not.
 
 POST /api/hubs/:hubId/bans/bulk
 Permission: bans:bulk-create
-Body: { "phones": string[] (E.164), "reason": string }
+Body: { "phones": string[] (E.164), "encryptedReason"?: SealedShiftField }   // one sealed reason for the whole batch (§2.20)
 Response: { "ok": true, "count": number }
 
 DELETE /api/hubs/:hubId/bans/:phoneHash

@@ -44,6 +44,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.llamenos.hotline.R
+import org.llamenos.hotline.crypto.OpenedBanReason
 import org.llamenos.hotline.model.BanEntry
 import org.llamenos.hotline.model.createdAt
 import org.llamenos.hotline.model.id
@@ -69,7 +70,9 @@ fun BanListTab(
         DeletionConfirmed.Dialog(
             action = AdminDeletion.BAN,
             targetId = ban.id,
-            subject = ban.reason.ifBlank { formatBanDate(ban.createdAt) },
+            subject = uiState.banReasons[ban.phoneHash]
+                ?.let { reasonText(it) }
+                ?: formatBanDate(ban.createdAt),
             onConfirmed = {
                 banToRemove = null
                 viewModel.removeBan(ban.id, it)
@@ -188,6 +191,7 @@ fun BanListTab(
                         ) { ban ->
                             BanCard(
                                 ban = ban,
+                                reason = uiState.banReasons[ban.phoneHash],
                                 onRemove = { banToRemove = ban },
                             )
                         }
@@ -217,12 +221,21 @@ fun BanListTab(
     }
 }
 
+/** What a ban's opened reason reads as: the text, or "encrypted" when this device is not a reader. */
+@Composable
+private fun reasonText(reason: OpenedBanReason): String = when (reason) {
+    is OpenedBanReason.Text -> reason.text
+    OpenedBanReason.Unreadable -> stringResource(R.string.cases_encrypted_content)
+}
+
 /**
  * Card displaying a single ban entry with a remove button.
  */
 @Composable
 private fun BanCard(
     ban: BanEntry,
+    /** The ban's reason, opened on this device (#2191); null for a ban that has none. */
+    reason: OpenedBanReason?,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -253,9 +266,9 @@ private fun BanCard(
                 modifier = Modifier.weight(1f),
             ) {
                 // The server keeps no number for a ban, so the list shows only why and when.
-                if (ban.reason.isNotBlank()) {
+                if (reason != null) {
                     Text(
-                        text = ban.reason,
+                        text = reasonText(reason),
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,

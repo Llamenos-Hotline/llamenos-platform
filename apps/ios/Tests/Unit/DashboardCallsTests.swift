@@ -9,6 +9,8 @@ import XCTest
 private final class DashboardCallsStubURLProtocol: URLProtocol {
     nonisolated(unsafe) static var responses: [String: (Int, String)] = [:]
     nonisolated(unsafe) static var requested: [String] = []
+    /// The last body sent for each `METHOD path` key.
+    nonisolated(unsafe) static var bodies: [String: Data] = [:]
     /// Keys that are received and then never answered: a connection that hangs.
     nonisolated(unsafe) static var hanging: Set<String> = []
     private static let lock = NSLock()
@@ -17,6 +19,7 @@ private final class DashboardCallsStubURLProtocol: URLProtocol {
         lock.lock(); defer { lock.unlock() }
         self.responses = responses
         requested = []
+        bodies = [:]
         hanging = []
     }
 
@@ -30,6 +33,26 @@ private final class DashboardCallsStubURLProtocol: URLProtocol {
         responses[key] = response
     }
 
+    /// The JSON object the client last sent for `key`.
+    static func body(for key: String) -> [String: Any]? {
+        lock.lock(); defer { lock.unlock() }
+        return bodies[key].flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
+
+    private func sentBody() -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open(); defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let n = stream.read(&buffer, maxLength: buffer.count)
+            if n <= 0 { break }
+            data.append(buffer, count: n)
+        }
+        return data
+    }
+
     static func requests() -> [String] {
         lock.lock(); defer { lock.unlock() }
         return requested
@@ -40,8 +63,10 @@ private final class DashboardCallsStubURLProtocol: URLProtocol {
 
     override func startLoading() {
         let key = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
+        let sent = sentBody()
         Self.lock.lock()
         Self.requested.append(key)
+        Self.bodies[key] = sent
         let canned = Self.responses[key]
         let hangs = Self.hanging.contains(key)
         Self.lock.unlock()
@@ -106,9 +131,13 @@ final class DashboardCallsTests: XCTestCase {
     /// The relay the dashboard under test listens to.
     private var ws: WebSocketService!
 
-    private func makeViewModel(_ responses: [String: (Int, String)]) throws -> DashboardViewModel {
+    private func makeViewModel(
+        _ responses: [String: (Int, String)],
+        adminReaders: ((String) async throws -> [String])? = nil
+    ) throws -> DashboardViewModel {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [DashboardCallsStubURLProtocol.self]
+        let deviceReader = crypto.encryptionPubkeyHex
         let hubContext = HubContext()
         hubContext.setActiveHub(hubA)
         let api = APIService(cryptoService: crypto, hubContext: hubContext, sessionConfiguration: config)
@@ -120,7 +149,11 @@ final class DashboardCallsTests: XCTestCase {
             cryptoService: crypto,
             webSocketService: ws,
             hubContext: hubContext,
-            shiftClockService: ShiftClockService(apiService: api)
+            shiftClockService: ShiftClockService(apiService: api),
+            // The hub's admin readers, answered here: resolving them for real consults a
+            // verified hub chain, which these tests do not stand up. This device stands in
+            // as the one admin reader, so the sealed reason can be opened back.
+            adminReaders: adminReaders ?? { _ in [try XCTUnwrap(deviceReader)] }
         )
     }
 
@@ -393,12 +426,49 @@ final class DashboardCallsTests: XCTestCase {
         XCTAssertEqual(vm.activeCallCount, 0)
     }
 
+    /// #2191: the reason leaves the phone as ciphertext sealed to the call's hub's admins,
+    /// never as the typed text; the body carries no `reason` key at all.
+    func testBanAndHangupSealsTheReasonAndNeverSendsItInTheClear() async throws {
+        let vm = try await vmOnMyCall(ban: (200, #"{"banned":true,"hungUp":true}"#))
+        await vm.banAndHangup(reason: "Harassing caller")
+
+        let sent = try XCTUnwrap(DashboardCallsStubURLProtocol.body(for: banKey), "no ban body reached the server")
+        XCTAssertNil(sent["reason"], "the plaintext reason must never be a key of the body")
+        let sealed = try XCTUnwrap(sent["encryptedReason"] as? [String: Any])
+        let content = try XCTUnwrap(sealed["encryptedContent"] as? String)
+        XCTAssertFalse(content.isEmpty)
+        XCTAssertFalse(content.contains("Harassing"), "the ciphertext is not the text")
+        let envelopes = try XCTUnwrap(sealed["envelopes"] as? [[String: String]])
+        XCTAssertFalse(envelopes.isEmpty, "no envelope means no admin could ever read it")
+        let wire = try JSONSerialization.data(withJSONObject: sealed)
+        let opened = try crypto.openBanReason(JSONDecoder().decode(SealedShiftField.self, from: wire))
+        XCTAssertEqual(opened, "Harassing caller")
+    }
+
     func testBanAndHangupWithNoReasonStillBansAndEndsTheCall() async throws {
         let vm = try await vmOnMyCall(ban: (200, #"{"banned":true,"hungUp":true}"#))
         await vm.banAndHangup(reason: nil)
 
         XCTAssertNil(vm.currentCall)
         XCTAssertEqual(vm.endedCall?.id, "mine-1")
+        let sent = try XCTUnwrap(DashboardCallsStubURLProtocol.body(for: banKey))
+        XCTAssertNil(sent["encryptedReason"], "no reason, nothing sealed")
+    }
+
+    /// A reason that cannot be sealed (no admin of the hub could read it) leaves the call
+    /// untouched and says so: banning without the volunteer's note would drop it silently.
+    func testAReasonNoAdminCouldReadIsNotSentAndTheCallIsLeftAlone() async throws {
+        let vm = try makeViewModel([
+            activeKey: active(call("mine-1", status: "in-progress", answeredBy: me)),
+            banKey: (200, #"{"banned":true,"hungUp":true}"#),
+        ], adminReaders: { _ in throw RecordReadersError.noAdminReader })
+        await vm.loadDashboard()
+        vm.errorMessage = nil
+        await vm.banAndHangup(reason: "Harassing caller")
+
+        XCTAssertFalse(DashboardCallsStubURLProtocol.requests().contains(banKey), "nothing is posted")
+        XCTAssertEqual(vm.currentCall?.id, "mine-1", "the caller is still on the line")
+        XCTAssertNotNil(vm.errorMessage)
     }
 
     /// A refused ban (403 "Not your call", 404, a network error) leaves the call on screen:

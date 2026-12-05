@@ -2993,8 +2993,6 @@
     "promoteConfirmMessage": "This will apply this ban across all hubs. Continue?",
     "promoteConfirmTitle": "Promote Ban to Platform",
     "promotedFrom": "Promoted from hub",
-    "reason": "Reason",
-    "reasonPlaceholder": "Reason for ban",
     "removeConfirmMessage": "Esta persona podrá volver a comunicarse con todos los centros de esta instalación, no solo con uno. Solo se conserva un hash irreversible del número, así que solo podrás volver a bloquearlo si aún tienes el número. La eliminación queda registrada en el registro de auditoría.",
     "removeConfirmTitle": "¿Quitar este bloqueo de plataforma?",
     "scopeHub": "Hub",

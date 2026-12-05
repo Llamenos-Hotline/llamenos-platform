@@ -26,6 +26,8 @@ import org.llamenos.hotline.hub.ActiveHubState
 import org.llamenos.hotline.hub.HubRepository
 import org.llamenos.hotline.model.ActiveCall
 import org.llamenos.hotline.model.ActiveCallsResponse
+import org.llamenos.hotline.api.SessionState
+import org.llamenos.hotline.crypto.BanReason
 import org.llamenos.hotline.model.BanRequest
 import org.llamenos.hotline.model.LlamenosEvent
 import org.llamenos.hotline.model.MeResponse
@@ -87,6 +89,7 @@ class DashboardViewModel @Inject constructor(
     private val hubRepository: HubRepository,
     private val pushRegistrationManager: PushRegistrationManager,
     private val endedCallHold: EndedCallHold,
+    private val sessionState: SessionState,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DashboardUiState())
@@ -410,11 +413,12 @@ class DashboardViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isBanning = true, errorRes = null, errorDetail = null) }
             try {
-                if (reason != null) {
-                    apiService.requestNoContent("POST", callPath(call, "ban"), BanRequest(reason))
-                } else {
-                    apiService.requestNoContent("POST", callPath(call, "ban"))
+                // Sealed to the call's own hub's admins before it leaves the phone (#2191). A reason
+                // that cannot be sealed fails here, before anything is banned or hung up.
+                val sealed = BanReason.seal(reason.orEmpty(), cryptoService) {
+                    sessionState.adminReaders(apiService, call.hubId)
                 }
+                apiService.requestNoContent("POST", callPath(call, "ban"), BanRequest(encryptedReason = sealed))
                 _uiState.update { it.copy(currentCall = null, isBanning = false) }
                 holdIfOwn(call)
             } catch (e: Exception) {
