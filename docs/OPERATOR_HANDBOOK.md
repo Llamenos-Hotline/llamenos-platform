@@ -289,6 +289,14 @@ Settings renamed so far (the old names are no longer read; the server warns once
 
 If you upgrade with an old name still set, Signal notifications stop until it is renamed.
 
+Settings that are newly required:
+
+| Setting | Required when | Generate with | Since |
+|---|---|---|---|
+| `SIGNAL_NOTIFIER_AT_REST_SECRET` | the `signal` profile is enabled | `openssl rand -hex 32` | first release after 0.21.26 |
+
+This affects only a deployment that runs the `signal` profile; one that does not enable it needs nothing. The profile's `secrets-preflight-signal` step refuses to pass while the value is empty, short or a placeholder, and the profile's services wait for it, so the stack does not come up until it is set. Give it its own value; do not reuse `SIGNAL_NOTIFIER_BEARER_TOKEN` or `NOTIFIER_TOKEN_SECRET`. Set it in `.env` (`deploy/docker/.env.example` documents it) before you pull.
+
 ```bash
 cd /opt/llamenos/deploy/docker
 docker compose pull
