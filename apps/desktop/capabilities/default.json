@@ -6,15 +6,6 @@
   "permissions": [
     "core:default",
 
-    "stronghold:default",
-    "stronghold:allow-initialize",
-    "stronghold:allow-create-client",
-    "stronghold:allow-load-client",
-    "stronghold:allow-save",
-    "stronghold:allow-save-store-record",
-    "stronghold:allow-get-store-record",
-    "stronghold:allow-remove-store-record",
-
     "notification:allow-notify",
     "notification:allow-is-permission-granted",
     "notification:allow-request-permission",

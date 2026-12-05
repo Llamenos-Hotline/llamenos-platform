@@ -30,7 +30,6 @@ serde_json = "1"
 # Bump BOTH this line and package.json's @tauri-apps/api together; a rail test
 # in tests/tauri-version-alignment.spec.ts fails loudly if they diverge again.
 tauri = { version = "=2.12.4", features = ["tray-icon", "isolation"] }
-tauri-plugin-stronghold = "2"
 tauri-plugin-store = "2"
 tauri-plugin-notification = "2"
 # `deep-link`: forwards a second instance's llamenos:// argument (#1128)
@@ -45,8 +44,6 @@ serde_json = "1"
 # Shared crypto core (in-repo since Epic 201)
 llamenos-core = { path = "../../packages/crypto" }
 sha2 = "0.10"
-hmac = "0.12"
-pbkdf2 = "0.12"
 hkdf = "0.12"
 hex = "0.4"
 aes-gcm = "0.10"
@@ -87,6 +84,15 @@ rustls-webpki = "0.103"
 # via rustls-platform-verifier; no new crate enters the build.
 webpki-root-certs = "1"
 
+# The OS keystore that holds the vault key and the unlock lockout (#2145): macOS
+# Keychain, Windows Credential Manager, the Linux Secret Service over D-Bus. One
+# target table each so only the platform's own backend is compiled in.
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+
 # System clipboard (#3169). Windows and Linux write through arboard, which has the
 # per-platform "do not sync / do not record" hooks tauri-plugin-clipboard-manager
 # does not expose. macOS talks to NSPasteboard directly: arboard clears the board
@@ -96,6 +102,7 @@ webpki-root-certs = "1"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSPasteboard"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSString"] }
 
