@@ -175,6 +175,18 @@ describe('placeCommit — the type allowlist', () => {
     expect(kindOf('security: harden the relay', ['apps/worker/lib/relay.ts'])).toBe('listed')
   })
 
+  // #3423: `privacy(...)` is a type for changes users feel directly, and it
+  // never reached the notes until it was opted in beside `security`.
+  test('privacy is a release-note type: listed under Privacy, left out only by scope or paths', () => {
+    const CLIENT_PATHS = ['apps/android/app/src/main/kotlin/org/llamenos/hotline/ui/Clipboard.kt', 'apps/desktop/src/lib.rs']
+    expect(kindOf('privacy(clients): every clipboard write is sensitive, local-only and expiring (#3175)', CLIENT_PATHS)).toBe('listed')
+    expect(listedAs('privacy(clients): keyboard/IME learning and dictation (#3221)', CLIENT_PATHS)).toEqual([
+      ['privacy', 'Privacy', 'keyboard/IME learning and dictation (#3221)'],
+    ])
+    expect(kindOf('privacy(fleet): x', ['orchestrator/src/y.ts'])).toBe('excluded:scope')
+    expect(kindOf('privacy(clients): harden the test harness', ['tests/helpers.ts'])).toBe('excluded:non-shipping-paths')
+  })
+
   test('a non-conventional subject is excluded, not an error', () => {
     expect(kindOf('fix mechanical five (#1969)')).toBe('excluded:type')
   })

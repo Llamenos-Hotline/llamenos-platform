@@ -73,6 +73,7 @@ scopes = [
 # heading named here.
 extra_changelog_sections = [
     { name = "Security", types = ["security"] },
+    { name = "Privacy", types = ["privacy"] },
     { name = "Performance", types = ["perf"] },
 ]
 

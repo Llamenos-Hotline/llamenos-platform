@@ -429,7 +429,7 @@ export function attributedEntries(
 const SURFACE_NAMES: Readonly<Record<Surface, string>> = { api: 'server', desktop: 'desktop app', android: 'Android app', ios: 'iOS app' }
 
 /** Section order in a client's notes: what a reader must act on first. */
-const SECTION_ORDER = ['Breaking Changes', 'Security', 'Features', 'Fixes', 'Performance']
+const SECTION_ORDER = ['Breaking Changes', 'Security', 'Privacy', 'Features', 'Fixes', 'Performance']
 
 /** The surface's entries grouped under their section headings, in release order. */
 function entriesBySection(entries: readonly AttributedEntry[], surface: Surface): [string, string[]][] {
