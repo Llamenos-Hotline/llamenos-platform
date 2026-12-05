@@ -5,7 +5,7 @@
 # the iOS Macs calls this, never `mac-runner-disk-guard.sh guard` directly.
 #
 # Why this is a script and not a flag each caller must remember (#2533).
-#   `ios-runner-1` and `ios-runner-2` are two runners on ONE physical Mac, so
+#   The two runners (registered names ending in `-1` and `-2`) are on ONE physical Mac, so
 #   any two concurrently scheduled iOS jobs are each other's co-tenants on one
 #   /System/Volumes/Data — a merge group's `ios-build-test` and
 #   `ios-e2e / build (mac)` start together. The wait lived inline in
