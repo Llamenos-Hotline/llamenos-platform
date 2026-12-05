@@ -259,6 +259,11 @@ final class CryptoService: @unchecked Sendable {
     /// This device's X-Wing public key, once unlocked (crypto_format 2, wire spec D16).
     private(set) var kemPubkeyHex: String?
     var pubkey: String? { encryptionPubkeyHex }
+
+    /// This user's account id — the Ed25519 signing key — for `assignedTo`, an assign or
+    /// unassign body and every comparison against a record's assignees. Never `pubkey`
+    /// (the X25519 device key an envelope is sealed to): see ``AccountPubkey``.
+    var accountPubkey: AccountPubkey? { signingPubkeyHex.flatMap(AccountPubkey.init(hex:)) }
     var isUnlocked: Bool { ffiMobileIsUnlocked() }
     var hasIdentity: Bool { signingPubkeyHex != nil }
 

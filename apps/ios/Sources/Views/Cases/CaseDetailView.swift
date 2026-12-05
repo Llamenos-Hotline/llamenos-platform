@@ -141,7 +141,8 @@ struct CaseDetailView: View {
 
     private var assignmentButtons: some View {
         VStack(spacing: 4) {
-            let isAssigned = appState.cryptoService.pubkey.map { record.assignedTo.contains($0) } ?? false
+            // `assignedTo` holds account ids (Ed25519), never the X25519 device key (#1683).
+            let isAssigned = appState.cryptoService.accountPubkey.map { record.assignedTo.contains($0.hex) } ?? false
 
             if !isAssigned {
                 Button {
