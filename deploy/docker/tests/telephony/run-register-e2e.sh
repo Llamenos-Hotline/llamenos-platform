@@ -36,7 +36,6 @@ export E2E_WORKER_PORT="$PORT"
 export E2E_ASTERISK_CONTAINER="$PROJECT-asterisk-1"
 export E2E_KAMAILIO_CONTAINER="$PROJECT-kamailio-1"
 export E2E_APP_CONTAINER="$PROJECT-app-1"
-export E2E_WORKER_ARI_URL=http://asterisk:8088
 export E2E_WORKER_BRIDGE_URL=http://sip-bridge:3000
 export TEST_HUB_URL="http://127.0.0.1:$PORT"
 # Publish ARI on an isolated host port, and make the test client use Kamailio's

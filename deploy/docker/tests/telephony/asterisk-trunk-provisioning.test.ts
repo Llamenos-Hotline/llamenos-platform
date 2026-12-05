@@ -6,8 +6,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asteriskProvider, TRUNK_HEADER } from '../../../../apps/worker/services/provider-setup/providers/asterisk'
 import { ProviderApiError } from '../../../../apps/worker/services/provider-setup/types'
+import { declareDeploymentAri } from '../../../../apps/worker/__tests__/helpers/deployment-ari'
 
-const CREDENTIALS = { ariUrl: 'http://asterisk:8088', ariUsername: 'llamenos', ariPassword: 'ari-pass' }
+// The PBX is the deployment's (ARI_REST_URL, ARI_USERNAME, ARI_PASSWORD), declared in
+// beforeEach — the credentials a hub saved are not consulted, so none are passed (#1332).
+const CREDENTIALS = {}
 const CARRIER_PASSWORD = 'carrier-issued-secret'
 
 interface AriCall {
@@ -17,16 +20,21 @@ interface AriCall {
 }
 
 let calls: AriCall[]
+/** Every origin the app wrote to */
+let origins: Set<string>
+let restoreAri: () => void
 /** Status ARI answers with, by "METHOD type/id"; anything unlisted is 200 (PUT) or 204 (DELETE) */
 let statusFor: Record<string, number>
 
 beforeEach(() => {
+  restoreAri = declareDeploymentAri()
   calls = []
+  origins = new Set()
   statusFor = {}
   vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
     const url = new URL(String(input))
     const prefix = '/ari/asterisk/config/dynamic/res_pjsip/'
-    expect(url.origin).toBe('http://asterisk:8088')
+    origins.add(url.origin)
     expect(url.pathname.startsWith(prefix)).toBe(true)
     expect(new Headers(init.headers).get('authorization')).toBe(`Basic ${btoa('llamenos:ari-pass')}`)
     const method = init.method ?? 'GET'
@@ -44,6 +52,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  restoreAri()
 })
 
 const put = (object: string) => calls.find((c) => c.method === 'PUT' && c.object === object)
@@ -186,7 +195,7 @@ describe('asteriskProvider.createSipTrunk', () => {
     [{ domain: 'sip.carrier.example', inboundMatch: ['kamailio'] }, 'not the carrier'],
     [{ domain: 'sip.carrier.example', inboundMatch: ['KAMAILIO'] }, 'not the carrier'],
     [{ domain: 'sip.carrier.example', inboundMatch: ['203.0.113.7', 'asterisk'] }, 'not the carrier'],
-    // the PBX's own name, as the app reaches it (CREDENTIALS.ariUrl)
+    // the PBX's own name, as the app reaches it (ARI_REST_URL)
     [{ domain: 'sip.carrier.example', inboundMatch: ['Asterisk'] }, 'not the carrier'],
     [{ domain: 'sip.carrier.example', inboundMatch: ['localhost'] }, 'not the carrier'],
     [{ domain: 'sip.carrier.example', inboundMatch: ['127.0.0.1'] }, 'not the carrier'],
@@ -202,11 +211,41 @@ describe('asteriskProvider.createSipTrunk', () => {
     expect(calls).toHaveLength(0)
   })
 
-  it('refuses a loopback ARI URL before touching the PBX', async () => {
-    const err = await asteriskProvider
-      .createSipTrunk({ ...CREDENTIALS, ariUrl: 'http://127.0.0.1:8088' }, { domain: 'sip.carrier.example' })
-      .catch((e: unknown) => e)
-    expect((err as ProviderApiError).statusCode).toBe(400)
-    expect(calls).toHaveLength(0)
+  it('writes to the PBX the deployment declared, and only to it', async () => {
+    await asteriskProvider.createSipTrunk(CREDENTIALS, { domain: 'sip.carrier.example' })
+    expect([...origins]).toEqual(['http://asterisk:8088'])
   })
+
+  // Not tenant input, so not an SSRF question: the multi-host Ansible layout puts the PBX on a private address.
+  it.each(['http://10.0.0.5:8088/ari', 'http://127.0.0.1:8088/ari'])(
+    'provisions on a deployment-declared private host (%s)',
+    async (ariRestUrl) => {
+      restoreAri()
+      restoreAri = declareDeploymentAri({ ARI_REST_URL: ariRestUrl })
+      await asteriskProvider.createSipTrunk(CREDENTIALS, { domain: 'sip.carrier.example' })
+      expect([...origins]).toEqual([new URL(ariRestUrl).origin])
+      expect(put('endpoint/trunk')).toBeDefined()
+    },
+  )
+
+  it('ignores any ARI endpoint in the credentials a caller passes', async () => {
+    await asteriskProvider.createSipTrunk(
+      { ariUrl: 'http://attacker.example:8088', ariUsername: 'x', ariPassword: 'y' },
+      { domain: 'sip.carrier.example' },
+    )
+    expect([...origins]).toEqual(['http://asterisk:8088'])
+  })
+
+  it.each(['ARI_REST_URL', 'ARI_USERNAME', 'ARI_PASSWORD'] as const)(
+    'refuses with 503 and touches nothing when the deployment does not declare %s',
+    async (name) => {
+      restoreAri()
+      restoreAri = declareDeploymentAri({ [name]: undefined })
+      const err = await asteriskProvider.createSipTrunk(CREDENTIALS, { domain: 'sip.carrier.example' }).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(ProviderApiError)
+      expect((err as ProviderApiError).statusCode).toBe(503)
+      expect((err as ProviderApiError).message).toContain(name)
+      expect(calls).toHaveLength(0)
+    },
+  )
 })

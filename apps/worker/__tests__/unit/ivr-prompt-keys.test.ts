@@ -30,7 +30,7 @@ const ADAPTERS: Record<string, () => TelephonyAdapter> = {
   plivo: () => new PlivoAdapter('id', 'token', '+15551234567'),
   bandwidth: () => new BandwidthAdapter('acct', 'token', 'secret', 'app', '+15551234567'),
   telnyx: () => new TelnyxAdapter('key', 'conn', '+15551234567', 'https://app.example'),
-  asterisk: () => new AsteriskAdapter('http://ari', 'u', 'p', '+15551234567', 'http://cb', 'secret'),
+  asterisk: () => new AsteriskAdapter('+15551234567', 'http://cb', 'secret'),
   freeswitch: () => new FreeSwitchAdapter('+15551234567', 'http://cb', 'secret', 'http://app'),
 }
 

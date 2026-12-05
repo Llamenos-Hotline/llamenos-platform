@@ -50,7 +50,6 @@ const HOTLINE_PBX = process.env.E2E_ASTERISK_CONTAINER ?? 'll-desktop-sip-e2e-as
 const CARRIER = process.env.E2E_CARRIER_CONTAINER ?? 'll-desktop-sip-e2e-sip-carrier-1'
 const KAMAILIO_CONTAINER = process.env.E2E_KAMAILIO_CONTAINER ?? 'll-desktop-sip-e2e-kamailio-1'
 const CARRIER_HOST = 'sip-carrier'
-const WORKER_ARI_URL = process.env.E2E_WORKER_ARI_URL ?? 'http://asterisk:8088'
 const WORKER_BRIDGE_URL = process.env.E2E_WORKER_BRIDGE_URL ?? 'http://sip-bridge:3000'
 const ARI_REST_URL = process.env.E2E_ARI_REST_URL ?? 'http://127.0.0.1:38089/ari'
 const ARI_USERNAME = process.env.ARI_USERNAME ?? 'llamenos'
@@ -188,9 +187,6 @@ async function provisionOnShiftVolunteer(request: APIRequestContext) {
     provider: 'asterisk',
     phoneNumber: hotline,
     credentials: {
-      ariUrl: WORKER_ARI_URL,
-      ariUsername: ARI_USERNAME,
-      ariPassword: ARI_PASSWORD,
       bridgeCallbackUrl: WORKER_BRIDGE_URL,
       bridgeSecret: BRIDGE_SECRET,
       sipDomain: REGISTRAR_DOMAIN,

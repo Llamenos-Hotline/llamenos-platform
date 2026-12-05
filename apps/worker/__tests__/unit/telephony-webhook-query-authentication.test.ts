@@ -121,7 +121,7 @@ const schemes: Scheme[] = [
     }),
   },
   ...([
-    ['asterisk', new AsteriskAdapter('http://ari.local:8088', 'admin', 'password', '+15551234567', 'http://callback.local/webhooks', 'bridge-secret')],
+    ['asterisk', new AsteriskAdapter('+15551234567', 'http://callback.local/webhooks', 'bridge-secret')],
     ['freeswitch', new FreeSwitchAdapter('+15551234567', 'http://bridge.local/webhooks', 'bridge-secret', 'http://callback.local')],
   ] as const).map(([name, adapter]): Scheme => ({
     name,

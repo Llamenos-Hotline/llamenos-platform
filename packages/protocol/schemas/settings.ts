@@ -386,9 +386,6 @@ export const telephonyProviderSchema = z.object({
   projectId: z.string().optional(),
   spaceUrl: z.url().optional(),
   applicationId: z.string().optional(),
-  ariUrl: z.url().optional(),
-  ariUsername: z.string().optional(),
-  ariPassword: z.string().optional(),
   // Allow extra provider-specific fields
   signalwireSpace: z.string().optional(),
   apiKey: z.string().optional(),

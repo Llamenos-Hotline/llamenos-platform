@@ -70,7 +70,6 @@ export E2E_SIP_TLS_PORT="$SIP_TLS_PORT"
 export E2E_SIP_TLS_SANS="$EMULATOR_HOST_ALIAS"
 export E2E_REGISTRAR_DOMAIN="$EMULATOR_HOST_ALIAS"
 export E2E_SIP_PARAMS_FILE="$PARAMS_FILE"
-export E2E_WORKER_ARI_URL=http://asterisk:8088
 export E2E_WORKER_BRIDGE_URL=http://sip-bridge:3000
 export TEST_HUB_URL="http://127.0.0.1:$PORT"
 export SIP_REGISTRAR_SECRET="${SIP_REGISTRAR_SECRET:-registrar-$(openssl rand -hex 16)}"

@@ -56,6 +56,12 @@ services:
       # against. Unset/empty SIP_REGISTRAR_SECRET = in-app SIP refused (no fallback to
       # another secret) / unset TURN pair = STUN-only ICE servers.
       - "SIP_REGISTRAR_SECRET=${SIP_REGISTRAR_SECRET:-}"
+      # The PBX's ARI endpoint by its name on the compose network, as in production (#1332):
+      # the trunk and the volunteer endpoints are written through it, never through anything
+      # the configure call carries. ARI_PASSWORD is the one the runner exports and ari.conf shares.
+      - ARI_REST_URL=http://asterisk:8088/ari
+      - ARI_USERNAME=${ARI_USERNAME:-llamenos}
+      - ARI_PASSWORD=${ARI_PASSWORD:?ARI_PASSWORD is required — the credential Asterisk's ari.conf is rendered from}
       - TURN_HOST=${TURN_HOST:-}
       - TURN_SECRET=${TURN_SECRET:-}
       - SIP_TLS_CA_FILE=/var/lib/llamenos/sip-tls/kamailio.pem

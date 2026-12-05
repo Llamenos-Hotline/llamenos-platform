@@ -138,6 +138,28 @@ METRICS_SCRAPE_TOKEN={{ metrics_scrape_token }}
 SIP_BRIDGE_URL=http://sip-bridge:3000
 {% endif %}
 {#
+  ARI_REST_URL / ARI_USERNAME / ARI_PASSWORD — the PBX's ARI endpoint as the
+  APP reaches it (#1332). The worker provisions the SIP trunk and every
+  volunteer's SIP endpoint through it, so it is deployment configuration, not
+  a field a hub admin types into a provider form: the trunk is ONE object for
+  the whole PBX, and a hub-supplied endpoint let any hub's administrator
+  re-point every other hub's carrier. The same three names the sip-bridge reads
+  (roles/llamenos-asterisk/templates/env/asterisk.j2), from the same
+  ari_username / ari_password, so the two cannot disagree on the credential.
+
+  ari_rest_url defaults to the compose-network name, correct whenever the app
+  and the PBX share a host. Set it when the PBX is on another machine
+  (http://10.0.0.5:8088/ari): it is the operator's own declaration, so a private
+  address is ordinary here and never an SSRF question — which is the point of
+  moving it out of the request body. Only rendered with the PBX enabled: absent,
+  the worker reports the deployment has no ARI endpoint rather than guessing one.
+#}
+{% if llamenos_asterisk_enabled | default(false) | bool %}
+ARI_REST_URL={{ ari_rest_url | default('http://asterisk:8088/ari') }}
+ARI_USERNAME={{ ari_username | default('llamenos') }}
+ARI_PASSWORD={{ ari_password }}
+{% endif %}
+{#
   SSRF_SIDECAR_HOSTS — the hostnames of the stack's OWN sidecars that
   apps/worker/lib/ssrf-guard.ts's safeFetch may connect to although they
   resolve to private (compose-network) addresses (#2155, #3432). It is an

@@ -263,17 +263,17 @@ Server mount targets that could not be statically resolved: **0**
 | `searchPhoneNumbers` | src/client/lib/api/provider-setup.ts:99 | POST | `/provider-setup/phone-numbers/search` | BOUND | BOUND |  |
 | `provisionPhoneNumber` | src/client/lib/api/provider-setup.ts:106 | POST | `/provider-setup/phone-numbers/provision` | BOUND | BOUND |  |
 | `configureWebhooks` | src/client/lib/api/provider-setup.ts:115 | POST | `/provider-setup/configure-webhooks` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `createSipTrunk` | src/client/lib/api/provider-setup.ts:136 | POST | `/provider-setup/create-sip-trunk` | BOUND | BOUND |  |
-| `getSipTrunkStatus` | src/client/lib/api/provider-setup.ts:144 | GET | `/provider-setup/sip-trunk` | N/A | BOUND |  |
-| `startSignalRegistration` | src/client/lib/api/provider-setup.ts:166 | POST | `/provider-setup/signal/register` | BOUND | BOUND |  |
-| `getSignalStatus` | src/client/lib/api/provider-setup.ts:175 | GET | `/provider-setup/signal/status` | N/A | BOUND |  |
-| `verifySignalCode` | src/client/lib/api/provider-setup.ts:184 | POST | `/provider-setup/signal/verify` | BOUND | BOUND |  |
-| `unregisterSignal` | src/client/lib/api/provider-setup.ts:191 | DELETE | `/provider-setup/signal/unregister` | N/A | BOUND |  |
-| `getSignalAccount` | src/client/lib/api/provider-setup.ts:201 | GET | `/provider-setup/signal/account` | N/A | N/A |  |
-| `submitA2PBrand` | src/client/lib/api/provider-setup.ts:238 | POST | `/provider-setup/a2p/brand` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `submitA2PCampaign` | src/client/lib/api/provider-setup.ts:249 | POST | `/provider-setup/a2p/campaign` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `getA2PStatus` | src/client/lib/api/provider-setup.ts:260 | GET | `/provider-setup/a2p/status` | N/A | BOUND |  |
-| `skipA2P` | src/client/lib/api/provider-setup.ts:269 | POST | `/provider-setup/a2p/skip` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `createSipTrunk` | src/client/lib/api/provider-setup.ts:137 | POST | `/provider-setup/create-sip-trunk` | BOUND | BOUND |  |
+| `getSipTrunkStatus` | src/client/lib/api/provider-setup.ts:147 | GET | `/provider-setup/sip-trunk` | N/A | BOUND |  |
+| `startSignalRegistration` | src/client/lib/api/provider-setup.ts:169 | POST | `/provider-setup/signal/register` | BOUND | BOUND |  |
+| `getSignalStatus` | src/client/lib/api/provider-setup.ts:178 | GET | `/provider-setup/signal/status` | N/A | BOUND |  |
+| `verifySignalCode` | src/client/lib/api/provider-setup.ts:187 | POST | `/provider-setup/signal/verify` | BOUND | BOUND |  |
+| `unregisterSignal` | src/client/lib/api/provider-setup.ts:194 | DELETE | `/provider-setup/signal/unregister` | N/A | BOUND |  |
+| `getSignalAccount` | src/client/lib/api/provider-setup.ts:204 | GET | `/provider-setup/signal/account` | N/A | N/A |  |
+| `submitA2PBrand` | src/client/lib/api/provider-setup.ts:241 | POST | `/provider-setup/a2p/brand` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `submitA2PCampaign` | src/client/lib/api/provider-setup.ts:252 | POST | `/provider-setup/a2p/campaign` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `getA2PStatus` | src/client/lib/api/provider-setup.ts:263 | GET | `/provider-setup/a2p/status` | N/A | BOUND |  |
+| `skipA2P` | src/client/lib/api/provider-setup.ts:272 | POST | `/provider-setup/a2p/skip` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `listRecords` | src/client/lib/api/records.ts:12 | GET | `/records` | N/A | BOUND |  |
 | `getRecord` | src/client/lib/api/records.ts:26 | GET | `/records/:param` | N/A | BOUND |  |
 | `createRecord` | src/client/lib/api/records.ts:30 | POST | `/records` | BOUND | BOUND |  |

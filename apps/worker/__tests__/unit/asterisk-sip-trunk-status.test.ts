@@ -5,8 +5,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asteriskProvider } from '../../services/provider-setup/providers/asterisk'
 import { ProviderApiError } from '../../services/provider-setup/types'
+import { declareDeploymentAri } from '../helpers/deployment-ari'
 
-const CREDENTIALS = { ariUrl: 'http://asterisk:8088', ariUsername: 'llamenos', ariPassword: 'ari-pass' }
+// The PBX is the deployment's, declared in beforeEach — the credentials a hub saved are not
+// consulted, so these are an attempt to point the read somewhere else (#1332).
+const CREDENTIALS = { ariUrl: 'http://attacker.example:8088', ariUsername: 'hub', ariPassword: 'hub-pass' }
 
 const tuples = (fields: Record<string, string>) =>
   Object.entries(fields).map(([attribute, value]) => ({ attribute, value }))
@@ -14,14 +17,17 @@ const tuples = (fields: Record<string, string>) =>
 /** What ARI holds, by path under /ari: absent means 404 */
 let ari: Record<string, unknown>
 let requested: string[]
+let restoreAri: () => void
 
 beforeEach(() => {
+  restoreAri = declareDeploymentAri()
   requested = []
   ari = {}
   vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
     const url = new URL(String(input))
     expect(url.origin).toBe('http://asterisk:8088')
     expect(init.method ?? 'GET').toBe('GET')
+    expect(new Headers(init.headers).get('authorization')).toBe(`Basic ${btoa('llamenos:ari-pass')}`)
     const path = url.pathname.replace(/^\/ari\//, '')
     requested.push(path)
     return path in ari
@@ -32,6 +38,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  restoreAri()
 })
 
 const CONFIG = 'asterisk/config/dynamic/res_pjsip'
@@ -86,6 +93,14 @@ describe('asteriskProvider.getSipTrunkStatus', () => {
 
     expect(requested.some((path) => path.includes('/auth/'))).toBe(false)
     expect(JSON.stringify(status)).not.toContain('carrier-issued-secret')
+  })
+
+  it('answers 503 and asks nothing when the deployment declares no PBX', async () => {
+    restoreAri()
+    restoreAri = declareDeploymentAri({ ARI_PASSWORD: undefined })
+
+    await expect(asteriskProvider.getSipTrunkStatus!(CREDENTIALS)).rejects.toMatchObject({ statusCode: 503 })
+    expect(requested).toEqual([])
   })
 
   it('refuses when the PBX refuses the read, rather than reporting no trunk', async () => {

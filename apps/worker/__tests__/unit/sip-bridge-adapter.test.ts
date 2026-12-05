@@ -585,9 +585,6 @@ describe('AsteriskAdapter', () => {
 
   beforeEach(() => {
     adapter = new AsteriskAdapter(
-      'http://ari.example.com',
-      'ari-user',
-      'ari-pass',
       '+15551234567',
       'https://bridge.example.com',
       'bridge-secret',

@@ -22,6 +22,9 @@ import { encryptCredentials, decryptCredentials } from './crypto'
 import type { WebhookUrls, ConnectionTestResult, SipTrunkConfig, SipTrunkRequest } from './types'
 import { ProviderApiError } from './types'
 
+/** Fields a hub admin used to type for Asterisk that the deployment now owns (#1332) */
+const ASTERISK_DEPLOYMENT_FIELDS = ['ariUrl', 'ariUsername', 'ariPassword'] as const
+
 export class ProviderSetup {
   private readonly providerConfig: ProviderConfigService
 
@@ -60,6 +63,19 @@ export class ProviderSetup {
     const impl = getProviderCapability(provider)
     if (!impl) {
       throw new ProviderApiError(`Provider ${provider} not supported`, 400, 'Unsupported provider')
+    }
+
+    // The PBX's ARI endpoint is the deployment's (ARI_REST_URL, ARI_USERNAME,
+    // ARI_PASSWORD), never an admin's to name — see lib/deployment-ari.ts.
+    if (provider === 'asterisk') {
+      const supplied = ASTERISK_DEPLOYMENT_FIELDS.filter((field) => field in credentials)
+      if (supplied.length > 0) {
+        throw new ProviderApiError(
+          `The Asterisk ARI endpoint is set by the deployment, not here: remove ${supplied.join(', ')}`,
+          400,
+          'Deployment-owned setting',
+        )
+      }
     }
 
     const stored = !hubId && phoneNumber ? { ...credentials, phoneNumber } : credentials
@@ -202,19 +218,37 @@ export class ProviderSetup {
     await impl.configureWebhooks(creds, numberId, urls)
   }
 
+  /**
+   * A hosted provider's trunk is the hub's own account's, built from its
+   * stored credentials.
+   *
+   * The self-hosted PBX's is not: it is ONE object for the whole PBX (fixed
+   * ids — the sip-bridge dials `PJSIP/<n>@trunk`), written through the ARI
+   * endpoint the deployment declared. So it takes no hub, reads no hub's
+   * credentials and needs no hub to have configured Asterisk first; the caller
+   * has already been held to a platform permission (`routes/provider-setup.ts`).
+   */
   async createSipTrunk(
     provider: TelephonyProviderType,
     request: SipTrunkRequest,
     hubId?: string,
   ): Promise<SipTrunkConfig> {
+    if (provider === 'asterisk') {
+      const impl = getProviderCapability('asterisk')
+      if (!impl?.createSipTrunk) {
+        throw new ProviderApiError('Provider asterisk does not support sipTrunks', 400, 'Capability not supported')
+      }
+      return impl.createSipTrunk({}, request)
+    }
     const { impl, creds } = await this.resolveProvider(provider, hubId, 'sipTrunks')
     return impl.createSipTrunk(creds, request)
   }
 
   /**
-   * What the provider's PBX holds. A provider with no saved credentials has no
-   * PBX to ask and holds no trunk — that is an answer, not a failure: the screen
-   * that reads this is the one that saves the credentials in the first place.
+   * What the provider's PBX holds. A hub that has not saved the provider holds
+   * no trunk — that is an answer, not a failure: the screen that reads this is
+   * the one that saves the provider in the first place. The self-hosted PBX is
+   * read where it is written, at the deployment's ARI endpoint (#1332).
    */
   async getSipTrunkStatus(provider: TelephonyProviderType, hubId?: string): Promise<SipTrunkStatus> {
     if (!(await this.getProviderConfigRow(provider, hubId))?.credentials) return { provisioned: false }

@@ -93,6 +93,19 @@ Given('I am a volunteer with telephony:view-providers permission', async ({ requ
   setState(world, KEY, state)
 })
 
+Given('I am a volunteer with telephony:manage-providers permission', async ({ request, world }) => {
+  const role = await createRoleViaApi(request, {
+    permissions: ['telephony:manage-providers', 'telephony:view-providers'],
+  })
+  const vol = await createUserViaApi(request, {
+    name: uniqueName('ps-manage-vol'),
+    roleIds: [role.id],
+  })
+  const state = getPS(world)
+  state.volunteerSeed = vol.seedHex
+  setState(world, KEY, state)
+})
+
 Given('provider {string} is configured for tests', async ({ request, world, $tags }, provider: string) => {
   markGlobalProviderWrite(world, $tags)
   const { status } = await apiPost(request, '/provider-setup/configure', {
@@ -425,6 +438,18 @@ When('I POST to create a SIP trunk', async ({ request, world }) => {
   const { status, data } = await apiPost(request, '/provider-setup/create-sip-trunk', {
     provider: 'twilio',
     domain: 'sip.example.com',
+  }, seed)
+  const ps = getPS(world)
+  ps.lastStatus = status
+  ps.lastData = data
+  setState(world, KEY, ps)
+})
+
+When('I POST to create a SIP trunk for the self-hosted PBX', async ({ request, world }) => {
+  const seed = getPS(world).volunteerSeed ?? ADMIN_SEED
+  const { status, data } = await apiPost(request, '/provider-setup/create-sip-trunk', {
+    provider: 'asterisk',
+    domain: 'sip.carrier.example',
   }, seed)
   const ps = getPS(world)
   ps.lastStatus = status

@@ -78,10 +78,7 @@ interface TelephonyProviderConfig {
   applicationId?: string
   privateKey?: string        // Vonage PEM
   authId?: string
-  ariUrl?: string
-  ariUsername?: string
-  ariPassword?: string
-  bridgeCallbackUrl?: string
+  bridgeCallbackUrl?: string  // Asterisk's ARI endpoint is the deployment's (ARI_REST_URL / ARI_USERNAME / ARI_PASSWORD), not a field here
   webrtcEnabled?: boolean
   apiKeySid?: string
   apiKeySecret?: string
