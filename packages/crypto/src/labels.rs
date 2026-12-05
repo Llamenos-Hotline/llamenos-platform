@@ -505,6 +505,19 @@ pub const LABEL_RECOVERY_APPROVAL: &str = "llamenos:recovery-approval:v1";
 /// hash the record names.
 pub const LABEL_HUB_INVITE_SIG: &str = "llamenos:hub-invite-sig:v1";
 
+/// A volunteer's personal phone number at rest (#2181, D3) — AES-256-GCM under a
+/// key HKDF-derived from SERVER_KEK (HKDF info = this label, AAD = the user's
+/// pubkey). The server must read the number to dial the PSTN ring leg, so it is
+/// sealed to the server rather than to a reader; the AAD makes a value copied onto
+/// another user's row fail to open. Its own label, so the derived key is not the
+/// one that opens caller numbers or contact identifiers.
+pub const LABEL_USER_PHONE_SEAL: &str = "llamenos:user-phone-seal:v1";
+
+/// A device's push and VoIP tokens at rest (#2181, D3) — SERVER_KEK under its own
+/// label, AAD = the device id. FCM/APNs registration tokens resolve to a device
+/// and account at Google or Apple, so a dumped `devices` table must not hold them.
+pub const LABEL_DEVICE_PUSH_TOKEN_SEAL: &str = "llamenos:device-push-token-seal:v1";
+
 // =============================================================================
 // LABEL REGISTRY — maps numeric IDs (u8) to label strings.
 //
@@ -708,6 +721,10 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_RECOVERY_APPROVAL, // 115
     // 116: Hub invite record signature (#3142, wire spec §5.7)
     LABEL_HUB_INVITE_SIG, // 116
+    // 117: Server seal of a volunteer's phone number (#2181)
+    LABEL_USER_PHONE_SEAL, // 117
+    // 118: Server seal of a device's push / VoIP tokens (#2181)
+    LABEL_DEVICE_PUSH_TOKEN_SEAL, // 118
 ];
 
 /// Look up a label string by its numeric ID.
@@ -904,6 +921,11 @@ mod tests {
         assert_eq!(HMAC_BAN_PREFIX, "llamenos:ban:");
         assert_eq!(LABEL_BAN_KEY_DERIVE, "llamenos:ban-key-derive:v1");
         assert_eq!(LABEL_CALLER_NUMBER_SEAL, "llamenos:caller-number-seal:v1");
+        assert_eq!(LABEL_USER_PHONE_SEAL, "llamenos:user-phone-seal:v1");
+        assert_eq!(
+            LABEL_DEVICE_PUSH_TOKEN_SEAL,
+            "llamenos:device-push-token-seal:v1"
+        );
         assert_eq!(HMAC_MESSAGING_CONTACT_PREFIX, "llamenos:messaging-contact:");
         assert_eq!(
             LABEL_MESSAGING_CONTACT_HUB_KEY,
@@ -992,6 +1014,8 @@ mod tests {
         assert_eq!(id_to_label(107), Some(LABEL_CALL_RECORDING_SEAL));
         assert_eq!(id_to_label(108), Some(LABEL_PROVIDER_REF_KEY));
         assert_eq!(id_to_label(109), Some(LABEL_CASE_COMMENT));
+        assert_eq!(id_to_label(117), Some(LABEL_USER_PHONE_SEAL));
+        assert_eq!(id_to_label(118), Some(LABEL_DEVICE_PUSH_TOKEN_SEAL));
     }
 
     /// Verify bidirectional lookup (skipping tombstoned indices).

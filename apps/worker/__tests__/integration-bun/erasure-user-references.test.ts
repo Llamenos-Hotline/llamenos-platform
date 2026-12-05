@@ -86,7 +86,7 @@ type Seeder = (userPubkey: string, ctx: { hubId: string; teamId: string; roleId:
 const SEEDS: Record<string, Seeder> = {
   sessions: async u => { await db.insert(sessions).values({ token: nextId('tok'), pubkey: u, expiresAt: new Date(Date.now() + 3_600_000) }) },
   webauthn_credentials: async u => { await db.insert(webauthnCredentials).values({ credentialId: nextId('cred'), pubkey: u, publicKey: 'pk' }) },
-  devices: async u => { await db.insert(devices).values({ pubkey: u, platform: 'ios', pushToken: 'tok' }) },
+  devices: async u => { await db.insert(devices).values({ pubkey: u, platform: 'ios', pushTokenSealed: 'tok' }) },
   puk_envelopes: async u => {
     await db.insert(pukEnvelopes).values({ userPubkey: u, deviceId: nextId('dev'), generation: 1, envelope: { v: 3 } as never })
   },

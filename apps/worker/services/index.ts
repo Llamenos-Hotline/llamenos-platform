@@ -142,7 +142,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
 
   const settingsDomain = createSettingsDomain(db, opts?.serverKek)
   const { hubSettings, roles, customFields } = settingsDomain
-  const identity = new IdentityService(db, opts?.env?.ADMIN_PUBKEY)
+  const identity = new IdentityService(db, opts?.env?.ADMIN_PUBKEY, opts?.serverKek)
   const hubShred = new HubShredService(db, opts?.blobStorage)
   const callRecordings = new CallRecordingsService(db, opts?.blobStorage, opts?.serverKek)
   const erasure = new ErasureService(db, {
