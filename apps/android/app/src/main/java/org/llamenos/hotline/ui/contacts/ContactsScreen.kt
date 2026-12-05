@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Chat
@@ -116,7 +118,8 @@ fun ContactsScreen(
             onRefresh = { viewModel.refresh() },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues),
+                .padding(paddingValues)
+                .testTag("contacts-pull-refresh"),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Search bar
@@ -175,7 +178,13 @@ fun ContactsScreen(
                     }
                 }
                 uiState.visibleContacts.isEmpty() && !uiState.isLoading -> {
-                    EmptyContacts(modifier = Modifier.fillMaxSize())
+                    // Scrollable although nothing scrolls: PullToRefreshBox only sees a pull
+                    // through a scrolling child, so a bare empty state could never be refreshed.
+                    EmptyContacts(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                    )
                 }
                 else -> {
                     LazyColumn(

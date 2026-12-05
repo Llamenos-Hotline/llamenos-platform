@@ -1,8 +1,5 @@
 package org.llamenos.hotline.steps.dashboard
 
-import android.os.ParcelFileDescriptor
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.test.platform.app.InstrumentationRegistry
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
 import org.junit.Assert.assertTrue
@@ -29,20 +26,7 @@ class CallsTodaySteps : BaseSteps() {
      */
     @When("I pull to refresh the dashboard")
     fun iPullToRefreshTheDashboard() {
-        waitForNode("dashboard-pull-refresh")
-        swipeDownOverDashboard()
+        swipeDownOver("dashboard-pull-refresh")
         awaitDashboardLoaded()
-    }
-
-    private fun swipeDownOverDashboard() {
-        val node = onNodeWithTag("dashboard-pull-refresh").fetchSemanticsNode()
-        val x = (node.positionOnScreen.x + node.size.width / 2).toInt()
-        val fromY = (node.positionOnScreen.y + node.size.height * 0.2f).toInt()
-        val toY = (node.positionOnScreen.y + node.size.height * 0.8f).toInt()
-        val swipe = InstrumentationRegistry.getInstrumentation().uiAutomation
-            .executeShellCommand("input swipe $x $fromY $x $toY 600")
-        // Reading to EOF waits for the gesture to finish.
-        ParcelFileDescriptor.AutoCloseInputStream(swipe).use { it.readBytes() }
-        composeRule.waitForIdle()
     }
 }

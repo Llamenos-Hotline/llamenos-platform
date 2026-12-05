@@ -8,7 +8,6 @@
     "core/auth-login.feature": 55,
     "core/call-actions.feature": 3,
     "core/call-routing.feature": 42,
-    "core/contacts.feature": 12,
     "core/hub-context.feature": 2,
     "core/hub-management.feature": 4,
     "core/messaging-flow.feature": 35,
