@@ -235,8 +235,12 @@ mod tests {
             encryption_pubkey_hex: device_pk.clone(),
             kem_pubkey_hex: "4b".repeat(crate::device_keys::XWING_PUBLIC_KEY_LEN),
         };
-        let sealed = seal_as_device(&device, "repeat caller", &[admin_pk.clone(), "ed".repeat(32)])
-            .unwrap();
+        let sealed = seal_as_device(
+            &device,
+            "repeat caller",
+            &[admin_pk.clone(), "ed".repeat(32)],
+        )
+        .unwrap();
         let addressed: Vec<&str> = sealed
             .reader_envelopes
             .iter()
