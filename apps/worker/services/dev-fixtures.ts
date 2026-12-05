@@ -189,7 +189,7 @@ export class DevFixtureService {
    * — each group here is a signed, server-verified chain append.
    */
   async ensureReaderGroups(hubId: string, adminSeedHex: string, memberSeedHexes: readonly string[], purposes: readonly GroupRef[]): Promise<void> {
-    const keyring = this.keyringFor(hubId, adminSeedHex)
+    const keyring = await this.keyringFor(hubId, adminSeedHex)
     const adminHead = await this.ensureUserChain(adminSeedHex)
     const existing = (await this.parts.groupKeys.currentEpochs(hubId)).groups
     const has = (ref: GroupRef) => existing.some(g => 'group' in ref ? g.group === ref.group : g.kind === ref.kind && g.subject === ref.subject)
@@ -200,7 +200,7 @@ export class DevFixtureService {
     const members = [...new Set([adminSeedHex, ...memberSeedHexes])]
     const memberKeyrings = new Map<string, FixtureKeyring>([[adminSeedHex, keyring]])
     for (const seed of members) {
-      const own = memberKeyrings.get(seed) ?? this.keyringFor(hubId, seed)
+      const own = memberKeyrings.get(seed) ?? await this.keyringFor(hubId, seed)
       memberKeyrings.set(seed, own)
       const target: GroupRef = { kind: 'user', subject: own.user }
       if (has(target)) continue
@@ -224,7 +224,7 @@ export class DevFixtureService {
   async sealHubValue(hubId: string, adminSeedHex: string, typeRef: HubValueType, docId: string, value: unknown): Promise<HubTier> {
     await this.ensureReaderGroups(hubId, adminSeedHex, [], [MEMBERS_GROUP])
     // ensureReaderGroups leaves this keyring loaded at the chain's current head.
-    return this.keyringFor(hubId, adminSeedHex).call('sealTier', {
+    return (await this.keyringFor(hubId, adminSeedHex)).call('sealTier', {
       doc: { hub: hubId, typeRef, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION },
       tier: 'hub',
       plaintextHex: bytesToHex(new TextEncoder().encode(JSON.stringify(value))),
@@ -238,7 +238,7 @@ export class DevFixtureService {
    * as any other member would. Throws the crate's error when it does not open.
    */
   async openHubValue(hubId: string, adminSeedHex: string, typeRef: HubValueType, docId: string, sealed: StoredSealedTier): Promise<unknown> {
-    const keyring = this.keyringFor(hubId, adminSeedHex)
+    const keyring = await this.keyringFor(hubId, adminSeedHex)
     keyring.call('loadHub', { chain: await this.parts.groupKeys.chainInput(this.db, hubId) })
     const { plaintextHex } = keyring.call('openTier', {
       format: sealed.format,
@@ -264,9 +264,18 @@ export class DevFixtureService {
    */
   private readonly keyrings = new Map<string, FixtureKeyring>()
 
-  private keyringFor(hubId: string, seedHex: string): FixtureKeyring {
+  /**
+   * The keyring of `seedHex` for `hubId`. A hub id that is purged and founded again
+   * (the sample hub is) starts a new chain, shorter than the one a kept keyring has
+   * loaded, and the crate refuses such a chain as `head_behind`. An app whose hub was
+   * wiped starts over the same way, so a keyring ahead of the stored chain is replaced.
+   */
+  private async keyringFor(hubId: string, seedHex: string): Promise<FixtureKeyring> {
     const key = `${hubId}:${seedHex}`
     let keyring = this.keyrings.get(key)
+    if (keyring && keyring.loadedSeq > ((await this.parts.hubChain.allLinks(this.db, hubId)).at(-1)?.seq ?? 0)) {
+      keyring = undefined
+    }
     if (!keyring) {
       keyring = new FixtureKeyring(seedHex)
       this.keyrings.set(key, keyring)
@@ -341,6 +350,8 @@ function definedAndHeld(links: readonly HubChainLink[]): [Set<string>, Map<strin
 class FixtureKeyring {
   readonly user: string
   private snapshot: unknown = { hubs: [] }
+  /** The seq of the last chain this keyring loaded; a purged and re-founded hub's chain is below it. */
+  loadedSeq = 0
   private readonly device: { signingSeed: string; encryptionSeed: string; kemSeed: string }
 
   constructor(seedHex: string) {
@@ -354,6 +365,9 @@ class FixtureKeyring {
       op: 'mockClientCall', device: this.device, user: this.user, snapshot: this.snapshot, request: { op, ...request },
     }))) as { answer?: V2ClientOps[K]['answer']; error?: string; code?: string; snapshot: unknown }
     this.snapshot = out.snapshot
+    if (op === 'loadHub' && out.error === undefined) {
+      this.loadedSeq = (request as V2ClientOps['loadHub']['request']).chain.links.at(-1)?.seq ?? 0
+    }
     if (out.error !== undefined) throw new ServiceError(400, `${out.code ?? 'invalid_input'}: ${out.error}`)
     return out.answer as V2ClientOps[K]['answer']
   }
