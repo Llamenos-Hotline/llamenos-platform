@@ -289,11 +289,10 @@ bun run test:worker                      # Worker: codegen → typecheck → int
 bun run test:crypto                      # Crypto: cargo test + clippy
 bun run test:backend:bdd                 # Backend BDD against local backend (API-level)
 
-# Publish the marketing site (run LOCALLY — CI never publishes; see "Publishing vs deploying" below)
-# These touch ONLY the marketing site (Cloudflare Pages). `deploy` is an alias for `deploy:site`.
-# The server is deployed LOCALLY by the Ansible playbooks in `deploy/ansible/`
-# (`deploy/scripts/deploy-official.sh`, or `ansible-playbook` directly) — there is no
-# `bun run` script for it, and no GitHub workflow.
+# Marketing site (Cloudflare Pages), run locally — see "What this repo holds" below.
+# `deploy` is an alias for `deploy:site`. A self-hosted server is deployed with the Ansible
+# playbooks in `deploy/ansible/` (`deploy/scripts/deploy-self-hosted.sh`); it has no `bun run`
+# script and no workflow.
 bun run deploy                           # Marketing site (alias for deploy:site)
 bun run deploy:site                      # Marketing site
 
@@ -308,11 +307,19 @@ bun run version:bump <major|minor|patch> [description]     # Bump version across
 bun run bootstrap-admin                  # Generate admin keypair
 ```
 
-**Publishing and deploying — read this before adding a workflow.** Both happen from local, always:
+**What this repo holds: apply the self-hoster test.** This repo is the complete, self-hostable product. Before writing a file, issue, PR, comment, commit message or release note, ask: **does someone running their own instance, or someone verifying our releases, need this?** If yes, write it here, in the generic form a self-hoster uses.
 
-- **Publishing is LOCAL, never CI.** The marketing site (Cloudflare Pages), the Android/iOS/desktop apps (including store submission), the ISOs and the Docker images are all published from the operator's own machine. **CI builds and gates; it never ships.** Do not add a workflow, job or step that uploads to Cloudflare Pages, an app store, a container registry or any other distribution channel, and do not wire Cloudflare/Docker Hub/store credentials into Actions secrets for one. (`deploy-site.yml` and `docker.yml` were removed for this reason, #2095.)
-- **Deploying the server is LOCAL, never CI.** The operator runs the Ansible playbooks in `deploy/ansible/` from their own machine (`docs/runbooks/deploy-official.md`). GitHub never deploys to, and never probes, our VPSes — `deploy-prod.yml` and `deploy-demo.yml` were removed for this reason. **GitHub must not know our deployment internals**: no host IP, SSH user or key, server path, non-default port, inventory, vault or estate-naming environment in an Actions secret, variable or environment, and none in a committed file (the public service names the clients ship with — `api.`, `push.`, `updates.` — are public by necessity and are not internals). The real values live in the OS keyvault and the private `llamenos-internal` repo. The public repo stays a complete, self-deployable stack — playbooks, roles, compose, Helm, `*.example` configs and docs — with documented placeholders where our values would go. Do not add a workflow that ssh/rsync/ansible's into a host, or one that needs a deployed host's URL to run.
-- **Known exceptions that predate this rule — do not extend them:** `release.yml` (the tag and the draft GitHub Release it attaches build outputs to, and the `docker-stable` GHCR image) and `tauri-release.yml` (desktop updater channel). They are tracked for an operator decision, not a precedent for new publish steps.
+- **Write here:**
+  - source, protocol, specs and tests;
+  - the CI that builds, tests and gates;
+  - self-hosting infra: Ansible roles and playbooks, compose, Helm, `*.example` configs with placeholders, `deploy/scripts/deploy-self-hosted.sh` and the self-hosting docs;
+  - monitoring and alerts with generic defaults;
+  - what verification needs: public signing keys, certificate pins, reproducible-build steps, and release checksums, SBOM and provenance;
+  - the client-facing service names the apps ship with (`api.`, `push.`, `updates.`);
+  - self-hoster upgrade notes.
+- **Committed files and workflow inputs carry generic values:** placeholders where an instance's hosts, users, ports, paths, inventory and vault go. Real values belong to whoever runs the instance, on their own machine.
+- **The project's own instance is operator-side.** How it's hosted, deployed, signed and published lives in the operator's private notes. In public text, call it "operator-side" (for example "operator-side steps outstanding") and hand the specifics to the supervisor.
+- **CI builds, tests and gates.** The release workflows assemble the GitHub Release: the tag, installers, checksums, SBOM and provenance. Leave those existing publish steps as they are. Every other publish or deploy (the marketing site, stores, images, servers) runs on the operator's machine, so a new workflow builds and verifies.
 - The marketing site is the only thing that may sit on a CDN (Cloudflare Pages, published locally). That is separate from the app-host rule in Gotchas: the app host terminates TLS on the origin and must never be behind a CDN or proxy.
 
 **Deployment rules — NEVER run `wrangler pages deploy` or `wrangler deploy` directly.** Always use `bun run deploy` or `bun run deploy:site` from the root. Running wrangler from the wrong directory will deploy the wrong artifact. Wrangler only ever touches the marketing site; the server never goes near it.

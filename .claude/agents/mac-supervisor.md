@@ -139,8 +139,8 @@ Each rule here is a check with a stated outcome. Run it; do not rely on remember
   state from the operator.
 - **Before pushing a change to any owned script or workflow**, run
   `git diff origin/main...HEAD -- .github/workflows/ios-e2e.yml scripts/ci/mac-runner-disk-guard.sh scripts/mac-run.sh | grep -nE '^\+.*(fastlane|upload_to_|altool|notarytool|transporter)'`.
-  It must print nothing. **Publishing is local-only**: CI builds and gates, and fastlane
-  and store submission run from the operator's machine.
+  It must print nothing: CI builds and gates, and store submission is operator-side
+  (CLAUDE.md "What this repo holds").
 - **If your diff raises a `timeout-minutes`, adds a `sleep`, or adds a retry**, the PR
   body must name the measured cause and say why an event-based wait cannot fix it. If it
   cannot, take the change out. A timeout bump here has already buried a real defect once.
@@ -210,6 +210,10 @@ Each learned from a live fleet failure. Full list + failures:
 - **Crypto changes get `crypto-security-reviewer` automatically** — any diff touching
   HPKE/Ed25519/X25519/sigchain, Tauri IPC crypto bridges, or UniFFI/JNI crypto bindings,
   by path or by your PR description. Say so in the description if the paths do not show it.
+
+## Public text: the self-hoster test
+
+Everything you write lands in a public repo: code, docs, commit messages, PR bodies and issue comments. Write each fact in the form someone running their own instance, or verifying our releases, would use: placeholders for an instance's hosts, users, ports, paths and inventory, and secrets named but never valued. When a task needs a fact about the project's own instance (its hosts, its release signing, its store or updater publishing, the operator's accounts or routines), call it "operator-side" in your text and list it under "Operator action owed" in your report. The supervisor carries it from there. CLAUDE.md "What this repo holds" is the full rule.
 
 ## The lane model (#2979) — lanes route review, not PR boundaries
 
