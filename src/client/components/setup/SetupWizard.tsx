@@ -186,6 +186,11 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
   // the wizard resumes where it was left (#2195) instead of at an empty step 1.
   const [progressLoaded, setProgressLoaded] = useState(false)
   const stepHeadingRef = useRef<HTMLHeadingElement>(null)
+  // The default hub's founding, signed once and kept for every completion
+  // attempt. An attempt can found the hub on the server and then fail; its
+  // retry must name that same hub, so that the founding policies this device
+  // commits (`completeFounding`) are that hub's and this device anchors it.
+  const foundingRef = useRef<{ founder: string; hubId: string; founding: Awaited<ReturnType<typeof signGenesis>> } | null>(null)
 
   // Check for stored keys asynchronously (hasStoredKey is async)
   useEffect(() => {
@@ -326,10 +331,15 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
       // is locked: there is nothing to register, and completing would fail.
       if (!(await ensureDeviceRegistered())) throw new Error('device key locked')
       // This device signs the default hub's genesis (#2963); the server founds
-      // the hub with it only if setup creates one.
+      // the hub with it only if setup creates one. Signed on the first attempt
+      // and reused by every retry, so a retry after an attempt that founded the
+      // hub and failed names the hub that exists.
       if (!publicKey) throw new Error('device key locked')
-      const hubId = crypto.randomUUID()
-      const founding = await signGenesis(hubId, publicKey)
+      if (foundingRef.current?.founder !== publicKey) {
+        const id = crypto.randomUUID()
+        foundingRef.current = { founder: publicKey, hubId: id, founding: await signGenesis(id, publicKey) }
+      }
+      const { hubId, founding } = foundingRef.current
       await completeSetup({
         hub: { id: hubId, genesis: founding.genesis },
         hotlineName: data.hotlineName.trim(),

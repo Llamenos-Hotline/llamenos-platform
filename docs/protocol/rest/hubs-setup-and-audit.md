@@ -206,6 +206,10 @@ Response: SetupState
 // `settings` are the wizard's quick settings, put in force by completing: { queueTimeoutSeconds 30-300 and
 // voicemailMaxSeconds 30-300 (the founded hub's), inactivityTimeout 5-1440 and maxConcurrentPerUser 1-20
 // (instance-wide messaging), autoResponse (every channel already configured), reportCategories }.
+// The founded hub is the one setup created, recorded as `SetupState.foundingHubId` as it is founded. A
+// completion that founded it and then failed is retried against that hub whatever `hub.id` the retry
+// carries (a client that reloaded mints a fresh one), so the call settings are applied, not dropped. When
+// the hubs predate setup (it founded none), the call settings belong to no hub and are left to each hub.
 // A value outside its range is refused with 400, never clamped. Once setup is complete, a body carrying
 // `hotlineName` or `settings` is refused with 409 (those change where they live); a bare re-completion
 // stays a harmless 200. Completing clears `SetupState.draft`.
