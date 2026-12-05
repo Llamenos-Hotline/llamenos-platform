@@ -56,6 +56,9 @@ function makeApp(opts: {
     // No platform provider configured in the database unless a test says so.
     getTelephonyProvider: vi.fn().mockResolvedValue(null),
     getMessagingConfig: vi.fn().mockResolvedValue(null),
+    updateCallSettings: vi.fn().mockResolvedValue({}),
+    updateMessagingConfig: vi.fn().mockResolvedValue({}),
+    updateReportCategories: vi.fn().mockResolvedValue({ categories: [] }),
   }
 
   const mockIdentity = {
@@ -305,6 +308,130 @@ describe('POST /setup/complete', () => {
       expect.objectContaining({ name: 'Hotline', slug: 'hotline' }),
       { pubkey: 'a'.repeat(64), genesis: VALID_HUB_FOUNDING.genesis },
     )
+  })
+
+  // #2195: what the admin typed in the wizard is what comes into force.
+  describe('the wizard\'s answers (#2195)', () => {
+    const post = (app: ReturnType<typeof makeApp>['app'], body: Record<string, unknown>) =>
+      app.request('/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hub: VALID_HUB_FOUNDING, ...body }),
+      })
+
+    it('names the default hub, and the instance, what the admin typed — not HOTLINE_NAME', async () => {
+      const { app, mockSettings } = makeApp({ env: { HOTLINE_NAME: 'Audit Product' } })
+      mockSettings.getHubs.mockResolvedValue({ hubs: [] })
+
+      const res = await post(app, { hotlineName: '  Audit Crisis Line ' })
+
+      expect(res.status).toBe(200)
+      expect(mockSettings.createHub).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Audit Crisis Line', slug: 'audit-crisis-line' }),
+        expect.anything(),
+      )
+      expect(mockSettings.updateSetupState).toHaveBeenCalledWith(
+        expect.objectContaining({ setupCompleted: true, hotlineName: 'Audit Crisis Line', draft: undefined }),
+      )
+    })
+
+    it('gives a name with no latin letters a usable slug', async () => {
+      const { app, mockSettings } = makeApp()
+      mockSettings.getHubs.mockResolvedValue({ hubs: [] })
+
+      await post(app, { hotlineName: 'خط الأزمات' })
+
+      expect(mockSettings.createHub).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'خط الأزمات', slug: 'hotline' }),
+        expect.anything(),
+      )
+    })
+
+    it('refuses an empty hotline name and completes nothing', async () => {
+      const { app, mockSettings } = makeApp()
+      mockSettings.getHubs.mockResolvedValue({ hubs: [] })
+
+      const res = await post(app, { hotlineName: '   ' })
+
+      expect(res.status).toBe(400)
+      expect(mockSettings.createHub).not.toHaveBeenCalled()
+      expect(mockSettings.updateSetupState).not.toHaveBeenCalled()
+    })
+
+    it('puts the quick settings in force: the hub\'s call settings, the messaging limits and the report categories', async () => {
+      const { app, mockSettings } = makeApp()
+      mockSettings.getHubs.mockResolvedValue({ hubs: [] })
+      mockSettings.getMessagingConfig.mockResolvedValue({
+        sms: { enabled: true }, whatsapp: null, signal: null, rcs: null, telegram: null,
+      })
+
+      const res = await post(app, {
+        settings: {
+          queueTimeoutSeconds: 60,
+          voicemailMaxSeconds: 45,
+          inactivityTimeout: 30,
+          maxConcurrentPerUser: 5,
+          autoResponse: 'We got your message',
+          reportCategories: ['Incident', 'Other'],
+        },
+      })
+
+      expect(res.status).toBe(200)
+      expect(mockSettings.updateCallSettings).toHaveBeenCalledWith(
+        { queueTimeoutSeconds: 60, voicemailMaxSeconds: 45 },
+        VALID_HUB_FOUNDING.id,
+      )
+      expect(mockSettings.updateMessagingConfig).toHaveBeenCalledWith({
+        inactivityTimeout: 30,
+        maxConcurrentPerUser: 5,
+        sms: { enabled: true, autoResponse: 'We got your message' },
+      })
+      expect(mockSettings.updateReportCategories).toHaveBeenCalledWith({ categories: ['Incident', 'Other'] })
+    })
+
+    it('leaves alone a group of settings the wizard did not ask about', async () => {
+      const { app, mockSettings } = makeApp()
+      mockSettings.getHubs.mockResolvedValue({ hubs: [] })
+
+      await post(app, { settings: { queueTimeoutSeconds: 60 } })
+
+      expect(mockSettings.updateCallSettings).toHaveBeenCalledWith({ queueTimeoutSeconds: 60, voicemailMaxSeconds: undefined }, VALID_HUB_FOUNDING.id)
+      expect(mockSettings.updateMessagingConfig).not.toHaveBeenCalled()
+      expect(mockSettings.updateReportCategories).not.toHaveBeenCalled()
+    })
+
+    it('refuses a setting outside its range rather than clamping it to something the admin did not choose', async () => {
+      const { app, mockSettings } = makeApp()
+      mockSettings.getHubs.mockResolvedValue({ hubs: [] })
+
+      const res = await post(app, { settings: { queueTimeoutSeconds: 10 } })
+
+      expect(res.status).toBe(400)
+      expect(mockSettings.createHub).not.toHaveBeenCalled()
+      expect(mockSettings.updateCallSettings).not.toHaveBeenCalled()
+    })
+
+    it('applies the settings again when an earlier attempt already founded the hub but failed after it', async () => {
+      const { app, mockSettings } = makeApp()
+      mockSettings.getHubs.mockResolvedValue({ hubs: [{ id: VALID_HUB_FOUNDING.id }] })
+
+      const res = await post(app, { settings: { queueTimeoutSeconds: 60 } })
+
+      expect(res.status).toBe(200)
+      expect(mockSettings.createHub).not.toHaveBeenCalled()
+      expect(mockSettings.updateCallSettings).toHaveBeenCalledWith(expect.objectContaining({ queueTimeoutSeconds: 60 }), VALID_HUB_FOUNDING.id)
+    })
+
+    it('does not mark setup complete when a setting cannot be applied', async () => {
+      const { app, mockSettings } = makeApp()
+      mockSettings.getHubs.mockResolvedValue({ hubs: [] })
+      mockSettings.updateCallSettings.mockRejectedValue(new Error('db down'))
+
+      const res = await post(app, { settings: { queueTimeoutSeconds: 60 } })
+
+      expect(res.status).toBe(500)
+      expect(mockSettings.updateSetupState).not.toHaveBeenCalled()
+    })
   })
 
   it('returns 403 without settings:manage-setup', async () => {

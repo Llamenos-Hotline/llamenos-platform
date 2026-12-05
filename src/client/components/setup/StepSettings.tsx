@@ -2,10 +2,10 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
 import { Phone, MessageSquare, FileText, Plus, X } from 'lucide-react'
 import type { SetupData } from './SetupWizard'
+import { QUICK_SETTING_RANGES, inRange, quickSettingsValid } from './SetupWizard'
 
 interface Props {
   data: SetupData
@@ -24,7 +24,7 @@ export function StepSettings({ data, onChange, headingRef }: Props) {
 
   function addCategory() {
     const trimmed = newCategory.trim()
-    if (!trimmed || data.reportCategories.includes(trimmed)) return
+    if (!trimmed || data.reportCategories.includes(trimmed) || data.reportCategories.length >= 50) return
     onChange({ reportCategories: [...data.reportCategories, trimmed] })
     setNewCategory('')
   }
@@ -49,6 +49,10 @@ export function StepSettings({ data, onChange, headingRef }: Props) {
         <p className="text-sm text-muted-foreground mt-1">{t('setup.settingsDescription')}</p>
       </div>
 
+      {!quickSettingsValid(data) && (
+        <p role="alert" data-testid="settings-range-error" className="text-sm text-destructive">{t('setup.settingsOutOfRange')}</p>
+      )}
+
       {/* Voice settings */}
       {hasVoice && (
         <div className="space-y-4 rounded-lg border p-4">
@@ -63,42 +67,29 @@ export function StepSettings({ data, onChange, headingRef }: Props) {
               <p className="text-xs text-muted-foreground">{t('setup.queueTimeoutHelp')}</p>
               <Input
                 type="number"
-                min={10}
-                max={300}
+                min={QUICK_SETTING_RANGES.queueTimeout.min}
+                max={QUICK_SETTING_RANGES.queueTimeout.max}
                 value={data.voiceSettings.queueTimeout}
+                aria-invalid={!inRange(data.voiceSettings.queueTimeout, QUICK_SETTING_RANGES.queueTimeout)}
                 onChange={e => onChange({
                   voiceSettings: { ...data.voiceSettings, queueTimeout: parseInt(e.target.value) || 60 },
                 })}
               />
             </div>
 
-            <div className="flex items-center justify-between">
-              <div>
-                <Label>{t('setup.voicemailEnabled')}</Label>
-                <p className="text-xs text-muted-foreground">{t('setup.voicemailEnabledHelp')}</p>
-              </div>
-              <Switch
-                checked={data.voiceSettings.voicemailEnabled}
-                onCheckedChange={checked => onChange({
-                  voiceSettings: { ...data.voiceSettings, voicemailEnabled: checked },
+            <div className="space-y-1">
+              <Label>{t('setup.voicemailMaxDuration')}</Label>
+              <Input
+                type="number"
+                min={QUICK_SETTING_RANGES.voicemailMaxDuration.min}
+                max={QUICK_SETTING_RANGES.voicemailMaxDuration.max}
+                value={data.voiceSettings.voicemailMaxDuration}
+                aria-invalid={!inRange(data.voiceSettings.voicemailMaxDuration, QUICK_SETTING_RANGES.voicemailMaxDuration)}
+                onChange={e => onChange({
+                  voiceSettings: { ...data.voiceSettings, voicemailMaxDuration: parseInt(e.target.value) || 120 },
                 })}
               />
             </div>
-
-            {data.voiceSettings.voicemailEnabled && (
-              <div className="space-y-1">
-                <Label>{t('setup.voicemailMaxDuration')}</Label>
-                <Input
-                  type="number"
-                  min={15}
-                  max={600}
-                  value={data.voiceSettings.voicemailMaxDuration}
-                  onChange={e => onChange({
-                    voiceSettings: { ...data.voiceSettings, voicemailMaxDuration: parseInt(e.target.value) || 120 },
-                  })}
-                />
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -116,6 +107,7 @@ export function StepSettings({ data, onChange, headingRef }: Props) {
               <Label>{t('setup.autoResponse')}</Label>
               <p className="text-xs text-muted-foreground">{t('setup.autoResponseHelp')}</p>
               <Input
+                maxLength={1000}
                 value={data.messagingSettings.autoResponse}
                 onChange={e => onChange({
                   messagingSettings: { ...data.messagingSettings, autoResponse: e.target.value },
@@ -129,9 +121,10 @@ export function StepSettings({ data, onChange, headingRef }: Props) {
                 <Label>{t('setup.inactivityTimeout')}</Label>
                 <Input
                   type="number"
-                  min={5}
-                  max={1440}
+                  min={QUICK_SETTING_RANGES.inactivityTimeout.min}
+                  max={QUICK_SETTING_RANGES.inactivityTimeout.max}
                   value={data.messagingSettings.inactivityTimeout}
+                  aria-invalid={!inRange(data.messagingSettings.inactivityTimeout, QUICK_SETTING_RANGES.inactivityTimeout)}
                   onChange={e => onChange({
                     messagingSettings: { ...data.messagingSettings, inactivityTimeout: parseInt(e.target.value) || 60 },
                   })}
@@ -141,9 +134,10 @@ export function StepSettings({ data, onChange, headingRef }: Props) {
                 <Label>{t('setup.maxConcurrent')}</Label>
                 <Input
                   type="number"
-                  min={1}
-                  max={20}
+                  min={QUICK_SETTING_RANGES.maxConcurrent.min}
+                  max={QUICK_SETTING_RANGES.maxConcurrent.max}
                   value={data.messagingSettings.maxConcurrent}
+                  aria-invalid={!inRange(data.messagingSettings.maxConcurrent, QUICK_SETTING_RANGES.maxConcurrent)}
                   onChange={e => onChange({
                     messagingSettings: { ...data.messagingSettings, maxConcurrent: parseInt(e.target.value) || 3 },
                   })}
@@ -185,6 +179,7 @@ export function StepSettings({ data, onChange, headingRef }: Props) {
               <Input
                 value={newCategory}
                 onChange={e => setNewCategory(e.target.value)}
+                maxLength={100}
                 placeholder={t('setup.categoryPlaceholder')}
                 onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addCategory() } }}
                 className="flex-1"

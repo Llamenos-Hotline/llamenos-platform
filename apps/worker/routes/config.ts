@@ -87,6 +87,13 @@ config.get('/',
       setupCompleted = (await services.setupState.getSetupState()).setupCompleted
     } catch { /* setup state unreadable — assume complete */ }
 
+    // What the admin named the hotline in the setup wizard; the deployment's
+    // HOTLINE_NAME is only the default before that.
+    let hotlineName = c.env.HOTLINE_NAME || 'Hotline'
+    try {
+      hotlineName = await services.setupState.getHotlineName(c.env.HOTLINE_NAME)
+    } catch { /* setup state unreadable — the deployment default stands */ }
+
     // Check if bootstrap is needed (no admin exists)
     let needsBootstrap = false
     try {
@@ -109,7 +116,7 @@ config.get('/',
     const wsRelayUrl = serverSecret ? '/ws' : undefined
 
     return c.json({
-      hotlineName: c.env.HOTLINE_NAME || 'Hotline',
+      hotlineName,
       hotlineNumber,
       channels,
       setupCompleted,

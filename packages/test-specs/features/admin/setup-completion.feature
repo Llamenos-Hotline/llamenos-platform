@@ -60,6 +60,32 @@ Feature: First-run setup completion
     And the completion body reports setupCompleted true
     And completing setup again founded no additional default hub
 
+  Scenario: The name the admin gave the hotline is the name the instance serves
+    Given the deployment is in its first-run state
+    Then the public config names the hotline with the deployment default
+    When the admin completes setup naming the hotline "Audit Crisis Line"
+    Then the response status should be 200
+    And the public config names the hotline "Audit Crisis Line"
+
+  Scenario: Wizard progress is kept so the wizard resumes where the admin stopped
+    Given the deployment is in its first-run state
+    When the admin saves wizard progress with the hotline name "Half Done Line" at wizard step 2
+    Then the response status should be 200
+    When the admin reads the setup state
+    Then the setup state body holds the saved wizard progress for "Half Done Line" at wizard step 2
+    And the public config reports setup not completed
+    And the public config names the hotline with the deployment default
+    When the admin completes setup
+    Then the response status should be 200
+    When the admin reads the setup state
+    Then the setup state body holds no wizard progress
+
+  Scenario: Setup refuses a quick setting outside its range and stays incomplete
+    Given the deployment is in its first-run state
+    When the admin completes setup with a queue timeout of 10 seconds
+    Then the response status should be 400
+    And the public config reports setup not completed
+
   Scenario: Setup refuses a timezone that is not an IANA zone and stays incomplete
     Given the deployment is in its first-run state
     When the admin completes setup with timezone "Not/A_Zone"

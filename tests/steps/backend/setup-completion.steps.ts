@@ -73,7 +73,7 @@ function lastData(world: Record<string, unknown>): SetupStateBody {
 
 /** The slug routes/setup.ts derives for the default hub from the hotline name. */
 function defaultHubSlug(hotlineName: string): string {
-  return hotlineName.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+  return hotlineName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'hotline'
 }
 
 /** system_settings is a singleton row (SINGLETON_ID in services/settings.ts). */
@@ -133,6 +133,34 @@ When('the admin completes setup with timezone {string}', async ({ request, world
   setLastResponse(world, await apiPost(request, '/setup/complete', { timezone, hub: { id: founding.id, genesis: founding.genesis } }))
 })
 
+When('the admin completes setup naming the hotline {string}', async ({ request, world }, hotlineName: string) => {
+  const founding = await signFounding(request, ADMIN_SEED)
+  setLastResponse(world, await apiPost(request, '/setup/complete', { hotlineName, hub: { id: founding.id, genesis: founding.genesis } }))
+})
+
+When('the admin completes setup with a queue timeout of {int} seconds', async ({ request, world }, seconds: number) => {
+  const founding = await signFounding(request, ADMIN_SEED)
+  setLastResponse(world, await apiPost(request, '/setup/complete', {
+    settings: { queueTimeoutSeconds: seconds },
+    hub: { id: founding.id, genesis: founding.genesis },
+  }))
+})
+
+When('the admin saves wizard progress with the hotline name {string} at wizard step {int}', async ({ request, world }, hotlineName: string, step: number) => {
+  setLastResponse(world, await apiPatch(request, '/setup/state', {
+    draft: {
+      step,
+      hotlineName,
+      organization: '',
+      hubUrl: '',
+      language: 'en',
+      voiceSettings: { queueTimeout: 60, voicemailMaxDuration: 120 },
+      messagingSettings: { autoResponse: '', inactivityTimeout: 60, maxConcurrent: 3 },
+      reportCategories: [],
+    },
+  }))
+})
+
 When('the admin notes the founded default hubs', async ({ request, world }) => {
   // The slug the default hub would carry comes from the hotline name the
   // deployment actually serves — never a hardcoded one, or the assertion
@@ -182,6 +210,33 @@ When('that user completes setup', async ({ request, world }) => {
 Then('the setup state body shows wizard step {string}', ({ world }, step: string) => {
   const body = lastData(world)
   expect(body.step, `setup state should show wizard step "${step}", got: ${JSON.stringify(body)}`).toBe(step)
+})
+
+Then('the setup state body holds the saved wizard progress for {string} at wizard step {int}', ({ world }, hotlineName: string, step: number) => {
+  const draft = lastData(world).draft as { hotlineName?: unknown; step?: unknown } | undefined
+  expect(draft, `setup state should hold the wizard's draft, got: ${JSON.stringify(lastData(world))}`).toBeDefined()
+  expect(draft?.hotlineName).toBe(hotlineName)
+  expect(draft?.step).toBe(step)
+})
+
+Then('the setup state body holds no wizard progress', ({ world }) => {
+  const body = lastData(world)
+  expect(body.draft, `completing setup should clear the wizard's draft, got: ${JSON.stringify(body)}`).toBeUndefined()
+})
+
+Then('the public config names the hotline {string}', async ({ request }, hotlineName: string) => {
+  const res = await request.get('/api/config')
+  expect(((await res.json()) as { hotlineName?: unknown }).hotlineName).toBe(hotlineName)
+})
+
+Then('the public config names the hotline with the deployment default', async ({ request }) => {
+  // The first-run state holds no name from the wizard, so what /api/config
+  // serves is HOTLINE_NAME, whatever this deployment sets it to.
+  const res = await request.get('/api/config')
+  const { hotlineName } = (await res.json()) as { hotlineName?: unknown }
+  expect(hotlineName, 'a first-run deployment names the hotline from HOTLINE_NAME').toBeTruthy()
+  expect(hotlineName).not.toBe('Audit Crisis Line')
+  expect(hotlineName).not.toBe('Half Done Line')
 })
 
 Then('the completion body reports setupCompleted true', ({ world }) => {

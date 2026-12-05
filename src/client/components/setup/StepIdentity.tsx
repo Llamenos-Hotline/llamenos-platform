@@ -22,6 +22,8 @@ interface Props {
 export function StepIdentity({ data, onChange, headingRef }: Props) {
   const { t } = useTranslation()
   const hubUrlError = data.hubUrl ? validateHubUrl(data.hubUrl) : null
+  // Next stays off until the hotline has a name; say so rather than leave it unexplained.
+  const hotlineNameMissing = data.hotlineName.trim().length === 0
 
   return (
     <div className="space-y-6">
@@ -42,9 +44,18 @@ export function StepIdentity({ data, onChange, headingRef }: Props) {
             value={data.hotlineName}
             onChange={e => onChange({ hotlineName: e.target.value })}
             placeholder={t('setup.hotlineNamePlaceholder')}
+            data-testid="hotline-name-input"
             aria-required="true"
+            aria-invalid={hotlineNameMissing}
+            aria-describedby={hotlineNameMissing ? 'hotline-name-error' : undefined}
+            maxLength={100}
             autoFocus
           />
+          {hotlineNameMissing && (
+            <p id="hotline-name-error" data-testid="hotline-name-error" className="text-sm text-destructive">
+              {t('setup.hotlineNameRequired')}
+            </p>
+          )}
           <p className="text-xs text-muted-foreground">{t('setup.hotlineNameHelp')}</p>
         </div>
 
@@ -59,6 +70,7 @@ export function StepIdentity({ data, onChange, headingRef }: Props) {
             id="org-name"
             value={data.organization}
             onChange={e => onChange({ organization: e.target.value })}
+            maxLength={200}
             placeholder={t('setup.organizationPlaceholder')}
           />
         </div>

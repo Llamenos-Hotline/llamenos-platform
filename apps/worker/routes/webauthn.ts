@@ -141,7 +141,7 @@ webauthn.post('/register/options',
     const user = c.get('user')
     c.req.valid('json') // validated but not destructured — addCredentialBodySchema is a guard only
     const rpID = new URL(c.req.url).hostname
-    const rpName = c.env.HOTLINE_NAME || 'Hotline'
+    const rpName = await services.setupState.getHotlineName(c.env.HOTLINE_NAME)
     const { credentials: existing } = await services.identity.getWebAuthnCredentials(pubkey)
     const options = await generateRegOptions({ pubkey, name: user.name }, existing, rpID, rpName)
     const challengeId = crypto.randomUUID()

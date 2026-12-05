@@ -127,8 +127,8 @@ export function StepSummary({ data, onComplete, saving, headingRef }: Props) {
                   <span className="font-medium">{data.voiceSettings.queueTimeout}s</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">{t('setup.voicemailEnabled')}</span>
-                  <span className="font-medium">{data.voiceSettings.voicemailEnabled ? t('common.yes') : t('common.no')}</span>
+                  <span className="text-muted-foreground">{t('setup.voicemailMaxDuration')}</span>
+                  <span className="font-medium">{data.voiceSettings.voicemailMaxDuration}s</span>
                 </div>
               </>
             )}

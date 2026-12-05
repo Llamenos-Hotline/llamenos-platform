@@ -66,6 +66,9 @@ function makeMockAdapter(overrides?: Partial<TelephonyAdapter>): TelephonyAdapte
   } as TelephonyAdapter
 }
 
+/** What each hub is called; a caller hears the name of the hub they dialled (#2195). */
+const HUB_NAMES: Record<string, string> = { 'hub-1': 'Test Hotline', 'hub-2': 'Second Line' }
+
 function makeServices(): Services {
   return {
     providerConfig: {
@@ -74,6 +77,7 @@ function makeServices(): Services {
     },
     hubs: {
       getHubByPhone: vi.fn().mockResolvedValue({ hub: { id: 'hub-1' } }),
+      getHub: vi.fn().mockImplementation(async (id: string) => ({ hub: { id, name: HUB_NAMES[id] ?? 'Test Hotline' } })),
     },
     messagingConfig: {
       isHubChannelEnabled: vi.fn().mockResolvedValue(true),
@@ -433,6 +437,20 @@ describe('Telephony routes', () => {
           enabledLanguages: ['en', 'es'],
           hubId: 'hub-1',
         }),
+      )
+    })
+
+    it('greets with the dialled hub\'s own name, not the deployment default (#2195)', async () => {
+      services.hubs.getHubByPhone = vi.fn().mockResolvedValue({ hub: { id: 'hub-2' } })
+      const app = await createTestApp(adapter, services)
+      const res = await app.request('/api/telephony/incoming', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'CallSid=CA123&From=%2B15551111111&To=%2B15551234567',
+      })
+      expect(res.status).toBe(200)
+      expect(adapter.handleLanguageMenu).toHaveBeenCalledWith(
+        expect.objectContaining({ hotlineName: 'Second Line', hubId: 'hub-2' }),
       )
     })
 
