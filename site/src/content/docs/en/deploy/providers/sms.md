@@ -1,6 +1,10 @@
 ---
 title: "Setup: SMS"
 description: Enable inbound and outbound SMS messaging via your telephony provider.
+nav:
+  section: messaging
+  order: 1
+  label: "SMS"
 ---
 
 SMS messaging in Llamenos reuses your existing voice telephony provider credentials. No separate SMS service is required — if you've already configured Twilio, SignalWire, Vonage, or Plivo for voice, SMS works with the same account.

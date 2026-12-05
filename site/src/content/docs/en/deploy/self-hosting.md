@@ -1,6 +1,10 @@
 ---
 title: Self-Hosting Overview
 description: Deploy Llamenos on your own infrastructure with Docker Compose, Kubernetes, or Co-op Cloud.
+nav:
+  section: setup
+  order: 3
+  label: "Self-Hosting"
 ---
 
 Llamenos is designed to run on your own infrastructure. Self-hosting gives you full control over data residency, network isolation, and infrastructure choices — critical for organizations protecting against well-funded adversaries.

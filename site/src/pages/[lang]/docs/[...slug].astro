@@ -1,0 +1,14 @@
+---
+import DocsPage from '../../../components/docs/DocsPage.astro';
+import { type Lang, nonDefaultLocales } from '../../../i18n/config';
+import { getDocsStaticPaths } from '../../../utils/docs-routes';
+
+export async function getStaticPaths() {
+  return (await Promise.all(nonDefaultLocales.map(getDocsStaticPaths))).flat();
+}
+
+const lang = Astro.params.lang as Lang;
+const { slug } = Astro.props;
+---
+
+<DocsPage lang={lang} slug={slug} />

@@ -1,6 +1,9 @@
 ---
 title: Volunteer Guide
 description: Everything you need to know as a volunteer — logging in, receiving calls, responding to messages, writing notes, and using transcription.
+nav:
+  section: guides
+  order: 3
 ---
 
 This guide covers everything you need to know as a volunteer: logging in, receiving calls, responding to messages, writing notes, and using the transcription feature.

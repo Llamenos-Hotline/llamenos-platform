@@ -1,6 +1,11 @@
 ---
 title: "Deploy: Docker Compose"
 description: Deploy Llamenos on your own server with Docker Compose.
+nav:
+  section: setup
+  order: 1
+  label: "Docker Compose"
+  parent: deploy/self-hosting
 ---
 
 This guide walks you through deploying Llamenos with Docker Compose on a single server. You'll have a fully functional hotline with automatic HTTPS, PostgreSQL database, object storage, WebSocket relay, and optional transcription — all managed by Docker Compose.

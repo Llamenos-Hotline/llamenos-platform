@@ -1,6 +1,11 @@
 ---
 title: "Setup: Plivo"
 description: Step-by-step guide to configure Plivo as your telephony provider.
+nav:
+  section: telephony
+  order: 4
+  label: "Plivo"
+  parent: deploy/providers
 ---
 
 Plivo is a budget-friendly cloud telephony provider with a straightforward API. It uses XML-based call control similar to TwiML, making integration with Llamenos seamless.

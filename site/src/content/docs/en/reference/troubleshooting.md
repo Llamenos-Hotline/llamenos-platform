@@ -1,6 +1,9 @@
 ---
 title: Troubleshooting
 description: Solutions for common issues with deployment, the desktop app, mobile app, telephony, and cryptographic operations.
+nav:
+  section: reference
+  order: 3
 ---
 
 This guide covers common issues and their solutions across all Llamenos deployment modes and platforms.

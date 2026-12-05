@@ -1,6 +1,10 @@
 ---
 title: "Setup: WhatsApp"
 description: Connect WhatsApp Business via the Meta Cloud API for encrypted messaging.
+nav:
+  section: messaging
+  order: 2
+  label: "WhatsApp"
 ---
 
 Llamenos supports WhatsApp Business messaging via the Meta Cloud API (Graph API v21.0). WhatsApp enables rich messaging with support for text, images, documents, audio, and interactive messages.

@@ -7,26 +7,104 @@ interface Heading {
 
 interface Props {
   headings: Heading[];
+  /** The visible title; translated by callers that live in a localized page. */
+  heading?: string;
+  /**
+   * `rail` is a sticky column; `inline` is a collapsed <details> for the viewports where there is
+   * no room for a rail. Docs pages render both — each is display:none where the other shows.
+   */
+  variant?: 'rail' | 'inline';
+  /** The width from which the rail shows (and the inline form hides). */
+  breakpoint?: 'lg' | 'xl';
 }
 
-const { headings } = Astro.props;
+const { headings, heading = 'On this page', variant = 'rail', breakpoint = 'lg' } = Astro.props;
 const tocHeadings = headings.filter(h => h.depth >= 2 && h.depth <= 3);
+
+const railClasses = {
+  lg: 'hidden lg:block sticky top-24 self-start w-64 shrink-0',
+  xl: 'hidden xl:block sticky top-24 self-start w-52 shrink-0 max-h-[calc(100vh-7rem)] overflow-y-auto',
+};
+const inlineClasses = { lg: 'lg:hidden', xl: 'xl:hidden' };
 ---
 
-{tocHeadings.length > 0 && (
-  <nav class="hidden lg:block sticky top-24 self-start w-64 shrink-0">
-    <h2 class="text-xs font-semibold text-fg-dim uppercase tracking-wider mb-4">On this page</h2>
+{tocHeadings.length > 0 && variant === 'rail' && (
+  <nav aria-label={heading} data-toc data-docs-surface="toc-rail" class={railClasses[breakpoint]}>
+    <h2 class="text-xs font-semibold text-fg-dim uppercase tracking-wider mb-4">{heading}</h2>
     <ul class="space-y-2 text-sm">
-      {tocHeadings.map(heading => (
-        <li class={heading.depth === 3 ? 'pl-4' : ''}>
-          <a
-            href={`#${heading.slug}`}
-            class="block text-fg-muted hover:text-accent-bright transition-colors py-0.5"
-          >
-            {heading.text}
+      {tocHeadings.map(h => (
+        <li class={h.depth === 3 ? 'ps-4' : ''}>
+          <a href={`#${h.slug}`} class="toc-link block text-fg-muted hover:text-accent-bright transition-colors py-0.5">
+            {h.text}
           </a>
         </li>
       ))}
     </ul>
   </nav>
 )}
+
+{tocHeadings.length > 0 && variant === 'inline' && (
+  <details data-toc data-docs-surface="toc-inline" class:list={['not-prose mb-8 rounded-lg border border-border bg-bg-soft/40', inlineClasses[breakpoint]]}>
+    <summary class="cursor-pointer list-none px-4 py-3 text-sm font-medium text-fg [&::-webkit-details-marker]:hidden">
+      {heading}
+    </summary>
+    <ul class="space-y-1.5 border-t border-border px-4 py-3 text-sm">
+      {tocHeadings.map(h => (
+        <li class={h.depth === 3 ? 'ps-4' : ''}>
+          <a href={`#${h.slug}`} class="toc-link block py-0.5 text-fg-muted transition-colors hover:text-accent-bright">
+            {h.text}
+          </a>
+        </li>
+      ))}
+    </ul>
+  </details>
+)}
+
+<style>
+  .toc-link[aria-current='location'] {
+    color: var(--color-accent-bright);
+    font-weight: 500;
+  }
+</style>
+
+<script>
+  // Scroll-spy: mark the heading being read. A plain list of links without it.
+  const tocs = document.querySelectorAll<HTMLElement>('[data-toc]');
+  const links = new Map<string, HTMLAnchorElement[]>();
+  tocs.forEach(toc =>
+    toc.querySelectorAll<HTMLAnchorElement>('a[href^="#"]').forEach(a => {
+      const id = decodeURIComponent(a.hash.slice(1));
+      const list = links.get(id) ?? [];
+      list.push(a);
+      links.set(id, list);
+    }),
+  );
+  const headings = [...links.keys()]
+    .map(id => document.getElementById(id))
+    .filter((el): el is HTMLElement => el !== null);
+
+  if (headings.length > 0 && 'IntersectionObserver' in window) {
+    const visible = new Set<string>();
+    let marked = '';
+    const mark = (id: string) => {
+      if (id === marked) return;
+      marked = id;
+      links.forEach((anchors, key) =>
+        anchors.forEach(a => (key === id ? a.setAttribute('aria-current', 'location') : a.removeAttribute('aria-current'))),
+      );
+    };
+    const observer = new IntersectionObserver(
+      entries => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) visible.add(entry.target.id);
+          else visible.delete(entry.target.id);
+        }
+        // The first heading in the reading band wins; when none is in it, the last one stays marked.
+        const first = headings.find(h => visible.has(h.id));
+        if (first) mark(first.id);
+      },
+      { rootMargin: '-80px 0px -65% 0px' },
+    );
+    headings.forEach(h => observer.observe(h));
+  }
+</script>

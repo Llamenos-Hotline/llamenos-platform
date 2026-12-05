@@ -120,7 +120,10 @@ const structuredData = {
             <Content />
           </div>
 
-          <PrevNext prev={prev} next={next} />
+          <PrevNext
+            prev={prev && { href: `/blog/${prev.id}`, title: prev.data.title }}
+            next={next && { href: `/blog/${next.id}`, title: next.data.title }}
+          />
 
           <RelatedPosts posts={related} />
         </div>

@@ -1,6 +1,9 @@
 ---
 title: API Reference
 description: Complete REST API endpoint reference for the Llamenos server.
+nav:
+  section: reference
+  order: 1
 ---
 
 This document describes every REST API endpoint exposed by the Llamenos server. All endpoints are prefixed with `/api`. Requests and responses use JSON unless otherwise noted. All timestamps are ISO 8601 strings.

@@ -1,6 +1,10 @@
 ---
 title: "Setup: Signal"
 description: Set up the Signal messaging channel via the signal-cli bridge for privacy-focused messaging.
+nav:
+  section: messaging
+  order: 3
+  label: "Signal"
 ---
 
 Llamenos supports Signal messaging via a self-hosted [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) bridge. Signal offers the strongest privacy guarantees of any messaging channel, making it ideal for sensitive crisis response scenarios.

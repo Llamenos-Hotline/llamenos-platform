@@ -1,6 +1,11 @@
 ---
 title: "Setup: Vonage"
 description: Step-by-step guide to configure Vonage as your telephony provider.
+nav:
+  section: telephony
+  order: 3
+  label: "Vonage"
+  parent: deploy/providers
 ---
 
 Vonage (formerly Nexmo) offers strong international coverage and competitive pricing. It uses a different API model than Twilio -- Vonage Applications group your number, webhooks, and credentials together.

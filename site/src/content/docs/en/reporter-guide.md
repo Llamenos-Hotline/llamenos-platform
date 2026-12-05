@@ -1,6 +1,9 @@
 ---
 title: Reporter Guide
 description: How to submit encrypted reports and track their status.
+nav:
+  section: guides
+  order: 4
 ---
 
 As a reporter, you can submit encrypted reports to your organization through the Llamenos platform. Reports are end-to-end encrypted — the server never sees your report content.

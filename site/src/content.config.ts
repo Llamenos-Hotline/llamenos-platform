@@ -1,18 +1,28 @@
 import { defineCollection } from 'astro:content';
 import { glob } from 'astro/loaders';
 import { z } from 'astro/zod';
+import { NAV_SECTIONS } from './utils/docs-nav';
+
+/**
+ * The docs sidebar, header section, breadcrumbs, prev/next and overview cards are all derived from
+ * this block by `buildDocsTree` (src/utils/docs-nav.ts) — there is no other list of pages. Only the
+ * `en` entry carries it: every other locale inherits it by slug, so translators never maintain it.
+ * `parent` is the locale-free slug of the parent page (`deploy/self-hosting`, `index` for the root).
+ */
+const docsNav = z.object({
+  section: z.enum(NAV_SECTIONS),
+  order: z.number(),
+  label: z.string().optional(),
+  parent: z.string().optional(),
+  hidden: z.boolean().optional(),
+});
 
 const docs = defineCollection({
   loader: glob({ pattern: '**/*.md', base: './src/content/docs' }),
   schema: z.object({
     title: z.string(),
     description: z.string().optional(),
-    guidesHeading: z.string().optional(),
-    guides: z.array(z.object({
-      title: z.string(),
-      description: z.string(),
-      href: z.string(),
-    })).optional(),
+    nav: docsNav.optional(),
   }),
 });
 

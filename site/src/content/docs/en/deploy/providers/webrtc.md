@@ -1,6 +1,11 @@
 ---
 title: WebRTC Browser Calling
 description: Enable in-browser call answering for volunteers using WebRTC.
+nav:
+  section: telephony
+  order: 6
+  label: "WebRTC Calling"
+  parent: deploy/providers
 ---
 
 WebRTC (Web Real-Time Communication) lets volunteers answer hotline calls directly in their browser, without needing a phone. This is useful for volunteers who prefer not to share their phone number or who work from a computer.

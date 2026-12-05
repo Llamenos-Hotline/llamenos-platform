@@ -1,0 +1,29 @@
+---
+import { type DocsPosition, type DocsTree, SECTION_HEADING } from '../../utils/docs-nav';
+import { common } from '../../i18n/translations/common';
+import { docsUi } from '../../i18n/translations/docs-ui';
+import { getTranslation } from '../../i18n/utils';
+import DocsTreeList from './DocsTreeList.astro';
+
+interface Props {
+  tree: DocsTree;
+  position: DocsPosition;
+}
+
+const { tree, position } = Astro.props;
+const t = getTranslation(common, tree.lang);
+const ui = getTranslation(docsUi, tree.lang);
+const ancestorSlugs = position.ancestors.map(a => a.slug);
+---
+
+{tree.sections.map(section => (
+  <div>
+    <h2 class="mb-2 text-xs font-semibold uppercase tracking-wider text-fg-dim">{t.docs[SECTION_HEADING[section.id]]}</h2>
+    <DocsTreeList
+      nodes={section.nodes}
+      currentSlug={position.current.slug}
+      ancestorSlugs={ancestorSlugs}
+      untranslatedMarker={ui.untranslatedMarker}
+    />
+  </div>
+))}
