@@ -21,7 +21,7 @@ Llámenos was designed from the start to protect callers and volunteers against 
 
 **Platform-native secure storage** — Desktop: Tauri Stronghold encrypted vault. iOS: iOS Keychain. Android: Android Keystore via EncryptedSharedPreferences.
 
-**Client-side transcription only** — Call transcription uses WASM Whisper (`@huggingface/transformers` ONNX runtime) running entirely in the browser. Audio is processed locally via an AudioWorklet ring buffer → Web Worker pipeline. Audio never reaches the server — not even in encrypted form.
+**Server-side transcription** — Transcripts of recorded calls and voicemails are produced on the server by a speech-to-text service. The server can read the recording and the transcript text; the stored transcript is then encrypted.
 
 **SFrame voice E2EE** — Encrypted media channels using SFrame (RFC 9605) with key derivation integrated into the shared Rust crypto crate.
 
@@ -61,7 +61,7 @@ Both use the `SipBridgeAdapter` base class with `PBX_TYPE` env var selecting the
 
 **Queue with hold music** — If all volunteers are busy, callers enter a queue with configurable hold music. Timeout is adjustable (30–300 seconds). Falls through to voicemail on no answer.
 
-**Voicemail fallback** — Callers can leave a voicemail (up to 5 minutes). Voicemails are transcribed via client-side Whisper and encrypted for admin review.
+**Voicemail fallback** — Callers can leave a voicemail (up to 5 minutes). Voicemails are transcribed on the server, then the transcript is encrypted for admin review.
 
 **WebRTC browser calling** — Volunteers answer calls directly in the browser without a phone. Provider-specific WebRTC token generation for Twilio, SignalWire, Vonage, and Plivo.
 
@@ -84,7 +84,7 @@ The most complete non-Twilio integration available. The Signal adapter includes:
 - Identity trust verification and safety number management
 - Retry queue with exponential backoff
 - Failover to alternative transport on bridge failure
-- Voice message transcription via client-side Whisper
+- Voice message transcription on the server
 - Health monitoring with graceful degradation
 
 ### WhatsApp Business
