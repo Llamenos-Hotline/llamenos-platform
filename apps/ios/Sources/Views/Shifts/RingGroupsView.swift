@@ -10,7 +10,7 @@ struct RingGroupsView: View {
 
     @State private var showCreateSheet = false
     @State private var newGroupName = ""
-    @State private var groupPendingDeletion: RingGroup?
+    @State private var pendingDeletion: PendingDeletion?
 
     var body: some View {
         Group {
@@ -47,21 +47,8 @@ struct RingGroupsView: View {
             await viewModel.loadRingGroups()
             await viewModel.loadUsers()
         }
-        .alert(
-            NSLocalizedString("shifts_ring_groups_delete", comment: "Delete Ring Group"),
-            isPresented: Binding(
-                get: { groupPendingDeletion != nil },
-                set: { if !$0 { groupPendingDeletion = nil } }
-            )
-        ) {
-            Button(NSLocalizedString("cancel", comment: "Cancel"), role: .cancel) {}
-            Button(NSLocalizedString("common_delete", comment: "Delete"), role: .destructive) {
-                if let group = groupPendingDeletion {
-                    Task { await viewModel.deleteRingGroup(id: group.id) }
-                }
-            }
-        } message: {
-            Text(NSLocalizedString("shifts_ring_groups_delete_confirm", comment: "Delete confirmation"))
+        .deletionConfirmation($pendingDeletion) { confirmed in
+            Task { await viewModel.deleteRingGroup(id: confirmed.targetId, confirmed: confirmed) }
         }
     }
 
@@ -114,7 +101,7 @@ struct RingGroupsView: View {
                         .accessibilityIdentifier("ring-group-row-\(group.id)")
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
-                                groupPendingDeletion = group
+                                pendingDeletion = PendingDeletion(.ringGroup, targetId: group.id, subject: group.encryptedName)
                             } label: {
                                 Label(
                                     NSLocalizedString("common_delete", comment: "Delete"),

@@ -5,6 +5,7 @@ import SwiftUI
 /// permissions can promote hub-scoped bans to platform scope.
 struct PlatformBansView: View {
     @Bindable var viewModel: AdminViewModel
+    @State private var pendingDeletion: PendingDeletion?
 
     var body: some View {
         ZStack {
@@ -45,6 +46,9 @@ struct PlatformBansView: View {
         .task {
             await viewModel.loadPlatformBans()
         }
+        .deletionConfirmation($pendingDeletion) { confirmed in
+            Task { await viewModel.removePlatformBan(id: confirmed.targetId, confirmed: confirmed) }
+        }
         .navigationTitle(NSLocalizedString("platform_bans_title", comment: "Platform Bans"))
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("platform-bans-view")
@@ -75,7 +79,7 @@ struct PlatformBansView: View {
             Section(header: Text(NSLocalizedString("platform_bans_title", comment: "Platform Bans"))) {
                 ForEach(viewModel.platformBans) { ban in
                     BanRowView(ban: ban) {
-                        viewModel.confirmDelete(id: ban.id, type: .platformBan)
+                        pendingDeletion = PendingDeletion(.platformBan, targetId: ban.id, subject: ban.reasonText ?? "")
                     }
                     .accessibilityIdentifier("platform-ban-row-\(ban.id)")
                 }

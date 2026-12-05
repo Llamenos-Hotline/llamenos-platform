@@ -372,15 +372,6 @@ final class AdminViewModel {
     /// Success message for completed actions.
     var successMessage: String?
 
-    /// Whether a destructive action confirmation is showing.
-    var showDeleteConfirmation: Bool = false
-
-    /// The ID of the item pending deletion.
-    var pendingDeleteId: String?
-
-    /// Type of pending deletion.
-    var pendingDeleteType: DeleteType?
-
     // MARK: - Initialization
 
     init(apiService: APIService, cryptoService: CryptoService) {
@@ -496,8 +487,12 @@ final class AdminViewModel {
         }
     }
 
-    /// Remove a ban entry.
-    func removeBan(id: String) async {
+    /// Remove a ban entry. Needs the confirmation only its dialog mints (#2575).
+    func removeBan(id: String, confirmed: DeletionConfirmed) async {
+        guard confirmed.authorises(.ban, id) else {
+            errorMessage = DeletionConfirmed.mismatchMessage
+            return
+        }
         errorMessage = nil
         successMessage = nil
 
@@ -759,8 +754,12 @@ final class AdminViewModel {
         editingField = nil
     }
 
-    /// Delete a field by ID, then save to server.
-    func deleteField(name: String) async {
+    /// Delete a field by name, then save to server. Needs the confirmation only its dialog mints (#2575).
+    func deleteField(name: String, confirmed: DeletionConfirmed) async {
+        guard confirmed.authorises(.customField, name) else {
+            errorMessage = DeletionConfirmed.mismatchMessage
+            return
+        }
         customFields.removeAll { $0.name == name }
         await saveCustomFields()
     }
@@ -824,8 +823,13 @@ final class AdminViewModel {
         }
     }
 
-    /// Delete a report category by ID.
-    func deleteReportCategory(id: String) async {
+    /// Archive a report category (the server archives; it never removes the row). Needs the
+    /// confirmation only its dialog mints (#2575).
+    func deleteReportCategory(id: String, confirmed: DeletionConfirmed) async {
+        guard confirmed.authorises(.reportCategory, id) else {
+            errorMessage = DeletionConfirmed.mismatchMessage
+            return
+        }
         errorMessage = nil
         successMessage = nil
 
@@ -1497,8 +1501,12 @@ final class AdminViewModel {
         }
     }
 
-    /// Remove a platform-scoped ban.
-    func removePlatformBan(id: String) async {
+    /// Remove a platform-scoped ban. Needs the confirmation only its dialog mints (#2575).
+    func removePlatformBan(id: String, confirmed: DeletionConfirmed) async {
+        guard confirmed.authorises(.platformBan, id) else {
+            errorMessage = DeletionConfirmed.mismatchMessage
+            return
+        }
         errorMessage = nil
         successMessage = nil
 
@@ -1573,83 +1581,6 @@ final class AdminViewModel {
             await loadPlatformBans()
         } catch {
             errorMessage = error.localizedDescription
-        }
-    }
-
-    // MARK: - Deletion Confirmation
-
-    /// Request confirmation for a destructive action.
-    func confirmDelete(id: String, type: DeleteType) {
-        pendingDeleteId = id
-        pendingDeleteType = type
-        showDeleteConfirmation = true
-    }
-
-    /// Execute the confirmed deletion.
-    func executeDelete() async {
-        guard let id = pendingDeleteId, let type = pendingDeleteType else { return }
-
-        switch type {
-        case .ban:
-            await removeBan(id: id)
-        case .platformBan:
-            await removePlatformBan(id: id)
-        case .customField:
-            await deleteField(name: id)
-        case .reportCategory:
-            await deleteReportCategory(id: id)
-        case .erasure:
-            break // Handled separately
-        }
-
-        pendingDeleteId = nil
-        pendingDeleteType = nil
-        showDeleteConfirmation = false
-    }
-
-    /// Cancel the pending deletion.
-    func cancelDelete() {
-        pendingDeleteId = nil
-        pendingDeleteType = nil
-        showDeleteConfirmation = false
-    }
-}
-
-// MARK: - DeleteType
-
-/// Types of items that can be deleted in the admin section.
-enum DeleteType: Sendable {
-    /// A hub-scoped ban (`DELETE /api/bans/:id`).
-    case ban
-    /// A platform-scoped ban (`DELETE /api/admin/bans/:id`) — a different resource from `.ban`.
-    case platformBan
-    /// A custom field definition; the pending id is the field's `name`.
-    case customField
-    case reportCategory
-    case erasure
-
-    /// Title of the confirmation alert for this kind of item.
-    var confirmTitle: String {
-        switch self {
-        case .platformBan:
-            return NSLocalizedString("platform_bans_remove_confirm_title", comment: "Remove this platform ban?")
-        case .ban, .customField, .reportCategory, .erasure:
-            return NSLocalizedString("admin_delete_confirm_title", comment: "Confirm Delete")
-        }
-    }
-
-    /// Consequence copy of the confirmation alert: what the admin is about to lose or release.
-    var confirmMessage: String {
-        switch self {
-        case .platformBan:
-            return NSLocalizedString("platform_bans_remove_confirm_message", comment: "Platform ban removal consequence")
-        case .customField:
-            return NSLocalizedString("custom_fields_delete_confirm", comment: "Custom field deletion consequence")
-        case .ban, .reportCategory, .erasure:
-            return NSLocalizedString(
-                "admin_delete_confirm_message",
-                comment: "Are you sure you want to delete this item? This action cannot be undone."
-            )
         }
     }
 }
