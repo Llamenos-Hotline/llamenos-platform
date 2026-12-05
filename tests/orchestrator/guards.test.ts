@@ -4345,7 +4345,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     it('every self-hosted macOS job requests only labels the two registered Macs carry', () => {
       for (const j of all) {
         for (const p of j.placements.filter(asksForSelfHostedMac)) {
-          expect(isSchedulableOnMacs(p), `${j.where} asks for ${JSON.stringify((p as { labels: string[] }).labels)}; mac-mini-ios-1/2 carry only ${MAC_RUNNER_LABELS.join(',')} — it would wait forever`).toBe(true)
+          expect(isSchedulableOnMacs(p), `${j.where} asks for ${JSON.stringify((p as { labels: string[] }).labels)}; ios-runner-1/2 carry only ${MAC_RUNNER_LABELS.join(',')} — it would wait forever`).toBe(true)
         }
       }
     })

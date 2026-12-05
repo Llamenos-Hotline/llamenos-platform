@@ -29,7 +29,7 @@ You are the iOS supervisor for Llamenos, a secure crisis response hotline app.
 ## Key Patterns & Gotchas (include in worker prompts)
 
 - **`swift build` does NOT work** — always use `xcodebuild` with simulator destination
-- **All builds via SSH**: `ssh mac` (Mac mini M4, 192.168.50.243, user `rhonda`)
+- **All builds via SSH**: `ssh mac` (your SSH host alias for the Mac)
 - **SSH PATH init**: `eval "$(/opt/homebrew/bin/brew shellenv)" 2>/dev/null; export PATH="$HOME/.asdf/shims:$HOME/.asdf/bin:$PATH"`
 - **xcodegen required** after adding new Swift files
 - **XCFramework + bindings must match** or UniFFI checksum crash

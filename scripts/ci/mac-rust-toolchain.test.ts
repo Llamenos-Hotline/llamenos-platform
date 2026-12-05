@@ -72,7 +72,7 @@ describe('setup', () => {
   test('each runner gets its own homes, exported and put on PATH, with nothing written elsewhere', () => {
     const sb = sandbox()
     const out: Record<string, { env: string; path: string }> = {}
-    for (const name of ['mac-mini-ios-1', 'mac-mini-ios-2']) {
+    for (const name of ['ios-runner-1', 'ios-runner-2']) {
       // A warm host: rustup already bootstrapped, so no network is needed.
       const home = join(sb.root, name)
       fakeToolchain(join(home, 'cargo', 'bin'), join(home, 'rustup'), [])
@@ -84,16 +84,16 @@ describe('setup', () => {
       expect(r.status, r.stderr).toBe(0)
       out[name] = { env: readFileSync(env, 'utf8'), path: readFileSync(path, 'utf8') }
     }
-    const a = out['mac-mini-ios-1']
-    const b = out['mac-mini-ios-2']
-    expect(a.env).toContain(`RUSTUP_HOME=${sb.root}/mac-mini-ios-1/rustup`)
-    expect(a.env).toContain(`CARGO_HOME=${sb.root}/mac-mini-ios-1/cargo`)
-    expect(b.env).toContain(`RUSTUP_HOME=${sb.root}/mac-mini-ios-2/rustup`)
-    expect(a.path.trim()).toBe(`${sb.root}/mac-mini-ios-1/cargo/bin`)
+    const a = out['ios-runner-1']
+    const b = out['ios-runner-2']
+    expect(a.env).toContain(`RUSTUP_HOME=${sb.root}/ios-runner-1/rustup`)
+    expect(a.env).toContain(`CARGO_HOME=${sb.root}/ios-runner-1/cargo`)
+    expect(b.env).toContain(`RUSTUP_HOME=${sb.root}/ios-runner-2/rustup`)
+    expect(a.path.trim()).toBe(`${sb.root}/ios-runner-1/cargo/bin`)
     // the whole point: the two runners can never name the same directory
     expect(a.env).not.toEqual(b.env)
     // and nothing else appeared next to them
-    expect(readdirSync(sb.root).sort()).toEqual(['mac-mini-ios-1', 'mac-mini-ios-2'])
+    expect(readdirSync(sb.root).sort()).toEqual(['ios-runner-1', 'ios-runner-2'])
     expect(a.env).not.toContain('.asdf')
   })
 
@@ -117,7 +117,7 @@ describe('setup', () => {
 })
 
 describe('setup when rustup is absent (#3314)', () => {
-  const NAME = 'mac-mini-ios-2'
+  const NAME = 'ios-runner-2'
   const TRIPLE = 'test-apple-darwin' // the host triple is an override: these tests run on Linux too
 
   const VERSION = '9.9.9'
@@ -319,7 +319,7 @@ describe('verify', () => {
   const targets = 'aarch64-apple-ios,aarch64-apple-ios-sim'
   function verify(opts: { reportedHome?: string; rustcDir?: 'own' | 'shim'; installed?: string[] }) {
     const sb = sandbox()
-    const own = join(sb.root, 'mac-mini-ios-1')
+    const own = join(sb.root, 'ios-runner-1')
     const ownBin = join(own, 'cargo', 'bin')
     fakeToolchain(ownBin, opts.reportedHome ?? join(own, 'rustup'), opts.installed ?? targets.split(','))
     let pathDirs = ownBin
@@ -330,7 +330,7 @@ describe('verify', () => {
       pathDirs = `${shim}:${ownBin}`
     }
     return run(['verify', targets], {
-      RUNNER_NAME: 'mac-mini-ios-1',
+      RUNNER_NAME: 'ios-runner-1',
       MAC_RUST_ROOT: sb.root,
       PATH: `${pathDirs}:/usr/bin:/bin`,
     })

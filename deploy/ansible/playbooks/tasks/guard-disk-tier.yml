@@ -5,9 +5,9 @@
 # the inventory. A host without full-disk encryption is a "no secrets at rest"
 # tier: anything that accumulates on it is readable by whoever later holds the
 # disk (the provider under compulsion, a hypervisor-level adversary, a seized or
-# cloned image). The rule is about the property, not a provider: the reference
-# deployment's FlokiNET box (push relay) is such a host, but so is any
-# self-hoster's box without LUKS.
+# cloned image). The rule is about the property, not a provider: a push relay
+# on an unencrypted box is such a host, and so is any other box without
+# LUKS.
 #
 # What may run on such a host: the ntfy push relay and the Caddy in front of it
 # (roles/llamenos-ntfy and roles/llamenos-caddy carry their own checks that

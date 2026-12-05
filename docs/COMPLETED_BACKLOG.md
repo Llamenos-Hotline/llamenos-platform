@@ -432,7 +432,7 @@
 - **compose-ui-test**: Removed standalone version, now managed by BOM
 - Migrated `kotlinOptions { jvmTarget = "17" }` → `kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }`
 - Fixed deprecated `jniLibs.srcDirs()` → `jniLibs.directories.add()`
-- Verified on Mac M4: assembleDebug, testDebugUnitTest, lintDebug, compileDebugAndroidTestKotlin — all pass
+- Verified on Mac: assembleDebug, testDebugUnitTest, lintDebug, compileDebugAndroidTestKotlin — all pass
 
 ## 2026-03-05: Tooling & Test Orchestration — Epics 265-267
 
@@ -593,7 +593,7 @@
 - **SettingsView.swift**: Added `"reports"` navigation destination
 
 ### Real Rust Crypto (FFI Stub Removal)
-- **Built real XCFramework** from `packages/crypto/scripts/build-mobile.sh ios` on Mac M4
+- **Built real XCFramework** from `packages/crypto/scripts/build-mobile.sh ios` on Mac
 - **Replaced stub XCFramework** with real Rust crypto (247 exported symbols vs stub's abort() calls)
 - **Updated generated bindings**: `Sources/Generated/LlamenosCore.swift` from UniFFI bindgen output
 - **CryptoService.swift**: Replaced XOR/placeholder stand-ins with real FFI calls:
@@ -663,15 +663,15 @@
 - **Production checklist**: `deploy/PRODUCTION_CHECKLIST.md` — 50+ items across infrastructure, security, backups, telephony, Kubernetes
 - Commit: `99c96f2`
 
-### Epic 237: iOS Build Pipeline on Local Mac M4
+### Epic 237: iOS Build Pipeline on Local Mac
 - **scripts/ios-build.sh** created with 8 commands: status, setup, sync, build, test, xcframework, uitest, all
 - **npm scripts**: `ios:status`, `ios:setup`, `ios:sync`, `ios:build`, `ios:test`, `ios:xcframework`, `ios:uitest`, `ios:all`
-- **Mac M4**: macOS 26.2, Xcode 26.2, Swift 6.2.4, Rust via asdf, iOS Simulator 26.2 runtime installed
+- **Mac**: macOS 26.2, Xcode 26.2, Swift 6.2.4, Rust via asdf, iOS Simulator 26.2 runtime installed
 - **ios-build.sh updates**: xcodebuild with scheme `Llamenos-Package`, `find_simulator()` dynamic detection, `REMOTE_INIT` for SSH PATH
 - Commit: `99c96f2`, updated `10b720a`
 
 ### Epic 214-iOS: Link UniFFI XCFramework
-- **XCFramework built** on Mac M4 via `packages/crypto/scripts/build-mobile.sh ios` (arm64 + arm64-simulator slices)
+- **XCFramework built** on Mac via `packages/crypto/scripts/build-mobile.sh ios` (arm64 + arm64-simulator slices)
 - **Package.swift**: Added `LlamenosCoreFFI` binary target pointing to local XCFramework
 - **CryptoService.swift**: Complete rewrite — 10 real FFI functions replacing stand-in mocks (generateKeypair, importNsec, encryptForStorage, decryptFromStorage, createAuthToken, encryptNote, decryptNoteContent, encryptMessage, decryptMessage, lock)
 - **LlamenosCoreExtensions.swift**: Codable conformance for UniFFI-generated types (EncryptedKeyData, AuthToken, EncryptedNote, etc.)
@@ -692,7 +692,7 @@
   - KeychainServiceTests: 14 tests (existing)
   - AuthFlowUITests: 9, AdminFlowUITests: 11, NoteFlowUITests: 7, ConversationFlowUITests: 6, ShiftFlowUITests: 10 (existing)
 - **Crypto interop**: Cross-platform test vector verification (auth tokens, ECIES wrap/unwrap, note/message/draft encryption, PIN encrypt/decrypt)
-- **Build verified**: `xcodebuild build` + 36/36 CryptoServiceTests passing on Mac M4 (iPhone 17 simulator, Xcode 26.2)
+- **Build verified**: `xcodebuild build` + 36/36 CryptoServiceTests passing on Mac (iPhone 17 simulator, Xcode 26.2)
 - **Build fixes**: Color.tertiary type mismatch, BiometricPrompt switch exhaustiveness, test-vectors.json nsec regeneration
 - Commits: `5f798ed`, `10b720a`
 

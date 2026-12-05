@@ -171,11 +171,11 @@ renewal before expiry).
 
 | Host | Custom ISO + console | Status |
 |---|---|---|
-| **1984 Hosting** (Iceland) | Yes — ISO attached by **support ticket** (URL + SHA-256), noVNC console. FDE install verified 2026-04-19. | **Platform host** (`llamenos-platform1`, `llamenos_disk_encrypted: true`). Also hosts authoritative DNS. |
-| **FlokiNET** | **Unverified**, so treated as **no full-disk encryption**. | **Relay host** (`llamenos-relay1`, `llamenos_disk_encrypted: false`): the ntfy push relay only. Nothing that holds secrets at rest may run there, and preflight enforces it. |
+| A provider with custom-ISO boot and a remote console | Required. Some providers attach the ISO by **support ticket** (URL + SHA-256) and offer a noVNC console. | **Platform host** (`llamenos-platform1`, `llamenos_disk_encrypted: true`). |
+| A provider where FDE is unverified or unavailable | Treated as **no full-disk encryption**. | **Relay host** (`llamenos-relay1`, `llamenos_disk_encrypted: false`): the ntfy push relay only. Nothing that holds secrets at rest may run there, and preflight enforces it. |
 
 The OpenTofu module `deploy/opentofu/modules/1984hosting/` is a **runbook, not
-automation** (1984 has no OpenTofu provider). You do not need OpenTofu at all;
+automation** for any hand-ordered VPS. You do not need OpenTofu at all;
 this document is the supported path.
 
 ---
@@ -190,8 +190,8 @@ protection.
 
 | Host | Disk | Runs | DNS names |
 |---|---|---|---|
-| `llamenos-platform1` (1984) | LUKS2 FDE, remote unlock | app + API, PostgreSQL, RustFS, Caddy, updater origin, backups; every secret, incl. the APNs key | `api.`, apex, `updates.`, `releases.` |
-| `llamenos-relay1` (FlokiNET) | **not encrypted** | ntfy (UnifiedPush) + a Caddy that serves only its vhost | `push.` |
+| `llamenos-platform1` | LUKS2 FDE, remote unlock | app + API, PostgreSQL, RustFS, Caddy, updater origin, backups; every secret, incl. the APNs key | `api.`, apex, `updates.`, `releases.` |
+| `llamenos-relay1` | **not encrypted** | ntfy (UnifiedPush) + a Caddy that serves only its vhost | `push.` |
 
 **Why the relay may go on an unencrypted disk.** A push relay needs reachability
 and takedown resistance, not secrecy of its contents. **Its metadata is not
@@ -255,7 +255,7 @@ on encrypted hosts only.
 | **iOS** | APNs with PushKit VoIP (`apps/worker/lib/voip-push.ts`). The backend opens its own TLS connection to Apple signed with the APNs `.p8` key (`APNS_KEY_P8`/`APNS_KEY_ID`/`APNS_TEAM_ID`); Apple does not allow relaying that through a third-party broker, and the key is a secret at rest | **Platform host** — cannot move to the relay |
 | **Desktop** | No push service. While the app runs, it holds a WebSocket to the hub (`/ws` on `api.`; `src/client/lib/relay/`, routed through the Rust WS proxy under Tauri) and rings on the `call:ring` event (`src/client/lib/hooks.ts` → `startRinging` + a webview `Notification`). A closed desktop app is not rung | **Platform host** (the API) |
 
-So "all push on FlokiNET" holds for Android only; iOS and desktop stay with the
+So "all push on the relay host" holds for Android only; iOS and desktop stay with the
 backend on the encrypted host.
 
 ---
@@ -291,7 +291,7 @@ age-keygen --help >/dev/null  # backup encryption key (step 4)
 |---|---|
 | Domain you control (apex), authoritative DNS you can edit | `domain` in `vars-production.yml` |
 | Email for Let's Encrypt notices | `acme_email` |
-| Platform VPS public **IPv4**, plus netmask/CIDR and gateway (1984 needs static IP at install time), disk device (1984 KVM: `/dev/vda`) | `ansible_host` of `llamenos-platform1`; ISO build flags |
+| Platform VPS public **IPv4**, plus netmask/CIDR and gateway (some providers need a static IP at install time), disk device (often `/dev/vda` on KVM) | `ansible_host` of `llamenos-platform1`; ISO build flags |
 | Relay VPS public **IPv4** and a sudo-capable SSH user on its stock Debian image | `ansible_host` / `ansible_user` of `llamenos-relay1` |
 | Your admin machine's public egress IP(s) | `ssh_allowed_cidrs` |
 | An ed25519 SSH key pair for the `deploy` user | ISO build flag `--ssh-key`; `ansible_ssh_private_key_file` |
@@ -331,12 +331,12 @@ Working directory for every `ansible-playbook` command: `deploy/ansible/`.
 
 ### Step 1 — Order both VPSes and record their network parameters
 
-**Platform (1984):** the OS you pick is wiped by the FDE install. Note the **IPv4
+**Platform:** the OS you pick is wiped by the FDE install. Note the **IPv4
 address, prefix length/netmask, gateway, IPv6 (if any)** and the **disk device**.
 Sizing floor from `docs/runbooks/deploy-self-hosted.md`: ≥ 2 vCPU, 4 GB RAM,
 40 GB disk (preflight enforces ≥ 10 GiB free on `/` and ≥ 512 MiB free RAM).
 
-**Relay (FlokiNET):** the provider's stock **Debian 12 or 13** image (no FDE — that
+**Relay:** the provider's stock **Debian 12 or 13** image (no FDE — that
 is the point of the tier). ntfy and Caddy are small; the same preflight floor
 applies (≥ 10 GiB free on `/`, ≥ 512 MiB free RAM). Note its **IPv4**. Create a
 non-root user with sudo and your ed25519 public key in `~/.ssh/authorized_keys`
@@ -348,7 +348,7 @@ ssh -i ~/.ssh/<key> <relay-user>@<relay-ipv4> 'sudo -n true && echo sudo-ok'
 
 ### Step 2 — FDE install on the platform host (Debian 13, LUKS2 + dropbear remote unlock)
 
-The relay host skips this step. Full detail in [`iso-install.md`](iso-install.md). The ordered essentials for 1984:
+The relay host skips this step. Full detail in [`iso-install.md`](iso-install.md). The ordered essentials for a provider that attaches the ISO by support ticket:
 
 ```bash
 # from the repo root, on your workstation
@@ -360,9 +360,9 @@ bash scripts/build-iso.sh \
   --gateway <gateway>
 ```
 
-1984 does not run DHCP during install; without `--static-ip`/`--gateway` the
+If your provider does not run DHCP during install, without `--static-ip`/`--gateway` the
 installer hangs silently at "Configure the network". Then: host the ISO at a
-public HTTPS URL → support ticket to 1984 with the URL and the SHA-256 from
+public HTTPS URL → support ticket to your provider with the URL and the SHA-256 from
 `dist/iso/*.sha256` → boot the VPS from it → in the noVNC console type the LUKS
 passphrase when asked → wait for the install to finish and reboot → **detach the
 ISO** in the panel.
@@ -431,7 +431,7 @@ empty so preflight fails loudly if one is forgotten):
 |---|---|
 | `domain` | apex domain |
 | `acme_email` | Let's Encrypt account email |
-| `ssh_port` | template default `22022`. Avoid `2222` (the dropbear unlock port; different host key → constant host-key warnings) |
+| `ssh_port` | template default `22`; choose your own high port. Avoid `2222` (the dropbear unlock port; different host key → constant host-key warnings) |
 | `ssh_allowed_cidrs` | your admin egress IP(s) as CIDRs, e.g. `203.0.113.7/32` — the **only** sources UFW will let reach SSH. Preflight rejects placeholders. |
 | `llamenos_app_image` | see next section |
 | `hmac_secret` | `openssl rand -hex 32` |
@@ -834,7 +834,7 @@ cannot push a malicious update — but it can strand users on an old version.
 Everything below was **not** exercisable without a host. It is listed so the first
 real run knows where to look:
 
-* The FDE install itself and dropbear unlock (verified on 1984 on 2026-04-19, not re-run here).
+* The FDE install itself and dropbear unlock (verified once on a KVM VPS, not re-run here).
 * `harden.yml` end to end: UFW enable, sysctl (`net.netfilter.nf_conntrack_max`
   needs the `nf_conntrack` module loaded; the firewall role runs first and
   normally loads it), fail2ban, userns-remap Docker restart.
@@ -842,13 +842,13 @@ real run knows where to look:
 * The `deploy.yml` role sequence against real Docker (compose files were rendered and
   `docker compose config`-validated; the Caddyfile was validated and the updates
   vhost was served and probed in a local Caddy container).
-* Any provider-specific quirk (1984 support turnaround for the ISO; static-IP details).
+* Any provider-specific quirk (support turnaround for the ISO; static-IP details).
 * The two-host run: the platform app publishing to `https://push.llamenos-hotline.org`
   with the token handed over from the relay; the relay's Caddy obtaining its
   certificate; the post-start `auth.db`-only volume check and the adapted-Caddyfile
   log-policy check on the relay (both were exercised locally against the pinned
   ntfy and Caddy images, not through the roles on a real host).
-* FlokiNET's stock Debian image under `harden.yml` (never run there).
+* The relay provider's stock Debian image under `harden.yml` (never run there).
 
 ## What was validated without a server (2026-09-25)
 

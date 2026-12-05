@@ -805,7 +805,7 @@ VOLS
   if [ -d "$SIM_DEVICES" ]; then
     local dir udid name size_kib age_min booted booted_list
     # A device left booted by a job that died is a live launchd_sim/backboardd
-    # process tree, not just bytes: it holds RAM, which drives this 16 GiB host
+    # process tree, not just bytes: it holds RAM, which drives this memory-bound host
     # into swap, and swap is allocated on this same volume. Both devices the
     # crashed run leaked were still booted an hour later.
     booted_list="$(xcrun simctl list devices booted 2>/dev/null || true)"
@@ -1007,7 +1007,7 @@ reclaim() {
       case "$name" in
         ios-e2e-*|ios-build-test-*)
           # Shut down first: a device leaked by a crashed agent is still a
-          # running launchd_sim tree holding RAM on a 16 GiB host, and the swap
+          # running launchd_sim tree holding RAM on a memory-bound host, and the swap
           # that costs lives on the volume we are trying to free. `delete`
           # alone would do it, but doing it explicitly makes the log say so.
           xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true

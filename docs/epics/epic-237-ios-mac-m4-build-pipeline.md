@@ -1,8 +1,8 @@
-# Epic 237: iOS Build Pipeline on Local Mac M4
+# Epic 237: iOS Build Pipeline on Local Mac
 
 ## Goal
 
-Establish a complete iOS build and test pipeline on the local Mac M4 (192.168.50.243), enabling:
+Establish a complete iOS build and test pipeline on a local Mac, enabling:
 1. UniFFI XCFramework builds (unblocking Epic 214 iOS)
 2. iOS app compilation and unit testing
 3. XCUITest execution on simulator
@@ -10,9 +10,9 @@ Establish a complete iOS build and test pipeline on the local Mac M4 (192.168.50
 
 ## Context
 
-The architecture audit (2026-03-03) identified that iOS crypto and testing have been blocked on macOS availability. A Mac mini M4 (16GB, macOS 26.2 Tahoe) is now on the local network and accessible via `ssh mac`.
+The architecture audit (2026-03-03) identified that iOS crypto and testing have been blocked on macOS availability. A Mac is now on the local network and accessible via `ssh mac`.
 
-**Current state on Mac M4:**
+**Current state on Mac:**
 - Xcode CLT 26.3 installed
 - Homebrew, asdf, Rust 1.93.1 installed
 - iOS cross-compile targets: `aarch64-apple-ios`, `aarch64-apple-ios-sim`
@@ -89,7 +89,7 @@ Create `scripts/ios-build.sh` for convenient remote builds from the Linux dev ma
 
 ```bash
 #!/usr/bin/env bash
-# Build and test iOS app on Mac M4 over SSH
+# Build and test iOS app on Mac over SSH
 set -euo pipefail
 
 MAC_HOST="mac"
@@ -139,7 +139,7 @@ rsync -avz --exclude='.git' --exclude='node_modules' --exclude='target' \
 ### Phase 5: CI Integration (Future)
 
 When ready for CI, add a self-hosted macOS runner:
-- Install `github-actions-runner` on the Mac M4
+- Install `github-actions-runner` on the Mac
 - Tag as `macos-self-hosted`
 - Use in `ci.yml` for iOS jobs:
 ```yaml
@@ -166,7 +166,7 @@ ios-build:
 
 ## Dependencies
 
-- Xcode full install on Mac M4 (in progress)
+- Xcode full install on Mac (in progress)
 - Epic 214 (Mobile Crypto Integration) — iOS portion completes with this epic
 - Epic 227 (iOS BDD E2E Foundation) — unblocked by simulator access
 - Epic 234 (iOS BDD Test Expansion) — unblocked by simulator access

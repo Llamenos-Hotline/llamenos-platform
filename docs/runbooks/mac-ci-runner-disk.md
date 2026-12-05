@@ -1,13 +1,13 @@
 # CI Mac: where iOS build data lives, and why
 
-The Mac mini that hosts the self-hosted `ios-e2e` runners (`mac-mini-ios-1`,
-`mac-mini-ios-2`) has two physical disks and one disk image:
+The Mac that hosts the self-hosted `ios-e2e` runners (`ios-runner-1`,
+`ios-runner-2`) has two physical disks and one disk image:
 
 | Volume | Size | What it holds |
 |---|---|---|
-| `/System/Volumes/Data` (internal NVMe, `disk3s5`) | 228 GiB, shared with other accounts | the OS, swap, the runner installs and their `_diag`, other accounts' files |
-| `/Volumes/CIScratch` (external SABRENT RTL9210B, USB, `disk7s1`) | 1.8 TiB, ~1.8 TiB free | **out-of-CI builds started over ssh**, migrated caches and worktrees, and the file that backs the CI work volume |
-| `/Volumes/CIWork` (a 300 GiB **sparsebundle** hosted on CIScratch, APFS, `disk9s1`) | 300 GiB cap, occupies only what is written | **what CI jobs write**: each runner's `_work` and the CoreSimulator device set |
+| `/System/Volumes/Data` (internal disk) | the internal disk's capacity, shared with other accounts | the OS, swap, the runner installs and their `_diag`, other accounts' files |
+| `/Volumes/CIScratch` (external USB SSD) | large; mostly free | **out-of-CI builds started over ssh**, migrated caches and worktrees, and the file that backs the CI work volume |
+| `/Volumes/CIWork` (a 300 GiB **sparsebundle** hosted on CIScratch, APFS) | 300 GiB cap, occupies only what is written | **what CI jobs write**: each runner's `_work` and the CoreSimulator device set |
 
 The internal volume rested at 18-21 GiB free on 2026-11-14 and at 11 GiB on
 2026-11-16 (95% full, almost all of it the operator's and other accounts' data).
@@ -70,7 +70,7 @@ situation, not an ssh shell):
 | `ls`, `touch` in `/Volumes/CIScratch` | `Operation not permitted` (the control) |
 | write, read back, `dd` 200 MB (~400 MB/s), exec a script on the mounted image | all succeed |
 | `hdiutil attach <image on CIScratch>` | succeeds: the attach is done by the disk-image daemon, not by the caller |
-| the same, from the real runner: `mac-mini-ios-2` ran a job with `RUNNER_TEMP`, the checkout and the device set on `/Volumes/CIWork` | the job's checkout, guard and build ran (see "Verified with a real job") |
+| the same, from the real runner: `ios-runner-2` ran a job with `RUNNER_TEMP`, the checkout and the device set on `/Volumes/CIWork` | the job's checkout, guard and build ran (see "Verified with a real job") |
 
 So nothing needs a TCC grant, and a runner self-update changes nothing. The
 trade is one more thing that must be attached.
@@ -101,7 +101,7 @@ Symptom: `hdiutil info` lists `CIWork.sparsebundle`, `diskutil apfs list` shows 
 healthy container (321.9 GB ceiling, 7 GB used, volume `CIWork`) with
 `Mount Point: Not Mounted`, `diskutil mount readOnly /dev/disk9s1` says only
 `Volume on disk9s1 failed to mount`, and both runners' `_work` sit on the internal
-volume while the SSD has 1.5 TiB free.
+volume while the SSD has most of its space free.
 
 What it was, from the host (times are the host's local clock, EST, UTC-5): a **stale
 attachment**. The image was attached on 12-01 at 21:42, nine seconds after the SSD
@@ -300,7 +300,7 @@ crossed whenever **idle free < 12 GiB + ~5 GiB per sibling job running**:
 | Item | Size (`du`, informational) | Owner |
 |---|---|---|
 | `~/.worktrees/fleet-ios-2303` | 3.8 GiB | an iOS fleet worker; removed 2026-11-14. Nothing tears these down on the Mac. The guard DENYs `~/.worktrees` on purpose |
-| `~/Pictures/Photos Library.photoslibrary` | 12 GiB | the operator's. **Not touched** |
+| other accounts' personal data | 12 GiB | not CI's. **Not touched** |
 | `~/projects/llamenos-bundle-ios-{conv,call-note,invite}` | 2.6 + 1.7 + 0.1 GiB | October worker clones, two with no `.git` |
 | `~/projects/llamenos` | 2.5 GiB | 586 commits behind main, dirty |
 | `~/.bun/install/cache` | 5.9 GiB | package cache; APFS clones may make deleting it free less than `du` says |
@@ -323,18 +323,18 @@ GiBs). Both runners idle unless stated.
 
 | Moment (UTC) | `/System/Volumes/Data` free | `/Volumes/CIWork` | `/Volumes/CIScratch` free |
 |---|---|---|---|
-| 15:27 before: runners on the internal disk | **18.5 GiB** | not created | 1,819 GiB |
+| 15:27 before: runners on the internal disk | **18.5 GiB** | not created | (most of the SSD) |
 | 15:30 after cutover, idle | **20.9 GiB** (+2.4) | 293 GiB free of 300 (6.6 GiB held) | |
 | 15:35-15:50 two `ui` shards booted, `build` done | 19.54-19.62 GiB | 12.5 GiB used at peak | |
 | 15:55 shards done | 19.64 GiB | 4.9 GiB used (warm checkouts, toolcache) | |
-| 16:05 after `rollback` (see below) | 14.5 GiB | 5.1 GiB used (stale copies, refreshed by the next cutover) | 1,806 GiB |
+| 16:05 after `rollback` (see below) | 14.5 GiB | 5.1 GiB used (stale copies, refreshed by the next cutover) | (most of the SSD) |
 
 What two concurrent shards cost the **internal** volume, measured on that run:
 **1.35 GiB in total (~0.7 GiB per shard)**, all of it swap (`vm.swapusage` 1.2 ->
 2.4 GiB and one new 1 GiB swapfile). Before, the same shard held ~5 GiB there:
 device data 2.06 GiB, build products, results, the checkout, plus the swap. What the
 shards cost the CI work volume: ~4 GiB each. The remainder of that 5 GiB is now on
-a 300 GiB disk image whose backing store has 1.8 TiB.
+a 300 GiB disk image on the much larger external SSD.
 
 The refusal condition moves accordingly. Per volume, since 2026-11-16, the guard
 refuses when that volume has less than its own floor:
@@ -359,15 +359,15 @@ since 2026-11-02 (warm, the size of the dependency set), the user `TMPDIR` 12 Mi
 Runners cut over, then:
 
 - `iOS E2E` dispatched on the branch (`tier=smoke`, run 43610627109): `build (mac)`
-  on `mac-mini-ios-2` (3 min 12 s), `ui (0)` on `mac-mini-ios-1` (15 min 34 s) and
-  `ui (1)` on `mac-mini-ios-2` (19 min 57 s). **All three green**, with `RUNNER_TEMP`,
+  on `ios-runner-2` (3 min 12 s), `ui (0)` on `ios-runner-1` (15 min 34 s) and
+  `ui (1)` on `ios-runner-2` (19 min 57 s). **All three green**, with `RUNNER_TEMP`,
   the checkout and the CoreSimulator device set on `/Volumes/CIWork`, an
   `ios-e2e-*` simulator created and booted through the linked device set, and the
   guard printing `write paths OK: ... measuring /System/Volumes/Data, /Volumes/CIWork`
   and `disk headroom OK` for each.
 - `#2756`'s `ios-compile-check` (the check that refused with `only 11.4 GiB free`),
   re-run on a throwaway merge of `#2756` and this change (PR #2762, closed): **green**
-  on `mac-mini-ios-1`, job 132502298327, 90 s. Its original refusal was real; with
+  on `ios-runner-1`, job 132502298327, 90 s. Its original refusal was real; with
   the layout above it cannot recur from disk.
 
 Then `rollback` was run (see the order note under "Operating the volume"), so
@@ -385,8 +385,7 @@ a measurement of the steady state.
   internal volume (12 + 2 siblings x 1.5 GiB, the conservative swap figure) and has
   20.9. The previous arithmetic needed ~27 GiB and had 17.7. The work volume needs
   ~12 GiB more of its 295 GiB free.
-- CPU and RAM are what limit it, and the disk work does not change them. The host is
-  16 GiB and 10 cores. During the two-shard run the **load average reached 85** in
+- CPU and RAM are what limit it, and the disk work does not change them. During the two-shard run the **load average reached 85** in
   the two minutes after both simulators booted (about 3 at rest) and swap grew from
   1.2 to 2.4 GiB. `ios-e2e.yml` records four shards on this host completing zero
   tests in 20 minutes. A third shard in that window would very likely time out,
@@ -485,10 +484,10 @@ of them are registered:
 
 | directory | `.runner` agent name | GitHub registration (2026-11-14) | LaunchAgent |
 |---|---|---|---|
-| `actions-runner-ios-1` | `mac-mini-ios-1` | online | yes |
-| `actions-runner-ios-2` | `mac-mini-ios-2` | online | yes |
-| `actions-runner-ios-3` | `mac-mini-ios-3` | **none** (stale config) | no |
-| `actions-runner-ios-4` | `mac-mini-ios-4` | **none** (stale config) | no |
+| `actions-runner-ios-1` | `ios-runner-1` | online | yes |
+| `actions-runner-ios-2` | `ios-runner-2` | online | yes |
+| `actions-runner-ios-3` | `ios-runner-3` | **none** (stale config) | no |
+| `actions-runner-ios-4` | `ios-runner-4` | **none** (stale config) | no |
 | `actions-runner` | not configured | none | no |
 
 Check with `gh api repos/Llamenos-Hotline/llamenos-platform/actions/runners --jq

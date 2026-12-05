@@ -252,7 +252,7 @@ function matchesRootedPath(file: string, pattern: string): boolean {
  * stop prefix-matching and instead enumerate what may follow `.env` — exact
  * `.env` plus `.env.<environment>` for a known set of environments. That
  * fails OPEN, and in the worst direction: the day someone adds `.env.prod`,
- * `.env.1984`, or `.env.flokinet` with real values, an enumeration that never
+ * `.env.platform1`, or `.env.relay1` with real values, an enumeration that never
  * heard of that name simply does not match, and the guard waves a live secret
  * through in silence. The exclusion here fails CLOSED instead — anything that
  * does not literally end in one of these suffixes is still a secret, so every

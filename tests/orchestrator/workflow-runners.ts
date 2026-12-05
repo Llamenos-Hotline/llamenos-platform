@@ -36,7 +36,7 @@ export const WORKFLOWS_DIR = join(process.cwd(), '.github', 'workflows')
  * The label set every self-hosted Mac job must request, and the labels the
  * Macs actually carry. Measured 2026-11-13 via
  * `gh api repos/Llamenos-Hotline/llamenos-platform/actions/runners`:
- * `mac-mini-ios-1` and `mac-mini-ios-2`, both online, both exactly
+ * `ios-runner-1` and `ios-runner-2`, both online, both exactly
  * `self-hosted,macOS,ARM64,ios-e2e`. A job asking for a label neither has is
  * not abandoned — it waits forever, which is worse.
  */

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Bring Llamenos to production on 1984 Hosting with two deployment profiles (self-hoster default, official), desktop update server, DNS migration from Cloudflare to 1984, automated Android Play Console internal track publishing, and operational runbooks.
+**Goal:** Bring Llamenos to production on the hosting provider with two deployment profiles (self-hoster default, official), desktop update server, DNS migration from the old DNS provider to the new one, automated Android Play Console internal track publishing, and operational runbooks.
 
 **Architecture:** Single Ansible playbook (`deploy.yml`) with a `deployment_profile` variable controlling which roles are included. Official-only roles (update server, monitoring, DNS validation) are conditionally enabled. CI workflows mirror the existing demo deploy pattern. Desktop update artifacts already upload to RustFS via `tauri-release.yml` — the update server role just adds Caddy site blocks to serve them. Android automation wires the existing Fastlane `internal` lane into the release-publish trigger.
 
@@ -25,7 +25,7 @@
 | `.github/workflows/deploy-prod.yml` | Production deploy workflow (manual dispatch) |
 | `docs/runbooks/deploy-self-hosted.md` | Self-hoster deployment guide |
 | `docs/runbooks/deploy-official.md` | Official deployment guide |
-| `docs/runbooks/dns-migration.md` | DNS cutover from Cloudflare to 1984 |
+| `docs/runbooks/dns-migration.md` | DNS cutover from the old DNS provider to the new one |
 | `docs/runbooks/desktop-update-release.md` | Desktop update server operations |
 | `docs/runbooks/android-release.md` | Android release procedures |
 | `docs/runbooks/rollback.md` | Rollback procedures |
@@ -589,7 +589,7 @@ Add a new task block to `deploy/ansible/playbooks/preflight.yml`, after the exis
           api={{ api_dns.stdout | trim }},
           updates={{ updates_dns.stdout | trim }},
           releases={{ releases_dns.stdout | trim }}.
-          Check 1984 DNS configuration.
+          Check provider DNS configuration.
 ```
 
 - [ ] **Step 2: Add update server health check to smoke-check.yml**
@@ -606,14 +606,14 @@ Add after existing health checks:
       when: llamenos_update_server_enabled | default(false) | bool
 ```
 
-- [ ] **Step 3: Update OpenTofu 1984 module documentation**
+- [ ] **Step 3: Update OpenTofu hand-ordered-VPS module documentation**
 
-Add DNS record management documentation to `deploy/opentofu/modules/1984hosting/main.tf`. Since 1984 doesn't have a Terraform provider, this is manual documentation:
+Add DNS record management documentation to `deploy/opentofu/modules/1984hosting/main.tf`. Since the provider doesn't have a Terraform provider, this is manual documentation:
 
 ```hcl
-# DNS Records (managed via 1984 Hosting control panel)
+# DNS Records (managed via the hosting provider control panel)
 #
-# Required DNS records at 1984 Hosting (https://1984.hosting/domains/):
+# Required DNS records at the hosting provider (the provider's DNS panel):
 #
 # Type  | Name               | Value              | TTL
 # A     | api.llamenos.org   | <server_ipv4>      | 300 (lower to 60 before migration, raise to 3600 after)
@@ -623,14 +623,14 @@ Add DNS record management documentation to `deploy/opentofu/modules/1984hosting/
 # AAAA  | updates.llamenos.org | <server_ipv6>    | 300
 # AAAA  | releases.llamenos.org | <server_ipv6>   | 300
 #
-# Migration from Cloudflare:
-# 1. Lower TTLs to 60s on Cloudflare
+# Migration from the previous DNS provider:
+# 1. Lower TTLs to 60s on the previous DNS provider
 # 2. Wait for old TTL to expire
-# 3. Update NS records at registrar to point to 1984 nameservers
-# 4. Create A/AAAA records in 1984 panel
+# 3. Update NS records at registrar to point to the provider's nameservers
+# 4. Create A/AAAA records in provider panel
 # 5. Verify propagation: dig +trace api.llamenos.org
 # 6. Raise TTLs to 3600 after propagation confirmed
-# 7. Retire FLOKInet server after 48h monitoring
+# 7. Retire the previous host server after 48h monitoring
 ```
 
 - [ ] **Step 4: Commit**
@@ -837,11 +837,11 @@ git commit -m "docs: add self-hosted deployment runbook"
 
 ## Purpose
 
-Deploy the Llamenos project's production server on 1984 Hosting (Iceland). Includes the full stack: app, update server, monitoring, and signal notifier.
+Deploy the Llamenos project's production server on the hosting provider. Includes the full stack: app, update server, monitoring, and signal notifier.
 
 ## Prerequisites
 
-- **1984 VPS:** Provisioned with Debian 13, SSH key added, FDE configured (see OpenTofu module docs)
+- **platform VPS:** Provisioned with Debian 13, SSH key added, FDE configured (see OpenTofu module docs)
 - **DNS:** A/AAAA records for `api.llamenos.org`, `updates.llamenos.org`, `releases.llamenos.org` pointing to VPS IP
 - **Ansible Vault:** Password shared among maintainers via secure channel
 - **GitHub Environment:** `production` environment configured with required secrets
@@ -882,20 +882,20 @@ all:
   children:
     llamenos_servers:
       hosts:
-        iceland:
-          ansible_host: <1984_VPS_IP>
+        platform1:
+          ansible_host: <VPS_IP>
           ansible_user: deploy
           ansible_ssh_private_key_file: ~/.ssh/id_ed25519
     llamenos_app:
-      hosts: { iceland: {} }
+      hosts: { platform1: {} }
     llamenos_db:
-      hosts: { iceland: {} }
+      hosts: { platform1: {} }
     llamenos_proxy:
-      hosts: { iceland: {} }
+      hosts: { platform1: {} }
     llamenos_storage:
-      hosts: { iceland: {} }
+      hosts: { platform1: {} }
     llamenos_relay:
-      hosts: { iceland: {} }
+      hosts: { platform1: {} }
 EOF
 ```
 
@@ -954,26 +954,26 @@ git commit -m "docs: add official server deployment runbook"
 - [ ] **Step 1: Write the runbook**
 
 ```markdown
-# DNS Migration: Cloudflare to 1984 Hosting
+# DNS Migration: the old DNS provider to the new one
 
 ## Purpose
 
-Migrate DNS for `api.llamenos.org`, `updates.llamenos.org`, and `releases.llamenos.org` from Cloudflare to 1984 Hosting DNS.
+Migrate DNS for `api.llamenos.org`, `updates.llamenos.org`, and `releases.llamenos.org` from the old DNS provider to the new one DNS.
 
 ## Prerequisites
 
-- 1984 Hosting account with DNS management enabled
-- Access to Cloudflare dashboard (current DNS)
+- the hosting provider account with DNS management enabled
+- Access to the previous DNS provider dashboard (current DNS)
 - Access to domain registrar (for NS record changes)
-- 1984 VPS already provisioned and accessible
+- platform VPS already provisioned and accessible
 
 ## Steps
 
 ### Phase 1: Preparation (1 day before cutover)
 
-#### 1. Lower TTLs on Cloudflare
+#### 1. Lower TTLs on the previous DNS provider
 
-In Cloudflare DNS dashboard, set TTL to 60 seconds for:
+In the previous DNS provider DNS dashboard, set TTL to 60 seconds for:
 - `api.llamenos.org` A record
 - `updates.llamenos.org` A record (if exists)
 - `releases.llamenos.org` A record (if exists)
@@ -986,24 +986,24 @@ dig +short api.llamenos.org AAAA
 # Record all values for rollback
 ```
 
-#### 3. Create records in 1984 panel
+#### 3. Create records in provider panel
 
-Log into 1984 Hosting control panel > Domains > DNS Management:
+Log into the hosting provider control panel > Domains > DNS Management:
 
 | Type | Name | Value | TTL |
 |---|---|---|---|
-| A | api | `<1984_VPS_IPv4>` | 300 |
-| A | updates | `<1984_VPS_IPv4>` | 300 |
-| A | releases | `<1984_VPS_IPv4>` | 300 |
-| AAAA | api | `<1984_VPS_IPv6>` | 300 |
-| AAAA | updates | `<1984_VPS_IPv6>` | 300 |
-| AAAA | releases | `<1984_VPS_IPv6>` | 300 |
+| A | api | `<VPS_IPv4>` | 300 |
+| A | updates | `<VPS_IPv4>` | 300 |
+| A | releases | `<VPS_IPv4>` | 300 |
+| AAAA | api | `<VPS_IPv6>` | 300 |
+| AAAA | updates | `<VPS_IPv6>` | 300 |
+| AAAA | releases | `<VPS_IPv6>` | 300 |
 
 ### Phase 2: Cutover
 
 #### 4. Update NS records at registrar
 
-Change nameservers from Cloudflare to 1984 Hosting nameservers. Find 1984's nameservers in their control panel.
+Change nameservers from the old DNS provider to the new one nameservers. Find the provider's nameservers in their control panel.
 
 #### 5. Verify propagation
 
@@ -1032,27 +1032,27 @@ Expected: all DNS assertions pass.
 
 #### 7. Raise TTLs
 
-After 24h of stable operation, update TTLs to 3600 in 1984 panel.
+After 24h of stable operation, update TTLs to 3600 in provider panel.
 
-#### 8. Retire FLOKInet
+#### 8. Retire the previous host
 
 After 48h monitoring:
-- Verify no traffic reaches FLOKInet server
-- Decommission FLOKInet VPS
-- Remove FLOKInet from any remaining configuration
+- Verify no traffic reaches the previous host server
+- Decommission the previous host VPS
+- Remove the previous host from any remaining configuration
 
 ## Rollback
 
 If issues arise during cutover:
 
-1. Revert NS records at registrar to Cloudflare nameservers
-2. Cloudflare records are still present (not deleted) — traffic resumes within TTL
+1. Revert NS records at registrar to the previous DNS provider nameservers
+2. the previous DNS provider records are still present (not deleted) — traffic resumes within TTL
 3. Investigate and retry migration
 
 ## Verification
 
 ```bash
-# All three domains resolve to 1984 VPS IP
+# All three domains resolve to platform VPS IP
 curl -s https://api.llamenos.org/api/health/ready
 curl -s https://updates.llamenos.org/health
 curl -s https://releases.llamenos.org/desktop/latest.json | jq .version
@@ -1063,7 +1063,7 @@ curl -s https://releases.llamenos.org/desktop/latest.json | jq .version
 
 ```bash
 git add docs/runbooks/dns-migration.md
-git commit -m "docs: add DNS migration runbook (Cloudflare to 1984)"
+git commit -m "docs: add DNS migration runbook (the old DNS provider to the new one)"
 ```
 
 ---
@@ -1136,7 +1136,7 @@ TAURI_SIGNING_PRIVATE_KEY="<key>" bun run scripts/generate-update-manifest.ts di
 ### 3. Upload to server
 
 ```bash
-rsync -avz dist/artifacts/ deploy@<1984_VPS_IP>:/opt/llamenos/services/update-server/artifacts/desktop/
+rsync -avz dist/artifacts/ deploy@<VPS_IP>:/opt/llamenos/services/update-server/artifacts/desktop/
 ```
 
 ### 4. Verify
@@ -1379,7 +1379,7 @@ Recover the Llamenos platform from a complete server loss.
 ## Prerequisites
 
 - Access to backup storage (rclone remote configured)
-- 1984 Hosting account (or alternative VPS provider)
+- the hosting provider account (or alternative VPS provider)
 - Ansible vault password
 - SSH key for deployment
 
@@ -1388,7 +1388,7 @@ Recover the Llamenos platform from a complete server loss.
 ### 1. Provision new VPS
 
 Follow the OpenTofu module docs at `deploy/opentofu/modules/1984hosting/main.tf`:
-- Order VPS at 1984 Hosting (Debian 13, 4GB+ RAM)
+- Order VPS at the hosting provider (Debian 13, 4GB+ RAM)
 - Add SSH key
 - Note public IPv4/IPv6
 
@@ -1492,7 +1492,7 @@ Detailed procedures are in `docs/runbooks/`:
 
 - [Self-Hosted Deployment](../docs/runbooks/deploy-self-hosted.md) — first-time setup for self-hosters
 - [Official Deployment](../docs/runbooks/deploy-official.md) — production server deployment
-- [DNS Migration](../docs/runbooks/dns-migration.md) — Cloudflare to 1984 cutover
+- [DNS Migration](../docs/runbooks/dns-migration.md) — the old DNS provider to the new one cutover
 - [Desktop Update Release](../docs/runbooks/desktop-update-release.md) — update server operations
 - [Android Release](../docs/runbooks/android-release.md) — Play Console procedures
 - [Rollback](../docs/runbooks/rollback.md) — rollback procedures

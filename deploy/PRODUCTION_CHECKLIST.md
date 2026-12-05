@@ -8,7 +8,7 @@ Detailed procedures are in `docs/runbooks/`:
 
 - [Self-Hosted Deployment](../docs/runbooks/deploy-self-hosted.md) — first-time setup for self-hosters
 - [Official Deployment](../docs/runbooks/deploy-official.md) — production server deployment
-- [DNS Migration](../docs/runbooks/dns-migration.md) — Cloudflare to 1984 cutover
+- [DNS Migration](../docs/runbooks/dns-migration.md) — moving DNS to a new provider
 - [Desktop Update Release](../docs/runbooks/desktop-update-release.md) — update server operations
 - [Android Release](../docs/runbooks/android-release.md) — Play Console procedures
 - [Rollback](../docs/runbooks/rollback.md) — rollback procedures
@@ -16,7 +16,7 @@ Detailed procedures are in `docs/runbooks/`:
 
 ## Infrastructure
 
-- [ ] Server provisioned in Iceland (1984 Hosting) — GDPR compliance + privacy jurisdiction
+- [ ] Server provisioned with a provider whose jurisdiction passes the test in `docs/deployment/iso-install.md` ("Choosing a provider")
 - [ ] SSH access restricted to admin IPs only (not 0.0.0.0/0)
 - [ ] SSH key authentication only (password auth disabled)
 - [ ] Firewall rules: only 80, 443, and SSH port open

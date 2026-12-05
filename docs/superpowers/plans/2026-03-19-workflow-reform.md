@@ -222,10 +222,10 @@ The current file is 309 lines. Target is approximately 185 lines (~40% reduction
 
   ## Multi-Machine Workflow
 
-  **Mac M4** (`ssh mac`, 192.168.50.243, user `rhonda`) — iOS builds, XCUITest, UniFFI XCFramework, simulator testing.
-  **Linux** (192.168.50.95) — Desktop, backend, Android E2E. Coordinate via git push/pull on the `desktop` branch.
+  **Mac** (`ssh mac`) — iOS builds, XCUITest, UniFFI XCFramework, simulator testing.
+  **Linux** (`<linux-dev-host>`) — Desktop, backend, Android E2E. Coordinate via git push/pull on the `desktop` branch.
 
-  ### Mac M4 specifics
+  ### Mac specifics
   - macOS 26.2 (Tahoe), Xcode 26.2, iOS Simulator 26.2
   - Passwordless SSH via `~/.ssh/id_ed25519`
   - SSH PATH init required: `eval "$(/opt/homebrew/bin/brew shellenv)" 2>/dev/null; export PATH="$HOME/.asdf/shims:$HOME/.asdf/bin:$PATH"`
