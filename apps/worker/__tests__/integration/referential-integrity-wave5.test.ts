@@ -55,6 +55,7 @@ beforeAll(async () => {
     schema.ringGroupMembers,
     schema.contacts,
     schema.teams,
+    schema.sealedDocumentHeaders,
     schema.teamMembers,
     schema.contactTeamAssignments,
     schema.blasts,
@@ -75,7 +76,7 @@ beforeEach(async () => {
   // One statement: the tables reference each other, and Postgres refuses to
   // truncate a referenced table on its own.
   await sql`TRUNCATE TABLE blast_deliveries, blasts, subscribers, contact_team_assignments,
-    team_members, teams, contacts, push_reminders_sent, shift_overrides, shift_join_requests,
+    team_members, teams, sealed_document_headers, contacts, push_reminders_sent, shift_overrides, shift_join_requests,
     shifts, ring_group_members, ring_groups, hubs CASCADE`
   await insertTestHub(db, 'hub-a')
   await insertTestHub(db, 'hub-b')
