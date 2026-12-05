@@ -2,10 +2,10 @@
 export interface PrevNextLink {
   href: string;
   title: string;
-  /** Names the section a docs link crosses into; absent inside one section. */
+  /** Names the section a docs link crosses into, in the page's language; absent inside one section. */
   kicker?: string;
-  /** Language of `title`/`kicker` when it differs from the page's. */
-  lang?: string;
+  /** Language of `title` when it differs from the page's (an untranslated target is titled in English). */
+  titleLang?: string;
 }
 
 interface Props {
@@ -31,9 +31,9 @@ const { prev, next, prevLabel = 'Previous', nextLabel = 'Next', label } = Astro.
         >
           <span class="text-xs text-fg-dim mb-2 flex items-center gap-1">
             <svg class="h-3 w-3 rtl:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
-            {prevLabel}{prev.kicker && <span lang={prev.lang}> · {prev.kicker}</span>}
+            {prevLabel}{prev.kicker && <span> · {prev.kicker}</span>}
           </span>
-          <span lang={prev.lang} class="text-sm font-medium text-fg group-hover:text-accent-bright transition-colors line-clamp-2">
+          <span lang={prev.titleLang} class="text-sm font-medium text-fg group-hover:text-accent-bright transition-colors line-clamp-2">
             {prev.title}
           </span>
         </a>
@@ -46,10 +46,10 @@ const { prev, next, prevLabel = 'Previous', nextLabel = 'Next', label } = Astro.
           class="group flex flex-col p-6 rounded-xl border border-border bg-bg-soft/30 hover:border-accent/40 hover:bg-bg-soft transition-all md:text-end"
         >
           <span class="text-xs text-fg-dim mb-2 flex items-center gap-1 md:justify-end">
-            {nextLabel}{next.kicker && <span lang={next.lang}> · {next.kicker}</span>}
+            {nextLabel}{next.kicker && <span> · {next.kicker}</span>}
             <svg class="h-3 w-3 rtl:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
           </span>
-          <span lang={next.lang} class="text-sm font-medium text-fg group-hover:text-accent-bright transition-colors line-clamp-2">
+          <span lang={next.titleLang} class="text-sm font-medium text-fg group-hover:text-accent-bright transition-colors line-clamp-2">
             {next.title}
           </span>
         </a>

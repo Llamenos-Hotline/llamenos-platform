@@ -41,6 +41,10 @@ export const common: Record<string, {
       tagline: 'Open-source secure crisis response hotline software. Built with end-to-end encryption by default.',
       copyright: 'Llámenos contributors. Open source under AGPL-3.0 license.',
 
+      gettingStarted: 'Getting Started',
+      adminGuide: 'Admin Guide',
+      volunteerGuide: 'Volunteer Guide',
+      reporterGuide: 'Reporter Guide',
       securityModel: 'Security Model',
     },
     docs: {

@@ -49,7 +49,7 @@ const link = (step: typeof prev) =>
     href: step.node.href,
     title: step.node.title,
     kicker: step.section === position.current.section ? undefined : t.docs[SECTION_HEADING[step.section]],
-    lang: step.node.translated ? undefined : 'en',
+    titleLang: step.node.translated ? undefined : 'en',
   };
 ---
 

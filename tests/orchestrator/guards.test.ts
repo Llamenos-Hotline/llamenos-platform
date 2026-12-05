@@ -3865,7 +3865,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     'ios-build-test', 'android-build-test', 'android-e2e', 'desktop-unit',
     'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration',
     'sidecar-tests', 'crypto-tests', 'migration-drift', 'ansible-validate',
-    'audit',
+    'audit', 'site-tests',
   ]
 
   it.each([
@@ -3944,6 +3944,22 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       ['ios-build-test', 'crypto-tests', 'audit'],
     ],
     [
+      // The marketing site is built and tested by `site-tests` and by nothing else; a
+      // site-only diff wakes that job and none of the platform suites. Its two oracles
+      // outside site/ are CHANGELOG.md (read by pages/changelog.astro and a site test) and
+      // ci.yml (the job's own definition).
+      'a site/-only change (a docs page, a translation)',
+      ['site/src/i18n/translations/common.ts', 'site/src/content/docs/en/deploy/docker.md'],
+      ['site-tests'],
+      ALL_GATED_JOBS.filter((j) => j !== 'site-tests'),
+    ],
+    [
+      'a CHANGELOG.md-only change (the site renders it)',
+      ['CHANGELOG.md'],
+      ['site-tests'],
+      ALL_GATED_JOBS.filter((j) => j !== 'site-tests'),
+    ],
+    [
       // PR #1284's real diff (#1170): 32 jobs ran on it, including all four
       // `e2e` shards and the E2E (Linux) chromium tier, because DESKTOP_RE's
       // blanket `tests/` prefix set `desktop` for tests/orchestrator/. The
@@ -4008,6 +4024,10 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     ['backend-integration', "needs.changes.outputs.backend == 'true'"],
     ['ansible-validate', "needs.changes.outputs.ansible == 'true' || needs.changes.outputs.backend == 'true'"],
     ['audit', "needs.changes.outputs.audit == 'true'"],
+    // Runs only for site/ (and CHANGELOG.md, and this file). `docs_only` is no substitute:
+    // site/ is exempt from it so that a site change counts as "not docs-only", which
+    // names no suite — before this job, no workflow ran site/'s tests at all (#3455).
+    ['site-tests', "needs.changes.outputs.site == 'true'"],
   ])('"%s" carries exactly the expected job-level if: — removing it must fail this test', (job, expected) => {
     expect(jobLevelIf(jobBlock(ciYaml(), job))).toBe(expected)
   })
@@ -4083,7 +4103,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     const allPathsTrue = (revalidate: string) => ({
       revalidate, app: 'true', ios: 'true', ios_tier: 'full', android: 'true',
       desktop: 'true', backend: 'true', crypto: 'true', ansible: 'true',
-      audit: 'true', orchestrator: 'true', docs_only: 'false',
+      audit: 'true', site: 'true', orchestrator: 'true', docs_only: 'false',
     })
 
     it.each(HEAVY)('"%s" SKIPS outside the merge queue even with every path flag set', (job) => {
