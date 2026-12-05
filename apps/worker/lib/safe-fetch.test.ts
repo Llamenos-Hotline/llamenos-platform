@@ -173,6 +173,26 @@ describe('safeFetch — redirects are re-checked at each hop', () => {
     expect(new Headers(fetchMock.mock.calls[1][1].headers).get('authorization')).toBeNull()
   })
 
+  it('carries only payload-describing headers to another origin, whatever the credential header is called', async () => {
+    dns({ 'a.example': ['93.184.216.34'], 'b.example': ['198.51.100.9'] })
+    fetchMock.mockResolvedValueOnce(redirect('http://b.example/', 307)).mockResolvedValueOnce(ok())
+    await safeFetch('http://a.example/', {
+      method: 'POST',
+      body: '{}',
+      headers: { 'X-Api-Key': 'k', apikey: 'k2', Cookie: 'c=1', 'Content-Type': 'application/json', Accept: 'application/json' },
+    })
+    const carried = new Headers(fetchMock.mock.calls[1][1].headers)
+    carried.delete('host') // the pin's own header for the new hop
+    expect([...carried.keys()].sort()).toEqual(['accept', 'content-type'])
+  })
+
+  it('keeps every header on a same-origin hop', async () => {
+    dns({ 'a.example': ['93.184.216.34'] })
+    fetchMock.mockResolvedValueOnce(redirect('/next')).mockResolvedValueOnce(ok())
+    await safeFetch('http://a.example/', { headers: { 'X-Api-Key': 'k' } })
+    expect(new Headers(fetchMock.mock.calls[1][1].headers).get('x-api-key')).toBe('k')
+  })
+
   it('turns a POST into a GET on 302 and drops the body', async () => {
     dns({ 'a.example': ['93.184.216.34'] })
     fetchMock.mockResolvedValueOnce(redirect('/next')).mockResolvedValueOnce(ok())

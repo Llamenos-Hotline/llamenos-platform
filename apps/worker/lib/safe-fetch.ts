@@ -23,6 +23,9 @@ export interface SafeFetchOptions extends RequestInit {
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
+/** Headers a redirect to another origin may still carry (lower-case; Headers iterates lower-case). */
+const CROSS_ORIGIN_SAFE_HEADERS = new Set(['accept', 'accept-language', 'content-type', 'content-length', 'user-agent'])
+
 /**
  * Connect to the address that was checked, not to whatever the name resolves to
  * a moment later: the URL carries the literal address, `Host` carries the name,
@@ -87,9 +90,14 @@ async function guardedFetch(url: URL, init: RequestInit, signal: AbortSignal): P
       throw new Error('SSRF: cannot replay a streamed request body across a redirect')
     }
     if (next.origin !== current.origin) {
-      headers.delete('authorization')
-      headers.delete('cookie')
-      request = { ...request, headers }
+      // Credentials ride in headers whose names are the caller's to choose
+      // (Authorization, X-Api-Key, apikey, ...): a cross-origin hop keeps only
+      // headers that describe the payload, never one that could carry a secret.
+      const carried = new Headers()
+      for (const [name, value] of headers) {
+        if (CROSS_ORIGIN_SAFE_HEADERS.has(name)) carried.set(name, value)
+      }
+      request = { ...request, headers: carried }
     }
     current = next
   }
