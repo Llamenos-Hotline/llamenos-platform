@@ -1585,7 +1585,7 @@ Ev endpoint ji hêla pêşkêşkarên telefoniyê ve têne gazî kirin, ne ji h�
 POST /api/telephony/incoming
 POST /api/telephony/language-selected
 POST /api/telephony/captcha
-POST /api/telephony/volunteer-answer
+POST /api/telephony/user-answer
 POST /api/telephony/call-status
 POST /api/telephony/wait-music          (her weha GET)
 POST /api/telephony/queue-exit

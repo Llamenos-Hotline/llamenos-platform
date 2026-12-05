@@ -28,7 +28,7 @@ Vonage mîhengê di nav "Applications" de kom dike:
 2. Navek têkevin (mînak, "Llamenos Hotline")
 3. Di bin **Voice** de, çalak bikin û saz bikin:
    - **Answer URL**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Event URL**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Event URL**: `https://your-domain.com/api/telephony/call-status` (POST)
 4. **Generate new application** bikirtînin
 5. **Application ID** ya ku li ser rûpela piştrastkirinê hatiye nîşandan tomar bikin
 6. Pelê **private key** daxûstandin -- hûn ê ji bo mîhengkirinê pêwîstî bi naveroka wê bibin

@@ -28,7 +28,7 @@ Vonage agrupa configuración en "Aplicaciones":
 2. Ke ingrese iin nombre (ej., "Llamenos Hotline")
 3. Debajo **Voice**, actívelo ni establezca:
    - **Answer URL**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Event URL**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Event URL**: `https://your-domain.com/api/telephony/call-status` (POST)
 4. Clic **Generate new application**
 5. Guarde **Application ID** mostrado nuu página confirmación
 6. Descargue archivo **private key** — necesitará contenido nuu configuración

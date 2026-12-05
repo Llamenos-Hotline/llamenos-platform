@@ -66,13 +66,6 @@ To enable volunteers to answer calls in their browser instead of their phone:
 3. Choose **Standard** key type
 4. Save the **SID** and **Secret** -- the secret is shown only once
 
-### Create a TwiML App
-
-1. Go to **Voice** > **Manage** > **TwiML Apps**
-2. Click **Create new TwiML App**
-3. Set the **Voice Request URL** to `https://your-domain.com/api/telephony/webrtc-incoming`
-4. Save and note the **App SID**
-
 ### Enable in Llamenos
 
 1. Go to **Settings** > **Telephony Provider**

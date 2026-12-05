@@ -123,7 +123,7 @@ Ouvrez `https://hotline.yourdomain.com` dans votre navigateur. Connectez-vous av
 
 Dirigez les webhooks de votre fournisseur de téléphonie vers votre domaine. Consultez les guides spécifiques à chaque fournisseur pour les détails :
 
-- **Voix** (tous fournisseurs) : `https://hotline.yourdomain.com/telephony/incoming`
+- **Voix** (tous fournisseurs) : `https://hotline.yourdomain.com/api/telephony/incoming`
 - **SMS** : `https://hotline.yourdomain.com/api/messaging/sms/webhook`
 - **WhatsApp** : `https://hotline.yourdomain.com/api/messaging/whatsapp/webhook`
 - **Signal** : Configurez le bridge pour rediriger vers `https://hotline.yourdomain.com/api/messaging/signal/webhook`

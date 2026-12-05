@@ -135,7 +135,7 @@ Piştî belavkirinê, domaina xwe di gerokê de vekin û sêrbaziya sazkirinê b
 Webhookên pêşkêşkerê telefoniya xwe bi domaina xwe birêve bidin:
 
 - **Deng (hundirîn)**: `https://hotline.example.com/api/telephony/incoming`
-- **Deng (statû)**: `https://hotline.example.com/api/telephony/status`
+- **Deng (statû)**: `https://hotline.example.com/api/telephony/call-status`
 - **SMS**: `https://hotline.example.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.example.com/api/messaging/whatsapp/webhook`
 - **Signal**: Bridge mîheng bikin da ku bişîne `https://hotline.example.com/api/messaging/signal/webhook`

@@ -28,7 +28,7 @@ Vonage, yapılandırmayı "Uygulamalar" halinde gruplandırır:
 2. Bir ad girin (örn. "Llamenos Yardım Hattı")
 3. **Ses** altında, açın ve şunları ayarlayın:
    - **Yanıt URL'si**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Olay URL'si**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Olay URL'si**: `https://your-domain.com/api/telephony/call-status` (POST)
 4. **Yeni uygulama oluştur**'a tıklayın
 5. Onay sayfasında gösterilen **Uygulama Kimliğini** kaydedin
 6. **Özel anahtar** dosyasını indirin — yapılandırma için içeriğine ihtiyacınız olacak

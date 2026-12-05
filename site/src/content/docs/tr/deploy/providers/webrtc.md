@@ -36,8 +36,7 @@ Her telefon sağlayıcısı WebRTC için farklı kimlik bilgileri gerektirir:
 ### Twilio / SignalWire
 
 1. Sağlayıcı konsolunda bir **API Anahtarı** oluşturun
-2. Ses URL'sini `https://your-domain.com/api/telephony/webrtc-incoming` olarak ayarlanmış bir **TwiML/LaML Uygulaması** oluşturun
-3. Llamenos'ta API Anahtarı SID, API Anahtarı Secret ve Uygulama SID'sini girin
+2. Llamenos'ta API Anahtarı SID, API Anahtarı Secret ve Uygulama SID'sini girin
 
 ### Vonage
 

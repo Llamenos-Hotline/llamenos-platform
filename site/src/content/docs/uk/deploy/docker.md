@@ -157,7 +157,7 @@ curl https://hotline.yourorg.com/health/ready
 | Вебхук | URL |
 |--------|-----|
 | Голос (вхідний) | `https://hotline.yourorg.com/api/telephony/incoming` |
-| Голос (статус) | `https://hotline.yourorg.com/api/telephony/status` |
+| Голос (статус) | `https://hotline.yourorg.com/api/telephony/call-status` |
 | SMS | `https://hotline.yourorg.com/api/messaging/sms/webhook` |
 | WhatsApp | `https://hotline.yourorg.com/api/messaging/whatsapp/webhook` |
 | Signal | Перенаправити на `https://hotline.yourorg.com/api/messaging/signal/webhook` |

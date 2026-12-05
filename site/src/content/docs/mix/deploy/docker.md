@@ -157,7 +157,7 @@ Apunte webhooks proveedor telefonía a dominio:
 | Webhook | URL |
 |---------|-----|
 | Voz (entrante) | `https://hotline.yourorg.com/api/telephony/incoming` |
-| Voz (estado) | `https://hotline.yourorg.com/api/telephony/status` |
+| Voz (estado) | `https://hotline.yourorg.com/api/telephony/call-status` |
 | SMS | `https://hotline.yourorg.com/api/messaging/sms/webhook` |
 | WhatsApp | `https://hotline.yourorg.com/api/messaging/whatsapp/webhook` |
 | Signal | Reenviar a `https://hotline.yourorg.com/api/messaging/signal/webhook` |

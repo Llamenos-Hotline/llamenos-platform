@@ -1585,7 +1585,7 @@ Estos endpoints son llamados por proveedores telefonía, no por clientes. Cada s
 POST /api/telephony/incoming
 POST /api/telephony/language-selected
 POST /api/telephony/captcha
-POST /api/telephony/volunteer-answer
+POST /api/telephony/user-answer
 POST /api/telephony/call-status
 POST /api/telephony/wait-music          (también GET)
 POST /api/telephony/queue-exit

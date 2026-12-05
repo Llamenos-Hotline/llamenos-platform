@@ -59,8 +59,8 @@ bunx wrangler secret put TWILIO_PHONE_NUMBER
 
 전화 서비스 제공업체가 음성 웹훅을 Worker로 보내도록 구성합니다. 웹훅 URL은 제공업체에 관계없이 동일합니다:
 
-- **수신 전화 URL**: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-- **상태 콜백 URL**: `https://your-worker.your-domain.com/telephony/status` (POST)
+- **수신 전화 URL**: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+- **상태 콜백 URL**: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 
 제공업체별 웹훅 설정 안내는 다음을 참조하세요: [Twilio](/docs/deploy/providers/twilio), [SignalWire](/docs/deploy/providers/signalwire), [Vonage](/docs/deploy/providers/vonage), [Plivo](/docs/deploy/providers/plivo), [Asterisk](/docs/deploy/providers/asterisk).
 

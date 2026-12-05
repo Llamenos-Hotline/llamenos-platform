@@ -183,8 +183,8 @@ Llamenos применяет режим одного экземпляра. Есл
 Если звонки не маршрутизируются к волонтёрам:
 
 1. Убедитесь, что URL-адреса вебхуков корректны в консоли Twilio:
-   - Голосовой вебхук: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Обратный вызов статуса: `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Голосовой вебхук: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Обратный вызов статуса: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. Проверьте, что учётные данные Twilio в ваших настройках совпадают с консолью:
    - Account SID
    - Auth Token

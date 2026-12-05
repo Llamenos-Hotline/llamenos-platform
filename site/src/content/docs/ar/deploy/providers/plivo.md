@@ -28,8 +28,8 @@ Plivo هو مزود اتصالات سحابي اقتصادي مع واجهة ب�
 2. انقر على **Add New Application**
 3. كوّن:
    - **Application Name**: Llamenos Hotline
-   - **Answer URL**: `https://your-worker-url.com/telephony/incoming` (POST)
-   - **Hangup URL**: `https://your-worker-url.com/telephony/status` (POST)
+   - **Answer URL**: `https://your-worker-url.com/api/telephony/incoming` (POST)
+   - **Hangup URL**: `https://your-worker-url.com/api/telephony/call-status` (POST)
 4. احفظ التطبيق
 
 ## 4. ربط رقم الهاتف

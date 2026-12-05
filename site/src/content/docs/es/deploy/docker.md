@@ -119,7 +119,7 @@ Abre `https://linea.tudorustfs.com` en tu navegador. Inicia sesion con el nsec a
 
 Apunta los webhooks de tu proveedor de telefonia a tu dorustfs. Consulta las guias especificas del proveedor para detalles:
 
-- **Voz** (todos los proveedores): `https://linea.tudorustfs.com/telephony/incoming`
+- **Voz** (todos los proveedores): `https://linea.tudorustfs.com/api/telephony/incoming`
 - **SMS**: `https://linea.tudorustfs.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://linea.tudorustfs.com/api/messaging/whatsapp/webhook`
 - **Signal**: Configura el bridge para reenviar a `https://linea.tudorustfs.com/api/messaging/signal/webhook`

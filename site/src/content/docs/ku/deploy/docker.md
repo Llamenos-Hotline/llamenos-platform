@@ -172,7 +172,7 @@ Webhookên pêşkêşkerê telefoniya xwe bi domaina xwe birêve bidin:
 | Webhook | URL |
 |---------|-----|
 | Deng (hundirîn) | `https://hotline.yourorg.com/api/telephony/incoming` |
-| Deng (statû) | `https://hotline.yourorg.com/api/telephony/status` |
+| Deng (statû) | `https://hotline.yourorg.com/api/telephony/call-status` |
 | SMS | `https://hotline.yourorg.com/api/messaging/sms/webhook` |
 | WhatsApp | `https://hotline.yourorg.com/api/messaging/whatsapp/webhook` |
 | Signal | Forward to `https://hotline.yourorg.com/api/messaging/signal/webhook` |

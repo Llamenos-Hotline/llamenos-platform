@@ -28,7 +28,7 @@ Vonage ማዋቀሪያዎችን ወደ "Applications" ያጣምራል፦
 2. ስም ያስገቡ (ለምሳሌ፣ "Llamenos Hotline")
 3. በ**Voice** ስር ያብሩ እና ያዘጋጁ፦
    - **Answer URL**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Event URL**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Event URL**: `https://your-domain.com/api/telephony/call-status` (POST)
 4. **Generate new application** ተጭነው
 5. በማረጋገጫ ገጽ ላይ የታየውን **Application ID** ያስታውሱ
 6. **private key** ፋይሉን ያውርዱ — ማዋቀሪያ ውስጥ ይህ ያስፈልጋል

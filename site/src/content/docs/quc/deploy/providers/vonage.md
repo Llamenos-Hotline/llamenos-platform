@@ -28,7 +28,7 @@ Vonage nujunam ruchojmil pa "Applications":
 2. Tiya' jun b'i'aj (achike, "Llamenos Hotline")
 3. Pa **Voice**, titz'ij'ij' chuqa' tiya':
    - **Answer URL**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Event URL**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Event URL**: `https://your-domain.com/api/telephony/call-status` (POST)
 4. Tipitz' **Generate new application**
 5. Tiya' ri **Application ID** nuk'ut pa ri confirmation page
 6. Tiq'axaj ri **private key** file — xaraj chuwäch ri ruk'u'x samaj richin ruchojmil

@@ -28,8 +28,8 @@ Plivo itilize "XML Applications" pou dirije apèl yo:
 2. Klike sou **Add New Application**
 3. Konfigire:
    - **Application Name**: Llamenos Hotline
-   - **Answer URL**: `https://your-worker-url.com/telephony/incoming` (POST)
-   - **Hangup URL**: `https://your-worker-url.com/telephony/status` (POST)
+   - **Answer URL**: `https://your-worker-url.com/api/telephony/incoming` (POST)
+   - **Hangup URL**: `https://your-worker-url.com/api/telephony/call-status` (POST)
 4. Sere aplikasyon an
 
 ## 4. Lye nimewo telefòn nan

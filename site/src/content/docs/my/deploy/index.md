@@ -75,7 +75,7 @@ Docker သတ်မှတ်မှုသည် ဤအဓိကဝန်ဆော
 | Webhook | URL |
 |---|---|
 | အသံ (ဝင်လာသော) | `https://your-domain/api/telephony/incoming` |
-| အသံ (အခြေအနေ) | `https://your-domain/api/telephony/status` |
+| အသံ (အခြေအနေ) | `https://your-domain/api/telephony/call-status` |
 | SMS | `https://your-domain/api/messaging/sms/webhook` |
 | WhatsApp | `https://your-domain/api/messaging/whatsapp/webhook` |
 | Signal | `https://your-domain/api/messaging/signal/webhook` သို့ ထပ်ဆင့်ပို့ပါ |

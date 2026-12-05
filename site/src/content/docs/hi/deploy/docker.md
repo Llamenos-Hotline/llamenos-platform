@@ -123,7 +123,7 @@ curl https://hotline.yourdomain.com/api/health
 
 अपने telephony provider के webhooks को अपने domain पर point करें। विवरण के लिए provider-specific guides देखें:
 
-- **Voice** (सभी providers): `https://hotline.yourdomain.com/telephony/incoming`
+- **Voice** (सभी providers): `https://hotline.yourdomain.com/api/telephony/incoming`
 - **SMS**: `https://hotline.yourdomain.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.yourdomain.com/api/messaging/whatsapp/webhook`
 - **Signal**: `https://hotline.yourdomain.com/api/messaging/signal/webhook` पर forward करने के लिए bridge कॉन्फ़िगर करें

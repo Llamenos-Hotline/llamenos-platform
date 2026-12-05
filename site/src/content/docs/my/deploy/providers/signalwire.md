@@ -34,7 +34,7 @@ SignalWire သည် Twilio ၏ အဆင်ပြေသော API တစ်ခ�
 3. **Voice Settings** အောက်တွင်၊ အောက်ပါတို့ကို သတ်မှတ်ပါ:
    - **Handle calls using**: LaML Webhooks
    - **When a call comes in**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Call status callback**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Call status callback**: `https://your-domain.com/api/telephony/call-status` (POST)
 
 ## 5. Llamenos တွင် သတ်မှတ်ပါ
 
@@ -57,14 +57,10 @@ SignalWire သည် Twilio ၏ အဆင်ပြေသော API တစ်ခ�
 SignalWire WebRTC သည် Twilio နှင့် တူညီသော API သော့ပုံစံကို အသုံးပြုသည်:
 
 1. သင့် SignalWire Dashboard တွင် **API** > **Tokens** အောက်ရှိ **API Key** တစ်ခုဖန်တီးပါ
-2. **LaML Application** တစ်ခုဖန်တီးပါ:
-   - **LaML** > **LaML Applications** သို့ သွားပါ
-   - Voice URL ကို `https://your-domain.com/api/telephony/webrtc-incoming` သို့ သတ်မှတ်ပါ
-   - Application SID ကို မှတ်သားပါ
-3. Llamenos တွင် **ဆက်တင်များ** > **တယ်လီဖုန်းဝန်ဆောင်မှုပေးသူ** သို့ သွားပါ
-4. **WebRTC ခေါ်ဆိုခြင်း** ကို ဖွင့်ပါ
-5. API Key SID၊ API Key Secret နှင့် Application SID တို့ကို ထည့်သွင်းပါ
-6. **သိမ်းရန်** ကိုနှိပ်ပါ
+2. Llamenos တွင် **ဆက်တင်များ** > **တယ်လီဖုန်းဝန်ဆောင်မှုပေးသူ** သို့ သွားပါ
+3. **WebRTC ခေါ်ဆိုခြင်း** ကို ဖွင့်ပါ
+4. API Key SID၊ API Key Secret နှင့် Application SID တို့ကို ထည့်သွင်းပါ
+5. **သိမ်းရန်** ကိုနှိပ်ပါ
 
 ## Twilio နှင့် ကွာခြားချက်များ
 

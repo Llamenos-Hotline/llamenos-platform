@@ -36,7 +36,7 @@ In Twilio Console, aad u guur phone number-kaaga configuration:
 2. Guji hotline number-kaaga
 3. Under **Voice Configuration**, set:
    - **A call comes in**: Webhook, `https://your-domain.com/api/telephony/incoming`, HTTP POST
-   - **Call status changes**: `https://your-domain.com/api/telephony/status`, HTTP POST
+   - **Call status changes**: `https://your-domain.com/api/telephony/call-status`, HTTP POST
 
 Beddel `your-domain.com` with your actual Llamenos deployment URL.
 
@@ -65,13 +65,6 @@ Si aad u awoodiso volunteers inay jawaabayaan calls in their browser instead of 
 2. Guji **Create API Key**
 3. Dooro **Standard** key type
 4. Keyd **SID** iyo **Secret** -- secret-ka waxaa la muujiyaa mar kaliya
-
-### Create a TwiML App
-
-1. Aad u guur **Voice** > **Manage** > **TwiML Apps**
-2. Guji **Create new TwiML App**
-3. Set **Voice Request URL** to `https://your-domain.com/api/telephony/webrtc-incoming`
-4. Keyd oo xasuusnow **App SID**
 
 ### Enable in Llamenos
 

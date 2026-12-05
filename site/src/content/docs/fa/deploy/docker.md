@@ -157,7 +157,7 @@ webhookهای ارائه‌دهنده تلفنی خود را به دامنه خ�
 | Webhook | URL |
 |---|---|
 | صدا (ورودی) | `https://hotline.yourorg.com/api/telephony/incoming` |
-| صدا (وضعیت) | `https://hotline.yourorg.com/api/telephony/status` |
+| صدا (وضعیت) | `https://hotline.yourorg.com/api/telephony/call-status` |
 | SMS | `https://hotline.yourorg.com/api/messaging/sms/webhook` |
 | WhatsApp | `https://hotline.yourorg.com/api/messaging/whatsapp/webhook` |
 | Signal | ارسال به `https://hotline.yourorg.com/api/messaging/signal/webhook` |

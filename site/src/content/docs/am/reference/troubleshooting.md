@@ -183,8 +183,8 @@ Llamenos single-instance mode ይጠብቃል። መተግበሪያው ቀድሞ
 ጥሪዎች ወደ በጎ ፈቃደኞች ካልደረሱ፦
 
 1. Webhook URLs ትክክለኛ መሆናቸውን በTwilio console ውስጥ ያረጋግጡ፦
-   - Voice webhook: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Status callback: `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Voice webhook: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Status callback: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. Twilio credentials በቅንጅቶችዎ ውስጥ ከconsole ጋር መዛመዱን ያረጋግጡ፦
    - Account SID
    - Auth Token

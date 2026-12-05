@@ -184,8 +184,8 @@ Sedemên hevpar:
 Heke bang ber bi xwebexşan nayên rêvebirin:
 
 1. URL-yên webhookê yên xwe di panela Twilio de piştrast bikin:
-   - Webhook-a deng: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Callback-a statûyê: `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Webhook-a deng: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Callback-a statûyê: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. Kontrol bikin ku nasnameyên Twilio di mîhengên we de bi panelê re li hev tên:
    - Account SID
    - Auth Token

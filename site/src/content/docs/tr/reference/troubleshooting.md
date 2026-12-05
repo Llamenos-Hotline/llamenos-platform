@@ -183,8 +183,8 @@ Yaygın nedenler:
 Çağrılar gönüllülere yönlendirilmiyorsa:
 
 1. Twilio konsolunda webhook URL'lerinizin doğru olduğunu doğrulayın:
-   - Ses webhook: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Durum geri çağrısı: `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Ses webhook: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Durum geri çağrısı: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. Ayarlarınızdaki Twilio kimlik bilgilerinin konsol ile eşleştiğini kontrol edin:
    - Hesap SID
    - Auth Token

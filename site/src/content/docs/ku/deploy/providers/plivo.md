@@ -29,7 +29,7 @@ Plivo "XML Applications" bikar tîne da ku bangan bi rê ve bibe:
 3. Saz bikin:
    - **Application Name**: Llamenos Hotline
    - **Answer URL**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Hangup URL**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Hangup URL**: `https://your-domain.com/api/telephony/call-status` (POST)
 4. Sepanê tomar bikin
 
 ## 4. Hejmara telefonê girêbikin

@@ -34,7 +34,7 @@ Isu diiwaan geli at [signalwire.com/signup](https://signalwire.com/signup). Inta
 3. Under **Voice Settings**, set:
    - **Handle calls using**: LaML Webhooks
    - **When a call comes in**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Call status callback**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Call status callback**: `https://your-domain.com/api/telephony/call-status` (POST)
 
 ## 5. Configure in Llamenos
 
@@ -57,14 +57,10 @@ Wac hotline number-kaaga. Waa inaad maqashaa language selection menu ka dibna ca
 SignalWire WebRTC waxay isticmaashaa isku API key pattern-ka Twilio:
 
 1. In your SignalWire Dashboard, create an **API Key** under **API** > **Tokens**
-2. Create a **LaML Application**:
-   - Aad u guur **LaML** > **LaML Applications**
-   - Set Voice URL to `https://your-domain.com/api/telephony/webrtc-incoming`
-   - Xasuusnow Application SID
-3. In Llamenos, aad u guur **Settings** > **Telephony Provider**
-4. Toggle **WebRTC Calling** on
-5. Geli API Key SID, API Key Secret, iyo Application SID
-6. Guji **Save**
+2. In Llamenos, aad u guur **Settings** > **Telephony Provider**
+3. Toggle **WebRTC Calling** on
+4. Geli API Key SID, API Key Secret, iyo Application SID
+5. Guji **Save**
 
 ## Differences from Twilio
 

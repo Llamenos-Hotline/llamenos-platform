@@ -157,7 +157,7 @@ curl https://hotline.yourorg.com/health/ready
 | Webhook | URL |
 |---------|-----|
 | Voice (incoming) | `https://hotline.yourorg.com/api/telephony/incoming` |
-| Voice (status) | `https://hotline.yourorg.com/api/telephony/status` |
+| Voice (status) | `https://hotline.yourorg.com/api/telephony/call-status` |
 | SMS | `https://hotline.yourorg.com/api/messaging/sms/webhook` |
 | WhatsApp | `https://hotline.yourorg.com/api/messaging/whatsapp/webhook` |
 | Signal | ወደ `https://hotline.yourorg.com/api/messaging/signal/webhook` ያስተላልፉ |

@@ -75,7 +75,7 @@ Caddy به طور خودکار گواهینامه‌های TLS Let's Encrypt ر�
 | Webhook | URL |
 |---|---|
 | صدا (ورودی) | `https://your-domain/api/telephony/incoming` |
-| صدا (وضعیت) | `https://your-domain/api/telephony/status` |
+| صدا (وضعیت) | `https://your-domain/api/telephony/call-status` |
 | SMS | `https://your-domain/api/messaging/sms/webhook` |
 | WhatsApp | `https://your-domain/api/messaging/whatsapp/webhook` |
 | Signal | ارسال به `https://your-domain/api/messaging/signal/webhook` |

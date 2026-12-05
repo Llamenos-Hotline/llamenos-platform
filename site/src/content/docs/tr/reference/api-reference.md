@@ -1585,7 +1585,7 @@ Bu uç noktalar istemciler tarafından değil, telefon sağlayıcıları tarafı
 POST /api/telephony/incoming
 POST /api/telephony/language-selected
 POST /api/telephony/captcha
-POST /api/telephony/volunteer-answer
+POST /api/telephony/user-answer
 POST /api/telephony/call-status
 POST /api/telephony/wait-music          (ayrıca GET)
 POST /api/telephony/queue-exit

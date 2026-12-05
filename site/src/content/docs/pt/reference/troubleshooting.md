@@ -183,8 +183,8 @@ Causas comuns:
 Se as chamadas nao estao sendo roteadas para voluntarios:
 
 1. Verifique se as URLs de webhook estao corretas no console Twilio:
-   - Webhook de voz: `https://seu-worker.seu-dorustfs.com/telephony/incoming` (POST)
-   - Status callback: `https://seu-worker.seu-dorustfs.com/telephony/status` (POST)
+   - Webhook de voz: `https://seu-worker.seu-dorustfs.com/api/telephony/incoming` (POST)
+   - Status callback: `https://seu-worker.seu-dorustfs.com/api/telephony/call-status` (POST)
 2. Verifique se as credenciais Twilio nas suas configuracoes correspondem ao console:
    - Account SID
    - Auth Token

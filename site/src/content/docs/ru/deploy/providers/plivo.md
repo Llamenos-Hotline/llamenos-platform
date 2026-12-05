@@ -28,8 +28,8 @@ Plivo использует «XML-приложения» для маршрути�
 2. Нажмите **Add New Application**
 3. Настройте:
    - **Application Name**: Llamenos Hotline
-   - **Answer URL**: `https://your-worker-url.com/telephony/incoming` (POST)
-   - **Hangup URL**: `https://your-worker-url.com/telephony/status` (POST)
+   - **Answer URL**: `https://your-worker-url.com/api/telephony/incoming` (POST)
+   - **Hangup URL**: `https://your-worker-url.com/api/telephony/call-status` (POST)
 4. Сохраните приложение
 
 ## 4. Привяжите номер телефона

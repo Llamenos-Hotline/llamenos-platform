@@ -135,7 +135,7 @@ Dağıtımdan sonra, tarayıcınızda alan adınızı açın ve kurulum sihirbaz
 Telefon sağlayıcınızın webhook'larını alan adınıza yönlendirin:
 
 - **Ses (gelen)**: `https://hotline.example.com/api/telephony/incoming`
-- **Ses (durum)**: `https://hotline.example.com/api/telephony/status`
+- **Ses (durum)**: `https://hotline.example.com/api/telephony/call-status`
 - **SMS**: `https://hotline.example.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.example.com/api/messaging/whatsapp/webhook`
 - **Signal**: `https://hotline.example.com/api/messaging/signal/webhook` adresine yönlendirmek için köprüyü yapılandırın

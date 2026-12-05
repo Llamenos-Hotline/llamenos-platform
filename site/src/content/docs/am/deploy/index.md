@@ -75,7 +75,7 @@ Caddy በራስ-ሰር Let's Encrypt የTLS ሰርተፊኬቶችን ያዘጋ�
 | Webhook | URL |
 |---------|-----|
 | Voice (incoming) | `https://your-domain/api/telephony/incoming` |
-| Voice (status) | `https://your-domain/api/telephony/status` |
+| Voice (status) | `https://your-domain/api/telephony/call-status` |
 | SMS | `https://your-domain/api/messaging/sms/webhook` |
 | WhatsApp | `https://your-domain/api/messaging/whatsapp/webhook` |
 | Signal | ወደ `https://your-domain/api/messaging/signal/webhook` ያስተላልፉ |

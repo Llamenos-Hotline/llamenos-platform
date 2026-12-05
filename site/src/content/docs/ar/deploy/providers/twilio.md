@@ -35,8 +35,8 @@ Twilio هو مزود خدمة الاتصالات الافتراضي لـ Llameno
 1. انتقل إلى **Phone Numbers** > **Manage** > **Active Numbers**
 2. انقر على رقم خط الطوارئ الخاص بك
 3. ضمن **Voice Configuration**، عيّن:
-   - **A call comes in**: Webhook، `https://your-worker-url.com/telephony/incoming`، HTTP POST
-   - **Call status changes**: `https://your-worker-url.com/telephony/status`، HTTP POST
+   - **A call comes in**: Webhook، `https://your-worker-url.com/api/telephony/incoming`، HTTP POST
+   - **Call status changes**: `https://your-worker-url.com/api/telephony/call-status`، HTTP POST
 
 استبدل `your-worker-url.com` بعنوان URL الفعلي لـ Cloudflare Worker الخاص بك.
 
@@ -65,13 +65,6 @@ Twilio هو مزود خدمة الاتصالات الافتراضي لـ Llameno
 2. انقر على **Create API Key**
 3. اختر نوع المفتاح **Standard**
 4. احفظ **SID** و **Secret** — يُعرض السر مرة واحدة فقط
-
-### إنشاء TwiML App
-
-1. انتقل إلى **Voice** > **Manage** > **TwiML Apps**
-2. انقر على **Create new TwiML App**
-3. عيّن **Voice Request URL** إلى `https://your-worker-url.com/telephony/webrtc-incoming`
-4. احفظ ولاحظ **App SID**
 
 ### التفعيل في Llamenos
 

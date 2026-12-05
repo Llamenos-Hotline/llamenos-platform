@@ -28,8 +28,8 @@ Plivo कॉल रूट करने के लिए "XML Applications" क�
 2. **Add New Application** पर क्लिक करें
 3. कॉन्फ़िगर करें:
    - **Application Name**: Llamenos Hotline
-   - **Answer URL**: `https://your-worker-url.com/telephony/incoming` (POST)
-   - **Hangup URL**: `https://your-worker-url.com/telephony/status` (POST)
+   - **Answer URL**: `https://your-worker-url.com/api/telephony/incoming` (POST)
+   - **Hangup URL**: `https://your-worker-url.com/api/telephony/call-status` (POST)
 4. एप्लिकेशन सेव करें
 
 ## 4. फ़ोन नंबर लिंक करें

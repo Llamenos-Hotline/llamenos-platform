@@ -59,8 +59,8 @@ bunx wrangler secret put TWILIO_PHONE_NUMBER
 
 Konfigire founisè telefoni ou a pou voye webhook vwa bay Worker ou a. URL webhook yo menm kèlkeswa founisè a:
 
-- **URL apèl antre**: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-- **URL callback estati**: `https://your-worker.your-domain.com/telephony/status` (POST)
+- **URL apèl antre**: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+- **URL callback estati**: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 
 Pou enstriksyon konfigirasyon webhook espesifik pou chak founisè, gade: [Twilio](/docs/deploy/providers/twilio), [SignalWire](/docs/deploy/providers/signalwire), [Vonage](/docs/deploy/providers/vonage), [Plivo](/docs/deploy/providers/plivo), oswa [Asterisk](/docs/deploy/providers/asterisk).
 

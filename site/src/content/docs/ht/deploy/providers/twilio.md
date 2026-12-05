@@ -35,8 +35,8 @@ Nan Twilio Console, ale nan konfigirasyon nimewo telefòn ou a:
 1. Ale nan **Phone Numbers** > **Manage** > **Active Numbers**
 2. Klike sou nimewo liy dirèk ou a
 3. Anba **Voice Configuration**, mete:
-   - **A call comes in**: Webhook, `https://your-worker-url.com/telephony/incoming`, HTTP POST
-   - **Call status changes**: `https://your-worker-url.com/telephony/status`, HTTP POST
+   - **A call comes in**: Webhook, `https://your-worker-url.com/api/telephony/incoming`, HTTP POST
+   - **Call status changes**: `https://your-worker-url.com/api/telephony/call-status`, HTTP POST
 
 Ranplase `your-worker-url.com` ak URL Cloudflare Worker reyèl ou a.
 
@@ -65,13 +65,6 @@ Pou pèmèt volontè yo reponn apèl nan navigatè yo olye ke nan telefòn yo:
 2. Klike sou **Create API Key**
 3. Chwazi tip kle **Standard**
 4. Sere **SID** ak **Secret** -- sekrè a montre yon sèl fwa
-
-### Kreye yon TwiML App
-
-1. Ale nan **Voice** > **Manage** > **TwiML Apps**
-2. Klike sou **Create new TwiML App**
-3. Mete **Voice Request URL** a `https://your-worker-url.com/telephony/webrtc-incoming`
-4. Sere epi note **App SID** a
 
 ### Aktive nan Llamenos
 

@@ -36,8 +36,7 @@ WebRTC (Web Real-Time Communication) به داوطلبان اجازه می‌د�
 ### Twilio / SignalWire
 
 ۱. یک **API Key** در کنسول ارائه‌دهنده ایجاد کنید
-۲. یک **TwiML/LaML Application** با Voice URL تنظیم شده به `https://your-domain.com/api/telephony/webrtc-incoming` ایجاد کنید
-۳. در Llámenos، API Key SID، API Key Secret و Application SID را وارد کنید
+۲. در Llámenos، API Key SID، API Key Secret و Application SID را وارد کنید
 
 ### Vonage
 

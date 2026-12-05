@@ -35,8 +35,8 @@ Twilio Console में, अपने फ़ोन नंबर के कॉ�
 1. **Phone Numbers** > **Manage** > **Active Numbers** पर जाएँ
 2. अपने हॉटलाइन नंबर पर क्लिक करें
 3. **Voice Configuration** के तहत, सेट करें:
-   - **A call comes in**: Webhook, `https://your-worker-url.com/telephony/incoming`, HTTP POST
-   - **Call status changes**: `https://your-worker-url.com/telephony/status`, HTTP POST
+   - **A call comes in**: Webhook, `https://your-worker-url.com/api/telephony/incoming`, HTTP POST
+   - **Call status changes**: `https://your-worker-url.com/api/telephony/call-status`, HTTP POST
 
 `your-worker-url.com` को अपने वास्तविक Cloudflare Worker URL से बदलें।
 
@@ -65,13 +65,6 @@ Twilio Console में, अपने फ़ोन नंबर के कॉ�
 2. **Create API Key** पर क्लिक करें
 3. **Standard** की टाइप चुनें
 4. **SID** और **Secret** सेव करें -- सीक्रेट केवल एक बार दिखाया जाता है
-
-### TwiML App बनाएँ
-
-1. **Voice** > **Manage** > **TwiML Apps** पर जाएँ
-2. **Create new TwiML App** पर क्लिक करें
-3. **Voice Request URL** को `https://your-worker-url.com/telephony/webrtc-incoming` पर सेट करें
-4. सेव करें और **App SID** नोट करें
 
 ### Llamenos में सक्षम करें
 

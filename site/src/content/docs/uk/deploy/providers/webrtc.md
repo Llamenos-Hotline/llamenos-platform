@@ -36,8 +36,7 @@ WebRTC (Web Real-Time Communication) дозволяє волонтерам ві�
 ### Twilio / SignalWire
 
 1. Створіть **API Key** у консолі провайдера
-2. Створіть **TwiML/LaML Application** з Voice URL, встановленим на `https://your-domain.com/api/telephony/webrtc-incoming`
-3. У Llamenos введіть API Key SID, API Key Secret та Application SID
+2. У Llamenos введіть API Key SID, API Key Secret та Application SID
 
 ### Vonage
 

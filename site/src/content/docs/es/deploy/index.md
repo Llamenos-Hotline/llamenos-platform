@@ -77,8 +77,8 @@ bunx wrangler secret put WHATSAPP_PHONE_NUMBER_ID
 Configura tus proveedores para enviar webhooks a tu Worker. Las URLs dependen de los canales que habilites:
 
 **Voz** (todos los proveedores):
-- **Llamada entrante**: `https://tu-worker.tu-dorustfs.com/telephony/incoming` (POST)
-- **Callback de estado**: `https://tu-worker.tu-dorustfs.com/telephony/status` (POST)
+- **Llamada entrante**: `https://tu-worker.tu-dorustfs.com/api/telephony/incoming` (POST)
+- **Callback de estado**: `https://tu-worker.tu-dorustfs.com/api/telephony/call-status` (POST)
 
 **SMS** (si esta habilitado):
 - **SMS entrante**: `https://tu-worker.tu-dorustfs.com/api/messaging/sms/webhook` (POST)

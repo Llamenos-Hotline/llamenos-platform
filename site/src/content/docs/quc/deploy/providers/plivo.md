@@ -29,7 +29,7 @@ Plivo nrokisaj "XML Applications" richin nub'än taq tzij:
 3. Ruchojmil:
    - **Application Name**: Llamenos Hotline
    - **Answer URL**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Hangup URL**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Hangup URL**: `https://your-domain.com/api/telephony/call-status` (POST)
 4. Tiyak ri application
 
 ## 4. Titz'ajij' ri phone number

@@ -157,7 +157,7 @@ Telefon sağlayıcınızın webhook'larını alan adınıza yönlendirin:
 | Webhook | URL |
 |---------|-----|
 | Ses (gelen) | `https://hotline.yourorg.com/api/telephony/incoming` |
-| Ses (durum) | `https://hotline.yourorg.com/api/telephony/status` |
+| Ses (durum) | `https://hotline.yourorg.com/api/telephony/call-status` |
 | SMS | `https://hotline.yourorg.com/api/messaging/sms/webhook` |
 | WhatsApp | `https://hotline.yourorg.com/api/messaging/whatsapp/webhook` |
 | Signal | `https://hotline.yourorg.com/api/messaging/signal/webhook` adresine yönlendirin |

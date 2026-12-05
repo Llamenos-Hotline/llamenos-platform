@@ -34,7 +34,7 @@ SignalWire یک جایگزین مقرون‌به‌صرفه برای Twilio با
 ۳. در زیر **Voice Settings**، تنظیم کنید:
    - **Handle calls using**: LaML Webhooks
    - **When a call comes in**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Call status callback**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Call status callback**: `https://your-domain.com/api/telephony/call-status` (POST)
 
 ## ۵. پیکربندی در Llámenos
 
@@ -57,14 +57,10 @@ SignalWire یک جایگزین مقرون‌به‌صرفه برای Twilio با
 WebRTC SignalWire از همان الگوی کلید API Twilio استفاده می‌کند:
 
 ۱. در داشبورد SignalWire خود، یک **API Key** در زیر **API** > **Tokens** ایجاد کنید
-۲. یک **LaML Application** ایجاد کنید:
-   - به **LaML** > **LaML Applications** بروید
-   - Voice URL را به `https://your-domain.com/api/telephony/webrtc-incoming` تنظیم کنید
-   - Application SID را یادداشت کنید
-۳. در Llámenos، به **تنظیمات** > **ارائه‌دهنده تلفنی** بروید
-۴. **WebRTC Calling** را روشن کنید
-۵. API Key SID، API Key Secret و Application SID را وارد کنید
-۶. روی **ذخیره** کلیک کنید
+۲. در Llámenos، به **تنظیمات** > **ارائه‌دهنده تلفنی** بروید
+۳. **WebRTC Calling** را روشن کنید
+۴. API Key SID، API Key Secret و Application SID را وارد کنید
+۵. روی **ذخیره** کلیک کنید
 
 ## تفاوت‌ها از Twilio
 

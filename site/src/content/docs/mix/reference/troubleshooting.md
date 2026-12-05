@@ -183,8 +183,8 @@ Causas comunes:
 Si llamadas no enrutan a voluntarios:
 
 1. Verifique URLs webhook correctas nuu consola Twilio:
-   - Webhook voz: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Callback estado: `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Webhook voz: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Callback estado: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 2. Verifique ke credenciales Twilio nuu ajustes coinciden nuu consola:
    - Account SID
    - Auth Token

@@ -59,8 +59,8 @@ bunx wrangler secret put TWILIO_PHONE_NUMBER
 
 अपने टेलीफ़ोनी प्रदाता को वॉइस webhooks आपके Worker को भेजने के लिए कॉन्फ़िगर करें। Webhook URLs सभी प्रदाताओं के लिए समान हैं:
 
-- **इनकमिंग कॉल URL**: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-- **स्टेटस कॉलबैक URL**: `https://your-worker.your-domain.com/telephony/status` (POST)
+- **इनकमिंग कॉल URL**: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+- **स्टेटस कॉलबैक URL**: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 
 प्रदाता-विशिष्ट webhook सेटअप निर्देशों के लिए देखें: [Twilio](/docs/deploy/providers/twilio), [SignalWire](/docs/deploy/providers/signalwire), [Vonage](/docs/deploy/providers/vonage), [Plivo](/docs/deploy/providers/plivo), या [Asterisk](/docs/deploy/providers/asterisk)।
 

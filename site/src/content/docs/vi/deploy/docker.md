@@ -123,7 +123,7 @@ Mở `https://hotline.yourdomain.com` trong trình duyệt. Đăng nhập bằng
 
 Trỏ webhook của nhà cung cấp dịch vụ điện thoại đến tên miền của bạn. Xem hướng dẫn cụ thể cho từng nhà cung cấp:
 
-- **Voice** (tất cả nhà cung cấp): `https://hotline.yourdomain.com/telephony/incoming`
+- **Voice** (tất cả nhà cung cấp): `https://hotline.yourdomain.com/api/telephony/incoming`
 - **SMS**: `https://hotline.yourdomain.com/api/messaging/sms/webhook`
 - **WhatsApp**: `https://hotline.yourdomain.com/api/messaging/whatsapp/webhook`
 - **Signal**: Cấu hình bridge chuyển tiếp đến `https://hotline.yourdomain.com/api/messaging/signal/webhook`

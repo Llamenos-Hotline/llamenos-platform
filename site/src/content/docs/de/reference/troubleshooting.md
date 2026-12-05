@@ -183,8 +183,8 @@ Haeufige Ursachen:
 Wenn Anrufe nicht an Freiwillige weitergeleitet werden:
 
 1. Ueberpruefen Sie, ob Ihre Webhook-URLs in der Twilio-Konsole korrekt sind:
-   - Sprach-Webhook: `https://ihr-worker.ihre-domain.com/telephony/incoming` (POST)
-   - Status-Callback: `https://ihr-worker.ihre-domain.com/telephony/status` (POST)
+   - Sprach-Webhook: `https://ihr-worker.ihre-domain.com/api/telephony/incoming` (POST)
+   - Status-Callback: `https://ihr-worker.ihre-domain.com/api/telephony/call-status` (POST)
 2. Pruefen Sie, ob die Twilio-Anmeldedaten in Ihren Einstellungen mit der Konsole uebereinstimmen:
    - Account SID
    - Auth Token

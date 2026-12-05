@@ -57,14 +57,10 @@ Call your hotline number. You should hear the language selection menu followed b
 SignalWire WebRTC uses the same API key pattern as Twilio:
 
 1. In your SignalWire Dashboard, create an **API Key** under **API** > **Tokens**
-2. Create a **LaML Application**:
-   - Go to **LaML** > **LaML Applications**
-   - Set the Voice URL to `https://your-domain.com/api/telephony/webrtc-incoming`
-   - Note the Application SID
-3. In Llamenos, go to **Settings** > **Telephony Provider**
-4. Toggle **WebRTC Calling** on
-5. Enter the API Key SID, API Key Secret, and Application SID
-6. Click **Save**
+2. In Llamenos, go to **Settings** > **Telephony Provider**
+3. Toggle **WebRTC Calling** on
+4. Enter the API Key SID, API Key Secret, and Application SID
+5. Click **Save**
 
 ## Differences from Twilio
 

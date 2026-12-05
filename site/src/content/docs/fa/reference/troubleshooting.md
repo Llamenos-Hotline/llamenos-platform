@@ -183,8 +183,8 @@ Llámenos حالت نمونه واحد را اجرا می‌کند. اگر بر�
 اگر تماس‌ها به داوطلبان مسیریابی نمی‌شوند:
 
 ۱. webhook URLهای خود را در کنسول Twilio تأیید کنید:
-   - Voice webhook: `https://your-worker.your-domain.com/telephony/incoming` (POST)
-   - Status callback: `https://your-worker.your-domain.com/telephony/status` (POST)
+   - Voice webhook: `https://your-worker.your-domain.com/api/telephony/incoming` (POST)
+   - Status callback: `https://your-worker.your-domain.com/api/telephony/call-status` (POST)
 ۲. بررسی کنید که اعتبارنامه‌های Twilio در تنظیمات شما با کنسول مطابقت دارد:
    - Account SID
    - Auth Token

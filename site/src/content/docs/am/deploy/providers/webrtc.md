@@ -36,8 +36,7 @@ WebRTC (Web Real-Time Communication) በጎ ፈቃደኞች ጥሪዎችን በ�
 ### Twilio / SignalWire
 
 1. በአቅራቢ console ውስጥ **API Key** ይፍጠሩ
-2. Voice URL ወደ `https://your-domain.com/api/telephony/webrtc-incoming` የሚዘጋጅ **TwiML/LaML Application** ይፍጠሩ
-3. በLlamenos ውስጥ API Key SID፣ API Key Secret፣ እና Application SID ያስገቡ
+2. በLlamenos ውስጥ API Key SID፣ API Key Secret፣ እና Application SID ያስገቡ
 
 ### Vonage
 

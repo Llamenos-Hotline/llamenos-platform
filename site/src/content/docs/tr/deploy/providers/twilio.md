@@ -36,7 +36,7 @@ Twilio Konsolunda telefon numaranızın yapılandırmasına gidin:
 2. Yardım hattı numaranıza tıklayın
 3. **Ses Yapılandırması** altında şunları ayarlayın:
    - **Bir çağrı geldiğinde**: Webhook, `https://your-domain.com/api/telephony/incoming`, HTTP POST
-   - **Çağrı durumu değiştiğinde**: `https://your-domain.com/api/telephony/status`, HTTP POST
+   - **Çağrı durumu değiştiğinde**: `https://your-domain.com/api/telephony/call-status`, HTTP POST
 
 `your-domain.com` kısmını gerçek Llamenos dağıtım URL'nizle değiştirin.
 
@@ -65,13 +65,6 @@ Gönüllülerin çağrıları telefonları yerine tarayıcılarında yanıtlamas
 2. **API Anahtarı Oluştur**'a tıklayın
 3. **Standart** anahtar türünü seçin
 4. **SID** ve **Secret**'ı kaydedin — secret sadece bir kez gösterilir
-
-### Bir TwiML Uygulaması oluşturun
-
-1. **Ses** > **Yönet** > **TwiML Uygulamaları** bölümüne gidin
-2. **Yeni TwiML Uygulaması Oluştur**'a tıklayın
-3. **Ses İstek URL'sini** `https://your-domain.com/api/telephony/webrtc-incoming` olarak ayarlayın
-4. Kaydedin ve **Uygulama SID**'sini not edin
 
 ### Llamenos'ta etkinleştirin
 

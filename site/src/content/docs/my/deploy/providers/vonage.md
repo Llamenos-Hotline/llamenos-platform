@@ -28,7 +28,7 @@ Vonage သည် ဖွဲ့စည်းမှုကို "Applications" မ�
 2. အမည်တစ်ခုထည့်ပါ (ဥပမာ "Llamenos Hotline")
 3. **Voice** အောက်တွင် ၎င်းကိုဖွင့်ပြီး အောက်ပါတို့ကို သတ်မှတ်ပါ:
    - **Answer URL**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Event URL**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Event URL**: `https://your-domain.com/api/telephony/call-status` (POST)
 4. **Generate new application** ကိုနှိပ်ပါ
 5. အတည်ပြုစာမျက်နှာတွင် ပြသထားသော **Application ID** ကို သိမ်းပါ
 6. **private key** ဖိုင်ကို ဒေါင်းလုဒ်လုပ်ပါ -- သင်သည် ၎င်း၏အကြောင်းအရာများကို ဖွဲ့စည်းမှုအတွက် လိုအပ်မည်ဖြစ်သည်

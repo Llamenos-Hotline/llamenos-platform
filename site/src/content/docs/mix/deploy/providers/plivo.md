@@ -29,7 +29,7 @@ Plivo usa "Aplicaciones XML" nuu enrutar llamadas:
 3. Configure:
    - **Application Name**: Llamenos Hotline
    - **Answer URL**: `https://your-domain.com/api/telephony/incoming` (POST)
-   - **Hangup URL**: `https://your-domain.com/api/telephony/status` (POST)
+   - **Hangup URL**: `https://your-domain.com/api/telephony/call-status` (POST)
 4. Guarde aplicación
 
 ## 4. Vincular número teléfono
