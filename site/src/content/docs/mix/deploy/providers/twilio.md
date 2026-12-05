@@ -55,29 +55,6 @@ Reemplace `your-domain.com` nuu URL despliegue Llámenos real.
 
 Llame a número línea caliente nuu iin teléfono. Debería escuchar menú selección idioma. Nu tiene voluntarios de turno, llamada sonará través.
 
-## Configuración WebRTC (opcional)
-
-Nu habilitar voluntarios a ke skaka llamadas nuu navegador en lugar de teléfono:
-
-### Crear Iin API Key
-
-1. Vaya a **Account** > **API keys & tokens** nuu Consola Twilio
-2. Clic **Create API Key**
-3. Escoja tipo llave **Standard**
-4. Guarde **SID** ni **Secret** — secreto se muestra solo una vez
-
-### Habilitar nuu Llámenos
-
-1. Vaya a **Configuración** > **Proveedor Telefonía**
-2. Active **WebRTC Calling**
-3. Ke ingrese:
-   - **API Key SID**: del API key creado
-   - **API Key Secret**: del API key creado
-   - **TwiML App SID**: del TwiML App creado
-4. Clic **Guardar**
-
-Ver [Llamadas WebRTC Navegador](/docs/deploy/providers/webrtc) nuu configuración voluntario ni ke kunche'e problemas.
-
 ## Ke kunche'e problemas
 
 - **Llamadas no llegan**: Verifique URL webhook es correcta ni servidor está desplegado. Verifique logs error Consola Twilio.

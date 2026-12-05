@@ -83,7 +83,6 @@ Bu yöntem nsec'inizi doğrudan işlemenizi gerektirir, bu nedenle cihaz bağlam
 | Yönetici ayarları | Evet (tam) | Evet (sınırlı) |
 | Gönüllüleri yönetme | Evet | Sadece görüntüleme |
 | Denetim kayıtlarını görüntüleme | Evet | Evet |
-| WebRTC tarayıcı çağrıları | Evet | Hayır (yerel telefon kullanır) |
 | Anında bildirimler | OS bildirimleri | Yerel anında bildirim (FCM/APNS) |
 | Otomatik güncelleme | Tauri güncelleyici | App Store / TestFlight |
 | Dosya ekleri (raporlar) | Evet | Evet |
@@ -93,7 +92,6 @@ Bu yöntem nsec'inizi doğrudan işlemenizi gerektirir, bu nedenle cihaz bağlam
 - **İstemci tarafı transkripsiyon yok** — WASM Whisper modeli, mobilde pratik olmayan önemli bellek ve CPU kaynakları gerektirir. Çağrı transkripsiyonu sadece masaüstünde mevcuttur.
 - **Düşük kripto performansı** — Mobil uygulama aynı Rust kripto çekirdeğini UniFFI aracılığıyla kullanırken, işlemler düşük kaliteli cihazlarda masaüstü yerel performansına göre daha yavaş olabilir.
 - **Sınırlı yönetici özellikleri** — Bazı yönetici işlemleri (toplu gönüllü yönetimi, ayrıntılı ayar yapılandırması) sadece masaüstü uygulamasında mevcuttur. Mobil uygulama çoğu yönetici ekranı için salt okunur görünümler sağlar.
-- **WebRTC çağrısı yok** — Mobil gönüllüler çağrıları telefon numaraları üzerinden telefon sağlayıcısı aracılığıyla alır, tarayıcı üzerinden değil. WebRTC uygulama içi çağrısı sadece masaüstündedir.
 - **Pil ve bağlantı** — Uygulama, gerçek zamanlı güncellemeleri almak için kalıcı bir bağlantıya ihtiyaç duyar. Arka plan modu, OS güç yönetimi tarafından sınırlanabilir. Güvenilir bildirimler için vardiyalar sırasında uygulamayı ön planda tutun.
 
 ## Mobil sorunları giderme

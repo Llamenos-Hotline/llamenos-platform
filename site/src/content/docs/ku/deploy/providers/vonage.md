@@ -56,17 +56,6 @@ Vonage mîhengê di nav "Applications" de kom dike:
 
 Ji hejmara hotline ya xwe bang bikin. Hûn divê menuya hilbijartina zimanê bibihîzin. Piştrast bikin ku bangan ber bi xwebexşên li ser şevê tên rêvebirin.
 
-## Sazkirina WebRTC (bijarte)
-
-WebRTC-ya Vonage nasnameyên Sepanê ku we berê çêkirî bikar tîne:
-
-1. Di Llamenos de, biçin **Settings** > **Telephony Provider**
-2. **WebRTC Calling** çalak bikin
-3. Naveroka **Private Key** têkevin (nivîsa PEM-a tevahî ji pelê ku we daxûstand)
-4. **Save** bikirtînin
-
-Application ID berê hatiye mîhengkirin. Vonage JWT-ên RS256 bi karanîna private key ji bo erêkirina gerokê çêdike.
-
 ## Notên taybet ên Vonage
 
 - **NCCO vs TwiML**: Vonage NCCO (Nexmo Call Control Objects) di formata JSON de li şûna nîşankirina XML bikar tîne. Adaptera Llamenos bi xweber formata rast çêdike.

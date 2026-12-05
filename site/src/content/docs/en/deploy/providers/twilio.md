@@ -60,28 +60,11 @@ Replace `your-domain.com` with your actual Llamenos deployment URL.
 
 Call your hotline number from a phone. You should hear the language selection menu. If you have volunteers on shift, the call will ring through.
 
-## WebRTC setup (optional)
+## In-app calling
 
-To enable volunteers to answer calls in their browser instead of their phone:
+Calls through Twilio ring volunteers' phones. Volunteers cannot answer them in a browser through Twilio: Llámenos has no Twilio browser calling. If the admin settings show WebRTC fields for this provider (an API key, an API secret or a TwiML App SID), leave them blank, because nothing uses them.
 
-### Create an API Key
-
-1. Go to **Account** > **API keys & tokens** in the Twilio Console
-2. Click **Create API Key**
-3. Choose **Standard** key type
-4. Save the **SID** and **Secret** -- the secret is shown only once
-
-### Enable in Llamenos
-
-1. Go to **Settings** > **Telephony Provider**
-2. Toggle **WebRTC Calling** on
-3. Enter:
-   - **API Key SID**: from the API key you created
-   - **API Key Secret**: from the API key you created
-   - **TwiML App SID**: from the TwiML App you created
-4. Click **Save**
-
-See [WebRTC Browser Calling](/docs/deploy/providers/webrtc) for volunteer setup and troubleshooting.
+Answering calls inside the app is available only with a self-hosted Asterisk PBX and the SIP edge. See [In-app calling](/docs/deploy/providers/in-app-calling).
 
 ## Troubleshooting
 

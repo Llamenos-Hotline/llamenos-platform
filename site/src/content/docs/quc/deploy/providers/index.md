@@ -7,16 +7,16 @@ Llamenos nrokisaj k'ïy taq telephony providers via ri **TelephonyAdapter** inte
 
 ## Taq providers nik'oj
 
-| Provider | Ruwäch | Rutz'aqat Model | WebSocket Support | Ruchojmil Ruk'ayewal | Utziläj richin |
-|---|---|---|---|---|---|
-| **Twilio** | Cloud | Per-minute | Yes | Easy | Rutikirib'al samaj anin |
-| **SignalWire** | Cloud | Per-minute (yalan) | Yes | Easy | Taq k'ayib'äl nik'oj ruk'ayewal |
-| **Vonage** | Cloud | Per-minute | Yes | Medium | International coverage |
-| **Plivo** | Cloud | Per-minute | Yes | Medium | Budget cloud rucha'ik |
-| **Telnyx** | Cloud | Per-minute | Yes | Medium | Developer-friendly |
-| **Bandwidth** | Cloud | Per-minute | Yes | Medium | US carrier-grade |
-| **Asterisk** | Self-hosted | Xa SIP trunk toj | Yes (via sip-bridge) | Hard | Ruk'u'x samaj rutzil |
-| **FreeSWITCH** | Self-hosted | Xa SIP trunk toj | Yes (via sip-bridge) | Hard | High-volume |
+| Provider | Ruwäch | Rutz'aqat Model | Ruchojmil Ruk'ayewal | Utziläj richin |
+|---|---|---|---|---|
+| **Twilio** | Cloud | Per-minute | Easy | Rutikirib'al samaj anin |
+| **SignalWire** | Cloud | Per-minute (yalan) | Easy | Taq k'ayib'äl nik'oj ruk'ayewal |
+| **Vonage** | Cloud | Per-minute | Medium | International coverage |
+| **Plivo** | Cloud | Per-minute | Medium | Budget cloud rucha'ik |
+| **Telnyx** | Cloud | Per-minute | Medium | Developer-friendly |
+| **Bandwidth** | Cloud | Per-minute | Medium | US carrier-grade |
+| **Asterisk** | Self-hosted | Xa SIP trunk toj | Hard | Ruk'u'x samaj rutzil |
+| **FreeSWITCH** | Self-hosted | Xa SIP trunk toj | Hard | High-volume |
 
 ## Rutz'aqat rucha'ik
 
@@ -39,7 +39,6 @@ Approximate per-minute taq toj richin US voice calls (yalan pa region chuqa' vol
 | Live transcription | Yes | Yes | Yes | Yes | Yes (via bridge) |
 | Voice CAPTCHA | Yes | Yes | Yes | Yes | Yes |
 | Voicemail | Yes | Yes | Yes | Yes | Yes |
-| WebRTC browser calling | Yes | Yes | Yes | Yes | Yes (SIP.js) |
 | Webhook validation | Yes | Yes | Yes | Yes | Custom (HMAC) |
 | Parallel ringing | Yes | Yes | Yes | Yes | Yes |
 
@@ -73,4 +72,3 @@ Katz'eto' junjun taq ruchojmil taq ruchojmil:
 - [Ruchojmil: SMS](/docs/en/deploy/providers/sms)
 - [Ruchojmil: WhatsApp](/docs/en/deploy/providers/whatsapp)
 - [Ruchojmil: Signal](/docs/en/deploy/providers/signal)
-- [WebRTC Browser Calling](/docs/en/deploy/providers/webrtc)

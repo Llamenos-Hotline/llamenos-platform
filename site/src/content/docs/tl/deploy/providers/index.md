@@ -7,13 +7,13 @@ Sinusuportahan ng Llamenos ang maraming telephony provider sa pamamagitan ng **T
 
 ## Mga sinusuportahang provider
 
-| Provider | Uri | Modelo ng Presyo | WebRTC Support | Kahirapan ng Setup | Pinakamainam Para Sa |
-|---|---|---|---|---|---|
-| **Twilio** | Cloud | Bawat minuto | Oo | Madali | Mabilis na pagsisimula |
-| **SignalWire** | Cloud | Bawat minuto (mas mura) | Oo | Madali | Mga organisasyong nagtitipid |
-| **Vonage** | Cloud | Bawat minuto | Oo | Katamtaman | Internasyonal na saklaw |
-| **Plivo** | Cloud | Bawat minuto | Oo | Katamtaman | Murang cloud na opsyon |
-| **Asterisk** | Self-hosted | Gastos lang ng SIP trunk | Oo (SIP.js) | Mahirap | Pinakamataas na privacy, deployment sa malaking sukat |
+| Provider | Uri | Modelo ng Presyo | Kahirapan ng Setup | Pinakamainam Para Sa |
+|---|---|---|---|---|
+| **Twilio** | Cloud | Bawat minuto | Madali | Mabilis na pagsisimula |
+| **SignalWire** | Cloud | Bawat minuto (mas mura) | Madali | Mga organisasyong nagtitipid |
+| **Vonage** | Cloud | Bawat minuto | Katamtaman | Internasyonal na saklaw |
+| **Plivo** | Cloud | Bawat minuto | Katamtaman | Murang cloud na opsyon |
+| **Asterisk** | Self-hosted | Gastos lang ng SIP trunk | Mahirap | Pinakamataas na privacy, deployment sa malaking sukat |
 
 ## Paghahambing ng presyo
 
@@ -37,7 +37,6 @@ Lahat ng cloud provider ay singil bawat minuto na may per-second granularity. An
 | Live transcription | Oo | Oo | Oo | Oo | Oo (sa pamamagitan ng bridge) |
 | Voice CAPTCHA | Oo | Oo | Oo | Oo | Oo |
 | Voicemail | Oo | Oo | Oo | Oo | Oo |
-| WebRTC browser calling | Oo | Oo | Oo | Oo | Oo (SIP.js) |
 | Webhook validation | Oo | Oo | Oo | Oo | Custom (HMAC) |
 | Parallel ringing | Oo | Oo | Oo | Oo | Oo |
 | Queue / hold music | Oo | Oo | Oo | Oo | Oo |
@@ -59,4 +58,3 @@ Tingnan ang mga indibidwal na setup guide para sa hakbang-hakbang na mga tagubil
 - [Setup: Vonage](/docs/deploy/providers/vonage)
 - [Setup: Plivo](/docs/deploy/providers/plivo)
 - [Setup: Asterisk (Self-Hosted)](/docs/deploy/providers/asterisk)
-- [WebRTC Browser Calling](/docs/deploy/providers/webrtc)

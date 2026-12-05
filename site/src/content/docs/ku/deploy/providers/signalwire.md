@@ -52,16 +52,6 @@ Li [signalwire.com/signup](https://signalwire.com/signup) qeyd bibin. Di dema qe
 
 Ji hejmara hotline ya xwe bang bikin. Hûn divê menuya hilbijartina zimanê bibihîzin û paşê riya bangê were rêvebirin.
 
-## Sazkirina WebRTC (bijarte)
-
-WebRTC-ya SignalWire heman nîşana API-ya ku Twilio bikar tîne:
-
-1. Di Dashboard-a SignalWire ya xwe de, **API Key**-ek di bin **API** > **Tokens** de çêbikin
-2. Di Llamenos de, biçin **Settings** > **Telephony Provider**
-3. **WebRTC Calling** çalak bikin
-4. API Key SID, API Key Secret, û Application SID têkevin
-5. **Save** bikirtînin
-
 ## Cudahiyên ji Twilio
 
 - **LaML vs TwiML**: SignalWire LaML bikar tîne, ku bi fonksiyonalîteyî bi TwiML re yek e. Llamenos bi xweber vê rêve dibe.

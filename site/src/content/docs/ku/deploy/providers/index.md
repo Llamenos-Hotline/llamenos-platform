@@ -7,16 +7,16 @@ Llamenos bi navgîniya rûyê **TelephonyAdapter** xwe ji gelek pêşkêşkarên
 
 ## Pêşkêşkarên piştgirî
 
-| Pêşkêşkar | Cure | Modela Bihayê | Piştgirîya WebRTC | Zehmetiya Sazkirinê | Herî Baş Ji Bo |
-|---|---|---|---|---|---|
-| **Twilio** | Cloud | Li gorî deqîqe | Erê | Hesan | Bi lez dest pê kirin |
-| **SignalWire** | Cloud | Li gorî deqîqe (erzantir) | Erê | Hesan | Saziyên li ser lêçûnê |
-| **Vonage** | Cloud | Li gorî deqîqe | Erê | Navîn | Berfirehbûna navneteweyî |
-| **Plivo** | Cloud | Li gorî deqîqe | Erê | Navîn | Vebijarka cloud-a erzan |
-| **Telnyx** | Cloud | Li gorî deqîqe | Erê | Navîn | Ji bo pêşvebiran hêsan |
-| **Bandwidth** | Cloud | Li gorî deqîqe | Erê | Navîn | Kalîteya US carrier-grade |
-| **Asterisk** | Xweser | Tenê lêçûna SIP trunk | Erê (bi sip-bridge) | Zehmet | Ewlehiya herî zêde |
-| **FreeSWITCH** | Xweser | Tenê lêçûna SIP trunk | Erê (bi sip-bridge) | Zehmet | Bilind-hêjmara bangên |
+| Pêşkêşkar | Cure | Modela Bihayê | Zehmetiya Sazkirinê | Herî Baş Ji Bo |
+|---|---|---|---|---|
+| **Twilio** | Cloud | Li gorî deqîqe | Hesan | Bi lez dest pê kirin |
+| **SignalWire** | Cloud | Li gorî deqîqe (erzantir) | Hesan | Saziyên li ser lêçûnê |
+| **Vonage** | Cloud | Li gorî deqîqe | Navîn | Berfirehbûna navneteweyî |
+| **Plivo** | Cloud | Li gorî deqîqe | Navîn | Vebijarka cloud-a erzan |
+| **Telnyx** | Cloud | Li gorî deqîqe | Navîn | Ji bo pêşvebiran hêsan |
+| **Bandwidth** | Cloud | Li gorî deqîqe | Navîn | Kalîteya US carrier-grade |
+| **Asterisk** | Xweser | Tenê lêçûna SIP trunk | Zehmet | Ewlehiya herî zêde |
+| **FreeSWITCH** | Xweser | Tenê lêçûna SIP trunk | Zehmet | Bilind-hêjmara bangên |
 
 ## Berawirdkirina bihan
 
@@ -39,7 +39,6 @@ Lêçûnên texmînbûyî ji bo bangên dengê li DYA (li gorî herêm û hêjma
 | Transkripsiyona zindî | Erê | Erê | Erê | Erê | Erê (bi bridge) |
 | Voice CAPTCHA | Erê | Erê | Erê | Erê | Erê |
 | Peyama dengî | Erê | Erê | Erê | Erê | Erê |
-| WebRTC browser calling | Erê | Erê | Erê | Erê | Erê (SIP.js) |
 | Webhook validation | Erê | Erê | Erê | Erê | Xweser (HMAC) |
 | Parallel ringing | Erê | Erê | Erê | Erê | Erê |
 
@@ -73,4 +72,3 @@ Rêberên sazkirina takekesî bibînin:
 - [Sazkirin: SMS](/docs/en/deploy/providers/sms)
 - [Sazkirin: WhatsApp](/docs/en/deploy/providers/whatsapp)
 - [Sazkirin: Signal](/docs/en/deploy/providers/signal)
-- [WebRTC Browser Calling](/docs/en/deploy/providers/webrtc)

@@ -55,29 +55,6 @@ Twilio Konsolunda telefon numaranızın yapılandırmasına gidin:
 
 Bir telefondan yardım hattı numaranızı arayın. Dil seçimi menüsünü duymalısınız. Vardiyada gönüllüleriniz varsa, çağrı yönlendirilecektir.
 
-## WebRTC kurulumu (isteğe bağlı)
-
-Gönüllülerin çağrıları telefonları yerine tarayıcılarında yanıtlamasını sağlamak için:
-
-### Bir API Anahtarı oluşturun
-
-1. Twilio Konsolunda **Hesap** > **API anahtarları ve tokenlar** bölümüne gidin
-2. **API Anahtarı Oluştur**'a tıklayın
-3. **Standart** anahtar türünü seçin
-4. **SID** ve **Secret**'ı kaydedin — secret sadece bir kez gösterilir
-
-### Llamenos'ta etkinleştirin
-
-1. **Ayarlar** > **Telefon Sağlayıcısı** bölümüne gidin
-2. **WebRTC Çağrısı**'nı açın
-3. Şunları girin:
-   - **API Anahtarı SID**: oluşturduğunuz API anahtarından
-   - **API Anahtarı Secret**: oluşturduğunuz API anahtarından
-   - **TwiML Uygulama SID**: oluşturduğunuz TwiML Uygulamasından
-4. **Kaydet**'e tıklayın
-
-Gönüllü kurulumu ve sorun giderme için [WebRTC Tarayıcı Çağrıları](/docs/deploy/providers/webrtc) bölümüne bakın.
-
 ## Sorun giderme
 
 - **Çağrılar gelmiyor**: Webhook URL'sinin doğru olduğunu ve sunucunuzun dağıtıldığını doğrulayın. Twilio Konsol hata günlüklerini kontrol edin.

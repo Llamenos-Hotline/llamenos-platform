@@ -83,7 +83,6 @@ Provisioning process आपका nsec plaintext में कभी transmit �
 | Admin settings | हाँ (पूर्ण) | हाँ (सीमित) |
 | Volunteers प्रबंधित करना | हाँ | केवल देखना |
 | Audit logs देखना | हाँ | हाँ |
-| WebRTC browser calling | हाँ | नहीं (native phone उपयोग करता है) |
 | Push notifications | OS notifications | Native push (FCM/APNS) |
 | Auto-update | Tauri updater | App Store / TestFlight |
 | File attachments (reports) | हाँ | हाँ |
@@ -93,7 +92,6 @@ Provisioning process आपका nsec plaintext में कभी transmit �
 - **कोई client-side transcription नहीं** — WASM Whisper model को महत्वपूर्ण memory और CPU resources की जरूरत है जो mobile पर अव्यावहारिक है। Call transcription केवल desktop पर उपलब्ध है।
 - **कम crypto performance** — जबकि मोबाइल ऐप UniFFI के माध्यम से उसी Rust crypto core का उपयोग करता है, operations lower-end devices पर desktop native performance की तुलना में धीमी हो सकती हैं।
 - **सीमित admin features** — कुछ admin operations (bulk volunteer management, detailed settings configuration) केवल desktop ऐप में उपलब्ध हैं। मोबाइल ऐप अधिकांश admin screens के लिए read-only views प्रदान करता है।
-- **कोई WebRTC calling नहीं** — मोबाइल स्वयंसेवक ब्राउज़र के माध्यम से नहीं बल्कि telephony provider के माध्यम से अपने phone number पर कॉल receive करते हैं। WebRTC in-app calling केवल desktop के लिए है।
 - **Battery और connectivity** — Real-time updates receive करने के लिए ऐप को persistent connection चाहिए। Background mode OS power management द्वारा सीमित हो सकता है। विश्वसनीय notifications के लिए shifts के दौरान ऐप को foreground में रखें।
 
 ## मोबाइल समस्याओं का निवारण

@@ -39,8 +39,8 @@ Llámenos was designed from the start to protect callers and volunteers against 
 
 ### Cloud Providers (6)
 
-- **Twilio** — Full WebRTC, programmable voice, SIP trunking
-- **SignalWire** — Twilio-compatible API, lower cost, WebRTC support
+- **Twilio** — Programmable voice, SIP trunking
+- **SignalWire** — Twilio-compatible API, lower cost
 - **Vonage** (Nexmo) — European data residency option
 - **Plivo** — Cost-effective, global coverage
 - **Telnyx** — Competitive pricing, Mission Control Portal integration
@@ -63,7 +63,7 @@ Both use the `SipBridgeAdapter` base class with `PBX_TYPE` env var selecting the
 
 **Voicemail fallback** — Callers can leave a voicemail (up to 5 minutes). Voicemails are transcribed on the server, then the transcript is encrypted for admin review.
 
-**WebRTC browser calling** — Volunteers answer calls directly in the browser without a phone. Provider-specific WebRTC token generation for Twilio, SignalWire, Vonage, and Plivo.
+**In-app calling** — Volunteers answer calls inside the app instead of on a personal phone, over your own SIP edge. Requires self-hosted Asterisk. Cloud providers ring volunteers' phones.
 
 **Spam mitigation** — Voice CAPTCHA (randomized 4-digit keypad input), sliding-window rate limiting per phone number, and real-time ban lists. Admins toggle each control independently without restarts. Custom IVR prompts with TTS fallback.
 

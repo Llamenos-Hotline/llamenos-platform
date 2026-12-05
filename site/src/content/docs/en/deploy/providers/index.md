@@ -10,16 +10,16 @@ Llamenos supports multiple telephony providers through its **TelephonyAdapter** 
 
 ## Supported providers
 
-| Provider | Type | Pricing Model | WebRTC Support | Setup Difficulty | Best For |
+| Provider | Type | Pricing Model | In-app calling | Setup Difficulty | Best For |
 |---|---|---|---|---|---|
-| **Twilio** | Cloud | Per-minute | Yes | Easy | Getting started quickly |
-| **SignalWire** | Cloud | Per-minute (cheaper) | Yes | Easy | Cost-conscious organizations |
-| **Vonage** | Cloud | Per-minute | Yes | Medium | International coverage |
-| **Plivo** | Cloud | Per-minute | Yes | Medium | Budget cloud option |
-| **Telnyx** | Cloud | Per-minute | Yes | Medium | Developer-friendly |
-| **Bandwidth** | Cloud | Per-minute | Yes | Medium | US carrier-grade |
-| **Asterisk** | Self-hosted | SIP trunk cost only | Yes (via sip-bridge) | Hard | Maximum privacy |
-| **FreeSWITCH** | Self-hosted | SIP trunk cost only | Yes (via sip-bridge) | Hard | High-volume |
+| **Twilio** | Cloud | Per-minute | No (rings phones) | Easy | Getting started quickly |
+| **SignalWire** | Cloud | Per-minute (cheaper) | No (rings phones) | Easy | Cost-conscious organizations |
+| **Vonage** | Cloud | Per-minute | No (rings phones) | Medium | International coverage |
+| **Plivo** | Cloud | Per-minute | No (rings phones) | Medium | Budget cloud option |
+| **Telnyx** | Cloud | Per-minute | No (rings phones) | Medium | Developer-friendly |
+| **Bandwidth** | Cloud | Per-minute | No (rings phones) | Medium | US carrier-grade |
+| **Asterisk** | Self-hosted | SIP trunk cost only | Yes (with the SIP edge) | Hard | Maximum privacy |
+| **FreeSWITCH** | Self-hosted | SIP trunk cost only | No (rings phones) | Hard | High-volume |
 
 ## Pricing comparison
 
@@ -42,7 +42,7 @@ Approximate per-minute costs for US voice calls (vary by region and volume):
 | Live transcription | Yes | Yes | Yes | Yes | Yes (via bridge) |
 | Voice CAPTCHA | Yes | Yes | Yes | Yes | Yes |
 | Voicemail | Yes | Yes | Yes | Yes | Yes |
-| WebRTC browser calling | Yes | Yes | Yes | Yes | Yes (SIP.js) |
+| In-app calling (answer in the app) | No | No | No | No | Yes (with the SIP edge) |
 | Webhook validation | Yes | Yes | Yes | Yes | Custom (HMAC) |
 | Parallel ringing | Yes | Yes | Yes | Yes | Yes |
 
@@ -76,4 +76,4 @@ See individual setup guides:
 - [Setup: SMS](/docs/deploy/providers/sms)
 - [Setup: WhatsApp](/docs/deploy/providers/whatsapp)
 - [Setup: Signal](/docs/deploy/providers/signal)
-- [WebRTC Browser Calling](/docs/deploy/providers/webrtc)
+- [In-app calling](/docs/deploy/providers/in-app-calling)

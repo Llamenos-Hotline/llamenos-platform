@@ -56,17 +56,6 @@ Vonage regroupe la configuration dans des "Applications" :
 
 Appelez votre numero de ligne. Vous devriez entendre le menu de selection de langue. Verifiez que les appels sont achemines vers les benevoles en service.
 
-## Configuration WebRTC (optionnel)
-
-Vonage WebRTC utilise les identifiants d'Application que vous avez deja crees :
-
-1. Dans Llamenos, allez dans **Parametres** > **Fournisseur de telephonie**
-2. Activez **Appels WebRTC**
-3. Saisissez le contenu de la **cle privee** (le texte PEM complet du fichier que vous avez telecharge)
-4. Cliquez sur **Enregistrer**
-
-Le Application ID est deja configure. Vonage genere des JWT RS256 en utilisant la cle privee pour l'authentification du navigateur.
-
 ## Notes specifiques a Vonage
 
 - **NCCO vs TwiML** : Vonage utilise NCCO (Nexmo Call Control Objects) au format JSON au lieu du balisage XML. L'adaptateur Llamenos genere automatiquement le format correct.

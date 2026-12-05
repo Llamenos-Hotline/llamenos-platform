@@ -52,16 +52,6 @@ SignalWire 是 Twilio 的一个经济实惠的替代方案，具有兼容的 API
 
 拨打您的热线号码。您应该会听到语言选择菜单，随后是通话流程。
 
-## WebRTC 设置（可选）
-
-SignalWire WebRTC 使用与 Twilio 相同的 API Key 模式：
-
-1. 在 SignalWire 仪表板中，在 **API** > **Tokens** 下创建一个 **API Key**
-2. 在 Llamenos 中，转到**设置** > **电话服务提供商**
-3. 开启 **WebRTC 通话**
-4. 输入 API Key SID、API Key Secret 和 Application SID
-5. 点击**保存**
-
 ## 与 Twilio 的差异
 
 - **LaML 与 TwiML**：SignalWire 使用 LaML，功能上与 TwiML 相同。Llamenos 会自动处理此差异。

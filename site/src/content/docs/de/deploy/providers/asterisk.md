@@ -222,17 +222,6 @@ Halten Sie Asterisk aktuell, um Sicherheitsluecken zu beheben:
 sudo apt update && sudo apt upgrade asterisk
 ```
 
-## WebRTC mit Asterisk
-
-Asterisk unterstuetzt WebRTC ueber seinen integrierten WebSocket-Transport und SIP.js im Browser. Dies erfordert zusaetzliche Konfiguration:
-
-1. Aktivieren Sie den WebSocket-Transport in `http.conf`
-2. Erstellen Sie PJSIP-Endpoints fuer WebRTC-Clients
-3. Konfigurieren Sie DTLS-SRTP fuer die Medienverschluesselung
-4. Verwenden Sie SIP.js auf der Client-Seite (wird automatisch von Llamenos konfiguriert, wenn Asterisk ausgewaehlt ist)
-
-Die WebRTC-Einrichtung mit Asterisk ist aufwaendiger als bei Cloud-Anbietern. Siehe den Leitfaden [WebRTC-Browseranrufe](/docs/deploy/providers/webrtc) fuer Details.
-
 ## Fehlerbehebung
 
 - **ARI-Verbindung abgelehnt**: Ueberpruefen Sie, ob `http.conf` `enabled=yes` hat und die Bind-Adresse korrekt ist.

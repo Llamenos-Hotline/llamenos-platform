@@ -30,7 +30,6 @@ Ihre Datenschutzbelastung hangt davon ab, welche Kanale Sie aktivieren:
 |-----------------------|------------------------|----------------------|-------------------------------------|
 | Twilio/SignalWire/Vonage/Plivo | Audioanruf (live), Anrufaufzeichnungen | Anruf-Metadaten | Notizen, Transkriptionen |
 | Selbst gehostetes Asterisk | Nichts (Sie kontrollieren es) | Anruf-Metadaten | Notizen, Transkriptionen |
-| Browser-zu-Browser (WebRTC) | Nichts | Anruf-Metadaten | Notizen, Transkriptionen |
 
 **Vorladung des Telefonieanbieters**: Sie haben Anrufdetaildatensatze (Zeiten, Nummern, Dauern). Sie haben KEINE Anrufnotizen oder Transkriptionen. Aufzeichnung ist standardmaßig deaktiviert.
 
@@ -160,10 +159,7 @@ Wenn Ehrenamtliche Anrufe auf ihren personlichen Telefonen empfangen, werden ihr
 | Szenario | Telefonnummer sichtbar fur |
 |----------|--------------------------|
 | PSTN-Anruf zum Telefon des Ehrenamtlichen | Telefondienstanbieter, Mobilfunkanbieter |
-| Browser-zu-Browser (WebRTC) | Niemand (Audio bleibt im Browser) |
 | Selbst gehostetes Asterisk + SIP-Telefon | Nur Ihr Asterisk-Server |
-
-**Zum Schutz von Ehrenamtlichen-Telefonnummern**: Verwenden Sie browserbasierte Anrufe (WebRTC) oder stellen Sie SIP-Telefone bereit, die mit selbst gehostetem Asterisk verbunden sind.
 
 ---
 

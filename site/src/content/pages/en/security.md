@@ -30,7 +30,7 @@ Your privacy exposure depends on which channels you enable:
 |---------------|-------------------------|-------------------|------------------------------|
 | Twilio/SignalWire/Vonage/Plivo | Call audio (live), call records | Call metadata; call recordings and transcripts, if your hub enables them | Notes |
 | Self-hosted Asterisk | Nothing (you control it) | Call metadata; call recordings and transcripts, if your hub enables them | Notes |
-| Browser-to-browser (WebRTC) | Nothing | Call metadata | Notes |
+| In-app calling (self-hosted Asterisk + SIP edge) | Nothing (you control it) | Call metadata | Notes |
 
 **Telephony provider subpoena**: They have call detail records (times, phone numbers, durations). They do NOT have your call notes. Recording is disabled by default. If your hub enables it, the provider records the call, the server downloads the audio and asks the provider to delete its copy.
 
@@ -176,10 +176,10 @@ When volunteers receive calls to their personal phones, their numbers are expose
 | Scenario | Phone number visible to |
 |----------|------------------------|
 | PSTN call to volunteer's phone | Telephony provider, phone carrier |
-| Browser-to-browser (WebRTC) | No one (audio stays in browser) |
+| In-app calling (self-hosted Asterisk + SIP edge) | No one (the phone is not dialled) |
 | Self-hosted Asterisk + SIP phone | Only your Asterisk server |
 
-**To protect volunteer phone numbers**: Use browser-based calling (WebRTC) or provide SIP phones connected to self-hosted Asterisk.
+**To protect volunteer phone numbers**: Use in-app calling with self-hosted Asterisk, or provide SIP phones connected to self-hosted Asterisk.
 
 ---
 

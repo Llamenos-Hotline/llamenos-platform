@@ -83,7 +83,6 @@ Yaa método requiere ke kunche'e nsec directamente, asi ke úselo solo nuu vincu
 | Configuración ña'a | Saa (completo) | Saa (limitado) |
 | Ke kunche'e voluntarios | Saa | Solo ver |
 | Ver logs auditoría | Saa | Saa |
-| Llamadas WebRTC navegador | Saa | No (usa teléfono nativo) |
 | Notificaciones push | Notificaciones SO | Push nativo (FCM/APNS) |
 | Actualización automática | Actualizador Tauri | App Store / TestFlight |
 | Archivos adjuntos (reportes) | Saa | Saa |
@@ -93,7 +92,6 @@ Yaa método requiere ke kunche'e nsec directamente, asi ke úselo solo nuu vincu
 - **No transcripción lado cliente** — Modelo WASM Whisper requiere recursos memoria ni CPU significativos ke son imprácticos nuu móvil. Transcripción llamadas solo está disponible nuu escritorio.
 - **Rendimiento criptográfico reducido** — Aunque aplicación móvil usa mismo núcleo criptográfico Rust vía UniFFI, operaciones pueden ser más lentas nuu dispositivos gama baja comparado nuu rendimiento nativo escritorio.
 - **Características ña'a limitadas** — Algunas operaciones ña'a (gestión masiva voluntarios, configuración detallada) solo están disponibles nuu aplicación escritorio. Aplicación móvil proporciona vistas solo lectura nuu mayoría pantallas ña'a.
-- **No llamadas WebRTC** — Voluntarios móviles reciben llamadas nuu número telefónico vía proveedor telefonía, no nuu navegador. Llamadas WebRTC nuu aplicación son solo escritorio.
 - **Batería ni conectividad** — Aplicación necesita conexión persistente nuu recibir actualizaciones nuu tiempo real. Modo segundo plano puede estar limitado por gestión energía SO. Mantener aplicación nuu primer plano nuu turnos nuu notificaciones confiables.
 
 ## Ke kunche'e problemas móviles

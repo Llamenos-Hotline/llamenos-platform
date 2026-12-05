@@ -83,7 +83,6 @@ Metòd sa a mande pou jere nsec ou dirèkteman, konsa sèlman itilize li si lye 
 | Paramèt admin | Wi (konplè) | Wi (limite) |
 | Jere volontè | Wi | Gade sèlman |
 | Wè jounal odite | Wi | Wi |
-| Apèl navigatè WebRTC | Wi | Non (itilize telefòn natif natal) |
 | Notifikasyon pousif | Notifikasyon OS | Pousif natif natal (FCM/APNS) |
 | Mizajou otomatik | Updater Tauri | App Store / TestFlight |
 | Atachman fichye (rapò) | Wi | Wi |
@@ -93,7 +92,6 @@ Metòd sa a mande pou jere nsec ou dirèkteman, konsa sèlman itilize li si lye 
 - **Pa gen trankskripsyon bò kliyan** — Modèl WASM Whisper la bezwen resous memwa ak CPU enpòtan ki enpratikal sou mobil. Trankskripsyon apèl sèlman disponib sou desktop.
 - **Pèfòmans kripto redui** — Pandan aplikasyon mobil la itilize menm kè kripto Rust via UniFFI, operasyon ka pi lant sou aparèy ba nivo konpare ak pèfòmans natif natal desktop.
 - **Karakteristik admin limite** — Kèk operasyon admin (jesyon volontè an vrac, konfigirasyon paramèt detaye) sèlman disponib nan aplikasyon desktop la. Aplikasyon mobil la bay vit li sèlman pou pifò ekran admin.
-- **Pa gen apèl WebRTC** — Volontè mobil resevwa apèl sou nimewo telefòn yo via founisè telefoni a, pa atravè navigatè a. Apèl nan aplikasyon WebRTC se pou desktop sèlman.
 - **Batri ak konektivite** — Aplikasyon an bezwen yon koneksyon pèsistan pou resevwa mizajou an tan reyèl. Mòd background ka limite pa jesyon enèji OS. Kenbe aplikasyon an nan premye plan pandan sèvis pou notifikasyon fyab.
 
 ## Depannaj pwoblèm mobil

@@ -30,7 +30,6 @@ Asturnaantaadu waxay ku xiran tahay kanaalada aad shiddo:
 |---|---|---|---|
 | Twilio/SignalWire/Vonage/Plivo | Maqalka wicitaanka (nool), diiwaanada wicitaanka | Xogta wicitaanka | Qoraallada, qoraal-qaadista |
 | Asterisk la is-hawlgabeeyay | Waxba (adaa kontoroola) | Xogta wicitaanka | Qoraallada, qoraal-qaadista |
-| Browser-ka-browser-ka (WebRTC) | Waxba | Xogta wicitaanka | Qoraallada, qoraal-qaadista |
 
 **Yeedhista bixiyaha telefoonada**: Waxay leeyihiin diiwaanada faahfaahsan ee wicitaanka (wakhtiyada, lambarrada taleefannada, muddada). Ma **helaan** qoraallada wicitaanka ama qoraal-qaadista. Duubista waa la damiyay sida caadiga ah.
 
@@ -177,10 +176,7 @@ Marka tabaruceyaashu ku helaan wicitaannada taleefankooda shakhsiga ah, lambarra
 | Heerka | Lambarka taleefanka waxaa arka |
 |---|---|
 | Wicitaanka PSTN ee taleefanka tabaruce | Bixiyaha telefoonada, sidaha taleefanka |
-| Browser-ka-browser-ka (WebRTC) | Qofna (maqalku wuxuu ku jiraa browser-ka) |
 | Asterisk la is-hawlgabeeyay + taleefanka SIP | Server-kaaga Asterisk oo keliya |
-
-**Si loo ilaaliyo lambarrada taleefannada tabaruceyaasha**: Isticmaal wicitaannada browser-ka ku-saleysan (WebRTC) ama bixi taleefannada SIP oo ku xiran Asterisk la is-hawlgabeeyay.
 
 ---
 

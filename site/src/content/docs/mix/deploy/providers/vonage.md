@@ -56,17 +56,6 @@ Vonage agrupa configuración en "Aplicaciones":
 
 Llame a número línea caliente. Debería escuchar menú selección idioma. Verifique ke llamadas se enrutan a voluntarios de turno.
 
-## Configuración WebRTC (opcional)
-
-Vonage WebRTC usa credenciales Aplicación ya creadas:
-
-1. Nu Llámenos, vaya a **Configuración** > **Proveedor Telefonía**
-2. Active **WebRTC Calling**
-3. Ke pegue contenido **Private Key** (texto PEM completo del archivo descargado)
-4. Clic **Guardar**
-
-Application ID ya está configurado. Vonage genera JWT RS256 usando llave privada nuu autenticación navegador.
-
 ## Notas específicas Vonage
 
 - **NCCO vs TwiML**: Vonage usa NCCO (Nexmo Call Control Objects) nuu formato JSON en lugar de marcado XML. Adaptador Llámenos genera formato correcto automáticamente.

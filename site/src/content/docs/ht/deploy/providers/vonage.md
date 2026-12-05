@@ -56,17 +56,6 @@ Vonage regwoupe konfigirasyon nan "Applications":
 
 Rele nimewo liy dirèk ou a. Ou ta dwe tande meni seleksyon lang la. Verifye ke apèl yo dirije bay volontè ki nan ekip travay.
 
-## WebRTC setup (opsyonèl)
-
-Vonage WebRTC itilize idantifyan Application ou te deja kreye yo:
-
-1. Nan Llamenos, ale nan **Settings** > **Telephony Provider**
-2. Aktive **WebRTC Calling**
-3. Antre kontni **Private Key** a (tèks PEM konplè nan fichye ou te telechaje a)
-4. Klike sou **Save**
-
-Application ID a deja konfigire. Vonage jenere JWT RS256 ki itilize kle prive a pou otantifikasyon navigatè.
-
 ## Nòt espesifik pou Vonage
 
 - **NCCO vs TwiML**: Vonage itilize NCCO (Nexmo Call Control Objects) nan fòma JSON olye ke XML markup. Adaptatè Llamenos a jenere fòma ki kòrèk otomatikman.

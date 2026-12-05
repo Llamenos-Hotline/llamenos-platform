@@ -52,16 +52,6 @@ Enskri nan [signalwire.com/signup](https://signalwire.com/signup). Pandan enskri
 
 Rele nimewo liy dirèk ou a. Ou ta dwe tande meni seleksyon lang la ak tout pwosesis apèl la.
 
-## WebRTC setup (opsyonèl)
-
-SignalWire WebRTC itilize menm modèl API key tankou Twilio:
-
-1. Nan SignalWire Dashboard ou a, kreye yon **API Key** anba **API** > **Tokens**
-2. Nan Llamenos, ale nan **Settings** > **Telephony Provider**
-3. Aktive **WebRTC Calling**
-4. Antre API Key SID, API Key Secret, ak Application SID
-5. Klike sou **Save**
-
 ## Diferans ak Twilio
 
 - **LaML vs TwiML**: SignalWire itilize LaML, ki fonksyonèlman idantik ak TwiML. Llamenos jere sa otomatikman.

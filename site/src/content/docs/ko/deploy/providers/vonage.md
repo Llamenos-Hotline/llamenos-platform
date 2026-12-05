@@ -56,17 +56,6 @@ Vonage는 구성을 "Applications"로 그룹화합니다:
 
 핫라인 번호로 전화를 겁니다. 언어 선택 메뉴가 들려야 합니다. 근무 중인 자원봉사자에게 전화가 라우팅되는지 확인합니다.
 
-## WebRTC 설정 (선택 사항)
-
-Vonage WebRTC는 이미 생성한 Application 자격 증명을 사용합니다:
-
-1. Llamenos에서 **설정** > **전화 서비스 제공업체**로 이동
-2. **WebRTC 통화** 토글 켜기
-3. **Private Key** 내용 입력 (다운로드한 파일의 전체 PEM 텍스트)
-4. **저장** 클릭
-
-Application ID는 초기 설정에서 이미 구성되어 있습니다. Vonage는 브라우저 인증을 위해 private key를 사용하여 RS256 JWT를 생성합니다.
-
 ## Vonage 관련 참고 사항
 
 - **NCCO와 TwiML**: Vonage는 XML 마크업 대신 JSON 형식의 NCCO(Nexmo Call Control Objects)를 사용합니다. Llamenos 어댑터가 올바른 형식을 자동으로 생성합니다.

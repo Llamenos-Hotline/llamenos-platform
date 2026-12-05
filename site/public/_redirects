@@ -1,0 +1,7 @@
+# Cloudflare Pages redirects. Pages renamed so old links keep working.
+# "WebRTC browser calling" through a provider never existed; the page now documents in-app calling
+# over the SIP edge, under a name that says so.
+/docs/deploy/providers/webrtc /docs/deploy/providers/in-app-calling 301
+/:lang/docs/deploy/providers/webrtc /:lang/docs/deploy/providers/in-app-calling 301
+/docs/guides/browser-calling /docs/guides/in-app-calling 301
+/:lang/docs/guides/browser-calling /:lang/docs/guides/in-app-calling 301

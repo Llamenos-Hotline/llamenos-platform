@@ -39,8 +39,8 @@ Llámenos ji destpêkê ve hatiye sêwirandin da ku banger û xwebexşan li dij�
 
 ### Pêşkêşkarên Cloud (6)
 
-- **Twilio** -- WebRTC-a tevahî, dengê bernamekirî, SIP trunking
-- **SignalWire** -- API-ya bi Twilio re hevgirtî, lêçûna kêmtir, piştgirîya WebRTC
+- **Twilio** -- dengê bernamekirî, SIP trunking
+- **SignalWire** -- API-ya bi Twilio re hevgirtî, lêçûna kêmtir
 - **Vonage** (Nexmo) -- Vebijarka cihê daneyan ya Ewropî
 - **Plivo** -- Bi lêçûna kêmtir, berfirehbûna cîhanî
 - **Telnyx** -- Bihayên pêşbazî, entegrasyona Mission Control Portal
@@ -62,8 +62,6 @@ Her du kelasa bingehîn `SipBridgeAdapter` bi guhertoya hawirdorê `PBX_TYPE` ba
 **Rêz bi muzîka bihîstinê** -- Heke hemû xwebexş bizîn bin, bangeran dikevin rêzek bi muzîka bihîstinê ya mîhengkirî. Dema betilandinê mîhengkirî ye (30-300 saniye). Heke bê bersiv, diçe peyama dengî.
 
 **Peyama dengî ya fallback** -- Banger dikarin peyamek dengî bihêlin (heta 5 deqîqe). Peyamên dengî bi navgîniya Whisper-a aliyê xerîdar têne transkripsiyon kirin û ji bo nirxandina rêveber şîfrekirî ne.
-
-**Bangên gerokê WebRTC** -- Xwebexş bangên bi rasterast di gerokê de bêyî telefon bersiv dikin. Çêkirina tokena WebRTC ya taybetî ji bo Twilio, SignalWire, Vonage, û Plivo.
 
 **Spam mitigation** -- Voice CAPTCHA (têketina 4-rəqəmlî ya klavyeyê ya rasthatî), sînorkirina rêjeyê ya per-telefon bi pencereya sliding-window, û lîsteyên qedexe yên dem-rast. Rêveber her kontrol bi serbixwe bêyî rawestandina xebatê toggle dikin. Promptên IVR-ê yên xweser bi alternatîfa TTS.
 

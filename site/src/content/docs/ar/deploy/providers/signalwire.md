@@ -52,16 +52,6 @@ SignalWire هو بديل فعال من حيث التكلفة لـ Twilio مع و
 
 اتصل برقم خط الطوارئ. يجب أن تسمع قائمة اختيار اللغة متبوعة بتدفق المكالمة.
 
-## إعداد WebRTC (اختياري)
-
-يستخدم SignalWire WebRTC نفس نمط مفتاح API كـ Twilio:
-
-1. في لوحة تحكم SignalWire، أنشئ **API Key** ضمن **API** > **Tokens**
-2. في Llamenos، انتقل إلى **الإعدادات** > **مزود خدمة الاتصالات**
-3. فعّل **الاتصال عبر WebRTC**
-4. أدخل API Key SID و API Key Secret و Application SID
-5. انقر على **حفظ**
-
 ## الاختلافات عن Twilio
 
 - **LaML مقابل TwiML**: يستخدم SignalWire لغة LaML، وهي مطابقة وظيفياً لـ TwiML. يتعامل Llamenos مع هذا تلقائياً.

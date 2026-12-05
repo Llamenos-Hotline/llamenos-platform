@@ -54,18 +54,6 @@ Plivo utilise des "Applications XML" pour acheminer les appels :
 
 Appelez votre numero de ligne. Vous devriez entendre le menu de selection de langue et etre achemine via le flux d'appel normal.
 
-## Configuration WebRTC (optionnel)
-
-Plivo WebRTC utilise le SDK navigateur avec vos identifiants existants :
-
-1. Allez dans **Voice** > **Endpoints** dans la console Plivo
-2. Creez un nouveau endpoint (il sert d'identite telephonique du navigateur)
-3. Dans Llamenos, allez dans **Parametres** > **Fournisseur de telephonie**
-4. Activez **Appels WebRTC**
-5. Cliquez sur **Enregistrer**
-
-L'adaptateur genere des tokens HMAC a duree limitee a partir de votre Auth ID et Auth Token pour une authentification securisee du navigateur.
-
 ## Notes specifiques a Plivo
 
 - **XML vs TwiML** : Plivo utilise son propre format XML pour le controle d'appel, qui est similaire mais pas identique a TwiML. L'adaptateur Llamenos genere automatiquement le XML Plivo correct.

@@ -1443,38 +1443,6 @@ Denetim günlüğü, kurcalamayı tespit etmek için bir SHA-256 hash zinciri (`
 
 ---
 
-## WebRTC
-
-```
-GET /api/telephony/webrtc-token
-```
-
-**Kimlik doğrulama:** Gerekli
-
-Tarayıcı içinden çağrı yanıtlamak için sağlayıcıya özgü bir WebRTC belirteci döndürür.
-
-**Yanıt:**
-
-```json
-{ "token": "string", "provider": "twilio", "identity": "hex64" }
-```
-
-Çağrı tercihi yalnızca telefon olarak ayarlanmışsa `400` döndürür.
-
-```
-GET /api/telephony/webrtc-status
-```
-
-**Kimlik doğrulama:** Gerekli
-
-**Yanıt:**
-
-```json
-{ "available": true, "provider": "twilio" }
-```
-
----
-
 ## Cihaz sağlama
 
 Yeni cihazları geçici ECDH anahtar değişimi yoluyla mevcut bir hesaba bağlamak için.

@@ -1443,38 +1443,6 @@ Audit log-ga waxa uu isticmaalaa SHA-256 hash chain (`previousEntryHash` + `entr
 
 ---
 
-## WebRTC
-
-```
-GET /api/telephony/webrtc-token
-```
-
-**Auth:** Required
-
-Soo celiyaa provider-specific WebRTC token for in-browser call answering.
-
-**Response:**
-
-```json
-{ "token": "string", "provider": "twilio", "identity": "hex64" }
-```
-
-Soo celiyaa `400` haddii call preference la set gareeyay to phone kaliya.
-
-```
-GET /api/telephony/webrtc-status
-```
-
-**Auth:** Required
-
-**Response:**
-
-```json
-{ "available": true, "provider": "twilio" }
-```
-
----
-
 ## Device provisioning
 
 For linking new devices to an existing account via ephemeral ECDH key exchange.

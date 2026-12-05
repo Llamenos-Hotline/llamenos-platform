@@ -227,7 +227,7 @@ export const CONFIG: SweepConfig = {
         'sip-bridge/**/*.md',
         '.claude/skills/telephony-messaging-adapters/**',
         'site/src/content/guides/en/call-handling.md',
-        'site/src/content/guides/en/browser-calling.md',
+        'site/src/content/guides/en/in-app-calling.md',
       ],
     },
     {

@@ -204,7 +204,7 @@ If calls are not routing to volunteers:
 
 - Ensure the telephony provider's media servers can reach the volunteer's phone
 - Check for NAT/firewall issues blocking RTP traffic
-- If using WebRTC, verify that STUN/TURN servers are configured correctly
+- If you use [in-app calling](/docs/deploy/providers/in-app-calling), verify that the RTP range (UDP 10000-10199) and the TURN ports (UDP 3478 and the relay range) are open, and that `SIP_EXTERNAL_ADDRESS` is an address volunteers can reach
 - Some VPNs block VoIP traffic — try without the VPN
 
 ### SMS/WhatsApp messages not arriving

@@ -56,17 +56,6 @@ Vonage waxay ururisaa configuration into "Applications":
 
 Wac hotline number-kaaga. Waa inaad maqashaa language selection menu. Verify in calls u gudbaan to on-shift volunteers.
 
-## WebRTC setup (optional)
-
-Vonage WebRTC waxay isticmaashaa Application credentials aad horey u sameysay:
-
-1. In Llamenos, aad u guur **Settings** > **Telephony Provider**
-2. Toggle **WebRTC Calling** on
-3. Geli **Private Key** contents (full PEM text from file aad download-gareysay)
-4. Guji **Save**
-
-Application ID horey ayaa la configure gareeyay. Vonage waxay soo saartaa RS256 JWTs iyadoo isticmaashaa private key for browser authentication.
-
 ## Vonage-specific notes
 
 - **NCCO vs TwiML**: Vonage waxay isticmaashaa NCCO (Nexmo Call Control Objects) in JSON format beddelka XML markup. Llamenos adapter-ka waxay si otomaatig ah u soo saartaa format saxda ah.

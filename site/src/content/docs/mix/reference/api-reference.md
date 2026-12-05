@@ -1443,38 +1443,6 @@ Log auditoría usa cadena hash SHA-256 (`previousEntryHash` + `entryHash`) nuu d
 
 ---
 
-## WebRTC
-
-```
-GET /api/telephony/webrtc-token
-```
-
-**Auth:** Requerido
-
-Devuelve token WebRTC específico proveedor nuu respuesta llamada nuu navegador.
-
-**Respuesta:**
-
-```json
-{ "token": "string", "provider": "twilio", "identity": "hex64" }
-```
-
-Devuelve `400` si preferencia llamada está establecida solo teléfono.
-
-```
-GET /api/telephony/webrtc-status
-```
-
-**Auth:** Requerido
-
-**Respuesta:**
-
-```json
-{ "available": true, "provider": "twilio" }
-```
-
----
-
 ## Aprovisionamiento dispositivo
 
 Nuu vincular nuevos dispositivos a cuenta existente vía intercambio clave ECDH efímero.

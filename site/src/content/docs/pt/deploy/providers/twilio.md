@@ -55,29 +55,6 @@ Substitua `your-worker-url.com` pela URL real do seu Cloudflare Worker.
 
 Ligue para o numero da sua linha de um telefone. Voce devera ouvir o menu de selecao de idioma. Se houver voluntarios em servico, a chamada sera encaminhada.
 
-## Configuracao WebRTC (opcional)
-
-Para permitir que voluntarios atendam chamadas no navegador em vez do telefone:
-
-### Criar uma chave de API
-
-1. Va em **Account** > **API keys & tokens** no console do Twilio
-2. Clique em **Create API Key**
-3. Escolha o tipo de chave **Standard**
-4. Salve o **SID** e o **Secret** -- o secret e exibido apenas uma vez
-
-### Ativar no Llamenos
-
-1. Va em **Configuracoes** > **Provedor de telefonia**
-2. Ative **Chamadas WebRTC**
-3. Insira:
-   - **API Key SID**: da chave de API que voce criou
-   - **API Key Secret**: da chave de API que voce criou
-   - **TwiML App SID**: do aplicativo TwiML que voce criou
-4. Clique em **Salvar**
-
-Consulte [Chamadas WebRTC no navegador](/docs/deploy/providers/webrtc) para configuracao dos voluntarios e solucao de problemas.
-
 ## Solucao de problemas
 
 - **Chamadas nao chegam**: Verifique se a URL do webhook esta correta e se seu Worker esta implantado. Verifique os logs de erro do console do Twilio.

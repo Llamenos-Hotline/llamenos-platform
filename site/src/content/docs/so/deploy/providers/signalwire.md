@@ -52,16 +52,6 @@ Isu diiwaan geli at [signalwire.com/signup](https://signalwire.com/signup). Inta
 
 Wac hotline number-kaaga. Waa inaad maqashaa language selection menu ka dibna call flow-ka.
 
-## WebRTC setup (optional)
-
-SignalWire WebRTC waxay isticmaashaa isku API key pattern-ka Twilio:
-
-1. In your SignalWire Dashboard, create an **API Key** under **API** > **Tokens**
-2. In Llamenos, aad u guur **Settings** > **Telephony Provider**
-3. Toggle **WebRTC Calling** on
-4. Geli API Key SID, API Key Secret, iyo Application SID
-5. Guji **Save**
-
 ## Differences from Twilio
 
 - **LaML vs TwiML**: SignalWire waxay isticmaashaa LaML, taas oo shaqaysa isku mid ah TwiML. Llamenos waxay si otomaatig ah ula dhaqantaa.

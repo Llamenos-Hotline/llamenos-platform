@@ -7,13 +7,13 @@ Llamenos 通过其 **TelephonyAdapter** 接口支持多个电话服务提供商�
 
 ## 支持的提供商
 
-| 提供商 | 类型 | 计费模式 | WebRTC 支持 | 设置难度 | 最适合 |
-|---|---|---|---|---|---|
-| **Twilio** | 云端 | 按分钟计费 | 是 | 简单 | 快速入门 |
-| **SignalWire** | 云端 | 按分钟计费（更便宜） | 是 | 简单 | 注重成本的组织 |
-| **Vonage** | 云端 | 按分钟计费 | 是 | 中等 | 国际覆盖 |
-| **Plivo** | 云端 | 按分钟计费 | 是 | 中等 | 经济型云方案 |
-| **Asterisk** | 自托管 | 仅 SIP 中继费用 | 是 (SIP.js) | 困难 | 最大隐私保护、大规模部署 |
+| 提供商 | 类型 | 计费模式 | 设置难度 | 最适合 |
+|---|---|---|---|---|
+| **Twilio** | 云端 | 按分钟计费 | 简单 | 快速入门 |
+| **SignalWire** | 云端 | 按分钟计费（更便宜） | 简单 | 注重成本的组织 |
+| **Vonage** | 云端 | 按分钟计费 | 中等 | 国际覆盖 |
+| **Plivo** | 云端 | 按分钟计费 | 中等 | 经济型云方案 |
+| **Asterisk** | 自托管 | 仅 SIP 中继费用 | 困难 | 最大隐私保护、大规模部署 |
 
 ## 价格对比
 
@@ -37,7 +37,6 @@ Llamenos 通过其 **TelephonyAdapter** 接口支持多个电话服务提供商�
 | 实时语音转文字 | 是 | 是 | 是 | 是 | 是（通过桥接） |
 | 语音验证码 | 是 | 是 | 是 | 是 | 是 |
 | 语音信箱 | 是 | 是 | 是 | 是 | 是 |
-| WebRTC 浏览器通话 | 是 | 是 | 是 | 是 | 是 (SIP.js) |
 | Webhook 验证 | 是 | 是 | 是 | 是 | 自定义 (HMAC) |
 | 并行振铃 | 是 | 是 | 是 | 是 | 是 |
 | 排队/等待音乐 | 是 | 是 | 是 | 是 | 是 |
@@ -59,4 +58,3 @@ Llamenos 通过其 **TelephonyAdapter** 接口支持多个电话服务提供商�
 - [配置：Vonage](/docs/deploy/providers/vonage)
 - [配置：Plivo](/docs/deploy/providers/plivo)
 - [配置：Asterisk（自托管）](/docs/deploy/providers/asterisk)
-- [WebRTC 浏览器通话](/docs/deploy/providers/webrtc)

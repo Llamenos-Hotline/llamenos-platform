@@ -30,7 +30,6 @@ Sua exposicao de privacidade depende dos canais que voce habilita:
 |----------------|------------------------|----------------------|-------------------------------|
 | Twilio/SignalWire/Vonage/Plivo | Audio de chamada (ao vivo), registros | Metadados de chamada | Notas, transcricoes |
 | Asterisk auto-hospedado | Nada (voce controla) | Metadados de chamada | Notas, transcricoes |
-| Navegador para navegador (WebRTC) | Nada | Metadados de chamada | Notas, transcricoes |
 
 **Intimacao ao provedor de telefonia**: Eles tem registros de chamadas (horarios, numeros, duracoes). NAO tem notas ou transcricoes. A gravacao esta desabilitada por padrao.
 
@@ -160,10 +159,7 @@ Quando voluntarios recebem chamadas em seus telefones pessoais, seus numeros fic
 | Cenario | Numero de telefone visivel para |
 |---------|--------------------------------|
 | Chamada PSTN para telefone do voluntario | Provedor de telefonia, operadora |
-| Navegador para navegador (WebRTC) | Ninguem (audio fica no navegador) |
 | Asterisk auto-hospedado + telefone SIP | Apenas seu servidor Asterisk |
-
-**Para proteger numeros de telefone de voluntarios**: Use chamadas baseadas em navegador (WebRTC) ou forneca telefones SIP conectados ao Asterisk auto-hospedado.
 
 ---
 

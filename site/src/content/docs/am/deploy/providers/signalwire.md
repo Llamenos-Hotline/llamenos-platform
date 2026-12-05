@@ -52,16 +52,6 @@ SignalWire ከTwilio ጋር ሲወዳደር የበለጠ ዋጋ ቆጣቢ አማ
 
 Hotline ቁጥርዎን ይደውሉ። የቋንቋ ምርጫ ማውጫ እና ጥሪ ፍሰቱን መስማት አለብዎት።
 
-## WebRTC ማዋቀር (አማራጭ)
-
-SignalWire WebRTC ከTwilio ጋር ተመሳሳይ API key ስርዓት ይጠቀማል፦
-
-1. በSignalWire Dashboard ውስጥ፣ ከ**API** > **Tokens** ስር **API Key** ይፍጠሩ
-2. በLlamenos ውስጥ፣ ወደ **Settings** > **Telephony Provider** ይሂዱ
-3. **WebRTC Calling**ን ያንቁ
-4. API Key SID፣ API Key Secret፣ እና Application SID ያስገቡ
-5. **Save** ተጭነው
-
 ## ከTwilio ጋር ያሉ ልዩነቶች
 
 - **LaML vs TwiML**: SignalWire LaML ይጠቀማል፣ በተግባር TwiML ጋር ተመሳሳይ ነው። Llamenos ይህን በራስ-ሰር ይይዛል።

@@ -54,18 +54,6 @@ Plivo 使用"XML Applications"来路由呼叫：
 
 拨打您的热线号码。您应该会听到语言选择菜单，然后进入正常的通话流程。
 
-## WebRTC 设置（可选）
-
-Plivo WebRTC 使用 Browser SDK 和您现有的凭证：
-
-1. 在 Plivo Console 中，转到 **Voice** > **Endpoints**
-2. 创建新的 endpoint（作为浏览器电话身份）
-3. 在 Llamenos 中，转到**设置** > **电话服务提供商**
-4. 开启 **WebRTC 通话**
-5. 点击**保存**
-
-适配器使用您的 Auth ID 和 Auth Token 生成有时间限制的 HMAC Token，用于安全的浏览器身份验证。
-
 ## Plivo 特定说明
 
 - **XML 与 TwiML**：Plivo 使用自己的 XML 格式进行呼叫控制，与 TwiML 类似但不完全相同。Llamenos 适配器会自动生成正确的 Plivo XML。

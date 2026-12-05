@@ -30,7 +30,6 @@ Gizlilik maruziyetiniz, hangi kanalları etkinleştirdiğinize bağlıdır:
 |-----------------|---------------------------|-------------------|--------------------------|
 | Twilio/SignalWire/Vonage/Plivo | Çağrı sesi (canlı), çağrı kayıtları | Çağrı meta verileri | Notlar, transkriptler |
 | Kendi barındırılan Asterisk | Hiçbir şey (siz kontrol ediyorsunuz) | Çağrı meta verileri | Notlar, transkriptler |
-| Tarayıcıdan tarayıcıya (WebRTC) | Hiçbir şey | Çağrı meta verileri | Notlar, transkriptler |
 
 **Telefoni sağlayıcısı mahkeme celbi**: Çağrı detay kayıtlarına (saatler, telefon numaraları, süreler) sahipler. Çağrı notlarına veya transkriptlere sahip DEĞİLLER. Kayıt varsayılan olarak devre dışıdır.
 
@@ -177,10 +176,7 @@ Gönüllüler kişisel telefonlarına çağrı aldığında, numaraları telefon
 | Senaryo | Telefon numarası kimin için görünür |
 |---------|-----------------------------------|
 | Gönüllünün telefonuna PSTN araması | Telefoni sağlayıcısı, telefon operatörü |
-| Tarayıcıdan tarayıcıya (WebRTC) | Kimse (ses tarayıcıda kalır) |
 | Kendi barındırılan Asterisk + SIP telefon | Yalnızca Asterisk sunucunuz |
-
-**Gönüllü telefon numaralarını korumak için**: Tarayıcı tabanlı arama (WebRTC) kullanın veya kendi barındırılan Asterisk'e bağlı SIP telefonlar sağlayın.
 
 ---
 

@@ -222,17 +222,6 @@ Giữ Asterisk được cập nhật để vá lỗ hổng bảo mật:
 sudo apt update && sudo apt upgrade asterisk
 ```
 
-## WebRTC với Asterisk
-
-Asterisk hỗ trợ WebRTC thông qua truyền tải WebSocket tích hợp và SIP.js trong trình duyệt. Điều này yêu cầu cấu hình bổ sung:
-
-1. Bật truyền tải WebSocket trong `http.conf`
-2. Tạo PJSIP endpoint cho client WebRTC
-3. Cấu hình DTLS-SRTP cho mã hóa phương tiện
-4. Sử dụng SIP.js ở phía client (Llamenos tự động cấu hình khi chọn Asterisk)
-
-Thiết lập WebRTC với Asterisk phức tạp hơn so với nhà cung cấp đám mây. Xem hướng dẫn [Gọi qua trình duyệt WebRTC](/docs/deploy/providers/webrtc) để biết chi tiết.
-
 ## Xử lý sự cố
 
 - **ARI từ chối kết nối**: Xác minh rằng `http.conf` có `enabled=yes` và địa chỉ bind chính xác.

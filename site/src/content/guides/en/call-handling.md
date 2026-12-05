@@ -23,7 +23,7 @@ When a call comes in, you will be notified. The exact experience depends on your
 
 ## Answering a call
 
-**On Desktop:** Click the **Answer** button when the call notification appears. Depending on your setup, either your phone will ring (answer it to connect) or the call will connect directly in your browser via WebRTC.
+**On Desktop:** Click the **Answer** button when the call notification appears. Depending on your setup, either your phone will ring (answer it to connect) or the call will connect directly in the app. See [In-App Calling](/docs/guides/in-app-calling).
 
 **On iOS:** Tap the **Answer** button in the notification or in the Calls tab. The call connects through the app.
 

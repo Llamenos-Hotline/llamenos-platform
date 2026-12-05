@@ -55,29 +55,6 @@ Twilio ለLlamenos ነባሪ የስልክ አቅራቢ እና ለመጀመር �
 
 ከስልክዎ Hotline ቁጥርዎን ይደውሉ። የቋንቋ ምርጫ ማውጫ መስማት አለብዎት። በፊት ለፊት ላይ ያሉ በጎ ፈቃደኞች ካሉ፣ ጥሪው ይደርሳቸዋል።
 
-## WebRTC ማዋቀር (አማራጭ)
-
-በጎ ፈቃደኞች ጥሪዎችን በስልካቸው ፋንታ በአሳሽ ውስጥ ለመመለስ፦
-
-### API Key ይፍጠሩ
-
-1. በTwilio Console ውስጥ ወደ **Account** > **API keys & tokens** ይሂዱ
-2. **Create API Key** ተጭነው
-3. **Standard** key አይነትን ይምረጡ
-4. **SID** እና **Secret** ያስታውሱ — ሚስጥሩ አንዴ ብቻ ይታያል
-
-### በLlamenos ውስጥ ያንቁ
-
-1. ወደ **Settings** > **Telephony Provider** ይሂዱ
-2. **WebRTC Calling**ን ያንቁ
-3. ያስገቡ፦
-   - **API Key SID**: ከየፈጠሩት API key
-   - **API Key Secret**: ከየፈጠሩት API key
-   - **TwiML App SID**: ከየፈጠሩት TwiML App
-4. **Save** ተጭነው
-
-የበጎ ፈቃደኛ ማዋቀሪያ እና ችግር መፍቻ ለWebRTC [WebRTC አሳሽ ጥሪ](/docs/deploy/providers/webrtc) ይመልከቱ።
-
 ## ችግር መፍቻ
 
 - **ጥሪዎች አይደርሱም**: Webhook URL ትክክል መሆኑን እና ሰርቨርዎ ተጭኖ መሆኑን ያረጋግጡ። Twilio Console error logs ይመልከቱ።

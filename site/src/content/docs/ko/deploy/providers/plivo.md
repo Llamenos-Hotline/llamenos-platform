@@ -54,18 +54,6 @@ Plivo는 "XML Applications"를 사용하여 통화를 라우팅합니다:
 
 핫라인 번호로 전화를 겁니다. 언어 선택 메뉴가 들리고 정상적인 통화 흐름으로 라우팅되어야 합니다.
 
-## WebRTC 설정 (선택 사항)
-
-Plivo WebRTC는 기존 자격 증명과 함께 Browser SDK를 사용합니다:
-
-1. Plivo Console에서 **Voice** > **Endpoints**로 이동
-2. 새 endpoint 생성 (브라우저 전화 ID 역할)
-3. Llamenos에서 **설정** > **전화 서비스 제공업체**로 이동
-4. **WebRTC 통화** 토글 켜기
-5. **저장** 클릭
-
-어댑터가 Auth ID와 Auth Token에서 시간 제한 HMAC 토큰을 생성하여 안전한 브라우저 인증을 제공합니다.
-
 ## Plivo 관련 참고 사항
 
 - **XML과 TwiML**: Plivo는 TwiML과 유사하지만 동일하지 않은 자체 XML 형식을 사용합니다. Llamenos 어댑터가 올바른 Plivo XML을 자동으로 생성합니다.

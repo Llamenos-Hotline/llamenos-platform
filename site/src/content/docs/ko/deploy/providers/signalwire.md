@@ -52,16 +52,6 @@ SignalWire는 호환되는 API를 갖춘 비용 효율적인 Twilio 대안입니
 
 핫라인 번호로 전화를 겁니다. 언어 선택 메뉴와 통화 흐름이 들려야 합니다.
 
-## WebRTC 설정 (선택 사항)
-
-SignalWire WebRTC는 Twilio와 동일한 API Key 패턴을 사용합니다:
-
-1. SignalWire 대시보드에서 **API** > **Tokens** 아래에 **API Key** 생성
-2. Llamenos에서 **설정** > **전화 서비스 제공업체**로 이동
-3. **WebRTC 통화** 토글 켜기
-4. API Key SID, API Key Secret, Application SID 입력
-5. **저장** 클릭
-
 ## Twilio와의 차이점
 
 - **LaML과 TwiML**: SignalWire는 기능적으로 TwiML과 동일한 LaML을 사용합니다. Llamenos가 이를 자동으로 처리합니다.

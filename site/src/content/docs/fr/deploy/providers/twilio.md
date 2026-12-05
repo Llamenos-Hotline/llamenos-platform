@@ -55,29 +55,6 @@ Remplacez `your-worker-url.com` par l'URL reelle de votre Cloudflare Worker.
 
 Appelez votre numero de ligne depuis un telephone. Vous devriez entendre le menu de selection de langue. Si des benevoles sont en service, l'appel leur sera transmis.
 
-## Configuration WebRTC (optionnel)
-
-Pour permettre aux benevoles de repondre aux appels dans leur navigateur plutot que sur leur telephone :
-
-### Creer une cle API
-
-1. Allez dans **Account** > **API keys & tokens** dans la console Twilio
-2. Cliquez sur **Create API Key**
-3. Choisissez le type de cle **Standard**
-4. Enregistrez le **SID** et le **Secret** -- le secret n'est affiche qu'une seule fois
-
-### Activer dans Llamenos
-
-1. Allez dans **Parametres** > **Fournisseur de telephonie**
-2. Activez **Appels WebRTC**
-3. Saisissez :
-   - **API Key SID** : de la cle API que vous avez creee
-   - **API Key Secret** : de la cle API que vous avez creee
-   - **TwiML App SID** : de l'application TwiML que vous avez creee
-4. Cliquez sur **Enregistrer**
-
-Consultez [Appels WebRTC dans le navigateur](/docs/deploy/providers/webrtc) pour la configuration des benevoles et le depannage.
-
 ## Depannage
 
 - **Les appels n'arrivent pas** : Verifiez que l'URL du webhook est correcte et que votre Worker est deploye. Consultez les journaux d'erreurs de la console Twilio.

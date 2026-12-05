@@ -56,17 +56,6 @@ Vonage nujunam ruchojmil pa "Applications":
 
 Tacha' awachib'al hotline rajilab'al. Yatikïr nab'än ri rucha'ik ch'ab'äl selection menu. Ketz'et chi taq tzij b'ey pa on-shift volunteers.
 
-## WebRTC ruchojmil (rucha'ik)
-
-Vonage WebRTC nrokisaj ri Application taq ewan taq tzij xatz'uk chik:
-
-1. Pa Llamenos, katb'e pa **Settings** > **Telephony Provider**
-2. Titz'ij'ij' **WebRTC Calling**
-3. Tiya' ri **Private Key** ruk'u'x samaj (ri full PEM text pa ri file xaq'axaj)
-4. Tipitz' **Save**
-
-Ri Application ID chik tz'aqat. Vonage nitz'uk RS256 JWTs rokisaxik ri private key richin browser authentication.
-
 ## Vonage-specific taq rutzijol
 
 - **NCCO vs TwiML**: Vonage nrokisaj NCCO (Nexmo Call Control Objects) pa JSON ruwäch instead of XML markup. Ri Llamenos adapter nitz'uk ri correct ruwäch automatically.
