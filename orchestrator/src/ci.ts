@@ -723,7 +723,9 @@ export function reviewRerequestAdvice(input: {
  * guards.test.ts already asserts ("never-write binds even an unrestricted
  * lane"). It also owns NO supply-chain path (#3308): a lane-less branch is the
  * most restricted case, so it is refused every `GRANT_EXCLUDED_PATHS` file
- * unless `automatedProvenance` shows the PR is automation.
+ * unless `automatedProvenance` shows the PR is automation — or the PR is on the
+ * fragment route (#3537, `judgeFragmentChange`): its only grant-excluded files
+ * are lane-scope fragments and their byte-identical rendered definitions.
  *
  * There is deliberately no opt-out and no discriminator. An earlier revision
  * passed non-fleet branches trivially, which was wrong twice over: the user's

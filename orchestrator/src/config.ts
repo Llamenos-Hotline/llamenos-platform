@@ -641,7 +641,10 @@ export const GRANT_EXCLUDED_PATHS: readonly string[] = [
   // fragments that DECLARE lane scope unreachable by a grant: they are owned by
   // no lane (infra's `Does NOT own`), so the gate reports a touch of one as
   // grant-excluded — a lane able to edit the scope judging it could widen its
-  // own authority inside a branch, before any reviewer sees the diff.
+  // own authority inside a branch, before any reviewer sees the diff. The one
+  // way a fragment changes is the fragment route (#3537, `fragment-route.ts`):
+  // a LANE-LESS PR whose only grant-excluded files are fragments and their
+  // byte-identical rendered definitions. Nothing else under `.claude/` rides it.
   '.claude/',
   // Mac CI host code (#2867/#2935/#2723). Infra AUTHORS these — `mac` is a
   // fragment, not a lane, and reviews them — and a grant is refused them on
