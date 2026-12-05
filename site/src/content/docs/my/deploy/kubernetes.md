@@ -137,7 +137,7 @@ kubectl get pods -l app.kubernetes.io/instance=llamenos
 
 # အက်ပ်ကျန်းမာရေးကို စစ်ဆေးပါ
 kubectl port-forward svc/llamenos 3000:3000
-curl http://localhost:3000/health/ready
+curl http://localhost:3000/api/health/ready
 # -> {"status":"ok"}
 ```
 
@@ -265,28 +265,28 @@ monitoring:
       release: kube-prometheus-stack
 ```
 
-Chart သည် အက်ပ်ဝန်ဆောင်မှုတွင် `/metrics` ကိုထုတ်ဖော်ပြီး သင့် Prometheus selector နှင့်ကိုက်ညီရန် `ServiceMonitor` ကိုပြင်ဆင်ပါသည်။
+Chart သည် အက်ပ်ဝန်ဆောင်မှုတွင် `metrics.path` ကိုထုတ်ဖော်ပြီး သင့် Prometheus selector နှင့်ကိုက်ညီရန် `ServiceMonitor` ကိုပြင်ဆင်ပါသည်။
 
 ### ကျန်းမာရေး probes များ
 
-Chart သည် liveness, readiness နှင့် startup probes များကို `/health/live` နှင့် `/health/ready` တို့တွင် ပြင်ဆင်ပါသည်-
+Chart သည် liveness, readiness နှင့် startup probes များကို `/api/health/live` နှင့် `/api/health/ready` တို့တွင် ပြင်ဆင်ပါသည်-
 
 ```yaml
 livenessProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   initialDelaySeconds: 15
   periodSeconds: 15
 readinessProbe:
   httpGet:
-    path: /health/ready
+    path: /api/health/ready
     port: http
   initialDelaySeconds: 10
   periodSeconds: 10
 startupProbe:
   httpGet:
-    path: /health/ready
+    path: /api/health/ready
     port: http
   failureThreshold: 30
   periodSeconds: 5

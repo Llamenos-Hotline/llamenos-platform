@@ -432,19 +432,19 @@ DELETE /api/volunteers/:targetPubkey
 ## Зміни
 
 ```
-GET /api/shifts/my-status
+GET /api/hubs/:hubId/shifts/my-status
 ```
 
 **Аутентифікація:** Обов'язкова (будь-яка роль). Повертає поточний статус зміни користувача.
 
 ```
-GET /api/shifts
+GET /api/hubs/:hubId/shifts
 ```
 
 **Дозвіл:** `shifts:read`
 
 ```
-POST /api/shifts
+POST /api/hubs/:hubId/shifts
 ```
 
 **Дозвіл:** `shifts:create`
@@ -462,13 +462,13 @@ POST /api/shifts
 ```
 
 ```
-PATCH /api/shifts/:id
+PATCH /api/hubs/:hubId/shifts/:id
 ```
 
 **Дозвіл:** `shifts:update`
 
 ```
-DELETE /api/shifts/:id
+DELETE /api/hubs/:hubId/shifts/:id
 ```
 
 **Дозвіл:** `shifts:delete`
@@ -476,13 +476,13 @@ DELETE /api/shifts/:id
 ### Резервна група дзвінків
 
 ```
-GET /api/shifts/fallback
+GET /api/hubs/:hubId/shifts/fallback
 ```
 
 **Дозвіл:** `shifts:manage-fallback`
 
 ```
-PUT /api/shifts/fallback
+PUT /api/hubs/:hubId/shifts/fallback
 ```
 
 **Дозвіл:** `shifts:manage-fallback`
@@ -493,8 +493,6 @@ PUT /api/shifts/fallback
 { "fallbackPubkeys": ["hex64", "hex64"] }
 ```
 
-Область хабу: Усі ендпоінти змін також доступні за адресою `/api/hubs/:hubId/shifts/*`.
-
 ---
 
 ## Нотатки
@@ -502,7 +500,7 @@ PUT /api/shifts/fallback
 Усі ендпоінти нотаток вимагають `notes:read-own` як базовий дозвіл. Клієнти повинні шифрувати нотатки перед відправкою (див. [специфікацію протоколу](https://github.com/rhonda-rodododo/llamenos-platform/blob/main/docs/protocol/PROTOCOL.md) для формату конверта ECIES).
 
 ```
-GET /api/notes?callId=...&page=1&limit=50
+GET /api/hubs/:hubId/notes?callId=...&page=1&limit=50
 ```
 
 **Дозвіл:** `notes:read-own` (тільки свої) або `notes:read-all` (усі нотатки)
@@ -514,7 +512,7 @@ GET /api/notes?callId=...&page=1&limit=50
 ```
 
 ```
-POST /api/notes
+POST /api/hubs/:hubId/notes
 ```
 
 **Дозвіл:** `notes:create`
@@ -531,63 +529,61 @@ POST /api/notes
 ```
 
 ```
-PATCH /api/notes/:id
+PATCH /api/hubs/:hubId/notes/:id
 ```
 
 **Дозвіл:** `notes:update-own`
 
 **Тіло:** Така ж структура, як POST (із оновленим зашифрованим вмістом та конвертами).
 
-Область хабу: `/api/hubs/:hubId/notes/*`
-
 ---
 
 ## Дзвінки
 
 ```
-GET /api/calls/active
+GET /api/hubs/:hubId/calls/active
 ```
 
 **Дозвіл:** `calls:read-active` (інформація про абонента прихована) або `calls:read-active-full`
 
 ```
-GET /api/calls/today-count
+GET /api/hubs/:hubId/calls/today-count
 ```
 
 **Дозвіл:** `calls:read-active`
 
 ```
-GET /api/calls/presence
+GET /api/hubs/:hubId/calls/presence
 ```
 
 **Дозвіл:** `calls:read-presence`. Повертає статус онлайн/зайнятий волонтерів.
 
 ```
-GET /api/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
+GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
 **Дозвіл:** `calls:read-history`
 
 ```
-POST /api/calls/:callId/answer
+POST /api/hubs/:hubId/calls/:callId/answer
 ```
 
 **Дозвіл:** `calls:answer`. Повертає `409`, якщо дзвінок вже відповіли.
 
 ```
-POST /api/calls/:callId/hangup
+POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
 **Дозвіл:** `calls:answer`. Повертає `403`, якщо це не ваш дзвінок.
 
 ```
-POST /api/calls/:callId/spam
+POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
 **Дозвіл:** `calls:answer`. Позначає дзвінок як спам.
 
 ```
-GET /api/calls/:callId/recording
+GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
 **Дозвіл:** `calls:read-recording` або волонтер, який відповів.
@@ -595,19 +591,17 @@ GET /api/calls/:callId/recording
 **Відповідь:** `audio/wav` бінарні дані з `Cache-Control: private, no-store`.
 
 ```
-GET /api/calls/debug
+GET /api/hubs/:hubId/calls/debug
 ```
 
 **Дозвіл:** `calls:debug`. Повертає внутрішній стан дзвінка для усунення несправностей.
-
-Область хабу: `/api/hubs/:hubId/calls/*`
 
 ---
 
 ## Розмови
 
 ```
-GET /api/conversations?status=&channel=&page=1&limit=50
+GET /api/hubs/:hubId/conversations?status=&channel=&page=1&limit=50
 ```
 
 **Дозвіл:** `conversations:read-all` або `conversations:read-assigned` (свої + очікуючі)
@@ -625,7 +619,7 @@ GET /api/conversations?status=&channel=&page=1&limit=50
 ```
 
 ```
-GET /api/conversations/stats
+GET /api/hubs/:hubId/conversations/stats
 ```
 
 **Аутентифікація:** Обов'язкова
@@ -637,25 +631,25 @@ GET /api/conversations/stats
 ```
 
 ```
-GET /api/conversations/load
+GET /api/hubs/:hubId/conversations/load
 ```
 
 **Дозвіл:** `conversations:read-all`. Повертає кількість розмов на волонтера.
 
 ```
-GET /api/conversations/:id
+GET /api/hubs/:hubId/conversations/:id
 ```
 
 **Аутентифікація:** Обов'язкова (доступ перевіряється для кожної розмови).
 
 ```
-GET /api/conversations/:id/messages?page=1&limit=50
+GET /api/hubs/:hubId/conversations/:id/messages?page=1&limit=50
 ```
 
 **Аутентифікація:** Обов'язкова (доступ перевіряється). Повертає зашифровані повідомлення.
 
 ```
-POST /api/conversations/:id/messages
+POST /api/hubs/:hubId/conversations/:id/messages
 ```
 
 **Дозвіл:** `conversations:send` або `conversations:send-any`
@@ -673,7 +667,7 @@ POST /api/conversations/:id/messages
 Поле `plaintextForSending` використовується для зовнішніх каналів (SMS, WhatsApp, Signal). Сервер надсилає повідомлення через адаптер каналу, а потім відкидає відкритий текст.
 
 ```
-PATCH /api/conversations/:id
+PATCH /api/hubs/:hubId/conversations/:id
 ```
 
 **Дозвіл:** `conversations:update` або призначений волонтер
@@ -685,12 +679,10 @@ PATCH /api/conversations/:id
 ```
 
 ```
-POST /api/conversations/:id/claim
+POST /api/hubs/:hubId/conversations/:id/claim
 ```
 
 **Дозвіл:** `conversations:claim` + специфічний для каналу (наприклад, `conversations:claim-sms`)
-
-Область хабу: `/api/hubs/:hubId/conversations/*`
 
 ---
 
@@ -699,13 +691,13 @@ POST /api/conversations/:id/claim
 Звіти — це спеціалізований тип розмови з `metadata.type = "report"`.
 
 ```
-GET /api/reports?status=&category=&page=1&limit=50
+GET /api/hubs/:hubId/reports?status=&category=&page=1&limit=50
 ```
 
 **Дозвіл:** `reports:read-all`, `reports:read-assigned` або `reports:read-own`
 
 ```
-POST /api/reports
+POST /api/hubs/:hubId/reports
 ```
 
 **Дозвіл:** `reports:create`
@@ -722,19 +714,19 @@ POST /api/reports
 ```
 
 ```
-GET /api/reports/:id
+GET /api/hubs/:hubId/reports/:id
 ```
 
 **Дозвіл:** `reports:read-all`, `reports:read-assigned` або власний звіт
 
 ```
-GET /api/reports/:id/messages?page=1&limit=100
+GET /api/hubs/:hubId/reports/:id/messages?page=1&limit=100
 ```
 
 **Аутентифікація:** Обов'язкова (доступ перевіряється)
 
 ```
-POST /api/reports/:id/messages
+POST /api/hubs/:hubId/reports/:id/messages
 ```
 
 **Дозвіл:** `reports:send-message`, `reports:send-message-own` або призначений
@@ -750,7 +742,7 @@ POST /api/reports/:id/messages
 ```
 
 ```
-POST /api/reports/:id/assign
+POST /api/hubs/:hubId/reports/:id/assign
 ```
 
 **Дозвіл:** `reports:assign`
@@ -762,31 +754,29 @@ POST /api/reports/:id/assign
 ```
 
 ```
-PATCH /api/reports/:id
+PATCH /api/hubs/:hubId/reports/:id
 ```
 
 **Дозвіл:** `reports:update`
 
 ```
-GET /api/reports/categories
+GET /api/hubs/:hubId/reports/categories
 ```
 
 **Аутентифікація:** Обов'язкова
 
 ```
-GET /api/reports/:id/files
+GET /api/hubs/:hubId/reports/:id/files
 ```
 
 **Аутентифікація:** Обов'язкова (доступ перевіряється)
-
-Область хабу: `/api/hubs/:hubId/reports/*`
 
 ---
 
 ## Блокування
 
 ```
-POST /api/bans
+POST /api/hubs/:hubId/bans
 ```
 
 **Дозвіл:** `bans:report`
@@ -798,13 +788,13 @@ POST /api/bans
 ```
 
 ```
-GET /api/bans
+GET /api/hubs/:hubId/bans
 ```
 
 **Дозвіл:** `bans:read`
 
 ```
-POST /api/bans/bulk
+POST /api/hubs/:hubId/bans/bulk
 ```
 
 **Дозвіл:** `bans:bulk-create`
@@ -816,14 +806,12 @@ POST /api/bans/bulk
 ```
 
 ```
-DELETE /api/bans/:phone
+DELETE /api/hubs/:hubId/bans/:phoneHash
 ```
 
 **Дозвіл:** `bans:delete`
 
-Параметр `:phone` — це URL-кодований E.164 (наприклад, `%2B12125551234`).
-
-Область хабу: `/api/hubs/:hubId/bans/*`
+The `:phoneHash` parameter is the opaque ban handle (the `phoneHash` value the ban list returns), never a raw phone number.
 
 ---
 
@@ -1066,7 +1054,7 @@ PATCH /api/settings/setup
 Фрагментоване завантаження для зашифрованих вкладень файлів.
 
 ```
-POST /api/uploads/init
+POST /api/hubs/:hubId/uploads/init
 ```
 
 **Дозвіл:** `files:upload`
@@ -1090,7 +1078,7 @@ POST /api/uploads/init
 ```
 
 ```
-PUT /api/uploads/:id/chunks/:chunkIndex
+PUT /api/hubs/:hubId/uploads/:id/chunks/:chunkIndex
 ```
 
 **Дозвіл:** `files:upload`
@@ -1103,7 +1091,7 @@ PUT /api/uploads/:id/chunks/:chunkIndex
 ```
 
 ```
-POST /api/uploads/:id/complete
+POST /api/hubs/:hubId/uploads/:id/complete
 ```
 
 **Дозвіл:** `files:upload`
@@ -1117,7 +1105,7 @@ POST /api/uploads/:id/complete
 Повертає `400`, якщо не всі фрагменти завантажено.
 
 ```
-GET /api/uploads/:id/status
+GET /api/hubs/:hubId/uploads/:id/status
 ```
 
 **Дозвіл:** `files:upload`
@@ -1125,7 +1113,7 @@ GET /api/uploads/:id/status
 ### Завантаження
 
 ```
-GET /api/files/:id/content
+GET /api/hubs/:hubId/files/:id/content
 ```
 
 **Дозвіл:** `files:download-own` (якщо отримувач) або `files:download-all`
@@ -1133,7 +1121,7 @@ GET /api/files/:id/content
 **Відповідь:** `application/octet-stream` (зашифровані байти файлу)
 
 ```
-GET /api/files/:id/envelopes
+GET /api/hubs/:hubId/files/:id/envelopes
 ```
 
 **Дозвіл:** `files:download-own` або `files:download-all`
@@ -1141,13 +1129,13 @@ GET /api/files/:id/envelopes
 Користувачі, які не є адміністраторами, отримують лише свій власний конверт.
 
 ```
-GET /api/files/:id/metadata
+GET /api/hubs/:hubId/files/:id/metadata
 ```
 
 **Дозвіл:** `files:download-own` або `files:download-all`
 
 ```
-POST /api/files/:id/share
+POST /api/hubs/:hubId/files/:id/share
 ```
 
 **Дозвіл:** `files:share`
@@ -1429,7 +1417,7 @@ POST /api/setup/test/whatsapp
 ## Журнал аудиту
 
 ```
-GET /api/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
+GET /api/hubs/:hubId/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
 ```
 
 **Дозвіл:** `audit:read`
@@ -1452,8 +1440,6 @@ GET /api/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
 ```
 
 Журнал аудиту використовує ланцюг хешів SHA-256 (`previousEntryHash` + `entryHash`) для виявлення підробки.
-
-Область хабу: `/api/hubs/:hubId/audit/*`
 
 ---
 
@@ -1614,7 +1600,7 @@ POST /api/messaging/:channel/webhook?hub=<hubId>
 
 ## Маршрути з областю хабу
 
-Усі наступні маршрути також доступні з префіксом `/api/hubs/:hubId/`, який обмежує їх конкретним хабом:
+All of the following routes are served under a `/api/hubs/:hubId/` prefix, which scopes them to a specific hub (blasts are also served unscoped at `/api/blasts/*`):
 
 - `/api/hubs/:hubId/shifts/*`
 - `/api/hubs/:hubId/bans/*`

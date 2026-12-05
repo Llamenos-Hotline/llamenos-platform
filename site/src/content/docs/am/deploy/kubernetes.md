@@ -137,7 +137,7 @@ kubectl get pods -l app.kubernetes.io/instance=llamenos
 
 # የመተግበሪያ ጤና ያረጋግጡ
 kubectl port-forward svc/llamenos 3000:3000
-curl http://localhost:3000/health/ready
+curl http://localhost:3000/api/health/ready
 # -> {"status":"ok"}
 ```
 
@@ -265,28 +265,28 @@ monitoring:
       release: kube-prometheus-stack
 ```
 
-ይህ chart `/metrics` ን በapp service ላይ ያጋራል እና `ServiceMonitor` ን እንደ Prometheus selectorዎ ያዋቅራል።
+ይህ chart `metrics.path` ን በapp service ላይ ያጋራል እና `ServiceMonitor` ን እንደ Prometheus selectorዎ ያዋቅራል።
 
 ### Health probes
 
-ይህ chart liveness፣ readiness፣ እና startup probesን በ`/health/live` እና `/health/ready` ላይ ያዋቅራል፦
+ይህ chart liveness፣ readiness፣ እና startup probesን በ`/api/health/live` እና `/api/health/ready` ላይ ያዋቅራል፦
 
 ```yaml
 livenessProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   initialDelaySeconds: 15
   periodSeconds: 15
 readinessProbe:
   httpGet:
-    path: /health/ready
+    path: /api/health/ready
     port: http
   initialDelaySeconds: 10
   periodSeconds: 10
 startupProbe:
   httpGet:
-    path: /health/ready
+    path: /api/health/ready
     port: http
   failureThreshold: 30
   periodSeconds: 5

@@ -432,19 +432,19 @@ DELETE /api/volunteers/:targetPubkey
 ## Vardiyalar
 
 ```
-GET /api/shifts/my-status
+GET /api/hubs/:hubId/shifts/my-status
 ```
 
 **Kimlik doğrulama:** Gerekli (herhangi bir rol). Geçerli kullanıcının vardiya durumunu döndürür.
 
 ```
-GET /api/shifts
+GET /api/hubs/:hubId/shifts
 ```
 
 **İzin:** `shifts:read`
 
 ```
-POST /api/shifts
+POST /api/hubs/:hubId/shifts
 ```
 
 **İzin:** `shifts:create`
@@ -462,13 +462,13 @@ POST /api/shifts
 ```
 
 ```
-PATCH /api/shifts/:id
+PATCH /api/hubs/:hubId/shifts/:id
 ```
 
 **İzin:** `shifts:update`
 
 ```
-DELETE /api/shifts/:id
+DELETE /api/hubs/:hubId/shifts/:id
 ```
 
 **İzin:** `shifts:delete`
@@ -476,13 +476,13 @@ DELETE /api/shifts/:id
 ### Yedek halka grubu
 
 ```
-GET /api/shifts/fallback
+GET /api/hubs/:hubId/shifts/fallback
 ```
 
 **İzin:** `shifts:manage-fallback`
 
 ```
-PUT /api/shifts/fallback
+PUT /api/hubs/:hubId/shifts/fallback
 ```
 
 **İzin:** `shifts:manage-fallback`
@@ -493,8 +493,6 @@ PUT /api/shifts/fallback
 { "fallbackPubkeys": ["hex64", "hex64"] }
 ```
 
-Merkez kapsamlı: Tüm vardiya uç noktalarına `/api/hubs/:hubId/shifts/*` adresinden de erişilebilir.
-
 ---
 
 ## Notlar
@@ -502,7 +500,7 @@ Merkez kapsamlı: Tüm vardiya uç noktalarına `/api/hubs/:hubId/shifts/*` adre
 Tüm not uç noktaları temel olarak `notes:read-own` gerektirir. İstemciler, göndermeden önce notları şifrelemelidir (ECIES zarf formatı için [protokol belirtimine](https://github.com/rhonda-rodododo/llamenos-platform/blob/main/docs/protocol/PROTOCOL.md) bakın).
 
 ```
-GET /api/notes?callId=...&page=1&limit=50
+GET /api/hubs/:hubId/notes?callId=...&page=1&limit=50
 ```
 
 **İzin:** `notes:read-own` (yalnızca kendi notları) veya `notes:read-all` (tüm notlar)
@@ -514,7 +512,7 @@ GET /api/notes?callId=...&page=1&limit=50
 ```
 
 ```
-POST /api/notes
+POST /api/hubs/:hubId/notes
 ```
 
 **İzin:** `notes:create`
@@ -531,63 +529,61 @@ POST /api/notes
 ```
 
 ```
-PATCH /api/notes/:id
+PATCH /api/hubs/:hubId/notes/:id
 ```
 
 **İzin:** `notes:update-own`
 
 **Gövde:** POST ile aynı yapı (güncellenmiş şifrelenmiş içerik ve zarflarla).
 
-Merkez kapsamlı: `/api/hubs/:hubId/notes/*`
-
 ---
 
 ## Çağrılar
 
 ```
-GET /api/calls/active
+GET /api/hubs/:hubId/calls/active
 ```
 
 **İzin:** `calls:read-active` (çağıran bilgisi gizlenir) veya `calls:read-active-full`
 
 ```
-GET /api/calls/today-count
+GET /api/hubs/:hubId/calls/today-count
 ```
 
 **İzin:** `calls:read-active`
 
 ```
-GET /api/calls/presence
+GET /api/hubs/:hubId/calls/presence
 ```
 
 **İzin:** `calls:read-presence`. Gönüllülerin çevrimiçi/meşgul durumunu döndürür.
 
 ```
-GET /api/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
+GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
 **İzin:** `calls:read-history`
 
 ```
-POST /api/calls/:callId/answer
+POST /api/hubs/:hubId/calls/:callId/answer
 ```
 
 **İzin:** `calls:answer`. Çağrı daha önce yanıtlanmışsa `409` döndürür.
 
 ```
-POST /api/calls/:callId/hangup
+POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
 **İzin:** `calls:answer`. Çağrı size ait değilse `403` döndürür.
 
 ```
-POST /api/calls/:callId/spam
+POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
 **İzin:** `calls:answer`. Çağrıyı spam olarak işaretler.
 
 ```
-GET /api/calls/:callId/recording
+GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
 **İzin:** `calls:read-recording` veya yanıtlayan gönüllü.
@@ -595,19 +591,17 @@ GET /api/calls/:callId/recording
 **Yanıt:** `audio/wav` ikili, `Cache-Control: private, no-store` ile birlikte.
 
 ```
-GET /api/calls/debug
+GET /api/hubs/:hubId/calls/debug
 ```
 
 **İzin:** `calls:debug`. Sorun giderme için dahili çağrı durumunu döndürür.
-
-Merkez kapsamlı: `/api/hubs/:hubId/calls/*`
 
 ---
 
 ## Görüşmeler
 
 ```
-GET /api/conversations?status=&channel=&page=1&limit=50
+GET /api/hubs/:hubId/conversations?status=&channel=&page=1&limit=50
 ```
 
 **İzin:** `conversations:read-all` veya `conversations:read-assigned` (kendine ait + bekleyenler)
@@ -625,7 +619,7 @@ GET /api/conversations?status=&channel=&page=1&limit=50
 ```
 
 ```
-GET /api/conversations/stats
+GET /api/hubs/:hubId/conversations/stats
 ```
 
 **Kimlik doğrulama:** Gerekli
@@ -637,25 +631,25 @@ GET /api/conversations/stats
 ```
 
 ```
-GET /api/conversations/load
+GET /api/hubs/:hubId/conversations/load
 ```
 
 **İzin:** `conversations:read-all`. Gönüllü başına görüşme sayılarını döndürür.
 
 ```
-GET /api/conversations/:id
+GET /api/hubs/:hubId/conversations/:id
 ```
 
 **Kimlik doğrulama:** Gerekli (görüşme başına erişim kontrolü yapılır).
 
 ```
-GET /api/conversations/:id/messages?page=1&limit=50
+GET /api/hubs/:hubId/conversations/:id/messages?page=1&limit=50
 ```
 
 **Kimlik doğrulama:** Gerekli (erişim kontrollü). Şifrelenmiş mesajları döndürür.
 
 ```
-POST /api/conversations/:id/messages
+POST /api/hubs/:hubId/conversations/:id/messages
 ```
 
 **İzin:** `conversations:send` veya `conversations:send-any`
@@ -673,7 +667,7 @@ POST /api/conversations/:id/messages
 `plaintextForSending` alanı harici kanallar (SMS, WhatsApp, Signal) için kullanılır. Sunucu, mesajı kanal bağdaştırıcısı aracılığıyla gönderir ve ardından düz metni atar.
 
 ```
-PATCH /api/conversations/:id
+PATCH /api/hubs/:hubId/conversations/:id
 ```
 
 **İzin:** `conversations:update` veya atanmış gönüllü
@@ -685,12 +679,10 @@ PATCH /api/conversations/:id
 ```
 
 ```
-POST /api/conversations/:id/claim
+POST /api/hubs/:hubId/conversations/:id/claim
 ```
 
 **İzin:** `conversations:claim` + kanala özgü (örn. `conversations:claim-sms`)
-
-Merkez kapsamlı: `/api/hubs/:hubId/conversations/*`
 
 ---
 
@@ -699,13 +691,13 @@ Merkez kapsamlı: `/api/hubs/:hubId/conversations/*`
 Raporlar, `metadata.type = "report"` olan özel bir görüşme türüdür.
 
 ```
-GET /api/reports?status=&category=&page=1&limit=50
+GET /api/hubs/:hubId/reports?status=&category=&page=1&limit=50
 ```
 
 **İzin:** `reports:read-all`, `reports:read-assigned` veya `reports:read-own`
 
 ```
-POST /api/reports
+POST /api/hubs/:hubId/reports
 ```
 
 **İzin:** `reports:create`
@@ -722,19 +714,19 @@ POST /api/reports
 ```
 
 ```
-GET /api/reports/:id
+GET /api/hubs/:hubId/reports/:id
 ```
 
 **İzin:** `reports:read-all`, `reports:read-assigned` veya kendi raporu
 
 ```
-GET /api/reports/:id/messages?page=1&limit=100
+GET /api/hubs/:hubId/reports/:id/messages?page=1&limit=100
 ```
 
 **Kimlik doğrulama:** Gerekli (erişim kontrollü)
 
 ```
-POST /api/reports/:id/messages
+POST /api/hubs/:hubId/reports/:id/messages
 ```
 
 **İzin:** `reports:send-message`, `reports:send-message-own` veya atanmış
@@ -750,7 +742,7 @@ POST /api/reports/:id/messages
 ```
 
 ```
-POST /api/reports/:id/assign
+POST /api/hubs/:hubId/reports/:id/assign
 ```
 
 **İzin:** `reports:assign`
@@ -762,31 +754,29 @@ POST /api/reports/:id/assign
 ```
 
 ```
-PATCH /api/reports/:id
+PATCH /api/hubs/:hubId/reports/:id
 ```
 
 **İzin:** `reports:update`
 
 ```
-GET /api/reports/categories
+GET /api/hubs/:hubId/reports/categories
 ```
 
 **Kimlik doğrulama:** Gerekli
 
 ```
-GET /api/reports/:id/files
+GET /api/hubs/:hubId/reports/:id/files
 ```
 
 **Kimlik doğrulama:** Gerekli (erişim kontrollü)
-
-Merkez kapsamlı: `/api/hubs/:hubId/reports/*`
 
 ---
 
 ## Yasaklamalar
 
 ```
-POST /api/bans
+POST /api/hubs/:hubId/bans
 ```
 
 **İzin:** `bans:report`
@@ -798,13 +788,13 @@ POST /api/bans
 ```
 
 ```
-GET /api/bans
+GET /api/hubs/:hubId/bans
 ```
 
 **İzin:** `bans:read`
 
 ```
-POST /api/bans/bulk
+POST /api/hubs/:hubId/bans/bulk
 ```
 
 **İzin:** `bans:bulk-create`
@@ -816,14 +806,12 @@ POST /api/bans/bulk
 ```
 
 ```
-DELETE /api/bans/:phone
+DELETE /api/hubs/:hubId/bans/:phoneHash
 ```
 
 **İzin:** `bans:delete`
 
-`:phone` parametresi URL kodlu E.164'tür (örn. `%2B12125551234`).
-
-Merkez kapsamlı: `/api/hubs/:hubId/bans/*`
+The `:phoneHash` parameter is the opaque ban handle (the `phoneHash` value the ban list returns), never a raw phone number.
 
 ---
 
@@ -1066,7 +1054,7 @@ PATCH /api/settings/setup
 Şifrelenmiş dosya ekleri için parçalı yükleme.
 
 ```
-POST /api/uploads/init
+POST /api/hubs/:hubId/uploads/init
 ```
 
 **İzin:** `files:upload`
@@ -1090,7 +1078,7 @@ POST /api/uploads/init
 ```
 
 ```
-PUT /api/uploads/:id/chunks/:chunkIndex
+PUT /api/hubs/:hubId/uploads/:id/chunks/:chunkIndex
 ```
 
 **İzin:** `files:upload`
@@ -1103,7 +1091,7 @@ PUT /api/uploads/:id/chunks/:chunkIndex
 ```
 
 ```
-POST /api/uploads/:id/complete
+POST /api/hubs/:hubId/uploads/:id/complete
 ```
 
 **İzin:** `files:upload`
@@ -1117,7 +1105,7 @@ POST /api/uploads/:id/complete
 Tüm parçalar yüklenmemişse `400` döndürür.
 
 ```
-GET /api/uploads/:id/status
+GET /api/hubs/:hubId/uploads/:id/status
 ```
 
 **İzin:** `files:upload`
@@ -1125,7 +1113,7 @@ GET /api/uploads/:id/status
 ### İndirme
 
 ```
-GET /api/files/:id/content
+GET /api/hubs/:hubId/files/:id/content
 ```
 
 **İzin:** `files:download-own` (alıcı ise) veya `files:download-all`
@@ -1133,7 +1121,7 @@ GET /api/files/:id/content
 **Yanıt:** `application/octet-stream` (şifrelenmiş dosya baytları)
 
 ```
-GET /api/files/:id/envelopes
+GET /api/hubs/:hubId/files/:id/envelopes
 ```
 
 **İzin:** `files:download-own` veya `files:download-all`
@@ -1141,13 +1129,13 @@ GET /api/files/:id/envelopes
 Yönetici olmayan kullanıcılar yalnızca kendi zarfını alır.
 
 ```
-GET /api/files/:id/metadata
+GET /api/hubs/:hubId/files/:id/metadata
 ```
 
 **İzin:** `files:download-own` veya `files:download-all`
 
 ```
-POST /api/files/:id/share
+POST /api/hubs/:hubId/files/:id/share
 ```
 
 **İzin:** `files:share`
@@ -1429,7 +1417,7 @@ POST /api/setup/test/whatsapp
 ## Denetim günlüğü
 
 ```
-GET /api/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
+GET /api/hubs/:hubId/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
 ```
 
 **İzin:** `audit:read`
@@ -1452,8 +1440,6 @@ GET /api/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
 ```
 
 Denetim günlüğü, kurcalamayı tespit etmek için bir SHA-256 hash zinciri (`previousEntryHash` + `entryHash`) kullanır.
-
-Merkez kapsamlı: `/api/hubs/:hubId/audit/*`
 
 ---
 
@@ -1614,7 +1600,7 @@ Desteklenen kanallar: `sms`, `whatsapp`, `signal`, `rcs`.
 
 ## Merkez kapsamlı yollar
 
-Aşağıdaki yolların tümü, bunları belirli bir merkeze kapsamlandıran bir `/api/hubs/:hubId/` ön ekiyle de kullanılabilir:
+All of the following routes are served under a `/api/hubs/:hubId/` prefix, which scopes them to a specific hub (blasts are also served unscoped at `/api/blasts/*`):
 
 - `/api/hubs/:hubId/shifts/*`
 - `/api/hubs/:hubId/bans/*`

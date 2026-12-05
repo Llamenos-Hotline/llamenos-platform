@@ -65,8 +65,8 @@ Taq patan e tacha' kutz'aq: signal-notifier sidecar, sip-bridge (Asterisk/FreeSW
 
 Ri runik'oj kuk'ut keb' okisaxik chajinik e k'ayew ruk' Docker health checks chuqa' Kubernetes probes:
 
-- `GET /health/ready` — kutzolij 200 toq ri runik'oj k'oj chike tak'ay tráfico (DB k'ayew, migrations e b'an)
-- `GET /health/live` — kutzolij 200 toq ri runik'oj k'as
+- `GET /api/health/ready` — kutzolij 200 toq ri runik'oj k'oj chike tak'ay tráfico (DB k'ayew, migrations e b'an)
+- `GET /api/health/live` — kutzolij 200 toq ri runik'oj k'as
 
 ## Tawokisaj taq webhook
 

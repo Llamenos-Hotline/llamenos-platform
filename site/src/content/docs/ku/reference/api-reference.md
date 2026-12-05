@@ -432,19 +432,19 @@ DELETE /api/volunteers/:targetPubkey
 ## Şev
 
 ```
-GET /api/shifts/my-status
+GET /api/hubs/:hubId/shifts/my-status
 ```
 
 **Erêkirin:** Pêwîst e (her rol). Statûya şevê ya bikarhênerê heyî vedigere.
 
 ```
-GET /api/shifts
+GET /api/hubs/:hubId/shifts
 ```
 
 **Maf:** `shifts:read`
 
 ```
-POST /api/shifts
+POST /api/hubs/:hubId/shifts
 ```
 
 **Maf:** `shifts:create`
@@ -462,13 +462,13 @@ POST /api/shifts
 ```
 
 ```
-PATCH /api/shifts/:id
+PATCH /api/hubs/:hubId/shifts/:id
 ```
 
 **Maf:** `shifts:update`
 
 ```
-DELETE /api/shifts/:id
+DELETE /api/hubs/:hubId/shifts/:id
 ```
 
 **Maf:** `shifts:delete`
@@ -476,13 +476,13 @@ DELETE /api/shifts/:id
 ### Komika fallback a dengê
 
 ```
-GET /api/shifts/fallback
+GET /api/hubs/:hubId/shifts/fallback
 ```
 
 **Maf:** `shifts:manage-fallback`
 
 ```
-PUT /api/shifts/fallback
+PUT /api/hubs/:hubId/shifts/fallback
 ```
 
 **Maf:** `shifts:manage-fallback`
@@ -493,8 +493,6 @@ PUT /api/shifts/fallback
 { "fallbackPubkeys": ["hex64", "hex64"] }
 ```
 
-Li ser bingeha hub: Hemû endpointên şevê li ser `/api/hubs/:hubId/shifts/*` jî berdest in.
-
 ---
 
 ## Nîşok
@@ -502,7 +500,7 @@ Li ser bingeha hub: Hemû endpointên şevê li ser `/api/hubs/:hubId/shifts/*` 
 Hemû endpointên nîşokê kêmtirîn mafê `notes:read-own` hewce dikin. Xerîdar divê berî şandinê nîşokan şîfre bikin (ji bo formata envelope-a ECIES, [specîfîkasyona protokolê](https://github.com/rhonda-rodododo/llamenos-platform/blob/main/docs/protocol/PROTOCOL.md) bibînin).
 
 ```
-GET /api/notes?callId=...&page=1&limit=50
+GET /api/hubs/:hubId/notes?callId=...&page=1&limit=50
 ```
 
 **Maf:** `notes:read-own` (tenê ya xwe) an `notes:read-all` (hemû nîşok)
@@ -514,7 +512,7 @@ GET /api/notes?callId=...&page=1&limit=50
 ```
 
 ```
-POST /api/notes
+POST /api/hubs/:hubId/notes
 ```
 
 **Maf:** `notes:create`
@@ -531,63 +529,61 @@ POST /api/notes
 ```
 
 ```
-PATCH /api/notes/:id
+PATCH /api/hubs/:hubId/notes/:id
 ```
 
 **Maf:** `notes:update-own`
 
 **Laş:** Heman şêweya POST (bi naveroka şîfrekirî û envelope-yên nûvekirî).
 
-Li ser bingeha hub: `/api/hubs/:hubId/notes/*`
-
 ---
 
 ## Bang
 
 ```
-GET /api/calls/active
+GET /api/hubs/:hubId/calls/active
 ```
 
 **Maf:** `calls:read-active` (agahiya bangê redacted) an `calls:read-active-full`
 
 ```
-GET /api/calls/today-count
+GET /api/hubs/:hubId/calls/today-count
 ```
 
 **Maf:** `calls:read-active`
 
 ```
-GET /api/calls/presence
+GET /api/hubs/:hubId/calls/presence
 ```
 
 **Maf:** `calls:read-presence`. Statûya online/bizî ya xwebexşan vedigere.
 
 ```
-GET /api/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
+GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
 **Maf:** `calls:read-history`
 
 ```
-POST /api/calls/:callId/answer
+POST /api/hubs/:hubId/calls/:callId/answer
 ```
 
 **Maf:** `calls:answer`. `409` vedigere heke bang berê hatibe bersivandin.
 
 ```
-POST /api/calls/:callId/hangup
+POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
 **Maf:** `calls:answer`. `403` vedigere heke ne bangê we be.
 
 ```
-POST /api/calls/:callId/spam
+POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
 **Maf:** `calls:answer`. Bangê wekî spam nîşan dike.
 
 ```
-GET /api/calls/:callId/recording
+GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
 **Maf:** `calls:read-recording` an jî xwebexşê bersivandî.
@@ -595,19 +591,17 @@ GET /api/calls/:callId/recording
 **Bersiv:** `audio/wav` binary bi `Cache-Control: private, no-store`.
 
 ```
-GET /api/calls/debug
+GET /api/hubs/:hubId/calls/debug
 ```
 
 **Maf:** `calls:debug`. Statûya hundurîn a bangê ji bo çareserkirina arîşeyan vedigere.
-
-Li ser bingeha hub: `/api/hubs/:hubId/calls/*`
 
 ---
 
 ## Dîalog
 
 ```
-GET /api/conversations?status=&channel=&page=1&limit=50
+GET /api/hubs/:hubId/conversations?status=&channel=&page=1&limit=50
 ```
 
 **Maf:** `conversations:read-all` an `conversations:read-assigned` (ya xwe + li benda)
@@ -625,7 +619,7 @@ GET /api/conversations?status=&channel=&page=1&limit=50
 ```
 
 ```
-GET /api/conversations/stats
+GET /api/hubs/:hubId/conversations/stats
 ```
 
 **Erêkirin:** Pêwîst e
@@ -637,25 +631,25 @@ GET /api/conversations/stats
 ```
 
 ```
-GET /api/conversations/load
+GET /api/hubs/:hubId/conversations/load
 ```
 
 **Maf:** `conversations:read-all`. Hejmarên dîalogê ji bo her xwebexşek vedigere.
 
 ```
-GET /api/conversations/:id
+GET /api/hubs/:hubId/conversations/:id
 ```
 
 **Erêkirin:** Pêwîst e (gihiştina li ser bingeha dîalogê were kontrol kirin).
 
 ```
-GET /api/conversations/:id/messages?page=1&limit=50
+GET /api/hubs/:hubId/conversations/:id/messages?page=1&limit=50
 ```
 
 **Erêkirin:** Pêwîst e (gihiştina li ser bingeha dîalogê were kontrol kirin). Peyamên şîfrekirî vedigere.
 
 ```
-POST /api/conversations/:id/messages
+POST /api/hubs/:hubId/conversations/:id/messages
 ```
 
 **Maf:** `conversations:send` an `conversations:send-any`
@@ -673,7 +667,7 @@ POST /api/conversations/:id/messages
 Zeviya `plaintextForSending` ji bo kanalên derve (SMS, WhatsApp, Signal) tê bikar anîn. Server peyamê bi navgîniya adaptera kanalê dişîne û paşê plaintext jê diavêje.
 
 ```
-PATCH /api/conversations/:id
+PATCH /api/hubs/:hubId/conversations/:id
 ```
 
 **Maf:** `conversations:update` an jî xwebexşê hatiye erêkirin
@@ -685,12 +679,10 @@ PATCH /api/conversations/:id
 ```
 
 ```
-POST /api/conversations/:id/claim
+POST /api/hubs/:hubId/conversations/:id/claim
 ```
 
 **Maf:** `conversations:claim` + taybetî ji bo kanalê (mînak, `conversations:claim-sms`)
-
-Li ser bingeha hub: `/api/hubs/:hubId/conversations/*`
 
 ---
 
@@ -699,13 +691,13 @@ Li ser bingeha hub: `/api/hubs/:hubId/conversations/*`
 Raport cureyekî taybetî yên dîalogê ne ku `metadata.type = "report"`.
 
 ```
-GET /api/reports?status=&category=&page=1&limit=50
+GET /api/hubs/:hubId/reports?status=&category=&page=1&limit=50
 ```
 
 **Maf:** `reports:read-all`, `reports:read-assigned`, an `reports:read-own`
 
 ```
-POST /api/reports
+POST /api/hubs/:hubId/reports
 ```
 
 **Maf:** `reports:create`
@@ -722,19 +714,19 @@ POST /api/reports
 ```
 
 ```
-GET /api/reports/:id
+GET /api/hubs/:hubId/reports/:id
 ```
 
 **Maf:** `reports:read-all`, `reports:read-assigned`, an raporta xwe
 
 ```
-GET /api/reports/:id/messages?page=1&limit=100
+GET /api/hubs/:hubId/reports/:id/messages?page=1&limit=100
 ```
 
 **Erêkirin:** Pêwîst e (gihiştina li ser bingeha dîalogê were kontrol kirin)
 
 ```
-POST /api/reports/:id/messages
+POST /api/hubs/:hubId/reports/:id/messages
 ```
 
 **Maf:** `reports:send-message`, `reports:send-message-own`, an jî yê hatiye erêkirin
@@ -750,7 +742,7 @@ POST /api/reports/:id/messages
 ```
 
 ```
-POST /api/reports/:id/assign
+POST /api/hubs/:hubId/reports/:id/assign
 ```
 
 **Maf:** `reports:assign`
@@ -762,31 +754,29 @@ POST /api/reports/:id/assign
 ```
 
 ```
-PATCH /api/reports/:id
+PATCH /api/hubs/:hubId/reports/:id
 ```
 
 **Maf:** `reports:update`
 
 ```
-GET /api/reports/categories
+GET /api/hubs/:hubId/reports/categories
 ```
 
 **Erêkirin:** Pêwîst e
 
 ```
-GET /api/reports/:id/files
+GET /api/hubs/:hubId/reports/:id/files
 ```
 
 **Erêkirin:** Pêwîst e (gihiştina li ser bingeha dîalogê were kontrol kirin)
-
-Li ser bingeha hub: `/api/hubs/:hubId/reports/*`
 
 ---
 
 ## Qedexe
 
 ```
-POST /api/bans
+POST /api/hubs/:hubId/bans
 ```
 
 **Maf:** `bans:report`
@@ -798,13 +788,13 @@ POST /api/bans
 ```
 
 ```
-GET /api/bans
+GET /api/hubs/:hubId/bans
 ```
 
 **Maf:** `bans:read`
 
 ```
-POST /api/bans/bulk
+POST /api/hubs/:hubId/bans/bulk
 ```
 
 **Maf:** `bans:bulk-create`
@@ -816,14 +806,12 @@ POST /api/bans/bulk
 ```
 
 ```
-DELETE /api/bans/:phone
+DELETE /api/hubs/:hubId/bans/:phoneHash
 ```
 
 **Maf:** `bans:delete`
 
-Parametreyê `:phone` E.164 ya URL-encoded e (mînak, `%2B12125551234`).
-
-Li ser bingeha hub: `/api/hubs/:hubId/bans/*`
+The `:phoneHash` parameter is the opaque ban handle (the `phoneHash` value the ban list returns), never a raw phone number.
 
 ---
 
@@ -1066,7 +1054,7 @@ PATCH /api/settings/setup
 Barkirina parçeyî ji bo pêvekên pelê yên şîfrekirî.
 
 ```
-POST /api/uploads/init
+POST /api/hubs/:hubId/uploads/init
 ```
 
 **Maf:** `files:upload`
@@ -1090,7 +1078,7 @@ POST /api/uploads/init
 ```
 
 ```
-PUT /api/uploads/:id/chunks/:chunkIndex
+PUT /api/hubs/:hubId/uploads/:id/chunks/:chunkIndex
 ```
 
 **Maf:** `files:upload`
@@ -1103,7 +1091,7 @@ PUT /api/uploads/:id/chunks/:chunkIndex
 ```
 
 ```
-POST /api/uploads/:id/complete
+POST /api/hubs/:hubId/uploads/:id/complete
 ```
 
 **Maf:** `files:upload`
@@ -1117,7 +1105,7 @@ POST /api/uploads/:id/complete
 `400` vedigere heke ne hemû parçe hatine barkirin.
 
 ```
-GET /api/uploads/:id/status
+GET /api/hubs/:hubId/uploads/:id/status
 ```
 
 **Maf:** `files:upload`
@@ -1125,7 +1113,7 @@ GET /api/uploads/:id/status
 ### Daxistin
 
 ```
-GET /api/files/:id/content
+GET /api/hubs/:hubId/files/:id/content
 ```
 
 **Maf:** `files:download-own` (heke wergir be) an `files:download-all`
@@ -1133,7 +1121,7 @@ GET /api/files/:id/content
 **Bersiv:** `application/octet-stream` (byteyên pelê yên şîfrekirî)
 
 ```
-GET /api/files/:id/envelopes
+GET /api/hubs/:hubId/files/:id/envelopes
 ```
 
 **Maf:** `files:download-own` an `files:download-all`
@@ -1141,13 +1129,13 @@ GET /api/files/:id/envelopes
 Bikarhênerên ne-rêveber tenê envelope-a xwe werdigirin.
 
 ```
-GET /api/files/:id/metadata
+GET /api/hubs/:hubId/files/:id/metadata
 ```
 
 **Maf:** `files:download-own` an `files:download-all`
 
 ```
-POST /api/files/:id/share
+POST /api/hubs/:hubId/files/:id/share
 ```
 
 **Maf:** `files:share`
@@ -1429,7 +1417,7 @@ POST /api/setup/test/whatsapp
 ## Log-a kontrolê
 
 ```
-GET /api/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
+GET /api/hubs/:hubId/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
 ```
 
 **Maf:** `audit:read`
@@ -1452,8 +1440,6 @@ GET /api/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dateTo=&search=
 ```
 
 Log-a kontrolê zincîrek hash-a SHA-256 (`previousEntryHash` + `entryHash`) ji bo kifşkirina guhartinê bikar tîne.
-
-Li ser bingeha hub: `/api/hubs/:hubId/audit/*`
 
 ---
 
@@ -1614,7 +1600,7 @@ Kanalên piştgirî: `sms`, `whatsapp`, `signal`, `rcs`.
 
 ## Rêyên li ser bingeha hub
 
-Hemû rêyên li jêr bi pêşgirtiya `/api/hubs/:hubId/` jî berdest in, ku wan li ser hub-ek taybetî sînordar dike:
+All of the following routes are served under a `/api/hubs/:hubId/` prefix, which scopes them to a specific hub (blasts are also served unscoped at `/api/blasts/*`):
 
 - `/api/hubs/:hubId/shifts/*`
 - `/api/hubs/:hubId/bans/*`

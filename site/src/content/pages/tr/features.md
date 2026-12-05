@@ -276,7 +276,7 @@ Llámenos, herhangi bir spesifik kullanım durumuna sabit kodlanmış değildir.
 ### Kubernetes (Helm)
 
 - Yapılandırılabilir replikalar ile üretim Helm şablonu
-- Sağlık sondaları: `/health/ready` ve `/health/live`
+- Sağlık sondaları: `/api/health/ready` ve `/api/health/live`
 - Metrik kazıma için Prometheus ServiceMonitor
 - HSTS, CSP ve güvenlik başlıkları ile Caddyfile.production
 - Dağıtım öncesi doğrulama için Ansible ön uçuş + duman kontrolü playbook'ları

@@ -137,7 +137,7 @@ kubectl get pods -l app.kubernetes.io/instance=llamenos
 
 # Uygulama sağlığını kontrol edin
 kubectl port-forward svc/llamenos 3000:3000
-curl http://localhost:3000/health/ready
+curl http://localhost:3000/api/health/ready
 # -> {"status":"ok"}
 ```
 
@@ -265,28 +265,28 @@ monitoring:
       release: kube-prometheus-stack
 ```
 
-Grafik, `/metrics` uç noktasını uygulama hizmetinde sunar ve Prometheus seçicinizle eşleşecek şekilde `ServiceMonitor`'ı yapılandırır.
+Grafik, `metrics.path` uç noktasını uygulama hizmetinde sunar ve Prometheus seçicinizle eşleşecek şekilde `ServiceMonitor`'ı yapılandırır.
 
 ### Sağlık prob'ları
 
-Grafik, `/health/live` ve `/health/ready` karşı canlılık, hazırlık ve başlangıç prob'larını yapılandırır:
+Grafik, `/api/health/live` ve `/api/health/ready` karşı canlılık, hazırlık ve başlangıç prob'larını yapılandırır:
 
 ```yaml
 livenessProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   initialDelaySeconds: 15
   periodSeconds: 15
 readinessProbe:
   httpGet:
-    path: /health/ready
+    path: /api/health/ready
     port: http
   initialDelaySeconds: 10
   periodSeconds: 10
 startupProbe:
   httpGet:
-    path: /health/ready
+    path: /api/health/ready
     port: http
   failureThreshold: 30
   periodSeconds: 5

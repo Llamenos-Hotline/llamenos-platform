@@ -137,7 +137,7 @@ kubectl get pods -l app.kubernetes.io/instance=llamenos
 
 # بررسی سلامت برنامه
 kubectl port-forward svc/llamenos 3000:3000
-curl http://localhost:3000/health/ready
+curl http://localhost:3000/api/health/ready
 # -> {"status":"ok"}
 ```
 
@@ -265,28 +265,28 @@ monitoring:
       release: kube-prometheus-stack
 ```
 
-نمودار `/metrics` را روی سرویس برنامه ارائه می‌دهد و `ServiceMonitor` را برای مطابقت با انتخابگر Prometheus شما پیکربندی می‌کند.
+نمودار `metrics.path` را روی سرویس برنامه ارائه می‌دهد و `ServiceMonitor` را برای مطابقت با انتخابگر Prometheus شما پیکربندی می‌کند.
 
 ### بررسی‌های سلامت
 
-نمودار بررسی‌های liveness، readiness و startup را در برابر `/health/live` و `/health/ready` پیکربندی می‌کند:
+نمودار بررسی‌های liveness، readiness و startup را در برابر `/api/health/live` و `/api/health/ready` پیکربندی می‌کند:
 
 ```yaml
 livenessProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   initialDelaySeconds: 15
   periodSeconds: 15
 readinessProbe:
   httpGet:
-    path: /health/ready
+    path: /api/health/ready
     port: http
   initialDelaySeconds: 10
   periodSeconds: 10
 startupProbe:
   httpGet:
-    path: /health/ready
+    path: /api/health/ready
     port: http
   failureThreshold: 30
   periodSeconds: 5

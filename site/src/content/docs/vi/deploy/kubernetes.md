@@ -114,7 +114,7 @@ helm install llamenos deploy/helm/llamenos/ -f values-production.yaml
 ```bash
 kubectl get pods -l app.kubernetes.io/instance=llamenos
 kubectl port-forward svc/llamenos 3000:3000
-curl http://localhost:3000/health/ready
+curl http://localhost:3000/api/health/ready
 # → {"status":"ok"}
 ```
 

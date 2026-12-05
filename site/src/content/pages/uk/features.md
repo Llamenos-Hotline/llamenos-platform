@@ -276,7 +276,7 @@ Llámenos не прив'язаний жорстко до якогось конк
 ### Kubernetes (Helm)
 
 - Продуктовий Helm чарт з налаштовуваними репліками
-- Проби здоров'я: `/health/ready` та `/health/live`
+- Проби здоров'я: `/api/health/ready` та `/api/health/live`
 - Prometheus ServiceMonitor для збору метрик
 - Caddyfile.production з HSTS, CSP та заголовками безпеки
 - Ansible попередні перевірки + смоук-тести для валідації перед розгортанням

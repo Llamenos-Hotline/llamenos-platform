@@ -133,11 +133,11 @@ SIGNAL_NOTIFIER_BEARER_TOKEN=your_shared_token  # باید در برنامه و 
 ## بررسی‌های سلامت
 
 برنامه ارائه می‌دهد:
-- `GET /health/ready` — آماده وقتی DB متصل و مهاجرت‌ها اعمال شده باشند
-- `GET /health/live` — بررسی زنده بودن
+- `GET /api/health/ready` — آماده وقتی DB متصل و مهاجرت‌ها اعمال شده باشند
+- `GET /api/health/live` — بررسی زنده بودن
 
 ```bash
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 # {"status":"ok"}
 ```
 
@@ -147,7 +147,7 @@ curl https://hotline.yourorg.com/health/ready
 cd deploy/docker
 docker compose -f docker-compose.yml -f docker-compose.production.yml ps
 docker compose -f docker-compose.yml -f docker-compose.production.yml logs app --tail 50
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 ```
 
 ## پیکربندی webhook

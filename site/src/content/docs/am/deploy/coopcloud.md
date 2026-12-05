@@ -271,9 +271,9 @@ abra app ps hotline.example.com
 መተግበሪያው የጤና መጨረሻዎችን ያጋራል፦
 
 ```bash
-curl https://hotline.example.com/health/ready
+curl https://hotline.example.com/api/health/ready
 # {"status":"ok"}
-curl https://hotline.example.com/health/live
+curl https://hotline.example.com/api/health/live
 # {"status":"ok"}
 ```
 

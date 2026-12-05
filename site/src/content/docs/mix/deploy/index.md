@@ -65,8 +65,8 @@ Perfiles opcionales añaden: signal-notifier sidecar, sip-bridge (Asterisk/FreeS
 
 Aplicación expone dos endpoints salud usados por verificaciones salud Docker ni sondas Kubernetes:
 
-- `GET /health/ready` — devuelve 200 nuu aplicación está lista nuu servir tráfico (BD conectada, migraciones aplicadas)
-- `GET /health/live` — devuelve 200 nuu proceso aplicación está vivo
+- `GET /api/health/ready` — devuelve 200 nuu aplicación está lista nuu servir tráfico (BD conectada, migraciones aplicadas)
+- `GET /api/health/live` — devuelve 200 nuu proceso aplicación está vivo
 
 ## Ke configurar webhooks
 

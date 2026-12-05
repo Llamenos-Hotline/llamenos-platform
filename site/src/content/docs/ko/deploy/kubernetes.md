@@ -117,7 +117,7 @@ kubectl get pods -l app.kubernetes.io/instance=llamenos
 
 # 앱 건강 상태 확인
 kubectl port-forward svc/llamenos 3000:3000
-curl http://localhost:3000/health/ready
+curl http://localhost:3000/api/health/ready
 # → {"status":"ok"}
 ```
 
@@ -289,19 +289,19 @@ kubectl scale deployment llamenos --replicas=3
 # 배포 템플릿에 내장
 livenessProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   initialDelaySeconds: 15
   periodSeconds: 15
 readinessProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   initialDelaySeconds: 10
   periodSeconds: 10
 startupProbe:
   httpGet:
-    path: /health/live
+    path: /api/health/live
     port: http
   failureThreshold: 30
   periodSeconds: 5

@@ -133,11 +133,11 @@ SIGNAL_NOTIFIER_BEARER_TOKEN=your_shared_token  # k'atz'in chikij pa app chuqa' 
 ## Chajinik taq okisaxik
 
 Ri runik'oj kuk'ut:
-- `GET /health/ready` — k'oj toq DB k'ayew chuqa' migrations e b'an
-- `GET /health/live` — k'as chajinik
+- `GET /api/health/ready` — k'oj toq DB k'ayew chuqa' migrations e b'an
+- `GET /api/health/live` — k'as chajinik
 
 ```bash
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 # {"status":"ok"}
 ```
 
@@ -147,7 +147,7 @@ curl https://hotline.yourorg.com/health/ready
 cd deploy/docker
 docker compose -f docker-compose.yml -f docker-compose.production.yml ps
 docker compose -f docker-compose.yml -f docker-compose.production.yml logs app --tail 50
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 ```
 
 ## Tawokisaj taq webhook

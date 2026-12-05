@@ -65,8 +65,8 @@ Docker kurulumu şu temel hizmetleri başlatır:
 
 Uygulama, Docker sağlık kontrolleri ve Kubernetes prob'ları tarafından kullanılan iki sağlık uç noktası sunar:
 
-- `GET /health/ready` — uygulama trafiğe hazır olduğunda 200 döndürür (DB bağlı, göçler uygulandı)
-- `GET /health/live` — uygulama süreci canlı olduğunda 200 döndürür
+- `GET /api/health/ready` — uygulama trafiğe hazır olduğunda 200 döndürür (DB bağlı, göçler uygulandı)
+- `GET /api/health/live` — uygulama süreci canlı olduğunda 200 döndürür
 
 ## Webhook'ları yapılandırma
 

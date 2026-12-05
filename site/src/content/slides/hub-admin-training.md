@@ -600,8 +600,8 @@ The log is **hash-chained** — each entry references the SHA-256 hash of the pr
 
 ```bash
 # Quick health check
-curl https://hotline.yourorg.com/health/ready
-curl https://hotline.yourorg.com/health/live
+curl https://hotline.yourorg.com/api/health/ready
+curl https://hotline.yourorg.com/api/health/live
 
 # Container status
 docker compose ps
@@ -616,9 +616,9 @@ docker compose --profile monitoring up -d
 # → Prometheus + Grafana dashboards
 ```
 
-**Recommendation**: Set up a free uptime check (UptimeRobot or similar) on your `/health/ready` endpoint. Get an alert before your volunteers do.
+**Recommendation**: Set up a free uptime check (UptimeRobot or similar) on your `/api/health/ready` endpoint. Get an alert before your volunteers do.
 
-<!-- notes: The monitoring profile is optional but recommended for anything beyond a small-scale deployment. The Grafana dashboards show call volume by hour, ring group answer rates, and server metrics. For high-volume hotlines, watch the SIP bridge — it's the most likely point of resource exhaustion under heavy load. The /health/ready endpoint distinguishes "app running" from "app ready to serve traffic" — ready checks the database connection, ready is what you want to monitor. -->
+<!-- notes: The monitoring profile is optional but recommended for anything beyond a small-scale deployment. The Grafana dashboards show call volume by hour, ring group answer rates, and server metrics. For high-volume hotlines, watch the SIP bridge — it's the most likely point of resource exhaustion under heavy load. The /api/health/ready endpoint distinguishes "app running" from "app ready to serve traffic" — ready checks the database connection, ready is what you want to monitor. -->
 
 ---
 

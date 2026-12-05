@@ -133,11 +133,11 @@ SIGNAL_NOTIFIER_BEARER_TOKEN=your_shared_token  # အက်ပ်နှင့်
 ## ကျန်းမာရေးစစ်ဆေးချက်များ
 
 အက်ပ်က အောက်ပါတို့ကို ထုတ်ဖော်ပါသည်-
-- `GET /health/ready` — DB ချိတ်ဆက်ပြီး migrations လုပ်ပြီးပါက အဆင်သင့်
-- `GET /health/live` — အသက်ရှင်နေကြောင်း စစ်ဆေးချက်
+- `GET /api/health/ready` — DB ချိတ်ဆက်ပြီး migrations လုပ်ပြီးပါက အဆင်သင့်
+- `GET /api/health/live` — အသက်ရှင်နေကြောင်း စစ်ဆေးချက်
 
 ```bash
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 # {"status":"ok"}
 ```
 
@@ -147,7 +147,7 @@ curl https://hotline.yourorg.com/health/ready
 cd deploy/docker
 docker compose -f docker-compose.yml -f docker-compose.production.yml ps
 docker compose -f docker-compose.yml -f docker-compose.production.yml logs app --tail 50
-curl https://hotline.yourorg.com/health/ready
+curl https://hotline.yourorg.com/api/health/ready
 ```
 
 ## Webhook များကို ပြင်ဆင်ပါ
