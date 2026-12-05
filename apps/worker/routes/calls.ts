@@ -20,6 +20,7 @@ import { okResponseSchema } from '@protocol/schemas/common'
 import type { activeCalls, callRecords } from '../db/schema'
 import { authErrors, notFoundError } from '../openapi/helpers'
 import { hubOnly, pathHubId } from '../lib/hub-scope'
+import { assertAdminCanRead } from '../lib/admin-envelopes'
 
 const calls = new Hono<AppEnv>()
 
@@ -628,6 +629,13 @@ calls.post('/:callId/ban',
 
     const body = c.req.valid('json')
 
+    // The volunteer's reason is sealed to the hub's admins (#2191). An unreadable set is refused
+    // before anything happens: the client retries without a reason rather than ban one no admin
+    // could ever explain.
+    if (body.encryptedReason) {
+      await assertAdminCanRead(services, c.env, hubId, body.encryptedReason.envelopes, 'A ban reason', { authorPubkey: pubkey })
+    }
+
     // Ban the caller (server resolves phone number — volunteer never sees it). The number is
     // opened from the call's KEK-sealed copy and hashed under the hub's ban key; the call
     // holds no hash of it. A call without a sealed number cannot be banned.
@@ -645,7 +653,7 @@ calls.post('/:callId/ban',
       await services.records.addBan({
         scope,
         phoneHash: banHash(number, scope, c.env.BAN_HASH_KEY),
-        reason: body.reason || 'Banned during active call',
+        reason: body.encryptedReason ?? null,
         bannedBy: pubkey,
       })
       banned = true

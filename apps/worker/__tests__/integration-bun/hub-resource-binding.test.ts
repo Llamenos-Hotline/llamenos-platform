@@ -287,7 +287,7 @@ const ATTEMPTS: Attempt[] = [
   // calls
   { router: 'calls', name: 'read call record', method: 'GET', path: d => `/calls/${d.callId}` },
   { router: 'calls', name: 'read recording', method: 'GET', path: d => `/calls/${d.callId}/recording` },
-  { router: 'calls', name: 'ban caller', method: 'POST', path: d => `/calls/${d.activeCallId}/ban`, body: { reason: 'cross-hub' } },
+  { router: 'calls', name: 'ban caller', method: 'POST', path: d => `/calls/${d.activeCallId}/ban`, body: {} },
   // blasts
   { router: 'blasts', name: 'read', method: 'GET', path: d => `/blasts/${d.blastId}` },
   { router: 'blasts', name: 'edit', method: 'PATCH', path: d => `/blasts/${d.blastId}`, body: { name: 'hijacked' } },

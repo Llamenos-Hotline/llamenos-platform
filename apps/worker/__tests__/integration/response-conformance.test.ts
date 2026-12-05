@@ -665,12 +665,18 @@ describe('Notes Routes — response conformance', () => {
 // Bans Routes
 // ---------------------------------------------------------------------------
 
+/** A hub ban's reason as the server returns it: sealed, never text (#2191). */
+const SEALED_REASON = {
+  encryptedContent: 'f0'.repeat(40),
+  envelopes: [{ pubkey: 'ad'.repeat(32), enc: 'e1'.repeat(32), ct: 'c7'.repeat(48) }],
+}
+
 describe('Bans Routes — response conformance', () => {
   it('GET /bans — conforms to banListResponseSchema', async () => {
     const mockBans = [
       {
         phoneHash: 'a'.repeat(64),
-        reason: 'Harassment',
+        encryptedReason: SEALED_REASON,
         bannedBy: MOCK_PUBKEY,
         bannedAt: new Date().toISOString(),
       },
@@ -679,7 +685,7 @@ describe('Bans Routes — response conformance', () => {
       listBans: vi.fn().mockResolvedValue({ bans: mockBans }),
       // The service returns Dates; the wire shape is what the schema checks (#2829).
       listBanReentries: vi.fn().mockResolvedValue([
-        { id: 'r1', reason: 'Threats', bannedBy: MOCK_PUBKEY, bannedAt: new Date(), cause: 'digest-scheme', retiredAt: new Date() },
+        { id: 'r1', encryptedReason: SEALED_REASON, bannedBy: MOCK_PUBKEY, bannedAt: new Date(), cause: 'digest-scheme', retiredAt: new Date() },
       ]),
     }
 

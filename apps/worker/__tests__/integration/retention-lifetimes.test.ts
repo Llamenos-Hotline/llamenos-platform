@@ -254,8 +254,8 @@ describe('the rest of the table list', () => {
     await setWindow(hubId, 'records', 30)
 
     await fresh.db.insert(schema.bans).values([
-      { hubId, phone: 'old-hash', reason: 'harassing', bannedAt: ago(90) },
-      { hubId, phone: 'new-hash', reason: 'recent', bannedAt: ago(1) },
+      { hubId, phone: 'old-hash', bannedAt: ago(90) },
+      { hubId, phone: 'new-hash', bannedAt: ago(1) },
     ])
     await fresh.db.insert(schema.signalIdentities).values([
       { hubId, number: '+15550000001', uuid: crypto.randomUUID(), firstSeenAt: ago(90), lastSeenAt: ago(90) },
