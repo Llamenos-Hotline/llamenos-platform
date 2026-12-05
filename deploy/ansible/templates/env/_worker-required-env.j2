@@ -138,6 +138,43 @@ METRICS_SCRAPE_TOKEN={{ metrics_scrape_token }}
 SIP_BRIDGE_URL=http://sip-bridge:3000
 {% endif %}
 {#
+  SSRF_SIDECAR_HOSTS — the hostnames of the stack's OWN sidecars that
+  apps/worker/lib/ssrf-guard.ts's safeFetch may connect to although they
+  resolve to private (compose-network) addresses (#2155, #3432). It is an
+  EXEMPTION from the guard's "never connect to internal address space" rule,
+  not a list of hosts the server may fetch from: every other name still has to
+  resolve to a public address, and an IP literal never qualifies.
+
+  What each state does (read from the guard, not assumed):
+    - not rendered / empty -> the guard uses its built-in default, the
+      docker-compose service names (signal-cli, signal-notifier, sip-bridge,
+      asterisk), which are exactly the names this stack's compose files give
+      those sidecars. Nothing broader: an unset value never means "allow any
+      host", it means "the stack's own four names".
+    - rendered            -> REPLACES that default wholesale.
+  So there is deliberately no default HERE: the code's default is the single
+  source of truth, and a default in this template would be a second one that
+  could drift from it. Set `ssrf_sidecar_hosts` (a list, or a comma-separated
+  string) only when the sidecars are reached under other names.
+
+  Rendered output is validated, not trusted: each entry must be a bare DNS
+  hostname. An IP literal, `localhost`, a URL, a port or a wildcard is refused
+  at render time (the guard would ignore or mishandle it, and a silently
+  ignored allowlist entry is how a sidecar goes unreachable with no error).
+  A non-empty value that holds no usable entry fails the render rather than
+  silently falling back to the default the operator meant to replace.
+#}
+{% set _ssrf_raw = ssrf_sidecar_hosts | default([]) %}
+{% set _ssrf_entries = ((_ssrf_raw | string).split(',') if _ssrf_raw is string else _ssrf_raw) | map('string') | map('trim') | reject('equalto', '') | list %}
+{% if _ssrf_entries | length > 0 %}
+{% for _h in _ssrf_entries %}
+{% if not (_h is match('^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$')) or (_h is match('^[0-9.]+$')) or ((_h | lower) == 'localhost') %}
+{{ undef(hint='ssrf_sidecar_hosts entry "' ~ _h ~ '" is not a bare sidecar hostname — use DNS names such as signal-notifier, not an IP literal, localhost, a URL, a port or a wildcard') }}
+{% endif %}
+{% endfor %}
+SSRF_SIDECAR_HOSTS={{ _ssrf_entries | join(',') }}
+{% endif %}
+{#
   SIGNAL_QUEUE_RETENTION_DAYS — how long the Signal delivery queue keeps rows
   before the scheduler's cleanup deletes them (apps/worker/messaging/signal/
   queue.ts; 1..3650, the worker refuses to boot on anything else). Absent, the

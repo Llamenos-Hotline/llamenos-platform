@@ -120,6 +120,9 @@ ENV_LOOKUP_RE = re.compile(r"env\['([A-Z_][A-Z0-9_]*)'\]")
 #                                            `llamenos-app` scrape can never authenticate, #1148)
 #   APP_DOWNLOAD_URL                     -> apps/worker/routes/invite-page.ts (the invite page's
 #                                            download link; absent, the page offers none, #2394)
+#   SSRF_SIDECAR_HOSTS                   -> apps/worker/lib/ssrf-guard.ts (hostnames of the stack's own
+#                                            sidecars exempt from the internal-address ban; absent,
+#                                            the guard uses the compose service names, #3432)
 #
 # Verified in review round 2 (PR #771): the first four groups already had
 # real consumers AND unit test coverage (push-dispatch.test.ts,
@@ -141,6 +144,7 @@ OPTIONAL_VARS_WITH_CONSUMERS = [
     "SIGNAL_NOTIFIER_BEARER_TOKEN",
     "METRICS_SCRAPE_TOKEN",
     "APP_DOWNLOAD_URL",
+    "SSRF_SIDECAR_HOSTS",
 ]
 
 
