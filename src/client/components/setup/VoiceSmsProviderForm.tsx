@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Check, Loader2, Copy } from 'lucide-react'
 import { InAppAudioNotice } from './InAppAudioNotice'
+import { SipTrunkForm } from './SipTrunkForm'
 import { supportsInAppAudio } from '@/lib/in-app-audio'
 import type { SetupData } from './SetupWizard'
 
@@ -32,6 +33,8 @@ export function VoiceSmsProviderForm({ data, onChange }: Props) {
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ ok: boolean; error?: string } | null>(null)
   const [saving, setSaving] = useState(false)
+  // The SIP trunk is written through the saved provider's credentials
+  const [saved, setSaved] = useState(false)
 
   const provider = data.telephonyProvider || { type: 'twilio' as TelephonyProviderType }
   const selectedType = (provider.type || 'twilio') as TelephonyProviderType
@@ -39,6 +42,7 @@ export function VoiceSmsProviderForm({ data, onChange }: Props) {
   function update(patch: Partial<TelephonyProviderConfig>) {
     onChange({ telephonyProvider: { ...provider, ...patch }, providerValidated: false })
     setTestResult(null)
+    setSaved(false)
   }
 
   async function handleTest() {
@@ -58,6 +62,7 @@ export function VoiceSmsProviderForm({ data, onChange }: Props) {
     setSaving(true)
     try {
       await updateTelephonyProvider(provider as TelephonyProviderConfig)
+      setSaved(true)
       toast(t('telephonyProvider.saved'), 'success')
     } catch (err) {
       toast(String(err), 'error')
@@ -161,7 +166,8 @@ export function VoiceSmsProviderForm({ data, onChange }: Props) {
           <>
             <div className="space-y-1">
               <Label>{t('telephonyProvider.ariUrl')}</Label>
-              <Input value={provider.ariUrl || ''} onChange={e => update({ ariUrl: e.target.value })} placeholder="https://asterisk.example.com:8089/ari" />
+              <Input value={provider.ariUrl || ''} onChange={e => update({ ariUrl: e.target.value })} placeholder="http://asterisk:8088" data-testid="ari-url" />
+              <p className="text-xs text-muted-foreground">{t('telephonyProvider.ariUrlHelp')}</p>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1">
@@ -173,6 +179,7 @@ export function VoiceSmsProviderForm({ data, onChange }: Props) {
                 <Input type="password" value={provider.ariPassword || ''} onChange={e => update({ ariPassword: e.target.value })} />
               </div>
             </div>
+            <SipTrunkForm providerSaved={saved} />
           </>
         )}
       </div>

@@ -10,6 +10,9 @@ import type {
   NumberProvisionRequest,
   OwnedNumber,
   WebhookUrlsResponse,
+  CreateSipTrunkRequest,
+  SipTrunkConfigResponse,
+  SipTrunkStatus,
 } from '@protocol/schemas/provider-setup'
 import type { TelephonyProviderType } from '@shared/types'
 import type { A2pRegistrationState, AvailableNumberList, OkResponse, OwnedNumberList, SignalRegisterRequest, SignalRegistration, SignalVerifyRequest } from '@protocol/schemas'
@@ -125,22 +128,21 @@ export async function configureWebhooks(
   })
 }
 
-export async function createSipTrunk(
-  provider: string,
-  domain: string,
-  hubId?: string,
-): Promise<{
-  sipProvider: string
-  sipUsername: string
-  credentialsStored: boolean
-  sipPassword: string
-  trunkSid?: string
-  connectionId?: string
-}> {
-  return request('/provider-setup/create-sip-trunk', {
+/**
+ * Provision the SIP trunk of the provider saved for the active hub. The carrier
+ * password goes to the PBX and nowhere else: it is not in the answer, and
+ * `getSipTrunkStatus` never returns it either.
+ */
+export async function createSipTrunk(body: CreateSipTrunkRequest): Promise<SipTrunkConfigResponse> {
+  return request<SipTrunkConfigResponse>(hp('/provider-setup/create-sip-trunk'), {
     method: 'POST',
-    body: JSON.stringify({ provider, domain, hubId }),
+    body: JSON.stringify(body satisfies CreateSipTrunkRequest),
   })
+}
+
+/** The trunk the PBX holds, and whether it can reach the carrier. */
+export async function getSipTrunkStatus(provider: TelephonyProviderType = 'asterisk'): Promise<SipTrunkStatus> {
+  return request<SipTrunkStatus>(hp(`/provider-setup/sip-trunk?provider=${encodeURIComponent(provider)}`))
 }
 
 // ── Signal Registration ────────────────────────────────────────────────────

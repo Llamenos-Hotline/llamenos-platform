@@ -5,7 +5,7 @@ import type {
   NumberProvisionRequest,
 } from '@protocol/schemas/provider-setup'
 import type { ProviderCapabilityImpl, ConnectionTestResult, WebhookUrls } from '../types'
-import { ProviderApiError } from '../types'
+import { ProviderApiError, ProviderUpstreamError } from '../types'
 import { basicAuth, nowISO } from '../utils'
 import { safeFetch } from '../../../lib/safe-fetch'
 
@@ -62,7 +62,7 @@ export const bandwidthProvider: ProviderCapabilityImpl = {
     )
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to list Bandwidth numbers', res.status, text)
+      throw new ProviderUpstreamError('Failed to list Bandwidth numbers', res.status, text)
     }
     const data = (await res.json()) as {
       telephoneNumbers?: Array<{
@@ -106,7 +106,7 @@ export const bandwidthProvider: ProviderCapabilityImpl = {
     )
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to search Bandwidth numbers', res.status, text)
+      throw new ProviderUpstreamError('Failed to search Bandwidth numbers', res.status, text)
     }
     const data = (await res.json()) as {
       telephoneNumbers?: Array<{
@@ -159,7 +159,7 @@ export const bandwidthProvider: ProviderCapabilityImpl = {
     )
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to provision Bandwidth number', res.status, text)
+      throw new ProviderUpstreamError('Failed to provision Bandwidth number', res.status, text)
     }
 
     return {
@@ -205,7 +205,7 @@ export const bandwidthProvider: ProviderCapabilityImpl = {
     )
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to configure Bandwidth webhooks', res.status, text)
+      throw new ProviderUpstreamError('Failed to configure Bandwidth webhooks', res.status, text)
     }
   },
 

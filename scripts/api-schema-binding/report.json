@@ -4014,7 +4014,7 @@
     {
       "functionName": "startOAuth",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 19,
+      "line": 22,
       "method": "POST",
       "pathPattern": "/provider-setup/oauth/start",
       "serverPath": "/api/provider-setup/oauth/start",
@@ -4034,7 +4034,7 @@
     {
       "functionName": "getOAuthStatus",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 30,
+      "line": 33,
       "method": "GET",
       "pathPattern": "/provider-setup/oauth/status/:param",
       "serverPath": "/api/provider-setup/oauth/status/:state",
@@ -4051,7 +4051,7 @@
     {
       "functionName": "getWebhookUrls",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 42,
+      "line": 45,
       "method": "GET",
       "pathPattern": "/provider-setup/webhook-urls",
       "serverPath": "/api/hubs/:hubId/provider-setup/webhook-urls",
@@ -4068,7 +4068,7 @@
     {
       "functionName": "configureProvider",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 48,
+      "line": 51,
       "method": "POST",
       "pathPattern": "/provider-setup/configure",
       "serverPath": "/api/provider-setup/configure",
@@ -4088,7 +4088,7 @@
     {
       "functionName": "testProviderConnection",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 59,
+      "line": 62,
       "method": "POST",
       "pathPattern": "/provider-setup/test",
       "serverPath": "/api/provider-setup/test",
@@ -4105,7 +4105,7 @@
     {
       "functionName": "getProviderStatus",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 75,
+      "line": 78,
       "method": "GET",
       "pathPattern": "/provider-setup/status/:param",
       "serverPath": "/api/provider-setup/status/:provider",
@@ -4122,7 +4122,7 @@
     {
       "functionName": "listPhoneNumbers",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 86,
+      "line": 89,
       "method": "GET",
       "pathPattern": "/provider-setup/phone-numbers",
       "serverPath": "/api/provider-setup/phone-numbers",
@@ -4139,7 +4139,7 @@
     {
       "functionName": "searchPhoneNumbers",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 96,
+      "line": 99,
       "method": "POST",
       "pathPattern": "/provider-setup/phone-numbers/search",
       "serverPath": "/api/provider-setup/phone-numbers/search",
@@ -4159,7 +4159,7 @@
     {
       "functionName": "provisionPhoneNumber",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 103,
+      "line": 106,
       "method": "POST",
       "pathPattern": "/provider-setup/phone-numbers/provision",
       "serverPath": "/api/provider-setup/phone-numbers/provision",
@@ -4179,7 +4179,7 @@
     {
       "functionName": "configureWebhooks",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 112,
+      "line": 115,
       "method": "POST",
       "pathPattern": "/provider-setup/configure-webhooks",
       "serverPath": "/api/provider-setup/configure-webhooks",
@@ -4199,24 +4199,44 @@
     {
       "functionName": "createSipTrunk",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 128,
+      "line": 136,
       "method": "POST",
       "pathPattern": "/provider-setup/create-sip-trunk",
-      "serverPath": "/api/provider-setup/create-sip-trunk",
+      "serverPath": "/api/hubs/:hubId/provider-setup/create-sip-trunk",
       "body": {
-        "verdict": "UNRESOLVED",
-        "schemaIdent": "CreateSipTrunkRequestSchema",
-        "note": "server validates/returns a schema here but no client type could be statically determined"
+        "verdict": "BOUND",
+        "clientType": "CreateSipTrunkRequest",
+        "schemaIdent": "createSipTrunkRequestSchema",
+        "schemaTypeAlias": "CreateSipTrunkRequest"
       },
       "response": {
+        "verdict": "BOUND",
+        "clientType": "SipTrunkConfigResponse",
+        "schemaIdent": "sipTrunkConfigResponseSchema",
+        "schemaTypeAlias": "SipTrunkConfigResponse"
+      }
+    },
+    {
+      "functionName": "getSipTrunkStatus",
+      "file": "src/client/lib/api/provider-setup.ts",
+      "line": 144,
+      "method": "GET",
+      "pathPattern": "/provider-setup/sip-trunk",
+      "serverPath": "/api/hubs/:hubId/provider-setup/sip-trunk",
+      "body": {
         "verdict": "N/A"
       },
-      "unresolvedReason": "body is constructed from an inline object literal or non-identifier expression — no single declared body type"
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "SipTrunkStatus",
+        "schemaIdent": "sipTrunkStatusSchema",
+        "schemaTypeAlias": "SipTrunkStatus"
+      }
     },
     {
       "functionName": "startSignalRegistration",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 164,
+      "line": 166,
       "method": "POST",
       "pathPattern": "/provider-setup/signal/register",
       "serverPath": "/api/provider-setup/signal/register",
@@ -4236,7 +4256,7 @@
     {
       "functionName": "getSignalStatus",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 173,
+      "line": 175,
       "method": "GET",
       "pathPattern": "/provider-setup/signal/status",
       "serverPath": "/api/provider-setup/signal/status",
@@ -4253,7 +4273,7 @@
     {
       "functionName": "verifySignalCode",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 182,
+      "line": 184,
       "method": "POST",
       "pathPattern": "/provider-setup/signal/verify",
       "serverPath": "/api/provider-setup/signal/verify",
@@ -4273,7 +4293,7 @@
     {
       "functionName": "unregisterSignal",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 189,
+      "line": 191,
       "method": "DELETE",
       "pathPattern": "/provider-setup/signal/unregister",
       "serverPath": "/api/provider-setup/signal/unregister",
@@ -4290,7 +4310,7 @@
     {
       "functionName": "getSignalAccount",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 199,
+      "line": 201,
       "method": "GET",
       "pathPattern": "/provider-setup/signal/account",
       "serverPath": "/api/provider-setup/signal/account",
@@ -4304,7 +4324,7 @@
     {
       "functionName": "submitA2PBrand",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 236,
+      "line": 238,
       "method": "POST",
       "pathPattern": "/provider-setup/a2p/brand",
       "serverPath": "/api/provider-setup/a2p/brand",
@@ -4324,7 +4344,7 @@
     {
       "functionName": "submitA2PCampaign",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 247,
+      "line": 249,
       "method": "POST",
       "pathPattern": "/provider-setup/a2p/campaign",
       "serverPath": "/api/provider-setup/a2p/campaign",
@@ -4344,7 +4364,7 @@
     {
       "functionName": "getA2PStatus",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 258,
+      "line": 260,
       "method": "GET",
       "pathPattern": "/provider-setup/a2p/status",
       "serverPath": "/api/provider-setup/a2p/status",
@@ -4361,7 +4381,7 @@
     {
       "functionName": "skipA2P",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 267,
+      "line": 269,
       "method": "POST",
       "pathPattern": "/provider-setup/a2p/skip",
       "serverPath": "/api/provider-setup/a2p/skip",

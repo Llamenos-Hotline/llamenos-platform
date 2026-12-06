@@ -5,7 +5,7 @@ import type {
   NumberProvisionRequest,
 } from '@protocol/schemas/provider-setup'
 import type { ProviderCapabilityImpl, ConnectionTestResult, SipTrunkConfig, SipTrunkRequest, WebhookUrls } from '../types'
-import { ProviderApiError } from '../types'
+import { ProviderUpstreamError } from '../types'
 import { basicAuth, nowISO } from '../utils'
 import { safeFetch } from '../../../lib/safe-fetch'
 
@@ -67,7 +67,7 @@ export const twilioProvider: ProviderCapabilityImpl = {
     )
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to list Twilio numbers', res.status, text)
+      throw new ProviderUpstreamError('Failed to list Twilio numbers', res.status, text)
     }
     const data = (await res.json()) as {
       incoming_phone_numbers: Array<{
@@ -110,7 +110,7 @@ export const twilioProvider: ProviderCapabilityImpl = {
     )
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to search Twilio numbers', res.status, text)
+      throw new ProviderUpstreamError('Failed to search Twilio numbers', res.status, text)
     }
     const data = (await res.json()) as {
       available_phone_numbers: Array<{
@@ -169,7 +169,7 @@ export const twilioProvider: ProviderCapabilityImpl = {
     )
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to provision Twilio number', res.status, text)
+      throw new ProviderUpstreamError('Failed to provision Twilio number', res.status, text)
     }
     const data = (await res.json()) as { phone_number: string; sid: string; friendly_name?: string; capabilities?: { voice: boolean; SMS: boolean; MMS: boolean } }
     return {
@@ -219,7 +219,7 @@ export const twilioProvider: ProviderCapabilityImpl = {
     )
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to configure Twilio webhooks', res.status, text)
+      throw new ProviderUpstreamError('Failed to configure Twilio webhooks', res.status, text)
     }
   },
 
@@ -251,7 +251,7 @@ export const twilioProvider: ProviderCapabilityImpl = {
     })
     if (!trunkRes.ok) {
       const text = await trunkRes.text()
-      throw new ProviderApiError('Failed to create Twilio SIP trunk', trunkRes.status, text)
+      throw new ProviderUpstreamError('Failed to create Twilio SIP trunk', trunkRes.status, text)
     }
     const trunk = (await trunkRes.json()) as { sid: string }
 
@@ -274,7 +274,7 @@ export const twilioProvider: ProviderCapabilityImpl = {
     )
     if (!originationRes.ok) {
       const text = await originationRes.text()
-      throw new ProviderApiError(
+      throw new ProviderUpstreamError(
         'Failed to configure SIP trunk origination',
         originationRes.status,
         text,

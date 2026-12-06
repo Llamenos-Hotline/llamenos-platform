@@ -5,7 +5,7 @@ import type {
   NumberProvisionRequest,
 } from '@protocol/schemas/provider-setup'
 import type { ProviderCapabilityImpl, ConnectionTestResult, WebhookUrls } from '../types'
-import { ProviderApiError } from '../types'
+import { ProviderApiError, ProviderUpstreamError } from '../types'
 import { basicAuth, nowISO } from '../utils'
 import { safeFetch } from '../../../lib/safe-fetch'
 
@@ -49,7 +49,7 @@ export const vonageProvider: ProviderCapabilityImpl = {
     })
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to list Vonage numbers', res.status, text)
+      throw new ProviderUpstreamError('Failed to list Vonage numbers', res.status, text)
     }
     const data = (await res.json()) as {
       numbers: Array<{
@@ -91,7 +91,7 @@ export const vonageProvider: ProviderCapabilityImpl = {
     })
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to search Vonage numbers', res.status, text)
+      throw new ProviderUpstreamError('Failed to search Vonage numbers', res.status, text)
     }
     const data = (await res.json()) as {
       numbers: Array<{ msisdn: string; country: string; cost?: string }>
@@ -135,7 +135,7 @@ export const vonageProvider: ProviderCapabilityImpl = {
     })
     if (!buyRes.ok) {
       const text = await buyRes.text()
-      throw new ProviderApiError('Failed to provision Vonage number', buyRes.status, text)
+      throw new ProviderUpstreamError('Failed to provision Vonage number', buyRes.status, text)
     }
 
     return {
@@ -190,7 +190,7 @@ export const vonageProvider: ProviderCapabilityImpl = {
     })
     if (!appRes.ok) {
       const text = await appRes.text()
-      throw new ProviderApiError('Failed to create Vonage application', appRes.status, text)
+      throw new ProviderUpstreamError('Failed to create Vonage application', appRes.status, text)
     }
     const appData = (await appRes.json()) as { id: string }
 
@@ -211,7 +211,7 @@ export const vonageProvider: ProviderCapabilityImpl = {
     })
     if (!linkRes.ok) {
       const text = await linkRes.text()
-      throw new ProviderApiError('Failed to link Vonage number to application', linkRes.status, text)
+      throw new ProviderUpstreamError('Failed to link Vonage number to application', linkRes.status, text)
     }
   },
 

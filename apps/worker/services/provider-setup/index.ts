@@ -11,6 +11,7 @@ import type {
   NumberProvisionRequest,
   ProviderStatusResponse,
   WebhookUrlsResponse,
+  SipTrunkStatus,
 } from '@protocol/schemas/provider-setup'
 import { buildProviderWebhookUrls } from '../../lib/provider-webhook-urls'
 import { ProviderConfigService } from '../provider-config'
@@ -208,6 +209,20 @@ export class ProviderSetup {
   ): Promise<SipTrunkConfig> {
     const { impl, creds } = await this.resolveProvider(provider, hubId, 'sipTrunks')
     return impl.createSipTrunk(creds, request)
+  }
+
+  /**
+   * What the provider's PBX holds. A provider with no saved credentials has no
+   * PBX to ask and holds no trunk — that is an answer, not a failure: the screen
+   * that reads this is the one that saves the credentials in the first place.
+   */
+  async getSipTrunkStatus(provider: TelephonyProviderType, hubId?: string): Promise<SipTrunkStatus> {
+    if (!(await this.getProviderConfigRow(provider, hubId))?.credentials) return { provisioned: false }
+    const { impl, creds } = await this.resolveProvider(provider, hubId, 'sipTrunks')
+    if (!impl.getSipTrunkStatus) {
+      throw new ProviderApiError(`Provider ${provider} cannot report its SIP trunk`, 400, 'Capability not supported')
+    }
+    return impl.getSipTrunkStatus(creds)
   }
 
   async createOAuthState(opts: {
