@@ -556,6 +556,13 @@ export async function completeProfileSetup(page: Page) {
   await expect(page.getByTestId(TestIds.PAGE_TITLE)).toBeVisible({ timeout: Timeouts.ELEMENT })
 }
 
+/**
+ * Escape `text` so it matches itself literally inside a `RegExp` — for steps
+ * that take user-facing copy ("+12125550133", "Queue Timeout (seconds)") and
+ * match it as a case-insensitive substring.
+ */
+export const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 export function uniquePhone(): string {
   // Use 212 (NYC) area code — 555 numbers fail libphonenumber-js validation
   const suffix = Date.now().toString().slice(-7)

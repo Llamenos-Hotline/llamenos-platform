@@ -85,9 +85,19 @@ interface SipTokenResponse {
 }
 
 let serial = 0
-function uniqueNumber(prefix: string): string {
+function uniqueNumber(prefix: string, suffixDigits = 6): string {
   serial += 1
-  return `${prefix}${String(Date.now() + serial).slice(-6)}`
+  return `${prefix}${String(Date.now() + serial).slice(-suffixDigits)}`
+}
+
+/**
+ * A volunteer's number. The API refuses a phone the hotline cannot dial (#2192):
+ * a +1 number is ten digits after the country code, so a seven-digit carrier
+ * prefix leaves four for the suffix — six would make a thirteen-digit number
+ * that is refused as too long.
+ */
+function uniqueVolunteerNumber(prefix: string): string {
+  return uniqueNumber(prefix, 4)
 }
 
 const pbxCli = (command: string) => execFileSync('docker', ['exec', HOTLINE_PBX, 'asterisk', '-rx', command], { encoding: 'utf8' })
@@ -189,7 +199,7 @@ async function provisionOnShiftVolunteer(request: APIRequestContext) {
   expect(configured.status, 'Asterisk provider configuration succeeds').toBe(200)
   expect((await apiPost(request, '/provider-setup/create-sip-trunk', { provider: 'asterisk', domain: CARRIER_HOST })).status).toBe(200)
 
-  const volunteer = await createUserViaApi(request, { name: 'Desktop SIP E2E Volunteer', phone: uniqueNumber(UNANSWERED_PREFIX) })
+  const volunteer = await createUserViaApi(request, { name: 'Desktop SIP E2E Volunteer', phone: uniqueVolunteerNumber(UNANSWERED_PREFIX) })
   await addHubMemberViaApi(request, hubId, volunteer.pubkey)
   await updateUserViaApi(request, volunteer.pubkey, { callPreference: 'both' })
   await setFallbackGroupViaApi(request, [], hubId)

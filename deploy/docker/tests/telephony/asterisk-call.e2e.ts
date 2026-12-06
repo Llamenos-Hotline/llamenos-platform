@@ -102,9 +102,19 @@ interface AriChannel {
 
 let serial = 0
 /** A fresh E.164 number (the worker rate-limits per caller) */
-function uniqueNumber(prefix: string): string {
+function uniqueNumber(prefix: string, suffixDigits = 6): string {
   serial += 1
-  return `${prefix}${String(Date.now() + serial).slice(-6)}`
+  return `${prefix}${String(Date.now() + serial).slice(-suffixDigits)}`
+}
+
+/**
+ * A volunteer's number. The API refuses a phone the hotline cannot dial (#2192):
+ * a +1 number is ten digits after the country code, so a seven-digit carrier
+ * prefix leaves four for the suffix — six would make a thirteen-digit number
+ * that is refused as too long.
+ */
+function uniqueVolunteerNumber(prefix: string): string {
+  return uniqueNumber(prefix, 4)
 }
 
 function carrierCli(command: string): string {
@@ -259,7 +269,7 @@ async function expectAnsweredAndCompleted(request: APIRequestContext, hubId: str
 }
 
 test('an inbound SIP call rings the volunteer, bridges them to the caller, and is recorded', async ({ request }) => {
-  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueNumber('+1555020'))
+  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'))
   // A hub records answered calls only when it has opted in (#1505); the caller is
   // told so in the greeting before they are connected.
   const optedIn = await apiPatch<{ recordCalls: boolean }>(request, `/hubs/${hubId}/settings/call`, { recordCalls: true })
@@ -314,7 +324,7 @@ test('an inbound SIP call rings the volunteer, bridges them to the caller, and i
 })
 
 test('a caller who hangs up while the volunteer phone rings ends as unanswered, and the ringing stops', async ({ request }) => {
-  const { hotline, hubId } = await provisionHotline(request, uniqueNumber(UNANSWERED_PREFIX))
+  const { hotline, hubId } = await provisionHotline(request, uniqueVolunteerNumber(UNANSWERED_PREFIX))
   const caller = uniqueNumber('+1555778')
 
   // The multi-language menu waits 8 s for a digit; hang up once the phone is ringing.
@@ -339,7 +349,7 @@ test('a caller who hangs up while the volunteer phone rings ends as unanswered, 
 })
 
 test('the carrier cannot reach the hotline until the operator provisions the SIP trunk', async ({ request }) => {
-  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueNumber('+1555020'), null)
+  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'), null)
   await removeTrunk()
   expect(await ariStatus('/asterisk/config/dynamic/res_pjsip/endpoint/trunk')).toBe(404)
 
@@ -362,7 +372,7 @@ test('the carrier cannot reach the hotline until the operator provisions the SIP
 })
 
 test('a provisioned SIP trunk survives an Asterisk restart', async ({ request }) => {
-  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueNumber('+1555020'))
+  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'))
 
   execFileSync('docker', ['restart', HOTLINE_PBX])
   // Back once the bridge has re-registered its Stasis app with the new Asterisk.
@@ -384,7 +394,7 @@ test('a provisioned SIP trunk survives an Asterisk restart', async ({ request })
 })
 
 test('a registration trunk registers with the credentials the carrier issued, and routes a call both ways', async ({ request }) => {
-  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueNumber('+1555020'), {
+  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'), {
     domain: CARRIER_HOST,
     username: CARRIER_ISSUED_USERNAME,
     password: CARRIER_ISSUED_PASSWORD,
@@ -471,7 +481,7 @@ async function startPbxTrace(): Promise<string> {
 }
 
 test('a request on 5060 from a source that is not the carrier is refused by the edge and never reaches the PBX', async ({ request }) => {
-  const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
+  const { hotline } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'))
   const since = await startPbxTrace()
 
   // A stranger on the published carrier-facing listener — once as what it is, and
@@ -495,7 +505,7 @@ test('a request on 5060 from a source that is not the carrier is refused by the 
 })
 
 test('a stranger cannot make the edge relay a request for a dialog it never recorded (#3239)', async ({ request }) => {
-  const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
+  const { hotline } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'))
   const since = await startPbxTrace()
   const caller = uniqueNumber('+1555992')
 
@@ -522,7 +532,7 @@ test('a stranger cannot make the edge relay a request for a dialog it never reco
 })
 
 test('an answered call is ended from either end through the edge: the carrier\'s BYE reaches the PBX and the PBX\'s reaches the carrier', async ({ request }) => {
-  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueNumber('+1555020'))
+  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'))
 
   // The caller's leg is the dialog that runs through the edge (the carrier dials
   // the edge, which relays to the PBX); the volunteer's leg is the PBX dialling
@@ -563,7 +573,7 @@ test('an answered call is ended from either end through the edge: the carrier\'s
 // the only thing that could identify this request. A From user of `trunk` is
 // the next three tests (#3249).
 test('the trunk header a client writes over TLS 5061 does not survive the edge to identify it', async ({ request }) => {
-  const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
+  const { hotline } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'))
   const since = await startPbxTrace()
   const caller = uniqueNumber('+1555991')
 
@@ -612,7 +622,7 @@ async function expectNotTheTrunk(outcome: { finalStatus: number | null; statuses
 }
 
 test('a client on TLS 5061 cannot become the trunk by writing From: sip:trunk@ (#3249)', async ({ request }) => {
-  const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
+  const { hotline } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'))
   const since = await startPbxTrace()
   const before = await trunkChannelNames()
 
@@ -633,7 +643,7 @@ test('a client on TLS 5061 cannot become the trunk by writing From: sip:trunk@ (
 })
 
 test('a request on 5060 in dialog form with From: sip:trunk@ is not the trunk either (#3249)', async ({ request }) => {
-  const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'))
+  const { hotline } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'))
   const since = await startPbxTrace()
   const before = await trunkChannelNames()
 
@@ -658,7 +668,7 @@ test('a line parameter in a request-URI does not make a client the trunk, even t
   // A registration trunk: the PBX registers with the carrier, and the contact it
   // registers is what a `line` would travel in — readable by the carrier, and by
   // anyone who can see the REGISTER.
-  const { hotline } = await provisionHotline(request, uniqueNumber('+1555020'), {
+  const { hotline } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'), {
     domain: CARRIER_HOST,
     username: CARRIER_ISSUED_USERNAME,
     password: CARRIER_ISSUED_PASSWORD,
@@ -819,7 +829,7 @@ async function callTurnedAway(caller: string, hotline: string, name: string, rat
 }
 
 test('a turned-away caller hears the prompt the operator uploaded, fetched by the PBX from the app', async ({ request }) => {
-  const { hotline, hubId } = await provisionHotline(request, uniqueNumber(UNANSWERED_PREFIX))
+  const { hotline, hubId } = await provisionHotline(request, uniqueVolunteerNumber(UNANSWERED_PREFIX))
   // Rate limiting: one call a minute.
   expect((await apiPatch(request, `/hubs/${hubId}/settings/spam`, { rateLimitEnabled: true, maxCallsPerMinute: 1 })).status).toBe(200)
 
@@ -862,7 +872,7 @@ const GREETING_HZ = 600
 const HOLD_HZ = 1400
 
 test('a caller hears the uploaded greeting, then the hold message, before they are queued', async ({ request }) => {
-  const { hotline, hubId } = await provisionHotline(request, uniqueNumber(UNANSWERED_PREFIX))
+  const { hotline, hubId } = await provisionHotline(request, uniqueVolunteerNumber(UNANSWERED_PREFIX))
 
   // The keys the admin UI uploads (voice-prompts-section.tsx): what a cloud
   // provider plays, the PBX must play too (#1346).
@@ -935,7 +945,7 @@ async function callThroughMenu(request: APIRequestContext, hubId: string, caller
 
 test('a caller in a language nobody recorded hears the menu and every prompt, generated by the hotline (#1347)', async ({ request }) => {
   // Spanish and French, and not one uploaded prompt.
-  const { hotline, hubId } = await provisionHotline(request, uniqueNumber(UNANSWERED_PREFIX), undefined, ['es', 'fr'])
+  const { hotline, hubId } = await provisionHotline(request, uniqueVolunteerNumber(UNANSWERED_PREFIX), undefined, ['es', 'fr'])
   // A French number: pressing nothing, the caller is served in the language their number suggests.
   const audio = await callThroughMenu(request, hubId, uniqueNumber('+3361'), hotline)
 
@@ -948,7 +958,7 @@ test('a caller in a language nobody recorded hears the menu and every prompt, ge
 })
 
 test('a caller whose language no offline voice speaks is spoken to in the hub\'s first speakable language, not in noise (#679)', async ({ request }) => {
-  const { hotline, hubId } = await provisionHotline(request, uniqueNumber(UNANSWERED_PREFIX), undefined, ['es', 'fr'])
+  const { hotline, hubId } = await provisionHotline(request, uniqueVolunteerNumber(UNANSWERED_PREFIX), undefined, ['es', 'fr'])
   // A Philippine number: Tagalog, which espeak-ng cannot speak. The PBX's voice
   // catalog holds only languages generated speech speaks, so the call is not
   // assigned Tagalog (#679); it proceeds in the hub's first speakable language,

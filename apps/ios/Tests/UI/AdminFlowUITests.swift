@@ -34,12 +34,17 @@ final class AdminFlowUITests: BaseUITest {
 
     // MARK: - Volunteers Tab
 
+    /// A number the hotline can dial: `POST /api/users` refuses an empty or malformed phone (#2192).
+    private static func dialablePhone() -> String {
+        "+1212" + String(format: "%07d", Int.random(in: 0...9_999_999))
+    }
+
     /// Put a named volunteer in the class hub through the real admin API.
     private func seedVolunteer(named name: String) {
         let pubkey = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
         TestAdminAPI.send(
             "POST", "/api/users",
-            ["pubkey": pubkey, "name": name, "phone": "", "roleIds": ["role-volunteer"]],
+            ["pubkey": pubkey, "name": name, "phone": Self.dialablePhone(), "roleIds": ["role-volunteer"]],
             baseURL: testHubURL
         )
         // A member is a signed role_grant on the hub's chain (#3133).
