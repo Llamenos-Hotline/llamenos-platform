@@ -1,5 +1,5 @@
 ---
-prometheus_image: prom/prometheus:v3.2.1
+prometheus_image: prom/prometheus:v3.2.1@sha256:6927e0919a144aa7616fd0137d4816816d42f6b816de3af269ab065250859a62
 prometheus_retention: 15d
 prometheus_retention_size: 5GB
 prometheus_scrape_interval: 15s

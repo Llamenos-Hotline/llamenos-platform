@@ -668,7 +668,7 @@
             {% endif %}
               | docker run --rm -i \
                   -v "${DATA_VOLUME}:/data" \
-                  "{{ backup_rustfs_helper_image | default('alpine:3.22') }}" \
+                  "{{ backup_rustfs_helper_image | default('alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f') }}" \
                   sh -c "${HELPER_SCRIPT}"
           args:
             executable: /bin/bash

@@ -254,6 +254,10 @@ ingress:
 
 networkPolicy:
   enabled: true
+  # Required while enabled: your ingress controller's pod labels. The chart refuses to
+  # render an empty selector, which would admit every pod in the cluster to the app.
+  ingressControllerLabels:
+    app.kubernetes.io/name: traefik
 
 autoscaling:
   enabled: false

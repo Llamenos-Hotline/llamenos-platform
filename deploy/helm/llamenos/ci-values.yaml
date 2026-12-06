@@ -50,3 +50,9 @@ sipBridge:
 
 metrics:
   enabled: true
+
+# The network policy refuses to render without an ingress-controller selector
+# (#2149): an empty one admits every pod in the cluster to the app.
+networkPolicy:
+  ingressControllerLabels:
+    app.kubernetes.io/name: traefik

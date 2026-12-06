@@ -167,7 +167,7 @@ llamenos_app_image: ""
 # llamenos_app_image_pull_policy: missing
 llamenos_postgres_image: postgres:17-alpine@sha256:3430fe182f5065a6ea505c3d432d2c7fff18fbab954df8f277c1dbf4c70124af
 llamenos_caddy_image: caddy:2.9-alpine@sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0
-llamenos_rustfs_image: rustfs/rustfs:latest
+llamenos_rustfs_image: rustfs/rustfs:latest@sha256:378642b05b7dcb4849fb77ebe6aca4ced1c3f66e7e504247df95a5c9018d3358
 llamenos_whisper_image: fedirz/faster-whisper-server:0.4.0-cpu@sha256:f77aaf85e2e811aae96a60b04c85ff7cb0e0f2be6729c6fd7600340842412539 # see #722
 llamenos_signal_image: bbernhard/signal-cli-rest-api:0.92@sha256:702db336aa1a87611595e66755c9ccf65b24c25589857301eabef1d46056b3c5
 llamenos_ntfy_image: binwiederhier/ntfy:v2.11.0@sha256:4a7d0f0adc6d5d9fc36e64ab55ef676e76e124a2bdd50ce115b6d9c1c7430294
@@ -593,20 +593,20 @@ postgres_exporter_enabled: true
 healthcheck_only: false
 
 # Prometheus settings
-prometheus_image: prom/prometheus:v3.2.1
+prometheus_image: prom/prometheus:v3.2.1@sha256:6927e0919a144aa7616fd0137d4816816d42f6b816de3af269ab065250859a62
 prometheus_retention: 15d
 prometheus_retention_size: 5GB
 prometheus_scrape_interval: 15s
 
 # PostgreSQL exporter settings (scraped by the `postgres` job in prometheus.yml.j2)
-postgres_exporter_image: quay.io/prometheuscommunity/postgres-exporter:v0.15.0
+postgres_exporter_image: quay.io/prometheuscommunity/postgres-exporter:v0.15.0@sha256:386b12d19eab2a37d7cd8ca8b4c7491cc7a830d9581f49af6c98a393da9605e6
 # Password for the DEDICATED postgres_exporter DB role (pg_monitor privilege
 # only -- created/synced automatically by roles/llamenos-postgres-exporter).
 # Never reuse pg_password: that role can read/write every table.
 postgres_exporter_password: "" # openssl rand -hex 24 (>= 16 chars)
 
 # Grafana settings
-grafana_image: grafana/grafana-oss:11.5.2
+grafana_image: grafana/grafana-oss:11.5.2@sha256:163be84f32fdf9d204c6b8b2f2cccb04628baa365cf973eb1c32d1faaa8fbfc3
 # REQUIRED when Grafana is deployed (observability_enabled + grafana_enabled): there
 # is no default, because an empty value leaves Grafana on its built-in admin/admin
 # login. Preflight and the grafana role both refuse empty or under 16 characters.
@@ -615,14 +615,14 @@ grafana_domain: "" # Leave empty to use {{ domain }} with /grafana path
 grafana_allow_signup: false
 
 # Loki settings
-loki_image: grafana/loki:3.4.2
+loki_image: grafana/loki:3.4.2@sha256:58a6c186ce78ba04d58bfe2a927eff296ba733a430df09645d56cdc158f3ba08
 loki_retention_period: 168h # 7 days
 
 # Promtail settings
-promtail_image: grafana/promtail:3.4.2
+promtail_image: grafana/promtail:3.4.2@sha256:c6e9a987ca086cbfef945b8ebd708eb09f98b5e78bfb659e4e5a8b3bd604d11b
 
 # Alertmanager settings
-alertmanager_image: prom/alertmanager:v0.28.1
+alertmanager_image: prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
 
 # Alert notification — choose one:
 #   "email"   → SMTP (set alert_smtp_* below)
@@ -651,10 +651,10 @@ alert_ntfy_token: "" # Optional auth token, sent as "Authorization: Bearer <toke
 alert_webhook_url: ""
 
 # Node exporter settings
-node_exporter_image: prom/node-exporter:v1.9.0
+node_exporter_image: prom/node-exporter:v1.9.0@sha256:c99d7ee4d12a38661788f60d9eca493f08584e2e544bbd3b3fca64749f86b848
 
 # Healthcheck-only mode settings (used when healthcheck_only: true)
-healthcheck_image: curlimages/curl:8.12.1
+healthcheck_image: curlimages/curl:8.12.1@sha256:94e9e444bcba979c2ea12e27ae39bee4cd10bc7041a472c4727a558e213744e6
 healthcheck_interval: 30 # seconds between checks
 healthcheck_endpoints:
   - name: app

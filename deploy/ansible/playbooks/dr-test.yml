@@ -56,9 +56,9 @@
     dr_ready_retries: 40
     dr_ready_delay: 5
     dr_results_dir: "{{ app_dir }}/dr-results"
-    dr_postgres_image: "{{ llamenos_postgres_image | default('postgres:17-alpine') }}"
-    dr_rustfs_image: "{{ llamenos_rustfs_image | default('rustfs/rustfs:latest') }}"
-    dr_helper_image: "{{ backup_rustfs_helper_image | default('alpine:3.22') }}"
+    dr_postgres_image: "{{ llamenos_postgres_image | default('postgres:17-alpine@sha256:3430fe182f5065a6ea505c3d432d2c7fff18fbab954df8f277c1dbf4c70124af') }}"
+    dr_rustfs_image: "{{ llamenos_rustfs_image | default('rustfs/rustfs:latest@sha256:378642b05b7dcb4849fb77ebe6aca4ced1c3f66e7e504247df95a5c9018d3358') }}"
+    dr_helper_image: "{{ backup_rustfs_helper_image | default('alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f') }}"
     dr_encrypted: "{{ backup_age_public_key | default('') | length > 0 }}"
     # Same placement rule as roles/backup-postgres and roles/backup-rustfs: a host
     # that does not hold the database (or object store) has no backup of it.

@@ -69,7 +69,12 @@ rustfs:
   enabled: true
   image:
     repository: rustfs/rustfs
-    tag: "latest"
+    # Digest-pinned like every image this chart does not build (#2149): RustFS
+    # holds every encrypted blob and the storage keys, and a bare `latest` runs
+    # whatever the registry serves at pull time. Same digest as
+    # deploy/docker/docker-compose.yml. Refresh with `docker buildx imagetools
+    # inspect rustfs/rustfs:latest` and review what changed before moving it.
+    tag: "latest@sha256:378642b05b7dcb4849fb77ebe6aca4ced1c3f66e7e504247df95a5c9018d3358"
   persistence:
     size: 50Gi
     storageClass: ""
@@ -91,7 +96,10 @@ whisper:
   enabled: false
   image:
     repository: fedirz/faster-whisper-server
-    tag: "0.4.1"  # digest pin pending: tag not yet published to Docker Hub — pin once available
+    # 0.4.1 was never published (#722), so this is the CPU build the compose and
+    # Ansible paths run, pinned by digest (#2149). The chart's `device: "cuda"`
+    # option needs a CUDA image: set the tag (with its own digest) alongside it.
+    tag: "0.4.0-cpu@sha256:f77aaf85e2e811aae96a60b04c85ff7cb0e0f2be6729c6fd7600340842412539"
   model: "Systran/faster-whisper-base"
   device: "cpu"  # or "cuda" for GPU
   resources:
@@ -119,7 +127,7 @@ asterisk:
     # verification and every DTLS-SRTP call dies at the handshake — see
     # deploy/docker/docker-compose.yml and #1687. The previous `20.11` pin both
     # predates that fix and diverged from the compose digest.
-    tag: "22.10.1_debian-trixie"
+    tag: "22.10.1_debian-trixie@sha256:fa1d49e3826d3e85232e9a63bb1659a20088dabe8e41980ecc7948fb1da6efe6"
 
 # SIP bridge (supports Asterisk, FreeSWITCH, Kamailio via PBX_TYPE)
 sipBridge:
@@ -185,9 +193,15 @@ monitoring:
 # Network policies (restrict pod-to-pod traffic)
 networkPolicy:
   enabled: true
+  # REQUIRED while enabled: the labels of your ingress controller's pods, e.g.
+  #   app.kubernetes.io/name: traefik
+  # An empty selector matches EVERY pod in EVERY namespace, which turns the
+  # "only the ingress controller may reach the app" policy into an allow-all
+  # one, so the chart refuses to render it (#2149). Set networkPolicy.enabled
+  # to false only if another layer already restricts ingress to the app pod.
+  # Use Caddy-ingress or Traefik labels here
+  # nginx is NOT recommended due to its history of security vulnerabilities
   ingressControllerLabels: {}
-    # Use Caddy-ingress or Traefik labels here
-    # nginx is NOT recommended due to its history of security vulnerabilities
 
 # Ingress
 ingress:

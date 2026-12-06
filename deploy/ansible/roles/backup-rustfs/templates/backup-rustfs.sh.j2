@@ -83,7 +83,7 @@ fi
 
 log "Archiving RustFS volume ${DATA_VOLUME}"
 
-HELPER_IMAGE="{{ backup_rustfs_helper_image | default('alpine:3.22') }}"
+HELPER_IMAGE="{{ backup_rustfs_helper_image | default('alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f') }}"
 
 OBJECT_COUNT="$(docker run --rm \
   -v "${DATA_VOLUME}:/data:ro" \

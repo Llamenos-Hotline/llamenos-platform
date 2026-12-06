@@ -14,6 +14,11 @@
 #   - deploy/docker/docker-compose.yml
 #   - deploy/docker/docker-compose.production.yml
 #   - signal-notifier/Dockerfile (oven/bun:1.4.4-slim), sip-bridge/Dockerfile (oven/bun:1.4.4)
+#   - the Ansible path: deploy/ansible/vars*.yml, roles/*/defaults/main.yml and the
+#     `default('repo:tag@sha256:...')` fallbacks in the role/compose templates and playbooks
+#   - the Helm chart: deploy/helm/llamenos/values.yaml (`image.tag: "<tag>@sha256:..."`)
+# deploy/ansible/ci-guards/image-digests.toml fails CI on any Ansible/Helm image without a
+# digest, and on one tag pinned to two digests, so update every site together (#2149).
 set -euo pipefail
 
 images=(
@@ -32,6 +37,19 @@ images=(
   "tecnativa/docker-socket-proxy:latest"
   "oven/bun:1.4.4-slim"
   "oven/bun:1.4.4"
+  # Ansible + Helm paths (#2149)
+  "fedirz/faster-whisper-server:0.4.0-cpu"
+  "andrius/asterisk:22.10.1_debian-trixie"
+  "ghcr.io/kamailio/kamailio:5.7.1-bookworm"
+  "grafana/grafana-oss:11.5.2"
+  "grafana/loki:3.4.2"
+  "grafana/promtail:3.4.2"
+  "prom/prometheus:v3.2.1"
+  "prom/alertmanager:v0.28.1"
+  "prom/node-exporter:v1.9.0"
+  "quay.io/prometheuscommunity/postgres-exporter:v0.15.0"
+  "curlimages/curl:8.12.1"
+  "alpine:3.22"
 )
 
 for img in "${images[@]}"; do
