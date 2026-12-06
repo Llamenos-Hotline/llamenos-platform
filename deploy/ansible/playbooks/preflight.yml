@@ -174,21 +174,8 @@
             2. Set domain: your-actual-domain.org
         success_msg: "domain: {{ domain }}"
 
-    - name: Assert acme_email is set
-      ansible.builtin.assert:
-        that:
-          - acme_email is defined
-          - acme_email | length > 0
-          - acme_email != "admin@yourdomain.org"
-        fail_msg: |
-          REQUIRED: 'acme_email' must be set to your actual email address for Let's Encrypt.
-
-          Current value: {{ acme_email | default('NOT SET') }}
-
-          To fix:
-            1. Edit vars.yml
-            2. Set acme_email: your-email@example.org
-        success_msg: "acme_email: {{ acme_email }}"
+    - name: Assert acme_email is an address Let's Encrypt will accept
+      ansible.builtin.import_tasks: tasks/assert-acme-email.yml
 
     - name: Assert deploy_user is set
       ansible.builtin.assert:

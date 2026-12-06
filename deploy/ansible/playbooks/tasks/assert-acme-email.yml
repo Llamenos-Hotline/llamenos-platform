@@ -1,0 +1,78 @@
+---
+# One definition of "an ACME contact address Let's Encrypt will accept",
+# imported by playbooks/preflight.yml so a bad value fails before any host is
+# touched.
+#
+# Why this tests a PROPERTY and not a literal (#1803): preflight used to refuse
+# exactly one string, the placeholder in vars.example.yml. Any other placeholder
+# passed, and on a deployed host Caddy then spent ~54 hours unable to obtain a
+# certificate:
+#
+#   HTTP 400 urn:ietf:params:acme:error:invalidContact - Error validating
+#   contact(s) :: contact email has forbidden domain "example.org"
+#
+# Every container reported healthy and the app answered 200 on its health
+# probes, while :443 aborted every TLS handshake because Caddy held no
+# certificate for any name. `acme_ca` is pinned to Let's Encrypt with no
+# fallback issuer and the Android client hard-fails any chain that does not lead
+# to ISRG Root X1/X2, so there is no degraded mode: it is total.
+#
+# What the CA enforces, and what this therefore asserts:
+#   - the contact is `local@domain`, with a dotted LDH hostname for the domain;
+#   - the domain is not an RFC 2606 reserved name. Let's Encrypt refuses
+#     example.com / example.net / example.org outright, and the `.test`,
+#     `.example`, `.invalid` and `.localhost` TLDs cannot resolve to a mail
+#     exchanger, so the CA's own lookup of the contact domain fails too.
+#   - the domain is not the vars.example.yml placeholder (yourdomain.org).
+#
+# `assert` evaluates every entry of `that`, so no entry may touch the value
+# without a default: a filter on an undefined variable raises before fail_msg is
+# rendered, and an operator whose vars file lacks the key would be shown a
+# templating error instead of the REQUIRED message. Imported (not included) so
+# that `tags: always` reaches the assert under a `--tags` run.
+
+- name: Assert acme_email is an address Let's Encrypt will accept
+  ansible.builtin.assert:
+    that:
+      - acme_email is defined
+      - acme_email is string
+      - _acme_email | length > 0
+      - _acme_email is match('^[^@\s,<>"]+@[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$', ignorecase=True)
+      - _acme_domain is not search('(^|[.])example[.](com|net|org)$')
+      - _acme_domain is not search('[.](test|example|invalid|localhost)$')
+      - _acme_domain is not search('(^|[.])yourdomain[.]org$')
+    fail_msg: |
+      REQUIRED: 'acme_email' must be a real, deliverable address for Let's Encrypt.
+
+      Current value: {{ acme_email | default('NOT SET') }}
+      Problem: {{ _acme_problem }}
+
+      Let's Encrypt rejects the registration (urn:ietf:params:acme:error:invalidContact)
+      and Caddy then never obtains a certificate: every container still reports
+      healthy, but :443 aborts every TLS handshake and nothing is served.
+
+      To fix:
+        1. Edit vars.yml (or vars-production.yml)
+        2. Set acme_email: an address at a domain you control, e.g. ops@your-real-domain.tld
+    success_msg: "acme_email: {{ _acme_email }}"
+  vars:
+    _acme_email: "{{ acme_email | default('') | string }}"
+    _acme_domain: "{{ _acme_email | regex_replace('^.*@', '') | lower }}"
+    _acme_problem: >-
+      {%- if _acme_email | length == 0 -%}
+      the value is empty or not set.
+      {%- elif _acme_email is not match('^[^@\s,<>"]+@[^@\s,<>"]+$', ignorecase=True) -%}
+      it is not of the form local@domain.
+      {%- elif _acme_domain is search('(^|[.])example[.](com|net|org)$') -%}
+      the domain "{{ _acme_domain }}" is reserved by RFC 2606 and Let's Encrypt refuses it
+      ("contact email has forbidden domain").
+      {%- elif _acme_domain is search('[.](test|example|invalid|localhost)$') -%}
+      the domain "{{ _acme_domain }}" is in a TLD reserved by RFC 2606, which can never
+      have a mail exchanger, so Let's Encrypt cannot validate it.
+      {%- elif _acme_domain is search('(^|[.])yourdomain[.]org$') -%}
+      the domain "{{ _acme_domain }}" is the placeholder from vars.example.yml.
+      {%- else -%}
+      the domain "{{ _acme_domain }}" is not a dotted hostname of letters, digits and
+      hyphens (an internationalised domain must be written in punycode, xn--...).
+      {%- endif -%}
+  tags: always

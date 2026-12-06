@@ -1,0 +1,11 @@
+name = "Check an ACME contact address Let's Encrypt refuses cannot clear preflight"
+run = "python3 deploy/ansible/scripts/check-acme-email-guard.py"
+why = """
+preflight asserted acme_email != one literal, the vars.example.yml placeholder.
+Any other placeholder passed, and a deployed host spent ~54 hours unable to get a
+certificate ("contact email has forbidden domain example.org") while every
+container reported healthy and :443 aborted every handshake. Judges the shared
+assertion against a table of good and bad addresses (RFC 2606 reserved names,
+malformed values), requires each refusal to name its reason, and checks preflight
+still calls it.
+"""
