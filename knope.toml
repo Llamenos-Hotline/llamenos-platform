@@ -21,90 +21,45 @@ versioned_files = [
 ]
 changelog = "CHANGELOG.md"
 # Release notes contain only what an end user or self-hoster would care about
-# (operator ruling, 2026-11-08). A commit reaches them only if it passes, in
-# order — the full rule, in code, is placeCommit in scripts/release/notes-scope.ts:
+# (operator ruling, 2026-11-08). The commit TYPE decides, as Conventional Commits
+# has it (#3496); the full rule, in code, is placeCommit in
+# scripts/release/notes-scope.ts.
 #
-#   1. TYPE. feat, fix, any breaking change, or a type opted in through
-#      extra_changelog_sections below, which is the ONE place to add one.
-#      Everything else — test, ci, chore, build, docs, refactor, style, revert,
-#      any unknown type — is out, whatever its scope.
-#   2. SCOPE. `scopes` (product) or `tooling_scopes` below; breaking changes pass.
-#   3. PATHS. A commit whose every path is test code, CI or test tooling is out
-#      even under a product scope: `fix(ios): flaky XCUITest` shipped nothing.
+#   type                                    in the notes   bump on 0.x   from 1.0
+#   `!` or a `BREAKING CHANGE` footer       yes            minor         major
+#   feat                                    yes            patch         minor
+#   fix, perf, security, privacy            yes            patch         patch
+#   build, chore, ci, docs, refactor,
+#   revert, style, test                     no             none          none
 #
-# Internal tooling (fleet, orchestrator, ci, tests, e2e, bdd, release pipeline,
-# scripts, lint, deps, agents, codegen, …) is deliberately absent from the
-# scopes and must stay absent: a `feat(fleet)` once shipped under "### Features"
-# in a user-facing release. It is listed in `tooling_scopes` below instead.
+# The types are the 11 of @commitlint/config-conventional plus `security` and
+# `privacy`. Those two are this repository's deviation: a self-hoster deciding
+# whether to upgrade urgently has to see such a change under its own heading.
+# Both bump like a `fix`.
 #
-# EVERY scope is classified (#3424), in `scopes` or in `tooling_scopes`. An
-# allowlist alone dropped each new product scope silently, and a commit left out
-# of the notes added nothing to the version bump, could not trigger a release, and
-# lost its `!`. The release PR job (`bun scripts/release/notes-scope.ts check`)
-# FAILS, naming the commit, for a `feat`/`fix`/breaking commit that changes a path
-# which ships when its scope is
-#   - in neither list: classify it here, in the same PR that introduces the area; or
-#   - a tooling scope: re-scope the commit to the product area it changed. A
-#     `fix(infra)` that touches only workflows or tests stays silent; one that
-#     edits the docker env example fails, and becomes `fix(deploy)`, `fix(env)`,
-#     `fix(config)`, `fix(docker)` or `fix(signal-notifier)`.
-# Nothing is dropped silently and nothing new is published by default.
+# The SCOPE is only a location. Any word will do, none is needed, and it never
+# decides what ships: there is no list of scopes to register an area in.
 #
-# knope no longer reads commits (see [changes] below); it still validates this
-# table, and notes-scope.ts applies it:
-#   - `feat|fix(<scope>)` with <scope> in `scopes` (case-insensitive) → in.
-#   - A scope in `tooling_scopes` → out (the commit is left out of the notes).
-#   - `fix(a,b)`: in when every part is classified and any part is a product
-#     scope; refused when a part is unclassified.
-#   - No scope at all → in. An unscoped `feat:`/`fix:` therefore claims to be a
-#     whole-product change.
-#   - A breaking marker (`!` or a `BREAKING CHANGE` footer) passes the scope gate,
-#     and is out only when every path it touches ships nothing (tests, CI).
-# Every commit the rule leaves out is listed in the release PR body
+# PATHS. A commit that changes nothing that ships (tests, CI, the project's own
+# tooling) is left out whatever its type or `!`: `fix(ios): flaky XCUITest`
+# shipped nothing.
+#
+# THE GATE judges the type against the diff, because a wrong type is what can now
+# misplace a change. `check-pr` (release-notes-scope.yml) runs on the pull request
+# title, which becomes the squash commit; `check` (knope-release-pr.yml) runs on
+# the merged commits and FAILS, naming the commit, rather than drop a change:
+#   - build, chore, ci, docs or test on a path that ships: refused on both. `docs`
+#     is documentation; the others may also move dependencies (`build`, image
+#     definitions too). `refactor`, `style` and `revert` may change anything.
+#   - a release-note type or breaking marker on nothing that ships: refused on the
+#     pull request (once merged it is simply left out).
+#   - an unknown type or a non-conventional title.
+# Nothing is dropped silently and nothing new is published by default: every
+# commit the rule leaves out is listed in the release PR body
 # (knope-release-pr.yml → scripts/release/notes-scope.ts), so a misjudged commit
-# is visible at release review, not silently dropped.
+# is visible at release review.
 #
-# Adding a product area: add its scope here in the same PR that introduces it.
-scopes = [
-    # Clients
-    "desktop", "ios", "android", "mobile", "clients", "client", "ui", "a11y", "i18n",
-    # Server, sidecars and the shared layer
-    "worker", "backend", "server", "api", "crypto", "protocol", "schemas", "db",
-    "sip-bridge", "asterisk", "asterisk-bridge", "voice", "signal", "signal-notifier",
-    "signal-notifications", "firehose", "cms", "migrations", "migration-safety",
-    # Product domains
-    "telephony", "messaging", "calls", "calling", "ringing", "ivr", "turn", "relay", "push",
-    "auth", "webauthn", "identity", "roles", "permissions", "provisioning", "devices",
-    "recovery", "recovery-group", "pin", "puk", "account", "hubs", "hub-authority",
-    "hub-chain", "hub-key", "settings", "setup", "provider-setup", "admin",
-    "bootstrap-admin", "shifts", "invites", "incidents", "notes", "readers", "records",
-    "contacts", "conversations", "channels", "events", "evidence", "files", "uploads",
-    "triage", "bans", "blasts", "blast", "audit", "analytics", "erasure", "shred",
-    "retention", "stt", "privacy", "geocoding", "templates", "teams", "entity", "contract",
-    "scope", "config", "env", "cors", "middleware", "logging", "observability",
-    "health", "security", "ssrf",
-    # The self-hostable stack operators deploy from a release, and its edge
-    "deploy", "ansible", "docker", "helm", "iso", "opentofu", "sip-edge",
-    # The marketing site and its documentation. The operator publishes it themselves, like
-    # the server, the apps, the ISOs and the images, so a change to it is a change to
-    # something shipped and belongs in the notes.
-    "site",
-]
-# Scopes whose commits are never published: the project's own machinery. A commit
-# under one of these that changes a path that ships is refused (see above), so
-# `infra`, `release` and `deps` can sit here: their product commits must say what
-# they changed. An entry ending in `/*` is a whole family (`fleet/verify`, …).
-tooling_scopes = [
-    # The fleet and its orchestrator
-    "fleet", "fleet/*", "fleet-review", "review", "orchestrator", "board", "agents", "contract-guard",
-    "codeowners",
-    # CI, tests and the dev loop
-    "ci", "tests", "test", "test-specs", "e2e", "bdd", "ios-e2e", "android-e2e", "desktop-e2e",
-    "telephony-e2e", "desktop-unit",
-    "lint", "dev", "dev-db", "codegen", "trust",
-    # Release machinery, scripts, dependencies, documentation sweeps
-    "release", "scripts", "deps", "docs-sweep", "infra",
-]
+# knope no longer reads commits (see [changes] below); notes-scope.ts does.
 # THE type opt-in. A type listed here is a release-note type: nothing else
 # has to change for one to be added (notes-scope.ts reads this table, and has
 # no list of its own). Its commits become changesets of that type, under the
@@ -115,18 +70,19 @@ extra_changelog_sections = [
     { name = "Performance", types = ["perf"] },
 ]
 
-# Commits that merged under a tooling scope but changed a product path, and can no
-# longer be edited: sha prefix → the product scope they should have carried. Applied
-# before the rule runs, so the note appears through the normal path. Never a waiver:
-# the target must be a product scope. Add an entry only for a commit already on main.
-[package.rescoped_commits]
-"8970ad807b21" = "deploy"          # #3419: no default secrets on the compose path, verified SSH host keys
-"9d5fbd1622af" = "signal-notifier" # #3403: NOTIFIER_URL retired, SIGNAL_NOTIFIER_URL is the address
-# #3431 (merged as `fix(infra)`): SIGNAL_NOTIFIER_AT_REST_SECRET is now REQUIRED by the deployment
-# (ansible secret check, PRODUCTION_CHECKLIST, the compose files). A self-hoster upgrading must
-# provision it, so the note has to reach them. `deploy` because what changed is what an operator
-# deploys and must provide; the sidecar's own behaviour did not change.
-"d9187bc9fc75" = "deploy"
+# Commits already on main whose message was wrong and can no longer be edited:
+# sha prefix → the "type" or "type(scope)" they should have carried. Applied before
+# the rule runs, so the note appears (or does not) through the normal path. Not a
+# waiver: the gate judges the corrected commit like any other. Add an entry only for
+# a commit already on main.
+[package.retitled_commits]
+"8970ad807b21" = "fix(deploy)"          # #3419: no default secrets on the compose path, verified SSH host keys
+"9d5fbd1622af" = "fix(signal-notifier)" # #3403: NOTIFIER_URL retired, SIGNAL_NOTIFIER_URL is the address
+# #3431: SIGNAL_NOTIFIER_AT_REST_SECRET became REQUIRED by the deployment.
+"d9187bc9fc75" = "fix(deploy)"
+"5c4820d3bfcf" = "refactor(deploy)"     # #2669: `deploy` is a scope, not a type; removed a dead Dockerfile
+"dcb1039d21bd" = "refactor"             # #3536: `docs` that also renamed placeholders in deploy files
+"973a9f6a582e" = "style"                # #3533: `docs` that also reworded a comment in a checksum file
 
 # knope reads no commits: scripts/release/notes-scope.ts is the one thing that
 # decides what is in the notes, and writes a changeset per entry it admits. With
