@@ -210,6 +210,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Epic 54 Phase 3 — per-note ephemeral keys for forward secrecy
 - Epic 54 Phase 2 — Signal-style device linking via QR provisioning
 
+## 0.22.1 (2026-12-06)
+
+### Fixes
+
+- the wizard's hotline name, quick settings and progress take effect (#2195) (#3480)
+- reporting spam no longer 500s GET /calls/active for the hub (#2028) (#3494)
+- note editor call picker so Save can enable from the Notes tab (#3500)
+- ship the voicemail beep and hold music, and restart music after a wait message (#1316) (#3506)
+- run sip-bridge and signal-notifier images as the unprivileged bun user (#3548)
+- digest-pin every Ansible and Helm image; refuse an allow-all ingress policy (#3546)
+- panic wipe no longer fires on triple-Escape and forgets the server address (#3502)
+- refuse a phone the hotline cannot dial; read national input in the field's country (#3501)
+- preflight asserts the property ACME enforces on acme_email, not one literal (#3544)
+- audit log holds codes only, retention sweep, dedicated at-rest secret (#3418)
+- panic wipe keeps the #788 gate on api_config_set and restarts the app (#3558) (#3562)
+- account id vs device key in assignedTo; event location only inside the sealed details; spec who 'each admin' is (#1683) (#3469)
+
+### Privacy
+
+- drop hosting-provider and CI-host hardware names from three comments (#3554)
+
 ## 0.22.0 (2026-12-05)
 
 ### Breaking Changes
