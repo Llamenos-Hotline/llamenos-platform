@@ -138,6 +138,10 @@ function SettingsPage() {
   }, [authName])
 
   useEffect(() => {
+    setProfilePhone(heldPhone)
+  }, [heldPhone])
+
+  useEffect(() => {
     setSelectedLanguages(spokenLanguages || ['en'])
   }, [spokenLanguages])
 
