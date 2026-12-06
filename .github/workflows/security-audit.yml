@@ -339,7 +339,17 @@ jobs:
           image-ref: ${{ env.SCAN_IMAGE }}
           format: 'sarif'
           output: 'image-results.sarif'
-          severity: 'CRITICAL,HIGH'
+          # Only what someone can act on reaches the Security tab (#3483).
+          # Without `limit-severities-for-sarif` the `severity` filter is
+          # ignored for SARIF and every severity is uploaded; without
+          # `ignore-unfixed` the tab fills with CVEs that have no fix, which
+          # can only be dismissed, and a dismissed alert stays dismissed after
+          # a fix ships. With both, an alert opens when a fix exists and
+          # closes as fixed when it is applied. Unfixed CRITICAL/HIGH stay
+          # visible in the job summary (step below), not as alerts.
+          severity: 'CRITICAL,HIGH,MEDIUM'
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
           exit-code: '0'
 
       # G6 (CI gate audit, 2026-09-11): measured findings on 2026-09-11 —
@@ -414,15 +424,56 @@ jobs:
           sarif_file: 'image-results.sarif'
           category: 'image-scan-${{ matrix.image.name }}'
 
-      - name: Scan image with Trivy (table output for review)
+      # The CVEs the SARIF upload above deliberately leaves out: CRITICAL/HIGH
+      # with no upstream fix. They are the security audit cycle's input, so
+      # they go to the job summary and a short-lived artifact instead of the
+      # Security tab. `ignore-unfixed` above reopens an alert on the next
+      # daily run once a fix for one of these ships.
+      - name: Scan image with Trivy (unfixed CRITICAL/HIGH, JSON)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           skip-setup-trivy: true
           cache: false
           image-ref: ${{ env.SCAN_IMAGE }}
-          format: 'table'
+          format: 'json'
+          output: 'image-results.json'
           severity: 'CRITICAL,HIGH'
           exit-code: '0'
+
+      - name: Summarise unfixed CRITICAL/HIGH vulnerabilities
+        env:
+          IMAGE_NAME: ${{ matrix.image.name }}
+        run: |
+          set -euo pipefail
+          jq -r '
+            [ .Results[]? | .Target as $t | .Vulnerabilities[]?
+              | select((.FixedVersion // "") == "")
+              | { sev: .Severity, id: .VulnerabilityID, pkg: .PkgName,
+                  ver: .InstalledVersion, target: $t } ]
+            | sort_by(.sev, .id, .pkg)
+            | "| Severity | CVE | Package | Installed | Target |",
+              "|---|---|---|---|---|",
+              (.[] | "| \(.sev) | \(.id) | \(.pkg) | \(.ver) | \(.target) |")
+          ' image-results.json > image-unfixed.md
+          count=$(( $(wc -l < image-unfixed.md) - 2 ))
+          {
+            echo "### \`${IMAGE_NAME}\` image: ${count} unfixed CRITICAL/HIGH"
+            echo
+            echo "No upstream fix exists for these, so they are not Security-tab alerts. When a fix ships the daily run reports it there."
+            echo
+            cat image-unfixed.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unfixed vulnerability table
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-unfixed-${{ matrix.image.name }}
+          path: |
+            image-unfixed.md
+            image-results.json
+          retention-days: 7
+          if-no-files-found: ignore
 
   # ─── Crypto Guardrails (informational) ─────────────────────
   # Findings are emitted as ::warning:: annotations and never fail the build —
