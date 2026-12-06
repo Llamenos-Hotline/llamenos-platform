@@ -102,8 +102,8 @@ class DeviceLinkViewModelTest {
     }
 
     @Test
-    fun `rejects 192_168_50_95`() {
-        assertFalse(RelayUrlValidator.isValidRelayUrl("wss://192.168.50.95/relay"))
+    fun `rejects 192_168_1_50`() {
+        assertFalse(RelayUrlValidator.isValidRelayUrl("wss://192.168.1.50/relay"))
     }
 
     // ---- Link-local ----

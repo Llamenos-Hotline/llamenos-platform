@@ -95,8 +95,7 @@ env:
 
 ### Backup and rotation
 
-- Store a backup of `~/.tauri/llamenos.key` and the password in a password
-  manager or hardware security device (e.g., YubiKey + age encryption).
+- Keep a backup of the key file and its password: kept by the operator, offline.
 - To rotate: generate a new keypair, update `tauri.conf.json` with the new
   public key, and update both GitHub secrets. Users on the old version will
   fail to auto-update (they must manually download the new version once).

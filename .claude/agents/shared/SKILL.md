@@ -30,7 +30,7 @@ $S/generate-pr-brief.sh <pr-number>
 DISPATCH_REPO=/path/to/repo WORKTREE_BASE=/path/to/projects $S/dispatch-one.sh ...
 ```
 
-**Flags:** `--template standard|kb|pr-comments` (standard=default) · `--no-template` · `--rules <name>` (auto-detected from the repo path) · `--no-rules` · `--agent NAME` · `--effort low|medium|high|xhigh|max` (default `high`; Claude runtimes only — other runtimes warn and ignore) · `--max-budget-usd N` (Claude only) · `--owns 'path,path'` (FILE OWNERSHIP block — pass it whenever 2+ workers are live on one repo) · `--card <trello-card-id>` (mirror this worker onto a board card) · `--no-card` · `--dry-run` (print the assembled prompt and exit — creates nothing)
+**Flags:** `--template standard|kb|pr-comments` (standard=default) · `--no-template` · `--rules <name>` (auto-detected from the repo path) · `--no-rules` · `--agent NAME` · `--effort low|medium|high|xhigh|max` (default `high`; Claude runtimes only — other runtimes warn and ignore) · `--max-budget-usd N` (Claude only) · `--owns 'path,path'` (FILE OWNERSHIP block — pass it whenever 2+ workers are live on one repo) · `--dry-run` (print the assembled prompt and exit — creates nothing)
 
 **Audit a template change without spending a dispatch:** `--dry-run` assembles the prompt, prints it and exits — no worktree, no branch, no tmux session. Verify a rule reaches the worker by grepping that output. Never "test" a prompt change by launching a real worker.
 
@@ -145,44 +145,6 @@ bash $S/handoff.sh "notes on what's next"
 # Resume: copilot --name supervisor  OR  claude --name supervisor → say "continue"
 ```
 
-## Trello board as work queue
-
-Trello owns work-item state; git owns authored content. The **Atlas MedCode Product
-Engineering** board (`6a5f85e156fcd7c314bfa382`) is the work inventory — what exists,
-who's on it, what's blocked. Agents may move cards on that board automatically; on the
-GTM and Sales boards, humans move cards.
-
-```bash
-bash $S/trello-queue.sh                      # read the queue (read-only, DEFAULT)
-bash $S/trello-queue.sh --dispatch --dry-run # preview what would be dispatched
-bash $S/trello-queue.sh --dispatch --yes     # dispatch from the board, cap 3
-bash $S/trello-queue.sh --reconcile          # In Review → Done for approved/merged PRs
-$S/dispatch-one.sh --card <id> <name> <brief.md> [timeout] [model]   # one card by hand
-```
-
-`bootstrap.sh` surfaces Next-up + drift; `--card` mirrors a worker's lifecycle onto its
-card (In Progress at dispatch → PR comment + attachment the moment a PR opens → In Review /
-Blocked / Next-up at exit → Done once the PR is approved or merged). Card ops never fail a
-dispatch — all errors swallowed to `~/trello-mirror.log`.
-
-**Where the human gate lives.** On the **engineering** board it is the **PR review**: agents
-move In Review → Done by *reading* `gh pr view` and seeing merged/approved. No agent
-approves or merges a PR, and a card never moves on an unreadable PR state. A second,
-card-level hand-move after GitHub already reviewed the work is ceremony that gets abandoned,
-so it isn't built. On the **GTM / Sales** boards the opposite holds: only a human moves a
-card out of "Review (yay or nay)" — automation there can comment and nothing else, enforced
-by the board guard. Once a human has released a GTM card, agents may finish the rest of it.
-
-Rails, all enforced in code: only `agent-dispatchable` cards are auto-selected;
-`needs-human`/`needs-decision` never are; engineering board only (GTM/Sales accept
-comments and nothing else); cap 3 concurrent; completion is read from GitHub, never caused
-by an agent; kill switch `touch ~/.trello-dispatch-disabled`. Unattended/scheduled running
-is **not enabled** and is not an agent's call to make.
-
-Never put PHI, secrets, or KB/strategy internals (ADR-013) on a card. Design:
-`docs/superpowers/specs/2026-07-21-trello-session-integration.md` and
-`…/2026-07-21-board-driven-dispatch.md` (repo).
-
 ## Idle queue
 
 ```bash
@@ -191,7 +153,7 @@ bash $S/sweep-comments.sh  # surface unanswered PR review comments; offer to dis
 
 ## Allowed commands (only these)
 
-`dstat` · `dinspect <name>` · `gh pr view/checks` · `bash $S/bootstrap.sh` · `bash $S/sweep-comments.sh` · `bash $S/generate-pr-brief.sh` · `tmux kill-session -t <name>` · `trello cards list/create/move` + `trello comments create` (Product Engineering board only)
+`dstat` · `dinspect <name>` · `gh pr view/checks` · `bash $S/bootstrap.sh` · `bash $S/sweep-comments.sh` · `bash $S/generate-pr-brief.sh` · `tmux kill-session -t <name>`
 
 **Never:** edit files · run git/build/test/lint · read stack traces or diffs · grep codebase · `pkill -f claude|opencode|copilot` (kills all sessions). Kill workers with `tmux kill-session -t <name>` only.
 

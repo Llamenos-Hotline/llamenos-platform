@@ -330,7 +330,7 @@ class LockLogoutTest {
 ## Verification
 
 ```bash
-# Run admin/settings E2E tests on Pixel 6a
+# Run admin/settings E2E tests on a physical device
 cd apps/android && ./gradlew connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=org.llamenos.hotline.e2e.settings,org.llamenos.hotline.e2e.admin
 

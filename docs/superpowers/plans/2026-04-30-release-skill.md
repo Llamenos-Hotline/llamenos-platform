@@ -8,7 +8,7 @@
 
 **Goal:** Create a `/release` Claude Code skill that walks the operator through the offline signing and release workflow — fetching CI-built staging artifacts from RustFS (MinIO S3-compatible), verifying reproducibility, signing with minisign, promoting to the release bucket, generating the Tauri updater manifest, committing to the audit repo, and verifying the live endpoint.
 
-**Architecture:** A skill at `.claude/skills/release-signing/SKILL.md` with helper scripts in `scripts/release/`. The skill enforces strict gating — each step must succeed before the next begins. The operator's minisign private key stays offline (USB/air-gapped). RustFS is the S3-compatible blob store (MinIO) already used by the project.
+**Architecture:** A skill at `.claude/skills/release-signing/SKILL.md` with helper scripts in `scripts/release/`. The skill enforces strict gating — each step must succeed before the next begins. The operator's minisign private key is kept by the operator, offline. RustFS is the S3-compatible blob store (MinIO) already used by the project.
 
 **Tech Stack:** Markdown (skill), Bash (helper scripts), existing TypeScript manifest generator
 
@@ -56,7 +56,7 @@ command -v sha256sum || { echo "FATAL: sha256sum not installed."; exit 1; }
 
 Also verify:
 - `RUSTFS_ENDPOINT`, `RUSTFS_ACCESS_KEY`, `RUSTFS_SECRET_KEY`, `RUSTFS_BUCKET` are set (or in `~/.llamenos-release.env`)
-- The minisign private key is accessible (typically on a USB drive, e.g., `/media/operator/SIGNING_KEY/llamenos-release.key`)
+- The minisign private key is accessible (kept by the operator, offline; e.g., `/path/to/release.key`)
 - The `llamenos-releases` audit repo is cloned locally
 
 ## Arguments
@@ -129,7 +129,7 @@ Ask the operator to confirm they've reviewed the verification output before proc
 **Gate:** Every artifact must be signed. The operator must provide the key path.
 
 Ask the operator:
-> Where is your minisign private key? (e.g., /media/operator/SIGNING_KEY/llamenos-release.key)
+> Where is your minisign private key? (e.g., /path/to/release.key)
 
 Store as `MINISIGN_KEY`.
 
@@ -182,7 +182,7 @@ echo "All signatures verified."
 
 ### Windows Authenticode (Optional)
 
-If the operator has a Windows EV code signing certificate on a YubiKey:
+If the operator has a Windows EV code signing certificate (kept by the operator, offline):
 
 ```bash
 # Only if osslsigncode is available and the operator confirms they have an EV cert
@@ -468,7 +468,7 @@ Create `scripts/release/fetch-staging.sh`:
 # Example: ./scripts/release/fetch-staging.sh 0.19.0
 #
 # Environment (or ~/.llamenos-release.env):
-#   RUSTFS_ENDPOINT    S3-compatible endpoint URL (e.g., https://rustfs.llamenos.org)
+#   RUSTFS_ENDPOINT    S3-compatible endpoint URL (e.g., https://releases.example.org)
 #   RUSTFS_ACCESS_KEY  Access key for RustFS
 #   RUSTFS_SECRET_KEY  Secret key for RustFS
 #   RUSTFS_BUCKET      Bucket name (default: llamenos-releases)
@@ -483,7 +483,7 @@ if [ -f ~/.llamenos-release.env ]; then
   source ~/.llamenos-release.env
 fi
 
-: "${RUSTFS_ENDPOINT:?Set RUSTFS_ENDPOINT (e.g., https://rustfs.llamenos.org)}"
+: "${RUSTFS_ENDPOINT:?Set RUSTFS_ENDPOINT (e.g., https://releases.example.org)}"
 : "${RUSTFS_ACCESS_KEY:?Set RUSTFS_ACCESS_KEY}"
 : "${RUSTFS_SECRET_KEY:?Set RUSTFS_SECRET_KEY}"
 RUSTFS_BUCKET="${RUSTFS_BUCKET:-llamenos-releases}"
@@ -548,7 +548,7 @@ Create `scripts/release/sign-artifacts.sh`:
 # sign-artifacts.sh — Sign release artifacts with minisign.
 #
 # Usage: ./scripts/release/sign-artifacts.sh <work-dir> <minisign-key-path>
-# Example: ./scripts/release/sign-artifacts.sh /tmp/llamenos-release-v0.19.0 /media/usb/llamenos-release.key
+# Example: ./scripts/release/sign-artifacts.sh /tmp/llamenos-release-v0.19.0 /path/to/release.key
 #
 # Signs all release artifacts (not CI .sig files) and verifies each signature.
 # Exits non-zero if any signature fails verification.
@@ -863,20 +863,20 @@ Create `scripts/release/release-env.example`:
 # NEVER commit real credentials. This is a template only.
 
 # RustFS (MinIO) endpoint — the S3-compatible API URL
-RUSTFS_ENDPOINT=https://rustfs.llamenos.org
+RUSTFS_ENDPOINT=https://releases.example.org
 
 # RustFS credentials (separate from the app's MINIO_ACCESS_KEY)
 RUSTFS_ACCESS_KEY=
 RUSTFS_SECRET_KEY=
 
 # Bucket name for release artifacts
-RUSTFS_BUCKET=llamenos-releases
+RUSTFS_BUCKET=YOUR_BUCKET
 
 # Path to the llamenos-releases audit repo (local clone)
-AUDIT_REPO=~/projects/llamenos-releases
+AUDIT_REPO=/path/to/your-releases-audit-repo
 
-# Path to minisign private key (typically on USB/air-gapped media)
-# MINISIGN_KEY=/media/operator/SIGNING_KEY/llamenos-release.key
+# Path to the minisign private key (kept by the operator, offline)
+# MINISIGN_KEY=/path/to/release.key
 ```
 
 ---
@@ -974,7 +974,7 @@ is embedded in `apps/desktop/tauri.conf.json` at `plugins.updater.pubkey` (base6
 minisign -G -s ~/new-llamenos-release.key -p ~/new-llamenos-release.pub
 ```
 
-Store the new private key on the same offline media as the old key (USB/air-gapped).
+Keep the new private key with the old one: kept by the operator, offline.
 
 #### 2. Prepare transition release
 

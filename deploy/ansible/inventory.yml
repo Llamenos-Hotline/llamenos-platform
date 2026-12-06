@@ -12,7 +12,7 @@ all:
   children:
     llamenos_servers:
       hosts:
-        # 1984 Hosting — full-disk encryption (LUKS2 + dropbear remote unlock).
+        # Platform host — full-disk encryption (LUKS2 + dropbear remote unlock).
         # Runs the app, PostgreSQL, RustFS and every secret.
         llamenos-platform1:
           ansible_host: YOUR_SERVER_IP
@@ -20,10 +20,10 @@ all:
           ansible_ssh_private_key_file: ~/.ssh/YOUR_SSH_KEY
           ansible_port: 22
           llamenos_disk_encrypted: true
-        # FlokiNET — NO disk encryption. Push relay only (ntfy + its Caddy);
+        # Relay host — NO disk encryption. Push relay only (ntfy + its Caddy);
         # preflight refuses to place anything that keeps secrets at rest here.
         llamenos-relay1:
-          ansible_host: YOUR_FLOKINET_SERVER_IP
+          ansible_host: YOUR_RELAY_SERVER_IP
           ansible_user: YOUR_DEPLOY_USER
           ansible_ssh_private_key_file: ~/.ssh/YOUR_SSH_KEY
           ansible_port: 22

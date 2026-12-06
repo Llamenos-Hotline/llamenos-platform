@@ -7,7 +7,7 @@
 
 ## Summary
 
-Verify that the llamenos-core crypto operations work correctly on real Android hardware by running the same test vectors that the Rust and TypeScript implementations validate. This is a device-level crypto interop test: the same `test-vectors.json` fixtures are loaded on the Pixel 6a and verified against the native crypto implementation. This is distinct from the Rust `cargo test` (which runs on the host CPU) — these tests prove that the JNI/UniFFI bridge, the ARM-compiled `.so` files, and the Android runtime all work together correctly.
+Verify that the llamenos-core crypto operations work correctly on real Android hardware by running the same test vectors that the Rust and TypeScript implementations validate. This is a device-level crypto interop test: the same `test-vectors.json` fixtures are loaded on a physical device and verified against the native crypto implementation. This is distinct from the Rust `cargo test` (which runs on the host CPU) — these tests prove that the JNI/UniFFI bridge, the ARM-compiled `.so` files, and the Android runtime all work together correctly.
 
 ## Architecture
 
@@ -372,7 +372,7 @@ Or simpler: a symlink in the assets directory.
 | 222: Crypto Verification | 4 | 21 |
 | **Total** | **25** | **106** |
 
-Starting from 31 existing tests → target: **106 E2E tests** on Pixel 6a.
+Starting from 31 existing tests → target: **106 E2E tests** on a physical device.
 
 ## Verification
 
@@ -380,7 +380,7 @@ Starting from 31 existing tests → target: **106 E2E tests** on Pixel 6a.
 # Copy test vectors
 cd apps/android && cp ../../packages/crypto/tests/fixtures/test-vectors.json app/src/androidTest/assets/
 
-# Run crypto E2E tests on Pixel 6a
+# Run crypto E2E tests on a physical device
 cd apps/android && ./gradlew connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=org.llamenos.hotline.e2e.crypto
 

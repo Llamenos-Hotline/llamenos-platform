@@ -26,9 +26,10 @@ Neither app has a baked-in server. On first launch the user types a **hub URL**
   `http://` unless the string contains `localhost` or `127.0.0.1`, and prepends
   `https://` if no scheme is given. `NSAllowsArbitraryLoads` is `false`. Android's
   release `network_security_config.xml` is HTTPS-only (`cleartextTrafficPermitted="false"`).
-- **Android debug builds only** additionally permit cleartext to `localhost`,
-  `10.0.2.2` (emulator host loopback) and one hard-coded LAN address
-  (`192.168.50.95`) — `apps/android/app/src/debug/res/xml/network_security_config.xml`.
+- **Android debug builds only** additionally permit cleartext to `localhost` and
+  `10.0.2.2` (emulator host loopback) — `apps/android/app/src/debug/res/xml/network_security_config.xml`.
+  A physical device reaches your machine through `adb reverse`; to use a LAN
+  address instead, add it to that file in your local checkout only.
   The published release APK cannot talk to a plain-HTTP backend at all.
 - **Local backend** (for a developer on the same machine): from the repo root,
   `docker compose -f deploy/docker/docker-compose.dev.yml up -d` then
@@ -201,8 +202,8 @@ this document does not, and must not, distribute the upload keystore.
 
 ## iOS
 
-iOS builds run on a Mac. The repo's scripts wrap `ssh mac` (Mac mini M4,
-`192.168.50.243`, user `rhonda`).
+iOS builds run on a Mac. The repo's scripts wrap `ssh mac`, an SSH host alias you
+define in `~/.ssh/config` for your Mac.
 
 ### How the scripts reach the Mac
 
@@ -251,13 +252,13 @@ scripts do. Set `IOS_SIMULATOR="iPhone 17"` to pin a device.
 This is the only iOS install path that needs no secret, no App Store Connect
 record, and no UDID registration beyond your own device. The project already sets
 `DEVELOPMENT_TEAM: KN6NH935ZU` with `CODE_SIGN_STYLE: Automatic` (`apps/ios/project.yml`),
-and the Mac has `Apple Development: Richard Schulte (6SAFC2RF3X)` (verified with
+and the Mac has `Apple Development: <Your Name> (<CERT_ID>)` (verified with
 `security find-identity -v -p codesigning`).
 
 **Unverified end to end.** No device was attached when this was written, so the
 commands below are the standard `xcodebuild`/`devicectl` invocations for this project
 layout, not a recorded successful install. See the host hazards below before
-trusting the Mac mini for this.
+trusting the Mac for this.
 
 ```bash
 cd apps/ios

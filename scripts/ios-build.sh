@@ -224,7 +224,7 @@ cmd_uitest() {
   sim_udid=$(find_simulator_udid)
   log "Using simulator: $DEV_SIM_NAME ($sim_udid)"
 
-  # Worker count: default 4 (Mac M4 has 4 performance + 4 efficiency cores).
+  # Worker count: default 4.
   # Override with IOS_TEST_WORKERS env var.
   local workers="${IOS_TEST_WORKERS:-4}"
 
