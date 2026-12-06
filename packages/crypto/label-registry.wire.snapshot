@@ -132,3 +132,5 @@
 114	llamenos:hub-bundle-perms:v1
 115	llamenos:recovery-approval:v1
 116	llamenos:hub-invite-sig:v1
+117	llamenos:user-phone-seal:v1
+118	llamenos:device-push-token-seal:v1

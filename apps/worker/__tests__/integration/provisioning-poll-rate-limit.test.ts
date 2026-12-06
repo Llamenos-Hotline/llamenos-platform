@@ -77,7 +77,7 @@ beforeAll(async () => {
   const db = drizzle({ client: testSql, schema }) as unknown as Database
 
   const settings = createSettingsDomain(db)
-  const identity = new IdentityService(db)
+  const identity = new IdentityService(db, undefined, 'a'.repeat(64))
 
   app = new Hono<AppEnv>()
   app.onError((err, c) => {

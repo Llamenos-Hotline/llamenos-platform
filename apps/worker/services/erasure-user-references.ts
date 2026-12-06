@@ -225,7 +225,7 @@ export async function anonymiseUserRow(tx: Pick<Database, 'update'>, userPubkey:
     .set({
       status: 'erased',
       displayName: null,
-      phone: null,
+      phoneSealed: null,
       active: false,
       encryptedSecretKey: '',
       availability: 'unavailable',
