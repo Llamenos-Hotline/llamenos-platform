@@ -3,6 +3,7 @@ import type {
   AvailableNumber,
   NumberSearchQuery,
   NumberProvisionRequest,
+  SipTrunkStatus,
 } from '@protocol/schemas/provider-setup'
 import type { TelephonyProviderType } from '@protocol/schemas/settings'
 import type { ProviderCapability } from '@protocol/schemas/provider-setup'
@@ -68,10 +69,17 @@ export interface SipTrunkConfig {
 }
 
 /**
- * Provider API error — thrown when a provider returns a non-2xx response.
+ * A provider-setup request this API refuses or cannot satisfy on its own terms
+ * (unsupported provider, invalid input, access denied, not configured).
+ *
+ * `statusCode` is the status OUR API answers with — never a status some other
+ * system returned to us. A failure of a system we call is a
+ * {@link ProviderUpstreamError}, which carries its own answer.
  */
 export class ProviderApiError extends Error {
   public readonly responseBody: string
+  /** Machine-readable `code` for the response body, when the failure has a class clients may branch on. */
+  public readonly code?: string
 
   constructor(
     message: string,
@@ -87,6 +95,62 @@ export class ProviderApiError extends Error {
   /** Safe string representation that omits the response body. */
   toSafeString(): string {
     return `${this.name}: ${this.message} (HTTP ${this.statusCode})`
+  }
+
+  /**
+   * The JSON body for the client: the message (always written here, never the
+   * upstream's) and the failure class. `responseBody` is deliberately absent —
+   * it is what another system said, and can describe our own infrastructure.
+   */
+  toResponseBody(): { error: string; code?: string } {
+    return this.code ? { error: this.message, code: this.code } : { error: this.message }
+  }
+}
+
+/** The classes of failure of a system this API calls on an admin's behalf. */
+export const PROVIDER_UPSTREAM_CODES = {
+  /** It refused the credentials we hold for it (HTTP 401/403 from the provider) */
+  credentialsRejected: 'PROVIDER_UPSTREAM_CREDENTIALS_REJECTED',
+  /** It is throttling us (HTTP 429) */
+  rateLimited: 'PROVIDER_UPSTREAM_RATE_LIMITED',
+  /** It failed on its side (HTTP 5xx) */
+  unavailable: 'PROVIDER_UPSTREAM_UNAVAILABLE',
+  /** It refused the request for any other reason */
+  rejected: 'PROVIDER_UPSTREAM_REJECTED',
+} as const
+
+function upstreamCode(upstreamStatus: number): string {
+  if (upstreamStatus === 401 || upstreamStatus === 403) return PROVIDER_UPSTREAM_CODES.credentialsRejected
+  if (upstreamStatus === 429) return PROVIDER_UPSTREAM_CODES.rateLimited
+  if (upstreamStatus >= 500) return PROVIDER_UPSTREAM_CODES.unavailable
+  return PROVIDER_UPSTREAM_CODES.rejected
+}
+
+/**
+ * A system this API calls (a telephony provider, a PBX's ARI) answered with a
+ * non-2xx status.
+ *
+ * That status is the dependency's verdict on OUR request, not on the caller's, so
+ * it must never become the status this API returns: an upstream 401 relayed as a
+ * 401 is read by every client as "your session ended" and signs the admin out,
+ * when what failed was the credential we hold for the provider. The answer is
+ * always 502, and the class of failure travels as `code`.
+ *
+ * `upstreamStatus` and `responseBody` are for the server's logs only.
+ */
+export class ProviderUpstreamError extends ProviderApiError {
+  public readonly upstreamStatus: number
+  public override readonly code: string
+
+  constructor(message: string, upstreamStatus: number, responseBody: string) {
+    super(message, 502, responseBody)
+    this.name = 'ProviderUpstreamError'
+    this.upstreamStatus = upstreamStatus
+    this.code = upstreamCode(upstreamStatus)
+  }
+
+  override toSafeString(): string {
+    return `${this.name}: ${this.message} (upstream HTTP ${this.upstreamStatus})`
   }
 }
 
@@ -131,4 +195,10 @@ export interface ProviderCapabilityImpl {
     credentials: Record<string, unknown>,
     request: SipTrunkRequest,
   ): Promise<SipTrunkConfig>
+
+  /**
+   * Read the trunk back from the provider (providers whose trunk can be read).
+   * Never returns a password: carrier-issued ones are write-only.
+   */
+  getSipTrunkStatus?(credentials: Record<string, unknown>): Promise<SipTrunkStatus>
 }

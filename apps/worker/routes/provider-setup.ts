@@ -1,6 +1,7 @@
 import { safeFetch } from '../lib/safe-fetch'
 import { isAllowedOAuthRedirectUrl } from '../lib/redirect-guard'
 import { Hono, type Context } from 'hono'
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import { z } from 'zod'
@@ -27,6 +28,10 @@ import {
   webhookUrlsResponseSchema,
   hubNumberListSchema,
   declareHubNumbersRequestSchema,
+  createSipTrunkRequestSchema,
+  sipTrunkConfigResponseSchema,
+  sipTrunkStatusQuerySchema,
+  sipTrunkStatusSchema,
 } from '@protocol/schemas/provider-setup'
 import { okResponseSchema } from '@protocol/schemas/common'
 import { telephonyProviderTypeSchema } from '@protocol/schemas/settings'
@@ -38,6 +43,17 @@ import { removeAllVolunteerEndpoints } from '../telephony/registrar'
 import { audit } from '../services/audit'
 import { permissionGranted } from '@shared/permissions'
 import type { HubNumberScope } from '../db/schema'
+
+/**
+ * The one mapping from a provider-setup failure to this API's answer. The status
+ * is the error's own (`ProviderApiError.statusCode`: what THIS API answers) — an
+ * upstream's status is never relayed, and its body is never echoed, so a PBX or
+ * carrier rejecting our credentials cannot read to a client as the admin's own
+ * session ending (401). Every catch below goes through here.
+ */
+function providerErrorResponse(c: Context<AppEnv>, err: ProviderApiError): Response {
+  return c.json(err.toResponseBody(), err.statusCode as ContentfulStatusCode)
+}
 
 /**
  * Resolve the hub a provider-setup request acts on: the path hub, or a hub
@@ -119,21 +135,6 @@ const ConfigureWebhooksRequestSchema = z.object({
   provider: z.string(),
   numberId: z.string(),
   enableSms: z.boolean().optional().default(false),
-  hubId: z.string().optional(),
-})
-
-const CreateSipTrunkRequestSchema = z.object({
-  provider: z.string(),
-  /** Per provider: where a hosted provider sends calls, or the carrier a self-hosted PBX trunks to */
-  domain: z.string().min(1),
-  /** Carrier-issued credentials for a registration trunk (self-hosted PBX); both or neither */
-  username: z.string().min(1).optional(),
-  password: z.string().min(1).optional(),
-  /**
-   * The CARRIER's own source addresses — the SIP edge's allowlist, not an identify match on the
-   * PBX (which sees only the edge). Never the edge or the PBX itself. See providers/asterisk.ts
-   */
-  inboundMatch: z.array(z.string().min(1)).min(1).optional(),
   hubId: z.string().optional(),
 })
 
@@ -489,7 +490,7 @@ providerSetup.post('/configure',
       return c.json({ ok: true })
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
       }
       throw err
     }
@@ -615,7 +616,7 @@ providerSetup.get('/phone-numbers',
       return c.json({ numbers })
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
       }
       throw err
     }
@@ -674,7 +675,7 @@ providerSetup.put('/numbers',
       return c.json({ numbers })
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
       }
       throw err
     }
@@ -717,7 +718,7 @@ providerSetup.post('/phone-numbers/search',
       return c.json({ numbers })
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
       }
       throw err
     }
@@ -774,7 +775,7 @@ providerSetup.post('/phone-numbers/provision',
       return c.json({ ...number, webhookWarning })
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
       }
       throw err
     }
@@ -809,7 +810,7 @@ providerSetup.post('/configure-webhooks',
       return c.json({ ok: true })
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
       }
       throw err
     }
@@ -827,19 +828,14 @@ providerSetup.post('/create-sip-trunk',
         description: 'SIP trunk configuration',
         content: {
           'application/json': {
-            schema: resolver(z.object({
-              sipProvider: z.string(),
-              sipUsername: z.string().optional(),
-              trunkSid: z.string().optional(),
-              connectionId: z.string().optional(),
-            })),
+            schema: resolver(sipTrunkConfigResponseSchema),
           },
         },
       },
       ...authErrors,
     },
   }),
-  validator('json', CreateSipTrunkRequestSchema),
+  validator('json', createSipTrunkRequestSchema),
   async (c) => {
     const body = c.req.valid('json')
     const services = c.get('services')
@@ -865,7 +861,40 @@ providerSetup.post('/create-sip-trunk',
       })
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
+      }
+      throw err
+    }
+  },
+)
+
+// ── Read SIP Trunk ─────────────────────────────────────────────────────────
+// What the PBX holds, read back: so an operator can see the trunk they provisioned
+// took, and whether the PBX can reach the carrier. Never carries the password.
+providerSetup.get('/sip-trunk',
+  requirePermission('telephony:view-providers'),
+  describeRoute({
+    tags: ['Provider Setup'],
+    summary: 'Get the SIP trunk a provider holds, and whether the carrier is reachable',
+    responses: {
+      200: {
+        description: 'SIP trunk status',
+        content: { 'application/json': { schema: resolver(sipTrunkStatusSchema) } },
+      },
+      ...authErrors,
+    },
+  }),
+  validator('query', sipTrunkStatusQuerySchema),
+  async (c) => {
+    const query = c.req.valid('query')
+    const services = c.get('services')
+
+    try {
+      const hubId = validateBodyHubAccess(c, query.hubId, 'telephony:view-providers')
+      return c.json(await services.providerSetup.getSipTrunkStatus(query.provider, hubId))
+    } catch (err) {
+      if (err instanceof ProviderApiError) {
+        return providerErrorResponse(c, err)
       }
       throw err
     }

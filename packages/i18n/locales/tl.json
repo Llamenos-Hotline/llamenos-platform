@@ -4437,6 +4437,28 @@
     "skipLinking": "Laktawan",
     "unknownCaller": "Hindi kilalang tumatawag"
   },
+  "sipTrunk": {
+    "title": "SIP trunk",
+    "host": "SIP host ng carrier",
+    "hostHelp": "Host o host:port, eksakto kung paano ibinigay ng carrier ninyo.",
+    "authentication": "Pagpapatotoo",
+    "authIp": "Napatunayan sa IP",
+    "authRegistration": "Pagrehistro",
+    "username": "Username ng carrier",
+    "password": "Password ng carrier",
+    "passwordHelp": "I-type nang eksakto ayon sa inisyu ng carrier. Mapupunta ito sa PBX at hindi na muling ipapakita.",
+    "inbound": "Mga papasok na address (opsyonal)",
+    "inboundHelp": "Mga IP address, CIDR range o hostname na pinagmumulan ng mga tawag ng carrier.",
+    "addInbound": "Magdagdag ng address",
+    "removeInbound": "Alisin ang address",
+    "provision": "I-provision ang trunk",
+    "provisioned": "Na-provision na ang SIP trunk",
+    "saveFirst": "I-save muna ang provider: isinusulat ang trunk gamit ang naka-save nitong ARI credentials.",
+    "statusNone": "Wala pang na-provision na trunk",
+    "carrierReachable": "Naaabot ang carrier",
+    "carrierUnreachable": "Hindi maabot ang carrier",
+    "carrierUnknown": "Hindi alam ang katayuan ng carrier"
+  },
   "telephonyProvider": {
     "accountSid": "Account SID",
     "apiKey": "API Key",
@@ -4447,7 +4469,7 @@
     "applicationId": "Application ID",
     "ariPassword": "ARI Password",
     "ariUrl": "ARI URL",
-    "ariUrlHelp": "Asterisk REST Interface URL (e.g. https://asterisk.example.com:8089/ari)",
+    "ariUrlHelp": "Base URL ng Asterisk REST Interface, nang walang /ari (hal. http://asterisk:8088)",
     "ariUsername": "ARI Username",
     "authId": "Auth ID",
     "authToken": "Auth Token",
@@ -4892,7 +4914,8 @@
     }
   },
   "_same_as_en": [
-    "userProfile.channelTelegram"
+    "userProfile.channelTelegram",
+    "sipTrunk.title"
   ],
   "testTools": {
     "description": "Subukan ang hotline nang walang linya ng telepono. Mag-simulate ng papasok na tawag o mensahe mula sa isang kathang-isip na tumatawag at panoorin itong makarating sa mga boluntaryong nasa shift sa tunay na daan ng routing.",

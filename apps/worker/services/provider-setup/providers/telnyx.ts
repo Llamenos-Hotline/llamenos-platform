@@ -5,7 +5,7 @@ import type {
   NumberProvisionRequest,
 } from '@protocol/schemas/provider-setup'
 import type { ProviderCapabilityImpl, ConnectionTestResult, SipTrunkConfig, SipTrunkRequest, WebhookUrls } from '../types'
-import { ProviderApiError } from '../types'
+import { ProviderApiError, ProviderUpstreamError } from '../types'
 import { nowISO } from '../utils'
 import { safeFetch } from '../../../lib/safe-fetch'
 
@@ -47,7 +47,7 @@ export const telnyxProvider: ProviderCapabilityImpl = {
     })
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to list Telnyx numbers', res.status, text)
+      throw new ProviderUpstreamError('Failed to list Telnyx numbers', res.status, text)
     }
     const data = (await res.json()) as {
       data: Array<{
@@ -82,7 +82,7 @@ export const telnyxProvider: ProviderCapabilityImpl = {
     )
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to search Telnyx numbers', res.status, text)
+      throw new ProviderUpstreamError('Failed to search Telnyx numbers', res.status, text)
     }
     const data = (await res.json()) as {
       data: Array<{
@@ -118,7 +118,7 @@ export const telnyxProvider: ProviderCapabilityImpl = {
     )
     if (!searchRes.ok) {
       const text = await searchRes.text()
-      throw new ProviderApiError('Failed to search Telnyx numbers', searchRes.status, text)
+      throw new ProviderUpstreamError('Failed to search Telnyx numbers', searchRes.status, text)
     }
     const searchData = (await searchRes.json()) as {
       data: Array<{ phone_number: string }>
@@ -138,7 +138,7 @@ export const telnyxProvider: ProviderCapabilityImpl = {
     })
     if (!orderRes.ok) {
       const text = await orderRes.text()
-      throw new ProviderApiError('Failed to provision Telnyx number', orderRes.status, text)
+      throw new ProviderUpstreamError('Failed to provision Telnyx number', orderRes.status, text)
     }
     const orderData = (await orderRes.json()) as {
       data: { id: string; phone_numbers: Array<{ phone_number: string }> }
@@ -184,7 +184,7 @@ export const telnyxProvider: ProviderCapabilityImpl = {
     })
     if (!appRes.ok) {
       const text = await appRes.text()
-      throw new ProviderApiError('Failed to create Telnyx TeXML application', appRes.status, text)
+      throw new ProviderUpstreamError('Failed to create Telnyx TeXML application', appRes.status, text)
     }
     const appData = (await appRes.json()) as { data: { id: string } }
 
@@ -195,7 +195,7 @@ export const telnyxProvider: ProviderCapabilityImpl = {
     })
     if (!patchRes.ok) {
       const text = await patchRes.text()
-      throw new ProviderApiError(
+      throw new ProviderUpstreamError(
         'Failed to associate Telnyx number with application',
         patchRes.status,
         text,
@@ -229,7 +229,7 @@ export const telnyxProvider: ProviderCapabilityImpl = {
     })
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to create Telnyx SIP connection', res.status, text)
+      throw new ProviderUpstreamError('Failed to create Telnyx SIP connection', res.status, text)
     }
     const data = (await res.json()) as { data: { id: string } }
 

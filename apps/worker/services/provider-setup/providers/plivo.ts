@@ -5,7 +5,7 @@ import type {
   NumberProvisionRequest,
 } from '@protocol/schemas/provider-setup'
 import type { ProviderCapabilityImpl, ConnectionTestResult, WebhookUrls } from '../types'
-import { ProviderApiError } from '../types'
+import { ProviderApiError, ProviderUpstreamError } from '../types'
 import { basicAuth, nowISO } from '../utils'
 import { safeFetch } from '../../../lib/safe-fetch'
 
@@ -49,7 +49,7 @@ export const plivoProvider: ProviderCapabilityImpl = {
     })
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to list Plivo numbers', res.status, text)
+      throw new ProviderUpstreamError('Failed to list Plivo numbers', res.status, text)
     }
     const data = (await res.json()) as {
       objects: Array<{
@@ -87,7 +87,7 @@ export const plivoProvider: ProviderCapabilityImpl = {
     )
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to search Plivo numbers', res.status, text)
+      throw new ProviderUpstreamError('Failed to search Plivo numbers', res.status, text)
     }
     const data = (await res.json()) as {
       objects: Array<{ number: string; region?: string; monthly_rental_rate?: string }>
@@ -117,7 +117,7 @@ export const plivoProvider: ProviderCapabilityImpl = {
       )
       if (!buyRes.ok) {
         const text = await buyRes.text()
-        throw new ProviderApiError('Failed to provision Plivo number', buyRes.status, text)
+        throw new ProviderUpstreamError('Failed to provision Plivo number', buyRes.status, text)
       }
       return {
         id: numStr,
@@ -136,7 +136,7 @@ export const plivoProvider: ProviderCapabilityImpl = {
     )
     if (!searchRes.ok) {
       const text = await searchRes.text()
-      throw new ProviderApiError('Failed to search Plivo numbers', searchRes.status, text)
+      throw new ProviderUpstreamError('Failed to search Plivo numbers', searchRes.status, text)
     }
     const searchData = (await searchRes.json()) as {
       objects: Array<{ number: string }>
@@ -152,7 +152,7 @@ export const plivoProvider: ProviderCapabilityImpl = {
     )
     if (!buyRes.ok) {
       const text = await buyRes.text()
-      throw new ProviderApiError('Failed to provision Plivo number', buyRes.status, text)
+      throw new ProviderUpstreamError('Failed to provision Plivo number', buyRes.status, text)
     }
 
     return {
@@ -196,7 +196,7 @@ export const plivoProvider: ProviderCapabilityImpl = {
     })
     if (!appRes.ok) {
       const text = await appRes.text()
-      throw new ProviderApiError('Failed to create Plivo application', appRes.status, text)
+      throw new ProviderUpstreamError('Failed to create Plivo application', appRes.status, text)
     }
     const appData = (await appRes.json()) as { app_id: string }
 
@@ -211,7 +211,7 @@ export const plivoProvider: ProviderCapabilityImpl = {
     })
     if (!numRes.ok) {
       const text = await numRes.text()
-      throw new ProviderApiError('Failed to associate Plivo number', numRes.status, text)
+      throw new ProviderUpstreamError('Failed to associate Plivo number', numRes.status, text)
     }
   },
 

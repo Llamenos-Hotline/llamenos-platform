@@ -39,6 +39,18 @@ Feature: Provider Setup PBAC Permission Enforcement
     When I POST to create a SIP trunk
     Then the provider setup response is 403
 
+  Scenario: A provider with no saved configuration holds no SIP trunk
+    Given I am a provider setup admin
+    And a provider setup hub exists
+    When I GET the SIP trunk of provider "asterisk" under that hub
+    Then the SIP trunk response is 200
+    And the SIP trunk status says no trunk is provisioned
+
+  Scenario: Reading the SIP trunk requires view-providers permission
+    Given I am a provider setup volunteer
+    When I GET the SIP trunk of provider "asterisk" as a volunteer
+    Then the SIP trunk response is 403
+
   # Writes the instance-wide provider every hub without its own falls back to (#1071).
   @global-setting
   Scenario: Admin can configure webhooks
