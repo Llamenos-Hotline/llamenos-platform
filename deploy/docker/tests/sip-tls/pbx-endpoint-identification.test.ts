@@ -28,6 +28,7 @@ import path from 'node:path'
 import { asteriskProvider } from '../../../../apps/worker/services/provider-setup/providers/asterisk'
 import { provisionVolunteerEndpoint } from '../../../../apps/worker/telephony/registrar'
 import type { TelephonyProviderConfig } from '../../../../packages/shared/types'
+import { declareDeploymentAri } from '../../../../apps/worker/__tests__/helpers/deployment-ari'
 
 const DEPLOY = path.resolve(__dirname, '../../..')
 const DOCKER = path.join(DEPLOY, 'docker')
@@ -74,17 +75,19 @@ function identificationViolations(objects: PjsipObject[]): string[] {
 
 // ---- What the code writes over ARI ----
 
-const CREDENTIALS = { ariUrl: 'http://asterisk:8088', ariUsername: 'llamenos', ariPassword: 'ari-pass' }
+// The PBX is the deployment's (declareDeploymentAri), not part of any saved config (#1332).
+const CREDENTIALS = {}
 const ASTERISK_CONFIG = {
   type: 'asterisk',
   phoneNumber: '+15551234567',
   sipDomain: 'pbx.example.org',
-  ...CREDENTIALS,
 } as TelephonyProviderConfig
 
 let written: PjsipObject[]
+let restoreAri: () => void
 
 beforeEach(() => {
+  restoreAri = declareDeploymentAri()
   written = []
   vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
     const [type, id] = new URL(String(input)).pathname.split('/res_pjsip/')[1].split('/')
@@ -103,6 +106,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  restoreAri()
 })
 
 describe('the ARI objects the app writes', () => {

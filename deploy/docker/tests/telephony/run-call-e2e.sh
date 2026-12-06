@@ -32,9 +32,9 @@ export E2E_CARRIER_CONTAINER="$PROJECT-sip-carrier-1"
 export E2E_ASTERISK_CONTAINER="$PROJECT-asterisk-1"
 export E2E_APP_CONTAINER="$PROJECT-app-1"
 export E2E_KAMAILIO_CONTAINER="$PROJECT-kamailio-1"
-# The app reaches ARI and the bridge by their names on the compose network,
+# The app reaches the bridge by its name on the compose network (and ARI through the
+# ARI_REST_URL / ARI_USERNAME / ARI_PASSWORD the compose file hands it, #1332),
 # exactly as in production.
-export E2E_WORKER_ARI_URL=http://asterisk:8088
 export E2E_WORKER_BRIDGE_URL=http://sip-bridge:3000
 # Exercise the credential encoding: generated passwords contain + and /.
 export ARI_PASSWORD="${ARI_PASSWORD:-e2e+ari/pass=$(openssl rand -hex 4)}"

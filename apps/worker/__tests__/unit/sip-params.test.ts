@@ -7,9 +7,10 @@
  * core logic lives in unexported private functions (isShiftActive) or requires
  * a live database connection (updateMessageStatus).
  */
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { isSipConfigured, generateSipParams } from '@worker/telephony/sip-tokens'
 import type { TelephonyProviderConfig } from '@shared/types'
+import { declareDeploymentAri } from '../helpers/deployment-ari'
 
 // Minimal valid configs for each provider
 const twilioConfig: TelephonyProviderConfig = {
@@ -26,9 +27,6 @@ const asteriskConfig: TelephonyProviderConfig = {
   type: 'asterisk',
   phoneNumber: '+15550000002',
   sipDomain: 'pbx.example.com',
-  ariUrl: 'http://pbx.example.com:8088/ari',
-  ariUsername: 'llamenos',
-  ariPassword: 'ari-secret',
 }
 
 const plivoConfig: TelephonyProviderConfig = {
@@ -39,6 +37,10 @@ const plivoConfig: TelephonyProviderConfig = {
   sipEndpointUsername: 'plivouser',
   sipEndpointPassword: 'plivo123',
 }
+
+let restoreAri: () => void
+beforeEach(() => { restoreAri = declareDeploymentAri() })
+afterEach(() => restoreAri())
 
 describe('isSipConfigured', () => {
   it('returns false for null', () => {
@@ -58,9 +60,13 @@ describe('isSipConfigured', () => {
     expect(isSipConfigured(asteriskConfig)).toBe(true)
   })
 
-  it('returns false for Asterisk missing ARI credentials', () => {
-    const cfg = { ...asteriskConfig, ariPassword: undefined }
-    expect(isSipConfigured(cfg as TelephonyProviderConfig)).toBe(false)
+  it('returns false for Asterisk when the deployment declares no ARI endpoint', () => {
+    const restore = declareDeploymentAri({ ARI_PASSWORD: undefined })
+    try {
+      expect(isSipConfigured(asteriskConfig)).toBe(false)
+    } finally {
+      restore()
+    }
   })
 
   it('returns false for Asterisk missing the registrar domain', () => {

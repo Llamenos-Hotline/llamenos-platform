@@ -95,9 +95,6 @@ type AriCommand =
  */
 export class AsteriskAdapter extends SipBridgeAdapter {
   constructor(
-    private ariUrl: string,
-    private ariUsername: string,
-    private ariPassword: string,
     phoneNumber: string,
     bridgeCallbackUrl: string,
     bridgeSecret: string,

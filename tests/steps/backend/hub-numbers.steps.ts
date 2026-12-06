@@ -59,7 +59,7 @@ When('the operator configures the hub\'s PBX provider with the number {string}',
   const s = state(world)
   s.lastStatus = (await apiPost(request, '/provider-setup/configure', {
     provider: 'asterisk',
-    credentials: { ariUrl: 'http://pbx.example.com:8088', ariUsername: 'llamenos', ariPassword: 'secret' },
+    credentials: {},
     hubId: s.hubId,
     phoneNumber: number,
   })).status

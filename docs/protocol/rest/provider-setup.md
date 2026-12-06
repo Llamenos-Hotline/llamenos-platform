@@ -63,10 +63,23 @@ Body: { "provider": string, "numberId": string, "enableSms"?: boolean, "hubId"?:
 Response: { "ok": true }
 
 POST /api/provider-setup/create-sip-trunk
-Permission: telephony:manage-providers
+Permission: telephony:manage-providers (a hosted provider's trunk — the hub's own account);
+            system:manage-instance, held globally, for provider "asterisk" (below)
 Body: { "provider": string, "domain": string, "username"?: string, "password"?: string, "inboundMatch"?: string[], "hubId"?: string }
 Response: { "sipProvider": string, "sipUsername": string, "credentialsStored": boolean, "trunkSid"?: string, "connectionId"?: string }
 ```
+
+The self-hosted PBX has ONE trunk (fixed ids `trunk` / `trunk-auth`) for every hub, and it
+routes volunteer ringing (`PJSIP/<volunteer phone>@trunk`), so whoever sets its carrier host
+decides where every volunteer's number is sent. It is therefore a platform control: a request
+for `"provider": "asterisk"` needs `system:manage-instance` as a **global** permission, is
+refused (`403`) for a hub provider administrator, is refused (`400`) under a hub path or with a
+`hubId`, and is written to the PBX **the deployment declared** — `ARI_REST_URL`, `ARI_USERNAME`
+and `ARI_PASSWORD` on the server's environment, the same three the sip-bridge reads — never to an
+endpoint a request names. A deployment that declares none answers `503`. Each success is audited
+as `sipTrunkProvisioned` (carrier host only, never its credentials).
+`POST /api/provider-setup/configure` for `asterisk` likewise refuses `ariUrl`, `ariUsername` and
+`ariPassword` (`400`): the ARI endpoint is no longer provider configuration.
 
 For a self-hosted Asterisk, `domain` is the carrier's SIP host and `username` + `password`
 (both or neither) make it a registration trunk. `inboundMatch` lists the **carrier's own

@@ -389,6 +389,11 @@ def check_pg_port_publication(
 # operator had to add them "by hand", and nothing failed when that was skipped.
 CALLING_VARS = {
     "SIP_REGISTRAR_SECRET": "llamenos_asterisk_enabled",
+    # The PBX's ARI endpoint (#1332): the worker provisions the trunk and every
+    # volunteer endpoint through it, and takes no hub's word for where it is.
+    "ARI_REST_URL": "llamenos_asterisk_enabled",
+    "ARI_USERNAME": "llamenos_asterisk_enabled",
+    "ARI_PASSWORD": "llamenos_asterisk_enabled",
     "TURN_HOST": "llamenos_coturn_enabled",
     "TURN_SECRET": "llamenos_coturn_enabled",
     "SIP_TLS_CA_FILE": "kamailio_enabled",

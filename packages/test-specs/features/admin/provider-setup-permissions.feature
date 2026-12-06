@@ -39,6 +39,14 @@ Feature: Provider Setup PBAC Permission Enforcement
     When I POST to create a SIP trunk
     Then the provider setup response is 403
 
+  # The self-hosted PBX has ONE trunk for every hub, and it routes volunteer ringing, so whoever
+  # sets its carrier decides where every volunteer's number goes. A hub's provider permission is
+  # not that authority (#1332).
+  Scenario: A hub provider administrator cannot provision the self-hosted PBX's trunk
+    Given I am a volunteer with telephony:manage-providers permission
+    When I POST to create a SIP trunk for the self-hosted PBX
+    Then the provider setup response is 403
+
   # Writes the instance-wide provider every hub without its own falls back to (#1071).
   @global-setting
   Scenario: Admin can configure webhooks

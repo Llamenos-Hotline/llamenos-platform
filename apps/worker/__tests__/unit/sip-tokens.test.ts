@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { isSipConfigured, generateSipParams } from '@worker/telephony/sip-tokens'
 import type { TelephonyProviderConfig } from '@shared/types'
+import { declareDeploymentAri } from '../helpers/deployment-ari'
 
 function twilioConfig(overrides?: Partial<TelephonyProviderConfig>): TelephonyProviderConfig {
   return {
@@ -60,9 +61,6 @@ function asteriskConfig(overrides?: Partial<TelephonyProviderConfig>): Telephony
   return {
     type: 'asterisk',
     phoneNumber: '+1234567890',
-    ariUrl: 'https://asterisk.test:8089/ari',
-    ariUsername: 'ari_user',
-    ariPassword: 'ari_pass',
     bridgeSecret: 'bridge_secret',
     sipDomain: 'sip.asterisk.test',
     sipUsername: 'sip_user',
@@ -154,9 +152,14 @@ describe('isSipConfigured', () => {
 
   describe('asterisk', () => {
     // Per-volunteer issuance needs the registrar's public SIP domain plus ARI
-    // access to provision the endpoint — not the hub-scoped sipUsername/
-    // sipPassword, which the per-volunteer path exists to avoid.
-    it('returns true when the registrar domain and ARI credentials are present', () => {
+    // access to provision the endpoint — ARI being the deployment's, not the
+    // hub's — and not the hub-scoped sipUsername/sipPassword, which the
+    // per-volunteer path exists to avoid.
+    let restoreAri: () => void
+    beforeEach(() => { restoreAri = declareDeploymentAri() })
+    afterEach(() => restoreAri())
+
+    it('returns true when the registrar domain and the deployment ARI are present', () => {
       expect(isSipConfigured(asteriskConfig())).toBe(true)
     })
 
@@ -164,17 +167,17 @@ describe('isSipConfigured', () => {
       expect(isSipConfigured(asteriskConfig({ sipDomain: undefined }))).toBe(false)
     })
 
-    it('returns false when ariUrl is missing', () => {
-      expect(isSipConfigured(asteriskConfig({ ariUrl: undefined }))).toBe(false)
-    })
-
-    it('returns false when ariUsername is missing', () => {
-      expect(isSipConfigured(asteriskConfig({ ariUsername: undefined }))).toBe(false)
-    })
-
-    it('returns false when ariPassword is missing', () => {
-      expect(isSipConfigured(asteriskConfig({ ariPassword: undefined }))).toBe(false)
-    })
+    it.each(['ARI_REST_URL', 'ARI_USERNAME', 'ARI_PASSWORD'] as const)(
+      'returns false when the deployment does not declare %s',
+      (name) => {
+        const restore = declareDeploymentAri({ [name]: undefined })
+        try {
+          expect(isSipConfigured(asteriskConfig())).toBe(false)
+        } finally {
+          restore()
+        }
+      },
+    )
 
     it('ignores the hub-scoped sipUsername/sipPassword — they are the shared credential', () => {
       expect(isSipConfigured(asteriskConfig({ sipUsername: undefined, sipPassword: undefined }))).toBe(true)

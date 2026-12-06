@@ -262,9 +262,6 @@ function createAdapterFromConfig(config: TelephonyProviderConfig, webhookBaseUrl
       return new PlivoAdapter(config.authId!, config.authToken!, config.phoneNumber, webhookBaseUrl)
     case 'asterisk':
       return new AsteriskAdapter(
-        config.ariUrl!,
-        config.ariUsername!,
-        config.ariPassword!,
         config.phoneNumber,
         config.bridgeCallbackUrl!,
         config.bridgeSecret!,

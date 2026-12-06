@@ -49,7 +49,6 @@ const REGISTRAR_DOMAIN = process.env.E2E_REGISTRAR_DOMAIN ?? '127.0.0.1'
 const TURN_SECRET = process.env.E2E_TURN_SECRET ?? ''
 const TURN_HOST = process.env.E2E_TURN_HOST ?? ''
 
-const WORKER_ARI_URL = process.env.E2E_WORKER_ARI_URL ?? 'http://asterisk:8088'
 const WORKER_BRIDGE_URL = process.env.E2E_WORKER_BRIDGE_URL ?? 'http://sip-bridge:3000'
 const BRIDGE_SECRET = process.env.BRIDGE_SECRET ?? ''
 
@@ -100,9 +99,6 @@ async function configureAsteriskProvider(request: APIRequestContext): Promise<vo
     provider: 'asterisk',
     phoneNumber: '+15550155555',
     credentials: {
-      ariUrl: WORKER_ARI_URL,
-      ariUsername: ARI_USERNAME,
-      ariPassword: ARI_PASSWORD,
       bridgeCallbackUrl: WORKER_BRIDGE_URL,
       bridgeSecret: BRIDGE_SECRET,
       // The public SIP domain clients REGISTER against — the hotline's

@@ -42,12 +42,8 @@ export const bandwidthCredentialsSchema = z.object({
 })
 export type BandwidthCredentials = z.infer<typeof bandwidthCredentialsSchema>
 
-export const asteriskCredentialsSchema = z.object({
-  ariUrl: z.string(),
-  ariUsername: z.string(),
-  ariPassword: z.string(),
-})
-export type AsteriskCredentials = z.infer<typeof asteriskCredentialsSchema>
+// Asterisk has no credentials schema: its ARI endpoint is the deployment's
+// (ARI_REST_URL, ARI_USERNAME, ARI_PASSWORD on the app), not an admin's to supply (#1332).
 
 export const freeSwitchCredentialsSchema = z.object({
   eslHost: z.string(),

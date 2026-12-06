@@ -1,5 +1,6 @@
 import type { SipTokenResponse } from '@protocol/schemas/webrtc'
 import type { TelephonyProviderConfig } from '@shared/types'
+import { deploymentAri } from '../lib/deployment-ari'
 
 /**
  * SIP connection parameters returned to mobile clients.
@@ -77,10 +78,11 @@ export function isSipConfigured(config: TelephonyProviderConfig | null): boolean
     case 'asterisk':
       // Per-volunteer identities are provisioned on OUR OWN PBX over ARI —
       // issuance needs the registrar's public SIP domain plus ARI access to
-      // provision the endpoint. The hub-scoped sipUsername/sipPassword are the
-      // vendor-style shared credential this path exists to avoid and are NOT
-      // required (or used) here.
-      return !!(config.sipDomain && config.ariUrl && config.ariUsername && config.ariPassword)
+      // provision the endpoint. ARI is the deployment's (ARI_REST_URL,
+      // ARI_USERNAME, ARI_PASSWORD), not a field of the saved config. The
+      // hub-scoped sipUsername/sipPassword are the vendor-style shared
+      // credential this path exists to avoid and are NOT required (or used) here.
+      return !!(config.sipDomain && deploymentAri())
     default:
       return false
   }

@@ -41,7 +41,7 @@ const adapters = [
   ['plivo', new PlivoAdapter('auth-id', `${SECRET}-token`, '+15550000001')],
   ['telnyx', new TelnyxAdapter(`${SECRET}-key`, 'connection-id', '+15550000001')],
   ['bandwidth', new BandwidthAdapter('account-id', 'api-user', `${SECRET}-secret`, 'app-id', '+15550000001')],
-  ['asterisk', new AsteriskAdapter('https://ari.example', 'ari-user', `${SECRET}-pw`, '+15550000001', 'https://bridge.example', `${SECRET}-bridge`)],
+  ['asterisk', new AsteriskAdapter('+15550000001', 'https://bridge.example', `${SECRET}-bridge`)],
   ['freeswitch', new FreeSwitchAdapter('+15550000001', 'https://bridge.example', `${SECRET}-bridge`, 'https://cb.example')],
 ] as const
 

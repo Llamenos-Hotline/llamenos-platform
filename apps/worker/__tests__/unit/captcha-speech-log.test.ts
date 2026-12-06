@@ -38,7 +38,7 @@ function engine(): SpeechEngine {
 const PBXS: Array<{ name: string; adapter: SipBridgeAdapter; playUrls: (res: TelephonyResponse) => string[] }> = [
   {
     name: 'Asterisk',
-    adapter: new AsteriskAdapter('http://ari.local:8088', 'admin', 'password', '+15551234567', 'http://callback.local/webhooks', 'bridge-secret'),
+    adapter: new AsteriskAdapter('+15551234567', 'http://callback.local/webhooks', 'bridge-secret'),
     playUrls: (res) =>
       (JSON.parse(res.body).commands as Array<{ action: string; url?: string }>)
         .flatMap((c) => (c.action === 'play' && c.url ? [c.url] : [])),
