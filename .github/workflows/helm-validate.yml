@@ -77,7 +77,34 @@ jobs:
             --set secrets.messagingHashKey=4444444444444444444444444444444444444444444444444444444444444444 \
             --set rustfs.credentials.accessKey=ci-placeholder \
             --set rustfs.credentials.secretKey=ci-placeholder \
+            --set 'networkPolicy.ingressControllerLabels.app\.kubernetes\.io/name=traefik' \
             > /dev/null
+
+      # The network policy (#2149). An empty ingress-controller selector matches
+      # every pod in every namespace, which turns "only the ingress controller may
+      # reach the app" into an allow-all policy that still reads as a restriction.
+      # The chart refuses to render it; ci-values.yaml supplies a selector, so the
+      # refusal is exercised by taking it away (null deletes the key), and the
+      # failure is asserted to be this one, not any other.
+      - name: Verify the chart refuses an enabled network policy with no ingress-controller selector
+        run: |
+          if helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
+            --set networkPolicy.ingressControllerLabels=null > /tmp/should-have-failed-netpol.yaml 2>/tmp/should-have-failed-netpol.log; then
+            echo "::error::helm template rendered an allow-all ingress NetworkPolicy — the guard in templates/networkpolicy.yaml regressed (#2149)."
+            exit 1
+          fi
+          grep -q "networkPolicy.ingressControllerLabels is required" /tmp/should-have-failed-netpol.log
+
+      - name: Verify the network policy admits only the configured ingress controller
+        run: |
+          helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" > /tmp/netpol-on.yaml
+          grep -q 'app.kubernetes.io/name: traefik' /tmp/netpol-on.yaml
+          helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
+            --set networkPolicy.enabled=false --set networkPolicy.ingressControllerLabels=null > /tmp/netpol-off.yaml
+          if grep -q 'kind: NetworkPolicy' /tmp/netpol-off.yaml; then
+            echo "::error::networkPolicy.enabled=false still rendered a NetworkPolicy."
+            exit 1
+          fi
 
       # The webhook IP allowlist posture (#1622). Production must say whether the
       # allowlist is on (app.webhookIps) or deliberately off

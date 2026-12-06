@@ -1,4 +1,10 @@
 {{- if .Values.networkPolicy.enabled }}
+{{- /* An empty podSelector matches every pod, so with no labels the ingress rule below would
+       admit any pod in any namespace to the app: refuse to render rather than ship an allow-all
+       policy that reads as a restriction (#2149). */}}
+{{- if not .Values.networkPolicy.ingressControllerLabels }}
+{{- fail "networkPolicy.ingressControllerLabels is required while networkPolicy.enabled is true: set the labels of your ingress controller's pods (e.g. app.kubernetes.io/name: traefik). An empty selector would allow every pod in the cluster to reach the app. Set networkPolicy.enabled=false only if another layer already restricts ingress to the app." }}
+{{- end }}
 # Restrict app pod: only accept traffic from ingress controller
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

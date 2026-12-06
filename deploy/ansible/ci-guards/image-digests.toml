@@ -1,0 +1,13 @@
+name = "Check every Ansible and Helm image is pinned by digest"
+run = "python3 deploy/ansible/scripts/check-image-digests.py"
+why = """
+docker-compose.yml was digest-pinned while the Ansible roles `deploy-prod.yml`
+runs and the Helm chart kept floating references: RustFS (every encrypted blob
+and the storage keys) ran as `rustfs/rustfs:latest`, and the observability stack
+(promtail reads every container's logs, node-exporter mounts `/`) was tag-only.
+A tag is a pointer the registry owner can move under a deploy with nothing in
+this repo changing (#2149). Fails on any `*_image` default, compose `image:`,
+`default('repo:tag')` fallback or Helm `image.tag` without `@sha256:`, on a bare
+`repo:tag` for a repository the tree already pins, and on one tag pinned to two
+digests.
+"""

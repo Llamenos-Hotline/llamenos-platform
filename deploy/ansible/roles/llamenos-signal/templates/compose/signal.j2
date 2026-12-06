@@ -2,7 +2,7 @@ name: llamenos-signal
 
 services:
   signal-cli:
-    image: {{ llamenos_signal_image | default('bbernhard/signal-cli-rest-api:0.92') }}
+    image: {{ llamenos_signal_image | default('bbernhard/signal-cli-rest-api:0.92@sha256:702db336aa1a87611595e66755c9ccf65b24c25589857301eabef1d46056b3c5') }}
     restart: unless-stopped
     environment:
       - MODE=json-rpc

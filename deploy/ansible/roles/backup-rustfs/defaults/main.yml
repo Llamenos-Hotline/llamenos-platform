@@ -10,7 +10,7 @@ backup_rustfs_dir: "{{ backup_base_dir }}/rustfs"
 backup_rustfs_bucket: llamenos-files
 
 # Image used as the volume reader/writer. Needs only a shell and cp/tar.
-backup_rustfs_helper_image: "alpine:3.22"
+backup_rustfs_helper_image: "alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
 
 # Retention policy
 backup_rustfs_retain_daily: 7

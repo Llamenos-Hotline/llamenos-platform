@@ -2,7 +2,7 @@ name: llamenos-rustfs
 
 services:
   rustfs:
-    image: {{ llamenos_rustfs_image | default('rustfs/rustfs:latest') }}
+    image: {{ llamenos_rustfs_image | default('rustfs/rustfs:latest@sha256:378642b05b7dcb4849fb77ebe6aca4ced1c3f66e7e504247df95a5c9018d3358') }}
     command: server /data --console-address ":9001"
     restart: unless-stopped
     volumes:

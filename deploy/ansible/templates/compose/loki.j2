@@ -2,7 +2,7 @@ name: llamenos-loki
 
 services:
   loki:
-    image: {{ loki_image | default('grafana/loki:3.4.2') }}
+    image: {{ loki_image | default('grafana/loki:3.4.2@sha256:58a6c186ce78ba04d58bfe2a927eff296ba733a430df09645d56cdc158f3ba08') }}
     restart: unless-stopped
     volumes:
       - ./loki-config.yml:/etc/loki/local-config.yaml:ro

@@ -2,7 +2,7 @@ name: llamenos-node-exporter
 
 services:
   node-exporter:
-    image: {{ node_exporter_image | default('prom/node-exporter:v1.9.0') }}
+    image: {{ node_exporter_image | default('prom/node-exporter:v1.9.0@sha256:c99d7ee4d12a38661788f60d9eca493f08584e2e544bbd3b3fca64749f86b848') }}
     restart: unless-stopped
     volumes:
       - /proc:/host/proc:ro

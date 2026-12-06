@@ -117,6 +117,8 @@ admin_decryption_pubkey: ""
 # ─── Pinned service images (digests re-verified 2026-09-25) ──────
 llamenos_postgres_image: postgres:17-alpine@sha256:3430fe182f5065a6ea505c3d432d2c7fff18fbab954df8f277c1dbf4c70124af
 llamenos_caddy_image: caddy:2.9-alpine@sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0
+# RustFS holds every encrypted blob and the storage keys: never a floating tag (#2149).
+llamenos_rustfs_image: rustfs/rustfs:latest@sha256:378642b05b7dcb4849fb77ebe6aca4ced1c3f66e7e504247df95a5c9018d3358
 
 # ─── Secrets — generate each on your workstation ─────────────────
 hmac_secret: ""                  # openssl rand -hex 32   (exactly 64 lowercase hex)

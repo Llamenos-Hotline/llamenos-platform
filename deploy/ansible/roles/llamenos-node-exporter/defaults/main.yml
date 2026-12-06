@@ -1,2 +1,2 @@
 ---
-node_exporter_image: prom/node-exporter:v1.9.0
+node_exporter_image: prom/node-exporter:v1.9.0@sha256:c99d7ee4d12a38661788f60d9eca493f08584e2e544bbd3b3fca64749f86b848

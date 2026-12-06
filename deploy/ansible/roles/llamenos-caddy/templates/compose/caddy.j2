@@ -2,7 +2,7 @@ name: llamenos-caddy
 
 services:
   caddy:
-    image: {{ llamenos_caddy_image | default('caddy:2.9-alpine') }}
+    image: {{ llamenos_caddy_image | default('caddy:2.9-alpine@sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0') }}
     restart: unless-stopped
     ports:
       - "80:80"
