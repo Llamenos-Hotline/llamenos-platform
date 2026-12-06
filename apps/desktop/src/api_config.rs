@@ -37,9 +37,21 @@
 //! (`CLEAR_TOKEN_TTL`) so it cannot be hoarded or replayed. See
 //! `src/client/lib/platform.ts::clearConfiguredApiBase` for the frontend side
 //! of this handshake.
+//!
+//! ## The same gate on `api_config_set` after a panic wipe (#3558)
+//!
+//! `crypto::wipe_device` forgets the server without asking — the emergency path
+//! has no dialog. That leaves the app unconfigured, which is exactly the state in
+//! which `api_config_set` is otherwise open to the webview, so a compromised
+//! renderer could re-point the app's egress (#739) until the process ended.
+//! `wipe_device` therefore sets [`WipedState`] *before* it forgets the server, and
+//! while it is set `api_config_set` needs the same native-dialog token
+//! `api_config_clear` does ([`authorize_set`]). The flag has no reset: it lasts
+//! until the process does, and `wipe_device` ends by restarting the app.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use rand::RngCore;
@@ -111,6 +123,77 @@ fn consume_clear_token(state: &ClearConfirmState, candidate: &str) -> Result<(),
     }
     *guard = None;
     Ok(())
+}
+
+/// Set, for the rest of the process, by the panic wipe (#3558). Managed state so
+/// every command sees one flag; deliberately without a way to clear it — only a
+/// restart does.
+///
+/// `gate` serialises the wipe against the one write the flag guards. The flag is
+/// read lock-free, so a check is cheap and cannot deadlock the wipe's own
+/// callbacks; the lock is what makes "check, then write" atomic with respect to
+/// "mark, then forget" (see [`WipedState::commit`]).
+#[derive(Default)]
+pub struct WipedState {
+    wiped: AtomicBool,
+    gate: Mutex<()>,
+}
+
+impl WipedState {
+    /// Records that the device was wiped and returns the guard that keeps
+    /// [`WipedState::commit`] out until it is dropped. `crypto::wipe_device`
+    /// calls this before it forgets the server and holds the guard through the
+    /// forget, so no moment exists with the server gone and the flag not yet in
+    /// force, and no `api_config_set` write can land between the two.
+    pub(crate) fn mark(&self) -> MutexGuard<'_, ()> {
+        let guard = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        self.wiped.store(true, Ordering::SeqCst);
+        guard
+    }
+
+    fn is_set(&self) -> bool {
+        self.wiped.load(Ordering::SeqCst)
+    }
+
+    /// Runs `write` — the one store write that sets an address — unless the
+    /// device was wiped since `authorize_set` last looked and no native token was
+    /// spent (`confirmed`). `api_config_set` awaits a network round trip between
+    /// its first check and this write; a wipe that lands in that gap has just
+    /// forgotten the server, and the write would put one back.
+    fn commit<T>(
+        &self,
+        confirmed: bool,
+        write: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _held = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        if self.is_set() && !confirmed {
+            return Err(WIPED_REFUSAL.to_string());
+        }
+        write()
+    }
+}
+
+const WIPED_REFUSAL: &str = "refused: this device was wiped — the server address cannot be set \
+                             until the app restarts, or without confirming it natively";
+
+/// What `api_config_set` must see before it may persist an address. Before a
+/// wipe, nothing: the first-run gate ([`require_unconfigured`]) is the whole
+/// check, and the answer is `false`. After one, the single-use token a confirmed
+/// native dialog issued — the same proof `api_config_clear` demands, so a wiped
+/// device is no easier to re-point than a configured one is to forget — and the
+/// answer is `true`, which [`WipedState::commit`] honours.
+pub(crate) fn authorize_set(
+    wiped: &WipedState,
+    confirm: &ClearConfirmState,
+    token: Option<&str>,
+) -> Result<bool, String> {
+    if !wiped.is_set() {
+        return Ok(false);
+    }
+    match token {
+        Some(token) => consume_clear_token(confirm, token).map(|()| true),
+        None => Err(WIPED_REFUSAL.to_string()),
+    }
 }
 
 const CONFIG_STORE: &str = "llamenos-api-config.json";
@@ -310,8 +393,19 @@ pub fn require_unconfigured(stored: Option<&str>) -> Result<(), String> {
 /// build refuses — nothing is stored, matching the existing "invalid address"
 /// rejection path. Origin and pins are then written together in one
 /// `store.save()`, so they can never be observed out of sync.
+///
+/// After a panic wipe the first-run gate is not enough, and `token` — from
+/// `api_config_request_clear`'s native dialog — is required (#3558). Before one
+/// it is ignored, so the first-run screen is unchanged.
 #[tauri::command]
-pub async fn api_config_set(app: AppHandle, url: String) -> Result<String, String> {
+pub async fn api_config_set(
+    app: AppHandle,
+    wiped: tauri::State<'_, WipedState>,
+    confirm: tauri::State<'_, ClearConfirmState>,
+    url: String,
+    token: Option<String>,
+) -> Result<String, String> {
+    let confirmed = authorize_set(&wiped, &confirm, token.as_deref())?;
     require_unconfigured(stored_address(&app)?.as_deref())?;
     let origin = validate_backend_origin(&url, ALLOW_LOOPBACK_HTTP)?;
     let target = Url::parse(&origin).map_err(|e| format!("invalid backend address: {e}"))?;
@@ -323,15 +417,23 @@ pub async fn api_config_set(app: AppHandle, url: String) -> Result<String, Strin
     let store = app
         .store(CONFIG_STORE)
         .map_err(|e| format!("could not open config store: {e}"))?;
-    store.set(CONFIG_KEY, origin.clone());
-    store.set(
-        CONFIG_PINS_KEY,
-        serde_json::to_value(&pins)
-            .map_err(|e| format!("could not serialize certificate pins: {e}"))?,
-    );
-    store
-        .save()
-        .map_err(|e| format!("could not save config store: {e}"))?;
+    let pins = serde_json::to_value(&pins)
+        .map_err(|e| format!("could not serialize certificate pins: {e}"))?;
+    // The capture above awaited the network, so a panic wipe may have landed since
+    // the gate at the top; `commit` refuses the write if it did (#3558).
+    let written = wiped.commit(confirmed, || {
+        store.set(CONFIG_KEY, origin.clone());
+        store.set(CONFIG_PINS_KEY, pins);
+        store
+            .save()
+            .map_err(|e| format!("could not save config store: {e}"))
+    });
+    if let Err(refused) = written {
+        // Drop the client `capture_and_install_pins` installed for an origin that
+        // was never stored.
+        app.state::<crate::net::PinnedNet>().clear();
+        return Err(refused);
+    }
     Ok(origin)
 }
 
@@ -387,6 +489,84 @@ mod tests {
             let err = require_unconfigured(Some(stored)).unwrap_err();
             assert!(err.contains("already configured"), "{err}");
         }
+    }
+
+    #[test]
+    fn setting_the_server_needs_no_token_until_the_device_is_wiped() {
+        let (wiped, confirm) = (WipedState::default(), ClearConfirmState::default());
+        assert_eq!(authorize_set(&wiped, &confirm, None), Ok(false));
+        assert_eq!(authorize_set(&wiped, &confirm, Some("ignored")), Ok(false));
+    }
+
+    #[test]
+    fn a_wiped_device_refuses_to_set_the_server_without_the_native_token() {
+        let (wiped, confirm) = (WipedState::default(), ClearConfirmState::default());
+        drop(wiped.mark());
+        let err = authorize_set(&wiped, &confirm, None).unwrap_err();
+        assert!(err.contains("wiped"), "{err}");
+        // A token nobody issued, and a wrong one beside a real one, are no better.
+        assert!(authorize_set(&wiped, &confirm, Some("guess")).is_err());
+        let real = issue_clear_token(&confirm);
+        assert!(authorize_set(&wiped, &confirm, Some("guess")).is_err());
+        // The real token still works once (it is the dialog's answer) and only once.
+        assert_eq!(authorize_set(&wiped, &confirm, Some(&real)), Ok(true));
+        assert!(authorize_set(&wiped, &confirm, Some(&real)).is_err());
+    }
+
+    #[test]
+    fn the_wiped_flag_has_no_way_back_within_a_process() {
+        let (wiped, confirm) = (WipedState::default(), ClearConfirmState::default());
+        drop(wiped.mark());
+        // Spending a confirmed token neither clears the flag nor lets the next
+        // call through: every set needs its own dialog until the app restarts.
+        let token = issue_clear_token(&confirm);
+        assert_eq!(authorize_set(&wiped, &confirm, Some(&token)), Ok(true));
+        assert!(authorize_set(&wiped, &confirm, None).is_err());
+        assert!(wiped.is_set());
+    }
+
+    #[test]
+    fn a_write_that_passed_the_gate_before_the_wipe_is_refused_after_it() {
+        // api_config_set awaits the network between its gate and its write. A wipe
+        // that lands in that gap has forgotten the server; the write must not put
+        // one back (#3558) — unless the user confirmed natively, which is the point.
+        let (wiped, confirm) = (WipedState::default(), ClearConfirmState::default());
+        let confirmed = authorize_set(&wiped, &confirm, None).unwrap();
+        assert!(!confirmed);
+        drop(wiped.mark());
+        let wrote = std::cell::Cell::new(false);
+        let err = wiped
+            .commit(confirmed, || {
+                wrote.set(true);
+                Ok(())
+            })
+            .unwrap_err();
+        assert!(err.contains("wiped"), "{err}");
+        assert!(!wrote.get(), "the store write must not run");
+        assert_eq!(wiped.commit(true, || Ok(7)), Ok(7));
+    }
+
+    #[test]
+    fn a_write_cannot_land_between_the_mark_and_the_forget() {
+        // The wipe holds the gate from the mark to the end of the forget, so a
+        // concurrent `commit` waits for it and then sees the flag. Checked on the
+        // lock itself rather than by racing a thread against a clock.
+        let wiped = WipedState::default();
+        assert!(
+            wiped.gate.try_lock().is_ok(),
+            "the gate is free until a wipe"
+        );
+        let during_wipe = wiped.mark();
+        assert!(wiped.is_set());
+        assert!(
+            matches!(
+                wiped.gate.try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            ),
+            "commit would have to wait for the wipe"
+        );
+        drop(during_wipe);
+        assert!(wiped.commit(false, || Ok(())).is_err());
     }
 
     #[test]

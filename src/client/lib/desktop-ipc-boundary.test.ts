@@ -288,6 +288,61 @@ describe('desktop IPC boundary', () => {
     expect(read('src/client/lib/key-manager.ts')).not.toContain('wipeDevice')
   })
 
+  it('the panic wipe raises the wiped flag BEFORE it forgets the server, then restarts (#3558)', () => {
+    // #788's guarantee is that a renderer can never change the egress origin without a
+    // native, Rust-owned confirmation. `wipe_device` forgets the server with no dialog,
+    // which leaves the app in the exact state `api_config_set` is open in. The flag that
+    // closes that gate must therefore be in force before the server is gone: tauri
+    // commands run concurrently, so a flag raised after the forget leaves a window. The
+    // ORDER is the property — a test that only checked both happen would pass on the bug.
+    const crypto = read('apps/desktop/src/crypto.rs')
+    const fnBody = (src: string, signature: RegExp) => src.match(signature)?.[0] ?? ''
+    const sequence = fnBody(crypto, /\nfn panic_wipe\([\s\S]*?\n\}/)
+    expect(sequence, 'panic_wipe not found in crypto.rs').not.toBe('')
+    const markAt = sequence.indexOf('wiped.mark()')
+    const forgetAt = sequence.indexOf('forget()')
+    const sessionAt = sequence.indexOf('end_session()')
+    expect(markAt, 'panic_wipe must raise the wiped flag').toBeGreaterThanOrEqual(0)
+    expect(forgetAt, 'panic_wipe must forget the server').toBeGreaterThanOrEqual(0)
+    expect(markAt, 'the wiped flag must be raised before the server is forgotten').toBeLessThan(forgetAt)
+    expect(markAt, 'the wiped flag must be raised before anything is wiped').toBeLessThan(sessionAt)
+
+    // `wipe_device` runs that sequence with the real halves and ends by restarting, so
+    // no renderer state outlives the forgotten configuration.
+    const wipeDevice = fnBody(crypto, /pub fn wipe_device\([\s\S]*?\n\}/)
+    expect(wipeDevice, 'wipe_device not found in crypto.rs').not.toBe('')
+    expect(wipeDevice).toContain('panic_wipe(')
+    expect(wipeDevice).toContain('WipedState')
+    expect(wipeDevice).toContain('forget_server(&app)')
+    expect(wipeDevice).toContain('wipe_session_and_announce')
+    const restartAt = wipeDevice.indexOf('app.restart()')
+    expect(restartAt, 'wipe_device must end with app.restart()').toBeGreaterThan(wipeDevice.indexOf('panic_wipe('))
+    expect(wipeDevice.trimEnd().endsWith('app.restart()\n}'), 'restart must be the last thing wipe_device does').toBe(true)
+
+    // The panic path stays dialog-free: the emergency wipe is instant and unconfirmed.
+    const apiConfig = read('apps/desktop/src/api_config.rs')
+    for (const body of [wipeDevice, sequence]) {
+      expect(body).not.toMatch(/\.dialog\(|blocking_show|api_config_request_clear|MessageDialog|sleep/)
+    }
+
+    // …and it is re-pointing the server afterwards that is gated: `api_config_set`
+    // consults the flag before it looks at anything else, and nothing lowers it.
+    const set = fnBody(apiConfig, /pub async fn api_config_set\([\s\S]*?\n\}/)
+    expect(set, 'api_config_set not found in api_config.rs').not.toBe('')
+    expect(set).toContain('WipedState')
+    expect(set.indexOf('authorize_set(')).toBeGreaterThanOrEqual(0)
+    expect(set.indexOf('authorize_set(')).toBeLessThan(set.indexOf('require_unconfigured'))
+    expect(set.indexOf('authorize_set(')).toBeLessThan(set.indexOf('capture_and_install_pins'))
+    // The write itself re-checks under the lock the wipe holds, so a wipe that lands
+    // during the pin capture cannot be followed by a stale write.
+    expect(set.indexOf('.commit(')).toBeGreaterThan(set.indexOf('capture_and_install_pins'))
+    expect(set.indexOf('store.set(CONFIG_KEY')).toBeGreaterThan(set.indexOf('.commit('))
+    expect(sequence, 'the wipe must hold the gate through the forget').toContain('let _wiped = wiped.mark()')
+    expect(apiConfig, 'the wiped flag must have no way back within a process').not.toMatch(/\.store\(\s*false/)
+    // api_config_clear keeps its own native-token requirement.
+    expect(fnBody(apiConfig, /pub fn api_config_clear\([\s\S]*?\n\}/)).toContain('consume_clear_token')
+  })
+
   it('no module other than platform.ts touches the Tauri IPC/event API at runtime', () => {
     const offenders = listSourceFiles(path.join(ROOT, 'src/client'))
       .filter(f => !f.endsWith(path.join('lib', 'platform.ts')))

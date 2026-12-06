@@ -964,6 +964,7 @@ export async function wipeVaultFile(): Promise<void> {
  * name the organisation it belonged to. Deliberately not behind the native
  * confirmation `clearConfiguredApiBase` needs: it is the emergency path, and
  * whoever can call it can already destroy the identity (see `wipe_device`).
+ * It ends by restarting the app, so the promise never settles on a packaged build.
  */
 export async function wipeDevice(): Promise<void> {
   if (useTauri) {

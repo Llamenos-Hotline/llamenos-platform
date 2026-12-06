@@ -16,8 +16,10 @@
  *
  * A wipe zeroes the keys, deletes the vault, clears browser storage and the
  * cached drafts, and forgets the configured server address, so the wiped device
- * names neither the volunteer nor the organisation. The app then restarts at the
- * login page, which on a packaged build is the first-run server screen.
+ * names neither the volunteer nor the organisation. The app then restarts (the
+ * Rust side does it, #3558), which on a packaged build lands on the first-run
+ * server screen; until then, setting a server address needs the native
+ * confirmation, as clearing one does.
  */
 
 import * as keyManager from './key-manager'
@@ -93,15 +95,9 @@ export function performPanicWipe(): void {
 
   // 4. Defer redirect — gives React one frame to paint the overlay
   setTimeout(async () => {
-    // H17: Wipe the Stronghold vault file from disk and forget the configured
-    // server address (#2199) — one Rust command, so neither can be left behind
-    // by the other failing.
-    try {
-      const { wipeDevice } = await import('./platform')
-      await wipeDevice()
-    } catch { /* Device wipe may be unavailable */ }
-
-    // Clear Tauri Store (non-security preferences)
+    // Clear Tauri Store (non-security preferences and cached drafts). BEFORE the
+    // device wipe: `wipe_device` ends by restarting the app (#3558), so nothing
+    // after it is guaranteed to run.
     try {
       const { Store } = await import('@tauri-apps/plugin-store')
       for (const name of ['settings.json', 'drafts.json']) {
@@ -112,6 +108,15 @@ export function performPanicWipe(): void {
         } catch { /* Store may not exist */ }
       }
     } catch { /* Tauri Store may be unavailable */ }
+
+    // H17: Wipe the Stronghold vault file from disk and forget the configured
+    // server address (#2199) — one Rust command, so neither can be left behind
+    // by the other failing. It restarts the app when done, so on a packaged
+    // build the redirect below only runs if that command failed.
+    try {
+      const { wipeDevice } = await import('./platform')
+      await wipeDevice()
+    } catch { /* Device wipe may be unavailable */ }
 
     // Full-page redirect (destroys all React state)
     clearStorageOnUnload()

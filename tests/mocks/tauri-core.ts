@@ -560,6 +560,24 @@ let lastProbeAt: number | null = null
 // ever requesting a token — exactly the bypass this gate exists to refuse.
 const MOCK_CLEAR_TOKEN_TTL_MS = 30_000
 let mockPendingClearToken: { token: string; issuedAt: number } | null = null
+// Set by wipe_device for the rest of the page's life — mirrors api_config::WipedState (#3558)
+let mockWiped = false
+
+/** Mirrors api_config.rs's consume_clear_token: single-use on SUCCESS only. */
+function mockConsumeClearToken(token: string | undefined): void {
+  const pending = mockPendingClearToken
+  if (!pending) {
+    throw new Error('refused: confirm clearing the server address first')
+  }
+  if (Date.now() - pending.issuedAt > MOCK_CLEAR_TOKEN_TTL_MS) {
+    mockPendingClearToken = null
+    throw new Error('refused: confirmation expired — confirm again')
+  }
+  if (!token || token !== pending.token) {
+    throw new Error('refused: confirm clearing the server address first')
+  }
+  mockPendingClearToken = null
+}
 
 function mockGenerateClearToken(): string {
   return bytesToHex(randomBytes(16))
@@ -1482,6 +1500,9 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     await store.delete(CONFIG_KEY)
     await store.save()
     mockPendingClearToken = null
+    // Rust raises this process-lifetime flag; the real app then restarts, which
+    // the browser's full-page reload to /login stands in for.
+    mockWiped = true
   },
 
   // --- SAS emoji verification ---
@@ -1750,6 +1771,16 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
   },
 
   api_config_set: async (a) => {
+    // After a panic wipe, the same native-dialog token api_config_clear needs (#3558)
+    if (mockWiped) {
+      const token = a.token as string | undefined
+      if (token === undefined) {
+        throw new Error(
+          'refused: this device was wiped — the server address cannot be set until the app restarts, or without confirming it natively',
+        )
+      }
+      mockConsumeClearToken(token)
+    }
     if (await mockReadConfiguredRaw()) {
       throw new Error('refused: a backend server is already configured — clear it first')
     }
@@ -1778,19 +1809,7 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
   // pending, so a bad guess (or an attacker probing) can never invalidate a
   // real confirmation the user is about to submit.
   api_config_clear: async (a) => {
-    const token = a.token as string | undefined
-    const pending = mockPendingClearToken
-    if (!pending) {
-      throw new Error('refused: confirm clearing the server address first')
-    }
-    if (Date.now() - pending.issuedAt > MOCK_CLEAR_TOKEN_TTL_MS) {
-      mockPendingClearToken = null
-      throw new Error('refused: confirmation expired — confirm again')
-    }
-    if (!token || token !== pending.token) {
-      throw new Error('refused: confirm clearing the server address first')
-    }
-    mockPendingClearToken = null
+    mockConsumeClearToken(a.token as string | undefined)
     const store = await Store.load(CONFIG_STORE_NAME)
     await store.delete(CONFIG_KEY)
     await store.save()

@@ -11,6 +11,17 @@ vi.mock('./platform', async importOriginal => ({
   wipeDevice: vi.fn(async () => {}),
 }))
 
+// The Tauri Store, recording what the wipe clears and in what order relative to the device wipe.
+const storeCalls: string[] = []
+vi.mock('@tauri-apps/plugin-store', () => ({
+  Store: {
+    load: vi.fn(async (name: string) => ({
+      clear: vi.fn(async () => { storeCalls.push(`clear:${name}`) }),
+      save: vi.fn(async () => {}),
+    })),
+  },
+}))
+
 /** The panic chord: Ctrl+Alt+Shift+W (Cmd+Option+Shift+W on macOS). */
 function chord(init: KeyboardEventInit = {}): KeyboardEvent {
   return new KeyboardEvent('keydown', { code: 'KeyW', key: 'W', ctrlKey: true, altKey: true, shiftKey: true, cancelable: true, ...init })
@@ -223,6 +234,20 @@ describe('performPanicWipe', () => {
     await vi.waitFor(() => expect(hrefSpy).toHaveBeenCalledWith('/login'))
 
     expect(platform.wipeDevice).toHaveBeenCalledTimes(1)
+    hrefSpy.mockRestore()
+  })
+
+  it('clears the stores before the device wipe, which restarts the app and ends the page (#3558)', async () => {
+    const platform = await import('./platform')
+    storeCalls.length = 0
+    vi.mocked(platform.wipeDevice).mockClear()
+    vi.mocked(platform.wipeDevice).mockImplementationOnce(async () => { storeCalls.push('wipeDevice') })
+    const hrefSpy = vi.spyOn(window.location, 'href', 'set').mockImplementation(() => {})
+
+    performPanicWipe()
+    await vi.waitFor(() => expect(hrefSpy).toHaveBeenCalledWith('/login'))
+
+    expect(storeCalls).toEqual(['clear:settings.json', 'clear:drafts.json', 'wipeDevice'])
     hrefSpy.mockRestore()
   })
 
