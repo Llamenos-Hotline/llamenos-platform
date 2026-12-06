@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { dialablePhoneOrEmptySchema, dialablePhoneSchema, pubkeySchema } from './common'
+import { dialablePhoneOrEmptySchema, pubkeySchema } from './common'
 import { messagingChannelTypeSchema } from './settings'
 
 // --- Response schemas ---
@@ -84,7 +84,13 @@ export const userMetricsResponseSchema = z.object({
 export const createUserBodySchema = z.object({
   pubkey: pubkeySchema,
   name: z.string().min(1).max(200),
-  phone: dialablePhoneSchema,
+  /**
+   * A phone, if present, must be dialable (#2192) — but a user may exist without
+   * one (#3556): in-app ringing is the default and many users (admins, other
+   * non-answering roles) are never rung on a phone. Omitted or `''` both mean
+   * "no phone"; the user is then never a PSTN ring candidate.
+   */
+  phone: dialablePhoneOrEmptySchema.optional(),
   roleIds: z.array(z.string()).optional(),
   roles: z.array(z.string()).optional(),
   encryptedSecretKey: z.string().optional(),

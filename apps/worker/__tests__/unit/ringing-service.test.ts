@@ -1085,6 +1085,28 @@ describe('startParallelRinging — in-app legs', () => {
     expect(args.appTargets).toEqual([{ sipEndpoint: volunteerRingEndpoint(AOR), callToken: expect.any(String) }])
   })
 
+  it.each(['phone', 'both'])(
+    'never places a PSTN leg for a user stored with no phone (\'\'), preference %s, while the in-app leg still rings (#3556)',
+    async (callPreference) => {
+      // `''` is what a user created without a phone is stored with. It must not become a
+      // phone leg (a call to nothing), and must not cost a `both` user their in-app ring.
+      const noPhone = makeUser({ pubkey: PK, callPreference, phone: '' })
+      const withPhone = makeUser({ pubkey: 'pk-withphone', callPreference: 'phone', phone: '+15550002222' })
+      reachable.mockResolvedValue(new Set([AOR]))
+      mockAdapter.ringVolunteers.mockResolvedValue(['leg-phone', 'leg-app'])
+
+      await startParallelRinging('CA-app-nophone', '+15551234567', 'http://localhost', makeEnv(), servicesWith([noPhone, withPhone]), 'hub-1')
+
+      const args = ringArgs()
+      expect(args.volunteers.map(v => v.phone)).toEqual(['+15550002222'])
+      expect(args.appTargets).toEqual(
+        callPreference === 'both'
+          ? [{ sipEndpoint: volunteerRingEndpoint(AOR), callToken: expect.any(String) }]
+          : [],
+      )
+    },
+  )
+
   it('does not dial a volunteer the PBX has no reachable registration for', async () => {
     const vol = makeUser({ pubkey: PK, callPreference: 'both', phone: '+15550001111' })
     reachable.mockResolvedValue(new Set(['vol_somebodyelse00']))

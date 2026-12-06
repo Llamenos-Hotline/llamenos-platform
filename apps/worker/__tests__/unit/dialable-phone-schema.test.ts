@@ -45,9 +45,19 @@ describe('schemas that store a number the hotline rings', () => {
     expect(createInviteBodySchema.shape.phone.safeParse('+15555550122').success).toBe(true)
   })
 
-  it('createUserBodySchema refuses a malformed phone', () => {
-    expect(createUserBodySchema.shape.phone.safeParse(bad).success).toBe(false)
-    expect(createUserBodySchema.shape.phone.safeParse('').success).toBe(false)
+  describe('createUserBodySchema (#3556: a phone, if present, must be dialable)', () => {
+    const base = { pubkey: 'a'.repeat(64), name: 'No Phone' }
+
+    it('refuses a malformed phone', () => {
+      expect(createUserBodySchema.safeParse({ ...base, phone: bad }).success).toBe(false)
+      expect(createUserBodySchema.safeParse({ ...base, phone: '(555) 555-0133' }).success).toBe(false)
+    })
+
+    it('accepts a dialable phone, an empty phone and no phone at all', () => {
+      expect(createUserBodySchema.safeParse({ ...base, phone: '+15555550122' }).success).toBe(true)
+      expect(createUserBodySchema.safeParse({ ...base, phone: '' }).success).toBe(true)
+      expect(createUserBodySchema.safeParse(base).success).toBe(true)
+    })
   })
 
   it.each([
