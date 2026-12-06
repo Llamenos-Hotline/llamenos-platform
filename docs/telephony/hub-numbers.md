@@ -75,8 +75,8 @@ legitimately use reserved ranges.
 
 The app reads the same value: `GET /api/config` serves it as `defaultPhoneCountry` (absent when unset
 or not a country the numbering plan knows), and every phone field in the client, including the ban
-form, reads national-format input in that country. With none set, a field accepts only numbers typed
-with their `+` country code.
+form, reads national-format input in that country. With none set, a field refuses national-format
+input and says so: type the number with its `+` country code, or pick a country in the field first.
 
 Set it where your deployment sets everything else: `default_phone_country` in the Ansible vars
 (`vars.example.yml`, `vars-production.example.yml`; two letters or the render refuses it),

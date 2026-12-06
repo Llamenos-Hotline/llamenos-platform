@@ -2911,6 +2911,7 @@
     "toggleAll": "Toggle all {{domain}} permissions"
   },
   "phone": {
+    "countryCodeRequired": "请以 + 和国家代码开头，或先选择国家。",
     "hint": "选择国家并输入号码",
     "invalid": "无效电话号码",
     "noCountry": "未找到国家。",

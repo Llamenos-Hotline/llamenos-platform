@@ -2911,6 +2911,7 @@
     "toggleAll": "Toggle all {{domain}} permissions"
   },
   "phone": {
+    "countryCodeRequired": "Bắt đầu bằng + và mã quốc gia, hoặc chọn quốc gia trước.",
     "hint": "Chọn quốc gia và nhập số",
     "invalid": "Số điện thoại không hợp lệ",
     "noCountry": "Không tìm thấy quốc gia.",

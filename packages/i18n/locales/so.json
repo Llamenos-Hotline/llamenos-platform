@@ -946,6 +946,7 @@
     "wiping": "Tirtiridda degdeg ah waa socotaa..."
   },
   "phone": {
+    "countryCodeRequired": "Ku billow + iyo koodhka dalka, ama marka hore dooro dal.",
     "hint": "Dooro dalka oo geli lambarka",
     "invalid": "Lambarka taleefanku waa khalad",
     "noCountry": "Dal lama helin.",

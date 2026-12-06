@@ -27,7 +27,8 @@ export const configResponseSchema = z.object({
   /**
    * The ISO 3166-1 alpha-2 country a national-format phone number is read in
    * (`DEFAULT_PHONE_COUNTRY`). Absent when the deployment sets none, in which
-   * case a phone field accepts only numbers that carry their own country code.
+   * case a phone field refuses national-format input: it takes a number that
+   * carries its own country code (`+…`), or a country picked in the field.
    * Clients must take it from here, never from a constant: a US default on a
    * Mexican deployment turns a 10-digit Mexican number into a valid but wrong US one.
    */

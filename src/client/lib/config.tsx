@@ -12,8 +12,8 @@ interface ConfigContextValue {
   /**
    * The country a national-format phone number is read in, as the deployment
    * configures it (`DEFAULT_PHONE_COUNTRY`, served by `GET /api/config`).
-   * `undefined` when the deployment sets none: a phone field then accepts only
-   * numbers that carry their own country code. Never defaulted here — a guess
+   * `undefined` when the deployment sets none: a phone field then refuses
+   * national-format input and asks for the `+` country code. Never defaulted here — a guess
    * turns another country's national number into a valid but wrong one.
    */
   defaultPhoneCountry: Country | undefined

@@ -63,4 +63,10 @@ describe('the ban form reads national input in the deployment\'s country (#3563)
     await act(async () => {})
     expect(addBan).not.toHaveBeenCalled()
   })
+
+  it('bans nothing from national input when the deployment sets no country', async () => {
+    await submitBan('(555) 555-0133', {})
+    await act(async () => {})
+    expect(addBan).not.toHaveBeenCalled()
+  })
 })

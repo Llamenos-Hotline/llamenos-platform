@@ -946,6 +946,7 @@
     "wiping": "Acil silme işlemi devam ediyor..."
   },
   "phone": {
+    "countryCodeRequired": "+ ve ülke koduyla başlayın ya da önce bir ülke seçin.",
     "hint": "Ülke seçin ve numarayı girin",
     "invalid": "Geçersiz telefon numarası",
     "noCountry": "Ülke bulunamadı.",

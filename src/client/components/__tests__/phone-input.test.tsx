@@ -16,6 +16,7 @@ import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { isDialablePhone } from '@protocol/schemas/common'
+import en from '../../../../packages/i18n/locales/en.json'
 
 const server = vi.hoisted(() => ({ config: {} as Record<string, unknown> }))
 
@@ -102,15 +103,53 @@ describe('PhoneInput takes its country from the deployment config, never a const
     await waitFor(() => expect(screen.getByTestId('phone-calling-code').textContent).toBe('+44'))
   })
 
-  it('assumes no country when the deployment sets none, so national input is not read as a guessed country', async () => {
-    const { last } = await typeInto('(212) 555-0133', { config: {} })
-    // Read as international, as typed (+212…): it is not turned into a US number.
-    expect(last()).toBe('+2125550133')
+})
+
+// A deployment that sets no country (or one that is not a country) has nothing to
+// read national digits in. The library's own answer is to prefix `+` and read
+// them as another country's — `(555) 555-0133` as `+5555550133`, Brazil (#2192)
+// — so the field takes no number until it names its country, by `+` or by the
+// selector.
+describe.each([
+  ['sets no country', {}],
+  ['configures a value that is not a country', { defaultPhoneCountry: 'ZZ' }],
+])('PhoneInput on a deployment that %s (#3563)', (_name, config) => {
+  it.each([true, false])('takes no number from national input (dialable: %s)', async (dialable) => {
+    const { emitted, input } = await typeInto('(555) 555-0133', { dialable, config })
+    expect(emitted).toEqual([])
+    expect(input.value).toBe('')
+    expect(screen.getByRole('alert').textContent).toBe(en.phone.countryCodeRequired)
   })
 
-  it('ignores a configured value that is not a country', async () => {
-    const { last } = await typeInto('(212) 555-0133', { config: { defaultPhoneCountry: 'ZZ' } })
-    expect(last()).toBe('+2125550133')
+  it('does not turn the first typed digit into a country calling code', async () => {
+    const { emitted, input } = await typeInto('2', { config })
+    expect(emitted).toEqual([])
+    expect(input.value).toBe('')
+  })
+
+  it('reads a number typed with its + and country code, and drops the warning', async () => {
+    const { last, input } = await typeInto('2', { config })
+    fireEvent.change(input, { target: { value: '+44 20 7946 0123' } })
+    expect(last()).toBe('+442079460123')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('reads national input in a country picked from the selector', async () => {
+    const { emitted, input } = await typeInto('2', { config })
+    expect(emitted).toEqual([])
+    fireEvent.click(screen.getByRole('button'))
+    // The visible label, not a role query: that computes an accessible name for each of the ~245
+    // options. `selector` skips the flag's <title>, which carries the same country name.
+    fireEvent.click(await screen.findByText('United Kingdom', { selector: 'span' }))
+    fireEvent.change(input, { target: { value: '020 7946 0123' } })
+    expect(emitted[emitted.length - 1]).toBe('+442079460123')
+  })
+
+  it('says what it needs before anything is typed', async () => {
+    server.config = config
+    render(<ConfigProvider><Harness onValue={() => {}} /></ConfigProvider>)
+    await waitFor(() => expect(screen.getByText(en.phone.countryCodeRequired)).toBeTruthy())
+    expect(screen.queryByTestId('phone-calling-code')).toBeNull()
   })
 })
 

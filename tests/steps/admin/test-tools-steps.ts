@@ -38,8 +38,9 @@ Given('a volunteer is on shift in the active hub', async ({ backendRequest, work
   testToolsWorld.volunteer = { pubkey: vol.pubkey, deviceKey: vol.deviceKey }
 })
 
-Given('the simulated phone provider is on for the active hub', async ({ backendRequest, workerHub }) => {
+Given('the simulated phone provider is on for the active hub', async ({ backendRequest, workerHub, testToolsWorld }) => {
   await enableMockTelephonyViaApi(backendRequest, workerHub)
+  testToolsWorld.mockProviderEnabled = true
 })
 
 Then('I should see the Test tools calls and messages panels', async ({ page }) => {
