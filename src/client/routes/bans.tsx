@@ -120,7 +120,7 @@ export function BansPage() {
   )
 }
 
-function AddBanForm({ onAdded, onCancel }: {
+export function AddBanForm({ onAdded, onCancel }: {
   onAdded: (ban: BanEntry) => void
   onCancel: () => void
 }) {

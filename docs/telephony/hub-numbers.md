@@ -73,6 +73,11 @@ carry their own country code (`+`, `00`) can be read; a national-format declarat
 when it is *possible*, not only when it is *valid* in the public numbering plan: private PBXs
 legitimately use reserved ranges.
 
+The app reads the same value: `GET /api/config` serves it as `defaultPhoneCountry` (absent when unset
+or not a country the numbering plan knows), and every phone field in the client, including the ban
+form, reads national-format input in that country. With none set, a field accepts only numbers typed
+with their `+` country code.
+
 `extensions.conf`'s `[from-trunk]` accepts both `_X.` and `_+X.`; nothing in the dialplan needs to
 change for this.
 

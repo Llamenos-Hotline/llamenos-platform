@@ -5,6 +5,7 @@ import { deriveServerKeypair } from '../lib/server-identity'
 import { CURRENT_API_VERSION, MIN_API_VERSION } from '../lib/api-versions'
 import { configResponseSchema, configVerifyResponseSchema } from '@protocol/schemas/config'
 import { publicErrors } from '../openapi/helpers'
+import { configuredDefaultCountry } from '../lib/phone-number'
 
 const config = new Hono<AppEnv>()
 
@@ -29,6 +30,10 @@ const config = new Hono<AppEnv>()
  *   - `apiVersion` / `minApiVersion` — version negotiation happens on the
  *     first request, which is this one.
  *   - `sentryDsn` — a write-only ingest DSN, needed to report a pre-login crash.
+ *   - `defaultPhoneCountry` — the country code a phone field reads national
+ *     numbers in (#3563). It is a two-letter code the published `hotlineNumber`
+ *     already implies, and the field is on screen before any session exists
+ *     (first-run setup invites).
  *
  * What is deliberately NOT here: the hub roster. It used to return every active
  * hub with name, slug, description, `createdBy` and timestamps, to an
@@ -115,6 +120,8 @@ config.get('/',
     // WebSocket relay URL — always /ws (proxied via Caddy in production)
     const wsRelayUrl = serverSecret ? '/ws' : undefined
 
+    const defaultPhoneCountry = configuredDefaultCountry(c.env)
+
     return c.json({
       hotlineName,
       hotlineNumber,
@@ -127,6 +134,7 @@ config.get('/',
       minApiVersion: MIN_API_VERSION,
       // GlitchTip/Sentry DSN for client-side crash reporting (opt-in, privacy-first)
       ...(c.env.GLITCHTIP_DSN ? { sentryDsn: c.env.GLITCHTIP_DSN } : {}),
+      ...(defaultPhoneCountry ? { defaultPhoneCountry } : {}),
     })
   })
 

@@ -493,6 +493,7 @@ export async function getConfig() {
       apiVersion?: number
       minApiVersion?: number
       sentryDsn?: string
+      defaultPhoneCountry?: string
     }>
   } catch {
     return { hotlineName: 'Hotline', hotlineNumber: '', channels: undefined, setupCompleted: undefined }
