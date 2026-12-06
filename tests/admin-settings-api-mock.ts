@@ -124,8 +124,14 @@ export async function mockAdminSettingsApi(
     })
   })
 
-  // Telephony provider
-  await page.route('**/api/settings/telephony-provider', async (route) => {
+  // Telephony provider — read through the active hub when the admin has one
+  // (`hp()` in src/client/lib/api/client.ts), unscoped when they have none. Which
+  // of the two a run sees depends on whether an earlier spec left the shared admin
+  // a member of a hub, so the mock answers both; matching only the unscoped path
+  // let a hub-bearing run fall through to the real backend, which holds no
+  // provider and rendered Twilio's form in place of the one under test. The `$`
+  // keeps `/settings/telephony-provider/test` out of this answer.
+  await page.route(/\/api\/(hubs\/[^/]+\/)?settings\/telephony-provider(\?.*)?$/, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
