@@ -1,30 +1,16 @@
 import { useEffect, useState } from 'react'
-import { initPanicWipe, performPanicWipe } from '@/lib/panic-wipe'
+import { initPanicWipe } from '@/lib/panic-wipe'
 
 /**
- * Full-screen red flash overlay shown during panic wipe.
- * Mounted at root layout level — provides visual confirmation
- * that the wipe is executing.
+ * Full-screen red flash overlay shown during panic wipe, and the owner of the
+ * panic-wipe shortcut listener. Mounted at root layout level — provides visual
+ * confirmation that the wipe is executing, whether the shortcut or the Settings
+ * control started it.
  */
 export function PanicWipeIndicator() {
   const [wiping, setWiping] = useState(false)
 
-  useEffect(() => {
-    const cleanup = initPanicWipe(() => setWiping(true))
-
-    // In PLAYWRIGHT_TEST builds, the keyboard listener is disabled to prevent
-    // accidental triggers from Radix Select Escape handlers in other scenarios.
-    // Expose a direct trigger so the panic-wipe scenario can still exercise the
-    // full wipe flow (overlay + storage clear + redirect) without keyboard events.
-    if (import.meta.env.PLAYWRIGHT_TEST) {
-      ;(window as unknown as Record<string, unknown>).__TEST_TRIGGER_PANIC_WIPE__ = () => {
-        setWiping(true) // show overlay immediately (panicWipeCallback is null in test builds)
-        performPanicWipe() // clear storage and schedule redirect
-      }
-    }
-
-    return cleanup
-  }, [])
+  useEffect(() => initPanicWipe(() => setWiping(true)), [])
 
   if (!wiping) return null
 

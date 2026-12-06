@@ -2364,6 +2364,7 @@
     "shortcutHelp": "Show shortcuts",
     "shortcutNewNote": "New note",
     "shortcutPalette": "Command palette",
+    "shortcutPanicWipe": "Экстренное стирание (нажмите три раза)",
     "shortcutSaveNote": "Save note",
     "shortcutsCard": "Keyboard Shortcuts",
     "statusPill": "Нажмите, чтобы изменить статус дела. Изменения статуса автоматически записываются в хронологию.",
@@ -2872,7 +2873,9 @@
     "confirmInputHint": "Type WIPE to confirm",
     "confirmInputPlaceholder": "WIPE",
     "description": "This will permanently delete ALL data including your identity keys. This cannot be undone. Make sure you have backed up your secret key.",
+    "forgetsServer": "Адрес сервера и название организации тоже удаляются с этого устройства, поэтому стёртое устройство не показывает, к чему оно относилось.",
     "message": "All data has been wiped",
+    "shortcutHint": "В экстренной ситуации нажмите Ctrl+Alt+Shift+W (⌘⌥⇧W в macOS) три раза подряд. Данные будут стёрты сразу, без подтверждения.",
     "title": "Emergency Data Wipe",
     "wiping": "Emergency wipe in progress..."
   },

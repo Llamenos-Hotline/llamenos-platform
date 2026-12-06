@@ -2364,6 +2364,7 @@
     "shortcutHelp": "Show shortcuts",
     "shortcutNewNote": "New note",
     "shortcutPalette": "Command palette",
+    "shortcutPanicWipe": "Efasman ijans (peze twa fwa)",
     "shortcutSaveNote": "Save note",
     "shortcutsCard": "Keyboard Shortcuts",
     "statusPill": "Klike pou chanje estati dosye a. Chanjman estati anrejistre otomatikman nan kronoloji a.",
@@ -2872,7 +2873,9 @@
     "confirmInputHint": "Type WIPE to confirm",
     "confirmInputPlaceholder": "WIPE",
     "description": "This will permanently delete ALL data including your identity keys. This cannot be undone. Make sure you have backed up your secret key.",
+    "forgetsServer": "Adrès sèvè a ak non òganizasyon an retire sou aparèy sa a tou, pou yon aparèy ki efase pa montre kote li te fè pati.",
     "message": "All data has been wiped",
+    "shortcutHint": "Nan ka ijans, peze Ctrl+Alt+Shift+W (⌘⌥⇧W sou macOS) twa fwa youn apre lòt. Sa efase tout bagay touswit, san mande konfimasyon.",
     "title": "Emergency Data Wipe",
     "wiping": "Emergency wipe in progress..."
   },

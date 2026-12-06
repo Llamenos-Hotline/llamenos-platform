@@ -40,6 +40,7 @@ function HelpPage() {
             { label: t('help.shortcutSaveNote', { defaultValue: 'Save note' }), value: 'Ctrl+Enter' },
             { label: t('help.shortcutBreak', { defaultValue: 'Toggle break' }), value: 'Ctrl+Shift+B' },
             { label: t('help.shortcutHelp', { defaultValue: 'Show shortcuts' }), value: '?' },
+            { label: t('help.shortcutPanicWipe', { defaultValue: 'Emergency wipe (press three times)' }), value: 'Ctrl+Alt+Shift+W' },
           ]}
         />
         <QuickRefCard

@@ -2364,6 +2364,7 @@
     "shortcutHelp": "Show shortcuts",
     "shortcutNewNote": "New note",
     "shortcutPalette": "Command palette",
+    "shortcutPanicWipe": "आपातकालीन वाइप (तीन बार दबाएँ)",
     "shortcutSaveNote": "Save note",
     "shortcutsCard": "Keyboard Shortcuts",
     "statusPill": "मामले की स्थिति बदलने के लिए क्लिक करें। स्थिति परिवर्तन स्वचालित रूप से समयरेखा में दर्ज होते हैं।",
@@ -2872,7 +2873,9 @@
     "confirmInputHint": "Type WIPE to confirm",
     "confirmInputPlaceholder": "WIPE",
     "description": "This will permanently delete ALL data including your identity keys. This cannot be undone. Make sure you have backed up your secret key.",
+    "forgetsServer": "सर्वर का पता और संगठन का नाम भी इस डिवाइस से हटा दिए जाते हैं, ताकि वाइप किया गया डिवाइस यह न दिखाए कि वह कहाँ का था।",
     "message": "All data has been wiped",
+    "shortcutHint": "आपात स्थिति में Ctrl+Alt+Shift+W (macOS पर ⌘⌥⇧W) लगातार तीन बार दबाएँ। इससे बिना पूछे तुरंत सब कुछ मिट जाता है।",
     "title": "Emergency Data Wipe",
     "wiping": "Emergency wipe in progress..."
   },

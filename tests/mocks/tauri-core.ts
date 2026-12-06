@@ -1474,6 +1474,16 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     localStorage.removeItem('stronghold:llamenos:llamenos-encrypted-device-keys')
   },
 
+  // The panic wipe (#2199): wipe_keys plus forgetting the configured server —
+  // mirrors crypto.rs wipe_device, which needs no confirmation token.
+  wipe_device: async (a) => {
+    await commands.wipe_keys(a)
+    const store = await Store.load(CONFIG_STORE_NAME)
+    await store.delete(CONFIG_KEY)
+    await store.save()
+    mockPendingClearToken = null
+  },
+
   // --- SAS emoji verification ---
 
   derive_sas: (a) => {

@@ -256,9 +256,36 @@ describe('desktop IPC boundary', () => {
       'api_config_set',
       'api_config_request_clear',
       'api_config_clear',
+      'wipe_device',
     ]) {
       expect(allowed.has(cmd), `${cmd} missing from ALLOWED_COMMANDS`).toBe(true)
     }
+  })
+
+  it('the panic wipe forgets the server address; logout and lockout wipes do not (#2199)', () => {
+    // `wipe_device` is the panic wipe's one Rust command: the vault AND the configured
+    // server, so a seized device does not name the organisation. `wipe_keys` is also
+    // what logout and PIN lockout call, and those must keep the device pointed at its
+    // server. A Rust unit test cannot build an AppHandle, so the wiring is pinned here.
+    const crypto = read('apps/desktop/src/crypto.rs')
+    const body = (name: string) =>
+      crypto.match(new RegExp(`pub fn ${name}\\([\\s\\S]*?\\n\\}`))?.[0] ?? ''
+    expect(body('wipe_device'), 'wipe_device not found in crypto.rs').toContain('forget_server')
+    expect(body('wipe_device')).toContain('wipe_session_and_announce')
+    expect(body('wipe_keys'), 'wipe_keys not found in crypto.rs').toContain('wipe_session_and_announce')
+    expect(body('wipe_keys')).not.toContain('forget_server')
+
+    // …and the confirmed `api_config_clear` still goes through the same helper, so the
+    // address and the pinned client are always forgotten together.
+    const apiConfig = read('apps/desktop/src/api_config.rs')
+    const forget = apiConfig.match(/pub\(crate\) fn forget_server\([\s\S]*?\n\}/)?.[0] ?? ''
+    expect(forget).toContain('clear(app)')
+    expect(forget).toContain('PinnedNet')
+
+    // The webview side: the panic wipe calls it, and the wrapper cannot be reached
+    // for the ordinary vault wipe.
+    expect(read('src/client/lib/panic-wipe.ts')).toContain('wipeDevice')
+    expect(read('src/client/lib/key-manager.ts')).not.toContain('wipeDevice')
   })
 
   it('no module other than platform.ts touches the Tauri IPC/event API at runtime', () => {

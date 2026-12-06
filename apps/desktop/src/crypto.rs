@@ -1667,28 +1667,62 @@ fn wipe_session(
     (had_voice_core, deleted)
 }
 
-/// Wipe all crypto state, tear down in-app audio, and delete the Stronghold
-/// vault file from disk ([`wipe_session`]).
-#[tauri::command]
-pub fn wipe_keys(
-    state: tauri::State<'_, CryptoState>,
-    app: tauri::AppHandle,
-) -> Result<(), String> {
+/// Ends the session and deletes the vault file, telling the webview a voice
+/// registration ended. Shared by [`wipe_keys`] and [`wipe_device`].
+fn wipe_session_and_announce(state: &CryptoState, app: &tauri::AppHandle) -> Result<(), String> {
     let app_data_dir = app
         .path()
         .app_data_dir()
         .map_err(|e| format!("Failed to resolve app data dir: {e}"));
     let (had_voice_core, deleted) = wipe_session(
-        &state,
+        state,
         &app.state::<crate::voice::VoiceState>(),
         app_data_dir,
     );
     // The webview is told the registration ended whether or not the vault file
     // could be deleted: the session ended either way.
     if had_voice_core {
-        crate::voice::announce_unregistered(&app);
+        crate::voice::announce_unregistered(app);
     }
     deleted
+}
+
+/// Wipe all crypto state, tear down in-app audio, and delete the Stronghold
+/// vault file from disk ([`wipe_session`]). Leaves the configured server
+/// address alone: logout and PIN-lockout wipes keep the device pointed at its
+/// server.
+#[tauri::command]
+pub fn wipe_keys(
+    state: tauri::State<'_, CryptoState>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    wipe_session_and_announce(&state, &app)
+}
+
+/// The panic wipe (#2199): [`wipe_keys`] plus forgetting the configured server
+/// address and its certificate pins, so a seized device no longer names the
+/// organisation it belonged to.
+///
+/// Unlike `api_config_clear` this needs no native confirmation: the gate exists
+/// so a compromised webview cannot forget the address on its own, but a
+/// webview that can call this can already call `wipe_keys` and destroy the
+/// identity. What it leaves is a device with neither a key nor a server — it has
+/// nothing to impersonate and nothing to point somewhere else.
+///
+/// The server address is forgotten even when the vault could not be deleted:
+/// the one failure must not keep the other.
+#[tauri::command]
+pub fn wipe_device(
+    state: tauri::State<'_, CryptoState>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let session = wipe_session_and_announce(&state, &app);
+    let server = crate::api_config::forget_server(&app);
+    match (session, server) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(a), Ok(())) | (Ok(()), Err(a)) => Err(a),
+        (Err(a), Err(b)) => Err(format!("{a}; {b}")),
+    }
 }
 
 // ── Device provisioning (nsec NEVER enters the webview) ────────────

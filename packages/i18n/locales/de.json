@@ -2364,6 +2364,7 @@
     "shortcutHelp": "Show shortcuts",
     "shortcutNewNote": "New note",
     "shortcutPalette": "Command palette",
+    "shortcutPanicWipe": "Notfall-Löschung (dreimal drücken)",
     "shortcutSaveNote": "Save note",
     "shortcutsCard": "Keyboard Shortcuts",
     "statusPill": "Klicken Sie, um den Fallstatus zu ändern. Statusänderungen werden automatisch in der Zeitachse protokolliert.",
@@ -2872,7 +2873,9 @@
     "confirmInputHint": "Type WIPE to confirm",
     "confirmInputPlaceholder": "WIPE",
     "description": "This will permanently delete ALL data including your identity keys. This cannot be undone. Make sure you have backed up your secret key.",
+    "forgetsServer": "Die Serveradresse und der Name der Organisation werden ebenfalls von diesem Gerät entfernt, sodass ein gelöschtes Gerät nicht zeigt, wohin es gehörte.",
     "message": "All data has been wiped",
+    "shortcutHint": "Drücken Sie im Notfall dreimal hintereinander Ctrl+Alt+Shift+W (⌘⌥⇧W unter macOS). Dadurch wird sofort und ohne Rückfrage gelöscht.",
     "title": "Emergency Data Wipe",
     "wiping": "Emergency wipe in progress..."
   },

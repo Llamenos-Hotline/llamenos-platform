@@ -302,6 +302,7 @@ pub fn run() {
             crypto::restore_backup_and_load,
             // H17: Stronghold vault file wipe
             crypto::wipe_keys,
+            crypto::wipe_device,
             // Device provisioning (seed NEVER enters the webview)
             crypto::provision_create_session,
             crypto::provision_compute_sas,

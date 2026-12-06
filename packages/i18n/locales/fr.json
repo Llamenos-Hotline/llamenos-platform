@@ -2364,6 +2364,7 @@
     "shortcutHelp": "Show shortcuts",
     "shortcutNewNote": "New note",
     "shortcutPalette": "Command palette",
+    "shortcutPanicWipe": "Effacement d'urgence (appuyez trois fois)",
     "shortcutSaveNote": "Save note",
     "shortcutsCard": "Keyboard Shortcuts",
     "statusPill": "Cliquez pour changer le statut du dossier. Les changements de statut sont enregistrés automatiquement dans la chronologie.",
@@ -2872,7 +2873,9 @@
     "confirmInputHint": "Type WIPE to confirm",
     "confirmInputPlaceholder": "WIPE",
     "description": "This will permanently delete ALL data including your identity keys. This cannot be undone. Make sure you have backed up your secret key.",
+    "forgetsServer": "L'adresse du serveur et le nom de l'organisation sont aussi supprimés de cet appareil, de sorte qu'un appareil effacé n'indique pas à quoi il appartenait.",
     "message": "All data has been wiped",
+    "shortcutHint": "En cas d'urgence, appuyez trois fois de suite sur Ctrl+Alt+Shift+W (⌘⌥⇧W sur macOS). L'effacement est immédiat, sans demande de confirmation.",
     "title": "Emergency Data Wipe",
     "wiping": "Emergency wipe in progress..."
   },

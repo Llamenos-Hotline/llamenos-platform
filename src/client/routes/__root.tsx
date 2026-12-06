@@ -28,6 +28,7 @@ import { NotificationPromptBanner } from '@/components/notification-prompt-banne
 import { TextInputPrivacyNotice } from '@/components/text-input-privacy-notice'
 import { UpdateChecker } from '@/components/UpdateChecker'
 import { PanicWipeIndicator } from '@/components/panic-wipe-indicator'
+import { isPanicWipeInProgress } from '@/lib/panic-wipe'
 import { DeviceWipeScreen } from '@/components/device-wipe-screen'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { OfflineBanner } from '@/components/offline-banner'
@@ -133,7 +134,9 @@ function RootLayout() {
         navigate({ to: '/setup' })
       } else {
         // Store the current path so we can return after PIN unlock
-        if (location.pathname !== '/') {
+        // Never during a panic wipe: it has just emptied storage, and the page the
+        // volunteer was on is exactly what a wiped device must not remember.
+        if (location.pathname !== '/' && !isPanicWipeInProgress()) {
           sessionStorage.setItem('returnTo', location.pathname)
         }
         navigate({ to: '/login' })

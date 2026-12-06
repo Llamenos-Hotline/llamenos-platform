@@ -2364,6 +2364,7 @@
     "shortcutHelp": "Show shortcuts",
     "shortcutNewNote": "New note",
     "shortcutPalette": "Command palette",
+    "shortcutPanicWipe": "Xóa khẩn cấp (nhấn ba lần)",
     "shortcutSaveNote": "Save note",
     "shortcutsCard": "Keyboard Shortcuts",
     "statusPill": "Nhấp để thay đổi trạng thái hồ sơ. Thay đổi trạng thái được ghi tự động vào dòng thời gian.",
@@ -2872,7 +2873,9 @@
     "confirmInputHint": "Type WIPE to confirm",
     "confirmInputPlaceholder": "WIPE",
     "description": "This will permanently delete ALL data including your identity keys. This cannot be undone. Make sure you have backed up your secret key.",
+    "forgetsServer": "Địa chỉ máy chủ và tên tổ chức cũng bị xóa khỏi thiết bị này, nên thiết bị đã bị xóa sẽ không cho thấy nó thuộc về đâu.",
     "message": "All data has been wiped",
+    "shortcutHint": "Trong tình huống khẩn cấp, hãy nhấn Ctrl+Alt+Shift+W (⌘⌥⇧W trên macOS) ba lần liên tiếp. Thao tác này xóa ngay lập tức, không hỏi lại.",
     "title": "Emergency Data Wipe",
     "wiping": "Emergency wipe in progress..."
   },

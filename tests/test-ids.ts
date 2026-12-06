@@ -224,6 +224,11 @@ export const TestIds = {
   // ============ Security ============
   PANIC_WIPE_OVERLAY: 'panic-wipe-overlay',
   EMERGENCY_WIPE_BTN: 'emergency-wipe-btn',
+  EMERGENCY_WIPE_SHORTCUT_HINT: 'emergency-wipe-shortcut-hint',
+  EMERGENCY_WIPE_DIALOG: 'emergency-wipe-dialog',
+  EMERGENCY_WIPE_INPUT: 'emergency-wipe-input',
+  EMERGENCY_WIPE_CANCEL: 'emergency-wipe-cancel',
+  EMERGENCY_WIPE_CONFIRM: 'emergency-wipe-confirm',
   PIN_CHALLENGE_DIALOG: 'pin-challenge-dialog',
   PIN_CHALLENGE_ERROR: 'pin-challenge-error',
   PIN_CHALLENGE_LOCKOUT: 'pin-challenge-lockout',
@@ -307,6 +312,7 @@ export const TestIds = {
   SETTINGS_TEMPLATES: 'templates',
   SETTINGS_REPORT_TYPES: 'report-types',
   SETTINGS_ACCOUNT_ERASURE: 'account-erasure',
+  SETTINGS_EMERGENCY_WIPE: 'emergency-wipe',
 
   // ============ Theme ============
   THEME_SYSTEM: 'theme-system',
