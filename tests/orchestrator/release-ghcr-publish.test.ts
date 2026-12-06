@@ -254,8 +254,11 @@ describe('rail: docker-stable publishes to GHCR under this repository\'s own low
     const signStep = step(j, 'Sign container image (keyless)')
     expect(signStep.run).toContain('${{ steps.meta.outputs.image }}')
 
-    const scanStep = step(j, 'Run Trivy vulnerability scanner')
-    expect(scanStep.with?.['image-ref']).toContain('${{ steps.meta.outputs.image }}')
+    // The vulnerability gate (#3483) runs BEFORE the push, on the smoke image
+    // built from the same Dockerfile target, so it names no registry address;
+    // release-image-scan-gate.test.ts owns its shape and ordering.
+    const scanStep = step(j, 'Gate on fixable CRITICAL/HIGH vulnerabilities')
+    expect(scanStep.with?.['image-ref']).toContain('llamenos-release-smoke')
   })
 
   it('authenticates with the built-in GITHUB_TOKEN', () => {
@@ -265,11 +268,11 @@ describe('rail: docker-stable publishes to GHCR under this repository\'s own low
     expect(loginStep.with?.['username']).toBe('${{ github.actor }}')
   })
 
-  it('the job declares packages: write and security-events: write (needed for push + SARIF upload)', () => {
+  it('the job declares packages: write and no security-events (no SARIF upload, #3483)', () => {
     const doc = loadWorkflow()
     const j = dockerStableJob(doc) as unknown as { permissions?: Record<string, string> }
     expect(j.permissions?.['packages']).toBe('write')
-    expect(j.permissions?.['security-events']).toBe('write')
+    expect(j.permissions?.['security-events']).toBeUndefined()
   })
 
   // ---------------------------------------------------------------------
@@ -281,7 +284,7 @@ describe('rail: docker-stable publishes to GHCR under this repository\'s own low
     'Build and push stable image',
     'Generate SBOM attestation',
     'Sign container image (keyless)',
-    'Run Trivy vulnerability scanner',
+    'Gate on fixable CRITICAL/HIGH vulnerabilities',
   ]
 
   it('none of the critical publish/scan/sign/attest steps tolerate failure', () => {
