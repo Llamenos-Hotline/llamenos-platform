@@ -176,6 +176,10 @@ export const signalwireProvider: ProviderCapabilityImpl = {
       call_request_url: urls.voiceIncoming,
       call_status_callback_url: urls.voiceStatus,
     }
+    if (urls.voiceFallback) {
+      // The method is left at the provider's default, POST: a GET would put the caller's number in the fallback host's access log.
+      body.call_fallback_url = urls.voiceFallback
+    }
     if (urls.sms) {
       body.message_handler = 'relay_rest_api'
       body.message_request_url = urls.sms
