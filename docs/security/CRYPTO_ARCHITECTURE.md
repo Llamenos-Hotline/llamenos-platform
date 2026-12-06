@@ -315,12 +315,14 @@ Derived from PUK via HKDF export (`LABEL_ITEMS_KEY_EXPORT`). Used as an intermed
 1. Generate random 32-byte `note_key`
 2. Encrypt content with AES-256-GCM using `note_key`
 3. HPKE-wrap `note_key` for author's X25519 pubkey (label: `LABEL_NOTE_KEY`)
-4. HPKE-wrap `note_key` for each admin's X25519 pubkey (label: `LABEL_NOTE_KEY`)
+4. HPKE-wrap `note_key` for each admin reader of the hub (label: `LABEL_NOTE_KEY`) — see "Who 'each admin' is" below
 5. Store: `{ encryptedContent, authorEnvelope, adminEnvelopes[], authorPubkey, createdAt }`
 
 **Forward secrecy**: Each note uses a unique random key. Compromising a device key does not reveal note content without also obtaining the per-note HPKE envelopes.
 
 > **Note on 3-tier envelopes:** A 3-tier envelope model (`summary`/`fields`/`pii`) exists in `apps/worker/lib/envelope-recipients.ts` for entity records (cases/contacts), but **notes use the simpler 2-envelope model** (author + admin). See [Security Gaps](SECURITY_GAPS_AND_ROADMAP.md#14-3-tier-envelope-encryption-low).
+
+**Who "each admin" is.** The admin readers of a hub are the registered device X25519 keys of every member of that hub who holds the admin minimum (`settings:manage` + `notes:read-all`), plus the hub's optional escrow key. A client asks the server (`GET /api/hubs/:hubId/readers?purpose=admin`) and the crate decides what to do with the answer (`readers::resolve_admin_readers`: malformed keys dropped, duplicates removed, an empty set refused); see `docs/protocol/crypto/reader-sets-and-rewrap.md`. The instance-wide `ADMIN_DECRYPTION_PUBKEY` is **not** a reader of hub content: a hub admin who is not the platform operator reads every note, message, record and comment of their hub, and the platform operator reads none of it (D1). Sealing to that one env key was the earlier model and a hub whose admin was not the key holder could not read its own notes (#1683); hub content is sealed to the hub's reader set (`readersFor(hub, purpose)`) and the key survives only for instance-level data that has no hub. A write that resolves an empty admin set is refused, never sealed to a substitute key.
 
 ### Per-Message Encryption
 

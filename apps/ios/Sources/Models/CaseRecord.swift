@@ -233,5 +233,5 @@ struct UpdateRecordRequest: Codable, Sendable {
 }
 
 struct AssignRecordRequest: Codable, Sendable {
-    let pubkeys: [String]
+    let pubkeys: [AccountPubkey]
 }

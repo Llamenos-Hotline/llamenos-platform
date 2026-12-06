@@ -121,10 +121,10 @@ enum RecordReaderSet {
     static func lookupCreationTiers(
         apiService: APIService,
         entityTypeId: String,
-        assignedTo: [String]
+        assignedTo: [AccountPubkey]
     ) async throws -> EnvelopeRecipientsResponse {
         var path = try apiService.activeHubPath("/api/records/envelope-recipients") + "?entityTypeId=\(entityTypeId)"
-        if !assignedTo.isEmpty { path += "&assignedTo=\(assignedTo.joined(separator: ","))" }
+        if !assignedTo.isEmpty { path += "&assignedTo=\(assignedTo.map(\.hex).joined(separator: ","))" }
         return try await apiService.request(method: "GET", path: path)
     }
 
