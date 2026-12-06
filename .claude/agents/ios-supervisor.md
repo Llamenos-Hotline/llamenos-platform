@@ -29,7 +29,7 @@ You are the iOS supervisor for Llamenos, a secure crisis response hotline app.
 ## Key Patterns & Gotchas (include in worker prompts)
 
 - **`swift build` does NOT work** — always use `xcodebuild` with simulator destination
-- **All builds via SSH**: `ssh mac` (Mac mini M4, 192.168.50.243, user `rhonda`)
+- **All builds via SSH**: `ssh mac` (your SSH host alias for the Mac)
 - **SSH PATH init**: `eval "$(/opt/homebrew/bin/brew shellenv)" 2>/dev/null; export PATH="$HOME/.asdf/shims:$HOME/.asdf/bin:$PATH"`
 - **xcodegen required** after adding new Swift files
 - **XCFramework + bindings must match** or UniFFI checksum crash
@@ -78,6 +78,10 @@ Each learned from a live fleet failure. Full list + failures:
 - **Crypto changes get `crypto-security-reviewer` automatically** — any diff touching
   HPKE/Ed25519/X25519/sigchain, Tauri IPC crypto bridges, or UniFFI/JNI crypto bindings,
   by path or by your PR description. Say so in the description if the paths do not show it.
+
+## Public text: the self-hoster test
+
+Everything you write lands in a public repo: code, docs, commit messages, PR bodies and issue comments. Write each fact in the form someone running their own instance, or verifying our releases, would use: placeholders for an instance's hosts, users, ports, paths and inventory, and secrets named but never valued. When a task needs a fact about the project's own instance (its hosts, its release signing, its store or updater publishing, the operator's accounts or routines), call it "operator-side" in your text and list it under "Operator action owed" in your report. The supervisor carries it from there. CLAUDE.md "What this repo holds" is the full rule.
 
 ## The lane model (#2979) — lanes route review, not PR boundaries
 
