@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { writeFile } from 'node:fs/promises'
-import type { Lane } from './config.js'
+import { UNSCOPED_LANE_ID, type Lane } from './config.js'
 import type { AutomatedProvenance, VerifyInput, VerifyReport } from './verify.js'
 import { changedFilesFrom } from './verify.js'
 import { claimDigest, finalLine, outOfScopeFindings, requiredAdditionalReviewers, type PrClaim, type SecondOpinionInput, type SecondOpinionResult, type EngineFailureKind, type PartialReview } from './review.js'
@@ -9,7 +9,9 @@ import {
   diffHash, hasCacheKey, isClaimDigest, isTreeSha, reviewBinding, reviewSetTag, type CachedVerdict, type EarnedVerdict, type LastVerdictLookup, type ReviewCache, type ReviewCacheKey,
 } from './review-cache.js'
 import { join } from 'node:path'
-import { buildGateTrace, reviewLanesLines, supplyChainWaiverLines, trustSnapshotLines } from './trace.js'
+import {
+  buildGateTrace, fragmentRouteLines, laneScopeDeltaLines, reviewLanesLines, supplyChainWaiverLines, trustSnapshotLines,
+} from './trace.js'
 import { tierFor, type ImpactTier } from './impact.js'
 import { isReviewerLabel, type ReviewerProfile, type ReviewerResolution } from './specialist.js'
 import { KNOPE_RELEASE_BRANCH } from './roles/release.js'
@@ -721,7 +723,9 @@ export function reviewRerequestAdvice(input: {
  * guards.test.ts already asserts ("never-write binds even an unrestricted
  * lane"). It also owns NO supply-chain path (#3308): a lane-less branch is the
  * most restricted case, so it is refused every `GRANT_EXCLUDED_PATHS` file
- * unless `automatedProvenance` shows the PR is automation.
+ * unless `automatedProvenance` shows the PR is automation — or the PR is on the
+ * fragment route (#3537, `judgeFragmentChange`): its only grant-excluded files
+ * are lane-scope fragments and their byte-identical rendered definitions.
  *
  * There is deliberately no opt-out and no discriminator. An earlier revision
  * passed non-fleet branches trivially, which was wrong twice over: the user's
@@ -730,7 +734,7 @@ export function reviewRerequestAdvice(input: {
  * operator's own GitHub account.
  */
 export const UNSCOPED_LANE: Lane = {
-  id: '(no lane — not a fleet branch)',
+  id: UNSCOPED_LANE_ID,
   mode: 'off',
   cap: 0,
   // `verifierFor` (review.ts) resolves the PRIMARY reviewer via
@@ -1402,7 +1406,10 @@ export async function runVerifyCi(deps: VerifyCiDeps): Promise<CiVerdict> {
   if (!gate.passed) {
     return {
       ok: false,
-      summary: [buildGateTrace({ report: gate }), ...gate.reasons.map((r) => `- ${r}`), ...reviewLanesLines(gate), ...supplyChainWaiverLines(gate), ...trustSnapshotLines(gate)].join('\n'),
+      summary: [
+        buildGateTrace({ report: gate }), ...gate.reasons.map((r) => `- ${r}`), ...reviewLanesLines(gate),
+        ...supplyChainWaiverLines(gate), ...fragmentRouteLines(gate), ...laneScopeDeltaLines(gate), ...trustSnapshotLines(gate),
+      ].join('\n'),
     }
   }
 
@@ -1422,6 +1429,8 @@ export async function runVerifyCi(deps: VerifyCiDeps): Promise<CiVerdict> {
       ...withTests.reasons.map((r) => `- ${r}`),
       ...reviewLanesLines(withTests),
       ...supplyChainWaiverLines(withTests),
+      ...fragmentRouteLines(withTests),
+      ...laneScopeDeltaLines(withTests),
       ...trustSnapshotLines(withTests),
     ].join('\n'),
   }

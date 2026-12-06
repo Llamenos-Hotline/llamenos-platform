@@ -1,6 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { loadLaneScopes, type GrantException, type LaneScope } from './fragments.js'
+import {
+  laneScopesFrom, laneScopeViolations, loadLaneScopes, readFragmentSources,
+  type FragmentSource, type GrantException, type LaneScope,
+} from './fragments.js'
 import { FLEET_DIR } from './paths.js'
 import type { Limits } from './circuit.js'
 import { DISPATCH_LABEL, VETO_LABELS } from './hold-labels.js'
@@ -53,6 +56,14 @@ export interface Lane {
 export const FLEET_BOT_LOGIN = 'llamenos-auto'
 
 export const LANE_IDS = ['backend', 'shared', 'desktop', 'ios', 'android', 'infra'] as const
+
+/**
+ * The id of the lane a PR gets when its branch names none (`UNSCOPED_LANE` in
+ * ci.ts). Never a real lane id — it cannot be spelled as one, and `LANE_IDS`
+ * does not hold it — so `verifyMechanical` can tell a lane-less PR from a lane
+ * PR by identity, with no flag a caller could set.
+ */
+export const UNSCOPED_LANE_ID = '(no lane — not a fleet branch)'
 
 /**
  * Fragments that own paths but are NOT lanes (#2600): `mac-supervisor` owns a
@@ -279,12 +290,30 @@ export function assertLiveLanesHaveScope(lanes: Lane[]): void {
   }
 }
 
+/**
+ * The structural limits on what a fragment may grant (#3537), ENFORCED at load:
+ * no lane owns a never-write path, and no lane owns a fragment
+ * (`laneScopeViolations`). These hold whatever a reviewer approved — the
+ * backstop that does not depend on human attention. A violation throws, so a
+ * bad fragment stops every consumer of the lanes (the gate included) rather
+ * than running with the authority it claims; `fleet/verify` also refuses a PR
+ * whose head fragments violate them, so one cannot reach `main` that way.
+ */
+export function assertLaneScopeLimits(sources: readonly FragmentSource[]): void {
+  const violations = laneScopeViolations(sources, NEVER_WRITE_PATHS)
+  if (violations.length > 0) {
+    throw new Error(`refusing to load lane scope — a fragment grants what no lane may own:\n${violations.map((v) => `  - ${v}`).join('\n')}`)
+  }
+}
+
 export async function loadLanes(
   repoRoot: string,
   modesFile: string = LANE_MODES_FILE,
   onReject?: (laneId: string, reason: string) => void,
 ): Promise<Lane[]> {
-  const scopes = await loadLaneScopes(repoRoot)
+  const sources = await readFragmentSources(repoRoot)
+  assertLaneScopeLimits(sources)
+  const scopes = laneScopesFrom(sources)
   const modes = readLaneModes(modesFile, onReject)
   const lanes = LANES.map((l) => {
     // Object.hasOwn, never `modes[l.id]` unguarded: a lane's override must be
@@ -612,7 +641,10 @@ export const GRANT_EXCLUDED_PATHS: readonly string[] = [
   // fragments that DECLARE lane scope unreachable by a grant: they are owned by
   // no lane (infra's `Does NOT own`), so the gate reports a touch of one as
   // grant-excluded — a lane able to edit the scope judging it could widen its
-  // own authority inside a branch, before any reviewer sees the diff.
+  // own authority inside a branch, before any reviewer sees the diff. The one
+  // way a fragment changes is the fragment route (#3537, `fragment-route.ts`):
+  // a LANE-LESS PR whose only grant-excluded files are fragments and their
+  // byte-identical rendered definitions. Nothing else under `.claude/` rides it.
   '.claude/',
   // Mac CI host code (#2867/#2935/#2723). Infra AUTHORS these — `mac` is a
   // fragment, not a lane, and reviews them — and a grant is refused them on

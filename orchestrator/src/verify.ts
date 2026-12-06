@@ -13,6 +13,7 @@ import {
 } from './write-gate.js'
 import type { TrustSnapshotChange } from '../../packages/protocol/tools/trust-snapshot.js'
 import { scrubSecrets } from './github-app.js'
+import { judgeFragmentChange, type FragmentRoute, type LaneScopeDelta } from './fragment-route.js'
 import { withVerificationMarker } from './review-and-merge-guards.js'
 import { resolveVitestNode, withNodeOnPath, type NodeResolutionDeps } from './node-runtime.js'
 import type { Lane } from './config.js'
@@ -163,6 +164,14 @@ export interface VerifyReport {
    * CI or manifest diff always says why it was not refused (#3308).
    */
   supplyChainWaivedFor?: AutomatedProvenance
+  /**
+   * The per-lane owned / not-owned path change a fragment edit makes, merge
+   * base to head (#3537) — present whenever the diff touches a fragment, so a
+   * reviewer sees the change in authority rather than diffing prose for it.
+   */
+  laneScopeDelta?: LaneScopeDelta[]
+  /** Present when the fragment route lifted the supply-chain refusal (#3537). */
+  fragmentRoute?: FragmentRoute
 }
 
 /** Parses `git diff --name-only` output. Blank lines (a trailing newline, or
@@ -1340,23 +1349,36 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
   // scanners accept, written by a PR whose own lane does not own them. The one
   // outside-the-lane class that stays a refusal (see `checkScopeRouting`): only
   // the owning lane's own PR may write them.
-  if (supplyChain.length > 0) {
+  //
+  // The lane-scope fragments are judged here too (#3537): a lane PR is refused
+  // every one, a lane-less PR may change them through the fragment route, and
+  // any PR whose head fragments break the loader's limits is refused.
+  const fragmentRules = await judgeFragmentChange({
+    worktree, baseRef, head: branch, lane, changedFiles, present, supplyChain,
+  })
+  const refusedSupplyChain = fragmentRules.supplyChain
+  if (refusedSupplyChain.length > 0) {
     reasons.push(
       `touched files outside lane "${lane.id}"'s scope that only their owning lane's own PR may write ` +
-      `(CI, deploy, supply chain): ${supplyChain.join(', ')}`,
+      `(CI, deploy, supply chain): ${refusedSupplyChain.join(', ')}`,
     )
   }
+  reasons.push(...fragmentRules.reasons)
   // Everything else outside the lane is routing: name the lanes to ask.
   const reviewLanes = input.allLanes === undefined ? undefined : reviewLanesFor(outside, lane.id, input.allLanes)
-  const scopeFailed = secrets.length > 0 || supplyChain.length > 0
-  const waived = input.automated === undefined ? {} : { supplyChainWaivedFor: input.automated }
+  const scopeFailed = secrets.length > 0 || refusedSupplyChain.length > 0 || fragmentRules.reasons.length > 0
+  const annotations = {
+    ...(input.automated === undefined ? {} : { supplyChainWaivedFor: input.automated }),
+    ...(fragmentRules.laneScopeDelta === undefined ? {} : { laneScopeDelta: fragmentRules.laneScopeDelta }),
+    ...(fragmentRules.route === undefined ? {} : { fragmentRoute: fragmentRules.route }),
+  }
 
   const { impact, reasons: impactReasons } = classifyImpact(changedFiles, addedLines)
 
   // Scope failure is immediate and unconditional: do not spend time running
   // tests for a diff that already touched what it must not have.
   if (scopeFailed) {
-    return { passed: false, reasons, changedFiles, addedLines, impact, impactReasons, verifiedCommit, trustAnchors, trustSnapshot, ...(reviewLanes === undefined ? {} : { reviewLanes }), ...waived }
+    return { passed: false, reasons, changedFiles, addedLines, impact, impactReasons, verifiedCommit, trustAnchors, trustSnapshot, ...(reviewLanes === undefined ? {} : { reviewLanes }), ...annotations }
   }
 
   const routes = input.skipTests === true ? [] : routesFor(changedFiles)
@@ -1429,6 +1451,6 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
     trustAnchors,
     trustSnapshot,
     ...(reviewLanes === undefined ? {} : { reviewLanes }),
-    ...waived,
+    ...annotations,
   }
 }
