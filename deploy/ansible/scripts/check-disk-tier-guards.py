@@ -57,7 +57,7 @@ GROUPS = {
 # Valid values for every var preflight checks; dummy, never real credentials.
 VALID_VARS = {
     "domain": "hotline.example.org",
-    "acme_email": "ops@example.org",
+    "acme_email": "ops@hotline-ops.org",
     "llamenos_app_image": "llamenos:check-disk-tier",
     "app_environment": "production",
     "webhook_base_url": "https://api.hotline.example.org",

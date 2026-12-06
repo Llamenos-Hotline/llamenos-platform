@@ -430,7 +430,7 @@ empty so preflight fails loudly if one is forgotten):
 | Key | Notes |
 |---|---|
 | `domain` | apex domain |
-| `acme_email` | Let's Encrypt account email |
+| `acme_email` | Let's Encrypt account email — a real address at a domain you control. Preflight rejects the RFC 2606 reserved names (`example.com`/`.net`/`.org`, `.test`, `.example`, `.invalid`, `.localhost`) and the `vars.example.yml` placeholder: Let's Encrypt refuses them, and Caddy would then never obtain a certificate |
 | `ssh_port` | template default `22`; choose your own high port. Avoid `2222` (the dropbear unlock port; different host key → constant host-key warnings) |
 | `ssh_allowed_cidrs` | your admin egress IP(s) as CIDRs, e.g. `203.0.113.7/32` — the **only** sources UFW will let reach SSH. Preflight rejects placeholders. |
 | `llamenos_app_image` | see next section |
