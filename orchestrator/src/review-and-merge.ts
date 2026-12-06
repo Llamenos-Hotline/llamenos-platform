@@ -9,7 +9,7 @@ import {
 } from './github-app.js'
 import {
   composeReviewSet, decideReviewSet, reviewTriggerLogins, laneIdFromBranch, GENERAL_REVIEWER, REVIEW_JOB, REVIEW_RECORDED_JOB,
-  REVIEW_REQUEST_LOGIN, QUEUE_CLEARED_LABEL, type ReviewSetDecision,
+  REVIEW_REQUEST_LOGIN, QUEUE_CLEARED_LABEL, ciDiff, type ReviewSetDecision,
 } from './ci.js'
 import {
   buildProfileReviewPrompt, resolveReviewerLabel, AGENT_REGISTRY_DIR,
@@ -273,20 +273,93 @@ interface GhPrViewForReview {
   body?: string | null
 }
 
-async function readPrSnapshotFacts(pr: string): Promise<PrSnapshotFacts | undefined> {
-  const view = await ghJson<GhPrViewForReview>(
-    ['pr', 'view', pr, '--json', 'headRefOid,baseRefOid,headRefName,files,author,title,body'],
+/**
+ * `gh pr view --json files` returns at most this many files — the GraphQL
+ * connection's first page. On a larger PR the list is silently truncated:
+ * #3247 (394 files) reads back 100, so every decision made from it (the impact
+ * tier, which reviewer profiles run, which files a salvaged verdict says were
+ * not reached) would be made from a quarter of the diff.
+ */
+export const GH_PR_FILES_PAGE_CAP = 100
+
+export interface ChangedFileStat {
+  path: string
+  additions: number
+}
+
+/**
+ * Parses `git diff --numstat -z` output. With `-z` a plain entry is
+ * `<added>\t<deleted>\t<path>\0`; a rename or copy is
+ * `<added>\t<deleted>\t\0<old>\0<new>\0` — the path field is empty and the
+ * two paths follow as their own NUL fields. The NEW path is the one kept,
+ * matching what the PR API reports for a renamed file. A binary file's counts
+ * are `-`, read as 0 additions (as the API does).
+ */
+export function parseNumstatZ(out: string): ChangedFileStat[] {
+  const fields = out.split('\0')
+  const stats: ChangedFileStat[] = []
+  for (let i = 0; i < fields.length; i++) {
+    const head = fields[i]
+    if (head === undefined || head === '') continue
+    // Split on the first two tabs only: a path may itself contain one.
+    const t1 = head.indexOf('\t')
+    const t2 = head.indexOf('\t', t1 + 1)
+    if (t1 < 0 || t2 < 0) continue
+    const added = head.slice(0, t1)
+    const path = head.slice(t2 + 1)
+    const additions = added === '-' ? 0 : Number(added)
+    if (path === '') {
+      const to = fields[i + 2]
+      if (to !== undefined && to !== '') stats.push({ path: to, additions })
+      i += 2
+    } else {
+      stats.push({ path, additions })
+    }
+  }
+  return stats
+}
+
+/**
+ * Every file the PR changes against its merge base, read from this repo's own
+ * object database (the caller has already fetched both ends). `...`, not
+ * `..`: see `ciDiff`.
+ */
+export async function localChangedFileStats(repoRoot: string, baseSha: string, headSha: string): Promise<ChangedFileStat[]> {
+  const { stdout } = await execFileAsync(
+    'git', ['-C', repoRoot, 'diff', '--numstat', '-z', '--no-color', '--no-ext-diff', '--no-textconv', `${baseSha}...${headSha}`],
+    { maxBuffer: 32 * 1024 * 1024 },
   )
-  if (view === undefined) return undefined
+  return parseNumstatZ(stdout)
+}
+
+function snapshotFactsFrom(view: GhPrViewForReview, files: readonly ChangedFileStat[]): PrSnapshotFacts {
   return {
     headSha: view.headRefOid,
     baseSha: view.baseRefOid,
-    changedFiles: view.files.map((f) => f.path),
-    addedLines: view.files.reduce((n, f) => (isGeneratedArtifactPath(f.path) ? n : n + f.additions), 0),
+    changedFiles: files.map((f) => f.path),
+    addedLines: files.reduce((n, f) => (isGeneratedArtifactPath(f.path) ? n : n + f.additions), 0),
     authorLogin: view.author.login,
     authorIsBot: view.author.is_bot === true,
     headBranch: view.headRefName,
     claim: { title: view.title ?? '', body: view.body ?? '' },
+  }
+}
+
+/**
+ * The PR's facts. The file list comes from the API unless the API's page is
+ * full — then it cannot be trusted to be the whole list, and it is read from
+ * the objects instead (`git fetch` of both ends, then `git diff --numstat`
+ * from the merge base). A PR under the cap reads exactly what it always did.
+ */
+function readPrSnapshotFactsIn(repoRoot: string): (pr: string) => Promise<PrSnapshotFacts | undefined> {
+  return async (pr) => {
+    const view = await ghJson<GhPrViewForReview>(
+      ['pr', 'view', pr, '--json', 'headRefOid,baseRefOid,headRefName,files,author,title,body'],
+    )
+    if (view === undefined) return undefined
+    if (view.files.length < GH_PR_FILES_PAGE_CAP) return snapshotFactsFrom(view, view.files)
+    await fetchRangeObjects(repoRoot, view.headRefOid, view.baseRefOid)
+    return snapshotFactsFrom(view, await localChangedFileStats(repoRoot, view.baseRefOid, view.headRefOid))
   }
 }
 
@@ -313,11 +386,16 @@ function reportForPrompt(facts: PrSnapshotFacts): VerifyReport {
  * SHA reachable from the fork network (`uploadpack.allowReachableSHA1InWant`
  * is set repo-wide on github.com), which every PR head and base commit is by
  * definition — so this never needs `refs/pull/<pr>/head` or any other named
- * ref, only the two SHAs `readPrSnapshotFacts` already read from the PR.
+ * ref, only the two SHAs `readPrSnapshotFactsIn` already read from the PR.
  */
 async function fetchAndExportHead(repoRoot: string, headSha: string, baseSha: string): Promise<ReviewSnapshot> {
-  await execFileAsync('git', ['-C', repoRoot, 'fetch', '--no-tags', 'origin', headSha, baseSha], { timeout: 120_000 })
+  await fetchRangeObjects(repoRoot, headSha, baseSha)
   return exportReviewSnapshot(repoRoot, headSha)
+}
+
+/** Both ends of the diff range as objects in `repoRoot` — see above. */
+async function fetchRangeObjects(repoRoot: string, headSha: string, baseSha: string): Promise<void> {
+  await execFileAsync('git', ['-C', repoRoot, 'fetch', '--no-tags', 'origin', headSha, baseSha], { timeout: 120_000 })
 }
 
 /**
@@ -695,7 +773,11 @@ export interface ReviewAndMergeDeps {
   /** `undefined` on any read failure — never guessed at. */
   prState(pr: string): Promise<'OPEN' | 'MERGED' | 'CLOSED' | undefined>
   readPr(pr: string): Promise<PrSnapshotFacts | undefined>
-  prDiff(pr: string): Promise<string>
+  /** The PR's diff from its MERGE BASE, built from the objects `exportHead`
+   *  fetched — never GitHub's diff endpoint, which refuses a PR above its
+   *  size ceiling (#3481). Called AFTER `exportHead`, which is what puts the
+   *  two ends in the object database. */
+  prDiff(headSha: string, baseSha: string): Promise<string>
   fetchReviewCheckRuns(sha: string): Promise<CheckRunInfo[] | undefined>
   /** Export + strip the head commit; caller always calls `cleanup()`. */
   exportHead(headSha: string, baseSha: string): Promise<ReviewSnapshot>
@@ -910,7 +992,8 @@ async function processPr(pr: string, deps: ReviewAndMergeDeps, opts: ReviewAndMe
     const recorder = await deps.recorderReady()
     if (!recorder.ok) return { kind: 'cannot-record', pr, reason: recorder.reason }
 
-    const diff = await deps.prDiff(pr)
+    // Export FIRST: it fetches both ends of the range, and the diff is built
+    // from those objects rather than asked of GitHub's diff endpoint (#3481).
     const snapshot = await deps.exportHead(facts.headSha, facts.baseSha)
     // The whole set, CONCURRENTLY, against the one export — exactly the
     // shape `runReviewCi` uses (ci.ts). `Promise.allSettled` deliberately:
@@ -920,6 +1003,7 @@ async function processPr(pr: string, deps: ReviewAndMergeDeps, opts: ReviewAndMe
     const names = [GENERAL_REVIEWER, ...profiles.map((p) => p.agent)]
     let composed: ReturnType<typeof composeReviewSet>
     try {
+      const diff = await deps.prDiff(facts.headSha, facts.baseSha)
       composed = composeReviewSet(names, await Promise.allSettled([
         deps.invokeReviewer(pr, diff, facts, snapshot.dir),
         ...profiles.map((p) => deps.invokeProfileReviewer(p, pr, diff, facts, snapshot.dir)),
@@ -1036,8 +1120,8 @@ async function processPr(pr: string, deps: ReviewAndMergeDeps, opts: ReviewAndMe
 export function defaultReviewAndMergeDeps(repoRoot: string, log: (msg: string) => void): ReviewAndMergeDeps {
   return {
     prState: async (pr) => (await ghJson<{ state: 'OPEN' | 'MERGED' | 'CLOSED' }>(['pr', 'view', pr, '--json', 'state']))?.state,
-    readPr: readPrSnapshotFacts,
-    prDiff: (pr) => gh(['pr', 'diff', pr]),
+    readPr: readPrSnapshotFactsIn(repoRoot),
+    prDiff: (headSha, baseSha) => ciDiff({ repoDir: repoRoot, baseSha, headSha }),
     fetchReviewCheckRuns,
     exportHead: (headSha, baseSha) => fetchAndExportHead(repoRoot, headSha, baseSha),
     invokeReviewer: runNonAuthorReview,
