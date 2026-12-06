@@ -7,12 +7,12 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 
 | Verdict | Count |
 |---|---|
-| BOUND | 411 |
+| BOUND | 414 |
 | N/A | 230 |
-| UNRESOLVED | 159 |
+| UNRESOLVED | 158 |
 | NO_SERVER_ROUTE | 2 |
 
-Client functions analyzed: **401**
+Client functions analyzed: **402**
 Server mount targets that could not be statically resolved: **0**
 
 ## Per-function bindings
@@ -253,26 +253,27 @@ Server mount targets that could not be statically resolved: **0**
 | `updateNote` | src/client/lib/api/notes.ts:30 | PATCH | `/notes/:param` | BOUND | BOUND |  |
 | `listNoteReplies` | src/client/lib/api/notes.ts:38 | GET | `/notes/:param/replies` | N/A | BOUND |  |
 | `createNoteReply` | src/client/lib/api/notes.ts:42 | POST | `/notes/:param/replies` | BOUND | BOUND |  |
-| `startOAuth` | src/client/lib/api/provider-setup.ts:19 | POST | `/provider-setup/oauth/start` | BOUND | BOUND |  |
-| `getOAuthStatus` | src/client/lib/api/provider-setup.ts:30 | GET | `/provider-setup/oauth/status/:param` | N/A | BOUND |  |
-| `getWebhookUrls` | src/client/lib/api/provider-setup.ts:42 | GET | `/provider-setup/webhook-urls` | N/A | BOUND |  |
-| `configureProvider` | src/client/lib/api/provider-setup.ts:48 | POST | `/provider-setup/configure` | BOUND | BOUND |  |
-| `testProviderConnection` | src/client/lib/api/provider-setup.ts:59 | POST | `/provider-setup/test` | UNRESOLVED | N/A | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `getProviderStatus` | src/client/lib/api/provider-setup.ts:75 | GET | `/provider-setup/status/:param` | N/A | BOUND |  |
-| `listPhoneNumbers` | src/client/lib/api/provider-setup.ts:86 | GET | `/provider-setup/phone-numbers` | N/A | BOUND |  |
-| `searchPhoneNumbers` | src/client/lib/api/provider-setup.ts:96 | POST | `/provider-setup/phone-numbers/search` | BOUND | BOUND |  |
-| `provisionPhoneNumber` | src/client/lib/api/provider-setup.ts:103 | POST | `/provider-setup/phone-numbers/provision` | BOUND | BOUND |  |
-| `configureWebhooks` | src/client/lib/api/provider-setup.ts:112 | POST | `/provider-setup/configure-webhooks` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `createSipTrunk` | src/client/lib/api/provider-setup.ts:128 | POST | `/provider-setup/create-sip-trunk` | UNRESOLVED | N/A | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `startSignalRegistration` | src/client/lib/api/provider-setup.ts:164 | POST | `/provider-setup/signal/register` | BOUND | BOUND |  |
-| `getSignalStatus` | src/client/lib/api/provider-setup.ts:173 | GET | `/provider-setup/signal/status` | N/A | BOUND |  |
-| `verifySignalCode` | src/client/lib/api/provider-setup.ts:182 | POST | `/provider-setup/signal/verify` | BOUND | BOUND |  |
-| `unregisterSignal` | src/client/lib/api/provider-setup.ts:189 | DELETE | `/provider-setup/signal/unregister` | N/A | BOUND |  |
-| `getSignalAccount` | src/client/lib/api/provider-setup.ts:199 | GET | `/provider-setup/signal/account` | N/A | N/A |  |
-| `submitA2PBrand` | src/client/lib/api/provider-setup.ts:236 | POST | `/provider-setup/a2p/brand` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `submitA2PCampaign` | src/client/lib/api/provider-setup.ts:247 | POST | `/provider-setup/a2p/campaign` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `getA2PStatus` | src/client/lib/api/provider-setup.ts:258 | GET | `/provider-setup/a2p/status` | N/A | BOUND |  |
-| `skipA2P` | src/client/lib/api/provider-setup.ts:267 | POST | `/provider-setup/a2p/skip` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `startOAuth` | src/client/lib/api/provider-setup.ts:22 | POST | `/provider-setup/oauth/start` | BOUND | BOUND |  |
+| `getOAuthStatus` | src/client/lib/api/provider-setup.ts:33 | GET | `/provider-setup/oauth/status/:param` | N/A | BOUND |  |
+| `getWebhookUrls` | src/client/lib/api/provider-setup.ts:45 | GET | `/provider-setup/webhook-urls` | N/A | BOUND |  |
+| `configureProvider` | src/client/lib/api/provider-setup.ts:51 | POST | `/provider-setup/configure` | BOUND | BOUND |  |
+| `testProviderConnection` | src/client/lib/api/provider-setup.ts:62 | POST | `/provider-setup/test` | UNRESOLVED | N/A | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `getProviderStatus` | src/client/lib/api/provider-setup.ts:78 | GET | `/provider-setup/status/:param` | N/A | BOUND |  |
+| `listPhoneNumbers` | src/client/lib/api/provider-setup.ts:89 | GET | `/provider-setup/phone-numbers` | N/A | BOUND |  |
+| `searchPhoneNumbers` | src/client/lib/api/provider-setup.ts:99 | POST | `/provider-setup/phone-numbers/search` | BOUND | BOUND |  |
+| `provisionPhoneNumber` | src/client/lib/api/provider-setup.ts:106 | POST | `/provider-setup/phone-numbers/provision` | BOUND | BOUND |  |
+| `configureWebhooks` | src/client/lib/api/provider-setup.ts:115 | POST | `/provider-setup/configure-webhooks` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `createSipTrunk` | src/client/lib/api/provider-setup.ts:136 | POST | `/provider-setup/create-sip-trunk` | BOUND | BOUND |  |
+| `getSipTrunkStatus` | src/client/lib/api/provider-setup.ts:144 | GET | `/provider-setup/sip-trunk` | N/A | BOUND |  |
+| `startSignalRegistration` | src/client/lib/api/provider-setup.ts:166 | POST | `/provider-setup/signal/register` | BOUND | BOUND |  |
+| `getSignalStatus` | src/client/lib/api/provider-setup.ts:175 | GET | `/provider-setup/signal/status` | N/A | BOUND |  |
+| `verifySignalCode` | src/client/lib/api/provider-setup.ts:184 | POST | `/provider-setup/signal/verify` | BOUND | BOUND |  |
+| `unregisterSignal` | src/client/lib/api/provider-setup.ts:191 | DELETE | `/provider-setup/signal/unregister` | N/A | BOUND |  |
+| `getSignalAccount` | src/client/lib/api/provider-setup.ts:201 | GET | `/provider-setup/signal/account` | N/A | N/A |  |
+| `submitA2PBrand` | src/client/lib/api/provider-setup.ts:238 | POST | `/provider-setup/a2p/brand` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `submitA2PCampaign` | src/client/lib/api/provider-setup.ts:249 | POST | `/provider-setup/a2p/campaign` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `getA2PStatus` | src/client/lib/api/provider-setup.ts:260 | GET | `/provider-setup/a2p/status` | N/A | BOUND |  |
+| `skipA2P` | src/client/lib/api/provider-setup.ts:269 | POST | `/provider-setup/a2p/skip` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `listRecords` | src/client/lib/api/records.ts:12 | GET | `/records` | N/A | BOUND |  |
 | `getRecord` | src/client/lib/api/records.ts:26 | GET | `/records/:param` | N/A | BOUND |  |
 | `createRecord` | src/client/lib/api/records.ts:30 | POST | `/records` | BOUND | BOUND |  |

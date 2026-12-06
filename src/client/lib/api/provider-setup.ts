@@ -133,10 +133,10 @@ export async function configureWebhooks(
  * password goes to the PBX and nowhere else: it is not in the answer, and
  * `getSipTrunkStatus` never returns it either.
  */
-export async function createSipTrunk(body: Omit<CreateSipTrunkRequest, 'hubId'>): Promise<SipTrunkConfigResponse> {
+export async function createSipTrunk(body: CreateSipTrunkRequest): Promise<SipTrunkConfigResponse> {
   return request<SipTrunkConfigResponse>(hp('/provider-setup/create-sip-trunk'), {
     method: 'POST',
-    body: JSON.stringify(body satisfies Omit<CreateSipTrunkRequest, 'hubId'>),
+    body: JSON.stringify(body satisfies CreateSipTrunkRequest),
   })
 }
 
