@@ -194,7 +194,7 @@ jobs:
           TEST_RELAY_URL: ws://127.0.0.1:3000/ws
           SIGNAL_NOTIFIER_URL: http://localhost:3100
           SIGNAL_NOTIFIER_BEARER_TOKEN: ci-test-notifier-key
-          PBX_TYPE: ari
+          PBX_TYPE: asterisk
           SIP_BRIDGE_URL: http://localhost:3001
           DEV_RESET_SECRET: test-reset-secret
           E2E_TEST_SECRET: test-reset-secret
