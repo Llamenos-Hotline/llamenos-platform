@@ -92,7 +92,7 @@ apps/
     lib/              # Auth, crypto, webauthn utilities
   ios/                # Native SwiftUI iOS client (iOS 17+)
   android/            # Native Kotlin/Compose Android client
-  sip-bridge/         # Protocol-agnostic SIP bridge (PBX_TYPE selects ARI/ESL/Kamailio)
+  sip-bridge/         # Protocol-agnostic SIP bridge (PBX_TYPE selects the PBX: asterisk/freeswitch/kamailio; the bridge speaks ARI/ESL/JSONRPC to it)
 packages/
   crypto/             # Shared Rust crypto crate (native + WASM + UniFFI)
   protocol/           # JSON Schema definitions + codegen (TS/Swift/Kotlin)

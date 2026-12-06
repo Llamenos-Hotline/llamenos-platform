@@ -833,7 +833,7 @@ jobs:
           TEST_RELAY_URL: ws://127.0.0.1:3000/ws
           SIGNAL_NOTIFIER_URL: http://localhost:3100
           SIGNAL_NOTIFIER_BEARER_TOKEN: ci-test-notifier-key
-          PBX_TYPE: ari
+          PBX_TYPE: asterisk
           SIP_BRIDGE_URL: http://localhost:3001
           DEV_RESET_SECRET: test-reset-secret
           E2E_TEST_SECRET: test-reset-secret
@@ -1152,7 +1152,7 @@ jobs:
           SIGNAL_NOTIFIER_URL: http://localhost:3100
           SIGNAL_NOTIFIER_BEARER_TOKEN: ci-test-notifier-key
           DEV_RESET_SECRET: test-reset-secret
-          PBX_TYPE: ari
+          PBX_TYPE: asterisk
           DATABASE_URL: postgresql://llamenos:ci-test-password@localhost:5432/llamenos
           SERVER_SECRET: "0000000000000000000000000000000000000000000000000000000000000001"
           # sip-bridge exposed on host port 3001 via docker-compose.test.yml
