@@ -580,7 +580,7 @@ describe('CallsService', () => {
   // __tests__/integration/presence-matches-ring-targets.test.ts drives the real
   // services the production factory builds, against real PostgreSQL.
   describe('reportSpam stores reporter pubkey', () => {
-    it('sets status to spam and records reportedBy', async () => {
+    it('records reportedBy and leaves the call status alone (#2028)', async () => {
       const updateSet = vi.fn().mockReturnValue({
         where: vi.fn().mockResolvedValue(undefined),
       })
@@ -594,7 +594,7 @@ describe('CallsService', () => {
 
       expect(result).toEqual({ ok: true })
       const setCall = updateSet.mock.calls[0][0]
-      expect(setCall).toEqual({ status: 'spam', reportedBy: 'reporter-pk' })
+      expect(setCall).toEqual({ reportedBy: 'reporter-pk' })
     })
   })
 

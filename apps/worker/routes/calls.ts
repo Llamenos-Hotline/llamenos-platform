@@ -50,6 +50,7 @@ function toActiveCallResponse(row: ActiveCallRow): CallRecord {
     // `voicemail` is internal: a call whose caller left the queue for voicemail (#2753)
     // is told to clients as `unanswered`, the terminal status its `call:update` carried.
     status: callRecordStatusSchema.parse(row.status === 'voicemail' ? 'unanswered' : row.status),
+    spamReported: row.reportedBy !== null,
     hasTranscription: row.hasTranscription ?? false,
     hasVoicemail: row.hasVoicemail ?? false,
     hasRecording: row.hasRecording ?? false,
