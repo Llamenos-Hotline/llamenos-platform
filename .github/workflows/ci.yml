@@ -3030,7 +3030,7 @@ jobs:
   ios-build-test:
     needs: changes
     if: needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.ios == 'true'
-    # The Mac mini, for the same reason `ios-e2e` moved there in this PR: this
+    # The self-hosted macOS runner, for the same reason `ios-e2e` moved there in this PR: this
     # job is required via `ci-status`, and on `macos-latest` it simply does not
     # get scheduled. Measured on this branch's own merge-queue run — queued
     # **75 minutes** with no runner assigned, while GitHub served the whole

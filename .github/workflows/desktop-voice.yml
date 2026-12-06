@@ -103,7 +103,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-arm64 runs on the self-hosted Mac minis, not hosted
+        # macos-arm64 runs on the self-hosted macOS runners, not hosted
         # `macos-latest` (#2544). A job queued for the GitHub-hosted macOS
         # pool is abandoned after ~15 minutes when the repo-wide macOS cap is
         # spent (runner_name="", zero steps) and reports no verdict, while a
