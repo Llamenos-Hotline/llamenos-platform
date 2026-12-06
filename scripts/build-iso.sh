@@ -222,7 +222,7 @@ if [ "$DISK" = "/dev/sda" ]; then
   cat >&2 <<'WARN'
 
 !!! WARNING: --disk is /dev/sda (the default). !!!
-    Paravirt KVM VPS hosts (1984, FlokiNET, Scaleway, ...) expose /dev/vda;
+    Paravirt KVM VPS hosts commonly expose /dev/vda rather than /dev/sda;
     installing with the wrong device fails at install time on the remote
     console. Pass --disk /dev/vda for those hosts.
     See docs/deployment/iso-install.md, Troubleshooting:
