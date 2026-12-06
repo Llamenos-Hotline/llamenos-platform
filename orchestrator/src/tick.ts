@@ -1268,8 +1268,8 @@ async function reportWedge(
     await deps.commentOnIssue(
       item.id,
       `Dispatch skipped: ${wedge}. No worker was launched. The fleet re-checks this every pass and ` +
-      'resumes on its own once the worktree is reconciled (rebase and PR the salvage branch, or discard ' +
-      'it) — no label has been added and none needs removing.',
+      'resumes on its own once the condition is reconciled (rebase and PR the salvage or leftover branch, ' +
+      'move it aside, or discard it) — no label has been added and none needs removing.',
     )
   } catch (e) {
     deps.log(`wedge: could not comment on item ${item.id}: ${errorMessage(e)}`)

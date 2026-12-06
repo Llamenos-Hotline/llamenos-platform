@@ -52,6 +52,7 @@ import {
   currentBranch,
   deleteLocalBranch,
   resolveWedgeForDispatch,
+  resolveLeftoverBranchForDispatch,
   salvageInventory,
   retireObsoleteSalvage,
   type SalvageInventoryEntry,
@@ -692,6 +693,15 @@ async function findOpenPr(lane: Lane, item: WorkItem): Promise<string | undefine
  */
 async function findWedge(lane: Lane, item: WorkItem): Promise<string | undefined> {
   const branch = fleetBranchFor(lane.id, item.id)
+  // #3540: a leftover local branch of this name — typically the head of a PR
+  // that merged by squash — makes the launcher refuse forever. A spent one is
+  // moved aside (never deleted); one that holds work skips the item by name.
+  const leftover = await resolveLeftoverBranchForDispatch(REPO_ROOT, branch)
+  if (leftover.kind === 'moved-aside') {
+    log(`dispatch: ${leftover.branch} (${leftover.sha.slice(0, 9)}, ${leftover.commits} commit(s)) is spent — every file it changed already has main's content; moved aside to ${leftover.keepBranch}, nothing deleted`)
+  } else if (leftover.kind === 'blocked') {
+    return `branch ${leftover.branch} at ${leftover.sha.slice(0, 9)} already exists locally and is not provably spent — ${leftover.reason}. Move it aside (git branch -m ${leftover.branch} keep/${leftover.branch}-${leftover.sha.slice(0, 9)}) or dispatch at it`
+  }
   const wedge = await resolveWedgeForDispatch(REPO_ROOT, branch)
   if (wedge.kind === 'cleared') {
     log(`dispatch: cleared artifact-only salvage wedge for ${branch} (worktree ${wedge.worktree}, branch ${wedge.salvageBranch} kept)`)

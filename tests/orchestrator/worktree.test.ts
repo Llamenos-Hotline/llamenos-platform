@@ -29,7 +29,7 @@ import {
   stopSession, salvageUncommittedWork, destroyWorktree, labelIssue, settle,
   classifyWorktreeChanges, parsePorcelainPaths, findWedgedWorktrees, resolveWedgeForDispatch,
   salvageInventory, salvagedFleetBranch, describeRunFailure, SALVAGE_PUSH_TIMEOUT_MS,
-  retireObsoleteSalvage, isSalvageBranchObsolete, salvageItemId,
+  retireObsoleteSalvage, isSalvageBranchObsolete, salvageItemId, resolveLeftoverBranchForDispatch,
   checkLiveWorker, teardownRefusal, salvageCommitMessage, SALVAGE_TRUST_TRAILER,
 } from '../../orchestrator/src/worktree.js'
 import { findOrphans, isWorkerProcess, liveWorktrees, readProcesses, type ProcFacts } from '../../orchestrator/src/leftovers.js'
@@ -1015,5 +1015,109 @@ describe('a running worker is never torn down (#3250)', () => {
       expect(body).toContain('Salvage-Trust: UNVERIFIED')
       expect(body).toContain('Salvage-Cause:')
     })
+  })
+})
+
+// Issue #3540: a fleet branch left behind by a PR that merged by SQUASH.
+describe('resolveLeftoverBranchForDispatch (issue #3540)', () => {
+  const BRANCH = 'fleet/infra/1770'
+  const sh = (cwd: string, cmd: string): string => execSync(`git ${cmd}`, { cwd }).toString().trim()
+
+  /** The fleet branch with two commits, then main taking the SAME content as
+   *  ONE new commit — what a squash merge leaves: the branch's commits are not
+   *  ancestors of main and no patch-id matches. */
+  function squashMergedLeftover(f: Fixture): string {
+    sh(f.mainRepo, `checkout -q -b ${BRANCH} main`)
+    writeFileSync(join(f.mainRepo, 'a.ts'), 'a1\n')
+    sh(f.mainRepo, 'add a.ts'); sh(f.mainRepo, 'commit -q -m "wip 1"')
+    writeFileSync(join(f.mainRepo, 'a.ts'), 'a2\n')
+    writeFileSync(join(f.mainRepo, 'b.ts'), 'b\n')
+    sh(f.mainRepo, 'add .'); sh(f.mainRepo, 'commit -q -m "wip 2"')
+    const tip = sh(f.mainRepo, 'rev-parse HEAD')
+    sh(f.mainRepo, 'checkout -q main')
+    writeFileSync(join(f.mainRepo, 'a.ts'), 'a2\n')
+    writeFileSync(join(f.mainRepo, 'b.ts'), 'b\n')
+    sh(f.mainRepo, 'add .'); sh(f.mainRepo, 'commit -q -m "feat: the squash (#1)"')
+    sh(f.mainRepo, 'push -q origin main')
+    return tip
+  }
+
+  it('moves a squash-merged leftover aside, deleting nothing, and frees the name', async () => {
+    const f = makeFixture()
+    const tip = squashMergedLeftover(f)
+    // The guard's own premise, so this test would fail if the case were not the motivating one:
+    // the commit graph says "unmerged" (2 commits ahead, tip not an ancestor of main).
+    expect(sh(f.mainRepo, `rev-list --count origin/main..${BRANCH}`)).toBe('2')
+    expect(() => sh(f.mainRepo, `merge-base --is-ancestor ${BRANCH} origin/main`)).toThrow()
+
+    const result = await resolveLeftoverBranchForDispatch(f.mainRepo, BRANCH)
+    expect(result).toEqual({ kind: 'moved-aside', branch: BRANCH, sha: tip, keepBranch: `keep/${BRANCH}-${tip.slice(0, 9)}`, commits: 2 })
+    // The name is free, so the launcher's "branch already exists" guard cannot fire...
+    expect(sh(f.mainRepo, `branch --list ${BRANCH}`)).toBe('')
+    // ...and every commit is still on a ref.
+    expect(sh(f.mainRepo, `rev-parse refs/heads/keep/${BRANCH}-${tip.slice(0, 9)}`)).toBe(tip)
+  })
+
+  it('refuses a branch with genuinely unmerged content, and leaves the ref exactly where it was', async () => {
+    const f = makeFixture()
+    sh(f.mainRepo, `checkout -q -b ${BRANCH} main`)
+    writeFileSync(join(f.mainRepo, 'unmerged.ts'), 'only here\n')
+    sh(f.mainRepo, 'add .'); sh(f.mainRepo, 'commit -q -m "real work"')
+    const tip = sh(f.mainRepo, 'rev-parse HEAD')
+    sh(f.mainRepo, 'checkout -q main')
+
+    const result = await resolveLeftoverBranchForDispatch(f.mainRepo, BRANCH)
+    expect(result.kind).toBe('blocked')
+    if (result.kind !== 'blocked') throw new Error('unreachable')
+    expect(result.branch).toBe(BRANCH)
+    expect(result.reason).toContain('1 commit(s) not in origin/main')
+    expect(result.reason).toContain('unmerged.ts')
+    expect(sh(f.mainRepo, `rev-parse refs/heads/${BRANCH}`)).toBe(tip)
+    expect(sh(f.mainRepo, 'branch --list "keep/*"')).toBe('')
+  })
+
+  it('refuses a branch where most files landed but one did not', async () => {
+    const f = makeFixture()
+    squashMergedLeftover(f)
+    sh(f.mainRepo, `checkout -q ${BRANCH}`)
+    writeFileSync(join(f.mainRepo, 'late.ts'), 'added after the squash\n')
+    sh(f.mainRepo, 'add .'); sh(f.mainRepo, 'commit -q -m "late"')
+    sh(f.mainRepo, 'checkout -q main')
+    const result = await resolveLeftoverBranchForDispatch(f.mainRepo, BRANCH)
+    expect(result.kind).toBe('blocked')
+    expect(sh(f.mainRepo, `branch --list ${BRANCH}`)).toContain(BRANCH)
+  })
+
+  it('refuses, never guesses, when the comparison cannot be made', async () => {
+    const f = makeFixture()
+    squashMergedLeftover(f)
+    sh(f.mainRepo, 'update-ref -d refs/remotes/origin/main')
+    const result = await resolveLeftoverBranchForDispatch(f.mainRepo, BRANCH)
+    expect(result.kind).toBe('blocked')
+    expect(sh(f.mainRepo, `branch --list ${BRANCH}`)).toContain(BRANCH)
+  })
+
+  it('refuses rather than overwrite a keep branch that already exists', async () => {
+    const f = makeFixture()
+    const tip = squashMergedLeftover(f)
+    sh(f.mainRepo, `branch keep/${BRANCH}-${tip.slice(0, 9)} main`)
+    const result = await resolveLeftoverBranchForDispatch(f.mainRepo, BRANCH)
+    expect(result.kind).toBe('blocked')
+    expect(sh(f.mainRepo, `rev-parse refs/heads/${BRANCH}`)).toBe(tip)
+    expect(sh(f.mainRepo, `rev-parse refs/heads/keep/${BRANCH}-${tip.slice(0, 9)}`)).toBe(sh(f.mainRepo, 'rev-parse main'))
+  })
+
+  it('leaves alone a branch with no local ref, no commits of its own, or a worktree on it', async () => {
+    const f = makeFixture()
+    expect(await resolveLeftoverBranchForDispatch(f.mainRepo, BRANCH)).toEqual({ kind: 'none' })
+    sh(f.mainRepo, `branch ${BRANCH} main`)
+    expect(await resolveLeftoverBranchForDispatch(f.mainRepo, BRANCH)).toEqual({ kind: 'none' })
+    sh(f.mainRepo, `branch -D ${BRANCH}`)
+
+    // A worktree on a spent branch is the launcher's to reuse or reap, not ours to pull the ref out from under.
+    squashMergedLeftover(f)
+    sh(f.mainRepo, `worktree add -q ${join(tmp('llamenos-fleet-wt-leftover-'), 'wt')} ${BRANCH}`)
+    expect(await resolveLeftoverBranchForDispatch(f.mainRepo, BRANCH)).toEqual({ kind: 'none' })
+    expect(sh(f.mainRepo, `branch --list ${BRANCH}`)).toContain(BRANCH)
   })
 })
