@@ -72,11 +72,18 @@ export const e164PhoneSchema = z.string().regex(/^\+\d{7,15}$/, 'Must be E.164 f
  *
  * "Possible", not "valid": reserved and test ranges (the 555 block) are
  * legitimate DIDs on a private PBX, so the public numbering plan's allocation is
- * not a requirement. What it does refuse is the shape that rings a stranger — a
- * national-format number read as international (`(555) 555-0133` became
- * `+5555550133`, Brazil) — wherever the digits do not fit the country they
- * claim. It cannot tell a mobile from a landline in a numbering plan that does
- * not separate them (NANP); that remains the admin's to confirm.
+ * not a requirement. What it refuses is a number whose length no number of its
+ * country calling code has, and an unassigned or malformed country code
+ * (`+9995550133`, `+05555550133`, `+1555000000`).
+ *
+ * Its limit, pinned by `dialable-phone-schema.test.ts`: it does NOT tell that
+ * the digits belong to the country the caller meant. `+5555550133` (Brazil, a
+ * possible length) is accepted, and so is `+10555550133`, whose national number
+ * no NANP area code can start with. A national-format number read as another
+ * country's international one (`(555) 555-0133` → `+5555550133`, #2192) is
+ * therefore stopped where the text is READ — the phone field reads it in the
+ * deployment's default country (#3563) — and not by this check. It also cannot
+ * tell a mobile from a landline; that remains the admin's to confirm.
  */
 export function isDialablePhone(phone: string): boolean {
   if (!/^\+[1-9]\d{6,14}$/.test(phone)) return false

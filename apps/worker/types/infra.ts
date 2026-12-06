@@ -158,6 +158,11 @@ export interface Env {
   // GlitchTip/Sentry DSN for client-side crash reporting (Epic 293)
   GLITCHTIP_DSN?: string
 
+  // ISO 3166-1 alpha-2 country a national-format phone number is read in (e.g. US, GB).
+  // Served to clients in GET /api/config as `defaultPhoneCountry` (#3563) and used by
+  // the server's own number normalisation. Unset = only numbers with a country code.
+  DEFAULT_PHONE_COUNTRY?: string
+
   // Push notifications (Epic 86) — APNs (iOS)
   APNS_KEY_P8?: string       // Apple Push Notification auth key (PEM format)
   APNS_KEY_ID?: string       // Key ID from Apple Developer Portal

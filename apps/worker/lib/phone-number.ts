@@ -1,4 +1,4 @@
-import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js/min'
+import { isSupportedCountry, parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js/min'
 
 /**
  * Telephone-number normalisation — the single place a dialled or declared number
@@ -21,12 +21,14 @@ const E164 = /^\+\d{7,15}$/
 /**
  * The deployment's default country for national-format numbers, from
  * `DEFAULT_PHONE_COUNTRY` (e.g. `US`, `GB`). Undefined when unset or not a
- * two-letter code, in which case only numbers carrying their own country code
- * (leading `+` or `00`) can be normalised.
+ * country the numbering plan knows, in which case only numbers carrying their
+ * own country code (leading `+` or `00`) can be normalised. The same value is
+ * served to clients in `GET /api/config` (`defaultPhoneCountry`), so a phone
+ * field reads national input in the country the server will.
  */
-export function configuredDefaultCountry(env: Record<string, string | undefined> = process.env): CountryCode | undefined {
+export function configuredDefaultCountry(env: Record<string, string | undefined> | { DEFAULT_PHONE_COUNTRY?: string } = process.env): CountryCode | undefined {
   const raw = env[DEFAULT_PHONE_COUNTRY_ENV]?.trim().toUpperCase()
-  return raw && /^[A-Z]{2}$/.test(raw) ? (raw as CountryCode) : undefined
+  return raw && /^[A-Z]{2}$/.test(raw) && isSupportedCountry(raw) ? (raw as CountryCode) : undefined
 }
 
 /**

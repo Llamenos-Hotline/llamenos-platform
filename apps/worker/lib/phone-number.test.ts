@@ -54,4 +54,7 @@ describe('configuredDefaultCountry', () => {
     expect(configuredDefaultCountry({})).toBeUndefined()
     expect(configuredDefaultCountry({ DEFAULT_PHONE_COUNTRY: 'USA' })).toBeUndefined()
   })
+  it('is undefined for a two-letter code that is not a country, so it is never served to clients', () => {
+    expect(configuredDefaultCountry({ DEFAULT_PHONE_COUNTRY: 'ZZ' })).toBeUndefined()
+  })
 })
