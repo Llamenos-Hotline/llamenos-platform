@@ -427,6 +427,21 @@ export class CommandHandler {
     } else if (call.activeGather && !call.activeGather.timeoutTimer) {
       this.startGatherTimeout(call)
     }
+    // A playback ends the music on hold the channel was on (Asterisk logs
+    // "Stopped music on hold" the instant the prompt starts), and nothing brings
+    // it back: a queued caller would hear the wait message and then silence until
+    // the next one. `call.queue` is cleared the moment the caller is bridged or
+    // sent to voicemail, so this never restarts music on a call that left (#1316).
+    if (ours && call.queue && !call.hangupRequested) await this.startHoldMusic(call.channelId)
+  }
+
+  /** Music on hold for a queued caller; a PBX without a class for it leaves them in silence, which is logged, not fatal */
+  private async startHoldMusic(channelId: string): Promise<void> {
+    try {
+      await this.client.startMoh(channelId)
+    } catch (err) {
+      logger.warn('[handler]', 'Failed to start music on hold', err)
+    }
   }
 
   /** A recording finished or failed — report it to the route that asked for it */
@@ -752,11 +767,7 @@ export class CommandHandler {
     }
     call.queue = queue
 
-    try {
-      await this.client.startMoh(channelId)
-    } catch (err) {
-      logger.warn('[handler]', 'Failed to start music on hold', err)
-    }
+    await this.startHoldMusic(channelId)
 
     const pollWaitMusic = async (): Promise<void> => {
       if (call.queue !== queue) return
