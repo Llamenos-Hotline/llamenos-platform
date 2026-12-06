@@ -769,7 +769,8 @@ export class IdentityService {
   async createUser(data: {
     pubkey: string
     name: string
-    phone: string
+    /** Omitted or `''` = no phone (#3556); a present one was validated dialable at the boundary. */
+    phone?: string
     roleIds?: string[]
     roles?: string[]
     encryptedSecretKey: string
@@ -791,7 +792,7 @@ export class IdentityService {
       const [inserted] = await tx.insert(users).values({
         pubkey: data.pubkey,
         displayName: data.name,
-        phone: data.phone,
+        phone: data.phone ?? '',
         roles,
         encryptedSecretKey: data.encryptedSecretKey,
         transcriptionEnabled: true,

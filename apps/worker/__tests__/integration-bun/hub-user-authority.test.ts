@@ -382,6 +382,24 @@ describe('the super-admin keeps the instance view', () => {
     expect(r.hubRoles).toEqual([])
   })
 
+  it('creates a user with no phone in one call, and refuses a phone that is not dialable (#3556)', async () => {
+    const { phone: _phone, ...withoutPhone } = createBody(hex('f1'), 'no phone omitted', ['role-volunteer'])
+    const omittedKey = withoutPhone.pubkey
+    const emptyKey = hex('f2')
+    const badKey = hex('f3')
+    ALL_PUBKEYS.push(omittedKey, emptyKey, badKey)
+
+    expect((await call(SUPER, 'POST', '/api/users', withoutPhone)).status).toBe(201)
+    expect((await call(SUPER, 'POST', '/api/users', { ...createBody(emptyKey, 'no phone empty', ['role-volunteer']), phone: '' })).status).toBe(201)
+    expect((await row(omittedKey)).phone).toBe('')
+    expect((await row(emptyKey)).phone).toBe('')
+
+    // A phone, if present, must still be dialable: nothing is stored.
+    const refused = await call(SUPER, 'POST', '/api/users', { ...createBody(badKey, 'bad phone', ['role-volunteer']), phone: '(555) 555-0133' })
+    expect(refused.status).toBe(400)
+    expect(await row(badKey)).toBeUndefined()
+  })
+
   it('administers a hub from inside it, and keeps reaching every hub', async () => {
     expect((await call(SUPER, 'GET', `/api/hubs/${HUB_B}/users`)).status).toBe(200)
     expect((await call(SUPER, 'PATCH', `/api/hubs/${HUB_B}/users/${VOL_B}`, { name: 'renamed by super' })).status).toBe(200)
