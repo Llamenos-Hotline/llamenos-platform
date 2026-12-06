@@ -224,7 +224,8 @@ Run `bun run test:all` to orchestrate across all available platforms.
 
 ## Commit Conventions
 
-Commits follow [Conventional Commits](https://www.conventionalcommits.org/):
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/). We squash-merge,
+so **the pull request title is the commit message**.
 
 ```
 feat(worker): add ban list pagination
@@ -232,6 +233,32 @@ fix(crypto): correct HKDF label for hub key wrap
 docs: update contributing guide for monorepo
 test(bdd): add scenario for volunteer shift overlap
 ```
+
+**The type decides what is released.** The scope only says where the change is: use any word,
+or leave it out.
+
+| Type | Use it for | Release notes | Version (before 1.0 / from 1.0) |
+|------|------------|---------------|---------------------------------|
+| `feat` | something new a user or self-hoster gets | yes | patch / minor |
+| `fix` | a bug they could meet | yes | patch / patch |
+| `perf` | faster or lighter | yes | patch / patch |
+| `security`, `privacy` | a change they may need to upgrade for | yes, own section | patch / patch |
+| `build`, `chore`, `ci`, `test` | build, dependencies, tooling, CI, tests | no | none |
+| `docs` | documentation only | no | none |
+| `refactor`, `style`, `revert` | behaviour unchanged, or put back | no | none |
+
+A `!` after the type, or a `BREAKING CHANGE:` footer, marks a break: always in the notes, and a
+minor bump before 1.0 (major after).
+
+The types are those of
+[`@commitlint/config-conventional`](https://github.com/conventional-changelog/commitlint/tree/master/%40commitlint/config-conventional#type-enum)
+plus two of our own, `security` and `privacy`: for a hotline, someone deciding whether to upgrade
+urgently has to see those under their own headings.
+
+The `release-notes-scope` check compares the title with the diff and says what to change. It
+refuses a `chore`, `ci`, `test`, `docs` or `build` that changes shipped code, a `feat`, `fix` or
+other release-note type that changes only tests, CI or project tooling, and an unknown type.
+`scripts/release/notes-scope.ts` holds the rule.
 
 Version bumps are managed by `knope` automatically — never manually edit `package.json`,
 `Cargo.toml`, or platform version files for version bumps.

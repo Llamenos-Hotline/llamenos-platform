@@ -1,8 +1,8 @@
 // @suite: repo
 /**
- * Rails for scripts/release/notes-scope.ts and the knope.toml lists it reads:
+ * Rails for scripts/release/notes-scope.ts and the knope.toml tables it reads:
  * user-facing release notes contain only end-user-relevant changes, by commit
- * type, then scope, then the paths a commit touched.
+ * type and then the paths a commit touched (#3496). The scope decides nothing.
  *
  *   bun test scripts/release/notes-scope.test.ts
  *
@@ -25,10 +25,13 @@ import {
   highestReleaseTag,
   isListableCommit,
   loadNoteSections,
-  loadScopes,
-  loadRescopes,
-  applyRescopes,
-  classifyScope,
+  loadReleaseFiles,
+  loadRetitles,
+  applyRetitles,
+  commitTypes,
+  type GateStage,
+  shipsSomething,
+  typeViolations,
   configNames,
   describeViolation,
   isConfigFile,
@@ -36,7 +39,6 @@ import {
   pullRequestViolations,
   removedConfigNames,
   renderConfigRemoved,
-  scopeViolations,
   MAX_LISTED_OTHER_TYPES,
   MAX_UPDATER_NOTES_CHARS,
   noteEntries,
@@ -55,85 +57,49 @@ import {
   verifyEntries,
 } from './notes-scope'
 
-const scopes = loadScopes()
 const sections = loadNoteSections()
+const gate = { noteSections: sections, releaseFiles: loadReleaseFiles() }
 
 const SHIPPING = ['apps/worker/services/settings.ts']
+/** `why` for each violation of one commit at one stage; `[]` is a pass. */
+const refused = (message: string, paths: readonly string[] = SHIPPING, stage: GateStage = 'pull-request'): string[] =>
+  typeViolations([commit(message, paths)], gate, stage).map((v) => v.why)
 const commit = (message: string, paths: readonly string[] = SHIPPING, sha = 'a'.repeat(40)): Commit => ({ sha, message, paths })
 const kindOf = (message: string, paths?: readonly string[]): string => {
-  const p = placeCommit(commit(message, paths), scopes, sections)
+  const p = placeCommit(commit(message, paths), sections)
   return p.kind === 'excluded' ? `excluded:${p.reason}` : p.kind
 }
 /** The `[type, section, description]` of each bullet a listed commit produces. */
 const listedAs = (message: string, paths?: readonly string[]): string[][] => {
-  const p = placeCommit(commit(message, paths), scopes, sections)
+  const p = placeCommit(commit(message, paths), sections)
   if (p.kind !== 'listed') throw new Error(`${message} was excluded: ${p.reason}`)
   return p.entries.map((e) => [e.type, e.section, e.description])
 }
 
-describe('knope.toml scope lists', () => {
-  // Internal tooling: never in release notes, never a version bump, unless it breaks (see below).
-  test.each([
-    'fleet', 'fleet-review', 'orchestrator', 'ci', 'tests', 'test', 'e2e', 'bdd', 'ios-e2e',
-    'android-e2e', 'desktop-e2e', 'release', 'scripts', 'lint', 'dev', 'dev-db', 'deps', 'agents',
-    'codegen', 'board', 'contract-guard', 'infra', 'trust', 'docs-sweep',
-  ])('%s is a tooling scope, and not a product scope', (scope) => {
-    expect(classifyScope(scope, scopes)).toBe('tooling')
-    expect(scopes.product.has(scope)).toBe(false)
+describe('the commit types', () => {
+  // @commitlint/config-conventional's 11 types, plus the two deviations the operator accepted.
+  test('the list is pinned: adding a type is a deliberate edit here and in knope.toml', () => {
+    expect(commitTypes(sections)).toEqual([
+      'build', 'chore', 'ci', 'docs', 'feat', 'fix', 'perf', 'privacy', 'refactor', 'revert', 'security', 'style', 'test',
+    ])
   })
 
-  // The operator deploys the site themselves, like the server, the apps, the ISOs and the
-  // images, so a change to it is a change to something shipped.
-  test('site is a product scope, and not a tooling scope', () => {
-    expect(classifyScope('site', scopes)).toBe('product')
-    expect(scopes.tooling.has('site')).toBe(false)
+  test('knope.toml keeps no list of scopes', () => {
+    const toml = Bun.TOML.parse(readFileSync(join(import.meta.dir, '..', '..', 'knope.toml'), 'utf8')) as { package: Record<string, unknown> }
+    expect(Object.keys(toml.package).filter((k) => /scopes/.test(k))).toEqual([])
   })
 
-  test('the fleet/* family is tooling', () => {
-    expect(classifyScope('fleet/verify', scopes)).toBe('tooling')
-    expect(classifyScope('fleet/review', scopes)).toBe('tooling')
-    expect(classifyScope('fleetish', scopes)).toBe('unclassified')
-  })
-
-  test.each(['desktop', 'ios', 'android', 'worker', 'crypto', 'protocol', 'i18n', 'telephony', 'messaging', 'deploy', 'db'])(
-    '%s is a product scope',
+  // Product, former tooling, multi, unknown, mixed case and none: the same verdict for each.
+  test.each(['(worker)', '(fleet)', '(ci)', '(infra)', '(phone)', '(users)', '(worker,newscope)', '(iOS)', ''])(
+    'the scope %j never changes where a commit lands',
     (scope) => {
-      expect(scopes.product.has(scope)).toBe(true)
+      expect(kindOf(`fix${scope}: x`)).toBe('listed')
+      expect(kindOf(`feat${scope}: x`)).toBe('listed')
+      expect(kindOf(`chore${scope}: x`)).toBe('excluded:type')
+      expect(kindOf(`fix${scope}: x`, ['orchestrator/src/x.ts'])).toBe('excluded:non-shipping-paths')
+      expect(refused(`fix${scope}: x`)).toEqual([])
     },
   )
-
-  // #3424: every one of these shipped in 0.21.26 or 0.21.27 and was left out of the notes.
-  test.each([
-    'admin', 'stt', 'retention', 'migration-safety', 'sip-edge', 'uploads', 'hub-authority', 'hub-chain',
-    'signal-notifications', 'asterisk-bridge', 'provider-setup', 'hub-key', 'migrations',
-  ])('%s is a product scope', (scope) => {
-    expect(classifyScope(scope, scopes)).toBe('product')
-  })
-
-  test('a scope is on one list only, and a list that overlaps is refused', () => {
-    expect([...scopes.product].filter((s) => scopes.tooling.has(s))).toEqual([])
-    const toml = join(mkdtempSync(join(tmpdir(), 'notes-scope-')), 'knope.toml')
-    writeFileSync(toml, '[package]\nscopes = ["a", "b"]\ntooling_scopes = ["b"]\n')
-    expect(() => loadScopes(toml)).toThrow('both')
-  })
-})
-
-describe('classifyScope', () => {
-  test('unscoped, product, tooling and unclassified; case-insensitive', () => {
-    expect(classifyScope(null, scopes)).toBe('none')
-    expect(classifyScope('ios', scopes)).toBe('product')
-    expect(classifyScope('iOS', scopes)).toBe('product')
-    expect(classifyScope('fleet', scopes)).toBe('tooling')
-    expect(classifyScope('newscope', scopes)).toBe('unclassified')
-  })
-
-  test('a multi-scope commit: any unclassified part fails it, any product part admits it, all tooling is tooling', () => {
-    expect(classifyScope('desktop,worker', scopes)).toBe('product')
-    expect(classifyScope('worker, fleet', scopes)).toBe('product')
-    expect(classifyScope('fleet,ci', scopes)).toBe('tooling')
-    expect(classifyScope('worker,newscope', scopes)).toBe('unclassified')
-    expect(classifyScope('fleet,newscope', scopes)).toBe('unclassified')
-  })
 })
 
 describe('parseSubject', () => {
@@ -226,13 +192,13 @@ describe('placeCommit — the type allowlist', () => {
 
   // #3423: `privacy(...)` is a type for changes users feel directly, and it
   // never reached the notes until it was opted in beside `security`.
-  test('privacy is a release-note type: listed under Privacy, left out only by scope or paths', () => {
+  test('privacy is a release-note type: listed under Privacy, left out only by paths', () => {
     const CLIENT_PATHS = ['apps/android/app/src/main/kotlin/org/llamenos/hotline/ui/Clipboard.kt', 'apps/desktop/src/lib.rs']
     expect(kindOf('privacy(clients): every clipboard write is sensitive, local-only and expiring (#3175)', CLIENT_PATHS)).toBe('listed')
     expect(listedAs('privacy(clients): keyboard/IME learning and dictation (#3221)', CLIENT_PATHS)).toEqual([
       ['privacy', 'Privacy', 'keyboard/IME learning and dictation (#3221)'],
     ])
-    expect(kindOf('privacy(fleet): x', ['orchestrator/src/y.ts'])).toBe('excluded:scope')
+    expect(kindOf('privacy(fleet): x', ['orchestrator/src/y.ts'])).toBe('excluded:non-shipping-paths')
     expect(kindOf('privacy(clients): harden the test harness', ['tests/helpers.ts'])).toBe('excluded:non-shipping-paths')
   })
 
@@ -240,18 +206,6 @@ describe('placeCommit — the type allowlist', () => {
     expect(kindOf('fix mechanical five (#1969)')).toBe('excluded:type')
   })
 
-  test('a scope outside the allowlist excludes every release-note type', () => {
-    expect(kindOf('feat(fleet): x')).toBe('excluded:scope')
-    expect(kindOf('fix(fleet,ci): x')).toBe('excluded:scope')
-    expect(kindOf('security(fleet): x')).toBe('excluded:scope')
-    expect(kindOf('feat(newscope): x')).toBe('excluded:scope')
-  })
-
-  test('a multi-scope commit is listed when every part is classified and any part is product', () => {
-    expect(kindOf('fix(desktop,worker): x')).toBe('listed')
-    expect(kindOf('fix(worker,fleet): x')).toBe('listed')
-    expect(kindOf('fix(worker,newscope): x')).toBe('excluded:scope')
-  })
 })
 
 /**
@@ -261,10 +215,9 @@ describe('placeCommit — the type allowlist', () => {
  */
 describe('the extra types are configuration', () => {
   const toml = join(mkdtempSync(join(tmpdir(), 'notes-scope-')), 'knope.toml')
-  writeFileSync(toml, '[package]\nscopes = ["worker"]\ntooling_scopes = ["fleet"]\nextra_changelog_sections = [{ name = "Accessibility", types = ["a11y"] }]\n')
-  const customScopes = loadScopes(toml)
+  writeFileSync(toml, '[package]\nextra_changelog_sections = [{ name = "Accessibility", types = ["a11y"] }]\n')
   const customSections = loadNoteSections(toml)
-  const place = (subject: string) => placeCommit(commit(subject), customScopes, customSections)
+  const place = (subject: string) => placeCommit(commit(subject), customSections)
 
   test('a type added to knope.toml is listed under the section it names, with no code change', () => {
     expect(place('a11y(worker): larger hit targets')).toEqual({
@@ -274,7 +227,7 @@ describe('the extra types are configuration', () => {
   })
 
   test('a type removed from knope.toml is excluded like any other', () => {
-    expect(place('perf(worker): faster')).toEqual({ kind: 'excluded', reason: 'type', type: 'perf', scope: 'worker' })
+    expect(place('perf(worker): faster')).toEqual({ kind: 'excluded', reason: 'type', type: 'perf' })
     expect(place('security(worker): patched')).toMatchObject({ kind: 'excluded', reason: 'type' })
   })
 })
@@ -318,7 +271,7 @@ describe('placeCommit — the changesets a commit produces', () => {
     expect(listedAs('chore(worker): a\n\nBREAKING CHANGE: b\nBREAKING CHANGE: c').map((e) => e[2])).toEqual(['b', 'c'])
   })
 
-  test('a footer does not get past the scope or path checks', () => {
+  test('a footer does not get past the path check', () => {
     expect(kindOf('fix(fleet): a\n\nBREAKING CHANGE: b', ['orchestrator/src/x.ts'])).toBe('excluded:non-shipping-paths')
     expect(kindOf('ci: a\n\nBREAKING CHANGE: b', ['.github/workflows/ci.yml'])).toBe('excluded:non-shipping-paths')
   })
@@ -401,6 +354,15 @@ describe('placeCommit — test work under a product scope', () => {
     'apps/ios/scripts/ui-tests.py',
     'apps/ios/project.yml',
     'orchestrator/src/ci.ts',
+    'scripts/check-ecies-active.sh',
+    'scripts/check-migration-order.ts',
+    'scripts/lib/git-ancestry.ts',
+    'deploy/ansible/ci-guards/consumed-env.toml',
+    'deploy/ansible/scripts/run-ci-guards.py',
+    'apps/android/app/src/debug/res/xml/network_security_config.xml',
+    'packages/crypto/benches/hpke.rs',
+    '.gitleaks.toml',
+    'eslint.config.js',
   ])('%s does not ship', (path) => {
     expect(touchesOnlyNonShippingPaths([path])).toBe(true)
   })
@@ -424,6 +386,7 @@ describe('placeCommit — test work under a product scope', () => {
     'scripts/run-migrations.ts',
     'scripts/lib/migration-statements.ts',
     'scripts/check-migration-safety.ts',
+    'deploy/ansible/scripts/check-required-env.py',
     'scripts/verify-runtime.ts',
     'scripts/provider-ref.ts',
     'scripts/lib/server-hash-keys.sh',
@@ -443,8 +406,8 @@ describe('excludedCommits — what the release PR body lists', () => {
   const commits: Commit[] = [
     commit('feat(fleet): llamenos-fleet pr-why <pr> — named verdicts (#2472)', ['orchestrator/src/x.ts'], 'a'.repeat(40)),
     commit('fix(db): notes always have a hub (#2464) (#2485)', ['apps/worker/db/x.ts'], 'b'.repeat(40)),
-    commit('fix(scripts): git-ancestry flake (#2477) (#2487)', ['scripts/x.ts'], 'c'.repeat(40)),
-    commit('fix(fleet,ci): both tooling (#9)', ['orchestrator/x.ts'], 'd'.repeat(40)),
+    commit('chore(deps): add a post-quantum library (#3079)', ['bun.lockb', 'package.json'], 'c'.repeat(40)),
+    commit('refactor(worker): split SettingsService (#2926)', ['apps/worker/services/settings.ts'], 'd'.repeat(40)),
     commit('test(worker): not a changelog type (#2561)', ['apps/worker/__tests__/x.test.ts'], 'e'.repeat(40)),
     commit('fix: unscoped whole-product (#1220)', ['apps/worker/x.ts'], 'f'.repeat(40)),
     commit('security(fleet): token scope (#1)', ['orchestrator/src/y.ts'], '1'.repeat(40)),
@@ -454,16 +417,22 @@ describe('excludedCommits — what the release PR body lists', () => {
     commit('fix mechanical five (#1969)', ['apps/worker/x.ts'], '5'.repeat(40)),
     commit('fix(ios): flaky XCUITest (#6)', ['apps/ios/Tests/UI/x.swift'], '6'.repeat(40)),
   ]
-  const excluded = excludedCommits(commits, scopes, sections)
+  const excluded = excludedCommits(commits, sections)
+  const md = renderExcluded(excluded, 'v0.21.7..HEAD', sections)
+  const at = (text: string): number => {
+    const i = md.indexOf(text)
+    expect([text, i > -1]).toEqual([text, true])
+    return i
+  }
 
   test('lists everything the rule drops, each with its reason, and nothing it keeps', () => {
     expect(excluded.map((e) => [e.sha[0], e.reason])).toEqual([
-      ['a', 'scope'],
-      ['c', 'scope'],
-      ['d', 'scope'],
+      ['a', 'non-shipping-paths'],
+      ['c', 'type'],
+      ['d', 'type'],
       ['e', 'type'],
-      ['1', 'scope'],
-      ['2', 'scope'],
+      ['1', 'non-shipping-paths'],
+      ['2', 'non-shipping-paths'],
       ['4', 'non-shipping-paths'],
       ['5', 'type'],
       ['6', 'non-shipping-paths'],
@@ -472,42 +441,48 @@ describe('excludedCommits — what the release PR body lists', () => {
 
   test('a left-out feat/fix is listed visibly too, with its reason', () => {
     expect(md).toContain('- tests/CI/tooling only — fix(ios): flaky XCUITest (#6)')
-    expect(md.indexOf('fix(ios): flaky XCUITest')).toBeGreaterThan(md.indexOf('Other commits left out'))
-    expect(md.indexOf('fix(ios): flaky XCUITest')).toBeLessThan(md.indexOf('<details>'))
+    expect(at('fix(ios): flaky XCUITest')).toBeGreaterThan(at('**Nothing in them ships:**'))
+    expect(at('fix(ios): flaky XCUITest')).toBeLessThan(at('<details>'))
   })
 
   test('the subject is listed, not the whole message', () => {
-    const [e] = excludedCommits([commit('chore: a\n\nlong body text')], scopes, sections)
+    const [e] = excludedCommits([commit('chore: a\n\nlong body text')], sections)
     expect(e.subject).toBe('chore: a')
   })
 
-  const md = renderExcluded(excluded, 'v0.21.7..HEAD', sections)
-
   test('renders left-out security/perf commits first, whichever check dropped them', () => {
-    expect(md).toContain('- `fleet` — feat(fleet): llamenos-fleet pr-why')
+    expect(md).toContain('- tests/CI/tooling only — feat(fleet): llamenos-fleet pr-why')
     expect(md).toContain('(aaaaaaaaa)')
-    const flagged = md.indexOf('**Security / Performance commits left out')
-    const other = md.indexOf('Other commits left out')
-    expect(flagged).toBeGreaterThan(-1)
-    expect(md.indexOf('security(fleet): token scope')).toBeGreaterThan(flagged)
-    expect(md.indexOf('security(fleet): token scope')).toBeLessThan(other)
-    expect(md.indexOf('tests/CI/tooling only — perf(ios): parallelize XCUITests')).toBeGreaterThan(flagged)
-    expect(md.indexOf('tests/CI/tooling only — perf(ios): parallelize XCUITests')).toBeLessThan(other)
-    expect(md.indexOf('feat(fleet)')).toBeGreaterThan(other)
+    const flagged = at('**Security / Performance commits left out')
+    const product = at('**Changed shipped files under a type that publishes nothing')
+    expect(at('security(fleet): token scope')).toBeGreaterThan(flagged)
+    expect(at('security(fleet): token scope')).toBeLessThan(product)
+    expect(at('tests/CI/tooling only — perf(ios): parallelize XCUITests')).toBeGreaterThan(flagged)
+    expect(at('tests/CI/tooling only — perf(ios): parallelize XCUITests')).toBeLessThan(product)
+    expect(at('feat(fleet)')).toBeGreaterThan(product)
+  })
+
+  // The type now decides alone, so a drop that touched the product must not be folded away.
+  test('a type that publishes nothing over shipped files is listed in the open', () => {
+    for (const subject of ['chore(deps): add a post-quantum library', 'refactor(worker): split SettingsService', 'fix mechanical five']) {
+      expect(at(subject)).toBeGreaterThan(at('**Changed shipped files under a type that publishes nothing'))
+      expect(at(subject)).toBeLessThan(at('<details>'))
+    }
   })
 
   test('other types go in a collapsed block, so they are listed but do not bury the review', () => {
-    const details = md.indexOf('<details><summary>Not a release-note type (2)</summary>')
-    expect(details).toBeGreaterThan(md.indexOf('feat(fleet)'))
-    expect(md.indexOf('test(worker): not a changelog type')).toBeGreaterThan(details)
-    expect(md.indexOf('fix mechanical five')).toBeGreaterThan(details)
+    const details = at('<details><summary>Not a release-note type (1)</summary>')
+    expect(details).toBeGreaterThan(at('feat(fleet)'))
+    expect(at('test(worker): not a changelog type')).toBeGreaterThan(details)
     expect(md.trimEnd().endsWith('</details>')).toBe(true)
   })
 
-  test('the only output is a stated cut, never a silent one, when the low tier overflows', () => {
-    const chores = Array.from({ length: MAX_LISTED_OTHER_TYPES + 3 }, (_, i) => commit(`chore: bump ${i}`, ['package.json'], `${i}`.padEnd(40, '0')))
-    const out = renderExcluded(excludedCommits(chores, scopes, sections), 'v0.19.18..v0.19.19', sections)
-    expect(out).toContain(`Not a release-note type (${MAX_LISTED_OTHER_TYPES + 3})`)
+  test.each([
+    ['the collapsed tier', ['tests/x.ts']],
+    ['the shipped-files tier', ['apps/worker/x.ts']],
+  ])('the only output is a stated cut, never a silent one, when %s overflows', (_tier, paths) => {
+    const chores = Array.from({ length: MAX_LISTED_OTHER_TYPES + 3 }, (_, i) => commit(`chore: bump ${i}`, paths, `${i}`.padEnd(40, '0')))
+    const out = renderExcluded(excludedCommits(chores, sections), 'v0.19.18..v0.19.19', sections)
     expect(out).toContain('- …and 3 more: `git log --no-merges v0.19.18..v0.19.19`')
     expect(out).toContain(`chore: bump ${MAX_LISTED_OTHER_TYPES - 1} `)
     expect(out).not.toContain(`chore: bump ${MAX_LISTED_OTHER_TYPES} `)
@@ -546,7 +521,7 @@ describe('changesets and verify', () => {
     commit('fix(worker): a plain product fix', ['apps/worker/x.ts'], '7'.repeat(40)),
     commit('perf(ios): parallelize XCUITests (#141)', ['apps/ios/Tests/UI/x.swift'], '8'.repeat(40)),
   ]
-  const entries = noteEntries(commits, scopes, sections)
+  const entries = noteEntries(commits, sections)
 
   test('every admitted commit, of every type, gets a changeset; what is excluded gets none', () => {
     expect(entries.map((e) => [e.type, e.section, e.description])).toEqual([
@@ -559,7 +534,7 @@ describe('changesets and verify', () => {
   })
 
   test('file names keep commit order, and stay distinct for one commit with two entries', () => {
-    const [a, b] = noteEntries([commit('fix(worker): a\n\nBREAKING CHANGE: b')], scopes, sections)
+    const [a, b] = noteEntries([commit('fix(worker): a\n\nBREAKING CHANGE: b')], sections)
     expect(changesetFileName(a, 0)).toBe('commit-00000-major-aaaaaaaaaaaa.md')
     expect(changesetFileName(b, 1)).toBe('commit-00001-patch-aaaaaaaaaaaa.md')
     expect(changesetFileName(a, 9) < changesetFileName(a, 10)).toBe(true)
@@ -597,7 +572,6 @@ describe('changesets and verify', () => {
   test('two commits with the same description are two bullets, and that is correct', () => {
     const same = noteEntries(
       [commit('fix(ios): update strings', SHIPPING, '1'.repeat(40)), commit('fix(android): update strings', SHIPPING, '2'.repeat(40))],
-      scopes,
       sections,
     )
     const notes = (n: number): string => ['## 0.21.8', '', '### Fixes', '', ...Array<string>(n).fill('- update strings'), ''].join('\n')
@@ -643,7 +617,7 @@ describe('changesets and verify', () => {
 // #3343: each client release lists only what shipped in that client.
 describe('attributeSurfaces — where a change ships', () => {
   const surfacesOf = (message: string, paths: readonly string[]): string[] => {
-    const p = placeCommit(commit(message, paths), scopes, sections)
+    const p = placeCommit(commit(message, paths), sections)
     if (p.kind !== 'listed') throw new Error(`${message} was excluded: ${p.reason}`)
     return [...attributeSurfaces(parseSubject(message)?.scope ?? null, paths)].sort()
   }
@@ -683,27 +657,25 @@ describe('attributeSurfaces — where a change ships', () => {
   })
 
   // The invariant the release notes depend on: an admitted entry is never dropped
-  // from every surface. Every scope the allowlist admits, with no unscoped commit
-  // left out, against paths that say something, say nothing, or contradict the scope.
+  // from every surface. Scopes are free text, so: every hint, other words and none,
+  // against paths that say something, say nothing, or contradict the scope.
   test('every admitted entry lands in at least one surface', () => {
     const pathSets: (readonly string[])[] = [
       [], ['README.md'], [WORKER], [DESKTOP], [ANDROID], [IOS], [CRYPTO], ['packages/protocol/x.ts'],
       ['packages/i18n/locales/en.json'], ['deploy/docker/docker-compose.yml'], [ANDROID, 'apps/ios/Tests/AppTests.swift'],
     ]
-    let checked = 0
-    for (const scope of [null, ...scopes.product]) {
-      for (const paths of pathSets) {
-        expect(attributeSurfaces(scope, paths).size).toBeGreaterThan(0)
-        checked++
-      }
+    const scopeWords = [
+      null, 'desktop', 'android', 'ios', 'mobile', 'clients', 'ui', 'crypto', 'protocol', 'i18n', 'worker', 'deploy', 'calls',
+      'phone', 'infra', 'desktop,worker', 'never-heard-of-it',
+    ]
+    for (const scope of scopeWords) {
+      for (const paths of pathSets) expect([scope, paths, attributeSurfaces(scope, paths).size > 0]).toEqual([scope, paths, true])
     }
-    expect(checked).toBeGreaterThan(scopes.product.size)
   })
 
   test('attributedEntries gives every entry of a commit the commit surfaces', () => {
     const entries = attributedEntries(
       [commit('fix(android): crash on resume!\n\nBREAKING CHANGE: the cache moved', [ANDROID], 'b'.repeat(40))],
-      scopes,
       sections,
     )
     expect(entries.map((e) => [e.section, [...e.surfaces]])).toEqual([
@@ -783,43 +755,40 @@ describe('client release notes', () => {
 })
 
 /**
- * #3424. The scope gate is an allowlist, so a new product scope was dropped
- * silently, and a commit left out of the notes also added nothing to the version
- * bump, could not trigger a release, and lost its `!`. Every scope is now
- * classified, and `check` fails for a release-note commit that ships under a scope
- * that is not product.
+ * #3424, on the axis of #3496. A change that ships must not vanish from the notes by
+ * accident: what used to hide it was an unlisted or tooling scope, and now only a wrong
+ * type can. The gate refuses that, and the opposite mistake while a title can still be edited.
  */
-describe('fail closed: a classified scope, or nothing that ships', () => {
+describe('fail closed: the type must fit what changed', () => {
   const CLIENT = ['apps/ios/Sources/Services/SpeechService.swift', 'apps/android/app/src/main/java/org/llamenos/hotline/stt/Speech.kt']
   const DEPLOY = ['deploy/docker/kamailio/kamailio.cfg', 'deploy/ansible/roles/kamailio/templates/kamailio.cfg.j2']
-  const violationsOf = (message: string, paths: readonly string[] = SHIPPING) => scopeViolations([commit(message, paths)], scopes, sections)
+  const CI = ['.github/workflows/ci.yml', 'scripts/ci/mac-runner-disk-guard.sh']
 
-  test('feat(admin) on a shipping path is listed once admin is classified as product', () => {
-    expect(listedAs('feat(admin): Test tools section to simulate a call (#3164)', ['src/client/routes/admin/test-tools.tsx'])).toEqual([
-      ['minor', 'Features', 'Test tools section to simulate a call (#3164)'],
-    ])
-    expect(violationsOf('feat(admin): x')).toEqual([])
+  test.each(['build', 'chore', 'ci', 'docs', 'test'])('%s over shipped code is refused on the pull request and once merged', (type) => {
+    expect(refused(`${type}(worker): x`, SHIPPING, 'pull-request')).toEqual(['drops-shipped-change'])
+    expect(refused(`${type}(worker): x`, SHIPPING, 'merged')).toEqual(['drops-shipped-change'])
   })
 
-  test('feat(newscope) on a shipping path fails the job and names the commit and the scope', () => {
-    const sha = 'c'.repeat(40)
-    const [v, ...rest] = scopeViolations([commit('feat(newscope): x (#1)', SHIPPING, sha)], scopes, sections)
-    expect(rest).toEqual([])
-    expect(v).toMatchObject({ sha, scope: 'newscope', why: 'unclassified', unclassified: ['newscope'] })
-    expect(describeViolation(v)).toContain('ccccccccc "feat(newscope): x (#1)"')
-    expect(describeViolation(v)).toContain('`newscope`')
-    // Nothing new is published by default while it fails.
-    expect(kindOf('feat(newscope): x')).toBe('excluded:scope')
+  test.each(['refactor', 'style', 'revert'])('%s may change anything', (type) => {
+    expect(refused(`${type}(worker): x`, SHIPPING)).toEqual([])
+    expect(refused(`${type}(worker): x`, SHIPPING, 'merged')).toEqual([])
   })
 
-  test('feat(fleet) is still left out, and silent when it touches nothing that ships', () => {
-    expect(kindOf('feat(fleet): x', ['orchestrator/src/x.ts'])).toBe('excluded:scope')
-    expect(violationsOf('feat(fleet): x', ['orchestrator/src/x.ts'])).toEqual([])
+  test.each(['feat', 'fix', 'perf', 'security', 'privacy'])('%s over nothing that ships is refused on the pull request, and left out once merged', (type) => {
+    expect(refused(`${type}(ci): x`, CI)).toEqual(['ships-nothing'])
+    expect(refused(`${type}(ci): x`, CI, 'merged')).toEqual([])
+    expect(kindOf(`${type}(ci): x`, CI)).toBe('excluded:non-shipping-paths')
   })
 
-  test('feat(fleet) that changes a shipping path fails the job: re-scope it', () => {
-    expect(violationsOf('feat(fleet): x', ['apps/worker/services/settings.ts'])).toMatchObject([{ scope: 'fleet', why: 'tooling' }])
-    expect(kindOf('feat(fleet): x', ['apps/worker/services/settings.ts'])).toBe('excluded:scope')
+  test('a breaking marker is published for any type that touches what ships, and refused on a pull request that ships nothing', () => {
+    expect(kindOf('chore(fleet)!: x')).toBe('listed')
+    expect(kindOf('feat(newscope)!: x')).toBe('listed')
+    expect(kindOf('docs: a\n\nBREAKING CHANGE: b')).toBe('listed')
+    expect(refused('chore(fleet)!: x')).toEqual([])
+    expect(refused('feat(fleet)!: x', ['orchestrator/src/x.ts'])).toEqual(['ships-nothing'])
+    expect(refused('ci: x\n\nBREAKING CHANGE: y', CI)).toEqual(['ships-nothing'])
+    // A break that touches only tests or CI ships nothing.
+    expect(kindOf('feat(stt)!: x', ['apps/ios/Tests/UI/FooTests.swift'])).toBe('excluded:non-shipping-paths')
   })
 
   test('feat(stt)! on a client path is a breaking entry, and a major changeset is a minor bump on 0.x', () => {
@@ -828,29 +797,89 @@ describe('fail closed: a classified scope, or nothing that ships', () => {
     ])
   })
 
-  // A breaking marker passes the scope gate as it passes the type gate; paths are the one gate left.
-  test('a breaking marker passes the scope gate, whatever the scope, and is stopped only by its paths', () => {
-    expect(kindOf('feat(fleet)!: x', ['apps/worker/services/settings.ts'])).toBe('listed')
-    expect(kindOf('feat(newscope)!: x')).toBe('listed')
-    expect(kindOf('fix(fleet): a\n\nBREAKING CHANGE: b')).toBe('listed')
-    expect(violationsOf('feat(fleet)!: x', ['apps/worker/services/settings.ts'])).toHaveLength(1)
+  test('an unknown type or a non-conventional title is refused on the pull request, whatever it changes', () => {
+    for (const paths of [SHIPPING, CI]) {
+      expect(refused('deploy: x', paths)).toEqual(['unknown-type'])
+      expect(refused('wip(worker): x', paths)).toEqual(['unknown-type'])
+      expect(refused('Revert "feat: x"', paths)).toEqual(['not-conventional'])
+    }
   })
 
-  test('feat(fleet)! touching only orchestrator paths is left out', () => {
-    expect(kindOf('feat(fleet)!: x', ['orchestrator/src/x.ts', 'tests/orchestrator/x.test.ts'])).toBe('excluded:non-shipping-paths')
-    expect(violationsOf('feat(fleet)!: x', ['orchestrator/src/x.ts'])).toEqual([])
-    // A break that touches only tests or CI ships nothing, under any scope.
-    expect(kindOf('feat(stt)!: x', ['apps/ios/Tests/UI/FooTests.swift'])).toBe('excluded:non-shipping-paths')
+  test('once merged, those are refused only when a shipped change would be lost', () => {
+    expect(refused('deploy: x', SHIPPING, 'merged')).toEqual(['unknown-type'])
+    expect(refused('not a conventional commit', SHIPPING, 'merged')).toEqual(['not-conventional'])
+    expect(refused('deploy: x', CI, 'merged')).toEqual([])
+    expect(refused('deploy!: x', SHIPPING, 'merged')).toEqual([])
+  })
+
+  test('documentation, dependencies and image definitions: each only for the types that describe them', () => {
+    const docs = ['docs/QUICKSTART.md', 'README.md', 'site/src/content/docs/en/x.md']
+    expect(refused('docs: x', docs)).toEqual([])
+    expect(refused('chore: x', docs)).toEqual([])
+    expect(refused('docs: x', ['bun.lockb'])).toEqual(['drops-shipped-change'])
+    for (const type of ['build', 'chore', 'ci', 'test']) {
+      expect(refused(`${type}: x`, ['bun.lockb', 'package.json', 'apps/desktop/Cargo.lock', 'packages/crypto/Cargo.toml'])).toEqual([])
+    }
+    expect(refused('build(docker): bump the base images', ['deploy/docker/Dockerfile', 'signal-notifier/Dockerfile'])).toEqual([])
+    expect(refused('ci: bump the base images', ['deploy/docker/Dockerfile'])).toEqual(['drops-shipped-change'])
+    expect(refused('build(docker): x', ['deploy/docker/docker-compose.yml'])).toEqual(['drops-shipped-change'])
+  })
+
+  // `.github/dependabot.yml` writes these titles, so the gate must accept what they change.
+  test("every Dependabot prefix passes the gate on that ecosystem's files", () => {
+    const config = Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/dependabot.yml'), 'utf8')) as {
+      updates: { 'package-ecosystem': string; 'commit-message': { prefix: string } }[]
+    }
+    const changes: Record<string, readonly string[]> = {
+      'github-actions': ['.github/workflows/ci.yml'],
+      docker: ['deploy/docker/Dockerfile', 'sip-bridge/Dockerfile'],
+    }
+    expect(config.updates.map((u) => u['package-ecosystem']).sort()).toEqual(Object.keys(changes).sort())
+    for (const u of config.updates) {
+      expect(refused(`${u['commit-message'].prefix}: bump x from 1 to 2`, changes[u['package-ecosystem']])).toEqual([])
+    }
+  })
+
+  test('the release commit is the one chore that may change what ships, and only over the files knope versions', () => {
+    const files = [...loadReleaseFiles(), '.changeset/commit-00000-patch-aaaaaaaaaaaa.md']
+    expect(refused('chore: prepare release 0.22.1', files)).toEqual([])
+    expect(refused('chore: prepare release 0.22.1 (#3539)', files, 'merged')).toEqual([])
+    expect(refused('chore: prepare release 0.22.1', [...files, 'apps/worker/x.ts'])).toEqual(['drops-shipped-change'])
+    expect(refused('chore: bump versions', ['deploy/helm/llamenos/Chart.yaml'])).toEqual(['drops-shipped-change'])
+  })
+
+  test('manifests and documents riding along with tooling do not make it ship; a lockfile or product file does', () => {
+    expect(shipsSomething(['orchestrator/src/x.ts', 'package.json', 'docs/operations/monitoring.md'])).toBe(false)
+    expect(shipsSomething(['tests/x.ts', 'apps/worker/package.json'])).toBe(false)
+    expect(shipsSomething(['apps/worker/package.json'])).toBe(true)
+    expect(shipsSomething(['docs/QUICKSTART.md'])).toBe(true)
+    expect(shipsSomething(['package.json', 'bun.lockb', '.github/workflows/ci.yml'])).toBe(true)
+    expect(shipsSomething(['orchestrator/src/x.ts', 'deploy/docker/.env.example'])).toBe(true)
+    expect(shipsSomething([])).toBe(true)
+  })
+
+  test('the refusal names the file and the type to use', () => {
+    const describe_ = (message: string, paths: readonly string[]): string =>
+      describeViolation(typeViolations([commit(message, paths, 'c'.repeat(40))], gate, 'pull-request')[0], sections)
+    const dropped = describe_('chore(worker): add a retry to the call router', ['apps/worker/lib/call-router.ts'])
+    expect(dropped).toContain('ccccccccc "chore(worker): add a retry to the call router"')
+    expect(dropped).toContain('this diff touches shipping code (`apps/worker/lib/call-router.ts`)')
+    expect(dropped).toContain('`fix` or `feat`')
+    expect(describe_('feat(x): y', ['.github/workflows/ci.yml'])).toContain('Use `ci`')
+    expect(describe_('fix(x): y', ['tests/x.ts', 'package.json'])).toContain('Use `test`')
+    expect(describe_('feat(x): y', ['orchestrator/src/x.ts', 'tests/x.ts'])).toContain('Use `chore`')
+    expect(describe_('deploy: y', SHIPPING)).toContain('`fix(deploy): …`')
+    expect(describe_('whatever', SHIPPING)).toContain('Types: build, chore, ci, docs, feat')
   })
 
   test('a range whose only commit is fix(sip-edge) on deploy paths produces a release', () => {
-    const entries = noteEntries([commit('fix(sip-edge): authenticate the carrier at the edge (#3232)', DEPLOY)], scopes, sections)
+    const entries = noteEntries([commit('fix(sip-edge): authenticate the carrier at the edge (#3232)', DEPLOY)], sections)
     expect(entries.map((e) => [e.type, e.section])).toEqual([['patch', 'Fixes']])
   })
 
-  // The motivating case: the real commit, the real file list. It must fail, naming the commit.
-  test("#3403's real commit and file list fails the job, naming the commit", () => {
-    const sha = '9d5fbd1622afa239012416113596ca470aef9fec'
+  // The motivating case of #3424: the real commit, the real file list. Under the scope rule it
+  // was refused for saying `infra`; it is a correctly typed fix and now reaches the notes as is.
+  test("#3403's real commit and file list is published as written", () => {
     const files = [
       '.github/workflows/ci.yml',
       'apps/worker/__tests__/unit/routes/health.test.ts',
@@ -868,56 +897,13 @@ describe('fail closed: a classified scope, or nothing that ships', () => {
       'src/server/index.ts',
     ]
     const message = 'fix(infra): retire NOTIFIER_URL; the sidecar address is SIGNAL_NOTIFIER_URL, pinned (#3403)\n\n## Summary\n\nThe sidecar address had two names.'
-    const [v, ...rest] = scopeViolations([commit(message, files, sha)], scopes, sections)
-    expect(rest).toEqual([])
-    expect(v).toMatchObject({ sha, scope: 'infra', why: 'tooling' })
-    expect(describeViolation(v)).toContain(`${sha.slice(0, 9)} "fix(infra): retire NOTIFIER_URL`)
-    // Re-scoped to an allowlisted product scope, the same commit reaches the notes through the normal path.
-    expect(scopeViolations([commit(message.replace('(infra)', '(signal-notifier)'), files, sha)], scopes, sections)).toEqual([])
-    expect(kindOf(message.replace('(infra)', '(signal-notifier)'), files)).toBe('listed')
+    expect(kindOf(message, files)).toBe('listed')
+    expect(refused(message, files)).toEqual([])
+    // The same change typed so that it would vanish is what the gate stops.
+    expect(refused(message.replace('fix(', 'chore('), files, 'merged')).toEqual(['drops-shipped-change'])
   })
 
-  test('fix(infra) touching only workflow files stays silent', () => {
-    expect(violationsOf('fix(infra): pin the runner image', ['.github/workflows/ci.yml'])).toEqual([])
-    expect(violationsOf('fix(infra): x', ['.github/workflows/ci.yml', 'scripts/ci/mac-runner-disk-guard.sh', 'tests/helpers.ts'])).toEqual([])
-    // Left out, and not a failure: it ships nothing, so nothing is lost.
-    expect(kindOf('fix(infra): pin the runner image', ['.github/workflows/ci.yml'])).toBe('excluded:scope')
-  })
-
-  test('fix(infra) that edits the docker env example fails; re-scoped to deploy it does not', () => {
-    expect(violationsOf('fix(infra): x', ['deploy/docker/.env.example'])).toHaveLength(1)
-    expect(violationsOf('fix(deploy): x', ['deploy/docker/.env.example'])).toEqual([])
-  })
-
-  test('only release-note types and breaking markers are checked', () => {
-    expect(violationsOf('chore(newscope): x')).toEqual([])
-    expect(violationsOf('docs(newscope): x')).toEqual([])
-    expect(violationsOf('chore(newscope): x\n\nBREAKING CHANGE: y')).toHaveLength(1)
-    expect(violationsOf('security(newscope): x')).toHaveLength(1)
-    expect(violationsOf('privacy(newscope): x')).toHaveLength(1)
-    expect(violationsOf('fix: unscoped is whole-product')).toEqual([])
-    expect(violationsOf('not a conventional commit')).toEqual([])
-  })
-
-  // site is a product scope: its commits reach the notes, and the gate still bites everything else.
-  test('fix(site) and feat(site) are listed, whatever the site paths; fix(infra) on the same paths is still refused', () => {
-    const paths = ['site/src/components/Header.astro', 'site/package.json', 'bun.lockb', 'CLAUDE.md', '.github/workflows/ci.yml']
-    expect(violationsOf('feat(site): docs navigation (#3455)', paths)).toEqual([])
-    expect(kindOf('feat(site): docs navigation (#3455)', paths)).toBe('listed')
-    expect(kindOf('fix(site): guides give the mounted callback paths (#3448)', ['site/src/content/docs/en/deploy/providers/twilio.md'])).toBe('listed')
-    expect(violationsOf('fix(infra): docs navigation (#3455)', paths)).toMatchObject([{ scope: 'infra', why: 'tooling' }])
-    // site is not a way to hide a shipping path under a tooling scope: the same paths under `ci` still fail.
-    expect(violationsOf('fix(ci): x', paths)).toMatchObject([{ scope: 'ci', why: 'tooling' }])
-  })
-
-  test('a multi-scope commit fails on an unclassified part, or when every part is tooling and it ships', () => {
-    expect(violationsOf('fix(worker,fleet): x')).toEqual([])
-    expect(violationsOf('fix(worker,newscope): x')).toMatchObject([{ why: 'unclassified', unclassified: ['newscope'] }])
-    expect(violationsOf('fix(fleet,ci): x')).toMatchObject([{ why: 'tooling' }])
-    expect(violationsOf('fix(fleet,ci): x', ['orchestrator/src/x.ts'])).toEqual([])
-  })
-
-  test('the new product scopes from the table in #3424 are all admitted', () => {
+  test('the product commits of the areas #3424 found dropped are all admitted', () => {
     const table: [string, readonly string[]][] = [
       ['feat(admin): Test tools section to simulate a call, hang-up, voicemail and message (#3164)', ['src/client/routes/admin.tsx']],
       ['fix(admin): show no-hub notice when the active hub is dropped (#3183)', ['src/client/routes/admin.tsx']],
@@ -930,69 +916,47 @@ describe('fail closed: a classified scope, or nothing that ships', () => {
       ['fix(hub-chain): chain-derived writer (#3233)', ['apps/worker/services/hub-chain.ts']],
     ]
     for (const [message, paths] of table) expect([message, kindOf(message, paths)]).toEqual([message, 'listed'])
-    expect(noteEntries(table.map(([m, p], i) => commit(m, p, String(i).repeat(40))), scopes, sections)).toHaveLength(table.length)
-  })
-
-  test('the three scopes the issue puts on the tooling list fail on their product commits', () => {
-    expect(violationsOf('feat(release): per-client release notes (#3353)', ['scripts/generate-update-manifest.sh'])).toHaveLength(1)
-    expect(violationsOf('fix(infra): retire NOTIFIER_URL (#3403)', ['deploy/docker/docker-compose.yml'])).toHaveLength(1)
-    expect(violationsOf('fix(deps): upgrade packages closing published advisories (#3390)', ['Dockerfile.build', 'signal-notifier/package.json'])).toHaveLength(1)
+    expect(noteEntries(table.map(([m, p], i) => commit(m, p, String(i).repeat(40))), sections)).toHaveLength(table.length)
   })
 })
 
-describe('rescoped_commits — fixing the scope of a commit that already merged', () => {
+describe('retitled_commits — correcting a commit that already merged', () => {
   const sha = 'd'.repeat(40)
-  const infra = commit('fix(infra)!: retire NOTIFIER_URL (#3403)', ['deploy/docker/docker-compose.yml'], sha)
+  const wrong = commit('chore(infra)!: retire NOTIFIER_URL (#3403)', ['deploy/docker/docker-compose.yml'], sha)
 
-  test('replaces the subject scope, keeps the bang and the body, and leaves other commits alone', () => {
+  test('replaces the type and scope, keeps the bang and the body, and leaves other commits alone', () => {
     const other = commit('fix(infra): other', ['deploy/docker/docker-compose.yml'], 'e'.repeat(40))
-    const [a, b] = applyRescopes([commit(`${infra.message}\n\nbody`, infra.paths, sha), other], new Map([[sha.slice(0, 12), 'signal-notifier']]), scopes)
+    const [a, b] = applyRetitles([commit(`${wrong.message}\n\nbody`, wrong.paths, sha), other], new Map([[sha.slice(0, 12), 'fix(signal-notifier)']]))
     expect(a.message).toBe('fix(signal-notifier)!: retire NOTIFIER_URL (#3403)\n\nbody')
     expect(b).toBe(other)
-    expect(scopeViolations([a], scopes, sections)).toEqual([])
   })
 
-  test('only to a product scope: a re-scope is not a way to silence a commit', () => {
-    expect(() => applyRescopes([infra], new Map([[sha.slice(0, 12), 'fleet']]), scopes)).toThrow('product scope')
-    expect(() => applyRescopes([infra], new Map([[sha.slice(0, 12), 'nonsense']]), scopes)).toThrow('product scope')
+  test('not a way to silence a commit: the gate judges the corrected title', () => {
+    const merged = commit('feat(x): y', SHIPPING, sha)
+    const retitled = applyRetitles([merged], new Map([[sha.slice(0, 12), 'chore']]))
+    expect(typeViolations(retitled, gate, 'merged').map((v) => v.why)).toEqual(['drops-shipped-change'])
   })
 
-  test('knope.toml re-scopes the merged commits that motivated this, to product scopes', () => {
-    const rescopes = loadRescopes()
-    expect([...rescopes.keys()].every((k) => /^[0-9a-f]{12}$/.test(k))).toBe(true)
-    applyRescopes([], rescopes, scopes)
-    expect([...rescopes.values()]).toEqual(['deploy', 'signal-notifier', 'deploy'])
-  })
-
-  // #3431 merged as `fix(infra)` and made SIGNAL_NOTIFIER_AT_REST_SECRET a required deployment secret.
-  // Its real file list: without the entry the gate refuses it; with it, the note reaches a self-hoster.
-  test("#3431's real commit is refused without its knope.toml entry and listed with it", () => {
-    const sha = 'd9187bc9fc751a986550b8194ed00f68d8420516'
-    const files = [
-      '.env.example',
-      '.github/workflows/ci.yml',
-      'deploy/PRODUCTION_CHECKLIST.md',
-      'deploy/ansible/scripts/check-no-default-secrets.py',
-      'deploy/docker/.env.example',
-      'deploy/docker/docker-compose.yml',
-      'deploy/docker/first-run.sh',
-      'deploy/docker/tests/no-default-secrets.test.ts',
-      'docs/QUICKSTART.md',
-    ]
-    const message = 'fix(infra): deploy SIGNAL_NOTIFIER_AT_REST_SECRET; pin every variable the notifier reads (#3422) (#3431)'
-    const as = (rescopes: ReadonlyMap<string, string>) => applyRescopes([commit(message, files, sha)], rescopes, scopes)
-    expect(scopeViolations(as(new Map()), scopes, sections)).toMatchObject([{ scope: 'infra', why: 'tooling' }])
-    const rescoped = as(loadRescopes())
-    expect(scopeViolations(rescoped, scopes, sections)).toEqual([])
-    expect(noteEntries(rescoped, scopes, sections).map((e) => [e.section, e.description])).toEqual([
-      ['Fixes', 'deploy SIGNAL_NOTIFIER_AT_REST_SECRET; pin every variable the notifier reads (#3422) (#3431)'],
+  test('knope.toml retitles merged commits, each to a known type', () => {
+    expect([...loadRetitles()]).toEqual([
+      ['8970ad807b21', 'fix(deploy)'],
+      ['9d5fbd1622af', 'fix(signal-notifier)'],
+      ['d9187bc9fc75', 'fix(deploy)'],
+      ['5c4820d3bfcf', 'refactor(deploy)'],
+      ['dcb1039d21bd', 'refactor'],
+      ['973a9f6a582e', 'style'],
     ])
   })
 
-  test('a malformed table is refused', () => {
+  test.each([
+    ['abc = "fix"'],
+    ['aaaaaaaaaaaa = "deploy"'],
+    ['aaaaaaaaaaaa = "fix(a)(b)"'],
+    ['aaaaaaaaaaaa = ""'],
+  ])('a malformed entry is refused: %s', (entry) => {
     const toml = join(mkdtempSync(join(tmpdir(), 'notes-scope-')), 'knope.toml')
-    writeFileSync(toml, '[package]\nscopes = ["a"]\n[package.rescoped_commits]\nabc = "a"\n')
-    expect(() => loadRescopes(toml)).toThrow('at least 12 hex digits')
+    writeFileSync(toml, `[package]\nextra_changelog_sections = [{ name = "Security", types = ["security"] }]\n[package.retitled_commits]\n${entry}\n`)
+    expect(() => loadRetitles(toml)).toThrow('at least 12 hex digits')
   })
 })
 
@@ -1176,8 +1140,8 @@ describe('release boundaries must be reachable from main', () => {
   })
 })
 
-// The check that runs on the pull request, where the title can still be edited. Same rule as
-// `check` (scopeViolations); only the commit it judges differs: the squash commit the PR becomes.
+// The check that runs on the pull request, where the title can still be edited. The gate of
+// `check` (typeViolations) on the squash commit the PR becomes.
 describe('check-pr — the same gate, before the merge', () => {
   const repos: string[] = []
   afterAll(() => {
@@ -1211,61 +1175,60 @@ describe('check-pr — the same gate, before the merge', () => {
     mkdirSync(join(dir, 'apps/worker'), { recursive: true })
     writeFileSync(join(dir, 'apps/worker/other.ts'), 'y')
     git('add', '.')
-    git('commit', '-m', 'fix(infra): someone else, already on main')
+    git('commit', '-m', 'chore: someone else, already on main')
     git('update-ref', 'refs/remotes/origin/main', 'HEAD')
     git('checkout', '-q', 'pr')
-    return { dir, git, run: (title: string, body = '') => pullRequestViolations('origin/main', 'HEAD', title, body, scopes, sections, dir) }
+    const run = (title: string, body = '') => {
+      const { range, violations } = pullRequestViolations('origin/main', 'HEAD', title, body, gate, dir)
+      return { range, violations, why: violations.map((v) => v.why) }
+    }
+    return { dir, git, run }
   }
 
-  test('a mis-scoped title on a shipping path is refused, naming the scope and the range', () => {
+  test('a mistyped title on a shipping path is refused, naming the range', () => {
     const { run } = pr({ 'deploy/docker/.env.example': 'A=1' })
-    const { violations, range } = run('fix(infra): deploy a new required secret (#1)')
-    expect(violations).toMatchObject([{ scope: 'infra', why: 'tooling' }])
-    expect(describeViolation(violations[0])).toContain('"fix(infra): deploy a new required secret (#1)"')
+    const { violations, why, range } = run('chore(deploy): a new required secret (#1)')
+    expect(why).toEqual(['drops-shipped-change'])
+    expect(describeViolation(violations[0], sections)).toContain('"chore(deploy): a new required secret (#1)"')
     expect(range).toMatch(/^[0-9a-f]{9}\.\.HEAD$/)
   })
 
-  test('the same change under a product scope, or with a classified `site`, passes', () => {
-    expect(pr({ 'deploy/docker/.env.example': 'A=1' }).run('fix(deploy): a new required secret').violations).toEqual([])
-    expect(pr({ 'site/src/x.astro': 'a' }).run('feat(site): docs navigation').violations).toEqual([])
-  })
-
-  test('an unclassified scope on a shipping path is refused', () => {
-    expect(pr({ 'apps/worker/x.ts': 'a' }).run('feat(newscope): x').violations).toMatchObject([{ scope: 'newscope', why: 'unclassified' }])
-  })
-
-  test('a mis-scoped title that touches only CI stays silent, as it does on main', () => {
-    expect(pr({ '.github/workflows/x.yml': 'a' }).run('fix(infra): pin the runner').violations).toEqual([])
+  test('the same change typed as what it is passes, under any scope', () => {
+    for (const scope of ['deploy', 'infra', 'newscope']) {
+      expect(pr({ 'deploy/docker/.env.example': 'A=1' }).run(`fix(${scope}): a new required secret`).why).toEqual([])
+    }
+    expect(pr({ 'site/src/x.astro': 'a' }).run('feat(site): docs navigation').why).toEqual([])
+    expect(pr({ '.github/workflows/x.yml': 'a' }).run('ci: pin the runner').why).toEqual([])
   })
 
   // Squash merging lands the title, not the branch commits: judging the branch's own messages
   // would flag a commit that is squashed away and pass a title no commit mentions.
   test('the title is judged, not the messages of the branch commits', () => {
-    const { run } = pr({ 'deploy/docker/.env.example': 'A=1' }, ['fix(infra): wip'])
-    expect(run('fix(deploy): a new required secret').violations).toEqual([])
-    expect(run('fix(infra): a new required secret').violations).toHaveLength(1)
+    const { run } = pr({ 'deploy/docker/.env.example': 'A=1' }, ['chore: wip'])
+    expect(run('fix(deploy): a new required secret').why).toEqual([])
+    expect(run('chore(deploy): a new required secret').why).toEqual(['drops-shipped-change'])
   })
 
-  test('the body is part of the message: a BREAKING CHANGE footer makes a tooling scope refused', () => {
-    const { run } = pr({ 'apps/worker/x.ts': 'a' })
-    expect(run('chore(infra): tidy').violations).toEqual([])
-    expect(run('chore(infra): tidy', '## Summary\n\nBREAKING CHANGE: the env var is renamed').violations).toHaveLength(1)
+  test('the body is part of the message: a BREAKING CHANGE footer publishes a chore, and is refused over CI', () => {
+    expect(pr({ 'apps/worker/x.ts': 'a' }).run('chore: tidy', '## Summary\n\nBREAKING CHANGE: the env var is renamed').why).toEqual([])
+    expect(pr({ '.github/workflows/x.yml': 'a' }).run('ci: tidy', '## Summary\n\nBREAKING CHANGE: nothing').why).toEqual(['ships-nothing'])
   })
 
   // Only the PR's own paths count: apps/worker/other.ts landed on main after the branch point.
   test('the range is merge-base..HEAD, not main..HEAD, so commits already on main are not re-flagged', () => {
     const { run } = pr({ '.github/workflows/x.yml': 'a' })
-    expect(run('fix(infra): pin the runner').violations).toEqual([])
+    expect(run('feat: pin the runner').why).toEqual(['ships-nothing'])
+    expect(run('ci: pin the runner').why).toEqual([])
   })
 
   test('it cannot pass vacuously: no commits, no changed files, no title, no merge base are errors', () => {
     const { dir, git, run } = pr({ 'apps/worker/x.ts': 'a' })
     expect(() => run('')).toThrow('no title')
-    expect(() => pullRequestViolations('origin/main', 'origin/main', 'fix(infra): x', '', scopes, sections, dir)).toThrow('holds no commits')
-    expect(() => pullRequestViolations('origin/nope', 'HEAD', 'fix(infra): x', '', scopes, sections, dir)).toThrow('merge-base')
+    expect(() => pullRequestViolations('origin/main', 'origin/main', 'fix(infra): x', '', gate, dir)).toThrow('holds no commits')
+    expect(() => pullRequestViolations('origin/nope', 'HEAD', 'fix(infra): x', '', gate, dir)).toThrow('merge-base')
     git('checkout', '-q', '-b', 'empty', 'origin/main')
     git('commit', '--allow-empty', '-m', 'fix(infra): nothing')
-    expect(() => pullRequestViolations('origin/main', 'HEAD', 'fix(infra): x', '', scopes, sections, dir)).toThrow('changes no files')
+    expect(() => pullRequestViolations('origin/main', 'HEAD', 'fix(infra): x', '', gate, dir)).toThrow('changes no files')
   })
 
   test('landingCommit joins the title and a non-empty body', () => {
@@ -1273,12 +1236,14 @@ describe('check-pr — the same gate, before the merge', () => {
     expect(landingCommit('a', 'fix(x): t', '\n body \n', ['p']).message).toBe('fix(x): t\n\nbody')
   })
 
-  // The shapes that broke main (#3431's deploy files, #3455's site + lockfile), as pull requests: refused at the PR.
+  // The shapes that broke main (#3431's deploy files, #3455's site + lockfile), as pull requests.
+  // Correctly typed they need no edit; typed so that they would vanish, they are refused.
   test.each([
-    ['fix(infra): deploy SIGNAL_NOTIFIER_AT_REST_SECRET (#3431)', { 'deploy/docker/.env.example': 'A=1', 'deploy/PRODUCTION_CHECKLIST.md': 'a' }, 'infra'],
-    ['feat(infra): docs navigation (#3455)', { 'site/src/components/Header.astro': 'a', 'bun.lockb': 'b' }, 'infra'],
-  ] as const)('%s', (title, files, scope) => {
-    expect(pr({ ...files }).run(title).violations).toMatchObject([{ scope, why: 'tooling' }])
+    ['fix(infra): deploy SIGNAL_NOTIFIER_AT_REST_SECRET (#3431)', { 'deploy/docker/.env.example': 'A=1', 'deploy/PRODUCTION_CHECKLIST.md': 'a' }],
+    ['feat(infra): docs navigation (#3455)', { 'site/src/components/Header.astro': 'a', 'bun.lockb': 'b' }],
+  ] as const)('%s', (title, files) => {
+    expect(pr({ ...files }).run(title).why).toEqual([])
+    expect(pr({ ...files }).run(title.replace(/^\w+/, 'chore')).why).toEqual(['drops-shipped-change'])
   })
 })
 

@@ -137,13 +137,14 @@ jobs:
         id: last
         run: echo "tag=$(bun scripts/release/notes-scope.ts last-tag)" >> "$GITHUB_OUTPUT"
 
-      # Fail closed (#3424): a feat/fix/breaking commit that changes a path that ships,
-      # under a scope that knope.toml lists nowhere (`scopes`, `tooling_scopes`) or lists
-      # as tooling, would be silently left out of the notes, add nothing to the version
-      # bump, and lose its `!`. Name the commit and stop; the author classifies the scope
-      # or re-scopes the commit, and the PR keeps updating once main is clean. The same
-      # check runs again inside knope's `changesets` step, so it cannot be skipped.
-      - name: Every release-note commit has a classified scope
+      # Fail closed (#3424): a commit whose type publishes nothing (`chore`, `ci`,
+      # `test`, `docs`, `build`, or an unknown one) but which changes something that
+      # ships would be silently left out of the notes and add nothing to the version
+      # bump. Name the commit and stop; its message is immutable, so the type is
+      # corrected in knope.toml `[package.retitled_commits]`, and the PR keeps updating
+      # once main is clean. The same check runs again inside knope's `changesets`
+      # step, so it cannot be skipped.
+      - name: No commit type drops a shipped change
         env:
           LAST_TAG: ${{ steps.last.outputs.tag }}
         run: bun scripts/release/notes-scope.ts check "$LAST_TAG" HEAD
@@ -182,14 +183,14 @@ jobs:
           exit "${status}"
 
       # Release notes contain only end-user-relevant changes: knope.toml and
-      # scripts/release/notes-scope.ts keep everything else out by commit type,
-      # scope and the paths a commit touched. That
+      # scripts/release/notes-scope.ts keep everything else out by commit type
+      # and the paths a commit touched. That
       # exclusion must be visible, not silent — a product change the rule
       # misjudged would otherwise vanish from the notes. So every commit it
       # drops is listed in the release PR body, where the release is reviewed:
-      # left-out security/perf-style commits first, then other release-note
-      # types under a non-product scope, then every other type in a collapsed
-      # block. The body also lists the environment variable names the range removed
+      # left-out security/privacy/perf commits first, then commits that changed
+      # shipped files under a type that publishes nothing, then those that ship
+      # nothing, then every other type in a collapsed block. The body also lists the environment variable names the range removed
       # (#3424), so a rename no commit marks as breaking is reviewed. knope's
       # CreatePullRequest rewrites the body on every run, so appending here is
       # idempotent per run.
