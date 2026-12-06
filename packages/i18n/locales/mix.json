@@ -4198,8 +4198,8 @@
     "detailMetadata": "Info",
     "detailTitle": "Note",
     "detailUpdated": "Updated",
-    "createCallEmpty": "There is no call to file this note against, so it can't be saved yet. A note belongs to a call, and none is available to you right now.",
-    "createCallLoadFailed": "Couldn't load your calls. Check your connection and try again."
+    "createCallEmpty": "No hay ninguna llamada a la que asociar esta nota, así que todavía no se puede guardar. Una nota pertenece a una llamada y ahora mismo no tienes ninguna disponible.",
+    "createCallLoadFailed": "No se pudieron cargar tus llamadas. Comprueba tu conexión e inténtalo de nuevo."
   },
   "notificationChannelGeneral": "General",
   "adminEntityType": {

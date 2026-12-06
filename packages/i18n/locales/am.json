@@ -1981,8 +1981,8 @@
     "detailMetadata": "Info",
     "detailTitle": "Note",
     "detailUpdated": "Updated",
-    "createCallEmpty": "There is no call to file this note against, so it can't be saved yet. A note belongs to a call, and none is available to you right now.",
-    "createCallLoadFailed": "Couldn't load your calls. Check your connection and try again."
+    "createCallEmpty": "ይህን ማስታወሻ የሚያስቀምጡበት ጥሪ ስለሌለ እስካሁን ማስቀመጥ አይቻልም። ማስታወሻ የአንድ ጥሪ ነው፤ አሁን ለእርስዎ የሚገኝ ጥሪ የለም።",
+    "createCallLoadFailed": "ጥሪዎችዎን መጫን አልተቻለም። ግንኙነትዎን ያረጋግጡና እንደገና ይሞክሩ።"
   },
   "capturePolicy": {
     "hiddenWhileCaptured": "ማያ ገጽዎ እየተቀረጸ፣ እየተንጸባረቀ ወይም እየተጋራ ባለበት ጊዜ ይዘቱ ተደብቋል።",

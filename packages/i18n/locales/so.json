@@ -4457,8 +4457,8 @@
     "detailMetadata": "Info",
     "detailTitle": "Note",
     "detailUpdated": "Updated",
-    "createCallEmpty": "There is no call to file this note against, so it can't be saved yet. A note belongs to a call, and none is available to you right now.",
-    "createCallLoadFailed": "Couldn't load your calls. Check your connection and try again."
+    "createCallEmpty": "Wicitaan lagu kaydiyo qoraalkan ma jiro, sidaa darteed weli lama kaydin karo. Qoraal waxa uu ka tirsan yahay wicitaan, hadana wicitaan adiga kuu diyaar ah ma jiro.",
+    "createCallLoadFailed": "Wicitaannadaada lama soo rari karin. Hubi isku xirkaaga oo mar kale isku day."
   },
   "import": {
     "deviceKeyPlaceholder": "Enter key hex",

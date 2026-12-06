@@ -2668,10 +2668,10 @@
   "note": {
     "copied": "Note text copied",
     "copyText": "Copy Text",
-    "createCallEmpty": "There is no call to file this note against, so it can't be saved yet. A note belongs to a call, and none is available to you right now.",
+    "createCallEmpty": "لا توجد مكالمة يمكن ربط هذه الملاحظة بها، لذا لا يمكن حفظها بعد. تنتمي الملاحظة إلى مكالمة، ولا تتوفر لك أي مكالمة حاليًا.",
     "createCallIdLabel": "Associated Call",
     "createCallIdPlaceholder": "Call ID (optional)",
-    "createCallLoadFailed": "Couldn't load your calls. Check your connection and try again.",
+    "createCallLoadFailed": "تعذّر تحميل مكالماتك. تحقق من اتصالك وأعد المحاولة.",
     "createFieldRequired": "{{field}} is required",
     "createFieldsLabel": "Details",
     "createSave": "Save",
