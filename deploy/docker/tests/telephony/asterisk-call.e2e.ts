@@ -992,7 +992,7 @@ async function callAndListen(caller: string, hotline: string, name: string, hold
 }
 
 test('a queued caller hears the hold music, and again after every wait message that cuts it off (#1316)', async ({ request }) => {
-  const { hotline } = await provisionHotline(request, uniqueNumber(UNANSWERED_PREFIX))
+  const { hotline } = await provisionHotline(request, uniqueVolunteerNumber(UNANSWERED_PREFIX))
   const audio = await callAndListen(uniqueNumber('+1555030'), hotline, 'hold-music', 35)
 
   // The track the PBX itself plays on the `default` class, not a stand-in: its opening seconds.
@@ -1010,7 +1010,7 @@ test('a queued caller hears the hold music, and again after every wait message t
 })
 
 test('a caller who is sent to voicemail hears the prompt and then the beep (#1316)', async ({ request }) => {
-  const { hotline, hubId } = await provisionHotline(request, uniqueNumber(UNANSWERED_PREFIX))
+  const { hotline, hubId } = await provisionHotline(request, uniqueVolunteerNumber(UNANSWERED_PREFIX))
   // The shortest queue the settings allow: nobody answers, so the caller is sent to voicemail.
   expect((await apiPatch(request, `/hubs/${hubId}/settings/call`, { queueTimeoutSeconds: 30 })).status).toBe(200)
   const audio = await callAndListen(uniqueNumber('+1555030'), hotline, 'voicemail-beep', 75)
