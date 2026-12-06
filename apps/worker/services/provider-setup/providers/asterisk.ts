@@ -5,7 +5,7 @@ import type {
   SipTrunkStatus,
 } from '@protocol/schemas/provider-setup'
 import type { ProviderCapabilityImpl, ConnectionTestResult, SipTrunkConfig, SipTrunkRequest } from '../types'
-import { ProviderApiError } from '../types'
+import { ProviderApiError, ProviderUpstreamError } from '../types'
 import { validateExternalUrlWithDns } from '../../../lib/ssrf-guard'
 import { safeFetch } from '../../../lib/safe-fetch'
 
@@ -307,7 +307,7 @@ function ariConfigClient(ariUrl: string, ariUsername: string, ariPassword: strin
       })
       // The success body echoes every field back, auth passwords included: never read it.
       if (!res.ok) {
-        throw new ProviderApiError(`Asterisk rejected the SIP trunk's ${type}`, res.status, await res.text())
+        throw new ProviderUpstreamError(`Asterisk rejected the SIP trunk's ${type}`, res.status, await res.text())
       }
       await res.body?.cancel()
     },
@@ -320,7 +320,7 @@ function ariConfigClient(ariUrl: string, ariUsername: string, ariPassword: strin
         return undefined
       }
       if (!res.ok) {
-        throw new ProviderApiError(`Asterisk refused to read the SIP trunk's ${type}`, res.status, await res.text())
+        throw new ProviderUpstreamError(`Asterisk refused to read the SIP trunk's ${type}`, res.status, await res.text())
       }
       const tuples = (await res.json()) as { attribute: string; value: string }[]
       return new Map(tuples.map(({ attribute, value }) => [attribute, value]))
@@ -341,7 +341,7 @@ function ariConfigClient(ariUrl: string, ariUsername: string, ariPassword: strin
     async remove(type: TrunkObjectType, id: string): Promise<void> {
       const res = await safeFetch(url(type, id), { method: 'DELETE', headers })
       if (!res.ok && res.status !== 404) {
-        throw new ProviderApiError(`Asterisk refused to remove the SIP trunk's ${type}`, res.status, await res.text())
+        throw new ProviderUpstreamError(`Asterisk refused to remove the SIP trunk's ${type}`, res.status, await res.text())
       }
       await res.body?.cancel()
     },

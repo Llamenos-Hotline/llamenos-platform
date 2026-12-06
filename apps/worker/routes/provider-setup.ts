@@ -1,6 +1,7 @@
 import { safeFetch } from '../lib/safe-fetch'
 import { isAllowedOAuthRedirectUrl } from '../lib/redirect-guard'
 import { Hono, type Context } from 'hono'
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import { z } from 'zod'
@@ -42,6 +43,17 @@ import { removeAllVolunteerEndpoints } from '../telephony/registrar'
 import { audit } from '../services/audit'
 import { permissionGranted } from '@shared/permissions'
 import type { HubNumberScope } from '../db/schema'
+
+/**
+ * The one mapping from a provider-setup failure to this API's answer. The status
+ * is the error's own (`ProviderApiError.statusCode`: what THIS API answers) — an
+ * upstream's status is never relayed, and its body is never echoed, so a PBX or
+ * carrier rejecting our credentials cannot read to a client as the admin's own
+ * session ending (401). Every catch below goes through here.
+ */
+function providerErrorResponse(c: Context<AppEnv>, err: ProviderApiError): Response {
+  return c.json(err.toResponseBody(), err.statusCode as ContentfulStatusCode)
+}
 
 /**
  * Resolve the hub a provider-setup request acts on: the path hub, or a hub
@@ -478,7 +490,7 @@ providerSetup.post('/configure',
       return c.json({ ok: true })
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
       }
       throw err
     }
@@ -604,7 +616,7 @@ providerSetup.get('/phone-numbers',
       return c.json({ numbers })
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
       }
       throw err
     }
@@ -663,7 +675,7 @@ providerSetup.put('/numbers',
       return c.json({ numbers })
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
       }
       throw err
     }
@@ -706,7 +718,7 @@ providerSetup.post('/phone-numbers/search',
       return c.json({ numbers })
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
       }
       throw err
     }
@@ -763,7 +775,7 @@ providerSetup.post('/phone-numbers/provision',
       return c.json({ ...number, webhookWarning })
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
       }
       throw err
     }
@@ -798,7 +810,7 @@ providerSetup.post('/configure-webhooks',
       return c.json({ ok: true })
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
       }
       throw err
     }
@@ -849,7 +861,7 @@ providerSetup.post('/create-sip-trunk',
       })
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
       }
       throw err
     }
@@ -882,7 +894,7 @@ providerSetup.get('/sip-trunk',
       return c.json(await services.providerSetup.getSipTrunkStatus(query.provider, hubId))
     } catch (err) {
       if (err instanceof ProviderApiError) {
-        return c.json({ error: err.message }, err.statusCode as 400 | 401 | 403 | 404 | 500)
+        return providerErrorResponse(c, err)
       }
       throw err
     }

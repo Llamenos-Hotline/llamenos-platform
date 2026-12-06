@@ -3,7 +3,7 @@ import type {
   AvailableNumber,
 } from '@protocol/schemas/provider-setup'
 import type { ProviderCapabilityImpl, ConnectionTestResult, SipTrunkConfig, SipTrunkRequest } from '../types'
-import { ProviderApiError } from '../types'
+import { ProviderApiError, ProviderUpstreamError } from '../types'
 import { isInternalAddress } from '../../../lib/ssrf-guard'
 import { safeFetch } from '../../../lib/safe-fetch'
 
@@ -107,7 +107,7 @@ export const freeswitchProvider: ProviderCapabilityImpl = {
     })
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to create FreeSWITCH SIP trunk', res.status, text)
+      throw new ProviderUpstreamError('Failed to create FreeSWITCH SIP trunk', res.status, text)
     }
 
     return {

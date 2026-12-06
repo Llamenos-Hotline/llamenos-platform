@@ -5,7 +5,7 @@ import type {
   NumberProvisionRequest,
 } from '@protocol/schemas/provider-setup'
 import type { ProviderCapabilityImpl, ConnectionTestResult, WebhookUrls } from '../types'
-import { ProviderApiError } from '../types'
+import { ProviderApiError, ProviderUpstreamError } from '../types'
 import { validateExternalUrlWithDns } from '../../../lib/ssrf-guard'
 import { basicAuth, nowISO } from '../utils'
 import { safeFetch } from '../../../lib/safe-fetch'
@@ -57,7 +57,7 @@ export const signalwireProvider: ProviderCapabilityImpl = {
     })
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to list SignalWire numbers', res.status, text)
+      throw new ProviderUpstreamError('Failed to list SignalWire numbers', res.status, text)
     }
     const data = (await res.json()) as {
       data: Array<{
@@ -98,7 +98,7 @@ export const signalwireProvider: ProviderCapabilityImpl = {
     )
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to search SignalWire numbers', res.status, text)
+      throw new ProviderUpstreamError('Failed to search SignalWire numbers', res.status, text)
     }
     const data = (await res.json()) as {
       data: Array<{ number: string; locality?: string; region?: string }>
@@ -130,7 +130,7 @@ export const signalwireProvider: ProviderCapabilityImpl = {
     )
     if (!searchRes.ok) {
       const text = await searchRes.text()
-      throw new ProviderApiError('Failed to search SignalWire numbers', searchRes.status, text)
+      throw new ProviderUpstreamError('Failed to search SignalWire numbers', searchRes.status, text)
     }
     const searchData = (await searchRes.json()) as {
       data: Array<{ number: string }>
@@ -150,7 +150,7 @@ export const signalwireProvider: ProviderCapabilityImpl = {
     })
     if (!buyRes.ok) {
       const text = await buyRes.text()
-      throw new ProviderApiError('Failed to provision SignalWire number', buyRes.status, text)
+      throw new ProviderUpstreamError('Failed to provision SignalWire number', buyRes.status, text)
     }
     const buyData = (await buyRes.json()) as { data: { id: string; number: string } }
     return {
@@ -191,7 +191,7 @@ export const signalwireProvider: ProviderCapabilityImpl = {
     })
     if (!res.ok) {
       const text = await res.text()
-      throw new ProviderApiError('Failed to configure SignalWire webhooks', res.status, text)
+      throw new ProviderUpstreamError('Failed to configure SignalWire webhooks', res.status, text)
     }
   },
 
