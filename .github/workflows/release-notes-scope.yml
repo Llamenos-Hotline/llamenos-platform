@@ -1,9 +1,13 @@
-# Run the release-notes scope gate on the pull request, where it is still cheap to fix.
+# Run the release-notes gate on the pull request, where it is still cheap to fix.
+#
+# The commit TYPE decides what is published and what bumps the version (#3496), so
+# the gate judges the title's type against the diff: a `chore`/`ci`/`test`/`docs`/
+# `build` over shipping code, a `feat`/`fix` over nothing that ships, an unknown
+# type, or a title that is not conventional. The scope is free text.
 #
 # `knope-release-pr.yml` runs `notes-scope.ts check` on every push to main. By then
-# the commit is merged and its message is immutable, so a mis-scoped commit
-# (`fix(infra)` over deploy/, `fix(site)` while `site` was a tooling scope) can only
-# be repaired by a permanent `[package.rescoped_commits]` entry, and no release PR is
+# the commit is merged and its message is immutable, so a mistyped commit can only be
+# repaired by a permanent `[package.retitled_commits]` entry, and no release PR is
 # prepared until someone notices (run 47543200459, three commits at once). This runs
 # the SAME script and the SAME rule one step earlier, as `check-pr`, so the author
 # is told while the title can still be edited.
@@ -58,7 +62,7 @@ jobs:
         with:
           bun-version: "1.3.5"
 
-      - name: The commit this PR becomes has a classified scope
+      - name: The commit this PR becomes has a type that fits its diff
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

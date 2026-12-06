@@ -29,7 +29,10 @@ updates:
     schedule:
       interval: "weekly"
     commit-message:
-      prefix: "ci"
+      # Not "ci": these change the images a deployment runs. `build` is the commit
+      # type for external dependencies; scripts/release/notes-scope.ts refuses a
+      # `ci` title over a Dockerfile.
+      prefix: "build"
     labels:
       - "dependencies"
       - "ci"
