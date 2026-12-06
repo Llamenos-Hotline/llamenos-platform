@@ -33,10 +33,10 @@ All platforms implement the same protocol: `docs/protocol/PROTOCOL.md`
 - **iOS**: Native SwiftUI (iOS 17+, `@Observable`, SPM)
 - **Android**: Native Kotlin 2.3/Compose (minSdk 26, Material 3, Hilt DI + KSP, AGP 9.1, Gradle 9.4)
 - **Backend**: Bun HTTP server (Hono + PostgreSQL, self-hosted), Cloudflare Workers (marketing site only)
-- **SIP Bridge**: Protocol-agnostic SIP bridge (`sip-bridge/`), PBX_TYPE selects ARI/ESL/Kamailio backend
+- **SIP Bridge**: Protocol-agnostic SIP bridge (`sip-bridge/`), PBX_TYPE selects the PBX: asterisk/freeswitch/kamailio; the bridge speaks ARI/ESL/JSONRPC to it
 - **Shared Crypto**: `packages/crypto/` Rust crate — single auditable implementation for all platforms (native for Tauri, UniFFI for iOS/Android, a C-ABI `server` cdylib for the Bun backend via `bun:ffi`; there is no WASM build)
 - **Protocol**: `packages/protocol/` JSON Schema → codegen (TypeScript, Swift, Kotlin via quicktype-core)
-- **Telephony**: 8 providers via `TelephonyAdapter` interface (Twilio, SignalWire, Vonage, Plivo, Telnyx, Bandwidth, Asterisk, FreeSWITCH). `SipBridgeAdapter` base class for ARI/ESL/Kamailio backends. `PBX_TYPE` env var selects backend for `sip-bridge/`.
+- **Telephony**: 8 providers via `TelephonyAdapter` interface (Twilio, SignalWire, Vonage, Plivo, Telnyx, Bandwidth, Asterisk, FreeSWITCH). `SipBridgeAdapter` base class for Asterisk and FreeSWITCH. `PBX_TYPE` env var selects the PBX (asterisk/freeswitch/kamailio) for `sip-bridge/`; the bridge speaks ARI/ESL/JSONRPC to it.
 - **Auth**: Ed25519/X25519 per-device keys for E2EE + WebAuthn session tokens for multi-device support
 - **i18n**: `packages/i18n/` — 22 locales (source of truth: `packages/i18n/languages.ts`; never hardcode a count/list elsewhere — `bun run i18n:validate` fails loudly if one drifts from `packages/i18n/locales/`) + codegen for iOS `.strings` and Android `strings.xml`
 - **Deployment**: Docker Compose / Helm (VPS self-hosted), provisioned by the Ansible playbooks in `deploy/ansible/`. **Ingress is Caddy on the origin host** — it terminates TLS itself with a Let's Encrypt certificate (`deploy/ansible/roles/llamenos-caddy/templates/caddy.j2`). There is no Cloudflare Tunnel and no CDN in front of it. EU/GDPR-compatible. **Publishing (site, apps, ISOs, Docker images) is local-only; CI builds and gates but never ships** — see "Publishing vs deploying" under Development Commands.
@@ -87,7 +87,7 @@ apps/
   android/            # Native Kotlin/Compose Android client
     app/src/main/     # Kotlin source (crypto/, api/, ui/, di/, service/)
     gradle/           # Version catalog (libs.versions.toml)
-sip-bridge/           # Protocol-agnostic SIP bridge (replaces asterisk-bridge/); PBX_TYPE selects ARI/ESL/Kamailio
+sip-bridge/           # Protocol-agnostic SIP bridge (replaces asterisk-bridge/); PBX_TYPE selects the PBX: asterisk/freeswitch/kamailio
 signal-notifier/      # Zero-knowledge Signal notification sidecar (port 3100; HMAC-hashed contact resolution)
 packages/
   crypto/             # Shared Rust crypto crate (native + UniFFI + C-ABI server cdylib)
@@ -136,7 +136,7 @@ docs/
 ## Key Technical Patterns
 
 - **Multi-hub routing axiom**: Any authenticated user — regardless of role — can be a member of multiple hubs simultaneously. The app must receive calls, push notifications, and relay events from ALL member hubs regardless of which hub is currently active in the UI. The active hub controls browsing context only. **Never gate incoming call or notification handling on active hub state.** Background push handlers must never call `setActiveHub` — only explicit user tap actions or the app-unlocked call answer path may switch the active hub.
-- **TelephonyAdapter**: Abstract interface for 8 voice providers (Twilio, SignalWire, Vonage, Plivo, Telnyx, Bandwidth, Asterisk, FreeSWITCH). `SipBridgeAdapter` is a shared base class for Asterisk and FreeSWITCH. `PBX_TYPE` env var selects ARI/ESL/Kamailio for `sip-bridge/`. All telephony logic goes through this adapter — never call provider APIs directly from business logic.
+- **TelephonyAdapter**: Abstract interface for 8 voice providers (Twilio, SignalWire, Vonage, Plivo, Telnyx, Bandwidth, Asterisk, FreeSWITCH). `SipBridgeAdapter` is a shared base class for Asterisk and FreeSWITCH. `PBX_TYPE` env var selects the PBX (asterisk/freeswitch/kamailio) for `sip-bridge/`; the bridge speaks ARI/ESL/JSONRPC to it. All telephony logic goes through this adapter — never call provider APIs directly from business logic.
 - **MessagingAdapter**: Abstract interface for text messaging channels (SMS, WhatsApp, Signal, Telegram, RCS/Google RBM). Signal adapter is complete (receipts, reactions, typing, registration, retry queue, identity trust, failover). Inbound webhooks route to the conversation service.
 - **Parallel ringing**: All on-shift, non-busy volunteers ring simultaneously. First pickup terminates other calls.
 - **Shift routing**: Automated, recurring schedule with ring groups. Fallback group if no schedule is defined.
@@ -167,7 +167,7 @@ docs/
 - `@noble/ciphers` and `@noble/hashes` require `.js` extension in imports (e.g., `@noble/ciphers/chacha.js`)
 - `schnorr` is a separate named export: `import { schnorr } from '@noble/curves/secp256k1.js'`
 - Hub key is random bytes, NOT derived from any identity key — see `hub-key-manager.ts`
-- **`asterisk-bridge/` no longer exists** — replaced by `sip-bridge/`. Use `PBX_TYPE` env var to select ARI/ESL/Kamailio backend.
+- **`asterisk-bridge/` no longer exists** — replaced by `sip-bridge/`. Use `PBX_TYPE` env var to select the PBX (asterisk/freeswitch/kamailio); the bridge speaks ARI/ESL/JSONRPC to it.
 - **HPKE replaces ECIES**: All new key-wrapping code must use HPKE (RFC 9180 X25519-HKDF-SHA256-AES256-GCM). No secp256k1 ECIES for new features.
 - **Per-device keys, not nsec**: Users have Ed25519/X25519 device keys authorized via sigchain. `nsec` is no longer the identity primitive.
 - **`crypto-labels.json` is NOT the `labelId` authority**: two different sources of truth, and conflating them corrupts the wire format. The HPKE envelope's numeric `labelId` is the **array index in `LABEL_REGISTRY`** (`packages/crypto/src/labels.rs`; the comment above it says "the index IS the labelId", and index 53 is a permanent `""` TOMBSTONE for a removed label). `packages/protocol/crypto-labels.json` is the source of truth for the label **strings**, and feeds codegen to TS/Swift/Kotlin. Its `labels` member is a JSON **object** whose key order is incidental and does NOT match the registry (key position 52 is `LABEL_NOTE_EPOCH_KEY`; `LABEL_REGISTRY[52]` is `LABEL_MLS_PROVISION`) — its `description` says so. **Never read a labelId out of the JSON.** CI pins the indices: `label_registry_matches_json` / `label_count_matches_json` check membership and count, and `label_registry_indices_are_append_only` (#1646) checks every index against `packages/crypto/label-registry.wire.snapshot`, failing on insertion, reordering, removal or tombstone reuse. Appending a label is a wire-format change: add it to the registry END (never reorder, never reuse a tombstone), regenerate the snapshot (the diff must be additions at the end only). A label append is a contract change, so it is ONE PR authored by `shared` covering the crate, protocol, bindings and consumers together (#2979) — never one PR per platform.

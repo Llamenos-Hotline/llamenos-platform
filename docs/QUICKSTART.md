@@ -546,7 +546,7 @@ Llamenos supports five telephony providers. Configure them through the admin UI 
 - **SignalWire** -- Twilio-compatible API with better pricing
 - **Vonage** -- NCCO-based call control
 - **Plivo** -- XML-based call control
-- **Asterisk / FreeSWITCH** -- Self-hosted PBX via `sip-bridge/` (requires the telephony Docker profile; `PBX_TYPE` env var selects ARI/ESL/Kamailio backend)
+- **Asterisk / FreeSWITCH** -- Self-hosted PBX via `sip-bridge/` (requires the telephony Docker profile; `PBX_TYPE` env var selects the PBX: asterisk/freeswitch/kamailio, and the bridge speaks ARI/ESL/JSONRPC to it)
 
 For detailed setup instructions for each provider, see the documentation site or the `site/src/content/docs/` directory.
 
@@ -675,7 +675,7 @@ For GPU acceleration (NVIDIA), set `WHISPER_DEVICE=cuda` in `.env`.
 
 ### Self-Hosted SIP PBX (Asterisk / FreeSWITCH)
 
-Self-hosted telephony without a cloud provider. Uses the `sip-bridge/` service, which translates ARI/ESL/Kamailio events to the Llamenos webhook format. Requires SIP trunk configuration.
+Self-hosted telephony without a cloud provider. Uses the `sip-bridge/` service, which translates ARI (Asterisk), ESL (FreeSWITCH) and JSONRPC (Kamailio) events to the Llamenos webhook format. Requires SIP trunk configuration.
 
 ```bash
 # Generate required secrets
@@ -685,7 +685,7 @@ BRIDGE_SECRET=$(openssl rand -base64 24)
 # Add to .env
 echo "ARI_PASSWORD=$ARI_PASSWORD" >> .env
 echo "BRIDGE_SECRET=$BRIDGE_SECRET" >> .env
-echo "PBX_TYPE=ari" >> .env   # Options: ari (Asterisk), esl (FreeSWITCH), kamailio
+echo "PBX_TYPE=asterisk" >> .env   # Options: asterisk, freeswitch, kamailio (the PBX, not the protocol)
 
 docker compose --profile telephony up -d
 ```
