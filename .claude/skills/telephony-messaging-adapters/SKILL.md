@@ -25,7 +25,7 @@ All methods return provider-agnostic types. Business logic never touches provide
 | Bandwidth | BXML XML | ~350 | — | Similar to TwiML, BXML format |
 | Asterisk | ARI JSON | 543 | SipBridgeAdapter | Self-hosted, ARI backend |
 | FreeSWITCH | ESL JSON | ~400 | SipBridgeAdapter | Self-hosted, ESL backend |
-| sip-bridge | Protocol-agnostic | — | — | PBX_TYPE selects ARI/ESL/Kamailio |
+| sip-bridge | Protocol-agnostic | — | — | PBX_TYPE selects the PBX: asterisk/freeswitch/kamailio; the bridge speaks ARI/ESL/JSONRPC to it |
 
 ## Adding a New Voice Provider - Checklist
 
