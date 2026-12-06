@@ -84,6 +84,13 @@ ENV KAMAILIO_JSONRPC_URL=http://kamailio:5060/jsonrpc
 
 ENV STASIS_APP=llamenos
 
+# Drop root (#2152). This process holds ARI_PASSWORD and BRIDGE_SECRET and can
+# fetch call recordings; with docker userns-remap off by default, container uid 0
+# is host uid 0. The oven/bun base ships an unprivileged `bun` user. Nothing is
+# written under /app at runtime and the bridge binds 3000 (> 1024), so nothing
+# needs root; dist/ is root-owned and world-readable, which is all it needs.
+USER bun
+
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

@@ -37,6 +37,12 @@ COPY package.json bun.lock* ./
 RUN bun install --frozen-lockfile --production --ignore-scripts
 COPY tsconfig.json ./
 COPY src/ ./src/
+# Drop root (#2152). This process holds the bearer token, the at-rest key and
+# DATABASE_URL; with docker userns-remap off by default, container uid 0 is host
+# uid 0. The oven/bun base ships an unprivileged `bun` user. The sidecar writes
+# nothing to disk (state lives in PostgreSQL) and binds 3100 (> 1024), so
+# root-owned, world-readable files under /app are all it needs.
+USER bun
 EXPOSE 3100
 CMD ["bun", "run", "src/index.ts"]
 
