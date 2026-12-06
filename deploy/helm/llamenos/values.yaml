@@ -45,6 +45,10 @@ app:
     # to a store listing or download page (the app refuses to boot on anything
     # else). Empty: the page offers "Open in app" alone.
     APP_DOWNLOAD_URL: ""
+    # Optional — the country (ISO 3166-1 alpha-2, e.g. US, GB, MX) national-format
+    # phone numbers are read in, by the server and by every phone field in the app.
+    # Empty: only numbers typed with their own + country code are accepted.
+    DEFAULT_PHONE_COUNTRY: ""
     # Set for ONE boot to acknowledge a deliberately replaced ban-hash-key (#2829); the app's
     # refusal prints the value. Leave empty otherwise.
     BAN_KEY_REPLACED_ACK: ""
