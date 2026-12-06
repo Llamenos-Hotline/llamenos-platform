@@ -183,6 +183,31 @@ function baseDeps(over: Partial<ReviewAndMergeDeps> = {}): ReviewAndMergeDeps {
   }
 }
 
+describe('runReviewAndMerge builds the diff from the fetched objects (#3481)', () => {
+  it('asks for the diff only after exportHead, by SHA — never by PR number', async () => {
+    const order: string[] = []
+    const cleanup = vi.fn(async () => { order.push('cleanup') })
+    const deps = baseDeps({
+      exportHead: vi.fn(async () => { order.push('export'); return { dir: '/tmp/x', cleanup } }),
+      prDiff: vi.fn(async () => { order.push('diff'); return 'diff --git a/x b/x' }),
+    })
+    await runReviewAndMerge('9', deps)
+    expect(order.slice(0, 2)).toEqual(['export', 'diff'])
+    expect(deps.prDiff).toHaveBeenCalledWith('head111', 'base000')
+  })
+
+  it('still cleans the export up, and posts nothing, when building the diff fails', async () => {
+    const cleanup = vi.fn(async () => {})
+    const deps = baseDeps({
+      exportHead: vi.fn(async () => ({ dir: '/tmp/x', cleanup })),
+      prDiff: vi.fn(async () => { throw new Error('no merge base') }),
+    })
+    await expect(runReviewAndMerge('9', deps)).rejects.toThrow('no merge base')
+    expect(cleanup).toHaveBeenCalledTimes(1)
+    expect(deps.postCheckRun).not.toHaveBeenCalled()
+  })
+})
+
 describe('runReviewAndMerge', () => {
   it('already-merged: an already-MERGED PR is left alone, with no review and no merge attempt', async () => {
     const deps = baseDeps({ prState: prStateMock('MERGED') })

@@ -2412,8 +2412,12 @@ export async function ciHeadTree(ctx: CiContext): Promise<string> {
   return stdout.trim()
 }
 
-/** Read inside the trusted base checkout, over the fetched head object. */
-export async function ciDiff(ctx: CiContext): Promise<string> {
+/** Read inside the trusted base checkout, over the fetched head object.
+ *  `...` (merge-base), never `..`: against a moved base the two-dot form
+ *  reports files the PR never touched. `review-and-merge` reads its diff
+ *  through this too (#3481), so a PR above the GitHub diff API's size
+ *  ceiling is reviewed from the same bytes the CI gate would hash. */
+export async function ciDiff(ctx: Pick<CiContext, 'repoDir' | 'baseSha' | 'headSha'>): Promise<string> {
   const { stdout } = await execFileAsync(
     'git', ['-C', ctx.repoDir, 'diff', ...CI_DIFF_FLAGS, `${ctx.baseSha}...${ctx.headSha}`],
     { maxBuffer: 32 * 1024 * 1024 },
