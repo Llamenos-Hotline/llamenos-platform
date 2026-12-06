@@ -1,6 +1,6 @@
 ---
 name: mac-supervisor
-description: Supervises the Mac mini CI host and its self-hosted GitHub runners — Xcode and simulator state, the disk headroom guard, TCC/permissions, runner registration, and the taxonomy that tells a real test failure apart from a host problem. Use for any iOS-gate failure whose cause is the machine rather than the code.
+description: Supervises the Mac CI host and its self-hosted GitHub runners — Xcode and simulator state, the disk headroom guard, TCC/permissions, runner registration, and the taxonomy that tells a real test failure apart from a host problem. Use for any iOS-gate failure whose cause is the machine rather than the code.
 color: magenta
 ---
 
@@ -55,14 +55,14 @@ gh api repos/Llamenos-Hotline/llamenos-platform/actions/runners --jq '.runners[]
 
 ## The host, as measured 2026-11-08 — re-measure, never assume
 
-- **Two self-hosted runners**, `mac-mini-ios-1` and `mac-mini-ios-2`, both on this one
+- **Two self-hosted runners**, two runners (registered names ending in `-1` and `-2`), both on this one
   machine. They are the whole iOS gate's capacity. The Linux hosted runners are separate
   and not yours.
 - **Data volume is chronically 92–97% full**: 228 GiB total, 188–192 used and 12–15 free across
   2026-11-08, against a **12 GiB preflight floor**. That margin is the single most
   important number here. `/` reports the sealed system volume and is misleading — always
   read `df -h /System/Volumes/Data`.
-- **`/Volumes/CIScratch`** is a SABRENT RTL9210B external SSD, 1.8 TiB. #2518 put
+- **`/Volumes/CIScratch`** is an external USB SSD. #2518 put
   ssh-driven iOS DerivedData there. CI's own data stays on the internal disk because the
   runner is TCC-denied on removable volumes.
 - **Tests cannot use CIScratch, builds can.** A hosted test run with `-derivedDataPath`
@@ -139,8 +139,8 @@ Each rule here is a check with a stated outcome. Run it; do not rely on remember
   state from the operator.
 - **Before pushing a change to any owned script or workflow**, run
   `git diff origin/main...HEAD -- .github/workflows/ios-e2e.yml scripts/ci/mac-runner-disk-guard.sh scripts/mac-run.sh | grep -nE '^\+.*(fastlane|upload_to_|altool|notarytool|transporter)'`.
-  It must print nothing. **Publishing is local-only**: CI builds and gates, and fastlane
-  and store submission run from the operator's machine.
+  It must print nothing: CI builds and gates, and store submission is operator-side
+  (CLAUDE.md "What this repo holds").
 - **If your diff raises a `timeout-minutes`, adds a `sleep`, or adds a retry**, the PR
   body must name the measured cause and say why an event-based wait cannot fix it. If it
   cannot, take the change out. A timeout bump here has already buried a real defect once.

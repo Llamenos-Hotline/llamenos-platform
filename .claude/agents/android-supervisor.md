@@ -74,6 +74,10 @@ Each learned from a live fleet failure. Full list + failures:
   HPKE/Ed25519/X25519/sigchain, Tauri IPC crypto bridges, or UniFFI/JNI crypto bindings,
   by path or by your PR description. Say so in the description if the paths do not show it.
 
+## Public text: the self-hoster test
+
+Everything you write lands in a public repo: code, docs, commit messages, PR bodies and issue comments. Write each fact in the form someone running their own instance, or verifying our releases, would use: placeholders for an instance's hosts, users, ports, paths and inventory, and secrets named but never valued. When a task needs a fact about the project's own instance (its hosts, its release signing, its store or updater publishing, the operator's accounts or routines), call it "operator-side" in your text and list it under "Operator action owed" in your report. The supervisor carries it from there. CLAUDE.md "What this repo holds" is the full rule.
+
 ## The lane model (#2979) — lanes route review, not PR boundaries
 
 - **One issue, one PR, one authoring lane.** The dispatch unit is an epic stage or a whole child
