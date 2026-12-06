@@ -3,7 +3,7 @@ import {
   statusToOutcome, parseStatusFile, buildArgs, isTerminalStatus, resolveDispatchModel, providerOf,
   doctorRegistryIdForOpencodeModel, modelResolutionProblem,
   parseWorkerLogSignal, detectQuotaFromLog, extractResetHint, parseResetAt, QUOTA_MESSAGE_RE,
-  resolveLaunchOutcome, dispatchPollVerdict, SESSION_EXIT_GRACE_MS,
+  resolveLaunchOutcome, launcherRefusal, dispatchPollVerdict, SESSION_EXIT_GRACE_MS,
 } from '../../orchestrator/src/engines.js'
 import { itemIdFromBranch, laneIdFromBranch } from '../../orchestrator/src/ci.js'
 import type { Lane } from '../../orchestrator/src/config.js'
@@ -638,5 +638,29 @@ describe('resolveLaunchOutcome (issue #870)', () => {
       launchError: undefined, status, seed: undefined, depCommit: 'abc', rtCommit: 'def', workerLog: undefined,
     })
     expect(absent.note).not.toContain('session still alive')
+  })
+})
+
+describe('a launcher refusal leads the note (issue #3540)', () => {
+  const GUARD_ERROR =
+    'Command failed: /home/operator/.claude/skills/supervising-dispatched-sessions/dispatch-one.sh --branch fleet/infra/1770 --agent infra-supervisor ' +
+    '--owns deploy/,.github/workflows/ --effort high --rules llamenos fleet-infra-1770 /home/operator/.llamenos-fleet/briefs/fleet-infra-1770.md\n' +
+    "❌ refusing to dispatch: branch 'fleet/infra/1770' already exists at 4f3060d2e\n" +
+    '   with 16 commit(s) NOT in origin/main.\n' +
+    '   Re-cutting that name at origin/main would DESTROY them. Nothing was created.\n'
+
+  it('extracts the cause, with its continuation line, from the launch error', () => {
+    expect(launcherRefusal(GUARD_ERROR)).toBe(
+      "branch 'fleet/infra/1770' already exists at 4f3060d2e with 16 commit(s) NOT in origin/main.",
+    )
+    expect(launcherRefusal('Command failed: timed out after 60000ms')).toBeUndefined()
+  })
+
+  it('puts the branch and the reason before the command line, so a bounded note still carries them', () => {
+    const result = resolveLaunchOutcome({
+      launchError: GUARD_ERROR, status: undefined, seed: undefined, depCommit: 'abc', rtCommit: 'def', workerLog: undefined,
+    })
+    expect(result.outcome).toBe('FAILED')
+    expect((result.note ?? '').slice(0, 160)).toContain("branch 'fleet/infra/1770' already exists")
   })
 })

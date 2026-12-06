@@ -703,6 +703,22 @@ export interface LaunchOutcomeInput {
 }
 
 /**
+ * The launcher's own refusal out of a failed launch call's error text:
+ * `refusing to dispatch: <reason>` and the continuation line `dispatch-one.sh`
+ * prints under it (`with N commit(s) NOT in origin/main.`), flattened to one
+ * line. `undefined` when the launcher gave none.
+ */
+export function launcherRefusal(launchError: string): string | undefined {
+  const lines = launchError.split('\n').map((l) => l.trim())
+  const at = lines.findIndex((l) => l.includes('refusing to dispatch:'))
+  if (at < 0) return undefined
+  const first = (lines[at] ?? '').slice((lines[at] ?? '').indexOf('refusing to dispatch:') + 'refusing to dispatch:'.length).trim()
+  const next = lines[at + 1]
+  const cont = next !== undefined && next.length > 0 && !next.startsWith('❌') ? ` ${next}` : ''
+  return `${first}${cont}`.trim() || undefined
+}
+
+/**
  * The pure decision `dispatch()` (below) delegates to once it has finished
  * polling: what outcome, note, branch/worktree/pr, and (on a FAILED reclassified
  * to QUOTA) reset hint to report. Extracted specifically so issue #870's fix —
@@ -735,7 +751,13 @@ export function resolveLaunchOutcome(input: LaunchOutcomeInput): DispatchResult 
   if (input.launchError !== undefined) {
     // Issue #870: logged for a human, NEVER used to override `outcome` — see
     // this function's own doc comment and `LaunchOutcomeInput.launchError`'s.
-    note = `launch-call warning (worker may be running independently of this call): ${input.launchError} | ${note}`
+    // #3540: the launcher's refusal is a line of its OWN stderr, which this
+    // error carries only after the whole command line, and a note is bounded
+    // when stored — so a halt reason read `latest: infra/1770 (launch-call
+    // warning … Command failed: dispatch-one.sh --branch …` and never reached
+    // the cause. Lead with the cause when the launcher gave one.
+    const refusal = launcherRefusal(input.launchError)
+    note = `${refusal !== undefined ? `launcher refused: ${refusal} | ` : ''}launch-call warning (worker may be running independently of this call): ${input.launchError} | ${note}`
   }
 
   // Issue #817: `dispatch-one.sh` has no quota-detection of its own, so a

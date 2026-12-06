@@ -724,17 +724,29 @@ const OBSOLETE_PATHSPEC_CHUNK = 200
  * reversed and a human should see it.
  */
 export async function isSalvageBranchObsolete(repoRoot: string, branch: string): Promise<boolean | undefined> {
+  const differing = await pathsDifferingFromMain(repoRoot, branch)
+  return differing === undefined ? undefined : differing.length === 0
+}
+
+/**
+ * The paths `branch` changes beyond its merge-base with `origin/main` whose
+ * content on `branch` is NOT what `origin/main` has. Empty means everything
+ * the branch ever changed is already in main byte for byte. `undefined` when
+ * the comparison cannot be made (see `isSalvageBranchObsolete`).
+ */
+async function pathsDifferingFromMain(repoRoot: string, branch: string): Promise<string[] | undefined> {
   const paths = await salvageBranchPaths(repoRoot, branch)
   if (paths === undefined) return undefined
   try {
+    const differing: string[] = []
     for (let i = 0; i < paths.length; i += OBSOLETE_PATHSPEC_CHUNK) {
       const chunk = paths.slice(i, i + OBSOLETE_PATHSPEC_CHUNK)
-      const differing = await run('git', [
+      const out = await run('git', [
         '--literal-pathspecs', '-C', repoRoot, 'diff', '--name-only', '--no-renames', 'origin/main', branch, '--', ...chunk,
       ])
-      if (differing.trim().length > 0) return false
+      differing.push(...out.split('\n').filter((p) => p.trim().length > 0))
     }
-    return true
+    return differing
   } catch {
     return undefined
   }
@@ -816,6 +828,97 @@ export async function resolveWedgeForDispatch(repoRoot: string, fleetBranch: str
   return cleared !== undefined
     ? { kind: 'cleared', worktree: cleared.worktree, salvageBranch: cleared.salvageBranch }
     : { kind: 'none' }
+}
+
+export type LeftoverBranchResolution =
+  | { kind: 'none' }
+  | { kind: 'moved-aside'; branch: string; sha: string; keepBranch: string; commits: number }
+  | { kind: 'blocked'; branch: string; sha: string; reason: string }
+
+/**
+ * Issue #3540: the pre-dispatch half of the launcher's "branch already exists"
+ * guard. `dispatch-one.sh` refuses to re-cut `fleetBranch` when a local ref of
+ * that name has commits that are not ancestors of `origin/main` — right, for
+ * work that exists nowhere else. But every fleet PR merges by SQUASH, so the
+ * branch of a merged PR keeps commits that can never become ancestors of main
+ * (`git cherry` reports them all `+`, `merge-base --is-ancestor` is false), and
+ * the guard then fires on it forever. Three of those tripped the failure
+ * breaker and halted the whole fleet with 14 claimable issues open.
+ *
+ * The decisive question is the one the commit graph cannot answer: does main
+ * already hold every byte this branch changed? (`pathsDifferingFromMain`.)
+ *
+ * - No local branch, a worktree attached to it (the launcher reuses those), or
+ *   no commits beyond `origin/main` (the launcher deletes those itself) →
+ *   `none`; the launcher's own handling applies unchanged.
+ * - Every path it changed already has main's content → the branch is spent.
+ *   It is MOVED ASIDE to `keep/<branch>-<sha>` — never deleted — so the name is
+ *   free and the commits stay one `git branch` away. The move is
+ *   compare-and-swap on the sha that was read.
+ * - Anything else, including "could not tell" → `blocked`, naming the branch,
+ *   its commit count and the paths that differ. The caller skips the item
+ *   without launching, which the launcher would have refused anyway, but as a
+ *   named, non-failure outcome instead of a FAILED row the breaker counts.
+ *   Failing closed is the whole point: the thing protected is unpushed work.
+ */
+export async function resolveLeftoverBranchForDispatch(
+  repoRoot: string,
+  fleetBranch: string,
+): Promise<LeftoverBranchResolution> {
+  const ref = `refs/heads/${fleetBranch}`
+  let sha: string
+  try {
+    sha = (await run('git', ['-C', repoRoot, 'rev-parse', '--verify', '--quiet', ref])).trim()
+  } catch {
+    return { kind: 'none' }
+  }
+  if (sha.length === 0) return { kind: 'none' }
+
+  try {
+    const wt = await run('git', ['-C', repoRoot, 'worktree', 'list', '--porcelain'])
+    if (wt.split('\n').some((l) => l.trim() === `branch ${ref}`)) return { kind: 'none' }
+  } catch (e) {
+    return { kind: 'blocked', branch: fleetBranch, sha, reason: `could not list worktrees (${errMsg(e)}) — refusing to guess whether it is in use` }
+  }
+
+  let commits: number
+  try {
+    commits = Number.parseInt((await run('git', ['-C', repoRoot, 'rev-list', '--count', `origin/main..${ref}`])).trim(), 10)
+  } catch (e) {
+    return { kind: 'blocked', branch: fleetBranch, sha, reason: `could not compare against origin/main (${errMsg(e)}) — refusing to guess whether it holds work` }
+  }
+  if (!Number.isFinite(commits)) {
+    return { kind: 'blocked', branch: fleetBranch, sha, reason: 'could not count its commits beyond origin/main — refusing to guess whether it holds work' }
+  }
+  if (commits === 0) return { kind: 'none' }
+
+  const differing = await pathsDifferingFromMain(repoRoot, fleetBranch)
+  if (differing === undefined) {
+    return { kind: 'blocked', branch: fleetBranch, sha, reason: `${commits} commit(s) not in origin/main and could not diff it against origin/main — refusing to guess whether it holds work` }
+  }
+  if (differing.length > 0) {
+    return {
+      kind: 'blocked', branch: fleetBranch, sha,
+      reason: `${commits} commit(s) not in origin/main, ${differing.length} file(s) differ from main (${differing.slice(0, 5).join(', ')})`,
+    }
+  }
+
+  const keepBranch = `keep/${fleetBranch}-${sha.slice(0, 9)}`
+  try {
+    // Create-only (old value = zero oid), then compare-and-swap delete of the
+    // old name: a branch that moved in between, or a keep name already taken,
+    // leaves everything standing.
+    await run('git', ['-C', repoRoot, 'update-ref', `refs/heads/${keepBranch}`, sha, '0'.repeat(sha.length)])
+    try {
+      await run('git', ['-C', repoRoot, 'update-ref', '-d', ref, sha])
+    } catch (e) {
+      await run('git', ['-C', repoRoot, 'update-ref', '-d', `refs/heads/${keepBranch}`, sha]).catch(() => undefined)
+      throw e
+    }
+  } catch (e) {
+    return { kind: 'blocked', branch: fleetBranch, sha, reason: `spent (main has every file it changed) but could not be moved aside to ${keepBranch}: ${errMsg(e)}` }
+  }
+  return { kind: 'moved-aside', branch: fleetBranch, sha, keepBranch, commits }
 }
 
 export interface SalvageInventoryEntry {

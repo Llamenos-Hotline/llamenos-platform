@@ -136,6 +136,20 @@ describe('failureBreaker', () => {
   })
 })
 
+// Issue #3540: three leftover-branch skips in a row are one condition, not three failures.
+describe('failureBreaker and pre-dispatch skips (issue #3540)', () => {
+  it('does not trip on three WEDGED rows, however many items they span', () => {
+    const rows = [1, 2, 3].map((n) => r('WEDGED', n, 'infra', { itemId: String(1770 + n), note: 'wedged: branch fleet/infra/1770 already exists locally' }))
+    expect(failureBreaker(rows, LIMITS, 0)).toBeUndefined()
+  })
+  it('names the lane, item and the launcher\'s reason when it does trip', () => {
+    const rows = [1, 2, 3].map((n) => r('FAILED', n, 'infra', {
+      itemId: '1770', note: "launcher refused: branch 'fleet/infra/1770' already exists at 4f3060d2e with 16 commit(s) NOT in origin/main. | launch-call warning",
+    }))
+    expect(failureBreaker(rows, LIMITS, 0)).toContain("infra/1770 (launcher refused: branch 'fleet/infra/1770' already exists")
+  })
+})
+
 describe('inQuotaCooldown', () => {
   it('sits the provider out after a quota outcome', () => {
     expect(inQuotaCooldown([r('QUOTA', 1000, 'ios')], 'claude', 1000 + 60_000, LIMITS)).toBe(true)
