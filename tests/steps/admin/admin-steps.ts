@@ -13,6 +13,7 @@ import { expect } from '@playwright/test'
 import { Given, When, Then, type AdminWorld } from '../fixtures'
 import { TestIds, navTestIdMap } from '../../test-ids'
 import { Timeouts } from '../../helpers'
+import { MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY } from '../../mocks/vault-storage'
 
 // --- Admin navigation steps ---
 
@@ -94,12 +95,10 @@ Given('the crypto service is locked', async ({ page }) => {
 })
 
 Given('a stored identity exists', async ({ page }) => {
-  let hasKey = await page.evaluate(() => {
-    return (
-      localStorage.getItem('stronghold:llamenos:llamenos-encrypted-device-keys') !== null ||
-      localStorage.getItem('llamenos:llamenos-encrypted-device-keys') !== null
-    )
-  })
+  let hasKey = await page.evaluate(
+    key => localStorage.getItem(key) !== null,
+    MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY,
+  )
   if (!hasKey) {
     // Pre-load the admin encrypted key so subsequent PIN unlock can work
     const { loginAsAdmin } = await import('../../helpers')

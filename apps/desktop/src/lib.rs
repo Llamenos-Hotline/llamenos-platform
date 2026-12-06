@@ -5,6 +5,7 @@ mod cert_pin;
 mod clipboard;
 mod crypto;
 mod deep_link;
+mod keystore;
 mod net;
 mod process_hardening;
 mod voice;
@@ -33,22 +34,6 @@ pub fn run() {
         eprintln!("could not suppress crash dumps: {e}");
     }
     let builder = tauri::Builder::default()
-        .plugin(
-            tauri_plugin_stronghold::Builder::new(|password| {
-                // PBKDF2-SHA256 with 600K iterations — matches web app's key derivation.
-                // Domain-separated salt prevents cross-application brute-force reuse.
-                use hmac::Hmac;
-                use pbkdf2::pbkdf2;
-                use sha2::Sha256;
-
-                let salt = llamenos_core::labels::LABEL_STRONGHOLD.as_bytes();
-                let mut kek = vec![0u8; 32];
-                pbkdf2::<Hmac<Sha256>>(password.as_bytes(), salt, 600_000, &mut kek)
-                    .expect("PBKDF2 derivation failed");
-                kek
-            })
-            .build(),
-        )
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
         // Registered before deep-link: with its `deep-link` feature it forwards
@@ -95,6 +80,14 @@ pub fn run() {
         // In-app audio (#1770): lifecycle policy + the liblinphone core
         .manage(voice::VoiceState::default())
         .setup(|app| {
+            // The device-key vault: sealed under a key only the OS keystore holds
+            // (#2145). Without an app data directory there is nowhere to put it,
+            // and nothing may run on keys it cannot protect.
+            app.manage(keystore::VaultState::new(
+                app.path().app_data_dir()?,
+                keystore::OsKeyStore,
+            ));
+
             // Rehydrate the pinned TLS client/connector from whatever backend
             // was already configured on a previous run (#775). Must happen
             // before the webview can call `net_fetch`/`net_ws_connect`.
@@ -236,6 +229,11 @@ pub fn run() {
             // Device key management (secrets stay in Rust)
             crypto::device_generate_and_load,
             crypto::unlock_with_pin,
+            // OS-keystore-sealed vault for the persisted device key (#2145)
+            keystore::keystore_status,
+            keystore::secure_store_get,
+            keystore::secure_store_set,
+            keystore::secure_store_delete,
             crypto::lock_crypto,
             crypto::is_crypto_unlocked,
             crypto::get_device_pubkeys,
@@ -300,7 +298,7 @@ pub fn run() {
             crypto::generate_recovery_key,
             crypto::backup_verify_credential,
             crypto::restore_backup_and_load,
-            // H17: Stronghold vault file wipe
+            // H17: crypto-shred the vault
             crypto::wipe_keys,
             // Device provisioning (seed NEVER enters the webview)
             crypto::provision_create_session,

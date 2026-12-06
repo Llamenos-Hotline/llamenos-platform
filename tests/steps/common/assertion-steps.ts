@@ -5,6 +5,7 @@ import { expect } from '@playwright/test'
 import { Then } from '../fixtures'
 import { TestIds } from '../../test-ids'
 import { Timeouts } from '../../helpers'
+import { MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY } from '../../mocks/vault-storage'
 
 Then('I should see the {string} button', async ({ page }, buttonText: string) => {
   // Camera-flow buttons ("Request Camera Permission") do not exist on desktop;
@@ -115,10 +116,7 @@ Then('no stored keys should remain', async ({ page }) => {
   // returned early on /login and, when a key was still stored, asserted only
   // that a page title rendered — it passed whether or not anything was wiped.
   await expect.poll(
-    () => page.evaluate(() =>
-      localStorage.getItem('stronghold:llamenos:llamenos-encrypted-device-keys') !== null ||
-      localStorage.getItem('llamenos:llamenos-encrypted-device-keys') !== null,
-    ),
+    () => page.evaluate(key => localStorage.getItem(key) !== null, MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY),
     { message: 'encrypted device keys still stored', timeout: Timeouts.ELEMENT },
   ).toBe(false)
 })

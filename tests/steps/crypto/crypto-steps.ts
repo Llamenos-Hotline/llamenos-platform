@@ -924,10 +924,11 @@ When('I lock the crypto service', async ({ page }) => {
 async function attemptUnlock(page: Page, encrypted: unknown, pin: string) {
   return page.evaluate(async ({ enc, p }) => {
     const platform = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as {
-      unlockWithPin(data: unknown, pin: string): Promise<unknown | null>
+      persistAndUnlockDeviceKeys(data: unknown, pin: string): Promise<unknown | null>
     }
     try {
-      const state = await platform.unlockWithPin(enc, p)
+      // Rust unlocks from the vault, so the key is sealed there first, as enrolment does.
+      const state = await platform.persistAndUnlockDeviceKeys(enc, p)
       return { ok: state !== null, error: null as string | null }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }

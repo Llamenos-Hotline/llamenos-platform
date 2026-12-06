@@ -505,6 +505,13 @@ pub const LABEL_RECOVERY_APPROVAL: &str = "llamenos:recovery-approval:v1";
 /// hash the record names.
 pub const LABEL_HUB_INVITE_SIG: &str = "llamenos:hub-invite-sig:v1";
 
+/// Desktop OS-keystore wrap (#2145): the AEAD associated data under which the
+/// desktop seals its at-rest vault with a random 32-byte key that lives only in
+/// the OS keystore (macOS Keychain, Windows Credential Manager, Linux Secret
+/// Service). A copy of the disk alone holds ciphertext that no PIN guess can
+/// open. Never an HPKE label: the vault is local, not an envelope on the wire.
+pub const LABEL_DEVICE_KEYSTORE_WRAP: &str = "llamenos:device-keystore-wrap:v1";
+
 // =============================================================================
 // LABEL REGISTRY — maps numeric IDs (u8) to label strings.
 //
@@ -708,6 +715,8 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_RECOVERY_APPROVAL, // 115
     // 116: Hub invite record signature (#3142, wire spec §5.7)
     LABEL_HUB_INVITE_SIG, // 116
+    // 117: Desktop OS-keystore vault wrap (#2145)
+    LABEL_DEVICE_KEYSTORE_WRAP, // 117
 ];
 
 /// Look up a label string by its numeric ID.

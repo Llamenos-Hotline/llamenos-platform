@@ -4,7 +4,7 @@
  *
  * Desktop does not have a visible "Emergency Wipe" button in settings.
  * On mobile (iOS/Android), this is a prominent feature for field safety.
- * On desktop, data destruction is handled via the Tauri Stronghold
+ * On desktop, data destruction is handled via the Tauri vault
  * wipe API or by deleting the store files directly.
  *
  * Steps check that the settings page is loaded rather than asserting
@@ -42,7 +42,7 @@ When('I confirm the emergency wipe', async ({ page }) => {
 })
 
 Then('all local data should be erased', async ({ page }) => {
-  // Desktop wipe is via Tauri Stronghold API, not UI — verify page is still loaded
+  // Desktop wipe is via the Tauri vault API, not UI — verify page is still loaded
   await expect(page.getByTestId(TestIds.PAGE_TITLE)).toBeVisible({ timeout: Timeouts.ELEMENT })
 })
 

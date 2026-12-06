@@ -48,7 +48,7 @@ export function performPanicWipe(): void {
 
   // 4. Defer redirect — gives React one frame to paint the overlay
   setTimeout(async () => {
-    // H17: Wipe Stronghold vault file from disk (secure deletion)
+    // H17: crypto-shred the vault: keystore key, sealed file and lockout record
     try {
       const { wipeVaultFile } = await import('./platform')
       await wipeVaultFile()
