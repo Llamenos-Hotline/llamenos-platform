@@ -4,6 +4,7 @@
  * found a national-format number stored as another country's (`(555) 555-0133` →
  * `+5555550133`, Brazil), later dialled with the hotline caller ID.
  */
+import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import { dialablePhoneSchema, isDialablePhone } from '@protocol/schemas/common'
 import { createInviteBodySchema } from '@protocol/schemas/invites'
@@ -59,5 +60,34 @@ describe('schemas that store a number the hotline rings', () => {
     expect(schema.safeParse({ phone: '+15555550122' }).success).toBe(true)
     expect(schema.safeParse({}).success).toBe(true)
     expect(schema.safeParse({ phone: '' }).success).toBe(true)
+  })
+})
+
+/**
+ * Every API-connected iOS UI test launches through `AppState.registerTestIdentity`, which
+ * creates the device's user with `POST /api/users`. The app answers a refusal there with
+ * `fatalError`, so a phone `createUserBodySchema` refuses fails every launch at once (#2192).
+ */
+describe('the iOS UI-test registration phone', () => {
+  const read = (p: string) => readFileSync(new URL(`../../../../${p}`, import.meta.url), 'utf8')
+
+  it('is a number createUserBodySchema accepts', () => {
+    const phone = /static let testIdentityPhone = "([^"]*)"/.exec(read('apps/ios/Sources/App/AppState.swift'))?.[1]
+    expect(phone, 'AppState.testIdentityPhone').toBeDefined()
+    expect(createUserBodySchema.safeParse({
+      pubkey: 'a'.repeat(64), name: 'iOS UI Test Admin', phone, roleIds: ['role-super-admin'],
+    }).success).toBe(true)
+  })
+
+  it('is what registerTestIdentity sends, never an empty phone', () => {
+    const src = read('apps/ios/Sources/App/AppState.swift')
+    expect(src).toContain('"phone": Self.testIdentityPhone')
+    expect(src).not.toMatch(/"phone":\s*""/)
+  })
+
+  it('seeds AdminFlowUITests volunteers across the whole range it draws from', () => {
+    const src = read('apps/ios/Tests/UI/AdminFlowUITests.swift')
+    expect(src).toContain('"+1212555" + String(format: "%04d", Int.random(in: 100...199))')
+    for (let i = 100; i <= 199; i++) expect(isDialablePhone(`+1212555${String(i).padStart(4, '0')}`)).toBe(true)
   })
 })

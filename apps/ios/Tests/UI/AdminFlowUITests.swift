@@ -35,8 +35,9 @@ final class AdminFlowUITests: BaseUITest {
     // MARK: - Volunteers Tab
 
     /// A number the hotline can dial: `POST /api/users` refuses an empty or malformed phone (#2192).
+    /// 555-01XX is the NANP's reserved fictional range, so no real subscriber owns what a test seeds.
     private static func dialablePhone() -> String {
-        "+1212" + String(format: "%07d", Int.random(in: 0...9_999_999))
+        "+1212555" + String(format: "%04d", Int.random(in: 100...199))
     }
 
     /// Put a named volunteer in the class hub through the real admin API.

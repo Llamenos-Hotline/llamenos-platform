@@ -302,6 +302,12 @@ final class AppState {
     /// answer) leaves the main thread free. It used to wait on a semaphore from
     /// `AppState.init`, which froze the process before it could draw — XCUITest's launch
     /// then timed out snapshotting an app that never became idle.
+    /// The number the test identity is registered with. `POST /api/users` refuses an empty
+    /// or malformed phone (#2192), so registration must carry one the hotline could dial.
+    /// 555-0100 is the NANP's reserved fictional range: it passes the server's dialable
+    /// check, and no subscriber owns it, so a test server wired to a provider rings nobody.
+    private static let testIdentityPhone = "+12125550100"
+
     private func registerTestIdentity(asAdmin: Bool, hubId: String?) async {
         guard let baseURL = apiService.baseURL else {
             fatalError("UI_TESTING: --test-register requires --test-hub-url")
@@ -321,7 +327,7 @@ final class AppState {
             body: [
                 "pubkey": devicePubkey,
                 "name": asAdmin ? "iOS UI Test Admin" : "iOS UI Test Volunteer",
-                "phone": "",
+                "phone": Self.testIdentityPhone,
                 "roleIds": [asAdmin ? "role-super-admin" : "role-volunteer"],
             ]
         )
