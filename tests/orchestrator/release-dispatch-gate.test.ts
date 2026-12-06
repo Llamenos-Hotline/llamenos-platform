@@ -12,8 +12,9 @@ import { parse as parseYaml } from 'yaml'
  * failed for a reason that has nothing to do with producing an installer:
  * Docker Hub credentials were never configured in this repo, so
  * `docker/login-action` errored with "Username and password required",
- * which cascaded into a failed Trivy upload (`trivy-results.sarif` never
- * existed because the scan never ran).
+ * which cascaded into a failed Trivy SARIF upload (`trivy-results.sarif`
+ * never existed because the scan never ran; that scan is now a pre-publish
+ * gate with no upload, see release-image-scan-gate.test.ts).
  *
  * `dispatch` must depend only on what it actually needs (`check` for the
  * version, `release` for the release existing) — never on `docker-stable`.
@@ -172,7 +173,7 @@ const UNGATED_STEP_NAMES = [
   'Generate SBOM attestation',
   'Install cosign',
   'Sign container image (keyless)',
-  'Run Trivy vulnerability scanner',
+  'Gate on fixable CRITICAL/HIGH vulnerabilities',
 ]
 
 describe('rail: docker-stable (GHCR) runs unconditionally and never tolerates failure', () => {
@@ -192,12 +193,6 @@ describe('rail: docker-stable (GHCR) runs unconditionally and never tolerates fa
       const s = step(dockerStable, name)
       expect(s.if, `step "${name}" must not be conditionally gated`).toBeUndefined()
     }
-  })
-
-  it('"Upload Trivy scan results" keeps its always() (upload-on-scan-failure) behavior, ungated', () => {
-    const doc = loadWorkflow()
-    const s = step(job(doc, 'docker-stable'), 'Upload Trivy scan results')
-    expect(s.if).toBe('always()')
   })
 
   it('authenticates with the built-in GITHUB_TOKEN, not an operator-provided Docker Hub secret', () => {
