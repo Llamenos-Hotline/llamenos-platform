@@ -5,6 +5,9 @@ import { IdentifierStore } from './store'
 import { AuditLogger } from './audit'
 import { RateLimiter } from './rate-limiter'
 import { createTestDb } from './test-helpers'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { signalAuditLog } from './db/schema'
 
 const TEST_SECRET = 'test-secret-for-routes'
 const API_KEY = 'test-api-key'
@@ -283,5 +286,127 @@ describe('notifier routes (PostgreSQL)', () => {
     const data = await res.json()
     expect(data.error).toBe('Invalid request body')
     expect(data.details).toBeUndefined()
+  })
+  describe('audit rows never hold phone numbers, bridge text or client addresses (#2138)', () => {
+    const PHONE = '+15551234567'
+    let bridge: Server
+    let bridgeUrl: string
+    let reply = { status: 400, body: '' }
+
+    beforeAll(async () => {
+      bridge = createServer((_req, res) => {
+        res.writeHead(reply.status, { 'content-type': 'application/json' })
+        res.end(reply.body)
+      })
+      await new Promise<void>((resolve) => bridge.listen(0, '127.0.0.1', resolve))
+      bridgeUrl = `http://127.0.0.1:${(bridge.address() as AddressInfo).port}`
+    })
+
+    afterAll(async () => {
+      await new Promise((resolve) => bridge.close(resolve))
+    })
+
+    function appWithBridge() {
+      return buildRoutes(
+        auth,
+        TOKEN_SECRET,
+        store,
+        { bridgeUrl, bridgeApiKey: '', registeredNumber: '+15550000000' },
+        audit
+      )
+    }
+
+    async function notifyAndReadAudit(hash: string) {
+      await store.register(hash, PHONE, 'phone')
+      const res = await appWithBridge().fetch(new Request('http://localhost/notify', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${API_KEY}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ identifierHash: hash, message: 'hello' }),
+      }))
+      expect(res.status).toBe(502)
+      const rows = await ctx.db.select().from(signalAuditLog)
+      return rows.filter((r) => r.action === 'notify_failed')
+    }
+
+    test.each([
+      [400, `{"error":"Unregistered user ${PHONE}"}`, 'unregistered'],
+      [429, `{"error":"Rate Limit Exceeded: ${PHONE}"}`, 'rate_limited'],
+      [400, `{"error":"Failed to send message due to untrusted identity of ${PHONE}"}`, 'untrusted_identity'],
+      [500, `{"error":"something odd happened to ${PHONE}"}`, 'http_500'],
+    ])('bridge %i reply naming the recipient is stored as the code %s', async (status, body, code) => {
+      reply = { status, body }
+      const failed = await notifyAndReadAudit('hash-classified')
+      expect(failed).toHaveLength(1)
+      expect(failed[0].errorMessage).toBe(code)
+      const everything = JSON.stringify(await ctx.db.select().from(signalAuditLog))
+      expect(everything).not.toContain('5551234567')
+    })
+
+    test('rotating the bearer token leaves stored identifiers readable', async () => {
+      reply = { status: 200, body: '{}' }
+      await store.register('hash-rotate', PHONE, 'phone')
+      // The store is keyed by the at-rest secret, so a new bearer token (old one kept as previous)
+      // changes nothing about which rows can be opened.
+      const rotated = buildRoutes(
+        { apiKey: 'brand-new-bearer', apiKeyPrevious: API_KEY },
+        TOKEN_SECRET,
+        store,
+        { bridgeUrl, bridgeApiKey: '', registeredNumber: '+15550000000' },
+        audit
+      )
+      for (const key of ['brand-new-bearer', API_KEY]) {
+        const res = await rotated.fetch(new Request('http://localhost/notify', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ identifierHash: 'hash-rotate', message: 'hello' }),
+        }))
+        expect(res.status).toBe(200)
+      }
+    })
+
+    test('an unreachable bridge is stored as a code, not the network error text', async () => {
+      const app = buildRoutes(
+        auth, TOKEN_SECRET, store,
+        { bridgeUrl: 'http://127.0.0.1:1', bridgeApiKey: '', registeredNumber: '+15550000000' },
+        audit
+      )
+      await store.register('hash-down', PHONE, 'phone')
+      const res = await app.fetch(new Request('http://localhost/notify', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${API_KEY}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ identifierHash: 'hash-down', message: 'hello' }),
+      }))
+      expect(res.status).toBe(502)
+      const [row] = (await ctx.db.select().from(signalAuditLog)).filter((r) => r.action === 'notify_failed')
+      expect(row.errorMessage).toBe('bridge_unreachable')
+    })
+
+    test('rate_limited audit rows name the route only — no client address', async () => {
+      const limiter = {
+        register: new RateLimiter(1, 60_000),
+        notify: new RateLimiter(1, 60_000),
+        check: new RateLimiter(1, 60_000),
+        unregister: new RateLimiter(1, 60_000),
+      }
+      const app = buildRoutes(
+        auth, TOKEN_SECRET, store,
+        { bridgeUrl, bridgeApiKey: '', registeredNumber: '+15550000000' },
+        audit, limiter
+      )
+      const headers = { authorization: `Bearer ${API_KEY}`, 'x-forwarded-for': '203.0.113.77' }
+      const calls: Array<[string, RequestInit]> = [
+        ['http://localhost/register-client', { method: 'POST', headers: { 'x-forwarded-for': '203.0.113.77', 'content-type': 'application/json' }, body: '{}' }],
+        ['http://localhost/check/h', { headers }],
+        ['http://localhost/unregister/h', { method: 'DELETE', headers }],
+        ['http://localhost/notify', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: '{}' }],
+      ]
+      for (const [url, init] of calls) {
+        await app.fetch(new Request(url, init))
+        expect((await app.fetch(new Request(url, init))).status).toBe(429)
+      }
+      const rows = (await ctx.db.select().from(signalAuditLog)).filter((r) => r.action === 'rate_limited')
+      expect(rows.map((r) => r.metadata).sort()).toEqual(['check', 'notify', 'register', 'unregister'])
+      expect(JSON.stringify(rows)).not.toContain('203.0.113.77')
+    })
   })
 })
