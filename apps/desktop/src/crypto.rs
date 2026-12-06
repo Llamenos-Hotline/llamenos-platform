@@ -1699,30 +1699,67 @@ pub fn wipe_keys(
     wipe_session_and_announce(&state, &app)
 }
 
-/// The panic wipe (#2199): [`wipe_keys`] plus forgetting the configured server
-/// address and its certificate pins, so a seized device no longer names the
-/// organisation it belonged to.
+/// The panic wipe's sequence, apart from the app handle so a test can run it:
+/// mark the device wiped, then end the session, then forget the server.
 ///
-/// Unlike `api_config_clear` this needs no native confirmation: the gate exists
-/// so a compromised webview cannot forget the address on its own, but a
-/// webview that can call this can already call `wipe_keys` and destroy the
-/// identity. What it leaves is a device with neither a key nor a server — it has
-/// nothing to impersonate and nothing to point somewhere else.
+/// The mark comes FIRST, ahead of `forget`. `api_config_set` is open exactly
+/// while no server is configured, and Tauri commands run concurrently, so a
+/// renderer could slip a `set` in between the forget and a flag raised after it
+/// (#3558). With the flag already up, `set` needs the native confirmation token
+/// from the moment the server is gone. `desktop-ipc-boundary.test.ts` pins this
+/// order in the source.
 ///
-/// The server address is forgotten even when the vault could not be deleted:
-/// the one failure must not keep the other.
-#[tauri::command]
-pub fn wipe_device(
-    state: tauri::State<'_, CryptoState>,
-    app: tauri::AppHandle,
+/// Both halves always run: the server address is forgotten even when the vault
+/// could not be deleted, and the one failure must not keep the other.
+fn panic_wipe(
+    wiped: &crate::api_config::WipedState,
+    end_session: impl FnOnce() -> Result<(), String>,
+    forget: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
-    let session = wipe_session_and_announce(&state, &app);
-    let server = crate::api_config::forget_server(&app);
+    // Held until the server is forgotten: `api_config_set`'s write waits on it.
+    let _wiped = wiped.mark();
+    let session = end_session();
+    let server = forget();
     match (session, server) {
         (Ok(()), Ok(())) => Ok(()),
         (Err(a), Ok(())) | (Ok(()), Err(a)) => Err(a),
         (Err(a), Err(b)) => Err(format!("{a}; {b}")),
     }
+}
+
+/// The panic wipe (#2199): [`wipe_keys`] plus forgetting the configured server
+/// address and its certificate pins, so a seized device no longer names the
+/// organisation it belonged to — then a restart, so no renderer state outlives
+/// the forgotten configuration (#3558).
+///
+/// Unlike `api_config_clear` this needs no native confirmation, and must not
+/// gain one: a volunteer may have seconds before the device is taken, and the
+/// webview that can call this can already call `wipe_keys` and destroy the
+/// identity. What it leaves is a device with neither a key nor a server — it has
+/// nothing to impersonate. The other direction is gated instead: until the
+/// restart, `api_config_set` needs the native confirmation token ([`panic_wipe`]
+/// raises the flag before the server is forgotten), so a compromised webview
+/// cannot re-point the app's traffic afterwards (#788).
+///
+/// A failure of either half is logged, not returned: the restart happens
+/// regardless, since the process is the thing that must not carry on.
+#[tauri::command]
+pub fn wipe_device(
+    state: tauri::State<'_, CryptoState>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let outcome = panic_wipe(
+        &app.state::<crate::api_config::WipedState>(),
+        || wipe_session_and_announce(&state, &app),
+        || crate::api_config::forget_server(&app),
+    );
+    if let Err(e) = outcome {
+        tauri_plugin_log::log::error!("panic wipe incomplete: {e}");
+    }
+    // A pending sensitive clip dies with the timer, and `restart` skips the
+    // exit events that normally clear it (#3169).
+    crate::clear_clipboard_on_exit(&app);
+    app.restart()
 }
 
 // ── Device provisioning (nsec NEVER enters the webview) ────────────
@@ -3628,5 +3665,93 @@ mod session_teardown_tests {
             "and with no core there is nothing to tell"
         );
         std::fs::remove_dir_all(dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod panic_wipe_tests {
+    use super::panic_wipe;
+    use crate::api_config::{ClearConfirmState, WipedState, authorize_set};
+    use std::cell::Cell;
+
+    #[test]
+    fn the_flag_is_up_before_the_server_is_forgotten() {
+        // The ordering IS the security property (#3558): in the moment the server
+        // is gone, `api_config_set` must already need the native token.
+        let wiped = WipedState::default();
+        let seen_at_forget = Cell::new(None);
+        let seen_at_session_end = Cell::new(None);
+        let outcome = panic_wipe(
+            &wiped,
+            || {
+                seen_at_session_end.set(Some(
+                    authorize_set(&wiped, &ClearConfirmState::default(), None).is_err(),
+                ));
+                Ok(())
+            },
+            || {
+                seen_at_forget.set(Some(
+                    authorize_set(&wiped, &ClearConfirmState::default(), None).is_err(),
+                ));
+                Ok(())
+            },
+        );
+        assert_eq!(outcome, Ok(()));
+        assert_eq!(
+            seen_at_forget.get(),
+            Some(true),
+            "set was open while forgetting"
+        );
+        assert_eq!(seen_at_session_end.get(), Some(true));
+    }
+
+    #[test]
+    fn after_the_panic_wipe_api_config_set_is_refused_without_the_native_token() {
+        let wiped = WipedState::default();
+        assert!(
+            authorize_set(&wiped, &ClearConfirmState::default(), None).is_ok(),
+            "first run is open"
+        );
+        panic_wipe(&wiped, || Ok(()), || Ok(())).unwrap();
+        // …and stays refused: nothing in the process can lower the flag, so every
+        // later call is still refused until the app restarts.
+        for _ in 0..3 {
+            let err = authorize_set(&wiped, &ClearConfirmState::default(), None).unwrap_err();
+            assert!(err.contains("wiped"), "{err}");
+            assert!(authorize_set(&wiped, &ClearConfirmState::default(), Some("guess")).is_err());
+        }
+    }
+
+    #[test]
+    fn a_failed_half_neither_skips_the_other_nor_leaves_the_server_settable() {
+        let wiped = WipedState::default();
+        let forgot = Cell::new(false);
+        let outcome = panic_wipe(
+            &wiped,
+            || Err("vault".to_string()),
+            || {
+                forgot.set(true);
+                Err("store".to_string())
+            },
+        );
+        assert!(
+            forgot.get(),
+            "the server must be forgotten although the vault failed"
+        );
+        assert_eq!(outcome, Err("vault; store".to_string()));
+        assert!(authorize_set(&wiped, &ClearConfirmState::default(), None).is_err());
+
+        let wiped = WipedState::default();
+        let ended = Cell::new(false);
+        let outcome = panic_wipe(
+            &wiped,
+            || {
+                ended.set(true);
+                Ok(())
+            },
+            || Err("store".to_string()),
+        );
+        assert!(ended.get());
+        assert_eq!(outcome, Err("store".to_string()));
     }
 }

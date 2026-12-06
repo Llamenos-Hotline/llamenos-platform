@@ -17,7 +17,7 @@ use crate::net::{PinnedNet, ProbeLimiter, WsRegistry};
 
 /// The expiry timer dies with the process, so a clip copied just before quitting
 /// would otherwise outlive the app on Windows and macOS (#3169).
-fn clear_clipboard_on_exit(app: &tauri::AppHandle) {
+pub(crate) fn clear_clipboard_on_exit(app: &tauri::AppHandle) {
     if let Some(state) = app.try_state::<ClipboardState>() {
         state.0.clear_now();
     }
@@ -90,6 +90,9 @@ pub fn run() {
         .manage(PinnedNet::default())
         // One-time confirmation token for api_config_clear (#788)
         .manage(api_config::ClearConfirmState::default())
+        // Set for the rest of the process by the panic wipe; while set,
+        // api_config_set needs the native confirmation token too (#3558)
+        .manage(api_config::WipedState::default())
         // Invite code delivered by a `llamenos://hub-invite` link (#1128)
         .manage(deep_link::PendingInvite::default())
         // In-app audio (#1770): lifecycle policy + the liblinphone core
