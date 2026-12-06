@@ -57,7 +57,7 @@ async function memberByInvite(
   roleIds: string[],
 ): Promise<string> {
   const invite = await apiPost<{ invite?: { code: string } }>(request, '/invites', {
-    name: `hub-files-${roleIds[0]}`, phone: '', roleIds, hubId,
+    name: `hub-files-${roleIds[0]}`, phone: '+12125550100', roleIds, hubId,
     ...(await inviteFieldsViaChain(request, hubId, ADMIN_SEED, roleIds)),
   })
   expect(invite.status).toBe(201)

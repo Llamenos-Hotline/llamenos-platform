@@ -23,6 +23,7 @@ import { ServerAddressForm } from '@/components/setup/ServerAddressForm'
 import { isWebAuthnAvailable, registerCredential, listCredentials, deleteCredential } from '@/lib/webauthn'
 import type { WebAuthnCredentialInfo } from '@protocol/schemas/webauthn'
 import { PhoneInput } from '@/components/phone-input'
+import { isDialablePhone } from '@protocol/schemas/common'
 import { getNotificationPrefs, setNotificationPrefs } from '@/lib/notifications'
 import { useNotificationPermission } from '@/lib/use-notification-permission'
 import { LANGUAGES } from '@shared/languages'
@@ -61,7 +62,7 @@ export const Route = createFileRoute('/settings')({
 function SettingsPage() {
   const { t } = useTranslation()
   const { section } = useSearch({ from: '/settings' })
-  const { transcriptionEnabled, name: authName, spokenLanguages, callPreference, refreshProfile, publicKey, hasPermission } = useAuth()
+  const { transcriptionEnabled, name: authName, spokenLanguages, callPreference, phone: heldPhone, refreshProfile, publicKey, hasPermission } = useAuth()
   const navigate = useNavigate()
   const { toast } = useToast()
   const logoutAndRemoveKey = useLogoutAndRemoveKey()
@@ -92,7 +93,7 @@ function SettingsPage() {
 
   // Profile state
   const [profileName, setProfileName] = useState(authName || '')
-  const [profilePhone, setProfilePhone] = useState('')
+  const [profilePhone, setProfilePhone] = useState(heldPhone)
   const [profileError, setProfileError] = useState('')
   const [selectedLanguages, setSelectedLanguages] = useState<string[]>(spokenLanguages || ['en'])
 
@@ -139,6 +140,10 @@ function SettingsPage() {
   }, [authName])
 
   useEffect(() => {
+    setProfilePhone(heldPhone)
+  }, [heldPhone])
+
+  useEffect(() => {
     setSelectedLanguages(spokenLanguages || ['en'])
   }, [spokenLanguages])
 
@@ -155,7 +160,7 @@ function SettingsPage() {
 
   async function handleUpdateProfile() {
     setProfileError('')
-    if (profilePhone && !/^\+\d{7,15}$/.test(profilePhone)) {
+    if (profilePhone && !isDialablePhone(profilePhone)) {
       setProfileError(t('profileSettings.invalidPhone'))
       return
     }
@@ -169,7 +174,7 @@ function SettingsPage() {
     const changes = {
       ...(languagesChanged && { spokenLanguages: selectedLanguages }),
       ...(profileName && profileName !== (authName || '') && { name: profileName }),
-      ...(profilePhone && { phone: profilePhone }),
+      ...(profilePhone && profilePhone !== heldPhone && { phone: profilePhone }),
     }
     try {
       if (Object.keys(changes).length > 0) {
@@ -215,6 +220,7 @@ function SettingsPage() {
             <Label htmlFor="profile-phone">{t('profileSettings.phoneNumber')}</Label>
             <PhoneInput
               id="profile-phone"
+              dialable
               value={profilePhone}
               onChange={setProfilePhone}
             />

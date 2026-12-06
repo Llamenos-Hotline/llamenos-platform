@@ -82,9 +82,19 @@ interface AriChannel {
 }
 
 let serial = 0
-function uniqueNumber(prefix: string): string {
+function uniqueNumber(prefix: string, suffixDigits = 6): string {
   serial += 1
-  return `${prefix}${String(Date.now() + serial).slice(-6)}`
+  return `${prefix}${String(Date.now() + serial).slice(-suffixDigits)}`
+}
+
+/**
+ * A volunteer's number. The API refuses a phone the hotline cannot dial (#2192):
+ * a +1 number is ten digits after the country code, so a seven-digit carrier
+ * prefix leaves four for the suffix — six would make a thirteen-digit number
+ * that is refused as too long.
+ */
+function uniqueVolunteerNumber(prefix: string): string {
+  return uniqueNumber(prefix, 4)
 }
 
 function pbxCli(command: string): string {
@@ -280,7 +290,7 @@ test.beforeAll(async () => {
 
 test('a call INVITEs the volunteer\'s registered app, alongside their phone, and cancels the leg that loses', async ({ request }) => {
   // A phone that rings forever, so the in-app leg is not racing a pickup.
-  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueNumber(UNANSWERED_PREFIX))
+  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueVolunteerNumber(UNANSWERED_PREFIX))
   await scheduleAlwaysOn(request, hubId, volunteer.pubkey)
   await clockInViaApi(request, hubId, volunteer.seedHex)
 
@@ -329,7 +339,7 @@ test('a call INVITEs the volunteer\'s registered app, alongside their phone, and
 test('a volunteer who is scheduled but has not clocked in gets no INVITE — and gets one as soon as they do', async ({ request }) => {
   // A phone that rings forever, so the in-app INVITE is the only thing this
   // test is waiting on.
-  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueNumber(UNANSWERED_PREFIX))
+  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueVolunteerNumber(UNANSWERED_PREFIX))
   await scheduleAlwaysOn(request, hubId, volunteer.pubkey)
 
   const { ua, aor } = await registerVolunteerApp(request, volunteer)

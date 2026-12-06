@@ -12,7 +12,7 @@
 import { expect, type Page } from '@playwright/test'
 import { Given, When, Then, type BanWorld } from '../fixtures'
 import { TestIds } from '../../test-ids'
-import { Timeouts } from '../../helpers'
+import { Timeouts, escapeRegExp } from '../../helpers'
 import { listBansViaApi } from '../../api-helpers'
 
 /** The phone the scenario's add step recorded — absent means the Given/When never ran. */
@@ -26,8 +26,6 @@ function recordedReason(banWorld: BanWorld): string {
   expect(banWorld.reason, 'scenario did not record the reason it banned under').toBeTruthy()
   return banWorld.reason as string
 }
-
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const banRow = (page: Page, reason: string) => page.getByTestId(TestIds.BAN_ROW).filter({ hasText: reason })
 

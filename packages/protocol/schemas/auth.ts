@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { hexBytes, pubkeySchema } from './common'
+import { dialablePhoneOrEmptySchema, hexBytes, pubkeySchema } from './common'
 
 // --- Response schemas ---
 
@@ -71,7 +71,7 @@ export const bootstrapBodySchema = z.object({
 
 export const profileUpdateBodySchema = z.object({
   name: z.string().min(1).max(200).optional(),
-  phone: z.string().max(20).optional(),
+  phone: dialablePhoneOrEmptySchema.optional(),
   spokenLanguages: z.array(z.string().max(5)).optional(),
   uiLanguage: z.string().max(5).optional(),
   profileCompleted: z.boolean().optional(),

@@ -28,6 +28,7 @@
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { callHistoryResponseSchema } from '@protocol/schemas/calls'
 import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from '../api-helpers'
+import { admitPendingMemberViaChain, inviteFieldsViaChain } from '../hub-chain-helpers'
 import {
   requireAdminSeed,
   pacedWrite,
@@ -1193,12 +1194,34 @@ test.describe('R1 — a rung volunteer answers an inbound call', () => {
    * with no hub role is refused by `hubContext` before any call logic runs.
    */
   async function inviteSecondVolunteer(request: APIRequestContext): Promise<{ seedHex: string; pubkey: string }> {
-    const created = await pacedStrict('POST /api/invites', () =>
-      apiPost<{ invite?: { code?: string } }>(request, '/invites', {
+    // An invite names a phone the hotline can dial (#2192): the empty string is
+    // not one, and is refused at the boundary, naming the field. The body is
+    // the declared 400 — `{ error: 'Validation failed', details: [{ field, message }] }`
+    // (`apps/worker/openapi/validator.ts`).
+    const refused = await pacedStrict('POST /api/invites (empty phone)', () =>
+      apiPost<{ error?: string; details?: Array<{ field: string; message: string }> }>(request, '/invites', {
         name: liveMarker('second-volunteer'),
         phone: '',
         roleIds: ['role-volunteer'],
         hubId,
+      }, seed))
+    expect(refused.status, 'an invite with an empty phone must be refused, not created').toBe(400)
+    expect(refused.data.error).toBe('Validation failed')
+    expect(
+      refused.data.details?.map(d => d.field),
+      'the refusal must name the phone field, not some other missing field',
+    ).toContain('phone')
+
+    // A reserved-range number (555 block): dialable in shape, never a real subscriber.
+    // The inviting admin's verified chain head and device signature (#3133, #3142).
+    const signed = await inviteFieldsViaChain(request, hubId, seed, ['role-volunteer'])
+    const created = await pacedStrict('POST /api/invites', () =>
+      apiPost<{ invite?: { code?: string } }>(request, '/invites', {
+        name: liveMarker('second-volunteer'),
+        phone: '+12025550142',
+        roleIds: ['role-volunteer'],
+        hubId,
+        ...signed,
       }, seed))
     expect(created.status, 'POST /api/invites').toBe(201)
     const code = present(created.data.invite?.code, 'the created invite\'s code')
@@ -1206,6 +1229,9 @@ test.describe('R1 — a rung volunteer answers an inbound call', () => {
     const identity = freshIdentity()
     const redeemed = await redeemInvite(request, code, identity.seedHex)
     expect(redeemed.status, 'POST /api/invites/redeem').toBe(200)
+
+    // Redemption leaves the volunteer pending; the admin's device signs them in.
+    await admitPendingMemberViaChain(request, hubId, seed, identity.pubkey)
 
     // Redemption answers `{ ok: true }` and nothing about the redeemer, so the
     // role is read from the hub's own view of the new member.

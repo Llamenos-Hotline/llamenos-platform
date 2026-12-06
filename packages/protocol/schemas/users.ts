@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { pubkeySchema } from './common'
+import { dialablePhoneOrEmptySchema, dialablePhoneSchema, pubkeySchema } from './common'
 import { messagingChannelTypeSchema } from './settings'
 
 // --- Response schemas ---
@@ -84,7 +84,7 @@ export const userMetricsResponseSchema = z.object({
 export const createUserBodySchema = z.object({
   pubkey: pubkeySchema,
   name: z.string().min(1).max(200),
-  phone: z.string().max(20),
+  phone: dialablePhoneSchema,
   roleIds: z.array(z.string()).optional(),
   roles: z.array(z.string()).optional(),
   encryptedSecretKey: z.string().optional(),
@@ -98,7 +98,7 @@ export type CreateUserBody = z.infer<typeof createUserBodySchema>
 
 export const updateUserBodySchema = z.object({
   name: z.string().min(1).max(200).optional(),
-  phone: z.string().max(20).optional(),
+  phone: dialablePhoneOrEmptySchema.optional(),
   spokenLanguages: z.array(z.string().max(5)).optional(),
   uiLanguage: z.string().max(5).optional(),
   profileCompleted: z.boolean().optional(),

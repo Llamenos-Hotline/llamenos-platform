@@ -3,7 +3,7 @@ import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
 import { routeRateLimitClient } from '../lib/route-rate-limit'
-import { isValidE164, checkRateLimit } from '../lib/helpers'
+import { checkRateLimit } from '../lib/helpers'
 import { verifyAuthToken } from '../lib/auth'
 import { auth as authMiddleware } from '../middleware/auth'
 import { checkPermission } from '../middleware/permission-guard'
@@ -297,9 +297,6 @@ auth.patch('/me/profile',
     const services = c.get('services')
     const pubkey = c.get('pubkey')
     const body = c.req.valid('json')
-    if (body.phone && !isValidE164(body.phone)) {
-      return c.json({ error: 'Invalid phone number. Use E.164 format (e.g. +12125551234)' }, 400)
-    }
     await services.identity.updateUser(pubkey, body, false)
     return c.json({ ok: true })
   },

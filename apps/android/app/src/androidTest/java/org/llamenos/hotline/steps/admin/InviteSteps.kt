@@ -60,6 +60,9 @@ class InviteSteps : BaseSteps() {
         composeRule.waitForIdle()
         waitForNode("invite-name-input")
         typeIntoTag("invite-name-input", name, clear = true)
+        // An invite names a number the hotline can dial (#2192): the server refuses an
+        // empty or malformed one, and the dialog sends exactly what the field holds.
+        typeIntoTag("invite-phone-input", "+1212${System.currentTimeMillis().toString().takeLast(7)}", clear = true)
         composeRule.waitForIdle()
         clickTag("create-volunteer-invite")
         createdInviteName = name

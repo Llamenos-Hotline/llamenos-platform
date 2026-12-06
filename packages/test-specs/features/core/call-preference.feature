@@ -39,3 +39,15 @@ Feature: Volunteer call preference and held phone number
     Then the change is refused
     When the volunteer reads their own profile
     Then their profile shows the phone number "+15557001005"
+
+  # #2192: a national-format number read as international is another country's
+  # number that the hotline would ring.
+  @call-preference
+  Scenario: A national-format number is refused and the held number is unchanged
+    Given a volunteer was invited with the phone number "+15557001006"
+    When the volunteer tries to set their phone number to "(555) 555-0133"
+    Then the change is refused
+    When the volunteer tries to set their phone number to "+5555550"
+    Then the change is refused
+    When the volunteer reads their own profile
+    Then their profile shows the phone number "+15557001006"

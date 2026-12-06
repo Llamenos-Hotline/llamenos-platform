@@ -66,6 +66,19 @@ Feature: Admin Flow
     And I try to invite a volunteer with an invalid phone number
     Then I should see an invalid phone error
 
+  # #2192: a number typed in national format was read as an international one
+  # (`(555) 555-0133` became +55 55 5501 33 — Brazil) and stored, then dialled.
+  # The field reads it in the country it shows, and the admin sees the full number.
+  Scenario: Invite form reads a national-format phone in the selected country
+    When I navigate to the "Volunteers" page
+    And I click "Invite Volunteer"
+    And I fill in name with "National Format Test"
+    And I fill in phone with "(212) 555-0133"
+    And I choose the volunteer role in the form
+    And I click "Create Invite"
+    Then an invite link should be generated
+    And I should see "+12125550133"
+
   Scenario: Audit log shows entries
     When I navigate to the "Audit Log" page
     Then I should see the "Audit Log" heading

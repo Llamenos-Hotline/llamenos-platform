@@ -10,7 +10,7 @@
 import { expect } from '@playwright/test'
 import { When, Then } from '../fixtures'
 import { TestIds, navTestIdMap, sectionTestIdMap } from '../../test-ids'
-import { Timeouts, navigateViaSpa } from '../../helpers'
+import { Timeouts, navigateViaSpa, escapeRegExp } from '../../helpers'
 
 /**
  * Map from feature-file button text to data-testid values.
@@ -355,12 +355,15 @@ Then('I should see {string}', async ({ page }, text: string) => {
   // safe here because we only care that *some* strategy matched (CI evidence: PR #916,
   // e2e shard 1/2, `strict mode violation: … resolved to 2 elements` on every toast
   // assertion — `toast-success` container + its nested text span).
+  // The text is copy to find, not a pattern: "+12125550133" and "Queue Timeout (seconds)"
+  // must match themselves, so it is escaped before it becomes a RegExp.
+  const substring = new RegExp(escapeRegExp(text), 'i')
   const exactEl = page.getByText(text, { exact: true }).first()
-  const regexEl = page.getByText(new RegExp(text, 'i')).first()
+  const regexEl = page.getByText(substring).first()
   const toastEl = page.locator('[data-sonner-toast], [data-testid="toast-message"], [role="status"], [role="alert"], .toast-message')
-    .filter({ hasText: new RegExp(text, 'i') }).first()
+    .filter({ hasText: substring }).first()
   const errorEl = page.locator('[data-testid="error-message"], [role="alert"]')
-    .filter({ hasText: new RegExp(text, 'i') }).first()
+    .filter({ hasText: substring }).first()
   await expect(exactEl.or(regexEl).or(toastEl).or(errorEl).first()).toBeVisible({ timeout: Timeouts.ELEMENT })
 })
 

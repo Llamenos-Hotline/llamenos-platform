@@ -31,7 +31,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { PhoneInput, isValidE164 } from '@/components/phone-input'
+import { PhoneInput } from '@/components/phone-input'
+import { isDialablePhone } from '@protocol/schemas/common'
 
 export const Route = createFileRoute('/users')({
   component: UsersPage,
@@ -52,6 +53,8 @@ function UsersPage() {
   const [roles, setRoles] = useState<ReadableRole[]>([])
   const [showInviteForm, setShowInviteForm] = useState(false)
   const [inviteLink, setInviteLink] = useState<string | null>(null)
+  // The invitee and the number the invite will ring, shown in full once at creation so the admin can confirm the country code (#2192).
+  const [invitedContact, setInvitedContact] = useState<{ name: string; phone: string } | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -86,7 +89,7 @@ function UsersPage() {
           {/* The only way to add someone: an invite. The invitee's device makes
               their key and it never leaves it — no admin ever holds a user's
               signing key (#1231). */}
-          <Button data-testid="invite-btn" onClick={() => { setShowInviteForm(true); setInviteLink(null) }}>
+          <Button data-testid="invite-btn" onClick={() => { setShowInviteForm(true); setInviteLink(null); setInvitedContact(null) }}>
             <Mail className="h-4 w-4" />
             {t('users.inviteVolunteer')}
           </Button>
@@ -101,6 +104,11 @@ function UsersPage() {
               <Mail className="mt-0.5 h-4 w-4 text-green-600 dark:text-green-400" />
               <div>
                 <p className="text-sm font-medium text-green-800 dark:text-green-300">{t('users.inviteCreated')}</p>
+                {invitedContact && (
+                  <p className="mt-0.5 text-xs text-green-700 dark:text-green-300/90">
+                    {invitedContact.name} <code data-testid="invite-created-phone" className="font-mono">{invitedContact.phone}</code>
+                  </p>
+                )}
                 <p className="mt-0.5 text-xs text-green-600 dark:text-green-400/80">{t('users.inviteLinkLabel')}</p>
               </div>
             </div>
@@ -116,7 +124,7 @@ function UsersPage() {
                 <Copy className="h-3.5 w-3.5" />
               </Button>
             </div>
-            <Button variant="ghost" size="sm" data-testid="dismiss-invite" onClick={() => setInviteLink(null)}>
+            <Button variant="ghost" size="sm" data-testid="dismiss-invite" onClick={() => { setInviteLink(null); setInvitedContact(null) }}>
               {t('common.close')}
             </Button>
           </CardContent>
@@ -130,6 +138,7 @@ function UsersPage() {
           onCreated={(invite) => {
             setInvites(prev => [...prev, invite])
             setInviteLink(buildInviteLink(invite.code, getHubOrigin(), invite.anchor))
+            setInvitedContact({ name: invite.name, phone: invite.phone })
             setShowInviteForm(false)
           }}
           onCancel={() => setShowInviteForm(false)}
@@ -240,7 +249,7 @@ function InviteForm({ roles, onCreated, onCancel }: {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!isValidE164(phone)) {
+    if (!isDialablePhone(phone)) {
       toast(t('users.invalidPhone'), 'error')
       return
     }
@@ -282,6 +291,7 @@ function InviteForm({ roles, onCreated, onCancel }: {
               <PhoneInput
                 id="invite-phone"
                 testId="invite-phone-input"
+                dialable
                 value={phone}
                 onChange={setPhone}
                 required
