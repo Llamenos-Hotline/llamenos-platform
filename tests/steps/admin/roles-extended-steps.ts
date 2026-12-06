@@ -102,16 +102,18 @@ Then('they should have permissions from both roles', async ({ request, rolesWorl
   expect(me.data!.permissions.length).toBeGreaterThan(0)
 })
 
-Given('a volunteer has only a custom {string} role', async ({ request, rolesWorld }, _roleName: string) => {
-  // Created per scenario: a custom role has no name in the clear to find an
-  // earlier one by (#2780).
+Given('a volunteer has only a custom {string} role', async ({ request, rolesWorld, workerHub }, _roleName: string) => {
+  // Created per scenario, in the worker hub: custom roles exist only in a hub
+  // (#2961), and have no name in the clear to find an earlier one by (#2780).
   const role = await createRoleViaApi(request, {
+    hubId: workerHub,
     permissions: ['calls:read'],
   })
 
   const vol = await createVolunteerViaApi(request, {
     name: `Custom ${Date.now()}`,
     roleIds: [role.id],
+    hubId: workerHub,
   })
   rolesWorld.volunteerNsec = vol.nsec
 })
@@ -179,13 +181,15 @@ async function expectFormOffersSystemRoles(page: Page, request: APIRequestContex
 
 // --- Wildcard domain steps ---
 
-Given('a role with {string} wildcard permission', async ({ request, rolesWorld }, permission: string) => {
+Given('a role with {string} wildcard permission', async ({ request, rolesWorld, workerHub }, permission: string) => {
   const role = await createRoleViaApi(request, {
+    hubId: workerHub,
     permissions: [permission],
   })
   const vol = await createVolunteerViaApi(request, {
     name: `WC ${Date.now()}`,
     roleIds: [role.id],
+    hubId: workerHub,
   })
   rolesWorld.volunteerNsec = vol.nsec
 })

@@ -2973,6 +2973,7 @@
       "shifts": "Wareegyada Shaqada",
       "contacts": "Xiriiriyayaal",
       "notes": "Qoraallo",
+      "recovery": "Soo celinta",
       "telephony": "Taleefanka",
       "system": "Nidaamka",
       "blasts": "Fariimo Guud",
@@ -4936,6 +4937,21 @@
       "call-not-found": "Wicitaankaas hadda ma socdo.",
       "not-a-simulated-call": "Taasi ma aha wicitaan la ku dayday.",
       "unknown-hub": "Xaruntan ma jirto."
+    }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Fure loogu talagalay xaruntan waa la diiday ({{count}})",
+      "grantRefusedBody": "Qalabkani ma aqbalin fure loo dhiibay, sababtoo ah wuu ku fashilmay hubin ({{codes}}). Maamule waa inuu eegaa: server-ku waxaa laga yaabaa inuu bixiyay fure aanu diiwaanka xaruntu saxeexin."
+    },
+    "waiting": {
+      "title": "Waxaa la sugayaa in maamule dhammeeyo habaynta",
+      "body": "Qalabka maamule weli ma siin qalabkan furayaasha xaruntan. Ilaa uu siiyo, ma akhrin kartid waxa halkan lagu sir-qariyay."
+    },
+    "admin": {
+      "unreachable": "Xubnaha sugaya in maamule dhammeeyo habaynta: {{count}}. Waxay u baahan yihiin inay ku galaan qalab taageera sir-qarinta hadda jirta.",
+      "rotationPending": "Wareejinta furayaasha ayaa u taagan {{count}} koox: qof baxay ayaa weli akhrin kara ilaa qalabka maamule uu furayaasha wareejiyo.",
+      "rewrapPending": "Dib-u-duubidda ayaa u taagan {{count}} shay: waxay u guuri doonaan furayaasha hadda jira marka xigta ee qalabka maamule shaqeeyo."
     }
   }
 }

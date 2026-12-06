@@ -20,8 +20,9 @@ curve25519-dalek = { version = "5", default-features = false, features = ["alloc
 # X25519 key agreement
 x25519-dalek = { version = "3", features = ["static_secrets", "zeroize"] }
 
-# HPKE: DHKEM(X25519, HKDF-SHA256) + HKDF-SHA256 + AES-256-GCM
-hpke = { version = "0.15", default-features = false, features = ["x25519", "aes", "alloc"] }
+# HPKE: DHKEM(X25519, HKDF-SHA256) for format 1, X-Wing (KEM id 0x647a, draft-ietf-hpke-pq)
+# for format 2 (`suite`, wire spec D16) + HKDF-SHA256 + AES-256-GCM
+hpke = { version = "0.15", default-features = false, features = ["x25519", "mlkem", "aes", "alloc"] }
 
 # X-Wing KEM (draft-connolly-cfrg-xwing-kem-06: ML-KEM-768 + X25519), the KEM suite
 # of crypto_format 2 (wire spec D16). Device encryption keys under format 2 are

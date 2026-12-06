@@ -10,7 +10,7 @@ import {
   getPermissionsCatalog,
 } from '@/lib/api'
 import { getActiveHub, NoActiveHubError } from '@/lib/api/client'
-import { readableRoles, sealHubRoleField, type ReadableRole } from '@/lib/role-vocabulary'
+import { newHubRoleId, readableRoles, sealHubRoleValue, type ReadableRole } from '@/lib/role-vocabulary'
 import { SettingsSection } from '@/components/settings-section'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
@@ -176,12 +176,12 @@ export function RolesSection({ expanded, onToggle, statusSummary }: Props) {
       // The role is sealed under, and created in, the same hub.
       const hubId = getActiveHub()
       if (!hubId) throw new NoActiveHubError('/settings/roles')
-      const encryptedName = await sealHubRoleField(hubId, name)
       if (editingId === 'new') {
+        const id = newHubRoleId()
         const created = await createHubRole(hubId, {
+          id,
           permissions: form.permissions,
-          encryptedName,
-          ...(description ? { encryptedDescription: await sealHubRoleField(hubId, description) } : {}),
+          sealed: await sealHubRoleValue(hubId, id, name, description),
         })
         const [readable] = await readableRoles([created])
         setRoles(prev => [...prev, readable])
@@ -189,8 +189,7 @@ export function RolesSection({ expanded, onToggle, statusSummary }: Props) {
       } else if (editingId) {
         const updated = await updateHubRole(hubId, editingId, {
           permissions: form.permissions,
-          encryptedName,
-          encryptedDescription: description ? await sealHubRoleField(hubId, description) : null,
+          sealed: await sealHubRoleValue(hubId, editingId, name, description),
         })
         const [readable] = await readableRoles([updated])
         setRoles(prev => prev.map(r => r.id === editingId ? readable : r))

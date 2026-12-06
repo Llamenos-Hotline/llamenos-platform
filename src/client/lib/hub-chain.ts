@@ -19,6 +19,7 @@
  * Nothing here canonicalises, hashes or checks a link: every such step is the
  * crate's. This module only fetches, calls the crate and remembers verdicts.
  */
+import { syncKeyring } from './group-keys'
 import type {
   ChainHead,
   CrateSigchainLink,
@@ -164,6 +165,24 @@ export function loadHubChain(hubId: string): Promise<HubChainStatus> {
 
 const inFlight = new Map<string, Promise<HubChainStatus>>()
 
+/**
+ * Verify `hubId`'s chain afresh, after something changed it (the hub-keys
+ * doorbell). Unlike {@link loadHubChain}, never answers with a verification
+ * that was already in flight: that one may have read the chain before the
+ * change, and its grants before they were stored. Doorbells that ring while
+ * one waits share the single verification that starts after it.
+ */
+export async function reloadHubChain(hubId: string): Promise<HubChainStatus> {
+  const running = inFlight.get(hubId)
+  if (running) await running.catch(() => undefined)
+  return loadHubChain(hubId)
+}
+
+/** Resolves once no chain verification (and the keyring sync it runs) is in flight. */
+export async function hubChainsSettled(): Promise<void> {
+  while (inFlight.size > 0) await Promise.allSettled([...inFlight.values()])
+}
+
 async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<HubChainStatus> {
   const links = await fetchChain(hubId, fetchPage)
   const anchor = await getHubChainAnchor(hubId)
@@ -185,6 +204,13 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<
       return refused(hubId, 'chain_hub_mismatch', `the served chain is hub ${verified.hub}'s, not ${hubId}'s`)
     }
     await advanceHubAnchor(hubId, verified.head)
+    // The keyring follows every verification: a new epoch is adopted on the
+    // chain event, not at the next unlock (#2831). A key failure is logged and
+    // retried on the next verification; it never turns a verified chain into
+    // a refused one.
+    await syncKeyring(hubId, { links, userChains, ...(anchor ? { anchor } : {}) }).catch((err: unknown) => {
+      console.error(`[group-keys] hub ${hubId}: the keyring did not load this verification`, err)
+    })
     return record(hubId, { kind: 'verified', verified, alerts: verified.alerts, at: Date.now() })
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err)
@@ -351,6 +377,9 @@ export function completeFounding(hubId: string, genesis: HubChainLink, policies:
 /** How many times an append that lost the head race is rebuilt (§5.1). */
 const APPEND_ATTEMPTS = 3
 
+/** The most links one {@link appendKeyringLinks} run may append. */
+const KEYRING_LINKS_PER_RUN = 32
+
 /** Whether `err` is the append losing the compare-and-set (`chain_head_moved`, §5.1). */
 function isHeadMoved(err: unknown): boolean {
   return err instanceof ApiError && err.status === 409 && getApiErrorCode(err) === HEAD_MOVED_CODE
@@ -404,6 +433,44 @@ export function appendIntents(
       const after = await loadHubChainNow(hubId)
       if (after.kind !== 'verified') throw new HubChainWriteRefusedError(hubId, after)
       return after.verified
+    }
+  })
+}
+
+/**
+ * Append links the KEYRING builds and signs, one at a time, on the head this
+ * device has just verified. A `group_epoch` link carries a fresh public key
+ * whose secret the crate keeps (`v2Call('rotateGroup')`), so it cannot be a
+ * sign-intent: the crate's keyring builds the whole body itself, and no host
+ * assembles a signed field. `next(verified, signerUserHead)` names the next
+ * link against the state just verified — which the keyring loaded in the same
+ * verification (`syncKeyring`), so it builds on that head — or `null` when
+ * nothing is left to do. A lost head race (409) re-verifies and re-decides,
+ * as {@link appendIntents} does.
+ */
+export function appendKeyringLinks(
+  hubId: string,
+  signer: string,
+  next: (verified: HubChainVerified, signerUserHead: ChainHead) => Promise<HubChainLink | null>,
+): Promise<HubChainVerified> {
+  return serialisedForHub(hubId, async () => {
+    let lost = 0
+    for (let appended = 0; ; ) {
+      const status = await loadHubChainNow(hubId)
+      if (status.kind !== 'verified') throw new HubChainWriteRefusedError(hubId, status)
+      const link = await next(status.verified, await ownHead(signer))
+      if (!link) return status.verified
+      // A decision that never converges must not grow the chain without bound.
+      if (appended >= KEYRING_LINKS_PER_RUN) throw new Error(`hub ${hubId}: more than ${KEYRING_LINKS_PER_RUN} keyring links in one run`)
+      try {
+        await appendHubChainLink(hubId, link)
+        appended++
+      } catch (err) {
+        if (isHeadMoved(err) && ++lost < APPEND_ATTEMPTS) continue
+        throw err
+      }
+      // The next verification advances the anchor to this link and reloads
+      // the keyring, which keeps the new epoch's secret now the chain signs it.
     }
   })
 }

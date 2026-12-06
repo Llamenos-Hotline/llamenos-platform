@@ -579,19 +579,23 @@ describe('purgeHub leaves what the hub shred leaves: nothing (#1620 gap 2)', () 
 })
 
 describe('an administrator deleting a user runs the erasure cascade (#1620 gap 3)', () => {
-  it('removes the hub-key wrap (which has no foreign key to users), the audit key and the row, and queues the revocation', async () => {
+  it('removes the group-epoch grants (which have no foreign key to users), the audit key and the row, and queues the revocation', async () => {
     const hubId = await createHub()
     const pubkey = crypto.randomUUID().replace(/-/g, '').padEnd(64, '0')
     await fresh.db.insert(schema.users).values({
       pubkey, displayName: 'Leaving', hubRoles: [{ hubId, roleIds: ['role-volunteer'] }],
     } as never)
-    await fresh.db.insert(schema.hubKeys).values({ hubId, recipientPubkey: pubkey, enc: 'enc', ct: 'ct' })
+    await fresh.db.insert(schema.groupGrants).values({
+      hubId, groupId: '00'.repeat(16), epoch: 1, rkind: 1, rkeyId: '11'.repeat(32), ownerUser: pubkey,
+      enc: 'enc', ct: 'ct', granterUser: pubkey, granterDevice: '22'.repeat(32), granterHeadSeq: 1,
+      granterHeadHash: '33'.repeat(32), sig: '44'.repeat(64),
+    })
 
     await fresh.erasure.executeErasure(pubkey, 'ab'.repeat(32), 'account deleted by an administrator', fresh.audit, 'delete')
 
     expect(await rowCount('users', `pubkey = '${pubkey}'`)).toBe(0)
-    // The bare `DELETE FROM users` left this behind: a wrap addressed to a pubkey with no row.
-    expect(await rowCount('hub_keys', `recipient_pubkey = '${pubkey}'`)).toBe(0)
+    // The bare `DELETE FROM users` left this behind: a grant addressed to a pubkey with no row.
+    expect(await rowCount('group_grants', `owner_user = '${pubkey}'`)).toBe(0)
     expect(await rowCount('envelope_revocation_jobs', `user_id = '${pubkey}' AND hub_id = '${hubId}'`)).toBe(1)
   })
 

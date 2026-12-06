@@ -3,111 +3,64 @@
  *
  * A role vocabulary ("Jail support coordinator", "Legal observer") describes
  * what an organisation does and who does it, so it is never sent to the server
- * in the clear (#2780). There are three kinds of role, and each keeps its name
- * somewhere different:
+ * in the clear (#2780). There are two kinds of role (#2177), and each keeps its
+ * name somewhere different:
  *
- * - **Seeded defaults** (`isDefault`): public constants shipped in
+ * - **Seeded roles** (`isDefault`): public constants shipped in
  *   `packages/shared/permissions.ts`, so the server holds them in plaintext.
- * - **Hub-owned roles** (`hubId` set): sealed under that hub's key with
- *   `LABEL_HUB_ROLE_ENCRYPT`, so exactly the hub's members can read them.
- * - **Platform roles** (deployment-wide custom roles): sealed per admin device
- *   in HPKE `envelopes` (`LABEL_PLATFORM_ROLE_*`, AAD `{roleId}:name`).
+ *   They are the only deployment-wide roles.
+ * - **Hub-owned roles** (`hubId` set): `{ name, description }` is one `hub`-tier
+ *   document (type `hub-role`) sealed to the hub's `members` group (#2961), so
+ *   exactly the hub's members can read them.
  *
  * A role this device cannot open shows its id — never a guess, and never an
  * empty string that would read as "unnamed".
  */
 import { getActiveHub, listHubRoles, listRoles, type RoleDefinition } from '@/lib/api'
-import { decryptFromHub, encryptForHub } from '@/lib/hub-key-manager'
-import {
-  getDevicePubkeys,
-  shapeOpenFromState,
-  shapeSeal,
-  type KeyEnvelope,
-} from '@/lib/platform'
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
-import { LABEL_HUB_ROLE_ENCRYPT } from '@shared/crypto-labels'
+import { HUB_VALUE_TYPE, type HubTier } from '@protocol/schemas/sealed'
+import { openHubValueOrNull, sealHubValue } from '@/lib/group-keys'
 
 /** A role with its name and description resolved for this device. */
 export interface ReadableRole extends RoleDefinition {
   displayName: string
   displayDescription: string
-  /** False when this device holds no key that opens the role's name. */
+  /** False when this device holds no epoch that opens the role's name. */
   readable: boolean
 }
 
+/** A hub role's sealed value. */
+interface HubRoleValue {
+  name: string
+  description: string
+}
+
 /**
- * Seal a hub role's name or description under `hubId`'s key — the hub that
- * will own the role. Throws `HubKeyUnavailableError` when this device does not
- * hold that key; there is no plaintext fallback.
+ * Seal a hub role's `{ name, description }` to `hubId`'s `members` group — the
+ * hub that will own the role. The role id is bound into the seal, so mint it
+ * first (`role-<uuid>`). There is no plaintext fallback.
  */
-export function sealHubRoleField(hubId: string, plaintext: string): Promise<string> {
-  return encryptForHub(hubId, plaintext, LABEL_HUB_ROLE_ENCRYPT)
+export function sealHubRoleValue(hubId: string, roleId: string, name: string, description: string): Promise<HubTier> {
+  const value: HubRoleValue = { name, description }
+  return sealHubValue(hubId, HUB_VALUE_TYPE.role, roleId, value)
 }
 
-function textToHex(text: string): string {
-  return bytesToHex(new TextEncoder().encode(text))
+/** A fresh hub-role id: the seal binds it, so the client mints it. */
+export function newHubRoleId(): string {
+  return `role-${crypto.randomUUID()}`
 }
 
-function hexToText(hex: string): string {
-  return new TextDecoder().decode(hexToBytes(hex))
-}
-
-/** One platform-role envelope pair per admin device that must read the role. */
-export async function sealPlatformRoleEnvelopes(
-  roleId: string,
-  name: string,
-  description: string,
-  recipientPubkeys: readonly string[],
-): Promise<Array<{ adminPubkey: string; encryptedName: string; encryptedDescription: string }>> {
-  return Promise.all([...new Set(recipientPubkeys)].map(async adminPubkey => ({
-    adminPubkey,
-    // The shapes bind the role id; the crate chooses the label and AAD.
-    encryptedName: JSON.stringify(await shapeSeal('platform-role-name', adminPubkey, textToHex(name), [roleId])),
-    encryptedDescription: JSON.stringify(
-      await shapeSeal('platform-role-description', adminPubkey, textToHex(description), [roleId]),
-    ),
-  })))
-}
-
-async function openPlatformRole(
-  role: RoleDefinition,
-  myEncPubkey: string | null,
-): Promise<{ name: string; description: string } | null> {
-  const mine = myEncPubkey ? role.envelopes?.find(e => e.adminPubkey === myEncPubkey) : undefined
-  if (!mine) return null
-  try {
-    const nameEnvelope: KeyEnvelope = JSON.parse(mine.encryptedName)
-    const descEnvelope: KeyEnvelope = JSON.parse(mine.encryptedDescription)
-    const [nameHex, descHex] = await Promise.all([
-      shapeOpenFromState('platform-role-name', nameEnvelope, [role.id]),
-      shapeOpenFromState('platform-role-description', descEnvelope, [role.id]),
-    ])
-    return { name: hexToText(nameHex), description: hexToText(descHex) }
-  } catch {
-    return null
-  }
-}
-
-async function openHubRole(hubId: string, role: RoleDefinition): Promise<{ name: string; description: string } | null> {
-  if (!role.encryptedName) return null
-  const [name, description] = await Promise.all([
-    decryptFromHub(hubId, role.encryptedName, LABEL_HUB_ROLE_ENCRYPT),
-    role.encryptedDescription
-      ? decryptFromHub(hubId, role.encryptedDescription, LABEL_HUB_ROLE_ENCRYPT)
-      : Promise.resolve(''),
-  ])
-  return name === null ? null : { name, description: description ?? '' }
+async function openHubRole(hubId: string, role: RoleDefinition): Promise<HubRoleValue | null> {
+  if (!role.sealed) return null
+  return openHubValueOrNull<HubRoleValue>(hubId, HUB_VALUE_TYPE.role, role.id, role.sealed)
 }
 
 /** Resolve every role's name and description for display on this device. */
 export async function readableRoles(roles: readonly RoleDefinition[]): Promise<ReadableRole[]> {
-  const needsDevice = roles.some(r => !r.hubId && r.name === null)
-  const myEncPubkey = needsDevice ? (await getDevicePubkeys())?.encryptionPubkeyHex ?? null : null
   return Promise.all(roles.map(async (role): Promise<ReadableRole> => {
     if (role.name !== null) {
       return { ...role, displayName: role.name, displayDescription: role.description, readable: true }
     }
-    const opened = role.hubId ? await openHubRole(role.hubId, role) : await openPlatformRole(role, myEncPubkey)
+    const opened = role.hubId ? await openHubRole(role.hubId, role) : null
     return opened
       ? { ...role, displayName: opened.name, displayDescription: opened.description, readable: true }
       : { ...role, displayName: role.id, displayDescription: '', readable: false }

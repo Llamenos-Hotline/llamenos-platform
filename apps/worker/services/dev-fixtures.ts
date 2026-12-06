@@ -20,8 +20,9 @@
  * (which itself refuses unless `devSurfacesEnabled`).
  */
 import { eq } from 'drizzle-orm'
-import { ed25519PubkeyFromSeed, ed25519Sign, hubChainCall, importedIdentityInit } from '@llamenos/crypto/ffi'
+import { ed25519PubkeyFromSeed, ed25519Sign, hubChainCall, importedIdentityInit, v2ServerCallJson } from '@llamenos/crypto/ffi'
 import type { ChainHead, HubChainLink, LinkIntent, UnsignedHubLink } from '@protocol/schemas/hub-chain'
+import { HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, type GroupGrant, type GroupRef, type HubTier, type HubValueType, type StoredSealedTier, type V2ClientOps } from '@protocol/schemas/sealed'
 import type { Hub } from '@shared/types'
 import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
@@ -30,6 +31,7 @@ import { users } from '../db/schema'
 import { hubFounderRoleIds, hubGrantableRoleIds, loadRoleCatalog } from '../lib/hub-admin'
 import { loadCrateSigchain, type CryptoKeysService } from './crypto-keys'
 import type { HubChainService } from './hub-chain'
+import type { GroupKeysService } from './group-keys'
 import type { HubService } from './hubs'
 import { ServiceError } from './service-error'
 
@@ -71,7 +73,7 @@ function signIntent(
 export class DevFixtureService {
   constructor(
     private readonly db: Database,
-    private readonly parts: { hubs: HubService; hubChain: HubChainService; cryptoKeys: CryptoKeysService },
+    private readonly parts: { hubs: HubService; hubChain: HubChainService; cryptoKeys: CryptoKeysService; groupKeys: GroupKeysService },
   ) {}
 
   /**
@@ -176,6 +178,126 @@ export class DevFixtureService {
    * it defines, what each user holds), re-decided when a concurrent append moved
    * the head.
    */
+  /**
+   * Play the group jobs the apps run (#2961; `src/client/lib/group-keys.ts`),
+   * through the real crate keyring, for the groups a fixture seals content to:
+   * the hub admin `adminSeedHex` creates each missing purpose group in
+   * `purposes`, each member in `memberSeedHexes` creates their own user group,
+   * and each grants what its keyring holds to every member device that lacks
+   * it. Purpose groups the fixture does not seal to are left to the admin's
+   * app, which creates every one it is missing on first open (`maintain-groups`)
+   * — each group here is a signed, server-verified chain append.
+   */
+  async ensureReaderGroups(hubId: string, adminSeedHex: string, memberSeedHexes: readonly string[], purposes: readonly GroupRef[]): Promise<void> {
+    const keyring = await this.keyringFor(hubId, adminSeedHex)
+    const adminHead = await this.ensureUserChain(adminSeedHex)
+    const existing = (await this.parts.groupKeys.currentEpochs(hubId)).groups
+    const has = (ref: GroupRef) => existing.some(g => 'group' in ref ? g.group === ref.group : g.kind === ref.kind && g.subject === ref.subject)
+    for (const target of purposes) {
+      if (has(target)) continue
+      await this.appendKeyringLink(hubId, keyring, adminHead, target)
+    }
+    const members = [...new Set([adminSeedHex, ...memberSeedHexes])]
+    const memberKeyrings = new Map<string, FixtureKeyring>([[adminSeedHex, keyring]])
+    for (const seed of members) {
+      const own = memberKeyrings.get(seed) ?? await this.keyringFor(hubId, seed)
+      memberKeyrings.set(seed, own)
+      const target: GroupRef = { kind: 'user', subject: own.user }
+      if (has(target)) continue
+      await this.appendKeyringLink(hubId, own, await this.ensureUserChain(seed), target)
+    }
+    for (const own of memberKeyrings.values()) {
+      own.call('loadHub', { chain: await this.parts.groupKeys.chainInput(this.db, hubId) })
+      const index = await this.parts.groupKeys.grantIndex(hubId)
+      const { grants } = own.call('pendingGrants', { hub: hubId, existing: index })
+      if (grants.length > 0) await this.parts.groupKeys.putGrants(hubId, own.user, grants as GroupGrant[])
+    }
+  }
+
+  /**
+   * Seal a hub-vocabulary value as the hub admin `adminSeedHex`'s app does
+   * (`sealHubValue`, src/client/lib/group-keys.ts): the `hub` tier of
+   * `(hubId, typeRef, docId)`, to the `members` group's current epoch, under a
+   * fresh DEK. The `members` group is ensured first, which grants its epoch to
+   * every member device that lacks one — so a member app opens what this seals.
+   */
+  async sealHubValue(hubId: string, adminSeedHex: string, typeRef: HubValueType, docId: string, value: unknown): Promise<HubTier> {
+    await this.ensureReaderGroups(hubId, adminSeedHex, [], [MEMBERS_GROUP])
+    // ensureReaderGroups leaves this keyring loaded at the chain's current head.
+    return (await this.keyringFor(hubId, adminSeedHex)).call('sealTier', {
+      doc: { hub: hubId, typeRef, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION },
+      tier: 'hub',
+      plaintextHex: bytesToHex(new TextEncoder().encode(JSON.stringify(value))),
+      groups: [MEMBERS_GROUP],
+    }) as HubTier
+  }
+
+  /**
+   * Open a stored hub-vocabulary value with the hub admin `adminSeedHex`'s
+   * fixture keyring — a holder of every `members` epoch that keyring created —
+   * as any other member would. Throws the crate's error when it does not open.
+   */
+  async openHubValue(hubId: string, adminSeedHex: string, typeRef: HubValueType, docId: string, sealed: StoredSealedTier): Promise<unknown> {
+    const keyring = await this.keyringFor(hubId, adminSeedHex)
+    keyring.call('loadHub', { chain: await this.parts.groupKeys.chainInput(this.db, hubId) })
+    const { plaintextHex } = keyring.call('openTier', {
+      format: sealed.format,
+      doc: { hub: hubId, typeRef, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION },
+      tier: 'hub',
+      blob: sealed.blob,
+      headers: sealed.headers,
+    })
+    return JSON.parse(new TextDecoder().decode(hexToBytes(plaintextHex)))
+  }
+
+  /**
+   * Each seed's fixture keyring for each hub, kept for the life of this process,
+   * as an app keeps its keyring for its session. An epoch a keyring created is held
+   * by it alone (no fixture device is on a user chain, so none is granted to it). A
+   * keyring made fresh per call would forget every epoch an earlier call created,
+   * and could never grant them to a device that joins later: a mobile app's own
+   * device, enrolled after a scenario hub's groups exist.
+   *
+   * One keyring per hub, not per seed: a keyring's snapshot carries every hub it
+   * has loaded and crosses the crate boundary on every call, so a seed shared by
+   * every scenario (the test admin) would slow each call as the run's hubs piled up.
+   */
+  private readonly keyrings = new Map<string, FixtureKeyring>()
+
+  /**
+   * The keyring of `seedHex` for `hubId`. A hub id that is purged and founded again
+   * (the sample hub is) starts a new chain, shorter than the one a kept keyring has
+   * loaded, and the crate refuses such a chain as `head_behind`. An app whose hub was
+   * wiped starts over the same way, so a keyring ahead of the stored chain is replaced.
+   */
+  private async keyringFor(hubId: string, seedHex: string): Promise<FixtureKeyring> {
+    const key = `${hubId}:${seedHex}`
+    let keyring = this.keyrings.get(key)
+    if (keyring && keyring.loadedSeq > ((await this.parts.hubChain.allLinks(this.db, hubId)).at(-1)?.seq ?? 0)) {
+      keyring = undefined
+    }
+    if (!keyring) {
+      keyring = new FixtureKeyring(seedHex)
+      this.keyrings.set(key, keyring)
+    }
+    return keyring
+  }
+
+  /** `rotateGroup` with reason `create` in `keyring`, appended; the keyring keeps the fresh secret. */
+  private async appendKeyringLink(hubId: string, keyring: FixtureKeyring, signerUserHead: ChainHead, target: GroupRef): Promise<void> {
+    for (let attempt = 1; attempt <= APPEND_ATTEMPTS; attempt++) {
+      keyring.call('loadHub', { chain: await this.parts.groupKeys.chainInput(this.db, hubId) })
+      const link = keyring.call('rotateGroup', { hub: hubId, signerUserHead, target, reason: 'create' })
+      try {
+        await this.parts.hubChain.append(hubId, link)
+        return
+      } catch (e) {
+        if (!(e instanceof ServiceError && e.code === 'chain_head_moved')) throw e
+      }
+    }
+    throw new ServiceError(409, `Appending to hub ${hubId}: the head kept moving`, 'chain_head_moved')
+  }
+
   private async appendIntents(
     hubId: string,
     signerSeedHex: string,
@@ -216,4 +338,37 @@ function definedAndHeld(links: readonly HubChainLink[]): [Set<string>, Map<strin
     if (b.type === 'role_revoke') held.get(b.user as string)?.delete(b.bundle as string)
   }
   return [defined, held]
+}
+
+/**
+ * One fixture identity's format-2 keyring, run by the crate's own client op
+ * surface (`group_keys::call` via `mockClientCall`, the route the desktop IPC
+ * mock uses) with the state carried between calls. The device's X25519 and
+ * X-Wing seeds are fresh: the keyring only creates groups and grants them, so
+ * it never opens a grant addressed to the fixture's registered device.
+ */
+class FixtureKeyring {
+  readonly user: string
+  private snapshot: unknown = { hubs: [] }
+  /** The seq of the last chain this keyring loaded; a purged and re-founded hub's chain is below it. */
+  loadedSeq = 0
+  private readonly device: { signingSeed: string; encryptionSeed: string; kemSeed: string }
+
+  constructor(seedHex: string) {
+    this.user = pubkeyOf(seedHex)
+    const fresh = () => bytesToHex(crypto.getRandomValues(new Uint8Array(32)))
+    this.device = { signingSeed: seedHex, encryptionSeed: fresh(), kemSeed: fresh() }
+  }
+
+  call<K extends keyof V2ClientOps>(op: K, request: V2ClientOps[K]['request']): V2ClientOps[K]['answer'] {
+    const out = JSON.parse(v2ServerCallJson(JSON.stringify({
+      op: 'mockClientCall', device: this.device, user: this.user, snapshot: this.snapshot, request: { op, ...request },
+    }))) as { answer?: V2ClientOps[K]['answer']; error?: string; code?: string; snapshot: unknown }
+    this.snapshot = out.snapshot
+    if (op === 'loadHub' && out.error === undefined) {
+      this.loadedSeq = (request as V2ClientOps['loadHub']['request']).chain.links.at(-1)?.seq ?? 0
+    }
+    if (out.error !== undefined) throw new ServiceError(400, `${out.code ?? 'invalid_input'}: ${out.error}`)
+    return out.answer as V2ClientOps[K]['answer']
+  }
 }

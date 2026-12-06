@@ -22,6 +22,7 @@ import {
   createRoleViaApi,
   generateTestKeypair,
   uniqueName,
+  seededRoleGranting,
 } from '../../api-helpers'
 import { founderHead } from '../../hub-chain-helpers'
 import { newHubGenesisMock } from '../../mocks/hub-chain-mock'
@@ -127,9 +128,8 @@ Given('onboarding is complete for hub {string}', async ({ request, world }) => {
 
 Given('I have permission {string}', async ({ request, world }, perm: string) => {
   const state = getOB(world)
-  const role = await createRoleViaApi(request, {
-    permissions: [perm],
-  })
+  // A platform permission is granted only by a seeded platform role (#2961, #2177).
+  const role = await seededRoleGranting(request, perm)
   const user = await createUserViaApi(request, {
     name: uniqueName('onboard-user'),
     roleIds: [role.id],

@@ -2898,6 +2898,7 @@
       "messaging": "Messaging",
       "metrics": "Metrics",
       "notes": "Notes",
+      "recovery": "Pagbawi",
       "reports": "Reports",
       "settings": "Settings",
       "shifts": "Shifts",
@@ -4938,6 +4939,21 @@
       "call-not-found": "Hindi na aktibo ang tawag na iyon.",
       "not-a-simulated-call": "Hindi iyon simulated na tawag.",
       "unknown-hub": "Hindi umiiral ang hub na ito."
+    }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Tinanggihan ang isang key para sa hub na ito ({{count}})",
+      "grantRefusedBody": "Hindi tinanggap ng device na ito ang key na ibinigay dito, dahil bumagsak ito sa isang pagsusuri ({{codes}}). Dapat itong tingnan ng isang admin: maaaring nag-alok ang server ng key na hindi nilagdaan ng record ng hub."
+    },
+    "waiting": {
+      "title": "Naghihintay na tapusin ng isang admin ang setup",
+      "body": "Hindi pa naibibigay ng device ng isang admin sa device na ito ang mga key ng hub na ito. Hangga't hindi pa, hindi mo mababasa ang naka-encrypt dito."
+    },
+    "admin": {
+      "unreachable": "Mga miyembrong naghihintay na tapusin ng isang admin ang setup: {{count}}. Kailangan nilang mag-sign in sa device na sumusuporta sa kasalukuyang encryption.",
+      "rotationPending": "Nakabinbin ang pagpapalit ng key para sa {{count}} grupo: mababasa pa rin ang mga ito ng taong umalis hanggang palitan ng device ng isang admin ang mga key.",
+      "rewrapPending": "Nakabinbin ang muling pag-wrap para sa {{count}} item: lilipat ang mga ito sa kasalukuyang mga key sa susunod na pagtakbo ng device ng isang admin."
     }
   }
 }

@@ -3189,6 +3189,7 @@
       "settings": "Ayarlar",
       "messaging": "Messaging",
       "notes": "Notlar",
+      "recovery": "Kurtarma",
       "hubs": "Merkezler",
       "conversations": "Görüşmeler",
       "contacts": "Kişiler",
@@ -4936,6 +4937,21 @@
       "call-not-found": "Bu arama artık etkin değil.",
       "not-a-simulated-call": "Bu simüle edilmiş bir arama değil.",
       "unknown-hub": "Bu merkez mevcut değil."
+    }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Bu merkez için bir anahtar reddedildi ({{count}})",
+      "grantRefusedBody": "Bu cihaz, kendisine verilen bir anahtarı bir denetimden geçemediği için kabul etmedi ({{codes}}). Bir yönetici bunu incelemeli: sunucu, merkezin kaydının imzalamadığı bir anahtar sunmuş olabilir."
+    },
+    "waiting": {
+      "title": "Bir yöneticinin kurulumu tamamlaması bekleniyor",
+      "body": "Bir yöneticinin cihazı bu cihaza henüz bu merkezin anahtarlarını vermedi. Verene kadar burada şifrelenmiş olanları okuyamazsınız."
+    },
+    "admin": {
+      "unreachable": "Bir yöneticinin kurulumu tamamlamasını bekleyen üyeler: {{count}}. Mevcut şifrelemeyi destekleyen bir cihazda oturum açmaları gerekiyor.",
+      "rotationPending": "{{count}} grup için anahtar değişimi bekliyor: bir yöneticinin cihazı anahtarları değiştirene kadar ayrılan biri bunları hâlâ okuyabilir.",
+      "rewrapPending": "{{count}} öğe için yeniden sarma bekliyor: bir yöneticinin cihazı bir sonraki çalıştığında mevcut anahtarlara taşınacaklar."
     }
   }
 }

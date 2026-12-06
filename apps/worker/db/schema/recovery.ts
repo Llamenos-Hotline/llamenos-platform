@@ -20,7 +20,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
 import { hubs } from './settings'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // hub_recovery_groups
@@ -106,7 +106,7 @@ export const hubRecoveryGroupShares = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('hub_recovery_group_shares', table.cryptoFormat),
@@ -164,7 +164,7 @@ export const userRecoveryEnvelopes = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('user_recovery_envelopes', table.cryptoFormat),
@@ -224,7 +224,7 @@ export const recoverySessionContributions = pgTable(
     contributedAt: timestamp('contributed_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('recovery_session_contributions', table.cryptoFormat),

@@ -341,11 +341,12 @@ Then('the contact should no longer exist', async ({ request, world }) => {
 
 Given('a volunteer exists with only contacts:view permission', async ({ request, world }) => {
   const role = await createRoleViaApi(request, {
+    hubId: getScenarioState(world).hubId,
     permissions: ['contacts:view'],
   })
   const vol = await createVolunteerViaApi(request, {
     name: `vol-viewer-${Date.now()}`,
-    roleIds: [role.id],
+    roleIds: [],
   })
   // A member of the scenario hub holding only this role there: contacts live in
   // a hub, so the list and the refused create must both be asked of that hub.
@@ -600,6 +601,7 @@ When('the admin changes the record status to {string}', async ({ request, world 
 
 Given('a volunteer exists with cases:read-own and cases:create permissions', async ({ request, world }) => {
   const role = await createRoleViaApi(request, {
+    hubId: getScenarioState(world).hubId,
     permissions: ['cases:read-own', 'cases:create', 'cases:update-own'],
   })
   // Scoped role held IN the scenario hub — a global role grants nothing there (#1037)
@@ -977,11 +979,12 @@ Then('the evidence access log should contain an entry with access type {string}'
 
 Given('a volunteer without evidence permissions exists', async ({ request, world }) => {
   const role = await createRoleViaApi(request, {
+    hubId: getScenarioState(world).hubId,
     permissions: ['notes:read-own'],
   })
   const vol = await createVolunteerViaApi(request, {
     name: `vol-noevidence-${Date.now()}`,
-    roleIds: [role.id],
+    roleIds: [],
   })
   // A member of the evidence's hub holding only this role there, so the refusal is
   // for the missing permission — and audited — not for being outside the hub (#2461).
@@ -998,11 +1001,12 @@ When('the volunteer tries to view the evidence', async ({ request, world }) => {
 
 Given('a volunteer without audit:read permission exists', async ({ request, world }) => {
   const role = await createRoleViaApi(request, {
+    hubId: getScenarioState(world).hubId,
     permissions: ['evidence:download', 'evidence:manage-custody'],
   })
   const vol = await createVolunteerViaApi(request, {
     name: `vol-evidenceonly-${Date.now()}`,
-    roleIds: [role.id],
+    roleIds: [],
   })
   await addHubMemberViaApi(request, getScenarioState(world).hubId, vol.pubkey, [role.id])
   getCmsState(world).volunteerDeviceKey = vol.deviceKey

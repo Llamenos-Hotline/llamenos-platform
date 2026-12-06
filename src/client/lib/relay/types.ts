@@ -72,15 +72,15 @@ export interface ConversationAssignedEvent extends LlamenosEvent {
 }
 
 /**
- * Envelopes were added to a conversation's messages for its assignee (#2046).
- * Rides `KIND_CONVERSATION_ASSIGNED`. The assignee's open thread re-reads its
- * messages so pre-claim messages become readable without a manual refresh.
+ * A conversation's thread key moved to a new generation (#2961 §2.7): a first
+ * open, a claim, a transfer or a rotation of a reader group. Rides
+ * `KIND_CONVERSATION_ASSIGNED`. An open thread re-reads its keys and messages.
+ * Names the thread and generation only — never key material.
  */
-export interface ConversationEnvelopesAddedEvent extends LlamenosEvent {
-  type: 'conversation:envelopes-added'
+export interface ConversationThreadKeyEvent extends LlamenosEvent {
+  type: 'conversation:thread-key'
   conversationId: string
-  assignedTo: string
-  added: number
+  gen: number
 }
 
 /** Conversation closed */
@@ -149,6 +149,17 @@ export interface HubIncidentChangedEvent extends LlamenosEvent {
   type: 'hub:incident'
   incidentId: string
   state: 'opened' | 'updated' | 'closed'
+}
+
+/**
+ * A hub's authority chain gained a link, or grants were stored for it
+ * (`KIND_HUB_KEYS`, #2961). A DOORBELL: the wire payload is `{change}` only,
+ * validated against the protocol schema and given this discriminator here. A
+ * subscriber re-verifies that hub's chain, which re-adopts this device's grants.
+ */
+export interface HubKeysChangedEvent extends LlamenosEvent {
+  type: 'hub:keys'
+  change: 'chain' | 'grants'
 }
 
 /** Relay connection state */

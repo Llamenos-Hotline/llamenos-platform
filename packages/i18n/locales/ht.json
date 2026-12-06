@@ -2898,6 +2898,7 @@
       "messaging": "Messaging",
       "metrics": "Metrics",
       "notes": "Notes",
+      "recovery": "Rekiperasyon",
       "reports": "Reports",
       "settings": "Settings",
       "shifts": "Shifts",
@@ -4938,6 +4939,21 @@
       "call-not-found": "Apèl sa a pa aktif ankò.",
       "not-a-simulated-call": "Sa a se pa yon apèl simile.",
       "unknown-hub": "Hub sa a pa egziste."
+    }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Yo refize yon kle pou sant sa a ({{count}})",
+      "grantRefusedBody": "Aparèy sa a pa t aksepte yon kle yo te ba li, paske kle a pa t pase yon verifikasyon ({{codes}}). Yon administratè ta dwe gade sa: sèvè a ka te ofri yon kle dosye sant lan pa siyen."
+    },
+    "waiting": {
+      "title": "N ap tann yon administratè fini konfigirasyon an",
+      "body": "Aparèy yon administratè poko bay aparèy sa a kle sant sa a. Jiskaske li fè sa, ou pa ka li sa ki chifre isit la."
+    },
+    "admin": {
+      "unreachable": "Manm k ap tann yon administratè fini konfigirasyon an: {{count}}. Yo bezwen konekte sou yon aparèy ki sipòte chifreman aktyèl la.",
+      "rotationPending": "Wotasyon kle an atant pou {{count}} gwoup: yon moun ki te kite ka toujou li yo jiskaske aparèy yon administratè chanje kle yo.",
+      "rewrapPending": "Re-anvlòp an atant pou {{count}} eleman: y ap pase sou kle aktyèl yo pwochen fwa aparèy yon administratè mache."
     }
   }
 }

@@ -59,7 +59,7 @@ export async function getUserHpkeRecipients(
  * sealed to twice. Admin readers come first, in `readersFor` order.
  *
  * The admin set is the hub's own — the devices of the members who hold the
- * admin minimum in that hub, and its escrow key — never the instance-wide
+ * admin minimum in that hub — never the instance-wide
  * `ADMIN_DECRYPTION_PUBKEY` (D1: the platform operator is not a reader of hub
  * content; #1034). Whether an EMPTY admin set may be written under is the
  * caller's decision, and the two callers decide differently: an inbound

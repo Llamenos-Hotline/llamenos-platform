@@ -18,6 +18,8 @@ final class ConversationsViewModel {
     private let cryptoService: CryptoService
     private let webSocketService: WebSocketService
     private let hubContext: HubContext
+    /// The thread's key generations (#2961, wire §2.7): every message opens and seals through them.
+    private let threadKeys: ConversationThreadKeys
 
     // MARK: - Public State
 
@@ -100,11 +102,18 @@ final class ConversationsViewModel {
 
     // MARK: - Initialization
 
-    init(apiService: APIService, cryptoService: CryptoService, webSocketService: WebSocketService, hubContext: HubContext) {
+    init(
+        apiService: APIService,
+        cryptoService: CryptoService,
+        webSocketService: WebSocketService,
+        hubContext: HubContext,
+        threadKeys: ConversationThreadKeys
+    ) {
         self.apiService = apiService
         self.cryptoService = cryptoService
         self.webSocketService = webSocketService
         self.hubContext = hubContext
+        self.threadKeys = threadKeys
     }
 
     // MARK: - Data Loading
@@ -158,7 +167,23 @@ final class ConversationsViewModel {
     func loadThread(for conversationId: String) async {
         focus(conversationId)
         await loadConversation(conversationId)
+        await bringThreadCurrent()
         await loadMessages(for: conversationId)
+    }
+
+    /// The first client to open a thread mints its generation 2, and whoever next
+    /// opens it after a claim, a transfer or a rotation of a reader group mints the
+    /// next (#2961, wire §2.7). A failure leaves the thread readable as it is; the
+    /// next send brings it current or says why it cannot.
+    private func bringThreadCurrent() async {
+        guard let hubId = loadedHubId, let conversation = currentConversation else { return }
+        do {
+            try await threadKeys.bringCurrent(hubId: hubId, conversation: conversation)
+        } catch {
+            #if DEBUG
+            print("[conversations] \(conversation.id): the thread key could not be brought current: \(error)")
+            #endif
+        }
     }
 
     /// Make `conversationId` the viewed conversation. Switching to a different one clears
@@ -206,17 +231,11 @@ final class ConversationsViewModel {
                 path: path
             )
 
+            guard currentConversationId == conversationId, let hubId = loadedHubId else { return }
+            let outcomes = await threadKeys.open(hubId: hubId, conversationId: conversationId, messages: response.messages)
             guard currentConversationId == conversationId else { return }
-            let devicePubkey = cryptoService.encryptionPubkeyHex
             currentMessages = response.messages
-                .map { message in
-                    ThreadMessage(message, devicePubkey: devicePubkey) {
-                        try self.cryptoService.decryptMessage(
-                            encryptedContent: $0.encryptedContent,
-                            readerEnvelopes: $0.readerEnvelopes
-                        )
-                    }
-                }
+                .map { ThreadMessage($0, outcome: outcomes[$0.id] ?? .noKeyForThisDevice) }
                 .sorted { $0.createdAt < $1.createdAt }
             errorMessage = nil
         } catch {
@@ -249,7 +268,9 @@ final class ConversationsViewModel {
                 allConversations[index] = claimed
                 applyFilter()
             }
-            // Claiming can change which envelopes the server holds for this device.
+            // A claim moves the thread's readers to this user's group and `admins`:
+            // mint the generation for them, then re-read.
+            await bringThreadCurrent()
             await loadMessages(for: conversationId)
         } catch {
             claimErrorMessage = NSLocalizedString("conversations_claim_error", comment: "Failed to claim conversation")
@@ -262,9 +283,13 @@ final class ConversationsViewModel {
 
     // MARK: - Send Reply
 
-    /// Encrypt and send a reply message in the current conversation.
+    /// Seal and send a reply in the current conversation: the `message` tier, to the
+    /// thread's fresh key generation (#2961, wire §2.7) — the readers are the thread's,
+    /// never a list this device picks — beside the plaintext the carrier transmits.
     func sendReply() async {
         guard let conversationId = currentConversationId,
+              let conversation = currentConversation,
+              let hubId = loadedHubId,
               let path = conversationsPath("/\(conversationId)/messages") else { return }
         let text = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -273,34 +298,8 @@ final class ConversationsViewModel {
         sendErrorMessage = nil
 
         do {
-            var readerPubkeys: [String] = []
-
-            // Include our own encryption pubkey for self-decryption
-            if let ourPubkey = cryptoService.encryptionPubkeyHex {
-                readerPubkeys.append(ourPubkey)
-            }
-
-            // Not the assignee: `assignedTo` is the assignee's signing (auth) pubkey, not a
-            // key a message can be sealed to. Another device reads this reply through its own
-            // registered key's envelope, which the server adds (assignee re-wrap, #1512).
-
-            // Every admin of the conversation's hub, asked now, so each can decrypt the
-            // reply. A hub with none refuses the reply and keeps the text on screen (#1035).
-            let admins = try await HubAdminReaders.resolve(apiService: apiService, hubId: loadedHubId)
-            for adminPubkey in admins where !readerPubkeys.contains(adminPubkey) {
-                readerPubkeys.append(adminPubkey)
-            }
-
-            let encrypted = try cryptoService.encryptMessage(
-                plaintext: text,
-                readerPubkeys: readerPubkeys
-            )
-
-            let request = SendMessageRequest(
-                encryptedContent: encrypted.encryptedContent,
-                readerEnvelopes: encrypted.envelopes,
-                plaintextForSending: text
-            )
+            let sealed = try await threadKeys.seal(hubId: hubId, conversation: conversation, text: text)
+            let request = SendMessageRequest(id: sealed.id, sealed: sealed.sealed, plaintextForSending: text)
 
             let _: ConversationMessage = try await apiService.request(
                 method: "POST",
@@ -353,9 +352,9 @@ final class ConversationsViewModel {
             if let id = currentConversationId {
                 Task { await loadThread(for: id) }
             }
-        case .conversationEnvelopesAdded:
-            // An admin device re-sealed the thread's content keys to this device's
-            // registered keys: rows that were unreadable can open now. No list change.
+        case .conversationThreadKey:
+            // Another client moved the thread to a new key generation (#2961 §2.7):
+            // re-read, so messages sealed to it open now. No list change.
             if let id = currentConversationId {
                 Task { await loadMessages(for: id) }
             }
@@ -365,7 +364,7 @@ final class ConversationsViewModel {
             if let id = currentConversationId {
                 Task { await loadMessages(for: id) }
             }
-        case .callRing, .callAnswered, .callUpdate, .callEnded, .voicemailNew, .presenceSummary, .presenceDetail, .shiftStarted, .shiftEnded, .shiftUpdate, .noteCreated, .deviceWipe, .hubIncident, .unknown:
+        case .callRing, .callAnswered, .callUpdate, .callEnded, .voicemailNew, .presenceSummary, .presenceDetail, .shiftStarted, .shiftEnded, .shiftUpdate, .noteCreated, .deviceWipe, .hubIncident, .hubKeys, .unknown:
             // Not conversation-related — ignore
             break
         }
@@ -426,10 +425,10 @@ enum ThreadMessage: Identifiable, Sendable {
 
     /// Why a message could not be opened.
     enum Reason: Sendable, Equatable {
-        /// No reader envelope is addressed to this device's key — the server sealed it
-        /// to other devices, or it predates this device's registration.
-        case noEnvelopeForThisDevice
-        /// An envelope is addressed to this device but did not open.
+        /// This device holds no secret for any of the message's readers: it was sealed
+        /// before this device was granted, or to readers it is not among (#2961 §2.7).
+        case noKeyForThisDevice
+        /// A secret this device holds did not open it.
         case decryptionFailed
     }
 
@@ -454,35 +453,25 @@ enum ThreadMessage: Identifiable, Sendable {
         }
     }
 
-    /// Classify `message`: open it with `decrypt` when an envelope is addressed to
-    /// `devicePubkey`, otherwise record why it stayed closed.
-    init(
-        _ message: ConversationMessage,
-        devicePubkey: String?,
-        decrypt: (ConversationMessage) throws -> String
-    ) {
+    /// Classify `message` by what opening it came to.
+    init(_ message: ConversationMessage, outcome: ThreadOpenOutcome) {
         let createdAt = DateFormatting.parseISO(message.createdAt) ?? Date()
-        let addressedToDevice = devicePubkey.map { device in
-            message.readerEnvelopes.contains { $0.pubkey.lowercased() == device.lowercased() }
-        } ?? false
-
-        guard addressedToDevice else {
-            self = .unreadable(UnreadableMessage(
-                id: message.id, direction: message.direction,
-                createdAt: createdAt, reason: .noEnvelopeForThisDevice
-            ))
-            return
-        }
-        do {
+        switch outcome {
+        case .opened(let text):
             self = .readable(DecryptedMessage(
                 id: message.id,
-                text: try decrypt(message),
+                text: text,
                 direction: message.direction,
                 createdAt: createdAt,
                 isRead: message.isRead,
                 deliveryFailed: message.deliveryFailed
             ))
-        } catch {
+        case .noKeyForThisDevice:
+            self = .unreadable(UnreadableMessage(
+                id: message.id, direction: message.direction,
+                createdAt: createdAt, reason: .noKeyForThisDevice
+            ))
+        case .failed:
             self = .unreadable(UnreadableMessage(
                 id: message.id, direction: message.direction,
                 createdAt: createdAt, reason: .decryptionFailed

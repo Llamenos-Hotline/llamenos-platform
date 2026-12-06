@@ -39,6 +39,7 @@ import {
 } from './firehose-inference'
 import { AuditService, audit } from './audit'
 import type { CustomFieldsService } from './custom-fields'
+import { CRYPTO_FORMAT_V1 } from '@protocol/crypto-format'
 
 const log = createLogger('services.firehose-agent')
 
@@ -446,8 +447,7 @@ export class FirehoseAgentService {
       conversationId: conversation.id,
       direction: 'inbound',
       authorPubkey: conn.agentPubkey,
-      encryptedContent,
-      readerEnvelopes,
+      content: { format: CRYPTO_FORMAT_V1, encryptedContent, readerEnvelopes },
       hasAttachments: false,
       status: 'delivered',
     })

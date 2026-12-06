@@ -11,7 +11,6 @@
 //! with PBKDF2 key derivation) via the frontend — see `platform.ts`. This module
 //! does not access storage directly; it only manages in-memory crypto state.
 
-use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 use llamenos_core::{
@@ -139,16 +138,6 @@ pub struct CryptoState {
     pin_failed_attempts: Mutex<u32>,
     /// PIN lockout expiry — epoch millis. Zero means no lockout.
     pin_lockout_until: Mutex<u64>,
-    /// Hub symmetric keys, one per hub this device is a member of, keyed by hub
-    /// id — 32 random bytes each (AES-256-GCM for hub fields and events).
-    ///
-    /// One per hub, never a single "current" slot: a user can belong to several
-    /// hubs at once, and work for each continues regardless of which hub the UI
-    /// is showing (the multi-hub axiom). A single slot would encrypt a hub's data
-    /// under whichever hub was loaded last — ciphertext its own members cannot
-    /// open. iOS and Android key theirs by hub id for the same reason.
-    /// Stored in Rust to prevent webview JS from accessing them (H2 hardening).
-    hub_keys: Mutex<HashMap<String, zeroize::Zeroizing<[u8; 32]>>>,
     /// Relay-event keys, per `(hub, epoch)` (spec D9, #2999) — the keys
     /// `GET /api/auth/me` hands out for this user's hubs. Opened only in Rust.
     event_keys: Mutex<EventKeyring>,
@@ -161,6 +150,10 @@ pub struct CryptoState {
     /// PUK (Per-User Key) seed — stored in Rust to avoid exposing it to JavaScript.
     /// Set by puk_create_from_state or puk_unwrap_seed_from_state, consumed by puk_rotate_from_state.
     puk_seed: Mutex<Option<[u8; 32]>>,
+    /// Format-2 group epoch and thread-key secrets, per hub, with each hub's
+    /// verified chain (#2961). Every hub the user belongs to, never only the
+    /// one on screen (the multi-hub axiom). Cleared on lock; never reaches JS.
+    keyring: Mutex<llamenos_core::group_keys::Keyring>,
 }
 
 impl CryptoState {
@@ -170,11 +163,11 @@ impl CryptoState {
             device_state: Mutex::new(None),
             pin_failed_attempts: Mutex::new(0),
             pin_lockout_until: Mutex::new(0),
-            hub_keys: Mutex::new(HashMap::new()),
             event_keys: Mutex::new(EventKeyring::default()),
             recovery_group_key: Mutex::new(None),
             provisioning_ephemeral: Mutex::new(None),
             puk_seed: Mutex::new(None),
+            keyring: Mutex::new(llamenos_core::group_keys::Keyring::new()),
         }
     }
 
@@ -190,11 +183,11 @@ impl CryptoState {
         // DeviceSecrets implements Zeroize on drop
         *self.secrets.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.device_state.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.hub_keys
+        *self.event_keys.lock().unwrap_or_else(|e| e.into_inner()) = EventKeyring::default();
+        self.keyring
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
-        *self.event_keys.lock().unwrap_or_else(|e| e.into_inner()) = EventKeyring::default();
         *self
             .recovery_group_key
             .lock()
@@ -276,31 +269,6 @@ impl CryptoState {
         self.with_secrets(|s| {
             shape::open_from(&s.encryption_seed, shape, aad_fields, envelope).map_err(crypto_err)
         })
-    }
-
-    /// Open a wire-form (hex) wrap of `hub_id`'s key with this device's X25519
-    /// secret and hold the key. See `hpke_unwrap_and_set_hub_key`.
-    fn load_hub_key_wrap(
-        &self,
-        hub_id: &str,
-        wrap: hpke_envelope::HpkeEnvelope,
-    ) -> Result<(), String> {
-        let slot = hub_slot(hub_id)?;
-        let key = self.with_secrets(|s| {
-            shape::open_key_from(&s.encryption_seed, Shape::HubKey, &[], &wrap).map_err(err_str)
-        })?;
-        lock_mutex(&self.hub_keys)?.insert(slot, key);
-        Ok(())
-    }
-
-    /// Wrap `hub_id`'s held key for `recipient_pubkey_hex`, wire form (hex).
-    fn wrap_hub_key_hex(
-        &self,
-        hub_id: &str,
-        recipient_pubkey_hex: &str,
-    ) -> Result<hpke_envelope::HpkeEnvelope, String> {
-        let key = hub_key_array(self, hub_id)?;
-        shape::seal_to(recipient_pubkey_hex, Shape::HubKey, &[], &*key).map_err(err_str)
     }
 
     /// Open an envelope of a webview-openable `shape` and return the plaintext as
@@ -932,6 +900,34 @@ pub fn hub_chain_sign_from_state(
     })
 }
 
+// ── Format 2: group keys, sealed documents, thread keys (#2961) ──────
+
+/// One format-2 operation on this device's keyring (`group_keys::call`): the
+/// request is `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
+/// "rotationPending" | "sealTier" | "openTier" | "rewrap" | "rotateGroup" |
+/// "pendingGrants" | "mintThread" | "adoptThread" | "threadRid" |
+/// "openIndexKey", …}`; `user` is this device's user. Epoch and thread
+/// secrets stay in CryptoState; the webview sees only public material and
+/// plaintext it asked to open.
+#[tauri::command]
+pub fn v2_call(
+    state: tauri::State<'_, CryptoState>,
+    user: String,
+    request_json: String,
+) -> Result<String, String> {
+    v2_call_on(&state, &user, &request_json)
+}
+
+fn v2_call_on(state: &CryptoState, user: &str, request_json: &str) -> Result<String, String> {
+    let secrets = lock_mutex(&state.secrets)?;
+    let secrets = secrets
+        .as_ref()
+        .ok_or_else(|| "Device key is locked. Enter PIN to unlock.".to_string())?;
+    let mut keyring = lock_mutex(&state.keyring)?;
+    llamenos_core::group_keys::call_json(&mut keyring, secrets, user, request_json)
+        .map_err(crypto_err)
+}
+
 /// Sign a recovery approval (JSON) with this holder device's key (D14).
 #[tauri::command]
 pub fn recovery_approval_sign_from_state(
@@ -1040,75 +1036,6 @@ pub fn derive_sas(
 
 // ── Hub event decryption (H2 hardening — symmetric key stays in Rust) ──
 
-/// A hub id as the key of `CryptoState::hub_keys`. Refuses an empty id, which
-/// would otherwise silently become one shared slot again.
-fn hub_slot(hub_id: &str) -> Result<String, String> {
-    let id = hub_id.trim();
-    if id.is_empty() {
-        return Err("Hub id required".into());
-    }
-    Ok(id.to_string())
-}
-
-/// Open this device's wrap of `hub_id`'s key and store the key in CryptoState.
-///
-/// Takes the wrap exactly as the server stores it (`enc`/`ct`, hex — the one
-/// wire encoding, spec D2). The label and the key-wrap AAD are the crate's
-/// `Shape::HubKey` — the same shape the mobile loader opens — so no client
-/// chooses them. The hub key NEVER enters JavaScript.
-#[tauri::command]
-pub fn hpke_unwrap_and_set_hub_key(
-    state: tauri::State<'_, CryptoState>,
-    hub_id: String,
-    enc: String,
-    ct: String,
-) -> Result<(), String> {
-    state.load_hub_key_wrap(&hub_id, hpke_envelope::HpkeEnvelope { enc, ct })
-}
-
-/// Generate a random 32-byte key for `hub_id` and store it in CryptoState,
-/// replacing any key held for that hub. The key NEVER enters JavaScript — only
-/// wrapped envelopes leave Rust.
-#[tauri::command]
-pub fn generate_hub_key_in_state(
-    state: tauri::State<'_, CryptoState>,
-    hub_id: String,
-) -> Result<(), String> {
-    let slot = hub_slot(&hub_id)?;
-    lock_mutex(&state.hub_keys)?.insert(slot, zeroize::Zeroizing::new(random_key()));
-    Ok(())
-}
-
-/// Whether CryptoState holds a key for `hub_id`.
-#[tauri::command]
-pub fn has_hub_key(state: tauri::State<'_, CryptoState>, hub_id: String) -> Result<bool, String> {
-    let slot = hub_slot(&hub_id)?;
-    Ok(lock_mutex(&state.hub_keys)?.contains_key(&slot))
-}
-
-/// Drop the key held for `hub_id` (zeroized on drop). Used when a freshly
-/// generated key lost the race to install itself, and when this device is no
-/// longer a member of the hub.
-#[tauri::command]
-pub fn forget_hub_key(state: tauri::State<'_, CryptoState>, hub_id: String) -> Result<(), String> {
-    let slot = hub_slot(&hub_id)?;
-    lock_mutex(&state.hub_keys)?.remove(&slot);
-    Ok(())
-}
-
-/// Wrap `hub_id`'s key, stored in CryptoState, for one member device's X25519
-/// key. Returns the wire form `{ enc, ct }` (hex). Label and AAD are the crate's
-/// (`Shape::HubKey`), never the caller's.
-/// The key NEVER enters JavaScript.
-#[tauri::command]
-pub fn wrap_hub_key_for_member(
-    state: tauri::State<'_, CryptoState>,
-    hub_id: String,
-    recipient_pubkey_hex: String,
-) -> Result<hpke_envelope::HpkeEnvelope, String> {
-    state.wrap_hub_key_hex(&hub_id, &recipient_pubkey_hex)
-}
-
 /// Replace the relay-event keys held in CryptoState with the server's list —
 /// one per (hub, epoch), for the hubs this user belongs to (`GET /api/auth/me`,
 /// #2999). The keys never come back out to the webview.
@@ -1133,47 +1060,6 @@ pub fn open_server_event(
     payload_hex: String,
 ) -> Result<String, String> {
     state.open_server_event_json(&hub_id, kind, epoch, &payload_hex)
-}
-
-/// `hub_id`'s key held in `CryptoState`, as the fixed-size key the crate's
-/// AES-GCM helpers take. The copy is zeroized when it drops.
-fn hub_key_array(
-    state: &CryptoState,
-    hub_id: &str,
-) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
-    let slot = hub_slot(hub_id)?;
-    let guard = lock_mutex(&state.hub_keys)?;
-    let key = guard.get(&slot).ok_or("Hub key not loaded")?;
-    Ok(zeroize::Zeroizing::new(**key))
-}
-
-/// Encrypt a plaintext string with `hub_id`'s key, binding `label` as AAD.
-/// Output: hex-encoded nonce(12) + ciphertext (AES-256-GCM).
-/// Used for hub-scoped field encryption (tags, teams, hub role names, exports)
-/// with domain-separated labels; the label registry check and the wire format
-/// are `llamenos_core::encryption::encrypt_hub_field`'s.
-#[tauri::command]
-pub fn encrypt_hub_field(
-    state: tauri::State<'_, CryptoState>,
-    hub_id: String,
-    plaintext: String,
-    label: String,
-) -> Result<String, String> {
-    let key = hub_key_array(&state, &hub_id)?;
-    encryption::encrypt_hub_field(&plaintext, &key, &label).map_err(err_str)
-}
-
-/// Decrypt a field sealed under `hub_id`'s key, binding `label` as AAD.
-/// See `llamenos_core::encryption::decrypt_hub_field`.
-#[tauri::command]
-pub fn decrypt_hub_field(
-    state: tauri::State<'_, CryptoState>,
-    hub_id: String,
-    ciphertext_hex: String,
-    label: String,
-) -> Result<String, String> {
-    let key = hub_key_array(&state, &hub_id)?;
-    encryption::decrypt_hub_field(&ciphertext_hex, &key, &label).map_err(err_str)
 }
 
 /// Seal per-device data (note drafts, the offline write queue) under a key
@@ -1943,6 +1829,61 @@ mod v2_vector_tests {
         err.split(':').next().unwrap_or(err)
     }
 
+    /// The format-2 vectors (#2961, wire spec §6.1 "desktop: a Tauri-command
+    /// test in Rust"): every step through `v2_call`'s body on a CryptoState
+    /// holding the fixture device — each exact answer, each closed code.
+    #[test]
+    fn v2_vectors_through_the_v2_call_command() {
+        for name in ["sealed-document", "group-grant", "index-key", "thread-key"] {
+            let f = load(&format!("{name}.json"));
+            let seed = |k: &str| -> [u8; 32] {
+                hex::decode(f["device"][k].as_str().unwrap()).unwrap().try_into().unwrap()
+            };
+            let state = CryptoState::new();
+            *state.secrets.lock().unwrap() = Some(device_keys::DeviceSecrets {
+                signing_seed: seed("signingSeed"),
+                encryption_seed: seed("encryptionSeed"),
+                kem_seed: seed("kemSeed"),
+            });
+            let user = f["user"].as_str().unwrap();
+            let steps = f["steps"].as_array().unwrap();
+            assert!(steps.len() > 2, "{name} carries its steps");
+            for s in steps {
+                let mut req = s["request"].as_object().unwrap().clone();
+                for v in req.values_mut() {
+                    if let Some(chain) = v.as_str().and_then(|x| x.strip_prefix('$')) {
+                        *v = f[chain].clone();
+                    }
+                }
+                req.insert("op".into(), s["op"].clone());
+                let got = v2_call_on(&state, user, &serde_json::Value::Object(req).to_string());
+                match (s.get("expect"), s.get("expectCode")) {
+                    (Some(want), None) => {
+                        let mut got: serde_json::Value = serde_json::from_str(
+                            &got.unwrap_or_else(|e| panic!("{name}: {}: {e}", s["name"])),
+                        )
+                        .unwrap();
+                        let mut want = want.clone();
+                        for v in [&mut got, &mut want] {
+                            if let Some(alerts) = v.get_mut("alerts").and_then(|a| a.as_array_mut()) {
+                                for a in alerts {
+                                    a["detail"] = serde_json::json!("");
+                                }
+                            }
+                        }
+                        assert_eq!(got, want, "{name}: {}", s["name"]);
+                    }
+                    (None, Some(want)) => {
+                        let err = got.expect_err(&format!("{name}: {} must fail", s["name"]));
+                        assert_eq!(code(&err), want.as_str().unwrap(), "{name}: {}: {err}", s["name"]);
+                    }
+                    _ => panic!("a step has expect or expectCode"),
+                }
+            }
+            state.lock();
+        }
+    }
+
     /// hub-chain.json (#2963): every case through the `hub_chain_call` command,
     /// the production reader the webview uses — each positive's head and state
     /// hash, each negative's closed code.
@@ -2404,14 +2345,13 @@ mod ipc_surface_tests {
     }
 
     /// The offline queue and drafts are per-device: they must seal and open with
-    /// NO hub key loaded — a device that belongs to no hub yet, or whose hub has
-    /// not shared its key with it. Sealing them under the hub key made every
-    /// queued write vanish on restart.
+    /// NO group epoch held — a device that belongs to no hub yet, or that no
+    /// admin has granted an epoch. Sealing them under hub key material made
+    /// every queued write vanish on restart.
     #[test]
-    fn device_local_seal_needs_no_hub_key() {
+    fn device_local_seal_needs_no_hub_key_material() {
         use llamenos_core::labels::{HKDF_CONTEXT_DRAFTS, LABEL_OFFLINE_QUEUE};
         let dev = device();
-        assert!(lock_mutex(&dev.state.hub_keys).unwrap().is_empty());
         for purpose in [LABEL_OFFLINE_QUEUE, HKDF_CONTEXT_DRAFTS] {
             let sealed = dev
                 .state
@@ -3000,122 +2940,6 @@ mod ipc_surface_tests {
 
     // ── Hub field / event: the crate's AES-GCM, not a desktop copy (#2766) ──
 
-    fn state_with_hub_key(hub_id: &str, key: [u8; 32]) -> CryptoState {
-        let state = CryptoState::new();
-        state
-            .hub_keys
-            .lock()
-            .unwrap()
-            .insert(hub_id.to_string(), zeroize::Zeroizing::new(key));
-        state
-    }
-
-    #[test]
-    fn hub_fields_and_events_use_the_crates_wire_format() {
-        let key = random_key();
-        let state = state_with_hub_key("hub-a", key);
-        let key_array = hub_key_array(&state, "hub-a").unwrap();
-        let label = llamenos_core::labels::LABEL_TAG_ENCRYPT;
-
-        // A field the crate sealed opens through the desktop key plumbing, and
-        // the reverse.
-        let sealed = encryption::encrypt_hub_field("night shift", &key_array, label).unwrap();
-        assert_eq!(
-            encryption::decrypt_hub_field(&sealed, &key_array, label).unwrap(),
-            "night shift"
-        );
-        assert!(
-            encryption::decrypt_hub_field(
-                &sealed,
-                &key_array,
-                llamenos_core::labels::LABEL_MESSAGE
-            )
-            .is_err()
-        );
-
-        // A locked state, or no hub id, yields no key at all.
-        assert!(hub_key_array(&CryptoState::new(), "hub-a").is_err());
-        assert!(hub_key_array(&state, "").is_err());
-    }
-
-    /// Each hub's key is its own: holding hub A's key opens nothing for hub B,
-    /// and lock() drops every one of them.
-    #[test]
-    fn hub_keys_are_per_hub() {
-        let state = state_with_hub_key("hub-a", random_key());
-        state
-            .hub_keys
-            .lock()
-            .unwrap()
-            .insert("hub-b".to_string(), zeroize::Zeroizing::new(random_key()));
-        let label = llamenos_core::labels::LABEL_HUB_ROLE_ENCRYPT;
-
-        let a = hub_key_array(&state, "hub-a").unwrap();
-        let b = hub_key_array(&state, "hub-b").unwrap();
-        let sealed_for_a = encryption::encrypt_hub_field("Legal observer", &a, label).unwrap();
-        assert!(encryption::decrypt_hub_field(&sealed_for_a, &b, label).is_err());
-        assert!(hub_key_array(&state, "hub-c").is_err());
-
-        state.lock();
-        assert!(hub_key_array(&state, "hub-a").is_err());
-        assert!(hub_key_array(&state, "hub-b").is_err());
-    }
-
-    /// A wrap travels as hex `enc`/`ct` (the schema refuses anything else), and
-    /// what one device wraps another opens into the same per-hub slot — the
-    /// path a hub key takes from a manager's device to a member's.
-    #[test]
-    fn hub_key_wrap_round_trips_in_the_wire_encoding() {
-        let manager = device();
-        let member = device();
-        manager
-            .state
-            .hub_keys
-            .lock()
-            .unwrap()
-            .insert("hub-a".to_string(), zeroize::Zeroizing::new(random_key()));
-
-        let wrap = manager
-            .state
-            .wrap_hub_key_hex("hub-a", &member.encryption_pubkey_hex)
-            .unwrap();
-        for part in [&wrap.enc, &wrap.ct] {
-            assert!(
-                part.chars()
-                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-            );
-        }
-        assert_eq!(wrap.enc.len(), 64);
-
-        // The manager's own device is not the recipient.
-        assert!(
-            manager
-                .state
-                .load_hub_key_wrap("hub-a2", wrap.clone())
-                .is_err()
-        );
-
-        member.state.load_hub_key_wrap("hub-a", wrap).unwrap();
-        let label = llamenos_core::labels::LABEL_TAG_ENCRYPT;
-        let sealed = encryption::encrypt_hub_field(
-            "night shift",
-            &hub_key_array(&manager.state, "hub-a").unwrap(),
-            label,
-        )
-        .unwrap();
-        assert_eq!(
-            encryption::decrypt_hub_field(
-                &sealed,
-                &hub_key_array(&member.state, "hub-a").unwrap(),
-                label
-            )
-            .unwrap(),
-            "night shift"
-        );
-        // Held under the hub it was loaded for, and no other.
-        assert!(hub_key_array(&member.state, "hub-b").is_err());
-    }
-
     // ── Provisioning: the signed claim, not a bare pubkey (#2765, #1865) ───
 
     /// A new device (`new_device`) mid-link and the primary's bundle for it.
@@ -3467,10 +3291,10 @@ mod backup_restore_tests {
     #[test]
     fn a_restored_device_opens_what_was_sealed_to_it_before_the_backup() {
         let (original, ds, genesis) = device();
-        // Sealed to this device before the backup: a hub key wrapped to its
+        // Sealed to this device before the backup: a note key wrapped to its
         // X25519 key, and an X-Wing encapsulation to the key its genesis names.
-        let hub_key = random_key();
-        let wrap = shape::seal_to(&ds.encryption_pubkey_hex, Shape::HubKey, &[], &hub_key).unwrap();
+        let note_key = random_key();
+        let wrap = shape::seal_to(&ds.encryption_pubkey_hex, Shape::NoteKey, &[], &note_key).unwrap();
         let chain_named = sigchain::verify_sigchain(std::slice::from_ref(&genesis))
             .unwrap()
             .active_device_keys[0]
@@ -3497,9 +3321,13 @@ mod backup_restore_tests {
                 "restored-desktop".into(),
             )
             .unwrap();
-        // The hub key opens through the production unwrap path.
-        restored.load_hub_key_wrap("hub-1", wrap).unwrap();
-        assert_eq!(*hub_key_array(&restored, "hub-1").unwrap(), hub_key);
+        // The note key opens with the restored X25519 seed.
+        let opened_key = restored
+            .with_secrets(|s| {
+                shape::open_key_from(&s.encryption_seed, Shape::NoteKey, &[], &wrap).map_err(err_str)
+            })
+            .unwrap();
+        assert_eq!(*opened_key, note_key);
         // The X-Wing ciphertext opens with the restored seed, and the restored
         // device's X-Wing key is the one its chain names.
         let opened = restored

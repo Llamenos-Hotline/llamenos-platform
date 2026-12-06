@@ -14,8 +14,7 @@ import type { ConversationWorld } from '../fixtures'
 import { TestIds } from '../../test-ids'
 import { Timeouts } from '../../helpers'
 import { Navigation } from '../../pages/index'
-import { ADMIN_SEED, apiGet, enableMessagingViaApi } from '../../api-helpers'
-import { encryptMessageForDesktop } from '../../crypto-helpers'
+import { apiGet, enableMessagingViaApi } from '../../api-helpers'
 import { seedConversationViaApi, type SeededConversation } from '../../conversation-seeding'
 import { simulateIncomingMessage, simulateOutboundMessage, simulateDeliveryStatus, uniqueCallerNumber } from '../../simulation-helpers'
 
@@ -163,11 +162,10 @@ Given('I sent a message in a conversation', async ({ page, backendRequest, worke
   )
 
   const outboundBody = `Outbound delivery probe ${Date.now()}`
-  const { encryptedContent, readerEnvelopes } = await encryptMessageForDesktop(outboundBody, [ADMIN_SEED])
+  // The server seals the reply to the thread's readers, as it seals a carrier copy.
   const { messageId } = await simulateOutboundMessage(backendRequest, {
     conversationId: seeded.conversationId,
-    encryptedContent,
-    readerEnvelopes,
+    body: outboundBody,
   })
   await simulateDeliveryStatus(backendRequest, {
     conversationId: seeded.conversationId,

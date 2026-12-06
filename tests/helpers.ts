@@ -12,7 +12,7 @@ import type {
   callPresenceResponseSchema,
 } from '@protocol/schemas/calls'
 import type { ConversationListResponse } from '@protocol/schemas/conversations'
-import type { HubKeyRecipientsResponse } from '@protocol/schemas/hubs'
+import type { GroupGrantIndexResponse, GroupGrantsResponse, StaleHeadersResponse } from '@protocol/schemas/sealed'
 import type { HubIncidentListResponse } from '@protocol/schemas/incidents'
 import type { HubPendingMembersResponse } from '@protocol/schemas/invites'
 import type { ShiftStatus, shiftListResponseSchema } from '@protocol/schemas/shifts'
@@ -417,8 +417,12 @@ const volunteerDevices = new Map<string, EncryptedDeviceKeys>()
  * persists it to the secure store, then enters the PIN to unlock.
  *
  * Accepts a raw Ed25519 signing seed hex string (as returned by createUserViaApi).
+ *
+ * `newDevice` imports the seed onto a NEW device instead — one that holds the
+ * user's identity key but its own freshly drawn X-Wing key, which no link of
+ * the user's chain names — and does not record it as the volunteer's device.
  */
-export async function loginAsVolunteer(page: Page, seedHex: string) {
+export async function loginAsVolunteer(page: Page, seedHex: string, opts: { newDevice?: boolean } = {}) {
   const secretHex = seedHex
 
   await page.goto('/login')
@@ -446,8 +450,8 @@ export async function loginAsVolunteer(page: Page, seedHex: string) {
     await platform.persistAndUnlockDeviceKeys(encrypted, pin)
     await platform.lockCrypto()
     return encrypted
-  }, { secretHex, pin: TEST_PIN, installed: volunteerDevices.get(secretHex) ?? null })
-  volunteerDevices.set(secretHex, device)
+  }, { secretHex, pin: TEST_PIN, installed: opts.newDevice ? null : volunteerDevices.get(secretHex) ?? null })
+  if (!opts.newDevice) volunteerDevices.set(secretHex, device)
 
   // Reload to trigger PIN screen
   await page.reload()
@@ -606,7 +610,7 @@ export async function resetTestState(request: APIRequestContext) {
  * The hub-scoped reads the app makes on its own, on a timer, from every page —
  * whatever the spec is about: the dashboard's live-call poll and presence list,
  * the shift status and schedule, the volunteer roster, open incidents, the
- * active conversation list, the hub key and its recipients, and — on every admin
+ * active conversation list, the format-2 keyring's grants, and — on every admin
  * page — whether the host allows call and message simulation.
  *
  * A spec that pins a SYNTHETIC hub (`mockConfigWithHub`) names a hub the real
@@ -626,11 +630,19 @@ type BackgroundHubReads = {
   readonly incidents: HubIncidentListResponse
   readonly conversations: ConversationListResponse
   /**
-   * The hub-key lifecycle (`useHubKeys`, mounted at the root) asks who a hub's key
-   * is shared with. A hub with no members has nobody to wrap for, so the device
-   * generates and installs nothing and just waits, quietly.
+   * The format-2 keyring (src/client/lib/group-keys.ts, #2961) reads the grants
+   * addressed to this user's devices on every hub whose chain verifies. A hub
+   * nobody has granted an epoch in has none: the device holds nothing and the
+   * banner says it is waiting for an admin.
    */
-  readonly 'key/recipients': HubKeyRecipientsResponse
+  readonly 'keys/grants': GroupGrantsResponse
+  /**
+   * The admin-client jobs (pending grants, A4 re-wrap) run for a chain-verified
+   * founder: they read every grant's index and the headers below their group's
+   * current epoch. A synthetic hub has neither.
+   */
+  readonly 'keys/grants/index': GroupGrantIndexResponse
+  readonly 'keys/stale-headers': StaleHeadersResponse
   /**
    * The admin sidebar asks whether this host allows call and message simulation
    * (`useSimulationAvailable`) on every admin page, to decide whether to offer
@@ -660,9 +672,9 @@ const BACKGROUND_HUB_READS: BackgroundHubReads = {
   users: { users: [] },
   incidents: { incidents: [] },
   conversations: { conversations: [], total: 0, page: 1, limit: 200 },
-  'key/recipients': {
-    generation: 0, envelopes: [], members: [], epoch: 0, rotation: null, rotationRequired: false,
-  },
+  'keys/grants': { grants: [] },
+  'keys/grants/index': { existing: [] },
+  'keys/stale-headers': { stale: [] },
   'simulated-telephony/status': { available: false, enabled: false },
   'pending-members': { members: [] },
 }
@@ -689,24 +701,6 @@ async function mockBackgroundHubReads(page: Page, hubId: string): Promise<void> 
     })
   }
 
-  // The hub-key read is the one background read whose real answer is a 404 —
-  // and the 404's MESSAGE is what the client acts on. A member of an existing hub
-  // whom nobody has wrapped the key for gets "No key envelope for this user"
-  // (apps/worker/routes/hubs.ts), which the key manager reads as "not held yet".
-  // Left to reach the real backend, the synthetic hub would instead get "Hub not
-  // found", which says the hub does not exist, and the client then drops it from
-  // the membership snapshot (#2855) and loses the active hub the spec pinned.
-  await page.route(new RegExp(`/api/hubs/${hubId}/key(\\?.*)?$`), async (route) => {
-    if (route.request().method() !== 'GET') {
-      await route.fallback()
-      return
-    }
-    await route.fulfill({
-      status: 404,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: 'No key envelope for this user' }),
-    })
-  })
 }
 
 /**

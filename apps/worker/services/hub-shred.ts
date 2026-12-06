@@ -2,10 +2,10 @@
  * HubShredService — executes the hub crypto-shred (spec §4 of
  * docs/superpowers/specs/2026-10-03-hub-deletion-crypto-shred-design.md).
  *
- * Shred is a rotation to a key nobody holds: rows and ciphertext stay, every
- * wrap of every content key is destroyed, and the hub key itself is deleted
- * while its generation counter advances so a replayed envelope write cannot
- * re-install it. The statement set is not written here — it is *derived* from
+ * Shred is a rotation to a key nobody holds: rows and ciphertext stay, and
+ * every wrap of every content key is destroyed — format-2 headers and group
+ * grants, format-1 envelopes. A shredded hub refuses every new grant, header
+ * and thread-key generation, so nothing can be re-granted. The statement set is not written here — it is *derived* from
  * HUB_SHRED_TARGETS, whose HubScope type admits exactly two predicate shapes,
  * both of which bind the hub id. Cross-hub reach is unrepresentable, not
  * merely tested against.
@@ -14,6 +14,7 @@ import { sql } from 'drizzle-orm'
 import type { Database } from '../db'
 import { envelopeRevocationJobs } from '../db/schema'
 import {
+  HUB_KEY_MATERIAL_TABLES,
   HUB_SHRED_TARGETS,
   type EnvelopeClearValue,
   type HubScope,
@@ -164,13 +165,12 @@ export class HubShredService {
         WHERE hub_id = ${hubId} AND erased_at IS NULL
       `)
 
-      // Terminal status + key-generation bump, in the same transaction that
-      // deleted the wraps — so the two can never disagree. The generation
-      // advance is what makes a cached hub-key envelope write fail to replay.
+      // Terminal status, in the same transaction that deleted the wraps — so
+      // the two can never disagree. The status is what makes a replayed grant
+      // or header write fail (`GroupKeysService.chainInput`).
       await tx.execute(sql`
         UPDATE hubs
-        SET hub_key_generation = hub_key_generation + 1,
-            status = 'shredded',
+        SET status = 'shredded',
             updated_at = NOW()
         WHERE id = ${hubId}
       `)
@@ -250,7 +250,7 @@ export class HubShredService {
   /**
    * Completeness assertion, re-derived from the same HUB_SHRED_TARGETS the
    * executor used: zero in-scope rows may retain a non-empty envelope, and
-   * hub_keys must be empty for the hub. Returns the surviving table.column
+   * no key-material row (a `delete-rows` target) may remain for the hub. Returns the surviving table.column
    * entries — mirroring assertCoversExactly, completeness is checked.
    */
   async verifyShredded(
@@ -260,10 +260,12 @@ export class HubShredService {
     const db = tx ?? this.db
     const residue: string[] = []
 
-    const keyRows = await db.execute(sql`
-      SELECT COUNT(*) AS cnt FROM hub_keys WHERE hub_id = ${hubId}
-    `)
-    if (Number((keyRows[0] as { cnt: string }).cnt) > 0) residue.push('hub_keys')
+    for (const table of HUB_KEY_MATERIAL_TABLES) {
+      const keyRows = await db.execute(sql`
+        SELECT COUNT(*) AS cnt FROM ${sql.identifier(table)} WHERE hub_id = ${hubId}
+      `)
+      if (Number((keyRows[0] as { cnt: string }).cnt) > 0) residue.push(table)
+    }
 
     for (const target of HUB_SHRED_TARGETS) {
       if (target.kind !== 'clear-envelopes') continue

@@ -67,8 +67,6 @@ function makeServices() {
       handleSubscriberKeyword: vi.fn().mockResolvedValue(undefined),
       getBlastSettings: vi.fn().mockResolvedValue({ subscribeKeyword: 'JOIN' }),
     },
-    // The hub's admin reader set (#1034): one hub admin with a registered device.
-    identity: { readersFor: vi.fn().mockResolvedValue(['ad'.repeat(32)]) },
     conversations: {
       handleIncoming: vi.fn().mockResolvedValue({
         conversationId: 'conv-1140',
@@ -116,9 +114,9 @@ describe('inbound messaging webhook hub scoping — #1140', () => {
 
     expect(res.status).toBe(200)
     expect(services.conversations.handleIncoming).toHaveBeenCalledTimes(1)
-    // Fourth argument is the hub the conversation belongs to. Omitting it writes
+    // Third argument is the hub the conversation belongs to. Omitting it writes
     // hub_id NULL, which no hub-scoped list query can match.
-    const [, , , hubArg] = vi.mocked(services.conversations.handleIncoming).mock.calls[0]
+    const [, , hubArg] = vi.mocked(services.conversations.handleIncoming).mock.calls[0]
     expect(hubArg).toBe(HUB)
   })
 

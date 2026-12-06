@@ -1,0 +1,409 @@
+/**
+ * Conversations through thread keys (#2961; wire spec §2.7), against a real
+ * database and the real crate, on both sides.
+ *
+ * The server half is `ConversationsService` as the webhook and the routes call
+ * it. The clients are the crate's own client keyring (`group_keys::call`
+ * through `mockClientCall` with each test user's seeds): every group epoch,
+ * grant, thread-key generation and client seal is made by the code the apps
+ * run. The assertions that matter are about who OPENS what — never only that a
+ * row was stored.
+ *
+ * - #1034: an inbound message is refused, and nothing is written, when the
+ *   hub's chain carries no group to seal it to.
+ * - Rule 1: a new thread is born with a server-minted generation 1, sealed to
+ *   the channel's responders and `admins`; responders read before claim.
+ * - Rule 3: the first opening client mints generation 2; a generation sealed
+ *   to any other reader set is refused by name.
+ * - A claim moves the readers to the claimant's user group and `admins`; until
+ *   a client mints for them, the server seals straight to those groups, so the
+ *   other responders' generations open nothing written after the claim.
+ * - A client seals only to the thread's fresh generation.
+ * - The removal gate's server half: after a responder is removed and the
+ *   responders group rotated, nothing written later opens on their device.
+ *
+ * Needs DATABASE_URL (a per-run database, #2912). MUST run under `bun test`.
+ */
+import { afterAll, describe, expect, it } from 'bun:test'
+import { eq, inArray } from 'drizzle-orm'
+import { ed25519, x25519 } from '@noble/curves/ed25519.js'
+import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
+import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
+import '../../db/pg-array-patch'
+import { createDatabase } from '../../db'
+import { conversations, hubs, sigchainLinks, users } from '../../db/schema'
+import { createSettingsDomain } from '../../services/settings-domain'
+import { HubChainService } from '../../services/hub-chain'
+import { GroupKeysService, V2RejectedError } from '../../services/group-keys'
+import { ConversationsService, InboundUnreadableError } from '../../services/conversations'
+import { appendValidatedSigchainLink } from '../../services/crypto-keys'
+import { messagingContactHash } from '../../lib/messaging-contact-hash'
+import { v2ServerCallJson } from '@llamenos/crypto/ffi'
+import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
+import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
+import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
+import { messageDocRef, respondersGroup, type GroupGrant, type GroupRef, type SealedHeader, type SealedTier, type ThreadGeneration } from '@protocol/schemas/sealed'
+import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
+import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
+import { requireDatabaseUrl } from '../helpers/database-url'
+
+const db = createDatabase(requireDatabaseUrl())
+const settings = createSettingsDomain(db)
+const chain = new HubChainService(db)
+const keys = new GroupKeysService(db)
+const service = new ConversationsService(db, 'b'.repeat(64), keys)
+
+const createdUsers: string[] = []
+const createdHubs: string[] = []
+
+afterAll(async () => {
+  if (createdHubs.length > 0) await db.delete(hubs).where(inArray(hubs.id, createdHubs))
+  if (createdUsers.length > 0) {
+    await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, createdUsers))
+    await db.delete(users).where(inArray(users.pubkey, createdUsers))
+  }
+})
+
+/** A test user: a registered one-device user chain, and that device's crate keyring. */
+class Client {
+  snapshot: unknown = { hubs: [] }
+  constructor(
+    readonly name: string,
+    readonly signingSeed: Uint8Array,
+    readonly encryptionSeed: Uint8Array,
+    readonly kemSeed: Uint8Array,
+    readonly pubkey: string,
+    readonly head: ChainHead,
+  ) {}
+
+  get seedHex() { return bytesToHex(this.signingSeed) }
+
+  /** One `group_keys::call` on this device's keyring; throws `code: message` like the apps' bindings. */
+  call<T = unknown>(op: string, request: Record<string, unknown>): T {
+    const step = JSON.parse(v2ServerCallJson(JSON.stringify({
+      op: 'mockClientCall',
+      device: { signingSeed: bytesToHex(this.signingSeed), encryptionSeed: bytesToHex(this.encryptionSeed), kemSeed: bytesToHex(this.kemSeed) },
+      user: this.pubkey,
+      snapshot: this.snapshot,
+      request: { op, ...request },
+    }))) as { answer?: T; error?: string; snapshot: unknown }
+    this.snapshot = step.snapshot
+    if (step.error !== undefined) throw new Error(step.error)
+    return step.answer as T
+  }
+
+  /** The app's chain sync: load the hub's chain and adopt this device's grants. */
+  async sync(hubId: string): Promise<void> {
+    this.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    this.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, this.pubkey) })
+  }
+
+  /** Adopt every generation of a thread this device's groups open (the app's `adoptThread`). */
+  async adoptThread(hubId: string, conversationId: string): Promise<number[]> {
+    const adopted: number[] = []
+    for (const generation of await keys.generations(conversationId)) {
+      try {
+        adopted.push(this.call<{ gen: number }>('adoptThread', { hub: hubId, generation }).gen)
+      } catch (err) {
+        if (!(err instanceof Error) || !err.message.startsWith('no_held_epoch:')) throw err
+      }
+    }
+    return adopted
+  }
+
+  /**
+   * Open a stored message, or the crate's closed code when this device cannot.
+   * Like the apps, the keyring follows the chain on a chain change ({@link sync}),
+   * not on every read; a read adopts the thread's generations.
+   */
+  async read(hubId: string, conversationId: string, messageId: string): Promise<string> {
+    await this.adoptThread(hubId, conversationId)
+    const { messages } = await service.listMessages(conversationId)
+    const m = messages.find(x => x.id === messageId)!
+    try {
+      const { plaintextHex } = this.call<{ plaintextHex: string }>('openTier', {
+        format: m.cryptoFormat, doc: messageDocRef(hubId, m.id), tier: 'message', blob: m.encryptedContent, headers: m.headers,
+      })
+      return Buffer.from(plaintextHex, 'hex').toString()
+    } catch (err) {
+      return `refused:${(err as Error).message.split(':')[0]}`
+    }
+  }
+}
+
+async function makeClient(name: string): Promise<Client> {
+  const signingSeed = randomBytes(32)
+  const encryptionSeed = randomBytes(32)
+  const kemSeed = randomBytes(32)
+  const pubkey = bytesToHex(ed25519.getPublicKey(signingSeed))
+  await db.insert(users).values({ pubkey, displayName: name })
+  createdUsers.push(pubkey)
+  const payloadJson = userInitPayloadMock(
+    signingSeed,
+    `${name}-dev`,
+    bytesToHex(x25519.getPublicKey(encryptionSeed)),
+    bytesToHex(ml_kem768_x25519.keygen(kemSeed).publicKey),
+  )
+  const timestamp = new Date().toISOString()
+  const link = createSigchainLinkMock(signingSeed, crypto.randomUUID(), `${name}-dev`, 1, null, timestamp, payloadJson)
+  await db.transaction(tx => appendValidatedSigchainLink(tx, pubkey, {
+    seqNo: 1,
+    linkType: 'genesis',
+    payload: JSON.parse(payloadJson),
+    signature: link.signature,
+    prevHash: null,
+    hash: link.entryHash,
+    signerDeviceId: link.signerDeviceId,
+    signerPubkey: link.signerPubkey,
+    timestamp,
+  }))
+  return new Client(name, signingSeed, encryptionSeed, kemSeed, pubkey, { seq: 1, hash: link.entryHash })
+}
+
+const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions)
+const bundle = (name: string, permissions: string[]) => {
+  const sorted = [...new Set(permissions)].sort()
+  return { type: 'policy' as const, kind: 'bundle', bundle: name, permissions: sorted, permsHash: bundlePermsHashMock(sorted) }
+}
+
+async function appendSigned(hubId: string, signer: Client, body: HubChainLink['body']): Promise<void> {
+  const head = await chain.head(db, hubId)
+  await chain.append(hubId, signHubLinkMock({
+    hub: hubId, seq: head!.seq + 1, prevHash: head!.hash, signerUser: signer.pubkey, signerUserHead: signer.head, body,
+  }, signer.seedHex))
+}
+
+/** `rotateGroup` in `signer`'s keyring, appended; the keyring keeps the fresh secret. */
+async function rotate(hubId: string, signer: Client, target: GroupRef, reason: 'create' | 'removal'): Promise<void> {
+  signer.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+  await chain.append(hubId, signer.call<HubChainLink>('rotateGroup', { hub: hubId, signerUserHead: signer.head, target, reason }))
+}
+
+/** The pending-grant job of `granter`'s app: grant every epoch it holds to every member device that lacks it. */
+async function grantPending(hubId: string, granter: Client): Promise<void> {
+  granter.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+  const { grants } = granter.call<{ grants: GroupGrant[] }>('pendingGrants', { hub: hubId, existing: await keys.grantIndex(hubId) })
+  if (grants.length > 0) await keys.putGrants(hubId, granter.pubkey, grants)
+}
+
+/**
+ * Each scenario builds its own hub through 11 signed chain appends (each
+ * verified by the server) and drives up to five real crate keyrings through a
+ * thread's whole life: about 1.7 s of fixture and 1–2 s of scenario on an idle
+ * host. That is more work than bun's generic 5 s default is sized for, so the
+ * budget is declared, as the repo's other multi-step integration tests do.
+ */
+const SCENARIO_MS = 20_000
+
+const SMS = respondersGroup('sms')
+const ADMINS: GroupRef = { kind: 'purpose', subject: 'admin' }
+
+/**
+ * A hub founded by `admin`, `vol1` and `vol2` volunteers (responders on SMS),
+ * `observer` a member who holds no claim permission. With `groups`, the
+ * admin's app has created `admin`, `members` and the SMS responders group, and
+ * `vol1`'s app its own user group; every epoch is granted.
+ */
+async function hub(groups: boolean) {
+  const [admin, vol1, vol2, observer] = await Promise.all(['admin', 'vol1', 'vol2', 'observer'].map(makeClient))
+  const hubId = crypto.randomUUID()
+  const now = new Date().toISOString()
+  await settings.hubs.createHub(
+    { id: hubId, name: `threads ${hubId}`, slug: `threads-${hubId}`, status: 'active', timezone: 'UTC', createdBy: admin.pubkey, createdAt: now, updatedAt: now },
+    { pubkey: admin.pubkey, genesis: newHubGenesisMock(hubId, admin.seedHex, admin.head, ['role-hub-admin']) },
+  )
+  createdHubs.push(hubId)
+  await appendSigned(hubId, admin, bundle('role-hub-admin', rolePerms('role-hub-admin')))
+  await appendSigned(hubId, admin, bundle('role-volunteer', rolePerms('role-volunteer')))
+  await appendSigned(hubId, admin, bundle('observer', ['notes:read-own']))
+  for (const v of [vol1, vol2]) await appendSigned(hubId, admin, { type: 'role_grant', user: v.pubkey, bundle: 'role-volunteer' })
+  await appendSigned(hubId, admin, { type: 'role_grant', user: observer.pubkey, bundle: 'observer' })
+  if (groups) {
+    for (const target of [ADMINS, { kind: 'purpose' as const, subject: 'members' }, SMS]) await rotate(hubId, admin, target, 'create')
+    await rotate(hubId, vol1, { kind: 'user', subject: vol1.pubkey }, 'create')
+    await grantPending(hubId, admin)
+    await grantPending(hubId, vol1)
+    for (const c of [admin, vol1, vol2, observer]) await c.sync(hubId)
+  }
+  return { hubId, admin, vol1, vol2, observer }
+}
+
+const sender = () => `+1555${Math.floor(1000000 + Math.random() * 8999999)}`
+
+async function receive(hubId: string, from: string, body: string) {
+  return service.handleIncoming(
+    { channelType: 'sms', externalId: `ext-${crypto.randomUUID()}`, senderIdentifier: from, body, timestamp: new Date().toISOString() },
+    messagingContactHash(from, hubId, 'f'.repeat(64)),
+    hubId,
+  )
+}
+
+async function headersOf(conversationId: string, messageId: string): Promise<SealedHeader[]> {
+  const { messages } = await service.listMessages(conversationId)
+  return messages.find(m => m.id === messageId)!.headers as SealedHeader[]
+}
+
+async function groupId(hubId: string, ref: GroupRef): Promise<{ group: string; epoch: number }> {
+  const g = (await keys.currentEpochs(hubId)).groups.find(x => 'kind' in ref && x.kind === ref.kind && x.subject === ref.subject)!
+  return { group: g.group, epoch: g.epoch }
+}
+
+describe('an inbound message (#1034, wire §2.7 rule 1)', () => {
+  it('is REFUSED, and nothing is stored, when the hub has no group to seal it to', async () => {
+    const { hubId } = await hub(false)
+    await expect(receive(hubId, sender(), 'I need help tonight')).rejects.toBeInstanceOf(InboundUnreadableError)
+    expect(await db.select({ id: conversations.id }).from(conversations).where(eq(conversations.hubId, hubId))).toEqual([])
+  }, SCENARIO_MS)
+
+  it('opens a thread born with generation 1, sealed to the responders and admins, who read it before any claim', async () => {
+    const { hubId, admin, vol1, vol2, observer } = await hub(true)
+    const r = await receive(hubId, sender(), 'I need help tonight')
+    expect(r.isNew).toBe(true)
+
+    const [g1] = await keys.generations(r.conversationId)
+    expect(g1!.record.gen).toBe(1)
+    expect(g1!.record.signer).toBeNull()
+    const sms = await groupId(hubId, SMS)
+    const admins = await groupId(hubId, ADMINS)
+    expect(g1!.sealed.headers.map(h => h.rid).sort()).toEqual([sms.group, admins.group].sort())
+
+    const [header] = await headersOf(r.conversationId, r.messageId)
+    expect(header).toMatchObject({ rk: 2, epoch: 1, tier: 6 })
+
+    expect(await admin.read(hubId, r.conversationId, r.messageId)).toBe('I need help tonight')
+    expect(await vol1.read(hubId, r.conversationId, r.messageId)).toBe('I need help tonight')
+    // Every responder reads it, claimed or not (operator decision on #2961).
+    expect(await vol2.read(hubId, r.conversationId, r.messageId)).toBe('I need help tonight')
+    // A member who is no responder opens nothing.
+    expect(await observer.read(hubId, r.conversationId, r.messageId)).toBe('refused:no_held_epoch')
+  }, SCENARIO_MS)
+})
+
+describe('the thread key follows the conversation\'s readers (wire §2.7 rules 2–4)', () => {
+  it('first open mints generation 2; a claim moves the readers; the claimant mints the next; clients seal to the fresh one only', async () => {
+    const { hubId, admin, vol1, vol2, observer } = await hub(true)
+    const contact = sender()
+    const first = await receive(hubId, contact, 'first')
+    const conv = first.conversationId
+    const waitingReaders = [SMS, ADMINS]
+
+    // Rule 3: vol2 opens it first and mints generation 2 to the same readers.
+    await vol2.sync(hubId)
+    await vol2.adoptThread(hubId, conv)
+    const g2 = vol2.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 2, readers: waitingReaders })
+    await service.putThreadGeneration(conv, vol2.pubkey, g2)
+    // A generation to any other reader set is refused by name, and not stored.
+    // (Minted in the observer's keyring: a keyring keeps what it mints under
+    // that generation number until it adopts or mints another, and this one
+    // is never published.)
+    await observer.sync(hubId)
+    const wider = observer.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [{ kind: 'purpose', subject: 'members' }, ADMINS] })
+    expect(((await service.putThreadGeneration(conv, observer.pubkey, wider).catch(e => e)) as V2RejectedError).reason).toBe('reader_not_declared')
+    expect((await keys.generations(conv)).map(g => g.record.gen)).toEqual([1, 2])
+
+    // Inbound now seals to generation 2, which every responder adopts.
+    const second = await receive(hubId, contact, 'second')
+    expect((await headersOf(conv, second.messageId))[0]).toMatchObject({ rk: 2, epoch: 2 })
+    expect(await vol1.read(hubId, conv, second.messageId)).toBe('second')
+
+    // A claim by someone whose app has not created their user group is refused, naming why.
+    expect(await service.claim(conv, vol2.pubkey).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
+    await service.claim(conv, vol1.pubkey)
+
+    // Until a client mints for the new readers, the server seals straight to
+    // them: the other responder's generations open nothing after the claim.
+    const third = await receive(hubId, contact, 'after the claim')
+    const userGroup = await groupId(hubId, { kind: 'user', subject: vol1.pubkey })
+    const admins = await groupId(hubId, ADMINS)
+    expect((await headersOf(conv, third.messageId)).map(h => [h.rk, h.rid]).sort()).toEqual([[1, admins.group], [1, userGroup.group]].sort())
+    expect(await vol1.read(hubId, conv, third.messageId)).toBe('after the claim')
+    expect(await admin.read(hubId, conv, third.messageId)).toBe('after the claim')
+    expect(await vol2.read(hubId, conv, third.messageId)).toBe('refused:no_held_epoch')
+    // The responders still read what was written before the claim.
+    expect(await vol2.read(hubId, conv, second.messageId)).toBe('second')
+
+    // A client may not seal to the now-stale generation 2.
+    const staleId = crypto.randomUUID()
+    const stale = vol2.call<SealedTier>('sealTier', {
+      doc: messageDocRef(hubId, staleId), tier: 'message', plaintextHex: Buffer.from('stale').toString('hex'), threads: [g2.record],
+    })
+    const refused = await service.addMessage({ id: staleId, conversationId: conv, direction: 'outbound', authorPubkey: vol2.pubkey, content: { format: CRYPTO_FORMAT_V2, sealed: stale } }).catch(e => e)
+    expect((refused as V2RejectedError).reason).toBe('thread_stale')
+
+    // The claimant mints generation 3 to their user group and admins, and seals to it.
+    await vol1.sync(hubId)
+    const g3 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [{ kind: 'user', subject: vol1.pubkey }, ADMINS] })
+    await service.putThreadGeneration(conv, vol1.pubkey, g3)
+    const replyId = crypto.randomUUID()
+    const reply = vol1.call<SealedTier>('sealTier', {
+      doc: messageDocRef(hubId, replyId), tier: 'message', plaintextHex: Buffer.from('we are here').toString('hex'), threads: [g3.record],
+    })
+    await service.addMessage({ id: replyId, conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, sealed: reply } })
+    expect(await admin.read(hubId, conv, replyId)).toBe('we are here')
+    expect(await vol2.read(hubId, conv, replyId)).toBe('refused:no_held_epoch')
+    // vol2 cannot adopt generation 3 at all.
+    expect(await vol2.adoptThread(hubId, conv)).toEqual([1, 2])
+
+    // Inbound goes to the fresh generation 3 again.
+    const fourth = await receive(hubId, contact, 'thank you')
+    expect((await headersOf(conv, fourth.messageId))[0]).toMatchObject({ rk: 2, epoch: 3 })
+    expect(await vol1.read(hubId, conv, fourth.messageId)).toBe('thank you')
+    expect(await vol2.read(hubId, conv, fourth.messageId)).toBe('refused:no_held_epoch')
+  }, SCENARIO_MS)
+
+  it('a transfer to someone with no user group is refused before anything changes', async () => {
+    const { hubId, vol2 } = await hub(true)
+    const r = await receive(hubId, sender(), 'hello')
+    expect(await service.update(r.conversationId, { assignedTo: vol2.pubkey }).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
+    expect((await service.getById(r.conversationId)).assignedTo).toBeNull()
+  }, SCENARIO_MS)
+})
+
+describe('the removal gate, server half (#2974 stage 2)', () => {
+  it('a removed responder opens nothing written after the responders group rotates, in a waiting thread or a new one', async () => {
+    const { hubId, admin, vol1, vol2 } = await hub(true)
+    const contact = sender()
+    const before = await receive(hubId, contact, 'before the removal')
+    expect(await vol2.read(hubId, before.conversationId, before.messageId)).toBe('before the removal')
+
+    // vol2 leaves the hub; the admin's app rotates the groups vol2 could read and grants the new epochs.
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
+    admin.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    const { pending } = admin.call<{ pending: { group: string }[] }>('rotationPending', { hub: hubId })
+    expect(pending.length).toBeGreaterThan(0)
+    for (const p of pending) await rotate(hubId, admin, { group: p.group }, 'removal')
+    await grantPending(hubId, admin)
+    // Every device follows the chain event: the removed one keeps what it held.
+    for (const c of [admin, vol1, vol2]) await c.sync(hubId)
+
+    // The waiting thread's generation 1 is sealed to the old responders epoch:
+    // stale, so the server seals straight to the current epochs.
+    const after = await receive(hubId, contact, 'after the removal')
+    expect((await headersOf(before.conversationId, after.messageId)).every(h => h.rk === 1)).toBe(true)
+    expect(await vol2.read(hubId, before.conversationId, after.messageId)).toBe('refused:no_held_epoch')
+    expect(await vol1.read(hubId, before.conversationId, after.messageId)).toBe('after the removal')
+
+    // A client brings the waiting thread current. A generation that also
+    // carries a header to the responders' OLD epoch — which vol2 still holds —
+    // is refused by name: exactly one header per reader, at its current epoch.
+    await vol1.sync(hubId)
+    const [g1] = await keys.generations(before.conversationId)
+    const honest = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: before.conversationId, gen: 2, readers: [SMS, ADMINS] })
+    const oldSms = g1!.sealed.headers.find(h => h.rid === (honest.sealed.headers.find(x => x.epoch > 1)?.rid))!
+    const smuggled = { ...honest, sealed: { ...honest.sealed, headers: [...honest.sealed.headers, oldSms] } }
+    expect(((await service.putThreadGeneration(before.conversationId, vol1.pubkey, smuggled).catch(e => e)) as V2RejectedError).reason).toBe('stale_epoch')
+    await service.putThreadGeneration(before.conversationId, vol1.pubkey, honest)
+    const later = await receive(hubId, contact, 'on the new generation')
+    expect((await headersOf(before.conversationId, later.messageId))[0]).toMatchObject({ rk: 2, epoch: 2 })
+    expect(await vol2.read(hubId, before.conversationId, later.messageId)).toBe('refused:no_held_epoch')
+    expect(await vol1.read(hubId, before.conversationId, later.messageId)).toBe('on the new generation')
+
+    // A new thread's generation 1 is sealed to the new epoch.
+    const fresh = await receive(hubId, sender(), 'a new texter')
+    expect(await vol2.read(hubId, fresh.conversationId, fresh.messageId)).toBe('refused:no_held_epoch')
+    expect(await vol1.read(hubId, fresh.conversationId, fresh.messageId)).toBe('a new texter')
+    expect(await admin.read(hubId, fresh.conversationId, fresh.messageId)).toBe('a new texter')
+    // What vol2 could read before stays readable to them: removal is forward-only.
+    expect(await vol2.read(hubId, before.conversationId, before.messageId)).toBe('before the removal')
+  }, SCENARIO_MS)
+})

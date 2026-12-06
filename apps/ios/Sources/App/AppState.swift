@@ -41,6 +41,9 @@ final class AppState {
     let hubChainService: HubChainService
     /// The admin-client jobs (#3133): signing pending members in, on every member hub.
     let adminJobRunner: AdminJobRunner
+    /// Conversation thread keys (#2961): one per app, so the generation this device
+    /// minted outlives a view, and is forgotten on lock, wipe and logout.
+    let threadKeysService: ThreadKeysService
     let transcriptionService: TranscriptionService
     let crashReportingService: CrashReportingService
     let offlineQueue: OfflineQueue
@@ -133,13 +136,13 @@ final class AppState {
         self.hubChainService = HubChainService(apiService: api, cryptoService: crypto, keychainService: keychain)
         api.hubChain = self.hubChainService
         self.adminJobRunner = AdminJobRunner(hubChain: self.hubChainService, apiService: api)
+        self.threadKeysService = ThreadKeysService(apiService: api, cryptoService: crypto, hubChain: self.hubChainService)
         self.transcriptionService = transcription
         self.crashReportingService = crashReporting
         self.offlineQueue = offline
         self.hubActivityService = hubActivity
         self.hubMembershipService = HubMembershipService(
             apiService: api,
-            cryptoService: crypto,
             hubContext: hubContext
         )
         self.incidentService = IncidentService(apiService: api)
@@ -359,25 +362,6 @@ final class AppState {
                 fatalError("UI_TESTING: the test admin could not sign this device into hub \(hubId) as \(bundle): \(failure)")
             }
             hubContext.setActiveHub(hubId)
-            holdTestHubKey(hubId: hubId)
-        }
-    }
-
-    /// Stand in for a hub manager's device sharing the hub key with this one (PROTOCOL.md §2.7).
-    ///
-    /// iOS only LOADS a hub key a manager's device wrapped for it; nothing in CI is such a
-    /// device, so a test that needs the key holds it by naming it in `XCTEST_HUB_KEY_HEX`. The
-    /// test keeps the same bytes, which is what lets it open — as another member of the hub
-    /// would — whatever this app then seals under it and the server persists. Without the
-    /// variable the device holds no key, exactly like a member nobody has shared it with, and
-    /// a hub-sealed write refuses (`error_no_hub_key`) instead of passing.
-    private func holdTestHubKey(hubId: String) {
-        guard let keyHex = ProcessInfo.processInfo.environment["XCTEST_HUB_KEY_HEX"], !keyHex.isEmpty else {
-            return
-        }
-        cryptoService.storeHubKeyForTesting(hubId: hubId, keyHex: keyHex)
-        guard cryptoService.hasHubKey(hubId: hubId) else {
-            fatalError("UI_TESTING: XCTEST_HUB_KEY_HEX is not a 32-byte lowercase hex key")
         }
     }
 
@@ -446,6 +430,8 @@ final class AppState {
     func lockApp() {
         wakeKeyService.cancelRegistration()
         cancelRoleFetch()
+        threadKeysService.reset()
+        hubChainService.groupKeys.reset()
         authService.lock()
         isLocked = true
         authStatus = .locked
@@ -511,6 +497,8 @@ final class AppState {
     /// Handle a device wipe command from the server.
     func handleDeviceWipe(reason: String) {
         wipeService.wipeAll()
+        threadKeysService.reset()
+        hubChainService.groupKeys.reset()
         shiftClockService.reset()
         inviteEnrollment.reset()
         deviceWipeReason = reason
@@ -556,6 +544,8 @@ final class AppState {
         membershipLoadTask = nil
         hubMembershipService.reset()
         incidentService.reset()
+        threadKeysService.reset()
+        hubChainService.groupKeys.reset()
         shiftClockService.reset()
         inviteEnrollment.reset()
         authService.logout()
@@ -616,14 +606,6 @@ final class AppState {
     var loadMemberHubsHandlerForTesting: (() -> Void)?
     #endif
 
-    // MARK: - Hub Key Management
-
-    /// Clear hub key cache on lock / logout.
-    /// Evicts all hub symmetric keys from Rust memory and resets the active hub.
-    func clearHubKeys() {
-        cryptoService.clearHubKeys()
-        hubContext.clearActiveHub()
-    }
 
     // MARK: - WebSocket Connection
 
@@ -684,8 +666,8 @@ final class AppState {
     }
 
     /// Relay event kinds subscribed on every member hub: call ring/update/voicemail,
-    /// new message, conversation assigned, hub incident, presence. Mirrors the desktop client.
-    static let relayEventKinds = [1000, 1001, 1002, 1010, 1011, WebSocketService.kindHubIncident, 20000]
+    /// new message, conversation assigned, hub incident, hub keys, presence. Mirrors the desktop client.
+    static let relayEventKinds = [1000, 1001, 1002, 1010, 1011, WebSocketService.kindHubIncident, WebSocketService.kindHubKeys, 20000]
 
     /// Connect WebSocket to the relay if a hub URL is configured.
     ///
@@ -706,6 +688,10 @@ final class AppState {
                 hubActivityService.handle(attributed)
                 // Off the event loop: a ring must never wait behind an incident fetch.
                 Task { await incidentService.handle(attributed) }
+                // Every member hub's key doorbell re-verifies that hub (multi-hub axiom).
+                if attributed.event == .hubKeys {
+                    Task { await hubChainService.reload(hubId: attributed.hubId) }
+                }
             }
         }
 

@@ -130,6 +130,7 @@ fun MainScreen(
     // ViewModels scoped to this composable's lifecycle
     val dashboardViewModel: DashboardViewModel = hiltViewModel()
     val hubChainViewModel: org.llamenos.hotline.ui.hubs.HubChainViewModel = hiltViewModel()
+    val groupKeysViewModel: org.llamenos.hotline.ui.hubs.GroupKeysViewModel = hiltViewModel()
     val pendingAccessViewModel: org.llamenos.hotline.ui.hubs.PendingAccessViewModel = hiltViewModel()
     val notesViewModel: NotesViewModel = hiltViewModel()
     val conversationsViewModel: ConversationsViewModel = hiltViewModel()
@@ -178,6 +179,7 @@ fun MainScreen(
             HubMembershipBanner(visible = membershipUnavailable, onRetry = hubSelectionViewModel::refresh)
             IncidentBanner(rows = incidentRows, onOpen = onNavigateToIncidents)
             org.llamenos.hotline.ui.hubs.HubChainBanner(hubChainViewModel)
+            org.llamenos.hotline.ui.hubs.GroupKeysBanner(groupKeysViewModel)
             org.llamenos.hotline.ui.hubs.PendingAccessBanner(pendingAccessViewModel)
 
             when (MainTab.entries[selectedTab]) {

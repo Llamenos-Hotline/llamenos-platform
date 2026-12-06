@@ -37,6 +37,14 @@ import { bytesToHex, hexToBytes, utf8ToBytes } from '@shared/encoding'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { LABEL_RECOVERY_PUK_SEED_WRAP, LABEL_RECOVERY_SHARE_CONTRIBUTE } from '@shared/crypto-labels'
 import { livenessPublicKey, signLivenessProof, type LivenessShare } from '../../helpers/recovery-liveness'
+import { DEFAULT_ROLES, permissionGranted } from '@shared/permissions'
+
+/** Whether a seeded role carries `permission` — so a "without" step cannot pass on a role that grants it. */
+function seededRoleCarries(roleId: string, permission: string): boolean {
+  const role = DEFAULT_ROLES.find(r => r.id === roleId)
+  expect(role, `no seeded role ${roleId}`).toBeDefined()
+  return permissionGranted(role!.permissions, permission)
+}
 
 // Admin pubkey derived from ADMIN_SEED — enrolled as a share holder by
 // "a recovery group is enrolled for the hub".
@@ -61,6 +69,11 @@ interface RecoveryGroupState {
   secondHubSessionId?: string
   crossHubViewerSeed?: string
   crossHubViewerPubkey?: string
+  /** The recovery:* permission the cross-hub viewer holds through a hub role (#3292). */
+  crossHubPermission?: string
+
+  // -- The seeded hub-admin template (#3292) --
+  hubAdmin?: { seedHex: string; pubkey: string }
 
   // -- Own share envelope (#2002) --
   /** Enrolled holders that authenticate as themselves. Index 0 is "share holder 1". */
@@ -382,18 +395,19 @@ Given('a recovery group is enrolled for the hub', async ({ request, world }) => 
 
 // ── Permission steps ───────────────────────────────────────────────
 
-Given('a user without {string} permission', async ({ request, world }, _permission: string) => {
+Given('a user without {string} permission', async ({ request, world }, permission: string) => {
   const s = getS(world)
+  expect(s.hubId).toBeDefined()
 
-  const roleSlug = uniqueName('no-recovery')
-  await createRoleViaApi(request, {
-    permissions: ['calls:view'],
-  })
-
+  // A MEMBER of the hub, holding role-volunteer there — which carries no
+  // recovery permission — so the refusal is the permission check in this hub,
+  // not a missing membership (#3292).
   const user = await createUserViaApi(request, {
     name: `No Perm User ${Date.now()}`,
-    roleIds: [`role-${roleSlug}`],
+    roleIds: [],
   })
+  await addHubMemberViaApi(request, s.hubId!, user.pubkey, ['role-volunteer'])
+  expect(seededRoleCarries('role-volunteer', permission), `role-volunteer must not carry ${permission}`).toBe(false)
 
   s.limitedUserSeed = user.seedHex
   s.limitedUserPubkey = user.pubkey
@@ -419,6 +433,47 @@ When('that user fetches the recovery group for the hub', async ({ request, world
   s.lastStatus = status
   s.lastBody = data
   setLastResponse(world, { status, data })
+})
+
+// ── Hub-admin template steps (#3292) ──────────────────────────────
+
+Given('a hub admin holding the seeded hub-admin role in the hub', async ({ request, world }) => {
+  const s = getS(world)
+  expect(s.hubId).toBeDefined()
+  // The seeded hub-admin template, assigned IN the hub — no global role.
+  const user = await createUserViaApi(request, { name: uniqueName('Recovery Hub Admin'), roleIds: [] })
+  await addHubMemberViaApi(request, s.hubId!, user.pubkey, ['role-hub-admin'])
+  s.hubAdmin = { seedHex: user.seedHex, pubkey: user.pubkey }
+})
+
+function hubAdminOf(world: Record<string, unknown>) {
+  const admin = getS(world).hubAdmin
+  expect(admin, 'Given "a hub admin holding the seeded hub-admin role in the hub" has not run').toBeDefined()
+  return admin!
+}
+
+When('the hub admin enrolls a 2-of-3 recovery group for the hub, naming themselves a share holder', async ({ request, world }) => {
+  const s = getS(world)
+  const admin = hubAdminOf(world)
+  const { status, data } = await enrollRecoveryGroup(request, s.hubId!, admin.seedHex, {
+    shareHolderPubkeys: [admin.pubkey, '0'.repeat(63) + '1', '0'.repeat(63) + '2'],
+  })
+  s.lastStatus = status
+  s.lastBody = data
+  setLastResponse(world, { status, data })
+})
+
+When('the hub admin fetches the recovery group for the hub', async ({ request, world }) => {
+  const s = getS(world)
+  const { status, data } = await apiGet<Record<string, unknown>>(request, `/recovery-group/${s.hubId!}`, hubAdminOf(world).seedHex)
+  s.lastStatus = status
+  s.lastBody = data
+  setLastResponse(world, { status, data })
+})
+
+When('the hub admin reads their own share envelope', async ({ request, world }) => {
+  const s = getS(world)
+  await getMyShare(request, world, hubAdminOf(world).seedHex, { hubId: s.hubId! })
 })
 
 // ── Anti-enumeration steps ─────────────────────────────────────────
@@ -506,13 +561,14 @@ function holderN(world: Record<string, unknown>, n: number) {
   return holder
 }
 
+/** A member of `hubId` holding role-volunteer plus `hubRoleIds` THERE — custom roles are hub roles (#2961). */
 async function createHubMember(
   request: import('@playwright/test').APIRequestContext,
   hubId: string,
-  roleIds: string[],
+  hubRoleIds: string[],
 ) {
-  const user = await createUserViaApi(request, { name: uniqueName('Share Holder'), roleIds })
-  await addHubMemberViaApi(request, hubId, user.pubkey, ['role-volunteer'])
+  const user = await createUserViaApi(request, { name: uniqueName('Share Holder'), roleIds: [] })
+  await addHubMemberViaApi(request, hubId, user.pubkey, [...new Set(['role-volunteer', ...hubRoleIds])])
   return { seedHex: user.seedHex, pubkey: user.pubkey }
 }
 
@@ -520,7 +576,9 @@ Given('a recovery group is enrolled with real share holders', async ({ request, 
   const s = getS(world)
   expect(s.hubId).toBeDefined()
 
+  // A real hub role carrying the catalogued hub permission (#3292).
   const holdShare = await createRoleViaApi(request, {
+    hubId: s.hubId!,
     permissions: ['recovery:hold-share'],
   })
 
@@ -908,34 +966,51 @@ Given('a second hub with a seeded recovery session', async ({ request, world }) 
   s.secondHubSessionId = data.sessionId
 })
 
-Given('a user with global {string} permission who is only a member of the first hub', async ({ request, world }, permission: string) => {
+Given('a user holding {string} through a hub role in the first hub only', async ({ request, world }, permission: string) => {
   const s = getS(world)
   expect(s.hubId).toBeDefined()
 
+  // recovery:* are hub permissions (#3292): the user holds this one through a
+  // real role the first hub owns, assigned in that hub. They hold no global
+  // role, so nothing but that hub role can satisfy the route's check.
   const role = await createRoleViaApi(request, {
+    hubId: s.hubId!,
     permissions: [permission],
   })
-
-  // The role is granted globally (roleIds on the user, not a hub-scoped
-  // assignment) — recovery-group routes are mounted outside `hubContext`,
-  // so `requirePermission` only ever consults global roles here. Hub
-  // membership below is a SEPARATE axis: it populates `user.hubRoles`,
-  // which is what the route's hub-scoping check keys off of.
   const user = await createUserViaApi(request, {
     name: `Recovery Viewer User ${Date.now()}`,
-    roleIds: [role.id],
+    roleIds: [],
   })
   s.crossHubViewerSeed = user.seedHex
   s.crossHubViewerPubkey = user.pubkey
+  s.crossHubPermission = permission
 
-  await addHubMemberViaApi(request, s.hubId!, user.pubkey, ['role-volunteer'])
+  await addHubMemberViaApi(request, s.hubId!, user.pubkey, ['role-volunteer', role.id])
 })
 
-Given('the cross-hub viewer is also added as a member of the second hub', async ({ request, world }) => {
+Given('the cross-hub viewer also holds that permission through a hub role in the second hub', async ({ request, world }) => {
   const s = getS(world)
   expect(s.secondHubId).toBeDefined()
   expect(s.crossHubViewerPubkey).toBeDefined()
+  expect(s.crossHubPermission).toBeDefined()
 
+  // A role the SECOND hub owns: the first hub's role carries no authority here.
+  const role = await createRoleViaApi(request, {
+    hubId: s.secondHubId!,
+    permissions: [s.crossHubPermission!],
+  })
+  await addHubMemberViaApi(request, s.secondHubId!, s.crossHubViewerPubkey!, ['role-volunteer', role.id])
+})
+
+Given('the cross-hub viewer is also a member of the second hub without that permission', async ({ request, world }) => {
+  const s = getS(world)
+  expect(s.secondHubId).toBeDefined()
+  expect(s.crossHubViewerPubkey).toBeDefined()
+  expect(s.crossHubPermission).toBeDefined()
+
+  // Membership alone (callerHasHubAccess) is not the permission: the role held
+  // in the first hub says nothing about this one (#3292).
+  expect(seededRoleCarries('role-volunteer', s.crossHubPermission!), `role-volunteer must not carry ${s.crossHubPermission}`).toBe(false)
   await addHubMemberViaApi(request, s.secondHubId!, s.crossHubViewerPubkey!, ['role-volunteer'])
 })
 
@@ -1313,27 +1388,25 @@ Given('a recovery group is enrolled with two real contributing holders', async (
 
   const recoveringUser = await createUserViaApi(request, { name: `Ceremony User ${Date.now()}` })
 
-  // POST /session/:id/contribute requires recovery:hold-share, which the
-  // default role-volunteer does not grant — create a dedicated role for
-  // the two real contributing holders (mirrors the "Given a recovery group
-  // is enrolled for the hub" pattern above, which sidesteps this by using
-  // the wildcard-permission admin as a holder instead).
+  // POST /session/:id/contribute requires recovery:hold-share in the
+  // session's hub, which the default role-volunteer does not grant — a real
+  // hub role carries it for the two contributing holders (#3292).
   const holderRole = await createRoleViaApi(request, {
+    hubId: s.hubId!,
     permissions: ['recovery:hold-share'],
   })
   // Role IDs are server-generated (`role-<uuid>`), NOT derived from the slug —
   // use the id the server actually returned, not a guessed `role-${slug}`.
-  const holder1 = await createUserViaApi(request, { name: `Holder One ${Date.now()}`, roleIds: [holderRole.id] })
-  const holder2 = await createUserViaApi(request, { name: `Holder Two ${Date.now()}`, roleIds: [holderRole.id] })
+  const holder1 = await createUserViaApi(request, { name: `Holder One ${Date.now()}`, roleIds: [] })
+  const holder2 = await createUserViaApi(request, { name: `Holder Two ${Date.now()}`, roleIds: [] })
   // A share holder is a member of the hub whose recovery secret they hold
   // (EP09 D2/D8: the hub is the trust boundary and `recovery:hold-share` is
   // hub-scoped), and contributing re-checks that membership (#1620) — a
   // holder removed from the hub has a share that is "compromised by
-  // definition". The global role above only satisfies the unscoped route's
-  // `requirePermission`; membership is the separate axis, exactly as in the
-  // cross-hub viewer step.
-  await addHubMemberViaApi(request, s.hubId!, holder1.pubkey, ['role-volunteer'])
-  await addHubMemberViaApi(request, s.hubId!, holder2.pubkey, ['role-volunteer'])
+  // definition". The hub role satisfies the route's permission check in
+  // this hub; the service then re-checks membership and enrolment.
+  await addHubMemberViaApi(request, s.hubId!, holder1.pubkey, ['role-volunteer', holderRole.id])
+  await addHubMemberViaApi(request, s.hubId!, holder2.pubkey, ['role-volunteer', holderRole.id])
   const placeholderHolder = `${'e'.repeat(63)}9`
 
   const group = generateX25519Keypair()

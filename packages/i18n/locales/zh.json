@@ -2898,6 +2898,7 @@
       "messaging": "Messaging",
       "metrics": "Metrics",
       "notes": "Notes",
+      "recovery": "恢复",
       "reports": "Reports",
       "settings": "Settings",
       "shifts": "Shifts",
@@ -4938,6 +4939,21 @@
       "call-not-found": "该来电已不再进行中。",
       "not-a-simulated-call": "这不是模拟来电。",
       "unknown-hub": "此中心不存在。"
+    }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "此中心的一个密钥被拒绝（{{count}}）",
+      "grantRefusedBody": "此设备未接受交给它的一个密钥，因为该密钥未通过检查（{{codes}}）。管理员应予以核查：服务器可能提供了中心记录未签署的密钥。"
+    },
+    "waiting": {
+      "title": "正在等待管理员完成设置",
+      "body": "管理员的设备尚未将此中心的密钥交给此设备。在此之前，您无法阅读此处加密的内容。"
+    },
+    "admin": {
+      "unreachable": "等待管理员完成设置的成员：{{count}}。他们需要在支持当前加密方式的设备上登录。",
+      "rotationPending": "{{count}} 个组的密钥轮换待处理：在管理员的设备轮换密钥之前，已离开的人仍可阅读这些内容。",
+      "rewrapPending": "{{count}} 个项目的重新封装待处理：下次管理员的设备运行时，它们将迁移到当前密钥。"
     }
   }
 }

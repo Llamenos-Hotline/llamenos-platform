@@ -101,7 +101,7 @@ const EVENT_CATEGORIES: Record<string, string[]> = {
     'ivrUpdated', 'customFieldsUpdated', 'spamSettingsUpdated',
     'callSettingsUpdated', 'callHistoryAccessUpdated', 'mockTelephonyToggled',
     'providerRecordingPostureEnforced',
-    'hubEscrowKeySet', 'hubEscrowKeyCleared', 'hubKeyRotated', 'hubChainLinkAppended',
+    'hubChainLinkAppended', 'groupGrantsStored',
   ],
   shifts: [
     'shiftCreated', 'shiftUpdated', 'shiftDeleted',
@@ -115,7 +115,6 @@ const EVENT_CATEGORIES: Record<string, string[]> = {
   notes: ['noteCreated', 'noteUpdated'],
   messaging: [
     'messageSent', 'conversationClaimed', 'conversationClosed',
-    'conversationAssigneeEnvelopesAdded',
     'messageSimulated', 'conversationUpdated', 'reportCreated', 'reportAssigned',
     'reportUpdated',
   ],

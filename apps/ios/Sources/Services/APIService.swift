@@ -819,17 +819,6 @@ final class APIService: @unchecked Sendable {
         return response.reportTypes
     }
 
-    // MARK: - Hub Key
-
-    /// Fetch the HPKE-wrapped hub key envelope for the given hub.
-    /// Path is NOT wrapped with hp() — it uses the explicit hubId parameter.
-    func getHubKey(_ hubId: String) async throws -> HubKeyEnvelopeResponse {
-        return try await request(
-            method: "GET",
-            path: "/api/hubs/\(hubId)/key"
-        )
-    }
-
     // MARK: - Telephony / SIP
 
     /// Fetch the volunteer's per-volunteer SIP credential.

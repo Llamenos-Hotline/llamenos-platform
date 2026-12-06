@@ -18,6 +18,7 @@ import { hubOnly, pathHubId, resourceInPathHub } from '../lib/hub-scope'
 import { assertAdminCanRead } from '../lib/admin-envelopes'
 import { forCaller } from '../lib/file-access'
 import { toConversationResponse } from '../services/conversations'
+import { CRYPTO_FORMAT_V1 } from '@protocol/crypto-format'
 
 /**
  * Normalize conversation metadata — Drizzle bun-sql may double-serialize JSONB
@@ -177,8 +178,7 @@ reports.post('/',
       conversationId: conversation.id,
       direction: 'inbound',
       authorPubkey: pubkey,
-      encryptedContent: body.encryptedContent,
-      readerEnvelopes: body.readerEnvelopes,
+      content: { format: CRYPTO_FORMAT_V1, encryptedContent: body.encryptedContent, readerEnvelopes: body.readerEnvelopes },
     })
 
     // Publish report event to the report's hub — clients subscribe per hub
@@ -404,8 +404,7 @@ reports.post('/:id/messages',
       conversationId: id,
       direction,
       authorPubkey: pubkey,
-      encryptedContent: body.encryptedContent,
-      readerEnvelopes: body.readerEnvelopes,
+      content: { format: CRYPTO_FORMAT_V1, encryptedContent: body.encryptedContent, readerEnvelopes: body.readerEnvelopes },
       hasAttachments: (body.attachmentIds?.length ?? 0) > 0,
       attachmentIds: body.attachmentIds,
     })

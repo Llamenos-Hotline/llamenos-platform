@@ -1684,7 +1684,7 @@
     {
       "functionName": "listConversations",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 27,
+      "line": 25,
       "method": "GET",
       "pathPattern": "/conversations",
       "serverPath": "/api/hubs/:hubId/conversations",
@@ -1701,7 +1701,7 @@
     {
       "functionName": "getConversationMessages",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 42,
+      "line": 40,
       "method": "GET",
       "pathPattern": "/conversations/:param/messages",
       "serverPath": "/api/hubs/:hubId/conversations/:id/messages",
@@ -1718,7 +1718,7 @@
     {
       "functionName": "sendConversationMessage",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 49,
+      "line": 47,
       "method": "POST",
       "pathPattern": "/conversations/:param/messages",
       "serverPath": "/api/hubs/:hubId/conversations/:id/messages",
@@ -1738,7 +1738,7 @@
     {
       "functionName": "claimConversation",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 56,
+      "line": 54,
       "method": "POST",
       "pathPattern": "/conversations/:param/claim",
       "serverPath": "/api/hubs/:hubId/conversations/:id/claim",
@@ -1755,7 +1755,7 @@
     {
       "functionName": "updateConversation",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 61,
+      "line": 59,
       "method": "PATCH",
       "pathPattern": "/conversations/:param",
       "serverPath": "/api/hubs/:hubId/conversations/:id",
@@ -1775,7 +1775,7 @@
     {
       "functionName": "getUserLoads",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 69,
+      "line": 67,
       "method": "GET",
       "pathPattern": "/conversations/load",
       "serverPath": "/api/hubs/:hubId/conversations/load",
@@ -1790,57 +1790,37 @@
       }
     },
     {
-      "functionName": "listActiveConversationsInHub",
+      "functionName": "getThreadGenerations",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 82,
+      "line": 74,
       "method": "GET",
-      "pathPattern": "/conversations",
-      "serverPath": "/api/hubs/:hubId/conversations",
+      "pathPattern": "/conversations/:param/thread-keys",
+      "serverPath": "/api/hubs/:hubId/conversations/:id/thread-keys",
       "body": {
         "verdict": "N/A"
       },
       "response": {
         "verdict": "BOUND",
-        "clientType": "ConversationListResponse",
-        "schemaIdent": "conversationListResponseSchema",
-        "schemaTypeAlias": "ConversationListResponse"
+        "clientType": "ThreadGenerationsResponse",
+        "schemaIdent": "threadGenerationsResponseSchema",
+        "schemaTypeAlias": "ThreadGenerationsResponse"
       }
     },
     {
-      "functionName": "getAssigneeEnvelopeGaps",
+      "functionName": "postThreadGeneration",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 88,
-      "method": "GET",
-      "pathPattern": "/conversations/:param/assignee-envelopes",
-      "serverPath": "/api/hubs/:hubId/conversations/:id/assignee-envelopes",
-      "body": {
-        "verdict": "N/A"
-      },
-      "response": {
-        "verdict": "BOUND",
-        "clientType": "AssigneeEnvelopeGapsResponse",
-        "schemaIdent": "assigneeEnvelopeGapsResponseSchema",
-        "schemaTypeAlias": "AssigneeEnvelopeGapsResponse"
-      }
-    },
-    {
-      "functionName": "addAssigneeEnvelopes",
-      "file": "src/client/lib/api/conversations.ts",
-      "line": 95,
+      "line": 79,
       "method": "POST",
-      "pathPattern": "/conversations/:param/assignee-envelopes",
-      "serverPath": "/api/hubs/:hubId/conversations/:id/assignee-envelopes",
+      "pathPattern": "/conversations/:param/thread-keys",
+      "serverPath": "/api/hubs/:hubId/conversations/:id/thread-keys",
       "body": {
         "verdict": "BOUND",
-        "clientType": "AddAssigneeEnvelopesBody",
-        "schemaIdent": "addAssigneeEnvelopesBodySchema",
-        "schemaTypeAlias": "AddAssigneeEnvelopesBody"
+        "clientType": "PostThreadGenerationBody",
+        "schemaIdent": "postThreadGenerationBodySchema",
+        "schemaTypeAlias": "PostThreadGenerationBody"
       },
       "response": {
-        "verdict": "BOUND",
-        "clientType": "AddAssigneeEnvelopesResponse",
-        "schemaIdent": "addAssigneeEnvelopesResponseSchema",
-        "schemaTypeAlias": "AddAssigneeEnvelopesResponse"
+        "verdict": "N/A"
       }
     },
     {
@@ -3049,6 +3029,114 @@
       }
     },
     {
+      "functionName": "getCurrentEpochs",
+      "file": "src/client/lib/api/group-keys.ts",
+      "line": 16,
+      "method": "GET",
+      "pathPattern": "/hubs/:param/keys/epochs",
+      "serverPath": "/api/hubs/:hubId/keys/epochs",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "CurrentEpochsResponse",
+        "schemaIdent": "currentEpochsResponseSchema",
+        "schemaTypeAlias": "CurrentEpochsResponse"
+      }
+    },
+    {
+      "functionName": "getMyGrants",
+      "file": "src/client/lib/api/group-keys.ts",
+      "line": 21,
+      "method": "GET",
+      "pathPattern": "/hubs/:param/keys/grants",
+      "serverPath": "/api/hubs/:hubId/keys/grants",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "GroupGrantsResponse",
+        "schemaIdent": "groupGrantsResponseSchema",
+        "schemaTypeAlias": "GroupGrantsResponse"
+      }
+    },
+    {
+      "functionName": "getGrantIndex",
+      "file": "src/client/lib/api/group-keys.ts",
+      "line": 26,
+      "method": "GET",
+      "pathPattern": "/hubs/:param/keys/grants/index",
+      "serverPath": "/api/hubs/:hubId/keys/grants/index",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "GroupGrantIndexResponse",
+        "schemaIdent": "groupGrantIndexResponseSchema",
+        "schemaTypeAlias": "GroupGrantIndexResponse"
+      }
+    },
+    {
+      "functionName": "postGrants",
+      "file": "src/client/lib/api/group-keys.ts",
+      "line": 31,
+      "method": "POST",
+      "pathPattern": "/hubs/:param/keys/grants",
+      "serverPath": "/api/hubs/:hubId/keys/grants",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "PostGroupGrantsBody",
+        "schemaIdent": "postGroupGrantsBodySchema",
+        "schemaTypeAlias": "PostGroupGrantsBody"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "PostGroupGrantsResponse",
+        "schemaIdent": "postGroupGrantsResponseSchema",
+        "schemaTypeAlias": "PostGroupGrantsResponse"
+      }
+    },
+    {
+      "functionName": "getStaleHeaders",
+      "file": "src/client/lib/api/group-keys.ts",
+      "line": 36,
+      "method": "GET",
+      "pathPattern": "/hubs/:param/keys/stale-headers",
+      "serverPath": "/api/hubs/:hubId/keys/stale-headers",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "StaleHeadersResponse",
+        "schemaIdent": "staleHeadersResponseSchema",
+        "schemaTypeAlias": "StaleHeadersResponse"
+      }
+    },
+    {
+      "functionName": "postRewrap",
+      "file": "src/client/lib/api/group-keys.ts",
+      "line": 41,
+      "method": "POST",
+      "pathPattern": "/hubs/:param/keys/headers/rewrap",
+      "serverPath": "/api/hubs/:hubId/keys/headers/rewrap",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "RewrapHeaderBody",
+        "schemaIdent": "rewrapHeaderBodySchema",
+        "schemaTypeAlias": "RewrapHeaderBody"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "RewrapHeaderResponse",
+        "schemaIdent": "rewrapHeaderResponseSchema",
+        "schemaTypeAlias": "RewrapHeaderResponse"
+      }
+    },
+    {
       "functionName": "getHubChainPage",
       "file": "src/client/lib/api/hub-chain.ts",
       "line": 15,
@@ -3346,7 +3434,7 @@
     {
       "functionName": "listHubs",
       "file": "src/client/lib/api/hubs.ts",
-      "line": 21,
+      "line": 14,
       "method": "GET",
       "pathPattern": "/hubs",
       "serverPath": "/api/hubs",
@@ -3363,7 +3451,7 @@
     {
       "functionName": "createHub",
       "file": "src/client/lib/api/hubs.ts",
-      "line": 26,
+      "line": 19,
       "method": "POST",
       "pathPattern": "/hubs",
       "serverPath": "/api/hubs",
@@ -3383,7 +3471,7 @@
     {
       "functionName": "getHub",
       "file": "src/client/lib/api/hubs.ts",
-      "line": 33,
+      "line": 26,
       "method": "GET",
       "pathPattern": "/hubs/:param",
       "serverPath": "/api/hubs/:hubId",
@@ -3400,7 +3488,7 @@
     {
       "functionName": "updateHub",
       "file": "src/client/lib/api/hubs.ts",
-      "line": 37,
+      "line": 30,
       "method": "PATCH",
       "pathPattern": "/hubs/:param",
       "serverPath": "/api/hubs/:hubId",
@@ -3420,7 +3508,7 @@
     {
       "functionName": "deleteHub",
       "file": "src/client/lib/api/hubs.ts",
-      "line": 44,
+      "line": 37,
       "method": "DELETE",
       "pathPattern": "/hubs/:param",
       "serverPath": "/api/hubs/:hubId",
@@ -3437,7 +3525,7 @@
     {
       "functionName": "getHubReaders",
       "file": "src/client/lib/api/hubs.ts",
-      "line": 61,
+      "line": 54,
       "method": "GET",
       "pathPattern": "/hubs/:param/readers",
       "serverPath": "/api/hubs/:hubId/readers",
@@ -3452,100 +3540,9 @@
       }
     },
     {
-      "functionName": "getHubKeyEnvelope",
-      "file": "src/client/lib/api/hubs.ts",
-      "line": 68,
-      "method": "GET",
-      "pathPattern": "/hubs/:param/key",
-      "serverPath": "/api/hubs/:hubId/key",
-      "body": {
-        "verdict": "N/A"
-      },
-      "response": {
-        "verdict": "BOUND",
-        "clientType": "HubKeyEnvelopeResponse",
-        "schemaIdent": "hubKeyEnvelopeResponseSchema",
-        "schemaTypeAlias": "HubKeyEnvelopeResponse"
-      }
-    },
-    {
-      "functionName": "getHubKeyRecipients",
-      "file": "src/client/lib/api/hubs.ts",
-      "line": 73,
-      "method": "GET",
-      "pathPattern": "/hubs/:param/key/recipients",
-      "serverPath": "/api/hubs/:hubId/key/recipients",
-      "body": {
-        "verdict": "N/A"
-      },
-      "response": {
-        "verdict": "BOUND",
-        "clientType": "HubKeyRecipientsResponse",
-        "schemaIdent": "hubKeyRecipientsResponseSchema",
-        "schemaTypeAlias": "HubKeyRecipientsResponse"
-      }
-    },
-    {
-      "functionName": "getHubKeyRotation",
-      "file": "src/client/lib/api/hubs.ts",
-      "line": 78,
-      "method": "GET",
-      "pathPattern": "/hubs/:param/key/rotation",
-      "serverPath": "/api/hubs/:hubId/key/rotation",
-      "body": {
-        "verdict": "N/A"
-      },
-      "response": {
-        "verdict": "BOUND",
-        "clientType": "HubKeyRotationResponse",
-        "schemaIdent": "hubKeyRotationResponseSchema",
-        "schemaTypeAlias": "HubKeyRotationResponse"
-      }
-    },
-    {
-      "functionName": "rotateHubKey",
-      "file": "src/client/lib/api/hubs.ts",
-      "line": 87,
-      "method": "POST",
-      "pathPattern": "/hubs/:param/key/rotate",
-      "serverPath": "/api/hubs/:hubId/key/rotate",
-      "body": {
-        "verdict": "BOUND",
-        "clientType": "HubKeyRotateBody",
-        "schemaIdent": "hubKeyRotateBodySchema",
-        "schemaTypeAlias": "HubKeyRotateBody"
-      },
-      "response": {
-        "verdict": "BOUND",
-        "clientType": "HubKeyRotateResponse",
-        "schemaIdent": "hubKeyRotateResponseSchema",
-        "schemaTypeAlias": "HubKeyRotateResponse"
-      }
-    },
-    {
-      "functionName": "setHubKeyEnvelopes",
-      "file": "src/client/lib/api/hubs.ts",
-      "line": 95,
-      "method": "PUT",
-      "pathPattern": "/hubs/:param/key",
-      "serverPath": "/api/hubs/:hubId/key",
-      "body": {
-        "verdict": "BOUND",
-        "clientType": "HubKeyEnvelopesBody",
-        "schemaIdent": "hubKeyEnvelopesBodySchema",
-        "schemaTypeAlias": "HubKeyEnvelopesBody"
-      },
-      "response": {
-        "verdict": "BOUND",
-        "clientType": "HubKeySetResponse",
-        "schemaIdent": "hubKeySetResponseSchema",
-        "schemaTypeAlias": "HubKeySetResponse"
-      }
-    },
-    {
       "functionName": "fetchSystemHealth",
       "file": "src/client/lib/api/hubs.ts",
-      "line": 104,
+      "line": 60,
       "method": "GET",
       "pathPattern": "/system/health",
       "serverPath": "/api/system/health",
@@ -5415,7 +5412,7 @@
     {
       "functionName": "listRoles",
       "file": "src/client/lib/api/roles.ts",
-      "line": 24,
+      "line": 23,
       "method": "GET",
       "pathPattern": "/settings/roles",
       "serverPath": "/api/settings/roles",
@@ -5430,86 +5427,9 @@
       }
     },
     {
-      "functionName": "createRole",
-      "file": "src/client/lib/api/roles.ts",
-      "line": 29,
-      "method": "POST",
-      "pathPattern": "/settings/roles",
-      "serverPath": "/api/settings/roles",
-      "body": {
-        "verdict": "BOUND",
-        "clientType": "CreateRoleBody",
-        "schemaIdent": "createRoleSchema",
-        "schemaTypeAlias": "CreateRoleBody"
-      },
-      "response": {
-        "verdict": "BOUND",
-        "clientType": "RoleDefinition",
-        "schemaIdent": "roleResponseSchema",
-        "schemaTypeAlias": "RoleDefinition"
-      }
-    },
-    {
-      "functionName": "updateRole",
-      "file": "src/client/lib/api/roles.ts",
-      "line": 36,
-      "method": "PATCH",
-      "pathPattern": "/settings/roles/:param",
-      "serverPath": "/api/settings/roles/:id",
-      "body": {
-        "verdict": "BOUND",
-        "clientType": "UpdateRoleBody",
-        "schemaIdent": "updateRoleSchema",
-        "schemaTypeAlias": "UpdateRoleBody"
-      },
-      "response": {
-        "verdict": "BOUND",
-        "clientType": "RoleDefinition",
-        "schemaIdent": "roleResponseSchema",
-        "schemaTypeAlias": "RoleDefinition"
-      }
-    },
-    {
-      "functionName": "deleteRole",
-      "file": "src/client/lib/api/roles.ts",
-      "line": 43,
-      "method": "DELETE",
-      "pathPattern": "/settings/roles/:param",
-      "serverPath": "/api/settings/roles/:id",
-      "body": {
-        "verdict": "N/A"
-      },
-      "response": {
-        "verdict": "BOUND",
-        "clientType": "OkResponse",
-        "schemaIdent": "okResponseSchema",
-        "schemaTypeAlias": "OkResponse"
-      }
-    },
-    {
-      "functionName": "addRoleEnvelopes",
-      "file": "src/client/lib/api/roles.ts",
-      "line": 47,
-      "method": "POST",
-      "pathPattern": "/settings/roles/:param/envelopes",
-      "serverPath": "/api/settings/roles/:id/envelopes",
-      "body": {
-        "verdict": "UNRESOLVED",
-        "schemaIdent": "addRoleEnvelopesSchema",
-        "note": "server validates/returns a schema here but no client type could be statically determined"
-      },
-      "response": {
-        "verdict": "BOUND",
-        "clientType": "OkResponse",
-        "schemaIdent": "okResponseSchema",
-        "schemaTypeAlias": "OkResponse"
-      },
-      "unresolvedReason": "body is constructed from an inline object literal or non-identifier expression — no single declared body type"
-    },
-    {
       "functionName": "listHubRoles",
       "file": "src/client/lib/api/roles.ts",
-      "line": 58,
+      "line": 31,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -5523,7 +5443,7 @@
     {
       "functionName": "createHubRole",
       "file": "src/client/lib/api/roles.ts",
-      "line": 67,
+      "line": 41,
       "method": "POST",
       "pathPattern": "/settings/roles",
       "serverPath": "/api/hubs/:hubId/settings/roles",
@@ -5543,7 +5463,7 @@
     {
       "functionName": "updateHubRole",
       "file": "src/client/lib/api/roles.ts",
-      "line": 74,
+      "line": 48,
       "method": "PATCH",
       "pathPattern": "/settings/roles/:param",
       "serverPath": "/api/hubs/:hubId/settings/roles/:id",
@@ -5563,7 +5483,7 @@
     {
       "functionName": "deleteHubRole",
       "file": "src/client/lib/api/roles.ts",
-      "line": 81,
+      "line": 55,
       "method": "DELETE",
       "pathPattern": "/settings/roles/:param",
       "serverPath": "/api/hubs/:hubId/settings/roles/:id",
@@ -5580,7 +5500,7 @@
     {
       "functionName": "getPermissionsCatalog",
       "file": "src/client/lib/api/roles.ts",
-      "line": 85,
+      "line": 59,
       "method": "GET",
       "pathPattern": "/settings/permissions",
       "serverPath": "/api/settings/permissions",

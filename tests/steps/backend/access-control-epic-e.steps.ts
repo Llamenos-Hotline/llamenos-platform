@@ -34,8 +34,10 @@ import {
   createRecordViaApi,
   linkContactToRecordViaApi,
   listBansViaApi,
-  addHubMemberViaApi
+  addHubMemberViaApi,
+  seededRoleGranting,
 } from '../../api-helpers'
+import { isInstanceLevel } from '@shared/permissions'
 import { TestDB } from '../../db-helpers'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
@@ -126,11 +128,14 @@ function slugify(permission: string): string {
   return permission.replace(/[^a-z0-9]/gi, '-')
 }
 
+/** A custom role in `hubId` granting `permission` — custom roles exist only in a hub (#2961). */
 async function scopedRole(
   request: APIRequestContext,
+  hubId: string,
   permission: string,
 ): Promise<string> {
   const role = await createRoleViaApi(request, {
+    hubId,
     permissions: [permission],
   })
   return role.id
@@ -256,7 +261,7 @@ Given('a registered user {string} holds role {string} in hub {string}', async ({
 
 // A role the instance never heard of by name: only its permissions can make its holder an admin.
 Given('a registered user {string} holds a custom role granting {string} and {string} in hub {string}', async ({ request, world }, label: string, first: string, second: string, hubLabel: string) => {
-  const role = await createRoleViaApi(request, { permissions: [first, second] })
+  const role = await createRoleViaApi(request, { hubId: await ensureHub(request, world, hubLabel), permissions: [first, second] })
   await registerHubMember(request, world, label, hubLabel, [role.id])
 })
 
@@ -381,8 +386,8 @@ Given('I am authenticated as a volunteer in {string}', async ({ request, world }
   // per-user ownership scoping — that is the separate HIGH-W4 group below,
   // which grants the narrower "cases:read-own" explicitly. Granting
   // "cases:read-all" here keeps hub isolation the only variable under test.
-  const roleId = await scopedRole(request, 'cases:read-all')
-  const user = await createUserViaApi(request, { roleIds: [roleId] })
+  const roleId = await scopedRole(request, hubId, 'cases:read-all')
+  const user = await createUserViaApi(request, { roleIds: [] })
   await addHubMemberViaApi(request, hubId, user.pubkey, [roleId])
   s.currentActorSeed = user.seedHex
   s.currentHubId = hubId
@@ -393,7 +398,7 @@ Given('I am authenticated as volunteer {string} in {string} with {string}', asyn
   const hubId = s.hubs[hubLabel]
   const actor = s.actors[volLabel]
   expect(actor, `actor "${volLabel}" was never created`).toBeDefined()
-  const roleId = await scopedRole(request, permission)
+  const roleId = await scopedRole(request, hubId, permission)
   await addHubMemberViaApi(request, hubId, actor!.pubkey, [roleId])
   s.currentActorSeed = actor!.seedHex
   s.currentHubId = hubId
@@ -402,8 +407,8 @@ Given('I am authenticated as volunteer {string} in {string} with {string}', asyn
 Given('I am authenticated as admin in {string} with {string}', async ({ request, world }, hubLabel: string, permission: string) => {
   const s = getS(world)
   const hubId = s.hubs[hubLabel]
-  const roleId = await scopedRole(request, permission)
-  const user = await createUserViaApi(request, { roleIds: [roleId] })
+  const roleId = await scopedRole(request, hubId, permission)
+  const user = await createUserViaApi(request, { roleIds: [] })
   await addHubMemberViaApi(request, hubId, user.pubkey, [roleId])
   s.currentActorSeed = user.seedHex
   s.currentHubId = hubId
@@ -510,7 +515,7 @@ When('I call POST \\/api\\/account\\/lockdown', async ({ request, world }) => {
 })
 
 When('I call POST \\/api\\/account\\/lockdown\\/complete with valid completion payload', async ({ request, world }) => {
-  await callWithCurrentAuth(request, world, '/account/lockdown/complete', { pukRotated: true, hubKeysRotated: [] })
+  await callWithCurrentAuth(request, world, '/account/lockdown/complete', { pukRotated: true, groupsRotated: [] })
 })
 
 Then('the error code is {string}', ({ world }, code: string) => {
@@ -750,8 +755,16 @@ When('I call GET \\/api\\/test-push-log with correct X-Test-Secret', async ({ re
 Given('I am authenticated as an admin with {string} permission', async ({ request, world }, permission: string) => {
   const s = getS(world)
   const hubId = await createHubViaApi(request, `epic-e-${slugify(permission)}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`)
-  const roleId = await scopedRole(request, permission)
-  const user = await createUserViaApi(request, { roleIds: [roleId] })
+  if (isInstanceLevel(permission)) {
+    // A platform permission comes only from a seeded platform role (#2961, #2177).
+    const user = await createUserViaApi(request, { roleIds: [(await seededRoleGranting(request, permission)).id] })
+    await addHubMemberViaApi(request, hubId, user.pubkey, ['role-volunteer'])
+    s.currentActorSeed = user.seedHex
+    s.currentHubId = hubId
+    return
+  }
+  const roleId = await scopedRole(request, hubId, permission)
+  const user = await createUserViaApi(request, { roleIds: [] })
   await addHubMemberViaApi(request, hubId, user.pubkey, [roleId])
   s.currentActorSeed = user.seedHex
   s.currentHubId = hubId

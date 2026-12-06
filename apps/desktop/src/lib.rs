@@ -264,6 +264,7 @@ pub fn run() {
             crypto::sigchain_verify_users,
             crypto::hub_chain_call,
             crypto::hub_chain_sign_from_state,
+            crypto::v2_call,
             crypto::recovery_approval_sign_from_state,
             crypto::hub_invite_sign_from_state,
             crypto::user_init_payload_from_state,
@@ -271,15 +272,8 @@ pub fn run() {
             // SFrame key derivation
             crypto::sframe_derive_key,
             // Hub key management (key stays in Rust CryptoState)
-            crypto::hpke_unwrap_and_set_hub_key,
-            crypto::generate_hub_key_in_state,
-            crypto::has_hub_key,
-            crypto::forget_hub_key,
-            crypto::wrap_hub_key_for_member,
             crypto::set_server_event_keys,
             crypto::open_server_event,
-            crypto::encrypt_hub_field,
-            crypto::decrypt_hub_field,
             // Device-local sealing (drafts, offline queue) — key derived from the device seed
             crypto::seal_device_local_from_state,
             crypto::open_device_local_from_state,

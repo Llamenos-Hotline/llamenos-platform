@@ -631,7 +631,7 @@ class AuthViewModel @Inject constructor(
     private fun clearLocalIdentity() {
         webSocketService.disconnect()
         keystoreService.clear()
-        cryptoService.clearHubKeys()
+        cryptoService.clearServerEventKeys()
         cryptoService.lock()
         _uiState.value = AuthUiState()
     }
