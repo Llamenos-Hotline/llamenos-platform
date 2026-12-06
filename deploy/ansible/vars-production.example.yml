@@ -70,7 +70,7 @@ acme_email: ""                   # REQUIRED
 # unlock shell (dropbear, initramfs) also listens on 2222 with a different host
 # key, so reusing it produces host-key-changed warnings that train operators to
 # ignore the very warning that would reveal a MITM.
-ssh_port: 22  # choose your own high port; keep it different from 2222 (FDE unlock)
+ssh_port: 22022
 # Only these source addresses may reach SSH (UFW), on both hosts. REQUIRED — your admin egress
 # IP(s). Locking yourself out is recoverable only through the provider console.
 ssh_allowed_cidrs:

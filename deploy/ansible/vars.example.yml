@@ -109,7 +109,7 @@ webhook_ip_allowlist_disabled: false
 # ─── SSH Hardening ───────────────────────────────────────────────
 # Port to move SSH to (default 22 is heavily targeted by bots). Avoid 2222: the FDE
 # unlock shell (dropbear-initramfs) uses it with a different host key.
-ssh_port: 22  # choose your own high port; keep it different from 2222 (FDE unlock)
+ssh_port: 22022
 
 # CIDR ranges allowed to connect via SSH
 # Restrict to your admin IP addresses for maximum security

@@ -2,7 +2,7 @@
 // #2533 — every job that lands on the self-hosted iOS Macs is admitted through
 // ONE wait-for-a-co-tenant step, never the bare guard.
 //
-// `ios-runner-1` and `-2` are two runners on one physical Mac, so two iOS jobs
+// The two self-hosted iOS runners (registered names ending in `-1` and `-2`) share one physical Mac, so two iOS jobs
 // of one merge group are each other's co-tenants on one volume. ios-e2e.yml's
 // `build` waited for the other job's teardown; ci.yml's `ios-build-test` ran
 // `mac-runner-disk-guard.sh guard`, which checks once and refuses, and the

@@ -34,11 +34,10 @@ export const WORKFLOWS_DIR = join(process.cwd(), '.github', 'workflows')
 
 /**
  * The label set every self-hosted Mac job must request, and the labels the
- * Macs actually carry. Measured 2026-11-13 via
- * `gh api repos/Llamenos-Hotline/llamenos-platform/actions/runners`:
- * `ios-runner-1` and `ios-runner-2`, both online, both exactly
- * `self-hosted,macOS,ARM64,ios-e2e`. A job asking for a label neither has is
- * not abandoned — it waits forever, which is worse.
+ * Macs carry. This is the current set the workflows request (see the
+ * `runs-on` of the self-hosted Mac jobs, e.g. `desktop-voice.yml`); it is not
+ * re-measured from the runner registry here. A job asking for a label no Mac
+ * has is not abandoned — it waits forever, which is worse.
  */
 export const MAC_RUNNER_LABELS = ['self-hosted', 'macOS', 'ARM64', 'ios-e2e'] as const
 
