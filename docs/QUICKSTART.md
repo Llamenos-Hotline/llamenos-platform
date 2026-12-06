@@ -359,6 +359,7 @@ SERVER_SECRET=<generated above>
 # Application
 HOTLINE_NAME=Hotline
 ENVIRONMENT=production
+# DEFAULT_PHONE_COUNTRY=  # optional: ISO country code (US, GB, MX) national-format numbers are read in
 
 # Telephony (configure later via admin UI, or set here)
 # TWILIO_ACCOUNT_SID=

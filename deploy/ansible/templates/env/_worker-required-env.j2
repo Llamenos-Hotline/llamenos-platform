@@ -360,6 +360,26 @@ GLITCHTIP_DSN={{ glitchtip_dsn }}
 {% if (app_download_url | default('')) | trim | length > 0 %}
 APP_DOWNLOAD_URL={{ (app_download_url | trim) if (app_download_url | trim) is match('https://[^/\s]+') and not ((app_download_url | trim) is search('\s')) else undef(hint='app_download_url must be an absolute https:// URL with no whitespace (got: ' ~ (app_download_url | trim) ~ ') — or leave it empty to offer no download link on the invite page') }}
 {% endif %}
+{#
+  DEFAULT_PHONE_COUNTRY — the country a national-format phone number is read in
+  (ISO 3166-1 alpha-2, e.g. US, GB, MX). Read by apps/worker/lib/phone-number.ts
+  (hub-number declarations, inbound dialled-number matching) and served to every
+  client as `defaultPhoneCountry` by GET /api/config (#3563), so each phone
+  field — the ban form included — reads national input in the same country.
+
+  Deliberately has NO default. A default country is a deployment choice, and a
+  baked-in one is exactly the hard-coded assumption #3563 removed: it would read
+  every national number on a non-US hotline as a US number. Unset, the worker
+  and the apps accept only numbers typed with their own country code (`+` then
+  the code) — a stricter reading, never a wrong one.
+
+  Set, it must be exactly two letters. The worker silently treats anything else
+  as unset, which would leave the operator believing a country was configured, so
+  the render refuses it first, where the operator can still act on it.
+#}
+{% if (default_phone_country | default('')) | trim | length > 0 %}
+DEFAULT_PHONE_COUNTRY={{ (default_phone_country | trim | upper) if (default_phone_country | trim) is match('^[A-Za-z]{2}$') else undef(hint='default_phone_country must be a two-letter ISO 3166-1 alpha-2 country code such as US, GB or MX (got: ' ~ (default_phone_country | trim) ~ ') — or leave it empty to accept only numbers typed with a + country code') }}
+{% endif %}
 {% if llamenos_signal_enabled | default(false) | bool %}
 SIGNAL_NOTIFIER_BEARER_TOKEN={{ signal_notifier_bearer_token }}
 {% endif %}

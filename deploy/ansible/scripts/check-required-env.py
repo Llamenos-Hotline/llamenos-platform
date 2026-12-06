@@ -123,6 +123,10 @@ ENV_LOOKUP_RE = re.compile(r"env\['([A-Z_][A-Z0-9_]*)'\]")
 #   SSRF_SIDECAR_HOSTS                   -> apps/worker/lib/ssrf-guard.ts (hostnames of the stack's own
 #                                            sidecars exempt from the internal-address ban; absent,
 #                                            the guard uses the compose service names, #3432)
+#   DEFAULT_PHONE_COUNTRY                -> apps/worker/lib/phone-number.ts + routes/config.ts (the
+#                                            country national-format numbers are read in, served to
+#                                            clients as defaultPhoneCountry; absent, only numbers with
+#                                            a + country code are accepted, #3563)
 #
 # Verified in review round 2 (PR #771): the first four groups already had
 # real consumers AND unit test coverage (push-dispatch.test.ts,
@@ -145,6 +149,7 @@ OPTIONAL_VARS_WITH_CONSUMERS = [
     "METRICS_SCRAPE_TOKEN",
     "APP_DOWNLOAD_URL",
     "SSRF_SIDECAR_HOSTS",
+    "DEFAULT_PHONE_COUNTRY",
 ]
 
 

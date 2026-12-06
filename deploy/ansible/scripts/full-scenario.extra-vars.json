@@ -23,6 +23,8 @@
   "app_download_url": "https://downloads.example.org/app",
   "_comment_3432": "Added with #3432: SSRF_SIDECAR_HOSTS, the sidecar-hostname exemption read by apps/worker/lib/ssrf-guard.ts. A list of bare DNS names; the template refuses IP literals, localhost, URLs and wildcards.",
   "ssrf_sidecar_hosts": ["signal-notifier", "sip-bridge"],
+  "_comment_3563": "Added with #3563: DEFAULT_PHONE_COUNTRY, the country national-format phone numbers are read in, consumed by apps/worker/lib/phone-number.ts and served as defaultPhoneCountry by apps/worker/routes/config.ts. Lower case on purpose: the template normalises it to the upper-case code the worker expects.",
+  "default_phone_country": "gb",
   "webhook_ip_allowlists": {
     "twilio": ["203.0.113.0/24"]
   }
