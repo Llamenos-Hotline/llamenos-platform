@@ -22,7 +22,8 @@ import { leaveServer } from '@/lib/server-switch'
 import { ServerAddressForm } from '@/components/setup/ServerAddressForm'
 import { isWebAuthnAvailable, registerCredential, listCredentials, deleteCredential } from '@/lib/webauthn'
 import type { WebAuthnCredentialInfo } from '@protocol/schemas/webauthn'
-import { PhoneInput, isValidE164 } from '@/components/phone-input'
+import { PhoneInput } from '@/components/phone-input'
+import { isDialablePhone } from '@protocol/schemas/common'
 import { getNotificationPrefs, setNotificationPrefs } from '@/lib/notifications'
 import { useNotificationPermission } from '@/lib/use-notification-permission'
 import { LANGUAGES } from '@shared/languages'
@@ -158,7 +159,7 @@ function SettingsPage() {
 
   async function handleUpdateProfile() {
     setProfileError('')
-    if (profilePhone && !isValidE164(profilePhone)) {
+    if (profilePhone && !isDialablePhone(profilePhone)) {
       setProfileError(t('profileSettings.invalidPhone'))
       return
     }
@@ -218,6 +219,7 @@ function SettingsPage() {
             <Label htmlFor="profile-phone">{t('profileSettings.phoneNumber')}</Label>
             <PhoneInput
               id="profile-phone"
+              dialable
               value={profilePhone}
               onChange={setProfilePhone}
             />

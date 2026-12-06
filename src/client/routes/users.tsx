@@ -31,7 +31,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { PhoneInput, isValidE164 } from '@/components/phone-input'
+import { PhoneInput } from '@/components/phone-input'
+import { isDialablePhone } from '@protocol/schemas/common'
 
 export const Route = createFileRoute('/users')({
   component: UsersPage,
@@ -248,7 +249,7 @@ function InviteForm({ roles, onCreated, onCancel }: {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!isValidE164(phone)) {
+    if (!isDialablePhone(phone)) {
       toast(t('users.invalidPhone'), 'error')
       return
     }
@@ -290,6 +291,7 @@ function InviteForm({ roles, onCreated, onCancel }: {
               <PhoneInput
                 id="invite-phone"
                 testId="invite-phone-input"
+                dialable
                 value={phone}
                 onChange={setPhone}
                 required
