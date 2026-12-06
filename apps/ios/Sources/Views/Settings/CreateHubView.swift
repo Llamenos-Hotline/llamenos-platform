@@ -12,6 +12,9 @@ struct CreateHubView: View {
     @State private var description: String = ""
     @State private var phoneNumber: String = ""
     @State private var slugEdited: Bool = false
+    /// The zone the hub's shift schedule is written in. Starts on this device's zone —
+    /// the admin is most likely creating the hub where they are — and is theirs to change.
+    @State private var timezone: String = HubManagementViewModel.deviceTimezone()
 
     @Environment(\.dismiss) private var dismiss
 
@@ -83,6 +86,24 @@ struct CreateHubView: View {
                         comment: "The primary hotline number for this hub. Used for call routing."
                     ))
                 }
+
+                Section {
+                    Picker(
+                        NSLocalizedString("hubs_hub_timezone", comment: "Time zone"),
+                        selection: $timezone
+                    ) {
+                        ForEach(Self.timezoneChoices, id: \.self) { identifier in
+                            Text(identifier).tag(identifier)
+                        }
+                    }
+                    .pickerStyle(.navigationLink)
+                    .accessibilityIdentifier("hub-timezone-picker")
+                } footer: {
+                    Text(NSLocalizedString(
+                        "hubs_hub_timezone_help",
+                        comment: "Shift times are written in this time zone."
+                    ))
+                }
             }
             .navigationTitle(NSLocalizedString("hubs_create_hub", comment: "Create Hub"))
             .navigationBarTitleDisplayMode(.inline)
@@ -102,7 +123,8 @@ struct CreateHubView: View {
                                 name: name,
                                 slug: slug.isEmpty ? nil : slug,
                                 description: description.isEmpty ? nil : description,
-                                phoneNumber: phoneNumber.isEmpty ? nil : phoneNumber
+                                phoneNumber: phoneNumber.isEmpty ? nil : phoneNumber,
+                                timezone: timezone
                             )
                             if success {
                                 dismiss()
@@ -116,6 +138,13 @@ struct CreateHubView: View {
             }
         }
     }
+
+    // MARK: - Time zones
+
+    /// The IANA identifiers this OS knows, sorted. The selection always comes from this
+    /// list (`deviceTimezone()` falls back to "UTC" for a zone outside it), so the picker
+    /// never holds a value with no row.
+    private static let timezoneChoices = TimeZone.knownTimeZoneIdentifiers.sorted()
 
     // MARK: - Slug Generation
 

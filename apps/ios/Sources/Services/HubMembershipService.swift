@@ -50,6 +50,18 @@ final class HubMembershipService {
     /// Whether at least one load has succeeded since launch or the last reset.
     private(set) var hasLoaded: Bool = false
 
+    /// The IANA zone of the hub being browsed, from the hub's own record (#2625).
+    ///
+    /// A shift's `startTime`/`endTime`/`days` are wall-clock values in THIS zone, not the
+    /// device's, so every screen that shows or collects one says which zone it means. Nil
+    /// until the membership list has loaded or when no hub is active — never a guess from
+    /// `TimeZone.current`, which would be wrong exactly when it matters (a volunteer
+    /// travelling, or a hub in another city).
+    var activeHubTimezone: String? {
+        guard let activeId = hubContext.activeHubId else { return nil }
+        return memberHubs.first(where: { $0.id == activeId })?.timezone
+    }
+
     // MARK: - Init
 
     init(
