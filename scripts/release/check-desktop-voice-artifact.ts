@@ -1,0 +1,331 @@
+/**
+ * Prove, from the INSTALLER itself, that a desktop release carries in-app audio (#1770).
+ *
+ *   bun scripts/release/check-desktop-voice-artifact.ts <installer>...
+ *
+ * Accepts .AppImage, .deb, .rpm (on Linux) and .msi, -setup.exe (on Windows). Each
+ * installer is unpacked the way a user's machine would install it, and the checks
+ * below run against the unpacked files. Exits 1 if any check fails for any installer.
+ *
+ * Why the artifact and nothing else: 0.22.0 shipped an AppImage with no audio
+ * while its build log was green and its release notes advertised the feature. A
+ * check that read the build log, the cargo invocation or the workflow inputs
+ * would have passed that release. This one would not:
+ *
+ *   1. compiled with `voice` — the app binary's own dependency table (ELF
+ *      DT_NEEDED / PE import table) names liblinphone. Only a `voice` build links
+ *      it (apps/desktop/voice/sys is the one crate that does);
+ *   2. loader resolution — Linux: `ldd` on the unpacked binary, with no
+ *      LD_LIBRARY_PATH, resolves liblinphone to a file INSIDE the installer and
+ *      reports nothing "not found". Windows: every DLL the app and its bundled DLLs
+ *      import is either bundled next to the .exe or a Windows system DLL, and none
+ *      is a Visual C++ runtime DLL left to the system (a clean Windows has none);
+ *   3. the bundled library loads — the resolved liblinphone is loaded in a child
+ *      process and `linphone_core_get_version()` must return the pinned version;
+ *   4. resources — liblinphone aborts at core creation without its belr
+ *      grammars, so `<resource dir>/linphone-sdk/share/belr/grammars` must be there;
+ *   5. the bundled set — every library in `linphone-sdk/BUNDLED-LIBRARIES.txt`
+ *      (written by stage-linphone-runtime.ts from the pinned SDK) is in the
+ *      installer with exactly those bytes, and is one the loader actually uses;
+ *   6. notices — `linphone-sdk/NOTICES.md` names every bundled library file, and
+ *      the AGPL, GPL and LGPL texts are present.
+ */
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dependencyNames, readBinaryDeps } from './binary-deps'
+import { MANIFEST, parseManifest, pinnedVersion, VC_RUNTIME } from './stage-linphone-runtime'
+
+const ROOT = join(import.meta.dir, '..', '..')
+const CONF = JSON.parse(readFileSync(join(ROOT, 'apps', 'desktop', 'tauri.conf.json'), 'utf8')) as { productName: string }
+const PRODUCT = CONF.productName
+const CARGO = readFileSync(join(ROOT, 'apps', 'desktop', 'Cargo.toml'), 'utf8')
+const BINARY = /^\[package\][^[]*?^name\s*=\s*"([^"]+)"/m.exec(CARGO)?.[1] ?? fail0('no package name in apps/desktop/Cargo.toml')
+
+function fail0(msg: string): never {
+  console.error(`check-desktop-voice-artifact: ${msg}`)
+  process.exit(2)
+}
+
+export interface Result { ok: boolean; lines: string[] }
+
+class Report {
+  lines: string[] = []
+  ok = true
+  pass(msg: string) { this.lines.push(`  OK    ${msg}`) }
+  fail(msg: string) { this.ok = false; this.lines.push(`  FAIL  ${msg}`) }
+  check(cond: boolean, okMsg: string, failMsg: string) { if (cond) this.pass(okMsg); else this.fail(failMsg) }
+}
+
+function run(cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
+  const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...opts })
+  if (r.error) throw new Error(`${cmd}: ${r.error.message}`)
+  return r
+}
+
+function must(cmd: string, args: string[], opts: { cwd?: string } = {}) {
+  const r = run(cmd, args, opts)
+  if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} exited ${r.status}: ${(r.stderr || r.stdout).slice(-2000)}`)
+  return r
+}
+
+function walk(dir: string, out: string[] = []): string[] {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name)
+    if (e.isDirectory()) walk(p, out)
+    else out.push(p)
+  }
+  return out
+}
+
+function sevenZip(): string {
+  const candidates = ['7z', 'C:\\Program Files\\7-Zip\\7z.exe']
+  for (const c of candidates) {
+    const r = spawnSync(c, ['i'], { encoding: 'utf8' })
+    if (!r.error && r.status === 0) return c
+  }
+  throw new Error('7-Zip (7z) is required to unpack this installer and was not found')
+}
+
+/** Unpack an installer into `dest` the way an install lays the files out. */
+export function unpack(installer: string, dest: string): void {
+  const name = basename(installer)
+  if (name.endsWith('.AppImage')) {
+    // The AppImage runtime unpacks itself; no FUSE needed for --appimage-extract.
+    const copy = join(dest, name)
+    copyFileSync(installer, copy)
+    chmodSync(copy, 0o755)
+    must(copy, ['--appimage-extract'], { cwd: dest })
+    rmSync(copy)
+  } else if (name.endsWith('.deb')) {
+    must('dpkg-deb', ['-x', installer, dest])
+  } else if (name.endsWith('.rpm')) {
+    // 7-Zip unwraps the rpm's compressed cpio payload; cpio lays it out as installed.
+    const payload = mkdtempSync(join(tmpdir(), 'voice-rpm-'))
+    try {
+      must(sevenZip(), ['x', '-y', `-o${payload}`, installer])
+      const cpio = readdirSync(payload).filter((f) => f.endsWith('.cpio'))
+      if (cpio.length !== 1) throw new Error(`expected one cpio payload in ${name}, found: ${readdirSync(payload).join(', ')}`)
+      const r = spawnSync('cpio', ['-idm', '--quiet', '-F', join(payload, cpio[0]!)], { cwd: dest, encoding: 'utf8' })
+      if (r.error || r.status !== 0) throw new Error(`cpio failed: ${r.error?.message ?? r.stderr}`)
+    } finally {
+      rmSync(payload, { recursive: true, force: true })
+    }
+  } else if (name.endsWith('.msi')) {
+    // An administrative install: the MSI's file table, unpacked to TARGETDIR, no system change.
+    const log = join(dest, '..', `${name}.msiexec.log`)
+    const r = run('msiexec', ['/a', resolve(installer), '/qn', `TARGETDIR=${resolve(dest)}`, '/L*v', log])
+    if (r.status !== 0) throw new Error(`msiexec /a exited ${r.status}; log: ${existsSync(log) ? readFileSync(log, 'utf16le').slice(-3000) : '(none)'}`)
+  } else if (name.endsWith('-setup.exe')) {
+    must(sevenZip(), ['x', '-y', `-o${dest}`, installer])
+  } else {
+    throw new Error(`unsupported installer type: ${name}`)
+  }
+}
+
+function findBinary(root: string, windows: boolean): string {
+  const want = windows ? `${BINARY}.exe` : BINARY
+  const hits = walk(root).filter((p) => basename(p).toLowerCase() === want.toLowerCase() && (windows || p.includes('/usr/bin/')))
+  if (hits.length !== 1) throw new Error(`expected exactly one ${want} in the installer, found ${hits.length}: ${hits.map((h) => relative(root, h)).join(', ')}`)
+  return hits[0]!
+}
+
+const inside = (root: string, p: string) => {
+  const rel = relative(resolve(root), resolve(p))
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+/** Load `lib` in a fresh process and return linphone_core_get_version(). */
+export function probeVersion(lib: string, searchDir: string): { version?: string; error?: string } {
+  const probe = join(mkdtempSync(join(tmpdir(), 'voice-probe-')), 'probe.ts')
+  writeFileSync(probe, [
+    "import { dlopen, FFIType } from 'bun:ffi'",
+    "const lib = dlopen(process.argv[2]!, { linphone_core_get_version: { args: [], returns: FFIType.cstring } })",
+    'console.log(`VERSION=${String(lib.symbols.linphone_core_get_version())}`)',
+  ].join('\n'))
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  delete env['LD_LIBRARY_PATH']
+  delete env['LD_PRELOAD']
+  // Windows resolves a DLL's own imports through the search path, not the DLL's
+  // directory; the installed app finds them in its application directory, which
+  // is this one.
+  if (process.platform === 'win32') env['PATH'] = `${searchDir};${env['PATH'] ?? ''}`
+  const r = run(process.execPath, [probe, lib], { cwd: searchDir, env })
+  rmSync(dirname(probe), { recursive: true, force: true })
+  const m = /^VERSION=(.*)$/m.exec(r.stdout)
+  if (r.status === 0 && m) return { version: m[1]!.trim() }
+  return { error: `exit ${r.status}: ${(r.stderr || r.stdout).trim().slice(-1500)}` }
+}
+
+const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
+
+/** BUNDLED-LIBRARIES.txt from the installer's resource dir. Missing or empty fails. */
+function readManifest(rep: Report, resDir: string): Map<string, string> | undefined {
+  const p = join(resDir, 'linphone-sdk', MANIFEST)
+  if (!existsSync(p)) { rep.fail(`no linphone-sdk/${MANIFEST} under the resource dir ${resDir}`); return undefined }
+  try { return parseManifest(readFileSync(p, 'utf8')) } catch (e) { rep.fail((e as Error).message); return undefined }
+}
+
+/** Every manifest library is in `libDir` with the bytes staging recorded. */
+function checkLibraryBytes(rep: Report, libDir: string, manifest: Map<string, string>): void {
+  const here = new Map(readdirSync(libDir).map((f) => [f.toLowerCase(), f]))
+  const bad: string[] = []
+  for (const [name, digest] of manifest) {
+    const f = here.get(name.toLowerCase())
+    if (!f) bad.push(`${name} (missing)`)
+    else if (sha256(join(libDir, f)) !== digest) bad.push(`${name} (sha256 differs)`)
+  }
+  rep.check(bad.length === 0, `all ${manifest.size} bundled libraries present with the staged bytes`, `bundled libraries wrong in ${libDir}: ${bad.join(', ')}`)
+}
+
+function checkResources(rep: Report, resDir: string, manifest: Map<string, string>): void {
+  const sdk = join(resDir, 'linphone-sdk')
+  const grammars = join(sdk, 'share', 'belr', 'grammars')
+  rep.check(existsSync(join(grammars, 'sip_grammar.belr')), 'belr grammars bundled (linphone-sdk/share/belr/grammars)', `no linphone-sdk/share/belr/grammars/sip_grammar.belr under the resource dir ${resDir} — liblinphone aborts at core creation without it`)
+  const notices = join(sdk, 'NOTICES.md')
+  if (!existsSync(notices)) { rep.fail('linphone-sdk/NOTICES.md is missing'); return }
+  const text = readFileSync(notices, 'utf8')
+  const unnamed = [...manifest.keys()].filter((n) => !text.includes(`\`${n}\``))
+  rep.check(unnamed.length === 0, `NOTICES.md names all ${manifest.size} bundled libraries`, `NOTICES.md does not name: ${unnamed.join(', ')}`)
+  for (const [file, head] of [['AGPL-3.0.txt', 'GNU AFFERO GENERAL PUBLIC LICENSE'], ['GPL-3.0.txt', 'GNU GENERAL PUBLIC LICENSE'], ['LGPL-2.1.txt', 'GNU LESSER GENERAL PUBLIC LICENSE']] as const) {
+    const p = join(sdk, 'licenses', file)
+    rep.check(existsSync(p) && readFileSync(p, 'utf8').trimStart().startsWith(head), `licence text ${file}`, `licenses/${file} missing or not the ${head} text`)
+  }
+}
+
+function checkLinux(rep: Report, root: string, version: string): void {
+  const bin = findBinary(root, false)
+  const deps = readBinaryDeps(bin)
+  if (deps.format !== 'elf') throw new Error(`${bin} is not ELF`)
+  const linked = deps.needed.find((n) => n.startsWith('liblinphone.so'))
+  rep.check(!!linked, `${relative(root, bin)} was built with voice: DT_NEEDED ${linked}`, `${relative(root, bin)} does not link liblinphone (DT_NEEDED: ${deps.needed.join(' ')}) — built WITHOUT the voice feature`)
+  if (!linked) return
+
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  delete env['LD_LIBRARY_PATH']
+  delete env['LD_PRELOAD']
+  const ldd = run('ldd', [bin], { env })
+  const resolved = new Map<string, string>()
+  const notFound: string[] = []
+  for (const line of ldd.stdout.split('\n')) {
+    const m = /^\s*(\S+)\s+=>\s+(.*?)\s+\(0x[0-9a-f]+\)\s*$/.exec(line)
+    if (m) resolved.set(m[1]!, m[2]!)
+    const nf = /^\s*(\S+)\s+=>\s+not found/.exec(line)
+    if (nf) notFound.push(nf[1]!)
+  }
+  rep.check(notFound.length === 0, 'ldd: every library resolves', `ldd: not found: ${notFound.join(', ')}`)
+  const lib = resolved.get(linked)
+  rep.check(!!lib && inside(root, lib), `ldd: ${linked} => ${lib ? relative(root, resolve(lib)) : '?'} (inside the installer)`, `ldd: ${linked} resolves to ${lib ?? 'nothing'}, not to a file inside the installer`)
+  if (!lib || !inside(root, lib)) return
+
+  const manifest = readManifest(rep, join(root, 'usr', 'lib', PRODUCT))
+  if (manifest) {
+    const libDir = resolve(dirname(lib))
+    checkLibraryBytes(rep, libDir, manifest)
+    // The loader, not a file listing, decides what runs: every bundled library
+    // must be one it resolved, from the installer's copy.
+    const at = (n: string) => resolved.get(n) && resolve(resolved.get(n)!)
+    const wrong = [...manifest.keys()].filter((n) => at(n) !== resolve(libDir, n)).map((n) => `${n} => ${at(n) ?? 'not loaded'}`)
+    rep.check(wrong.length === 0, `ldd: all ${manifest.size} bundled libraries load from the installer's copy`, `ldd: bundled libraries not loaded from ${relative(root, libDir)}: ${wrong.join(', ')}`)
+    checkResources(rep, join(root, 'usr', 'lib', PRODUCT), manifest)
+  }
+
+  const probe = probeVersion(lib, dirname(lib))
+  rep.check(probe.version?.startsWith(version) === true, `bundled liblinphone loads: linphone_core_get_version() = ${probe.version}`, `bundled liblinphone did not load as ${version}: ${probe.version ?? probe.error}`)
+}
+
+/** Present on every supported Windows without installing anything. */
+function systemDll(name: string): boolean {
+  if (/^(api|ext)-ms-win-/i.test(name)) return true
+  const sys = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', name)
+  return existsSync(sys)
+}
+
+function checkWindows(rep: Report, root: string, version: string): void {
+  const bin = findBinary(root, true)
+  const dir = dirname(bin)
+  const deps = readBinaryDeps(bin)
+  if (deps.format !== 'pe') throw new Error(`${bin} is not PE`)
+  const names = dependencyNames(deps)
+  const linked = names.find((n) => /^liblinphone\.dll$/i.test(n))
+  rep.check(!!linked, `${relative(root, bin)} was built with voice: imports ${linked}`, `${relative(root, bin)} does not import liblinphone.dll (imports: ${names.join(' ')}) — built WITHOUT the voice feature`)
+  if (!linked) return
+
+  // The loader searches the application directory first: walk the imports from the .exe.
+  const here = new Map(readdirSync(dir).map((f) => [f.toLowerCase(), f]))
+  const loaded = new Set<string>()
+  const missing: string[] = []
+  const vcFromSystem: string[] = []
+  const queue = [...names]
+  const seen = new Set<string>()
+  while (queue.length) {
+    const n = queue.shift()!
+    const key = n.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    const f = here.get(key)
+    if (f) {
+      loaded.add(key)
+      queue.push(...dependencyNames(readBinaryDeps(join(dir, f))))
+    } else if (VC_RUNTIME.test(n)) {
+      vcFromSystem.push(n)
+    } else if (!systemDll(n)) {
+      missing.push(n)
+    }
+  }
+  rep.check(missing.length === 0, `every imported DLL is next to the .exe or ships with Windows (${loaded.size} from the app directory)`, `imported DLLs neither bundled nor in System32: ${missing.join(', ')}`)
+  rep.check(vcFromSystem.length === 0, 'Visual C++ runtime is deployed app-locally', `Visual C++ runtime DLLs left to the system (a clean Windows has none): ${vcFromSystem.join(', ')}`)
+
+  const manifest = readManifest(rep, dir)
+  if (manifest) {
+    checkLibraryBytes(rep, dir, manifest)
+    const unused = [...manifest.keys()].filter((n) => !loaded.has(n.toLowerCase()))
+    rep.check(unused.length === 0, `all ${manifest.size} bundled DLLs are in the .exe's import closure`, `bundled DLLs the .exe never loads: ${unused.join(', ')}`)
+    checkResources(rep, dir, manifest)
+  }
+
+  const probe = probeVersion(join(dir, here.get('liblinphone.dll')!), dir)
+  rep.check(probe.version?.startsWith(version) === true, `bundled liblinphone loads: linphone_core_get_version() = ${probe.version}`, `bundled liblinphone did not load as ${version}: ${probe.version ?? probe.error}`)
+}
+
+export function checkInstaller(installer: string, version = pinnedVersion()): Result {
+  const rep = new Report()
+  const scratch = mkdtempSync(join(tmpdir(), 'voice-artifact-'))
+  const root = join(scratch, 'root')
+  try {
+    mkdirSync(root)
+    unpack(installer, root)
+    const tree = existsSync(join(root, 'squashfs-root')) ? join(root, 'squashfs-root') : root
+    const windows = /\.(msi|exe)$/i.test(installer)
+    if (windows) checkWindows(rep, tree, version)
+    else checkLinux(rep, tree, version)
+  } catch (e) {
+    rep.fail((e as Error).message)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+  return { ok: rep.ok, lines: rep.lines }
+}
+
+function main(): void {
+  const installers = process.argv.slice(2)
+  if (installers.length === 0) fail0('usage: check-desktop-voice-artifact.ts <installer>...')
+  const version = pinnedVersion()
+  let failed = 0
+  for (const i of installers) {
+    if (!existsSync(i)) { console.log(`FAIL ${i}: no such file`); failed++; continue }
+    const r = checkInstaller(i, version)
+    console.log(`${r.ok ? 'PASS' : 'FAIL'} ${basename(i)} — in-app audio (liblinphone ${version})`)
+    for (const l of r.lines) console.log(l)
+    if (!r.ok) failed++
+  }
+  if (failed) {
+    console.log(`\n${failed} of ${installers.length} installer(s) do NOT carry working in-app audio. Refusing: a desktop release without audio must not publish (#1770).`)
+    process.exit(1)
+  }
+  console.log(`\nAll ${installers.length} installer(s) carry in-app audio.`)
+}
+
+if (import.meta.main) main()

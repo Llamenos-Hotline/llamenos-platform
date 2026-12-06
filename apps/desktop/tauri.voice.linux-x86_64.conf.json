@@ -1,0 +1,26 @@
+{
+  "bundle": {
+    "resources": {
+      "vendor/linphone-runtime/linux-x86_64/resources/": ""
+    },
+    "linux": {
+      "deb": {
+        "depends": ["libasound2", "libpulse0", "libudev1"],
+        "files": {
+          "/usr/lib/Hotline/linphone-sdk/lib": "vendor/linphone-runtime/linux-x86_64/lib/"
+        }
+      },
+      "rpm": {
+        "depends": ["alsa-lib", "pulseaudio-libs", "systemd-libs"],
+        "files": {
+          "/usr/lib/Hotline/linphone-sdk/lib": "vendor/linphone-runtime/linux-x86_64/lib/"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/lib": "vendor/linphone-runtime/linux-x86_64/lib/"
+        }
+      }
+    }
+  }
+}

@@ -19,6 +19,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = ["isolation"] }
+# build.rs reads productName for the `voice` RUNPATH (#1770). Already in the
+# graph through tauri-build, so the lockfile gains an edge, not a package.
+serde_json = "1"
 
 [dependencies]
 # Pinned exact (not a "2" floating range): the Tauri CLI hard-fails `tauri build`
