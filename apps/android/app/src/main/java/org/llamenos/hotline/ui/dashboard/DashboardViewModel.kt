@@ -441,7 +441,7 @@ class DashboardViewModel @Inject constructor(
     private fun holdIfOwn(call: ActiveCall?) {
         val signingPubkey = _uiState.value.signingPubkey
         if (call == null || signingPubkey.isEmpty() || call.answeredBy != signingPubkey) return
-        endedCallHold.hold(CallRef(id = call.id, hubId = call.hubId))
+        endedCallHold.hold(CallRef(id = call.id, hubId = call.hubId, startedAt = call.startedAt))
     }
 
     /** The volunteer dismissed the "Call Ended" prompt without writing a note. */
@@ -458,7 +458,7 @@ class DashboardViewModel @Inject constructor(
         val state = _uiState.value
         val current = state.currentCall
         val ownCurrent = current?.takeIf { it.answeredBy == state.signingPubkey && state.signingPubkey.isNotEmpty() }
-        return if (ownCurrent != null) CallRef(ownCurrent.id, ownCurrent.hubId) else state.endedCall
+        return if (ownCurrent != null) CallRef(ownCurrent.id, ownCurrent.hubId, ownCurrent.startedAt) else state.endedCall
     }
 
     /**

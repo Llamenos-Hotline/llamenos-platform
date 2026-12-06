@@ -4001,7 +4001,9 @@
     "detailCreated": "Created",
     "detailMetadata": "Info",
     "detailTitle": "Note",
-    "detailUpdated": "Updated"
+    "detailUpdated": "Updated",
+    "createCallEmpty": "ဤမှတ်စုကို တွဲဖက်ရန် ခေါ်ဆိုမှု မရှိသောကြောင့် ယခုအချိန်တွင် သိမ်း၍မရသေးပါ။ မှတ်စုတစ်ခုသည် ခေါ်ဆိုမှုတစ်ခုနှင့် ဆိုင်ပြီး ယခုအချိန်တွင် သင့်အတွက် ရနိုင်သော ခေါ်ဆိုမှု မရှိပါ။",
+    "createCallLoadFailed": "သင်၏ ခေါ်ဆိုမှုများကို ဖွင့်၍မရပါ။ ချိတ်ဆက်မှုကို စစ်ဆေးပြီး ထပ်မံကြိုးစားပါ။"
   },
   "updates": {
     "details": "အသေးစိတ်",

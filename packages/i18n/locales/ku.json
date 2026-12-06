@@ -3837,7 +3837,9 @@
     "detailCreated": "Created",
     "detailMetadata": "Info",
     "detailTitle": "Note",
-    "detailUpdated": "Updated"
+    "detailUpdated": "Updated",
+    "createCallEmpty": "Têbiniyê ji bo tomarkirinê têkiliyek tune ye, ji ber vê yekê hê nayê tomarkirin. Têbînî girêdayî têlefonekê ye û niha tu têlefon ji bo te peyda nîne.",
+    "createCallLoadFailed": "Têlefonên te nehatin barkirin. Girêdana xwe kontrol bike û dîsa biceribîne."
   },
   "events": {
     "eventType": "Cureyê Bûyerê",

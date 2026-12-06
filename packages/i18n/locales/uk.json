@@ -4422,7 +4422,9 @@
     "detailCreated": "Created",
     "detailMetadata": "Info",
     "detailTitle": "Note",
-    "detailUpdated": "Updated"
+    "detailUpdated": "Updated",
+    "createCallEmpty": "Немає дзвінка, до якого можна прив'язати цю нотатку, тому її поки не можна зберегти. Нотатка належить до дзвінка, а зараз вам не доступно жодного.",
+    "createCallLoadFailed": "Не вдалося завантажити ваші дзвінки. Перевірте з'єднання та повторіть спробу."
   },
   "updates": {
     "details": "Деталі",

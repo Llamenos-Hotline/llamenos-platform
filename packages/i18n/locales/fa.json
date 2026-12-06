@@ -3944,7 +3944,9 @@
     "detailCreated": "Created",
     "detailMetadata": "Info",
     "detailTitle": "Note",
-    "detailUpdated": "Updated"
+    "detailUpdated": "Updated",
+    "createCallEmpty": "تماسی برای ثبت این یادداشت وجود ندارد، بنابراین هنوز نمی‌توان آن را ذخیره کرد. هر یادداشت به یک تماس تعلق دارد و اکنون هیچ تماسی در دسترس شما نیست.",
+    "createCallLoadFailed": "بارگذاری تماس‌های شما ممکن نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید."
   },
   "error": {
     "emptyDisplayName": "Display name is required",

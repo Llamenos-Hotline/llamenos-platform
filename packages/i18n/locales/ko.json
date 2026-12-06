@@ -2668,8 +2668,10 @@
   "note": {
     "copied": "Note text copied",
     "copyText": "Copy Text",
+    "createCallEmpty": "이 메모를 연결할 통화가 없어 아직 저장할 수 없습니다. 메모는 하나의 통화에 속하는데, 현재 사용할 수 있는 통화가 없습니다.",
     "createCallIdLabel": "Associated Call",
     "createCallIdPlaceholder": "Call ID (optional)",
+    "createCallLoadFailed": "통화 목록을 불러오지 못했습니다. 연결 상태를 확인한 후 다시 시도하세요.",
     "createFieldRequired": "{{field}} is required",
     "createFieldsLabel": "Details",
     "createSave": "Save",

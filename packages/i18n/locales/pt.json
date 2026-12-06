@@ -2668,8 +2668,10 @@
   "note": {
     "copied": "Note text copied",
     "copyText": "Copy Text",
+    "createCallEmpty": "Não há nenhuma chamada à qual associar esta nota, então ela ainda não pode ser salva. Uma nota pertence a uma chamada, e nenhuma está disponível para você agora.",
     "createCallIdLabel": "Associated Call",
     "createCallIdPlaceholder": "Call ID (optional)",
+    "createCallLoadFailed": "Não foi possível carregar suas chamadas. Verifique sua conexão e tente novamente.",
     "createFieldRequired": "{{field}} is required",
     "createFieldsLabel": "Details",
     "createSave": "Save",

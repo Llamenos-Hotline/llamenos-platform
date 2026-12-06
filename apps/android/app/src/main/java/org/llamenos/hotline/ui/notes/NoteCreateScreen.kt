@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,7 +29,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -48,15 +51,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import kotlinx.coroutines.launch
 import org.llamenos.hotline.R
+import org.llamenos.hotline.telephony.CallRef
 import org.llamenos.hotline.model.CustomFieldDef
 import org.llamenos.hotline.model.CustomFieldDefinitionType
 import org.llamenos.hotline.service.TranscriptionService
 import org.llamenos.hotline.ui.components.LoadingOverlay
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 /**
  * Note creation screen with text input and dynamic custom fields.
@@ -68,11 +77,15 @@ import org.llamenos.hotline.ui.components.LoadingOverlay
  * On save, the note payload is encrypted client-side with per-note forward
  * secrecy before being sent to the API.
  *
+ * A note is about a call or a conversation — the server refuses a note about nothing — so
+ * unless the note is about a conversation, the editor offers the calls the volunteer may
+ * file it against and keeps Save disabled until one is chosen and there is text.
+ *
  * @param viewModel Shared NotesViewModel handling encryption and API calls
+ * @param choicesViewModel The calls the picker offers
  * @param conversationId The conversation the note is about, if any
- * @param callId The call the note is about, if any. A note needs one or the other: the
- *   server refuses a note about nothing, so Save stays disabled without either.
- * @param hubId The hub [callId] belongs to; null files the note to the active hub
+ * @param callId The call the note is about, if any; preselected in the picker
+ * @param hubId The hub [callId] belongs to; null means the active hub
  * @param onNavigateBack Callback after successful save or user cancellation
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,8 +98,20 @@ fun NoteCreateScreen(
     hubId: String? = null,
     transcriptionService: TranscriptionService? = null,
     modifier: Modifier = Modifier,
+    choicesViewModel: NoteCallChoicesViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val choicesState by choicesViewModel.uiState.collectAsState()
+    var selectedCallId by remember(callId) { mutableStateOf(callId) }
+    // The call the note is filed against: a choice the volunteer may file against, never a
+    // bare id, so the note always goes to that call's own hub.
+    val selectedCall = choicesState.choices.firstOrNull { it.id == selectedCallId }
+    val needsCall = conversationId == null
+    LaunchedEffect(callId, hubId, needsCall) {
+        if (needsCall) {
+            choicesViewModel.load(callId?.let { CallRef(it, hubId.orEmpty()) })
+        }
+    }
     var noteText by remember { mutableStateOf("") }
     val fieldValues = remember { mutableStateMapOf<String, String>() }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -135,11 +160,18 @@ fun NoteCreateScreen(
                     actions = {
                         IconButton(
                             onClick = {
-                                if (noteText.isNotBlank()) {
-                                    viewModel.createNote(noteText.trim(), fieldValues.toMap(), conversationId, callId, attachedTranscript, hubId)
+                                if (noteText.isNotBlank() && (conversationId != null || selectedCall != null)) {
+                                    viewModel.createNote(
+                                        noteText.trim(),
+                                        fieldValues.toMap(),
+                                        conversationId,
+                                        selectedCall?.id,
+                                        attachedTranscript,
+                                        selectedCall?.hubId,
+                                    )
                                 }
                             },
-                            enabled = noteText.isNotBlank() && !uiState.isSaving && (callId != null || conversationId != null),
+                            enabled = noteText.isNotBlank() && !uiState.isSaving && (conversationId != null || selectedCall != null),
                             modifier = Modifier.testTag("note-save-button"),
                         ) {
                             Icon(
@@ -175,6 +207,14 @@ fun NoteCreateScreen(
                     maxLines = 10,
                     singleLine = false,
                 )
+
+                if (needsCall) {
+                    CallPicker(
+                        state = choicesState,
+                        selectedCallId = selectedCall?.id,
+                        onSelect = { selectedCallId = it },
+                    )
+                }
 
                 // Transcript attachment section
                 if (transcriptionService != null) {
@@ -275,6 +315,91 @@ fun NoteCreateScreen(
             message = stringResource(R.string.notes_saving),
         )
     }
+}
+
+/**
+ * The calls a note can be filed against. A call is named by its state and time, never by
+ * the caller's number.
+ */
+@Composable
+private fun CallPicker(
+    state: NoteCallChoicesUiState,
+    selectedCallId: String?,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("note-call-picker"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.note_create_call_id_label),
+            style = MaterialTheme.typography.titleSmall,
+        )
+        state.choices.forEach { choice ->
+            val selected = choice.id == selectedCallId
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(choice.id) })
+                    .padding(vertical = 4.dp)
+                    .testTag("note-call-choice-${choice.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RadioButton(selected = selected, onClick = null)
+                Text(
+                    text = callChoiceLabel(choice),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        }
+        if (state.isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier
+                    .size(20.dp)
+                    .testTag("note-call-choices-loading"),
+                strokeWidth = 2.dp,
+            )
+        } else if (state.choices.isEmpty()) {
+            Text(
+                text = stringResource(R.string.note_create_call_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("note-call-choices-empty"),
+            )
+        }
+        if (state.loadFailed) {
+            Text(
+                text = stringResource(R.string.note_create_call_load_failed),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("note-call-choices-error"),
+            )
+        }
+    }
+}
+
+private val callTimeFormat: DateTimeFormatter =
+    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+
+/** "Call Ended · Dec 5, 2026, 10:14 AM": the call's state and time, never its caller. */
+@Composable
+private fun callChoiceLabel(choice: NoteCallChoice): String {
+    val state = stringResource(
+        when (choice.phase) {
+            NoteCallPhase.Ringing -> R.string.calls_incoming
+            NoteCallPhase.InProgress -> R.string.calls_active
+            NoteCallPhase.Ended -> R.string.calls_ended
+            NoteCallPhase.Answered -> R.string.call_status_answered
+            NoteCallPhase.Missed -> R.string.call_status_missed
+            NoteCallPhase.Unspecified -> R.string.note_detail_call
+        },
+    )
+    val time = choice.startedAt?.let { callTimeFormat.withZone(ZoneId.systemDefault()).format(it) }
+    return if (time == null) state else "$state · $time"
 }
 
 /**

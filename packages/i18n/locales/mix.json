@@ -4197,7 +4197,9 @@
     "detailCreated": "Created",
     "detailMetadata": "Info",
     "detailTitle": "Note",
-    "detailUpdated": "Updated"
+    "detailUpdated": "Updated",
+    "createCallEmpty": "No hay ninguna llamada a la que asociar esta nota, así que todavía no se puede guardar. Una nota pertenece a una llamada y ahora mismo no tienes ninguna disponible.",
+    "createCallLoadFailed": "No se pudieron cargar tus llamadas. Comprueba tu conexión e inténtalo de nuevo."
   },
   "notificationChannelGeneral": "General",
   "adminEntityType": {

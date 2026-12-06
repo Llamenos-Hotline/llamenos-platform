@@ -1980,7 +1980,9 @@
     "detailCreated": "Created",
     "detailMetadata": "Info",
     "detailTitle": "Note",
-    "detailUpdated": "Updated"
+    "detailUpdated": "Updated",
+    "createCallEmpty": "ይህን ማስታወሻ የሚያስቀምጡበት ጥሪ ስለሌለ እስካሁን ማስቀመጥ አይቻልም። ማስታወሻ የአንድ ጥሪ ነው፤ አሁን ለእርስዎ የሚገኝ ጥሪ የለም።",
+    "createCallLoadFailed": "ጥሪዎችዎን መጫን አልተቻለም። ግንኙነትዎን ያረጋግጡና እንደገና ይሞክሩ።"
   },
   "capturePolicy": {
     "hiddenWhileCaptured": "ማያ ገጽዎ እየተቀረጸ፣ እየተንጸባረቀ ወይም እየተጋራ ባለበት ጊዜ ይዘቱ ተደብቋል።",

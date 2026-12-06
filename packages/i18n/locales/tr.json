@@ -4044,7 +4044,9 @@
     "detailCreated": "Created",
     "detailMetadata": "Info",
     "detailTitle": "Note",
-    "detailUpdated": "Updated"
+    "detailUpdated": "Updated",
+    "createCallEmpty": "Bu notun bağlanacağı bir çağrı olmadığı için not henüz kaydedilemiyor. Bir not bir çağrıya aittir ve şu anda sizin için kullanılabilir bir çağrı yok.",
+    "createCallLoadFailed": "Çağrılarınız yüklenemedi. Bağlantınızı kontrol edip tekrar deneyin."
   },
   "save": "Kaydet",
   "eventType": {

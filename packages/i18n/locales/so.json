@@ -4456,7 +4456,9 @@
     "detailCreated": "Created",
     "detailMetadata": "Info",
     "detailTitle": "Note",
-    "detailUpdated": "Updated"
+    "detailUpdated": "Updated",
+    "createCallEmpty": "Wicitaan lagu kaydiyo qoraalkan ma jiro, sidaa darteed weli lama kaydin karo. Qoraal waxa uu ka tirsan yahay wicitaan, hadana wicitaan adiga kuu diyaar ah ma jiro.",
+    "createCallLoadFailed": "Wicitaannadaada lama soo rari karin. Hubi isku xirkaaga oo mar kale isku day."
   },
   "import": {
     "deviceKeyPlaceholder": "Enter key hex",
