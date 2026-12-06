@@ -154,7 +154,10 @@ describe('asteriskProvider.createSipTrunk', () => {
     calls = []
     statusFor = { 'DELETE endpoint/trunk': 500 }
     await expect(asteriskProvider.createSipTrunk(CREDENTIALS, { domain: 'sip.carrier.example' })).rejects.toMatchObject({
-      statusCode: 500,
+      // The PBX's 500 is its own verdict: this API answers 502 and keeps the PBX's status for the log
+      statusCode: 502,
+      upstreamStatus: 500,
+      code: 'PROVIDER_UPSTREAM_UNAVAILABLE',
       message: "Asterisk refused to remove the SIP trunk's endpoint",
     })
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
