@@ -259,9 +259,39 @@ FROM caddy:2.11.9-builder-alpine@sha256:86e132d1d6db8850352b2dbc15f82a4cb25363ac
 # `caddy validate` against Caddyfile.production and `caddy list-modules`
 # showing http.handlers.rate_limit. Drop the --replace once the builder image's
 # Caddy resolves golang.org/x/net >= 0.62.0.
+# Module floors (#3484, 2026-12-06): Caddy 2.11.9 also resolves
+# golang.org/x/crypto v0.58.0 (GO-2026-5932; fixed in v0.60.0) and
+# go.opentelemetry.io/otel trace, sdk and sdk/log at v1.46.0 / v0.22.0
+# (CVE-2026-128085, medium; fixed in 1.47.0). Trivy reads each replacement
+# from the binary's build info. The whole otel set Caddy embeds moves together
+# (`go version -m /usr/bin/caddy | grep opentelemetry` lists it), because the
+# metric, log, trace and exporter modules are released in lockstep. v1.48.0 is the newest release; otel/log,
+# sdk/log and stdoutlog went stable at v1.48.0, while the otlplog exporters
+# (v0.24.0) and the prometheus exporter (v0.70.0) are still v0.x. Drop the
+# otel replaces once the builder image's Caddy resolves otel >= 1.47.0, and the
+# x/crypto replace once it resolves golang.org/x/crypto >= v0.60.0.
 # Still open: github.com/go-jose/go-jose/v3 v3.0.5 (CVE-2026-116587, HIGH) has
 # no fixed upstream version, so --ignore-unfixed does not report it.
 RUN xcaddy build --with github.com/mholt/caddy-ratelimit \
+      --replace go.opentelemetry.io/otel=go.opentelemetry.io/otel@v1.48.0 \
+      --replace go.opentelemetry.io/otel/trace=go.opentelemetry.io/otel/trace@v1.48.0 \
+      --replace go.opentelemetry.io/otel/metric=go.opentelemetry.io/otel/metric@v1.48.0 \
+      --replace go.opentelemetry.io/otel/sdk=go.opentelemetry.io/otel/sdk@v1.48.0 \
+      --replace go.opentelemetry.io/otel/sdk/metric=go.opentelemetry.io/otel/sdk/metric@v1.48.0 \
+      --replace go.opentelemetry.io/otel/sdk/log=go.opentelemetry.io/otel/sdk/log@v1.48.0 \
+      --replace go.opentelemetry.io/otel/log=go.opentelemetry.io/otel/log@v1.48.0 \
+      --replace go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc=go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.48.0 \
+      --replace go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp=go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.48.0 \
+      --replace go.opentelemetry.io/otel/exporters/otlp/otlptrace=go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.48.0 \
+      --replace go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc=go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0 \
+      --replace go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp=go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.48.0 \
+      --replace go.opentelemetry.io/otel/exporters/stdout/stdoutmetric=go.opentelemetry.io/otel/exporters/stdout/stdoutmetric@v1.48.0 \
+      --replace go.opentelemetry.io/otel/exporters/stdout/stdouttrace=go.opentelemetry.io/otel/exporters/stdout/stdouttrace@v1.48.0 \
+      --replace go.opentelemetry.io/otel/exporters/stdout/stdoutlog=go.opentelemetry.io/otel/exporters/stdout/stdoutlog@v1.48.0 \
+      --replace go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc=go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.24.0 \
+      --replace go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp=go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.24.0 \
+      --replace go.opentelemetry.io/otel/exporters/prometheus=go.opentelemetry.io/otel/exporters/prometheus@v0.70.0 \
+      --replace golang.org/x/crypto=golang.org/x/crypto@v0.60.0 \
       --replace golang.org/x/net=golang.org/x/net@v0.62.0
 
 # Stage 7 (`static`): Caddy image serving the built SPA. Matches the
@@ -296,12 +326,17 @@ RUN xcaddy build --with github.com/mholt/caddy-ratelimit \
 # 3.24's main repo carries 1.37.0-r32. Drop all three pins once a caddy base
 # image ships them at >= 1.37.0-r32.
 #
+# zlib: CVE-2026-4738 (medium) is fixed in 1.4-r0. The same pinned digest
+# ships zlib 1.3.2-r1; Alpine 3.24's main repo carries 1.4-r0. Drop the pin
+# once a caddy base image ships zlib >= 1.4-r0.
+#
 # The earlier brotli-libs (CVE-2026-111497) and curl/libcurl (CVE-2026-92392)
 # floors were dropped here: this base ships brotli-libs 1.2.1-r0 and
 # curl/libcurl 8.23.0-r0, which met their stated removal condition.
 FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS static
 RUN apk add --no-cache 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \
-    'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'
+    'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32' \
+    'zlib>=1.4-r0'
 COPY --from=caddy-builder /usr/bin/caddy /usr/bin/caddy
 COPY --from=frontend-builder /app/dist/client /srv/app
 # NOTE: /srv/crypto (the Tier-4 sandboxed-crypto-iframe origin referenced by
