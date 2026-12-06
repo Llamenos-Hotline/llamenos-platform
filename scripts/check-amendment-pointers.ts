@@ -29,8 +29,17 @@
  *      a pointer without its condition would make the amended spec wrong in the
  *      other direction.
  *
- * Scope: docs/superpowers/specs/2026-11-2*-v2-*.md, plus the wire spec
- * (2026-11-24-encryption-v2-wire-format.md, which the same glob reaches).
+ * Scope (#3509): every docs/superpowers/specs/*.md is read, whatever its date.
+ *   - AMENDERS are found by content: any spec carrying a marker. A date glob
+ *     (the old 2026-11-2*) silently exempted every spec outside its range, so a
+ *     December amendment escaped the guard.
+ *   - TARGETS are looked up only among the amendment family: specs named
+ *     `-v2-` (the v2 specs and the 2026-11-24 wire spec, at any date) and specs
+ *     that carry a marker themselves. Older specs are not searched: decision
+ *     ids repeat there (C1 is also a nostr-hardening heading, D16 an M1 triage
+ *     one), so searching them would make unrelated ids ambiguous. A target
+ *     outside the family fails loudly ("no other v2 or amending spec has a heading"), never
+ *     silently.
  * Headings and markers inside fenced code blocks are ignored.
  *
  * Offline, Node built-ins only: no `bun install` needed in CI.
@@ -39,8 +48,10 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 export const SPECS_DIR = 'docs/superpowers/specs'
-/** `2026-11-2*-v2-*.md`: the v2 specs, and the 2026-11-24 wire spec whose name carries `-v2-`. */
-export const SPEC_FILE = /^2026-11-2.*-v2-.*\.md$/
+/** Every spec is read: amenders are found by their markers, never by the file's date (#3509). */
+export const SPEC_FILE = /\.md$/
+/** The v2 spec family (any date), where amendment targets are defined. */
+export const V2_SPEC_FILE = /(^|\/)[^/]*-v2-[^/]*\.md$/
 
 const MARKER = /\bamends (?:#\d+ )?([A-Z]{1,2}\d+)\b/g
 const POINTER = /Amended by #\d+\b.*\beffective once\b/
@@ -106,6 +117,9 @@ export function checkAmendmentPointers(files: SpecFile[]): Problem[] {
     return { ...f, lines, mask: fenceMask(lines), headings: headingsOf(lines) }
   })
 
+  // Targets are looked up in the amendment family only (see the header).
+  const family = parsed.filter((p) => V2_SPEC_FILE.test(p.path) || p.lines.some((l, i) => !p.mask[i] && new RegExp(MARKER.source).test(l)))
+
   for (const amender of parsed) {
     const reported = new Set<string>()
     amender.lines.forEach((text, i) => {
@@ -116,14 +130,14 @@ export function checkAmendmentPointers(files: SpecFile[]): Problem[] {
         reported.add(id)
         const at = { file: amender.path, line: i + 1, id }
 
-        const defs = parsed
+        const defs = family
           .filter((p) => p !== amender)
           .flatMap((p) => p.headings.filter((h) => definesId(h.title, id)).map((h) => ({ spec: p, heading: h })))
 
         if (defs.length === 0) {
           problems.push({
             ...at,
-            message: `${amender.path}:${i + 1} says "amends ${id}", but no other v2 spec has a heading defining ${id} (expected "## <n>. ${id}: <title>")`,
+            message: `${amender.path}:${i + 1} says "amends ${id}", but no other v2 or amending spec has a heading defining ${id} (expected "## <n>. ${id}: <title>")`,
           })
           continue
         }
@@ -174,5 +188,5 @@ if (import.meta.main) {
     for (const p of problems) console.error(`  - ${p.message}`)
     process.exit(1)
   }
-  console.log(`check-amendment-pointers: ${specs.length} v2 specs scanned, every "amends <ID>" has its pointer back.`)
+  console.log(`check-amendment-pointers: ${specs.length} specs scanned, every "amends <ID>" has its pointer back.`)
 }
