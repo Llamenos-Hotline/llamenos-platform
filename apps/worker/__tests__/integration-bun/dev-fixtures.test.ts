@@ -228,6 +228,38 @@ describe('DevFixtureService.ensureReaderGroups', () => {
     const { held } = app.call<{ held: Array<{ group: string; epoch: number }> }>('heldEpochs', { hub: hub.id })
     expect(held).toContainEqual({ group: responders.group, epoch: responders.epoch })
   }, 20_000)
+
+  // The sample seeder purges its hub and founds it again under the same id on
+  // every seed. A keyring this process kept from the hub's previous chain holds
+  // that chain's head; the crate refuses to load a chain without it as a fork.
+  // The new chain is as long as the old one here, so a staleness test on chain
+  // LENGTH keeps the old keyring, and every seed after the first was refused
+  // with `chain_fork` (#2961 merge group).
+  it('starts a fresh keyring for a hub purged and founded again on a chain as long as the old one', async () => {
+    const founder = await makeIdentity('fixture-refound-admin')
+    const member = await makeIdentity('fixture-refound-member')
+    // A purge removes the users who belonged to the purged hub alone; a second
+    // hub keeps the founder, as the seeder puts its sample accounts back.
+    await services.devFixtures.foundHub(hubRow('fixture-refound-other'), founder.seedHex)
+    const hub = hubRow('fixture-refound')
+    await services.devFixtures.foundHub(hub, founder.seedHex)
+    await services.devFixtures.ensureReaderGroups(hub.id, founder.seedHex, [], [ADMINS_GROUP])
+    const first = await services.hubChain.allLinks(db, hub.id)
+
+    await services.hubs.purgeHub(hub.id, services.callRecordings)
+    await services.devFixtures.foundHub(hub, founder.seedHex)
+    // Two role links where the first chain had its two group links: the same
+    // length, a different link at the old head's seq.
+    await services.devFixtures.setMemberBundles(hub.id, founder.seedHex, member.pubkey, ['role-volunteer'])
+    const refounded = await services.hubChain.allLinks(db, hub.id)
+    expect(refounded.length).toBe(first.length)
+    expect(refounded.at(-1)?.entryHash).not.toBe(first.at(-1)?.entryHash)
+
+    await services.devFixtures.ensureReaderGroups(hub.id, founder.seedHex, [], [ADMINS_GROUP])
+    const { groups } = await services.groupKeys.currentEpochs(hub.id)
+    expect(groups.some(g => g.kind === ADMINS_GROUP.kind && g.subject === ADMINS_GROUP.subject)).toBe(true)
+    expect(groups.some(g => g.kind === 'user' && g.subject === founder.pubkey)).toBe(true)
+  }, 20_000)
 })
 
 function devApp() {

@@ -266,15 +266,20 @@ export class DevFixtureService {
 
   /**
    * The keyring of `seedHex` for `hubId`. A hub id that is purged and founded again
-   * (the sample hub is) starts a new chain, shorter than the one a kept keyring has
-   * loaded, and the crate refuses such a chain as `head_behind`. An app whose hub was
-   * wiped starts over the same way, so a keyring ahead of the stored chain is replaced.
+   * (the sample hub is, on every seed) starts a new chain, and the crate refuses to
+   * load a chain that does not contain the head a keyring holds: one that ends
+   * before it is `head_behind`, one with another link at its seq is `chain_fork`.
+   * The new chain can be as long as the old one or longer, so length alone does not
+   * tell them apart. An app whose hub was wiped starts over, so a keyring whose head
+   * is not on the stored chain is replaced.
    */
   private async keyringFor(hubId: string, seedHex: string): Promise<FixtureKeyring> {
     const key = `${hubId}:${seedHex}`
     let keyring = this.keyrings.get(key)
-    if (keyring && keyring.loadedSeq > ((await this.parts.hubChain.allLinks(this.db, hubId)).at(-1)?.seq ?? 0)) {
-      keyring = undefined
+    const held = keyring?.loadedHead
+    if (held) {
+      const links = await this.parts.hubChain.allLinks(this.db, hubId)
+      if (links.find(l => l.seq === held.seq)?.entryHash !== held.hash) keyring = undefined
     }
     if (!keyring) {
       keyring = new FixtureKeyring(seedHex)
@@ -350,8 +355,8 @@ function definedAndHeld(links: readonly HubChainLink[]): [Set<string>, Map<strin
 class FixtureKeyring {
   readonly user: string
   private snapshot: unknown = { hubs: [] }
-  /** The seq of the last chain this keyring loaded; a purged and re-founded hub's chain is below it. */
-  loadedSeq = 0
+  /** The head the crate holds this keyring to: the head of the last chain it loaded. */
+  loadedHead: ChainHead | null = null
   private readonly device: { signingSeed: string; encryptionSeed: string; kemSeed: string }
 
   constructor(seedHex: string) {
@@ -366,7 +371,7 @@ class FixtureKeyring {
     }))) as { answer?: V2ClientOps[K]['answer']; error?: string; code?: string; snapshot: unknown }
     this.snapshot = out.snapshot
     if (op === 'loadHub' && out.error === undefined) {
-      this.loadedSeq = (request as V2ClientOps['loadHub']['request']).chain.links.at(-1)?.seq ?? 0
+      this.loadedHead = (out.answer as V2ClientOps['loadHub']['answer']).head
     }
     if (out.error !== undefined) throw new ServiceError(400, `${out.code ?? 'invalid_input'}: ${out.error}`)
     return out.answer as V2ClientOps[K]['answer']
