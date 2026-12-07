@@ -107,7 +107,7 @@ Given('a volunteer has only a custom {string} role', async ({ request, rolesWorl
   // (#2961), and have no name in the clear to find an earlier one by (#2780).
   const role = await createRoleViaApi(request, {
     hubId: workerHub,
-    permissions: ['calls:read'],
+    permissions: ['calls:read-history'],
   })
 
   const vol = await createVolunteerViaApi(request, {

@@ -83,7 +83,7 @@ When('I create a custom role {string} with permissions', async ({ request, roles
   // never matches real DOM, so it never fired.
   const role = await createRoleViaApi(request, {
     hubId: workerHub,
-    permissions: ['calls:read', 'calls:list'],
+    permissions: ['calls:read-history', 'calls:read-active'],
   })
   rolesWorld.lastCreatedRoleId = role.id
 })
@@ -110,7 +110,7 @@ Given('a custom role {string} exists', async ({ request, rolesWorld, workerHub }
   // creates its own: a custom role has no name-derived slug to find an earlier one by.
   const role = await createRoleViaApi(request, {
     hubId: workerHub,
-    permissions: ['calls:read'],
+    permissions: ['calls:read-history'],
   })
   rolesWorld.lastCreatedRoleId = role.id
 })
@@ -199,7 +199,7 @@ When('I create a role with the plaintext name {string}', async ({ request, roles
   const { status } = await apiPost(request, `/hubs/${workerHub}/settings/roles`, {
     id: `role-${crypto.randomUUID()}`,
     name,
-    permissions: ['calls:read'],
+    permissions: ['calls:read-history'],
   })
   rolesWorld.roleCreateStatus = status
 })
@@ -211,7 +211,7 @@ Then('the server should refuse the plaintext role name', async ({ rolesWorld }) 
 When('I update the role permissions', async ({ request, rolesWorld, workerHub }) => {
   expect(rolesWorld.lastCreatedRoleId, 'a custom role must exist first').toBeTruthy()
   await updateRoleViaApi(request, workerHub, rolesWorld.lastCreatedRoleId, {
-    permissions: ['calls:read', 'calls:list', 'notes:read'],
+    permissions: ['calls:read-history', 'calls:read-active', 'notes:read-all'],
   })
 })
 
@@ -219,7 +219,7 @@ Then('the permissions should be updated', async ({ request, rolesWorld, workerHu
   const roles = await listHubRolesViaApi(request, workerHub)
   const role = roles.find(r => r.id === rolesWorld.lastCreatedRoleId)
   expect(role).toBeTruthy()
-  expect(role!.permissions).toContain('notes:read')
+  expect(role!.permissions).toContain('notes:read-all')
 })
 
 When('I request the permissions catalog', async ({ request, rolesWorld }) => {
