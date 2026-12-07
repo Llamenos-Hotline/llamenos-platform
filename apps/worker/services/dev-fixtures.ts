@@ -173,12 +173,6 @@ export class DevFixtureService {
   }
 
   /**
-   * Sign `intents` in order as `signerSeedHex` on `hubId`'s head and append
-   * them. `intents` may be decided from the chain's folded view (which bundles
-   * it defines, what each user holds), re-decided when a concurrent append moved
-   * the head.
-   */
-  /**
    * Play the group jobs the apps run (#2961; `src/client/lib/group-keys.ts`),
    * through the real crate keyring, for the groups a fixture seals content to:
    * the hub admin `adminSeedHex` creates each missing purpose group in
@@ -303,6 +297,12 @@ export class DevFixtureService {
     throw new ServiceError(409, `Appending to hub ${hubId}: the head kept moving`, 'chain_head_moved')
   }
 
+  /**
+   * Sign `intents` in order as `signerSeedHex` on `hubId`'s head and append
+   * them. `intents` may be decided from the chain's folded view (which bundles
+   * it defines, what each user holds), re-decided when a concurrent append moved
+   * the head.
+   */
   private async appendIntents(
     hubId: string,
     signerSeedHex: string,

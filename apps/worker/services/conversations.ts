@@ -59,8 +59,9 @@ const logger = createLogger('services.conversations')
  *
  * Status 503: the webhook router releases its replay slot, so the provider's
  * redelivery is processed rather than answered as a duplicate, and the
- * provider's own delivery log keeps the message and shows the failure. It is
- * thrown inside the transaction that would have written the message, so a
+ * provider's own delivery log keeps the message and shows the failure. The
+ * refusal it reports is raised inside the transaction that would have written
+ * the message (`handleIncoming` names it once that has rolled back), so a
  * refused message leaves no empty conversation behind.
  */
 export class InboundUnreadableError extends ServiceError {
@@ -112,8 +113,8 @@ export interface UpdateConversationInput {
  * What a message stores, one shape per conversation type:
  *
  * - a thread (every messaging conversation) is format 2 (#2961 §2.7): either
- *   `sealed` by a client, to the thread's current generation, or `plaintext`
- *   the server itself received or transmits (an inbound message, the carrier
+ *   `sealed` by a client, to the thread's current generation or straight to
+ *   its reader groups, or `plaintext` the server itself received or transmits (an inbound message, the carrier
  *   copy of a reply), sealed here inside the transaction that holds the
  *   thread's row — so a claim cannot land between the seal and the write;
  * - a report is format 1 (`message-key` envelopes) until reports are ported.
