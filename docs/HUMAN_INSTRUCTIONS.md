@@ -371,8 +371,6 @@ finish-args:
   - --talk-name=org.freedesktop.Notifications
   # System tray
   - --talk-name=org.kde.StatusNotifierWatcher
-  # Secret storage (for Stronghold vault)
-  - --talk-name=org.freedesktop.secrets
 
 modules:
   - name: hotline

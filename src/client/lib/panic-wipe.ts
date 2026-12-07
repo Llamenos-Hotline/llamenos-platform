@@ -109,7 +109,7 @@ export function performPanicWipe(): void {
       }
     } catch { /* Tauri Store may be unavailable */ }
 
-    // H17: Wipe the Stronghold vault file from disk and forget the configured
+    // H17: Wipe the device-key vault from disk and forget the configured
     // server address (#2199) — one Rust command, so neither can be left behind
     // by the other failing. It restarts the app when done, so on a packaged
     // build the redirect below only runs if that command failed.

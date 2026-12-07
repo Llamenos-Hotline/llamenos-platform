@@ -8,6 +8,7 @@
 import { expect } from '@playwright/test'
 import { Given, When, Then } from '../fixtures'
 import { TestIds, enterPin, Timeouts } from '../../helpers'
+import { MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY } from '../../mocks/vault-storage'
 
 Given('I have created a new identity', async ({ page }) => {
   // The desktop login page no longer has a "Create New Identity" button.
@@ -140,41 +141,30 @@ When('I see the error', async ({ page }) => {
 })
 
 Then('the encrypted key data should be stored', async ({ page }) => {
-  const hasKey = await page.evaluate(() => {
-    return (
-      localStorage.getItem('stronghold:llamenos:llamenos-encrypted-device-keys') !== null ||
-      localStorage.getItem('llamenos:llamenos-encrypted-device-keys') !== null
-    )
-  })
+  const hasKey = await page.evaluate(
+    key => localStorage.getItem(key) !== null,
+    MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY,
+  )
   expect(hasKey).toBe(true)
 })
 
 Then('the pubkey should be stored for locked display', async ({ page }) => {
   // Verify encrypted key data contains device state with pubkey info.
-  // In test builds, Stronghold mock stores as JSON-encoded byte arrays at
-  // stronghold:llamenos:<key>. The real platform fallback uses llamenos:<key>.
-  const stored = await page.evaluate(() => {
-    const strongholdRaw = localStorage.getItem('stronghold:llamenos:llamenos-encrypted-device-keys')
-    const fallbackRaw = localStorage.getItem('llamenos:llamenos-encrypted-device-keys')
-    const raw = strongholdRaw || fallbackRaw
+  // In test builds the vault is a mock: the record is plain JSON in localStorage.
+  const stored = await page.evaluate(key => {
+    const raw = localStorage.getItem(key)
     if (!raw) return null
-    let parsed = JSON.parse(raw)
-    // Stronghold mock stores as number[] (TextEncoder output) — decode if needed
-    if (Array.isArray(parsed)) {
-      parsed = JSON.parse(new TextDecoder().decode(new Uint8Array(parsed)))
-    }
+    const parsed = JSON.parse(raw)
     return parsed.state?.signingPubkeyHex || parsed.pubkey
-  })
+  }, MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY)
   expect(stored).toBeTruthy()
 })
 
 Then('the npub should be stored for locked display', async ({ page }) => {
   // npub is derived from pubkey — just verify a key exists with state info
-  const stored = await page.evaluate(() => {
-    return (
-      localStorage.getItem('stronghold:llamenos:llamenos-encrypted-device-keys') !== null ||
-      localStorage.getItem('llamenos:llamenos-encrypted-device-keys') !== null
-    )
-  })
+  const stored = await page.evaluate(
+    key => localStorage.getItem(key) !== null,
+    MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY,
+  )
   expect(stored).toBe(true)
 })

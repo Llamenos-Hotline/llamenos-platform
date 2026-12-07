@@ -7,9 +7,11 @@
 //! Device keys are decrypted once (unlock_with_pin), stored in DeviceKeyState,
 //! and zeroized on lock/quit/sleep.
 //!
-//! Encrypted device key blobs are persisted in Tauri Stronghold (encrypted vault
-//! with PBKDF2 key derivation) via the frontend — see `platform.ts`. This module
-//! does not access storage directly; it only manages in-memory crypto state.
+//! Encrypted device key blobs are persisted in the vault of `vault.rs`: an
+//! owner-only file in the app data directory, written atomically. The webview
+//! reads and writes its records through the `secure_store_*` commands; this
+//! module holds the in-memory crypto state and counts failed unlocks in a file
+//! beside them, so a restart does not reset the count.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
@@ -25,6 +27,8 @@ use llamenos_core::{
     sigchain,
 };
 use tauri::Manager;
+
+use crate::vault::{DEVICE_KEYS_RECORD, Penalty, TOO_MANY_ATTEMPTS, Vault, penalty_for};
 
 use aes_gcm::{
     Aes256Gcm, Nonce,
@@ -135,10 +139,6 @@ pub struct CryptoState {
     secrets: Mutex<Option<device_keys::DeviceSecrets>>,
     /// Device key state (public info: device_id, signing pubkey, encryption pubkey).
     device_state: Mutex<Option<device_keys::DeviceKeyState>>,
-    /// PIN attempt counter — stored in Rust memory only (JS cannot tamper via plugin:store|set).
-    pin_failed_attempts: Mutex<u32>,
-    /// PIN lockout expiry — epoch millis. Zero means no lockout.
-    pin_lockout_until: Mutex<u64>,
     /// Hub symmetric keys, one per hub this device is a member of, keyed by hub
     /// id — 32 random bytes each (AES-256-GCM for hub fields and events).
     ///
@@ -168,8 +168,6 @@ impl CryptoState {
         Self {
             secrets: Mutex::new(None),
             device_state: Mutex::new(None),
-            pin_failed_attempts: Mutex::new(0),
-            pin_lockout_until: Mutex::new(0),
             hub_keys: Mutex::new(HashMap::new()),
             event_keys: Mutex::new(EventKeyring::default()),
             recovery_group_key: Mutex::new(None),
@@ -523,68 +521,69 @@ pub fn device_generate_and_load(
     Ok(result)
 }
 
-/// Decrypt device keys from PIN-encrypted storage, load into CryptoState.
+/// Decrypt the stored device keys with the passphrase, load into CryptoState.
 /// Returns only the device state (public keys) — secrets NEVER leave the Rust process.
+///
+/// The blob is read from the vault here, never taken from the caller: a blob the
+/// webview supplied could be one it made itself under a passphrase it knows, and
+/// a success on that would clear the failure count that guards the real one.
 /// Unlocking only reads the device's X-Wing seed; it is never redrawn (spec
 /// 2026-11-25-v2-device-linking-and-recovery §5 as revised 2026-11-26).
 ///
-/// PIN lockout schedule:
+/// The failed-attempt counter lives in a file beside the vault
+/// ([`Vault::begin_attempt`]), so restarting the app does not reset it (#2145).
+/// It is advanced BEFORE the passphrase is checked and cleared only by a
+/// success: killing the process between the guess and its verdict still costs
+/// the attempt.
+///
+/// Lockout schedule ([`penalty_for`]):
 ///   1-4 failures: no lockout
 ///   5-6 failures: 30s lockout
 ///   7-8 failures: 2min lockout
 ///   9 failures: 10min lockout
-///   10+ failures: signal frontend to wipe encrypted keys from Stronghold
+///   10 failures: the vault and the counter are deleted
 #[tauri::command]
 pub fn unlock_with_pin(
     state: tauri::State<'_, CryptoState>,
-    data: device_keys::EncryptedDeviceKeys,
+    vault: tauri::State<'_, Vault>,
     pin: String,
 ) -> Result<serde_json::Value, String> {
-    let attempts: u32 = *lock_mutex(&state.pin_failed_attempts)?;
-    let lockout_until: u64 = *lock_mutex(&state.pin_lockout_until)?;
+    state.unlock(&vault, &pin, unix_now_millis())
+}
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
+impl CryptoState {
+    /// Body of [`unlock_with_pin`], without Tauri state.
+    fn unlock(&self, vault: &Vault, pin: &str, now_ms: u64) -> Result<serde_json::Value, String> {
+        let data: device_keys::EncryptedDeviceKeys = match vault.get(DEVICE_KEYS_RECORD)? {
+            Some(record) => serde_json::from_value(record)
+                .map_err(|e| format!("The stored device key is unreadable: {e}"))?,
+            None => return Err("No device key is stored".to_string()),
+        };
+        let failed = vault.begin_attempt(now_ms)?;
 
-    if now < lockout_until {
-        let remaining = (lockout_until - now) / 1000;
-        return Err(format!("Locked out. Try again in {remaining} seconds"));
-    }
-
-    match device_keys::unlock_device_keys(&data, &pin) {
-        Ok(secrets) => {
-            *lock_mutex(&state.pin_failed_attempts)? = 0;
-            *lock_mutex(&state.pin_lockout_until)? = 0;
-
-            let device_state = data.state.clone();
-            *lock_mutex(&state.secrets)? = Some(secrets);
-            *lock_mutex(&state.device_state)? = Some(device_state.clone());
-
-            serde_json::to_value(&device_state).map_err(err_str)
-        }
-        Err(_) => {
-            let new_attempts = attempts + 1;
-            *lock_mutex(&state.pin_failed_attempts)? = new_attempts;
-
-            let lockout_ms: u64 = match new_attempts {
-                1..=4 => 0,
-                5..=6 => 30_000,
-                7..=8 => 120_000,
-                9 => 600_000,
-                _ => {
-                    // Signal the frontend to wipe the encrypted keys from Stronghold.
-                    // The frontend handles storage — Rust only manages in-memory state.
-                    *lock_mutex(&state.pin_failed_attempts)? = 0;
-                    *lock_mutex(&state.pin_lockout_until)? = 0;
-                    return Err("Too many failed attempts. Keys wiped.".to_string());
-                }
-            };
-            if lockout_ms > 0 {
-                *lock_mutex(&state.pin_lockout_until)? = now + lockout_ms;
+        match device_keys::unlock_device_keys(&data, pin) {
+            Ok(secrets) => {
+                vault.clear_lockout()?;
+                let device_state = data.state.clone();
+                *lock_mutex(&self.secrets)? = Some(secrets);
+                *lock_mutex(&self.device_state)? = Some(device_state.clone());
+                serde_json::to_value(&device_state).map_err(err_str)
             }
-            Err("Wrong PIN".to_string())
+            Err(_) => match penalty_for(failed) {
+                Penalty::Wipe => {
+                    self.lock();
+                    vault
+                        .wipe()
+                        .map_err(|e| format!("Keys could not be wiped: {e}"))?;
+                    Err(TOO_MANY_ATTEMPTS.to_string())
+                }
+                Penalty::Wait(ms) => {
+                    if ms > 0 {
+                        vault.lock_until(now_ms + ms)?;
+                    }
+                    Err("Wrong PIN".to_string())
+                }
+            },
         }
     }
 }
@@ -1632,6 +1631,14 @@ fn backup_credential(credential: &str, is_recovery_key: bool) -> backup::BackupC
     }
 }
 
+/// Wall-clock unix milliseconds, for the persisted lockout deadline.
+fn unix_now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// Wall-clock unix seconds. Used only for the hour-rounded `t` field of a backup.
 fn unix_now_seconds() -> u64 {
     std::time::SystemTime::now()
@@ -1640,55 +1647,42 @@ fn unix_now_seconds() -> u64 {
         .unwrap_or(0)
 }
 
-// ── H17: Stronghold vault file wipe ─────────────────────────────────
+// ── H17: vault wipe ──────────────────────────────────────────────────
 
 /// The wipe itself, with its collaborators passed in so it can be tested:
 /// 1. [`end_session`] — zeroizes all secrets AND unregisters in-app audio
-/// 2. deletes the vault.hold file under `app_data_dir`
+/// 2. deletes the vault ([`Vault::wipe`]): the device-key file, the lockout
+///    record, and any retired Stronghold vault
 ///
-/// The session ends BEFORE the directory is consulted or the file touched: an
-/// app data dir that cannot be resolved, or a vault that cannot be deleted,
-/// must still leave a device that no longer answers as the volunteer. (That
-/// matches the order `wipe_keys` always had for the crypto state.)
+/// The session ends BEFORE the vault is touched: a file that cannot be deleted
+/// must still leave a device that no longer answers as the volunteer.
 fn wipe_session(
     crypto: &CryptoState,
     voice: &crate::voice::VoiceState,
-    app_data_dir: Result<std::path::PathBuf, String>,
+    vault: &Vault,
 ) -> (bool, Result<(), String>) {
     let had_voice_core = end_session(crypto, voice);
-    let deleted = app_data_dir.and_then(|dir| {
-        let vault_path = dir.join("vault.hold");
-        if vault_path.exists() {
-            std::fs::remove_file(&vault_path)
-                .map_err(|e| format!("Failed to delete vault file: {e}"))?;
-        }
-        Ok(())
-    });
-    (had_voice_core, deleted)
+    (had_voice_core, vault.wipe())
 }
 
-/// Ends the session and deletes the vault file, telling the webview a voice
+/// Ends the session and deletes the vault, telling the webview a voice
 /// registration ended. Shared by [`wipe_keys`] and [`wipe_device`].
 fn wipe_session_and_announce(state: &CryptoState, app: &tauri::AppHandle) -> Result<(), String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {e}"));
     let (had_voice_core, deleted) = wipe_session(
         state,
         &app.state::<crate::voice::VoiceState>(),
-        app_data_dir,
+        &app.state::<Vault>(),
     );
-    // The webview is told the registration ended whether or not the vault file
-    // could be deleted: the session ended either way.
+    // The webview is told the registration ended whether or not the vault could
+    // be deleted: the session ended either way.
     if had_voice_core {
         crate::voice::announce_unregistered(app);
     }
     deleted
 }
 
-/// Wipe all crypto state, tear down in-app audio, and delete the Stronghold
-/// vault file from disk ([`wipe_session`]). Leaves the configured server
+/// Wipe all crypto state, tear down in-app audio, and delete the device-key
+/// vault from disk ([`wipe_session`]). Leaves the configured server
 /// address alone: logout and PIN-lockout wipes keep the device pointed at its
 /// server.
 #[tauri::command]
@@ -3585,15 +3579,6 @@ mod session_teardown_tests {
         assert!(!refresh_scheduled, "the TURN refresh is stopped");
     }
 
-    fn scratch_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "llamenos-session-teardown-{tag}-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[test]
     fn end_session_locks_the_device_and_tears_down_the_registration() {
         let (crypto, voice) = live_session();
@@ -3602,33 +3587,172 @@ mod session_teardown_tests {
         assert_session_ended(&crypto, &voice, before);
     }
 
+    /// A vault holding a device-key record and a counted failure.
+    fn vault_with_keys(dir: &std::path::Path) -> Vault {
+        let vault = Vault::new(dir);
+        vault
+            .set(
+                DEVICE_KEYS_RECORD,
+                serde_json::json!({ "ciphertext": "00" }),
+            )
+            .unwrap();
+        vault.begin_attempt(0).unwrap();
+        vault
+    }
+
+    /// H17: the wipe removes every key — the device-key file and the lockout
+    /// record — and ends the session.
     #[test]
     fn wipe_unregisters_voice_and_deletes_the_vault() {
         let (crypto, voice) = live_session();
         let before = voice.snapshot_for_test().0;
-        let dir = scratch_dir("wipe");
-        let vault = dir.join("vault.hold");
-        std::fs::write(&vault, b"vault").unwrap();
+        let dir = crate::vault::scratch_dir("wipe");
+        let vault = vault_with_keys(&dir);
+        assert!(dir.join(crate::vault::VAULT_FILE).exists());
+        assert!(dir.join(crate::vault::LOCKOUT_FILE).exists());
 
-        let (_, deleted) = wipe_session(&crypto, &voice, Ok(dir.clone()));
+        let (_, deleted) = wipe_session(&crypto, &voice, &vault);
 
         deleted.unwrap();
-        assert!(!vault.exists(), "the vault file is deleted");
+        assert!(
+            !dir.join(crate::vault::VAULT_FILE).exists(),
+            "the device-key file is deleted"
+        );
+        assert!(
+            !dir.join(crate::vault::LOCKOUT_FILE).exists(),
+            "the lockout record is deleted"
+        );
         assert_session_ended(&crypto, &voice, before);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// A wipe that cannot find or delete the vault still ends the session: a
-    /// wiped device must never keep answering as the volunteer.
+    /// A wipe that cannot delete the vault still ends the session: a wiped
+    /// device must never keep answering as the volunteer. A non-empty directory
+    /// sitting where the vault file goes makes the deletion fail.
     #[test]
-    fn wipe_ends_the_session_even_when_the_vault_cannot_be_reached() {
+    fn wipe_ends_the_session_even_when_the_vault_cannot_be_deleted() {
         let (crypto, voice) = live_session();
         let before = voice.snapshot_for_test().0;
+        let dir = crate::vault::scratch_dir("wipe-undeletable");
+        let blocker = dir.join(crate::vault::VAULT_FILE);
+        std::fs::create_dir(&blocker).unwrap();
+        std::fs::write(blocker.join("x"), b"x").unwrap();
 
-        let (_, deleted) = wipe_session(&crypto, &voice, Err("no app data dir".into()));
+        let (_, deleted) = wipe_session(&crypto, &voice, &Vault::new(&dir));
 
-        assert_eq!(deleted.unwrap_err(), "no app data dir");
+        assert!(deleted.is_err());
         assert_session_ended(&crypto, &voice, before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    const PASSPHRASE: &str = "correct horse battery";
+    const NOW: u64 = 1_800_000_000_000;
+
+    /// A device key encrypted under [`PASSPHRASE`] and written into `vault`.
+    fn enrol(vault: &Vault) {
+        let blob = device_keys::generate_device_keys("unlock-test", PASSPHRASE).unwrap();
+        vault
+            .set(DEVICE_KEYS_RECORD, serde_json::to_value(&blob).unwrap())
+            .unwrap();
+    }
+
+    /// The #2145 defect: the counter was process memory, so a restart reset it.
+    /// Each "restart" here is a fresh `CryptoState` and a fresh `Vault` over the
+    /// same app data directory, which is all a new process shares with the old.
+    #[test]
+    fn a_wrong_passphrase_is_counted_and_the_count_survives_a_restart() {
+        let dir = crate::vault::scratch_dir("restart");
+        let vault = Vault::new(&dir);
+        enrol(&vault);
+        let state = CryptoState::new();
+        for _ in 0..4 {
+            assert_eq!(
+                state.unlock(&vault, "wrong passphrase", NOW).unwrap_err(),
+                "Wrong PIN"
+            );
+        }
+        drop(state);
+        drop(vault);
+
+        let restarted = CryptoState::new();
+        let vault = Vault::new(&dir);
+        assert_eq!(vault.lockout().unwrap().failed, 4);
+        // The fifth failure on the new process is the fifth overall, with its lockout.
+        assert_eq!(
+            restarted
+                .unlock(&vault, "wrong passphrase", NOW)
+                .unwrap_err(),
+            "Wrong PIN"
+        );
+        assert_eq!(
+            vault.lockout().unwrap(),
+            crate::vault::Lockout {
+                failed: 5,
+                until_ms: NOW + 30_000
+            }
+        );
+        drop(restarted);
+        drop(vault);
+
+        // And the lockout holds across another restart, even for the right passphrase.
+        let again = CryptoState::new();
+        let vault = Vault::new(&dir);
+        let err = again.unlock(&vault, PASSPHRASE, NOW + 1_000).unwrap_err();
+        assert!(err.starts_with("Locked out. Try again in"), "{err}");
+        assert!(!again.is_unlocked());
+    }
+
+    #[test]
+    fn the_right_passphrase_clears_the_count() {
+        let vault = Vault::new(crate::vault::scratch_dir("clear"));
+        enrol(&vault);
+        let state = CryptoState::new();
+        state.unlock(&vault, "wrong passphrase", NOW).unwrap_err();
+        state.unlock(&vault, PASSPHRASE, NOW).unwrap();
+        assert!(state.is_unlocked());
+        assert_eq!(vault.lockout().unwrap(), crate::vault::Lockout::default());
+    }
+
+    /// The blob comes from the vault, so a caller cannot reset the count by
+    /// bringing a key of its own: with nothing enrolled there is nothing to unlock.
+    #[test]
+    fn unlocking_reads_the_vault_and_nothing_else() {
+        let vault = Vault::new(crate::vault::scratch_dir("nothing"));
+        let state = CryptoState::new();
+        assert_eq!(
+            state.unlock(&vault, PASSPHRASE, NOW).unwrap_err(),
+            "No device key is stored"
+        );
+        assert_eq!(vault.lockout().unwrap(), crate::vault::Lockout::default());
+    }
+
+    /// Ten guesses, each from a fresh process that waits out the lockout: the
+    /// tenth deletes the device key and the counter, and locks the device.
+    #[test]
+    fn the_tenth_failure_wipes_the_vault_even_across_restarts() {
+        let dir = crate::vault::scratch_dir("wipe10");
+        enrol(&Vault::new(&dir));
+        let mut now = NOW;
+        for attempt in 1..=10 {
+            let state = CryptoState::new();
+            let vault = Vault::new(&dir);
+            now += 700_000;
+            let err = state.unlock(&vault, "wrong passphrase", now).unwrap_err();
+            if attempt < 10 {
+                assert_eq!(err, "Wrong PIN", "attempt {attempt}");
+            } else {
+                assert_eq!(err, "Too many failed attempts. Keys wiped.");
+            }
+        }
+        assert!(!dir.join(crate::vault::VAULT_FILE).exists());
+        assert!(!dir.join(crate::vault::LOCKOUT_FILE).exists());
+        // Nothing left to unlock, even with the right passphrase.
+        assert_eq!(
+            CryptoState::new()
+                .unlock(&Vault::new(&dir), PASSPHRASE, now)
+                .unwrap_err(),
+            "No device key is stored"
+        );
     }
 
     /// Answering acts as the volunteer, so a locked, wiped or never-unlocked

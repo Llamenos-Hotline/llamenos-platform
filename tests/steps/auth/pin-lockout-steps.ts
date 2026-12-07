@@ -12,6 +12,7 @@
 import { expect } from '@playwright/test'
 import { Given, When, Then } from '../fixtures'
 import { enterPin, Timeouts } from '../../helpers'
+import { MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY } from '../../mocks/vault-storage'
 
 /**
  * Invoke a Tauri IPC mock command via the browser's test platform shim.
@@ -109,10 +110,7 @@ Then('the stored keys should be wiped', async ({ page }) => {
   // storage until the encrypted device keys are gone. The previous version slept
   // a second and then accepted "keys gone OR a message mentioning 'wiped'".
   await expect.poll(
-    () => page.evaluate(() =>
-      localStorage.getItem('stronghold:llamenos:llamenos-encrypted-device-keys') !== null ||
-      localStorage.getItem('llamenos:llamenos-encrypted-device-keys') !== null,
-    ),
+    () => page.evaluate(key => localStorage.getItem(key) !== null, MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY),
     { message: 'encrypted device keys still stored after the wipe', timeout: Timeouts.AUTH },
   ).toBe(false)
 })

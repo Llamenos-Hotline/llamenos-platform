@@ -7,6 +7,7 @@ mod crypto;
 mod deep_link;
 mod net;
 mod process_hardening;
+mod vault;
 mod voice;
 
 use tauri::{Emitter, Manager};
@@ -33,22 +34,6 @@ pub fn run() {
         eprintln!("could not suppress crash dumps: {e}");
     }
     let builder = tauri::Builder::default()
-        .plugin(
-            tauri_plugin_stronghold::Builder::new(|password| {
-                // PBKDF2-SHA256 with 600K iterations — matches web app's key derivation.
-                // Domain-separated salt prevents cross-application brute-force reuse.
-                use hmac::Hmac;
-                use pbkdf2::pbkdf2;
-                use sha2::Sha256;
-
-                let salt = llamenos_core::labels::LABEL_STRONGHOLD.as_bytes();
-                let mut kek = vec![0u8; 32];
-                pbkdf2::<Hmac<Sha256>>(password.as_bytes(), salt, 600_000, &mut kek)
-                    .expect("PBKDF2 derivation failed");
-                kek
-            })
-            .build(),
-        )
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
         // Registered before deep-link: with its `deep-link` feature it forwards
@@ -98,6 +83,11 @@ pub fn run() {
         // In-app audio (#1770): lifecycle policy + the liblinphone core
         .manage(voice::VoiceState::default())
         .setup(|app| {
+            // The device-key vault (#3207): the Argon2id envelope and the unlock
+            // lockout, as owner-only files in the app data directory. Without
+            // that directory there is nowhere to keep them.
+            app.manage(vault::Vault::new(app.path().app_data_dir()?));
+
             // Rehydrate the pinned TLS client/connector from whatever backend
             // was already configured on a previous run (#775). Must happen
             // before the webview can call `net_fetch`/`net_ws_connect`.
@@ -239,6 +229,10 @@ pub fn run() {
             // Device key management (secrets stay in Rust)
             crypto::device_generate_and_load,
             crypto::unlock_with_pin,
+            // The device-key vault: an owner-only file, written atomically (#3207)
+            vault::secure_store_get,
+            vault::secure_store_set,
+            vault::secure_store_delete,
             crypto::lock_crypto,
             crypto::is_crypto_unlocked,
             crypto::get_device_pubkeys,
@@ -303,7 +297,7 @@ pub fn run() {
             crypto::generate_recovery_key,
             crypto::backup_verify_credential,
             crypto::restore_backup_and_load,
-            // H17: Stronghold vault file wipe
+            // H17: delete the device-key vault
             crypto::wipe_keys,
             crypto::wipe_device,
             // Device provisioning (seed NEVER enters the webview)

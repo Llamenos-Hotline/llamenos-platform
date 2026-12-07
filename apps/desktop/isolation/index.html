@@ -29,12 +29,16 @@ window.__TAURI_ISOLATION_HOOK__ = (payload) => {
     'capture_protection_status',
     // Device key management
     'unlock_with_pin',
+    // The device-key vault: an owner-only file, written atomically (#3207)
+    'secure_store_get',
+    'secure_store_set',
+    'secure_store_delete',
     'lock_crypto',
     'is_crypto_unlocked',
     'device_generate_and_load',
     'device_import_and_load',
     'get_device_pubkeys',
-    // Panic wipe: zeroize CryptoState + delete the Stronghold vault file
+    // Panic wipe: zeroize CryptoState + delete the vault files
     'wipe_keys',
     // Panic wipe: the same, plus forget the configured server address (#2199)
     'wipe_device',
@@ -135,15 +139,6 @@ window.__TAURI_ISOLATION_HOOK__ = (payload) => {
     'plugin:window|is_focused',
     'plugin:window|title',
     'plugin:window|set_title',
-    // Stronghold plugin commands
-    'plugin:stronghold|initialize',
-    'plugin:stronghold|create_client',
-    'plugin:stronghold|load_client',
-    'plugin:stronghold|save',
-    'plugin:stronghold|save_store_record',
-    'plugin:stronghold|get_store_record',
-    'plugin:stronghold|remove_store_record',
-    'plugin:stronghold|destroy',
     // Store plugin commands (encrypted key persistence)
     'plugin:store|get',
     'plugin:store|set',
@@ -171,7 +166,7 @@ window.__TAURI_ISOLATION_HOOK__ = (payload) => {
     // Sensitive, expiring clipboard write (#3169)
     'clipboard_copy_sensitive',
     'restore_backup_and_load',
-    // Path plugin commands (store/stronghold resolve the app data directory)
+    // Path plugin commands (the store plugin resolves the app data directory)
     'plugin:path|resolve_directory',
     // Process plugin commands (for quit only)
     'plugin:process|exit',

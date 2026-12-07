@@ -89,6 +89,25 @@ To run the full desktop E2E suite against the real Tauri app:
 bun run test:desktop
 ```
 
+## Device-key storage
+
+The desktop keeps the records it persists — the passphrase-encrypted device key and the
+chain heads it has verified — in `vault.json` in the app data directory
+(`apps/desktop/src/vault.rs`). Every write goes to a fresh temporary file created with mode
+0600 on Unix, is flushed to disk, and is renamed over the old file, so a crash leaves the
+old file or the new one and no other local user can read either.
+
+**What protects the device key at rest is the passphrase envelope:** the key is encrypted
+under a key derived from the passphrase with Argon2id at production cost (64 MiB, t=3,
+p=4). Someone holding a copy of the disk faces one Argon2id run per guess, with no other
+secret involved — which is why the strength of the passphrase matters. There is no OS
+keychain dependency and no second wrap (#3207).
+
+The failed-unlock counter lives beside the vault in `unlock-lockout.json`, so restarting the
+app does not reset it (#2145). Each attempt is counted before the passphrase is checked.
+5-6 failures lock unlocking for 30 s, 7-8 for 2 min, 9 for 10 min, and the tenth deletes the
+vault and the counter. The `wipe_keys` and panic-wipe paths delete them too.
+
 ## Clipboard
 
 Every copy button goes through `useSensitiveCopy` (`src/client/lib/use-sensitive-copy.ts`)

@@ -121,20 +121,23 @@ describe('Native Crypto IPC', () => {
           deviceId: 'wdio-test-device-2',
         }) as EncryptedDeviceKeys
 
+        // Enrolment writes the key into the vault; Rust unlocks from there.
+        await invoke('secure_store_set', { name: 'llamenos-encrypted-device-keys', value: encrypted })
+
         await invoke('lock_crypto')
         const lockedAfterLock = !(await invoke('is_crypto_unlocked') as boolean)
 
         // Wrong PIN must be rejected and must NOT unlock the state.
         let wrongPinRejected = false
         try {
-          await invoke('unlock_with_pin', { data: encrypted, pin: 'wrong-pin' })
+          await invoke('unlock_with_pin', { pin: 'wrong-pin' })
         } catch {
           wrongPinRejected = true
         }
         const stillLockedAfterWrongPin = !(await invoke('is_crypto_unlocked') as boolean)
 
         // Correct PIN unlocks and returns the public device state.
-        const deviceState = await invoke('unlock_with_pin', { data: encrypted, pin }) as DeviceKeyState
+        const deviceState = await invoke('unlock_with_pin', { pin }) as DeviceKeyState
         const unlockedAfterCorrectPin = await invoke('is_crypto_unlocked') as boolean
 
         return {

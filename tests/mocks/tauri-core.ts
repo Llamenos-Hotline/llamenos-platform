@@ -22,6 +22,7 @@ import {
 } from './hpke-mock'
 import type { Shape } from '@shared/crypto-shapes'
 import { MOCK_PIN_LOCKOUT_STORAGE_KEY } from './pin-lockout'
+import { MOCK_VAULT_RECORDS, mockVaultStorageKey } from './vault-storage'
 import {
   createInitialPukMock,
   createSigchainLinkMock,
@@ -116,7 +117,6 @@ function mockDeviceStateOf(deviceId: string, secrets: MockDeviceSecrets): MockDe
 
 let mockSecrets: MockDeviceSecrets | null = null
 let mockDeviceState: MockDeviceKeyState | null = null
-let mockEncryptedKeys: unknown = null
 
 // ── Webview-openable shapes ──────────────────────────────────────────
 // Mirror of WEBVIEW_OPENABLE_SHAPES in apps/desktop/src/crypto.rs. The webview
@@ -187,6 +187,26 @@ let mockPukSeed: Uint8Array | null = null
 // ── Recovery group key mock state ───────────────────────────────────
 let mockRecoveryGroupKey: Uint8Array | null = null
 
+// ── Device-key vault ─────────────────────────────────────────────────
+// Mirrors apps/desktop/src/vault.rs: a short allowlist of JSON records, and a
+// wipe that removes them all.
+
+function mockVaultRecordKey(name: unknown): string {
+  if (!(MOCK_VAULT_RECORDS as readonly string[]).includes(name as string)) {
+    throw new Error(`vault: '${String(name)}' is not a record this vault keeps`)
+  }
+  return mockVaultStorageKey(name as string)
+}
+
+function readMockVaultRecord(name: string): unknown {
+  const raw = localStorage.getItem(mockVaultRecordKey(name))
+  return raw === null ? null : JSON.parse(raw)
+}
+
+function wipeMockVault(): void {
+  for (const name of MOCK_VAULT_RECORDS) localStorage.removeItem(mockVaultStorageKey(name))
+}
+
 // ── PIN lockout tracking ─────────────────────────────────────────────
 // Mirrors Rust-side lockout logic: escalating lockouts at thresholds, wipe at 10.
 // Persisted to localStorage to survive page reloads (simulates Rust-side vault storage).
@@ -237,7 +257,7 @@ function recordFailedPinAttempt(): void {
     // Wipe keys
     mockSecrets = null
     mockDeviceState = null
-    mockEncryptedKeys = null
+    wipeMockVault()
     pinLockoutState = { failedAttempts: 0, lockoutUntil: 0 }
     saveLockoutState()
     throw new Error('Keys wiped after too many failed attempts')
@@ -857,7 +877,6 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     const result = { ...encrypted, state }
     mockSecrets = { signingSeed, encryptionSeed, kemSeed }
     mockDeviceState = state
-    mockEncryptedKeys = result
 
     // Test-only hook: onboarding generates the seed inside this mock, so a
     // spec that needs to act as the same user from a SECOND client (e.g. the
@@ -869,11 +888,22 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     return result
   },
 
+  secure_store_get: (a) => readMockVaultRecord(a.name as string),
+
+  secure_store_set: (a) => {
+    localStorage.setItem(mockVaultRecordKey(a.name), JSON.stringify(a.value))
+  },
+
+  secure_store_delete: (a) => {
+    localStorage.removeItem(mockVaultRecordKey(a.name))
+  },
+
+  // Rust reads the blob from the vault; the caller never supplies it.
   unlock_with_pin: async (a) => {
-    const data = (mockEncryptedKeys ?? a.data) as {
+    const data = readMockVaultRecord('llamenos-encrypted-device-keys') as {
       salt: string; nonce: string; ciphertext: string; state: MockDeviceKeyState
-    }
-    if (!data) throw new Error('No key stored. Complete onboarding first.')
+    } | null
+    if (!data) throw new Error('No device key is stored')
 
     // Check lockout before attempting
     checkPinLockout()
@@ -1161,7 +1191,6 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
 
     mockSecrets = { signingSeed, encryptionSeed, kemSeed }
     mockDeviceState = state
-    mockEncryptedKeys = result
 
     return result
   },
@@ -1282,7 +1311,6 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
 
     mockSecrets = restored
     mockDeviceState = state
-    mockEncryptedKeys = result
     return result
   },
 
@@ -1473,7 +1501,6 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
   wipe_keys: () => {
     mockSecrets = null
     mockDeviceState = null
-    mockEncryptedKeys = null
     mockHubKeys.clear()
     mockServerEventKeys = []
     mockPukSeed = null
@@ -1487,9 +1514,9 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     // to see localStorage.length === 1 instead of 0.
     pinLockoutState = { failedAttempts: 0, lockoutUntil: 0 }
     localStorage.removeItem(LOCKOUT_STORAGE_KEY)
-    // Rust deletes vault.hold; the mock vault is the stronghold localStorage
-    // store, so the persisted encrypted device keys must go with it.
-    localStorage.removeItem('stronghold:llamenos:llamenos-encrypted-device-keys')
+    // Rust deletes the vault files; the mock vault is these localStorage
+    // records, so the persisted encrypted device keys must go with it.
+    wipeMockVault()
   },
 
   // The panic wipe (#2199): wipe_keys plus forgetting the configured server —
@@ -1640,7 +1667,6 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
 
     mockSecrets = { signingSeed, encryptionSeed, kemSeed }
     mockDeviceState = state
-    mockEncryptedKeys = result
     return result
   },
 

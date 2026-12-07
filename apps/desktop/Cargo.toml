@@ -30,7 +30,6 @@ serde_json = "1"
 # Bump BOTH this line and package.json's @tauri-apps/api together; a rail test
 # in tests/tauri-version-alignment.spec.ts fails loudly if they diverge again.
 tauri = { version = "=2.12.4", features = ["tray-icon", "isolation"] }
-tauri-plugin-stronghold = "2"
 tauri-plugin-store = "2"
 tauri-plugin-notification = "2"
 # `deep-link`: forwards a second instance's llamenos:// argument (#1128)
@@ -45,8 +44,6 @@ serde_json = "1"
 # Shared crypto core (in-repo since Epic 201)
 llamenos-core = { path = "../../packages/crypto" }
 sha2 = "0.10"
-hmac = "0.12"
-pbkdf2 = "0.12"
 hkdf = "0.12"
 hex = "0.4"
 aes-gcm = "0.10"

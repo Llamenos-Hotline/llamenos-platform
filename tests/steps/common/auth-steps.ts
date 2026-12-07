@@ -19,6 +19,7 @@ import {
   createUserViaApi,
   createShiftViaApi,
 } from '../../api-helpers'
+import { MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY } from '../../mocks/vault-storage'
 
 Given('the app is freshly installed', async ({ page }) => {
   // Clear all storage to simulate a fresh install
@@ -30,11 +31,8 @@ Given('the app is freshly installed', async ({ page }) => {
 })
 
 Given('no identity exists on the device', async ({ page }) => {
-  // Ensure no encrypted key exists in storage (clear both current and legacy key names)
-  await page.evaluate(() => {
-    localStorage.removeItem('stronghold:llamenos:llamenos-encrypted-device-keys')
-    localStorage.removeItem('llamenos:llamenos-encrypted-device-keys')
-  })
+  // Ensure no encrypted key exists in the (mock) vault
+  await page.evaluate(key => localStorage.removeItem(key), MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY)
 })
 
 Given('an identity exists with PIN {string}', async ({ page }, pin: string) => {

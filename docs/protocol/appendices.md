@@ -16,7 +16,7 @@ Clients implementing this protocol need the following cryptographic capabilities
 | HKDF | `@noble/hashes/hkdf` | HKDF-SHA256 |
 | AEAD | `@noble/ciphers/aes` | AES-256-GCM |
 | Argon2id | `argon2` (Rust) / `@noble/hashes/argon2` (JS) | Argon2id (64 MB, 3 iter, 4 lanes) |
-| PBKDF2 | Web Crypto API | PBKDF2-SHA256 (legacy backup/Stronghold only) |
+| PBKDF2 | Web Crypto API | PBKDF2-SHA256 (legacy backup only) |
 | Encoding | `@noble/hashes` | hex, utf8 |
 
 **Gotchas for non-JS implementations:**

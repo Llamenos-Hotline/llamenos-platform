@@ -5,7 +5,7 @@
  * with it; the draft lives here so it survives the lock and is restored on
  * unlock, keyed by call id (a call belongs to one hub, and ids are unique).
  *
- * Deliberately NOT persisted — no localStorage, Stronghold or disk. A note
+ * Deliberately NOT persisted — no localStorage, vault or disk. A note
  * draft is plaintext about a caller; writing it out would turn a UX fix into a
  * data-at-rest problem. Cleared by logout and by every wipe (`wipeKey`, which
  * both panic wipe and remote device wipe go through).

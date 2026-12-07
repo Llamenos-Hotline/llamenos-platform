@@ -124,7 +124,7 @@ Highlights (9 open gaps remain, 5 resolved in PR #288):
 - ~~Sigchain server-side signature validation~~ — RESOLVED: Ed25519 verification added
 - ~~Audit log chain verification~~ — RESOLVED: `GET /api/audit/verify` endpoint added
 - ~~Signal notification ECIES wiring~~ — RESOLVED: replaced with HPKE via platform.ts
-- **Tauri Stronghold** is initialized but device keys are stored via `tauri-plugin-store`
+- ~~Tauri Stronghold vs. Store~~ — RESOLVED (#3207): Stronghold removed; the desktop keeps the Argon2id device-key envelope in an atomic 0600 file (`apps/desktop/src/vault.rs`)
 - **SFrame** has key derivation but no media frame encryption
 - **Certificate pinning** is scaffolding only (placeholder pins)
 - **iOS DEBUG blocks** in security-critical paths need production build verification
