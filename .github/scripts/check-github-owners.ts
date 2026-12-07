@@ -1,6 +1,6 @@
 /**
  * Refuses a github.com/<owner>/ link under deploy/, docs/ or site/ whose owner is not on
- * the allowlist below (#3582). These are the trees people copy commands and addresses from.
+ * the allowlist below (#3582).
  *
  *   bun .github/scripts/check-github-owners.ts [--root DIR]
  *
