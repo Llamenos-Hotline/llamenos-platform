@@ -283,7 +283,7 @@ When('I GET the provider status for {string} under that hub', async ({ request, 
   const ps = getPS(world)
   const hubId = ps.hubId
   if (!hubId) throw new Error('No hub ID in state')
-  const { status, data } = await apiGet(request, `/hubs/${hubId}/provider-setup/status/${provider}`, ADMIN_SEED)
+  const { status, data } = await apiGet(request, `/hubs/${hubId}/provider-setup/status/${provider}`, ps.volunteerSeed ?? ADMIN_SEED)
   ps.lastStatus = status
   ps.lastData = data
   setState(world, KEY, ps)
