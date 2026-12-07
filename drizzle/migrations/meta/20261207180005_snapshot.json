@@ -1,9 +1,9 @@
 {
-  "id": "00e1ddb4-e3bf-4f96-bc2a-5a395bfce19a",
+  "id": "b963109d-f210-4718-9a81-ce5eda64a0ed",
   "prevId": "797d7061-5b66-4acf-8849-64a32e6c7690",
   "prevIds": [
     "797d7061-5b66-4acf-8849-64a32e6c7690",
-    "ce70f448-2398-43f1-8527-839179dc061e"
+    "eff50781-0094-4453-b7d6-8e32acc6b145"
   ],
   "version": "7",
   "dialect": "postgresql",
@@ -151,6 +151,10 @@
         "shift_overrides_crypto_format_known": {
           "name": "shift_overrides_crypto_format_known",
           "value": "\"shift_overrides\".\"crypto_format\" IN (1, 2)"
+        },
+        "shift_overrides_note_sealed": {
+          "name": "shift_overrides_note_sealed",
+          "value": "\"shift_overrides\".\"encrypted_note\" IS NULL OR \"shift_overrides\".\"note_envelopes\" IS NOT NULL"
         }
       },
       "isRLSEnabled": false
@@ -11866,6 +11870,10 @@
         "user_availability_blocks_crypto_format_known": {
           "name": "user_availability_blocks_crypto_format_known",
           "value": "\"user_availability_blocks\".\"crypto_format\" IN (1, 2)"
+        },
+        "user_availability_blocks_reason_sealed": {
+          "name": "user_availability_blocks_reason_sealed",
+          "value": "\"user_availability_blocks\".\"encrypted_reason\" IS NULL OR \"user_availability_blocks\".\"reason_envelopes\" IS NOT NULL"
         }
       },
       "isRLSEnabled": false
