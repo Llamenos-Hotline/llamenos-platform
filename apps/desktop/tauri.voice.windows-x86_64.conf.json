@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "vendor/linphone-runtime/windows-x86_64/resources/": ""
+    }
+  }
+}

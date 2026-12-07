@@ -34,6 +34,17 @@
 # NEVER publishes an unsigned installer: every installer must carry a minisign
 # signature that verifies against plugins.updater.pubkey, or the job fails.
 #
+# NEVER publishes a Linux or Windows installer without in-app audio (#1770).
+# Those legs build with the `voice` cargo feature against the sha256-pinned
+# liblinphone SDK, bundle its runtime, and then unpack every installer they
+# produced and prove it from the files: the app binary links liblinphone, the
+# loader resolves it to the bundled copy, that copy loads at the pinned version,
+# and the grammars, notices and licence texts are there
+# (scripts/release/check-desktop-voice-artifact.ts). 0.22.0 shipped with a green
+# build log and no audio; this check reads the artifact, never the log. macOS
+# stays without `voice` until the macOS installer is notarised (#741): it is
+# withheld from the GitHub Release until then, so there is no installer to carry it.
+#
 # Trigger: workflow_call from release.yml (the normal path), or workflow_dispatch
 # for a manual re-run.
 #
@@ -94,15 +105,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # voice_target: the liblinphone SDK pin (apps/desktop/linphone-sdk-checksums.txt)
+          # this leg builds `--features voice` against, or '' for no in-app audio.
+          # macOS stays '' until notarisation exists (#741) — see the header.
           - platform: macos-latest
             target: x86_64-apple-darwin
             os_label: macOS
+            voice_target: ''
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
             os_label: Windows
+            voice_target: windows-x86_64
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             os_label: Linux
+            voice_target: linux-x86_64
 
     runs-on: ${{ matrix.platform }}
     name: Build (${{ matrix.os_label }})
@@ -153,6 +170,10 @@ jobs:
       # Bounded install with mirror fallback and a named failure — see
       # scripts/ci/apt-install-bounded.sh and #2545 (the same unbounded step
       # hung desktop-rust for 30 minutes at a time).
+      # libasound2, libpulse0 and libudev1 are the system libraries the bundled
+      # liblinphone runtime needs (the deb/rpm declare them as dependencies): the
+      # link and the in-app audio check below both load it. p7zip-full and cpio
+      # unpack the rpm for that check.
       - name: Install Linux deps
         if: matrix.platform == 'ubuntu-22.04'
         timeout-minutes: 10
@@ -164,7 +185,12 @@ jobs:
             patchelf \
             libgtk-3-dev \
             libsoup-3.0-dev \
-            libjavascriptcoregtk-4.1-dev
+            libjavascriptcoregtk-4.1-dev \
+            libasound2 \
+            libpulse0 \
+            libudev1 \
+            p7zip-full \
+            cpio
 
       - name: Install Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -206,6 +232,26 @@ jobs:
 
       - name: Run i18n codegen
         run: bun run i18n:codegen
+
+      # In-app audio (#1770): the pinned liblinphone SDK, through the same sha256
+      # gate as everywhere else — a byte that does not hash to the pin is never
+      # extracted, and a mismatch fails the leg. Never relaxed to get a build out.
+      - name: Fetch the pinned liblinphone SDK (checksum-gated)
+        if: matrix.voice_target != ''
+        shell: bash
+        env:
+          VOICE_TARGET: ${{ matrix.voice_target }}
+        run: scripts/fetch-linphone-sdk.sh "$VOICE_TARGET"
+
+      # The dependency closure of liblinphone, its resources, NOTICES.md and the
+      # licence texts, laid out as the installer's resource directory (and, on
+      # Linux, the library directory) — what tauri.voice.<target>.conf.json bundles.
+      - name: Stage the liblinphone runtime for the installers
+        if: matrix.voice_target != ''
+        shell: bash
+        env:
+          VOICE_TARGET: ${{ matrix.voice_target }}
+        run: bun scripts/release/stage-linphone-runtime.ts "$VOICE_TARGET"
 
       # Sync version from tag into tauri.conf.json and package.json
       - name: Sync version from dispatch input
@@ -349,19 +395,24 @@ jobs:
           APP_PATH=$(find apps/desktop/target/universal-apple-darwin/release/bundle -name '*.app' -maxdepth 3 | head -1)
           echo "::warning::macOS bundle built UNSIGNED (no APPLE_CERTIFICATE configured — see #741). Skipping notarization verification. This bundle will be rejected by Gatekeeper on any tester's Mac until a paid Apple Developer account is configured. Bundle: ${APP_PATH:-not found}"
 
+      # Windows and Linux build with in-app audio: the `voice` feature links the
+      # staged SDK, and tauri.voice.<target>.conf.json bundles its runtime.
       - name: Build (Windows)
         if: matrix.platform == 'windows-latest'
+        shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: bun run tauri:build
+          VOICE_TARGET: ${{ matrix.voice_target }}
+        run: bun run tauri:build -- --features voice --config "apps/desktop/tauri.voice.${VOICE_TARGET}.conf.json"
 
       - name: Build (Linux)
         if: matrix.platform == 'ubuntu-22.04'
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: bun run tauri:build
+          VOICE_TARGET: ${{ matrix.voice_target }}
+        run: bun run tauri:build -- --features voice --config "apps/desktop/tauri.voice.${VOICE_TARGET}.conf.json"
 
       # `createUpdaterArtifacts: true` (Tauri v2 layout) makes the bundler sign
       # its updater artifacts itself: on Linux the .AppImage, .deb and .rpm; on
@@ -406,6 +457,18 @@ jobs:
               exit 1
             fi
           done
+
+      # THE in-app audio gate (#1770). Unpacks every installer this leg produced
+      # and checks the unpacked files, never the build log: the binary links
+      # liblinphone, the loader resolves it (and every bundled library) to the
+      # installer's own copy, that copy loads at the pinned version, and the
+      # grammars, NOTICES.md and licence texts are present. Any failure fails the
+      # leg, so the release job (needs: build) never publishes an installer
+      # without audio. `--find` fails if any installer type this leg builds is absent.
+      - name: Prove every installer carries in-app audio
+        if: matrix.voice_target != ''
+        shell: bash
+        run: bun scripts/release/check-desktop-voice-artifact.ts --find apps/desktop/target
 
       # Marker consumed by the release job: a macOS bundle that is not Apple-signed
       # and notarized is rejected by Gatekeeper on testers' Macs, so the release job

@@ -1,0 +1,267 @@
+// @suite: repo
+// The in-app audio artifact check (#1770), executed for real against installers
+// built here: a C "app" linked against a stand-in liblinphone.so.10, packed into a
+// .deb with dpkg-deb, then unpacked and judged by check-desktop-voice-artifact.ts
+// exactly as the release leg judges the real ones.
+//
+// Every failing case is a MUTATION of the passing fixture, so a check that always
+// fails (or always passes) cannot satisfy this file. The cases are the ways a
+// release can look complete and not be: the binary built without `voice`, the
+// library not bundled, a different library on the loader path, bytes that are not
+// the staged ones, the grammars or the notices missing.
+//
+// Needs cc and dpkg-deb (Linux). Missing tools fail the file rather than skip it.
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { parseElf, parsePe } from './binary-deps'
+import { BINARY, checkInstaller, findInstallers, PRODUCT } from './check-desktop-voice-artifact'
+import { MANIFEST, parseManifest } from './stage-linphone-runtime'
+
+const VERSION = '5.5.39'
+let scratch: string
+
+function sh(cmd: string, args: string[], cwd?: string): void {
+  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8' })
+  if (r.error || r.status !== 0) throw new Error(`${cmd} ${args.join(' ')}: ${r.error?.message ?? r.stderr}`)
+}
+
+interface Fixture {
+  /** Link the app binary against liblinphone (a `voice` build). */
+  linked: boolean
+  /** Ship liblinphone.so.10 in the package. */
+  bundled: boolean
+  /** What the bundled library reports from linphone_core_get_version(). */
+  version: string
+  /** RUNPATH of the app binary. */
+  runpath: string
+  grammars: boolean
+  noticesNamesLib: boolean
+  agplText: string
+  /** Rewrite the manifest digest (bytes that are not the staged ones). */
+  corruptManifest: boolean
+}
+
+const GOOD: Fixture = {
+  linked: true,
+  bundled: true,
+  version: VERSION,
+  runpath: `$ORIGIN/../lib/${PRODUCT}/linphone-sdk/lib:$ORIGIN/../lib`,
+  grammars: true,
+  noticesNamesLib: true,
+  agplText: 'GNU AFFERO GENERAL PUBLIC LICENSE\n',
+  corruptManifest: false,
+}
+
+let n = 0
+/** Build a .deb laid out like the real one, varied by `over`. */
+function buildDeb(over: Partial<Fixture> = {}): string {
+  const f = { ...GOOD, ...over }
+  const dir = join(scratch, `fx${n++}`)
+  const root = join(dir, 'root')
+  const sdk = join(root, 'usr', 'lib', PRODUCT, 'linphone-sdk')
+  const libDir = join(sdk, 'lib')
+  const build = join(dir, 'build')
+  for (const d of [join(root, 'DEBIAN'), join(root, 'usr', 'bin'), libDir, join(sdk, 'licenses'), build]) mkdirSync(d, { recursive: true })
+
+  // The stand-in liblinphone: a SONAME and the one symbol the probe calls.
+  writeFileSync(join(build, 'linphone.c'), `const char *linphone_core_get_version(void) { return "${f.version}"; }\n`)
+  const lib = join(build, 'liblinphone.so.10')
+  sh('cc', ['-shared', '-fPIC', '-Wl,-soname,liblinphone.so.10', '-o', lib, join(build, 'linphone.c')])
+
+  const app = join(root, 'usr', 'bin', BINARY)
+  if (f.linked) {
+    writeFileSync(join(build, 'main.c'), 'extern const char *linphone_core_get_version(void);\nint main(void) { return linphone_core_get_version()[0] == 0; }\n')
+    sh('cc', ['-o', app, join(build, 'main.c'), `-L${build}`, '-l:liblinphone.so.10', '-Wl,--no-as-needed', `-Wl,-rpath,${f.runpath}`])
+  } else {
+    writeFileSync(join(build, 'main.c'), 'int main(void) { return 0; }\n')
+    sh('cc', ['-o', app, join(build, 'main.c')])
+  }
+
+  if (f.bundled) writeFileSync(join(libDir, 'liblinphone.so.10'), readFileSync(lib))
+  const digest = createHash('sha256').update(readFileSync(lib)).digest('hex')
+  writeFileSync(join(sdk, MANIFEST), `${f.corruptManifest ? '0'.repeat(64) : digest}  liblinphone.so.10\n`)
+  if (f.grammars) {
+    mkdirSync(join(sdk, 'share', 'belr', 'grammars'), { recursive: true })
+    writeFileSync(join(sdk, 'share', 'belr', 'grammars', 'sip_grammar.belr'), 'grammar')
+  }
+  writeFileSync(join(sdk, 'NOTICES.md'), f.noticesNamesLib ? '| liblinphone | `liblinphone.so.10` | AGPL |\n' : '| nothing |\n')
+  writeFileSync(join(sdk, 'licenses', 'AGPL-3.0.txt'), f.agplText)
+  writeFileSync(join(sdk, 'licenses', 'GPL-3.0.txt'), '                    GNU GENERAL PUBLIC LICENSE\n')
+  writeFileSync(join(sdk, 'licenses', 'LGPL-2.1.txt'), 'GNU LESSER GENERAL PUBLIC LICENSE\n')
+  writeFileSync(join(root, 'DEBIAN', 'control'), 'Package: hotline-fixture\nVersion: 1.0\nArchitecture: amd64\nMaintainer: test <test@example.invalid>\nDescription: fixture\n')
+  const deb = join(dir, 'fixture.deb')
+  sh('dpkg-deb', ['--root-owner-group', '--build', root, deb])
+  return deb
+}
+
+function judge(over: Partial<Fixture> = {}) {
+  const r = checkInstaller(buildDeb(over), VERSION)
+  return { ok: r.ok, out: r.lines.join('\n') }
+}
+
+beforeAll(() => {
+  scratch = mkdtempSync(join(tmpdir(), 'voice-artifact-test-'))
+})
+afterAll(() => rmSync(scratch, { recursive: true, force: true }))
+
+describe('check-desktop-voice-artifact: judges the installer, not the build (#1770)', () => {
+  test('passes an installer whose binary links the bundled liblinphone', () => {
+    const { ok, out } = judge()
+    expect(out).toContain(`was built with voice: DT_NEEDED liblinphone.so.10`)
+    expect(out).toContain(`linphone_core_get_version() = ${VERSION}`)
+    expect(out).toContain('all 1 bundled libraries load from the installer')
+    // Listed by where it is in the unpacked installer, not where staging put it.
+    expect(out).toMatch(new RegExp(`^  LIB   usr/lib/${PRODUCT}/linphone-sdk/lib/liblinphone\\.so\\.10  sha256:[0-9a-f]{16}$`, 'm'))
+    expect(out).not.toContain('FAIL')
+    expect(ok).toBe(true)
+  })
+
+  test('FAILS a binary built without voice (the 0.22.0 defect)', () => {
+    const { ok, out } = judge({ linked: false })
+    expect(out).toContain('built WITHOUT the voice feature')
+    expect(ok).toBe(false)
+  })
+
+  test('FAILS a voice binary whose installer does not carry liblinphone', () => {
+    const { ok, out } = judge({ bundled: false })
+    expect(out).toContain('ldd: not found: liblinphone.so.10')
+    expect(ok).toBe(false)
+  })
+
+  test('FAILS when the loader resolves liblinphone outside the installer', () => {
+    const elsewhere = join(scratch, 'system-lib')
+    mkdirSync(elsewhere, { recursive: true })
+    writeFileSync(join(elsewhere, 'linphone.c'), `const char *linphone_core_get_version(void) { return "${VERSION}"; }\n`)
+    sh('cc', ['-shared', '-fPIC', '-Wl,-soname,liblinphone.so.10', '-o', join(elsewhere, 'liblinphone.so.10'), join(elsewhere, 'linphone.c')])
+    const { ok, out } = judge({ runpath: elsewhere })
+    expect(out).toContain('not to a file inside the installer')
+    expect(ok).toBe(false)
+  })
+
+  test('FAILS a bundled library that is not the pinned version', () => {
+    const { ok, out } = judge({ version: '5.5.38' })
+    expect(out).toContain(`did not load as ${VERSION}`)
+    expect(ok).toBe(false)
+  })
+
+  test('FAILS bundled bytes that are not the staged ones', () => {
+    const { ok, out } = judge({ corruptManifest: true })
+    expect(out).toContain('liblinphone.so.10 (sha256 differs)')
+    expect(ok).toBe(false)
+  })
+
+  test('FAILS an installer without the belr grammars (liblinphone aborts without them)', () => {
+    const { ok, out } = judge({ grammars: false })
+    expect(out).toContain('sip_grammar.belr')
+    expect(ok).toBe(false)
+  })
+
+  test('FAILS notices that do not name a bundled library', () => {
+    const { ok, out } = judge({ noticesNamesLib: false })
+    expect(out).toContain('NOTICES.md does not name: liblinphone.so.10')
+    expect(ok).toBe(false)
+  })
+
+  test('FAILS when the AGPL text is not shipped', () => {
+    const { ok, out } = judge({ agplText: 'something else\n' })
+    expect(out).toContain('AGPL-3.0.txt missing or not the GNU AFFERO GENERAL PUBLIC LICENSE text')
+    expect(ok).toBe(false)
+  })
+
+  test('--find refuses a leg that did not produce every installer type', () => {
+    const dir = join(scratch, 'find', 'release', 'bundle', 'deb')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'x.deb'), '')
+    expect(() => findInstallers(join(scratch, 'find'), 'linux')).toThrow(/AppImage/)
+    writeFileSync(join(dir, 'x.AppImage'), '')
+    writeFileSync(join(dir, 'x.rpm'), '')
+    expect(findInstallers(join(scratch, 'find'), 'linux')).toHaveLength(3)
+    expect(() => findInstallers(join(scratch, 'find'), 'win32')).toThrow(/msi/)
+    expect(() => findInstallers(join(scratch, 'find'), 'darwin')).toThrow(/no release leg/)
+  })
+})
+
+describe('binary-deps: reads dependency tables from the bytes', () => {
+  test('ELF: DT_NEEDED and RUNPATH of a linked binary', () => {
+    const deb = buildDeb()
+    const out = join(scratch, 'elf-x')
+    sh('dpkg-deb', ['-x', deb, out])
+    const d = parseElf(readFileSync(join(out, 'usr', 'bin', BINARY)))
+    expect(d.needed).toContain('liblinphone.so.10')
+    expect(d.needed).toContain('libc.so.6')
+    expect(d.runpath).toEqual([`$ORIGIN/../lib/${PRODUCT}/linphone-sdk/lib`, '$ORIGIN/../lib'])
+  })
+
+  test('ELF: refuses a truncated file instead of reporting no dependencies', () => {
+    const deb = buildDeb()
+    const out = join(scratch, 'elf-t')
+    sh('dpkg-deb', ['-x', deb, out])
+    const b = readFileSync(join(out, 'usr', 'bin', BINARY))
+    expect(() => parseElf(b.subarray(0, 200))).toThrow(/truncated|outside/)
+    expect(() => parseElf(Buffer.from('not an elf at all, padding padding padding padding padding padding'))).toThrow(/not an ELF/)
+  })
+
+  /** A minimal PE32+ image: one section holding an import and a delay-import directory. */
+  function pe(imports: string[], delay: string[]): Buffer {
+    const b = Buffer.alloc(0x800)
+    b.write('MZ', 0, 'latin1')
+    const peOff = 0x80
+    b.writeUInt32LE(peOff, 0x3c)
+    b.writeUInt32LE(0x00004550, peOff)
+    b.writeUInt16LE(0x8664, peOff + 4) // machine
+    b.writeUInt16LE(1, peOff + 6) // one section
+    const optSize = 240
+    b.writeUInt16LE(optSize, peOff + 20)
+    const opt = peOff + 24
+    b.writeUInt16LE(0x20b, opt)
+    b.writeUInt32LE(16, opt + 108)
+    const ddir = opt + 112
+    const sect = opt + optSize
+    const VA = 0x1000
+    const RAW = 0x400
+    b.write('.idata\0\0', sect, 'latin1')
+    b.writeUInt32LE(0x400, sect + 8)
+    b.writeUInt32LE(VA, sect + 12)
+    b.writeUInt32LE(0x400, sect + 16)
+    b.writeUInt32LE(RAW, sect + 20)
+    // Layout inside the section: import descriptors, delay descriptors, then names.
+    let names = 0x200
+    const name = (s: string) => { const rva = VA + names; b.write(`${s}\0`, RAW + names, 'latin1'); names += s.length + 1; return rva }
+    let d = 0
+    for (const i of imports) { b.writeUInt32LE(1, RAW + d); b.writeUInt32LE(name(i), RAW + d + 12); b.writeUInt32LE(1, RAW + d + 16); d += 20 }
+    d += 20 // all-zero terminator
+    const delayStart = d
+    for (const i of delay) { b.writeUInt32LE(1, RAW + d); b.writeUInt32LE(name(i), RAW + d + 4); d += 32 }
+    b.writeUInt32LE(VA, ddir + 8) // [1] import
+    b.writeUInt32LE(delayStart, ddir + 12)
+    if (delay.length) b.writeUInt32LE(VA + delayStart, ddir + 13 * 8)
+    return b
+  }
+
+  test('PE: import and delay-import DLL names', () => {
+    const d = parsePe(pe(['liblinphone.dll', 'KERNEL32.dll'], ['bctoolbox.dll']))
+    expect(d.imports).toEqual(['liblinphone.dll', 'KERNEL32.dll'])
+    expect(d.delayImports).toEqual(['bctoolbox.dll'])
+  })
+
+  test('PE: a binary without liblinphone reports exactly what it imports', () => {
+    expect(parsePe(pe(['KERNEL32.dll'], [])).imports).toEqual(['KERNEL32.dll'])
+  })
+
+  test('PE: refuses a truncated image', () => {
+    expect(() => parsePe(pe(['liblinphone.dll'], []).subarray(0, 0x300))).toThrow(/truncated|no section/)
+  })
+})
+
+describe('the staging manifest', () => {
+  test('parses digest + name lines and refuses anything else', () => {
+    const m = parseManifest(`${'a'.repeat(64)}  liblinphone.so.10\n${'b'.repeat(64)}  libortp.so.15\n`)
+    expect([...m.keys()]).toEqual(['liblinphone.so.10', 'libortp.so.15'])
+    expect(() => parseManifest('')).toThrow(/no libraries/)
+    expect(() => parseManifest('nothex  liblinphone.so.10\n')).toThrow(/malformed/)
+  })
+})

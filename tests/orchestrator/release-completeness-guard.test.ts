@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
@@ -493,5 +493,115 @@ describe('rail: every alias the guard requires is actually produced by a build w
         /fastlane\s+(deliver|supply|pilot|upload)|upload_to_(play_store|testflight)|altool|notarytool\s+submit\s+.*testflight/i,
       )
     }
+  })
+})
+
+/**
+ * Rail for #1770: 0.22.0's release notes advertised in-app audio, its build log
+ * was green, and its AppImage had none — `voice` was never enabled and the
+ * liblinphone runtime never bundled. The asset guard above checks that each
+ * installer is ATTACHED; what is INSIDE a desktop installer is proven on its
+ * build leg by scripts/release/check-desktop-voice-artifact.ts, which unpacks the
+ * installer and judges the files (its own functional tests break it eight ways,
+ * scripts/release/check-desktop-voice-artifact.test.ts). This block pins that
+ * the release actually runs it, on the right legs, at the right point, and
+ * cannot be made advisory.
+ */
+describe('rail: a desktop installer without in-app audio must not publish (#1770)', () => {
+  interface MatrixLeg { platform: string; os_label: string; voice_target: string }
+  interface Step { name?: string; if?: string; run?: string; shell?: string; env?: Record<string, string>; 'continue-on-error'?: unknown }
+  interface Job { needs?: string | string[]; strategy?: { matrix?: { include?: MatrixLeg[] } }; steps?: Step[]; 'continue-on-error'?: unknown }
+  const tauriDoc = () => parseYaml(readFileSync(join(WORKFLOWS, 'tauri-release.yml'), 'utf8')) as { jobs: Record<string, Job> }
+  const build = () => {
+    const job = tauriDoc().jobs['build']
+    if (!job?.steps || !job.strategy?.matrix?.include) throw new Error('tauri-release.yml has no build job with a matrix and steps')
+    return { steps: job.steps, legs: job.strategy.matrix.include, job }
+  }
+  const idx = (steps: Step[], name: string) => {
+    const i = steps.findIndex((s) => s.name === name)
+    if (i < 0) throw new Error(`no step "${name}" in tauri-release.yml's build job`)
+    return i
+  }
+  const DESKTOP = join(process.cwd(), 'apps', 'desktop')
+  const pins = readFileSync(join(DESKTOP, 'linphone-sdk-checksums.txt'), 'utf8')
+    .split('\n')
+    .filter((l) => l.trim() && !l.trim().startsWith('#'))
+    .map((l) => l.trim().split(/\s+/)[0])
+  const VOICE_CHECK = 'Prove every installer carries in-app audio'
+
+  it('Linux and Windows build with voice against a pinned SDK; macOS waits for notarisation (#741)', () => {
+    const legs = new Map(build().legs.map((l) => [l.os_label, l]))
+    expect([...legs.keys()].sort()).toEqual(['Linux', 'Windows', 'macOS'])
+    for (const os of ['Linux', 'Windows']) {
+      const t = legs.get(os)!.voice_target
+      expect(pins, `${os}'s voice_target must name a pin in linphone-sdk-checksums.txt`).toContain(t)
+      expect(existsSync(join(DESKTOP, `tauri.voice.${t}.conf.json`)), `no bundle config for ${t}`).toBe(true)
+    }
+    expect(legs.get('macOS')!.voice_target).toBe('')
+    expect(readFileSync(join(WORKFLOWS, 'tauri-release.yml'), 'utf8')).toContain("macOS stays '' until notarisation exists (#741)")
+  })
+
+  it('the Linux and Windows builds pass --features voice and their bundle config; the macOS build does not', () => {
+    const { steps } = build()
+    for (const name of ['Build (Linux)', 'Build (Windows)']) {
+      const s = steps[idx(steps, name)]!
+      expect(s.run).toContain('--features voice')
+      expect(s.run).toContain('--config "apps/desktop/tauri.voice.${VOICE_TARGET}.conf.json"')
+      expect(s.env?.['VOICE_TARGET']).toBe('${{ matrix.voice_target }}')
+    }
+    expect(steps[idx(steps, 'Build (macOS universal)')]!.run).not.toContain('voice')
+  })
+
+  it('the SDK is fetched through the sha256 gate and staged before any build', () => {
+    const { steps } = build()
+    const fetch = idx(steps, 'Fetch the pinned liblinphone SDK (checksum-gated)')
+    const stage = idx(steps, 'Stage the liblinphone runtime for the installers')
+    expect(steps[fetch]!.run).toBe('scripts/fetch-linphone-sdk.sh "$VOICE_TARGET"')
+    expect(steps[stage]!.run).toBe('bun scripts/release/stage-linphone-runtime.ts "$VOICE_TARGET"')
+    for (const i of [fetch, stage]) expect(steps[i]!.if).toBe("matrix.voice_target != ''")
+    expect(fetch).toBeLessThan(stage)
+    for (const b of ['Build (Linux)', 'Build (Windows)', 'Build (macOS universal)']) expect(stage).toBeLessThan(idx(steps, b))
+  })
+
+  it('every installer is judged after it is built and signed, before it is uploaded — and the check cannot be advisory', () => {
+    const { steps, job } = build()
+    const check = idx(steps, VOICE_CHECK)
+    const s = steps[check]!
+    expect(s.run).toBe('bun scripts/release/check-desktop-voice-artifact.ts --find apps/desktop/target')
+    expect(s.if).toBe("matrix.voice_target != ''")
+    expect(s['continue-on-error']).toBeUndefined()
+    expect(job['continue-on-error']).toBeUndefined()
+    for (const b of ['Build (Linux)', 'Build (Windows)', 'Sign any .deb / .rpm / .dmg installer Tauri left unsigned']) {
+      expect(check, `"${VOICE_CHECK}" must run after "${b}"`).toBeGreaterThan(idx(steps, b))
+    }
+    expect(check).toBeLessThan(idx(steps, 'Upload artifacts'))
+    // The publish job only ever sees what a passing build leg uploaded.
+    const needs = tauriDoc().jobs['release']?.needs
+    expect(Array.isArray(needs) ? needs : [needs]).toContain('build')
+  })
+
+  it('the PR dry run builds exactly what the release builds, without the signing key', () => {
+    const voiceYml = readFileSync(join(WORKFLOWS, 'desktop-voice.yml'), 'utf8')
+    const doc = parseYaml(voiceYml) as { jobs: Record<string, Job> }
+    const steps = doc.jobs['bundle']?.steps ?? []
+    const dry = steps.find((st) => st.name === 'Build the installers with in-app audio')?.run ?? ''
+    const release = build().steps[idx(build().steps, 'Build (Linux)')]!.run!
+    expect(dry).toBe(`${release} --config '{"bundle":{"createUpdaterArtifacts":false}}'`)
+    expect(steps.find((st) => st.name === VOICE_CHECK)?.run).toBe('bun scripts/release/check-desktop-voice-artifact.ts --find apps/desktop/target')
+    expect(voiceYml).not.toMatch(/secrets\./)
+  })
+
+  it('the Linux install paths agree on one product directory: bundle config, RUNPATH and the check', () => {
+    const product = (JSON.parse(readFileSync(join(DESKTOP, 'tauri.conf.json'), 'utf8')) as { productName: string }).productName
+    const linux = JSON.parse(readFileSync(join(DESKTOP, 'tauri.voice.linux-x86_64.conf.json'), 'utf8')) as {
+      bundle: { linux: Record<'deb' | 'rpm' | 'appimage', { files: Record<string, string> }> }
+    }
+    for (const pkg of ['deb', 'rpm'] as const) {
+      expect(Object.keys(linux.bundle.linux[pkg].files)).toEqual([`/usr/lib/${product}/linphone-sdk/lib`])
+    }
+    expect(Object.keys(linux.bundle.linux.appimage.files)).toEqual(['/usr/lib'])
+    const buildRs = readFileSync(join(DESKTOP, 'build.rs'), 'utf8')
+    expect(buildRs).toContain('conf["productName"]')
+    expect(buildRs).toContain('-Wl,-rpath,$ORIGIN/../lib/{product}/linphone-sdk/lib:$ORIGIN/../lib')
   })
 })
