@@ -87,7 +87,7 @@ async function setWindow(hubId: string, category: string, days: number) {
     .where(sql`${schema.retentionSettings.hubId} = ${hubId} AND ${schema.retentionSettings.category} = ${category}`)
 }
 
-/** A conversation with a message, a contact identifier and one file whose blobs are in `store`. */
+/** A conversation with a message, a contact identifier, a thread-key generation and one file whose blobs are in `store`. */
 async function seedConversation(store: ListableStore, hubId: string, lastActivity: Date) {
   const [conv] = await fresh.db.insert(schema.conversations).values({
     hubId, createdAt: lastActivity, lastMessageAt: lastActivity, messageCount: 1,
@@ -96,6 +96,7 @@ async function seedConversation(store: ListableStore, hubId: string, lastActivit
     conversationId: conv.id, direction: 'inbound', encryptedContent: 'ciphertext', createdAt: lastActivity,
   })
   await fresh.db.insert(schema.contactIdentifiers).values({ conversationId: conv.id, encryptedIdentifier: 'sealed-number' })
+  await fresh.db.insert(schema.threadKeyGenerations).values({ hubId, threadId: conv.id, gen: 1, pk: 'p', sealed: {} })
   const [file] = await fresh.db.insert(schema.files).values({
     hubId, ownerKind: 'conversation', conversationId: conv.id, uploadedBy: 'x', status: 'complete',
   }).returning()
@@ -138,7 +139,7 @@ describe('a new hub has a lifetime for every category (the stage-1 gate)', () =>
 })
 
 describe('the conversation skeleton goes together, blobs included', () => {
-  it('purges an expired conversation, its messages, identifier and files, and leaves no blob', async () => {
+  it('purges an expired conversation, its messages, identifier, thread keys and files, and leaves no blob', async () => {
     const hubId = await createHub()
     const store = new ListableStore()
     const { retention } = build(store)
@@ -152,7 +153,9 @@ describe('the conversation skeleton goes together, blobs included', () => {
     expect(await rowCount('messages', `conversation_id = '${old.convId}'`)).toBe(0)
     expect(await rowCount('contact_identifiers', `conversation_id = '${old.convId}'`)).toBe(0)
     expect(await rowCount('files', `id = '${old.fileId}'`)).toBe(0)
+    expect(await rowCount('thread_key_generations', `thread_id = '${old.convId}'`)).toBe(0)
     expect(await rowCount('conversations', `id = '${recent.convId}'`)).toBe(1)
+    expect(await rowCount('thread_key_generations', `thread_id = '${recent.convId}'`)).toBe(1)
     // Storage: the bucket listing holds nothing of the old file, and all of the recent one.
     expect(store.keysUnder(`files/${old.fileId}/`)).toEqual([])
     expect(store.keysUnder(`files/${recent.fileId}/`)).toHaveLength(4)
