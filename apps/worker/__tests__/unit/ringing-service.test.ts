@@ -820,7 +820,7 @@ describe('startParallelRinging — total PBX outage through the real sip-bridge 
     resetAllCircuitBreakers()
     // Real timers: the adapter signs the request with WebCrypto and the retry backoff
     // (~2s) must elapse for real, which fake timers do not advance reliably.
-    const adapter = new AsteriskAdapter('http://ari', 'u', 'p', '+15550000000', 'https://bridge.example.com', 'secret')
+    const adapter = new AsteriskAdapter('+15550000000', 'https://bridge.example.com', 'secret')
     mockAdapter.ringVolunteers.mockImplementation((params) => adapter.ringVolunteers(params))
     // A fresh Response per call: a body can be read once and the ring is retried.
     globalThis.fetch = vi.fn().mockImplementation(async () =>

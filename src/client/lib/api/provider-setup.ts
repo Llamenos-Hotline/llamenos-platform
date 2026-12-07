@@ -129,12 +129,15 @@ export async function configureWebhooks(
 }
 
 /**
- * Provision the SIP trunk of the provider saved for the active hub. The carrier
- * password goes to the PBX and nowhere else: it is not in the answer, and
- * `getSipTrunkStatus` never returns it either.
+ * Provision the self-hosted PBX's SIP trunk. The PBX has one trunk for every
+ * hub, so it is written under no hub and takes the instance operator's
+ * permission (#1332). The carrier password goes to the PBX and nowhere else: it
+ * is not in the answer, and `getSipTrunkStatus` never returns it either.
  */
-export async function createSipTrunk(body: CreateSipTrunkRequest): Promise<SipTrunkConfigResponse> {
-  return request<SipTrunkConfigResponse>(hp('/provider-setup/create-sip-trunk'), {
+export async function createSipTrunk(
+  body: CreateSipTrunkRequest & { provider: 'asterisk' },
+): Promise<SipTrunkConfigResponse> {
+  return request<SipTrunkConfigResponse>('/provider-setup/create-sip-trunk', {
     method: 'POST',
     body: JSON.stringify(body satisfies CreateSipTrunkRequest),
   })

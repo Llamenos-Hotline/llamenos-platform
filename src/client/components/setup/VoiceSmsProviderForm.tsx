@@ -33,7 +33,7 @@ export function VoiceSmsProviderForm({ data, onChange }: Props) {
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ ok: boolean; error?: string } | null>(null)
   const [saving, setSaving] = useState(false)
-  // The SIP trunk is written through the saved provider's credentials
+  // The SIP trunk is read and provisioned only for a saved provider
   const [saved, setSaved] = useState(false)
 
   const provider = data.telephonyProvider || { type: 'twilio' as TelephonyProviderType }
@@ -162,26 +162,7 @@ export function VoiceSmsProviderForm({ data, onChange }: Props) {
           </div>
         )}
 
-        {selectedType === 'asterisk' && (
-          <>
-            <div className="space-y-1">
-              <Label>{t('telephonyProvider.ariUrl')}</Label>
-              <Input value={provider.ariUrl || ''} onChange={e => update({ ariUrl: e.target.value })} placeholder="http://asterisk:8088" data-testid="ari-url" />
-              <p className="text-xs text-muted-foreground">{t('telephonyProvider.ariUrlHelp')}</p>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label>{t('telephonyProvider.ariUsername')}</Label>
-                <Input value={provider.ariUsername || ''} onChange={e => update({ ariUsername: e.target.value })} />
-              </div>
-              <div className="space-y-1">
-                <Label>{t('telephonyProvider.ariPassword')}</Label>
-                <Input type="password" value={provider.ariPassword || ''} onChange={e => update({ ariPassword: e.target.value })} />
-              </div>
-            </div>
-            <SipTrunkForm providerSaved={saved} />
-          </>
-        )}
+        {selectedType === 'asterisk' && <SipTrunkForm providerSaved={saved} />}
       </div>
 
       {/* Test result */}

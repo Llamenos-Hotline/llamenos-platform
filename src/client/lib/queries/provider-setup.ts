@@ -24,8 +24,8 @@ export function useWebhookUrls(enabled = true) {
 
 /**
  * The SIP trunk the PBX holds for the hub being browsed, and whether it can
- * reach the carrier (#1330). Only meaningful once the provider is saved: the
- * server reads the trunk through the provider's saved credentials.
+ * reach the carrier (#1330). Only meaningful once the provider is saved: until
+ * then the server answers that the hub holds no trunk.
  */
 export function useSipTrunkStatus(enabled: boolean) {
   return useQuery({

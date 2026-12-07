@@ -212,33 +212,6 @@ export function TelephonyProviderSection({ config, draft, onConfigChange, onDraf
         {/* Asterisk fields */}
         {draft.type === 'asterisk' && (
           <>
-            <div className="space-y-1">
-              <Label>{t('telephonyProvider.ariUrl')}</Label>
-              <p className="text-xs text-muted-foreground">{t('telephonyProvider.ariUrlHelp')}</p>
-              <Input
-                value={draft.ariUrl || ''}
-                onChange={(e) => updateDraft({ ariUrl: e.target.value })}
-                placeholder="http://asterisk:8088"
-                data-testid="ari-url"
-              />
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label>{t('telephonyProvider.ariUsername')}</Label>
-                <Input
-                  value={draft.ariUsername || ''}
-                  onChange={(e) => updateDraft({ ariUsername: e.target.value })}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>{t('telephonyProvider.ariPassword')}</Label>
-                <Input
-                  type="password"
-                  value={draft.ariPassword || ''}
-                  onChange={(e) => updateDraft({ ariPassword: e.target.value })}
-                />
-              </div>
-            </div>
             <SipTrunkForm providerSaved={config?.type === 'asterisk'} />
             <div className="space-y-1">
               <Label>{t('telephonyProvider.bridgeCallbackUrl')}</Label>

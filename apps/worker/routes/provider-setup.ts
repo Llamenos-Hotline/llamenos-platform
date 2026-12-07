@@ -7,7 +7,7 @@ import { validator } from '../openapi/validator'
 import { z } from 'zod'
 import type { AppEnv } from '../types'
 import { resolveTargetHub } from '../lib/hub-scope'
-import { requirePermission } from '../middleware/permission-guard'
+import { requirePermission, requireAnyPermission } from '../middleware/permission-guard'
 import { checkRateLimit } from '../lib/helpers'
 import { authErrors, notFoundError } from '../openapi/helpers'
 import {
@@ -137,6 +137,17 @@ const ConfigureWebhooksRequestSchema = z.object({
   enableSms: z.boolean().optional().default(false),
   hubId: z.string().optional(),
 })
+
+/**
+ * What may provision the self-hosted PBX's SIP trunk. The trunk is ONE object
+ * for the whole PBX — fixed ids, one carrier for every hub — and it routes
+ * volunteer ringing (`PJSIP/<volunteer phone>@trunk`), so whoever sets its
+ * carrier host decides where every volunteer's number is sent (#1332). That is
+ * a platform control, held by the instance's operator and by no hub role:
+ * `telephony:manage-providers` is a hub's and stays the gate for a hosted
+ * provider's trunk, which is that hub's own account.
+ */
+const PLATFORM_TRUNK_PERMISSION = 'system:manage-instance'
 
 const TestConnectionRequestSchema = z.object({
   provider: z.string(),
@@ -819,10 +830,12 @@ providerSetup.post('/configure-webhooks',
 
 // ── Create SIP Trunk ───────────────────────────────────────────────────────
 providerSetup.post('/create-sip-trunk',
-  requirePermission('telephony:manage-providers'),
+  // Coarse gate only; which of the two applies depends on the provider, so the
+  // handler holds the caller to the right one.
+  requireAnyPermission('telephony:manage-providers', PLATFORM_TRUNK_PERMISSION),
   describeRoute({
     tags: ['Provider Setup'],
-    summary: 'Create a SIP trunk for a provider',
+    summary: 'Create a SIP trunk for a provider (the self-hosted PBX\'s needs system:manage-instance and no hub)',
     responses: {
       200: {
         description: 'SIP trunk configuration',
@@ -841,7 +854,23 @@ providerSetup.post('/create-sip-trunk',
     const services = c.get('services')
 
     try {
-      const hubId = validateBodyHubAccess(c, body.hubId, 'telephony:manage-providers')
+      if (body.provider === 'asterisk') {
+        // The PBX's trunk belongs to the PBX, not to a hub: a platform
+        // permission, held globally (under a hub path the permission set is
+        // the hub's, and a hub names no part of this), against the PBX the
+        // deployment declared — so there is no hub and no endpoint to supply.
+        if (!permissionGranted(c.get('permissions'), PLATFORM_TRUNK_PERMISSION)) {
+          return c.json({ error: 'Forbidden', required: PLATFORM_TRUNK_PERMISSION }, 403)
+        }
+        if (body.hubId || c.get('hubId')) {
+          return c.json({ error: 'The self-hosted PBX has one SIP trunk for every hub; it is not provisioned per hub' }, 400)
+        }
+      } else if (!permissionGranted(c.get('permissions'), 'telephony:manage-providers')) {
+        return c.json({ error: 'Forbidden', required: 'telephony:manage-providers' }, 403)
+      }
+      const hubId = body.provider === 'asterisk'
+        ? undefined
+        : validateBodyHubAccess(c, body.hubId, 'telephony:manage-providers')
       const trunk = await services.providerSetup.createSipTrunk(
         body.provider as Parameters<typeof services.providerSetup.createSipTrunk>[0],
         {
@@ -852,6 +881,15 @@ providerSetup.post('/create-sip-trunk',
         },
         hubId,
       )
+      if (body.provider === 'asterisk') {
+        // Who pointed every volunteer's ringing at which carrier. The carrier's
+        // host is operational, not caller-identifying; its credentials never are.
+        await audit(services.audit, 'sipTrunkProvisioned', c.get('pubkey'), {
+          provider: body.provider,
+          carrierHost: body.domain,
+          registration: Boolean(body.username),
+        }, { request: c.req.raw, hmacSecret: c.env.HMAC_SECRET }, null)
+      }
       // Never return a SIP password: carrier-issued ones live only on the PBX
       return c.json({
         sipProvider: trunk.sipProvider,

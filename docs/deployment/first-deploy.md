@@ -105,7 +105,8 @@ different legs with different trust roots:
    is: set `SIP_CARRIER_SOURCES` (Ansible: `kamailio_carrier_sources`) to the
    carrier's own signalling addresses — IPv4 addresses or CIDRs from your
    carrier's documentation — and give the **same list** as `inboundMatch` when
-   you create the trunk (`POST /api/provider-setup/create-sip-trunk`). The edge
+   you create the trunk (`POST /api/provider-setup/create-sip-trunk` — an instance-operator action,
+   `system:manage-instance`, because the one trunk serves every hub). The edge
    is where the carrier is authenticated: it relays an initial request on
    UDP/TCP 5060 only from the carrier's addresses (and the PBX), refuses
    everything else with `403`, and tells the PBX which calls are the trunk's with

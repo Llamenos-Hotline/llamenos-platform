@@ -43,10 +43,11 @@ Feature: Telephony Provider Configuration
     When I switch the provider to "plivo"
     Then I should see "Auth ID"
     When I switch the provider to "asterisk"
-    Then I should see "ARI URL"
-    And I should see "ARI Username"
-    And I should see "ARI Password"
-    And I should see "Bridge Callback URL"
+    Then I should see "Bridge Callback URL"
+    # The PBX's ARI endpoint is the deployment's, never a field an admin types (#1332)
+    And I should not see "ARI URL"
+    And I should not see "ARI Username"
+    And I should not see "ARI Password"
 
   Scenario: Save button disabled when phone number is empty
     When I expand the "Telephony Provider" section

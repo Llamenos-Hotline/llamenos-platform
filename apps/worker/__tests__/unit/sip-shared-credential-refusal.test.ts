@@ -1,10 +1,11 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
   sipCredentialsMayBeIssued,
   isSipConfigured,
   generateSipParams,
 } from '@worker/telephony/sip-tokens'
 import type { TelephonyProviderConfig } from '@shared/types'
+import { declareDeploymentAri } from '../helpers/deployment-ari'
 
 /**
  * #1203 — `/api/telephony/sip-token` would hand every volunteer the hub's own
@@ -38,14 +39,15 @@ function asteriskConfig(): TelephonyProviderConfig {
   return {
     type: 'asterisk',
     phoneNumber: '+1234567890',
-    ariUrl: 'http://asterisk:8088',
-    ariUsername: 'llamenos',
-    ariPassword: 'ari-pass',
     sipDomain: 'pbx.example.org',
   } as unknown as TelephonyProviderConfig
 }
 
 describe('#1203 shared SIP trunk credential is not issued', () => {
+  let restoreAri: () => void
+  beforeEach(() => { restoreAri = declareDeploymentAri() })
+  afterEach(() => restoreAri())
+
   it('refuses to issue for a fully SIP-configured vendor provider', () => {
     const config = twilioConfig()
     // The provider IS configured — this is not "nothing to issue", it is
@@ -85,9 +87,13 @@ describe('#1203 shared SIP trunk credential is not issued', () => {
     // sipDomain absent: clients would have nowhere to register.
     expect(isSipConfigured(asteriskConfig())).toBe(true)
     expect(isSipConfigured({ ...asteriskConfig(), sipDomain: undefined })).toBe(false)
-    expect(isSipConfigured({ ...asteriskConfig(), ariUrl: undefined })).toBe(false)
-    expect(isSipConfigured({ ...asteriskConfig(), ariUsername: undefined })).toBe(false)
-    expect(isSipConfigured({ ...asteriskConfig(), ariPassword: undefined })).toBe(false)
+    // ...and nowhere to provision the volunteer's endpoint: ARI is the deployment's.
+    const restore = declareDeploymentAri({ ARI_REST_URL: undefined })
+    try {
+      expect(isSipConfigured(asteriskConfig())).toBe(false)
+    } finally {
+      restore()
+    }
   })
 
   /**

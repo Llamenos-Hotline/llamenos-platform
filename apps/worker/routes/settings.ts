@@ -59,7 +59,7 @@ import { authErrors } from '../openapi/helpers'
 import { audit } from '../services/audit'
 import { redactMessagingConfig } from '../services/messaging-secrets'
 import { ServiceError } from '../services/service-error'
-import { validateExternalUrlWithDns } from '../lib/ssrf-guard'
+import { ariAuthorization, deploymentAri } from '../lib/deployment-ari'
 import {
   getMessagingAdapterFromService,
   resolveHubTelephony,
@@ -685,16 +685,21 @@ scoped.post('/telephony-provider/test',
           testHeaders['Authorization'] = 'Basic ' + btoa(`${body.authId}:${body.authToken}`)
           break
         case 'asterisk': {
-          if (!body.ariUrl) {
-            return c.json({ error: 'ARI URL is required' }, 400)
+          // The PBX is the deployment's (ARI_REST_URL, ARI_USERNAME, ARI_PASSWORD):
+          // nothing in the request names it, so there is no destination to
+          // guard and nothing to point anywhere.
+          const ari = deploymentAri()
+          if (!ari) {
+            return c.json({ error: 'This deployment declares no Asterisk ARI endpoint' }, 400)
           }
-          const ariError = await validateExternalUrlWithDns(body.ariUrl, 'ARI URL')
-          if (ariError) {
-            return c.json({ error: ariError }, 400)
-          }
-          testUrl = `${body.ariUrl}/api/asterisk/info`
-          testHeaders['Authorization'] = 'Basic ' + btoa(`${body.ariUsername}:${body.ariPassword}`)
-          break
+          const testRes = await safeFetch(`${ari.ariUrl}/asterisk/info`, {
+            headers: { Authorization: ariAuthorization(ari) },
+            ssrfGuard: false,
+          })
+          await testRes.body?.cancel()
+          return testRes.ok
+            ? c.json({ ok: true })
+            : c.json({ error: `Provider returned ${testRes.status}` }, 400)
         }
         default:
           return c.json({ error: 'Unknown provider type' }, 400)

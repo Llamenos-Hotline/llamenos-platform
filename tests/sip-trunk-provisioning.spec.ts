@@ -8,6 +8,8 @@ import { mockAdminSettingsApi } from './admin-settings-api-mock'
 test.setTimeout(90_000)
 
 const TRUNK_ROUTE = /\/api\/(hubs\/[^/]+\/)?provider-setup\/(create-sip-trunk|sip-trunk)(\?|$)/
+// The PBX has one trunk for every hub, and the server refuses to write it under one (#1332).
+const PLATFORM_CREATE_PATH = '/api/provider-setup/create-sip-trunk'
 const CARRIER_PASSWORD = 'carrier-issued-secret'
 
 interface ProvisionedTrunk {
@@ -26,6 +28,7 @@ async function mockPbx(page: Page, opts: { carrier?: 'reachable' | 'unreachable'
   await page.route(TRUNK_ROUTE, async (route) => {
     const request = route.request()
     if (request.method() === 'POST') {
+      expect(new URL(request.url()).pathname).toBe(PLATFORM_CREATE_PATH)
       const body = request.postDataJSON() as ProvisionedTrunk & { provider: string }
       provisioned.push(body)
       await route.fulfill({
@@ -67,16 +70,17 @@ test.describe('Asterisk SIP trunk provisioning', () => {
     await loginAsAdmin(page)
   })
 
-  test('the ARI URL placeholder is the base URL the server appends /ari to', async ({ page }) => {
+  test('the ARI endpoint is the deployment\'s: the Asterisk form asks for none', async ({ page }) => {
     await mockAdminSettingsApi(page, { type: 'asterisk' })
     await mockPbx(page)
     await openTelephonySection(page)
 
-    await expect(page.getByTestId('ari-url')).toHaveAttribute('placeholder', 'http://asterisk:8088')
+    await expect(page.getByTestId('sip-trunk-section')).toBeVisible()
+    await expect(page.getByTestId('ari-url')).toHaveCount(0)
   })
 
   test('a registration trunk is written to the PBX with the carrier credentials, and the password is never shown back', async ({ page }) => {
-    await mockAdminSettingsApi(page, { type: 'asterisk', ariUrl: 'http://asterisk:8088' })
+    await mockAdminSettingsApi(page, { type: 'asterisk' })
     const provisioned = await mockPbx(page)
     await openTelephonySection(page)
 
@@ -161,7 +165,7 @@ test.describe('Asterisk SIP trunk provisioning', () => {
     expect(provisioned).toEqual([{ provider: 'asterisk', domain: 'sip.carrier.example' }])
   })
 
-  test('Asterisk chosen but not yet saved: the trunk waits for the saved ARI credentials', async ({ page }) => {
+  test('Asterisk chosen but not yet saved: the trunk waits for the saved provider', async ({ page }) => {
     await mockAdminSettingsApi(page, { type: 'twilio' })
     await mockPbx(page)
     await openTelephonySection(page)

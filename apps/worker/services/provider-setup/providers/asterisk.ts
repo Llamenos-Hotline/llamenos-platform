@@ -6,27 +6,34 @@ import type {
 } from '@protocol/schemas/provider-setup'
 import type { ProviderCapabilityImpl, ConnectionTestResult, SipTrunkConfig, SipTrunkRequest } from '../types'
 import { ProviderApiError, ProviderUpstreamError } from '../types'
-import { validateExternalUrlWithDns } from '../../../lib/ssrf-guard'
 import { safeFetch } from '../../../lib/safe-fetch'
+import { ariAuthorization, deploymentAri, requireDeploymentAri, type DeploymentAri } from '../../../lib/deployment-ari'
 
 export const asteriskProvider: ProviderCapabilityImpl = {
   providerType: 'asterisk',
   capabilities: ['sipTrunks'],
 
-  async testConnection(credentials: Record<string, unknown>): Promise<ConnectionTestResult> {
-    const ariUrl = String(credentials.ariUrl ?? '')
-    const ariUsername = String(credentials.ariUsername ?? '')
-    const ariPassword = String(credentials.ariPassword ?? '')
-    const ssrfError = await validateExternalUrlWithDns(ariUrl, 'Asterisk ARI URL')
-    if (ssrfError) {
-      return { connected: false, latencyMs: 0, error: ssrfError, errorType: 'unknown' }
+  /**
+   * Reach the PBX's ARI. The endpoint is the deployment's (ARI_REST_URL,
+   * ARI_USERNAME, ARI_PASSWORD), never a stored or submitted credential, so
+   * there is nothing here for a caller to point anywhere: what is tested is the
+   * PBX this deployment runs, and `_credentials` is not consulted.
+   */
+  async testConnection(_credentials: Record<string, unknown>): Promise<ConnectionTestResult> {
+    const ari = deploymentAri()
+    if (!ari) {
+      return {
+        connected: false,
+        latencyMs: 0,
+        error: 'This deployment declares no Asterisk ARI endpoint (ARI_REST_URL, ARI_USERNAME, ARI_PASSWORD)',
+        errorType: 'unknown',
+      }
     }
     const start = Date.now()
     try {
-      const res = await safeFetch(`${ariUrl}/ari/asterisk/info`, {
-        headers: {
-          Authorization: `Basic ${btoa(`${ariUsername}:${ariPassword}`)}`,
-        },
+      const res = await safeFetch(`${ari.ariUrl}/asterisk/info`, {
+        headers: { Authorization: ariAuthorization(ari) },
+        ssrfGuard: false,
       })
       if (!res.ok) {
         await res.text()
@@ -67,6 +74,11 @@ export const asteriskProvider: ProviderCapabilityImpl = {
   /**
    * Point the PBX's SIP trunk at the operator's carrier.
    *
+   * The trunk is PBX-wide — fixed ids, one carrier for every hub — so it is
+   * provisioned on the PBX the DEPLOYMENT declared, never on one a hub named
+   * (see lib/deployment-ari.ts), and the route that reaches this requires a
+   * platform permission, not a hub's.
+   *
    * Writes the whole trunk through ARI's dynamic config API — aor, endpoint,
    * identify, and for a registration trunk auth + registration — replacing any
    * trunk already there. sorcery.conf backs these objects with astdb on a
@@ -85,16 +97,12 @@ export const asteriskProvider: ProviderCapabilityImpl = {
    * (SIP_CARRIER_SOURCES / kamailio_carrier_sources) and reaches no object here.
    */
   async createSipTrunk(
-    credentials: Record<string, unknown>,
+    _credentials: Record<string, unknown>,
     request: SipTrunkRequest,
   ): Promise<SipTrunkConfig> {
-    const ariUrl = String(credentials.ariUrl ?? '')
-    const ssrfError = await validateExternalUrlWithDns(ariUrl, 'Asterisk ARI URL')
-    if (ssrfError) {
-      throw new ProviderApiError(ssrfError, 400, 'SSRF validation failed')
-    }
-    const trunk = parseTrunkRequest(request, new URL(ariUrl).hostname)
-    const ari = ariConfigClient(ariUrl, String(credentials.ariUsername ?? ''), String(credentials.ariPassword ?? ''))
+    const deployment = declaredPbx()
+    const trunk = parseTrunkRequest(request, new URL(deployment.ariUrl).hostname)
+    const ari = ariConfigClient(deployment)
 
     // Start from nothing: an update keeps every field it does not name, so a
     // registration trunk re-provisioned as IP-authenticated would keep its
@@ -172,13 +180,8 @@ export const asteriskProvider: ProviderCapabilityImpl = {
    * password and is never fetched. ARI reports no outbound-registration state, so the carrier
    * is "reachable" when the PBX's qualify probe of it succeeds, which is as far as ARI can say.
    */
-  async getSipTrunkStatus(credentials: Record<string, unknown>): Promise<SipTrunkStatus> {
-    const ariUrl = String(credentials.ariUrl ?? '')
-    const ssrfError = await validateExternalUrlWithDns(ariUrl, 'Asterisk ARI URL')
-    if (ssrfError) {
-      throw new ProviderApiError(ssrfError, 400, 'SSRF validation failed')
-    }
-    const ari = ariConfigClient(ariUrl, String(credentials.ariUsername ?? ''), String(credentials.ariPassword ?? ''))
+  async getSipTrunkStatus(_credentials: Record<string, unknown>): Promise<SipTrunkStatus> {
+    const ari = ariConfigClient(declaredPbx())
 
     const aor = await ari.read('aor', TRUNK)
     if (!aor) return { provisioned: false }
@@ -290,11 +293,20 @@ function parseTrunkRequest(request: SipTrunkRequest, pbxHost: string): TrunkSpec
   }
 }
 
+/** The deployment's PBX, for the trunk paths, which cannot proceed without one */
+function declaredPbx(): DeploymentAri {
+  try {
+    return requireDeploymentAri()
+  } catch (err) {
+    throw new ProviderApiError(err instanceof Error ? err.message : 'No ARI endpoint', 503, 'PBX not declared')
+  }
+}
+
 /** ARI's dynamic config API for the res_pjsip objects of the trunk */
-function ariConfigClient(ariUrl: string, ariUsername: string, ariPassword: string) {
-  const headers = { Authorization: `Basic ${btoa(`${ariUsername}:${ariPassword}`)}` }
+function ariConfigClient(ari: DeploymentAri) {
+  const headers = { Authorization: ariAuthorization(ari) }
   const url = (type: TrunkObjectType, id: string) =>
-    `${ariUrl}/ari/asterisk/config/dynamic/res_pjsip/${type}/${encodeURIComponent(id)}`
+    `${ari.ariUrl}/asterisk/config/dynamic/res_pjsip/${type}/${encodeURIComponent(id)}`
 
   return {
     async put(type: TrunkObjectType, id: string, fields: Record<string, string>): Promise<void> {
@@ -304,6 +316,7 @@ function ariConfigClient(ariUrl: string, ariUsername: string, ariPassword: strin
         body: JSON.stringify({
           fields: Object.entries(fields).map(([attribute, value]) => ({ attribute, value })),
         }),
+        ssrfGuard: false,
       })
       // The success body echoes every field back, auth passwords included: never read it.
       if (!res.ok) {
@@ -314,7 +327,7 @@ function ariConfigClient(ariUrl: string, ariUsername: string, ariPassword: strin
 
     /** The object's fields, or undefined when it does not exist */
     async read(type: TrunkObjectType, id: string): Promise<Map<string, string> | undefined> {
-      const res = await safeFetch(url(type, id), { headers })
+      const res = await safeFetch(url(type, id), { headers, ssrfGuard: false })
       if (res.status === 404) {
         await res.body?.cancel()
         return undefined
@@ -328,7 +341,10 @@ function ariConfigClient(ariUrl: string, ariUsername: string, ariPassword: strin
 
     /** The PBX's own view of the endpoint, from its qualify probe of the carrier */
     async carrierState(endpoint: string): Promise<SipTrunkCarrierState> {
-      const res = await safeFetch(`${ariUrl}/ari/endpoints/PJSIP/${encodeURIComponent(endpoint)}`, { headers })
+      const res = await safeFetch(`${ari.ariUrl}/endpoints/PJSIP/${encodeURIComponent(endpoint)}`, {
+        headers,
+        ssrfGuard: false,
+      })
       if (!res.ok) {
         await res.body?.cancel()
         return 'unknown'
@@ -339,7 +355,7 @@ function ariConfigClient(ariUrl: string, ariUsername: string, ariPassword: strin
 
     /** Delete the object if it exists */
     async remove(type: TrunkObjectType, id: string): Promise<void> {
-      const res = await safeFetch(url(type, id), { method: 'DELETE', headers })
+      const res = await safeFetch(url(type, id), { method: 'DELETE', headers, ssrfGuard: false })
       if (!res.ok && res.status !== 404) {
         throw new ProviderUpstreamError(`Asterisk refused to remove the SIP trunk's ${type}`, res.status, await res.text())
       }

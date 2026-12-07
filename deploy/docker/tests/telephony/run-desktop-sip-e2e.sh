@@ -57,7 +57,6 @@ export E2E_ASTERISK_CONTAINER="$PROJECT-asterisk-1"
 export E2E_CARRIER_CONTAINER="$PROJECT-sip-carrier-1"
 export E2E_KAMAILIO_CONTAINER="$PROJECT-kamailio-1"
 
-export E2E_WORKER_ARI_URL=http://asterisk:8088
 export E2E_WORKER_BRIDGE_URL=http://sip-bridge:3000
 export E2E_EVIDENCE_DIR="$EVIDENCE_DIR"
 export TEST_HUB_URL="http://127.0.0.1:$PORT"

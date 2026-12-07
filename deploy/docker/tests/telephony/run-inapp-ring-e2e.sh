@@ -32,7 +32,6 @@ export E2E_ASTERISK_CONTAINER="$PROJECT-asterisk-1"
 export E2E_CARRIER_CONTAINER="$PROJECT-sip-carrier-1"
 export E2E_APP_CONTAINER="$PROJECT-app-1"
 export E2E_KAMAILIO_CONTAINER="$PROJECT-kamailio-1"
-export E2E_WORKER_ARI_URL=http://asterisk:8088
 # The shared dev telephony stack usually holds 5060/5061/8088, so this stack
 # publishes the SIP edge and ARI on isolated host ports.
 export E2E_SIP_EDGE_HOST="${E2E_SIP_EDGE_HOST:-127.0.0.1}"

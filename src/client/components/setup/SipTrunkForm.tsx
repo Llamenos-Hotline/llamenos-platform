@@ -12,8 +12,8 @@ import { Loader2, Plus, X } from 'lucide-react'
 
 interface Props {
   /**
-   * The trunk is written into the PBX through the provider's SAVED ARI
-   * credentials, so there is nothing to provision (or read) until it is saved.
+   * The server answers "no trunk" for a hub that has not saved the provider, so
+   * nothing is read, and nothing offered for provisioning, until it is saved.
    */
   providerSaved: boolean
 }

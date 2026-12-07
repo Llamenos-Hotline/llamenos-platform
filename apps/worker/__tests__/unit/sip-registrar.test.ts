@@ -14,6 +14,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Hono } from 'hono'
 import type { AppEnv } from '@worker/types'
 import type { TelephonyProviderConfig } from '@shared/types'
+import { declareDeploymentAri } from '../helpers/deployment-ari'
 import { hmac } from '@noble/hashes/hmac.js'
 import { sha1 } from '@noble/hashes/legacy.js'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -55,9 +56,6 @@ function asteriskConfig(overrides?: Partial<TelephonyProviderConfig>): Telephony
     type: 'asterisk',
     phoneNumber: '+15551234567',
     sipDomain: 'pbx.example.org',
-    ariUrl: 'http://asterisk:8088',
-    ariUsername: 'llamenos',
-    ariPassword: 'ari-pass',
     ...overrides,
   } as TelephonyProviderConfig
 }
@@ -310,8 +308,10 @@ interface AriCall {
 
 let calls: AriCall[]
 let statusFor: Record<string, number>
+let restoreAri: () => void
 
 beforeEach(() => {
+  restoreAri = declareDeploymentAri()
   calls = []
   statusFor = {}
   vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
@@ -337,6 +337,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  restoreAri()
 })
 
 const put = (object: string) => calls.find((c) => c.method === 'PUT' && c.object === object)
@@ -429,10 +430,13 @@ describe('provisionVolunteerEndpoint', () => {
     expect(new Set(calls.map((c) => c.object)).size).toBe(8)
   })
 
-  it('refuses a loopback ARI URL before touching the PBX', async () => {
-    await expect(
-      provisionVolunteerEndpoint(asteriskConfig({ ariUrl: 'http://127.0.0.1:8088' }), username, secret),
-    ).rejects.toThrow()
+  it('refuses, before touching any PBX, when the deployment declares no ARI endpoint', async () => {
+    const restore = declareDeploymentAri({ ARI_REST_URL: undefined })
+    try {
+      await expect(provisionVolunteerEndpoint(asteriskConfig(), username, secret)).rejects.toThrow('ARI_REST_URL')
+    } finally {
+      restore()
+    }
     expect(calls).toHaveLength(0)
   })
 
