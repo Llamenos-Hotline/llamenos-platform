@@ -139,8 +139,7 @@ export function findUnenforcedCatalogPermissions(
 
 /**
  * Guard-call literals that are not catalog permissions — phantom guards,
- * satisfiable only by a `*` or `domain:*` grant. Report-only: entries like
- * the `recovery:*` family are deliberate global-only grants.
+ * satisfiable only by a `*` or `domain:*` grant. Report-only.
  */
 export function findPhantomGuardPermissions(
   guardCalls: ReadonlySet<string>,

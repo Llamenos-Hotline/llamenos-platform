@@ -20,6 +20,7 @@ import type { MessagingConfig, SetupState } from '@shared/types'
 import { DEFAULT_MESSAGING_CONFIG } from '@shared/types'
 import { IVR_LANGUAGES } from '@shared/languages'
 import { DEFAULT_ROLES } from '@shared/permissions'
+import { assertRoleChangeKeepsAdmins } from '../lib/hub-admin'
 import { destructiveResetRefusal, type DevSurfacesEnv } from '../lib/dev-surfaces'
 import { DEFAULT_CALL_SETTINGS } from './call-settings'
 import { invalidateRolesCache } from './roles'
@@ -51,9 +52,11 @@ export class SettingsBootstrapService {
   constructor(protected db: Database) {}
 
   /**
-   * Seed defaults into empty settings fields and an empty roles table. Only
-   * ever fills what is empty, so it is safe on every server boot: values an
-   * operator has set, and roles that exist, are never overwritten.
+   * Seed defaults into empty settings fields and an empty roles table, and
+   * bring the seeded roles' permissions to this release's templates (see
+   * {@link reconcileDefaultRoles}). Safe on every server boot: settings an
+   * operator has set, custom roles, and everything on a seeded role but its
+   * permissions are never overwritten.
    */
   async ensureInit(env?: { ENVIRONMENT?: string }): Promise<void> {
     const mode: InitMode = env?.ENVIRONMENT === 'development' ? 'development' : 'default'
@@ -92,25 +95,7 @@ export class SettingsBootstrapService {
         .where(eq(systemSettings.id, SINGLETON_ID))
     }
 
-    // Seed default roles if none exist. ON CONFLICT DO NOTHING: replicas booting
-    // together against a fresh database can both see an empty table.
-    const existingRoles = await this.db.select().from(rolesTable)
-    if (existingRoles.length === 0) {
-      const now = new Date()
-      for (const r of DEFAULT_ROLES) {
-        await this.db.insert(rolesTable).values({
-          id: r.id,
-          name: r.name,
-          slug: r.slug,
-          permissions: r.permissions,
-          isDefault: r.isDefault,
-          isSystem: r.isSystem,
-          description: r.description,
-          createdAt: now,
-          updatedAt: now,
-        }).onConflictDoNothing()
-      }
-    }
+    await this.reconcileDefaultRoles()
 
     // Development mode: mark setup complete, enable messaging
     if (mode !== 'default') {
@@ -141,6 +126,77 @@ export class SettingsBootstrapService {
           .where(eq(systemSettings.id, SINGLETON_ID))
       }
     }
+  }
+
+  /**
+   * Seed the default roles into an empty table, and on every later boot bring
+   * each stored seeded role's permissions back to its {@link DEFAULT_ROLES}
+   * template.
+   *
+   * A seeded role's permission set is a constant of the release that ships it:
+   * no route edits a deployment-wide role (custom roles exist only inside a
+   * hub, #2177), so a stored set that differs from the template is an older
+   * release's. Seeding only into an empty table meant a permission a release
+   * adds to a template never reached an upgraded deployment — a hub admin of a
+   * database seeded before #3292 held no `recovery:*`, and every recovery route
+   * refused them — and a permission a release removes stayed granted.
+   *
+   * Only `permissions` are reconciled. Nothing else on a seeded row authorises
+   * anything, and a seeded row missing from the table already resolves through
+   * DEFAULT_ROLES, so the rest is left as the operator left it.
+   *
+   * Each change runs under the hub-admin invariant, exactly as a role edit
+   * does: one that would leave a hub with no effective admin or role manager
+   * stops the boot, naming the role, rather than stranding the hub.
+   */
+  private async reconcileDefaultRoles(): Promise<void> {
+    const stored = await this.db
+      .select({ id: rolesTable.id, permissions: rolesTable.permissions })
+      .from(rolesTable)
+
+    if (stored.length === 0) {
+      // ON CONFLICT DO NOTHING: replicas booting together against a fresh
+      // database can both see an empty table.
+      const now = new Date()
+      for (const r of DEFAULT_ROLES) {
+        await this.db.insert(rolesTable).values({
+          id: r.id,
+          name: r.name,
+          slug: r.slug,
+          permissions: r.permissions,
+          isDefault: r.isDefault,
+          isSystem: r.isSystem,
+          description: r.description,
+          createdAt: now,
+          updatedAt: now,
+        }).onConflictDoNothing()
+      }
+      return
+    }
+
+    const storedPermissions = new Map(stored.map(r => [r.id, r.permissions]))
+    let changed = false
+    for (const template of DEFAULT_ROLES) {
+      const current = storedPermissions.get(template.id)
+      if (current === undefined || samePermissions(current, template.permissions)) continue
+      try {
+        await this.db.transaction(async (tx) => {
+          await assertRoleChangeKeepsAdmins(tx, template.id, template.permissions)
+          await tx
+            .update(rolesTable)
+            .set({ permissions: [...template.permissions], updatedAt: new Date() })
+            .where(eq(rolesTable.id, template.id))
+        })
+      } catch (e) {
+        if (!(e instanceof ServiceError)) throw e
+        throw new Error(
+          `Cannot bring seeded role ${template.id} to this release's permissions: ${e.message}. ` +
+          'On the previous release, give that hub an admin holding role-hub-admin, then upgrade again.',
+        )
+      }
+      changed = true
+    }
+    if (changed) invalidateRolesCache()
   }
 
   /**
@@ -185,4 +241,9 @@ export class SettingsBootstrapService {
 
     return { ok: true }
   }
+}
+
+/** Equal as stored: same permissions in the template's order. */
+function samePermissions(stored: readonly string[], template: readonly string[]): boolean {
+  return stored.length === template.length && stored.every((p, i) => p === template[i])
 }

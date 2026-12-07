@@ -368,6 +368,63 @@ describe('server startup initialisation', () => {
     })
   }, BOOT_TIMEOUT_MS * 4)
 
+  it('rebooting brings each seeded role\'s permissions to this release\'s template, both ways', async () => {
+    const url = await freshMigratedDatabase()
+    await bootServer(url, ADMIN_PUBKEY)
+
+    const template = (id: string) => DEFAULT_ROLES.find((r) => r.id === id)!.permissions
+    // What an older release seeded: role-hub-admin before #3292 added recovery
+    // (manage/view/approve), and a role-volunteer carrying a permission a
+    // release has since taken away.
+    const preRecovery = template('role-hub-admin').filter((p) => !p.startsWith('recovery:'))
+    expect(preRecovery.length).toBeLessThan(template('role-hub-admin').length)
+    const withdrawn = [...template('role-volunteer'), 'bans:create-platform']
+    await withDb(url, async (sql) => {
+      await sql`UPDATE roles SET permissions = ${preRecovery} WHERE id = 'role-hub-admin'`
+      await sql`UPDATE roles SET permissions = ${withdrawn}, description = 'edited by operator' WHERE id = 'role-volunteer'`
+      await sql`INSERT INTO roles (id, slug, permissions) VALUES ('role-custom', 'role-custom', ${['calls:read']})`
+    })
+
+    await bootServer(url, ADMIN_PUBKEY)
+
+    await withDb(url, async (sql) => {
+      const rows = await sql<{ id: string; permissions: string[]; description: string }[]>`
+        SELECT id, permissions, description FROM roles ORDER BY id`
+      const byId = new Map(rows.map((r) => [r.id, r]))
+      for (const r of DEFAULT_ROLES) expect(byId.get(r.id)?.permissions, r.id).toEqual(r.permissions)
+      expect(byId.get('role-hub-admin')?.permissions).toEqual(
+        expect.arrayContaining(['recovery:manage', 'recovery:view', 'recovery:approve']),
+      )
+      expect(byId.get('role-volunteer')?.permissions).not.toContain('bans:create-platform')
+      // Only permissions are a release's: the rest of a seeded row, and a custom role, are the operator's.
+      expect(byId.get('role-volunteer')?.description).toBe('edited by operator')
+      expect(byId.get('role-custom')?.permissions).toEqual(['calls:read'])
+    })
+  }, BOOT_TIMEOUT_MS * 4)
+
+  it('refuses to boot when bringing a seeded role to its template would leave a hub with no admin', async () => {
+    const url = await freshMigratedDatabase()
+    await bootServer(url, ADMIN_PUBKEY)
+
+    // A hub whose only admin holds that authority through an older release's
+    // role-volunteer, edited to carry the admin minimum.
+    const edited = [...DEFAULT_ROLES.find((r) => r.id === 'role-volunteer')!.permissions, 'settings:manage', 'notes:read-all']
+    await withDb(url, async (sql) => {
+      await sql`INSERT INTO hubs (id, name, slug, created_by) VALUES ('hub-strand', 'Strand', 'strand', ${ADMIN_PUBKEY})`
+      await sql`UPDATE users SET hub_roles = ${sql.json([{ hubId: 'hub-strand', roleIds: ['role-volunteer'] }])} WHERE pubkey = ${ADMIN_PUBKEY}`
+      await sql`UPDATE roles SET permissions = ${edited} WHERE id = 'role-volunteer'`
+    })
+
+    const refusal = await bootServer(url, ADMIN_PUBKEY).then(() => null, (e: unknown) => e as Error)
+    expect(refusal?.message).toMatch(/Cannot bring seeded role role-volunteer to this release's permissions/)
+
+    // Nothing was stripped: the hub keeps the admin it had.
+    await withDb(url, async (sql) => {
+      const [volunteer] = await sql<{ permissions: string[] }[]>`SELECT permissions FROM roles WHERE id = 'role-volunteer'`
+      expect(volunteer.permissions).toEqual(edited)
+    })
+  }, BOOT_TIMEOUT_MS * 4)
+
   it('rebooting restores role-super-admin to the configured admin without discarding its other roles', async () => {
     const url = await freshMigratedDatabase()
     await bootServer(url, ADMIN_PUBKEY)
