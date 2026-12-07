@@ -165,6 +165,7 @@ struct ShiftOverridesView: View {
 struct OverrideCreateSheet: View {
     @Bindable var viewModel: ShiftAdminViewModel
     @Binding var isPresented: Bool
+    @Environment(AppState.self) private var appState
 
     @State private var date = Date()
     @State private var type: SharedCreateShiftOverrideBodyType = .cancel
@@ -209,6 +210,9 @@ struct OverrideCreateSheet: View {
                         }
                     }
                     .accessibilityIdentifier("override-shift-picker")
+                } footer: {
+                    // The picker names shifts by their hub-zone time range (#2625).
+                    HubTimezoneNote(timezone: appState.hubMembershipService.activeHubTimezone)
                 }
 
                 if type == .substitute {
