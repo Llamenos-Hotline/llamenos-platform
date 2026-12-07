@@ -136,7 +136,7 @@ Device private keys are stored encrypted at rest on each platform:
 | iOS | Keychain (kSecAttrAccessibleWhenUnlockedThisDeviceOnly) | Argon2id → AES-256-GCM + Secure Enclave |
 | Android | EncryptedSharedPreferences (Keystore-backed) | Argon2id → AES-256-GCM + Android Keystore |
 
-> **Note on Tauri Stronghold**: The Tauri Stronghold plugin (`tauri-plugin-stronghold`) is initialized in `apps/desktop/src/lib.rs` but the **actual device key storage uses `tauri-plugin-store`** (`keys.json`). Stronghold is loaded as a plugin but device keys are currently stored via the Store plugin. See [Security Gaps](SECURITY_GAPS_AND_ROADMAP.md#12-tauri-stronghold-vs-store-medium).
+> **Desktop device-key storage (#3207)**: Stronghold is removed. The desktop keeps the Argon2id passphrase envelope in an owner-only (0600) file in the app data directory, written atomically (`apps/desktop/src/vault.rs`). An attacker holding the disk faces one production-cost Argon2id run per guess; there is no OS-keychain wrap. The failed-unlock counter is persisted beside the envelope.
 
 PIN/passphrase requirements: minimum 8 decimal digits (numeric PIN) or alphanumeric passphrase (8+ characters with at least one letter). Old 6-digit PINs are no longer accepted by `is_valid_credential()` in `packages/crypto/src/device_keys.rs`.
 

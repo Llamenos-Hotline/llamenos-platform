@@ -114,7 +114,7 @@ PIN Encryption (Phase 6):
 
 | Platform | Storage | Access Control |
 |----------|---------|----------------|
-| Desktop (Tauri) | Tauri Stronghold (encrypted vault) | Rust `CryptoState`; keys never enter webview |
+| Desktop (Tauri) | Argon2id passphrase envelope in an owner-only (0600) file, written atomically (`apps/desktop/src/vault.rs`); failed-unlock counter persisted beside it | Rust `CryptoState`; keys never enter webview |
 | iOS | Keychain Services | `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` |
 | Android | EncryptedSharedPreferences | AndroidKeyStore-backed |
 

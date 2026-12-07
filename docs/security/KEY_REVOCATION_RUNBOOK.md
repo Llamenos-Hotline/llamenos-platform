@@ -189,7 +189,7 @@ A user's device has been physically seized. The threat is physical access to ext
 If the user still has momentary access before seizure:
 
 1. **Lock the app** (triggers zeroization of device keys from Rust CryptoState/MobileState).
-2. On desktop (Tauri): Close the application — Stronghold seals on shutdown.
+2. On desktop (Tauri): Use the panic wipe (Ctrl+Alt+Shift+W) — it deletes the device-key vault and forgets the server. Locking or closing the app zeroizes the in-memory keys; the on-disk envelope stays, protected by the passphrase (Argon2id).
 3. On mobile: Force-quit the app.
 
 ### 3.2 Hub-Side Response (Administrator Action)

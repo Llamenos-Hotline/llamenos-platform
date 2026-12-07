@@ -375,7 +375,7 @@ Hash-chained for tamper detection.
 | All platforms | Local/app storage | Hub key cache | **E2EE** | Encrypted with device key; zeroed on lock |
 | All platforms | Local/app storage | PUK seed cache | **E2EE** | HPKE-wrapped; zeroed on lock |
 
-> **Note on Tauri Stronghold:** The Stronghold plugin is initialized but device keys are currently stored via `tauri-plugin-store`. See [Security Gaps](SECURITY_GAPS_AND_ROADMAP.md#12-tauri-stronghold-vs-store-medium).
+> **Desktop device-key storage (#3207):** Stronghold is removed. The desktop keeps the Argon2id passphrase envelope in an owner-only (0600) file in the app data directory, written atomically (`apps/desktop/src/vault.rs`), with the failed-unlock counter beside it so a restart does not reset it.
 
 **Important**: Device private keys are NEVER stored in plaintext. They exist only:
 1. Encrypted in platform secure storage (PIN-protected)

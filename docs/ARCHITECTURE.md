@@ -61,7 +61,7 @@ WebSocket Relay (own Hono server)     RustFS (encrypted file storage)
 
 | Platform | Where device keys live | Access control |
 |----------|----------------------|----------------|
-| Desktop (Tauri) | Tauri Stronghold / Rust `CryptoState` | Never enters webview |
+| Desktop (Tauri) | Argon2id envelope in an atomic 0600 file (`apps/desktop/src/vault.rs`) / Rust `CryptoState` | Never enters webview |
 | iOS | Keychain Services | `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` |
 | Android | EncryptedSharedPreferences | AndroidKeyStore-backed |
 | API server | Never stored | Server has own keypair; user keys never sent |

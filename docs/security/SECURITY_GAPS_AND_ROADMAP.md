@@ -50,6 +50,8 @@ These are cases where the documentation claims something that the implementation
 
 ### 1.2 Tauri Stronghold vs. Store (MEDIUM)
 
+> **RESOLVED (#3207, #2145):** Stronghold is removed. The desktop keeps the Argon2id passphrase envelope in an owner-only (0600) file written atomically (`apps/desktop/src/vault.rs`), and the failed-unlock counter is persisted beside it. The text below is the original finding.
+
 **Claim:** "Tauri Stronghold (encrypted vault)" for device key storage (README.md, THREAT_MODEL.md, CLAUDE.md)
 
 **Reality:** The Tauri Stronghold plugin (`tauri-plugin-stronghold`) is **initialized** in `apps/desktop/src/lib.rs` with PBKDF2-SHA256 (600K iterations), but the **actual device key storage uses `tauri-plugin-store`** (`keys.json`). The `unlock_with_pin` command in `apps/desktop/src/crypto.rs` reads from `app_handle.store("keys.json")` and calls `store.delete("llamenos-encrypted-device-keys")` on wipe.
