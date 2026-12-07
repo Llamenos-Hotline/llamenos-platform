@@ -148,6 +148,10 @@ describe('mac-runner-disk-guard.sh selftest', () => {
     'delete-sim refuses a non-UDID',
     'a refusal carries free/need/short/reclaimed as one parseable line',
     'a refusal still names the shortfall in prose',
+    // #3319: a host refusal is told apart from a code failure without the log.
+    "the refusal annotation is titled as the host's, with free and needed GiB",
+    'a passing gate carries no refusal title',
+    'the refusal job summary says the host refused, nothing about the PR, and the numbers',
   ])('asserts: %s', (label) => {
     // A case that silently stopped running would otherwise read as green.
     expect(out).toContain(`  ok    ${label}`)
