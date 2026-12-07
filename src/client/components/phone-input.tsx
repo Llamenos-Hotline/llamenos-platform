@@ -196,7 +196,9 @@ export function PhoneInput({
   const { defaultPhoneCountry } = useConfig()
   const [touched, setTouched] = useState(false)
   // The country the selector shows. The library reports it when it differs from
-  // `defaultCountry` at mount, and on every change after.
+  // `defaultCountry` at mount, and on every change after — including the one it
+  // makes itself when `defaultCountry` arrives late (`GET /api/config` still in
+  // flight at mount). It leaves a user's pick or an entered number alone.
   const [country, setCountry] = useState<Country | undefined>(defaultPhoneCountry)
   const [refusedNational, setRefusedNational] = useState(false)
 

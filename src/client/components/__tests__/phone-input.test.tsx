@@ -18,11 +18,18 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { isDialablePhone } from '@protocol/schemas/common'
 import en from '../../../../packages/i18n/locales/en.json'
 
-const server = vi.hoisted(() => ({ config: {} as Record<string, unknown> }))
+const server = vi.hoisted(() => ({
+  config: {} as Record<string, unknown>,
+  /** `getConfig` answers when this settles. A test holds it to mount the field first. */
+  gate: Promise.resolve() as Promise<void>,
+}))
 
 vi.mock('@/lib/api/client', async (importActual) => ({
   ...(await importActual<typeof import('@/lib/api/client')>()),
-  getConfig: vi.fn(async () => ({ hotlineName: 'Test Hotline', hotlineNumber: '', ...server.config })),
+  getConfig: vi.fn(async () => {
+    await server.gate
+    return { hotlineName: 'Test Hotline', hotlineNumber: '', ...server.config }
+  }),
 }))
 
 import { getConfig } from '@/lib/api/client'
@@ -53,7 +60,38 @@ async function typeInto(text: string, { dialable = true, config = { defaultPhone
   return { emitted, last: () => emitted[emitted.length - 1], input }
 }
 
-beforeEach(() => { server.config = {}; vi.mocked(getConfig).mockClear() })
+/**
+ * Render the field while `GET /api/config` is still in flight, as it is for any
+ * field on the first screen after boot: nothing holds rendering back for it.
+ */
+function mountBeforeConfig(config: Record<string, unknown>) {
+  server.config = config
+  let respond = () => {}
+  server.gate = new Promise<void>((resolve) => { respond = resolve })
+  const emitted: string[] = []
+  render(<ConfigProvider><Harness onValue={(v) => emitted.push(v)} /></ConfigProvider>)
+  const input = screen.getByTestId('phone') as HTMLInputElement
+  return {
+    emitted,
+    input,
+    type: (text: string) => fireEvent.change(input, { target: { value: text } }),
+    /** Answer the pending request and wait until the provider has applied it. */
+    configArrives: () => act(async () => {
+      respond()
+      await vi.mocked(getConfig).mock.results[0]?.value
+    }),
+  }
+}
+
+/** Choose a country in the selector, as a user does. */
+async function pickCountry(name: string) {
+  fireEvent.click(screen.getByRole('button'))
+  // The visible label, not a role query: that computes an accessible name for each of the ~245
+  // options. `selector` skips the flag's <title>, which carries the same country name.
+  fireEvent.click(await screen.findByText(name, { selector: 'span' }))
+}
+
+beforeEach(() => { server.config = {}; server.gate = Promise.resolve(); vi.mocked(getConfig).mockClear() })
 afterEach(cleanup)
 
 describe('PhoneInput on a US deployment (#2192)', () => {
@@ -105,6 +143,52 @@ describe('PhoneInput takes its country from the deployment config, never a const
 
 })
 
+// The field can mount before the config answers. The library applies a late
+// `defaultCountry` to its own state and reports the change from
+// `componentDidUpdate`; the wrapper's `country` must follow, or the field would
+// show the country's calling code while refusing the national input it asks for.
+describe('PhoneInput mounted before GET /api/config answers (#3563)', () => {
+  it('reads national input in the configured country once the config arrives', async () => {
+    const field = mountBeforeConfig({ defaultPhoneCountry: 'GB' })
+    expect(screen.queryByTestId('phone-calling-code')).toBeNull()
+    await field.configArrives()
+    expect(screen.getByTestId('phone-calling-code').textContent).toBe('+44')
+    field.type('020 7946 0123')
+    expect(field.emitted[field.emitted.length - 1]).toBe('+442079460123')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('accepts national input it had refused while the config was in flight', async () => {
+    const field = mountBeforeConfig({ defaultPhoneCountry: 'GB' })
+    field.type('020 7946 0123')
+    expect(field.emitted).toEqual([])
+    expect(screen.getByRole('alert').textContent).toBe(en.phone.countryCodeRequired)
+    await field.configArrives()
+    expect(screen.queryByRole('alert')).toBeNull()
+    field.type('020 7946 0123')
+    expect(field.emitted[field.emitted.length - 1]).toBe('+442079460123')
+  })
+
+  it('keeps a country the user picked before the config arrived', async () => {
+    const field = mountBeforeConfig({ defaultPhoneCountry: 'GB' })
+    await pickCountry('France')
+    await field.configArrives()
+    expect(screen.getByTestId('phone-calling-code').textContent).toBe('+33')
+    field.type('01 23 45 67 89')
+    expect(field.emitted[field.emitted.length - 1]).toBe('+33123456789')
+  })
+
+  it('still refuses national input when the late config sets no country', async () => {
+    const field = mountBeforeConfig({})
+    await field.configArrives()
+    field.type('(555) 555-0133')
+    expect(field.emitted).toEqual([])
+    expect(field.input.value).toBe('')
+    expect(screen.queryByTestId('phone-calling-code')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toBe(en.phone.countryCodeRequired)
+  })
+})
+
 // A deployment that sets no country (or one that is not a country) has nothing to
 // read national digits in. The library's own answer is to prefix `+` and read
 // them as another country's — `(555) 555-0133` as `+5555550133`, Brazil (#2192)
@@ -137,10 +221,7 @@ describe.each([
   it('reads national input in a country picked from the selector', async () => {
     const { emitted, input } = await typeInto('2', { config })
     expect(emitted).toEqual([])
-    fireEvent.click(screen.getByRole('button'))
-    // The visible label, not a role query: that computes an accessible name for each of the ~245
-    // options. `selector` skips the flag's <title>, which carries the same country name.
-    fireEvent.click(await screen.findByText('United Kingdom', { selector: 'span' }))
+    await pickCountry('United Kingdom')
     fireEvent.change(input, { target: { value: '020 7946 0123' } })
     expect(emitted[emitted.length - 1]).toBe('+442079460123')
   })
