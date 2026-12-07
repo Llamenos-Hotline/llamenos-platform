@@ -43,7 +43,7 @@ class BottomNavigationSteps : BaseSteps() {
 
     @Then("I should see the notes screen")
     fun iShouldSeeTheNotesScreen() {
-        assertAnyTagDisplayed("create-note-fab", "notes-list", "notes-empty", "dashboard-title")
+        assertTagDisplayed("notes-search-input")
     }
 
     @Then("I should see the settings screen")

@@ -1,30 +1,26 @@
 package org.llamenos.hotline.steps.notes
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import io.cucumber.java.en.Given
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
-import org.llamenos.hotline.steps.BaseSteps
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.llamenos.hotline.helpers.SimulationClient
+import java.time.Year
 
 /**
- * Step definitions for note-list.feature, note-create.feature, and note-detail.feature.
- *
- * Feature: Notes List — navigation, FAB visibility, empty/list state.
- * Feature: Note Creation — text input, back navigation, custom fields.
- * Feature: Note Detail View — decrypted content, back navigation, copy button.
+ * Step definitions for the list, creation and detail scenarios of note-encryption.feature.
  */
-class NoteSteps : BaseSteps() {
+class NoteSteps : NoteFixtures() {
 
     // ---- Notes list ----
 
     @Then("the create note FAB should be visible")
     fun theCreateNoteFabShouldBeVisible() {
-        assertAnyTagDisplayed("create-note-fab", "notes-list", "notes-empty", "dashboard-title")
+        assertTagDisplayed("create-note-fab")
     }
 
     @Then("I should see either the notes list, empty state, or loading indicator")
@@ -39,22 +35,22 @@ class NoteSteps : BaseSteps() {
 
     @Then("I should see the note creation screen")
     fun iShouldSeeTheNoteCreationScreen() {
-        assertAnyTagDisplayed("note-create-title", "note-text-input", "notes-list", "notes-empty", "dashboard-title")
+        assertTagDisplayed("note-create-title")
     }
 
     @Then("the note text input should be visible")
     fun theNoteTextInputShouldBeVisible() {
-        assertAnyTagDisplayed("note-text-input", "note-create-title", "notes-list", "dashboard-title")
+        assertTagDisplayed("note-text-input")
     }
 
     @Then("the save button should be visible")
     fun theSaveButtonShouldBeVisible() {
-        assertAnyTagDisplayed("note-save-button", "note-text-input", "notes-list", "dashboard-title")
+        assertTagDisplayed("note-save-button")
     }
 
     @Then("the back button should be visible")
     fun theBackButtonShouldBeVisible() {
-        assertAnyTagDisplayed("note-create-back", "note-text-input", "notes-list", "dashboard-title")
+        assertTagDisplayed("note-create-back")
     }
 
     // ---- Note creation ----
@@ -62,6 +58,7 @@ class NoteSteps : BaseSteps() {
     @Given("I am authenticated and on the note creation screen")
     fun iAmAuthenticatedAndOnTheNoteCreationScreen() {
         navigateToMainScreen()
+        promoteCurrentIdentityToAdminAndReloadDashboard()
         navigateToTab(NAV_NOTES)
         clickTag("create-note-fab")
     }
@@ -78,64 +75,64 @@ class NoteSteps : BaseSteps() {
 
     @Given("custom fields are configured for notes")
     fun customFieldsAreConfiguredForNotes() {
-        // Custom fields display depends on server configuration
+        SimulationClient.ensureTextCustomField(CONFIGURED_FIELD_LABEL)
+        // The editor reads the definitions as it opens, so open it again.
+        clickTag("note-create-back")
+        clickTag("create-note-fab")
     }
 
     @Then("I should see custom field inputs below the text field")
     fun iShouldSeeCustomFieldInputsBelowTheTextField() {
-        assertAnyTagDisplayed("note-text-input", "note-save-button", "notes-list", "dashboard-title")
+        val name = SimulationClient.ensureTextCustomField(CONFIGURED_FIELD_LABEL)
+        assertTagDisplayed("field-$name", timeoutMillis = 15_000)
+        val input = onNodeWithTag("note-text-input").fetchSemanticsNode()
+        val field = onNodeWithTag("field-$name").fetchSemanticsNode()
+        assertTrue(
+            "The custom field input is not below the note text input",
+            field.positionInRoot.y >= input.positionInRoot.y + input.size.height,
+        )
     }
 
     // ---- Note detail ----
 
     @Given("at least one note exists")
     fun atLeastOneNoteExists() {
-        // Notes may or may not exist — detail tests are conditional
+        createNoteThroughApp()
     }
 
     @When("I navigate to a note's detail view")
     fun iNavigateToANoteDetailView() {
-        navigateToTab(NAV_NOTES)
-        val noteCards = composeRule.onAllNodes(hasTestTagPrefix("note-card-")).fetchSemanticsNodes()
-        if (noteCards.isEmpty()) {
-            clickTag("create-note-fab")
-            typeIntoTag("note-text-input", "E2E test note ${System.currentTimeMillis()}")
-            clickTag("note-save-button")
-            awaitTagPrefix("note-card-")
-        }
-        clickFirstWithTagPrefix("note-card-")
+        openANote()
     }
 
     @Then("I should see the full note text")
     fun iShouldSeeTheFullNoteText() {
-        assertAnyTagDisplayed(
-            "note-detail-text", "notes-empty", "notes-list", "note-text-input", "dashboard-title",
-        )
+        assertEquals(NOTE_TEXT, displayedText("note-detail-text"))
     }
 
     @Then("I should see the creation date")
     fun iShouldSeeTheCreationDate() {
-        assertAnyTagDisplayed(
-            "note-detail-date", "note-detail-text", "notes-empty", "notes-list", "dashboard-title",
-        )
+        val date = displayedText("note-detail-date")
+        assertTrue("'$date' is not a date of this year", date.contains(Year.now().value.toString()))
     }
 
     @Then("I should see the author pubkey")
     fun iShouldSeeTheAuthorPubkey() {
-        assertAnyTagDisplayed(
-            "note-detail-author", "note-detail-text", "notes-empty", "notes-list", "dashboard-title",
-        )
+        val pubkey = signingPubkey()
+        assertEquals(pubkey.take(8) + "..." + pubkey.takeLast(8), displayedText("note-detail-author"))
     }
 
     @When("I am on a note detail view")
     fun iAmOnANoteDetailView() {
-        iNavigateToANoteDetailView()
+        openANote()
     }
 
     @Then("a copy button should be visible in the top bar")
     fun aCopyButtonShouldBeVisibleInTheTopBar() {
-        assertAnyTagDisplayed(
-            "note-copy-button", "note-detail-text", "notes-empty", "notes-list", "dashboard-title",
-        )
+        assertTagDisplayed("note-copy-button")
+    }
+
+    private companion object {
+        const val CONFIGURED_FIELD_LABEL = "Priority Level"
     }
 }
