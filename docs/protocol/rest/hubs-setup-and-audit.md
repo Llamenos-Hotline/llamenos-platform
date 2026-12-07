@@ -59,15 +59,25 @@ Error: 400 { "error", "code" } -- the crate refused the link (its closed rejecti
 // removes one, and the server writes users.hub_roles from the crate-verified state, never from a request
 // field. There is no unsigned member write: POST/DELETE /api/hubs/:hubId/members are gone, and a hub-
 // scoped POST /users with roleIds or PATCH /users/:pubkey with roles is refused (400 role_write_unsigned).
-// For every user a link stops listing, in the append's transaction, the server deletes their hub-key wrap
-// and marks the key due a rotation (§2.7), and queues the strip of their envelope copies in this hub;
-// after commit it drops their relay subscription for the hub and, if they now hold no hub role anywhere,
-// revokes their SIP identity on our PBX.
+// For every user a link stops listing, in the append's transaction, the server queues the strip of their
+// envelope copies in this hub; after commit it drops their relay subscription for the hub and, if they now
+// hold no hub role anywhere, revokes their SIP identity on our PBX. A group they could read is then
+// "rotation pending" until an admin device signs its next group_epoch (wire spec §2.7).
 
 GET /api/hubs/:hubId/bundles
 Auth: Required (hub member)
 Response: { "bundles": [{ "bundle": string, "permissions": string[] }] }
 // The bundles a role link in this hub may name, with the permissions its policy link must declare.
+
+GET /api/hubs/:hubId/erased-members
+Permission: hubs:manage-members
+Response: { "members": string[] }
+// Members the chain still lists whose account has been erased. Erasure signs no link, so until a role_revoke
+// lands no group they read is rotation pending and every epoch they hold stays current. An admin device's
+// `revoke-erased-members` job revokes every bundle they hold, then rotates. Meanwhile the server stores no
+// grant owned by an erased account, releases the conversations they had claimed, and refuses to assign one
+// to them (409 assignee_erased). That job runs on desktop; a hub whose admins use no desktop app keeps its
+// epochs until one does.
 
 GET /api/hubs/:hubId/pending-members
 Permission: hubs:manage-members

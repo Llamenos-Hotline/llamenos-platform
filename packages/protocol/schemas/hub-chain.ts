@@ -312,6 +312,13 @@ export const hubFoundingResponseSchema = z.object({
 })
 export type HubFoundingResponse = z.infer<typeof hubFoundingResponseSchema>
 
+/**
+ * The members a hub's chain still lists whose account has been erased (#2961
+ * Model 3): the queue of the admin-client job that signs their `role_revoke`s.
+ */
+export const hubErasedMembersResponseSchema = z.object({ members: z.array(hex32Schema) })
+export type HubErasedMembersResponse = z.infer<typeof hubErasedMembersResponseSchema>
+
 // --- Recovery approvals (D14, §5.8) ---
 
 /** One share holder's approval of a recovery, signed through the crate. */

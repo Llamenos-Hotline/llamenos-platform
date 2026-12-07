@@ -4,6 +4,7 @@ import type {
   AppendHubChainLinkResponse,
   HubChainLink,
   HubChainResponse,
+  HubErasedMembersResponse,
   HubFoundingResponse,
 } from '@protocol/schemas/hub-chain'
 import type { HubPendingMembersResponse, MyPendingHubsResponse } from '@protocol/schemas/invites'
@@ -33,6 +34,13 @@ export async function getHubFounding() {
 /** The bundles a role link in `hubId` may name, with the permissions a bundle policy must declare. */
 export async function getHubBundles(hubId: string) {
   return request<HubFoundingResponse>(`/hubs/${encodeURIComponent(hubId)}/bundles`)
+}
+
+// --- Erased members (#2961 Model 3) ---
+
+/** The members `hubId`'s chain still lists whose account has been erased. */
+export async function getErasedMembers(hubId: string) {
+  return request<HubErasedMembersResponse>(`/hubs/${encodeURIComponent(hubId)}/erased-members`)
 }
 
 // --- Pending members (#3133) ---

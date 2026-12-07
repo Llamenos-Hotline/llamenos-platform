@@ -9,7 +9,7 @@ import type { Services } from '../services'
 import { requirePermission, requireAnyPermission } from '../middleware/permission-guard'
 import { DEFAULT_ROLES, expandPermissions, resolveHubPermissions } from '@shared/permissions'
 import { hubFounderRoleIds, hubGrantableRoleIds } from '../lib/hub-admin'
-import { hubChainQuerySchema, hubChainResponseSchema, hubFoundingResponseSchema } from '@protocol/schemas/hub-chain'
+import { hubChainQuerySchema, hubChainResponseSchema, hubErasedMembersResponseSchema, hubFoundingResponseSchema } from '@protocol/schemas/hub-chain'
 import { hubPendingMembersResponseSchema, myPendingHubsResponseSchema } from '@protocol/schemas/invites'
 import { createHubBodySchema, updateHubBodySchema, hubListResponseSchema, hubDetailResponseSchema, hubPermissionsResponseSchema, hubReadersQuerySchema, hubReadersResponseSchema } from '@protocol/schemas/hubs'
 import { okResponseSchema } from '@protocol/schemas/common'
@@ -364,7 +364,29 @@ routes.patch('/:hubId',
 // removes one, and the server writes `hub_roles` from the crate's state_after.
 // There is no unsigned member write.
 
-// The pending members an admin device signs in (#3133, the first admin-client job).
+// The erased members an admin device signs out: erasure cannot sign a chain
+// link, and the chain lists them until a device does (#2961 Model 3).
+routes.get('/:hubId/erased-members',
+  describeRoute({
+    tags: ['Hubs'],
+    summary: 'Members the hub chain still lists whose account has been erased',
+    responses: {
+      200: {
+        description: 'Their pubkeys',
+        content: { 'application/json': { schema: resolver(hubErasedMembersResponseSchema) } },
+      },
+      ...authErrors,
+    },
+  }),
+  hubContext,
+  requirePermission('hubs:manage-members'),
+  async (c) => {
+    const hubId = c.req.param('hubId')
+    return c.json({ members: await c.get('services').hubChain.erasedMembers(hubId) })
+  },
+)
+
+// The pending members an admin device signs in (#3133).
 routes.get('/:hubId/pending-members',
   describeRoute({
     tags: ['Hubs'],

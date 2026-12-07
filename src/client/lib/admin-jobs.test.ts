@@ -36,9 +36,15 @@ const mocks = vi.hoisted(() => ({
    */
   heads: [] as unknown[],
   ran: [] as string[],
+  erased: [] as string[],
+  /** The erased members whose revoke the server refuses. */
+  refusedRevokes: new Set<string>(),
 }))
 
-vi.mock('./api', () => ({ getPendingMembers: vi.fn(async () => ({ members: mocks.pending })) }))
+vi.mock('./api', () => ({
+  getPendingMembers: vi.fn(async () => ({ members: mocks.pending })),
+  getErasedMembers: vi.fn(async () => ({ members: mocks.erased })),
+}))
 vi.mock('./group-keys', () => ({
   grantPendingEpochs: vi.fn(async (hub: string) => { mocks.ran.push(`grant:${hub}`); return 0 }),
   rewrapStaleHeaders: vi.fn(async (hub: string) => { mocks.ran.push(`rewrap:${hub}`); return { replaced: 0, pending: 0 } }),
@@ -66,11 +72,12 @@ vi.mock('./hub-chain', async importOriginal => ({
     const heads = mocks.heads.length > 0 ? mocks.heads : [mocks.state]
     let signed: LinkIntent[] = []
     for (const state of heads) signed = await decide({ state: state as HubChainState })
+    if (signed.some(i => 'user' in i && mocks.refusedRevokes.has(i.user as string))) throw new Error('chain_last_admin')
     mocks.decided.push(signed)
   }),
 }))
 
-const { ADMIN_JOBS, approvePendingMember, createOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, rewrapStaleHeadersJob, runAdminJobs: runAll, signPendingMembers } = await import('./admin-jobs')
+const { ADMIN_JOBS, approvePendingMember, createOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, rewrapStaleHeadersJob, revokeErasedMembers, runAdminJobs: runAll, signPendingMembers } = await import('./admin-jobs')
 /** The signPendingMembers tests run that job alone; the stage-2 jobs have their own below. */
 const runAdminJobs = (hubs: string[], signer: string) => runAll(hubs, signer, [signPendingMembers])
 const { ApiError, NetworkError, NoSessionError } = await import('./api/client')
@@ -117,6 +124,8 @@ beforeEach(() => {
   mocks.loadFails = null
   mocks.heads = []
   mocks.ran = []
+  mocks.erased = []
+  mocks.refusedRevokes = new Set()
 })
 
 describe('signPendingMembers', () => {
@@ -298,9 +307,9 @@ describe('the stage-2 jobs (#2961)', () => {
     } as unknown as HubChainState
   }
 
-  it('run in dependency order: members, then groups, then grants, then the re-wrap', () => {
+  it('run in dependency order: removals and members, then groups, then grants, then the re-wrap', () => {
     expect(ADMIN_JOBS.map(j => j.id)).toEqual([
-      signPendingMembers.id, maintainGroups.id, createOwnUserGroup.id, grantPendingEpochsJob.id, rewrapStaleHeadersJob.id,
+      revokeErasedMembers.id, signPendingMembers.id, maintainGroups.id, createOwnUserGroup.id, grantPendingEpochsJob.id, rewrapStaleHeadersJob.id,
     ])
   })
 
@@ -328,6 +337,67 @@ describe('the stage-2 jobs (#2961)', () => {
     mocks.state = stateFor(['hubs:manage-members'])
     await runAll(['hub-1', 'hub-2'], MEMBER, [grantPendingEpochsJob])
     expect(mocks.ran).toEqual(['grant:hub-1', 'grant:hub-2'])
+  })
+})
+
+// Erasure signs no chain link: this job is what takes an erased member off the
+// chain, which is what makes the groups they read "rotation pending" (Model 3).
+describe('revokeErasedMembers', () => {
+  const GONE = 'e'.repeat(64)
+  const GONE_TOO = 'f'.repeat(64)
+  function stateOf(perms: string[], members: [string, string[]][]): HubChainState {
+    return {
+      bootstrap: 0,
+      founder: ADMIN,
+      bundles: [],
+      members: [
+        { user: ADMIN, bundles: ['role-hub-admin'], permissions: perms },
+        ...members.map(([user, bundles]) => ({ user, bundles, permissions: [] })),
+      ],
+    } as unknown as HubChainState
+  }
+  const revoke = () => runAll(['hub-1'], ADMIN, [revokeErasedMembers])
+
+  it('revokes every bundle the verified chain shows each erased member holding, and no one else’s', async () => {
+    mocks.state = stateOf(['hubs:manage-members'], [[GONE, ['role-volunteer', 'role-reviewer']], [INVITEE, ['role-volunteer']]])
+    mocks.erased = [GONE]
+    await revoke()
+    expect(mocks.decided).toEqual([[
+      { type: 'roleRevoke', user: GONE, bundle: 'role-reviewer' },
+      { type: 'roleRevoke', user: GONE, bundle: 'role-volunteer' },
+    ]])
+  })
+
+  it('signs nothing for a listed member the head no longer holds: another admin device got there first', async () => {
+    mocks.state = stateOf(['hubs:manage-members'], [])
+    mocks.erased = [GONE]
+    await revoke()
+    expect(mocks.decided).toEqual([[]])
+  })
+
+  it('never revokes this device’s own user, whatever the server lists', async () => {
+    mocks.state = stateOf(['hubs:manage-members'], [])
+    mocks.erased = [ADMIN]
+    await revoke()
+    expect(mocks.decided).toEqual([])
+  })
+
+  it('does not run on a device whose user does not manage roles', async () => {
+    mocks.state = stateOf(['calls:answer'], [[GONE, ['role-volunteer']]])
+    mocks.erased = [GONE]
+    await revoke()
+    expect(mocks.decided).toEqual([])
+  })
+
+  it('a refused revoke is reported and does not leave the next erased member on the chain', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.state = stateOf(['hubs:manage-members'], [[GONE, ['role-volunteer']], [GONE_TOO, ['role-volunteer']]])
+    mocks.erased = [GONE, GONE_TOO]
+    mocks.refusedRevokes = new Set([GONE])
+    await revoke()
+    expect(mocks.decided).toEqual([[{ type: 'roleRevoke', user: GONE_TOO, bundle: 'role-volunteer' }]])
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('revoke-erased-members'), expect.any(Error))
+    error.mockRestore()
   })
 })
 

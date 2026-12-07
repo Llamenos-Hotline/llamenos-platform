@@ -23,7 +23,7 @@
  */
 import type { HubChainState, HubInviteVerified, LinkIntent } from '@protocol/schemas/hub-chain'
 import type { HubPendingMember } from '@protocol/schemas/invites'
-import { getPendingMembers } from './api'
+import { getErasedMembers, getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
 import { appendIntents, appendKeyringLinks, chainPermissionsFor, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, verifyInviteRecords } from './hub-chain'
 import { grantPendingEpochs, missingRotationPolicies, nextGroupEpochLink, nextOwnUserGroupLink, rewrapStaleHeaders } from './group-keys'
@@ -189,6 +189,38 @@ function isMember(state: HubChainState, signer: string): boolean {
 }
 
 /**
+ * Sign erased members out of the hub (#2961 Model 3). Erasure is the server's
+ * act and signs no link: until a `role_revoke` lands the chain lists the erased
+ * member, no group they read is "rotation pending", and every epoch they hold
+ * stays current. This job revokes every bundle the verified state shows them
+ * holding; {@link maintainGroups}, which runs after it, then rotates.
+ *
+ * Who was erased is the server's word, the one thing here the chain cannot
+ * prove. A lying server could have this device sign a real member out. That
+ * adds no reader and no authority — a revoke only takes access away — and the
+ * member can be granted again; the crate and the server refuse a revoke that
+ * would strand the hub. This device never signs out its own user.
+ */
+export const revokeErasedMembers: AdminJob = {
+  id: 'revoke-erased-members',
+  applies: (state, signer) => managesRoles(state, signer),
+  async run(hubId, signer) {
+    const { members } = await getErasedMembers(hubId)
+    for (const user of members.filter(m => m !== signer)) {
+      await appendIntents(hubId, signer, ({ state }) => revocationsFor(state, signer, user))
+        .catch((err: unknown) => report(`[admin-jobs] revoke-erased-members in hub ${hubId}: an erased member stays on the chain`, err))
+    }
+  },
+}
+
+/** The `role_revoke`s that take every bundle `pubkey` holds, from the verified state. */
+function revocationsFor(state: HubChainState, signer: string, pubkey: string): LinkIntent[] {
+  if (!managesRoles(state, signer)) return []
+  const held = state.members.find(m => m.user === pubkey)?.bundles ?? []
+  return [...held].sort().map(bundle => ({ type: 'roleRevoke' as const, user: pubkey, bundle }))
+}
+
+/**
  * Keep the hub's groups current (#2961 Model 3, A3): create every missing
  * reader-purpose group, rotate every group a departed member can still read,
  * and declare the weekly rotation of `admin` and `members` (decision 4). Each
@@ -241,11 +273,12 @@ export const rewrapStaleHeadersJob: AdminJob = {
 }
 
 /**
- * In order: members first (a member must exist before a grant can reach it),
+ * In order: removals and members first (a group rotates only once its departed
+ * member is off the chain, and a member must exist before a grant can reach it),
  * then groups (an epoch must exist before it is granted), then grants, then
  * the re-wrap (which needs the new epoch held).
  */
-export const ADMIN_JOBS: readonly AdminJob[] = [signPendingMembers, maintainGroups, createOwnUserGroup, grantPendingEpochsJob, rewrapStaleHeadersJob]
+export const ADMIN_JOBS: readonly AdminJob[] = [revokeErasedMembers, signPendingMembers, maintainGroups, createOwnUserGroup, grantPendingEpochsJob, rewrapStaleHeadersJob]
 
 /**
  * Log a failure the next run retries. A request the server never answered
