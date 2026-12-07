@@ -147,7 +147,7 @@ describe('POST /api/test-seed — a record a client will change the status of', 
     const assignee = bytesToHex(crypto.getRandomValues(new Uint8Array(32)))
     const secret = crypto.getRandomValues(new Uint8Array(32))
     const x25519Pubkey = bytesToHex(x25519.getPublicKey(secret))
-    await db.insert(users).values({ pubkey: assignee, displayName: 'seed-assignee', hubRoles: [] })
+    await db.insert(users).values({ pubkey: assignee, hubRoles: [] })
     await db.insert(devices).values({ pubkey: assignee, platform: 'android', x25519Pubkey })
     await db.execute(sql`INSERT INTO hubs (id, name, slug, status, created_by) VALUES (${hubId}, 'seal', ${hubId}, 'active', ${assignee})`)
     try {

@@ -42,7 +42,7 @@ const nextId = (label: string) => `${label}-${suite}-${counter++}`
 /** Audit actors must be 64-hex pubkeys, so every user is minted as one. */
 async function makeUser(label: string, extra: Partial<typeof users.$inferInsert> = {}): Promise<string> {
   const pubkey = randomBytes(32).toString('hex')
-  await db.insert(users).values({ pubkey, displayName: label, ...extra })
+  await db.insert(users).values({ pubkey, ...extra })
   createdUsers.push(pubkey)
   return pubkey
 }
@@ -100,7 +100,7 @@ describe('erasure strips what makes the pubkey a described person', () => {
     expect(row.uiLanguage).toBeNull()
     expect(row.specializations).toEqual([])
     expect(row.supportedMessagingChannels).toEqual([])
-    expect(row.displayName).toBeNull()
+    expect(row.nameSealed).toBeNull()
   })
 
   it('deletes the Signal contact', async () => {

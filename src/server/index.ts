@@ -144,11 +144,11 @@ if (await services.messagingConfig.sealStoredSecrets()) {
   const stripped = await services.providerSetup.stripRetiredCredentials()
   if (stripped > 0) console.log(`[llamenos] Removed retired provider-WebRTC credentials from ${stripped} provider config(s)`)
 }
-// Seal the volunteer phones and device push tokens an older release stored in the clear (#2181).
+// Seal the volunteer, device and invitee details an older release stored in the clear (#2181).
 {
   const sealed = await services.identity.sealStoredContactDetails()
-  if (sealed.phones > 0 || sealed.devices > 0) {
-    console.log(`[llamenos] Sealed ${sealed.phones} volunteer phone(s) and ${sealed.devices} device push token row(s) at rest`)
+  if (sealed.users > 0 || sealed.devices > 0 || sealed.invites > 0) {
+    console.log(`[llamenos] Sealed the identity details of ${sealed.users} user(s), ${sealed.devices} device(s) and ${sealed.invites} invite(s) at rest`)
   }
 }
 console.log('[llamenos] Default settings, roles and platform admin ensured')

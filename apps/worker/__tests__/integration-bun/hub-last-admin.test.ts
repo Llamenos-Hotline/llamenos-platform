@@ -57,7 +57,7 @@ const nextId = (label: string) => `${label}-${suite}-${counter++}`
 
 async function makeUser(label: string, extra: Partial<typeof users.$inferInsert> = {}): Promise<string> {
   const pubkey = nextId(`pk-${label}`)
-  await db.insert(users).values({ pubkey, displayName: label, ...extra })
+  await db.insert(users).values({ pubkey, ...extra })
   createdUsers.push(pubkey)
   return pubkey
 }

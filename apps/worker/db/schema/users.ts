@@ -24,7 +24,14 @@ export const users = pgTable('users', {
     .array()
     .notNull()
     .default(sql`'{}'::text[]`),
-  displayName: text('display_name'),
+  /**
+   * The volunteer's display name, sealed to the server (#2181): `sealUserName` —
+   * SERVER_KEK, `LABEL_USER_NAME_SEAL`, AAD = `pubkey`. The server never needs the
+   * name; the seal keeps it out of a dump, backup or replica. The plaintext
+   * `display_name` column the previous release wrote is no longer declared; a
+   * trigger refuses a write to it and the boot-time re-seal moves its rows here.
+   */
+  nameSealed: text('name_sealed'),
   /**
    * The volunteer's personal phone number, sealed to the server (#2181, D3):
    * `sealUserPhone` — SERVER_KEK, `LABEL_USER_PHONE_SEAL`, AAD = `pubkey`. The
@@ -67,7 +74,7 @@ export const users = pgTable('users', {
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
-  /** The crypto format that wrote `phone_sealed` (#2964). */
+  /** The crypto format that wrote `name_sealed` and `phone_sealed` (#2964). */
   cryptoFormat: cryptoFormatColumn(),
 }, (table) => [cryptoFormatCheck('users', table.cryptoFormat)])
 
@@ -103,8 +110,16 @@ export const sessions = pgTable(
 
 export const inviteCodes = pgTable('invite_codes', {
   code: text('code').primaryKey(),
-  name: text('name').notNull().default(''),
-  phone: text('phone').notNull().default(''),
+  /**
+   * The invitee's name and phone, sealed to the server as one value (#2181):
+   * `sealInviteContact` — SERVER_KEK, `LABEL_INVITE_CONTACT_SEAL`, AAD = `code`.
+   * Redemption opens it and re-seals each value onto the new user's row. The
+   * plaintext `name` / `phone` columns the previous release wrote are no longer
+   * declared; a trigger refuses a write to them and the boot-time re-seal moves
+   * their rows here. Nullable only because a previous-release pod's INSERT does
+   * not name it; this release never writes an invite without it.
+   */
+  contactSealed: text('contact_sealed'),
   roleIds: text('role_ids')
     .array()
     .notNull()
@@ -133,7 +148,9 @@ export const inviteCodes = pgTable('invite_codes', {
    * that has none — a pending member needs an inviter's signature.
    */
   signedInvite: jsonb('signed_invite'),
-})
+  /** The crypto format that wrote `contact_sealed` (#2964). */
+  cryptoFormat: cryptoFormatColumn(),
+}, (table) => [cryptoFormatCheck('invite_codes', table.cryptoFormat)])
 
 // ---------------------------------------------------------------------------
 // webauthn_credentials
@@ -224,12 +241,18 @@ export const devices = pgTable(
       .notNull()
       .defaultNow(),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
-    deviceName: text('device_name'),
+    /**
+     * The device's name, sealed to the server (#2181): `sealDeviceName` — SERVER_KEK,
+     * `LABEL_DEVICE_NAME_SEAL`, AAD = the device id. An OS-assigned device name
+     * routinely carries its owner's name. The plaintext `device_name` column the
+     * previous release wrote is no longer declared; a trigger refuses a write to it.
+     */
+    deviceNameSealed: text('device_name_sealed'),
     deviceModel: text('device_model'),
     osVersion: text('os_version'),
     appVersion: text('app_version'),
     lastIpHash: text('last_ip_hash'),
-    /** The crypto format that wrote the sealed tokens (#2964). */
+    /** The crypto format that wrote the sealed tokens and name (#2964). */
     cryptoFormat: cryptoFormatColumn(),
   },
   (table) => [

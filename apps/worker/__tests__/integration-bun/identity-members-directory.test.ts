@@ -180,7 +180,7 @@ beforeAll(async () => {
   ])
   const revoked = await db
     .insert(users)
-    .values({ pubkey: REVOKED, displayName: 'Revoked key', roles: [], hubRoles: [{ hubId: HUB_A, roleIds: ['role-volunteer'] }] })
+    .values({ pubkey: REVOKED, roles: [], hubRoles: [{ hubId: HUB_A, roleIds: ['role-volunteer'] }] })
     .onConflictDoNothing()
     .returning({ pubkey: users.pubkey })
   insertedRevoked = revoked.length === 1

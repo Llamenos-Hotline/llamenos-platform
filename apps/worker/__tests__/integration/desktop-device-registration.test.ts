@@ -4,7 +4,7 @@
  * POST /api/devices/register was mobile-shaped (platform ios|android + required
  * pushToken), so the desktop client could never upload its X25519 identity key.
  * This test pins the server-side contract that unblocks it: a desktop device
- * registers with no push token, the row persists with push_token IS NULL, a
+ * registers with no push token, the row persists with push_token_sealed IS NULL, a
  * registration that carries neither a push endpoint nor an identity key is
  * still refused by the schema, and re-registering the same desktop device
  * (matched on its Ed25519 signing key, as src/client/lib/device-registration.ts
@@ -113,11 +113,11 @@ describe('desktop device registration (#1548 groundwork)', () => {
     expect(detail.deviceName).toBe('Workstation')
 
     // The point of the slice: the row persists with no push token at all.
-    const rows = await sql<{ push_token: string | null }[]>`
-      SELECT push_token FROM devices WHERE pubkey = ${pubkey}
+    const rows = await sql<{ push_token_sealed: string | null }[]>`
+      SELECT push_token_sealed FROM devices WHERE pubkey = ${pubkey}
     `
     expect(rows).toHaveLength(1)
-    expect(rows[0].push_token).toBeNull()
+    expect(rows[0].push_token_sealed).toBeNull()
   })
 
   it('re-registering the same desktop device updates the row, not a duplicate', async () => {

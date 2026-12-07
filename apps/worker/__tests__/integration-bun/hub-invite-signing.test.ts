@@ -61,7 +61,7 @@ interface TestUser { seedHex: string; pubkey: string; head: ChainHead }
 async function makeUser(name: string): Promise<TestUser> {
   const seed = randomBytes(32)
   const pubkey = bytesToHex(ed25519.getPublicKey(seed))
-  await db.insert(users).values({ pubkey, displayName: name })
+  await db.insert(users).values({ pubkey })
   createdUsers.push(pubkey)
   const payloadJson = userInitPayloadMock(
     seed,
@@ -200,7 +200,7 @@ describe('the record travels with the pending member', () => {
     const code = crypto.randomUUID()
     // A previous-release pod's invite: no signed record.
     await db.insert(inviteCodes).values({
-      code, name: 'old', phone: '', roleIds: ['role-volunteer'], createdBy: hub.founder.pubkey, hubId: hub.id,
+      code, roleIds: ['role-volunteer'], createdBy: hub.founder.pubkey, hubId: hub.id,
       anchorSeq: hub.anchor.seq, anchorHash: hub.anchor.hash, expiresAt: new Date(Date.now() + 60_000),
     })
     await expect(identity.redeemInvite({ code, pubkey: newcomer.pubkey })).rejects.toMatchObject({ status: 409 })

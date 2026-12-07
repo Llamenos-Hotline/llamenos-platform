@@ -84,7 +84,7 @@ interface TestUser { seedHex: string; pubkey: string; head: ChainHead }
 async function makeUser(name: string): Promise<TestUser> {
   const seed = randomBytes(32)
   const pubkey = bytesToHex(ed25519.getPublicKey(seed))
-  await db.insert(users).values({ pubkey, displayName: name })
+  await db.insert(users).values({ pubkey })
   createdUsers.push(pubkey)
   const payloadJson = userInitPayloadMock(
     seed,
@@ -337,7 +337,7 @@ describe('hub chain: membership is the chain\'s (#3133)', () => {
     // even with an active, un-erased user row behind it. A grant needs no
     // chain from its grantee, so the key can be chain-listed without one.
     const revoked = [...revokedSigningKeys()][0]
-    const inserted = await db.insert(users).values({ pubkey: revoked, displayName: 'revoked' }).onConflictDoNothing().returning({ pubkey: users.pubkey })
+    const inserted = await db.insert(users).values({ pubkey: revoked }).onConflictDoNothing().returning({ pubkey: users.pubkey })
     if (inserted.length > 0) createdUsers.push(revoked)
     await db.update(users).set({ active: true, status: 'active' }).where(eq(users.pubkey, revoked))
     const founder = await makeUser('founder')
@@ -533,7 +533,7 @@ describe('hub chain: a grant made before the grantee registered (#3133)', () => 
     const { id, founder, head } = await hubGranting(grantee.pubkey, 'role-hub-admin')
     // A row that derived nothing at creation, and a pending row: the state a
     // grant made before registration leaves when only admission can repair it.
-    await db.insert(users).values({ pubkey: grantee.pubkey, displayName: 'raw' })
+    await db.insert(users).values({ pubkey: grantee.pubkey })
     await db.insert(hubPendingMembers).values({
       hubId: id, pubkey: grantee.pubkey, bundles: ['role-hub-admin'],
       invitedBy: founder.pubkey, anchorSeq: head.seq, anchorHash: head.entryHash,

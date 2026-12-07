@@ -150,7 +150,7 @@ beforeAll(async () => {
     [VOLUNTEER_PUBKEY, [{ hubId: HUB, roleIds: ['role-volunteer'] }]],
     [OTHER_ADMIN_PUBKEY, [{ hubId: OTHER_HUB, roleIds: ['role-hub-admin'] }]],
   ] as const) {
-    await db.insert(users).values({ pubkey, displayName: `sealed-${pubkey.slice(0, 6)}`, hubRoles: [...hubRoles] })
+    await db.insert(users).values({ pubkey, hubRoles: [...hubRoles] })
   }
   for (const [pubkey, x25519Pubkey] of [
     [ADMIN_PUBKEY, ADMIN_DEVICE],

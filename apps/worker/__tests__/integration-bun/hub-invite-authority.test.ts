@@ -133,7 +133,7 @@ const codesOf = (json: Record<string, unknown>) => (json.invites as Array<{ code
 let inviteB: string
 
 beforeAll(async () => {
-  await db.insert(users).values({ pubkey: SUPER, displayName: 'Super', roles: ['role-super-admin'], encryptedSecretKey: '' })
+  await db.insert(users).values({ pubkey: SUPER, roles: ['role-super-admin'], encryptedSecretKey: '' })
   for (const id of [HUB_A, HUB_B]) {
     await db.insert(hubs).values({ id, name: id, slug: id, createdBy: SUPER })
     // A stored first link, for an invite's anchor to name (#3133): what the

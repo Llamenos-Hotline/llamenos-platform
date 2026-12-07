@@ -183,7 +183,8 @@ analytics.get(
     const hubId = c.get('hubId') ?? undefined
     const service = await getAnalyticsService()
     const range = parseDateRange(c.req.valid('query'))
-    return c.json(await service.getUserStats(hubId, range))
+    const identity = c.get('services').identity
+    return c.json(await service.getUserStats(hubId, range, (pubkeys) => identity.getDisplayNames(pubkeys)))
   },
 )
 

@@ -47,9 +47,9 @@ const createdTeams: string[] = []
 let counter = 0
 const nextId = (label: string) => `${label}-${suite}-${counter++}`
 
-async function makeUser(label: string): Promise<string> {
+async function makeUser(_label: string): Promise<string> {
   const pubkey = randomBytes(32).toString('hex')
-  await db.insert(users).values({ pubkey, displayName: label })
+  await db.insert(users).values({ pubkey })
   createdUsers.push(pubkey)
   return pubkey
 }
@@ -227,7 +227,7 @@ describe('erasure deletes what the cascades were trusted to delete', () => {
     // The row it hangs off stays, shredded to the pubkey.
     const [row] = await db.select().from(users).where(eq(users.pubkey, user))
     expect(row?.status).toBe('erased')
-    expect(row?.displayName).toBeNull()
+    expect(row?.nameSealed).toBeNull()
   })
 })
 
@@ -263,7 +263,7 @@ describe('erasure removes the erased user from OTHER users\' rows', () => {
     const redeemedByOther = code('redeemed-other')
     const strangers = code('strangers')
     await db.insert(inviteCodes).values([
-      { code: redeemedByPerson, name: 'Real Name', phone: '+15550100', hubId, createdBy: founder, expiresAt: future, usedAt: new Date(), usedBy: person },
+      { code: redeemedByPerson, contactSealed: 'their sealed name and phone', hubId, createdBy: founder, expiresAt: future, usedAt: new Date(), usedBy: person },
       { code: unredeemed, hubId, createdBy: person, expiresAt: future },
       { code: redeemedByOther, hubId, createdBy: person, expiresAt: future, usedAt: new Date(), usedBy: other },
       { code: strangers, hubId, createdBy: founder, expiresAt: future },

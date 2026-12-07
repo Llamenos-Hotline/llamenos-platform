@@ -69,7 +69,6 @@ beforeAll(async () => {
   await db.insert(users).values([
     {
       pubkey: departing,
-      displayName: 'Departing',
       hubRoles: [
         { hubId: hubA, roleIds: ['role-volunteer'] },
         { hubId: hubB, roleIds: ['role-volunteer'] },
@@ -77,7 +76,6 @@ beforeAll(async () => {
     },
     {
       pubkey: staying,
-      displayName: 'Staying',
       hubRoles: [{ hubId: hubA, roleIds: ['role-hub-admin'] }],
     },
   ])

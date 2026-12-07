@@ -107,13 +107,11 @@ beforeAll(async () => {
   await db.insert(users).values([
     {
       pubkey: MEMBER_HOLDER,
-      displayName: 'Member holder',
       roles: [],
       hubRoles: [{ hubId: HUB_ID, roleIds: ['role-volunteer'] }],
     },
     {
       pubkey: REMOVED_HOLDER,
-      displayName: 'Removed holder',
       // Removed from HUB_ID; still a member somewhere else, so this is a
       // removal from THIS hub and not a deactivated account.
       roles: [],
@@ -121,11 +119,10 @@ beforeAll(async () => {
     },
     {
       pubkey: NON_HOLDER,
-      displayName: 'Member, not a holder',
       roles: [],
       hubRoles: [{ hubId: HUB_ID, roleIds: ['role-volunteer'] }],
     },
-    { pubkey: RECOVERING_USER, displayName: 'Recovering user', roles: [], hubRoles: [] },
+    { pubkey: RECOVERING_USER, roles: [], hubRoles: [] },
   ])
 
   await db.insert(hubRecoveryGroups).values({

@@ -43,7 +43,7 @@ const createdHubs: string[] = []
 
 async function makeFounder(): Promise<string> {
   const pubkey = hexKey('a1')
-  await db.insert(users).values({ pubkey, displayName: 'founder' })
+  await db.insert(users).values({ pubkey })
   createdUsers.push(pubkey)
   return pubkey
 }

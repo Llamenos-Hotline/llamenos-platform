@@ -9,7 +9,7 @@ import { clearTables } from '../db/reset-tables'
 import { eq, and, or, lt, sql, inArray, asc, isNotNull, ne, type SQL } from 'drizzle-orm'
 import { timingSafeCompare } from '../lib/timing-safe'
 import { isHubMember } from '../lib/hub-membership'
-import { openPushToken, openUserPhone, sealPushToken, sealUserPhone } from '../lib/crypto'
+import { openDeviceName, openInviteContact, openPushToken, openUserName, openUserPhone, sealDeviceName, sealInviteContact, sealPushToken, sealUserName, sealUserPhone, type InviteContact } from '../lib/crypto'
 import { buildReaderPubkeys, resolveEncryptionPubkeys } from '../lib/encryption-keys'
 import { getHubKeyRecipients, getHubKeyRotation, markHubKeyRotationDue, rotateHubKey } from '../lib/hub-key'
 import type { HubKeyRecipientsResponse, HubKeyRotateBody, HubKeyRotateResponse, HubKeyRotationResponse } from '@protocol/schemas/hubs'
@@ -17,7 +17,7 @@ import { clearHubEscrowKey, contactReadersFor, getHubEscrowKey, readersFor, setH
 import { hpkeRecipientPubkey } from '../lib/hpke-recipient'
 import type { ReaderPurpose } from '@protocol/schemas/hubs'
 import type { Database } from '../db'
-import { legacyDeviceTokens, legacyUserPhones } from '../db/legacy-plaintext-columns'
+import { legacyDeviceDetails, legacyInviteContacts, legacyUserContacts } from '../db/legacy-plaintext-columns'
 import { signedHubInviteSchema, type SignedHubInvite } from '@protocol/schemas/hub-chain'
 import {
   users,
@@ -119,11 +119,11 @@ function ringsPstn(callPreference: string | null | undefined): boolean {
   return PSTN_CALL_PREFERENCES.has(callPreference ?? 'phone')
 }
 
-/** Map a DB volunteer row to the legacy User interface shape; `phone` is the opened number. */
-function rowToUser(row: typeof users.$inferSelect, phone: string): User {
+/** Map a DB volunteer row to the legacy User interface shape; `phone` and `name` are the opened values. */
+function rowToUser(row: typeof users.$inferSelect, phone: string, name: string): User {
   return {
     pubkey: row.pubkey,
-    name: row.displayName ?? '',
+    name,
     phone,
     roles: row.roles,
     hubRoles: (row.hubRoles as User['hubRoles']) ?? [],
@@ -145,11 +145,14 @@ function rowToUser(row: typeof users.$inferSelect, phone: string): User {
   }
 }
 
-/** The user row created for a configured (ADMIN_PUBKEY) platform admin */
-function platformAdminRow(pubkey: string): typeof users.$inferInsert {
+/** The display name a configured (ADMIN_PUBKEY) or bootstrapped admin starts with. */
+const DEFAULT_ADMIN_NAME = 'Admin'
+
+/** The user row created for a configured (ADMIN_PUBKEY) platform admin; `nameSealed` is DEFAULT_ADMIN_NAME sealed to it. */
+function platformAdminRow(pubkey: string, nameSealed: string | null): typeof users.$inferInsert {
   return {
     pubkey,
-    displayName: 'Admin',
+    nameSealed,
     roles: ['role-super-admin'],
     active: true,
     encryptedSecretKey: '',
@@ -268,12 +271,12 @@ function refuseRolelessAdmission(roleIds: readonly string[]): void {
   }
 }
 
-/** Map a DB invite row to InviteCode interface */
-function rowToInvite(row: typeof inviteCodes.$inferSelect): InviteCode {
+/** Map a DB invite row to InviteCode interface; `contact` is the opened invitee details. */
+function rowToInvite(row: typeof inviteCodes.$inferSelect, contact: InviteContact): InviteCode {
   return {
     code: row.code,
-    name: row.name,
-    phone: row.phone,
+    name: contact.name,
+    phone: contact.phone,
     roleIds: row.roleIds,
     hubId: row.hubId,
     createdBy: row.createdBy ?? '',
@@ -352,10 +355,11 @@ export class IdentityService {
    * @param adminPubkey The platform admin configured via ADMIN_PUBKEY. This user
    *   is the root of trust for the deployment and must always hold
    *   role-super-admin — see `enforceAdminRoles`.
-   * @param serverKek SERVER_KEK, which seals what the server must read back to
-   *   act on it: a volunteer's phone (to dial it) and a device's push tokens (to
-   *   send to them) — #2181. Without it nothing can be sealed or opened, and a
-   *   write or read that needs it is refused, never stored or returned in the clear.
+   * @param serverKek SERVER_KEK, which seals a volunteer's identity at rest (#2181):
+   *   their phone (opened to dial it), a device's push tokens (opened to send to
+   *   them), and the names of users, devices and invitees (opened only to answer
+   *   the clients that show them). Without it nothing can be sealed or opened, and
+   *   a write or read that needs it is refused, never stored or returned in the clear.
    */
   constructor(protected db: Database, protected adminPubkey?: string, protected serverKek?: string) {}
 
@@ -382,8 +386,69 @@ export class IdentityService {
     }
   }
 
+  /** Seal a display name for the user's row; an empty name is stored as nothing. */
+  private sealName(userPubkey: string, name: string | null | undefined): string | null {
+    if (!name) return null
+    return sealUserName(name, userPubkey, this.kekFor(`the name of user ${userPubkey}`))
+  }
+
+  /** Open a user's stored display name ('' when none). A row that will not open is an error naming the user, never ''. */
+  private openName(row: { pubkey: string; nameSealed: string | null }): string {
+    if (!row.nameSealed) return ''
+    const kek = this.kekFor(`the name of user ${row.pubkey}`)
+    try {
+      return openUserName(row.nameSealed, row.pubkey, kek)
+    } catch (err) {
+      log.error('Sealed name does not open', { pubkeyPrefix: row.pubkey.slice(0, 8), error: err instanceof Error ? err.message : String(err) })
+      throw new ServiceError(500, `The sealed name of user ${row.pubkey} does not open`)
+    }
+  }
+
   private toUser(row: typeof users.$inferSelect): User {
-    return rowToUser(row, this.openPhone(row))
+    return rowToUser(row, this.openPhone(row), this.openName(row))
+  }
+
+  /** Seal a device's name for its row; an empty name is stored as nothing. */
+  private sealDeviceNameFor(deviceId: string, name: string | null | undefined): string | null {
+    if (!name) return null
+    return sealDeviceName(name, deviceId, this.kekFor(`the name of device ${deviceId}`))
+  }
+
+  /** Open a device's stored name (null when none). A row that will not open is an error naming the device. */
+  private openDeviceNameFor(deviceId: string, sealed: string | null): string | null {
+    if (!sealed) return null
+    const kek = this.kekFor(`the name of device ${deviceId}`)
+    try {
+      return openDeviceName(sealed, deviceId, kek)
+    } catch (err) {
+      log.error('Sealed device name does not open', { deviceId, error: err instanceof Error ? err.message : String(err) })
+      throw new ServiceError(500, `The sealed name of device ${deviceId} does not open`)
+    }
+  }
+
+  /** Seal the invitee's name and phone for the invite's row. */
+  private sealInvite(code: string, contact: InviteContact): string {
+    return sealInviteContact(contact, code, this.kekFor(`the invitee of invite ${code}`))
+  }
+
+  /**
+   * Open an invite's sealed invitee details. An invite without them (only a
+   * previous-release pod writes one) has none to give; a row that will not open is
+   * an error naming the invite, never an empty contact.
+   */
+  private openInvite(row: { code: string; contactSealed: string | null }): InviteContact {
+    if (!row.contactSealed) return { name: '', phone: '' }
+    const kek = this.kekFor(`the invitee of invite ${row.code}`)
+    try {
+      return openInviteContact(row.contactSealed, row.code, kek)
+    } catch (err) {
+      log.error('Sealed invite contact does not open', { codePrefix: row.code.slice(0, 8), error: err instanceof Error ? err.message : String(err) })
+      throw new ServiceError(500, `The sealed invitee details of invite ${row.code.slice(0, 8)}… do not open`)
+    }
+  }
+
+  private toInvite(row: typeof inviteCodes.$inferSelect): InviteCode {
+    return rowToInvite(row, this.openInvite(row))
   }
 
   private sealToken(deviceId: string, token: string | null | undefined): string | null {
@@ -608,7 +673,7 @@ export class IdentityService {
     // guarantees the admin always ends up with role-super-admin.
     await this.db.insert(users).values({
       pubkey,
-      displayName: 'Admin',
+      nameSealed: this.sealName(pubkey, DEFAULT_ADMIN_NAME),
       roles: ['role-super-admin'],
       active: true,
       encryptedSecretKey: '',
@@ -638,7 +703,7 @@ export class IdentityService {
     // A race condition in test-add-hub-member can create the admin user
     // with role-volunteer; this corrects that on the next ensureInit call
     // (e.g., during test-reset).
-    await this.db.insert(users).values(platformAdminRow(adminPubkey)).onConflictDoUpdate({
+    await this.db.insert(users).values(platformAdminRow(adminPubkey, this.sealName(adminPubkey, DEFAULT_ADMIN_NAME))).onConflictDoUpdate({
       target: users.pubkey,
       set: {
         roles: ['role-super-admin'],
@@ -668,7 +733,7 @@ export class IdentityService {
     for (const account of identities) {
       await this.db.insert(users).values({
         pubkey: account.pubkey,
-        displayName: account.name,
+        nameSealed: this.sealName(account.pubkey, account.name),
         phoneSealed: this.sealPhone(account.pubkey, account.phone),
         roles: account.roleIds,
         active: account.name !== 'Fatima Al-Rashid',
@@ -683,7 +748,7 @@ export class IdentityService {
         target: users.pubkey,
         set: {
           roles: excluded(users.roles),
-          displayName: excluded(users.displayName),
+          nameSealed: excluded(users.nameSealed),
           phoneSealed: excluded(users.phoneSealed),
           status: excluded(users.status),
           availability: excluded(users.availability),
@@ -718,7 +783,7 @@ export class IdentityService {
    */
   async ensurePlatformAdmin(): Promise<void> {
     if (!this.adminPubkey) return
-    await this.db.insert(users).values(platformAdminRow(this.adminPubkey)).onConflictDoUpdate({
+    await this.db.insert(users).values(platformAdminRow(this.adminPubkey, this.sealName(this.adminPubkey, DEFAULT_ADMIN_NAME))).onConflictDoUpdate({
       target: users.pubkey,
       set: {
         roles: sql`array_append(${users.roles}, 'role-super-admin')`,
@@ -729,64 +794,118 @@ export class IdentityService {
   }
 
   /**
-   * Seal the phone numbers and push tokens an older release stored in the clear
-   * (#2181). Run at boot, before the server takes a request: the migration added
-   * the sealed columns but cannot fill them, because SERVER_KEK lives in the
-   * application's environment, not in the database. Each row is sealed and its
-   * legacy column NULLed in ONE statement guarded on the value it read, so a row
-   * is never both, and a row a concurrent write changed is left for the next boot.
-   * Idempotent. A volunteer whose call preference no longer rings the PSTN has
-   * their number dropped, not sealed (the same rule `updateUser` applies).
+   * Seal the identity details an older release stored in the clear (#2181): a
+   * volunteer's phone and display name, a device's push / VoIP tokens and name,
+   * and an invite's name and phone. Run at boot, before the server takes a
+   * request: the migration added the sealed columns but cannot fill them, because
+   * SERVER_KEK lives in the application's environment, not in the database. Each
+   * row is sealed and its legacy columns cleared in ONE statement guarded on the
+   * values it read, so a row is never both, and a row a concurrent write changed
+   * is left for the next boot. Idempotent. A volunteer whose call preference no
+   * longer rings the PSTN has their number dropped, not sealed (the same rule
+   * `updateUser` applies).
    *
    * The legacy columns are not declared in the drizzle schema (the previous
-   * release still owns them), hence the raw SQL. Fails closed: a row that cannot
-   * be sealed stops the boot rather than staying in the clear.
+   * release still owns them), hence `legacy-plaintext-columns.ts`. Fails closed: a
+   * row that cannot be sealed stops the boot rather than staying in the clear.
    */
-  async sealStoredContactDetails(): Promise<{ phones: number; devices: number }> {
-    const phoneRows = await this.db
-      .select({ pubkey: legacyUserPhones.pubkey, phone: legacyUserPhones.phone, callPreference: legacyUserPhones.callPreference })
-      .from(legacyUserPhones)
-      .where(and(isNotNull(legacyUserPhones.phone), ne(legacyUserPhones.phone, '')))
-    let phones = 0
-    for (const row of phoneRows) {
-      const phone = row.phone as string
-      const sealed = ringsPstn(row.callPreference) ? this.sealPhone(row.pubkey, phone) : null
+  async sealStoredContactDetails(): Promise<{ users: number; devices: number; invites: number }> {
+    const userRows = await this.db
+      .select({
+        pubkey: legacyUserContacts.pubkey,
+        phone: legacyUserContacts.phone,
+        displayName: legacyUserContacts.displayName,
+        callPreference: legacyUserContacts.callPreference,
+      })
+      .from(legacyUserContacts)
+      .where(or(
+        and(isNotNull(legacyUserContacts.phone), ne(legacyUserContacts.phone, '')),
+        and(isNotNull(legacyUserContacts.displayName), ne(legacyUserContacts.displayName, '')),
+      ))
+    let sealedUsers = 0
+    for (const row of userRows) {
+      const phone = row.phone && ringsPstn(row.callPreference) ? this.sealPhone(row.pubkey, row.phone) : null
+      const name = this.sealName(row.pubkey, row.displayName)
       const done = await this.db
-        .update(legacyUserPhones)
-        .set({ phoneSealed: sql`COALESCE(${legacyUserPhones.phoneSealed}, ${sealed}::text)`, phone: null })
-        .where(and(eq(legacyUserPhones.pubkey, row.pubkey), eq(legacyUserPhones.phone, phone)))
-        .returning({ pubkey: legacyUserPhones.pubkey })
-      phones += done.length
+        .update(legacyUserContacts)
+        .set({
+          phoneSealed: sql`COALESCE(${legacyUserContacts.phoneSealed}, ${phone}::text)`,
+          nameSealed: sql`COALESCE(${legacyUserContacts.nameSealed}, ${name}::text)`,
+          phone: null,
+          displayName: null,
+        })
+        .where(and(
+          eq(legacyUserContacts.pubkey, row.pubkey),
+          sql`${legacyUserContacts.phone} IS NOT DISTINCT FROM ${row.phone}::text`,
+          sql`${legacyUserContacts.displayName} IS NOT DISTINCT FROM ${row.displayName}::text`,
+        ))
+        .returning({ pubkey: legacyUserContacts.pubkey })
+      sealedUsers += done.length
     }
 
     const deviceRows = await this.db
-      .select({ id: legacyDeviceTokens.id, pushToken: legacyDeviceTokens.pushToken, voipToken: legacyDeviceTokens.voipToken })
-      .from(legacyDeviceTokens)
+      .select({
+        id: legacyDeviceDetails.id,
+        pushToken: legacyDeviceDetails.pushToken,
+        voipToken: legacyDeviceDetails.voipToken,
+        deviceName: legacyDeviceDetails.deviceName,
+      })
+      .from(legacyDeviceDetails)
       .where(or(
-        and(isNotNull(legacyDeviceTokens.pushToken), ne(legacyDeviceTokens.pushToken, '')),
-        and(isNotNull(legacyDeviceTokens.voipToken), ne(legacyDeviceTokens.voipToken, '')),
+        and(isNotNull(legacyDeviceDetails.pushToken), ne(legacyDeviceDetails.pushToken, '')),
+        and(isNotNull(legacyDeviceDetails.voipToken), ne(legacyDeviceDetails.voipToken, '')),
+        and(isNotNull(legacyDeviceDetails.deviceName), ne(legacyDeviceDetails.deviceName, '')),
       ))
     let sealedDevices = 0
     for (const row of deviceRows) {
       const push = this.sealToken(row.id, row.pushToken)
       const voip = this.sealToken(row.id, row.voipToken)
+      const name = this.sealDeviceNameFor(row.id, row.deviceName)
       const done = await this.db
-        .update(legacyDeviceTokens)
+        .update(legacyDeviceDetails)
         .set({
-          pushTokenSealed: sql`COALESCE(${legacyDeviceTokens.pushTokenSealed}, ${push}::text)`,
-          voipTokenSealed: sql`COALESCE(${legacyDeviceTokens.voipTokenSealed}, ${voip}::text)`,
+          pushTokenSealed: sql`COALESCE(${legacyDeviceDetails.pushTokenSealed}, ${push}::text)`,
+          voipTokenSealed: sql`COALESCE(${legacyDeviceDetails.voipTokenSealed}, ${voip}::text)`,
+          deviceNameSealed: sql`COALESCE(${legacyDeviceDetails.deviceNameSealed}, ${name}::text)`,
           pushToken: null,
           voipToken: null,
+          deviceName: null,
         })
         .where(and(
-          eq(legacyDeviceTokens.id, row.id),
-          sql`${legacyDeviceTokens.pushToken} IS NOT DISTINCT FROM ${row.pushToken}::text`,
-          sql`${legacyDeviceTokens.voipToken} IS NOT DISTINCT FROM ${row.voipToken}::text`,
+          eq(legacyDeviceDetails.id, row.id),
+          sql`${legacyDeviceDetails.pushToken} IS NOT DISTINCT FROM ${row.pushToken}::text`,
+          sql`${legacyDeviceDetails.voipToken} IS NOT DISTINCT FROM ${row.voipToken}::text`,
+          sql`${legacyDeviceDetails.deviceName} IS NOT DISTINCT FROM ${row.deviceName}::text`,
         ))
-        .returning({ id: legacyDeviceTokens.id })
+        .returning({ id: legacyDeviceDetails.id })
       sealedDevices += done.length
     }
-    return { phones, devices: sealedDevices }
+
+    // `invite_codes.name` / `phone` are NOT NULL DEFAULT '' in the previous
+    // release's schema, so they are cleared to '' rather than NULL.
+    const inviteRows = await this.db
+      .select({ code: legacyInviteContacts.code, name: legacyInviteContacts.name, phone: legacyInviteContacts.phone })
+      .from(legacyInviteContacts)
+      .where(or(ne(legacyInviteContacts.name, ''), ne(legacyInviteContacts.phone, '')))
+    let sealedInvites = 0
+    for (const row of inviteRows) {
+      const contact = this.sealInvite(row.code, { name: row.name ?? '', phone: row.phone ?? '' })
+      const done = await this.db
+        .update(legacyInviteContacts)
+        .set({
+          contactSealed: sql`COALESCE(${legacyInviteContacts.contactSealed}, ${contact}::text)`,
+          name: '',
+          phone: '',
+        })
+        .where(and(
+          eq(legacyInviteContacts.code, row.code),
+          sql`${legacyInviteContacts.name} IS NOT DISTINCT FROM ${row.name}::text`,
+          sql`${legacyInviteContacts.phone} IS NOT DISTINCT FROM ${row.phone}::text`,
+        ))
+        .returning({ code: legacyInviteContacts.code })
+      sealedInvites += done.length
+    }
+    return { users: sealedUsers, devices: sealedDevices, invites: sealedInvites }
   }
 
   // =========================================================================
@@ -831,7 +950,26 @@ export class IdentityService {
   async getMemberDirectory(allRoles: Role[], hubId?: string): Promise<{ members: MemberDirectoryEntry[] }> {
     // The directory carries no phone, so no stored number is opened for it.
     const rows = await this.listableUserRows(hubId)
-    return { members: rows.map(r => toMemberDirectoryEntry(scopeToHub(rowToUser(r, ''), hubId), allRoles, hubId)) }
+    return { members: rows.map(r => toMemberDirectoryEntry(scopeToHub(rowToUser(r, '', this.openName(r)), hubId), allRoles, hubId)) }
+  }
+
+  /**
+   * The display names of the given users, opened from their seals (#2181). A user
+   * with no stored name, or no row, is absent from the map. A seal that will not
+   * open is an error naming the user, never a missing entry.
+   */
+  async getDisplayNames(pubkeys: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    if (pubkeys.length === 0) return new Map()
+    const rows = await this.db
+      .select({ pubkey: users.pubkey, nameSealed: users.nameSealed })
+      .from(users)
+      .where(inArray(users.pubkey, [...new Set(pubkeys)]))
+    const names = new Map<string, string>()
+    for (const row of rows) {
+      const name = this.openName(row)
+      if (name) names.set(row.pubkey, name)
+    }
+    return names
   }
 
   /**
@@ -913,7 +1051,7 @@ export class IdentityService {
     const row = await this.db.transaction(async (tx) => {
       const [inserted] = await tx.insert(users).values({
         pubkey: data.pubkey,
-        displayName: data.name,
+        nameSealed: this.sealName(data.pubkey, data.name),
         // callPreference below is 'phone', so the number is kept (#2181).
         phoneSealed: this.sealPhone(data.pubkey, data.phone),
         roles,
@@ -966,7 +1104,7 @@ export class IdentityService {
 
     const applyField = (key: string, value: unknown) => {
       switch (key) {
-        case 'name': updates.displayName = value as string; break
+        case 'name': updates.nameSealed = this.sealName(pubkey, value as string); break
         case 'phone': phoneInput = value as string; break
         case 'roles':
           // A hub role is a signed link on the hub's chain (#3133); the route
@@ -1070,7 +1208,7 @@ export class IdentityService {
       .select()
       .from(inviteCodes)
       .where(hubId ? and(unused, eq(inviteCodes.hubId, hubId)) : unused)
-    return { invites: rows.map(rowToInvite) }
+    return { invites: rows.map(r => this.toInvite(r)) }
   }
 
   /**
@@ -1102,8 +1240,7 @@ export class IdentityService {
 
     const [row] = await this.db.insert(inviteCodes).values({
       code,
-      name: data.name,
-      phone: data.phone,
+      contactSealed: this.sealInvite(code, { name: data.name, phone: data.phone }),
       // No `role-volunteer` fallback: refused above when empty, so these are
       // the roles the inviter or the hub's template named.
       roleIds: data.roleIds,
@@ -1117,7 +1254,7 @@ export class IdentityService {
     }).onConflictDoNothing({ target: inviteCodes.code }).returning()
     if (!row) throw new ServiceError(409, 'This invite code is already in use')
 
-    return { invite: rowToInvite(row) }
+    return { invite: this.toInvite(row) }
   }
 
   /**
@@ -1139,7 +1276,7 @@ export class IdentityService {
     const invite = rows[0]
     if (invite.usedAt) return { valid: false, error: 'already_used' }
     if (invite.expiresAt < new Date()) return { valid: false, error: 'expired' }
-    return { valid: true, name: invite.name, roleIds: invite.roleIds }
+    return { valid: true, name: this.openInvite(invite).name, roleIds: invite.roleIds }
   }
 
   /**
@@ -1224,11 +1361,13 @@ export class IdentityService {
         // does not exist, so a concurrent redemption can still insert first: ON
         // CONFLICT DO NOTHING + explicit 409 keeps that a 409 rather than an
         // unhandled unique-key violation (500), and rolls back the claim.
+        // The invitee's details move from the invite's seal to the user's own (#2181).
+        const invitee = this.openInvite(invite)
         const [volRow] = await tx.insert(users).values({
           pubkey: data.pubkey,
-          displayName: invite.name,
+          nameSealed: this.sealName(data.pubkey, invitee.name),
           // callPreference below is 'phone', so the number is kept (#2181).
-          phoneSealed: this.sealPhone(data.pubkey, invite.phone),
+          phoneSealed: this.sealPhone(data.pubkey, invitee.phone),
           // Global roles stay empty (#2153); the configured platform admin is
           // the one exception — enforceAdminRoles keeps their super-admin role.
           roles: this.enforceAdminRoles(data.pubkey, []),
@@ -1761,7 +1900,7 @@ export class IdentityService {
             ...(data.ed25519Pubkey !== undefined && { ed25519Pubkey: data.ed25519Pubkey }),
             ...(data.x25519Pubkey !== undefined && { x25519Pubkey: data.x25519Pubkey }),
             ...(x25519Changed && { x25519SetAt: sql`clock_timestamp()` }),
-            ...(data.deviceName !== undefined && { deviceName: data.deviceName }),
+            ...(data.deviceName !== undefined && { deviceNameSealed: this.sealDeviceNameFor(decision.deviceId, data.deviceName) }),
             ...(data.deviceModel !== undefined && { deviceModel: data.deviceModel }),
             ...(data.osVersion !== undefined && { osVersion: data.osVersion }),
             ...(data.appVersion !== undefined && { appVersion: data.appVersion }),
@@ -1787,7 +1926,7 @@ export class IdentityService {
         ed25519Pubkey: data.ed25519Pubkey,
         x25519Pubkey: data.x25519Pubkey,
         x25519SetAt: sql`clock_timestamp()`,
-        deviceName: data.deviceName,
+        deviceNameSealed: this.sealDeviceNameFor(deviceId, data.deviceName),
         deviceModel: data.deviceModel,
         osVersion: data.osVersion,
         appVersion: data.appVersion,
@@ -1832,11 +1971,11 @@ export class IdentityService {
     lastSeenAt: Date | null
     lastIpHash: string | null
   }>> {
-    return this.db
+    const rows = await this.db
       .select({
         id: devices.id,
         platform: devices.platform,
-        deviceName: devices.deviceName,
+        deviceNameSealed: devices.deviceNameSealed,
         deviceModel: devices.deviceModel,
         osVersion: devices.osVersion,
         appVersion: devices.appVersion,
@@ -1857,6 +1996,7 @@ export class IdentityService {
       // device twice and the multi-row upsert hit "ON CONFLICT DO UPDATE
       // cannot affect row a second time", surfacing as a 500.
       .orderBy(asc(devices.registeredAt), asc(devices.id))
+    return rows.map(({ deviceNameSealed, ...row }) => ({ ...row, deviceName: this.openDeviceNameFor(row.id, deviceNameSealed) }))
   }
 
   async deleteDeviceById(pubkey: string, deviceId: string): Promise<boolean> {
@@ -1873,7 +2013,7 @@ export class IdentityService {
   async renameDevice(pubkey: string, deviceId: string, deviceName: string): Promise<boolean> {
     const result = await this.db
       .update(devices)
-      .set({ deviceName })
+      .set({ deviceNameSealed: this.sealDeviceNameFor(deviceId, deviceName) })
       .where(and(eq(devices.id, deviceId), eq(devices.pubkey, pubkey)))
       .returning({ id: devices.id })
     return result.length > 0
@@ -2497,7 +2637,7 @@ export class IdentityService {
     const userQuery = this.db
       .select({
         pubkey: users.pubkey,
-        displayName: users.displayName,
+        nameSealed: users.nameSealed,
         hubRoles: users.hubRoles,
       })
       .from(users)
@@ -2532,7 +2672,7 @@ export class IdentityService {
 
         return {
           userPubkey: u.pubkey,
-          displayName: u.displayName,
+          displayName: this.openName(u) || null,
           deviceCount: userDevices.length,
           lastSeenAt: userDevices
             .map(d => d.lastSeenAt)
@@ -2543,7 +2683,7 @@ export class IdentityService {
           devices: userDevices.map(d => ({
             id: d.id,
             platform: d.platform,
-            deviceName: d.deviceName,
+            deviceName: this.openDeviceNameFor(d.id, d.deviceNameSealed),
             deviceModel: d.deviceModel,
             osVersion: d.osVersion,
             appVersion: d.appVersion,

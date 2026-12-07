@@ -59,7 +59,6 @@ async function seedAdmin(roles: string[] = []) {
   const admin = reader()
   await fresh.db.insert(schema.users).values({
     pubkey: admin.pubkey,
-    displayName: 'Admin',
     roles,
     active: true,
   })

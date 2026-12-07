@@ -27,7 +27,7 @@ import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import { hubs, sigchainLinks, users } from '../../db/schema'
 import { createServices } from '../../services'
-import { openUserPhone } from '../../lib/crypto'
+import { openUserName, openUserPhone, sealUserName } from '../../lib/crypto'
 import { seedSampleDataset } from '../../services/sample-seeder'
 import { sampleIdentities } from '../../lib/sample-identities'
 import { SAMPLE_HUB } from '../../lib/sample-dataset'
@@ -73,7 +73,7 @@ interface Identity { seedHex: string; pubkey: string }
 async function makeIdentity(name: string): Promise<Identity> {
   const seed = randomBytes(32)
   const pubkey = bytesToHex(ed25519.getPublicKey(seed))
-  await db.insert(users).values({ pubkey, displayName: name })
+  await db.insert(users).values({ pubkey, nameSealed: sealUserName(name, pubkey, ENV.SERVER_KEK) })
   createdUsers.push(pubkey)
   return { seedHex: bytesToHex(seed), pubkey }
 }
@@ -238,11 +238,12 @@ describe('seedSampleDataset', () => {
     const adminRow = async () => (await db.select().from(users).where(eq(users.pubkey, admin.pubkey)))[0]
     const chain = () => db.select({ id: sigchainLinks.id, hash: sigchainLinks.hash })
       .from(sigchainLinks).where(eq(sigchainLinks.userPubkey, admin.pubkey)).orderBy(sigchainLinks.seqNo)
-    // The stored phone is sealed afresh on every write (a random nonce), so two rows
-    // that hold the same number differ in `phoneSealed`: compare what it opens to.
-    const comparable = ({ createdAt: _c, updatedAt: _u, phoneSealed, ...rest }: typeof users.$inferSelect) => ({
+    // The stored phone and name are sealed afresh on every write (a random nonce), so
+    // two rows that hold the same values differ in the seals: compare what they open to.
+    const comparable = ({ createdAt: _c, updatedAt: _u, phoneSealed, nameSealed, ...rest }: typeof users.$inferSelect) => ({
       ...rest,
       phone: phoneSealed ? openUserPhone(phoneSealed, rest.pubkey, ENV.SERVER_KEK) : null,
+      name: nameSealed ? openUserName(nameSealed, rest.pubkey, ENV.SERVER_KEK) : null,
     })
 
     expect((await app.request('/test-seed-sample', { method: 'POST', headers, body: '{}' }, ENV)).status).toBe(200)
@@ -253,7 +254,7 @@ describe('seedSampleDataset', () => {
     expect((await app.request('/test-seed-sample', { method: 'DELETE', headers }, ENV)).status).toBe(200)
     const kept = await adminRow()
     expect(kept?.status).toBe('erased')
-    expect(kept?.displayName).toBeNull()
+    expect(kept?.nameSealed).toBeNull()
     expect(await chain()).toEqual(chainBefore)
 
     const again = await app.request('/test-seed-sample', { method: 'POST', headers, body: '{}' }, ENV)
@@ -272,10 +273,10 @@ describe('seedSampleDataset', () => {
     await services.identity.ensureSampleAccounts(accounts)
     const volunteer = accounts.find(a => a.roleIds.includes('role-volunteer'))
     if (!volunteer) throw new Error('the sample cast has no volunteer')
-    await db.update(users).set({ displayName: 'renamed by a test', availability: 'available' }).where(eq(users.pubkey, volunteer.pubkey))
+    await db.update(users).set({ nameSealed: sealUserName('renamed by a test', volunteer.pubkey, ENV.SERVER_KEK), availability: 'available' }).where(eq(users.pubkey, volunteer.pubkey))
     await services.identity.ensureSampleAccounts(accounts)
     const [row] = await db.select().from(users).where(eq(users.pubkey, volunteer.pubkey))
-    expect(row?.displayName).toBe('renamed by a test')
+    expect(row?.nameSealed && openUserName(row.nameSealed, volunteer.pubkey, ENV.SERVER_KEK)).toBe('renamed by a test')
     expect(row?.availability).toBe('available')
   })
 })

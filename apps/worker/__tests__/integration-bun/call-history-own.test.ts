@@ -74,7 +74,7 @@ interface Person { pubkey: string; deviceKey: string }
 /** A member with one registered device carrying a real X25519 key. */
 async function makePerson(label: string, extra: Partial<typeof users.$inferInsert> = {}, withDevice = true): Promise<Person> {
   const pubkey = hexKey('a0')
-  await db.insert(users).values({ pubkey, displayName: label, ...extra })
+  await db.insert(users).values({ pubkey, ...extra })
   createdUsers.push(pubkey)
   const deviceKey = realX25519()
   if (withDevice) await db.insert(devices).values({ pubkey, platform: 'desktop', x25519Pubkey: deviceKey })

@@ -53,7 +53,6 @@ async function seedUser(hubIds: string[]): Promise<{ pubkey: string }> {
   const u = reader()
   await fresh.db.insert(schema.users).values({
     pubkey: u.pubkey,
-    displayName: 'Shared User',
     hubRoles: hubIds.map(hubId => ({ hubId, roleIds: ['role-volunteer'] })),
   })
   const [device] = await fresh.db

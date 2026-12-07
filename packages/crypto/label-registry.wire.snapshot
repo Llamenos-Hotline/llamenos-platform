@@ -134,3 +134,6 @@
 116	llamenos:hub-invite-sig:v1
 117	llamenos:user-phone-seal:v1
 118	llamenos:device-push-token-seal:v1
+119	llamenos:user-name-seal:v1
+120	llamenos:invite-contact-seal:v1
+121	llamenos:device-name-seal:v1

@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi } from 'vitest'
 import { IdentityService } from '@worker/services/identity'
-import { sealPushToken } from '@worker/lib/crypto'
+import { sealInviteContact, sealPushToken } from '@worker/lib/crypto'
 import { createMockDb } from './mock-db'
 import { storedInvite } from '../helpers/signed-invite'
 
@@ -43,8 +43,7 @@ function makeUserRow(overrides: Record<string, unknown> = {}) {
 function makeInviteRow(overrides: Record<string, unknown> = {}) {
   return {
     code: 'invite-code-abc',
-    name: 'Bob Volunteer',
-    phone: '+15559876543',
+    contactSealed: sealInviteContact({ name: 'Bob Volunteer', phone: '+15559876543' }, String(overrides.code ?? 'invite-code-abc'), KEK),
     roleIds: ['role-volunteer'],
     hubId: 'hub-1',
     createdBy: 'admin-pk',

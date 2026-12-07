@@ -4,7 +4,7 @@ import { IdentityService } from '../../services/identity'
 import { ServiceError } from '../../services/service-error'
 import { cacheChainRolesOfRegistrant } from '../../services/hub-chain'
 import { storedInvite } from '../helpers/signed-invite'
-import { openUserPhone } from '../../lib/crypto'
+import { openUserName, openUserPhone, sealInviteContact, sealUserName } from '../../lib/crypto'
 
 // Deriving a registrant's cached hub roles from the verified chains (#3133) is
 // covered against real PostgreSQL in integration-bun/hub-chain-append.test.ts;
@@ -20,7 +20,7 @@ const KEK = 'a'.repeat(64)
 
 function makeUserRow(overrides: Partial<{
   pubkey: string
-  displayName: string
+  nameSealed: string | null
   phoneSealed: string | null
   roles: string[]
   hubRoles: unknown
@@ -43,7 +43,7 @@ function makeUserRow(overrides: Partial<{
 }> = {}) {
   return {
     pubkey: 'pk-default',
-    displayName: 'Test User',
+    nameSealed: sealUserName('Test User', overrides.pubkey ?? 'pk-default', KEK),
     phoneSealed: null,
     roles: ['role-volunteer'],
     hubRoles: [],
@@ -87,8 +87,7 @@ function plainUpdateDb(updatedRow: ReturnType<typeof makeUserRow>) {
 
 function makeInviteRow(overrides: Partial<{
   code: string
-  name: string
-  phone: string
+  contactSealed: string | null
   roleIds: string[]
   createdBy: string
   createdAt: Date
@@ -101,8 +100,7 @@ function makeInviteRow(overrides: Partial<{
 }> = {}) {
   return {
     code: 'inv-1',
-    name: 'Invited Person',
-    phone: '+15559999999',
+    contactSealed: sealInviteContact({ name: 'Invited Person', phone: '+15559999999' }, overrides.code ?? 'inv-1', KEK),
     roleIds: ['role-volunteer'],
     createdBy: 'admin-pk',
     createdAt: new Date('2026-01-01'),
@@ -430,7 +428,7 @@ describe('IdentityService — User CRUD', () => {
       const existingRow = makeUserRow({ pubkey: 'pk-1' })
       const updatedRow = makeUserRow({
         pubkey: 'pk-1',
-        displayName: 'New Name',
+        nameSealed: sealUserName('New Name', 'pk-1', KEK),
         onBreak: true,
       })
 
@@ -460,7 +458,9 @@ describe('IdentityService — User CRUD', () => {
       )
 
       const setVals = updateSet.mock.calls[0][0]
-      expect(setVals.displayName).toBe('New Name')
+      // The name is stored only sealed to the user's row (#2181).
+      expect(setVals.displayName).toBeUndefined()
+      expect(openUserName(setVals.nameSealed, 'pk-1', KEK)).toBe('New Name')
       expect(setVals.onBreak).toBe(true)
       // roles should NOT be in the update for non-admin
       expect(setVals.roles).toBeUndefined()
@@ -531,7 +531,7 @@ describe('IdentityService — User CRUD', () => {
       const setVals = updateSet.mock.calls[0][0]
       // pubkey should never be in the update set
       expect(setVals.pubkey).toBeUndefined()
-      expect(setVals.displayName).toBe('Legit')
+      expect(openUserName(setVals.nameSealed, 'pk-1', KEK)).toBe('Legit')
     })
 
     it('throws 404 when user does not exist', async () => {

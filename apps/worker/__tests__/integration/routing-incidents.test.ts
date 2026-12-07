@@ -98,7 +98,6 @@ async function volunteerOf(hubId: string): Promise<string> {
   const pubkey = `${(++userCounter).toString(16).padStart(4, '0')}${'d'.repeat(60)}`
   await fresh.db.insert(schema.users).values({
     pubkey,
-    displayName: 'Routing volunteer',
     hubRoles: [{ hubId, roleIds: ['role-volunteer'] }],
   })
   return pubkey

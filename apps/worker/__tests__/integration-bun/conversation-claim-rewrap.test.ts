@@ -160,8 +160,8 @@ async function expectServiceError(p: Promise<unknown>, status: number): Promise<
 beforeEach(async () => {
   await db.delete(users).where(inArray(users.pubkey, [volunteer.pubkey, bystander.pubkey]))
   await db.insert(users).values([
-    { pubkey: volunteer.pubkey, displayName: 'Volunteer' },
-    { pubkey: bystander.pubkey, displayName: 'Bystander' },
+    { pubkey: volunteer.pubkey },
+    { pubkey: bystander.pubkey },
   ])
   await db.insert(devices).values([
     ...volunteer.devices.map((d) => ({ pubkey: volunteer.pubkey, platform: 'desktop', x25519Pubkey: d.recipient })),
@@ -410,7 +410,6 @@ describe('re-wrap gate: a key newer than the message needs confirmation (#2143)'
     await db.delete(users).where(inArray(users.pubkey, [hubAdmin]))
     await db.insert(users).values({
       pubkey: hubAdmin,
-      displayName: 'Hub admin',
       hubRoles: [{ hubId, roleIds: ['role-hub-admin'] }],
     })
     try {

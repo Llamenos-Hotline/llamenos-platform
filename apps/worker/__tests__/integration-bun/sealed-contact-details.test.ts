@@ -1,6 +1,7 @@
 /**
- * A volunteer's phone number and a device's push and VoIP tokens are sealed to the
- * server at rest (#2181, D3), against real PostgreSQL, Bun-native driver.
+ * A volunteer's phone number and name, a device's push and VoIP tokens and name, and
+ * an invite's name and phone are sealed to the server at rest (#2181, D3), against
+ * real PostgreSQL, Bun-native driver.
  *
  * MUST run under `bun test`, NOT vitest:
  *   bun test apps/worker/__tests__/integration-bun/sealed-contact-details.test.ts
@@ -232,25 +233,44 @@ describe('the boot re-seal and the downgrade path (#2181)', () => {
     // writing them now.
     await newUser(LEGACY, '')
     await newUser(LEGACY_BROWSER, '')
-    await db.execute(sql`ALTER TABLE users DISABLE TRIGGER users_refuse_plaintext_phone`)
-    await db.execute(sql`ALTER TABLE devices DISABLE TRIGGER devices_refuse_plaintext_tokens`)
+    const legacyName = `Legacy Name ${rand}`
+    const legacyDeviceName = `Legacy Device ${rand}`
+    const legacyInvitee = `Legacy Invitee ${rand}`
+    const legacyInvite = `legacy-invite-${rand}`
+    await db.execute(sql`ALTER TABLE users DISABLE TRIGGER users_refuse_plaintext_identity`)
+    await db.execute(sql`ALTER TABLE devices DISABLE TRIGGER devices_refuse_plaintext_details`)
+    await db.execute(sql`ALTER TABLE invite_codes DISABLE TRIGGER invite_codes_refuse_plaintext_contact`)
     try {
-      await db.execute(sql`UPDATE users SET phone = ${'+34655000111'} WHERE pubkey = ${LEGACY}`)
+      await db.execute(sql`UPDATE users SET phone = ${'+34655000111'}, display_name = ${legacyName}, name_sealed = NULL WHERE pubkey = ${LEGACY}`)
       await db.execute(sql`UPDATE users SET phone = ${'+34655000222'}, call_preference = 'browser' WHERE pubkey = ${LEGACY_BROWSER}`)
-      await db.execute(sql`INSERT INTO devices (id, pubkey, platform, push_token, voip_token) VALUES (${`legacy-dev-${rand}`}, ${LEGACY}, 'ios', ${'apns-legacy-token'}, ${'voip-legacy-token'})`)
+      await db.execute(sql`INSERT INTO devices (id, pubkey, platform, push_token, voip_token, device_name) VALUES (${`legacy-dev-${rand}`}, ${LEGACY}, 'ios', ${'apns-legacy-token'}, ${'voip-legacy-token'}, ${legacyDeviceName})`)
+      await db.execute(sql`INSERT INTO invite_codes (code, name, phone, expires_at) VALUES (${legacyInvite}, ${legacyInvitee}, ${'+34655000333'}, now() + interval '1 day')`)
     } finally {
-      await db.execute(sql`ALTER TABLE users ENABLE TRIGGER users_refuse_plaintext_phone`)
-      await db.execute(sql`ALTER TABLE devices ENABLE TRIGGER devices_refuse_plaintext_tokens`)
+      await db.execute(sql`ALTER TABLE users ENABLE TRIGGER users_refuse_plaintext_identity`)
+      await db.execute(sql`ALTER TABLE devices ENABLE TRIGGER devices_refuse_plaintext_details`)
+      await db.execute(sql`ALTER TABLE invite_codes ENABLE TRIGGER invite_codes_refuse_plaintext_contact`)
     }
 
     const first = await identity.sealStoredContactDetails()
-    expect(first.phones).toBeGreaterThanOrEqual(2)
+    expect(first.users).toBeGreaterThanOrEqual(2)
     expect(first.devices).toBeGreaterThanOrEqual(1)
+    expect(first.invites).toBeGreaterThanOrEqual(1)
 
     const dumpLegacy = await rawUser(LEGACY)
     expect(dumpLegacy).not.toContain('655000111')
+    expect(dumpLegacy).not.toContain(legacyName)
     expect(JSON.parse(dumpLegacy).phone).toBeNull()
-    expect((await identity.getUserInternal(LEGACY))?.phone).toBe('+34655000111')
+    expect(JSON.parse(dumpLegacy).display_name).toBeNull()
+    const opened = await identity.getUserInternal(LEGACY)
+    expect(opened?.phone).toBe('+34655000111')
+    expect(opened?.name).toBe(legacyName)
+
+    // The invite's name and phone move into one seal bound to its code, and still open.
+    const inviteDump = (await db.execute(sql`SELECT to_jsonb(i)::text AS j FROM invite_codes i WHERE code = ${legacyInvite}`)) as unknown as { j: string }[]
+    expect(inviteDump[0].j).not.toContain(legacyInvitee)
+    expect(inviteDump[0].j).not.toContain('655000333')
+    expect((await identity.validateInvite(legacyInvite)).name).toBe(legacyInvitee)
+    await db.execute(sql`DELETE FROM invite_codes WHERE code = ${legacyInvite}`)
 
     // A browser-only volunteer's number is dropped, not sealed.
     const [browser] = await db.select().from(users).where(eq(users.pubkey, LEGACY_BROWSER))
@@ -260,22 +280,30 @@ describe('the boot re-seal and the downgrade path (#2181)', () => {
     const dumpDevice = await rawDevices(LEGACY)
     expect(dumpDevice).not.toContain('apns-legacy-token')
     expect(dumpDevice).not.toContain('voip-legacy-token')
+    expect(dumpDevice).not.toContain(legacyDeviceName)
+    expect((await identity.listDevices(LEGACY)).map(d => d.deviceName)).toEqual([legacyDeviceName])
     const { devices: listed } = await identity.getDevices(LEGACY)
     expect(listed.map(d => d.pushToken)).toEqual(['apns-legacy-token'])
     expect((await identity.getVoipTokens([LEGACY])).devices[0].voipToken).toBe('voip-legacy-token')
 
     // Idempotent: nothing left to seal.
     const second = await identity.sealStoredContactDetails()
-    expect(second.phones).toBe(0)
+    expect(second.users).toBe(0)
     expect(second.devices).toBe(0)
+    expect(second.invites).toBe(0)
   })
 
   it('the database refuses a plaintext write to a legacy column rather than storing it', async () => {
     expect(await refusal(sql`UPDATE users SET phone = ${'+34600999888'} WHERE pubkey = ${MARIA}`)).toMatch(/is sealed|are sealed/)
     expect(await refusal(sql`INSERT INTO devices (id, pubkey, platform, push_token) VALUES (${`refused-${rand}`}, ${MARIA}, 'ios', ${'plain-token'})`)).toMatch(/is sealed|are sealed/)
     expect(await refusal(sql`UPDATE devices SET voip_token = ${'plain-voip'} WHERE pubkey = ${MARIA}`)).toMatch(/is sealed|are sealed/)
+    expect(await refusal(sql`UPDATE users SET display_name = ${'Plain Name'} WHERE pubkey = ${MARIA}`)).toMatch(/is sealed|are sealed/)
+    expect(await refusal(sql`UPDATE devices SET device_name = ${'Plain Device'} WHERE pubkey = ${MARIA}`)).toMatch(/is sealed|are sealed/)
+    expect(await refusal(sql`INSERT INTO invite_codes (code, name, expires_at) VALUES (${`refused-invite-${rand}`}, ${'Plain Invitee'}, now())`)).toMatch(/is sealed|are sealed/)
+    expect(await refusal(sql`INSERT INTO invite_codes (code, phone, expires_at) VALUES (${`refused-invite2-${rand}`}, ${'+34600999777'}, now())`)).toMatch(/is sealed|are sealed/)
     // The boot re-seal's own NULLing, and an empty value, are allowed.
     await db.execute(sql`UPDATE users SET phone = NULL WHERE pubkey = ${MARIA}`)
     await db.execute(sql`UPDATE users SET phone = '' WHERE pubkey = ${MARIA}`)
+    await db.execute(sql`UPDATE users SET display_name = NULL WHERE pubkey = ${MARIA}`)
   })
 })

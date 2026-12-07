@@ -178,7 +178,7 @@ describe('the day-1 path: the wizard-configured number reaches the default hub (
     // A real identity whose device signs the default hub's genesis (#2963).
     const founder = newFounder()
     const admin = founder.pubkey
-    await fresh.db.insert(schema.users).values({ pubkey: admin, displayName: 'Setup admin' }).onConflictDoNothing()
+    await fresh.db.insert(schema.users).values({ pubkey: admin }).onConflictDoNothing()
     const hub = founding(founder, await storeUserChain(fresh.db, founder))
     // The wizard registers the admin's device before completing setup: the hub's
     // first admin must be its reader (#1034).
@@ -216,7 +216,7 @@ describe('a user who is a member of no hub is never rung (#2460)', () => {
   it('a fallback group naming a non-member rings nobody', async () => {
     const hubId = await createHub('+15550100005')
     const outsider = `${'0abc'}${'d'.repeat(60)}`
-    await fresh.db.insert(schema.users).values({ pubkey: outsider, displayName: 'Member of no hub', hubRoles: [] })
+    await fresh.db.insert(schema.users).values({ pubkey: outsider, hubRoles: [] })
     // Nobody is on shift, so the hub's fallback group is what would ring.
     await services.callSettings.setFallbackGroup({ userPubkeys: [outsider] }, hubId)
 

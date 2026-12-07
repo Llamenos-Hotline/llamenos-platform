@@ -1,8 +1,8 @@
 {
-  "id": "512ed4eb-db34-4cd2-be63-7a36dacc5234",
-  "prevId": "f824fa73-2908-482d-bec2-eb6bc09d2ede",
+  "id": "8deba4c3-885d-4d8b-bd6f-d00f557be590",
+  "prevId": "eff50781-0094-4453-b7d6-8e32acc6b145",
   "prevIds": [
-    "f824fa73-2908-482d-bec2-eb6bc09d2ede"
+    "eff50781-0094-4453-b7d6-8e32acc6b145"
   ],
   "version": "7",
   "dialect": "postgresql",
@@ -104,15 +104,30 @@
         }
       },
       "foreignKeys": {
-        "shift_overrides_shift_id_shifts_id_fk": {
-          "name": "shift_overrides_shift_id_shifts_id_fk",
+        "shift_overrides_hub_id_hubs_id_fk": {
+          "name": "shift_overrides_hub_id_hubs_id_fk",
           "tableFrom": "shift_overrides",
-          "tableTo": "shifts",
+          "tableTo": "hubs",
           "columnsFrom": [
-            "shift_id"
+            "hub_id"
           ],
           "columnsTo": [
             "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "shift_overrides_shift_hub_fk": {
+          "name": "shift_overrides_shift_hub_fk",
+          "tableFrom": "shift_overrides",
+          "tableTo": "shifts",
+          "columnsFrom": [
+            "shift_id",
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id",
+            "hub_id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -135,6 +150,10 @@
         "shift_overrides_crypto_format_known": {
           "name": "shift_overrides_crypto_format_known",
           "value": "\"shift_overrides\".\"crypto_format\" IN (1)"
+        },
+        "shift_overrides_note_sealed": {
+          "name": "shift_overrides_note_sealed",
+          "value": "\"shift_overrides\".\"encrypted_note\" IS NULL OR \"shift_overrides\".\"note_envelopes\" IS NOT NULL"
         }
       },
       "isRLSEnabled": false
@@ -405,6 +424,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "hub_id": {
+          "name": "hub_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "reminder_date": {
           "name": "reminder_date",
           "type": "text",
@@ -426,7 +451,36 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "push_reminders_sent_shift_id_shifts_id_fk": {
+          "name": "push_reminders_sent_shift_id_shifts_id_fk",
+          "tableFrom": "push_reminders_sent",
+          "tableTo": "shifts",
+          "columnsFrom": [
+            "shift_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "push_reminders_sent_shift_hub_fk": {
+          "name": "push_reminders_sent_shift_hub_fk",
+          "tableFrom": "push_reminders_sent",
+          "tableTo": "shifts",
+          "columnsFrom": [
+            "shift_id",
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id",
+            "hub_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {
         "push_reminders_sent_shift_id_reminder_date_pubkey_pk": {
           "name": "push_reminders_sent_shift_id_reminder_date_pubkey_pk",
@@ -531,10 +585,34 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
+        },
+        "shifts_ring_group_hub_fk": {
+          "name": "shifts_ring_group_hub_fk",
+          "tableFrom": "shifts",
+          "tableTo": "ring_groups",
+          "columnsFrom": [
+            "ring_group_id",
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id",
+            "hub_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "shifts_id_hub_id_unique": {
+          "name": "shifts_id_hub_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "hub_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "shifts_crypto_format_known": {
@@ -576,7 +654,21 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "active_shifts_hub_id_hubs_id_fk": {
+          "name": "active_shifts_hub_id_hubs_id_fk",
+          "tableFrom": "active_shifts",
+          "tableTo": "hubs",
+          "columnsFrom": [
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {
         "active_shifts_pubkey_hub_id_pk": {
           "name": "active_shifts_pubkey_hub_id_pk",
@@ -942,7 +1034,21 @@
           "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "envelope_revocation_jobs_hub_id_hubs_id_fk": {
+          "name": "envelope_revocation_jobs_hub_id_hubs_id_fk",
+          "tableFrom": "envelope_revocation_jobs",
+          "tableTo": "hubs",
+          "columnsFrom": [
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -995,7 +1101,21 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "erasure_config_hub_id_hubs_id_fk": {
+          "name": "erasure_config_hub_id_hubs_id_fk",
+          "tableFrom": "erasure_config",
+          "tableTo": "hubs",
+          "columnsFrom": [
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -1215,6 +1335,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "hub_id": {
+          "name": "hub_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "channel": {
           "name": "channel",
           "type": "text",
@@ -1359,6 +1485,36 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
+        },
+        "blast_deliveries_blast_hub_fk": {
+          "name": "blast_deliveries_blast_hub_fk",
+          "tableFrom": "blast_deliveries",
+          "tableTo": "blasts",
+          "columnsFrom": [
+            "blast_id",
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id",
+            "hub_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "blast_deliveries_subscriber_hub_fk": {
+          "name": "blast_deliveries_subscriber_hub_fk",
+          "tableFrom": "blast_deliveries",
+          "tableTo": "subscribers",
+          "columnsFrom": [
+            "subscriber_id",
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id",
+            "hub_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1396,7 +1552,21 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "blast_settings_hub_id_hubs_id_fk": {
+          "name": "blast_settings_hub_id_hubs_id_fk",
+          "tableFrom": "blast_settings",
+          "tableTo": "hubs",
+          "columnsFrom": [
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -1522,7 +1692,16 @@
       "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "blasts_id_hub_id_unique": {
+          "name": "blasts_id_hub_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "hub_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -1628,6 +1807,14 @@
           "columns": [
             "hub_id",
             "identifier_hash"
+          ]
+        },
+        "subscribers_id_hub_id_unique": {
+          "name": "subscribers_id_hub_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "hub_id"
           ]
         }
       },
@@ -1753,15 +1940,30 @@
         }
       },
       "foreignKeys": {
-        "shift_join_requests_shift_id_shifts_id_fk": {
-          "name": "shift_join_requests_shift_id_shifts_id_fk",
+        "shift_join_requests_hub_id_hubs_id_fk": {
+          "name": "shift_join_requests_hub_id_hubs_id_fk",
           "tableFrom": "shift_join_requests",
-          "tableTo": "shifts",
+          "tableTo": "hubs",
           "columnsFrom": [
-            "shift_id"
+            "hub_id"
           ],
           "columnsTo": [
             "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "shift_join_requests_shift_hub_fk": {
+          "name": "shift_join_requests_shift_hub_fk",
+          "tableFrom": "shift_join_requests",
+          "tableTo": "shifts",
+          "columnsFrom": [
+            "shift_id",
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id",
+            "hub_id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -3631,7 +3833,21 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "affinity_groups_hub_id_hubs_id_fk": {
+          "name": "affinity_groups_hub_id_hubs_id_fk",
+          "tableFrom": "affinity_groups",
+          "tableTo": "hubs",
+          "columnsFrom": [
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -5010,7 +5226,21 @@
           "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "contact_relationships_hub_id_hubs_id_fk": {
+          "name": "contact_relationships_hub_id_hubs_id_fk",
+          "tableFrom": "contact_relationships",
+          "tableTo": "hubs",
+          "columnsFrom": [
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -5112,12 +5342,12 @@
         }
       },
       "foreignKeys": {
-        "contact_team_assignments_contact_id_contacts_id_fk": {
-          "name": "contact_team_assignments_contact_id_contacts_id_fk",
+        "contact_team_assignments_hub_id_hubs_id_fk": {
+          "name": "contact_team_assignments_hub_id_hubs_id_fk",
           "tableFrom": "contact_team_assignments",
-          "tableTo": "contacts",
+          "tableTo": "hubs",
           "columnsFrom": [
-            "contact_id"
+            "hub_id"
           ],
           "columnsTo": [
             "id"
@@ -5125,15 +5355,32 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "contact_team_assignments_team_id_teams_id_fk": {
-          "name": "contact_team_assignments_team_id_teams_id_fk",
+        "contact_team_assignments_contact_hub_fk": {
+          "name": "contact_team_assignments_contact_hub_fk",
+          "tableFrom": "contact_team_assignments",
+          "tableTo": "contacts",
+          "columnsFrom": [
+            "contact_id",
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id",
+            "hub_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "contact_team_assignments_team_hub_fk": {
+          "name": "contact_team_assignments_team_hub_fk",
           "tableFrom": "contact_team_assignments",
           "tableTo": "teams",
           "columnsFrom": [
-            "team_id"
+            "team_id",
+            "hub_id"
           ],
           "columnsTo": [
-            "id"
+            "id",
+            "hub_id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -5348,9 +5595,32 @@
           "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "contacts_hub_id_hubs_id_fk": {
+          "name": "contacts_hub_id_hubs_id_fk",
+          "tableFrom": "contacts",
+          "tableTo": "hubs",
+          "columnsFrom": [
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "contacts_id_hub_id_unique": {
+          "name": "contacts_id_hub_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "hub_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "contacts_crypto_format_known": {
@@ -5779,8 +6049,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "device_name": {
-          "name": "device_name",
+        "device_name_sealed": {
+          "name": "device_name_sealed",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -6584,7 +6854,21 @@
           "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "firehose_connections_hub_id_hubs_id_fk": {
+          "name": "firehose_connections_hub_id_hubs_id_fk",
+          "tableFrom": "firehose_connections",
+          "tableTo": "hubs",
+          "columnsFrom": [
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -7753,7 +8037,21 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "hub_recovery_groups_hub_id_hubs_id_fk": {
+          "name": "hub_recovery_groups_hub_id_hubs_id_fk",
+          "tableFrom": "hub_recovery_groups",
+          "tableTo": "hubs",
+          "columnsFrom": [
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -7925,19 +8223,11 @@
           "primaryKey": true,
           "notNull": true
         },
-        "name": {
-          "name": "name",
+        "contact_sealed": {
+          "name": "contact_sealed",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "phone": {
-          "name": "phone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
+          "notNull": false
         },
         "role_ids": {
           "name": "role_ids",
@@ -8000,6 +8290,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "crypto_format": {
+          "name": "crypto_format",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
         }
       },
       "indexes": {},
@@ -8007,7 +8304,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "invite_codes_crypto_format_known": {
+          "name": "invite_codes_crypto_format_known",
+          "value": "\"invite_codes\".\"crypto_format\" IN (1)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.messages": {
@@ -8397,7 +8699,21 @@
           "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "mls_pending_messages_hub_id_hubs_id_fk": {
+          "name": "mls_pending_messages_hub_id_hubs_id_fk",
+          "tableFrom": "mls_pending_messages",
+          "tableTo": "hubs",
+          "columnsFrom": [
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -9605,7 +9921,21 @@
           "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "recovery_sessions_hub_id_hubs_id_fk": {
+          "name": "recovery_sessions_hub_id_hubs_id_fk",
+          "tableFrom": "recovery_sessions",
+          "tableTo": "hubs",
+          "columnsFrom": [
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -9815,7 +10145,21 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "retention_settings_hub_id_hubs_id_fk": {
+          "name": "retention_settings_hub_id_hubs_id_fk",
+          "tableFrom": "retention_settings",
+          "tableTo": "hubs",
+          "columnsFrom": [
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {
         "retention_settings_hub_id_category_pk": {
           "name": "retention_settings_hub_id_category_pk",
@@ -9960,9 +10304,32 @@
           "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "ring_groups_hub_id_hubs_id_fk": {
+          "name": "ring_groups_hub_id_hubs_id_fk",
+          "tableFrom": "ring_groups",
+          "tableTo": "hubs",
+          "columnsFrom": [
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "ring_groups_id_hub_id_unique": {
+          "name": "ring_groups_id_hub_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "hub_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "ring_groups_crypto_format_known": {
@@ -11034,7 +11401,16 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "teams_id_hub_id_unique": {
+          "name": "teams_id_hub_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "hub_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "teams_crypto_format_known": {
@@ -11155,7 +11531,21 @@
           "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "user_availability_blocks_hub_id_hubs_id_fk": {
+          "name": "user_availability_blocks_hub_id_hubs_id_fk",
+          "tableFrom": "user_availability_blocks",
+          "tableTo": "hubs",
+          "columnsFrom": [
+            "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -11163,6 +11553,10 @@
         "user_availability_blocks_crypto_format_known": {
           "name": "user_availability_blocks_crypto_format_known",
           "value": "\"user_availability_blocks\".\"crypto_format\" IN (1)"
+        },
+        "user_availability_blocks_reason_sealed": {
+          "name": "user_availability_blocks_reason_sealed",
+          "value": "\"user_availability_blocks\".\"encrypted_reason\" IS NULL OR \"user_availability_blocks\".\"reason_envelopes\" IS NOT NULL"
         }
       },
       "isRLSEnabled": false
@@ -11586,8 +11980,8 @@
           "notNull": true,
           "default": "'{}'::text[]"
         },
-        "display_name": {
-          "name": "display_name",
+        "name_sealed": {
+          "name": "name_sealed",
           "type": "text",
           "primaryKey": false,
           "notNull": false
