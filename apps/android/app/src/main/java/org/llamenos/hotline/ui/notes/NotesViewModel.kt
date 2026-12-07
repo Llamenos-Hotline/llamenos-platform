@@ -115,6 +115,39 @@ val NotesUiState.filteredNotes: List<DecryptedNote>
     }
 
 /**
+ * Notes the list shows together: those about one call, or one conversation. A note about
+ * neither stands alone.
+ */
+data class NoteGroup(
+    val key: String,
+    val callId: String?,
+    val conversationId: String?,
+    val notes: List<DecryptedNote>,
+)
+
+/** [notes] grouped by the call or conversation they are about, in the order each first appears. */
+fun groupNotes(notes: List<DecryptedNote>): List<NoteGroup> =
+    notes.groupBy { note ->
+        note.callId?.let { "call-$it" } ?: note.conversationId?.let { "conversation-$it" } ?: "note-${note.id}"
+    }.map { (key, grouped) ->
+        val first = grouped.first()
+        NoteGroup(key, first.callId, first.conversationId.takeIf { first.callId == null }, grouped)
+    }
+
+/**
+ * Field name to "Label: value", for each non-blank value in [fields] that one of [definitions]
+ * names, in the definitions' order. A value with no definition the user may see is left out.
+ */
+fun fieldBadges(
+    fields: Map<String, JsonElement>?,
+    definitions: List<CustomFieldDef>,
+): List<Pair<String, String>> =
+    definitions.sortedBy { it.order }.mapNotNull { definition ->
+        val value = fields?.get(definition.name)?.displayValue()?.takeUnless { it.isBlank() }
+        value?.let { definition.name to "${definition.label}: $it" }
+    }
+
+/**
  * ViewModel for the Notes feature.
  *
  * Handles fetching, decrypting, and creating encrypted notes.
@@ -235,6 +268,7 @@ class NotesViewModel @Inject constructor(
      */
     fun refresh() {
         loadNotes(page = 1)
+        loadCustomFields()
     }
 
     /**
@@ -247,9 +281,10 @@ class NotesViewModel @Inject constructor(
     }
 
     /**
-     * Load custom field definitions from settings.
+     * Load custom field definitions from settings. The editors call this as they open: a field
+     * an admin added since the notes were loaded must be offered.
      */
-    private fun loadCustomFields() {
+    fun loadCustomFields() {
         viewModelScope.launch {
             try {
                 // The route answers `{ fields: [...] }`, not a bare array — decoding it
@@ -319,21 +354,9 @@ class NotesViewModel @Inject constructor(
 
             try {
                 // Build the payload with custom field values
-                val fields: Map<String, JsonElement>? = if (fieldValues.isNotEmpty()) {
-                    fieldValues.mapValues { (name, value) ->
-                        val fieldDef = _uiState.value.customFields.find { it.name == name }
-                        when (fieldDef?.type) {
-                            CustomFieldDefinitionType.Checkbox -> JsonPrimitive(value.toBooleanStrictOrNull() ?: false)
-                            CustomFieldDefinitionType.Number -> {
-                                val num = value.toIntOrNull()
-                                if (num != null) JsonPrimitive(num) else JsonPrimitive(value)
-                            }
-                            else -> JsonPrimitive(value)
-                        }
-                    }
-                } else {
-                    null
-                }
+                val fields: Map<String, JsonElement>? = fieldValues
+                    .mapValues { (name, value) -> fieldValueJson(name, value) }
+                    .ifEmpty { null }
 
                 // Include transcript in note text if provided
                 val noteText = if (transcript != null) {
@@ -401,6 +424,14 @@ class NotesViewModel @Inject constructor(
         }
     }
 
+    /** The JSON a custom field [value] is stored as, by its definition's type. */
+    private fun fieldValueJson(name: String, value: String): JsonElement =
+        when (_uiState.value.customFields.find { it.name == name }?.type) {
+            CustomFieldDefinitionType.Checkbox -> JsonPrimitive(value.toBooleanStrictOrNull() ?: false)
+            CustomFieldDefinitionType.Number -> value.toIntOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(value)
+            else -> JsonPrimitive(value)
+        }
+
     /**
      * Clear the save success flag after the UI has navigated back.
      */
@@ -435,6 +466,7 @@ class NotesViewModel @Inject constructor(
      */
     fun startEditing() {
         _uiState.update { it.copy(isEditing = true) }
+        loadCustomFields()
     }
 
     /**
@@ -449,28 +481,25 @@ class NotesViewModel @Inject constructor(
      *
      * @param noteId The note to update
      * @param text Updated plaintext note body
-     * @param fieldValues Updated custom field values
+     * @param fieldValues The custom field values the editor changed or kept: a blank value
+     *   removes the field. A stored field not named here is kept as it is.
      */
     fun updateNote(noteId: String, text: String, fieldValues: Map<String, String>) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, saveError = null) }
 
             try {
-                val fields: Map<String, JsonElement>? = if (fieldValues.isNotEmpty()) {
-                    fieldValues.mapValues { (name, value) ->
-                        val fieldDef = _uiState.value.customFields.find { it.name == name }
-                        when (fieldDef?.type) {
-                            CustomFieldDefinitionType.Checkbox -> JsonPrimitive(value.toBooleanStrictOrNull() ?: false)
-                            CustomFieldDefinitionType.Number -> {
-                                val num = value.toIntOrNull()
-                                if (num != null) JsonPrimitive(num) else JsonPrimitive(value)
-                            }
-                            else -> JsonPrimitive(value)
-                        }
+                // The payload is re-sealed whole, so it starts from what the note holds.
+                val stored = _uiState.value.selectedNote?.takeIf { it.id == noteId }
+                    ?: _uiState.value.notes.firstOrNull { it.id == noteId }
+                val merged = stored?.fields.orEmpty().toMutableMap()
+                fieldValues.forEach { (name, value) ->
+                    when {
+                        value.isBlank() -> merged.remove(name)
+                        (merged[name] as? JsonPrimitive)?.content != value -> merged[name] = fieldValueJson(name, value)
                     }
-                } else {
-                    null
                 }
+                val fields: Map<String, JsonElement>? = merged.ifEmpty { null }
 
                 val payload = NotePayload(text = text, fields = fields)
                 val payloadJson = json.encodeToString(NotePayload.serializer(), payload)
@@ -565,34 +594,37 @@ class NotesViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isSendingReply = true) }
             try {
+                // A reply is a message record (`LABEL_MESSAGE`), as the desktop seals it —
+                // not a note: it has no payload structure and no per-note envelopes.
                 val adminReaders = sessionState.adminReaders(apiService)
                 val authorPubkey = cryptoService.encryptionPubkeyHex
                     ?: throw CryptoException("No encryption key loaded")
-                val encrypted = cryptoService.encryptNote(
+                val encrypted = cryptoService.encryptMessage(
                     text,
                     noteRecipientPubkeys(authorPubkey, adminReaders),
                 )
 
-                val readerEnvelopes = encrypted.envelopes.map { env ->
-                    CreateReplyBodyReaderEnvelope(
-                        pubkey = env.recipientPubkey,
-                        ct = env.hpkeEnvelope.ct,
-                        enc = env.hpkeEnvelope.enc,
-                    )
-                }
-
                 val request = CreateReplyBody(
                     encryptedContent = encrypted.ciphertextHex,
-                    readerEnvelopes = readerEnvelopes,
+                    readerEnvelopes = encrypted.envelopes.map { env ->
+                        CreateReplyBodyReaderEnvelope(pubkey = env.pubkey, ct = env.ct, enc = env.enc)
+                    },
                 )
 
                 apiService.requestNoContent("POST", apiService.activeHubPath("/api/notes/$noteId/replies"), request)
 
-                // Increment local reply count
-                val updatedNote = _uiState.value.selectedNote?.copy(
-                    replyCount = (_uiState.value.selectedNote?.replyCount ?: 0) + 1,
-                )
-                _uiState.update { it.copy(isSendingReply = false, selectedNote = updatedNote) }
+                // Increment the reply count, on the open note and on its card in the list
+                _uiState.update { state ->
+                    state.copy(
+                        isSendingReply = false,
+                        selectedNote = state.selectedNote?.let {
+                            if (it.id == noteId) it.copy(replyCount = it.replyCount + 1) else it
+                        },
+                        notes = state.notes.map {
+                            if (it.id == noteId) it.copy(replyCount = it.replyCount + 1) else it
+                        },
+                    )
+                }
 
                 // Reload replies
                 loadReplies(noteId)
@@ -614,28 +646,18 @@ class NotesViewModel @Inject constructor(
         _uiState.update { it.copy(replies = emptyList()) }
     }
 
-    /**
-     * Decrypt a single reply by finding our HPKE envelope and calling CryptoService.
-     */
+    /** Open a reply, a message record; Rust picks the envelope addressed to this device. */
     private suspend fun decryptReply(reply: NoteReplyResponse): DecryptedReply? {
-        val ourPubkey = cryptoService.encryptionPubkeyHex ?: return null
-
-        for (hpkeEnvelope in noteReplyReadCandidates(reply, ourPubkey)) {
-            val payload = try {
-                cryptoService.decryptNote(reply.encryptedContent, hpkeEnvelope)
-            } catch (_: Exception) {
-                null
-            }
-            if (payload != null) {
-                return DecryptedReply(
-                    id = reply.id,
-                    authorPubkey = reply.authorPubkey,
-                    text = payload.text,
-                    createdAt = reply.createdAt,
-                )
-            }
-        }
-        return null
+        val text = cryptoService.decryptMessage(
+            encryptedContent = reply.encryptedContent,
+            envelopes = reply.readerEnvelopes.map { RecipientEnvelope(pubkey = it.pubkey, enc = it.enc, ct = it.ct) },
+        ) ?: return null
+        return DecryptedReply(
+            id = reply.id,
+            authorPubkey = reply.authorPubkey,
+            text = text,
+            createdAt = reply.createdAt,
+        )
     }
 
     /**

@@ -219,6 +219,31 @@ object SimulationClient {
         return json.decodeFromString<StatusResponse>(responseText)
     }
 
+    // ─── Custom Fields ───────────────────────────────────────────
+
+    /**
+     * The name of the text custom field labelled [label], defining it through
+     * `PUT /api/settings/custom-fields` if the server has none. The definitions are one list for
+     * the deployment, so the ones already there are sent back with it.
+     */
+    fun ensureTextCustomField(label: String): String {
+        val path = "/api/settings/custom-fields"
+        val fields = json.parseToJsonElement(authorizedGet(path)).jsonObject.getValue("fields").jsonArray
+        fields.map { it.jsonObject }
+            .firstOrNull { it.getValue("label").jsonPrimitive.content == label }
+            ?.let { return it.getValue("name").jsonPrimitive.content }
+        val name = label.lowercase().replace(' ', '_')
+        val added = buildJsonObject {
+            put("name", name)
+            put("label", label)
+            put("type", "text")
+            put("context", "all")
+            put("order", fields.size)
+        }
+        authorizedRequest("PUT", path, buildJsonObject { put("fields", JsonArray(fields + added)) }.toString())
+        return name
+    }
+
     // ─── Hub Membership ──────────────────────────────────────────
 
     /**

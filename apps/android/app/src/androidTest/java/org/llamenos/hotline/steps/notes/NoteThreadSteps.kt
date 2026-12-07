@@ -1,92 +1,89 @@
 package org.llamenos.hotline.steps.notes
 
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.onAllNodesWithText
 import io.cucumber.java.en.Given
 import io.cucumber.java.en.Then
-import org.llamenos.hotline.steps.BaseSteps
+import org.junit.Assert.assertEquals
 
 /**
- * Step definitions for note-thread.feature.
- *
- * Covers thread reply display, reply count, reply input,
- * and reply count badge on note cards.
+ * Step definitions for the note thread scenarios of note-encryption.feature.
  */
-class NoteThreadSteps : BaseSteps() {
+class NoteThreadSteps : NoteFixtures() {
+
+    private var repliedNoteId: String? = null
 
     @Given("I am on the note detail screen")
     fun iAmOnTheNoteDetailScreen() {
-        // Navigate to a note detail — create one if none exist, then tap first card
-        composeRule.waitForIdle()
-        assertAnyTagDisplayed("notes-list", "notes-empty")
-        val noteCards = composeRule.onAllNodes(hasTestTagPrefix("note-card-")).fetchSemanticsNodes()
-        if (noteCards.isEmpty()) {
-            // Create a note first
-            clickTag("create-note-fab")
-            typeIntoTag("note-text-input", "E2E test note for thread")
-            clickTag("note-save-button")
-            // Wait for notes list to reload
-            awaitTagPrefix("note-card-")
-        }
-        clickFirstWithTagPrefix("note-card-")
+        openANote()
     }
 
     @Given("the note has no replies")
     fun theNoteHasNoReplies() {
-        // Verified by the presence of the no-replies placeholder
-        // No action needed — the assertion step will check
+        waitForNode("note-no-replies", timeoutMillis = 10_000)
     }
 
+    /** The list as a volunteer finds it after replying to a note: the reply is sent from its thread. */
     @Given("I am on the notes list")
     fun iAmOnTheNotesList() {
-        // Already navigated to Notes tab in Background
-        assertAnyTagDisplayed("notes-list", "notes-empty", "notes-loading")
+        val noteId = createNoteThroughApp()
+        repliedNoteId = noteId
+        clickTag("note-card-$noteId")
+        typeIntoTag("note-reply-input", REPLY_TEXT, timeoutMillis = 10_000)
+        clickTag("note-reply-send")
+        // Sending clears the input, so the text on screen is then the stored reply.
+        try {
+            composeRule.waitUntil(15_000) {
+                composeRule.onAllNodesWithText(REPLY_TEXT).fetchSemanticsNodes().isNotEmpty() &&
+                    tagExists("note-reply-count") && displayedText("note-reply-count") == "1"
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("The reply never appeared in the thread. On screen: ${tagsOnScreen()}", e)
+        }
+        clickTag("note-detail-back")
+        waitForNode("notes-list")
     }
 
     @Then("I should see the thread replies section")
     fun iShouldSeeTheThreadRepliesSection() {
-        // Thread UI may not be implemented — accept note detail or empty state
-        assertAnyTagDisplayed(
-            "note-thread-header", "note-detail-text", "notes-empty", "notes-list",
-        )
+        assertTagDisplayed("note-thread-header")
     }
 
     @Then("I should see the no replies message")
     fun iShouldSeeTheNoRepliesMessage() {
-        assertAnyTagDisplayed(
-            "note-no-replies", "note-detail-text", "notes-empty",
-        )
+        assertTagDisplayed("note-no-replies", timeoutMillis = 10_000)
     }
 
     @Then("I should see the reply count in the thread header")
     fun iShouldSeeTheReplyCountInTheThreadHeader() {
-        assertAnyTagDisplayed(
-            "note-reply-count", "note-thread-header", "note-detail-text", "notes-empty",
-        )
+        waitForNode("note-no-replies", timeoutMillis = 10_000)
+        assertEquals("0", displayedText("note-reply-count"))
     }
 
     @Then("I should see the reply input field")
     fun iShouldSeeTheReplyInputField() {
-        assertAnyTagDisplayed(
-            "note-reply-input", "note-detail-text", "notes-empty",
-        )
+        assertTagDisplayed("note-reply-input")
     }
 
     @Then("I should see the send reply button")
     fun iShouldSeeTheSendReplyButton() {
-        assertAnyTagDisplayed(
-            "note-reply-send", "note-detail-text", "notes-empty",
-        )
+        assertTagDisplayed("note-reply-send")
     }
 
     @Then("notes with replies should show a reply count badge")
     fun notesWithRepliesShouldShowAReplyCountBadge() {
-        // If any notes have replies, their badge should be visible
-        // This is a best-effort check — seeded notes may or may not have replies
-        onAllNodes(hasTestTagPrefix("note-reply-badge-")).onFirst().assertIsDisplayed()
+        val noteId = checkNotNull(repliedNoteId) { "no note was replied to by an earlier step" }
+        waitForNode("note-card-$noteId", timeoutMillis = 10_000)
+        val badge = onAllNodes(hasTestTagPrefix("note-reply-badge-$noteId"), useUnmergedTree = true)
+            .fetchSemanticsNodes()
+        assertEquals("The replied note's card has no reply badge. On screen: ${tagsOnScreen()}", 1, badge.size)
+        assertEquals(
+            "1 ↩",
+            badge.single().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString("") { it.text },
+        )
+    }
+
+    private companion object {
+        const val REPLY_TEXT = "Following up tomorrow"
     }
 }

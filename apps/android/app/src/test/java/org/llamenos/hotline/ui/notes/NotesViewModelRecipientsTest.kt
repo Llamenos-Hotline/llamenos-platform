@@ -37,9 +37,9 @@ import org.llamenos.protocol.RecipientEnvelope
  * Guards the recipient-list wiring fixed by issue #1023 at the ViewModel
  * call sites. [NoteEnvelopesTest] pins the pure envelope-selection logic;
  * these tests assert the ViewModels actually pass the author's encryption
- * pubkey plus the admin pubkeys to [CryptoService.encryptNote] — the call
- * that used to receive ONLY the admin pubkeys, producing notes no client
- * could read.
+ * pubkey plus the admin pubkeys to [CryptoService.encryptNote] (for a reply,
+ * [CryptoService.encryptMessage]) — the call that used to receive ONLY the
+ * admin pubkeys, producing notes no client could read.
  *
  * The same real-[ApiService]-with-test-dispatcher strategy as
  * `ReportsViewModelCryptoLabelTest` is used: `ApiService.request` is
@@ -153,7 +153,9 @@ class NotesViewModelRecipientsTest {
         vm.sendReply(noteId = "note-1", text = "reply text")
 
         val recipientsSlot = slot<List<String>>()
-        coVerify(exactly = 1) { cryptoService.encryptNote(any(), capture(recipientsSlot)) }
+        coVerify(exactly = 1) { cryptoService.encryptMessage("reply text", capture(recipientsSlot)) }
+        // A reply is a message record, never a note.
+        coVerify(exactly = 0) { cryptoService.encryptNote(any(), any()) }
         assertEquals(listOf(authorPub, adminPub), recipientsSlot.captured)
     }
 

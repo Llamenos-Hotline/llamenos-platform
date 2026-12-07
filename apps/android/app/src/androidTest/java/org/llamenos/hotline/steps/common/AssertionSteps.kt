@@ -33,7 +33,8 @@ class AssertionSteps : BaseSteps() {
 
     @Then("I should return to the notes list")
     fun iShouldReturnToTheNotesList() {
-        assertAnyTagDisplayed("create-note-fab", "notes-list", "notes-empty", "dashboard-title")
+        assertTagDisplayed("notes-search-input")
+        assertTagDisplayed("create-note-fab")
     }
 
     @Then("I should return to the settings screen")

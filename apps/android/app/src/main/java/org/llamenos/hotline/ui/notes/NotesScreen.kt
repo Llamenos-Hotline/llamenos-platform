@@ -49,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.llamenos.hotline.R
+import org.llamenos.hotline.model.CustomFieldDef
 import org.llamenos.hotline.util.DateFormatUtils
 
 /**
@@ -78,7 +79,7 @@ fun NotesScreen(
     val shouldLoadMore by remember {
         derivedStateOf {
             val lastVisibleItem = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisibleItem >= uiState.filteredNotes.size - 3 && uiState.hasMorePages && !uiState.isLoading
+            lastVisibleItem >= listState.layoutInfo.totalItemsCount - 3 && uiState.hasMorePages && !uiState.isLoading
         }
     }
 
@@ -179,12 +180,13 @@ fun NotesScreen(
                             .testTag("notes-list"),
                     ) {
                         items(
-                            items = filteredNotes,
-                            key = { it.id },
-                        ) { note ->
-                            NoteCard(
-                                note = note,
-                                onClick = {
+                            items = groupNotes(filteredNotes),
+                            key = { it.key },
+                        ) { group ->
+                            NoteGroupSection(
+                                group = group,
+                                customFields = uiState.customFields,
+                                onClick = { note ->
                                     viewModel.selectNote(note)
                                     onNavigateToDetail(note.id)
                                 },
@@ -227,11 +229,54 @@ fun NotesScreen(
 }
 
 /**
- * Individual note card showing truncated text, date, and context badges.
+ * The notes about one call or conversation, under one header naming it. A note about neither
+ * has no header.
+ */
+@Composable
+private fun NoteGroupSection(
+    group: NoteGroup,
+    customFields: List<CustomFieldDef>,
+    onClick: (DecryptedNote) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val header = when {
+        group.callId != null -> stringResource(R.string.notes_call_id) + " " + shortId(group.callId)
+        group.conversationId != null ->
+            stringResource(R.string.notes_conversation_note) + " " + shortId(group.conversationId)
+        else -> null
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("note-group-${group.key}"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (header != null) {
+            Text(
+                text = header,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("note-group-header-${group.key}"),
+            )
+        }
+        group.notes.forEach { note ->
+            NoteCard(note = note, customFields = customFields, onClick = { onClick(note) })
+        }
+    }
+}
+
+private const val SHORT_ID_LENGTH = 12
+
+private fun shortId(id: String): String =
+    if (id.length > SHORT_ID_LENGTH) id.take(SHORT_ID_LENGTH) + "…" else id
+
+/**
+ * Individual note card showing truncated text, custom field values, date, and context badges.
  */
 @Composable
 private fun NoteCard(
     note: DecryptedNote,
+    customFields: List<CustomFieldDef>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -257,6 +302,15 @@ private fun NoteCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("note-text-${note.id}"),
             )
+
+            fieldBadges(note.fields, customFields).forEach { (name, summary) ->
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("note-field-badge-${note.id}-$name"),
+                )
+            }
 
             Spacer(Modifier.height(8.dp))
 

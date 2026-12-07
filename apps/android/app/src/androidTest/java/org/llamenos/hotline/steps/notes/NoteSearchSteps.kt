@@ -1,19 +1,15 @@
 package org.llamenos.hotline.steps.notes
 
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.ComposeTimeoutException
 import io.cucumber.java.en.Given
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
-import org.llamenos.hotline.steps.BaseSteps
+import org.junit.Assert.assertFalse
 
 /**
- * Step definitions for notes-search.feature.
- *
- * Tests the search bar on the notes list screen.
+ * Step definitions for the search scenarios of note-encryption.feature.
  */
-class NoteSearchSteps : BaseSteps() {
+class NoteSearchSteps : NoteFixtures() {
 
     @Given("I navigate to the notes tab")
     fun iNavigateToTheNotesTab() {
@@ -22,17 +18,25 @@ class NoteSearchSteps : BaseSteps() {
 
     @Then("I should see the notes search input")
     fun iShouldSeeTheNotesSearchInput() {
-        assertAnyTagDisplayed("notes-search-input", "notes-list", "notes-empty", "dashboard-title")
+        assertTagDisplayed("notes-search-input")
     }
 
+    /** With a note the query matches and one it does not, so that searching has something to change. */
     @When("I type in the notes search input")
     fun iTypeInTheNotesSearchInput() {
-        typeIntoTag("notes-search-input", "test")
+        createNoteThroughApp(OTHER_TEXT)
+        createNoteThroughApp(MATCHING_TEXT)
+        typeIntoTag("notes-search-input", QUERY)
     }
 
     @Then("the notes list should update")
     fun theNotesListShouldUpdate() {
-        assertAnyTagDisplayed("notes-list", "notes-empty", "notes-loading")
+        assertListShowsText("notes-list", MATCHING_TEXT)
+        try {
+            composeRule.waitUntil(5_000) { !listHasText("notes-list", OTHER_TEXT) }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("A note not matching '$QUERY' is still listed. On screen: ${tagsOnScreen()}", e)
+        }
     }
 
     @When("I clear the notes search")
@@ -42,6 +46,14 @@ class NoteSearchSteps : BaseSteps() {
 
     @Then("I should see the full notes list")
     fun iShouldSeeTheFullNotesList() {
-        assertAnyTagDisplayed("notes-list", "notes-empty", "notes-loading")
+        assertListShowsText("notes-list", MATCHING_TEXT)
+        assertListShowsText("notes-list", OTHER_TEXT)
+        assertFalse("The search field still holds a query", tagExists("notes-search-clear"))
+    }
+
+    private companion object {
+        const val QUERY = "interpreter"
+        const val MATCHING_TEXT = "Needs an interpreter on callback"
+        const val OTHER_TEXT = "Transport arranged for Friday"
     }
 }

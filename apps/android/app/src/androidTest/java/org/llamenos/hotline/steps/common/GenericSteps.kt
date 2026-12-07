@@ -35,7 +35,7 @@ class GenericSteps : BaseSteps() {
         // Try testTag mappings first for common action buttons
         // FAB tags come before dialog confirm tags so opening forms works
         val tagMap = mapOf(
-            "Save" to listOf("confirm-ban-button", "confirm-shift-save", "confirm-add-volunteer", "confirm-field-save"),
+            "Save" to listOf("confirm-ban-button", "confirm-shift-save", "confirm-add-volunteer", "confirm-field-save", "note-save-button"),
             "Add Ban" to listOf("confirm-ban-button"),
             "Add Volunteer" to listOf("add-volunteer-fab", "confirm-add-volunteer"),
             "Ban Number" to listOf("add-ban-fab"),
@@ -129,9 +129,15 @@ class GenericSteps : BaseSteps() {
             composeRule.waitForIdle()
             return
         }
-        onAllNodesWithText(text, ignoreCase = true, substring = true)
-            .onFirst()
-            .assertIsDisplayed()
+        // What an action just changed is on screen once the server has answered, so wait for it.
+        try {
+            composeRule.waitUntil(10_000) {
+                onAllNodesWithText(text, ignoreCase = true, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("'$text' never appeared. On screen: ${tagsOnScreen()}", e)
+        }
+        onAllNodesWithText(text, ignoreCase = true, substring = true).onFirst().assertIsDisplayed()
     }
 
     @Then("I should see the {string} heading")

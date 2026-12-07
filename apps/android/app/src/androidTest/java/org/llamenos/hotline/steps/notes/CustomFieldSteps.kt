@@ -9,7 +9,6 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -23,7 +22,7 @@ import org.llamenos.hotline.ui.admin.AdminDeletion
 import org.llamenos.hotline.steps.BaseSteps
 
 /**
- * Step definitions for custom-fields-admin.feature and notes-custom-fields.feature scenarios.
+ * Step definitions for the custom fields admin scenarios (admin/custom-fields.feature).
  *
  * Custom fields admin UI uses testTags: create-field-fab, field-label-input, field-type-select,
  * field-required-toggle, confirm-field-save, fields-list, fields-empty, field-card-{id},
@@ -161,86 +160,4 @@ class CustomFieldSteps : BaseSteps() {
     private fun optionRows() =
         composeRule.onAllNodes(hasTestTagPrefix("field-option-") and !hasTestTag("field-option-input"), useUnmergedTree = true)
             .fetchSemanticsNodes().size
-
-    // ---- Notes with custom fields (requires note form integration — Epic 230) ----
-
-    @Given("a text custom field {string} exists")
-    fun aTextCustomFieldExists(fieldName: String) {
-        // Precondition — field should be pre-created via admin
-    }
-
-    @Then("I should see a {string} input in the form")
-    fun iShouldSeeAnInputInTheForm(inputLabel: String) {
-        composeRule.onAllNodesWithText(inputLabel, substring = true).onFirst().assertIsDisplayed()
-    }
-
-    @When("I create a note with {string} set to {string}")
-    fun iCreateANoteWithFieldSetTo(fieldName: String, fieldValue: String) {
-        // Note creation with custom field — Epic 230
-    }
-
-    @Then("I should see {string} as a badge")
-    fun iShouldSeeAsABadge(badgeText: String) {
-        composeRule.onAllNodesWithText(badgeText, substring = true).onFirst().assertIsDisplayed()
-    }
-
-    @Given("a note exists with {string} set to {string}")
-    fun aNoteExistsWithFieldSetTo(fieldName: String, fieldValue: String) {
-        // Precondition
-    }
-
-    @When("I click edit on the note")
-    fun iClickEditOnTheNote() {
-        clickFirstWithTagPrefix("edit-note-")
-    }
-
-    @Then("the {string} input should have value {string}")
-    fun theInputShouldHaveValue(inputLabel: String, expectedValue: String) {
-        composeRule.onAllNodesWithText(expectedValue, substring = true).onFirst().assertIsDisplayed()
-    }
-
-    @When("I change {string} to {string}")
-    fun iChangeFieldTo(fieldName: String, newValue: String) {
-        // Find field by label text and update value
-    }
-
-    @Given("a note exists with text {string} and {string} set to {string}")
-    fun aNoteExistsWithTextAndFieldSetTo(noteText: String, fieldName: String, fieldValue: String) {
-        // Precondition
-    }
-
-    @When("I change the note text to {string}")
-    fun iChangeTheNoteTextTo(newText: String) {
-        typeIntoTag("note-text-input", newText, clear = true)
-    }
-
-    @Then("I should not see the original text")
-    fun iShouldNotSeeTheOriginalText() {
-        // Verified by checking updated text is displayed
-    }
-
-    @When("I create a note with a specific call ID")
-    fun iCreateANoteWithASpecificCallId() {
-        // Note creation with call ID — future
-    }
-
-    @Then("the note card header should show a truncated call ID")
-    fun theNoteCardHeaderShouldShowATruncatedCallId() {
-        // Call ID display — future
-    }
-
-    @When("I create two notes with the same call ID")
-    fun iCreateTwoNotesWithTheSameCallId() {
-        // Multi-note with call ID — future
-    }
-
-    @Then("both notes should appear under a single call header")
-    fun bothNotesShouldAppearUnderASingleCallHeader() {
-        // Call ID grouping — future
-    }
-
-    @Given("a note exists")
-    fun aNoteExists() {
-        // Precondition
-    }
 }
