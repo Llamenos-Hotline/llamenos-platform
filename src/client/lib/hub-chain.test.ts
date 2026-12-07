@@ -80,7 +80,7 @@ vi.mock('./platform', async importOriginal => ({
 }))
 vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
 
-const { assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
+const { appendKeyringLinks, assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
 
 const H = (n: number) => n.toString(16).padStart(64, '0')
@@ -392,6 +392,75 @@ describe('role writes are signed links built from intent (#3133)', () => {
   })
 })
 
+
+describe('keyring links (#2961)', () => {
+  // The crate's keyring holds a group_epoch link's secret from the moment it
+  // builds the link, and drops it at the next chain load if the chain does not
+  // sign it. An append that finally fails must load the chain before it gives
+  // up: the grant job that runs next would otherwise be refused for a group the
+  // chain does not declare.
+  const loadsOf = (hub: string) => {
+    const page = { links: [link(hub, 1)], head: null, hasMore: false }
+    mocks.pages = Array.from({ length: 8 }, () => page)
+    mocks.verify.mockImplementation(() => verified(hub, 4))
+  }
+  const next = () => vi.fn(async () => ({ seq: 5 }) as never)
+
+  it('loads the chain again after the last lost head race, before the refusal propagates', async () => {
+    const hub = newHub()
+    loadsOf(hub)
+    const moved = () => new ApiError(409, '{"code":"chain_head_moved"}')
+    const last = moved()
+    mocks.appendFails = [moved(), moved(), last]
+    const build = next()
+    await expect(appendKeyringLinks(hub, SIGNER, build)).rejects.toBe(last)
+    expect(build).toHaveBeenCalledTimes(3)
+    // Three attempts, each on a fresh verification, and one more after the last.
+    expect(mocks.verify).toHaveBeenCalledTimes(4)
+  })
+
+  it('gives each link its own budget of lost races: losses before a link landed do not count against the next', async () => {
+    // Another admin client creating the same groups wins some races and loses
+    // some; a run that keeps landing links is making progress.
+    const hub = newHub()
+    loadsOf(hub)
+    const moved = () => new ApiError(409, '{"code":"chain_head_moved"}')
+    mocks.appendFails = [moved(), moved(), undefined, moved(), moved(), undefined]
+    const build = vi.fn(async () => (mocks.appended.length >= 2 ? null : { seq: 5 }) as never)
+    await expect(appendKeyringLinks(hub, SIGNER, build)).resolves.toBeDefined()
+    expect(mocks.appended).toHaveLength(2)
+  })
+
+  // The verified head in these tests is seq 4 (`loadsOf`).
+  const movedPast = (seq: number) => new ApiError(409, JSON.stringify({ error: 'moved', code: 'chain_head_moved', head: { seq, hash: H(seq) } }))
+
+  it('races lost to other devices\' links — the refusal names a head past the verified one — are their progress, not this link\'s failure', async () => {
+    const hub = newHub()
+    loadsOf(hub)
+    mocks.appendFails = [movedPast(5), movedPast(6), movedPast(7), movedPast(8), movedPast(9)]
+    const build = vi.fn(async () => (mocks.appended.length >= 1 ? null : { seq: 5 }) as never)
+    await expect(appendKeyringLinks(hub, SIGNER, build)).resolves.toBeDefined()
+    expect(mocks.appended).toHaveLength(1)
+  })
+
+  it('a race lost with no newer link — built on a head the chain had passed — still gives up after three tries', async () => {
+    const hub = newHub()
+    loadsOf(hub)
+    const last = movedPast(4)
+    mocks.appendFails = [movedPast(4), movedPast(4), last, undefined]
+    await expect(appendKeyringLinks(hub, SIGNER, next())).rejects.toBe(last)
+    expect(mocks.appended).toEqual([])
+  })
+
+  it('loads the chain again after any other refusal of the append', async () => {
+    const hub = newHub()
+    loadsOf(hub)
+    const refusal = new ApiError(403, '{"error":"no"}')
+    mocks.appendFails = [refusal]
+    await expect(appendKeyringLinks(hub, SIGNER, next())).rejects.toBe(refusal)
+    expect(mocks.verify).toHaveBeenCalledTimes(2)
+  })
+})
 
 describe('invites are signed by the inviter (#3142)', () => {
   const chainWith = (hub: string, defined: string[]) => {

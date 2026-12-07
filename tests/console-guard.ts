@@ -81,6 +81,19 @@ export const EXPECTED_CONSOLE_ERRORS: readonly ExpectedConsoleError[] = [
     reason: 'losing the sigchain append race is a 409 by contract; the identity step re-reads the chain and retries',
   },
   {
+    // Chromium logs every non-2xx response, whether or not the app handles it.
+    // `POST /api/hubs/:hubId/chain` refuses a link whose `prev` is not the head
+    // with a 409 `chain_head_moved` (§5.1): another device of this hub appended
+    // first — an admin client's group job beside a member creating its own user
+    // group. `appendIntents` / `appendKeyringLinks` (src/client/lib/hub-chain.ts)
+    // re-verify, re-decide and re-sign. A run that still cannot append throws,
+    // and the admin-job runner reports it with console.error, which no row here
+    // tolerates.
+    message: /^Failed to load resource: the server responded with a status of 409 \(Conflict\)$/,
+    source: /\/api\/hubs\/[0-9a-f-]{36}\/chain$/,
+    reason: 'losing the hub-chain append race is a 409 by contract; the append re-verifies, re-decides and re-signs',
+  },
+  {
     // Chromium aborts in-flight requests with this when ANY host network
     // interface changes (a container starting, a VPN reconnecting). It says
     // nothing about the page, and a load that genuinely needed the resource

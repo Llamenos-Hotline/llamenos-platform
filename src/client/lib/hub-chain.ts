@@ -33,6 +33,7 @@ import type {
   SignedHubInvite,
   SignedIntent,
 } from '@protocol/schemas/hub-chain'
+import { hubChainHeadMovedResponseSchema } from '@protocol/schemas/hub-chain'
 import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getInviteDefaultRoles, getPendingHubChainPage, getSigchain } from './api'
 import { getDevicePubkeys, getHubChainAnchor, hubChainCall, hubChainSign, hubInviteSign, setHubChainAnchor } from './platform'
 import { ApiError, getApiErrorCode } from './api/client'
@@ -380,6 +381,25 @@ const APPEND_ATTEMPTS = 3
 /** The most links one {@link appendKeyringLinks} run may append. */
 const KEYRING_LINKS_PER_RUN = 32
 
+/**
+ * The most races one keyring link may lose to OTHER devices' links before its
+ * run gives up: as many links as a run may itself append. Each such race means
+ * the chain grew past the head this device verified; a chain still growing by
+ * that much around one waiting link is not converging.
+ */
+const KEYRING_RACES_PER_LINK = KEYRING_LINKS_PER_RUN
+
+/** The head a `chain_head_moved` refusal names: the server's, when this append was made. */
+function movedTo(err: unknown): ChainHead | null {
+  if (!(err instanceof ApiError)) return null
+  try {
+    const parsed = hubChainHeadMovedResponseSchema.safeParse(JSON.parse(err.body))
+    return parsed.success ? parsed.data.head : null
+  } catch {
+    return null
+  }
+}
+
 /** Whether `err` is the append losing the compare-and-set (`chain_head_moved`, §5.1). */
 function isHeadMoved(err: unknown): boolean {
   return err instanceof ApiError && err.status === 409 && getApiErrorCode(err) === HEAD_MOVED_CODE
@@ -454,10 +474,18 @@ export function appendKeyringLinks(
   next: (verified: HubChainVerified, signerUserHead: ChainHead) => Promise<HubChainLink | null>,
 ): Promise<HubChainVerified> {
   return serialisedForHub(hubId, async () => {
+    // Two budgets per link, both reset when one lands. A race lost to another
+    // device's link — the refusal names a head past the one this device
+    // verified — is that device's progress, and the next round builds on it:
+    // another admin client creating the same groups, the members creating
+    // their own. A race lost with no such link — this device built on a head
+    // the chain had already passed — is a fault here, and gets three tries.
     let lost = 0
+    let raced = 0
     for (let appended = 0; ; ) {
       const status = await loadHubChainNow(hubId)
       if (status.kind !== 'verified') throw new HubChainWriteRefusedError(hubId, status)
+      const builtOn = status.verified.head
       const link = await next(status.verified, await ownHead(signer))
       if (!link) return status.verified
       // A decision that never converges must not grow the chain without bound.
@@ -465,8 +493,22 @@ export function appendKeyringLinks(
       try {
         await appendHubChainLink(hubId, link)
         appended++
+        lost = 0
+        raced = 0
       } catch (err) {
-        if (isHeadMoved(err) && ++lost < APPEND_ATTEMPTS) continue
+        if (isHeadMoved(err)) {
+          const head = movedTo(err)
+          const overtaken = head !== null && head.seq > builtOn.seq
+          if (overtaken ? ++raced < KEYRING_RACES_PER_LINK : ++lost < APPEND_ATTEMPTS) continue
+        }
+        // The keyring holds the secret of the link that never landed until it
+        // next loads the chain, which drops every epoch the chain does not
+        // sign. Load it now: left in, that secret is a group the chain does
+        // not declare, and the grant job after this one is refused for it
+        // (`unknown_group`) until a later verification.
+        await loadHubChainNow(hubId).catch((reloadErr: unknown) => {
+          console.warn(`[hub-chain] hub ${hubId}: could not re-verify after a refused append`, reloadErr)
+        })
         throw err
       }
       // The next verification advances the anchor to this link and reloads
