@@ -544,9 +544,10 @@ class M1CapabilityProbe {
 
     /**
      * Enrolment registers the device keys with the server (#2119), push or no push: the
-     * emulator has no UnifiedPush distributor, which is a phone's default state. The
-     * server seals records to `devices.x25519_pubkey`, so a message that arrives
-     * afterwards must carry a reader envelope for exactly the app's key.
+     * emulator has no UnifiedPush distributor, which is a phone's default state. A member's
+     * device reads a hub's content through its own user group (#2961, wire §5.6), which only
+     * that member's device can create: once assigned a conversation, a message that arrives
+     * afterwards must be sealed to the group the app created.
      */
     @Test
     fun deviceRegistered() {
@@ -557,22 +558,19 @@ class M1CapabilityProbe {
         probe("deviceRegistered", "server device x25519 keys=${userDeviceKeys(pubkey)} app=$x25519 registered=$registered")
         check(registered) { fail("deviceRegistered", "enrolment left the server with no device key for this app") }
 
-        // The server seals an inbound message to the admin key and to the ASSIGNED user's
-        // registered device keys, so assign the conversation first, then let a second message in.
+        // The server seals an inbound message to the thread's readers: `admins` and, once it is
+        // assigned, the assignee's user group. Assign the conversation first, then let a second
+        // message in. The app never opens the thread here, so it mints no thread generation:
+        // the second message is sealed to the groups themselves.
         val sender = "+15555550188"
         fun inbound(text: String) = inboundMessage("deviceRegistered", hub, sender, text)
         val conversationId = json.parseToJsonElement(inbound("probe-device-first")).jsonObject["conversationId"]!!.jsonPrimitive.content
-        adminApi("deviceRegistered", "PATCH", "/api/hubs/$hub/conversations/$conversationId", """{"assignedTo":"$pubkey"}""")
+        val userGroup = assignToApp("deviceRegistered", hub, conversationId, pubkey)
         inbound("probe-device-second")
 
-        val messages = json.parseToJsonElement(
-            adminApi("deviceRegistered", "GET", "/api/hubs/$hub/conversations/$conversationId/messages"),
-        ).jsonObject["messages"]!!.jsonArray.map { it.jsonObject }
-        val sealedToApp = messages.count { m ->
-            m["readerEnvelopes"]!!.jsonArray.any { it.jsonObject["pubkey"]?.jsonPrimitive?.contentOrNull == x25519 }
-        }
-        probe("deviceRegistered", "RESULT registered=$registered messages=${messages.size} sealed to the app's key=$sealedToApp")
-        check(sealedToApp >= 1) { fail("deviceRegistered", "no inbound message carries a reader envelope for the app's key") }
+        val sealedToApp = messagesSealedToGroup("deviceRegistered", hub, conversationId, userGroup)
+        probe("deviceRegistered", "RESULT registered=$registered user group=$userGroup sealed to the app's user group=$sealedToApp")
+        check(sealedToApp >= 1) { fail("deviceRegistered", "no inbound message is sealed to the user group the app created") }
         stateFile.parentFile?.mkdirs()
         stateFile.writeText("$pubkey\n$hub\n$x25519\n$conversationId\n$sealedToApp\n")
     }
@@ -581,7 +579,7 @@ class M1CapabilityProbe {
      * Phase 2 of [deviceRegistered] — a new process on the same app data (run without
      * `pm clear`): cold start, unlock with the PIN. The app must still hold the X25519 key
      * it registered, the server must still list that key for the user, and a message that
-     * arrives after the relaunch must be sealed to it.
+     * arrives after the relaunch must be sealed to the user group the app created.
      */
     @Test
     fun deviceRegisteredAfterRestart() {
@@ -599,13 +597,10 @@ class M1CapabilityProbe {
         check(onServer) { fail("deviceRelaunch", "the server no longer holds the app's key after a relaunch") }
 
         inboundMessage("deviceRelaunch", hub, "+15555550188", "probe-device-after-relaunch")
-        val sealedAfter = json.parseToJsonElement(
-            adminApi("deviceRelaunch", "GET", "/api/hubs/$hub/conversations/$conversationId/messages"),
-        ).jsonObject["messages"]!!.jsonArray.count { m ->
-            m.jsonObject["readerEnvelopes"]!!.jsonArray.any { it.jsonObject["pubkey"]?.jsonPrimitive?.contentOrNull == x25519 }
-        }
-        probe("deviceRelaunch", "RESULT key kept=true server holds it=$onServer sealed to it before=$sealedBefore after=$sealedAfter")
-        check(sealedAfter > sealedBefore.toInt()) { fail("deviceRelaunch", "a message after the relaunch carries no envelope for the app's key") }
+        val userGroup = checkNotNull(ownUserGroup("deviceRelaunch", hub, pubkey)) { fail("deviceRelaunch", "the app's user group is gone after a relaunch") }
+        val sealedAfter = messagesSealedToGroup("deviceRelaunch", hub, conversationId, userGroup)
+        probe("deviceRelaunch", "RESULT key kept=true server holds it=$onServer sealed to the app's user group before=$sealedBefore after=$sealedAfter")
+        check(sealedAfter > sealedBefore.toInt()) { fail("deviceRelaunch", "a message after the relaunch is not sealed to the app's user group") }
     }
 
     /**
@@ -625,7 +620,7 @@ class M1CapabilityProbe {
         val sender = "+15555550199"
         val first = inboundMessage("conversations", hub, sender, "probe-sms-before-${System.currentTimeMillis()}")
         val conversationId = json.parseToJsonElement(first).jsonObject["conversationId"]!!.jsonPrimitive.content
-        adminApi("conversations", "PATCH", "/api/hubs/$hub/conversations/$conversationId", """{"assignedTo":"$pubkey"}""")
+        assignToApp("conversations", hub, conversationId, pubkey)
         val body = "probe-sms-${System.currentTimeMillis()}"
         inboundMessage("conversations", hub, sender, body)
 
@@ -1067,6 +1062,41 @@ class M1CapabilityProbe {
         return backdoor(flow, "test-simulate/incoming-message", """{"senderNumber":"$sender","body":"$text","channel":"sms","hubId":"$hub"}""")
     }
 
+    /**
+     * The id of [pubkey]'s own user group in [hub], or null while there is none. Only that
+     * member's device creates and signs it (#2961, wire §5.6): the app does on the main
+     * screen's recheck once it finds itself a member (`AdminJobRunner` CREATE_OWN_USER_GROUP).
+     */
+    private fun ownUserGroup(flow: String, hub: String, pubkey: String): String? =
+        json.parseToJsonElement(adminApi(flow, "GET", "/api/hubs/$hub/keys/epochs")).jsonObject["groups"]!!.jsonArray
+            .map { it.jsonObject }
+            .firstOrNull { it["kind"]?.jsonPrimitive?.contentOrNull == "user" && it["subject"]?.jsonPrimitive?.contentOrNull == pubkey }
+            ?.get("group")?.jsonPrimitive?.contentOrNull
+
+    /**
+     * Assign [conversationId] to the app's user as an admin does (`PATCH … {assignedTo}`), and
+     * return the user group the thread is now sealed to. The server refuses an assignee whose
+     * app has not yet created their user group ("they must open the app once"), so this waits
+     * for the app to create it after the admin signed it in — the app's own job, not the probe's.
+     */
+    private fun assignToApp(flow: String, hub: String, conversationId: String, pubkey: String): String {
+        var group: String? = null
+        val created = pollFor(OWN_USER_GROUP_WAIT_MS) { ownUserGroup(flow, hub, pubkey)?.also { group = it } != null }
+        probe(flow, "the app's own user group in the hub: ${group ?: "none"}")
+        check(created) { fail(flow, "the app never created its own user group after it was signed into the hub") }
+        adminApi(flow, "PATCH", "/api/hubs/$hub/conversations/$conversationId", """{"assignedTo":"$pubkey"}""")
+        return checkNotNull(group)
+    }
+
+    /** How many of [conversationId]'s messages carry a header for [group] (`rk` 1 is a group reader, wire §2.7). */
+    private fun messagesSealedToGroup(flow: String, hub: String, conversationId: String, group: String): Int =
+        json.parseToJsonElement(adminApi(flow, "GET", "/api/hubs/$hub/conversations/$conversationId/messages"))
+            .jsonObject["messages"]!!.jsonArray.count { m ->
+                m.jsonObject["headers"]!!.jsonArray.any {
+                    it.jsonObject["rk"]?.jsonPrimitive?.contentOrNull == "1" && it.jsonObject["rid"]?.jsonPrimitive?.contentOrNull == group
+                }
+            }
+
     /** The X25519 keys of the devices the server holds for [pubkey], read with a request the app itself signs. */
     private fun userDeviceKeys(pubkey: String): List<String> {
         val path = "/api/devices"
@@ -1129,6 +1159,12 @@ class M1CapabilityProbe {
     private companion object {
         const val TAG = "PROBE"
         const val PIN = "12345678"
+
+        /**
+         * The app's main screen re-runs its member jobs every 30s (`PendingAccessBanner`
+         * RECHECK_MS); its own user group is created on the first run after the admin signs it in.
+         */
+        const val OWN_USER_GROUP_WAIT_MS = 60_000L
 
         /** CI's test admin (`tests/helpers.ts` ADMIN_SEED → `TEST_ADMIN_PUBKEY`). */
         const val ADMIN_SEED = "f54a5851e9372b87810a8e60cdd2e7cfd80b6e31c7af18188f7db106ceda8be7"

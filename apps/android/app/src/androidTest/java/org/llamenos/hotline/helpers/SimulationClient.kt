@@ -147,6 +147,22 @@ object SimulationClient {
     // ─── Message Simulation ─────────────────────────────────────────
 
     /**
+     * Give [hubId] the reader groups a conversation thread is sealed to (#2961, wire §2.7),
+     * as the hub admin's app creates them on first open: `admins` and each of [channels]'
+     * responders, their epochs granted to every member device. A simulation has no admin
+     * app open, so the test admin plays it (`POST /api/test-simulate/thread-readers`, the
+     * route `tests/simulation-helpers.ts` `ensureThreadReaders` uses). Idempotent. Without
+     * them the server refuses an inbound message: nobody could open it (`unknown_group`).
+     */
+    fun ensureThreadReaders(hubId: String, channels: List<String>) {
+        val channelList = channels.joinToString(",") { "\"${escapeJson(it)}\"" }
+        post(
+            "/api/test-simulate/thread-readers",
+            """{"hubId":"${escapeJson(hubId)}","adminSeed":"$ADMIN_SEED_HEX","channels":[$channelList]}""",
+        )
+    }
+
+    /**
      * Simulate an incoming text message.
      *
      * Corresponds to `POST /api/test-simulate/incoming-message`.
