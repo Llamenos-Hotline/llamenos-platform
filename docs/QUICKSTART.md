@@ -305,7 +305,7 @@ systemctl restart docker
 ```bash
 ssh deploy@203.0.113.10 -p 2222
 
-git clone https://github.com/llamenos/llamenos.git /opt/llamenos
+git clone https://github.com/Llamenos-Hotline/llamenos-platform.git /opt/llamenos
 cd /opt/llamenos/deploy/docker
 ```
 
