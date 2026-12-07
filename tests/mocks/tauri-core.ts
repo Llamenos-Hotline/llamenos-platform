@@ -22,11 +22,7 @@ import {
 } from './hpke-mock'
 import type { Shape } from '@shared/crypto-shapes'
 import { MOCK_PIN_LOCKOUT_STORAGE_KEY } from './pin-lockout'
-import {
-  MOCK_KEYSTORE_UNAVAILABLE_FLAG,
-  MOCK_VAULT_RECORDS,
-  mockVaultStorageKey,
-} from './vault-storage'
+import { MOCK_VAULT_RECORDS, mockVaultStorageKey } from './vault-storage'
 import {
   createInitialPukMock,
   createSigchainLinkMock,
@@ -191,19 +187,9 @@ let mockPukSeed: Uint8Array | null = null
 // ── Recovery group key mock state ───────────────────────────────────
 let mockRecoveryGroupKey: Uint8Array | null = null
 
-// ── OS-keystore vault ────────────────────────────────────────────────
-// Mirrors apps/desktop/src/keystore.rs: a short allowlist of JSON records, every
-// access refused when the OS has no keystore, and a shred that removes them all.
-
-function mockKeystoreUnavailable(): boolean {
-  return (window as unknown as Record<string, unknown>)[MOCK_KEYSTORE_UNAVAILABLE_FLAG] === true
-}
-
-function requireMockKeystore(): void {
-  if (mockKeystoreUnavailable()) {
-    throw new Error('keystore_unavailable: no Secret Service is running')
-  }
-}
+// ── Device-key vault ─────────────────────────────────────────────────
+// Mirrors apps/desktop/src/vault.rs: a short allowlist of JSON records, and a
+// wipe that removes them all.
 
 function mockVaultRecordKey(name: unknown): string {
   if (!(MOCK_VAULT_RECORDS as readonly string[]).includes(name as string)) {
@@ -213,12 +199,11 @@ function mockVaultRecordKey(name: unknown): string {
 }
 
 function readMockVaultRecord(name: string): unknown {
-  requireMockKeystore()
   const raw = localStorage.getItem(mockVaultRecordKey(name))
   return raw === null ? null : JSON.parse(raw)
 }
 
-function shredMockVault(): void {
+function wipeMockVault(): void {
   for (const name of MOCK_VAULT_RECORDS) localStorage.removeItem(mockVaultStorageKey(name))
 }
 
@@ -272,7 +257,7 @@ function recordFailedPinAttempt(): void {
     // Wipe keys
     mockSecrets = null
     mockDeviceState = null
-    shredMockVault()
+    wipeMockVault()
     pinLockoutState = { failedAttempts: 0, lockoutUntil: 0 }
     saveLockoutState()
     throw new Error('Keys wiped after too many failed attempts')
@@ -903,20 +888,13 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     return result
   },
 
-  keystore_status: () =>
-    mockKeystoreUnavailable()
-      ? { available: false, reason: 'no Secret Service is running' }
-      : { available: true },
-
   secure_store_get: (a) => readMockVaultRecord(a.name as string),
 
   secure_store_set: (a) => {
-    requireMockKeystore()
     localStorage.setItem(mockVaultRecordKey(a.name), JSON.stringify(a.value))
   },
 
   secure_store_delete: (a) => {
-    requireMockKeystore()
     localStorage.removeItem(mockVaultRecordKey(a.name))
   },
 
@@ -1536,9 +1514,9 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     // to see localStorage.length === 1 instead of 0.
     pinLockoutState = { failedAttempts: 0, lockoutUntil: 0 }
     localStorage.removeItem(LOCKOUT_STORAGE_KEY)
-    // Rust crypto-shreds the vault; the mock vault is these localStorage
+    // Rust deletes the vault files; the mock vault is these localStorage
     // records, so the persisted encrypted device keys must go with it.
-    shredMockVault()
+    wipeMockVault()
   },
 
   // The panic wipe (#2199): wipe_keys plus forgetting the configured server —

@@ -4791,13 +4791,6 @@
   "statusDisconnected": "Disconnected",
   "statusReconnecting": "Reconnecting...",
   "unregisterSignal": "Unregister Signal",
-  "keystoreRequired": {
-    "title": "Secure storage is required",
-    "message": "This app seals your device key with a key held by your operating system, so a copy of this computer's disk cannot be used to guess your passphrase. No system keystore is available, so this device cannot be enrolled or unlocked. Start or unlock your system keyring (the Secret Service on Linux), then try again.",
-    "reason": "Reported by the system: {{reason}}",
-    "help": "How to set up a system keystore",
-    "retry": "Try again"
-  },
   "updateRequired": {
     "button": "Reload Application",
     "message": "A newer version of this application is required. Please update to continue.",

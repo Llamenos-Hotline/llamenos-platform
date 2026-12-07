@@ -43,7 +43,7 @@ test.describe('Session reuse via cached storageState', () => {
       const page = await context.newPage()
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       // The device key lives in the mock vault (tests/mocks/vault-storage.ts),
-      // the stand-in for the OS-keystore-sealed vault.
+      // the stand-in for the desktop device-key vault file.
       const hasEncryptedKey = await page.evaluate(
         key => localStorage.getItem(key) !== null,
         MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY,

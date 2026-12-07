@@ -15,12 +15,6 @@ export const TestIds = {
   // ============ Page ============
   PAGE_TITLE: 'page-title',
 
-  // ============ Keystore ============
-  KEYSTORE_REQUIRED_SCREEN: 'keystore-required-screen',
-  KEYSTORE_REQUIRED_REASON: 'keystore-required-reason',
-  KEYSTORE_REQUIRED_HELP: 'keystore-required-help',
-  KEYSTORE_REQUIRED_RETRY: 'keystore-required-retry',
-
   // ============ Navigation ============
   NAV_SIDEBAR: 'nav-sidebar',
   NAV_ADMIN_SECTION: 'nav-admin-section',

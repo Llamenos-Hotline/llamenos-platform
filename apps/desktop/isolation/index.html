@@ -29,8 +29,7 @@ window.__TAURI_ISOLATION_HOOK__ = (payload) => {
     'capture_protection_status',
     // Device key management
     'unlock_with_pin',
-    // OS-keystore-sealed vault for the persisted device key (#2145)
-    'keystore_status',
+    // The device-key vault: an owner-only file, written atomically (#3207)
     'secure_store_get',
     'secure_store_set',
     'secure_store_delete',
@@ -39,7 +38,7 @@ window.__TAURI_ISOLATION_HOOK__ = (payload) => {
     'device_generate_and_load',
     'device_import_and_load',
     'get_device_pubkeys',
-    // Panic wipe: zeroize CryptoState + crypto-shred the vault
+    // Panic wipe: zeroize CryptoState + delete the vault files
     'wipe_keys',
     // Panic wipe: the same, plus forget the configured server address (#2199)
     'wipe_device',

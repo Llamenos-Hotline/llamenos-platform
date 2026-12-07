@@ -5,9 +5,9 @@ mod cert_pin;
 mod clipboard;
 mod crypto;
 mod deep_link;
-mod keystore;
 mod net;
 mod process_hardening;
+mod vault;
 mod voice;
 
 use tauri::{Emitter, Manager};
@@ -83,13 +83,10 @@ pub fn run() {
         // In-app audio (#1770): lifecycle policy + the liblinphone core
         .manage(voice::VoiceState::default())
         .setup(|app| {
-            // The device-key vault: sealed under a key only the OS keystore holds
-            // (#2145). Without an app data directory there is nowhere to put it,
-            // and nothing may run on keys it cannot protect.
-            app.manage(keystore::VaultState::new(
-                app.path().app_data_dir()?,
-                keystore::OsKeyStore,
-            ));
+            // The device-key vault (#3207): the Argon2id envelope and the unlock
+            // lockout, as owner-only files in the app data directory. Without
+            // that directory there is nowhere to keep them.
+            app.manage(vault::Vault::new(app.path().app_data_dir()?));
 
             // Rehydrate the pinned TLS client/connector from whatever backend
             // was already configured on a previous run (#775). Must happen
@@ -232,11 +229,10 @@ pub fn run() {
             // Device key management (secrets stay in Rust)
             crypto::device_generate_and_load,
             crypto::unlock_with_pin,
-            // OS-keystore-sealed vault for the persisted device key (#2145)
-            keystore::keystore_status,
-            keystore::secure_store_get,
-            keystore::secure_store_set,
-            keystore::secure_store_delete,
+            // The device-key vault: an owner-only file, written atomically (#3207)
+            vault::secure_store_get,
+            vault::secure_store_set,
+            vault::secure_store_delete,
             crypto::lock_crypto,
             crypto::is_crypto_unlocked,
             crypto::get_device_pubkeys,
@@ -301,7 +297,7 @@ pub fn run() {
             crypto::generate_recovery_key,
             crypto::backup_verify_credential,
             crypto::restore_backup_and_load,
-            // H17: crypto-shred the vault
+            // H17: delete the device-key vault
             crypto::wipe_keys,
             crypto::wipe_device,
             // Device provisioning (seed NEVER enters the webview)

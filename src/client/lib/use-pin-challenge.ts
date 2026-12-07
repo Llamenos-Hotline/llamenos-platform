@@ -7,7 +7,7 @@
  *   if (!ok) return // user cancelled or max attempts exceeded
  *
  * Attempt counting and lockout enforcement are handled entirely in Rust
- * (unlock_with_pin IPC command). The counter lives in the OS keystore, so it
+ * (unlock_with_pin IPC command). The counter lives in a file beside the vault, so it
  * survives page refreshes AND an app restart (#2145). The React state only tracks
  * UI display state.
  */

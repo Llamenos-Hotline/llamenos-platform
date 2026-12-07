@@ -38,7 +38,6 @@ import { HubChainBanner } from '@/components/hub-chain-banner'
 import { PendingAccessNotice } from '@/components/pending-access-notice'
 import { AdminJobRunner } from '@/components/admin-job-runner'
 import { UpdateRequiredScreen } from '@/components/update-required-screen'
-import { KeystoreRequiredScreen } from '@/components/keystore-required-screen'
 import { HubSwitcher } from '@/components/hub-switcher'
 import { NoHubMembershipScreen, HubMembershipErrorScreen } from '@/components/hub-membership-screen'
 import {
@@ -252,7 +251,6 @@ function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <UpdateRequiredScreen />
-      <KeystoreRequiredScreen />
       <PanicWipeIndicator />
       <DeviceWipeOverlay />
       <CapturePolicyNotice />

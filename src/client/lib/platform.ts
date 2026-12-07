@@ -61,7 +61,6 @@ export type TauriIpcCommand =
   | 'capture_protection_status'
   | 'device_generate_and_load'
   | 'unlock_with_pin'
-  | 'keystore_status'
   | 'secure_store_get'
   | 'secure_store_set'
   | 'secure_store_delete'
@@ -251,8 +250,7 @@ export async function deviceImportAndLoad(
  * CryptoState. Rust reads the encrypted blob from the vault itself — the
  * webview never supplies the key it is unlocking.
  * Returns only the device state (public keys) — secrets NEVER leave Rust.
- * Throws on lockout, key wipe, or a missing OS keystore. Returns null only for
- * a wrong passphrase.
+ * Throws on lockout or key wipe. Returns null only for a wrong passphrase.
  */
 export async function unlockWithPin(pin: string): Promise<DeviceKeyState | null> {
   if (useTauri) {
@@ -260,13 +258,11 @@ export async function unlockWithPin(pin: string): Promise<DeviceKeyState | null>
       return await tauriInvoke<DeviceKeyState>('unlock_with_pin', { pin })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      // Rust counted the tenth failure and shredded the vault (key, file and
-      // lockout record) before answering; nothing is left for the webview to clear.
+      // Rust counted the tenth failure and deleted the vault (the device-key
+      // file and the lockout record) before answering; nothing is left for the
+      // webview to clear.
       if (msg.includes('Keys wiped') || msg.includes('Locked out')) {
         throw new Error(msg)
-      }
-      if (isKeystoreUnavailableMessage(msg)) {
-        throw new KeystoreUnavailableError(msg)
       }
       return null
     }
@@ -788,64 +784,25 @@ export async function deriveSas(
 const STORE_KEY = 'llamenos-encrypted-device-keys'
 
 /**
- * The OS has no keystore this app can use (no Secret Service running, access
- * refused). Enrolment and unlocking both stop: the vault key lives only there,
- * and without it the device key would rest on the passphrase alone.
- */
-export class KeystoreUnavailableError extends Error {
-  constructor(reason: string) {
-    super(reason)
-    this.name = 'KeystoreUnavailableError'
-  }
-}
-
-/** Rust prefixes every keystore refusal with `keystore_unavailable:`. */
-function isKeystoreUnavailableMessage(msg: string): boolean {
-  return msg.includes('keystore_unavailable')
-}
-
-/** Rethrow a vault command's failure as the typed error when it is the keystore's. */
-async function vaultCall<T>(cmd: 'secure_store_get' | 'secure_store_set' | 'secure_store_delete', args: Record<string, unknown>): Promise<T> {
-  try {
-    return await tauriInvoke<T>(cmd, args)
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    throw isKeystoreUnavailableMessage(msg) ? new KeystoreUnavailableError(msg) : err
-  }
-}
-
-export interface KeystoreStatus {
-  available: boolean
-  /** The OS's own words, when it is not. */
-  reason?: string
-}
-
-/** Whether the OS keystore can hold the vault key right now. */
-export async function getKeystoreStatus(): Promise<KeystoreStatus> {
-  if (!useTauri) return { available: false, reason: 'Tauri required' }
-  return tauriInvoke<KeystoreStatus>('keystore_status')
-}
-
-/**
  * The vault for the device key and the chain heads this device has verified.
  *
- * Sealed in Rust under a key that lives only in the OS keystore (macOS Keychain,
- * Windows Credential Manager, Linux Secret Service). The key never crosses IPC:
- * the webview names a record and gets its value back, nothing else. A copy of
- * the disk without the keystore holds ciphertext no passphrase guess can open
- * (#2145). Records are JSON; Rust refuses any name outside its short allowlist.
+ * Rust keeps the records as one owner-only (0600) file in the app data
+ * directory, written atomically (`apps/desktop/src/vault.rs`). The device key
+ * record is the Argon2id passphrase envelope: an attacker holding a copy of the
+ * disk faces one production-cost Argon2id run per guess (#3207). Records are
+ * JSON; Rust refuses any name outside its short allowlist.
  */
 async function getSecureStore() {
   if (useTauri) {
     return {
       async get<T>(key: string): Promise<T | null> {
-        return (await vaultCall<T | null>('secure_store_get', { name: key })) ?? null
+        return (await tauriInvoke<T | null>('secure_store_get', { name: key })) ?? null
       },
       async set(key: string, value: unknown): Promise<void> {
-        await vaultCall<void>('secure_store_set', { name: key, value })
+        await tauriInvoke<void>('secure_store_set', { name: key, value })
       },
       async delete(key: string): Promise<void> {
-        await vaultCall<void>('secure_store_delete', { name: key })
+        await tauriInvoke<void>('secure_store_delete', { name: key })
       },
     }
   }
@@ -871,8 +828,8 @@ export async function persistAndUnlockDeviceKeys(
     await store.set(STORE_KEY, encrypted)
   } catch (err) {
     // The key was generated, imported or restored into CryptoState before it was
-    // stored. A key that could not be stored (no OS keystore) is refused, not
-    // kept live in memory with nothing behind it.
+    // stored. A key that could not be stored is refused, not kept live in
+    // memory with nothing on disk behind it.
     await lockCrypto().catch(() => undefined)
     throw err
   }
@@ -965,8 +922,8 @@ export async function clearStoredKey(): Promise<void> {
 }
 
 /**
- * H17: Crypto-shred the vault — delete its key from the OS keystore, the sealed
- * file from disk and the lockout record — and zeroize all CryptoState.
+ * H17: Delete the vault from disk — the device-key file and the lockout
+ * record — and zeroize all CryptoState.
  */
 export async function wipeVaultFile(): Promise<void> {
   if (useTauri) {

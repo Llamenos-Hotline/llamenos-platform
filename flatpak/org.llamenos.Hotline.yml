@@ -26,9 +26,6 @@ finish-args:
   - --share=network
   # Desktop notifications
   - --talk-name=org.freedesktop.Notifications
-  # Secret Service (the OS keystore that holds the vault key, #2145). Without it
-  # the app refuses to enrol or unlock, by design.
-  - --talk-name=org.freedesktop.secrets
   # System tray (AppIndicator)
   - --talk-name=org.kde.StatusNotifierWatcher
   # Audio (for call transcription via WebRTC)

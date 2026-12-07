@@ -121,7 +121,7 @@ describe('Native Crypto IPC', () => {
           deviceId: 'wdio-test-device-2',
         }) as EncryptedDeviceKeys
 
-        // Enrolment seals the key into the OS-keystore vault; Rust unlocks from there.
+        // Enrolment writes the key into the vault; Rust unlocks from there.
         await invoke('secure_store_set', { name: 'llamenos-encrypted-device-keys', value: encrypted })
 
         await invoke('lock_crypto')

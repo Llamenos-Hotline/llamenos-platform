@@ -12,10 +12,8 @@
 
 ```bash
 sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev \
-  libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+  libayatana-appindicator3-dev librsvg2-dev
 ```
-
-`libdbus-1-dev` is for the OS keystore (see [OS keystore required](#os-keystore-required)).
 
 ### macOS
 
@@ -91,33 +89,24 @@ To run the full desktop E2E suite against the real Tauri app:
 bun run test:desktop
 ```
 
-## OS keystore required
+## Device-key storage
 
-The desktop seals everything it keeps on disk — the passphrase-encrypted device key and
-the chain heads it has verified — with a random 32-byte key that lives **only in the
-operating system's keystore**: macOS Keychain, Windows Credential Manager, or the Linux
-Secret Service (GNOME Keyring, KWallet, KeePassXC). The key never crosses IPC to the
-webview. A copy of the disk without the keystore holds ciphertext that no passphrase guess
-can open, which the passphrase alone could not promise (#2145).
+The desktop keeps the records it persists — the passphrase-encrypted device key and the
+chain heads it has verified — in `vault.json` in the app data directory
+(`apps/desktop/src/vault.rs`). Every write goes to a fresh temporary file created with mode
+0600 on Unix, is flushed to disk, and is renamed over the old file, so a crash leaves the
+old file or the new one and no other local user can read either.
 
-The failed-unlock counter lives in a second keystore entry, so restarting the app does not
-reset it. The tenth failure crypto-shreds the vault: the keystore key, the file
-(`vault.sealed` in the app data directory) and the counter are all deleted.
+**What protects the device key at rest is the passphrase envelope:** the key is encrypted
+under a key derived from the passphrase with Argon2id at production cost (64 MiB, t=3,
+p=4). Someone holding a copy of the disk faces one Argon2id run per guess, with no other
+secret involved — which is why the strength of the passphrase matters. There is no OS
+keychain dependency and no second wrap (#3207).
 
-**There is no fallback.** With no keystore the app shows a blocking notice and refuses to
-enrol or unlock; a passphrase-only mode would be the offline-guessable state this exists to
-remove. On Linux, start a Secret Service provider in your session and unlock its default
-collection:
-
-- GNOME / most desktops: `gnome-keyring-daemon --start --components=secrets` (it is usually
-  already running; install `gnome-keyring` if it is not).
-- KDE: enable KWallet's Secret Service interface (System Settings → KDE Wallet).
-- Minimal window managers: run `gnome-keyring-daemon` from your session start-up and make
-  sure a D-Bus session bus is available (`dbus-run-session`).
-- Flatpak: the manifest grants `--talk-name=org.freedesktop.secrets`; the host still needs a
-  provider.
-
-Then choose **Try again** on the notice. Building needs `libdbus-1-dev` on Linux.
+The failed-unlock counter lives beside the vault in `unlock-lockout.json`, so restarting the
+app does not reset it (#2145). Each attempt is counted before the passphrase is checked.
+5-6 failures lock unlocking for 30 s, 7-8 for 2 min, 9 for 10 min, and the tenth deletes the
+vault and the counter. The `wipe_keys` and panic-wipe paths delete them too.
 
 ## Clipboard
 
