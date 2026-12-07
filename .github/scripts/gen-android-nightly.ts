@@ -94,9 +94,12 @@ function once(text: string, find: RegExp, replace: (m: string) => string, what: 
 
 /** ci.yml's top-level `env:` block, verbatim. */
 function envBlock(ci: string): string {
-  const m = ci.match(/^env:\n(?:(?:[ \t]+.*)?\n)+?(?=^\S)/m)
-  if (!m) throw new Error('gen-android-nightly: ci.yml has no top-level env block')
-  return `${m[0].trimEnd()}\n`
+  const lines = ci.split('\n')
+  const start = lines.indexOf('env:')
+  if (start < 0) throw new Error('gen-android-nightly: ci.yml has no top-level env block')
+  let end = lines.findIndex((l, i) => i > start && l !== '' && !l.startsWith(' '))
+  if (end < 0) end = lines.length
+  return `${lines.slice(start, end).join('\n').trimEnd()}\n`
 }
 
 /** The `android-e2e:` job's lines, up to the next job (without the comments that introduce it). */
