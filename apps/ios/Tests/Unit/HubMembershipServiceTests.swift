@@ -345,7 +345,7 @@ final class HubMembershipServiceTests: XCTestCase {
         let ctx = HubContext()
         ctx.setActiveHub("hub-A")
         let service = HubMembershipService(
-            apiService: api, cryptoService: RecordingHubCrypto(), hubContext: ctx
+            apiService: api, hubContext: ctx
         )
 
         XCTAssertNil(service.activeHubTimezone, "No zone is known before the hub list has loaded")
@@ -376,7 +376,7 @@ final class HubMembershipServiceTests: XCTestCase {
         let ctx = HubContext()
         ctx.setActiveHub("hub-A")
         let service = HubMembershipService(
-            apiService: api, cryptoService: RecordingHubCrypto(), hubContext: ctx
+            apiService: api, hubContext: ctx
         )
         _ = await service.loadMembership()
         XCTAssertEqual(service.activeHubTimezone, hubZone)
