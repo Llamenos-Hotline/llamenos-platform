@@ -28,7 +28,7 @@ use llamenos_core::{
 };
 use tauri::Manager;
 
-use crate::vault::{DEVICE_KEYS_RECORD, Penalty, Vault, penalty_for};
+use crate::vault::{DEVICE_KEYS_RECORD, Penalty, TOO_MANY_ATTEMPTS, Vault, penalty_for};
 
 use aes_gcm::{
     Aes256Gcm, Nonce,
@@ -575,7 +575,7 @@ impl CryptoState {
                     vault
                         .wipe()
                         .map_err(|e| format!("Keys could not be wiped: {e}"))?;
-                    Err("Too many failed attempts. Keys wiped.".to_string())
+                    Err(TOO_MANY_ATTEMPTS.to_string())
                 }
                 Penalty::Wait(ms) => {
                     if ms > 0 {

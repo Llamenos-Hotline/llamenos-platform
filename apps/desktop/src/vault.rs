@@ -43,6 +43,9 @@ pub const LOCKOUT_FILE: &str = "unlock-lockout.json";
 /// test install may have left one on disk holding a device key that constant opens.
 const RETIRED_VAULT_FILE: &str = "vault.hold";
 
+/// The answer to the attempt that wipes the vault. The webview matches "Keys wiped".
+pub const TOO_MANY_ATTEMPTS: &str = "Too many failed attempts. Keys wiped.";
+
 /// The passphrase-encrypted device key blob. Rust reads it from here to unlock.
 pub const DEVICE_KEYS_RECORD: &str = "llamenos-encrypted-device-keys";
 
@@ -173,27 +176,34 @@ impl Vault {
         Ok(())
     }
 
-    /// Delete every file the vault owns: the records, the lockout, any
-    /// temporary file a crash left behind, and a retired Stronghold vault. Every
-    /// deletion is attempted; the first error is reported.
+    /// Delete every file the vault owns: the records, any temporary file a
+    /// crash left behind, a retired Stronghold vault, and the lockout. Every
+    /// deletion is attempted and the first error reported, with one exception:
+    /// the lockout goes only once everything else is gone. A wipe that could not
+    /// delete the device key must not reset the count that guards it; the count
+    /// stays, and [`Vault::begin_attempt`] refuses and retries the wipe.
     pub fn wipe(&self) -> Result<(), String> {
         let _g = self.guard()?;
-        let mut first_error = Ok(());
+        self.wipe_locked()
+    }
+
+    /// [`Vault::wipe`], for a caller already holding the guard.
+    fn wipe_locked(&self) -> Result<(), String> {
+        let remove = |name: &str| match std::fs::remove_file(self.dir.join(name)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("Failed to delete {name}: {e}")),
+        };
+        let mut result = Ok(());
         for name in [
             VAULT_FILE.to_string(),
-            LOCKOUT_FILE.to_string(),
             tmp_name(VAULT_FILE),
-            tmp_name(LOCKOUT_FILE),
             RETIRED_VAULT_FILE.to_string(),
         ] {
-            let removed = match std::fs::remove_file(self.dir.join(&name)) {
-                Ok(()) => Ok(()),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(e) => Err(format!("Failed to delete {name}: {e}")),
-            };
-            first_error = first_error.and(removed);
+            result = result.and(remove(&name));
         }
-        first_error
+        result?;
+        remove(LOCKOUT_FILE).and(remove(&tmp_name(LOCKOUT_FILE)))
     }
 
     // ── lockout ──
@@ -227,6 +237,13 @@ impl Vault {
     pub fn begin_attempt(&self, now_ms: u64) -> Result<u32, String> {
         let _g = self.guard()?;
         let lockout = self.read_lockout()?;
+        // The count already reached the wipe, so an earlier wipe did not finish:
+        // no passphrase is checked; the wipe is retried.
+        if penalty_for(lockout.failed) == Penalty::Wipe {
+            self.wipe_locked()
+                .map_err(|e| format!("Keys could not be wiped: {e}"))?;
+            return Err(TOO_MANY_ATTEMPTS.to_string());
+        }
         if now_ms < lockout.until_ms {
             let remaining = (lockout.until_ms - now_ms).div_ceil(1000);
             return Err(format!("Locked out. Try again in {remaining} seconds"));
@@ -564,6 +581,45 @@ mod tests {
             assert!(!dir.join(name).exists(), "{name} is deleted");
         }
         assert_eq!(vault.get(DEVICE_KEYS_RECORD).unwrap(), None);
+        assert_eq!(vault.lockout().unwrap(), Lockout::default());
+    }
+
+    /// A wipe that cannot delete the device key keeps the count, so the reset it
+    /// would otherwise give an attacker never happens.
+    #[test]
+    fn a_wipe_that_cannot_delete_the_vault_keeps_the_lockout() {
+        let dir = scratch_dir("wipe-partial");
+        let vault = Vault::new(&dir);
+        for _ in 0..10 {
+            vault.begin_attempt(0).unwrap();
+        }
+        let blocker = dir.join(VAULT_FILE);
+        std::fs::create_dir(&blocker).unwrap();
+        std::fs::write(blocker.join("x"), b"x").unwrap();
+
+        assert!(vault.wipe().is_err());
+
+        assert_eq!(
+            vault.lockout().unwrap().failed,
+            10,
+            "the count is not reset"
+        );
+    }
+
+    /// With the count already at the wipe, no attempt is let through to the
+    /// passphrase check: it is refused and the wipe is retried.
+    #[test]
+    fn an_attempt_past_the_wipe_is_refused_and_the_wipe_retried() {
+        let dir = scratch_dir("wipe-retry");
+        let vault = Vault::new(&dir);
+        vault.set(DEVICE_KEYS_RECORD, blob()).unwrap();
+        for _ in 0..10 {
+            vault.begin_attempt(0).unwrap();
+        }
+
+        assert_eq!(vault.begin_attempt(0).unwrap_err(), TOO_MANY_ATTEMPTS);
+
+        assert!(!dir.join(VAULT_FILE).exists());
         assert_eq!(vault.lockout().unwrap(), Lockout::default());
     }
 
