@@ -21,7 +21,7 @@ import {
 } from '../../v2-keyring-helpers'
 import { buildSigchainLink, deviceAddPayload, getSigchainViaApi, randomTestDevice, testDevice } from '../../identity-helpers'
 import { HUB_VALUE_SCHEMA_VERSION, type CurrentEpochsResponse, type GroupGrantsResponse, type HubTier } from '@protocol/schemas/sealed'
-import type { HubChainLink } from '@protocol/schemas/hub-chain'
+import type { HubChainLink, HubErasedMembersResponse } from '@protocol/schemas/hub-chain'
 
 // ── Local State ────────────────────────────────────────────────────
 
@@ -41,6 +41,8 @@ interface GroupKeyState {
   /** Every hub value sealed in the scenario, in order. */
   sealedAll: { docId: string; value: string; tier: HubTier }[]
   nonMemberSeedHex?: string
+  /** The member whose account the scenario erased. */
+  erased?: string
   lastStatus?: number
 }
 
@@ -161,6 +163,23 @@ Then('each member should hold a grant of their own', async ({ request, world }) 
 When('{string} leaves the hub', async ({ request, world }, name: string) => {
   // Leaving is a signed role_revoke of every bundle they hold (#3133).
   await setHubMemberBundlesViaChain(request, hubIdOf(world), ADMIN_SEED, memberOf(world, name).pubkey, [])
+})
+
+When('the admin erases {string}\'s account', async ({ request, world }, name: string) => {
+  const res = await apiPost(request, `/hubs/${hubIdOf(world)}/erasure/${memberOf(world, name).pubkey}`, { justification: 'the member asked to be erased' })
+  expect(res.status, `erasure: ${JSON.stringify(res.data)}`).toBe(200)
+  st(world).erased = memberOf(world, name).pubkey
+})
+
+// The admin client's `revoke-erased-members` job: revoke every bundle of each
+// member the server lists as erased and still on the chain.
+When("the admin's device signs the erased members out of the hub", async ({ request, world }) => {
+  const hubId = hubIdOf(world)
+  const listed = await apiGet<HubErasedMembersResponse>(request, `/hubs/${hubId}/erased-members`)
+  expect(listed.status).toBe(200)
+  expect(listed.data.members).toEqual([st(world).erased])
+  for (const pubkey of listed.data.members) await setHubMemberBundlesViaChain(request, hubId, ADMIN_SEED, pubkey, [])
+  expect((await apiGet<HubErasedMembersResponse>(request, `/hubs/${hubId}/erased-members`)).data.members).toEqual([])
 })
 
 Then('the members group should be due a rotation', async ({ request, world }) => {

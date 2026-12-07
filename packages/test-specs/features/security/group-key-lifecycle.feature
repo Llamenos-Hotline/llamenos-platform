@@ -41,6 +41,20 @@ Feature: Group key lifecycle (format 2)
     And the admin's device rotates the members group and grants the new epoch
     Then "Alice" should be able to open the hub value
 
+  # Erasure signs no chain link, so the admin's device takes the erased member
+  # off the chain before anything can rotate (#2961 Model 3).
+  Scenario: An erased member cannot open what is sealed after the rotation
+    Given a hub with 3 members: "Alice", "Bob", and "Carol"
+    And the admin's device has granted the hub's epochs
+    When the admin erases "Carol"'s account
+    And the admin's device signs the erased members out of the hub
+    Then the members group should be due a rotation
+    When the admin's device rotates the members group and grants the new epoch
+    Then "Alice" should hold the new members epoch
+    When the admin seals a hub value after the rotation
+    Then "Alice" should be able to open the hub value
+    And "Carol" should not be able to open the hub value
+
   # ── A remaining member's second device ──────────────────────────
   # The gate's second half (#2961): a device the member links later is granted
   # every epoch the member is entitled to, old ones included, by the admin's
