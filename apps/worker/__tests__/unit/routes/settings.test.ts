@@ -860,6 +860,9 @@ describe('settings route', () => {
       expect(listSpy).toHaveBeenCalledWith(null)
     })
 
+    // #2177 is filed as the platform-admin key's single point of failure; the operator
+    // decision that replaced platform custom roles with hub-owned ones is recorded on it
+    // (2026-11-28: "no custom platform roles"), and #2961 builds it.
     it.each([
       ['POST', '/roles'],
       ['PATCH', '/roles/role-1'],

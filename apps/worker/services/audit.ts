@@ -101,7 +101,7 @@ const EVENT_CATEGORIES: Record<string, string[]> = {
     'ivrUpdated', 'customFieldsUpdated', 'spamSettingsUpdated',
     'callSettingsUpdated', 'callHistoryAccessUpdated', 'mockTelephonyToggled',
     'providerRecordingPostureEnforced', 'sipTrunkProvisioned',
-    'hubChainLinkAppended', 'groupGrantsStored',
+    'hubChainLinkAppended', 'groupGrantsStored', 'seededRoleReset',
   ],
   shifts: [
     'shiftCreated', 'shiftUpdated', 'shiftDeleted',
@@ -410,6 +410,8 @@ export class AuditService {
     hubId?: string | null,
     /** Explicit timestamp — only for seeding the historical sample dataset. Append order is `seq`; the timestamp no longer needs to be chronological. */
     at?: Date,
+    /** The caller's transaction, when the entry must commit or roll back with the change it records. */
+    within: Pick<Database, 'transaction'> = this.db,
   ): Promise<AuditEntry> {
     // Validate actorPubkey format: 'system' or 64-char hex
     if (actorPubkey !== 'system' && !/^[0-9a-f]{64}$/.test(actorPubkey)) {
@@ -434,7 +436,7 @@ export class AuditService {
     const keyedActor = this.cryptoDeps && actorPubkey !== 'system' ? this.cryptoDeps : null
     const userKey = keyedActor ? await this.ensureUserAuditKey(actorPubkey) : null
 
-    return await this.db.transaction(async (tx) => {
+    return await within.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${chainLockKey(hubId)}))`)
 
       // An erased actor's entry is written the way erasure leaves that user's

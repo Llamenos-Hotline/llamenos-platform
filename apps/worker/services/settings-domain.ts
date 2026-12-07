@@ -7,6 +7,7 @@
  * as a collaborator — lives in exactly one place.
  */
 import type { Database } from '../db'
+import { AuditService } from './audit'
 import { SettingsBootstrapService } from './settings-bootstrap'
 import { HubSettingsService } from './hub-settings'
 import { HubService } from './hubs'
@@ -54,7 +55,8 @@ export function createSettingsDomain(db: Database, serverKek?: string): Settings
   const hubSettings = new HubSettingsService(db)
   const providerConfig = new ProviderConfigService(db)
   return {
-    settingsBootstrap: new SettingsBootstrapService(db),
+    // Audits only as 'system', whose details need no per-user audit key.
+    settingsBootstrap: new SettingsBootstrapService(db, new AuditService(db)),
     hubSettings,
     hubs: new HubService(db),
     hubStorage: new HubStorageService(db),

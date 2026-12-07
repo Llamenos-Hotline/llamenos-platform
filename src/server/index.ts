@@ -130,8 +130,8 @@ console.log('[llamenos] Services initialized')
 // exists, or a request authenticating in between resolves role-super-admin
 // against an empty table and is refused (see the ordering note in
 // routes/dev.ts test-reset). Both only fill what is missing — except that the
-// seeded roles' permissions are brought to this release's templates — so they
-// are safe on every boot against an existing database. Mode-specific seeding (the
+// seeded roles' permissions are reset to this release's templates, each change
+// audited and logged — so they are safe on every boot against an existing database. Mode-specific seeding (the
 // sample cast, a pre-completed setup) stays with the dev-surface flows that own it.
 // A failure here must stop the boot: a server without roles cannot authorise.
 await services.settingsBootstrap.ensureInit()
