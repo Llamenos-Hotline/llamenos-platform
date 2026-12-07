@@ -16,11 +16,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.llamenos.hotline.R
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.CryptoService
@@ -31,8 +34,14 @@ import javax.inject.Inject
 
 /**
  * The hubs this user waits to be signed into (#3133), and the admin-client job
- * runner over every hub they belong to — both re-checked on a timer while the
- * main screen is up.
+ * runner over every hub they belong to — both re-checked whenever the main screen
+ * is shown and every [RECHECK_MS] after that.
+ *
+ * Nothing tells a client that an admin signed it in: it finds out by looking again,
+ * and only then can it create its own user group (#2961, wire §5.6). So the timer
+ * belongs to this ViewModel, not to a composable. It keeps running while the user is
+ * on a note or in call history, a chain write it started is not cancelled by
+ * navigation, and it ends when locking clears the main screen's ViewModels.
  */
 @HiltViewModel
 class PendingAccessViewModel @Inject constructor(
@@ -43,7 +52,26 @@ class PendingAccessViewModel @Inject constructor(
     private val _pending = MutableStateFlow<List<PendingHub>>(emptyList())
     val pending: StateFlow<List<PendingHub>> = _pending.asStateFlow()
 
-    suspend fun refresh() {
+    /** Conflated: a screen shown during a pass asks for one more, never a queue of them. */
+    private val shown = Channel<Unit>(Channel.CONFLATED)
+
+    init {
+        viewModelScope.launch {
+            shown.receive()
+            while (true) {
+                refresh()
+                // The next pass: after the interval, or at once when the main screen returns.
+                withTimeoutOrNull(RECHECK_MS) { shown.receive() }
+            }
+        }
+    }
+
+    /** The main screen is showing: look again now. */
+    fun onMainScreenShown() {
+        shown.trySend(Unit)
+    }
+
+    private suspend fun refresh() {
         runCatching { apiService.request<MyPendingHubsResponse>("GET", "/api/hubs/pending") }
             .onSuccess { _pending.value = it.pending }
         val signer = cryptoService.signingPubkeyHex ?: return
@@ -60,12 +88,7 @@ class PendingAccessViewModel @Inject constructor(
 @Composable
 fun PendingAccessBanner(viewModel: PendingAccessViewModel) {
     val pending by viewModel.pending.collectAsState()
-    LaunchedEffect(Unit) {
-        while (true) {
-            viewModel.refresh()
-            delay(RECHECK_MS)
-        }
-    }
+    LaunchedEffect(viewModel) { viewModel.onMainScreenShown() }
     for (hub in pending) {
         Column(
             modifier = Modifier
@@ -89,4 +112,4 @@ fun PendingAccessBanner(viewModel: PendingAccessViewModel) {
     }
 }
 
-private const val RECHECK_MS = 30_000L
+internal const val RECHECK_MS = 30_000L

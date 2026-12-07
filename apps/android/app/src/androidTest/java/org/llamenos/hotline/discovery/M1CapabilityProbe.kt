@@ -1064,8 +1064,8 @@ class M1CapabilityProbe {
 
     /**
      * The id of [pubkey]'s own user group in [hub], or null while there is none. Only that
-     * member's device creates and signs it (#2961, wire §5.6): the app does on the main
-     * screen's recheck once it finds itself a member (`AdminJobRunner` CREATE_OWN_USER_GROUP).
+     * member's device creates and signs it (#2961, wire §5.6): the app does on its periodic
+     * recheck once it finds itself a member (`AdminJobRunner` CREATE_OWN_USER_GROUP).
      */
     private fun ownUserGroup(flow: String, hub: String, pubkey: String): String? =
         json.parseToJsonElement(adminApi(flow, "GET", "/api/hubs/$hub/keys/epochs")).jsonObject["groups"]!!.jsonArray
@@ -1161,8 +1161,8 @@ class M1CapabilityProbe {
         const val PIN = "12345678"
 
         /**
-         * The app's main screen re-runs its member jobs every 30s (`PendingAccessBanner`
-         * RECHECK_MS); its own user group is created on the first run after the admin signs it in.
+         * The app re-runs its member jobs every 30s (`PendingAccessViewModel`, RECHECK_MS);
+         * its own user group is created on the first run after the admin signs it in.
          */
         const val OWN_USER_GROUP_WAIT_MS = 60_000L
 
