@@ -1833,7 +1833,7 @@
     "error": "Connection error",
     "inAppAudioSupported": "በጎ ፈቃደኞች ጥሪዎችን በመተግበሪያው ውስጥ መመለስ ይችላሉ (በመተግበሪያ ውስጥ ድምፅ)።",
     "inAppAudioUnsupported": "ጥሪዎች በበጎ ፈቃደኞች ስልኮች ላይ ይደውላሉ፤ በመተግበሪያ ውስጥ ድምፅ የለም።",
-    "inAppAudioUnsupportedWhy": "{{provider}} እስካሁን በመተግበሪያ ውስጥ የድምፅ ውህደት የለውም። በበጎ ፈቃደኞች ስልኮች ላይ በአንድ ጊዜ መደወል እንደተለመደው ይሰራል፤ ነገር ግን ጥሪዎችን በመተግበሪያው ውስጥ መመለስ አይቻልም። በመተግበሪያ ውስጥ ድምፅ ለማግኘት Twilio ወይም SignalWire ይጠቀሙ።",
+    "inAppAudioUnsupportedWhy": "{{provider}} እስካሁን በመተግበሪያ ውስጥ የድምፅ ውህደት የለውም። በበጎ ፈቃደኞች ስልኮች ላይ በአንድ ጊዜ መደወል እንደተለመደው ይሰራል፤ ነገር ግን ጥሪዎችን በመተግበሪያው ውስጥ መመለስ አይቻልም። በመተግበሪያ ውስጥ ድምፅ ለማግኘት Asterisk ይጠቀሙ።",
     "phonesOnlySuffix": "ስልኮች ብቻ"
   },
   "transcription": {

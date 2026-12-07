@@ -4479,7 +4479,7 @@
     "error": "Connection error",
     "inAppAudioSupported": "Os voluntários podem atender chamadas no app (áudio no app).",
     "inAppAudioUnsupported": "As chamadas tocam nos telefones dos voluntários; sem áudio no app.",
-    "inAppAudioUnsupportedWhy": "O {{provider}} ainda não tem integração de áudio no app. O toque em paralelo nos telefones dos voluntários funciona normalmente, mas as chamadas não podem ser atendidas dentro do app. Use Twilio ou SignalWire para ter áudio no app.",
+    "inAppAudioUnsupportedWhy": "O {{provider}} ainda não tem integração de áudio no app. O toque em paralelo nos telefones dos voluntários funciona normalmente, mas as chamadas não podem ser atendidas dentro do app. Use Asterisk para ter áudio no app.",
     "phoneNumber": "Hotline Phone Number",
     "phoneNumberHelp": "The phone number callers dial (E.164 format)",
     "phonesOnlySuffix": "somente telefones",

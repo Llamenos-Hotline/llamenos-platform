@@ -1833,7 +1833,7 @@
     "error": "Connection error",
     "inAppAudioSupported": "Ñayivi voluntario kúu kuni̱ ndaꞌa llamada nu̱ú app (audio nu̱ú app).",
     "inAppAudioUnsupported": "Llamada ndaꞌi nu̱ú teléfono ña voluntario; ta̱ꞌán kúu audio nu̱ú app.",
-    "inAppAudioUnsupportedWhy": "Proveedor {{provider}} ta̱ꞌán ka̱ꞌa audio nu̱ú app. Ndaꞌi llamada nu̱ú teléfono ña voluntario kúu tá kúmí, ndaa ta̱ꞌán kúu kuni̱ ndaꞌa llamada nu̱ú app. Kuniñúꞌú Twilio xi SignalWire ña audio nu̱ú app.",
+    "inAppAudioUnsupportedWhy": "Proveedor {{provider}} ta̱ꞌán ka̱ꞌa audio nu̱ú app. Ndaꞌi llamada nu̱ú teléfono ña voluntario kúu tá kúmí, ndaa ta̱ꞌán kúu kuni̱ ndaꞌa llamada nu̱ú app. Kuniñúꞌú Asterisk ña audio nu̱ú app.",
     "phonesOnlySuffix": "teléfono ndaa"
   },
   "transcription": {

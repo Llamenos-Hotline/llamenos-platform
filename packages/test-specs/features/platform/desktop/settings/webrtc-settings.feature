@@ -21,10 +21,10 @@ Feature: WebRTC & Call Preference Settings
     And I expand the "Call Preference" section
     Then the "Phone Only" option should be selected
 
-  Scenario: Browser and both options are disabled when WebRTC not configured
+  Scenario: Browser and both options are disabled when in-app calling is not available
     When I navigate to the "Settings" page
     And I expand the "Call Preference" section
-    Then I should see a message that browser calling is not available
+    Then I should see a message that in-app calling is not available
     And the "Browser Only" option should be disabled
     And the "Phone + Browser" option should be disabled
 

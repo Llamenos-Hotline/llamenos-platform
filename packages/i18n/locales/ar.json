@@ -4479,7 +4479,7 @@
     "error": "Connection error",
     "inAppAudioSupported": "يمكن للمتطوعين الرد على المكالمات داخل التطبيق (صوت داخل التطبيق).",
     "inAppAudioUnsupported": "ترن المكالمات على هواتف المتطوعين؛ لا يوجد صوت داخل التطبيق.",
-    "inAppAudioUnsupportedWhy": "لا يدعم {{provider}} الصوت داخل التطبيق حتى الآن. الرنين المتوازي على هواتف المتطوعين يعمل كالمعتاد، لكن لا يمكن الرد على المكالمات داخل التطبيق. استخدم Twilio أو SignalWire للحصول على الصوت داخل التطبيق.",
+    "inAppAudioUnsupportedWhy": "لا يدعم {{provider}} الصوت داخل التطبيق حتى الآن. الرنين المتوازي على هواتف المتطوعين يعمل كالمعتاد، لكن لا يمكن الرد على المكالمات داخل التطبيق. استخدم Asterisk للحصول على الصوت داخل التطبيق.",
     "phoneNumber": "Hotline Phone Number",
     "phoneNumberHelp": "The phone number callers dial (E.164 format)",
     "phonesOnlySuffix": "الهواتف فقط",

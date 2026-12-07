@@ -1833,7 +1833,7 @@
     "error": "Connection error",
     "inAppAudioSupported": "Mutadawiciintu waxay ka jawaabi karaan wicitaannada gudaha app-ka (codka app-ka gudihiisa).",
     "inAppAudioUnsupported": "Wicitaannadu waxay ku dhawaaqaan telefoonnada mutadawiciinta; codka app-ka gudihiisa ma jiro.",
-    "inAppAudioUnsupportedWhy": "{{provider}} weli ma laha isku-xirka codka app-ka gudihiisa. Isku-mar u dhawaaqista telefoonnada mutadawiciinta sida caadiga ah ayay u shaqaysaa, laakiin wicitaannada looma jawaabi karo gudaha app-ka. Isticmaal Twilio ama SignalWire si aad u hesho codka app-ka gudihiisa.",
+    "inAppAudioUnsupportedWhy": "{{provider}} weli ma laha isku-xirka codka app-ka gudihiisa. Isku-mar u dhawaaqista telefoonnada mutadawiciinta sida caadiga ah ayay u shaqaysaa, laakiin wicitaannada looma jawaabi karo gudaha app-ka. Isticmaal Asterisk si aad u hesho codka app-ka gudihiisa.",
     "phonesOnlySuffix": "telefoonno keliya"
   },
   "transcription": {

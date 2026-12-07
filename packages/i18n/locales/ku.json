@@ -1833,7 +1833,7 @@
     "error": "Connection error",
     "inAppAudioSupported": "Dilxwaz dikarin di nav bernameyê de bersiva bangan bidin (dengê nav bernameyê).",
     "inAppAudioUnsupported": "Bang li ser têlefonên dilxwazan lê dixin; dengê nav bernameyê tune ye.",
-    "inAppAudioUnsupportedWhy": "{{provider}} hêj entegrasyona dengê nav bernameyê tune. Lêdana hevdemî li têlefonên dilxwazan wekî her carê dixebite, lê nayê bersivandin di nav bernameyê de. Ji bo dengê nav bernameyê Twilio an SignalWire bi kar bîne.",
+    "inAppAudioUnsupportedWhy": "{{provider}} hêj entegrasyona dengê nav bernameyê tune. Lêdana hevdemî li têlefonên dilxwazan wekî her carê dixebite, lê nayê bersivandin di nav bernameyê de. Ji bo dengê nav bernameyê Asterisk bi kar bîne.",
     "phonesOnlySuffix": "tenê têlefon"
   },
   "transcription": {

@@ -48,7 +48,7 @@ Given('the configured provider claims in-app audio', async ({ page }) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ available: true, provider: 'twilio' }),
+      body: JSON.stringify({ available: true, provider: 'asterisk' }),
     })
   })
 })

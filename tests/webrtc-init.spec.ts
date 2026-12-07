@@ -40,7 +40,7 @@ test.describe('WebRTC init never claims a client SDK that is not installed (#114
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ available: true, provider: 'twilio' }),
+        body: JSON.stringify({ available: true, provider: 'asterisk' }),
       })
     })
     // Force this volunteer's call preference to browser so the dashboard's

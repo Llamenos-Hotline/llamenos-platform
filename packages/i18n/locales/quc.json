@@ -1833,7 +1833,7 @@
     "error": "Connection error",
     "inAppAudioSupported": "Ri aj samajela' xaq kakichap ri oyonik pa ri app (mayijab'al pa app).",
     "inAppAudioUnsupported": "Ri oyonik kaqaj chi ke ri kiteleforo ri aj samajela'; ma k'o ta mayijab'al pa app.",
-    "inAppAudioUnsupportedWhy": "Ri {{provider}} man k'o ta ri mayijab'al pa app. Ri oyonik junam pa kiteleforo ri aj samajela' xaq ka'analajik, po man kakichap ta ri oyonik pa app. Takojo' Twilio o SignalWire richin k'o mayijab'al pa app.",
+    "inAppAudioUnsupportedWhy": "Ri {{provider}} man k'o ta ri mayijab'al pa app. Ri oyonik junam pa kiteleforo ri aj samajela' xaq ka'analajik, po man kakichap ta ri oyonik pa app. Takojo' Asterisk richin k'o mayijab'al pa app.",
     "phonesOnlySuffix": "xa teleforo"
   },
   "transcription": {

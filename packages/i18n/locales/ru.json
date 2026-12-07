@@ -4479,7 +4479,7 @@
     "error": "Connection error",
     "inAppAudioSupported": "Волонтёры могут отвечать на звонки в приложении (аудио в приложении).",
     "inAppAudioUnsupported": "Звонки поступают на телефоны волонтёров; аудио в приложении недоступно.",
-    "inAppAudioUnsupportedWhy": "У {{provider}} пока нет интеграции аудио в приложении. Параллельный вызов на телефоны волонтёров работает как обычно, но отвечать на звонки внутри приложения нельзя. Для аудио в приложении используйте Twilio или SignalWire.",
+    "inAppAudioUnsupportedWhy": "У {{provider}} пока нет интеграции аудио в приложении. Параллельный вызов на телефоны волонтёров работает как обычно, но отвечать на звонки внутри приложения нельзя. Для аудио в приложении используйте Asterisk.",
     "phoneNumber": "Hotline Phone Number",
     "phoneNumberHelp": "The phone number callers dial (E.164 format)",
     "phonesOnlySuffix": "только телефоны",

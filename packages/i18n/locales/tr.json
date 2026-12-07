@@ -1833,7 +1833,7 @@
     "error": "Connection error",
     "inAppAudioSupported": "Gönüllüler çağrıları uygulama içinde yanıtlayabilir (uygulama içi ses).",
     "inAppAudioUnsupported": "Çağrılar gönüllülerin telefonlarında çalar; uygulama içi ses yok.",
-    "inAppAudioUnsupportedWhy": "{{provider}} için henüz uygulama içi ses entegrasyonu yok. Gönüllülerin telefonlarında paralel çaldırma normal şekilde çalışır ancak çağrılar uygulama içinde yanıtlanamaz. Uygulama içi ses için Twilio veya SignalWire kullanın.",
+    "inAppAudioUnsupportedWhy": "{{provider}} için henüz uygulama içi ses entegrasyonu yok. Gönüllülerin telefonlarında paralel çaldırma normal şekilde çalışır ancak çağrılar uygulama içinde yanıtlanamaz. Uygulama içi ses için Asterisk kullanın.",
     "phonesOnlySuffix": "yalnızca telefon"
   },
   "transcription": {

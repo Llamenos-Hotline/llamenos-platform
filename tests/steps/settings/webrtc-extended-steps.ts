@@ -21,8 +21,8 @@ Then('the {string} option should be selected', async ({ page }, optionText: stri
   await expect(option).toHaveClass(/border-primary/)
 })
 
-Then('I should see a message that browser calling is not available', async ({ page }) => {
-  await expect(page.getByText(/browser calling is not available/i)).toBeVisible()
+Then('I should see a message that in-app calling is not available', async ({ page }) => {
+  await expect(page.getByText(/in-app calling is not available/i)).toBeVisible()
 })
 
 Then('the {string} option should be disabled', async ({ page }, optionText: string) => {
