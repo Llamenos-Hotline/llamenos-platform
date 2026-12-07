@@ -112,6 +112,7 @@ fun NoteCreateScreen(
             choicesViewModel.load(callId?.let { CallRef(it, hubId.orEmpty()) })
         }
     }
+    LaunchedEffect(Unit) { viewModel.loadCustomFields() }
     var noteText by remember { mutableStateOf("") }
     val fieldValues = remember { mutableStateMapOf<String, String>() }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -407,7 +408,7 @@ private fun callChoiceLabel(choice: NoteCallChoice): String {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CustomFieldInput(
+internal fun CustomFieldInput(
     definition: CustomFieldDef,
     value: String,
     onValueChange: (String) -> Unit,

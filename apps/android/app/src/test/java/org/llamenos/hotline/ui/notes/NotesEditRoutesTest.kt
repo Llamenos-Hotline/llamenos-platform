@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -30,6 +31,7 @@ import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.EncryptedNote
 import org.llamenos.hotline.crypto.HpkeEnvelope
 import org.llamenos.hotline.crypto.NoteEnvelope
+import org.llamenos.hotline.model.NotePayload
 import org.llamenos.hotline.telephony.EndedCallHold
 
 /**
@@ -49,6 +51,8 @@ class NotesEditRoutesTest {
     private val adminPub = "bb".repeat(32)
 
     private lateinit var server: MountedServer
+    /** Every plaintext handed to the crypto service to be sealed, in order. */
+    private val sealed = mutableListOf<String>()
     private lateinit var routes: MountedRoutes
     private var stored: JsonObject = Json.parseToJsonElement(
         """{"id":"note-1","authorPubkey":"$authorPub","encryptedContent":"00",
@@ -66,10 +70,12 @@ class NotesEditRoutesTest {
                 if (unknown.isNotEmpty()) {
                     json("""{"error":"unrecognised keys $unknown"}""", 400)
                 } else {
-                    stored = JsonObject(stored + patch + ("updatedAt" to kotlinx.serialization.json.JsonPrimitive("2026-10-20T11:00:00.000Z")))
+                    stored = JsonObject(stored + patch + ("updatedAt" to JsonPrimitive("2026-10-20T11:00:00.000Z")))
                     json("""{"note":$stored}""")
                 }
             },
+            Route("GET", "/api/hubs/:hubId/notes/:id/replies") { json("""{"replies":[]}""") },
+            Route("POST", "/api/hubs/:hubId/notes/:id/replies") { json("{}", 201) },
             Route("GET", "/api/settings/custom-fields") {
                 json(
                     """{"fields":[{"id":"f1","name":"severity","label":"Severity","type":"text","required":false,
@@ -90,7 +96,9 @@ class NotesEditRoutesTest {
     private fun viewModel(): NotesViewModel {
         val crypto = mockk<CryptoService>(relaxed = true)
         every { crypto.encryptionPubkeyHex } returns authorPub
+        coEvery { crypto.decryptNote(any(), any()) } returns NotePayload("stored text")
         coEvery { crypto.encryptNote(any(), any()) } answers {
+            sealed += firstArg<String>()
             EncryptedNote(
                 ciphertextHex = "deadbeef",
                 envelopes = secondArg<List<String>>().map { pub ->
@@ -136,6 +144,69 @@ class NotesEditRoutesTest {
             // Persisted: the server's copy is what the edit produced.
             assertEquals("deadbeef", stored.getValue("encryptedContent").jsonPrimitive.content)
         }
+
+    private fun noteWithFields() = DecryptedNote(
+        id = "note-1",
+        text = "original",
+        fields = mapOf("severity" to JsonPrimitive("High"), "internal" to JsonPrimitive("kept")),
+        authorPubkey = authorPub,
+        callId = "call-1",
+        conversationId = null,
+        createdAt = "2026-10-20T10:00:00.000Z",
+        updatedAt = "2026-10-20T10:00:00.000Z",
+    )
+
+    @Test
+    fun `editing only the text keeps the note's custom field values`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.selectNote(noteWithFields())
+
+        vm.updateNote(noteId = "note-1", text = "updated text", fieldValues = emptyMap())
+        advanceUntilIdle()
+
+        assertEquals(
+            NotePayload("updated text", mapOf("severity" to JsonPrimitive("High"), "internal" to JsonPrimitive("kept"))),
+            Json.decodeFromString<NotePayload>(sealed.single()),
+        )
+    }
+
+    @Test
+    fun `an edited field value replaces the stored one and a cleared one is removed`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.selectNote(noteWithFields())
+
+            vm.updateNote(noteId = "note-1", text = "original", fieldValues = mapOf("severity" to "Critical"))
+            advanceUntilIdle()
+            assertEquals(
+                mapOf("severity" to JsonPrimitive("Critical"), "internal" to JsonPrimitive("kept")),
+                Json.decodeFromString<NotePayload>(sealed.last()).fields,
+            )
+
+            vm.updateNote(noteId = "note-1", text = "original", fieldValues = mapOf("severity" to ""))
+            advanceUntilIdle()
+            assertEquals(
+                mapOf("internal" to JsonPrimitive("kept")),
+                Json.decodeFromString<NotePayload>(sealed.last()).fields,
+            )
+        }
+
+    @Test
+    fun `a sent reply shows on the note's card without reloading the list`() = runTest(UnconfinedTestDispatcher()) {
+        stored = JsonObject(stored + ("authorEnvelope" to Json.parseToJsonElement("""{"enc":"e","ct":"c"}""")))
+        val vm = viewModel()
+        advanceUntilIdle()
+        assertEquals(listOf(0), vm.uiState.value.notes.map { it.replyCount })
+        vm.selectNote(vm.uiState.value.notes.single())
+
+        vm.sendReply("note-1", "a reply")
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.saveError)
+        assertEquals(listOf(1), vm.uiState.value.notes.map { it.replyCount })
+    }
 
     @Test
     fun `the notes form offers the hub's custom fields`() = runTest(UnconfinedTestDispatcher()) {

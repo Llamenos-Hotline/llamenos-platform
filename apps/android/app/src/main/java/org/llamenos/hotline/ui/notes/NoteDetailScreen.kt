@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,6 +57,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
 import org.llamenos.hotline.R
 import org.llamenos.hotline.ui.components.LoadingOverlay
 import org.llamenos.hotline.util.DateFormatUtils
@@ -86,6 +88,8 @@ fun NoteDetailScreen(
     val scope = rememberCoroutineScope()
     val copiedMessage = stringResource(R.string.note_copied)
     var editText by remember { mutableStateOf("") }
+    val editValues = remember { mutableStateMapOf<String, String>() }
+    val editableFields = uiState.customFields.filter { it.editableByUsers }
     var replyText by remember { mutableStateOf("") }
 
     // Load replies when note is selected
@@ -93,11 +97,21 @@ fun NoteDetailScreen(
         note?.id?.let { viewModel.loadReplies(it) }
     }
 
-    // Sync edit text when entering edit mode
+    // Fill the editor with the note's text and field values when entering edit mode
     LaunchedEffect(uiState.isEditing) {
         if (uiState.isEditing && note != null) {
             editText = note.text
+            editValues.clear()
+            note.fields?.forEach { (name, value) ->
+                (value as? JsonPrimitive)?.let { editValues[name] = it.content }
+            }
         }
+    }
+
+    // A finished edit stays on this screen. The signal is consumed here because the editor for
+    // a new note shares the view model and closes itself on it.
+    LaunchedEffect(uiState.saveSuccess) {
+        if (uiState.saveSuccess) viewModel.clearSaveSuccess()
     }
 
     // Show save errors in snackbar
@@ -154,7 +168,12 @@ fun NoteDetailScreen(
                             IconButton(
                                 onClick = {
                                     if (editText.isNotBlank()) {
-                                        viewModel.updateNote(note.id, editText.trim(), emptyMap())
+                                        val editable = editableFields.map { it.name }.toSet()
+                                        viewModel.updateNote(
+                                            note.id,
+                                            editText.trim(),
+                                            editValues.filterKeys { it in editable },
+                                        )
                                     }
                                 },
                                 enabled = editText.isNotBlank() && !uiState.isSaving,
@@ -253,29 +272,31 @@ fun NoteDetailScreen(
                     }
                 }
 
-                // Custom fields
-                if (!note.fields.isNullOrEmpty()) {
+                // Custom fields — inputs in edit mode, "Label: value" otherwise
+                if (uiState.isEditing) {
+                    editableFields.forEach { field ->
+                        CustomFieldInput(
+                            definition = field,
+                            value = editValues[field.name] ?: "",
+                            onValueChange = { editValues[field.name] = it },
+                        )
+                    }
+                } else if (!note.fields.isNullOrEmpty()) {
                     HorizontalDivider()
 
-                    note.fields.forEach { (key, value) ->
-                        Row(
+                    val labelled = fieldBadges(note.fields, uiState.customFields)
+                    // A stored value whose definition is gone still shows, under its name.
+                    val unlabelled = note.fields
+                        .filterKeys { name -> uiState.customFields.none { it.name == name } }
+                        .map { (name, value) -> name to "$name: ${value.displayValue()}" }
+                    (labelled + unlabelled).forEach { (name, summary) ->
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("note-field-$key"),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = key,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = value.displayValue(),
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(2f),
-                            )
-                        }
+                                .testTag("note-field-$name"),
+                        )
                     }
                 }
 
