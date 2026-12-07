@@ -1,10 +1,11 @@
 /**
- * The contract between the Playwright Tauri IPC mock's `hub_chain_call` and
- * the Node-side bridge that carries it to the crate (#3133).
+ * The contract between the Playwright Tauri IPC mock's crate calls —
+ * `hub_chain_call` (#3133) and the format-2 keyring's `v2_call` (#2961) — and
+ * the Node-side bridge that carries them to the crate.
  *
- * The packaged app runs `hub_chain_call` in-process: it has no network to
- * lose. The test build has no crate in the page, so the mock forwards each
- * call to the dev server's `/api/test-crypto/hub-chain`. Sent from the page,
+ * The packaged app runs both in-process: it has no network to lose. The test
+ * build has no crate in the page, so the mock forwards each call to the dev
+ * server's `/api/test-crypto/hub-chain` or `/api/test-crypto/v2`. Sent from the page,
  * that request shares the page's network, and a test that takes the browser
  * offline (`context.setOffline(true)`) cut the stand-in off — producing an IPC
  * failure the packaged app can never have, which the app then (correctly)
