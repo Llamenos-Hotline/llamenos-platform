@@ -119,9 +119,10 @@ jobs:
               RANGE="since the last green nightly (${LOWER:0:9})"
             fi
             LIST="$(mktemp)"
+            # A commit subject is not a notification: any @name in one goes into a code span.
             # shellcheck disable=SC2016  # literal backticks (markdown) inside a jq program, not a substitution
             if [[ -n "$LOWER" && "$LOWER" != "$SHA" ]] && gh api "repos/$REPO/compare/$LOWER...$SHA" \
-                 --jq '"\(.total_commits)\n" + ([.commits | reverse | .[0:40][] | "- `\(.sha[0:9])` \(.commit.message | split("\n")[0])"] | join("\n"))' \
+                 --jq '"\(.total_commits)\n" + ([.commits | reverse | .[0:40][] | "- `\(.sha[0:9])` \(.commit.message | split("\n")[0] | gsub("`"; "") | gsub("(?<m>@[A-Za-z0-9_./-]+)"; "`\(.m)`"))"] | join("\n"))' \
                  > "$LIST" 2>/dev/null; then
               TOTAL="$(head -n1 "$LIST")"
               { echo "### Commits $RANGE"; tail -n +2 "$LIST"; } > "$SUSPECTS"

@@ -155,8 +155,8 @@ def render(verdicts: dict[int, dict], jobs: list[dict], shards: int, run_url: st
                  "### Failing scenarios", *(bullets(sorted(scenarios)) or ["- none recorded"]), "",
                  "### Shards with a code verdict", *code_red]
     else:
-        body += ["**No regression is claimed.** No shard produced a failing test result; the shards below "
-                 "produced no test result at all, so `main` was not fully checked."]
+        body += ["**No regression is claimed.** No shard reported a failure attributed to the code; the shards "
+                 "below delivered no test verdict, so `main` was not fully checked."]
     if infra:
         body += ["", "### Infrastructure (the runner broke — not a test result)", *infra]
     if silent:

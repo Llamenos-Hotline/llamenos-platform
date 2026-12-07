@@ -32,7 +32,8 @@ export const NIGHTLY_PATH = '.github/workflows/android-nightly.yml'
 /** The step the added steps go in front of: still after both emulator attempts, still before teardown. */
 export const ANCHOR_STEP = 'Smoke check sidecar health endpoints'
 
-export const ADDED_STEPS = `      # Added by gen-android-nightly.ts. Runs while the backend is still up, which the
+/** `uses` is ci.yml's own upload step, so a pin bump there reaches this one too. */
+const addedSteps = (uses: string): string => `      # Added by gen-android-nightly.ts. Runs while the backend is still up, which the
       # infrastructure classifier needs in order to judge the retry. Decides nothing about
       # whether the job passes.
       - name: Record the shard verdict
@@ -46,7 +47,7 @@ export const ADDED_STEPS = `      # Added by gen-android-nightly.ts. Runs while 
 
       - name: Upload the shard verdict
         if: \${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+${uses}
         with:
           name: android-nightly-verdict-shard-\${{ matrix.shard }}
           path: \${{ runner.temp }}/e2e-verdict/
@@ -123,7 +124,9 @@ export function render(ci: string): string {
     (m) => `${m}        with:\n          cache-read-only: true\n`,
     'Setup Gradle step without a `with:` block',
   )
-  job = once(job, new RegExp(`^ {6}- name: ${ANCHOR_STEP}\\n`, 'm'), (m) => `${ADDED_STEPS}${m}`, `"${ANCHOR_STEP}" step`)
+  const upload = job.match(/^ {8}uses: actions\/upload-artifact@.*$/m)?.[0]
+  if (!upload) throw new Error("gen-android-nightly: ci.yml's android-e2e job has no upload-artifact step to take the pin from")
+  job = once(job, new RegExp(`^ {6}- name: ${ANCHOR_STEP}\\n`, 'm'), (m) => `${addedSteps(upload)}${m}`, `"${ANCHOR_STEP}" step`)
   return `${HEADER}${envBlock(ci)}\njobs:\n${job}`
 }
 

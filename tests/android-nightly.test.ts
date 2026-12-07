@@ -95,6 +95,12 @@ describe('the nightly runs what the merge queue runs', () => {
     expect(read(NIGHTLY_PATH)).not.toContain('needs.changes')
   })
 
+  test('a pin bump in ci.yml reaches the added upload step, so Dependabot does not trip the drift test', () => {
+    const bumped = read(CI_PATH).replaceAll(/(actions\/upload-artifact@)[0-9a-f]{40}/g, `$1${'f'.repeat(40)}`)
+    const pins = new Set([...render(bumped).matchAll(/actions\/upload-artifact@([0-9a-f]{40})/g)].map((m) => m[1]))
+    expect([...pins]).toEqual(['f'.repeat(40)])
+  })
+
   test('the ids the verdict step reads exist in the copied steps', () => {
     const steps = NIGHTLY.jobs['android-e2e'].steps
     const record = steps.find((s) => s.name === 'Record the shard verdict')!
@@ -268,7 +274,7 @@ function report(shards: { dir: string }[], jobs: { shard: number; conclusion: st
     { databaseId: 2, conclusion: 'failure', createdAt: '2026-01-02T02:47:00Z', headSha: SHA },
     { databaseId: 1, conclusion: 'success', createdAt: '2026-01-01T02:47:00Z', headSha: GREEN_SHA },
   ])
-  json('compare.json', { total_commits: 1, commits: [{ sha: SHA, commit: { message: 'fix(worker): change a route\n\nbody' } }] })
+  json('compare.json', { total_commits: 1, commits: [{ sha: SHA, commit: { message: 'fix(worker): change a route for `@types/node` and @someone\n\nbody' } }] })
   // The second entry is what GitHub's loose title search can return and the prefix filter must drop.
   json('issues.json', [{ number: 9, title: 'nightly android e2e is slow' }, ...(open ? [{ number: 7, title: open.title }] : [])])
   json('issue.json', { title: open?.title ?? '', body: open?.body ?? '', comments: [] })
@@ -316,7 +322,8 @@ describe('the report: one tracking issue, honest about what failed', () => {
     expect(r.body).toContain('- `notesCreate`')
     expect(r.body).toContain('- `+notesAfterRestart`')
     expect(r.body).toContain('- `Notes > a note is listed`')
-    expect(r.body).toContain('fix(worker): change a route')
+    // An @name in a commit subject must not notify anybody.
+    expect(r.body).toContain('fix(worker): change a route for `@types/node` and `@someone`')
     expect(r.out).toContain('::error title=nightly Android E2E red')
     // The broken shard is listed as infrastructure, apart from the failures.
     expect(r.body).toMatch(/### Infrastructure[^\n]*\n- shard 2: `emulator-did-not-boot`/)
