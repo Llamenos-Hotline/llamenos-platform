@@ -173,23 +173,27 @@ PUK envelopes are addressed by the **sigchain** `deviceId` (the ID the envelope'
 
 WebSocket events are signed by the server's derived event keypair. Clients verify the server signature on all WebSocket events. Device Ed25519 keys handle application-level auth and sigchain. Device X25519 keys handle HPKE encryption. These are NOT derived from the server event key.
 
-#### Server-sealed volunteer phone and device push tokens (#2181)
+#### Server-sealed volunteer identity (#2181)
 
-The server must read a volunteer's personal phone number to dial the PSTN ring leg, and a device's push or VoIP token to send to it. It never needs either to be readable by anyone else, so neither is stored in the clear. Each is sealed to the server under `SERVER_KEK` (D3; D6: `HMAC_SECRET` only hashes, `SERVER_KEK` only seals):
+The server must read a volunteer's personal phone number to dial the PSTN ring leg, and a device's push or VoIP token to send to it. It never needs a display name, a device name or an invitee's details, but those are server-sealed too, so that no identity column is stored in the clear (the end state for names is below). Each is sealed to the server under `SERVER_KEK` (D3; D6: `HMAC_SECRET` only hashes, `SERVER_KEK` only seals):
 
 | Value | Column | Label (`crypto-labels.json`, `LABEL_REGISTRY` index) | AAD |
 |---|---|---|---|
 | Volunteer phone (E.164) | `users.phone_sealed` | `LABEL_USER_PHONE_SEAL` = `llamenos:user-phone-seal:v1` (117) | `label:userPubkey` |
 | Push token / UnifiedPush endpoint | `devices.push_token_sealed` | `LABEL_DEVICE_PUSH_TOKEN_SEAL` = `llamenos:device-push-token-seal:v1` (118) | `label:deviceId` |
 | VoIP token | `devices.voip_token_sealed` | `LABEL_DEVICE_PUSH_TOKEN_SEAL` (118) | `label:deviceId` |
+| Volunteer display name | `users.name_sealed` | `LABEL_USER_NAME_SEAL` = `llamenos:user-name-seal:v1` (119) | `label:userPubkey` |
+| Invitee name and phone (one JSON value `{ name, phone }`) | `invite_codes.contact_sealed` | `LABEL_INVITE_CONTACT_SEAL` = `llamenos:invite-contact-seal:v1` (120) | `label:inviteCode` |
+| Device name | `devices.device_name_sealed` | `LABEL_DEVICE_NAME_SEAL` = `llamenos:device-name-seal:v1` (121) | `label:deviceId` |
 
-Each is `hex(AES-256-GCM(HKDF-SHA256(SERVER_KEK, info = label), AAD = label:id))`, the same construction as the live caller number (§2.5). The AAD binds a value to its row: a phone copied onto another user's row, or a token onto another device's, fails to open. Each label has its own derived key, so neither opens as a caller number, a contact identifier or the other.
+Each is `hex(AES-256-GCM(HKDF-SHA256(SERVER_KEK, info = label), AAD = label:id))`, the same construction as the live caller number (§2.5). The AAD binds a value to its row: a value copied onto another user's, device's or invite's row fails to open. Redemption opens an invite's details and re-seals each value under the new user's own labels. Each label has its own derived key, so neither opens as a caller number, a contact identifier or the other.
 
 - **No blind index.** Nothing looks a user up by phone or a device up by token. A push provider's "stale token" report is matched by opening the user's own (at most five) device rows; the response shapes are unchanged.
 - **Kept only while needed.** The phone is stored only while `callPreference` is `phone` or `both`; moving to `browser` clears it, and a number sent to a browser-only user is not stored.
 - **Fail closed.** A row that does not open (wrong key, a copied value, tampering) is an error naming the user or device. It is never read as an empty phone, which would silently drop a volunteer from PSTN ringing.
-- **Existing rows are re-sealed, not dropped.** The migration adds the sealed columns; the server seals every plaintext row into them at boot, before it takes a request, and NULLs the old column in the same statement. Triggers on the legacy columns refuse a new plaintext write from a previous-release pod rather than store it.
-- **Not covered here.** Display names, invite names, and device names and models are sealed to the hub's admin readers, which needs reader groups (V1b, #2181 / #2961). `roles`, `hub_roles`, `team_id`, `supervisor_pubkey`, `spoken_languages` and `specializations` stay server-readable: the server authorises and routes calls on them. An invite's `name` and `phone` are unchanged until invites stop carrying a phone (A12).
+- **Existing rows are re-sealed, not dropped.** The migration adds the sealed columns; the server seals every plaintext row into them at boot, before it takes a request, and clears the old column in the same statement. Triggers on the legacy columns refuse a new plaintext write from a previous-release pod rather than store it.
+- **Names are server-sealed, not yet reader-sealed.** The server can still open a display name, a device name or an invitee's details. The end state (D3/A11) seals a name to the hub's admin readers and the user's own devices, which needs every client to open names and the reader groups of #2961. `roles`, `hub_roles`, `team_id`, `supervisor_pubkey`, `spoken_languages` and `specializations` stay server-readable: the server authorises and routes calls on them. An invite's phone is sealed until invites stop carrying one (A12). `device_model`, `os_version` and `app_version` stay plaintext: they describe a class of device, not a person.
+- **The provider can still resolve a push token.** Sealing keeps tokens out of dumps, backups and replicas; it cannot stop Google or Apple resolving a token they issued, and the server must hand the provider the token to send.
 
 ### 2.12 Audit Log Hash Chain
 
