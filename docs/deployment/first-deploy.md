@@ -125,6 +125,28 @@ different legs with different trust roots:
    (defaults to `DOMAIN`) is what makes Asterisk advertise an address a
    volunteer can route to; without it the call sets up and no audio arrives,
    with nothing in any log that looks like a failure.
+
+   The Docker Compose path gives the two telephony services each a network of
+   their own besides `internal`: `sip-edge` for Kamailio and `pbx-egress` for
+   Asterisk (#1319). `internal` is `internal: true`, which has no route out and
+   on which Docker publishes **no** port — the SIP and RTP ports above would be
+   listed by `docker compose ps` and closed, and Asterisk could not REGISTER to
+   a carrier or send it an INVITE. Asterisk dials the carrier directly from
+   `pbx-egress` (the host's address is what the carrier sees, so give a carrier
+   that authenticates by IP the host's address); carrier-to-PBX signalling still
+   enters through Kamailio. Neither network carries ARI (8088), which stays on
+   `internal` for every other container; the host itself (and so the host-network
+   CoTURN, which denies private peers) can reach the PBX's address on
+   `pbx-egress`, so never set `TURN_MEDIA_PEER_IP` to it. Docker publishes ports around the host firewall, so the RTP range
+   is reachable whether or not you "opened" it; scope it with the `DOCKER-USER`
+   chain if that matters. Prefer not to publish 200 UDP ports? Run Asterisk with
+   `network_mode: host` instead, and point the provider's ARI address at the
+   host. The Ansible path needs none of this: its `llamenos-internal` network is
+   an ordinary bridge.
+
+   Before relying on a deployment, place a real call through your carrier. The
+   telephony E2E puts carrier, edge and PBX on one Docker network, where NAT and
+   media-address problems cannot occur.
 6. *Optionally*, serve a **Let's Encrypt** certificate on the SIP edge
    instead of the self-signed default. Caddy already holds an ISRG-chained one
    for `DOMAIN`, and the SIP edge can read it:
