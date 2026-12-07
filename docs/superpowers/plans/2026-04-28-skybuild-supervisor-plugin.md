@@ -44,9 +44,9 @@ Create `plugins/supervisor/.claude-plugin/plugin.json`:
   "version": "0.1.0",
   "author": {
     "name": "SkyBuild",
-    "url": "https://github.com/skybuild-io/skybuild"
+    "url": "https://github.com/<owner>/skybuild"
   },
-  "repository": "https://github.com/skybuild-io/skybuild",
+  "repository": "https://github.com/<owner>/skybuild",
   "license": "MIT",
   "keywords": ["supervisor", "dispatch", "parallel", "agents", "orchestration"]
 }
@@ -61,7 +61,7 @@ Create `plugins/supervisor/.opencode/INSTALL.md`:
 
 1. Clone the plugin:
    ```bash
-   git clone https://github.com/skybuild-io/skybuild.git /tmp/skybuild
+   git clone https://github.com/<owner>/skybuild.git /tmp/skybuild
    ```
 
 2. Copy the skill to your skills directory:

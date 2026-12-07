@@ -15,8 +15,8 @@ description: Docker Compose를 사용하여 자체 서버에 Llamenos를 배포�
 ## 1. 저장소 복제
 
 ```bash
-git clone https://github.com/your-org/llamenos.git
-cd llamenos
+git clone https://github.com/Llamenos-Hotline/llamenos-platform.git
+cd llamenos-platform
 ```
 
 ## 2. 관리자 키 쌍 생성

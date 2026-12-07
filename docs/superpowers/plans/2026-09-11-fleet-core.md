@@ -1370,7 +1370,7 @@ const RAW = {
   number: 42,
   title: 'Fix the thing',
   body: 'x'.repeat(300),
-  url: 'https://github.com/o/r/issues/42',
+  url: 'https://github.com/<owner>/<repo>/issues/42',
   state: 'OPEN',
   labels: [{ name: 'agent-dispatchable' }, { name: 'lane:ios' }],
 }
@@ -1381,7 +1381,7 @@ describe('source', () => {
     expect(item.id).toBe('42')
     expect(item.title).toBe('Fix the thing')
     expect(item.labels).toEqual(['agent-dispatchable', 'lane:ios'])
-    expect(item.url).toBe('https://github.com/o/r/issues/42')
+    expect(item.url).toBe('https://github.com/<owner>/<repo>/issues/42')
   })
 
   it('tolerates a null body', () => {

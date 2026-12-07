@@ -301,9 +301,9 @@ Key changes:
 
 Download the latest release for your platform:
 
-- **Windows**: [llamenos-desktop-setup.exe](https://github.com/org/llamenos/releases/latest)
-- **macOS**: [llamenos-desktop.dmg](https://github.com/org/llamenos/releases/latest)
-- **Linux**: [llamenos-desktop.AppImage](https://github.com/org/llamenos/releases/latest)
+- **Windows**: [llamenos-desktop-setup.exe](https://github.com/<owner>/llamenos/releases/latest)
+- **macOS**: [llamenos-desktop.dmg](https://github.com/<owner>/llamenos/releases/latest)
+- **Linux**: [llamenos-desktop.AppImage](https://github.com/<owner>/llamenos/releases/latest)
 
 The app auto-updates when new versions are available.
 ```

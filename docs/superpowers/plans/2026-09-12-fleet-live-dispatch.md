@@ -247,7 +247,7 @@ const lane: Lane = {
 }
 const item: WorkItem = {
   id: '42', title: 'Fix the thing', body: 'x'.repeat(300),
-  url: 'https://github.com/o/r/issues/42', labels: ['agent-dispatchable', 'lane:backend'],
+  url: 'https://github.com/<owner>/<repo>/issues/42', labels: ['agent-dispatchable', 'lane:backend'],
 }
 
 describe('buildBrief', () => {

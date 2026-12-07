@@ -15,8 +15,8 @@ description: Развёртывание Llamenos на вашем сервере 
 ## 1. Клонирование репозитория
 
 ```bash
-git clone https://github.com/your-org/llamenos.git
-cd llamenos
+git clone https://github.com/Llamenos-Hotline/llamenos-platform.git
+cd llamenos-platform
 ```
 
 ## 2. Генерация пары ключей администратора
@@ -293,8 +293,8 @@ docker compose logs rustfs
 ## 1. Клонирование репозитория
 
 ```bash
-git clone https://github.com/your-org/llamenos.git
-cd llamenos
+git clone https://github.com/Llamenos-Hotline/llamenos-platform.git
+cd llamenos-platform
 ```
 
 ## 2. Генерация ключевой пары администратора
