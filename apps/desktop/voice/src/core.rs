@@ -492,10 +492,16 @@ unsafe fn create_core(config: &VoiceConfig) -> Result<*mut ffi::LinphoneCore, Vo
     // Log mask FIRST, before anything can log: belle-sip prints whole SIP
     // messages (From/To/Contact — the caller) at Message level and below
     // (iOS `quietLogMask`). Never raised in any build.
+    //
+    // The mask parameter is C `unsigned int`, but a bindgen enum newtype holds
+    // the C enum's underlying type, which is target-defined: `unsigned int`
+    // under GCC/Clang on Linux, always `int` under MSVC. The bits are small and
+    // positive, so the conversion is exact on every target.
+    let quiet = ffi::LinphoneLogLevel::LinphoneLogLevelError.0
+        | ffi::LinphoneLogLevel::LinphoneLogLevelFatal.0;
     ffi::linphone_logging_service_set_log_level_mask(
         ffi::linphone_logging_service_get(),
-        ffi::LinphoneLogLevel::LinphoneLogLevelError.0
-            | ffi::LinphoneLogLevel::LinphoneLogLevelFatal.0,
+        quiet as std::os::raw::c_uint,
     );
 
     let factory = ffi::linphone_factory_get();
@@ -804,15 +810,22 @@ unsafe extern "C" fn audio_device_unref(p: *mut std::ffi::c_void) {
     ffi::linphone_audio_device_unref(p as *mut ffi::LinphoneAudioDevice);
 }
 
-fn capability(kind: DeviceKind) -> u32 {
+/// Kept in the enum's own newtype: its inner integer is the C enum's underlying
+/// type, which is `unsigned int` on Linux and `int` under MSVC, so a bare
+/// `u32` here compiles on one desktop target and not the other.
+fn capability(kind: DeviceKind) -> ffi::LinphoneAudioDeviceCapabilities {
     match kind {
         DeviceKind::Input => {
-            ffi::LinphoneAudioDeviceCapabilities::LinphoneAudioDeviceCapabilityRecord.0
+            ffi::LinphoneAudioDeviceCapabilities::LinphoneAudioDeviceCapabilityRecord
         }
         DeviceKind::Output => {
-            ffi::LinphoneAudioDeviceCapabilities::LinphoneAudioDeviceCapabilityPlay.0
+            ffi::LinphoneAudioDeviceCapabilities::LinphoneAudioDeviceCapabilityPlay
         }
     }
+}
+
+fn has_capability(caps: ffi::LinphoneAudioDeviceCapabilities, kind: DeviceKind) -> bool {
+    caps.0 & capability(kind).0 != 0
 }
 
 unsafe fn device_id(d: *const ffi::LinphoneAudioDevice) -> String {
@@ -831,18 +844,18 @@ unsafe fn list_audio_devices(core: *mut ffi::LinphoneCore) -> AudioDevices {
     with_audio_devices(core, |devices| {
         let mut out = AudioDevices::default();
         for &d in devices {
-            let caps = ffi::linphone_audio_device_get_capabilities(d).0;
+            let caps = ffi::linphone_audio_device_get_capabilities(d);
             let id = device_id(d);
             let name = cstr_opt(ffi::linphone_audio_device_get_device_name(d))
                 .unwrap_or_else(|| id.clone());
-            if caps & capability(DeviceKind::Input) != 0 {
+            if has_capability(caps, DeviceKind::Input) {
                 out.input.push(AudioDevice {
                     selected: current_in.as_deref() == Some(&id),
                     id: id.clone(),
                     name: name.clone(),
                 });
             }
-            if caps & capability(DeviceKind::Output) != 0 {
+            if has_capability(caps, DeviceKind::Output) {
                 out.output.push(AudioDevice {
                     selected: current_out.as_deref() == Some(&id),
                     id,
@@ -858,7 +871,7 @@ unsafe fn select_audio_device(core: *mut ffi::LinphoneCore, kind: DeviceKind, id
     with_audio_devices(core, |devices| {
         let Some(&d) = devices.iter().find(|&&d| {
             device_id(d) == id
-                && ffi::linphone_audio_device_get_capabilities(d).0 & capability(kind) != 0
+                && has_capability(ffi::linphone_audio_device_get_capabilities(d), kind)
         }) else {
             return false;
         };
