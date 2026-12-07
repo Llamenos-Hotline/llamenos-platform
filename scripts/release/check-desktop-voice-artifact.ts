@@ -2,10 +2,14 @@
  * Prove, from the INSTALLER itself, that a desktop release carries in-app audio (#1770).
  *
  *   bun scripts/release/check-desktop-voice-artifact.ts <installer>...
+ *   bun scripts/release/check-desktop-voice-artifact.ts --find <dir>
  *
  * Accepts .AppImage, .deb, .rpm (on Linux) and .msi, -setup.exe (on Windows). Each
  * installer is unpacked the way a user's machine would install it, and the checks
  * below run against the unpacked files. Exits 1 if any check fails for any installer.
+ * `--find <dir>` checks every installer under a `release/bundle/` directory in `<dir>` that this
+ * host's release leg produces, and fails if any of those installer TYPES is absent:
+ * an installer that was never built is not one that passed.
  *
  * Why the artifact and nothing else: 0.22.0 shipped an AppImage with no audio
  * while its build log was green and its release notes advertised the feature. A
@@ -309,9 +313,36 @@ export function checkInstaller(installer: string, version = pinnedVersion()): Re
   return { ok: rep.ok, lines: rep.lines }
 }
 
+/** The installer types each release leg produces — and must therefore prove. */
+export const LEG_INSTALLERS: Record<'linux' | 'win32', RegExp[]> = {
+  linux: [/\.AppImage$/, /\.deb$/, /\.rpm$/],
+  win32: [/\.msi$/, /-setup\.exe$/],
+}
+
+/** Every installer under a `release/bundle/` directory in `dir` for this host; throws if a type is missing. */
+export function findInstallers(dir: string, platform: NodeJS.Platform = process.platform): string[] {
+  const types = platform === 'win32' ? LEG_INSTALLERS.win32 : platform === 'linux' ? LEG_INSTALLERS.linux : undefined
+  if (!types) throw new Error(`no release leg builds in-app audio on ${platform}`)
+  const all = walk(dir).filter((p) => /[\\/]release[\\/]bundle[\\/]/.test(p))
+  const out: string[] = []
+  for (const t of types) {
+    const hits = all.filter((p) => t.test(basename(p))).sort()
+    if (hits.length === 0) throw new Error(`no installer matching ${t} under ${dir} — there is nothing to prove in-app audio in`)
+    out.push(...hits)
+  }
+  return out
+}
+
 function main(): void {
-  const installers = process.argv.slice(2)
-  if (installers.length === 0) fail0('usage: check-desktop-voice-artifact.ts <installer>...')
+  const args = process.argv.slice(2)
+  let installers: string[]
+  if (args[0] === '--find') {
+    if (args.length !== 2) fail0('usage: check-desktop-voice-artifact.ts --find <dir>')
+    try { installers = findInstallers(args[1]!) } catch (e) { fail0((e as Error).message) }
+  } else {
+    installers = args
+  }
+  if (installers.length === 0) fail0('usage: check-desktop-voice-artifact.ts <installer>... | --find <dir>')
   const version = pinnedVersion()
   let failed = 0
   for (const i of installers) {

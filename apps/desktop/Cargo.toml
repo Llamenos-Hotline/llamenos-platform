@@ -122,9 +122,13 @@ default = ["custom-protocol", "updater"]
 custom-protocol = ["tauri/custom-protocol"]
 updater = ["dep:tauri-plugin-updater"]
 # In-app audio through the pinned liblinphone SDK (#1770). Needs the vendored
-# SDK for the build target (scripts/fetch-linphone-sdk.sh <target>). Not yet a
-# default: a default build would then need the vendored SDK on every target,
-# and only linux-x86_64 (its pinned GitHub Release asset, see
-# apps/desktop/linphone-sdk-checksums.txt) has been built against so far. Without
-# it every voice_* command reports in-app audio as unavailable for this build.
+# SDK for the build target (scripts/fetch-linphone-sdk.sh <target>). Release
+# builds turn it on for linux-x86_64 and windows-x86_64 (tauri-release.yml),
+# bundle the SDK runtime (scripts/release/stage-linphone-runtime.ts with
+# tauri.voice.<target>.conf.json), and prove it in each installer
+# (scripts/release/check-desktop-voice-artifact.ts). macOS is not enabled until
+# its installer is notarised (#741). It is not a default feature: a default
+# `cargo build`/`cargo test` would then need the vendored SDK on every
+# developer machine and in every CI job, for every target. Without it every
+# voice_* command reports in-app audio as unavailable for this build.
 voice = ["llamenos-voice/linphone"]
