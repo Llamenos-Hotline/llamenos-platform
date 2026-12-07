@@ -59,7 +59,7 @@ Call your hotline number. You should hear the language selection menu followed b
 
 ## In-app calling
 
-Calls through SignalWire ring volunteers' phones. Volunteers cannot answer them in a browser through SignalWire: Llámenos has no SignalWire browser calling. If the admin settings show WebRTC fields for this provider (an API key, an API secret or a TwiML App SID), leave them blank, because nothing uses them.
+Calls through SignalWire ring volunteers' phones. Volunteers cannot answer them in a browser through SignalWire: Llámenos has no SignalWire browser calling.
 
 Answering calls inside the app is available only with a self-hosted Asterisk PBX and the SIP edge. See [In-app calling](/docs/deploy/providers/in-app-calling).
 

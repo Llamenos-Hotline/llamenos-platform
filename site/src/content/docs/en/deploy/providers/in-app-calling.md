@@ -30,7 +30,7 @@ The app registers once per device, not per hub, and it covers every hub the volu
 
 ### What is not supported
 
-- **Provider browser SDKs.** There is no browser calling through Twilio, SignalWire, Vonage or Plivo. The app has no provider voice SDK, so the WebRTC fields that some provider pages and the admin settings used to describe (API key, API secret, TwiML App) do nothing. Do not configure them.
+- **Provider browser SDKs.** There is no browser calling through Twilio, SignalWire, Vonage or Plivo. The app has no provider voice SDK, and the admin settings no longer have the WebRTC switch, API Key SID, API Key secret or TwiML App SID fields. If you saved them in an earlier release, the server deletes them from its stored provider settings when it starts. That does not revoke the key at your provider, so revoke it in the provider's console.
 - **Calling from a web browser tab.** The desktop app is a native app. There is no browser or PWA version.
 - **Provider-hosted audio for a non-Asterisk provider.** In-app audio needs the Asterisk PBX and the SIP edge, as above.
 

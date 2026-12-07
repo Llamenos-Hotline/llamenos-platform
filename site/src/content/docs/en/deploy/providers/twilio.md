@@ -62,7 +62,7 @@ Call your hotline number from a phone. You should hear the language selection me
 
 ## In-app calling
 
-Calls through Twilio ring volunteers' phones. Volunteers cannot answer them in a browser through Twilio: Llámenos has no Twilio browser calling. If the admin settings show WebRTC fields for this provider (an API key, an API secret or a TwiML App SID), leave them blank, because nothing uses them.
+Calls through Twilio ring volunteers' phones. Volunteers cannot answer them in a browser through Twilio: Llámenos has no Twilio browser calling.
 
 Answering calls inside the app is available only with a self-hosted Asterisk PBX and the SIP edge. See [In-app calling](/docs/deploy/providers/in-app-calling).
 

@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { TELEPHONY_PROVIDER_LABELS } from '@shared/types'
 import type { TelephonyProviderType } from '@shared/types'
 
@@ -19,15 +20,19 @@ import { TelephonyProviderSection } from '../telephony-provider-section'
 const PROVIDERS = Object.keys(TELEPHONY_PROVIDER_LABELS) as TelephonyProviderType[]
 
 function renderSection(type: TelephonyProviderType) {
+  // The Asterisk section holds the SIP trunk form, which queries the server. With
+  // `config={null}` no provider is saved, so its status query stays disabled.
   return render(
-    <TelephonyProviderSection
-      config={null}
-      draft={{ type }}
-      onConfigChange={vi.fn()}
-      onDraftChange={vi.fn()}
-      expanded
-      onToggle={vi.fn()}
-    />,
+    <QueryClientProvider client={new QueryClient()}>
+      <TelephonyProviderSection
+        config={null}
+        draft={{ type }}
+        onConfigChange={vi.fn()}
+        onDraftChange={vi.fn()}
+        expanded
+        onToggle={vi.fn()}
+      />
+    </QueryClientProvider>,
   )
 }
 
