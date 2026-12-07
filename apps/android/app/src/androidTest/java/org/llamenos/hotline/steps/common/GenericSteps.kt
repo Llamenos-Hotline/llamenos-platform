@@ -130,13 +130,14 @@ class GenericSteps : BaseSteps() {
             return
         }
         // What an action just changed is on screen once the server has answered, so wait for it.
-        val shown = onAllNodesWithText(text, ignoreCase = true, substring = true).onFirst()
         try {
-            composeRule.waitUntil(10_000) { runCatching { shown.assertIsDisplayed() }.isSuccess }
+            composeRule.waitUntil(10_000) {
+                onAllNodesWithText(text, ignoreCase = true, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
         } catch (e: ComposeTimeoutException) {
-            throw AssertionError("'$text' is not displayed. On screen: ${tagsOnScreen()}", e)
+            throw AssertionError("'$text' never appeared. On screen: ${tagsOnScreen()}", e)
         }
-        shown.assertIsDisplayed()
+        onAllNodesWithText(text, ignoreCase = true, substring = true).onFirst().assertIsDisplayed()
     }
 
     @Then("I should see the {string} heading")

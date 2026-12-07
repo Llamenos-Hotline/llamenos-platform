@@ -96,6 +96,13 @@ class NoteFieldSteps : NoteFixtures() {
 
     @Then("I should not see the original text")
     fun iShouldNotSeeTheOriginalText() {
+        // The editor also shows the new text, so only a closed editor says the edit was saved.
+        try {
+            composeRule.waitUntil(10_000) { !tagExists("note-edit-input") }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("The edit was never saved. On screen: ${tagsOnScreen()}", e)
+        }
+        waitForNode("note-detail-text")
         assertFalse("The text from before the edit is still shown", isTextDisplayed(NOTE_TEXT))
     }
 
