@@ -1,0 +1,215 @@
+# Tells somebody when the nightly Android E2E run (android-nightly.yml, `schedule`) is red (#3594).
+#
+# The same shape as ios-nightly-report.yml (#2057), for the same reason: a red scheduled run that
+# only shows in the Actions tab is not a signal. A red (or cancelled) scheduled run opens, or
+# comments on, ONE `ci`-labelled issue found by a fixed title prefix; the first green run closes
+# it. An open issue therefore always means "the last nightly was not green". A repeat of an
+# unchanged failing set adds no comment.
+#
+# What it must never do is call a broken runner a broken test. Each shard records a verdict from
+# the classifier android-e2e already uses (android-nightly-report.py), and the issue is titled
+# and worded from it: "red on main" only when a test, a probe flow or the build failed, and
+# "no test verdict ... no regression claimed" otherwise.
+#
+# A separate `workflow_run` workflow, as for iOS: it runs from the default branch, so it also
+# reports a nightly that never started a job. Not a gate, never a required context, and only
+# scheduled runs are judged.
+
+name: Android Nightly Report
+
+on:
+  workflow_run:
+    workflows: ["Android E2E Nightly"]
+    types: [completed]
+
+permissions: {} # deny-all; per-job permissions below
+
+# One reporter at a time, never cancelled: two completions racing could each find
+# no open issue and open two.
+concurrency:
+  group: android-nightly-report
+  cancel-in-progress: false
+
+jobs:
+  # A job past its timeout is recorded as cancelled: a run with no verdict is not a green night.
+  report:
+    name: report
+    if: >-
+      ${{ github.event.workflow_run.event == 'schedule'
+      && contains(fromJSON('["failure","cancelled","timed_out","startup_failure"]'), github.event.workflow_run.conclusion) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      # The commit the nightly TESTED, not the default branch's tip now.
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Tolerated: if every shard died there is nothing to download, and that
+      # absence is itself what the report has to say.
+      - name: Download the shard verdicts
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: android-nightly-verdict-shard-*
+          path: ${{ runner.temp }}/verdicts
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Open or update the nightly issue
+        env:
+          VERDICTS: ${{ runner.temp }}/verdicts
+          SHARDS: "4"
+        run: |
+          set -euo pipefail
+          PREFIX='[nightly-android-e2e]'
+
+          JOBS="$(mktemp)"
+          gh run view "$RUN_ID" --repo "$REPO" --json jobs > "$JOBS"
+
+          BODY="$(mktemp)"
+          python3 .github/scripts/android-nightly-report.py render "$VERDICTS" --shards "$SHARDS" \
+            --jobs "$JOBS" --run-url "$RUN_URL" > "$BODY"
+          SIGNATURE="$(sed -n '1p' "$BODY")"
+          CATEGORY="$(sed -n '2p' "$BODY")"
+
+          # How long has it been not-green? Walk the scheduled runs newest-first until
+          # one is green. Cancelled and skipped runs carry no verdict either way,
+          # so they neither extend nor break the streak.
+          RUNS="$(gh run list --repo "$REPO" --workflow android-nightly.yml --event schedule --limit 60 \
+            --json databaseId,conclusion,createdAt,headSha)"
+          STREAK="$(jq -c '
+            [ .[] | select(.conclusion != "cancelled" and .conclusion != "skipped" and .conclusion != "") ] as $done
+            | ($done | map(.conclusion == "success") | index(true)) as $green
+            | (if $green == null then $done else $done[0:$green] end) as $red
+            | {count: ($red | length),
+               since: ($red | last | .createdAt // ""),
+               sinceSha: ($red | last | .headSha // ""),
+               everGreen: ($green != null)}' <<<"$RUNS")"
+          COUNT="$(jq -r .count <<<"$STREAK")"
+          SINCE="$(jq -r '.since[0:10]' <<<"$STREAK")"
+          SINCE_SHA="$(jq -r .sinceSha <<<"$STREAK")"
+          if [[ "$COUNT" == "0" ]]; then
+            SINCE="$(date -u +%F)"
+            HISTORY="This run delivered no verdict at all."
+          elif [[ "$(jq -r .everGreen <<<"$STREAK")" == "true" ]]; then
+            HISTORY="Not green on the last $COUNT consecutive scheduled run(s), since $SINCE (\`${SINCE_SHA:0:9}\`)."
+          else
+            HISTORY="Not green on all $COUNT scheduled run(s) on record, since $SINCE (\`${SINCE_SHA:0:9}\`) — there is no green nightly to compare with."
+          fi
+
+          # Suspects, only when something actually failed: commits since the last GREEN
+          # nightly when there is one, else since the previous nightly. Newest 40.
+          SUSPECTS="$(mktemp)"
+          if [[ "$CATEGORY" == "red" ]]; then
+            LOWER="$(jq -r '[.[] | select(.conclusion == "success")][0].headSha // empty' <<<"$RUNS")"
+            if [[ -z "$LOWER" ]]; then
+              LOWER="$(jq -r --argjson id "$RUN_ID" '[.[] | select(.databaseId != $id)][0].headSha // empty' <<<"$RUNS")"
+              RANGE="since the previous nightly (${LOWER:0:9})"
+            else
+              RANGE="since the last green nightly (${LOWER:0:9})"
+            fi
+            LIST="$(mktemp)"
+            # shellcheck disable=SC2016  # literal backticks (markdown) inside a jq program, not a substitution
+            if [[ -n "$LOWER" && "$LOWER" != "$SHA" ]] && gh api "repos/$REPO/compare/$LOWER...$SHA" \
+                 --jq '"\(.total_commits)\n" + ([.commits | reverse | .[0:40][] | "- `\(.sha[0:9])` \(.commit.message | split("\n")[0])"] | join("\n"))' \
+                 > "$LIST" 2>/dev/null; then
+              TOTAL="$(head -n1 "$LIST")"
+              { echo "### Commits $RANGE"; tail -n +2 "$LIST"; } > "$SUSPECTS"
+              if [[ "$TOTAL" -gt 40 ]]; then echo "- … and $((TOTAL - 40)) older commit(s)" >> "$SUSPECTS"; fi
+            elif [[ "$LOWER" == "$SHA" ]]; then
+              echo "### Commits since the previous nightly: none, it ran on this same commit" > "$SUSPECTS"
+            else
+              printf '### Commits (no earlier run to bound the range)\n- `%s`\n' "${SHA:0:9}" > "$SUSPECTS"
+            fi
+          fi
+
+          if [[ "$CATEGORY" == "red" ]]; then
+            LEAD="The nightly Android E2E run on \`main\` failed."
+            TITLE="$PREFIX nightly Android E2E is red on main (since $SINCE)"
+          else
+            LEAD="The nightly Android E2E run on \`main\` delivered no test verdict. No regression is claimed."
+            TITLE="$PREFIX nightly Android E2E has no test verdict on main, no regression claimed (since $SINCE)"
+          fi
+
+          FULL="$(mktemp)"
+          {
+            echo "$LEAD It runs the whole Android suite, including the M1 probe flows, whatever the last changes touched."
+            echo
+            echo "**Commit:** \`$SHA\`  "
+            echo "**Run:** $RUN_URL  "
+            echo "**History:** $HISTORY"
+            echo
+            sed '1,2d' "$BODY"
+            echo
+            cat "$SUSPECTS"
+            echo
+            echo "This is a detector, not a gate: it blocks nothing and is not a required check. It closes itself when a later scheduled run is green."
+            echo "$SIGNATURE"
+          } > "$FULL"
+
+          { echo "### Android nightly not green at \`${SHA:0:9}\`"; echo; echo "$HISTORY"; echo; sed '1,2d' "$BODY"; } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$CATEGORY" == "red" ]]; then
+            echo "::error title=nightly Android E2E red::main is red at $SHA — $HISTORY"
+          else
+            echo "::warning title=nightly Android E2E no verdict::main was not fully checked at $SHA — $HISTORY"
+          fi
+
+          # One issue at a time, found by title prefix. Comment only when what failed
+          # changed since the issue (or its newest comment) last recorded it.
+          OPEN="$(gh issue list --repo "$REPO" --state open --label ci \
+            --search "\"$PREFIX\" in:title" --json number,title \
+            -q "[.[] | select(.title | startswith(\"$PREFIX\"))][0].number // empty")"
+          if [[ -z "$OPEN" ]]; then
+            gh issue create --repo "$REPO" --label ci --title "$TITLE" --body-file "$FULL"
+          else
+            LAST="$(gh issue view "$OPEN" --repo "$REPO" --json body,comments \
+              -q '[.body, (.comments[].body)] | map(select(contains("<!-- android-nightly-signature:"))) | last // ""' \
+              | grep -o '<!-- android-nightly-signature:[0-9a-f]* -->' | tail -n1 || true)"
+            if [[ "$LAST" == "$SIGNATURE" ]]; then
+              echo "Unchanged since the last report on #$OPEN; not commenting again."
+            else
+              gh issue comment "$OPEN" --repo "$REPO" --body-file "$FULL"
+            fi
+            # A real failure outranks an issue opened for a missing verdict. Never the other
+            # way round: a night with no verdict does not disprove an earlier failure.
+            if [[ "$CATEGORY" == "red" ]] && gh issue view "$OPEN" --repo "$REPO" --json title -q .title \
+                 | grep -q 'no test verdict'; then
+              gh issue edit "$OPEN" --repo "$REPO" --title "$TITLE"
+            fi
+          fi
+
+  # Green -> close the open nightly issue, so an issue that is still open always
+  # means the last scheduled run was not green.
+  recover:
+    name: recover
+    if: ${{ github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+    steps:
+      - name: Close the open nightly issue
+        run: |
+          set -euo pipefail
+          for n in $(gh issue list --repo "$REPO" --state open --label ci \
+                       --search '"[nightly-android-e2e]" in:title' --json number,title \
+                       -q '.[] | select(.title | startswith("[nightly-android-e2e]")) | .number'); do
+            gh issue close "$n" --repo "$REPO" \
+              --comment "Nightly Android E2E green again at \`$SHA\` ($RUN_URL)."
+          done
