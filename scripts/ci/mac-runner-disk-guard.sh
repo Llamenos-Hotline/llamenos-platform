@@ -337,6 +337,13 @@ summarize() {
     >> "$GITHUB_STEP_SUMMARY"
 }
 
+# A headroom refusal's job summary. A refused job is a plain red check on
+# whichever PR is in the queue, so the first thing it says is whose fault it is
+# (#3319); the annotation title in gate() says the same.
+summarize_refusal() {
+  summarize "**The HOST refused this job for lack of disk headroom. This says nothing about the pull request.** Nothing in it was built or tested."$'\n\n'"REFUSED: $(free_summary) (#1665).$1"
+}
+
 free_kib() {
   # `df -k` on the host volume. POSIX output, 4th column is available 1K blocks.
   df_available_kib "$VOLUME"
@@ -1302,7 +1309,10 @@ gate() {
       # and are held to different floors.
       short_mib=$(( need_mib - ${free_kib_now:-0} / 1024 ))
       log "disk-guard-verdict: refused free_mib=$(( ${free_kib_now:-0} / 1024 )) need_mib=${need_mib} short_mib=${short_mib} reclaimed_mib=$(( RECLAIM_FREED_KIB / 1024 )) volume=${mp} floor=$(printf '%s' "$what" | tr -d ' ')"
-      log "::error::ios runner REFUSED to run: disk-headroom — only ${free} GiB free on ${mp} of the ${need} GiB this job needs there (${what}; short by ${short_mib} MiB; this reclaim pass freed $(( RECLAIM_FREED_KIB / 1024 )) MiB across all measured volumes). THIS IS NOT A TEST FAILURE AND NOT THIS PR'S FAULT. Concurrent iOS shards consume simulator data, build products and swap on this host, each on the volume its path really lands on; below its floor the runner AGENT runs out of space writing its own _diag log or a job dies mid-step, which uploads no job log at all and ejects whatever PR is in the merge queue with no attributable cause (#1665). Refusing here instead. To fix: free space on ${mp} — 'scripts/ci/mac-runner-disk-guard.sh report' prints every consumer and what reclaiming it would cost."
+      # `title=` is what is read without opening the log (#3319). It takes no
+      # `:`, `,` or `%` unescaped. The message after it is what
+      # orchestrator/src/queue-attempt.ts reads.
+      log "::error title=HOST refused this job for disk headroom (${free} GiB free of ${need} needed) - says nothing about this PR::ios runner REFUSED to run: disk-headroom — only ${free} GiB free on ${mp} of the ${need} GiB this job needs there (${what}; short by ${short_mib} MiB; this reclaim pass freed $(( RECLAIM_FREED_KIB / 1024 )) MiB across all measured volumes). THIS IS NOT A TEST FAILURE AND NOT THIS PR'S FAULT. Concurrent iOS shards consume simulator data, build products and swap on this host, each on the volume its path really lands on; below its floor the runner AGENT runs out of space writing its own _diag log or a job dies mid-step, which uploads no job log at all and ejects whatever PR is in the merge queue with no attributable cause (#1665). Refusing here instead. To fix: free space on ${mp} — 'scripts/ci/mac-runner-disk-guard.sh report' prints every consumer and what reclaiming it would cost."
     elif [ $(( ${free_kib_now:-0} / 1024 )) -lt "$warn_mib" ]; then
       log "::warning::ios runner disk headroom is low: ${free} GiB free on ${mp}, above its ${need} GiB refusal floor (${what}) but below the $(gib_of_mib "$warn_mib") GiB comfort band. Reclaim space on the host before this becomes a refusal (#1665)."
       log "disk headroom OK: ${free} GiB free on ${mp} (need ${need} GiB: ${what})"
@@ -2079,6 +2089,22 @@ selftest_sim_tmp() {
     matches "$out" "*disk-guard-verdict: refused free_mib=*need_mib=*short_mib=*reclaimed_mib=2*"
   expect "a refusal still names the shortfall in prose" matches "$out" "*only * GiB free on*short by * MiB*"
 
+  log "── selftest: a refusal is attributed to the HOST where it is seen without the log (#3319) ──"
+  rc=0
+  out="$(selftest_gate_fake_volumes /small)" || rc=$?
+  expect "the refusal annotation is titled as the host's, with free and needed GiB" matches "$out" \
+    "*::error title=HOST refused this job for disk headroom (2.0 GiB free of 12.0 needed) - says nothing about this PR::ios runner REFUSED to run: disk-headroom — only 2.0 GiB free on /small*"
+  rc=0
+  out="$(selftest_gate_fake_volumes /big)" || rc=$?
+  expect "a passing gate carries no refusal title" lacks "$rc:$out" "*HOST refused*"
+  : > "$sandbox/step-summary.md"
+  ( df_available_kib() { echo 2097152; }
+    MEASURED_VOLUMES=/small; VOLUME_NEEDS=""; MIN_FREE_GIB=12
+    GITHUB_STEP_SUMMARY="$sandbox/step-summary.md" summarize_refusal "" )
+  out="$(cat "$sandbox/step-summary.md")"
+  expect "the refusal job summary says the host refused, nothing about the PR, and the numbers" matches "$out" \
+    "***The HOST refused this job for lack of disk headroom. This says nothing about the pull request.**"*"2.0 GiB on /small (need 12.0)*"
+
   SIM_TMP_ROOT="$orig_root"
   ALLOW_PARENTS=("${orig_allow[@]}")
   SELFTEST_SIM_TMP_FAILS="$fails"
@@ -2277,7 +2303,7 @@ case "$MODE" in
     if gate; then
       summarize "disk headroom OK — $(free_summary).${failed_note}"
     else
-      summarize "REFUSED: $(free_summary). Environmental, not this PR (#1665).${failed_note}"
+      summarize_refusal "$failed_note"
       exit 1
     fi
     ;;
