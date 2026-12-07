@@ -16,7 +16,7 @@ import {
   type ConversationMessage,
   type HubConversation,
 } from '@/lib/api'
-import { freshGeneration, sealThreadMessage } from '@/lib/thread-keys'
+import { freshGeneration, sealThreadMessage, threadKeySettled } from '@/lib/thread-keys'
 import { useToast } from '@/lib/toast'
 import { useNoteSheet } from '@/lib/note-sheet-context'
 import { ConversationList } from '@/components/ConversationList'
@@ -90,8 +90,17 @@ function ConversationsPage() {
   const selectedChannel = selectedConv?.channelType
   useEffect(() => {
     if (!selectedId || !selectedHubId || !selectedChannel || !hasDeviceKey) return
+    // A run whose readers changed under it (a claim landing while it minted for
+    // the waiting thread) is answered by the server's refusal — rightly: that
+    // reader set is no longer the rule's. The run for the new readers is the
+    // one that brings the key current, so only ITS failure is a fault.
+    let superseded = false
     freshGeneration(selectedHubId, { id: selectedId, channelType: selectedChannel, assignedTo: selectedAssignee })
-      .catch(err => console.error(`[conversations] ${selectedId}: the thread key could not be brought current`, err))
+      .catch(err => {
+        if (superseded) console.debug(`[conversations] ${selectedId}: a superseded thread-key run ended`, err)
+        else console.error(`[conversations] ${selectedId}: the thread key could not be brought current`, err)
+      })
+    return () => { superseded = true }
   }, [selectedId, selectedHubId, selectedChannel, selectedAssignee, hasDeviceKey])
 
   // Another client moved this thread to a new key generation: re-read its
@@ -105,6 +114,9 @@ function ConversationsPage() {
 
   const handleClaim = useCallback(async (conv: HubConversation) => {
     try {
+      // The claim changes the thread's readers: this device's key work begun
+      // for the waiting readers lands first, so it is never refused as stale.
+      await threadKeySettled(conv.hubId, conv.id)
       applyConversation(await claimConversation(conv.hubId, conv.id))
       toast(t('conversations.claimed', { defaultValue: 'Conversation claimed' }))
     } catch {

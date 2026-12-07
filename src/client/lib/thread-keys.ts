@@ -56,6 +56,29 @@ const mintedHere = new Map<string, ThreadGeneration>()
 onLock(() => mintedHere.clear())
 const threadKey = (hubId: string, thread: string) => `${hubId}:${thread}`
 
+/**
+ * Per `hub:thread`, this device's thread-key work, one run at a time. Two runs
+ * over one thread would race each other's mint; and a run begun for the readers
+ * the thread had (a waiting thread's responders) must land before this device
+ * changes those readers — {@link threadKeySettled}, which a claim awaits — or
+ * the server rightly refuses it as a reader set the rule no longer names.
+ */
+const threadWork = new Map<string, Promise<void>>()
+
+function onThread<T>(hubId: string, thread: string, run: () => Promise<T>): Promise<T> {
+  const key = threadKey(hubId, thread)
+  const next = (threadWork.get(key) ?? Promise.resolve()).then(run)
+  const tail = next.then(() => undefined, () => undefined)
+  threadWork.set(key, tail)
+  void tail.then(() => { if (threadWork.get(key) === tail) threadWork.delete(key) })
+  return next
+}
+
+/** Resolves once this device has no thread-key work in flight on the thread (whatever its outcome). */
+export async function threadKeySettled(hubId: string, thread: string): Promise<void> {
+  await threadWork.get(threadKey(hubId, thread))
+}
+
 /** A message as the server serves it: its format, its blob and its headers. */
 export interface StoredThreadMessage {
   id: string
@@ -138,7 +161,11 @@ export async function adoptThread(hubId: string, conversationId: string): Promis
  * keyring holds the new secret as soon as the crate mints it. A lost race
  * re-reads and adopts the winner's generation.
  */
-export async function freshGeneration(hubId: string, conv: ThreadConversation, mine = false): Promise<ThreadGenerationRecord> {
+export function freshGeneration(hubId: string, conv: ThreadConversation, mine = false): Promise<ThreadGenerationRecord> {
+  return onThread(hubId, conv.id, () => freshGenerationNow(hubId, conv, mine))
+}
+
+async function freshGenerationNow(hubId: string, conv: ThreadConversation, mine: boolean): Promise<ThreadGenerationRecord> {
   const me = signer()
   for (let attempt = 1; attempt <= 3; attempt++) {
     const state = await verifiedState(hubId)

@@ -65,6 +65,7 @@ const STATE = { groups: [group(SMS, 'perm:conversations:claim-sms', 2), group(AD
 const WAITING = { id: 'conv-1', channelType: 'sms', assignedTo: null }
 
 beforeEach(() => {
+  vi.clearAllMocks()
   mocks.calls = []
   mocks.posted = []
   mocks.generations = []
@@ -115,6 +116,36 @@ describe('freshGeneration', () => {
     for (const l of mocks.lockListeners) l()
     await tk.sealThreadMessage('hub-1', WAITING, 'msg-2', 'after unlock')
     expect(mocks.posted.map(g => (g as ThreadGeneration).record.gen)).toEqual([2, 3])
+  })
+
+  it('runs one thread\'s key work one run at a time, and threadKeySettled waits for it', async () => {
+    // A run begun for the waiting readers must land before a claim changes them:
+    // the server would refuse it as a reader set its rule no longer names.
+    const api = await import('./api')
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    vi.mocked(api.postThreadGeneration).mockImplementationOnce(async (_hub, _id, body) => {
+      await held
+      mocks.posted.push(body.generation)
+      mocks.generations.push(body.generation)
+      return { ok: true }
+    })
+    mocks.generations = [generation(1, false, [[SMS, 2], [ADMINS, 1]])]
+    const first = tk.freshGeneration('hub-1', WAITING)
+    const second = tk.freshGeneration('hub-1', WAITING)
+    let settled = false
+    const waiting = tk.threadKeySettled('hub-1', 'conv-1').then(() => { settled = true })
+    await vi.waitFor(() => expect(mocks.calls.some(c => c.op === 'mintThread')).toBe(true))
+    expect(settled).toBe(false)
+    // The second run has not started: it would have read the thread again.
+    expect(vi.mocked(api.getThreadGenerations)).toHaveBeenCalledTimes(1)
+    release()
+    expect((await first).gen).toBe(2)
+    // The second run starts from what the first stored, and finds it fresh.
+    expect((await second).gen).toBe(2)
+    await waiting
+    expect(settled).toBe(true)
+    expect(mocks.posted).toHaveLength(1)
   })
 
   it('mints for the assignee and admins once the thread is claimed', async () => {
