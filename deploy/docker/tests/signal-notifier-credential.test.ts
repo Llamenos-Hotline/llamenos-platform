@@ -36,6 +36,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { firstRunSandbox } from './first-run-sandbox'
 
 const ROOT = resolve(__dirname, '../../..')
 const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8')
@@ -348,9 +349,15 @@ describe('Signal notifier credential and address: one name each, end to end (#33
     }
 
     it('first-run.sh generates every required secret', () => {
-      const loop = /for var in ([\s\S]*?); do/.exec(read('deploy/docker/first-run.sh').slice(read('deploy/docker/first-run.sh').indexOf('Per-profile secrets')))?.[1] ?? ''
-      const generated = loop.replace(/\\\n/g, ' ').split(/\s+/).filter(Boolean)
-      expect(REQUIRED_SECRETS.filter((n) => !generated.includes(n))).toEqual([])
+      const box = firstRunSandbox()
+      try {
+        const r = box.run()
+        expect(r.status, r.output).toBe(0)
+        const env = box.env()
+        expect(REQUIRED_SECRETS.filter((n) => !env.get(n))).toEqual([])
+      } finally {
+        box.dispose()
+      }
     })
 
     it('the production smoke job writes every required secret into the .env it deploys', () => {
