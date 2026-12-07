@@ -8,8 +8,6 @@ import org.llamenos.hotline.crypto.NoteEnvelope
 import kotlinx.serialization.json.Json
 import org.llamenos.protocol.AuthorEnvelope
 import org.llamenos.protocol.NoteRepliesResponse
-import org.llamenos.protocol.NoteReplyResponse
-import org.llamenos.protocol.SharedAdminEnvelope
 import org.llamenos.protocol.SharedNote
 import org.llamenos.protocol.SharedNoteAdminEnvelope
 
@@ -152,15 +150,6 @@ class NoteEnvelopesTest {
     // as a note threw MissingFieldException on every response, which
     // `loadReplies` swallowed, so replies never loaded.
 
-    private fun reply(readerEnvelopes: List<SharedAdminEnvelope>) = NoteReplyResponse(
-        id = "reply-1",
-        noteID = "note-1",
-        authorPubkey = "cc".repeat(32),
-        encryptedContent = "deadbeef",
-        createdAt = "2026-01-01T00:00:00Z",
-        readerEnvelopes = readerEnvelopes,
-    )
-
     @Test
     fun `replies response decodes the note_replies row the server sends`() {
         val body = """
@@ -177,29 +166,5 @@ class NoteEnvelopesTest {
         assertEquals(1, decoded.replies.size)
         assertEquals("a1b2c3d4-e5f6-4789-8abc-def123456789", decoded.replies[0].noteID)
         assertEquals(listOf(authorPub), decoded.replies[0].readerEnvelopes.map { it.pubkey })
-    }
-
-    @Test
-    fun `reply read candidates come from our readerEnvelopes entry`() {
-        val candidates = noteReplyReadCandidates(
-            reply(
-                listOf(
-                    SharedAdminEnvelope(pubkey = authorPub, enc = "enc-a", ct = "ct-a"),
-                    SharedAdminEnvelope(pubkey = adminPub, enc = "enc-adm", ct = "ct-adm"),
-                ),
-            ),
-            adminPub,
-        )
-        assertEquals(listOf("enc-adm"), candidates.map { it.enc })
-        assertEquals(listOf("ct-adm"), candidates.map { it.ct })
-    }
-
-    @Test
-    fun `reply read candidates are empty when no envelope is ours`() {
-        val candidates = noteReplyReadCandidates(
-            reply(listOf(SharedAdminEnvelope(pubkey = adminPub, enc = "enc-adm", ct = "ct-adm"))),
-            authorPub,
-        )
-        assertTrue(candidates.isEmpty())
     }
 }

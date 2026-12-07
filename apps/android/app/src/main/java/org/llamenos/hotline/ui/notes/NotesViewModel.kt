@@ -594,25 +594,21 @@ class NotesViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isSendingReply = true) }
             try {
+                // A reply is a message record (`LABEL_MESSAGE`), as the desktop seals it —
+                // not a note: it has no payload structure and no per-note envelopes.
                 val adminReaders = sessionState.adminReaders(apiService)
                 val authorPubkey = cryptoService.encryptionPubkeyHex
                     ?: throw CryptoException("No encryption key loaded")
-                val encrypted = cryptoService.encryptNote(
+                val encrypted = cryptoService.encryptMessage(
                     text,
                     noteRecipientPubkeys(authorPubkey, adminReaders),
                 )
 
-                val readerEnvelopes = encrypted.envelopes.map { env ->
-                    CreateReplyBodyReaderEnvelope(
-                        pubkey = env.recipientPubkey,
-                        ct = env.hpkeEnvelope.ct,
-                        enc = env.hpkeEnvelope.enc,
-                    )
-                }
-
                 val request = CreateReplyBody(
                     encryptedContent = encrypted.ciphertextHex,
-                    readerEnvelopes = readerEnvelopes,
+                    readerEnvelopes = encrypted.envelopes.map { env ->
+                        CreateReplyBodyReaderEnvelope(pubkey = env.pubkey, ct = env.ct, enc = env.enc)
+                    },
                 )
 
                 apiService.requestNoContent("POST", apiService.activeHubPath("/api/notes/$noteId/replies"), request)
@@ -650,28 +646,18 @@ class NotesViewModel @Inject constructor(
         _uiState.update { it.copy(replies = emptyList()) }
     }
 
-    /**
-     * Decrypt a single reply by finding our HPKE envelope and calling CryptoService.
-     */
+    /** Open a reply, a message record; Rust picks the envelope addressed to this device. */
     private suspend fun decryptReply(reply: NoteReplyResponse): DecryptedReply? {
-        val ourPubkey = cryptoService.encryptionPubkeyHex ?: return null
-
-        for (hpkeEnvelope in noteReplyReadCandidates(reply, ourPubkey)) {
-            val payload = try {
-                cryptoService.decryptNote(reply.encryptedContent, hpkeEnvelope)
-            } catch (_: Exception) {
-                null
-            }
-            if (payload != null) {
-                return DecryptedReply(
-                    id = reply.id,
-                    authorPubkey = reply.authorPubkey,
-                    text = payload.text,
-                    createdAt = reply.createdAt,
-                )
-            }
-        }
-        return null
+        val text = cryptoService.decryptMessage(
+            encryptedContent = reply.encryptedContent,
+            envelopes = reply.readerEnvelopes.map { RecipientEnvelope(pubkey = it.pubkey, enc = it.enc, ct = it.ct) },
+        ) ?: return null
+        return DecryptedReply(
+            id = reply.id,
+            authorPubkey = reply.authorPubkey,
+            text = text,
+            createdAt = reply.createdAt,
+        )
     }
 
     /**

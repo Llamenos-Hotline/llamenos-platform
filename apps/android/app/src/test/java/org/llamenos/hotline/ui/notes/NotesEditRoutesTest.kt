@@ -1,6 +1,7 @@
 package org.llamenos.hotline.ui.notes
 
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -28,10 +29,12 @@ import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
 import org.llamenos.hotline.api.SessionState
 import org.llamenos.hotline.crypto.CryptoService
+import org.llamenos.hotline.crypto.EncryptedMessage
 import org.llamenos.hotline.crypto.EncryptedNote
 import org.llamenos.hotline.crypto.HpkeEnvelope
 import org.llamenos.hotline.crypto.NoteEnvelope
 import org.llamenos.hotline.model.NotePayload
+import org.llamenos.protocol.RecipientEnvelope
 import org.llamenos.hotline.telephony.EndedCallHold
 
 /**
@@ -54,6 +57,8 @@ class NotesEditRoutesTest {
     /** Every plaintext handed to the crypto service to be sealed, in order. */
     private val sealed = mutableListOf<String>()
     private lateinit var routes: MountedRoutes
+    private val crypto = mockk<CryptoService>(relaxed = true)
+    private var storedReplies = "[]"
     private var stored: JsonObject = Json.parseToJsonElement(
         """{"id":"note-1","authorPubkey":"$authorPub","encryptedContent":"00",
         |"createdAt":"2026-10-20T10:00:00.000Z","updatedAt":"2026-10-20T10:00:00.000Z","callId":"call-1"}""".trimMargin(),
@@ -74,7 +79,7 @@ class NotesEditRoutesTest {
                     json("""{"note":$stored}""")
                 }
             },
-            Route("GET", "/api/hubs/:hubId/notes/:id/replies") { json("""{"replies":[]}""") },
+            Route("GET", "/api/hubs/:hubId/notes/:id/replies") { json("""{"replies":$storedReplies}""") },
             Route("POST", "/api/hubs/:hubId/notes/:id/replies") { json("{}", 201) },
             Route("GET", "/api/settings/custom-fields") {
                 json(
@@ -94,7 +99,6 @@ class NotesEditRoutesTest {
     }
 
     private fun viewModel(): NotesViewModel {
-        val crypto = mockk<CryptoService>(relaxed = true)
         every { crypto.encryptionPubkeyHex } returns authorPub
         coEvery { crypto.decryptNote(any(), any()) } returns NotePayload("stored text")
         coEvery { crypto.encryptNote(any(), any()) } answers {
@@ -107,6 +111,10 @@ class NotesEditRoutesTest {
                 },
             )
         }
+        coEvery { crypto.encryptMessage(any(), any()) } returns EncryptedMessage(
+            ciphertextHex = "feedface",
+            envelopes = listOf(RecipientEnvelope(pubkey = authorPub, enc = "enc-r", ct = "ct-r")),
+        )
         val session = mockk<SessionState>(relaxed = true)
         coEvery { session.adminReaders(any(), any()) } returns listOf(adminPub)
         return NotesViewModel(server.apiService, crypto, session, server.activeHubState, EndedCallHold())
@@ -214,5 +222,33 @@ class NotesEditRoutesTest {
         advanceUntilIdle()
 
         assertEquals(listOf("severity"), vm.uiState.value.customFields.map { it.name })
+    }
+
+    /**
+     * A reply is a `LABEL_MESSAGE` record, as the desktop seals it. Sealed with the note key and
+     * read back as a note payload, no reply could be read by any client, this one included.
+     */
+    @Test
+    fun `a reply is sealed and read as a message`() = runTest(UnconfinedTestDispatcher()) {
+        storedReplies = """[{"id":"reply-1","noteId":"note-1","authorPubkey":"$authorPub",
+            |"encryptedContent":"c0ffee","readerEnvelopes":[{"pubkey":"$authorPub","enc":"e","ct":"c"}],
+            |"createdAt":"2026-10-20T12:00:00.000Z"}]""".trimMargin()
+        coEvery {
+            crypto.decryptMessage("c0ffee", listOf(RecipientEnvelope(pubkey = authorPub, enc = "e", ct = "c")))
+        } returns "Following up"
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        vm.loadReplies("note-1")
+        advanceUntilIdle()
+        assertEquals(listOf("Following up"), vm.uiState.value.replies.map { it.text })
+
+        vm.sendReply("note-1", "Called back")
+        advanceUntilIdle()
+        coVerify { crypto.encryptMessage("Called back", listOf(authorPub, adminPub)) }
+        val sent = Json.parseToJsonElement(
+            routes.bodiesSentTo("POST /api/hubs/hub-a/notes/note-1/replies").single(),
+        ).jsonObject
+        assertEquals("feedface", sent.getValue("encryptedContent").jsonPrimitive.content)
     }
 }
