@@ -114,6 +114,8 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
     expect(out).toContain(`was built with voice: DT_NEEDED liblinphone.so.10`)
     expect(out).toContain(`linphone_core_get_version() = ${VERSION}`)
     expect(out).toContain('all 1 bundled libraries load from the installer')
+    // Listed by where it is in the unpacked installer, not where staging put it.
+    expect(out).toMatch(new RegExp(`^  LIB   usr/lib/${PRODUCT}/linphone-sdk/lib/liblinphone\\.so\\.10  sha256:[0-9a-f]{16}$`, 'm'))
     expect(out).not.toContain('FAIL')
     expect(ok).toBe(true)
   })

@@ -33,6 +33,10 @@
  *      installer with exactly those bytes, and is one the loader actually uses;
  *   6. notices — `linphone-sdk/NOTICES.md` names every bundled library file, and
  *      the AGPL, GPL and LGPL texts are present.
+ *
+ * Every bundled library is listed (`LIB` lines) by the path it has INSIDE the
+ * unpacked installer, so a release log shows what the artifact carries, not what
+ * the workflow meant to copy.
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -59,6 +63,8 @@ class Report {
   lines: string[] = []
   ok = true
   pass(msg: string) { this.lines.push(`  OK    ${msg}`) }
+  /** A file found in the installer: listed, never judged by itself. */
+  list(msg: string) { this.lines.push(`  LIB   ${msg}`) }
   fail(msg: string) { this.ok = false; this.lines.push(`  FAIL  ${msg}`) }
   check(cond: boolean, okMsg: string, failMsg: string) { if (cond) this.pass(okMsg); else this.fail(failMsg) }
 }
@@ -172,14 +178,16 @@ function readManifest(rep: Report, resDir: string): Map<string, string> | undefi
   try { return parseManifest(readFileSync(p, 'utf8')) } catch (e) { rep.fail((e as Error).message); return undefined }
 }
 
-/** Every manifest library is in `libDir` with the bytes staging recorded. */
-function checkLibraryBytes(rep: Report, libDir: string, manifest: Map<string, string>): void {
+/** Every manifest library is in `libDir` with the bytes staging recorded; each one found is listed by its path in the installer. */
+function checkLibraryBytes(rep: Report, root: string, libDir: string, manifest: Map<string, string>): void {
   const here = new Map(readdirSync(libDir).map((f) => [f.toLowerCase(), f]))
   const bad: string[] = []
   for (const [name, digest] of manifest) {
     const f = here.get(name.toLowerCase())
-    if (!f) bad.push(`${name} (missing)`)
-    else if (sha256(join(libDir, f)) !== digest) bad.push(`${name} (sha256 differs)`)
+    if (!f) { bad.push(`${name} (missing)`); continue }
+    const actual = sha256(join(libDir, f))
+    rep.list(`${relative(root, join(libDir, f)).split('\\').join('/')}  sha256:${actual.slice(0, 16)}`)
+    if (actual !== digest) bad.push(`${name} (sha256 differs)`)
   }
   rep.check(bad.length === 0, `all ${manifest.size} bundled libraries present with the staged bytes`, `bundled libraries wrong in ${libDir}: ${bad.join(', ')}`)
 }
@@ -227,7 +235,7 @@ function checkLinux(rep: Report, root: string, version: string): void {
   const manifest = readManifest(rep, join(root, 'usr', 'lib', PRODUCT))
   if (manifest) {
     const libDir = resolve(dirname(lib))
-    checkLibraryBytes(rep, libDir, manifest)
+    checkLibraryBytes(rep, root, libDir, manifest)
     // The loader, not a file listing, decides what runs: every bundled library
     // must be one it resolved, from the installer's copy.
     const at = (n: string) => resolved.get(n) && resolve(resolved.get(n)!)
@@ -284,7 +292,7 @@ function checkWindows(rep: Report, root: string, version: string): void {
 
   const manifest = readManifest(rep, dir)
   if (manifest) {
-    checkLibraryBytes(rep, dir, manifest)
+    checkLibraryBytes(rep, root, dir, manifest)
     const unused = [...manifest.keys()].filter((n) => !loaded.has(n.toLowerCase()))
     rep.check(unused.length === 0, `all ${manifest.size} bundled DLLs are in the .exe's import closure`, `bundled DLLs the .exe never loads: ${unused.join(', ')}`)
     checkResources(rep, dir, manifest)
