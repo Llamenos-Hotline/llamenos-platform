@@ -236,9 +236,13 @@ export type ThreadGeneration = z.infer<typeof threadGenerationSchema>
 export const staleHeadersResponseSchema = z.object({ stale: z.array(z.object({ doc: docRefSchema, header: sealedHeaderSchema })) })
 export type StaleHeadersResponse = z.infer<typeof staleHeadersResponseSchema>
 
-/** `POST /api/hubs/:hubId/keys/headers/rewrap`: one header moved to its group's current epoch. */
+/**
+ * `POST /api/hubs/:hubId/keys/headers/rewrap`: one header moved to its group's
+ * current epoch. The document is named whole — `(hub, typeRef, doc)` — because
+ * a document id is unique only within its type in its hub.
+ */
 export const rewrapHeaderBodySchema = z.object({
-  docId: z.string().min(1).max(128),
+  doc: docRefSchema,
   from: z.object({ tier: z.number().int(), rk: z.number().int(), rid: hex16Schema, epoch: z.number().int() }),
   to: sealedHeaderSchema,
 })

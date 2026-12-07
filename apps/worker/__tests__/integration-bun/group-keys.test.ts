@@ -29,7 +29,8 @@ import { v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
-import type { GroupGrant, SealedTier, ThreadGeneration } from '@protocol/schemas/sealed'
+import type { GroupGrant, HubTier, HubValueType, SealedTier, StoredSealedTier, ThreadGeneration } from '@protocol/schemas/sealed'
+import { HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
 import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 
@@ -239,6 +240,52 @@ describe('the write guard and the removal gate (§2.7, #2974 stage 2)', () => {
     // The admin reads both epochs.
     expect(text(admin.call<{ plaintextHex: string }>('openTier', { format: 2, doc: doc(hubId, 'tag-1'), tier: 'hub', blob: before.blob, headers: before.headers }).plaintextHex)).toBe('urgent')
     expect(text(admin.call<{ plaintextHex: string }>('openTier', { format: 2, doc: doc(hubId, 'tag-2'), tier: 'hub', blob: after.blob, headers: after.headers }).plaintextHex)).toBe('after removal')
+  })
+})
+
+describe('a document is (hub, type, doc), never a bare id (#2961 review)', () => {
+  // Tag, team and role ids are client-chosen, each unique only in its own
+  // table. With headers keyed by id alone, a member creating a tag whose id is
+  // a team's replaced that team's headers, and deleting it destroyed them: the
+  // team's blob could never be opened again.
+  it('a tag sharing a team id, and a tag sharing an id in another hub, leave its headers alone', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    await keys.putGrants(hubId, admin.pubkey, grants)
+    const { hubId: otherHub, grants: otherGrants } = await hubWithMembers(admin, vol)
+    await keys.putGrants(otherHub, admin.pubkey, otherGrants)
+
+    const id = crypto.randomUUID()
+    const members = [{ kind: 'purpose' as const, subject: 'members' }]
+    const seal = (hub: string, typeRef: HubValueType, plaintext: string) => admin.call<HubTier>('sealTier', {
+      doc: { hub, typeRef, doc: id, schemaVersion: HUB_VALUE_SCHEMA_VERSION }, tier: 'hub', plaintextHex: hex(plaintext), groups: members,
+    })
+    const open = (hub: string, typeRef: HubValueType, stored: StoredSealedTier) => text(admin.call<{ plaintextHex: string }>('openTier', {
+      format: 2, doc: { hub, typeRef, doc: id, schemaVersion: HUB_VALUE_SCHEMA_VERSION }, tier: 'hub', blob: stored.blob, headers: stored.headers,
+    }).plaintextHex)
+
+    const team = seal(hubId, HUB_VALUE_TYPE.team, 'the team')
+    await db.transaction(tx => keys.putHubValue(tx, hubId, HUB_VALUE_TYPE.team, id, team))
+    const tag = seal(hubId, HUB_VALUE_TYPE.tag, 'the tag')
+    await db.transaction(tx => keys.putHubValue(tx, hubId, HUB_VALUE_TYPE.tag, id, tag))
+    const elsewhere = seal(otherHub, HUB_VALUE_TYPE.team, 'another hub')
+    await db.transaction(tx => keys.putHubValue(tx, otherHub, HUB_VALUE_TYPE.team, id, elsewhere))
+
+    const teamRead = (await keys.hubValues(hubId, HUB_VALUE_TYPE.team, [{ id, sealedBlob: team.blob }])).get(id)!
+    const tagRead = (await keys.hubValues(hubId, HUB_VALUE_TYPE.tag, [{ id, sealedBlob: tag.blob }])).get(id)!
+    expect(teamRead.headers).toEqual(team.headers)
+    expect(tagRead.headers).toEqual(tag.headers)
+    expect(open(hubId, HUB_VALUE_TYPE.team, teamRead)).toBe('the team')
+    expect(open(hubId, HUB_VALUE_TYPE.tag, tagRead)).toBe('the tag')
+
+    // Deleting the tag, and the other hub's team, deletes their headers only.
+    await db.transaction(tx => keys.deleteHeaders(tx, { hub: hubId, typeRef: HUB_VALUE_TYPE.tag }, [id]))
+    await db.transaction(tx => keys.deleteHeaders(tx, { hub: otherHub, typeRef: HUB_VALUE_TYPE.team }, [id]))
+    expect((await keys.hubValues(hubId, HUB_VALUE_TYPE.tag, [{ id, sealedBlob: tag.blob }])).get(id)!.headers).toEqual([])
+    const kept = (await keys.hubValues(hubId, HUB_VALUE_TYPE.team, [{ id, sealedBlob: team.blob }])).get(id)!
+    expect(kept.headers).toEqual(team.headers)
+    expect(open(hubId, HUB_VALUE_TYPE.team, kept)).toBe('the team')
   })
 })
 

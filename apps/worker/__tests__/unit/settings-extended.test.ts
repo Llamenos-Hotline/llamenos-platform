@@ -1457,7 +1457,7 @@ describe('RolesService.deleteHubRole', () => {
     const result = await service.roles.deleteHubRole('hub-a', 'role-1')
     expect(result).toEqual({ ok: true })
     expect(db.delete).toHaveBeenCalled()
-    expect(stubs.deleteHeaders).toHaveBeenCalledWith(expect.anything(), ['role-1'])
+    expect(stubs.deleteHeaders).toHaveBeenCalledWith(expect.anything(), { hub: 'hub-a', typeRef: 'hub-role' }, ['role-1'])
   })
 })
 

@@ -64,8 +64,8 @@ export class TeamsService {
     return this.getTeam(input.id, input.hubId)
   }
 
-  private async withSealed<T extends { id: string; sealedBlob: string }>(rows: T[]): Promise<(Omit<T, 'sealedBlob'> & { sealed: StoredSealedTier })[]> {
-    const sealed = await this.groupKeys.hubValues(rows)
+  private async withSealed<T extends { id: string; sealedBlob: string }>(hubId: string, rows: T[]): Promise<(Omit<T, 'sealedBlob'> & { sealed: StoredSealedTier })[]> {
+    const sealed = await this.groupKeys.hubValues(hubId, HUB_VALUE_TYPE.team, rows)
     return rows.map(({ sealedBlob: _blob, ...row }) => ({ ...row, sealed: sealed.get(row.id)! }))
   }
 
@@ -88,7 +88,7 @@ export class TeamsService {
         .where(eq(contactTeamAssignments.teamId, id)),
     ])
 
-    const [withSealed] = await this.withSealed([team])
+    const [withSealed] = await this.withSealed(hubId, [team])
     return {
       ...withSealed!,
       memberCount: Number(memberCount),
@@ -123,7 +123,7 @@ export class TeamsService {
     const memberCountMap = new Map(memberCounts.map((r) => [r.teamId, Number(r.cnt)]))
     const contactCountMap = new Map(contactCounts.map((r) => [r.teamId, Number(r.cnt)]))
 
-    return (await this.withSealed(rows)).map((t) => ({
+    return (await this.withSealed(hubId, rows)).map((t) => ({
       ...t,
       memberCount: memberCountMap.get(t.id) ?? 0,
       contactCount: contactCountMap.get(t.id) ?? 0,
@@ -152,7 +152,7 @@ export class TeamsService {
         .returning({ id: teams.id })
       if (result.length === 0) throw new ServiceError(404, 'Team not found')
       // No header outlives its document.
-      await this.groupKeys.deleteHeaders(tx, [id])
+      await this.groupKeys.deleteHeaders(tx, { hub: hubId, typeRef: HUB_VALUE_TYPE.team }, [id])
     })
   }
 

@@ -80,7 +80,14 @@ export const sealedDocumentHeaders = pgTable(
     cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V2),
   },
   (table) => [
-    primaryKey({ columns: [table.docId, table.tier, table.rk, table.rid] }),
+    /**
+     * A document is `(hub, type, doc)`, the same triple its content AAD binds.
+     * A bare `doc_id` is not unique: tag, team and role ids are client-chosen
+     * and each is unique only in its own table, so a header keyed by id alone
+     * let one document's write replace — and its delete destroy — another
+     * document's headers, leaving that document's blob unopenable for good.
+     */
+    primaryKey({ columns: [table.hubId, table.typeRef, table.docId, table.tier, table.rk, table.rid] }),
     cryptoFormatCheck('sealed_document_headers', table.cryptoFormat),
     check('sealed_document_headers_rk_known', sql`${table.rk} IN (1, 2)`),
     check('sealed_document_headers_tier_known', sql`${table.tier} BETWEEN 1 AND 7`),

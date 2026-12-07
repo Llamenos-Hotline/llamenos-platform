@@ -147,7 +147,10 @@ routes.post('/headers/rewrap',
   async (c) => {
     const hubId = c.get('hubId') as string
     const services = c.get('services')
-    const { docId, from, to } = c.req.valid('json')
+    const { doc, from, to } = c.req.valid('json')
+    if (doc.hub !== hubId) {
+      return c.json({ error: 'A re-wrap names a document of the hub it is posted to', code: 'invalid_rewrap' }, 400)
+    }
     if (to.tier !== from.tier || to.rk !== from.rk || to.rid !== from.rid || to.epoch <= from.epoch) {
       return c.json({ error: 'A re-wrap keeps the tier and recipient and moves to a later epoch', code: 'invalid_rewrap' }, 400)
     }
@@ -167,7 +170,7 @@ routes.post('/headers/rewrap',
       if (!g || g.epoch !== to.epoch) {
         return c.json({ error: "A re-wrap moves a header to its group's current epoch", code: 'stale_epoch' }, 400)
       }
-      const replaced = await services.groupKeys.replaceHeader(hubId, docId, from, to)
+      const replaced = await services.groupKeys.replaceHeader({ hub: hubId, typeRef: doc.typeRef, doc: doc.doc }, from, to)
       return c.json({ replaced })
     } catch (err) {
       const r = refusal(err)

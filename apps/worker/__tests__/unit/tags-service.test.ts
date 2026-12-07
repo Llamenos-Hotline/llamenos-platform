@@ -41,7 +41,7 @@ function fakeGroupKeys() {
   return {
     putHubValue: vi.fn().mockResolvedValue(undefined),
     deleteHeaders: vi.fn().mockResolvedValue(undefined),
-    hubValues: vi.fn(async (rows: { id: string; sealedBlob: string }[]) =>
+    hubValues: vi.fn(async (_hubId: string, _type: string, rows: { id: string; sealedBlob: string }[]) =>
       new Map<string, StoredSealedTier>(rows.map(r => [r.id, { format: 2, tier: 4, blob: r.sealedBlob, headers: [] }]))),
   }
 }
@@ -201,7 +201,7 @@ describe('TagsService — deleteTag', () => {
     const keys = fakeGroupKeys()
     const svc = new TagsService(db as never, keys as never)
     await expect(svc.deleteTag('tag-1', 'hub-1')).resolves.toBeUndefined()
-    expect(keys.deleteHeaders).toHaveBeenCalledWith(db, ['tag-1'])
+    expect(keys.deleteHeaders).toHaveBeenCalledWith(db, { hub: 'hub-1', typeRef: 'tag' }, ['tag-1'])
   })
 
   it('throws 404 when tag not found on delete', async () => {

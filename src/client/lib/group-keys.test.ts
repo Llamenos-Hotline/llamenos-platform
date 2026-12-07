@@ -226,7 +226,7 @@ describe('rewrapStaleHeaders (A4)', () => {
     mocks.answers.rewrap = moved
     expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 1, pending: 0 })
     expect(mocks.calls[0]).toEqual({ op: 'rewrap', request: { format: 2, doc, tier: 'hub', header: old, to: { group: GROUP } } })
-    expect(mocks.rewraps).toEqual([{ docId: 'tag-1', from: { tier: 4, rk: 1, rid: GROUP, epoch: 1 }, to: moved }])
+    expect(mocks.rewraps).toEqual([{ doc, from: { tier: 4, rk: 1, rid: GROUP, epoch: 1 }, to: moved }])
   })
 
   it('leaves pending a header this device holds no secret for, and one that lost the race', async () => {

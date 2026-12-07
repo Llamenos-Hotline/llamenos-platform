@@ -68,7 +68,7 @@ export class TagsService {
       .where(and(eq(tags.id, id), eq(tags.hubId, hubId)))
 
     if (!tag) throw new ServiceError(404, 'Tag not found')
-    return (await this.withSealed([tag]))[0]!
+    return (await this.withSealed(hubId, [tag]))[0]!
   }
 
   async listTags(hubId: string): Promise<Tag[]> {
@@ -77,7 +77,7 @@ export class TagsService {
       .from(tags)
       .where(eq(tags.hubId, hubId))
       .orderBy(tags.name)
-    return this.withSealed(rows)
+    return this.withSealed(hubId, rows)
   }
 
   async updateTag(id: string, hubId: string, input: UpdateTagInput): Promise<Tag> {
@@ -105,12 +105,12 @@ export class TagsService {
         .returning({ id: tags.id })
       if (result.length === 0) throw new ServiceError(404, 'Tag not found')
       // No header outlives its document.
-      await this.groupKeys.deleteHeaders(tx, [id])
+      await this.groupKeys.deleteHeaders(tx, { hub: hubId, typeRef: HUB_VALUE_TYPE.tag }, [id])
     })
   }
 
-  private async withSealed(rows: TagRow[]): Promise<Tag[]> {
-    const sealed = await this.groupKeys.hubValues(rows)
+  private async withSealed(hubId: string, rows: TagRow[]): Promise<Tag[]> {
+    const sealed = await this.groupKeys.hubValues(hubId, HUB_VALUE_TYPE.tag, rows)
     return rows.map(({ sealedBlob: _blob, ...row }) => ({ ...row, sealed: sealed.get(row.id)! }))
   }
 }

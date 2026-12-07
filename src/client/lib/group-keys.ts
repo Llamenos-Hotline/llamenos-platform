@@ -358,7 +358,7 @@ export async function rewrapStaleHeaders(hubId: string): Promise<{ replaced: num
       continue
     }
     const from = { tier: header.tier, rk: header.rk, rid: header.rid, epoch: header.epoch }
-    if ((await postRewrap(hubId, { docId: doc.doc, from, to })).replaced) replaced++
+    if ((await postRewrap(hubId, { doc, from, to })).replaced) replaced++
   }
   const pending = stale.length - replaced
   notePending(hubId, { rewrapPending: pending })

@@ -40,7 +40,7 @@ function fakeGroupKeys() {
   return {
     putHubValue: vi.fn().mockResolvedValue(undefined),
     deleteHeaders: vi.fn().mockResolvedValue(undefined),
-    hubValues: vi.fn(async (rows: { id: string; sealedBlob: string }[]) =>
+    hubValues: vi.fn(async (_hubId: string, _type: string, rows: { id: string; sealedBlob: string }[]) =>
       new Map<string, StoredSealedTier>(rows.map(r => [r.id, { format: 2, tier: 4, blob: r.sealedBlob, headers: [] }]))),
   }
 }

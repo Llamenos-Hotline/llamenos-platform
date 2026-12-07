@@ -64,6 +64,19 @@ export interface DeclaredReaders {
   groups: GroupRef[]
 }
 
+/** The hub and type a document id is unique within. */
+export type DocScope = Pick<DocRef, 'hub' | 'typeRef'>
+
+/**
+ * The predicate every header read, write and delete starts from. A document
+ * id is unique only within its type in its hub — tag, team and role ids are
+ * client-chosen, each unique only in its own table — so a header query keyed
+ * by id alone reaches other documents' headers (#2961 review).
+ */
+function docScope(scope: DocScope) {
+  return and(eq(sealedDocumentHeaders.hubId, scope.hub), eq(sealedDocumentHeaders.typeRef, scope.typeRef))
+}
+
 export class GroupKeysService {
   constructor(private readonly db: Database) {}
 
@@ -173,9 +186,13 @@ export class GroupKeysService {
     checkHeadersExactly((await this.chainView(hubId, db)).groups, tier, headers, groups)
   }
 
-  /** Store a document's headers, replacing any it had (a write is a fresh DEK, D5). */
+  /**
+   * Store a document's headers, replacing any it had (a write is a fresh DEK,
+   * D5). Only ITS headers: a document is `(hub, type, doc)`, never a bare id
+   * (see {@link docScope}).
+   */
   async putHeaders(db: Writer, doc: DocRef, tiers: SealedTier[]): Promise<void> {
-    await db.delete(sealedDocumentHeaders).where(eq(sealedDocumentHeaders.docId, doc.doc))
+    await db.delete(sealedDocumentHeaders).where(and(docScope(doc), eq(sealedDocumentHeaders.docId, doc.doc)))
     const rows = tiers.flatMap(t => t.headers.map(h => ({
       hubId: doc.hub,
       docId: doc.doc,
@@ -193,11 +210,11 @@ export class GroupKeysService {
     if (rows.length > 0) await db.insert(sealedDocumentHeaders).values(rows)
   }
 
-  /** A document's headers, by tier. */
-  async headersOf(docIds: readonly string[], db: Reader = this.db): Promise<Map<string, SealedHeader[]>> {
+  /** The headers of `docIds`, documents of one type in one hub, by document id. */
+  async headersOf(scope: DocScope, docIds: readonly string[], db: Reader = this.db): Promise<Map<string, SealedHeader[]>> {
     const out = new Map<string, SealedHeader[]>()
     if (docIds.length === 0) return out
-    const rows = await db.select().from(sealedDocumentHeaders).where(inArray(sealedDocumentHeaders.docId, [...docIds]))
+    const rows = await db.select().from(sealedDocumentHeaders).where(and(docScope(scope), inArray(sealedDocumentHeaders.docId, [...docIds])))
     for (const r of rows) {
       const list = out.get(r.docId) ?? []
       list.push({ tier: r.tier, rk: r.rk, rid: r.rid, epoch: r.epoch, head: { seq: r.headSeq, hash: r.headHash }, enc: r.enc, ct: r.ct })
@@ -206,29 +223,32 @@ export class GroupKeysService {
     return out
   }
 
-  /** Delete a document's headers with the document (no header outlives its document). */
-  async deleteHeaders(db: Writer, docIds: readonly string[]): Promise<void> {
+  /**
+   * Delete documents' headers with the documents (no header outlives its
+   * document) — and no other document's: `docIds` are of one type in one hub.
+   */
+  async deleteHeaders(db: Writer, scope: DocScope, docIds: readonly string[]): Promise<void> {
     if (docIds.length === 0) return
-    await db.delete(sealedDocumentHeaders).where(inArray(sealedDocumentHeaders.docId, [...docIds]))
+    await db.delete(sealedDocumentHeaders).where(and(docScope(scope), inArray(sealedDocumentHeaders.docId, [...docIds])))
   }
 
-  /** Re-wrap: replace one header, compare-and-set on its old epoch (idempotent, resumable). */
-  async replaceHeader(hubId: string, docId: string, from: { tier: number; rk: number; rid: string; epoch: number }, to: SealedHeader): Promise<boolean> {
+  /** Re-wrap: replace one header of one document, compare-and-set on its old epoch (idempotent, resumable). */
+  async replaceHeader(doc: DocScope & { doc: string }, from: { tier: number; rk: number; rid: string; epoch: number }, to: SealedHeader): Promise<boolean> {
     const rows = await this.db.transaction(async (tx) => {
       const deleted = await tx
         .delete(sealedDocumentHeaders)
         .where(and(
-          eq(sealedDocumentHeaders.hubId, hubId),
-          eq(sealedDocumentHeaders.docId, docId),
+          docScope(doc),
+          eq(sealedDocumentHeaders.docId, doc.doc),
           eq(sealedDocumentHeaders.tier, from.tier),
           eq(sealedDocumentHeaders.rk, from.rk),
           eq(sealedDocumentHeaders.rid, from.rid),
           eq(sealedDocumentHeaders.epoch, from.epoch),
         ))
-        .returning({ typeRef: sealedDocumentHeaders.typeRef, schemaVersion: sealedDocumentHeaders.schemaVersion })
+        .returning({ schemaVersion: sealedDocumentHeaders.schemaVersion })
       if (deleted.length === 0) return 0
       await tx.insert(sealedDocumentHeaders).values({
-        hubId, docId, typeRef: deleted[0]!.typeRef, schemaVersion: deleted[0]!.schemaVersion,
+        hubId: doc.hub, docId: doc.doc, typeRef: doc.typeRef, schemaVersion: deleted[0]!.schemaVersion,
         tier: to.tier, rk: to.rk, rid: to.rid, epoch: to.epoch,
         headSeq: to.head.seq, headHash: to.head.hash, enc: to.enc, ct: to.ct,
       }).onConflictDoNothing()
@@ -272,8 +292,8 @@ export class GroupKeysService {
   }
 
   /** Each hub value's stored tier, by document id, as a read returns it. */
-  async hubValues(rows: readonly { id: string; sealedBlob: string }[], db: Reader = this.db): Promise<Map<string, StoredSealedTier>> {
-    const headers = await this.headersOf(rows.map(r => r.id), db)
+  async hubValues(hubId: string, type: HubValueType, rows: readonly { id: string; sealedBlob: string }[], db: Reader = this.db): Promise<Map<string, StoredSealedTier>> {
+    const headers = await this.headersOf({ hub: hubId, typeRef: type }, rows.map(r => r.id), db)
     return new Map(rows.map(r => [r.id, {
       format: CRYPTO_FORMAT_V2,
       tier: SEALED_TIER_NUMBER.hub,

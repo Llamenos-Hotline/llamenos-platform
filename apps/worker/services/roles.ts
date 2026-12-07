@@ -69,8 +69,18 @@ export class RolesService {
 
   /** Each row as a `Role`, a hub role with its sealed value. */
   private async rolesFromRows(rows: (typeof rolesTable.$inferSelect)[]): Promise<Role[]> {
-    const sealedRows = rows.flatMap(r => (r.sealedBlob ? [{ id: r.id, sealedBlob: r.sealedBlob }] : []))
-    const sealed = await this.groupKeys.hubValues(sealedRows, this.db)
+    // A sealed role is a hub role, and its headers are scoped by its hub.
+    const byHub = new Map<string, { id: string; sealedBlob: string }[]>()
+    for (const r of rows) {
+      if (!r.sealedBlob || r.hubId === null) continue
+      const list = byHub.get(r.hubId) ?? []
+      list.push({ id: r.id, sealedBlob: r.sealedBlob })
+      byHub.set(r.hubId, list)
+    }
+    const sealed = new Map<string, StoredSealedTier>()
+    for (const [hubId, hubRows] of byHub) {
+      for (const [id, tier] of await this.groupKeys.hubValues(hubId, HUB_VALUE_TYPE.role, hubRows, this.db)) sealed.set(id, tier)
+    }
     return rows.map(r => roleFromRow(r, sealed.get(r.id) ?? null))
   }
 
@@ -229,7 +239,7 @@ export class RolesService {
       await assertRoleChangeKeepsAdmins(tx, existing.id, null)
       await tx.delete(rolesTable).where(eq(rolesTable.id, existing.id))
       // No header outlives its document.
-      await this.groupKeys.deleteHeaders(tx, [existing.id])
+      if (existing.hubId) await this.groupKeys.deleteHeaders(tx, { hub: existing.hubId, typeRef: HUB_VALUE_TYPE.role }, [existing.id])
     })
     invalidateRolesCache()
   }
