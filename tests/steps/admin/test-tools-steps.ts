@@ -41,7 +41,7 @@ Given('a volunteer is on shift in the active hub', async ({ backendRequest, work
 
 Given('the simulated phone provider is on for the active hub', async ({ backendRequest, workerHub, testToolsWorld }) => {
   await enableMockTelephonyViaApi(backendRequest, workerHub)
-  testToolsWorld.mockProviderEnabled = true
+  testToolsWorld.mockTelephonyHub = workerHub
 })
 
 Then('I should see the Test tools calls and messages panels', async ({ page }) => {

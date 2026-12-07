@@ -1029,6 +1029,19 @@ async function setMockTelephonyViaApi(request: APIRequestContext, hubId: string,
   if (status !== 200) throw new Error(`Failed to set mock telephony to ${enabled} on hub ${hubId}: ${status} ${JSON.stringify(data)}`)
 }
 
+/**
+ * Take the mock telephony provider off a hub again. A scenario that selects it on a hub
+ * other scenarios share (the worker hub) restores the hub afterwards, so the next scenario
+ * starts from a hub with no provider — the state `enableMockTelephonyViaApi` found.
+ */
+export async function disableMockTelephonyViaApi(
+  request: APIRequestContext,
+  hubId: string,
+): Promise<void> {
+  const { status, data } = await apiPut(request, hubOwnedPath('/simulated-telephony/mock', hubId), { enabled: false })
+  if (status !== 200) throw new Error(`Failed to disable mock telephony on hub ${hubId}: ${status} ${JSON.stringify(data)}`)
+}
+
 // ── Roles CRUD ────────────────────────────────────────────────────
 
 /** `roleResponseSchema` as the tests read it. `name` is null for every custom role (#2780). */
