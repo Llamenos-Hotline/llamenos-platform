@@ -97,7 +97,7 @@ For `repository_dispatch` events, run only the crypto interop test (skip build, 
       - run: bun install --frozen-lockfile
       - name: Fetch latest test vectors
         run: |
-          cd ../llamenos-core 2>/dev/null || git clone --depth 1 https://github.com/user/llamenos-core.git ../llamenos-core
+          cd ../llamenos-core 2>/dev/null || git clone --depth 1 https://github.com/<owner>/llamenos-core.git ../llamenos-core
           cd ../llamenos-core && git pull --ff-only 2>/dev/null || true
       - name: Run crypto interop tests
         run: bun run test -- tests/crypto-interop.spec.ts
@@ -132,7 +132,7 @@ For `repository_dispatch` events, run only unit tests:
       - run: bun install --frozen-lockfile
       - name: Sync test vectors from core
         run: |
-          cd ../llamenos-core 2>/dev/null || git clone --depth 1 https://github.com/user/llamenos-core.git ../llamenos-core
+          cd ../llamenos-core 2>/dev/null || git clone --depth 1 https://github.com/<owner>/llamenos-core.git ../llamenos-core
           cd ../llamenos-core && git pull --ff-only 2>/dev/null || true
           cp ../llamenos-core/tests/fixtures/test-vectors.json __tests__/fixtures/test-vectors.json
       - name: Run crypto interop tests

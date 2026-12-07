@@ -780,7 +780,7 @@
 
   	# Default: redirect / to latest release page on GitHub
   	handle {
-  		redir https://github.com/llamenos/llamenos/releases/latest permanent
+  		redir https://github.com/Llamenos-Hotline/llamenos-platform/releases/latest permanent
   	}
 
   	header {

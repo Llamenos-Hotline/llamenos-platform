@@ -3917,6 +3917,14 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
+      # A github.com/<owner>/ link under deploy/, docs/ or site/ must name an owner
+      # on the allowlist (#3582). Tests first (each bad link must be refused), then
+      # the real tree. Node built-ins only, so no `bun install`.
+      - name: Check GitHub link owners
+        run: |
+          bun test ./.github/scripts/check-github-owners.test.ts
+          bun .github/scripts/check-github-owners.ts
+
       # codeql.yml's required legs must cover exactly the languages default
       # setup analysed — dropping one (e.g. rust, packages/crypto) fails here
       # instead of silently shrinking SAST coverage.

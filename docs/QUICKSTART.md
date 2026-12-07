@@ -305,56 +305,43 @@ systemctl restart docker
 ```bash
 ssh deploy@203.0.113.10 -p 2222
 
-git clone https://github.com/llamenos/llamenos.git /opt/llamenos
+git clone https://github.com/Llamenos-Hotline/llamenos-platform.git /opt/llamenos
 cd /opt/llamenos/deploy/docker
 ```
 
 ### 4.2 Generate Secrets
 
-Generate all required secrets. Each secret must be unique and cryptographically random.
-
 ```bash
-# Generate database password
-PG_PASSWORD=$(openssl rand -base64 24)
-echo "PG_PASSWORD: $PG_PASSWORD"
-
-# Generate HMAC secret (must be exactly 64 hex characters)
-HMAC_SECRET=$(openssl rand -hex 32)
-echo "HMAC_SECRET: $HMAC_SECRET"
-
-# Generate RustFS credentials
-STORAGE_ACCESS_KEY=$(openssl rand -base64 16 | tr -dc 'a-zA-Z0-9' | head -c 20)
-STORAGE_SECRET_KEY=$(openssl rand -base64 24)
-echo "STORAGE_ACCESS_KEY: $STORAGE_ACCESS_KEY"
-echo "STORAGE_SECRET_KEY: $STORAGE_SECRET_KEY"
-
-# Generate server WebSocket secret (for relay event signing)
-SERVER_SECRET=$(openssl rand -hex 32)
-echo "SERVER_SECRET: $SERVER_SECRET"
+cd /opt/llamenos/deploy/docker
+bash first-run.sh --secrets-only
 ```
 
-**SECURITY WARNING**: Record these secrets in a password manager immediately. They cannot be recovered if lost. You will need the database password for backup recovery operations.
+This starts nothing and prints no secret. It writes:
+
+- `.env`, created from `.env.example` at mode 0600, with a different random value for every
+  secret the Compose files require, including those of the optional profiles. The list is
+  read from the Compose files, so it follows them.
+- `secrets/ban-hash-key` and `secrets/messaging-hash-key`, which the app reads as files and
+  refuses as environment variables.
+
+An existing `.env` or key file is left as it is.
+
+**SECURITY WARNING**: Copy `.env` and `secrets/` to secure offline storage (for example as
+attachments in a password manager) immediately. They cannot be recovered if lost, you will
+need the database password for backup recovery operations, and neither key file is in the
+configuration backups.
 
 ### 4.3 Configure Environment
 
-```bash
-cp .env.example .env
-chmod 600 .env
-```
-
-Edit `.env` and fill in your values:
+Edit `.env` and fill in the values only you know. Leave the generated secrets as they are.
 
 ```bash
 # Required
-ADMIN_PUBKEY=           # Set in step 5 (bootstrap) -- Ed25519 identity
+ADMIN_PUBKEY=            # Set in step 5 (bootstrap) -- Ed25519 identity
 ADMIN_DECRYPTION_PUBKEY= # Set in step 5 too -- the X25519 key printed alongside it
+WEBHOOK_BASE_URL=https://hotline.yourorg.org
 DOMAIN=hotline.yourorg.org
 ACME_EMAIL=admin@yourorg.org
-PG_PASSWORD=<generated above>
-HMAC_SECRET=<generated above>
-STORAGE_ACCESS_KEY=<generated above>
-STORAGE_SECRET_KEY=<generated above>
-SERVER_SECRET=<generated above>
 
 # Application
 HOTLINE_NAME=Hotline
@@ -367,11 +354,11 @@ ENVIRONMENT=production
 # TWILIO_PHONE_NUMBER=
 ```
 
-**Optional profiles need their own secrets, and none has a default.** If you enable one
-(`docker compose --profile <name> up -d`), set its secrets first, each at least 32 random
-characters (`openssl rand -hex 32`). A one-shot `secrets-preflight-*` service refuses an
-empty, short or placeholder value (`changeme`, `password`, ...), names the variable, and
-the profile's services do not start until it passes:
+**Optional profiles have their own secrets, and none has a default.** Step 4.2 generated
+them. When you enable a profile (`docker compose --profile <name> up -d`), a one-shot
+`secrets-preflight-*` service refuses an empty, short or placeholder value (`changeme`,
+`password`, ...), names the variable, and the profile's services do not start until it
+passes:
 
 | Profile | Secrets |
 |---|---|
@@ -379,8 +366,6 @@ the profile's services do not start until it passes:
 | `telephony` | `TURN_SECRET`, `ARI_PASSWORD` |
 | `monitoring` | `GLITCHTIP_SECRET_KEY` |
 | `signal` | `SIGNAL_NOTIFIER_BEARER_TOKEN`, `NOTIFIER_TOKEN_SECRET`, `SIGNAL_NOTIFIER_AT_REST_SECRET` (encrypts the stored identifiers), `NOTIFIER_DB_PASSWORD` (the sidecar's own database role) |
-
-`deploy/docker/first-run.sh` generates all of them into `.env` for you.
 
 ### 4.4 Bootstrap Admin and Start
 
@@ -678,14 +663,9 @@ For GPU acceleration (NVIDIA), set `WHISPER_DEVICE=cuda` in `.env`.
 
 Self-hosted telephony without a cloud provider. Uses the `sip-bridge/` service, which translates ARI (Asterisk), ESL (FreeSWITCH) and JSONRPC (Kamailio) events to the Llamenos webhook format. Requires SIP trunk configuration.
 
-```bash
-# Generate required secrets
-ARI_PASSWORD=$(openssl rand -base64 24)
-BRIDGE_SECRET=$(openssl rand -base64 24)
+`ARI_PASSWORD` and `BRIDGE_SECRET` are already in `.env` (step 4.2).
 
-# Add to .env
-echo "ARI_PASSWORD=$ARI_PASSWORD" >> .env
-echo "BRIDGE_SECRET=$BRIDGE_SECRET" >> .env
+```bash
 echo "PBX_TYPE=asterisk" >> .env   # Options: asterisk, freeswitch, kamailio (the PBX, not the protocol)
 
 docker compose --profile telephony up -d

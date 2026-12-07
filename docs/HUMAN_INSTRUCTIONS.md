@@ -704,8 +704,8 @@ identifiers, and configuration values are consistent across the project.
       the correct repository name in `REPO` variable (currently:
       `Llamenos-Hotline/llamenos-platform`)
 - [ ] **Helm chart `sources`** in `deploy/helm/llamenos/Chart.yaml` points to
-      the actual GitHub repository (currently: `https://github.com/your-org/llamenos`
-      -- needs updating)
+      the actual GitHub repository (currently:
+      `https://github.com/Llamenos-Hotline/llamenos-platform`)
 - [ ] **Test with a dry run**: Push a tag like `release/desktop-v0.1.0-rc.1` to
       trigger `tauri-release.yml` and verify that all three platform builds
       succeed, artifacts are uploaded, and the release is created with a valid

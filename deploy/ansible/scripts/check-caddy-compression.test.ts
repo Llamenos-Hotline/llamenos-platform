@@ -46,7 +46,6 @@ describe('check-caddy-compression', () => {
       'deploy/docker/Caddyfile.production',
       'deploy/ansible/roles/llamenos-caddy/templates/caddy.j2',
       'deploy/ansible/roles/llamenos/templates/caddy.j2',
-      'deploy/ansible/templates/caddy.j2',
     ]) {
       expect(r.out).toContain(`  ${f}\n`)
     }

@@ -4,8 +4,9 @@
 # Generates .env secrets and starts the Docker Compose stack.
 # Run from the deploy/docker/ directory:
 #   cd deploy/docker && bash first-run.sh
+#   cd deploy/docker && bash first-run.sh --secrets-only   # write secrets, start nothing
 #
-# Prerequisites: docker, docker compose, openssl
+# Prerequisites: openssl; docker and docker compose unless --secrets-only
 
 set -euo pipefail
 
@@ -15,18 +16,83 @@ cd "$SCRIPT_DIR"
 echo "=== Llamenos First-Run Setup ==="
 echo ""
 
+SECRETS_ONLY=false
+case "${1:-}" in
+  "") ;;
+  --secrets-only) SECRETS_ONLY=true ;;
+  *)
+    echo "Usage: bash first-run.sh [--secrets-only]" >&2
+    exit 2
+    ;;
+esac
+
 # Check prerequisites
-for cmd in docker openssl; do
+REQUIRED_COMMANDS=(openssl)
+if [ "$SECRETS_ONLY" = false ]; then
+  REQUIRED_COMMANDS+=(docker)
+fi
+for cmd in "${REQUIRED_COMMANDS[@]}"; do
   if ! command -v "$cmd" &>/dev/null; then
     echo "ERROR: '$cmd' is required but not found in PATH."
     exit 1
   fi
 done
 
-if ! docker compose version &>/dev/null; then
+if [ "$SECRETS_ONLY" = false ] && ! docker compose version &>/dev/null; then
   echo "ERROR: 'docker compose' plugin is required."
   exit 1
 fi
+
+# The secrets to generate are read from the Compose files, never listed here: every
+# variable Compose refuses to start without (`${NAME:?...}`) or hands to a
+# secrets-preflight one-shot (#2147), kept when its name says it is a secret. The
+# others are public keys and addresses only the operator knows.
+required_secrets() {
+  {
+    grep -ohE '\$\{[A-Z0-9_]+:?\?' docker-compose.yml docker-compose.production.yml | tr -d '${:?'
+    sed -n '/^  secrets-preflight-[a-z-]*:$/,/^$/s/^ *command: \[\(.*\)\]$/\1/p' docker-compose.yml |
+      tr -d '" ' | tr ',' '\n'
+  } | grep -E '_(PASSWORD|SECRET|KEY|KEK|TOKEN)$' | sort -u
+}
+
+# One role per secret, so one fresh value per name. Hex needs no escaping in a
+# connection URL; the two RustFS credentials take the S3 lengths (20 and 40).
+random_secret() {
+  case "$1" in
+    STORAGE_ACCESS_KEY) openssl rand -hex 10 ;;
+    STORAGE_SECRET_KEY) openssl rand -hex 20 ;;
+    *) openssl rand -hex 32 ;;
+  esac
+}
+
+# Writes .env from .env.example with every required secret filled in. mktemp creates
+# the file 0600 whatever the umask, before anything is written to it, and values
+# reach it only through shell builtins: never the terminal, never a command line.
+generate_env() {
+  local secrets name line value tmp
+  secrets="$(required_secrets)"
+  for name in $secrets; do
+    if ! grep -q "^${name}=" .env.example; then
+      echo "ERROR: .env.example has no ${name}= line, so it cannot be generated." >&2
+      exit 1
+    fi
+  done
+
+  tmp="$(mktemp .env.XXXXXX)"
+  trap 'rm -f "$tmp"' EXIT
+  while IFS= read -r line || [ -n "$line" ]; do
+    name="${line%%=*}"
+    if [ "$name" != "$line" ] && grep -qxF -- "$name" <<<"$secrets"; then
+      value="$(random_secret "$name")"
+      printf '%s=%s\n' "$name" "$value"
+    else
+      printf '%s\n' "$line"
+    fi
+  done <.env.example >"$tmp"
+  # Renamed only once complete: an interrupted run leaves no half-filled .env.
+  mv "$tmp" .env
+  trap - EXIT
+}
 
 # Generate .env from template if missing
 if [ -f .env ]; then
@@ -39,47 +105,24 @@ else
     exit 1
   fi
 
-  cp .env.example .env
+  generate_env
 
-  # Auto-generate all secrets
-  PG_PASS="$(openssl rand -base64 24)"
-  HMAC="$(openssl rand -hex 32)"
-  STORAGE_AK="$(openssl rand -base64 16 | tr -d '=/+')"
-  STORAGE_SK="$(openssl rand -base64 24)"
-  SERVER_SECRET_VAL="$(openssl rand -hex 32)"
-  # One role per secret: HMAC_SECRET hashes, SERVER_KEK encrypts what the server
-  # must read back, SERVER_SECRET derives relay/server identity keys. Never reuse one.
-  SERVER_KEK_VAL="$(openssl rand -hex 32)"
-
-  # Use sed to fill in generated values
-  sed -i "s|^PG_PASSWORD=.*|PG_PASSWORD=${PG_PASS}|" .env
-  sed -i "s|^HMAC_SECRET=.*|HMAC_SECRET=${HMAC}|" .env
-  sed -i "s|^STORAGE_ACCESS_KEY=.*|STORAGE_ACCESS_KEY=${STORAGE_AK}|" .env
-  sed -i "s|^STORAGE_SECRET_KEY=.*|STORAGE_SECRET_KEY=${STORAGE_SK}|" .env
-  sed -i "s|^SERVER_SECRET=.*|SERVER_SECRET=${SERVER_SECRET_VAL}|" .env
-  sed -i "s|^SERVER_KEK=.*|SERVER_KEK=${SERVER_KEK_VAL}|" .env
-
-  # Per-profile secrets. None has a default in docker-compose.yml: each profile's
-  # secrets-preflight one-shot refuses an empty, short or placeholder value (#2147), so
-  # generate every one now rather than let the first `--profile ... up` refuse. hex
-  # keeps them URL-safe (NOTIFIER_DB_PASSWORD is embedded in a connection URL).
-  for var in TURN_SECRET ARI_PASSWORD BRIDGE_SECRET GLITCHTIP_SECRET_KEY \
-             SIGNAL_NOTIFIER_BEARER_TOKEN NOTIFIER_TOKEN_SECRET SIGNAL_NOTIFIER_AT_REST_SECRET NOTIFIER_DB_PASSWORD; do
-    sed -i "s|^${var}=.*|${var}=$(openssl rand -hex 32)|" .env
-  done
-
-  echo "Generated .env with random secrets."
+  echo "Generated .env (mode 0600) with random secrets. None is printed."
+  echo "Keep an offline copy of that file: the secrets cannot be recovered."
   echo ""
   echo "IMPORTANT: You still need to set these manually:"
   echo "  - ADMIN_PUBKEY  (run 'bun run bootstrap-admin' to generate)"
   echo "  - ADMIN_DECRYPTION_PUBKEY (the SECOND key that same command prints —"
   echo "                   the admin's X25519 HPKE recipient. Required whenever"
   echo "                   ADMIN_PUBKEY is set, and a different value from it.)"
+  echo "  - WEBHOOK_BASE_URL (the public https:// URL webhooks are delivered to)"
   echo "  - DOMAIN        (your domain name, default: localhost)"
   echo "  - ACME_EMAIL    (for Let's Encrypt TLS certificates)"
   echo ""
-  echo "Edit .env now, then press Enter to continue (or Ctrl-C to abort)."
-  read -r
+  if [ "$SECRETS_ONLY" = false ]; then
+    echo "Edit .env now, then press Enter to continue (or Ctrl-C to abort)."
+    read -r
+  fi
 fi
 
 # The ban-list and messaging-thread hash keys are secret FILES, never .env entries
@@ -99,6 +142,10 @@ for key in "${HASH_KEY_NAMES[@]}"; do
     echo ""
   fi
 done
+
+if [ "$SECRETS_ONLY" = true ]; then
+  exit 0
+fi
 
 # Validate required fields
 source .env 2>/dev/null || true

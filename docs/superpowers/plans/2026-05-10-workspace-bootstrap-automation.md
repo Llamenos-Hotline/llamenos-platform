@@ -616,8 +616,8 @@ Replace the Quick Start section with:
 ### Quick Start
 
 ```bash
-git clone https://github.com/your-org/llamenos.git
-cd llamenos
+git clone https://github.com/Llamenos-Hotline/llamenos-platform.git
+cd llamenos-platform
 mise run setup    # One command: installs tools, deps, builds crypto, runs codegen
 ```
 

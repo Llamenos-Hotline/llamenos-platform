@@ -161,13 +161,13 @@ Add workflow status badges to the top of each repo's README.md:
 
 **llamenos:**
 ```markdown
-[![CI](https://github.com/user/llamenos/actions/workflows/ci.yml/badge.svg)](https://github.com/user/llamenos/actions/workflows/ci.yml)
-[![Desktop E2E](https://github.com/user/llamenos/actions/workflows/desktop-e2e.yml/badge.svg)](https://github.com/user/llamenos/actions/workflows/desktop-e2e.yml)
+[![CI](https://github.com/<owner>/llamenos/actions/workflows/ci.yml/badge.svg)](https://github.com/<owner>/llamenos/actions/workflows/ci.yml)
+[![Desktop E2E](https://github.com/<owner>/llamenos/actions/workflows/desktop-e2e.yml/badge.svg)](https://github.com/<owner>/llamenos/actions/workflows/desktop-e2e.yml)
 ```
 
 **llamenos-core:**
 ```markdown
-[![CI](https://github.com/user/llamenos-core/actions/workflows/ci.yml/badge.svg)](https://github.com/user/llamenos-core/actions/workflows/ci.yml)
+[![CI](https://github.com/<owner>/llamenos-core/actions/workflows/ci.yml/badge.svg)](https://github.com/<owner>/llamenos-core/actions/workflows/ci.yml)
 ```
 
 **llamenos-mobile:**

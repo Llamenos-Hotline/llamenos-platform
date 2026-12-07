@@ -4,7 +4,7 @@
 Why this exists (#3018). The repo carries more than one Caddy config: the
 Docker Compose ingress (deploy/docker/Caddyfile, Caddyfile.production) and the
 Ansible templates (roles/llamenos-caddy/templates/caddy.j2 is what the Ansible
-deploy renders, plus two older templates). Caddyfile.production compressed the
+deploy renders, plus one older template). Caddyfile.production compressed the
 API origin while the deployed template did not, so whichever file a person read
 taught them something false about the other path, and nothing noticed.
 
@@ -26,7 +26,7 @@ Usage: check-caddy-compression.py [--root DIR] [--min N]
   --root  directory to search for Caddy configs (default: deploy/, from the
           repo root)
   --min   fewest configs that must be found, so a broken glob is an error and
-          never a vacuous pass (default: 5)
+          never a vacuous pass (default: 4)
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_MIN = 5
+DEFAULT_MIN = 4
 
 JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.DOTALL)
 JINJA_STATEMENT = re.compile(r"\{%.*?%\}", re.DOTALL)
