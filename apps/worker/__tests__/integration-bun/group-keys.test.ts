@@ -35,7 +35,7 @@ import type { GroupGrant, HubTier, HubValueType, SealedTier, StoredSealedTier, T
 import { HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
 import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
-import { expectHubRolesMatchChain } from '../helpers/hub-roles-invariant'
+import { hubRolesDrift } from '../helpers/hub-roles-invariant'
 
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
@@ -355,9 +355,11 @@ describe('erasure (#2961 Model 3)', () => {
     await erase(vol, admin)
     // A bundle policy rewrites the role cache of every member the chain lists.
     await appendSigned(hubId, admin, bundle('role-volunteer', rolePerms('role-volunteer')))
-    const [row] = await db.select({ hubRoles: users.hubRoles }).from(users).where(eq(users.pubkey, vol.pubkey))
-    expect(row!.hubRoles).toEqual([])
-    await expectHubRolesMatchChain(db, [hubId])
+    // The chain still lists them until an admin device signs the revoke, so
+    // they are the ONE difference between it and the cache, and the cache is empty.
+    expect(await hubRolesDrift(db, [hubId])).toEqual([
+      { hubId, pubkey: vol.pubkey, expected: ['role-volunteer'], cached: [] },
+    ])
   })
 })
 
