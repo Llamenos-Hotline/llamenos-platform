@@ -647,6 +647,20 @@ async function forwardHubChainCall(requestJson: string): Promise<string> {
  */
 let mockV2Snapshot: unknown = { hubs: [] }
 
+/**
+ * The calls on {@link mockV2Snapshot}, one at a time. The real command holds
+ * the keyring's mutex for the whole call (`v2_call_on`, apps/desktop/src/crypto.rs),
+ * so every call starts from the keyring the previous one left. A forwarded call
+ * is a round trip: two in flight would both start from one snapshot, and the
+ * one that answers last would overwrite the other's — a `loadHub` undone by an
+ * `openTier` beside it leaves the keyring on a head the chain has moved past,
+ * and every link it builds after that loses the head race.
+ */
+let mockV2Queue: Promise<unknown> = Promise.resolve()
+
+/** Bumped by `lock_crypto`: a call in flight when the keyring was dropped must not restore it. */
+let mockV2Generation = 0
+
 async function forwardCrateCall(path: string, requestJson: string): Promise<string> {
   const configured = await mockConfiguredOrigin()
   const target = new URL(configured ? `${configured.origin}${path}` : path, window.location.origin)
@@ -923,6 +937,7 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     mockSecrets = null
     mockDeviceState = null
     mockV2Snapshot = { hubs: [] }
+    mockV2Generation++
     mockServerEventKeys = []
     mockRecoveryGroupKey = null
     mockProvisioningEphemeral = null
@@ -1133,23 +1148,28 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     return JSON.stringify(signHubInviteMock(JSON.parse(a.intentJson as string) as HubInviteIntent, bytesToHex(secrets.signingSeed)))
   },
 
-  v2_call: async (a) => {
-    const secrets = requireSecrets()
-    const step = JSON.parse(await forwardCrateCall('/api/test-crypto/v2', JSON.stringify({
-      op: 'mockClientCall',
-      device: {
-        signingSeed: bytesToHex(secrets.signingSeed),
-        encryptionSeed: bytesToHex(secrets.encryptionSeed),
-        kemSeed: bytesToHex(secrets.kemSeed),
-      },
-      user: a.user as string,
-      snapshot: mockV2Snapshot,
-      request: JSON.parse(a.requestJson as string) as unknown,
-    }))) as { answer?: unknown; error?: string; snapshot: unknown }
-    mockV2Snapshot = step.snapshot
-    // Same error shape as apps/desktop `crypto_err`: the closed code first.
-    if (step.error !== undefined) throw new Error(step.error)
-    return JSON.stringify(step.answer)
+  v2_call: (a) => {
+    const call = mockV2Queue.then(async () => {
+      const secrets = requireSecrets()
+      const generation = mockV2Generation
+      const step = JSON.parse(await forwardCrateCall('/api/test-crypto/v2', JSON.stringify({
+        op: 'mockClientCall',
+        device: {
+          signingSeed: bytesToHex(secrets.signingSeed),
+          encryptionSeed: bytesToHex(secrets.encryptionSeed),
+          kemSeed: bytesToHex(secrets.kemSeed),
+        },
+        user: a.user as string,
+        snapshot: mockV2Snapshot,
+        request: JSON.parse(a.requestJson as string) as unknown,
+      }))) as { answer?: unknown; error?: string; snapshot: unknown }
+      if (generation === mockV2Generation) mockV2Snapshot = step.snapshot
+      // Same error shape as apps/desktop `crypto_err`: the closed code first.
+      if (step.error !== undefined) throw new Error(step.error)
+      return JSON.stringify(step.answer)
+    })
+    mockV2Queue = call.catch(() => undefined)
+    return call
   },
 
   recovery_approval_sign_from_state: async (a) => {
