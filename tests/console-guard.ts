@@ -70,28 +70,6 @@ export const EXPECTED_CONSOLE_ERRORS: readonly ExpectedConsoleError[] = [
   },
   {
     // Chromium logs every non-2xx response, whether or not the app handles it.
-    // `GET /api/hubs/:id/key` is 404 until a manager's device has wrapped the hub
-    // key for this user (apps/worker/routes/hubs.ts: "No key envelope for this
-    // user"), which is every member's first sight of a hub. useHubKeys is mounted
-    // at the root and `loadOrGenerate` (src/client/lib/hub-key-manager.ts) turns
-    // that 404 into "not held yet" — then loads, generates or waits.
-    message: /^Failed to load resource: the server responded with a status of 404 \(Not Found\)$/,
-    source: /\/api\/hubs\/[^/]+\/key$/,
-    reason: 'no wrap of the hub key for this user yet is a 404 by contract; the key manager maps it to "not held"',
-  },
-  {
-    // Chromium logs every non-2xx response, whether or not the app handles it.
-    // `PUT /api/hubs/:id/key` is a compare-and-set on the key generation: two
-    // manager devices bootstrapping a hub at once both read generation 0, one
-    // wins, the other gets 409 (`SettingsService.setHubKeyEnvelopes`) and
-    // `generateAndInstall` (src/client/lib/hub-key-manager.ts) drops its own key
-    // and loads the winner's.
-    message: /^Failed to load resource: the server responded with a status of 409 \(Conflict\)$/,
-    source: /\/api\/hubs\/[^/]+\/key$/,
-    reason: 'losing the hub-key compare-and-set is a 409 by contract; the key manager loads the winner\'s key',
-  },
-  {
-    // Chromium logs every non-2xx response, whether or not the app handles it.
     // `POST /api/users/:pubkey/sigchain` refuses an append whose seq or prevHash
     // is not the chain head with a 409 (`appendValidatedSigchainLink`): another
     // window of the same user appended first. `retryOnChainConflict`

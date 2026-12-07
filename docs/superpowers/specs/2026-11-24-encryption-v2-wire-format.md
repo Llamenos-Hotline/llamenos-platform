@@ -415,8 +415,10 @@ server seals through `sealFor(hub, purposes[], userGroups[])` (#2961) to the cha
 `pk`. It binds the head it stores. Clients apply the same fork check to it as to any other writer's
 head.
 
-**Storage.** `sealed_document_headers(hub_id, doc_id, tier, rk, rid, epoch, head_seq, head_hash,
-enc, ct)`, with primary key `(doc_id, tier, rk, rid)`. The document row carries `crypto_format`, and
+**Storage.** `sealed_document_headers(hub_id, type_ref, doc_id, schema_version, tier, rk, rid, epoch,
+head_seq, head_hash, enc, ct)`, with primary key `(hub_id, type_ref, doc_id, tier, rk, rid)`. A document
+id is unique only within its type in its hub — tag, team and role ids are client-chosen — so a key of
+`doc_id` alone let one document's write replace another's headers (#3247 review). The document row carries `crypto_format`, and
 no header outlives its document (shredding deletes the headers, per #2961).
 
 - A **re-wrap** is a compare-and-set update of one row, `WHERE epoch = <old>`, so it is idempotent

@@ -75,7 +75,7 @@ The plaintext content is a JSON string with a `type` field identifying the event
 {"type": "message:new", "conversationId": "conv123", "channelType": "sms"}
 {"type": "message:status", "conversationId": "conv123", "messageId": "msg456", "status": "delivered"}
 {"type": "conversation:assigned", "conversationId": "conv123", "assignedTo": "pubkey_hex"}
-{"type": "conversation:envelopes-added", "conversationId": "conv123", "assignedTo": "pubkey_hex", "added": 3}
+{"type": "conversation:thread-key", "conversationId": "conv123", "gen": 2}
 {"type": "shift:update", "shiftId": "shift123"}
 {"type": "settings:changed", "section": "spam"}
 {"type": "report:new", "conversationId": "conv123", "category": "harassment"}

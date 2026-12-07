@@ -1339,24 +1339,56 @@ DELETE /api/hubs/:hubId/pending-members/:pubkey
 
 **Permission:** `hubs:manage-members`
 
-### Hub key management
+### Group keys
+
+The hub key is retired. Content is sealed to reader groups whose epoch keys the hub chain signs; a member's device receives each epoch it may hold as a grant and checks it against the chain before adopting it. The server stores grants and key headers but holds nothing that opens them.
 
 ```
-GET /api/hubs/:hubId/key
+GET /api/hubs/:hubId/keys/epochs
 ```
 
-**Auth:** Required (hub member). Returns only the requesting user's ECIES-wrapped hub key envelope.
+**Auth:** Required (hub member). Every group's current epoch, per the hub chain.
 
 ```
-PUT /api/hubs/:hubId/key
+GET /api/hubs/:hubId/keys/grants
 ```
 
-**Permission:** `system:manage-hubs`
+**Auth:** Required (hub member). The grants addressed to the caller's devices.
+
+```
+GET /api/hubs/:hubId/keys/grants/index
+```
+
+**Auth:** Required (hub member). Every grant of the hub as `{ group, epoch, rkeyId }`, so an admin device can find members still owed one.
+
+```
+POST /api/hubs/:hubId/keys/grants
+```
+
+**Auth:** Required (hub member). Stores grants the caller's device made; each must pass the chain checks, and only its granter may upload it.
 
 **Body:**
 
 ```json
-{ "envelopes": [{ "pubkey": "hex64", "wrappedKey": "hex", "ephemeralPubkey": "hex" }] }
+{ "grants": ["GroupGrant"] }
+```
+
+```
+GET /api/hubs/:hubId/keys/stale-headers
+```
+
+**Permission:** `hubs:manage-members`. Key headers below their group's current epoch: the re-wrap queue.
+
+```
+POST /api/hubs/:hubId/keys/headers/rewrap
+```
+
+**Permission:** `hubs:manage-members`. Replaces one header with its re-wrap to the group's current epoch (compare-and-set on the old epoch).
+
+**Body:**
+
+```json
+{ "doc": { "hub": "id", "typeRef": "id", "doc": "id", "schemaVersion": 1 }, "from": { "tier": 4, "rk": 1, "rid": "hex32", "epoch": 1 }, "to": "SealedHeader" }
 ```
 
 ---

@@ -238,21 +238,30 @@ impl Keyring {
                 if g.rkind != RecipientKeyKind::Device as u8 {
                     continue;
                 }
-                let Ok(mine) = grants::rkey_id(g.format, &my_pk) else {
-                    continue;
+                let alert = |e: CryptoError| KeyAlert {
+                    hub: hub.to_string(),
+                    group: g.group.clone(),
+                    epoch: u64::from(g.epoch),
+                    code: e.code().to_string(),
+                    detail: e.to_string(),
+                };
+                // A grant served to this device under a format outside the
+                // closed suite table cannot be matched to any key, so it is
+                // an alert like every other refused grant, never a silent
+                // skip (A2).
+                let mine = match grants::rkey_id(g.format, &my_pk) {
+                    Ok(mine) => mine,
+                    Err(e) => {
+                        alerts.push(alert(e));
+                        continue;
+                    }
                 };
                 if !crate::ct_hex_eq(&mine, &g.rkey_id) {
                     continue;
                 }
                 match grants::open_grant(ctx, g, &device.kem_seed) {
                     Ok(sk) => opened.push((g.group.clone(), u64::from(g.epoch), sk)),
-                    Err(e) => alerts.push(KeyAlert {
-                        hub: hub.to_string(),
-                        group: g.group.clone(),
-                        epoch: u64::from(g.epoch),
-                        code: e.code().to_string(),
-                        detail: e.to_string(),
-                    }),
+                    Err(e) => alerts.push(alert(e)),
                 }
             }
         }
@@ -1595,6 +1604,15 @@ mod tests {
                 .unwrap_err()
                 .code(),
             "grant_pk_mismatch"
+        );
+        // Adoption reports both refusals as alerts; neither is silently skipped (A2).
+        let mut unknown = honest.clone();
+        unknown.format = 99;
+        let (adopted, alerts) = kr.adopt_grants(&admin, HUB, &[forged, unknown]).unwrap();
+        assert!(adopted.is_empty());
+        assert_eq!(
+            alerts.iter().map(|a| a.code.as_str()).collect::<Vec<_>>(),
+            ["grant_pk_mismatch", "unknown_format"]
         );
     }
 

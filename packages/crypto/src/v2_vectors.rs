@@ -519,12 +519,10 @@ pub(crate) fn generate_sealed_document() -> Value {
         ok(
             "openTier",
             open_step(2, &d, tier, &t.blob, std::slice::from_ref(&rewrapped)),
-            json!({"pplaintextHex": ""}),
+            json!({"plaintextHex": hex::encode(&pt)}),
         ),
         "a header re-wrapped to epoch 2 opens the same blob (the DEK is kept)",
     ));
-    let last = steps.last_mut().unwrap();
-    last["expect"] = json!({"plaintextHex": hex::encode(&pt)});
 
     // A header sealed to a key of another format is refused at seal time.
     let mut wrong = ctx.current_recipient(&admin_group).unwrap();

@@ -98,7 +98,7 @@ Response: { "sessionsTerminated": number, "hubIds": string[] }
 
 POST /api/account/lockdown/complete
 Auth: Required
-Body: { "pukRotated": boolean, "hubKeysRotated": string[], "hubKeysFailed": string[] }
+Body: { "pukRotated": boolean, "groupsRotated": string[], "groupsFailed"?: string[] }
 Response: { "ok": true }
 ```
 

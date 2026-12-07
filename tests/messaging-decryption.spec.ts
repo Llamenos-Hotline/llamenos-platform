@@ -17,11 +17,13 @@
  *     PROTOCOL.md §2.4.
  *
  *  3. A message that arrived before the claim was sealed to the admins alone,
- *     and nothing ever added the claimer (#1512, #2046). An admin client now
- *     re-wraps those content keys for the assignee's devices
- *     (`src/client/lib/assignee-rewrap.ts`, PROTOCOL.md §2.4.1) — on the
- *     assignment event when an admin is online, and on the next admin client
- *     to connect when none is.
+ *     and nothing ever added the claimer (#1512, #2046). Messages are now
+ *     sealed to the conversation's thread key (PROTOCOL.md §2.4.1, §2.7): a
+ *     waiting conversation's generation is sealed to the channel's responders
+ *     group and `admins`, so the claimer reads the pre-claim messages through
+ *     its responders epoch. That epoch reaches the volunteer's device as a
+ *     grant an admin's device makes — on the spot when an admin is online, and
+ *     from the next admin client to connect when none is.
  *
  * This spec asserts the outcome — the claiming volunteer's client renders the
  * plaintext — rather than any envelope count, so it fails if any of the three
@@ -158,7 +160,7 @@ async function volunteerWithUnclaimedMessage(
 
   // Logging in registers this device as an HPKE recipient. Without it the
   // server has no X25519 key for the volunteer: nothing could be sealed to
-  // them at write time, and the re-wrap would have no key to seal to either.
+  // them at write time, and no grant could be made to their device either.
   await expect.poll(async () => {
     const { data } = await apiGet<DeviceOverview>(request, '/admin/devices/overview')
     const entry = data?.entries?.find((e) => e.displayName === volunteerName)
@@ -205,7 +207,7 @@ test.describe('server-written messages decrypt in the real client', () => {
   test.slow()
   test.setTimeout(240_000)
 
-  test('an online admin re-wraps pre-claim messages for the claiming volunteer', async ({ browser, page, request }) => {
+  test('with an admin online, the claiming volunteer reads the messages from before the claim', async ({ browser, page, request }) => {
     const consoleErrors = watchConsole(page)
     // A hub of this test's own, never deleted: the shared admin is a member of
     // it, so every other worker's admin client polls it, and deleting it would
@@ -219,10 +221,11 @@ test.describe('server-written messages decrypt in the real client', () => {
         await volunteerWithUnclaimedMessage(page, admin.page, request, hubId)
 
       // --- The volunteer claims ------------------------------------------
-      // `POST /claim` publishes `conversation:assigned`; the admin client
-      // answers it by re-wrapping the pre-claim message's content key for the
-      // volunteer's device, and the server's `conversation:envelopes-added`
-      // makes the volunteer's open thread re-read its messages.
+      // The pre-claim message is sealed to the waiting thread-key generation
+      // (responders + admins); the online admin client has granted the
+      // volunteer's device its responders epoch, so it opens in place. The
+      // claim moves later messages to a generation sealed to the volunteer's
+      // user group and admins.
       await openConversation(page, label)
       await claimOpenConversation(page)
 
@@ -235,7 +238,7 @@ test.describe('server-written messages decrypt in the real client', () => {
       await expectVolunteerReads(page.getByTestId(TestIds.CONVERSATION_THREAD), preClaimBody, postClaimBody)
 
       // --- Proof 2: the admin is still a reader of both -------------------
-      // The re-wrap appends envelopes; it must never cost an existing reader.
+      // A claim moves the thread to a new generation; it must never cost an existing reader.
       const adminThread = await openConversation(admin.page, label)
       await expect(adminThread.getByTestId(TestIds.MESSAGE_PLAINTEXT).filter({ hasText: preClaimBody })).toHaveCount(1, { timeout: 20_000 })
       await expect(adminThread.getByTestId(TestIds.MESSAGE_PLAINTEXT).filter({ hasText: postClaimBody })).toHaveCount(1)
@@ -249,7 +252,7 @@ test.describe('server-written messages decrypt in the real client', () => {
     }
   })
 
-  test('the first admin client to come online re-wraps a claim made while none was', async ({ browser, page, request }) => {
+  test('a claim made while no admin client was online is readable once one connects', async ({ browser, page, request }) => {
     const consoleErrors = watchConsole(page)
     // A hub of this test's own, never deleted: the shared admin is a member of
     // it, so every other worker's admin client polls it, and deleting it would
@@ -271,9 +274,10 @@ test.describe('server-written messages decrypt in the real client', () => {
     await claimOpenConversation(page)
 
     // --- An admin client connects AFTER the claim -------------------------
-    // It never saw the `conversation:assigned` event. Its reconnect sweep of
-    // the hub's active conversations is what closes the gap (PROTOCOL.md
-    // §2.4.1, "Availability").
+    // The volunteer's device opens the pre-claim message once it holds a
+    // responders epoch, and only an admin device makes that grant. Any grant
+    // the setup admin did not make before closing, this client's sync makes
+    // (PROTOCOL.md §2.7, "Grants").
     const lateAdmin = await openAdminClient(browser, hubId)
     try {
       // --- Proof: the claimer's open thread now reads the pre-claim message

@@ -168,7 +168,6 @@ class DashboardInitialHubSelectionTest {
             val repoApi = mockk<ApiService>()
             coEvery { repoApi.getHubs() } returns
                 HubsListResponse(listOf(makeHub("hub-first"), makeHub("hub-second")))
-            // switchHub always refreshes the hub key; a 404 here only means "no key for you".
             val hubRepository = HubRepository(repoApi, state, mockk(relaxed = true))
 
             DashboardViewModel(
