@@ -16,8 +16,8 @@ import { storedInvite } from '../helpers/signed-invite'
 function makeUserRow(overrides: Record<string, unknown> = {}) {
   return {
     pubkey: 'pk-1',
-    displayName: 'Alice',
-    phone: '+15551234567',
+    nameSealed: null,
+    phoneSealed: null,
     roles: ['role-volunteer'],
     hubRoles: [],
     active: true,

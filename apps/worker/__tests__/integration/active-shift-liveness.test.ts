@@ -48,6 +48,7 @@ import { IdentityService } from '../../services/identity'
 import { CallsService } from '../../services/calls'
 import { resolveRingableVolunteers } from '../../services/ringing'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { sealUserName, sealUserPhone } from '../../lib/crypto'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -165,8 +166,8 @@ beforeAll(async () => {
     ALL_PUBKEYS.map((pubkey, i) => ({
       pubkey,
       roles: [],
-      displayName: pubkey.slice(0, 12),
-      phone: `+1555000${String(i).padStart(4, '0')}`,
+      nameSealed: sealUserName(pubkey.slice(0, 12), pubkey, 'a'.repeat(64)),
+      phoneSealed: sealUserPhone(`+1555000${String(i).padStart(4, '0')}`, pubkey, 'a'.repeat(64)),
       active: true,
       onBreak: false,
       callPreference: 'phone',

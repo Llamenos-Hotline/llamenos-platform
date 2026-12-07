@@ -41,7 +41,7 @@ import { IdentityService } from '../../services/identity'
 import identityRoutes from '../../routes/identity'
 import type { AppEnv } from '../../types'
 import { revokedSigningKeys } from '../../lib/revoked-signing-keys'
-import { sealUserPhone } from '../../lib/crypto'
+import { sealUserName, sealUserPhone } from '../../lib/crypto'
 import { memberDirectoryResponseSchema } from '@protocol/schemas/users'
 import {
   DEFAULT_ROLES,
@@ -164,7 +164,7 @@ beforeAll(async () => {
   }
   const row = (a: Actor, displayName: string | null, active = true) => ({
     pubkey: a.pubkey,
-    displayName,
+    nameSealed: displayName === null ? null : sealUserName(displayName, a.pubkey, KEK),
     phoneSealed: sealUserPhone(PHONE, a.pubkey, KEK),
     roles: a.roles,
     hubRoles: a.hubRoles,

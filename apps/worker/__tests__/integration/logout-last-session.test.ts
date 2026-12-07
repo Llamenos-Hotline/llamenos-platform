@@ -30,6 +30,7 @@ import { ActiveShiftsService } from '../../services/active-shifts'
 import { IdentityService } from '../../services/identity'
 import { MAX_SESSION_LIFETIME_MS, SESSION_DURATION_MS } from '../../lib/session-renewal'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { sealUserName } from '../../lib/crypto'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -71,7 +72,7 @@ beforeAll(async () => {
     [PK_USER, PK_BYSTANDER].map(pubkey => ({
       pubkey,
       roles: [],
-      displayName: pubkey.slice(0, 12),
+      nameSealed: sealUserName(pubkey.slice(0, 12), pubkey, 'a'.repeat(64)),
       active: true,
       hubRoles: [],
     })),

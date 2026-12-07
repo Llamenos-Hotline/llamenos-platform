@@ -208,7 +208,7 @@ describe('the signing keys whose seeds this repository published', () => {
 
   describe('resolve to no user, even where the database still holds a super-admin row for them', () => {
     const adminRow = (pubkey: string) => ({
-      pubkey, displayName: 'Row', phone: '', roles: ['role-super-admin'], hubRoles: [], active: true,
+      pubkey, nameSealed: null, phoneSealed: null, roles: ['role-super-admin'], hubRoles: [], active: true,
       createdAt: new Date(), updatedAt: new Date(), encryptedSecretKey: '', transcriptionEnabled: true,
       spokenLanguages: ['en'], uiLanguage: 'en', profileCompleted: true, onBreak: false, callPreference: 'phone',
       supportedMessagingChannels: null, messagingEnabled: null, specializations: [], maxCaseAssignments: null,

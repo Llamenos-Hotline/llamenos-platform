@@ -41,7 +41,10 @@ import { requireDatabaseUrl } from '../helpers/database-url'
 import { seedHubRolesCache } from '../helpers/hub-roles-cache'
 
 const db = createDatabase(requireDatabaseUrl())
-const KEK = 'c'.repeat(64)
+// The KEK the other integration-bun files seal under. `mock.module` is process-wide in
+// bun, so another file's routes may be served by this file's auth stand-in (and this
+// file's by theirs); both must open the same users.
+const KEK = 'a'.repeat(64)
 const HMAC = 'd'.repeat(64)
 
 const rand = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, '0')).join('')

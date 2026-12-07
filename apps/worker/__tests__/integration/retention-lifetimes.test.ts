@@ -583,7 +583,7 @@ describe('an administrator deleting a user runs the erasure cascade (#1620 gap 3
     const hubId = await createHub()
     const pubkey = crypto.randomUUID().replace(/-/g, '').padEnd(64, '0')
     await fresh.db.insert(schema.users).values({
-      pubkey, displayName: 'Leaving', hubRoles: [{ hubId, roleIds: ['role-volunteer'] }],
+      pubkey, hubRoles: [{ hubId, roleIds: ['role-volunteer'] }],
     } as never)
     await fresh.db.insert(schema.hubKeys).values({ hubId, recipientPubkey: pubkey, enc: 'enc', ct: 'ct' })
 

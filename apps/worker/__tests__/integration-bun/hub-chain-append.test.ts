@@ -51,7 +51,7 @@ import { storedInvite } from '../helpers/signed-invite'
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
 const chain = new HubChainService(db)
-const identity = new IdentityService(db)
+const identity = new IdentityService(db, undefined, 'a'.repeat(64))
 
 const createdUsers: string[] = []
 const createdHubs: string[] = []

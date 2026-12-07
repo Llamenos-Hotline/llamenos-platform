@@ -147,7 +147,6 @@ beforeAll(async () => {
   await db.insert(users).values(
     [...ACTORS, ...SUBJECTS].map(a => ({
       pubkey: a.pubkey,
-      displayName: null,
       phoneSealed: sealUserPhone(PHONE, a.pubkey, KEK),
       roles: a.roles,
       hubRoles: a.hubRoles,
