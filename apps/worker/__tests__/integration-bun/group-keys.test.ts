@@ -409,6 +409,38 @@ describe('a document is (hub, type, doc), never a bare id (#2961 review)', () =>
   })
 })
 
+describe('the re-wrap queue (§2.7)', () => {
+  // The limit bounds the queue, not the rows looked at: headers already at the
+  // current epoch must not fill it and leave a stale one never listed.
+  it('lists a stale header however many current ones the group has', async () => {
+    const { admin, vol, hubId } = await granted()
+    const members = [{ kind: 'purpose' as const, subject: 'members' }]
+    const ref = (id: string) => ({ hub: hubId, typeRef: HUB_VALUE_TYPE.tag, doc: id, schemaVersion: HUB_VALUE_SCHEMA_VERSION })
+    const sealTag = (id: string) => admin.call<HubTier>('sealTier', {
+      doc: ref(id), tier: 'hub', plaintextHex: hex(id), groups: members,
+    })
+    await admin.load(hubId)
+    const before = sealTag('written-before')
+
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol.pubkey, bundle: 'role-volunteer' })
+    await admin.load(hubId)
+    const { pending } = admin.call<{ pending: { group: string }[] }>('rotationPending', { hub: hubId })
+    await chain.append(hubId, admin.call<HubChainLink>('rotateGroup', {
+      hub: hubId, signerUserHead: admin.head, target: { group: pending[0]!.group }, reason: 'removal',
+    }))
+    await keys.putGrants(hubId, admin.pubkey, await pendingGrantsOf(hubId, admin))
+    await admin.load(hubId)
+    for (const id of ['current-1', 'current-2', 'current-3']) {
+      const sealed = sealTag(id)
+      await db.transaction(tx => keys.putHubValue(tx, hubId, HUB_VALUE_TYPE.tag, id, sealed))
+    }
+    // Stored after the current ones, past the write guard, as a row still waiting for its re-wrap.
+    await keys.putHeaders(db, ref('written-before'), [before])
+
+    expect((await keys.staleHeaders(hubId, 2)).map(s => [s.doc.doc, s.header.epoch])).toEqual([['written-before', 1]])
+  })
+})
+
 describe('sealFor and thread keys (§2.7)', () => {
   it('seals server-written content to chain-signed keys; generation 1 then a client generation 2', async () => {
     const admin = await makeClient('admin')

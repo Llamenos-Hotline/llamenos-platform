@@ -7,13 +7,15 @@
  *
  * - a grant is stored only if it passes checks 1–3 against the stored chain
  *   (`ffi_v2` `verifyGrant`; #2961 Model 4, A2) — clients still run all four;
- * - a thread-key generation is stored only if its record verifies and it is
- *   the next generation (`(thread_id, gen)` is the compare-and-set);
+ * - a thread-key generation is either generation 1, which the crate mints here
+ *   for a new thread, or a client's, stored only if its record verifies and it
+ *   is the next generation (`(thread_id, gen)` is the compare-and-set);
  * - a write of a ported type is refused unless, for every declared group,
  *   a header exists at that group's CURRENT epoch per the chain (the write
- *   guard, §2.7: it reads only clear columns).
+ *   guard, §2.7: it reads only clear columns). A client-sealed thread message
+ *   may instead carry the one header of the thread's current, fresh generation.
  */
-import { and, asc, desc, eq, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm'
 import { CryptoError, v2ServerCall, type HubChainInput } from '@llamenos/crypto/ffi'
 import type {
   CurrentEpochGroup,
@@ -68,8 +70,9 @@ export interface DeclaredReaders {
 export type DocScope = Pick<DocRef, 'hub' | 'typeRef'>
 
 /**
- * The predicate every header read, write and delete starts from. A document
- * id is unique only within its type in its hub — tag, team and role ids are
+ * The predicate every read, replacement and delete of a named document's headers
+ * starts from (the re-wrap queue reads a group's headers, across documents). A
+ * document id is unique only within its type in its hub — tag, team and role ids are
  * client-chosen, each unique only in its own table — so a header query keyed
  * by id alone reaches other documents' headers (#2961 review).
  */
@@ -100,8 +103,9 @@ export class GroupKeysService {
   /**
    * The hub's chain as one operation sees it: the verifier input and what the
    * crate derived from it. An operation that checks headers and then seals
-   * reads and verifies the chain once, so the check and the seal agree on the
-   * epochs — and a webhook does not pay for the verification several times.
+   * reads the stored chain once and hands both the same links, so the check and
+   * the seal agree on the epochs. (The crate verifies the links it is given on
+   * every call.)
    */
   async chainView(hubId: string, db: Reader = this.db): Promise<ChainView> {
     const chain = await this.chainInput(db, hubId)
@@ -279,10 +283,14 @@ export class GroupKeysService {
       const rows = await this.db
         .select()
         .from(sealedDocumentHeaders)
-        .where(and(eq(sealedDocumentHeaders.hubId, hubId), eq(sealedDocumentHeaders.rk, 1), eq(sealedDocumentHeaders.rid, g.group)))
+        .where(and(
+          eq(sealedDocumentHeaders.hubId, hubId),
+          eq(sealedDocumentHeaders.rk, 1),
+          eq(sealedDocumentHeaders.rid, g.group),
+          lt(sealedDocumentHeaders.epoch, g.epoch),
+        ))
         .limit(limit)
       for (const r of rows) {
-        if (r.epoch >= g.epoch) continue
         out.push({ doc: { hub: r.hubId, typeRef: r.typeRef, doc: r.docId, schemaVersion: r.schemaVersion }, header: { tier: r.tier, rk: r.rk, rid: r.rid, epoch: r.epoch, head: { seq: r.headSeq, hash: r.headHash }, enc: r.enc, ct: r.ct } })
       }
     }
