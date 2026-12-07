@@ -25,7 +25,7 @@
  * Needs DATABASE_URL (a per-run database, #2912). MUST run under `bun test`.
  */
 import { afterAll, describe, expect, it } from 'bun:test'
-import { eq, inArray } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
@@ -463,5 +463,36 @@ describe('erasure of a responder (#2961 Model 3)', () => {
     expect(await vol1.open(hubId, conv, after.messageId)).toBe('refused:no_held_epoch')
     expect(await vol2.open(hubId, conv, after.messageId)).toBe('after the erasure')
     expect(await admin.open(hubId, conv, after.messageId)).toBe('after the erasure')
+  }, SCENARIO_MS)
+
+  it.each(['claim', 'transfer'] as const)('a %s racing the erasure waits for it and is refused', async (how) => {
+    const { hubId, vol1 } = await hub(true)
+    const { conversationId } = await receive(hubId, sender(), 'hello')
+    // The erasure holds the user's row from its first statement to its commit.
+    const locked = Promise.withResolvers<void>()
+    const commit = Promise.withResolvers<void>()
+    const erasing = db.transaction(async (tx) => {
+      await tx.update(users).set({ status: 'erased' }).where(eq(users.pubkey, vol1.pubkey))
+      locked.resolve()
+      await commit.promise
+    })
+    await locked.promise
+    let settled = false
+    const assigning = (how === 'claim'
+      ? service.claim(conversationId, vol1.pubkey)
+      : service.update(conversationId, { assignedTo: vol1.pubkey }))
+      .catch((e: unknown) => e)
+      .finally(() => { settled = true })
+    // Until it is waiting on that row (or, wrongly, has finished without looking).
+    for (;;) {
+      const waiting = await db.execute<{ n: number }>(sql`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`)
+      if (settled || waiting[0]!.n > 0) break
+    }
+    commit.resolve()
+    await erasing
+    expect(await assigning).toMatchObject({ status: 409, code: 'assignee_erased' })
+    expect((await service.getById(conversationId)).assignedTo).toBeNull()
   }, SCENARIO_MS)
 })

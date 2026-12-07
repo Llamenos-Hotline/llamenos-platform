@@ -362,10 +362,12 @@ export class ConversationsService {
    * would leave the thread with no reader but `admins`, so it is refused,
    * naming why. Their app creates it when they next open it.
    */
-  private async assertAssigneeCanHoldThread(hubId: string, assignee: string, db: Pick<Database, 'select'> = this.db): Promise<void> {
+  private async assertAssigneeCanHoldThread(hubId: string, assignee: string, db: Pick<Database, 'select'>): Promise<void> {
     // An erased account's user group stays on the chain, and its device kept
-    // the secret: nothing may be sealed to it again.
-    const [account] = await db.select({ status: users.status }).from(users).where(eq(users.pubkey, assignee))
+    // the secret: nothing may be sealed to it again. FOR SHARE, held by the
+    // caller's transaction to commit: an assignment racing an erasure either
+    // reads the status it commits, or is released by the erasure that waits.
+    const [account] = await db.select({ status: users.status }).from(users).where(eq(users.pubkey, assignee)).for('share')
     if (account?.status === 'erased') {
       throw new ServiceError(409, 'The assignee\'s account has been erased', 'assignee_erased')
     }
@@ -497,9 +499,6 @@ export class ConversationsService {
     if (input.metadata?.type !== undefined) {
       throw new ServiceError(400, 'A conversation\'s type is fixed at creation', 'conversation_type_immutable')
     }
-    if (input.assignedTo && input.assignedTo !== current.assignedTo && isThread(current)) {
-      await this.assertAssigneeCanHoldThread(current.hubId, input.assignedTo)
-    }
     const updates: Record<string, unknown> = {
       updatedAt: new Date(),
     }
@@ -518,11 +517,16 @@ export class ConversationsService {
       updates.metadata = sql`COALESCE(${conversations.metadata}, '{}'::jsonb) || ${conversations.metadata.mapToDriverValue(input.metadata)}::jsonb`
     }
 
-    const [row] = await this.db
-      .update(conversations)
-      .set(updates)
-      .where(eq(conversations.id, id))
-      .returning()
+    const [row] = await this.db.transaction(async (tx) => {
+      if (input.assignedTo && input.assignedTo !== current.assignedTo && isThread(current)) {
+        await this.assertAssigneeCanHoldThread(current.hubId, input.assignedTo, tx)
+      }
+      return tx
+        .update(conversations)
+        .set(updates)
+        .where(eq(conversations.id, id))
+        .returning()
+    })
 
     if (!row) throw new ServiceError(404, 'Conversation not found')
     return row
@@ -556,16 +560,18 @@ export class ConversationsService {
    */
   async claim(id: string, pubkey: string): Promise<ConversationRow> {
     const target = await this.getById(id)
-    if (isThread(target)) await this.assertAssigneeCanHoldThread(target.hubId, pubkey)
-    const [row] = await this.db
-      .update(conversations)
-      .set({
-        assignedTo: pubkey,
-        status: 'active',
-        updatedAt: new Date(),
-      })
-      .where(and(eq(conversations.id, id), eq(conversations.status, 'waiting')))
-      .returning()
+    const [row] = await this.db.transaction(async (tx) => {
+      if (isThread(target)) await this.assertAssigneeCanHoldThread(target.hubId, pubkey, tx)
+      return tx
+        .update(conversations)
+        .set({
+          assignedTo: pubkey,
+          status: 'active',
+          updatedAt: new Date(),
+        })
+        .where(and(eq(conversations.id, id), eq(conversations.status, 'waiting')))
+        .returning()
+    })
 
     if (!row) {
       // Distinguish "doesn't exist" (404) from "already claimed" (409) by
