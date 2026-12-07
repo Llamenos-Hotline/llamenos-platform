@@ -247,8 +247,12 @@ jobs:
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
         with:
           bun-version: ${{ env.BUN_VERSION }}
+      # Cold and fully verified, as in the release build: the Linux-built
+      # dependency cache can never hit on the Windows leg anyway.
       - name: Install dependencies
         uses: ./.github/actions/bun-install
+        with:
+          cache: none
       - name: Run codegen
         run: |
           bun run codegen
