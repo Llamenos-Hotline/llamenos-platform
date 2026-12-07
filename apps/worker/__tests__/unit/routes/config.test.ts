@@ -176,6 +176,25 @@ describe('config route', () => {
       expect(body.needsBootstrap).toBe(false)
     })
 
+    // --- Default phone country (#3563) ---------------------------------------
+    it('serves the deployment\'s DEFAULT_PHONE_COUNTRY so a phone field reads national input in it', async () => {
+      const app = createTestApp({ services: createMockServices(), env: { DEFAULT_PHONE_COUNTRY: 'mx' } })
+      const body = await (await app.request('/')).json()
+      expect(body.defaultPhoneCountry).toBe('MX')
+    })
+
+    it('omits defaultPhoneCountry when none is configured, rather than guessing one', async () => {
+      const app = createTestApp({ services: createMockServices() })
+      const body = await (await app.request('/')).json() as Record<string, unknown>
+      expect(body).not.toHaveProperty('defaultPhoneCountry')
+    })
+
+    it('omits defaultPhoneCountry when the configured value is not a country', async () => {
+      const app = createTestApp({ services: createMockServices(), env: { DEFAULT_PHONE_COUNTRY: 'ZZ' } })
+      const body = await (await app.request('/')).json() as Record<string, unknown>
+      expect(body).not.toHaveProperty('defaultPhoneCountry')
+    })
+
     // --- Unauthenticated disclosure (#1710) ---------------------------------
     // This route answers anyone who can reach the host. The assertions below
     // are about the SHAPE, not about any one field: a widening of the
@@ -184,7 +203,7 @@ describe('config route', () => {
 
     it('exposes exactly the agreed public key set and nothing else', async () => {
       const services = createMockServices()
-      const app = createTestApp({ services })
+      const app = createTestApp({ services, env: { DEFAULT_PHONE_COUNTRY: 'US' } })
 
       const res = await app.request('/')
       expect(res.status).toBe(200)
@@ -193,6 +212,7 @@ describe('config route', () => {
       expect(Object.keys(body).sort()).toEqual([
         'apiVersion',
         'channels',
+        'defaultPhoneCountry',
         'hotlineName',
         'hotlineNumber',
         'minApiVersion',

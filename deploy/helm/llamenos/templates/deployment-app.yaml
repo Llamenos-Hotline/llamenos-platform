@@ -171,6 +171,10 @@ spec:
             - name: APP_DOWNLOAD_URL
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.app.env.DEFAULT_PHONE_COUNTRY }}
+            - name: DEFAULT_PHONE_COUNTRY
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.app.env.BAN_KEY_REPLACED_ACK }}
             {{- /* One-boot acknowledgement of a deliberately replaced ban-hash-key (#2829). */}}
             - name: BAN_KEY_REPLACED_ACK

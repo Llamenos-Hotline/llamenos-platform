@@ -1,6 +1,6 @@
 import { type APIRequestContext } from '@playwright/test'
 import { test as base, createBdd } from 'playwright-bdd'
-import { ADMIN_SEED, createHubViaApi, ensureAdminRole, registerDeviceKeyViaApi, type RoleDefinition } from '../api-helpers'
+import { ADMIN_SEED, createHubViaApi, disableMockTelephonyViaApi, ensureAdminRole, registerDeviceKeyViaApi, type RoleDefinition } from '../api-helpers'
 import type { SeededConversation } from '../conversation-seeding'
 import type { JSONValue } from 'postgres'
 import { devSurfaceHeaders } from '../dev-surface-secret'
@@ -146,6 +146,8 @@ export type TestToolsWorld = {
   volunteer?: { pubkey: string; deviceKey: string }
   /** The call or conversation a Test tools result named, once the scenario has read it from the page. */
   ref?: string
+  /** Set once the scenario has put the worker's hub on the mock provider; the fixture takes it off. */
+  mockProviderEnabled?: boolean
 }
 
 /** Multi-hub scenarios (hub-steps.ts, multi-hub-call-steps.ts). */
@@ -412,8 +414,12 @@ export const test = base.extend<
   hubsWorld: async ({}, use) => {
     await use({})
   },
-  testToolsWorld: async ({}, use) => {
-    await use({})
+  testToolsWorld: async ({ backendRequest, workerHub }, use) => {
+    const world: TestToolsWorld = {}
+    await use(world)
+    // The worker's hub outlives the scenario. A mock provider left on it is a configured
+    // provider to every later scenario, e.g. "no provider configured" in telephony-provider.feature.
+    if (world.mockProviderEnabled) await disableMockTelephonyViaApi(backendRequest, workerHub)
   },
   shiftsWorld: async ({}, use) => {
     await use({})

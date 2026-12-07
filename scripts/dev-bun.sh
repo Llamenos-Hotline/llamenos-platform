@@ -88,6 +88,9 @@ cmd_start() {
     export ADMIN_DECRYPTION_PUBKEY="${ADMIN_DECRYPTION_PUBKEY:-27f9c3be4b64aa793509386bc20da41a1ce70df8f360d574f20035a17726a177}"
   fi
   export HOTLINE_NAME="${HOTLINE_NAME:-Llámenos (Dev)}"
+  # The country national-format phone numbers are read in (#3563). The desktop E2E
+  # suite assumes the same US deployment as docker-compose.test.yml.
+  export DEFAULT_PHONE_COUNTRY="${DEFAULT_PHONE_COUNTRY:-US}"
   # ENVIRONMENT is required unconditionally by apps/worker/lib/config.ts, and it is
   # the FIRST of the factors that open the dev-only test-reset/test-promote-admin
   # routes the admin bootstrap flow relies on — it must always be set for local

@@ -214,6 +214,8 @@ const env: Record<string, unknown> = {
   // The invite page's download link — apps/worker/routes/invite-page.ts.
   // validateConfig() has already refused a malformed value.
   APP_DOWNLOAD_URL: process.env.APP_DOWNLOAD_URL || undefined,
+  // Served as `defaultPhoneCountry` in GET /api/config (routes/config.ts, #3563).
+  DEFAULT_PHONE_COUNTRY: process.env.DEFAULT_PHONE_COUNTRY || undefined,
   DEV_RESET_SECRET: process.env.DEV_RESET_SECRET || undefined,
   E2E_TEST_SECRET: process.env.E2E_TEST_SECRET || undefined,
   DEV_ROUTES_ENABLED: process.env.DEV_ROUTES_ENABLED || undefined,

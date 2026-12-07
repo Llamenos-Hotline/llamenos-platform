@@ -3,6 +3,12 @@
  * it is a dialable E.164 number. The audit created invites from the real field and
  * found a national-format number stored as another country's (`(555) 555-0133` →
  * `+5555550133`, Brazil), later dialled with the hotline caller ID.
+ *
+ * What `isDialablePhone` guarantees is the SHAPE of a routable number — a real
+ * country code and a length that country allows. It does not say the digits
+ * belong to the country the user meant: `+5555550133` is a possible Brazilian
+ * length and is accepted (pinned below, #3563). Reading national input in the
+ * right country is the phone field's job (`phone-input.test.tsx`).
  */
 import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
@@ -29,6 +35,17 @@ describe('isDialablePhone', () => {
     ['text', 'not-a-phone'],
   ])('refuses %s', (_label, n) => {
     expect(isDialablePhone(n)).toBe(false)
+  })
+})
+
+describe('isDialablePhone — the limit (#3563)', () => {
+  // These are accepted. A tightening that refuses them must change this test on purpose.
+  it.each([
+    ['a possible Brazilian length, however the digits came to be there', '+5555550133'],
+    ['a NANP number no area code can start with', '+10555550133'],
+    ['a NANP number in an unassigned exchange range', '+11115550133'],
+  ])('accepts %s', (_label, n) => {
+    expect(isDialablePhone(n)).toBe(true)
   })
 })
 

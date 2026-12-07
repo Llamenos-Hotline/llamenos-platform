@@ -946,6 +946,7 @@
     "wiping": "Kúu borrado de emergencia..."
   },
   "phone": {
+    "countryCodeRequired": "Kajie’é xíꞌin + ta código país, á kaji ɨɨn país xi’na.",
     "hint": "Kaji país ta chikaa número",
     "invalid": "Número de teléfono ña va̱ꞌa",
     "noCountry": "Ñá ni̱ nani̱ꞌí país.",

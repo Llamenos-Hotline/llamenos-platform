@@ -3,12 +3,12 @@ import { useState, forwardRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import PhoneInputPrimitive, {
   getCountryCallingCode,
-  isValidPhoneNumber,
   type Country,
   type Value,
 } from 'react-phone-number-input'
+import { parseIncompletePhoneNumber } from 'libphonenumber-js/min'
 import flags from 'react-phone-number-input/flags'
-import { CheckIcon, ChevronsUpDown } from 'lucide-react'
+import { CheckIcon, ChevronsUpDown, Globe } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import {
@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/command'
 import { cn } from '@/lib/utils'
 import { isDialablePhone } from '@protocol/schemas/common'
+import { useConfig } from '@/lib/config'
 
 const E164_REGEX = /^\+\d{7,15}$/
 
@@ -33,20 +34,33 @@ type ValidationState = 'empty' | 'partial' | 'valid' | 'invalid'
 
 function getValidationState(value: string, dialable: boolean): ValidationState {
   if (!value || value === '+') return 'empty'
-  if (dialable ? isDialablePhone(value) : isValidPhoneNumber(value)) return 'valid'
+  if (dialable ? isDialablePhone(value) : isValidE164(value)) return 'valid'
   // Still typing — don't show error for short partial numbers
   const digits = value.replace(/\D/g, '')
   if (digits.length < 7) return 'partial'
   return 'invalid'
 }
 
+/** Digits with no leading `+`: a national-format number, which only a country can turn into a phone number. */
+function isNationalFormat(text: string): boolean {
+  // Keeps the digits, and a `+` only where it leads — the library's own reading of the text.
+  const characters = parseIncompletePhoneNumber(text)
+  return characters !== '' && !characters.startsWith('+')
+}
+
 // --- Static sub-components ---
 
-const InputComponent = forwardRef<HTMLInputElement, React.ComponentProps<'input'>>(
-  ({ className, ...props }, ref) => (
+type InputComponentProps = React.ComponentProps<'input'> & {
+  /** Whether the field can read this text. Refused text never reaches the library. */
+  accepts: (text: string) => boolean
+}
+
+const InputComponent = forwardRef<HTMLInputElement, InputComponentProps>(
+  ({ className, accepts, onChange, ...props }, ref) => (
     <Input
       ref={ref}
       className={cn('rounded-s-none rounded-e-lg', className)}
+      onChange={(event) => { if (accepts(event.target.value)) onChange?.(event) }}
       {...props}
     />
   ),
@@ -66,17 +80,13 @@ type CountryEntry = { label: string; value: Country | undefined }
 
 interface CountrySelectProps {
   disabled?: boolean
-  value: Country
+  /** Undefined while no country is selected: none is configured, picked or named by what was typed. */
+  value?: Country
   options: CountryEntry[]
   onChange: (country: Country) => void
 }
 
-interface CountrySelectInternalProps extends CountrySelectProps {
-  /** Show the calling code beside the flag, so the admin sees which country a national number will be read in. */
-  showCallingCode?: boolean
-}
-
-function CountrySelect({ disabled, value: selectedCountry, options, onChange, showCallingCode }: CountrySelectInternalProps) {
+function CountrySelect({ disabled, value: selectedCountry, options, onChange }: CountrySelectProps) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const { t } = useTranslation()
@@ -90,9 +100,13 @@ function CountrySelect({ disabled, value: selectedCountry, options, onChange, sh
           className="flex gap-1 rounded-e-none rounded-s-lg border-r-0 px-3 focus:z-10"
           disabled={disabled}
         >
-          <FlagComponent country={selectedCountry} countryName={selectedCountry} />
-          {showCallingCode && (
-            <span className="text-sm tabular-nums" data-testid="phone-calling-code">+{getCountryCallingCode(selectedCountry)}</span>
+          {selectedCountry ? (
+            <>
+              <FlagComponent country={selectedCountry} countryName={selectedCountry} />
+              <span className="text-sm tabular-nums" data-testid="phone-calling-code">+{getCountryCallingCode(selectedCountry)}</span>
+            </>
+          ) : (
+            <Globe className="size-4" aria-hidden />
           )}
           <ChevronsUpDown className={cn('-mr-2 size-4 opacity-50', disabled ? 'hidden' : 'opacity-100')} />
         </Button>
@@ -136,11 +150,6 @@ function CountrySelect({ disabled, value: selectedCountry, options, onChange, sh
   )
 }
 
-// Module-level so the library sees a stable component identity across renders.
-function CountrySelectWithCallingCode(props: CountrySelectProps) {
-  return <CountrySelect {...props} showCallingCode />
-}
-
 // --- Main component ---
 
 interface PhoneInputProps {
@@ -150,16 +159,23 @@ interface PhoneInputProps {
   placeholder?: string
   required?: boolean
   className?: string
-  defaultCountry?: Country
   /** `data-testid` for the underlying text input. */
   testId?: string
   /**
-   * Hold the value to what the hotline can dial (#2192): national-format input is
-   * read in the selected country rather than as another country's international
-   * number, the calling code is shown, and the field only calls a number valid
-   * when `isDialablePhone` accepts it. Opt in where the number will be RUNG — an
-   * invite, a user's profile. Left off, the field behaves as it always has: a ban
-   * list must accept the spoofed and unroutable numbers it exists to block.
+   * What the field calls a valid number. Left off, any E.164-shaped number is
+   * valid — a ban list must accept the spoofed and unroutable numbers it exists
+   * to block. On, the field only calls a number valid when `isDialablePhone`
+   * accepts it (#2192): opt in where the number will be RUNG — an invite, a
+   * user's profile.
+   *
+   * It decides validation only. How typed text is READ never depends on it:
+   * every field reads national-format input in the deployment's default country
+   * (`GET /api/config`), because a ban entered as `(212) 555-0133` must ban the
+   * `+12125550133` the caller will ring from, not `+2125550133` (#3563).
+   *
+   * With no country to read it in (the deployment configures none and the admin
+   * has picked none), national-format input is refused and the field says so:
+   * it takes a number that starts with `+`, or a country from the selector.
    */
   dialable?: boolean
 }
@@ -171,17 +187,34 @@ export function PhoneInput({
   placeholder,
   required,
   className,
-  defaultCountry = 'US',
   testId,
   dialable = false,
 }: PhoneInputProps) {
   const { t } = useTranslation()
+  // The deployment's configured country, never a constant: a guessed country
+  // turns another country's national number into a valid but wrong one.
+  const { defaultPhoneCountry } = useConfig()
   const [touched, setTouched] = useState(false)
+  // The country the selector shows. The library reports it when it differs from
+  // `defaultCountry` at mount, and on every change after — including the one it
+  // makes itself when `defaultCountry` arrives late (`GET /api/config` still in
+  // flight at mount). It leaves a user's pick or an entered number alone.
+  const [country, setCountry] = useState<Country | undefined>(defaultPhoneCountry)
+  const [refusedNational, setRefusedNational] = useState(false)
+
+  // With no country selected the library would prefix `+` to national digits and
+  // read them as another country's number: `(555) 555-0133` as Brazil's (#2192).
+  function accepts(text: string): boolean {
+    const refused = !country && isNationalFormat(text)
+    setRefusedNational(refused)
+    return !refused
+  }
+  const needsCountryCode = !country && refusedNational
 
   // Validation: don't show "invalid" for partial numbers (still typing)
   const validationState = getValidationState(value, dialable)
-  const showValid = touched && validationState === 'valid'
-  const showInvalid = touched && validationState === 'invalid'
+  const showValid = !needsCountryCode && touched && validationState === 'valid'
+  const showInvalid = !needsCountryCode && touched && validationState === 'invalid'
 
   return (
     <div
@@ -190,13 +223,14 @@ export function PhoneInput({
     >
       <PhoneInputPrimitive
         className="flex"
-        // Omitted (not `false`) when dialable: an explicit `false` makes the library refuse a typed `+`.
-        {...(dialable ? {} : { international: true as const })}
-        defaultCountry={defaultCountry}
+        // `international` is left unset, not `false`: an explicit `false` makes the library refuse a typed `+`.
+        defaultCountry={defaultPhoneCountry}
         value={(value || undefined) as Value | undefined}
         onChange={(val?: Value) => onChange(val || '')}
+        onCountryChange={(next?: Country) => { setCountry(next); setRefusedNational(false) }}
+        numberInputProps={{ accepts }}
         flagComponent={FlagComponent}
-        countrySelectComponent={dialable ? CountrySelectWithCallingCode : CountrySelect}
+        countrySelectComponent={CountrySelect}
         inputComponent={InputComponent}
         smartCaret={false}
         id={id}
@@ -210,8 +244,13 @@ export function PhoneInput({
       {showInvalid && (
         <p role="alert" className="text-xs text-destructive">{t('phone.invalid')}</p>
       )}
-      {!touched && !value && (
-        <p className="text-xs text-muted-foreground">{t('phone.hint')}</p>
+      {needsCountryCode && (
+        <p role="alert" className="text-xs text-destructive">{t('phone.countryCodeRequired')}</p>
+      )}
+      {!needsCountryCode && !touched && !value && (
+        <p className="text-xs text-muted-foreground">
+          {t(country ? 'phone.hint' : 'phone.countryCodeRequired')}
+        </p>
       )}
     </div>
   )

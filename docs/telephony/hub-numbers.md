@@ -73,6 +73,17 @@ carry their own country code (`+`, `00`) can be read; a national-format declarat
 when it is *possible*, not only when it is *valid* in the public numbering plan: private PBXs
 legitimately use reserved ranges.
 
+The app reads the same value: `GET /api/config` serves it as `defaultPhoneCountry` (absent when unset
+or not a country the numbering plan knows), and every phone field in the client, including the ban
+form, reads national-format input in that country. With none set, a field refuses national-format
+input and says so: type the number with its `+` country code, or pick a country in the field first.
+
+Set it where your deployment sets everything else: `default_phone_country` in the Ansible vars
+(`vars.example.yml`, `vars-production.example.yml`; two letters or the render refuses it),
+`DEFAULT_PHONE_COUNTRY` in `deploy/docker/.env.example` for Docker Compose, and
+`app.env.DEFAULT_PHONE_COUNTRY` in the Helm values. It has no default: a country is your choice, and
+a baked-in one would read every national number on a hotline outside it as a number in that country.
+
 `extensions.conf`'s `[from-trunk]` accepts both `_X.` and `_+X.`; nothing in the dialplan needs to
 change for this.
 

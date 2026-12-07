@@ -976,8 +976,20 @@ export async function enableMockTelephonyViaApi(
   request: APIRequestContext,
   hubId: string,
 ): Promise<void> {
-  const { status, data } = await apiPut(request, hubOwnedPath('/simulated-telephony/mock', hubId), { enabled: true })
-  if (status !== 200) throw new Error(`Failed to enable mock telephony on hub ${hubId}: ${status} ${JSON.stringify(data)}`)
+  await setMockTelephonyViaApi(request, hubId, true)
+}
+
+/** Take the mock provider off a hub again; a real provider's config is never touched. */
+export async function disableMockTelephonyViaApi(
+  request: APIRequestContext,
+  hubId: string,
+): Promise<void> {
+  await setMockTelephonyViaApi(request, hubId, false)
+}
+
+async function setMockTelephonyViaApi(request: APIRequestContext, hubId: string, enabled: boolean): Promise<void> {
+  const { status, data } = await apiPut(request, hubOwnedPath('/simulated-telephony/mock', hubId), { enabled })
+  if (status !== 200) throw new Error(`Failed to set mock telephony to ${enabled} on hub ${hubId}: ${status} ${JSON.stringify(data)}`)
 }
 
 // ── Roles CRUD ────────────────────────────────────────────────────

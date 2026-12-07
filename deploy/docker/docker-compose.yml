@@ -131,6 +131,10 @@ services:
       # Optional: the invite page's "Get the app" link — an absolute https:// URL
       # (the app refuses to boot on anything else). Empty: no download link.
       - APP_DOWNLOAD_URL=${APP_DOWNLOAD_URL:-}
+      # Optional: the country (ISO 3166-1 alpha-2, e.g. US, GB, MX) national-format phone
+      # numbers are read in — by the server and by every phone field in the app (#3563).
+      # Empty: only numbers typed with their own + country code are accepted.
+      - DEFAULT_PHONE_COUNTRY=${DEFAULT_PHONE_COUNTRY:-}
       # Set ONLY to acknowledge a deliberately replaced ban-hash-key (#2829): the app
       # refuses to boot on a key other than the one the stored bans were made under, and
       # its refusal prints this value. Remove it after the one boot.

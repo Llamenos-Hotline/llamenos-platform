@@ -2847,6 +2847,7 @@
     "toggleAll": "Toggle all {{domain}} permissions"
   },
   "phone": {
+    "countryCodeRequired": "Start with + and the country code, or choose a country first.",
     "hint": "Select country and enter number",
     "invalid": "Invalid phone number",
     "noCountry": "No country found.",

@@ -946,6 +946,7 @@
     "wiping": "Tajin kayujux ronojel rech k'ayewal..."
   },
   "phone": {
+    "countryCodeRequired": "Chamajij rukʼ + xuqujeʼ ri retal ri atinamit, o nabʼe chachaʼ jun atinamit.",
     "hint": "Tacha' ri atinamit xuqujeʼ tatz'ib'aj ri ajilab'al",
     "invalid": "Man okel ta ri rajilab'al teléfono",
     "noCountry": "Majun tinamit xriqitaj.",

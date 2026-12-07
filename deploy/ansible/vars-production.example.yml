@@ -234,6 +234,16 @@ backup_rclone_remote: ""
 # surfer learns nothing from it.
 app_download_url: ""
 
+# ─── Default phone country ───────────────────────────────────────
+# The country a national-format phone number is read in: an ISO 3166-1
+# alpha-2 code such as US, GB or MX. Every phone field in the app (the ban
+# form included) and the server's hub-number matching read national input in
+# it. Optional and deliberately unset: with none, only numbers typed with
+# their own country code (+ then the code) are accepted. Set it to the
+# country your callers and volunteers dial from. Two letters or the render
+# refuses it.
+default_phone_country: ""
+
 # ─── Signal queue retention ──────────────────────────────────────
 # Days the Signal delivery queue keeps rows before cleanup (1-3650). Unset
 # keeps the worker's 30-day default. The worker refuses to boot on a value

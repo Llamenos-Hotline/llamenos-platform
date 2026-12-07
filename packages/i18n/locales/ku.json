@@ -946,6 +946,7 @@
     "wiping": "Paqijkirina acîl tê kirin..."
   },
   "phone": {
+    "countryCodeRequired": "Bi + û koda welat dest pê bike, an jî pêşî welatek hilbijêre.",
     "hint": "Welat hilbijêre û jimareyê binivîse",
     "invalid": "Jimareya têlefonê ne derbasdar e",
     "noCountry": "Tu welat nehat dîtin.",

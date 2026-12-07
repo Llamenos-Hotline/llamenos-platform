@@ -27,6 +27,8 @@ const ENV_CONSUMERS = [
   'apps/worker/lib/voip-push.ts',
   'apps/worker/lib/push-dispatch.ts',
   'apps/worker/lib/ntfy-origin.ts',
+  // Read for `routes/config.ts` through a helper, so the route's own source names no key (#3563).
+  'apps/worker/lib/phone-number.ts',
   'apps/worker/routes/config.ts',
   'apps/worker/routes/invite-page.ts',
 ]

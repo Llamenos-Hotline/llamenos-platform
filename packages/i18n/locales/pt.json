@@ -2911,6 +2911,7 @@
     "toggleAll": "Toggle all {{domain}} permissions"
   },
   "phone": {
+    "countryCodeRequired": "Comece com + e o código do país, ou escolha primeiro um país.",
     "hint": "Selecione o país e insira o número",
     "invalid": "Número de telefone inválido",
     "noCountry": "Nenhum país encontrado.",

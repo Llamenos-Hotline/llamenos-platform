@@ -1,4 +1,5 @@
-import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js/min'
+import { isSupportedCountry, parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js/min'
+import type { Env } from '../types/infra'
 
 /**
  * Telephone-number normalisation — the single place a dialled or declared number
@@ -12,21 +13,22 @@ import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js/
  * match hold whichever the carrier sends.
  */
 
-/** Env var naming the ISO 3166-1 alpha-2 country national-format numbers are read in. */
-export const DEFAULT_PHONE_COUNTRY_ENV = 'DEFAULT_PHONE_COUNTRY'
-
 /** A bare E.164 number: `+`, then 7 to 15 digits. */
 const E164 = /^\+\d{7,15}$/
 
 /**
  * The deployment's default country for national-format numbers, from
  * `DEFAULT_PHONE_COUNTRY` (e.g. `US`, `GB`). Undefined when unset or not a
- * two-letter code, in which case only numbers carrying their own country code
- * (leading `+` or `00`) can be normalised.
+ * country the numbering plan knows, in which case only numbers carrying their
+ * own country code (leading `+` or `00`) can be normalised. The same value is
+ * served to clients in `GET /api/config` (`defaultPhoneCountry`), so a phone
+ * field reads national input in the country the server will.
  */
-export function configuredDefaultCountry(env: Record<string, string | undefined> = process.env): CountryCode | undefined {
-  const raw = env[DEFAULT_PHONE_COUNTRY_ENV]?.trim().toUpperCase()
-  return raw && /^[A-Z]{2}$/.test(raw) ? (raw as CountryCode) : undefined
+export function configuredDefaultCountry(
+  env: Pick<Env, 'DEFAULT_PHONE_COUNTRY'> = { DEFAULT_PHONE_COUNTRY: process.env.DEFAULT_PHONE_COUNTRY },
+): CountryCode | undefined {
+  const raw = env.DEFAULT_PHONE_COUNTRY?.trim().toUpperCase()
+  return raw && /^[A-Z]{2}$/.test(raw) && isSupportedCountry(raw) ? (raw as CountryCode) : undefined
 }
 
 /**

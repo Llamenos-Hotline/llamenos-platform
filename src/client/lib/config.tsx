@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { getConfig, listHubs, setActiveHub, setOnHubGone } from './api'
+import { isSupportedCountry, type Country } from 'react-phone-number-input'
 import type { EnabledChannels, Hub } from '@shared/types'
 
 interface ConfigContextValue {
@@ -8,6 +9,14 @@ interface ConfigContextValue {
   channels: EnabledChannels
   setupCompleted: boolean
   needsBootstrap: boolean
+  /**
+   * The country a national-format phone number is read in, as the deployment
+   * configures it (`DEFAULT_PHONE_COUNTRY`, served by `GET /api/config`).
+   * `undefined` when the deployment sets none: a phone field then refuses
+   * national-format input and asks for the `+` country code. Never defaulted here — a guess
+   * turns another country's national number into a valid but wrong one.
+   */
+  defaultPhoneCountry: Country | undefined
   isLoading: boolean
   /**
    * Hubs the SIGNED-IN user is a member of, name-sorted. Empty until
@@ -122,6 +131,7 @@ const ConfigContext = createContext<ConfigContextValue>({
   channels: defaultChannels,
   setupCompleted: true,
   needsBootstrap: false,
+  defaultPhoneCountry: undefined,
   isLoading: true,
   hubs: [],
   hubsResolved: false,
@@ -143,6 +153,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   const [channels, setChannels] = useState<EnabledChannels>(defaultChannels)
   const [setupCompleted, setSetupCompleted] = useState(true)
   const [needsBootstrap, setNeedsBootstrap] = useState(false)
+  const [defaultPhoneCountry, setDefaultPhoneCountry] = useState<Country | undefined>()
   const [isLoading, setIsLoading] = useState(true)
   const [hubs, setHubs] = useState<Hub[]>([])
   const [hubsResolved, setHubsResolved] = useState(false)
@@ -241,6 +252,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       if (config.channels) setChannels(config.channels)
       if (config.setupCompleted !== undefined) setSetupCompleted(config.setupCompleted)
       setNeedsBootstrap(!!config.needsBootstrap)
+      const phoneCountry = config.defaultPhoneCountry
+      setDefaultPhoneCountry(phoneCountry && isSupportedCountry(phoneCountry) ? phoneCountry : undefined)
       const pubkey = config.serverPubkey
       const relayUrl = config.wsRelayUrl
       if (pubkey) setServerPubkey(pubkey)
@@ -270,7 +283,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   return (
     <ConfigContext.Provider value={{
       hotlineName, hotlineNumber, channels, setupCompleted,
-      needsBootstrap, isLoading,
+      needsBootstrap, defaultPhoneCountry, isLoading,
       hubs, hubsResolved, hubsError, currentHubId,
       setCurrentHubId, isMultiHub, refreshMemberHubs, clearMemberHubs, dropMemberHub,
       refreshConfig, serverPubkey, wsRelayUrl,

@@ -2911,6 +2911,7 @@
     "toggleAll": "Toggle all {{domain}} permissions"
   },
   "phone": {
+    "countryCodeRequired": "Magsimula sa + at sa country code, o pumili muna ng bansa.",
     "hint": "Pumili ng bansa at ilagay ang numero",
     "invalid": "Hindi wastong numero ng telepono",
     "noCountry": "Walang nahanap na bansa.",

@@ -2911,6 +2911,7 @@
     "toggleAll": "Toggle all {{domain}} permissions"
   },
   "phone": {
+    "countryCodeRequired": "Kòmanse ak + ak kòd peyi a, oswa chwazi yon peyi anvan.",
     "hint": "Chwazi peyi a epi antre nimewo",
     "invalid": "Nimewo telefòn envalid",
     "noCountry": "Pa gen peyi ki jwenn.",

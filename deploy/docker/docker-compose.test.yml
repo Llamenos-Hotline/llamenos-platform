@@ -96,6 +96,9 @@ services:
       # check is non-gating: if the `asterisk` profile is not started the report
       # is `failing` (unreachable) and the app still serves (#1418).
       - SIP_BRIDGE_URL=http://sip-bridge:3000
+      # The E2E deployment is a US one: its phone fields read national-format
+      # input as US numbers (admin-flow.feature, #3563).
+      - DEFAULT_PHONE_COUNTRY=${DEFAULT_PHONE_COUNTRY:-US}
       # Must equal the signal-notifier sidecar's value below; the app no longer
       # derives it from HMAC_SECRET.
       - NOTIFIER_TOKEN_SECRET=${NOTIFIER_TOKEN_SECRET:-ci-test-token-secret}
