@@ -15,6 +15,7 @@ import {
   files,
   contactIdentifiers,
   threadKeyGenerations,
+  users,
 } from '../db/schema'
 import type { ConversationStatus, MessageDeliveryStatus } from '../types'
 import type { IncomingMessage, MessageStatusUpdate } from '../messaging/adapter'
@@ -362,6 +363,12 @@ export class ConversationsService {
    * naming why. Their app creates it when they next open it.
    */
   private async assertAssigneeCanHoldThread(hubId: string, assignee: string, db: Pick<Database, 'select'> = this.db): Promise<void> {
+    // An erased account's user group stays on the chain, and its device kept
+    // the secret: nothing may be sealed to it again.
+    const [account] = await db.select({ status: users.status }).from(users).where(eq(users.pubkey, assignee))
+    if (account?.status === 'erased') {
+      throw new ServiceError(409, 'The assignee\'s account has been erased', 'assignee_erased')
+    }
     const { groups } = await this.keys.currentEpochs(hubId, db)
     if (!groups.some(g => g.kind === 'user' && g.subject === assignee)) {
       throw new ServiceError(409, 'The assignee has no user group in this hub yet: they must open the app once before a conversation can be assigned to them', 'assignee_has_no_user_group')

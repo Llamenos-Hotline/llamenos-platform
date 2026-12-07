@@ -247,6 +247,25 @@ export class HubChainService {
     return this.db.transaction(tx => this.appendInTx(tx, hubId, link))
   }
 
+  // --- Erased members (#2961 Model 3) ---
+
+  /**
+   * The members the chain still lists whose account has been erased: the
+   * admin-client job's queue. Erasure cannot sign a link, so until an admin
+   * device appends their `role_revoke`s no group they read is "rotation
+   * pending" and every epoch they hold stays current.
+   */
+  async erasedMembers(hubId: string): Promise<string[]> {
+    const members = (await this.state(hubId))?.members.map(m => m.user) ?? []
+    if (members.length === 0) return []
+    const rows = await this.db
+      .select({ pubkey: users.pubkey })
+      .from(users)
+      .where(and(inArray(users.pubkey, members), eq(users.status, 'erased')))
+      .orderBy(asc(users.pubkey))
+    return rows.map(r => r.pubkey)
+  }
+
   // --- Pending members (#3133) ---
 
   /** The pending members of `hubId`, oldest first: the admin-client job's queue. */
@@ -487,15 +506,17 @@ export async function lockHubRolesCache(tx: Tx, pubkeys: Iterable<string>): Prom
  * THE writer of a role grant into `users.hub_roles` (#3185): rewrite the cache
  * of `pubkeys` in `hubId` from the verified chain state: a member's hub roles become exactly their chain bundles that
  * `hubGrantableRoleIds` lets the server resolve, and a user the chain does not
- * list loses the hub. Only users with a `users` row are cached — a grant may
- * name a user who has not registered yet, and {@link cacheChainRolesOfRegistrant}
- * derives their cache when they do.
+ * list loses the hub. An erased account holds nothing, although the chain
+ * lists it until an admin device signs it out
+ * ({@link HubChainService.erasedMembers}). Only users with a `users` row are
+ * cached — a grant may name a user who has not registered yet, and
+ * {@link cacheChainRolesOfRegistrant} derives their cache when they do.
  */
 async function cacheChainRoles(tx: Tx, hubId: string, state: HubChainState, pubkeys: readonly string[]): Promise<void> {
   if (pubkeys.length === 0) return
   await lockHubRolesCache(tx, pubkeys)
   const rows = await tx
-    .select({ pubkey: users.pubkey, hubRoles: users.hubRoles })
+    .select({ pubkey: users.pubkey, hubRoles: users.hubRoles, status: users.status })
     .from(users)
     .where(inArray(users.pubkey, [...new Set(pubkeys)]))
     .for('update')
@@ -505,7 +526,7 @@ async function cacheChainRoles(tx: Tx, hubId: string, state: HubChainState, pubk
   const derived = chainDerivedHubRoles(state, await loadRoleCatalog(tx), hubId)
   for (const row of rows) {
     const prior = (row.hubRoles as HubRoleAssignment[] | null) ?? []
-    const bundles = derived.get(row.pubkey)
+    const bundles = row.status === 'erased' ? undefined : derived.get(row.pubkey)
     const hubRoles = bundles && bundles.length > 0
       ? replaceHubRole(prior, hubId, bundles)
       : prior.filter(hr => hr.hubId !== hubId)

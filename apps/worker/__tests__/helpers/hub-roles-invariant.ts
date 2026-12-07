@@ -41,13 +41,14 @@ export async function hubRolesDrift(db: Database, hubIds: readonly string[]): Pr
     if (state === null) continue
     const expected = chainDerivedHubRoles(state, catalog, hubId)
     const rows = await db
-      .select({ pubkey: users.pubkey, hubRoles: users.hubRoles })
+      .select({ pubkey: users.pubkey, hubRoles: users.hubRoles, status: users.status })
       .from(users)
       .where(sql`${users.hubRoles} @> jsonb_build_array(jsonb_build_object('hubId', ${hubId}::text))
         OR ${users.pubkey} IN (${sql.join(state.members.map(m => sql`${m.user}`), sql`, `)})`)
     for (const row of rows) {
       const cached = [...(((row.hubRoles as HubRoleAssignment[] | null) ?? []).find(hr => hr.hubId === hubId)?.roleIds ?? [])].sort()
-      const want = [...(expected.get(row.pubkey) ?? [])].sort()
+      // An erased account holds nothing, whatever the chain still lists.
+      const want = row.status === 'erased' ? [] : [...(expected.get(row.pubkey) ?? [])].sort()
       if (cached.join('\n') !== want.join('\n')) drift.push({ hubId, pubkey: row.pubkey, expected: want, cached })
     }
   }

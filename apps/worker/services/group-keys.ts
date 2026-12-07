@@ -33,7 +33,7 @@ import type {
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import { HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, SEALED_TIER_NUMBER, type StoredSealedTier } from '@protocol/schemas/sealed'
 import type { Database } from '../db'
-import { groupGrants, hubs, sealedDocumentHeaders, threadKeyGenerations } from '../db/schema'
+import { groupGrants, hubs, sealedDocumentHeaders, threadKeyGenerations, users } from '../db/schema'
 import { allHubLinks, userChainsFor } from './hub-chain'
 import { ServiceError } from './service-error'
 
@@ -116,6 +116,11 @@ export class GroupKeysService {
    * passes checks 1–3 against the stored chain or the whole batch is refused.
    * The caller must be the granter: a grant is accountable to who uploaded it.
    * Idempotent: a grant already stored is left as it is.
+   *
+   * A grant owned by an erased account is verified and not stored. Erasure is
+   * the server's act, and the chain goes on listing the member until an admin
+   * device signs them out ({@link HubChainService.erasedMembers}), so until
+   * then another device's pending-grant job still offers them their epochs.
    */
   async putGrants(hubId: string, caller: string, grants: GroupGrant[]): Promise<number> {
     return this.db.transaction(async (tx) => {
@@ -125,7 +130,15 @@ export class GroupKeysService {
         if (g.granterUser !== caller) throw new ServiceError(403, 'A grant is uploaded by its granter')
         crate(() => v2ServerCall('verifyGrant', { chain, grant: g }))
       }
-      const rows = grants.map(g => ({
+      // FOR SHARE: an erasure holds the row from its first statement to its
+      // commit, so an upload racing it reads the status it commits, and one
+      // that got here first is deleted by the erasure that waits on it.
+      const owners = [...new Set(grants.map(g => g.ownerUser).filter(o => o !== ''))]
+      const accounts = owners.length === 0
+        ? []
+        : await tx.select({ pubkey: users.pubkey, status: users.status }).from(users).where(inArray(users.pubkey, owners)).for('share')
+      const erased = new Set(accounts.filter(a => a.status === 'erased').map(a => a.pubkey))
+      const rows = grants.filter(g => !erased.has(g.ownerUser)).map(g => ({
         hubId,
         groupId: g.group,
         epoch: g.epoch,
@@ -142,6 +155,7 @@ export class GroupKeysService {
         granterHeadHash: g.granterHead.hash,
         sig: g.sig,
       }))
+      if (rows.length === 0) return 0
       const inserted = await tx.insert(groupGrants).values(rows).onConflictDoNothing().returning({ g: groupGrants.groupId })
       return inserted.length
     })

@@ -715,9 +715,13 @@ export class ErasureService {
       `)
 
       // Delete the group-epoch grants addressed to the user's devices. The
-      // epochs they held stay known to them, so each group they read rotates:
-      // the chain no longer lists them, and an admin device's removal job
-      // sees the group as "rotation pending" (#2961 Model 3).
+      // epochs they held stay known to them, so each group they read must
+      // rotate — and this transaction cannot make that happen: membership is
+      // the hub chain's, which only a device signs, so the chain still lists
+      // them. The admin-client job `revoke-erased-members` signs their
+      // `role_revoke`s (`HubChainService.erasedMembers` is its queue), which
+      // makes the groups "rotation pending" (#2961 Model 3). Until an admin's
+      // device runs it, those epochs stay current.
       await tx.delete(groupGrants).where(eq(groupGrants.ownerUser, userId))
 
       if (mode === 'anonymize') {

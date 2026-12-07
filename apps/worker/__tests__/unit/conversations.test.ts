@@ -169,10 +169,17 @@ describe('ConversationsService', () => {
       await expect(service.claim('conv-1', 'pk1')).rejects.toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
     })
 
+    it('refuses an erased claimant, whose user group the chain still names', async () => {
+      const { db, service } = setup()
+      db.$setSelectResults([[makeConv({ status: 'waiting' })], [{ status: 'erased' }]])
+
+      await expect(service.claim('conv-1', 'pk1')).rejects.toMatchObject({ status: 409, code: 'assignee_erased' })
+    })
+
     it('rejects claiming non-waiting conversation', async () => {
       const { db, service } = setup()
-      // The claim's own read of the thread, then the 404-vs-409 re-read.
-      db.$setSelectResults([[makeConv({ status: 'active' })], [makeConv({ status: 'active' })]])
+      // The claim's own read of the thread, the claimant's account, then the 404-vs-409 re-read.
+      db.$setSelectResults([[makeConv({ status: 'active' })], [{ status: 'active' }], [makeConv({ status: 'active' })]])
 
       await expect(service.claim('conv-1', 'pk1'))
         .rejects.toThrow('Conversation is not in waiting state')

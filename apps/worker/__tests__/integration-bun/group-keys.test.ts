@@ -14,13 +14,15 @@
  * Needs DATABASE_URL (a per-run database, #2912). MUST run under `bun test`.
  */
 import { afterAll, describe, expect, it } from 'bun:test'
-import { inArray } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { hubs, sigchainLinks, users } from '../../db/schema'
+import { auditLog, envelopeRevocationJobs, hubs, sigchainLinks, users } from '../../db/schema'
+import { AuditService } from '../../services/audit'
+import { ErasureService } from '../../services/erasure'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainService } from '../../services/hub-chain'
 import { GroupKeysService, V2RejectedError } from '../../services/group-keys'
@@ -33,17 +35,24 @@ import type { GroupGrant, HubTier, HubValueType, SealedTier, StoredSealedTier, T
 import { HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
 import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { expectHubRolesMatchChain } from '../helpers/hub-roles-invariant'
 
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
 const chain = new HubChainService(db)
 const keys = new GroupKeysService(db)
+const erasure = new ErasureService(db)
+const audit = new AuditService(db)
 
 const createdUsers: string[] = []
 const createdHubs: string[] = []
 
 afterAll(async () => {
-  if (createdHubs.length > 0) await db.delete(hubs).where(inArray(hubs.id, createdHubs))
+  if (createdUsers.length > 0) await db.delete(envelopeRevocationJobs).where(inArray(envelopeRevocationJobs.userId, createdUsers))
+  if (createdHubs.length > 0) {
+    await db.delete(auditLog).where(inArray(auditLog.hubId, createdHubs))
+    await db.delete(hubs).where(inArray(hubs.id, createdHubs))
+  }
   if (createdUsers.length > 0) {
     await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, createdUsers))
     await db.delete(users).where(inArray(users.pubkey, createdUsers))
@@ -240,6 +249,115 @@ describe('the write guard and the removal gate (§2.7, #2974 stage 2)', () => {
     // The admin reads both epochs.
     expect(text(admin.call<{ plaintextHex: string }>('openTier', { format: 2, doc: doc(hubId, 'tag-1'), tier: 'hub', blob: before.blob, headers: before.headers }).plaintextHex)).toBe('urgent')
     expect(text(admin.call<{ plaintextHex: string }>('openTier', { format: 2, doc: doc(hubId, 'tag-2'), tier: 'hub', blob: after.blob, headers: after.headers }).plaintextHex)).toBe('after removal')
+  })
+})
+
+/** A hub with both groups granted, `vol`'s device holding what it was granted. */
+async function granted() {
+  const admin = await makeClient('admin')
+  const vol = await makeClient('vol')
+  const { hubId, grants } = await hubWithMembers(admin, vol)
+  await keys.putGrants(hubId, admin.pubkey, grants)
+  await vol.load(hubId)
+  vol.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, vol.pubkey) })
+  return { admin, vol, hubId }
+}
+
+const erase = (subject: Client, by: Client) => erasure.executeErasure(subject.pubkey, by.pubkey, 'erasure requested', audit)
+
+/** The grants `admin`'s pending-grant job would upload now. */
+async function pendingGrantsOf(hubId: string, admin: Client): Promise<GroupGrant[]> {
+  await admin.load(hubId)
+  return admin.call<{ grants: GroupGrant[] }>('pendingGrants', { hub: hubId, existing: await keys.grantIndex(hubId) }).grants
+}
+
+const membersEpoch = async (hubId: string) =>
+  (await keys.currentEpochs(hubId)).groups.find(g => g.subject === 'members')!.epoch
+
+// Erasure is the server's act and a hub's membership is its chain's: only an
+// admin's device can sign the erased member out, which is what makes the
+// groups they read "rotation pending" (#2961 Model 3).
+describe('erasure (#2961 Model 3)', () => {
+  it('an admin device signs the erased member off the chain, the group rotates, and nothing sealed after opens with what they held', async () => {
+    const { admin, vol, hubId } = await granted()
+    expect(await membersEpoch(hubId)).toBe(1)
+    expect(await chain.erasedMembers(hubId)).toEqual([])
+
+    await erase(vol, admin)
+    expect(await keys.grantsFor(hubId, vol.pubkey)).toEqual([])
+
+    // Until a device signs them out the chain still lists them, so an admin's
+    // pending-grant job offers them their epochs again: none is stored.
+    const offered = await pendingGrantsOf(hubId, admin)
+    expect(offered.map(g => g.ownerUser)).toEqual([vol.pubkey])
+    expect(await keys.putGrants(hubId, admin.pubkey, offered)).toBe(0)
+    expect(await keys.grantsFor(hubId, vol.pubkey)).toEqual([])
+
+    // The admin device's job: revoke each bundle of each member the server lists as erased.
+    expect(await chain.erasedMembers(hubId)).toEqual([vol.pubkey])
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol.pubkey, bundle: 'role-volunteer' })
+    expect(await chain.erasedMembers(hubId)).toEqual([])
+
+    await admin.load(hubId)
+    const { pending } = admin.call<{ pending: { group: string; departed: string[] }[] }>('rotationPending', { hub: hubId })
+    expect(pending.map(p => p.departed)).toEqual([[vol.pubkey]])
+    await chain.append(hubId, admin.call<HubChainLink>('rotateGroup', {
+      hub: hubId, signerUserHead: admin.head, target: { group: pending[0]!.group }, reason: 'removal',
+    }))
+    const next = await pendingGrantsOf(hubId, admin)
+    expect(next.map(g => g.ownerUser)).toEqual([admin.pubkey])
+    await keys.putGrants(hubId, admin.pubkey, next)
+    expect(await membersEpoch(hubId)).toBe(2)
+
+    await admin.load(hubId)
+    const after = admin.call<SealedTier>('sealTier', {
+      doc: doc(hubId, 'after-erasure'), tier: 'hub', plaintextHex: hex('after erasure'), groups: [{ kind: 'purpose', subject: 'members' }],
+    })
+    const open = { format: 2, doc: doc(hubId, 'after-erasure'), tier: 'hub', blob: after.blob, headers: after.headers }
+    // The erased device keeps every secret it was ever granted, and follows the chain.
+    await vol.load(hubId)
+    expect(vol.call<{ held: { epoch: number }[] }>('heldEpochs', { hub: hubId }).held.map(h => h.epoch)).toEqual([1])
+    expect(() => vol.call('openTier', open)).toThrow(/^no_held_epoch:/)
+    expect(text(admin.call<{ plaintextHex: string }>('openTier', open).plaintextHex)).toBe('after erasure')
+  })
+
+  it('a grant upload racing the erasure stores nothing for the erased member', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    const theirs = grants.filter(g => g.ownerUser === vol.pubkey)
+    // The erasure holds the user's row from its first statement to its commit.
+    const locked = Promise.withResolvers<void>()
+    const commit = Promise.withResolvers<void>()
+    const erasing = db.transaction(async (tx) => {
+      await tx.update(users).set({ status: 'erased' }).where(eq(users.pubkey, vol.pubkey))
+      locked.resolve()
+      await commit.promise
+    })
+    await locked.promise
+    let settled = false
+    const upload = keys.putGrants(hubId, admin.pubkey, theirs).finally(() => { settled = true })
+    // Until the upload is waiting on that row (or, wrongly, has finished without looking).
+    for (;;) {
+      const waiting = await db.execute<{ n: number }>(sql`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`)
+      if (settled || waiting[0]!.n > 0) break
+    }
+    commit.resolve()
+    await erasing
+    expect(await upload).toBe(0)
+    expect(await keys.grantsFor(hubId, vol.pubkey)).toEqual([])
+  })
+
+  it('a later chain link does not give an erased member their hub roles back', async () => {
+    const { admin, vol, hubId } = await granted()
+    await erase(vol, admin)
+    // A bundle policy rewrites the role cache of every member the chain lists.
+    await appendSigned(hubId, admin, bundle('role-volunteer', rolePerms('role-volunteer')))
+    const [row] = await db.select({ hubRoles: users.hubRoles }).from(users).where(eq(users.pubkey, vol.pubkey))
+    expect(row!.hubRoles).toEqual([])
+    await expectHubRolesMatchChain(db, [hubId])
   })
 })
 

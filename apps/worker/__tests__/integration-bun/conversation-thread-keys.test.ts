@@ -31,7 +31,9 @@ import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { conversations, hubs, sigchainLinks, users } from '../../db/schema'
+import { auditLog, conversations, envelopeRevocationJobs, hubs, sigchainLinks, users } from '../../db/schema'
+import { AuditService } from '../../services/audit'
+import { ErasureService } from '../../services/erasure'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainService } from '../../services/hub-chain'
 import { GroupKeysService, V2RejectedError } from '../../services/group-keys'
@@ -57,7 +59,11 @@ const createdUsers: string[] = []
 const createdHubs: string[] = []
 
 afterAll(async () => {
-  if (createdHubs.length > 0) await db.delete(hubs).where(inArray(hubs.id, createdHubs))
+  if (createdUsers.length > 0) await db.delete(envelopeRevocationJobs).where(inArray(envelopeRevocationJobs.userId, createdUsers))
+  if (createdHubs.length > 0) {
+    await db.delete(auditLog).where(inArray(auditLog.hubId, createdHubs))
+    await db.delete(hubs).where(inArray(hubs.id, createdHubs))
+  }
   if (createdUsers.length > 0) {
     await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, createdUsers))
     await db.delete(users).where(inArray(users.pubkey, createdUsers))
@@ -118,6 +124,11 @@ class Client {
    */
   async read(hubId: string, conversationId: string, messageId: string): Promise<string> {
     await this.adoptThread(hubId, conversationId)
+    return this.open(hubId, conversationId, messageId)
+  }
+
+  /** {@link read} with only what the keyring already holds: no generation is adopted. */
+  async open(hubId: string, conversationId: string, messageId: string): Promise<string> {
     const { messages } = await service.listMessages(conversationId)
     const m = messages.find(x => x.id === messageId)!
     try {
@@ -405,5 +416,52 @@ describe('the removal gate, server half (#2974 stage 2)', () => {
     expect(await admin.read(hubId, fresh.conversationId, fresh.messageId)).toBe('a new texter')
     // What vol2 could read before stays readable to them: removal is forward-only.
     expect(await vol2.read(hubId, before.conversationId, before.messageId)).toBe('before the removal')
+  }, SCENARIO_MS)
+})
+
+describe('erasure of a responder (#2961 Model 3)', () => {
+  it('a thread they claimed returns to the queue, and nothing written after opens with a key they held', async () => {
+    const { hubId, admin, vol1, vol2 } = await hub(true)
+    const contact = sender()
+    const first = await receive(hubId, contact, 'before the erasure')
+    const conv = first.conversationId
+    await service.claim(conv, vol1.pubkey)
+    // vol1 mints the claimed thread's generation, to their own user group and admins.
+    await vol1.sync(hubId)
+    await vol1.adoptThread(hubId, conv)
+    await service.putThreadGeneration(conv, vol1.pubkey, vol1.call<ThreadGeneration>('mintThread', {
+      hub: hubId, thread: conv, gen: 2, readers: [{ kind: 'user', subject: vol1.pubkey }, ADMINS],
+    }))
+
+    await new ErasureService(db).executeErasure(vol1.pubkey, admin.pubkey, 'erasure requested', new AuditService(db))
+
+    // At once, before any admin device acts: nobody is assigned, it waits again,
+    // and no header of what arrives names the erased member's own user group,
+    // which only their device could ever rotate.
+    expect(await service.getById(conv)).toMatchObject({ assignedTo: null, status: 'waiting' })
+    const userGroup = await groupId(hubId, { kind: 'user', subject: vol1.pubkey })
+    const between = await receive(hubId, contact, 'before the admin device acts')
+    const betweenHeaders = await headersOf(conv, between.messageId)
+    // Sealed straight to groups, never to the generation the erased member minted.
+    expect(betweenHeaders.every(h => h.rk === 1)).toBe(true)
+    expect(betweenHeaders.map(h => h.rid)).not.toContain(userGroup.group)
+    // Nor may it be handed back to them while the chain still lists them.
+    expect(await service.update(conv, { assignedTo: vol1.pubkey }).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_erased' })
+
+    // The admin device signs them out, rotates what they read and grants.
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol1.pubkey, bundle: 'role-volunteer' })
+    admin.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    for (const p of admin.call<{ pending: { group: string }[] }>('rotationPending', { hub: hubId }).pending) {
+      await rotate(hubId, admin, { group: p.group }, 'removal')
+    }
+    await grantPending(hubId, admin)
+    for (const c of [admin, vol1, vol2]) await c.sync(hubId)
+
+    const after = await receive(hubId, contact, 'after the erasure')
+    expect((await headersOf(conv, after.messageId)).every(h => h.rk === 1)).toBe(true)
+    // vol1's keyring keeps the thread key it minted and every epoch it was granted.
+    expect(await vol1.open(hubId, conv, after.messageId)).toBe('refused:no_held_epoch')
+    expect(await vol2.open(hubId, conv, after.messageId)).toBe('after the erasure')
+    expect(await admin.open(hubId, conv, after.messageId)).toBe('after the erasure')
   }, SCENARIO_MS)
 })
