@@ -41,21 +41,14 @@ Given(
 )
 
 Given('the configured provider claims in-app audio', async ({ page }) => {
-  // Provider claims in-app audio is possible (Twilio) and would issue a
-  // token — exactly the state that used to reach the unresolvable dynamic
-  // import. initWebRtc() must not even attempt the token/SDK path today.
-  await page.route('**/api/telephony/webrtc-status', async (route) => {
+  // The server reports in-app audio as on offer — exactly the state that used
+  // to reach the unresolvable dynamic import. initWebRtc() must not attempt to
+  // load a client SDK today.
+  await page.route('**/api/telephony/sip-status', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ available: true, provider: 'twilio' }),
-    })
-  })
-  await page.route('**/api/telephony/webrtc-token', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ token: 'fake-webrtc-token', provider: 'twilio', identity: 'vol_test' }),
+      body: JSON.stringify({ available: true, provider: 'asterisk' }),
     })
   })
 })

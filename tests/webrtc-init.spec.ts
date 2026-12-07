@@ -34,20 +34,13 @@ test.describe('WebRTC init never claims a client SDK that is not installed (#114
     await loginAsAdmin(page)
     const volunteerSeedHex = await inviteVolunteerAndJoin(page, `WebRTC-Vol-${Date.now()}`, uniquePhone())
 
-    // Provider claims in-app audio is possible (Twilio) and issues a token —
-    // exactly the state that used to reach the unresolvable dynamic import.
-    await page.route('**/api/telephony/webrtc-status', async (route) => {
+    // The server reports in-app audio as on offer — exactly the state that used
+    // to reach the unresolvable dynamic import.
+    await page.route('**/api/telephony/sip-status', async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ available: true, provider: 'twilio' }),
-      })
-    })
-    await page.route('**/api/telephony/webrtc-token', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ token: 'fake-webrtc-token', provider: 'twilio', identity: 'vol_test' }),
+        body: JSON.stringify({ available: true, provider: 'asterisk' }),
       })
     })
     // Force this volunteer's call preference to browser so the dashboard's

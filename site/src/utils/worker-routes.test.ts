@@ -29,11 +29,15 @@ describe('the mounted set is read from the worker, not listed here', () => {
     for (const route of ['/api/telephony/incoming', '/api/telephony/call-status', '/api/telephony/user-answer']) {
       expect(mounted.routes).toContain(route);
     }
-    expect(mounted.routes).toContain('/api/telephony/webrtc-token');
+    for (const route of ['/api/telephony/sip-token', '/api/telephony/sip-status']) {
+      expect(mounted.routes).toContain(route);
+    }
   });
 
   test('routes that do not exist are not mounted', () => {
-    for (const route of ['/api/telephony/status', '/api/telephony/webrtc-incoming', '/telephony/incoming']) {
+    const absent = ['/api/telephony/status', '/api/telephony/webrtc-incoming', '/telephony/incoming'];
+    // The provider-WebRTC token routes were removed (#3441).
+    for (const route of [...absent, '/api/telephony/webrtc-token', '/api/telephony/webrtc-status']) {
       expect(mounted.routes).not.toContain(route);
     }
   });

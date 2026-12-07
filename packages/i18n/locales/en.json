@@ -3631,6 +3631,7 @@
     "hubUrl": "Hub URL",
     "identity": "Identity",
     "identityHeader": "Identity",
+    "inAppAudioNotAvailable": "In-app calling is not available for this deployment. Calls ring your phone.",
     "keyBackup": "Key Backup",
     "keyBackupDesc": "Back up your identity key",
     "keyBackupWarning": "Store your backup securely. Anyone with your key can access your account.",
@@ -3695,8 +3696,7 @@
     "transcriptionManaged": "Managed by admin",
     "transcriptionSettings": "Transcription",
     "version": "Version",
-    "voicemail": "Voicemail",
-    "webrtcNotConfigured": "Browser calling is not available. Your admin needs to enable WebRTC in the telephony provider settings."
+    "voicemail": "Voicemail"
   },
   "serverAddress": {
     "checking": "Checking...",
@@ -4298,9 +4298,6 @@
   "telephonyProvider": {
     "accountSid": "Account SID",
     "apiKey": "API Key",
-    "apiKeySecret": "API Key Secret",
-    "apiKeySid": "API Key SID",
-    "apiKeySidHelp": "Generate an API Key in your Twilio/SignalWire console",
     "apiSecret": "API Secret",
     "applicationId": "Application ID",
     "authId": "Auth ID",
@@ -4314,12 +4311,11 @@
     "currentProvider": "Current provider",
     "description": "Configure the telephony provider used for handling calls",
     "disconnected": "Not connected",
-    "enableWebrtc": "Enable WebRTC",
     "envFallback": "Using environment variable defaults (Twilio)",
     "error": "Connection error",
     "inAppAudioSupported": "Volunteers can answer calls in the app (in-app audio).",
     "inAppAudioUnsupported": "Calls ring volunteers' phones; no in-app audio.",
-    "inAppAudioUnsupportedWhy": "{{provider}} has no in-app audio integration yet. Parallel ringing to volunteers' phones works as usual, but calls cannot be answered inside the app. Use Twilio or SignalWire for in-app audio.",
+    "inAppAudioUnsupportedWhy": "{{provider}} has no in-app audio integration yet. Parallel ringing to volunteers' phones works as usual, but calls cannot be answered inside the app. Use Asterisk for in-app audio.",
     "phoneNumber": "Hotline Phone Number",
     "phoneNumberHelp": "The phone number callers dial (E.164 format)",
     "phonesOnlySuffix": "phones only",
@@ -4341,11 +4337,7 @@
     "testFailed": "Connection failed",
     "testSuccess": "Connection successful",
     "testing": "Testing...",
-    "title": "Telephony Provider",
-    "twimlAppSid": "TwiML App SID",
-    "twimlAppSidHelp": "Create a TwiML App with voice URL pointing to your webhook",
-    "webrtcConfig": "WebRTC Configuration",
-    "webrtcConfigHelp": "Enable browser-based calling for volunteers. Requires additional credentials."
+    "title": "Telephony Provider"
   },
   "testConnection": "Test Connection",
   "timeline": {

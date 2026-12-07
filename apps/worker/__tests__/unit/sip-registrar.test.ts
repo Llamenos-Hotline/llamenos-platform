@@ -809,21 +809,14 @@ describe('GET /api/telephony/sip-token requires a remaining hub role', () => {
     expect((await app.request('/sip-token')).status).toBe(200)
   })
 
-  it('webrtc-token refuses a removed volunteer too', async () => {
-    const settings = {
-      getTelephonyProvider: vi.fn().mockResolvedValue({
-        type: 'twilio',
-        phoneNumber: '+15551234567',
-        accountSid: 'AC',
-        authToken: 'tok',
-        webrtcEnabled: true,
-        twimlAppSid: 'AP',
-        apiKey: 'SK',
-        apiSecret: 'sec',
-      }),
-    }
-    const app = await createSipTokenApp({ services: { providerConfig: settings }, hubRoles: [] })
-    expect((await app.request('/webrtc-token')).status).toBe(403)
+  // #3441: the provider-WebRTC routes are gone — a 404, not a refusal. Only the
+  // SIP edge (/sip-token, /sip-status) issues a calling credential.
+  it('webrtc-token and webrtc-status no longer exist', async () => {
+    const settings = { getTelephonyProvider: vi.fn().mockResolvedValue(asteriskConfig()) }
+    const app = await createSipTokenApp({ services: { providerConfig: settings } })
+    expect((await app.request('/webrtc-token')).status).toBe(404)
+    expect((await app.request('/webrtc-status')).status).toBe(404)
+    expect(settings.getTelephonyProvider).not.toHaveBeenCalled()
   })
 
   it('sip-status agrees: unavailable for a volunteer with no hub role', async () => {

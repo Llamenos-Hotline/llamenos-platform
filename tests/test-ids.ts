@@ -285,8 +285,6 @@ export const TestIds = {
   WEBRTC_ENABLED_SWITCH: 'webrtc-enabled-switch',
   ACCOUNT_SID: 'account-sid',
   AUTH_TOKEN: 'auth-token',
-  API_KEY_SID: 'api-key-sid',
-  TWIML_APP_SID: 'twiml-app-sid',
   RCS_AGENT_ID: 'rcs-agent-id',
   RCS_SERVICE_KEY: 'rcs-service-key',
   RCS_WEBHOOK_SECRET: 'rcs-webhook-secret',

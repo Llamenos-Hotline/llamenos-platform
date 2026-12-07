@@ -19,11 +19,11 @@ Feature: Telephony Provider Configuration
     When I expand the "Telephony Provider" section
     Then the provider dropdown should offer exactly these providers:
       | provider   | inAppAudio  |
-      | twilio     | supported   |
-      | signalwire | supported   |
+      | twilio     | unsupported |
+      | signalwire | unsupported |
       | vonage     | unsupported |
       | plivo      | unsupported |
-      | asterisk   | unsupported |
+      | asterisk   | supported   |
       | telnyx     | unsupported |
       | bandwidth  | unsupported |
       | freeswitch | unsupported |

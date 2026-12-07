@@ -50,7 +50,19 @@ function errorCode(err: unknown): string | null {
   return null
 }
 
-const KNOWN_ERROR_CODES = new Set(['banned', 'mock-not-enabled', 'no-volunteers', 'ringing-failed', 'call-not-found', 'not-a-simulated-call', 'unknown-hub'])
+/**
+ * Every `error` code the simulation routes answer with that has operator-facing text. Each
+ * code maps to a literal `t('testTools.errors.<code>')` call in `describeFailure` so the i18n
+ * validators can see (and check in every locale) every key this section can render.
+ */
+type SimulationErrorCode =
+  | 'banned'
+  | 'mock-not-enabled'
+  | 'no-volunteers'
+  | 'ringing-failed'
+  | 'call-not-found'
+  | 'not-a-simulated-call'
+  | 'unknown-hub'
 
 export function TestToolsSection() {
   const { t } = useTranslation()
@@ -93,9 +105,18 @@ export function TestToolsSection() {
   }
 
   function describeFailure(err: unknown): string {
-    const code = errorCode(err)
-    if (code && KNOWN_ERROR_CODES.has(code)) return t(`testTools.errors.${code}`)
-    return t('testTools.errors.generic')
+    // Any code outside SimulationErrorCode (or none) gets the generic message — never the raw code.
+    const code = errorCode(err) as SimulationErrorCode | null
+    switch (code) {
+      case 'banned': return t('testTools.errors.banned')
+      case 'mock-not-enabled': return t('testTools.errors.mock-not-enabled')
+      case 'no-volunteers': return t('testTools.errors.no-volunteers')
+      case 'ringing-failed': return t('testTools.errors.ringing-failed')
+      case 'call-not-found': return t('testTools.errors.call-not-found')
+      case 'not-a-simulated-call': return t('testTools.errors.not-a-simulated-call')
+      case 'unknown-hub': return t('testTools.errors.unknown-hub')
+      default: return t('testTools.errors.generic')
+    }
   }
 
   async function run(action: string, work: () => Promise<void>) {

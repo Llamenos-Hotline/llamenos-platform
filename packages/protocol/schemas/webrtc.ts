@@ -4,14 +4,6 @@ import { telephonyProviderTypeSchema } from './settings'
 
 // --- Response schemas ---
 
-export const webrtcTokenResponseSchema = z.object({
-  token: z.string(),
-  provider: z.string(),
-  identity: z.string(),
-  roomName: z.string().optional(),
-})
-export type WebrtcTokenResponse = z.infer<typeof webrtcTokenResponseSchema>
-
 /**
  * One ICE server in a `/api/telephony/sip-token` response.
  *

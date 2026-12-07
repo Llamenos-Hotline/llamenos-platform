@@ -39,7 +39,7 @@ vi.mock('@/lib/api/client', async (importActual) => ({
     requested.push(path)
     if (path.includes('/settings/transcription')) return { allowUserOptOut: true, enabled: true }
     if (path.includes('/recovery-group/')) return null
-    if (path.includes('webrtc-status')) return { available: false, provider: null }
+    if (path.includes('sip-status')) return { available: false, provider: null }
     return []
   }),
 }))
@@ -65,7 +65,7 @@ describe('Settings as a volunteer', () => {
 
   it('makes no admin-only request and raises no error toast', async () => {
     render(<><SettingsPage /><RecoveryStatusSection /></>)
-    await waitFor(() => expect(requested.some(p => p.includes('webrtc-status'))).toBe(true))
+    await waitFor(() => expect(requested.some(p => p.includes('sip-status'))).toBe(true))
     expect(adminRequests()).toEqual([])
     expect(toasts).toEqual([])
     expect(screen.queryByTestId('recovery-status')).toBeNull()

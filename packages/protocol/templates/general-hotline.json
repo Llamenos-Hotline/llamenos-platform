@@ -12,7 +12,6 @@
   "recommendedProvider": "twilio",
   "providerDefaults": {
     "a2pRequired": false,
-    "webrtcEnabled": false,
     "sipTrunkEnabled": false
   },
   "allowSubAccounts": false,

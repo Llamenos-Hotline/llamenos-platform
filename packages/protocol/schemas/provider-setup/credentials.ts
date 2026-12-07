@@ -3,8 +3,6 @@ import { z } from 'zod'
 export const twilioCredentialsSchema = z.object({
   accountSid: z.string(),
   authToken: z.string(),
-  apiKeySid: z.string().optional(),
-  apiKeySecret: z.string().optional(),
 })
 export type TwilioCredentials = z.infer<typeof twilioCredentialsSchema>
 
