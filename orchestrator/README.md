@@ -652,6 +652,25 @@ profile label added, or a description edited, after the review makes the PASS
 stale for the gate (and for `review-and-merge`'s own reuse, which then reviews
 again); a PASS posted before bindings existed is treated the same way.
 
+**What produced the verdict (#3575).** The check run's `output.text` is one line
+of JSON (`src/review-provenance.ts`): for each reviewer its verdict and, per
+session (a large diff takes one per chunk), the engine, `fallbackFor` when the
+other engine could not run, the model id, a sha256 of the brief it was handed
+(after truncation, with the run's temp directories replaced by placeholders) and
+a sha256 of its diff parts. Hashes only. A record written by the verdict
+recorder says `"producer":"recorder"`: no reviewer ran for it. Read one back,
+then compare two runs on a head by comparing their `reviewers[].sessions`:
+
+```sh
+gh api "repos/{owner}/{repo}/check-runs/<id>" --jq '.output.text | fromjson'
+```
+
+Equal sessions mean the same engine, model id, brief and diff. They do not show
+that everything else was equal: a `null` model is unknown (never a match), kimi's
+id is a configured alias, and the exported tree's generated code comes from the
+checkout the review ran from. Verdicts of the Actions gate itself are not
+check runs of this kind and carry no such record.
+
 Each invocation mints a fresh installation token (RS256 App JWT → installation
 token → one POST) and keeps no copy of it. A missing, mis-permissioned or
 unparseable key is a hard refusal with the remedy named — never a silent

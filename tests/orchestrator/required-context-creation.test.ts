@@ -372,7 +372,7 @@ describe('no other app carries a required context (#2816)', () => {
   /** What `review-and-merge` really posts, observed — never a restated list. */
   async function postedNames(): Promise<string[]> {
     const names: string[] = []
-    await postReviewCheckRun('a'.repeat(40), 'PASS', 'VERDICT: PASS', 'binding', {
+    await postReviewCheckRun('a'.repeat(40), 'PASS', 'VERDICT: PASS', 'binding', { producer: 'recorder' }, {
       mintToken: async () => 'ghs_test',
       http: async (req) => {
         names.push(String((JSON.parse(req.body ?? '{}') as { name?: unknown }).name))

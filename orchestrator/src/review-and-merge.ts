@@ -30,6 +30,7 @@ import {
 import type { ReviewDiffPlan } from './review-diff.js'
 import { REVIEW_RECORDER_APP_SLUG } from './review-app-verdict.js'
 import { reviewBinding, reviewSetTag } from './review-cache.js'
+import { provenanceText, type ReviewerProvenance, type VerdictProvenance } from './review-provenance.js'
 import { describeCarrierRefresh, liveCarrierRefreshDeps, refreshFailedCarriers } from './review-carrier-refresh.js'
 
 const execFileAsync = promisify(execFile)
@@ -570,6 +571,8 @@ export async function postReviewCheckRun(
   verdict: ReviewVerdict,
   text: string,
   binding: string,
+  /** What produced this verdict (#3575). Required: no record goes unattributed. */
+  provenance: VerdictProvenance,
   opts: PostCheckRunOptions = {},
 ): Promise<void> {
   const summary = text.length > CHECK_RUN_SUMMARY_MAX
@@ -584,7 +587,9 @@ export async function postReviewCheckRun(
     // description — so the gate can refuse it for a head whose set or
     // description has since changed (`reviewBinding`, #2884).
     external_id: binding,
-    output: { title: opts.title ?? CHECK_RUN_TITLES[verdict], summary },
+    // `text` carries the provenance, in its own size budget — see
+    // `review-provenance.ts` for why not `summary` or `external_id`.
+    output: { title: opts.title ?? CHECK_RUN_TITLES[verdict], summary, text: provenanceText(provenance) },
   })
   const token = await (opts.mintToken ?? mintInstallationToken)()
   const what = `recording the ${REVIEW_RECORDED_JOB} verdict for ${sha}`
@@ -613,7 +618,7 @@ export async function postReviewCheckRun(
 export const verdictRecorderPorts = {
   ready: async (): Promise<RecorderReadiness> => checkVerdictRecorder(),
   post: (sha: string, verdict: 'PASS' | 'FAIL', text: string, binding: string, title: string): Promise<void> =>
-    postReviewCheckRun(sha, verdict, text, binding, { title }),
+    postReviewCheckRun(sha, verdict, text, binding, { producer: 'recorder' }, { title }),
 }
 
 // ---------------------------------------------------------------------------
@@ -799,7 +804,9 @@ export interface ReviewAndMergeDeps {
    *  millisecond rather than a whole `opus` review. */
   recorderReady(): Promise<RecorderReadiness>
   /** Throws on every failure — there is no "posted it, probably" return. */
-  postCheckRun(sha: string, verdict: ReviewVerdict, text: string, binding: string): Promise<void>
+  postCheckRun(
+    sha: string, verdict: ReviewVerdict, text: string, binding: string, provenance: VerdictProvenance,
+  ): Promise<void>
   /** #2884 — after a PASS is on the head (posted now, or already there), have
    *  the head's Actions `fleet/review` carrier run again so the required
    *  context reads it instead of staying red under a recorded PASS. Resolves
@@ -1001,16 +1008,21 @@ async function processPr(pr: string, deps: ReviewAndMergeDeps, opts: ReviewAndMe
     // and a thrown reviewer is recorded as its own UNREADABLE rather than
     // as an opaque crash of the command.
     const names = [GENERAL_REVIEWER, ...profiles.map((p) => p.agent)]
-    let composed: ReturnType<typeof composeReviewSet>
+    let settled: PromiseSettledResult<SecondOpinionResult>[]
     try {
       const diff = await deps.prDiff(facts.headSha, facts.baseSha)
-      composed = composeReviewSet(names, await Promise.allSettled([
+      settled = await Promise.allSettled([
         deps.invokeReviewer(pr, diff, facts, snapshot.dir),
         ...profiles.map((p) => deps.invokeProfileReviewer(p, pr, diff, facts, snapshot.dir)),
-      ]))
+      ])
     } finally {
       await snapshot.cleanup()
     }
+    const composed = composeReviewSet(names, settled)
+    const reviewers: ReviewerProvenance[] = composed.results.map((r, i) => {
+      const s = settled[i]
+      return { reviewer: r.name, verdict: r.verdict, sessions: s?.status === 'fulfilled' ? s.value.sessions ?? [] : [] }
+    })
     // The engine is NAMED in the log, not just in a doc comment: which
     // engine earned a verdict is the first thing an operator needs when a
     // review reads oddly, and `reviewAndMergeEngine` resolves a dial
@@ -1027,7 +1039,7 @@ async function processPr(pr: string, deps: ReviewAndMergeDeps, opts: ReviewAndMe
     // name composing differently would be a verdict that means one thing
     // from CI and another from here.
     try {
-      await deps.postCheckRun(facts.headSha, composed.verdict, composed.summary, binding)
+      await deps.postCheckRun(facts.headSha, composed.verdict, composed.summary, binding, { producer: 'review', reviewers })
     } catch (e) {
       // The verdict existed and is now unrecorded. Said plainly, with a
       // non-zero exit, and never as "posted" — the log line below is
@@ -1133,7 +1145,7 @@ export function defaultReviewAndMergeDeps(repoRoot: string, log: (msg: string) =
     resolveProfile: (name) => resolveReviewerLabel(name, join(repoRoot, AGENT_REGISTRY_DIR)),
     invokeProfileReviewer: runProfileReview,
     recorderReady: async () => checkVerdictRecorder(),
-    postCheckRun: (sha, verdict, text, binding) => postReviewCheckRun(sha, verdict, text, binding),
+    postCheckRun: (sha, verdict, text, binding, provenance) => postReviewCheckRun(sha, verdict, text, binding, provenance),
     refreshCarrier: async (sha) => {
       try {
         return describeCarrierRefresh(await refreshFailedCarriers(sha, liveCarrierRefreshDeps(log)), sha)
