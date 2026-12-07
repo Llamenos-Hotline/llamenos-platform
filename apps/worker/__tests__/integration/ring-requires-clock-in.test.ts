@@ -65,7 +65,6 @@ import { IdentityService } from '../../services/identity'
 import { CallsService } from '../../services/calls'
 import { resolveRingableVolunteers } from '../../services/ringing'
 import { requireDatabaseUrl } from '../helpers/database-url'
-import { sealUserName, sealUserPhone } from '../../lib/crypto'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -174,16 +173,16 @@ beforeAll(async () => {
     calls: new CallsService(db),
   } as unknown as Services
 
-  // Every test user is an active, non-break volunteer reachable by phone. Hub
+  // Every test user is an active, non-break volunteer who rings by phone. No name or
+  // number is stored: both are sealed (#2181), which needs the FFI this file stubs,
+  // and the resolver under test reads neither. Hub
   // authority comes from the per-hub assignment each test grants with
   // `makeMember` — a global role that is not super-admin grants nothing inside
   // a hub (#1044), so scheduling alone must not make anyone ringable.
   await db.insert(users).values(
-    ALL_PUBKEYS.map((pubkey, i) => ({
+    ALL_PUBKEYS.map((pubkey) => ({
       pubkey,
       roles: [],
-      nameSealed: sealUserName(pubkey.slice(0, 12), pubkey, 'a'.repeat(64)),
-      phoneSealed: sealUserPhone(`+1555000${String(i).padStart(4, '0')}`, pubkey, 'a'.repeat(64)),
       active: true,
       onBreak: false,
       callPreference: 'phone',
