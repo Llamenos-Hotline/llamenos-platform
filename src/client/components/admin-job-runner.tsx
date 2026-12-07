@@ -59,16 +59,16 @@ export function AdminJobRunner() {
         }
       })
     }
-    const request = (targets: readonly string[], kind: 'all' | 'grants') => {
+    const schedule = (targets: readonly string[], kind: 'all' | 'grants') => {
       if (running) {
         for (const h of targets) queued[kind].add(h)
         return
       }
       start(targets, kind === 'all' ? ADMIN_JOBS : DOORBELL_JOBS)
     }
-    ring.current = (hubId) => { if (hubIds.includes(hubId)) request([hubId], 'grants') }
-    request(hubIds, 'all')
-    const timer = setInterval(() => request(hubIds, 'all'), RUN_INTERVAL_MS)
+    ring.current = (hubId) => { if (hubIds.includes(hubId)) schedule([hubId], 'grants') }
+    schedule(hubIds, 'all')
+    const timer = setInterval(() => schedule(hubIds, 'all'), RUN_INTERVAL_MS)
     return () => {
       clearInterval(timer)
       ring.current = () => {}
