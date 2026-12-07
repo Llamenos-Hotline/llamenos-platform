@@ -44,9 +44,9 @@ import { MANIFEST, parseManifest, pinnedVersion, VC_RUNTIME } from './stage-linp
 
 const ROOT = join(import.meta.dir, '..', '..')
 const CONF = JSON.parse(readFileSync(join(ROOT, 'apps', 'desktop', 'tauri.conf.json'), 'utf8')) as { productName: string }
-const PRODUCT = CONF.productName
+export const PRODUCT = CONF.productName
 const CARGO = readFileSync(join(ROOT, 'apps', 'desktop', 'Cargo.toml'), 'utf8')
-const BINARY = /^\[package\][^[]*?^name\s*=\s*"([^"]+)"/m.exec(CARGO)?.[1] ?? fail0('no package name in apps/desktop/Cargo.toml')
+export const BINARY = /^\[package\][^[]*?^name\s*=\s*"([^"]+)"/m.exec(CARGO)?.[1] ?? fail0('no package name in apps/desktop/Cargo.toml')
 
 function fail0(msg: string): never {
   console.error(`check-desktop-voice-artifact: ${msg}`)
