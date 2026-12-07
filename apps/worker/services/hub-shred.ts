@@ -3,9 +3,11 @@
  * docs/superpowers/specs/2026-10-03-hub-deletion-crypto-shred-design.md).
  *
  * Shred is a rotation to a key nobody holds: rows and ciphertext stay, and
- * every wrap of every content key is destroyed — format-2 headers and group
- * grants, format-1 envelopes. A shredded hub refuses every new grant, header
- * and thread-key generation, so nothing can be re-granted. The statement set is not written here — it is *derived* from
+ * every wrap of every content key is destroyed — format-2 headers (those in
+ * `sealed_document_headers` and those on message rows), group grants and
+ * thread-key generations, and format-1 envelopes. A shredded hub refuses every
+ * new grant, header and thread-key generation, so nothing can be re-granted.
+ * The statement set is not written here — it is *derived* from
  * HUB_SHRED_TARGETS, whose HubScope type admits exactly two predicate shapes,
  * both of which bind the hub id. Cross-hub reach is unrepresentable, not
  * merely tested against.
@@ -248,10 +250,11 @@ export class HubShredService {
   }
 
   /**
-   * Completeness assertion, re-derived from the same HUB_SHRED_TARGETS the
-   * executor used: zero in-scope rows may retain a non-empty envelope, and
-   * no key-material row (a `delete-rows` target) may remain for the hub. Returns the surviving table.column
-   * entries — mirroring assertCoversExactly, completeness is checked.
+   * Completeness assertion: zero in-scope rows of any `clear-envelopes` target
+   * in HUB_SHRED_TARGETS may retain a value, and no row of
+   * HUB_KEY_MATERIAL_TABLES may remain for the hub. (The other `delete-rows`
+   * targets are not re-counted here.) Returns the surviving tables and
+   * table.column entries.
    */
   async verifyShredded(
     hubId: string,

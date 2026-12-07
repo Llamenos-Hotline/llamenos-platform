@@ -97,12 +97,14 @@ export const HUB_KEY_MATERIAL_TABLES = [
  */
 export const HUB_SHRED_TARGETS: readonly HubShredTarget[] = [
   // --- Class A: the hub's format-2 key material (#2961) -------------------
-  // Every format-2 document's DEK is wrapped only in its headers, and every
-  // group epoch's secret only in its grants: the server holds no other copy of
-  // either. Deleting them is the shred — each sealed blob stays, and no one,
-  // us included, can open it again. The hub's chain stays (public keys and
-  // signatures only), and a shredded hub refuses every new grant, header and
-  // generation (`GroupKeysService.chainInput`), so nothing can be re-granted.
+  // Every format-2 document's DEK is wrapped only in its headers, and the
+  // server holds an epoch or thread secret only as a wrap, in a grant or a
+  // thread-key generation. Destroying them is the shred — each sealed blob
+  // stays, with nothing stored that opens it. Messages keep their headers on
+  // their own rows, so those are cleared with Class B below. The hub's chain
+  // stays (public keys and signatures only), and a request that reaches a
+  // shredded hub is refused any new grant, header or generation
+  // (`GroupKeysService.chainInput`), so nothing can be re-granted.
   //
   // Class A is what covers the hub vocabulary sealed to `members` (tags,
   // teams, hub-owned roles): their blobs stay on their rows, unreadable once
@@ -136,9 +138,11 @@ export const HUB_SHRED_TARGETS: readonly HubShredTarget[] = [
     kind: 'clear-envelopes', table: 'call_records', scope: BY_HUB,
     columns: { admin_envelopes: "'[]'::jsonb" },
   },
+  // A report's wraps are its envelopes (format 1); a thread message's are the
+  // headers on its own row (format 2), which Class A's tables do not hold.
   {
     kind: 'clear-envelopes', table: 'messages', scope: VIA_CONVERSATION,
-    columns: { reader_envelopes: "'[]'::jsonb" },
+    columns: { reader_envelopes: "'[]'::jsonb", headers: "'[]'::jsonb" },
   },
   // The executor also deletes files/<id>/envelopes and files/<id>/metadata
   // from blob storage: routes/uploads.ts mirrors these columns there, so

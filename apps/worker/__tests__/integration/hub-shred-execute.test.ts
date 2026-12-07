@@ -147,6 +147,32 @@ describe('HubShredService.execute', () => {
     expect(after!.readerEnvelopes).toEqual([])
   })
 
+  it('destroys a thread message\'s wraps, which are headers on its own row (format 2)', async () => {
+    const hubId = await createHub()
+    const [conversation] = await fresh.db.insert(schema.conversations).values({ hubId }).returning()
+    const header = {
+      tier: 2, rk: 1, rid: '00'.repeat(16), epoch: 1, head: { seq: 1, hash: '33'.repeat(32) }, enc: 'e', ct: 'c',
+    }
+    const [message] = await fresh.db
+      .insert(schema.messages)
+      .values({
+        conversationId: conversation!.id, direction: 'inbound', encryptedContent: 'sealed blob',
+        cryptoFormat: 2, headers: [header],
+      })
+      .returning()
+    expect(await fresh.shred.verifyShredded(hubId)).toEqual({
+      complete: false,
+      residue: expect.arrayContaining(['messages.headers']),
+    })
+
+    await fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia)
+
+    const [after] = await fresh.db.select().from(schema.messages).where(eq(schema.messages.id, message!.id))
+    expect(after!.encryptedContent, 'the ciphertext stays: a shred destroys wraps').toBe('sealed blob')
+    expect(after!.headers).toEqual([])
+    expect(await fresh.shred.verifyShredded(hubId)).toEqual({ complete: true })
+  })
+
   it('destroys the call-record content key', async () => {
     const hubId = await createHub()
     const admin = reader()

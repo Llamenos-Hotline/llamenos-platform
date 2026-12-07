@@ -90,10 +90,12 @@ export const messages = pgTable(
       .notNull()
       .default(sql`'[]'::jsonb`),
     /**
-     * Format 2 only: the `message` tier's headers (`rk = 2`, the thread's rid,
-     * the generation as `epoch`). Kept on the row, like a generation's sealed
-     * tier in `thread_key_generations`: a thread header is never re-wrapped, and
-     * it is deleted with its message. Empty at format 1.
+     * Format 2 only: the `message` tier's headers — one to a thread-key
+     * generation (`rk = 2`, the generation as `epoch`), or one per reader group
+     * (`rk = 1`) while the thread has no fresh generation. Kept on the row, like
+     * a generation's sealed tier in `thread_key_generations`: they are never
+     * re-wrapped. Deleted with their message, and cleared by a hub shred. Empty
+     * at format 1.
      */
     headers: jsonb('headers')
       .notNull()
@@ -112,11 +114,13 @@ export const messages = pgTable(
   },
   (table) => [
     cryptoFormatCheck('messages', table.cryptoFormat),
-    // One reader shape per format: a format-2 row carries headers and no
-    // envelopes, a format-1 row the reverse. A row can never be both.
+    // One reader shape per format: a format-2 row carries no envelopes, a
+    // format-1 row no headers. A row can never be both. Either may carry
+    // neither: that is a hub shred's row, its ciphertext with no wrap left.
+    // A write's headers are checked by `ConversationsService.messageColumns`.
     check(
       'messages_reader_shape_matches_format',
-      sql`(${table.cryptoFormat} = 1 AND ${table.headers} = '[]'::jsonb) OR (${table.cryptoFormat} = 2 AND ${table.readerEnvelopes} = '[]'::jsonb AND jsonb_array_length(${table.headers}) >= 1)`,
+      sql`(${table.cryptoFormat} = 1 AND ${table.headers} = '[]'::jsonb) OR (${table.cryptoFormat} = 2 AND ${table.readerEnvelopes} = '[]'::jsonb)`,
     ),
     index('messages_conversation_created_idx').on(
       table.conversationId,
