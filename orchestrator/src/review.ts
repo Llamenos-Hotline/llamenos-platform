@@ -18,6 +18,7 @@ import {
   REVIEW_CHUNK_CONCURRENCY, REVIEW_CHUNK_MAX_PARTS,
   type DiffCoverage, type ReviewDiffInput, type ReviewDiffPlan,
 } from './review-diff.js'
+import { sessionInputDigests, type ReviewSession } from './review-provenance.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -2308,6 +2309,11 @@ export interface EngineRun {
    *  because an incomplete read is not a reached run (`'diff-unread'`). It
    *  travels to the published text so a verdict says what it covered. */
   coverage?: DiffCoverage
+  /** The model id this run's own transcript names (claude; kimi's names none). */
+  model?: string
+  /** What produced this outcome — one entry per chunk session (#3575). Set on
+   *  every run `invokeVerifierEngine` returns. */
+  sessions?: readonly ReviewSession[]
 }
 
 /**
@@ -2425,10 +2431,27 @@ export function decodeEngineOutput(stdout: string, stderr: string): Omit<EngineR
   // On an exhausted budget there is no `result` event text at all, so the
   // last thing the reviewer actually SAID is the best remaining evidence.
   const lastText = result !== '' ? result : lastAssistantText(events)
+  const model = streamModel(events)
   return {
     assistantText: lastText,
     diagnostics: [notes, diagnostics].filter((x) => x !== '').join('\n'),
+    ...(model === undefined ? {} : { model }),
   }
+}
+
+/** The model that answered, as the stream itself names it: the last assistant
+ *  message's, else the `system/init` event's. `--model` is often an alias
+ *  (`opus`), which names a different model from one month to the next.
+ *  `<synthetic>` marks a message the CLI wrote itself, not a model. */
+function streamModel(events: Record<string, unknown>[]): string | undefined {
+  const named = (v: unknown): string | undefined =>
+    typeof v === 'string' && v !== '' && v !== '<synthetic>' ? v : undefined
+  for (const ev of [...events].reverse()) {
+    if (ev['type'] !== 'assistant') continue
+    const model = named((ev['message'] as { model?: unknown } | undefined)?.model)
+    if (model !== undefined) return model
+  }
+  return named(events.find((e) => e['type'] === 'system' && e['subtype'] === 'init')?.['model'])
 }
 
 /** The final assistant text in the stream, for a session that ended without a
@@ -2753,7 +2776,9 @@ export async function invokeVerifierEngine(input: {
     const plans = chunkReviewDiff(diffPlan)
     const runs = await mapWithLimit(plans, REVIEW_CHUNK_CONCURRENCY, (plan) =>
       runReviewerEngines(input, generatedNote + input.brief(plan), input.maxTurns + plan.parts.length, plan, claudeModel, primary))
-    return plans.length === 1 ? runs[0] as EngineRun : combineChunkRuns(runs, plans)
+    return plans.length === 1
+      ? runs[0] as EngineRun
+      : { ...combineChunkRuns(runs, plans), sessions: runs.flatMap((r) => r.sessions ?? []) }
   } finally {
     await diffParts.cleanup()
   }
@@ -2908,6 +2933,27 @@ async function runReviewerEngines(
     // config directory, which the gate HOME does not provision.
     const kimiEnv = allowlistedEnv()
 
+    // #3575: what this session is handed, and what kimi will run it on — both
+    // read BEFORE the engine starts, from the very values it is started with.
+    const inputs = sessionInputDigests(prompt, diffPlan, input.exportDir, input.baseDir)
+    const kimiHome = kimiEnv['HOME']
+    const kimiModel = (kimiHome ? resolveKimiReviewerModel(join(kimiHome, '.kimi-code'))?.model : undefined)
+      ?? (kimiReviewModel() || undefined)
+    // `from` is the engine run that answered; `outcome` is what this function
+    // makes of it (salvaged, re-asked, or both engines down).
+    const produced = (outcome: EngineRun, from: EngineRun): EngineRun => {
+      const engine = from.engine ?? primary
+      return {
+        ...outcome,
+        sessions: [{
+          engine,
+          ...(outcome.fallbackFor === undefined ? {} : { fallbackFor: outcome.fallbackFor }),
+          model: (engine === 'kimi' ? kimiModel : from.model) ?? null,
+          ...inputs,
+        }],
+      }
+    }
+
     // Everything the salvage call needs, resolved once: it runs on whichever
     // engine exhausted, with that engine's own env, and never crosses.
     const salvage = {
@@ -2920,7 +2966,7 @@ async function runReviewerEngines(
     const primaryRun = primary === 'kimi'
       ? await runKimiOnce({ prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: kimiEnv, timeoutMs: input.timeoutMs })
       : await runClaudeOnce({ model: claudeModel, prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: claudeEnv, maxTurns, timeoutMs: input.timeoutMs })
-    if (primaryRun.reached) return await recoverMissingVerdict(primaryRun, salvage)
+    if (primaryRun.reached) return produced(await recoverMissingVerdict(primaryRun, salvage), primaryRun)
 
     // ── An exhausted budget: salvage, never cross ──
     // `canFallbackAfterFailure` already returns false for this kind, and that
@@ -2931,7 +2977,7 @@ async function runReviewerEngines(
     // exhausted session gets is ONE cheap call to the engine that already did
     // the reading, asking what it concluded and what it missed.
     if (primaryRun.failureKind === 'budget-exhausted') {
-      return await salvagePartialVerdict(primaryRun, salvage)
+      return produced(await salvagePartialVerdict(primaryRun, salvage), primaryRun)
     }
 
     // ── Position 2: the OTHER engine, only on a cannot-run failure ──
@@ -2941,26 +2987,28 @@ async function runReviewerEngines(
     // ambiguity, exhausted budget); or a brief past the sanity ceiling that
     // neither engine should be handed (claude's stdin pipe has no length cap,
     // so only `KIMI_PROMPT_MAX_CHARS` bounds this).
-    if (!fallbackReviewerEnabled()) return primaryRun
+    if (!fallbackReviewerEnabled()) return produced(primaryRun, primaryRun)
     if (!canFallbackAfterFailure(primaryRun.failureKind ?? 'engine-unavailable',
-      `${primaryRun.assistantText}\n${primaryRun.diagnostics}`)) return primaryRun
+      `${primaryRun.assistantText}\n${primaryRun.diagnostics}`)) return produced(primaryRun, primaryRun)
 
     const fallbackRun = primary === 'kimi'
       ? await runClaudeOnce({ model: claudeModel, prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: claudeEnv, maxTurns, timeoutMs: input.timeoutMs })
       : await runKimiOnce({ prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: kimiEnv, timeoutMs: input.timeoutMs })
-    if (fallbackRun.reached) return { ...(await recoverMissingVerdict(fallbackRun, salvage)), fallbackFor: primary }
+    if (fallbackRun.reached) {
+      return produced({ ...(await recoverMissingVerdict(fallbackRun, salvage)), fallbackFor: primary }, fallbackRun)
+    }
 
     // The fallback engine can exhaust too (it got the same brief and the same
     // budget). Same treatment, same engine, same no-crossing rule — there is
     // no third engine to try, and the one that just read the diff is the only
     // one with anything to salvage.
     if (fallbackRun.failureKind === 'budget-exhausted') {
-      return { ...(await salvagePartialVerdict(fallbackRun, salvage)), fallbackFor: primary }
+      return produced({ ...(await salvagePartialVerdict(fallbackRun, salvage)), fallbackFor: primary }, fallbackRun)
     }
 
     // Both engines failed: one UNREADABLE naming both, classed by the
     // fallback's own failure (there is no third engine to try).
-    return {
+    return produced({
       reached: false,
       engine: fallbackRun.engine,
       fallbackFor: primary,
@@ -2971,7 +3019,7 @@ async function runReviewerEngines(
         primaryRun.diagnostics,
         fallbackRun.diagnostics,
       ].filter((x) => x.trim() !== '').join('\n'),
-    }
+    }, fallbackRun)
   } finally {
     await rm(projectRoot, { recursive: true, force: true })
     await reviewerHome.cleanup()
@@ -2987,13 +3035,14 @@ async function runReviewerEngines(
  */
 function withDiffCoverage(
   engine: ReviewRunEngine, stdout: string, plan: ReviewDiffPlan,
-  decoded: Pick<EngineRun, 'assistantText' | 'diagnostics'>,
+  decoded: Pick<EngineRun, 'assistantText' | 'diagnostics' | 'model'>,
 ): EngineRun {
   const coverage = diffReadCoverage(stdout, plan)
   if (!coverage.complete) {
     return {
       reached: false, engine, assistantText: '',
       failureKind: 'diff-unread',
+      ...(decoded.model === undefined ? {} : { model: decoded.model }),
       diagnostics: [`${engine} did not read the whole diff: ${describeDiffCoverage(coverage)}`, decoded.diagnostics]
         .filter((x) => x.trim() !== '').join('\n'),
     }
@@ -3392,6 +3441,11 @@ function allowlistedEnv(): NodeJS.ProcessEnv {
  *  built outside `invokeVerifierEngine` (test doubles) carry no `engine` and
  *  get no attribution at all. */
 export function toSecondOpinion(run: EngineRun): SecondOpinionResult {
+  const result = opinionFrom(run)
+  return run.sessions === undefined ? result : { ...result, sessions: run.sessions }
+}
+
+function opinionFrom(run: EngineRun): SecondOpinionResult {
   const shown = run.assistantText.trim().length > 0 ? run.assistantText : run.diagnostics
   if (!run.reached) {
     // A salvaged PARTIAL review (`salvagePartialVerdict`). The verdict stays
@@ -3543,6 +3597,8 @@ export interface SecondOpinionResult {
    *  `PartialReview` for the gating, and ci.ts's `partial-fail` /
    *  `partial-pass` for how the check is then named. */
   partial?: PartialReview
+  /** What produced this outcome (`EngineRun.sessions`, #3575). */
+  sessions?: readonly ReviewSession[]
 }
 
 /**
