@@ -465,14 +465,17 @@ describe('erasure of a responder (#2961 Model 3)', () => {
     expect(await admin.open(hubId, conv, after.messageId)).toBe('after the erasure')
   }, SCENARIO_MS)
 
-  it.each(['claim', 'transfer'] as const)('a %s racing the erasure waits for it and is refused', async (how) => {
+  // `re-send` names the assignee the thread still shows, read before the erasure committed.
+  it.each(['claim', 'transfer', 're-send'] as const)('a %s racing the erasure waits for it and is refused', async (how) => {
     const { hubId, vol1 } = await hub(true)
     const { conversationId } = await receive(hubId, sender(), 'hello')
+    if (how === 're-send') await service.claim(conversationId, vol1.pubkey)
     // The erasure holds the user's row from its first statement to its commit.
     const locked = Promise.withResolvers<void>()
     const commit = Promise.withResolvers<void>()
     const erasing = db.transaction(async (tx) => {
       await tx.update(users).set({ status: 'erased' }).where(eq(users.pubkey, vol1.pubkey))
+      await tx.update(conversations).set({ assignedTo: null, status: 'waiting' }).where(eq(conversations.assignedTo, vol1.pubkey))
       locked.resolve()
       await commit.promise
     })

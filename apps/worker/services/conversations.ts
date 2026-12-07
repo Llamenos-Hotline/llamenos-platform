@@ -518,7 +518,9 @@ export class ConversationsService {
     }
 
     const [row] = await this.db.transaction(async (tx) => {
-      if (input.assignedTo && input.assignedTo !== current.assignedTo && isThread(current)) {
+      // Whenever an assignee is named, even the one `current` shows: that row
+      // was read outside this transaction and an erasure may have released it.
+      if (input.assignedTo && isThread(current)) {
         await this.assertAssigneeCanHoldThread(current.hubId, input.assignedTo, tx)
       }
       return tx
