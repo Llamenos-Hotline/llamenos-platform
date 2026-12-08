@@ -17,6 +17,7 @@ export const MOCK_VAULT_RECORDS = [
   'llamenos-encrypted-device-keys',
   'llamenos-verified-sigchain-head',
   'llamenos-verified-hub-chain-anchors',
+  'llamenos-group-key-grant-outbox',
 ] as const
 
 export function mockVaultStorageKey(name: string): string {

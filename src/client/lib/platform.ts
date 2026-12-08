@@ -870,6 +870,8 @@ export async function clearStoredKey(): Promise<void> {
   await store.delete(STORE_KEY)
   await store.delete(SIGCHAIN_HEAD_KEY)
   await store.delete(HUB_CHAIN_ANCHORS_KEY)
+  // Sealed to this device's keys, which are gone: nothing could open them.
+  await store.delete(GRANT_OUTBOX_KEY)
   await lockCrypto()
 }
 

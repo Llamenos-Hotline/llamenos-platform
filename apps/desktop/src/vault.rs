@@ -51,10 +51,13 @@ pub const DEVICE_KEYS_RECORD: &str = "llamenos-encrypted-device-keys";
 
 /// The records the webview may keep in the vault. Anything else is refused: the
 /// vault is not a general key/value store a compromised renderer can fill.
-pub const ALLOWED_RECORDS: [&str; 3] = [
+pub const ALLOWED_RECORDS: [&str; 4] = [
     DEVICE_KEYS_RECORD,
     "llamenos-verified-sigchain-head",
     "llamenos-verified-hub-chain-anchors",
+    // This user's own format-2 grants not yet stored by the server (#2961): the
+    // durable copy of a fresh epoch's secret, each HPKE-sealed to a device key.
+    "llamenos-group-key-grant-outbox",
 ];
 
 // ── The lockout ──────────────────────────────────────────────────────
