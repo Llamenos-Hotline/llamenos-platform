@@ -212,14 +212,19 @@ export const revokeErasedMembers: AdminJob = {
   async run(hubId, signer) {
     const { members } = await getErasedMembers(hubId)
     for (const user of members.filter(m => m !== signer)) {
-      // What the last decision signed: a lost race re-decides, and a member
-      // another device already signed out leaves nothing for this one to sign.
-      // Shown even when an append then failed: some of the revokes may have
-      // landed, and a server refusing the rest must not be what hides them.
-      let signed: LinkIntent[] = []
-      await appendIntents(hubId, signer, ({ state }) => (signed = revocationsFor(state, signer, user)))
-        .catch((err: unknown) => report(`[admin-jobs] revoke-erased-members in hub ${hubId}: an erased member stays on the chain`, err))
-      if (signed.length > 0) noteErasureRevoked(hubId, user)
+      // Shown whenever any decision signed a revoke for them — on a lost race
+      // that a re-read then finds settled, and when an append failed: some of
+      // the revokes may have landed, and neither a server's refusal nor its
+      // "the head moved" may be what hides that it named them erased. A member
+      // this device signed nothing for (another device got there first, before
+      // this one decided) is not shown.
+      let signed = false
+      await appendIntents(hubId, signer, ({ state }) => {
+        const revokes = revocationsFor(state, signer, user)
+        if (revokes.length > 0) signed = true
+        return revokes
+      }).catch((err: unknown) => report(`[admin-jobs] revoke-erased-members in hub ${hubId}: an erased member stays on the chain`, err))
+      if (signed) noteErasureRevoked(hubId, user)
     }
   },
 }

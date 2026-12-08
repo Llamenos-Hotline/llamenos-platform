@@ -383,13 +383,15 @@ describe('revokeErasedMembers', () => {
     expect(mocks.noticed).toEqual([])
   })
 
-  it('shows only what the last decision signed: a lost race that finds the member gone shows nothing', async () => {
+  it('shows a revoke this device signed even when a lost race then finds the member gone', async () => {
     mocks.state = stateOf(['hubs:manage-members'], [[GONE, ['role-volunteer']]])
     mocks.heads = [mocks.state, stateOf(['hubs:manage-members'], [])]
     mocks.erased = [GONE]
     await revoke()
     expect(mocks.decided).toEqual([[]])
-    expect(mocks.noticed).toEqual([])
+    // "The head moved" is the server's word too: it must not be what hides that
+    // the server named this member erased and this device acted on it.
+    expect(mocks.noticed).toEqual([`hub-1:${GONE}`])
   })
 
   it('never revokes this device’s own user, whatever the server lists', async () => {
