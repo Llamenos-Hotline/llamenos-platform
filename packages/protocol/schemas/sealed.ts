@@ -313,9 +313,15 @@ export interface V2RotationPending {
   departed: string[]
 }
 
-/** A member a pending-grant job could not reach (no format-2 device key, #1105). */
+/**
+ * A grant a pending-grant job did not write (#1105). `reason` is
+ * `no_device_key`, `escrow_rotated` (the epoch names an escrow key since
+ * replaced or removed) or the closed code the crate refused that one grant with.
+ */
 export interface V2Unreachable {
   group: string
+  epoch: number
+  /** The recipient's user; empty for the escrow key. */
   user: string
   reason: string
 }

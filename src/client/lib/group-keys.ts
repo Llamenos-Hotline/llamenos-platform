@@ -60,7 +60,7 @@ const pendingWork = new Map<string, GroupKeysPendingWork>()
 
 /** What the admin-client jobs could not finish in a hub. */
 export interface GroupKeysPendingWork {
-  /** Members the pending-grant job could not reach: "waiting for an admin to finish setup" (#1105). */
+  /** What the pending-grant job did not grant, each with its reason (#1105). */
   unreachable: V2Unreachable[]
   /** Groups whose current epoch a departed member still holds: "rotation pending". */
   rotationPending: V2RotationPending[]
@@ -313,9 +313,9 @@ export function missingRotationPolicies(state: HubChainState): { type: 'rotation
 
 /**
  * The pending-grant job (#2961 Model 5): grant every epoch this device holds
- * to every member device and the escrow key that has none. Members the crate
- * could not reach (no format-2 device key) are kept for the admin view —
- * reported, never skipped silently (#1105).
+ * to every member device and the escrow key that has none. Whatever the crate
+ * did not grant is kept for the admin view — reported, never skipped silently
+ * (#1105).
  */
 export async function grantPendingEpochs(hubId: string): Promise<number> {
   const signer = user()

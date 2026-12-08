@@ -4965,6 +4965,8 @@
     },
     "admin": {
       "unreachable": "Membros aguardando que um administrador conclua a configuração: {{count}}. Eles precisam entrar num dispositivo compatível com a criptografia atual.",
+      "escrowRotated": "Versões de chave que a chave de custódia atual não abrange: {{count}}. Foram criadas com uma chave de custódia que depois foi alterada ou removida.",
+      "refused": "Chaves que não puderam ser compartilhadas: {{count}} ({{codes}}). As demais foram compartilhadas.",
       "rotationPending": "Rotação de chaves pendente para {{count}} grupo(s): alguém que saiu ainda pode lê-los até que o dispositivo de um administrador troque as chaves.",
       "rewrapPending": "Reembalagem pendente para {{count}} item(ns): eles passarão para as chaves atuais na próxima vez que o dispositivo de um administrador for executado."
     }

@@ -14,7 +14,7 @@ A device holds epoch secrets only in the crate's keyring (desktop `CryptoState`,
 
 #### Grants
 
-A **grant** is one epoch secret HPKE-sealed to one recipient key: a member's device key, the owner's PUK for a user group, or the hub's escrow key (`group_grants`, `/api/hubs/:hubId/keys/grants`). An admin's device makes the grants a new epoch or a new member is owed (`pendingGrants`) and uploads them. The server stores a grant only if it passes checks 1–3 against the chain; every client runs all four checks before it adopts one, and check 4 (the opened secret's public key equals the chain's `pk` for that epoch) is what stops a server from substituting a key it chose. A grant that fails a check is a visible alert with its code, never a silent skip.
+A **grant** is one epoch secret HPKE-sealed to one recipient key: a member's device key, the owner's PUK for a user group, or the hub's escrow key (`group_grants`, `/api/hubs/:hubId/keys/grants`). An admin's device makes the grants a new epoch or a new member is owed (`pendingGrants`) and uploads them. The escrow key is granted only the epochs whose `group_epoch` names the key in force: an epoch naming a key since replaced or removed is reported as `escrow_rotated`. Whatever the job does not grant is reported with its reason, and one refused grant does not end the job. The server stores a grant only if it passes checks 1–3 against the chain; every client runs all four checks before it adopts one, and check 4 (the opened secret's public key equals the chain's `pk` for that epoch) is what stops a server from substituting a key it chose. A grant that fails a check is a visible alert with its code, never a silent skip.
 
 #### Headers and the write guard
 

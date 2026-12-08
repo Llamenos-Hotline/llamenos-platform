@@ -4963,6 +4963,8 @@
     },
     "admin": {
       "unreachable": "Endamên li benda rêveberekî ku sazkirinê biqedîne: {{count}}. Divê ew li ser amûreke ku şîfrekirina niha piştgirî dike têkevin.",
+      "escrowRotated": "Guhertoyên kilîtê yên ku kilîta emanetê ya niha nagire nav xwe: {{count}}. Ew di bin kilîteke emanetê de hatine çêkirin ku paşê hatiye guhertin an rakirin.",
+      "refused": "Kilîtên ku nehatin parvekirin: {{count}} ({{codes}}). Yên din hatin parvekirin.",
       "rotationPending": "Guhertina mifteyan ji bo {{count}} komê li bendê ye: kesê ku derketiye dikare wan hîn bixwîne heta ku amûra rêveberekî mifteyan biguherîne.",
       "rewrapPending": "Ji nû ve pêçandin ji bo {{count}} hêmanê li bendê ye: cara din ku amûra rêveberekî bixebite, ew ê derbasî mifteyên niha bibin."
     }

@@ -4969,6 +4969,8 @@
     },
     "admin": {
       "unreachable": "Ri e k'o pa ri k'olib'al ri tajin kek'iy chi jun b'anel kutz'aqatisaj ri nuk'b'al: {{count}}. Rajawaxik keok pa jun ch'akb'al ri kuto' ri ewab'al re kamik.",
+      "escrowRotated": "Ri uwach ri lawe' ri man kuch'uq taj ri lawe' re k'olinem re kamik: {{count}}. Xeb'an ruk' jun lawe' re k'olinem ri xk'ex o xesax chik.",
+      "refused": "Ri lawe' ri man xkowin taj xkomonixik: {{count}} ({{codes}}). Ri nik'aj chik xkomonixik.",
       "rotationPending": "Ri ujalik ri lawe re {{count}} molaj k'a tajin kak'iy: jun ri xel b'i kakwin na kusik'ij k'a xtujal na ri uch'akb'al jun b'anel ri lawe.",
       "rewrapPending": "Ri jun mul chik b'otik re {{count}} jastaq k'a tajin kak'iy: xkeq'ax pa ri lawe re kamik ri jun mul chik kachakun ri uch'akb'al jun b'anel."
     }

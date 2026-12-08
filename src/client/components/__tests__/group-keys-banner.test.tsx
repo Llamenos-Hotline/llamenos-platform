@@ -13,7 +13,7 @@ const state = vi.hoisted(() => ({
   alerts: [] as { hub: string; group: string; epoch: number; code: string; detail: string }[],
   loaded: true,
   held: [] as { group: string; epoch: number }[],
-  work: undefined as undefined | { unreachable: { group: string; user: string; reason: string }[]; rotationPending: { group: string; epoch: number; departed: string[] }[]; rewrapPending: number },
+  work: undefined as undefined | { unreachable: { group: string; epoch: number; user: string; reason: string }[]; rotationPending: { group: string; epoch: number; departed: string[] }[]; rewrapPending: number },
 }))
 
 vi.mock('@/lib/config', () => ({ useConfig: () => ({ currentHubId: HUB }) }))
@@ -69,7 +69,7 @@ describe('GroupKeysBanner', () => {
 
   it("shows an admin the jobs' outstanding work: unreachable members, rotation and re-wrap pending", () => {
     state.work = {
-      unreachable: [{ group: 'g', user: 'u1', reason: 'no_device_key' }, { group: 'h', user: 'u1', reason: 'no_device_key' }],
+      unreachable: [{ group: 'g', epoch: 1, user: 'u1', reason: 'no_device_key' }, { group: 'h', epoch: 1, user: 'u1', reason: 'no_device_key' }],
       rotationPending: [{ group: 'g', epoch: 1, departed: ['u2'] }],
       rewrapPending: 3,
     }
@@ -79,5 +79,25 @@ describe('GroupKeysBanner', () => {
     expect(alert.textContent).toContain('groupKeys.admin.unreachable {"count":1}')
     expect(alert.textContent).toContain('groupKeys.admin.rotationPending {"count":1}')
     expect(alert.textContent).toContain('groupKeys.admin.rewrapPending {"count":3}')
+    expect(alert.textContent).not.toContain('groupKeys.admin.escrowRotated')
+    expect(alert.textContent).not.toContain('groupKeys.admin.refused')
+  })
+
+  it('reports epochs the escrow key does not cover and refused grants as themselves, never as waiting members', () => {
+    state.work = {
+      unreachable: [
+        { group: 'g', epoch: 1, user: '', reason: 'escrow_rotated' },
+        { group: 'h', epoch: 1, user: '', reason: 'escrow_rotated' },
+        { group: 'g', epoch: 2, user: 'u1', reason: 'grant_pk_mismatch' },
+        { group: 'g', epoch: 2, user: '', reason: 'grant_pk_mismatch' },
+      ],
+      rotationPending: [],
+      rewrapPending: 0,
+    }
+    render(<GroupKeysBanner />)
+    const alert = screen.getByTestId('group-keys-alert')
+    expect(alert.textContent).toContain('groupKeys.admin.escrowRotated {"count":2}')
+    expect(alert.textContent).toContain('groupKeys.admin.refused {"count":2,"codes":"grant_pk_mismatch"}')
+    expect(alert.textContent).not.toContain('groupKeys.admin.unreachable')
   })
 })

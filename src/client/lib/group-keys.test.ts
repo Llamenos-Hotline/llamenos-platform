@@ -207,8 +207,11 @@ describe('grantPendingEpochs', () => {
     expect(mocks.posted.map(b => b.length)).toEqual([500, 500, 1])
   })
 
-  it('keeps the members it could not reach for the admin view, never drops them (#1105)', async () => {
-    const unreachable = [{ group: GROUP, user: 'e'.repeat(64), reason: 'no_device_key' }]
+  it('keeps everything it could not grant for the admin view, never drops it (#1105)', async () => {
+    const unreachable = [
+      { group: GROUP, epoch: 1, user: 'e'.repeat(64), reason: 'no_device_key' },
+      { group: GROUP, epoch: 1, user: '', reason: 'escrow_rotated' },
+    ]
     mocks.answers.pendingGrants = { grants: [], unreachable }
     expect(await gk.grantPendingEpochs('hub-2')).toBe(0)
     expect(mocks.posted).toEqual([])
@@ -253,7 +256,7 @@ describe('rewrapStaleHeaders (A4)', () => {
 
 describe('locking', () => {
   it('drops the remembered alerts, held epochs and pending work', async () => {
-    mocks.answers.pendingGrants = { grants: [], unreachable: [{ group: GROUP, user: USER, reason: 'no_device_key' }] }
+    mocks.answers.pendingGrants = { grants: [], unreachable: [{ group: GROUP, epoch: 1, user: USER, reason: 'no_device_key' }] }
     await gk.grantPendingEpochs('hub-3')
     expect(gk.groupKeysPendingWork('hub-3')).toBeDefined()
     for (const l of mocks.lockListeners) l()

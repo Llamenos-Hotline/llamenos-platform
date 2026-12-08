@@ -18,8 +18,8 @@ import {
  * - **waiting for an admin to finish setup** (Model 5, #1105): this device
  *   holds no epoch in the hub yet, so nothing sealed there opens here;
  * - for an admin, the jobs' outstanding work: members the pending-grant job
- *   could not reach, groups whose rotation is pending, headers still to be
- *   re-wrapped.
+ *   could not reach, epochs the escrow key does not cover, grants the crate
+ *   refused, groups whose rotation is pending, headers still to be re-wrapped.
  *
  * Browsing context only: the keyring itself follows every member hub's chain
  * (`lib/group-keys.ts`), whatever hub is on screen.
@@ -37,9 +37,15 @@ export function GroupKeysBanner() {
   const alerts = groupKeyAlerts(currentHubId)
   const waiting = keyringLoaded(currentHubId) && heldEpochs(currentHubId).length === 0
   const work = groupKeysPendingWork(currentHubId)
+  const ungranted = work?.unreachable ?? []
+  const waitingMembers = new Set(ungranted.filter(u => u.reason === 'no_device_key').map(u => u.user))
+  const escrowRotated = ungranted.filter(u => u.reason === 'escrow_rotated')
+  const refused = ungranted.filter(u => u.reason !== 'no_device_key' && u.reason !== 'escrow_rotated')
   const adminLines = work
     ? [
-        work.unreachable.length > 0 ? t('groupKeys.admin.unreachable', { count: new Set(work.unreachable.map(u => u.user)).size }) : null,
+        waitingMembers.size > 0 ? t('groupKeys.admin.unreachable', { count: waitingMembers.size }) : null,
+        escrowRotated.length > 0 ? t('groupKeys.admin.escrowRotated', { count: escrowRotated.length }) : null,
+        refused.length > 0 ? t('groupKeys.admin.refused', { count: refused.length, codes: [...new Set(refused.map(u => u.reason))].join(', ') }) : null,
         work.rotationPending.length > 0 ? t('groupKeys.admin.rotationPending', { count: work.rotationPending.length }) : null,
         work.rewrapPending > 0 ? t('groupKeys.admin.rewrapPending', { count: work.rewrapPending }) : null,
       ].filter((line): line is string => line !== null)

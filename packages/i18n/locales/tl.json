@@ -4966,6 +4966,8 @@
     },
     "admin": {
       "unreachable": "Mga miyembrong naghihintay na tapusin ng isang admin ang setup: {{count}}. Kailangan nilang mag-sign in sa device na sumusuporta sa kasalukuyang encryption.",
+      "escrowRotated": "Mga bersyon ng key na hindi saklaw ng kasalukuyang escrow key: {{count}}. Ginawa ang mga ito sa ilalim ng escrow key na pinalitan o inalis na.",
+      "refused": "Mga key na hindi naibahagi: {{count}} ({{codes}}). Naibahagi ang iba.",
       "rotationPending": "Nakabinbin ang pagpapalit ng key para sa {{count}} grupo: mababasa pa rin ang mga ito ng taong umalis hanggang palitan ng device ng isang admin ang mga key.",
       "rewrapPending": "Nakabinbin ang muling pag-wrap para sa {{count}} item: lilipat ang mga ito sa kasalukuyang mga key sa susunod na pagtakbo ng device ng isang admin."
     }
