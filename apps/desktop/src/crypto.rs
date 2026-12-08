@@ -1953,7 +1953,7 @@ mod v2_vector_tests {
             assert_eq!(v["stateHash"], p["expect"]["stateHash"], "{}", p["name"]);
         }
         let negatives = f["negatives"].as_array().unwrap();
-        assert_eq!(negatives.len(), 19);
+        assert_eq!(negatives.len(), 22);
         for n in negatives {
             let err = hub_chain_call(input(n)).unwrap_err();
             assert_eq!(

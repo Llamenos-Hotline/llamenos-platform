@@ -591,6 +591,12 @@ struct Replay {
     rotations: BTreeMap<String, u64>,
     recovery_group: Option<RecoveryGroupState>,
     epochs: BTreeMap<(String, u64), EpochRecord>,
+    /// Every epoch public key the chain has named (lowercase hex of the
+    /// decoded key) → the `(group, epoch)` that named it. An epoch key is
+    /// named once, ever, in any group: a "rotation" that re-publishes an
+    /// earlier key re-keys nothing (`chain_key_reused`, as the user chain
+    /// refuses a key named for two devices).
+    epoch_pks: BTreeMap<String, (String, u64)>,
     /// Per group, since its current epoch.
     windows: BTreeMap<String, EpochWindow>,
 }
@@ -1459,7 +1465,19 @@ fn apply_group_epoch(
     let epoch = body.int("epoch")?;
     let format = body.int("format")?;
     let pk = body.str("pk")?;
-    kem_pk(pk, format)?;
+    let pk_key = hex::encode(kem_pk(pk, format)?);
+    // A new epoch is a new key. An epoch `pk` named before — by an earlier
+    // epoch of this group or by any other group — is refused, so a removal
+    // or scheduled rotation that re-publishes the key the departed member
+    // already holds cannot verify (F7, #2961).
+    if let Some((g, e)) = st.epoch_pks.get(&pk_key) {
+        return Err(rej(
+            "chain_key_reused",
+            format!(
+                "epoch {epoch} of group {group} at seq {n} names the key of epoch {e} of group {g}"
+            ),
+        ));
+    }
     let reason = body.str("reason")?;
     if !matches!(reason, "create" | "removal" | "schedule" | "device") {
         return Err(rej(
@@ -1526,6 +1544,7 @@ fn apply_group_epoch(
             }
         }
     }
+    st.epoch_pks.insert(pk_key, (group.to_string(), epoch));
     st.epochs.insert(
         (group.to_string(), epoch),
         EpochRecord {

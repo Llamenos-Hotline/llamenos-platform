@@ -55,7 +55,7 @@ final class HubChainVectorTests: XCTestCase {
     func testHubChainNegativesFailWithTheirCode() throws {
         let f = try load("hub-chain.json")
         let negatives = try XCTUnwrap(f["negatives"] as? [[String: Any]])
-        XCTAssertEqual(negatives.count, 19)
+        XCTAssertEqual(negatives.count, 22)
         for n in negatives {
             let request = try verifyRequest(f, n)
             XCTAssertEqual(

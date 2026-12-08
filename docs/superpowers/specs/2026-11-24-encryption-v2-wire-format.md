@@ -901,6 +901,12 @@ epochs" (#2963 §7).
 later one is `+1`. `subject` and `kind` never change for a group. `format` may only rise from one
 epoch to the next; a lower `format` than the previous epoch's is an invalid link.
 
+*Amended by #2961.* **An epoch's `pk` is new.** A `group_epoch` whose `pk` (compared as decoded key
+bytes) was named by any earlier `group_epoch` in the chain — an earlier epoch of the same group or
+an epoch of any other group — is invalid (`chain_key_reused`, the user chain's rule for a key named
+twice). A rotation that re-publishes a key someone already holds re-keys nothing, so a removal
+epoch carrying the previous epoch's `pk` must not verify.
+
 ### 5.7 Head references (fork consistency, #2963 §2)
 
 Every signed client write names the hub head it validated:
@@ -1114,7 +1120,7 @@ against it proves nothing (#2947). Each negative vector names a **closed rejecti
 | `thread-key.json` | a server-minted generation 1 (`signer: null`), the client-minted generation 2 on first open, a claim to generation 3, and messages sealed to each (§2.7) | `signer: null` at generation 2 or later (`thread_unsigned_generation`); a client seal to the generation-1 record (`thread_unsigned_seal`); a wrong or missing signature at generation ≥ 2 (`thread_bad_signature`); a generation gap; a record whose `format` differs from the row's (`format_mismatch`) |
 | `group-grant.json` | the three grant kinds, with signatures (§2.8); a user chain of `user_init`, `puk_epoch` generation 1, `device_add` D, `puk_epoch` generation 2, `device_remove` D, `puk_epoch` generation 3, and rkind-2 grants over it: an epoch at head 6 naming generation 3, and an epoch at head 4 naming generation 2 (both accepted) | `epoch_sk` that does not match the chain `pk`; a grant `crypto_format` other than the epoch's `format`; a granter lacking permission; a recipient device not in the owner's chain; an epoch at head 6 naming generation 2, and an epoch at head 5 naming generation 2 (both `grant_stale_puk`) |
 | `index-key.json` | an index key, its commitment and its wrap to the epoch `pk` (D7) | a key that does not match its commitment |
-| `hub-chain.json` | a valid chain: genesis (new-hub only; see §5.6), a bundle policy, role grants, `group_epoch` for purpose and user groups, `escrow_set`, `connector_enroll`, `recovery_group`, `checkpoint`, with derived state after each link (§5) | an unsigned or wrongly signed link; a signer without permission; a user-group epoch signed by someone else; a `prevHash` or seq gap; the revoked-admin race; an unsorted set; out-of-profile strings; a **forked pair** served to two clients; a server-substituted epoch `pk`; a genesis with `migration: 1` |
+| `hub-chain.json` | a valid chain: genesis (new-hub only; see §5.6), a bundle policy, role grants, `group_epoch` for purpose and user groups, `escrow_set`, `connector_enroll`, `recovery_group`, `checkpoint`, with derived state after each link (§5) | an unsigned or wrongly signed link; a signer without permission; a user-group epoch signed by someone else; a `prevHash` or seq gap; the revoked-admin race; an unsorted set; out-of-profile strings; a **forked pair** served to two clients; a server-substituted epoch `pk`; a genesis with `migration: 1`; an epoch `pk` re-used from the previous epoch or from another group (`chain_key_reused`); a rotation signed by an epoch holder whose role was revoked |
 | `recovery.json` | `recovery_group`, K approvals and `recovery_device_add` (§5.8) | K − 1 approvals; duplicate holders; an approval over different device keys or session; a holder outside the set; an emergency approval standing in for the threshold |
 | `format-migration.json` | a format-1 row (today's bytes, with no blob prefix) and its format-2 re-encryption under fixed seeds (§3) | format `0` or `3`; v2 bytes through the v1 reader and the reverse |
 

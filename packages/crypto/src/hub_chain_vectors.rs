@@ -525,6 +525,51 @@ pub(crate) fn generate_hub_chain() -> Value {
         "chain_stale_head",
     );
 
+    // F7: a "rotation" that rotates nothing. The removal epoch re-publishes
+    // epoch 1's key, which the departed member still holds; and a different
+    // group's epoch names a key another group already named.
+    let mut same_key = valid[12].body.clone();
+    same_key["pk"] = Value::String(epoch1_pk.clone());
+    neg(
+        "removal-epoch-reuses-previous-pk",
+        with_last(12, resign(&valid[12], &bob, same_key)),
+        None,
+        "chain_key_reused",
+    );
+    let mut other_group_key = valid[7].body.clone();
+    other_group_key["pk"] = Value::String(epoch1_pk.clone());
+    neg(
+        "epoch-reuses-another-groups-pk",
+        with_last(7, resign(&valid[7], &carol, other_group_key)),
+        None,
+        "chain_key_reused",
+    );
+
+    // F6: holding an epoch's secret is no authority to rotate it. Bob held
+    // the admin group's epoch 1; once his role is revoked he may not sign
+    // the rotation that is meant to exclude him.
+    let mut revoked = Builder {
+        hub: HUB.into(),
+        links: prefix(12),
+    };
+    revoked.push(
+        &alice,
+        ca.head(),
+        json!({"type": "role_revoke", "user": pk(&bob), "bundle": "role-hub-admin"}),
+    );
+    revoked.push(
+        &bob,
+        cb.head(),
+        json!({"type": "group_epoch", "group": admins_group, "kind": "purpose", "subject": "admin",
+               "epoch": 2, "format": 2, "pk": epoch2_pk, "escrow": escrow_hash, "reason": "removal"}),
+    );
+    neg(
+        "rotation-signed-by-revoked-epoch-holder",
+        revoked.links.clone(),
+        None,
+        "chain_unauthorised_signer",
+    );
+
     json!({
         "description": "Hub authority chain (#2963; wire spec 2026-11-24-encryption-v2-wire-format §5, §6.2). Each case is a HubChainInput: links = the first `prefix` links of this file's valid `chain` followed by the case's `append`, its anchor if any, and this file's userChains. A positive expects the head, the derived state, stateHash = SHA-256(canonical(state)) and the advisory alerts; a negative names the closed rejection code. entryHash = SHA-256(canonical(link without entryHash and sig)) under the D10 profile; sig = Ed25519(signerDevice, utf8(L_HUB_CHAIN_SIG) || 0x00 || entryHash); permsHash = SHA-256(lp(L_HUB_BUNDLE_PERMS) || lp(p_1) || ... || lp(p_k)). Until the first bundle policy the founder holds every permission (bootstrap). Format 2 = X-Wing.",
         "format": 2,
@@ -997,7 +1042,7 @@ fn hub_chain_vectors_open_through_verify_hub_chain() {
         );
     }
     let negatives = f["negatives"].as_array().unwrap();
-    assert_eq!(negatives.len(), 19);
+    assert_eq!(negatives.len(), 22);
     for n in negatives {
         let err = hub_chain::verify_hub_chain(&hub_case_input(&f, n))
             .expect_err(n["name"].as_str().unwrap());
