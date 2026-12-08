@@ -13,7 +13,7 @@ POST /api/hubs
 Permission: system:manage-hubs OR system:create-hub
 Body: { "id": hubId, "genesis": HubChainLink, "name": string, "slug"?: string, "description"?: string,
         "phoneNumber"?: string, "phoneNumbers"?: string[], "timezone"?: string }
-Response: { "hub": Hub }
+Response: { "hub": Hub } (201)
 // The creating client mints `id` (a lowercase UUID) and its device signs the new hub's genesis through
 // the crate, naming that id and the founder bundles of GET /api/hubs/founding (#2963, wire spec §5.6).
 // The founder's membership is the genesis; no hub is created without one.
@@ -24,7 +24,7 @@ Response: { "bundles": [{ "bundle": string, "permissions": string[] }] }
 // What a founder signs into a genesis, and the concrete permissions each founder bundle's policy commits.
 
 GET /api/hubs/:hubId
-Auth: Required (membership checked)
+Permission: hubs:read (in the hub)
 Response: { "hub": Hub }
 
 GET /api/hubs/:hubId/permissions/me
@@ -39,8 +39,15 @@ Response: { "hubId": string, "permissions": string[] }
 
 PATCH /api/hubs/:hubId
 Permission: system:manage-hubs
-Body: partial Hub
-Response: Hub
+Body: { "name"?, "slug"?, "description"?, "phoneNumber"?, "phoneNumbers"?: string[], "timezone"?,
+        "status"?: "active" | "archived" }
+Response: { "hub": Hub }
+
+DELETE /api/hubs/:hubId
+Permission: system:manage-hubs
+Response: { "ok": true }
+// Permanent: destroys the hub and all its data. A call recording that cannot be deleted refuses the
+// whole deletion and leaves the hub intact.
 
 GET /api/hubs/:hubId/chain?from=1&limit=200
 Auth: Required (hub member)
@@ -123,8 +130,8 @@ Response: as GET /api/hubs/:hubId/chain
 // changed. On the chain, a role link that would leave no member able to manage roles is refused with 409
 // chain_last_admin (above). Erasure of a hub's only
 // admin is deferred, not denied: it succeeds once another admin exists.
-// Envelope guard, same set: POST /notes (and note edit, note replies, client-sealed outbound messages,
-// reports) require at least one envelope addressed to a member of the RECORD'S hub's admin reader set
+// Envelope guard, same set: POST /notes (and note edit, note replies, reports and report messages)
+// require at least one envelope addressed to a member of the RECORD'S hub's admin reader set
 // (readersFor(hub, admin), §2.4.2: its admins' device keys), or, TRANSITIONALLY, to
 // ADMIN_DECRYPTION_PUBKEY, which every shipped client still seals to and which is in no reader set
 // (422 otherwise). A record with no hub has no reader set, so only the transitional key is accepted.
@@ -136,42 +143,69 @@ Response: as GET /api/hubs/:hubId/chain
 // The check is race-free: guards take advisory locks (the role catalog shared, then each affected hub)
 // BEFORE reading role definitions and counting, and a role-definition edit takes the catalog lock exclusively.
 
-GET /api/hubs/:hubId/key
+// Group keys (format 2, §2.7; wire spec §2.7-§2.8). The routes are under /api/hubs/:hubId/keys and admit
+// hub members. The hub key and its /api/hubs/:hubId/key routes are retired. The routes that read the chain
+// (epochs, grant upload, stale headers, re-wrap) answer 409 for a shredded hub or one with no authority
+// chain. Byte strings are lowercase hex; sizes are in bytes.
+
+GET /api/hubs/:hubId/keys/epochs
 Auth: Required (hub member)
-Response: { "envelope": RecipientKeyEnvelope }
-// Returns only the requesting user's envelope; 404 when the hub holds none for them (§2.7)
+Response: { "head": { "seq": int, "hash": hex (32) },
+            "groups": [{ "group": hex (16), "kind": "purpose" | "user" | "connector", "subject": string,
+                         "epoch": int, "format": int, "members": string[] }] }
+// Every group's current epoch, per the chain.
 
-GET /api/hubs/:hubId/key/recipients
-Authority: hubs:manage-keys OR hub admin, held through roles IN THIS HUB (a global super-admin's `*` does not count)
-Response: { "generation": int, "epoch": int, "rotation": { "proof", "check" } | null,
-            "envelopes": RecipientKeyEnvelope[], "members": [{ "pubkey", "encryptionPubkey": hex64 | null }],
-            "rotationRequired": bool, "sealed"?: { "tags": [...], "teams": [...], "roles": [...] } }
-// HubKeyRecipientsResponse, read in one snapshot (§2.7). 409 for a shredded hub.
-
-PUT /api/hubs/:hubId/key
-Authority: hubs:manage-keys OR hub admin, held through roles IN THIS HUB
-Body: { "envelopes": RecipientKeyEnvelope[], "expectedGeneration": int }
-Response: { "ok": true, "generation": int }  // HubKeySetResponse
-// Compare-and-set (§2.7): 409 when the hub is no longer at expectedGeneration, or is shredded.
-
-GET /api/hubs/:hubId/key/rotation
+GET /api/hubs/:hubId/keys/grants
 Auth: Required (hub member)
-Response: { "epoch": int, "rotation": { "proof": hex, "check": hex } | null }  // HubKeyRotationResponse
-// The statement a device verifies under the key it holds before adopting a rotated key (§2.7 Key Rotation).
+Response: { "grants": GroupGrant[] }  // those owned by the caller, every device of theirs
 
-POST /api/hubs/:hubId/key/rotate
-Authority: hubs:manage-keys OR hub admin, held through roles IN THIS HUB
-Body: { "expectedGeneration": int, "envelopes": RecipientEnvelope[], "rotation": { "proof", "check" },
-        "resealed": { "tags": [{ from, to }], "teams": [{ from, to }], "roles": [{ from, to }] } }
-Response: { "generation": int, "epoch": int }  // HubKeyRotateResponse
-// One transaction (§2.7 Key Rotation): 409 on a stale generation, a member left out, a value not
-// re-sealed or changed since the read, or a shredded hub; 403 for a wrap addressed to a non-member.
-
-GET /api/hubs/:hubId/readers?purpose=admin|call-history|shift-overrides
+GET /api/hubs/:hubId/keys/grants/index
 Auth: Required (hub member)
-Response: { "hubId": string, "purpose": "admin" | "call-history" | "shift-overrides", "recipients": hex64[] }  // HubReadersResponse
+Response: { "existing": [{ "group": hex (16), "epoch": int, "rkeyId": hex (32) }] }
+// Every grant of the hub, with no key material: what the pending-grant job diffs against.
+
+POST /api/hubs/:hubId/keys/grants
+Auth: Required (hub member) -- authority over a grant is the chain's, checked by the crate
+Body: { "grants": GroupGrant[] }  // 1..500
+Response: { "stored": int } (201)  // how many were new; storing one again changes nothing
+Error: 400 { "error", "code" } -- the crate's closed rejection code, or grant_wrong_hub; nothing is stored
+       403 a grant's granterUser is not the caller
+// The server runs grant checks 1-3 and clients run all four. A grant owned by an erased account is
+// checked and not stored. Storing any publishes the `grants` doorbell (§2.7).
+
+GroupGrant = {
+  "hub": string, "group": hex (16), "epoch": int, "format": 2,
+  "rkind": 1..3,                     // 3: the hub's escrow key
+  "rkeyId": hex (32),
+  "ownerUser": hex (32) | "",        // "" for an escrow grant
+  "pukGeneration": int,
+  "enc": hex (1120), "ct": hex (48),
+  "granterUser": hex (32), "granterDevice": hex (32),
+  "granterHead": { "seq": int, "hash": hex (32) },
+  "sig": hex (64)
+}
+
+GET /api/hubs/:hubId/keys/stale-headers
+Permission: hubs:manage-members
+Response: { "stale": [{ "doc": DocRef, "header": SealedHeader }] }  // at most 200
+// Group headers below their group's current epoch: the re-wrap job's queue.
+// DocRef = { "hub", "typeRef", "doc": string, "schemaVersion": int }; SealedHeader is in §4.9.
+
+POST /api/hubs/:hubId/keys/headers/rewrap
+Permission: hubs:manage-members
+Body: { "doc": DocRef, "from": { "tier": int, "rk": int, "rid": hex (16), "epoch": int }, "to": SealedHeader }
+Response: { "replaced": bool }  // false: no header matched `from` (already moved)
+Error: 400 { "code": "invalid_rewrap" } -- `doc` names another hub; `to` changes tier, rk or rid, or does
+           not move to a later epoch; or the header is not a group header (rk 1)
+       400 { "code": "stale_epoch" } -- `to` is not at its group's current epoch
+// Compare-and-set on `from`. Thread-key headers never move by re-wrap: a claim or transfer mints a new
+// generation (§4.9).
+
+GET /api/hubs/:hubId/readers?purpose=admin|call-history|shift-overrides|members
+Auth: Required (hub member)
+Response: { "hubId": string, "purpose": "admin" | "call-history" | "shift-overrides" | "members", "recipients": hex64[] }  // HubReadersResponse
 // The hub's reader set for the purpose (§2.4.2): X25519 device keys of every member holding the
-// purpose's permissions in this hub's own role assignments. Never an Ed25519
+// purpose's permissions in this hub's own role assignments (`members` needs none). Never an Ed25519
 // identity key, never ADMIN_DECRYPTION_PUBKEY, never a super-admin's device unless it holds the
 // permissions through a role in this hub. `purpose` outside the enum is 400. The hub's escrow key is
 // not in it: escrow is an rkind 3 grant of every format-2 group epoch to the chain's `escrow_set` key
@@ -182,12 +216,13 @@ Response: { "hubId": string, "purpose": "admin" | "call-history" | "shift-overri
 
 ```
 GET /api/setup/state
-Auth: Required
+Permission: settings:manage-setup
 Response: SetupState
 
 PATCH /api/setup/state
-Permission: settings:manage
-Body: partial SetupState
+Permission: settings:manage-setup
+Body: { "completed"?: bool, "step"?: string, "completedSteps"?: string[], "pendingChannels"?: ChannelType[],
+        "selectedChannels"?: ChannelType[], "draft"?: SetupDraft }
 Response: SetupState
 // `draft` is the wizard's unfinished answers (step, hotlineName, organization, hubUrl, language, voice and
 // messaging quick settings, reportCategories), read back by `GET` so leaving the wizard and returning
@@ -199,7 +234,8 @@ Body: { "timezone"?: string, "hotlineName"?: string, "settings"?: QuickSettings,
 Response: SetupState
 // Also creates a default hub if none exists. That hub is founded like any other (#2963): `hub` carries
 // the client-minted id and the setup admin's signed genesis, and completing setup without it when a hub
-// must be created is refused with 400 chain_genesis.
+// must be created is refused with 400 chain_genesis. Founding it also needs the setup admin's device
+// registered with its encryption key (POST /api/devices/register): otherwise 409.
 // `hotlineName` is what the admin named the hotline (#2195): it names the default hub (so it is what that
 // hub's callers hear in the greeting) and the instance on the sign-in screen (`GET /api/config`). Absent,
 // the deployment's HOTLINE_NAME is the default. A hub's callers always hear that hub's own name.
@@ -216,13 +252,35 @@ Response: SetupState
 
 POST /api/setup/test/signal
 Permission: settings:manage-messaging
-Body: { "bridgeUrl": string, "bridgeApiKey": string }
-Response: { "ok": true } or { "ok": false, "error": "..." }
+Body: { "bridgeUrl": string, "bridgeApiKey"?: string }
+Response: { "ok": true }, or 400 { "ok": false, "error": "..." }
 
 POST /api/setup/test/whatsapp
 Permission: settings:manage-messaging
 Body: { "phoneNumberId": string, "accessToken": string }
-Response: { "ok": true } or { "ok": false, "error": "..." }
+Response: { "ok": true }, or 400 { "ok": false, "error": "..." }
+
+POST /api/setup/signal/register
+Permission: settings:manage-messaging
+Body: { "bridgeUrl": string, "bridgeApiKey": string, "phoneNumber": string, "useVoice"?: bool, "captcha"?: string }
+Response: SignalRegistrationState
+
+POST /api/setup/signal/verify
+Permission: settings:manage-messaging
+Body: { "bridgeUrl": string, "bridgeApiKey": string, "phoneNumber": string, "verificationCode": string }
+Response: SignalRegistrationState
+
+POST /api/setup/signal/unregister
+Permission: settings:manage-messaging
+Body: { "bridgeUrl": string, "bridgeApiKey": string, "registeredNumber": string }
+Response: { "ok": bool, "error"?: string }
+
+GET /api/setup/signal/account
+Permission: settings:manage-messaging
+Response: { "registered": bool, "number": string, "uuid"?: string, "devices"?: [{ "id": int, "name"?: string }], "error"?: string }
+
+// SignalRegistrationState = { "step": "idle" | "pending_verification" | "verified" | "failed",
+//   "number"?, "error"?, "bridgeUrl"?, "startedAt"?: string }
 ```
 
 ### 4.17 Audit Log
@@ -234,7 +292,9 @@ GET /api/hubs/:hubId/audit?page=1&limit=50&actorPubkey=&eventType=&dateFrom=&dat
 Permission: audit:read (in the hub)
 Response: {
   "entries": AuditLogEntry[],
-  "total": number
+  "total": number,
+  "page": number,
+  "limit": number
 }
 
 GET /api/hubs/:hubId/audit/verify?limit=500&offset=0
