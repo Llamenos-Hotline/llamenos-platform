@@ -5,6 +5,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asteriskProvider } from '../../services/provider-setup/providers/asterisk'
 import { ProviderApiError } from '../../services/provider-setup/types'
+import { ProviderSetup, registerAllProviders } from '../../services/provider-setup'
+import type { Database } from '../../db'
 import { declareDeploymentAri } from '../helpers/deployment-ari'
 
 // The PBX is the deployment's, declared in beforeEach — the credentials a hub saved are not
@@ -107,5 +109,19 @@ describe('asteriskProvider.getSipTrunkStatus', () => {
     vi.stubGlobal('fetch', async () => new Response('denied', { status: 401 }))
 
     await expect(asteriskProvider.getSipTrunkStatus!(CREDENTIALS)).rejects.toBeInstanceOf(ProviderApiError)
+  })
+})
+
+describe('ProviderSetup.getSipTrunkStatus — the self-hosted PBX', () => {
+  it('is read where it is written: from the PBX, whether or not any provider config was saved', async () => {
+    registerAllProviders()
+    ari[`${CONFIG}/aor/trunk`] = tuples({ contact: 'sip:sip.carrier.example' })
+    // The write needs no saved config, so the read must not look for one: any query throws.
+    const service = new ProviderSetup({} as Database, '0'.repeat(64), 'https://hotline.example')
+
+    await expect(service.getSipTrunkStatus('asterisk')).resolves.toMatchObject({
+      provisioned: true,
+      domain: 'sip.carrier.example',
+    })
   })
 })

@@ -168,7 +168,7 @@ With the Docker Compose or Ansible deployment these are wired from `ARI_PASSWORD
    - **Phone Number**: your SIP trunk number (E.164 format)
 5. Click **Save**
 
-Pointing the PBX's SIP trunk at your carrier (`POST /api/provider-setup/create-sip-trunk`) changes where **every** volunteer's phone call is sent, so it needs the instance-level `system:manage-instance` permission (a super admin) and is not available to a hub administrator.
+Pointing the PBX's SIP trunk at your carrier (`POST /api/provider-setup/create-sip-trunk`) changes where **every** volunteer's phone call is sent, so it needs the instance-level `system:manage-instance` permission (a super admin) and is not available to a hub administrator. Reading the trunk back shows your carrier host and account name, so it needs the same permission.
 
 ## 7. Test the setup
 

@@ -42,7 +42,7 @@ Feature: Provider Setup PBAC Permission Enforcement
   Scenario: A provider with no saved configuration holds no SIP trunk
     Given I am a provider setup admin
     And a provider setup hub exists
-    When I GET the SIP trunk of provider "asterisk" under that hub
+    When I GET the SIP trunk of provider "twilio" under that hub
     Then the SIP trunk response is 200
     And the SIP trunk status says no trunk is provisioned
 
@@ -58,6 +58,19 @@ Feature: Provider Setup PBAC Permission Enforcement
     Given I am a volunteer with telephony:manage-providers permission
     When I POST to create a SIP trunk for the self-hosted PBX
     Then the provider setup response is 403
+
+  # Reading it back names the operator's carrier host and account, so it takes the same authority
+  # as writing it (#3580).
+  Scenario: A hub provider viewer cannot read the self-hosted PBX's trunk
+    Given I am a volunteer with telephony:view-providers permission
+    When I GET the SIP trunk of provider "asterisk" as a volunteer
+    Then the SIP trunk response is 403
+
+  Scenario: The self-hosted PBX's trunk is not read under a hub, whoever asks
+    Given I am a provider setup admin
+    And a provider setup hub exists
+    When I GET the SIP trunk of provider "asterisk" under that hub
+    Then the SIP trunk response is 400
 
   # Writes the instance-wide provider every hub without its own falls back to (#1071).
   @global-setting
