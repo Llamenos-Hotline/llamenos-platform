@@ -111,8 +111,10 @@ export const bans = pgTable(
     bannedAt: timestamp('banned_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
+    cryptoFormat: cryptoFormatColumn(),
   },
   (table) => [
+    cryptoFormatCheck('bans', table.cryptoFormat),
     check('bans_reason_is_sealed', sql`(${table.encryptedReason} IS NULL) = (${table.reasonEnvelopes} IS NULL)`),
     check('bans_platform_has_no_reason', sql`${table.hubId} IS NOT NULL OR ${table.encryptedReason} IS NULL`),
     uniqueIndex('bans_hub_id_phone_hash_idx').on(table.hubId, table.phone),
@@ -164,8 +166,11 @@ export const banReentries = pgTable(
     retiredAt: timestamp('retired_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
+    // The format of the ban's sealed reason, carried over from the ban as it retires.
+    cryptoFormat: cryptoFormatColumn(),
   },
   (table) => [
+    cryptoFormatCheck('ban_reentries', table.cryptoFormat),
     index('ban_reentries_hub_id_idx').on(table.hubId),
     check('ban_reentries_reason_is_sealed', sql`(${table.encryptedReason} IS NULL) = (${table.reasonEnvelopes} IS NULL)`),
     check('ban_reentries_platform_has_no_reason', sql`${table.hubId} IS NOT NULL OR ${table.encryptedReason} IS NULL`),

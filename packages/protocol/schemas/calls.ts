@@ -168,7 +168,7 @@ export type CallHistoryAccessSettingsPatch = z.infer<typeof callHistoryAccessSet
 
 /** Ban the caller of an active call. The volunteer's optional reason is sealed (#2191), never text. */
 export const banCallerBodySchema = z.object({
-  encryptedReason: sealedShiftFieldSchema.optional(),
+  encryptedReason: z.optional(sealedShiftFieldSchema),
 }).strict()
 
 export const callHistoryQuerySchema = paginationSchema.extend({

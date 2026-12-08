@@ -25,7 +25,7 @@ export type SealedBanReason = SealedShiftField
 export const banResponseSchema = z.object({
   phoneHash: z.string(),
   /** The admin's note, sealed to the hub's admin readers; `null` when none was given. */
-  encryptedReason: sealedShiftFieldSchema.nullable(),
+  encryptedReason: z.nullable(sealedShiftFieldSchema),
   bannedBy: z.string(),
   bannedAt: z.string(),
 })
@@ -43,7 +43,7 @@ export type BanEntry = z.infer<typeof banResponseSchema>
  */
 export const banReentryResponseSchema = z.object({
   id: z.string(),
-  encryptedReason: sealedShiftFieldSchema.nullable(),
+  encryptedReason: z.nullable(sealedShiftFieldSchema),
   bannedBy: z.string().nullable(),
   bannedAt: z.string(),
   cause: z.enum(['digest-scheme', 'key-replaced']),
@@ -76,14 +76,14 @@ export const bulkBanResponseSchema = z.object({
 export const createBanBodySchema = z.object({
   phone: e164PhoneSchema,
   /** Sealed to the hub's admin readers; absent when the admin gave no reason. */
-  encryptedReason: sealedShiftFieldSchema.optional(),
+  encryptedReason: z.optional(sealedShiftFieldSchema),
 }).strict()
 export type CreateBanBody = z.input<typeof createBanBodySchema>
 
 export const bulkBanBodySchema = z.object({
   phones: z.array(e164PhoneSchema).min(1).max(500),
   /** One sealed reason shared by every number in the import. */
-  encryptedReason: sealedShiftFieldSchema.optional(),
+  encryptedReason: z.optional(sealedShiftFieldSchema),
 }).strict()
 export type BulkBanBody = z.input<typeof bulkBanBodySchema>
 

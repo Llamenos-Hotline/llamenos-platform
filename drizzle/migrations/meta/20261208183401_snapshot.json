@@ -1,8 +1,8 @@
 {
-  "id": "dc8015c5-5e05-4a61-80bd-b34b2f552f43",
-  "prevId": "ce70f448-2398-43f1-8527-839179dc061e",
+  "id": "a27aff2c-b491-4060-b558-b2d60e1d48f0",
+  "prevId": "eff50781-0094-4453-b7d6-8e32acc6b145",
   "prevIds": [
-    "ce70f448-2398-43f1-8527-839179dc061e"
+    "eff50781-0094-4453-b7d6-8e32acc6b145"
   ],
   "version": "7",
   "dialect": "postgresql",
@@ -150,6 +150,10 @@
         "shift_overrides_crypto_format_known": {
           "name": "shift_overrides_crypto_format_known",
           "value": "\"shift_overrides\".\"crypto_format\" IN (1)"
+        },
+        "shift_overrides_note_sealed": {
+          "name": "shift_overrides_note_sealed",
+          "value": "\"shift_overrides\".\"encrypted_note\" IS NULL OR \"shift_overrides\".\"note_envelopes\" IS NOT NULL"
         }
       },
       "isRLSEnabled": false
@@ -4135,6 +4139,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "crypto_format": {
+          "name": "crypto_format",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
         }
       },
       "indexes": {
@@ -4159,6 +4170,10 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "ban_reentries_crypto_format_known": {
+          "name": "ban_reentries_crypto_format_known",
+          "value": "\"ban_reentries\".\"crypto_format\" IN (1)"
+        },
         "ban_reentries_reason_is_sealed": {
           "name": "ban_reentries_reason_is_sealed",
           "value": "(\"ban_reentries\".\"encrypted_reason\" IS NULL) = (\"ban_reentries\".\"reason_envelopes\" IS NULL)"
@@ -4216,6 +4231,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "crypto_format": {
+          "name": "crypto_format",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
         }
       },
       "indexes": {
@@ -4262,6 +4284,10 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "bans_crypto_format_known": {
+          "name": "bans_crypto_format_known",
+          "value": "\"bans\".\"crypto_format\" IN (1)"
+        },
         "bans_reason_is_sealed": {
           "name": "bans_reason_is_sealed",
           "value": "(\"bans\".\"encrypted_reason\" IS NULL) = (\"bans\".\"reason_envelopes\" IS NULL)"
@@ -11563,6 +11589,10 @@
         "user_availability_blocks_crypto_format_known": {
           "name": "user_availability_blocks_crypto_format_known",
           "value": "\"user_availability_blocks\".\"crypto_format\" IN (1)"
+        },
+        "user_availability_blocks_reason_sealed": {
+          "name": "user_availability_blocks_reason_sealed",
+          "value": "\"user_availability_blocks\".\"encrypted_reason\" IS NULL OR \"user_availability_blocks\".\"reason_envelopes\" IS NOT NULL"
         }
       },
       "isRLSEnabled": false

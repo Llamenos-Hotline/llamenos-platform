@@ -182,7 +182,7 @@
     {
       "functionName": "listBans",
       "file": "src/client/lib/api/bans.ts",
-      "line": 13,
+      "line": 14,
       "method": "GET",
       "pathPattern": "/bans",
       "serverPath": "/api/hubs/:hubId/bans",
@@ -199,7 +199,7 @@
     {
       "functionName": "addBan",
       "file": "src/client/lib/api/bans.ts",
-      "line": 17,
+      "line": 18,
       "method": "POST",
       "pathPattern": "/bans",
       "serverPath": "/api/hubs/:hubId/bans",
@@ -219,7 +219,7 @@
     {
       "functionName": "banAndHangup",
       "file": "src/client/lib/api/bans.ts",
-      "line": 24,
+      "line": 26,
       "method": "POST",
       "pathPattern": "/calls/:param/ban",
       "serverPath": "/api/hubs/:hubId/calls/:callId/ban",
@@ -239,7 +239,7 @@
     {
       "functionName": "removeBan",
       "file": "src/client/lib/api/bans.ts",
-      "line": 32,
+      "line": 34,
       "method": "DELETE",
       "pathPattern": "/bans/:param",
       "serverPath": "/api/hubs/:hubId/bans/:phoneHash",
@@ -256,7 +256,7 @@
     {
       "functionName": "bulkAddBans",
       "file": "src/client/lib/api/bans.ts",
-      "line": 37,
+      "line": 39,
       "method": "POST",
       "pathPattern": "/bans/bulk",
       "serverPath": "/api/hubs/:hubId/bans/bulk",
@@ -276,7 +276,7 @@
     {
       "functionName": "dismissBanReentry",
       "file": "src/client/lib/api/bans.ts",
-      "line": 45,
+      "line": 47,
       "method": "DELETE",
       "pathPattern": "/bans/reentries/:param",
       "serverPath": "/api/hubs/:hubId/bans/reentries/:id",
@@ -2900,7 +2900,7 @@
     {
       "functionName": "createPlatformBan",
       "file": "src/client/lib/api/governance.ts",
-      "line": 161,
+      "line": 163,
       "method": "POST",
       "pathPattern": "/admin/bans",
       "serverPath": "/api/admin/bans",
@@ -2920,7 +2920,7 @@
     {
       "functionName": "deletePlatformBan",
       "file": "src/client/lib/api/governance.ts",
-      "line": 170,
+      "line": 172,
       "method": "DELETE",
       "pathPattern": "/admin/bans/:param",
       "serverPath": "/api/admin/bans/:id",
@@ -2937,7 +2937,7 @@
     {
       "functionName": "dismissPlatformBanReentry",
       "file": "src/client/lib/api/governance.ts",
-      "line": 176,
+      "line": 178,
       "method": "DELETE",
       "pathPattern": "/admin/bans/reentries/:param",
       "serverPath": "/api/admin/bans/reentries/:id",
@@ -2954,7 +2954,7 @@
     {
       "functionName": "bulkImportPlatformBans",
       "file": "src/client/lib/api/governance.ts",
-      "line": 180,
+      "line": 182,
       "method": "POST",
       "pathPattern": "/admin/bans/bulk",
       "serverPath": "/api/admin/bans/bulk",
@@ -2974,7 +2974,7 @@
     {
       "functionName": "searchPlatformBans",
       "file": "src/client/lib/api/governance.ts",
-      "line": 192,
+      "line": 194,
       "method": "POST",
       "pathPattern": "/admin/bans/search",
       "serverPath": "/api/admin/bans/search",
@@ -2994,7 +2994,7 @@
     {
       "functionName": "promoteHubBan",
       "file": "src/client/lib/api/governance.ts",
-      "line": 204,
+      "line": 206,
       "method": "POST",
       "pathPattern": "/admin/bans/promote",
       "serverPath": "/api/admin/bans/promote",
@@ -3014,7 +3014,7 @@
     {
       "functionName": "getPlatformSettings",
       "file": "src/client/lib/api/governance.ts",
-      "line": 217,
+      "line": 219,
       "method": "GET",
       "pathPattern": "/settings/platform",
       "serverPath": "/api/settings/platform",
@@ -3031,7 +3031,7 @@
     {
       "functionName": "updatePlatformSettings",
       "file": "src/client/lib/api/governance.ts",
-      "line": 221,
+      "line": 223,
       "method": "PATCH",
       "pathPattern": "/settings/platform",
       "serverPath": "/api/settings/platform",

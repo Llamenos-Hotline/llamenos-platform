@@ -210,12 +210,12 @@ Given('a hub admin user \\(without platform ban permission\\)', async ({ request
 })
 
 Given('a platform ban exists for {string}', async ({ request, world }, phone: string) => {
-  await createPlatformBan(request, world, phone, 'BDD platform ban')
+  await createPlatformBan(request, world, phone)
 })
 
 Given('a platform ban exists with id {string}', async ({ request, world }, label: string) => {
   const phone = uniquePhone()
-  await createPlatformBan(request, world, phone, 'BDD labeled platform ban')
+  await createPlatformBan(request, world, phone)
   getS(world).banLabels[label] = await resolveBanId(request, world, phone)
 })
 

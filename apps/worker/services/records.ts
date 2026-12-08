@@ -432,8 +432,8 @@ export class RecordsService {
 
       const cause: BanReentryCause = stored ? 'key-replaced' : 'digest-scheme'
       const retired = await tx.execute(sql`
-        INSERT INTO ban_reentries (id, hub_id, encrypted_reason, reason_envelopes, banned_by, banned_at, cause)
-        SELECT gen_random_uuid()::text, hub_id, encrypted_reason, reason_envelopes, banned_by, banned_at, ${cause} FROM bans
+        INSERT INTO ban_reentries (id, hub_id, encrypted_reason, reason_envelopes, crypto_format, banned_by, banned_at, cause)
+        SELECT gen_random_uuid()::text, hub_id, encrypted_reason, reason_envelopes, crypto_format, banned_by, banned_at, ${cause} FROM bans
         RETURNING id
       `)
       await tx.delete(bans)

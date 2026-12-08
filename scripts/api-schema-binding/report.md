@@ -29,12 +29,12 @@ Server mount targets that could not be statically resolved: **0**
 | `bootstrapAdmin` | src/client/lib/api/auth.ts:21 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `logout` | src/client/lib/api/auth.ts:45 | POST | `/auth/me/logout` | N/A | BOUND |  |
 | `getMe` | src/client/lib/api/auth.ts:49 | GET | `/auth/me` | N/A | BOUND |  |
-| `listBans` | src/client/lib/api/bans.ts:13 | GET | `/bans` | N/A | BOUND |  |
-| `addBan` | src/client/lib/api/bans.ts:17 | POST | `/bans` | BOUND | BOUND |  |
-| `banAndHangup` | src/client/lib/api/bans.ts:24 | POST | `/calls/:param/ban` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `removeBan` | src/client/lib/api/bans.ts:32 | DELETE | `/bans/:param` | N/A | BOUND |  |
-| `bulkAddBans` | src/client/lib/api/bans.ts:37 | POST | `/bans/bulk` | BOUND | BOUND |  |
-| `dismissBanReentry` | src/client/lib/api/bans.ts:45 | DELETE | `/bans/reentries/:param` | N/A | BOUND |  |
+| `listBans` | src/client/lib/api/bans.ts:14 | GET | `/bans` | N/A | BOUND |  |
+| `addBan` | src/client/lib/api/bans.ts:18 | POST | `/bans` | BOUND | BOUND |  |
+| `banAndHangup` | src/client/lib/api/bans.ts:26 | POST | `/calls/:param/ban` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `removeBan` | src/client/lib/api/bans.ts:34 | DELETE | `/bans/:param` | N/A | BOUND |  |
+| `bulkAddBans` | src/client/lib/api/bans.ts:39 | POST | `/bans/bulk` | BOUND | BOUND |  |
+| `dismissBanReentry` | src/client/lib/api/bans.ts:47 | DELETE | `/bans/reentries/:param` | N/A | BOUND |  |
 | `listSubscribers` | src/client/lib/api/blasts.ts:9 | GET | `/blasts/subscribers` | N/A | BOUND |  |
 | `importSubscribers` | src/client/lib/api/blasts.ts:18 | POST | `/blasts/subscribers/import` | BOUND | BOUND |  |
 | `removeSubscriber` | src/client/lib/api/blasts.ts:25 | DELETE | `/blasts/subscribers/:param` | N/A | BOUND |  |
@@ -189,14 +189,14 @@ Server mount targets that could not be statically resolved: **0**
 | `listPlatformBans` | src/client/lib/api/governance.ts:99 | GET | `/admin/bans` | N/A | BOUND |  |
 | `platformBanDigests` | src/client/lib/api/governance.ts:113 | POST | `/admin/bans/evaluate` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `banLookups` | src/client/lib/api/governance.ts:135 | POST | `/admin/bans/search/evaluate` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `createPlatformBan` | src/client/lib/api/governance.ts:161 | POST | `/admin/bans` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `deletePlatformBan` | src/client/lib/api/governance.ts:170 | DELETE | `/admin/bans/:param` | N/A | BOUND |  |
-| `dismissPlatformBanReentry` | src/client/lib/api/governance.ts:176 | DELETE | `/admin/bans/reentries/:param` | N/A | BOUND |  |
-| `bulkImportPlatformBans` | src/client/lib/api/governance.ts:180 | POST | `/admin/bans/bulk` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `searchPlatformBans` | src/client/lib/api/governance.ts:192 | POST | `/admin/bans/search` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `promoteHubBan` | src/client/lib/api/governance.ts:204 | POST | `/admin/bans/promote` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `getPlatformSettings` | src/client/lib/api/governance.ts:217 | GET | `/settings/platform` | N/A | BOUND |  |
-| `updatePlatformSettings` | src/client/lib/api/governance.ts:221 | PATCH | `/settings/platform` | BOUND | BOUND |  |
+| `createPlatformBan` | src/client/lib/api/governance.ts:163 | POST | `/admin/bans` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `deletePlatformBan` | src/client/lib/api/governance.ts:172 | DELETE | `/admin/bans/:param` | N/A | BOUND |  |
+| `dismissPlatformBanReentry` | src/client/lib/api/governance.ts:178 | DELETE | `/admin/bans/reentries/:param` | N/A | BOUND |  |
+| `bulkImportPlatformBans` | src/client/lib/api/governance.ts:182 | POST | `/admin/bans/bulk` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `searchPlatformBans` | src/client/lib/api/governance.ts:194 | POST | `/admin/bans/search` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `promoteHubBan` | src/client/lib/api/governance.ts:206 | POST | `/admin/bans/promote` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `getPlatformSettings` | src/client/lib/api/governance.ts:219 | GET | `/settings/platform` | N/A | BOUND |  |
+| `updatePlatformSettings` | src/client/lib/api/governance.ts:223 | PATCH | `/settings/platform` | BOUND | BOUND |  |
 | `getHubChainPage` | src/client/lib/api/hub-chain.ts:15 | GET | `/hubs/:param/chain` | N/A | BOUND |  |
 | `appendHubChainLink` | src/client/lib/api/hub-chain.ts:20 | POST | `/hubs/:param/chain` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `getHubFounding` | src/client/lib/api/hub-chain.ts:29 | GET | `/hubs/founding` | N/A | BOUND |  |

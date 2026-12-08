@@ -94,11 +94,13 @@ function setup() {
   return { app, callsSvc, services, order }
 }
 
-const post = (app: Hono<AppEnv>, path: string) =>
+// A ban's reason is sealed on the client or absent (#2191); these tests are about the hang-up,
+// so the ban carries none. A plaintext `reason` is refused — see the last test below.
+const post = (app: Hono<AppEnv>, path: string, body: Record<string, unknown> = {}) =>
   app.request(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ reason: 'abusive' }),
+    body: JSON.stringify(body),
   })
 
 describe('provider hang-up on in-app call actions', () => {
@@ -184,6 +186,18 @@ describe('provider hang-up on in-app call actions', () => {
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ banned: true, hungUp: false })
       expect(services.records.addBan).toHaveBeenCalledTimes(1)
+      expect(callsSvc.endCall).not.toHaveBeenCalled()
+    })
+
+    it('refuses a plaintext reason without banning or hanging up (#2191)', async () => {
+      const { app, callsSvc, services } = setup()
+      const adapter = mockAdapter()
+
+      const res = await post(app, '/CA-caller-1/ban', { reason: 'abusive' })
+
+      expect(res.status).toBe(400)
+      expect(services.records.addBan).not.toHaveBeenCalled()
+      expect(adapter.actions).toEqual([])
       expect(callsSvc.endCall).not.toHaveBeenCalled()
     })
   })
