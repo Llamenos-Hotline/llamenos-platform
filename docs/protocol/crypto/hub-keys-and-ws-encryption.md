@@ -14,7 +14,7 @@ A device holds epoch secrets only in the crate's keyring (desktop `CryptoState`,
 
 #### Grants
 
-A **grant** is one epoch secret HPKE-sealed to one recipient key: a member's device key, the owner's PUK for a user group, or the hub's escrow key (`group_grants`, `/api/hubs/:hubId/keys/grants`). An admin's device makes the grants a new epoch or a new member is owed (`pendingGrants`) and uploads them. The escrow key is granted only the epochs whose `group_epoch` names the key in force: an epoch naming a key since replaced or removed is reported as `escrow_rotated`. Whatever the job does not grant is reported with its reason, and one refused grant does not end the job. The server stores a grant only if it passes checks 1–3 against the chain; every client runs all four checks before it adopts one, and check 4 (the opened secret's public key equals the chain's `pk` for that epoch) is what stops a server from substituting a key it chose. A grant that fails a check is a visible alert with its code, never a silent skip.
+A **grant** is one epoch secret HPKE-sealed to one recipient key: a member's device key or the hub's escrow key (`group_grants`, `/api/hubs/:hubId/keys/grants`). An admin's device makes the grants a new epoch or a new member is owed (`pendingGrants`) and uploads them. The escrow key is granted only the epochs whose `group_epoch` names the key in force: an epoch naming a key since replaced or removed is reported as `escrow_rotated`. Whatever the job does not grant is reported with its reason, and one refused grant does not end the job. The server stores a grant only if it passes checks 1–3 against the chain; every client runs all four checks before it adopts one, and check 4 (the opened secret's public key equals the chain's `pk` for that epoch) is what stops a server from substituting a key it chose. A grant that fails a check is a visible alert with its code, never a silent skip. The grant format also names the owner's PUK as a recipient of a user group's epochs; no such grant is made, and one is refused, until #3608.
 
 #### Headers and the write guard
 
@@ -32,7 +32,13 @@ A conversation's messages are sealed to its **thread key** rather than to groups
 
 #### Rotation
 
-When a member leaves a group, the group is **rotation pending** for every admin device that verifies the chain. A pending removal refuses `sensitive` writes to that group until an admin's device rotates it: a new epoch, keypair fresh from the CSPRNG, published in a signed link, granted to the remaining members only. The departed member holds no grant of the new epoch, so nothing sealed after it opens for them. Rotation cannot take back what they already read.
+A group is **rotation pending** while someone who could hold its current epoch is no longer entitled to it. Who could hold it: everyone in the group at any link from the epoch's own `group_epoch` to the head, so a member who joined after the epoch was made counts like one who was there for it; and the escrow key the epoch names. The escrow key is a member of every group, so replacing or removing it is a removal from each. Every device computes this from the verified chain.
+
+A pending epoch refuses `sensitive` writes until it is rotated: a new epoch, keypair fresh from the CSPRNG, published in a signed link, granted to the current members and escrow key only. Nothing sealed after it opens with what the departed party held. Rotation cannot take back what they already read, and until it is signed the old epoch stays current for other writes. An admin's device rotates purpose and connector groups. Only its subject's device can sign a user group's epoch: after an escrow change that waits for the member's app, and the user group of someone who has left is rotated by nobody and refuses `sensitive` writes.
+
+When a member leaves the hub, the server also deletes the grants addressed to them, so an epoch their devices had not adopted cannot be fetched, and releases the conversations assigned to them, so nothing more is sealed to their user group. A member who returns needs a new user-group epoch before a thread can be assigned to them.
+
+Revoking one device of a member who stays rotates nothing and leaves that device's grants on the server (#3607).
 
 Existing headers stay at the epoch they were sealed to. The A4 re-wrap job (`/api/hubs/:hubId/keys/stale-headers`, `POST /keys/headers/rewrap`, `hubs:manage-members`) moves a header below its group's current epoch up to that epoch, keeping the DEK and the blob. It is a compare-and-set on the old epoch, and it never names a reader the document was not already sealed to.
 

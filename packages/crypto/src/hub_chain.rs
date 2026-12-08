@@ -446,8 +446,8 @@ pub struct GroupState {
     pub index: Option<IndexCommit>,
     /// Derived, never listed in a link: a purpose group's members are the
     /// users holding its purpose's permissions; a user group's is its subject
-    /// user (whose active devices and PUK hold its grants); a connector
-    /// group's is the connector.
+    /// user (whose active devices hold its grants; a PUK grant is not accepted
+    /// yet, #3608); a connector group's is the connector.
     pub members: Vec<String>,
 }
 

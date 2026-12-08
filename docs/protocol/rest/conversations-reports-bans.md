@@ -46,11 +46,16 @@ PATCH /api/hubs/:hubId/conversations/:id
 Permission: conversations:update or assigned volunteer
 Body: { "status"?: string, "assignedTo"?: string }
 Response: Conversation
+Error: 409 assignee_erased | assignee_not_member | assignee_has_no_user_group (see claim)
 
 POST /api/hubs/:hubId/conversations/:id/claim
 Permission: conversations:claim + channel-specific (e.g., conversations:claim-sms)
 Response: Conversation
 Error: 403 "No permission to claim this channel type"
+       409 { "code" }: the claimant cannot read a claimed thread (§2.7):
+           assignee_erased | assignee_not_member |
+           assignee_has_no_user_group -- their app has made no user-group epoch, or none since they
+           last left the hub; it does when they next open it
 
 GET /api/hubs/:hubId/conversations/:id/assignee-envelopes
 Permission: conversations:read-all

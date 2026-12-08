@@ -59,10 +59,11 @@ Error: 400 { "error", "code" } -- the crate refused the link (its closed rejecti
 // removes one, and the server writes users.hub_roles from the crate-verified state, never from a request
 // field. There is no unsigned member write: POST/DELETE /api/hubs/:hubId/members are gone, and a hub-
 // scoped POST /users with roleIds or PATCH /users/:pubkey with roles is refused (400 role_write_unsigned).
-// For every user a link stops listing, in the append's transaction, the server queues the strip of their
-// envelope copies in this hub; after commit it drops their relay subscription for the hub and, if they now
-// hold no hub role anywhere, revokes their SIP identity on our PBX. A group they could read is then
-// "rotation pending" until an admin device signs its next group_epoch (wire spec §2.7).
+// For every user a link stops listing, in the append's transaction, the server deletes their group grants in
+// this hub, releases the conversations assigned to them here, and queues the strip of their envelope copies;
+// after commit it drops their relay subscription for the hub and, if they now hold no hub role anywhere,
+// revokes their SIP identity on our PBX. A group they could read is then "rotation pending" until an admin
+// device signs its next group_epoch (wire spec §2.7).
 
 GET /api/hubs/:hubId/bundles
 Auth: Required (hub member)

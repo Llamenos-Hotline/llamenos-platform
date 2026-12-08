@@ -2107,7 +2107,10 @@ export class IdentityService {
 
   /**
    * Revoke a device — atomically: append sigchain link, delete device, emit
-   * security event, and return hub IDs for client-side PUK + hub key rotation.
+   * security event, and return the user's hub IDs.
+   *
+   * No format-2 group epoch is rotated for it and no `group_grants` row of the
+   * device is deleted (#3607).
    *
    * The client signs a `device_remove` sigchain link before calling this endpoint.
    * The server validates hash-chain continuity, persists the link, then deletes
@@ -2249,7 +2252,7 @@ export class IdentityService {
         },
       })
 
-      // Signal client to rotate PUK (excluding revoked device) and hub keys
+      // Tell the client its PUK needs rotating (excluding the revoked device)
       return { hubIds, pukRotationNeeded: true }
     })
   }
