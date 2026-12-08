@@ -1719,6 +1719,27 @@ impl HubChainVerified {
             .unwrap_or_default()
     }
 
+    /// Whether `user` holds any hub permission in this state — what makes a
+    /// user's signature count as a member's (a thread-key generation's
+    /// `signerUser`, §2.7).
+    ///
+    /// A user holds permissions only through a role grant they still hold: a
+    /// revoked user holds none, whoever they are. What a grant confers is its
+    /// defined bundles' permissions. Before the first `policy {kind: bundle}`
+    /// link no bundle is defined yet, so the founder's genesis grant confers
+    /// every permission (the bootstrap, [`HubState::bootstrap`]). That is
+    /// bounded by the founding epoch: `bootstrap` is set only by the genesis
+    /// and cleared for good by the first bundle policy, and no role can be
+    /// granted or revoked before then (a role link names a defined bundle). It
+    /// never outlives the founder's own role grant.
+    pub fn holds_permissions(&self, user: &str) -> bool {
+        self.state.members.iter().any(|m| {
+            m.user == user
+                && (!m.permissions.is_empty()
+                    || (self.state.bootstrap == 1 && self.state.founder == user))
+        })
+    }
+
     /// Whether `user` may manage groups (sign purpose `group_epoch` links and
     /// grants) per this state: the founder during the bootstrap, or a holder of
     /// role management.

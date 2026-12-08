@@ -112,7 +112,9 @@ fn key_doc(hub: &str, thread: &str, gen: u32) -> DocRef {
 
 /// Verify a generation record against the row's format and, for a signed
 /// generation, against its signer's verified user chain in `ctx`: the signer
-/// is an active device of `signerUser`, who is a member of the hub. Ordering
+/// is an active device of `signerUser`, who holds a hub permission at `ctx`'s
+/// head ([`crate::hub_chain::HubChainVerified::holds_permissions`]) — so a revoked
+/// member's generations stop verifying, the founder's included. Ordering
 /// against what a reader already holds is [`check_follows`].
 pub fn verify_record(
     ctx: &HubContext,
@@ -162,7 +164,7 @@ pub fn verify_record(
     {
         return Err(bad("the signer is not an active device of its user"));
     }
-    if ctx.verified.permissions_of(user).is_empty() && ctx.state().founder != *user {
+    if !ctx.verified.holds_permissions(user) {
         return Err(bad("the signer's user is not a member of the hub"));
     }
     let vk_b =
@@ -358,4 +360,134 @@ pub fn open_generation(
 /// The document a generation's secret is sealed under, for re-wrap jobs.
 pub fn generation_doc(hub: &str, rec: &GenerationRecord) -> DocRef {
     key_doc(hub, &rec.thread, rec.gen)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hub_chain::tests::{
+        bundle_body, device, genesis_body, head_of, pk, user_chain, Builder, ADMIN_PERMS,
+    };
+    use crate::hub_chain::HubChainInput;
+    use crate::vectors::rng;
+    use serde_json::json;
+
+    const HUB: &str = "0b7c5a1e-2d4f-4c8a-9e1b-3f6d2a7c9e0f";
+    const THREAD: &str = "conv-1";
+
+    fn ctx(b: &Builder, users: &[Vec<crate::sigchain::SigchainLink>]) -> HubContext {
+        HubContext::verify(&HubChainInput {
+            links: b.links.clone(),
+            user_chains: users.to_vec(),
+            hub_chains: vec![],
+            anchor: None,
+            hub_anchors: vec![],
+        })
+        .unwrap()
+    }
+
+    /// A generation `signer` signs at `ctx`'s head, sealed to a stand-in reader.
+    fn signed(ctx: &HubContext, signer: &crate::device_keys::DeviceSecrets) -> GenerationRecord {
+        let mut r = rng("thread_key tests");
+        let (_, reader_pk) = kem::generate_with(2, &mut r).unwrap();
+        let reader = Recipient {
+            rk: RecipientKind::Thread as u8,
+            rid: thread_rid(HUB, THREAD).unwrap(),
+            epoch: 1,
+            format: 2,
+            pk: reader_pk,
+        };
+        mint_generation(
+            ctx,
+            &pk(signer),
+            &signer.signing_key(),
+            THREAD,
+            2,
+            2,
+            &[reader],
+            &mut r,
+        )
+        .unwrap()
+        .1
+        .record
+    }
+
+    /// Membership is the signer's permissions at the head, for the founder as
+    /// for anyone: the founder's generations verify through the bootstrap
+    /// (genesis, no bundle defined yet) and while they hold a role, and stop
+    /// verifying once their role is revoked — as any revoked member's do.
+    #[test]
+    fn a_revoked_founders_generation_is_refused_like_any_revoked_members() {
+        let (founder, other) = (device(1), device(2));
+        let (cf, co) = (user_chain(&founder), user_chain(&other));
+        let (f, o) = (pk(&founder), pk(&other));
+        let users = vec![cf.clone(), co.clone()];
+        let mut b = Builder::new(HUB);
+        let mut perms = [ADMIN_PERMS, &["conversations:claim-sms"]].concat();
+        perms.sort_unstable();
+
+        // The bootstrap: the genesis alone. The founder's genesis grant names
+        // a bundle no policy defines yet, so they hold every permission.
+        b.push(&founder, head_of(&cf), genesis_body(&f));
+        let boot = ctx(&b, &users);
+        assert_eq!(boot.state().bootstrap, 1);
+        assert!(boot.verified.permissions_of(&f).is_empty());
+        let at_genesis = signed(&boot, &founder);
+        verify_record(&boot, &at_genesis, 2).unwrap();
+
+        // The bootstrap ends; the founder holds the defined bundle's
+        // permissions, and a second admin is granted the same role.
+        b.push(
+            &founder,
+            head_of(&cf),
+            bundle_body("role-hub-admin", &perms),
+        )
+        .push(
+            &founder,
+            head_of(&cf),
+            json!({"type": "role_grant", "user": o, "bundle": "role-hub-admin"}),
+        );
+        let held = ctx(&b, &users);
+        assert_eq!(held.state().bootstrap, 0);
+        let founders = signed(&held, &founder);
+        verify_record(&held, &founders, 2).unwrap();
+        verify_record(&held, &at_genesis, 2).unwrap();
+
+        // A revoked non-founder: the founder revokes the second admin.
+        let mut b_other = Builder {
+            hub: b.hub.clone(),
+            links: b.links.clone(),
+        };
+        let others = signed(&held, &other);
+        verify_record(&held, &others, 2).unwrap();
+        b_other.push(
+            &founder,
+            head_of(&cf),
+            json!({"type": "role_revoke", "user": o, "bundle": "role-hub-admin"}),
+        );
+        assert_eq!(
+            verify_record(&ctx(&b_other, &users), &others, 2)
+                .unwrap_err()
+                .code(),
+            "thread_bad_signature"
+        );
+
+        // The founder, revoked by the second admin, is refused the same way:
+        // every generation they signed, the bootstrap's included.
+        b.push(
+            &other,
+            head_of(&co),
+            json!({"type": "role_revoke", "user": f, "bundle": "role-hub-admin"}),
+        );
+        let revoked = ctx(&b, &users);
+        assert_eq!(revoked.state().founder, f, "the genesis fact never changes");
+        assert!(!revoked.verified.holds_role(&f));
+        for rec in [&at_genesis, &founders, &signed(&revoked, &founder)] {
+            assert_eq!(
+                verify_record(&revoked, rec, 2).unwrap_err().code(),
+                "thread_bad_signature"
+            );
+        }
+        verify_record(&revoked, &others, 2).unwrap();
+    }
 }
