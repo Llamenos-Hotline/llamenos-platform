@@ -1,24 +1,26 @@
 /**
- * A raw SIP INVITE sender for the SIP edge's carrier-authentication tests:
- * one INVITE over UDP or verified TLS, with whatever extra headers the test
- * wants to forge, and every status line the edge sends back.
+ * A raw SIP INVITE sender for the carrier-authentication tests: one INVITE over
+ * UDP, TCP or verified TLS, with whatever extra headers the test wants to forge,
+ * and every status line that comes back.
  *
  * It deliberately does no dialog handling — no ACK, no digest. What the tests
  * ask is where the request ENDED UP: refused at the edge (403, never relayed) or
  * relayed to the PBX and refused there. The PBX's own SIP trace answers the
  * rest, from the receiving end.
  *
- * Used by asterisk-call.e2e.ts.
+ * Used by asterisk-call.e2e.ts, from the host against the edge and — copied into
+ * a container on the PBX's network — straight against the PBX. It imports only
+ * `node:` modules so that it runs there.
  */
 import { randomBytes } from 'node:crypto'
 import { createSocket as createDgramSocket } from 'node:dgram'
-import { isIP } from 'node:net'
+import { connect as connectTcp, isIP } from 'node:net'
 import { connect as connectTls } from 'node:tls'
 
 export interface RawInviteOptions {
   host: string
   port: number
-  transport: 'udp' | 'tls'
+  transport: 'udp' | 'tcp' | 'tls'
   /** The edge's published trust anchor; required for TLS (verification is never disabled). */
   caPem?: string
   /** The From user — what the request claims to be. */
@@ -53,7 +55,7 @@ function buildInvite(opts: RawInviteOptions, callId: string, via: string): strin
     `To: <sip:${opts.toUser}@${opts.domain}>${opts.toTag ? `;tag=${opts.toTag}` : ''}`,
     `Call-ID: ${callId}`,
     'CSeq: 1 INVITE',
-    `Contact: <sip:${opts.fromUser}@${via}${opts.transport === 'tls' ? ';transport=tls' : ''}>`,
+    `Contact: <sip:${opts.fromUser}@${via}${opts.transport === 'udp' ? '' : `;transport=${opts.transport}`}>`,
     'Max-Forwards: 70',
     'User-Agent: llamenos-edge-carrier-auth-e2e',
     ...(opts.headers ?? []),
@@ -111,25 +113,28 @@ export async function sendRawInvite(opts: RawInviteOptions): Promise<RawInviteOu
         return
       }
 
-      if (!opts.caPem?.trim()) {
+      if (opts.transport === 'tls' && !opts.caPem?.trim()) {
         clearTimeout(timer)
         reject(new Error('a TLS INVITE requires the published SIP edge trust anchor'))
         return
       }
-      const socket = connectTls({
-        host: opts.host,
-        port: opts.port,
-        ca: opts.caPem,
-        rejectUnauthorized: true,
-        ...(isIP(opts.host) ? {} : { servername: opts.host }),
-      })
+      const socket =
+        opts.transport === 'tls'
+          ? connectTls({
+              host: opts.host,
+              port: opts.port,
+              ca: opts.caPem,
+              rejectUnauthorized: true,
+              ...(isIP(opts.host) ? {} : { servername: opts.host }),
+            })
+          : connectTcp({ host: opts.host, port: opts.port })
       closeSocket = () => finish(socket)
       socket.once('error', (err) => {
         clearTimeout(timer)
         reject(err)
       })
       socket.on('data', (chunk: Buffer) => onData(chunk.toString('utf8')))
-      socket.once('secureConnect', () => {
+      socket.once(opts.transport === 'tls' ? 'secureConnect' : 'connect', () => {
         socket.setNoDelay(true)
         socket.write(buildInvite(opts, callId, `${socket.localAddress}:${socket.localPort}`))
       })

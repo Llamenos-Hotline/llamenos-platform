@@ -20,9 +20,12 @@
  *
  * Run with run-call-e2e.sh (it starts the app and the PBX stack on one network).
  */
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { expect, test, type APIRequestContext } from '@playwright/test'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
@@ -43,7 +46,7 @@ import {
 } from '../../../../tests/api-helpers'
 import { encodePcm16Wav, IVR_WAV_SAMPLE_RATE } from '../../../../src/client/lib/ivr-wav'
 import { findClip, wavSamples } from './audio-match'
-import { sendRawInvite } from './sip-raw'
+import { sendRawInvite, type RawInviteOptions, type RawInviteOutcome } from './sip-raw'
 
 const CARRIER = process.env.E2E_CARRIER_CONTAINER ?? 'll-telephony-e2e-sip-carrier-1'
 const HOTLINE_PBX = process.env.E2E_ASTERISK_CONTAINER ?? 'll-telephony-e2e-asterisk-1'
@@ -52,20 +55,28 @@ const KAMAILIO = process.env.E2E_KAMAILIO_CONTAINER ?? 'll-telephony-e2e-kamaili
 const SIP_EDGE_HOST = process.env.E2E_SIP_EDGE_HOST ?? '127.0.0.1'
 const SIP_EDGE_PORT = Number(process.env.E2E_SIP_EDGE_PORT ?? 5060)
 const SIP_EDGE_TLS_PORT = Number(process.env.E2E_SIP_EDGE_TLS_PORT ?? 5061)
+/** A container on the PBX's network that is not the edge */
+const NETWORK_PEER = process.env.E2E_APP_CONTAINER ?? 'll-telephony-e2e-app-1'
+/** The run's SIP edge secrets (sip-edge-env.sh) */
+const TRUNK_HEADER_SECRET = process.env.SIP_TRUNK_HEADER_SECRET ?? ''
+const EDGE_TOKEN = process.env.SIP_EDGE_TOKEN ?? ''
 /** The carrier's SIP host, as the operator types it into the trunk form */
 const CARRIER_HOST = 'sip-carrier'
 /**
  * The carrier's own source address, as the SIP edge sees it: the address the
- * operator lists as the trunk's `inboundMatch` (and the edge's allowlist,
- * SIP_CARRIER_SOURCES). The carrier dials the edge — the only published SIP
+ * operator lists as the trunk's `inboundMatch`, which the edge pulls from the app
+ * as its allowlist. The carrier dials the edge — the only published SIP
  * listener; see carrier/pjsip.conf — and Kamailio relays the call to Asterisk
  * from its own address, so the PBX never sees the carrier's. The edge is where
  * the carrier is authenticated: it stamps `X-Llamenos-Trunk` on a request from
  * this address and on nothing else, and Asterisk identifies the trunk by that.
  */
 function carrierAddress(): string {
-  const ip = execFileSync('docker', ['inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', CARRIER], { encoding: 'utf8' }).trim()
-  if (isIP(ip) !== 4) throw new Error(`could not resolve the carrier's address from ${CARRIER}`)
+  return containerAddress(CARRIER)
+}
+function containerAddress(container: string): string {
+  const ip = execFileSync('docker', ['inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', container], { encoding: 'utf8' }).trim()
+  if (isIP(ip) !== 4) throw new Error(`could not resolve the address of ${container}`)
   return ip
 }
 /** An IP-authenticated trunk to the carrier: its real address, never the edge's */
@@ -370,17 +381,7 @@ test('the carrier cannot reach the hotline until the operator provisions the SIP
 test('a provisioned SIP trunk survives an Asterisk restart', async ({ request }) => {
   const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'))
 
-  execFileSync('docker', ['restart', HOTLINE_PBX])
-  // Back once the bridge has re-registered its Stasis app with the new Asterisk.
-  await expect
-    .poll(async () => {
-      try {
-        return (await ari<Array<{ name: string }>>('/applications')).map((a) => a.name)
-      } catch {
-        return []
-      }
-    }, { timeout: 60_000, message: 'the bridge reconnected to the restarted PBX' })
-    .toContain('llamenos')
+  await restartPbx()
 
   // Nothing re-provisioned the trunk: the call is routed by the one written before the restart.
   const caller = uniqueNumber('+1555780')
@@ -421,6 +422,11 @@ test('a registration trunk registers with the credentials the carrier issued, an
 // edge can write (`X-Llamenos-Trunk`). These pin both halves from the PBX's own
 // side: its SIP trace is the receiving end's account of what arrived, and its
 // channels are what the request became.
+
+/** A trunk header of the right shape carrying a secret that is not this deployment's */
+function guessedTrunkHeader(): string {
+  return `X-Llamenos-Trunk: trunk.${randomBytes(32).toString('hex')}`
+}
 
 function pbxCli(command: string): string {
   return execFileSync('docker', ['exec', HOTLINE_PBX, 'asterisk', '-rx', command], { encoding: 'utf8' })
@@ -482,7 +488,7 @@ test('a request on 5060 from a source that is not the carrier is refused by the 
 
   // A stranger on the published carrier-facing listener — once as what it is, and
   // once claiming to be the trunk by writing the header itself.
-  for (const headers of [[], ['X-Llamenos-Trunk: trunk']]) {
+  for (const headers of [[], ['X-Llamenos-Trunk: trunk'], [guessedTrunkHeader()]]) {
     const caller = uniqueNumber('+1555990')
     const outcome = await sendRawInvite({
       host: SIP_EDGE_HOST,
@@ -584,7 +590,7 @@ test('the trunk header a client writes over TLS 5061 does not survive the edge t
     fromUser: caller,
     toUser: hotline,
     domain: 'kamailio',
-    headers: ['X-Llamenos-Trunk: trunk', 'x-llamenos-trunk: trunk'],
+    headers: [guessedTrunkHeader(), 'x-llamenos-trunk: trunk'],
   })
 
   // The edge relays a client's request (the PBX authenticates it), so the PBX
@@ -697,6 +703,213 @@ test('a line parameter in a request-URI does not make a client the trunk, even t
   }
   // And the registration advertises no line for anyone to copy.
   expect(registered, 'the registered contact').not.toMatch(/;line=/)
+})
+
+// ---- The edge's allowlist is the trunk the operator created (#3240) ----
+
+test('one create-sip-trunk call decides whom the edge believes: an unlisted carrier is refused there, a listed one is answered', async ({ request }) => {
+  // The trunk lists an address that is not the carrier's (TEST-NET-1).
+  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'), {
+    domain: CARRIER_HOST,
+    inboundMatch: ['192.0.2.10'],
+  })
+  const since = await startPbxTrace()
+  const refused = uniqueNumber('+1555783')
+  const before = carrierCallCounts().processed
+  placeCall(refused, hotline, 20)
+  await expect
+    .poll(carrierCallCounts, { timeout: 15_000, message: 'the carrier gave up on the call' })
+    .toEqual({ processed: before + 1, active: 0 })
+  // Refused at the edge: the PBX never received it.
+  expect(pbxSipTrace(since)).not.toContain(refused)
+  expect(await historyCall(request, hubId)).toBeUndefined()
+
+  // The one call an operator makes. Nothing else is edited, restarted or reloaded by hand.
+  await createTrunk(request, ipTrunk())
+  const caller = uniqueNumber('+1555784')
+  carrierCli('dialplan set global VOLUNTEER_TALK_SECONDS 4')
+  placeCall(caller, hotline, 60)
+  await expectAnsweredAndCompleted(request, hubId, caller, volunteer.pubkey)
+})
+
+test('the carrier list is served on the internal network and never through the public reverse proxy', async ({ request }) => {
+  await provisionHotline(request, uniqueVolunteerNumber('+1555020'))
+  const path = '/internal/sip-edge/carrier-sources'
+  const authorization = { Authorization: `Bearer ${EDGE_TOKEN}` }
+  const direct = await request.get(path, { headers: authorization })
+  expect(direct.status()).toBe(200)
+  expect(await direct.json()).toEqual([{ cidr: `${carrierAddress()}/32`, trunkId: 'trunk' }])
+  expect((await request.get(path)).status(), 'without the token').toBe(401)
+
+  // The shipped Caddyfile in front of this app, with the shipped image, holding
+  // the real token: the most a public client could ever send.
+  const compose = readFileSync(fileURLToPath(new URL('../../docker-compose.yml', import.meta.url)), 'utf8')
+  const image = compose.match(/image: (caddy:\S+)/)?.[1]
+  if (!image) throw new Error('no caddy image in docker-compose.yml')
+  const caddyfile = fileURLToPath(new URL('../../Caddyfile', import.meta.url))
+  const network = execFileSync('docker', ['inspect', '-f', '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}', NETWORK_PEER], { encoding: 'utf8' }).trim()
+  const proxy = `${HOTLINE_PBX}-caddy-probe`
+  execFileSync('docker', ['rm', '-f', proxy], { stdio: 'ignore' })
+  execFileSync('docker', ['run', '-d', '--name', proxy, '--network', network, '-e', 'DOMAIN=:80', '-v', `${caddyfile}:/etc/caddy/Caddyfile:ro`, '-p', '127.0.0.1::80', image], { stdio: 'ignore' })
+  try {
+    const address = execFileSync('docker', ['port', proxy, '80/tcp'], { encoding: 'utf8' }).split('\n')[0].trim()
+    const through = async (target: string) => {
+      const res = await fetch(`http://${address}${target}`, { headers: authorization })
+      return { status: res.status, body: await res.text() }
+    }
+    // Control: the proxy is up and reaches this app.
+    await expect
+      .poll(() => through('/api/health/ready').then((r) => r.status).catch(() => 0), { timeout: 30_000, message: 'the app through Caddy' })
+      .toBe(200)
+    for (const target of [path, '/Internal/sip-edge/carrier-sources', '//internal/sip-edge/carrier-sources', '/%69nternal/sip-edge/carrier-sources', '/api/../internal/sip-edge/carrier-sources']) {
+      const res = await through(target)
+      expect(res.status, target).not.toBe(200)
+      expect(res.body, target).not.toContain('cidr')
+    }
+    expect((await through(path)).status).toBe(404)
+  } finally {
+    execFileSync('docker', ['rm', '-f', proxy], { stdio: 'ignore' })
+  }
+})
+
+// ---- Past the edge: sent straight to the PBX (#3579) ----
+//
+// The edge is not the only thing on the PBX's network. These send from another
+// container on it, directly to the PBX, so nothing strips or stamps the header:
+// what stands between that sender and the trunk is the header's secret value
+// and, where the edge's address is pinned, the SIP ACL.
+
+const execFileAsync = promisify(execFile)
+
+/** Run a script with bun inside the network peer, and return what it printed as JSON */
+async function onNetworkPeer<T>(script: string): Promise<T> {
+  const { stdout } = await execFileAsync('docker', ['exec', NETWORK_PEER, 'bun', '-e', script], { encoding: 'utf8' })
+  return JSON.parse(stdout.trim()) as T
+}
+
+function inviteFromNetworkPeer(options: Pick<RawInviteOptions, 'transport' | 'fromUser' | 'toUser' | 'headers'>): Promise<RawInviteOutcome> {
+  execFileSync('docker', ['cp', fileURLToPath(new URL('./sip-raw.ts', import.meta.url)), `${NETWORK_PEER}:/tmp/sip-raw.ts`])
+  const invite: RawInviteOptions = { ...options, host: 'asterisk', port: 5060, domain: 'asterisk' }
+  return onNetworkPeer<RawInviteOutcome>(
+    `const { sendRawInvite } = await import('/tmp/sip-raw.ts'); console.log(JSON.stringify(await sendRawInvite(${JSON.stringify(invite)})))`,
+  )
+}
+
+/** The status of an `Upgrade: websocket` request to the PBX's HTTP server, from the network peer */
+function websocketUpgrade(path: string, headers: string[]): Promise<number> {
+  const request = [
+    `GET ${path} HTTP/1.1`,
+    'Host: asterisk:8088',
+    'Connection: Upgrade',
+    'Upgrade: websocket',
+    'Sec-WebSocket-Version: 13',
+    `Sec-WebSocket-Key: ${randomBytes(16).toString('base64')}`,
+    ...headers,
+    '',
+    '',
+  ].join('\r\n')
+  return onNetworkPeer<number>(`
+    const { connect } = await import('node:net')
+    const socket = connect({ host: 'asterisk', port: 8088 }, () => socket.write(${JSON.stringify(request)}))
+    socket.once('data', (chunk) => { console.log(Number(String(chunk).split(' ')[1])); socket.destroy() })
+  `)
+}
+
+test('an INVITE sent straight to the PBX is not the trunk without the edge\'s secret (#3579)', async ({ request }) => {
+  const { hotline } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'))
+  pbxCli('pjsip set logger on')
+  const since = new Date().toISOString()
+  const before = await trunkChannelNames()
+
+  for (const transport of ['udp', 'tcp'] as const) {
+    // No header; the value shipped until #3579; the right shape with a guessed secret.
+    for (const headers of [[], ['X-Llamenos-Trunk: trunk'], [guessedTrunkHeader()]]) {
+      const caller = uniqueNumber('+1555994')
+      const outcome = await inviteFromNetworkPeer({ transport, fromUser: caller, toUser: hotline, headers })
+      const what = `${transport} ${headers[0]?.slice(0, 30) ?? 'no header'}: ${outcome.statuses.join(',')}`
+      // The PBX did receive it — so the refusal is the PBX's.
+      expect(pbxReceivedRequests(pbxSipTrace(since), outcome.callId).length, what).toBeGreaterThan(0)
+      expect(outcome.finalStatus, what).toBe(401)
+      expect(await channelsFor(caller), what).toHaveLength(0)
+      await expectNotTheTrunk(outcome, before)
+    }
+  }
+
+  // The control that gives the above its meaning: the same request with the
+  // run's real secret is the trunk, and reaches the dialplan.
+  const caller = uniqueNumber('+1555995')
+  const sent = inviteFromNetworkPeer({ transport: 'udp', fromUser: caller, toUser: hotline, headers: [`X-Llamenos-Trunk: trunk.${TRUNK_HEADER_SECRET}`] })
+  await expect
+    .poll(async () => (await channelsFor(caller)).map((ch) => ch.name.split('-')[0]), { timeout: 10_000, message: 'identified as the trunk' })
+    .toContain('PJSIP/trunk')
+  await sent
+  for (const channel of await channelsFor(caller)) {
+    const res = await fetch(`${ARI_REST_URL}/channels/${encodeURIComponent(channel.id)}`, { method: 'DELETE', headers: ARI_AUTH })
+    await res.body?.cancel()
+  }
+})
+
+test('the PBX takes no SIP over WebSocket on the port ARI runs on (#3579)', async () => {
+  // Control: this probe does complete a WebSocket upgrade that the PBX offers.
+  const ariEvents = await websocketUpgrade('/ari/events?app=e2e-upgrade-probe', [`Authorization: ${ARI_AUTH.Authorization}`])
+  expect(ariEvents).toBe(101)
+  expect(await websocketUpgrade('/ws', ['Sec-WebSocket-Protocol: sip'])).toBe(404)
+})
+
+/** Restart the PBX and wait until the bridge has re-registered its Stasis app with it */
+async function restartPbx(): Promise<void> {
+  execFileSync('docker', ['restart', HOTLINE_PBX])
+  await expect
+    .poll(async () => {
+      try {
+        return (await ari<Array<{ name: string }>>('/applications')).map((a) => a.name)
+      } catch {
+        return []
+      }
+    }, { timeout: 60_000, message: 'the bridge reconnected to the restarted PBX' })
+    .toContain('llamenos')
+}
+
+test('with the edge\'s address pinned, the SIP ACL refuses the rest of the network even with the secret, and the edge\'s calls connect (#3579)', async ({ request }) => {
+  const { hotline, hubId, volunteer } = await provisionHotline(request, uniqueVolunteerNumber('+1555020'))
+  // The entrypoint's own ACL section, given this network's addresses — what the
+  // Ansible deployment sets, where the addresses are pinned.
+  const entrypoint = readFileSync(fileURLToPath(new URL('../../asterisk-entrypoint.sh', import.meta.url)), 'utf8')
+  const section = entrypoint.slice(entrypoint.indexOf('# ── SIP ACL'), entrypoint.indexOf('# ── end SIP ACL'))
+  expect(section).toContain('type = acl')
+  const network = execFileSync('docker', ['inspect', '-f', '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}', KAMAILIO], { encoding: 'utf8' }).trim()
+  const subnet = execFileSync('docker', ['network', 'inspect', '-f', '{{(index .IPAM.Config 0).Subnet}}', network], { encoding: 'utf8' }).trim()
+  execFileSync('docker', [
+    'exec',
+    '-e', `SIP_ACL_INTERNAL_SUBNET=${subnet}`,
+    '-e', `SIP_ACL_EDGE_ADDRESS=${containerAddress(KAMAILIO)}`,
+    HOTLINE_PBX, 'sh', '-c', `set -eu\npjsip_frag_dir=/var/lib/asterisk/pjsip.d\n${section}`,
+  ])
+  pbxCli('module reload res_pjsip_acl.so')
+  try {
+    for (const transport of ['udp', 'tcp'] as const) {
+      const caller = uniqueNumber('+1555996')
+      const headers = [`X-Llamenos-Trunk: trunk.${TRUNK_HEADER_SECRET}`]
+      await expect
+        .poll(async () => (await inviteFromNetworkPeer({ transport, fromUser: caller, toUser: hotline, headers })).finalStatus, {
+          timeout: 30_000,
+          message: `${transport}: the ACL refuses a non-edge address`,
+        })
+        .toBe(403)
+      expect(await channelsFor(caller), transport).toHaveLength(0)
+    }
+    // Through the edge the carrier's call connects as before. The CALLER hangs up:
+    // its BYE comes through the edge. (The simulated carrier shares the PBX's
+    // network, so a BYE it sent straight back on the volunteer's leg would be
+    // refused here, which a carrier outside that network is not.)
+    const caller = uniqueNumber('+1555785')
+    carrierCli('dialplan set global VOLUNTEER_TALK_SECONDS 60')
+    placeCall(caller, hotline, 15)
+    await expectAnsweredAndCompleted(request, hubId, caller, volunteer.pubkey)
+  } finally {
+    // The entrypoint rewrites the fragment without the ACL.
+    await restartPbx()
+  }
 })
 
 // ---- What the caller hears ----
