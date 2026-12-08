@@ -52,7 +52,7 @@ describe('CI compose stack (docker-compose.yml + docker-compose.test.yml)', () =
 
   it('catches the notifier when the overlay leaves it on the internal network only', () => {
     const mutated = structuredClone(overlay)
-    delete mutated.services['signal-notifier']!.networks
+    delete mutated.services['signal-notifier']?.networks
     expect(unreachablePublishers(base, mutated)).toEqual(['signal-notifier'])
   })
 })
