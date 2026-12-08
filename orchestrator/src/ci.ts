@@ -189,7 +189,7 @@ export const PR_COMMITS_PAGE_SIZE = 100
  * The list must contain `headSha` — the PR commit this run actually judges:
  * the judged head itself, or in a merge group the PR head the group was built
  * from (`prHeadBehind`). The list is a live read and a push can land between
- * the gate's checkout and it; a list that does not end at the judged head
+ * the gate's checkout and it; a list that does not contain the judged head
  * describes some other tree, so it proves nothing about this one.
  *
  * Fails closed: no commits, an unresolvable login, an unverified commit, a
