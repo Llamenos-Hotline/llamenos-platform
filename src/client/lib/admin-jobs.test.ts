@@ -39,6 +39,8 @@ const mocks = vi.hoisted(() => ({
   erased: [] as string[],
   /** The erased members whose revoke the server refuses. */
   refusedRevokes: new Set<string>(),
+  /** The erasure-driven revokes shown on this device, as `hub:user`. */
+  noticed: [] as string[],
 }))
 
 vi.mock('./api', () => ({
@@ -51,6 +53,7 @@ vi.mock('./group-keys', () => ({
   nextGroupEpochLink: vi.fn(async () => { mocks.ran.push('nextGroupEpochLink'); return null }),
   nextOwnUserGroupLink: vi.fn(async () => { mocks.ran.push('nextOwnUserGroupLink'); return null }),
   missingRotationPolicies: vi.fn(() => [{ type: 'rotationPolicy', group: 'c'.repeat(32), periodDays: 7 }]),
+  noteErasureRevoked: vi.fn((hub: string, user: string) => { mocks.noticed.push(`${hub}:${user}`) }),
 }))
 vi.mock('./hub-chain', async importOriginal => ({
   ...(await importOriginal<typeof import('./hub-chain')>()),
@@ -126,6 +129,7 @@ beforeEach(() => {
   mocks.ran = []
   mocks.erased = []
   mocks.refusedRevokes = new Set()
+  mocks.noticed = []
 })
 
 describe('signPendingMembers', () => {
@@ -366,6 +370,8 @@ describe('revokeErasedMembers', () => {
       { type: 'roleRevoke', user: GONE, bundle: 'role-reviewer' },
       { type: 'roleRevoke', user: GONE, bundle: 'role-volunteer' },
     ]])
+    // Shown on this device: the server's audit entry is the server's to leave out.
+    expect(mocks.noticed).toEqual([`hub-1:${GONE}`])
   })
 
   it('signs nothing for a listed member the head no longer holds: another admin device got there first', async () => {
@@ -373,6 +379,17 @@ describe('revokeErasedMembers', () => {
     mocks.erased = [GONE]
     await revoke()
     expect(mocks.decided).toEqual([[]])
+    // Nothing this device signed, so nothing to show.
+    expect(mocks.noticed).toEqual([])
+  })
+
+  it('shows only what the last decision signed: a lost race that finds the member gone shows nothing', async () => {
+    mocks.state = stateOf(['hubs:manage-members'], [[GONE, ['role-volunteer']]])
+    mocks.heads = [mocks.state, stateOf(['hubs:manage-members'], [])]
+    mocks.erased = [GONE]
+    await revoke()
+    expect(mocks.decided).toEqual([[]])
+    expect(mocks.noticed).toEqual([])
   })
 
   it('never revokes this device’s own user, whatever the server lists', async () => {
@@ -380,6 +397,7 @@ describe('revokeErasedMembers', () => {
     mocks.erased = [ADMIN]
     await revoke()
     expect(mocks.decided).toEqual([])
+    expect(mocks.noticed).toEqual([])
   })
 
   it('does not run on a device whose user does not manage roles', async () => {
@@ -397,6 +415,9 @@ describe('revokeErasedMembers', () => {
     await revoke()
     expect(mocks.decided).toEqual([[{ type: 'roleRevoke', user: GONE_TOO, bundle: 'role-volunteer' }]])
     expect(error).toHaveBeenCalledWith(expect.stringContaining('revoke-erased-members'), expect.any(Error))
+    // A refused append still shows what this device signed: some of it may have
+    // landed, and a server refusing the rest must not be what hides it.
+    expect(mocks.noticed).toEqual([`hub-1:${GONE}`, `hub-1:${GONE_TOO}`])
     error.mockRestore()
   })
 })

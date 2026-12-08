@@ -67,6 +67,8 @@ const held = new Map<string, { group: string; epoch: number }[]>()
 const pendingWork = new Map<string, GroupKeysPendingWork>()
 /** Per hub, the `group:epoch`s this device rotated whose own grants are not in the outbox yet. */
 const unstashed = new Map<string, Set<string>>()
+/** Per hub, the members this device signed out because the server reported them erased. */
+const erasureRevoked = new Map<string, string[]>()
 
 /** What the admin-client jobs could not finish in a hub. */
 export interface GroupKeysPendingWork {
@@ -84,11 +86,12 @@ const listeners = new Set<(hubId: string) => void>()
 // Locking drops what this module remembers about the keyring; Rust zeroes the
 // secrets themselves (`lockCrypto`).
 onLock(() => {
-  const hubs = [...held.keys(), ...alerts.keys(), ...pendingWork.keys()]
+  const hubs = [...held.keys(), ...alerts.keys(), ...pendingWork.keys(), ...erasureRevoked.keys()]
   alerts.clear()
   held.clear()
   pendingWork.clear()
   unstashed.clear()
+  erasureRevoked.clear()
   for (const hubId of new Set(hubs)) changed(hubId)
 })
 
@@ -119,6 +122,25 @@ export function heldEpochs(hubId: string): readonly { group: string; epoch: numb
 /** The admin jobs' outstanding work in `hubId`, or `undefined` before their first run. */
 export function groupKeysPendingWork(hubId: string): GroupKeysPendingWork | undefined {
   return pendingWork.get(hubId)
+}
+
+/**
+ * The members this device signed out of `hubId` because the server reported
+ * their account erased (`revoke-erased-members`, #2961 Model 3). Who is erased
+ * is the server's word: a lying one could have this device revoke a real
+ * member. The server's audit entry for the removal is the server's to write —
+ * or not — so the admin whose device signed it is told here, on the device.
+ */
+export function erasureRevocations(hubId: string): readonly string[] {
+  return erasureRevoked.get(hubId) ?? []
+}
+
+/** Record that this device signed `user` out of `hubId` on the server's report of their erasure. */
+export function noteErasureRevoked(hubId: string, user: string): void {
+  const prev = erasureRevoked.get(hubId) ?? []
+  if (prev.includes(user)) return
+  erasureRevoked.set(hubId, [...prev, user])
+  changed(hubId)
 }
 
 function notePending(hubId: string, patch: Partial<GroupKeysPendingWork>): void {

@@ -26,7 +26,7 @@ import type { HubPendingMember } from '@protocol/schemas/invites'
 import { getErasedMembers, getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
 import { appendIntents, appendKeyringLinks, chainPermissionsFor, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, verifyInviteRecords } from './hub-chain'
-import { grantPendingEpochs, missingRotationPolicies, nextGroupEpochLink, nextOwnUserGroupLink, rewrapStaleHeaders } from './group-keys'
+import { grantPendingEpochs, missingRotationPolicies, nextGroupEpochLink, nextOwnUserGroupLink, noteErasureRevoked, rewrapStaleHeaders } from './group-keys'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
 export interface AdminJob {
@@ -200,6 +200,11 @@ function isMember(state: HubChainState, signer: string): boolean {
  * adds no reader and no authority — a revoke only takes access away — and the
  * member can be granted again; the crate and the server refuse a revoke that
  * would strand the hub. This device never signs out its own user.
+ *
+ * That trade rests on someone noticing a revoke the server talked this device
+ * into, so each one this device signs is shown to its admin
+ * ({@link noteErasureRevoked}): the server's audit entry marks it too, but a
+ * server lying about an erasure can leave that out, and it cannot reach this.
  */
 export const revokeErasedMembers: AdminJob = {
   id: 'revoke-erased-members',
@@ -207,8 +212,14 @@ export const revokeErasedMembers: AdminJob = {
   async run(hubId, signer) {
     const { members } = await getErasedMembers(hubId)
     for (const user of members.filter(m => m !== signer)) {
-      await appendIntents(hubId, signer, ({ state }) => revocationsFor(state, signer, user))
+      // What the last decision signed: a lost race re-decides, and a member
+      // another device already signed out leaves nothing for this one to sign.
+      // Shown even when an append then failed: some of the revokes may have
+      // landed, and a server refusing the rest must not be what hides them.
+      let signed: LinkIntent[] = []
+      await appendIntents(hubId, signer, ({ state }) => (signed = revocationsFor(state, signer, user)))
         .catch((err: unknown) => report(`[admin-jobs] revoke-erased-members in hub ${hubId}: an erased member stays on the chain`, err))
+      if (signed.length > 0) noteErasureRevoked(hubId, user)
     }
   },
 }

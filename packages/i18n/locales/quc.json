@@ -4973,6 +4973,7 @@
       "refused": "Ri lawe' ri man xkowin taj xkomonixik: {{count}} ({{codes}}). Ri nik'aj chik xkomonixik.",
       "rotationPending": "Ri ujalik ri lawe re {{count}} molaj k'a tajin kak'iy: jun ri xel b'i, o jun lawe re escrow ri xjalik, kakwin na kusik'ij k'a xjal na ri lawe.",
       "grantsPending": "Ri k'ak' taq lawe re {{count}} molaj k'a man e jachom ta: we jun aparato ri' kuchajij ri lawe ruk' utzil xuquje' kutij chi jumul uq'axexik.",
+      "erasureRevoked": "We aparato ri' xeresaj {{count}} winaq rumal chi ri servidor xubij chi xesach: {{members}}. We jun chke man xsach ta, chaya' chi jumul ri okem chare.",
       "rewrapPending": "Ri jun mul chik b'otik re {{count}} jastaq k'a tajin kak'iy: xkeq'ax pa ri lawe re kamik ri jun mul chik kachakun ri uch'akb'al jun b'anel."
     }
   }

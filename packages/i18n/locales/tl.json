@@ -4970,6 +4970,7 @@
       "refused": "Mga key na hindi naibahagi: {{count}} ({{codes}}). Naibahagi ang iba.",
       "rotationPending": "Nakabinbin ang pagpapalit ng key para sa {{count}} grupo: mababasa pa rin ang mga ito ng taong umalis, o ng napalitang escrow key, hanggang mapalitan ang mga key.",
       "grantsPending": "Hindi pa naibabahagi ang mga bagong key para sa {{count}} grupo: ligtas na iniingatan ng device na ito ang mga ito at susubukan muling ipamahagi.",
+      "erasureRevoked": "Inalis ng device na ito ang {{count}} miyembro dahil iniulat ng server na nabura na sila: {{members}}. Kung may isa sa kanila na hindi nabura, bigyan siyang muli ng access.",
       "rewrapPending": "Nakabinbin ang muling pag-wrap para sa {{count}} item: lilipat ang mga ito sa kasalukuyang mga key sa susunod na pagtakbo ng device ng isang admin."
     }
   }

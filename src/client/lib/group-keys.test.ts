@@ -297,6 +297,26 @@ describe('locking', () => {
   })
 })
 
+describe('erasure-driven revokes (#2961 Model 3)', () => {
+  it('records each member this device signed out on the server\'s word once, per hub, and tells the banner', () => {
+    const heard: string[] = []
+    const stop = gk.onGroupKeysChange(hub => heard.push(hub))
+    gk.noteErasureRevoked('hub-e', 'e'.repeat(64))
+    gk.noteErasureRevoked('hub-e', 'e'.repeat(64))
+    gk.noteErasureRevoked('hub-e', 'f'.repeat(64))
+    stop()
+    expect(gk.erasureRevocations('hub-e')).toEqual(['e'.repeat(64), 'f'.repeat(64)])
+    expect(gk.erasureRevocations('hub-other')).toEqual([])
+    expect(heard).toEqual(['hub-e', 'hub-e'])
+  })
+
+  it('is forgotten on lock, with the rest of what this module remembers', () => {
+    gk.noteErasureRevoked('hub-l', 'e'.repeat(64))
+    for (const l of mocks.lockListeners) l()
+    expect(gk.erasureRevocations('hub-l')).toEqual([])
+  })
+})
+
 describe('the grant outbox: a fresh epoch is never only in memory (#2961)', () => {
   const NEW = 'd'.repeat(32)
   const grant = (owner: string, rkey: string, group = NEW, epoch = 2) =>

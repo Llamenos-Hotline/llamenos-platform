@@ -4967,6 +4967,7 @@
       "refused": "Furayaasha aan la wadaagi karin: {{count}} ({{codes}}). Kuwa kale waa la wadaagay.",
       "rotationPending": "Wareejinta furayaasha ayaa u taagan {{count}} koox: qof baxay, ama furaha dammaanadda ee la beddelay, ayaa weli akhrin kara ilaa furayaasha la wareejiyo.",
       "grantsPending": "Furayaasha cusub ee {{count}} koox weli lama wadaagin: qalabkan ayaa si ammaan ah u haya oo isku dayi doona inuu mar kale qaybiyo.",
+      "erasureRevoked": "Qalabkan wuxuu saaray {{count}} xubnood sababtoo ah server-ku wuxuu sheegay in la tirtiray: {{members}}. Haddii mid ka mid ah aan la tirtirin, mar kale sii gelitaanka.",
       "rewrapPending": "Dib-u-duubidda ayaa u taagan {{count}} shay: waxay u guuri doonaan furayaasha hadda jira marka xigta ee qalabka maamule shaqeeyo."
     }
   }

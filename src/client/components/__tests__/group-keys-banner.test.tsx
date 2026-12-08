@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   loaded: true,
   held: [] as { group: string; epoch: number }[],
   work: undefined as undefined | { unreachable: { group: string; epoch: number; user: string; reason: string }[]; rotationPending: { group: string; epoch: number; departed: string[] }[]; rewrapPending: number; grantsPending: string[] },
+  revoked: [] as string[],
 }))
 
 vi.mock('@/lib/config', () => ({ useConfig: () => ({ currentHubId: HUB }) }))
@@ -25,6 +26,7 @@ vi.mock('@/lib/group-keys', () => ({
   keyringLoaded: () => state.loaded,
   heldEpochs: () => state.held,
   groupKeysPendingWork: () => state.work,
+  erasureRevocations: () => state.revoked,
   onGroupKeysChange: () => () => {},
 }))
 
@@ -35,6 +37,7 @@ beforeEach(() => {
   state.loaded = true
   state.held = [{ group: 'g', epoch: 1 }]
   state.work = undefined
+  state.revoked = []
 })
 afterEach(() => cleanup())
 
@@ -109,5 +112,28 @@ describe('GroupKeysBanner', () => {
     const alert = screen.getByTestId('group-keys-alert')
     expect(alert.getAttribute('data-alert-kind')).toBe('admin-pending')
     expect(alert.textContent).toContain('groupKeys.admin.grantsPending {"count":2}')
+  })
+
+  it('tells the admin whose device signed it that a member was revoked on the server\'s report of their erasure', () => {
+    state.revoked = ['e'.repeat(64), 'f'.repeat(64)]
+    render(<GroupKeysBanner />)
+    const notice = screen.getByTestId('group-keys-erasure-revoked')
+    expect(notice.getAttribute('role')).toBe('alert')
+    expect(notice.textContent).toBe(`groupKeys.admin.erasureRevoked {"count":2,"members":"${'e'.repeat(8)}…, ${'f'.repeat(8)}…"}`)
+  })
+
+  it('shows the erasure notice beside a refused grant, never hidden behind it', () => {
+    state.revoked = ['e'.repeat(64)]
+    state.alerts = [{ hub: HUB, group: 'g', epoch: 2, code: 'grant_pk_mismatch', detail: '' }]
+    render(<GroupKeysBanner />)
+    expect(screen.getByTestId('group-keys-erasure-revoked')).toBeTruthy()
+    expect(screen.getByTestId('group-keys-alert').getAttribute('data-alert-kind')).toBe('grant-refused')
+  })
+
+  it('shows no erasure notice when this device revoked no one on an erasure', () => {
+    state.work = { unreachable: [], rotationPending: [{ group: 'g', epoch: 1, departed: ['u2'] }], rewrapPending: 0, grantsPending: [] }
+    render(<GroupKeysBanner />)
+    expect(screen.queryByTestId('group-keys-erasure-revoked')).toBeNull()
+    expect(screen.getByTestId('group-keys-alert').textContent).not.toContain('erasureRevoked')
   })
 })

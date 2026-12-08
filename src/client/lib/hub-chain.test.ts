@@ -37,6 +37,8 @@ const mocks = vi.hoisted(() => ({
   outbox: new Map<string, unknown[]>(),
   /** What the grant upload fails with, if anything. */
   grantsFail: null as Error | null,
+  /** The members the server reports erased. */
+  erased: [] as string[],
 }))
 
 vi.mock('./key-manager', async importOriginal => ({
@@ -67,6 +69,7 @@ vi.mock('./api', () => ({
   createInvite: vi.fn(async (body: unknown) => { mocks.invitesCreated.push(body); return { invite: { code: (body as { code: string }).code } } }),
   getInviteDefaultRoles: vi.fn(async () => ({ roleIds: mocks.templateRoles })),
   getActiveHub: vi.fn(),
+  getErasedMembers: vi.fn(async () => ({ members: mocks.erased })),
   getMyGrants: vi.fn(async () => ({ grants: [] })),
   getGrantIndex: vi.fn(async () => ({ existing: [] })),
   postGrants: vi.fn(async (_hub: string, body: { grants: unknown[] }) => {
@@ -122,7 +125,8 @@ vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initiali
 
 const { appendKeyringLinks, assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
-const { grantPendingEpochs, groupKeysPendingWork } = await import('./group-keys')
+const { erasureRevocations, grantPendingEpochs, groupKeysPendingWork } = await import('./group-keys')
+const { revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
 
 const H = (n: number) => n.toString(16).padStart(64, '0')
 const link = (hub: string, seq: number) => ({ hub, seq, entryHash: H(seq), signerUser: H(99), body: { type: seq === 1 ? 'genesis' : 'policy' } })
@@ -535,6 +539,30 @@ describe('a removal rotates in the same action (#2961)', () => {
     mocks.stale = [group('members', [MEMBER])]
     await setMemberBundles(hub, SIGNER, MEMBER, [])
     expect(appended()).toEqual(['roleRevoke'])
+  })
+
+  // Who is erased is the server's word: a lying server can have this device sign
+  // a real member out. The server's audit entry may not say so; this device does.
+  it('an erasure-driven revoke is shown on the device that signed it', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-volunteer'])
+    mocks.erased = [MEMBER]
+    try {
+      await runAdminJobs([hub], SIGNER, [revokeErasedMembers])
+    } finally {
+      mocks.erased = []
+    }
+    expect(appended()).toEqual(['roleRevoke'])
+    expect(erasureRevocations(hub)).toEqual([MEMBER])
+  })
+
+  it("an admin's own removal is not shown as an erasure's", async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-volunteer'])
+    await setMemberBundles(hub, SIGNER, MEMBER, [])
+    expect(appended()).toEqual(['roleRevoke'])
+    // A notice on every revoke would hide the one a server talked this device into.
+    expect(erasureRevocations(hub)).toEqual([])
   })
 })
 

@@ -4969,6 +4969,7 @@
       "refused": "Clés qui n'ont pas pu être partagées : {{count}} ({{codes}}). Les autres l'ont été.",
       "rotationPending": "Rotation des clés en attente pour {{count}} groupe(s) : une personne partie, ou une clé de séquestre remplacée, peut encore les lire jusqu'au renouvellement des clés.",
       "grantsPending": "Les nouvelles clés de {{count}} groupe(s) ne sont pas encore partagées : cet appareil les conserve en sécurité et réessaie de les distribuer.",
+      "erasureRevoked": "Cet appareil a retiré {{count}} membre(s) parce que le serveur les a signalés comme effacés : {{members}}. Si l'un d'eux n'a pas été effacé, rendez-lui son accès.",
       "rewrapPending": "Réenveloppement en attente pour {{count}} élément(s) : ils passeront aux clés actuelles lors de la prochaine exécution sur l'appareil d'un administrateur."
     }
   }

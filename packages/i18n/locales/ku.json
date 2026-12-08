@@ -4967,6 +4967,7 @@
       "refused": "Kilîtên ku nehatin parvekirin: {{count}} ({{codes}}). Yên din hatin parvekirin.",
       "rotationPending": "Guhertina mifteyan ji bo {{count}} komê li bendê ye: kesê ku derketiye, an mifteyeke emanetê ya hatî guhertin, dikare wan hîn bixwîne heta ku mifte werin guhertin.",
       "grantsPending": "Mifteyên nû yên {{count}} komê hîn nehatine parvekirin: ev amûr wan bi ewlehî diparêze û dîsa hewl dide wan belav bike.",
+      "erasureRevoked": "Vê amûrê {{count}} endam derxistin ji ber ku server ragihand ku ew hatine jêbirin: {{members}}. Heke yek ji wan nehatibe jêbirin, dîsa destûra gihîştinê bide wî.",
       "rewrapPending": "Ji nû ve pêçandin ji bo {{count}} hêmanê li bendê ye: cara din ku amûra rêveberekî bixebite, ew ê derbasî mifteyên niha bibin."
     }
   }

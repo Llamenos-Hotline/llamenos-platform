@@ -4970,6 +4970,7 @@
       "refused": "Claves que no se pudieron compartir: {{count}} ({{codes}}). Las demás se compartieron.",
       "rotationPending": "Rotación de claves pendiente para {{count}} grupo(s): alguien que se fue, o una clave de custodia reemplazada, aún puede leerlos hasta que se roten las claves.",
       "grantsPending": "Las nuevas claves de {{count}} grupo(s) aún no se han compartido: este dispositivo las guarda de forma segura y vuelve a intentar entregarlas.",
+      "erasureRevoked": "Este dispositivo dio de baja a {{count}} miembro(s) porque el servidor informó que fueron borrados: {{members}}. Si alguno no fue borrado, vuelve a darle acceso.",
       "rewrapPending": "Reenvoltura pendiente para {{count}} elemento(s): pasarán a las claves actuales la próxima vez que se ejecute el dispositivo de un administrador."
     }
   }

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { KeyRound } from 'lucide-react'
 import { useConfig } from '@/lib/config'
 import {
+  erasureRevocations,
   groupKeyAlerts,
   groupKeysPendingWork,
   heldEpochs,
@@ -20,7 +21,11 @@ import {
  * - for an admin, the jobs' outstanding work: members the pending-grant job
  *   could not reach, epochs the escrow key does not cover, grants the crate
  *   refused, groups whose rotation is pending, new epochs whose grants have
- *   not uploaded yet, headers still to be re-wrapped.
+ *   not uploaded yet, headers still to be re-wrapped;
+ * - on the admin device that signed them, the members it revoked because the
+ *   server reported them erased: who is erased is the server's word, and this
+ *   notice is the record of it a server cannot suppress. Shown beside, never
+ *   instead of, the notices above.
  *
  * Browsing context only: the keyring itself follows every member hub's chain
  * (`lib/group-keys.ts`), whatever hub is on screen.
@@ -53,40 +58,67 @@ export function GroupKeysBanner() {
       ].filter((line): line is string => line !== null)
     : []
 
-  if (alerts.length > 0) {
-    return (
-      <div
-        role="alert"
-        data-testid="group-keys-alert"
-        data-alert-kind="grant-refused"
-        className="flex items-start gap-2 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive"
-      >
-        <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
-        <div>
-          <p className="font-medium">{t('groupKeys.alert.grantRefusedTitle', { count: alerts.length })}</p>
-          <p>{t('groupKeys.alert.grantRefusedBody', { codes: [...new Set(alerts.map(a => a.code))].join(', ') })}</p>
+  const revoked = erasureRevocations(currentHubId)
+  const erasureNotice = revoked.length > 0
+    ? (
+        <div
+          role="alert"
+          data-testid="group-keys-erasure-revoked"
+          className="flex items-start gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm"
+        >
+          <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
+          <p>{t('groupKeys.admin.erasureRevoked', { count: revoked.length, members: revoked.map(shortKey).join(', ') })}</p>
         </div>
-      </div>
-    )
-  }
-  if (!waiting && adminLines.length === 0) return null
+      )
+    : null
+
+  const keysNotice = alerts.length > 0
+    ? (
+        <div
+          role="alert"
+          data-testid="group-keys-alert"
+          data-alert-kind="grant-refused"
+          className="flex items-start gap-2 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive"
+        >
+          <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <p className="font-medium">{t('groupKeys.alert.grantRefusedTitle', { count: alerts.length })}</p>
+            <p>{t('groupKeys.alert.grantRefusedBody', { codes: [...new Set(alerts.map(a => a.code))].join(', ') })}</p>
+          </div>
+        </div>
+      )
+    : waiting || adminLines.length > 0
+      ? (
+          <div
+            role="status"
+            data-testid="group-keys-alert"
+            data-alert-kind={waiting ? 'waiting-for-admin' : 'admin-pending'}
+            className="flex items-start gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm"
+          >
+            <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              {waiting && (
+                <>
+                  <p className="font-medium">{t('groupKeys.waiting.title')}</p>
+                  <p>{t('groupKeys.waiting.body')}</p>
+                </>
+              )}
+              {adminLines.map(line => <p key={line}>{line}</p>)}
+            </div>
+          </div>
+        )
+      : null
+
+  if (!erasureNotice && !keysNotice) return null
   return (
-    <div
-      role="status"
-      data-testid="group-keys-alert"
-      data-alert-kind={waiting ? 'waiting-for-admin' : 'admin-pending'}
-      className="flex items-start gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm"
-    >
-      <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
-      <div>
-        {waiting && (
-          <>
-            <p className="font-medium">{t('groupKeys.waiting.title')}</p>
-            <p>{t('groupKeys.waiting.body')}</p>
-          </>
-        )}
-        {adminLines.map(line => <p key={line}>{line}</p>)}
-      </div>
-    </div>
+    <>
+      {erasureNotice}
+      {keysNotice}
+    </>
   )
+}
+
+/** A member's pubkey as the notice names it: enough hex to tell members apart. */
+function shortKey(pubkey: string): string {
+  return `${pubkey.slice(0, 8)}…`
 }
