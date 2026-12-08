@@ -94,13 +94,20 @@ pub struct KeyAlert {
     pub detail: String,
 }
 
-/// A member a pending-grant job could not reach: no active format-2 device
-/// key ("waiting for an admin to finish setup" on their side; listed on the
-/// admin's, #1105).
+/// A grant a pending-grant job did not write, listed on the admin's side and
+/// never skipped silently (#1105). `reason` is:
+///
+/// - `no_device_key`: the member has no active format-2 device key ("waiting
+///   for an admin to finish setup" on their side);
+/// - `escrow_rotated`: the epoch names an escrow key the hub has since
+///   replaced or removed;
+/// - otherwise the closed code the crate refused that one grant with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Unreachable {
     pub group: String,
+    pub epoch: u64,
+    /// The recipient's user; empty for the escrow key, as on a [`Grant`].
     pub user: String,
     pub reason: String,
 }
@@ -551,9 +558,13 @@ impl Keyring {
     }
 
     /// The pending-grant job (#2961 Model 5): for every epoch this device
-    /// holds, a grant to every member device and the escrow key that has none
-    /// in `existing`. Members with no format-2 device key are listed, never
-    /// skipped silently (#1105).
+    /// holds, a grant to every member device, and to the escrow key if the
+    /// epoch names the one in force, that has none in `existing`. Whatever it
+    /// does not grant is listed as [`Unreachable`], never skipped silently
+    /// (#1105), and one refused grant does not end the job
+    /// ([`grants::refuses_one_grant`]). Bad inputs do: an unloaded or forked
+    /// hub, a secret for an epoch the chain does not sign, a signer who may
+    /// not grant.
     pub fn pending_grants(
         &self,
         device: &DeviceSecrets,
@@ -594,8 +605,15 @@ impl Keyring {
                 continue;
             }
             let e32 = u32::try_from(*epoch).map_err(|_| rej("invalid_epoch", "epoch > u32"))?;
-            let format = u32::try_from(ctx.epoch(group, *epoch)?.format)
-                .map_err(|_| rej("unknown_format", "format > u32"))?;
+            let record = ctx.epoch(group, *epoch)?;
+            let format =
+                u32::try_from(record.format).map_err(|_| rej("unknown_format", "format > u32"))?;
+            let missed = |user: &str, reason: &str| Unreachable {
+                group: group.clone(),
+                epoch: *epoch,
+                user: user.to_string(),
+                reason: reason.to_string(),
+            };
             let mut targets: Vec<GrantRecipient> = Vec::new();
             for user in &g.members {
                 let st = users_cache
@@ -612,11 +630,7 @@ impl Keyring {
                     })
                     .unwrap_or_default();
                 if keys_v2.is_empty() {
-                    unreachable.push(Unreachable {
-                        group: group.clone(),
-                        user: user.clone(),
-                        reason: "no_device_key".into(),
-                    });
+                    unreachable.push(missed(user, "no_device_key"));
                 }
                 targets.extend(keys_v2.into_iter().map(|rkey| GrantRecipient {
                     rkind: RecipientKeyKind::Device as u8,
@@ -625,20 +639,32 @@ impl Keyring {
                     puk_generation: 0,
                 }));
             }
-            if let (Some(e), Some(_)) = (&ctx.state().escrow, &ctx.epoch(group, *epoch)?.escrow) {
-                targets.push(GrantRecipient {
-                    rkind: RecipientKeyKind::Escrow as u8,
-                    rkey: e.pk.clone(),
-                    owner_user: String::new(),
-                    puk_generation: 0,
-                });
+            match (&record.escrow, &ctx.state().escrow) {
+                (None, _) => {}
+                (Some(named), Some(e)) if crate::ct_hex_eq(named, &e.hash) => {
+                    targets.push(GrantRecipient {
+                        rkind: RecipientKeyKind::Escrow as u8,
+                        rkey: e.pk.clone(),
+                        owner_user: String::new(),
+                        puk_generation: 0,
+                    });
+                }
+                // Replaced or removed since: check 1 refuses a grant of the
+                // epoch to any key but the one it names while that is in force.
+                (Some(_), _) => unreachable.push(missed("", "escrow_rotated")),
             }
             for t in targets {
-                let id = grants::rkey_id(format, &t.rkey)?;
+                let id = match grants::rkey_id(format, &t.rkey) {
+                    Ok(id) => id,
+                    Err(e) => {
+                        unreachable.push(missed(&t.owner_user, e.code()));
+                        continue;
+                    }
+                };
                 if have.contains(&(group.clone(), e32, id)) {
                     continue;
                 }
-                out.push(grants::seal_grant_with_rng(
+                match grants::seal_grant_with_rng(
                     ctx,
                     signer_user,
                     &signing,
@@ -647,7 +673,13 @@ impl Keyring {
                     sk,
                     &t,
                     rng,
-                )?);
+                ) {
+                    Ok(grant) => out.push(grant),
+                    Err(e) if grants::refuses_one_grant(&e) => {
+                        unreachable.push(missed(&t.owner_user, e.code()));
+                    }
+                    Err(e) => return Err(e),
+                }
             }
         }
         Ok((out, unreachable))
@@ -1908,5 +1940,296 @@ mod tests {
                 "{subject}"
             );
         }
+    }
+
+    /// An admin-only hub with an escrow key, `members` and `admin` created
+    /// under it and granted. Returns the group ids, those grants, and the
+    /// admin's keyring.
+    struct Escrowed {
+        w: World,
+        kr: Keyring,
+        members: String,
+        admin_group: String,
+        granted: Vec<Grant>,
+    }
+
+    fn escrow_set(key: &DeviceSecrets) -> Value {
+        json!({"type": "escrow_set", "format": 2, "pk": hex::encode(key.kem_pubkey())})
+    }
+
+    fn rkid(key: &DeviceSecrets) -> String {
+        grants::rkey_id(2, &hex::encode(key.kem_pubkey())).unwrap()
+    }
+
+    fn escrowed(admin: &DeviceSecrets, escrow: &DeviceSecrets) -> Escrowed {
+        let ca = user_chain(admin);
+        let a = pk(admin);
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone()],
+        };
+        w.b.push(admin, head_of(&ca), genesis_body(&a))
+            .push(
+                admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            )
+            .push(admin, head_of(&ca), escrow_set(escrow));
+        let mut kr = Keyring::new();
+        kr.load_hub(&w.input()).unwrap();
+        let mut ids = Vec::new();
+        for subject in ["members", "admin"] {
+            let link = kr
+                .rotate_group(
+                    admin,
+                    &a,
+                    &head_of(&ca),
+                    HUB,
+                    &purpose(subject),
+                    "create",
+                    None,
+                )
+                .unwrap();
+            ids.push(link.body["group"].as_str().unwrap().to_string());
+            w.b.links.push(link);
+            kr.load_hub(&w.input()).unwrap();
+        }
+        let (granted, unreachable) = kr.pending_grants(admin, &a, HUB, &[]).unwrap();
+        assert!(unreachable.is_empty(), "{unreachable:?}");
+        // Two epochs, each to the admin's device and the escrow key.
+        assert_eq!(granted.len(), 4);
+        Escrowed {
+            w,
+            kr,
+            admin_group: ids.pop().unwrap(),
+            members: ids.pop().unwrap(),
+            granted,
+        }
+    }
+
+    fn index(grants: &[Grant]) -> Vec<GrantIndex> {
+        grants
+            .iter()
+            .map(|g| GrantIndex {
+                group: g.group.clone(),
+                epoch: g.epoch,
+                rkey_id: g.rkey_id.clone(),
+            })
+            .collect()
+    }
+
+    /// The escrow key is replaced, `members` rotates under the new one, and the
+    /// admin adds a second device: the state every pending-grant job after an
+    /// `escrow_set` rotation starts from.
+    fn rotate_escrow_then_add_a_device(
+        e: &mut Escrowed,
+        admin: &DeviceSecrets,
+        admin2: &DeviceSecrets,
+        new_escrow: &DeviceSecrets,
+    ) {
+        let ca = user_chain(admin);
+        let a = pk(admin);
+        e.w.b.push(admin, head_of(&ca), escrow_set(new_escrow));
+        e.kr.load_hub(&e.w.input()).unwrap();
+        let link =
+            e.kr.rotate_group(
+                admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &GroupRef {
+                    group: Some(e.members.clone()),
+                    kind: None,
+                    subject: None,
+                },
+                "schedule",
+                None,
+            )
+            .unwrap();
+        e.w.b.links.push(link);
+        e.w.users = vec![with_second_device(admin, admin2)];
+        e.kr.load_hub(&e.w.input()).unwrap();
+    }
+
+    /// After an `escrow_set` rotation, a new device still receives every epoch,
+    /// the new escrow key receives the epoch that names it, and the job writes
+    /// no grant the crate refuses.
+    #[test]
+    fn a_device_added_after_an_escrow_rotation_gets_every_epoch() {
+        let (admin, admin2) = (device(1), device(2));
+        let (escrow1, escrow2) = (device(8), device(9));
+        let mut e = escrowed(&admin, &escrow1);
+        rotate_escrow_then_add_a_device(&mut e, &admin, &admin2, &escrow2);
+
+        let (grants, unreachable) =
+            e.kr.pending_grants(&admin, &pk(&admin), HUB, &index(&e.granted))
+                .expect("an escrow rotation must not end the pending-grant job");
+
+        let to = |id: String| -> BTreeSet<(String, u32)> {
+            grants
+                .iter()
+                .filter(|g| g.rkey_id == id)
+                .map(|g| (g.group.clone(), g.epoch))
+                .collect()
+        };
+        assert_eq!(
+            to(rkid(&admin2)),
+            BTreeSet::from([
+                (e.members.clone(), 1),
+                (e.members.clone(), 2),
+                (e.admin_group.clone(), 1),
+            ])
+        );
+        assert_eq!(to(rkid(&escrow2)), BTreeSet::from([(e.members.clone(), 2)]));
+        assert!(to(rkid(&escrow1)).is_empty());
+        let refused: Vec<&Unreachable> = unreachable
+            .iter()
+            .filter(|u| u.reason != "escrow_rotated")
+            .collect();
+        assert!(
+            refused.is_empty(),
+            "no grant is attempted and refused: {refused:?}"
+        );
+
+        let mut kr2 = Keyring::new();
+        kr2.load_hub(&e.w.input()).unwrap();
+        let (adopted, alerts) = kr2.adopt_grants(&admin2, HUB, &grants).unwrap();
+        assert!(alerts.is_empty(), "{alerts:?}");
+        assert_eq!(adopted.len(), 3);
+    }
+
+    /// Each epoch naming a replaced escrow key is reported, not dropped, and so
+    /// is each epoch naming a key since removed.
+    #[test]
+    fn epochs_naming_a_replaced_or_removed_escrow_key_are_reported() {
+        let (admin, admin2) = (device(1), device(2));
+        let (escrow1, escrow2) = (device(8), device(9));
+        let mut e = escrowed(&admin, &escrow1);
+        rotate_escrow_then_add_a_device(&mut e, &admin, &admin2, &escrow2);
+        let report = |e: &Escrowed| -> BTreeSet<(String, u64, String, String)> {
+            e.kr.pending_grants(&admin, &pk(&admin), HUB, &index(&e.granted))
+                .unwrap()
+                .1
+                .into_iter()
+                .map(|u| (u.group, u.epoch, u.user, u.reason))
+                .collect()
+        };
+        let rotated = |group: &str, epoch: u64| {
+            (
+                group.to_string(),
+                epoch,
+                String::new(),
+                "escrow_rotated".to_string(),
+            )
+        };
+        assert_eq!(
+            report(&e),
+            BTreeSet::from([rotated(&e.members, 1), rotated(&e.admin_group, 1)])
+        );
+
+        // Removed outright: the epoch that named the second key joins them.
+        e.w.b.push(
+            &admin,
+            head_of(&user_chain(&admin)),
+            json!({"type": "escrow_set"}),
+        );
+        e.kr.load_hub(&e.w.input()).unwrap();
+        assert_eq!(
+            report(&e),
+            BTreeSet::from([
+                rotated(&e.members, 1),
+                rotated(&e.members, 2),
+                rotated(&e.admin_group, 1),
+            ])
+        );
+    }
+
+    /// One refused grant is recorded under its closed code and the rest of the
+    /// job runs: here the keyring's secret for one epoch is not the chain's key.
+    #[test]
+    fn a_refused_grant_is_reported_and_the_job_goes_on() {
+        let admin = device(1);
+        let mut e = escrowed(&admin, &device(8));
+        e.kr.hubs
+            .get_mut(HUB)
+            .unwrap()
+            .epochs
+            .insert((e.members.clone(), 1), Zeroizing::new([42u8; 32]));
+
+        let (grants, unreachable) = e.kr.pending_grants(&admin, &pk(&admin), HUB, &[]).unwrap();
+
+        assert_eq!(grants.len(), 2);
+        assert!(grants.iter().all(|g| g.group == e.admin_group));
+        assert_eq!(
+            unreachable
+                .iter()
+                .map(|u| (
+                    u.group.as_str(),
+                    u.epoch,
+                    u.user.as_str(),
+                    u.reason.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    e.members.as_str(),
+                    1,
+                    pk(&admin).as_str(),
+                    "grant_pk_mismatch"
+                ),
+                (e.members.as_str(), 1, "", "grant_pk_mismatch"),
+            ]
+        );
+    }
+
+    /// Bad inputs are not a refused grant: the job ends with the error and
+    /// writes nothing.
+    #[test]
+    fn bad_job_inputs_still_end_the_pending_grant_job() {
+        let admin = device(1);
+        let a = pk(&admin);
+        let ca = user_chain(&admin);
+        let mut e = escrowed(&admin, &device(8));
+        let code = |kr: &Keyring, signer: &DeviceSecrets, hub: &str| {
+            kr.pending_grants(signer, &a, hub, &[]).unwrap_err().code()
+        };
+
+        // The signing device is not in the signer's user chain: no grant it
+        // signs would verify, so this is the job's input, not one grant.
+        assert_eq!(code(&e.kr, &device(7), HUB), "grant_unauthorised_granter");
+        assert_eq!(
+            code(&e.kr, &admin, "11111111-2222-4333-8444-555555555555"),
+            "hub_not_loaded"
+        );
+        // A held epoch the loaded chain does not sign (its link never landed).
+        e.kr.rotate_group(
+            &admin,
+            &a,
+            &head_of(&ca),
+            HUB,
+            &GroupRef {
+                group: Some(e.members.clone()),
+                kind: None,
+                subject: None,
+            },
+            "schedule",
+            None,
+        )
+        .unwrap();
+        assert_eq!(code(&e.kr, &admin, HUB), "unknown_epoch");
+        // Chain verification: a rewritten held head forks the hub.
+        let mut fork = Builder::new(HUB);
+        fork.links = e.w.b.links[..e.w.b.links.len() - 1].to_vec();
+        fork.push(
+            &admin,
+            head_of(&ca),
+            bundle_body("role-volunteer", &["calls:answer"]),
+        );
+        let input = HubChainInput {
+            links: fork.links,
+            ..e.w.input()
+        };
+        assert_eq!(e.kr.load_hub(&input).unwrap_err().code(), "chain_fork");
+        assert_eq!(code(&e.kr, &admin, HUB), "chain_fork");
     }
 }

@@ -513,6 +513,21 @@ pub(crate) fn seal_grant_with_rng<R: CryptoRng>(
     })
 }
 
+/// Whether a [`seal_grant`] error refuses that one grant — its recipient
+/// (checks 1 and 2) or the secret it would carry (check 4) — so that a job
+/// writing many records it and goes on. Every other error is about the
+/// caller's inputs, the granter's authority (check 3) among them.
+pub(crate) fn refuses_one_grant(e: &CryptoError) -> bool {
+    matches!(
+        e.code(),
+        "grant_rkey_inactive"
+            | "grant_not_member"
+            | "grant_rkind_kind"
+            | "grant_pk_mismatch"
+            | "format_mismatch"
+    )
+}
+
 /// `hex(H(rkey))` for a recipient key, so hosts index grants without hashing.
 pub fn rkey_id(format: u32, rkey_hex: &str) -> Result<String, CryptoError> {
     Ok(hex::encode(sha256(&kem::decode_pk(format, rkey_hex)?)))
