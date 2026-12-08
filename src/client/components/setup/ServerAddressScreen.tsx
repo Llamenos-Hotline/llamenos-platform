@@ -24,10 +24,8 @@ export function ServerAddressScreen({ onConfigured }: { onConfigured: (base: str
   // A staged change gets one automatic attempt; on failure it stays in the
   // input for the user to correct rather than re-submitting on every reload.
   // It is cleared only once that attempt has SETTLED (or by setApiBase on
-  // success), never on mount: leaveServer() stages it and then reloads, and the
-  // document being unloaded can still render this screen — once the old
-  // address is gone — before it goes. Clearing on that mount handed the
-  // reloaded document nothing to verify.
+  // success), never on mount. The document that staged it reads `null` here even
+  // if it renders this screen while being replaced (`peekPendingServerAddress`).
   const [staged] = useState(() => peekPendingServerAddress())
 
   // No server is configured, so no session can belong to one (#1166).

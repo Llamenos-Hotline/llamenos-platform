@@ -160,3 +160,23 @@ describe('setApiBase / initApiBase (Tauri)', () => {
     expect(api.getApiBase()).toBe('')
   })
 })
+
+describe('the staged server address (handoff across a reload)', () => {
+  afterEach(() => {
+    sessionStorage.clear()
+  })
+
+  it('is read by the next document, never by the one that staged it', async () => {
+    const outgoing = await loadApiConfig({ tauri: true })
+    outgoing.stagePendingServerAddress('https://next.example.org')
+    expect(outgoing.peekPendingServerAddress()).toBeNull()
+
+    // A reload: same sessionStorage, fresh module state.
+    const reloaded = await loadApiConfig({ tauri: true })
+    expect(reloaded.peekPendingServerAddress()).toBe('https://next.example.org')
+    // Still there on a second read; only a settled attempt clears it.
+    expect(reloaded.peekPendingServerAddress()).toBe('https://next.example.org')
+    reloaded.clearPendingServerAddress()
+    expect(reloaded.peekPendingServerAddress()).toBeNull()
+  })
+})
