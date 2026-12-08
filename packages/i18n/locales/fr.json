@@ -4967,7 +4967,7 @@
       "unreachable": "Membres en attente qu'un administrateur termine la configuration : {{count}}. Ils doivent se connecter sur un appareil compatible avec le chiffrement actuel.",
       "escrowRotated": "Versions de clé non couvertes par la clé de séquestre actuelle : {{count}}. Elles ont été créées sous une clé de séquestre modifiée ou supprimée depuis.",
       "refused": "Clés qui n'ont pas pu être partagées : {{count}} ({{codes}}). Les autres l'ont été.",
-      "rotationPending": "Rotation des clés en attente pour {{count}} groupe(s) : une personne partie peut encore les lire jusqu'à ce que l'appareil d'un administrateur renouvelle les clés.",
+      "rotationPending": "Rotation des clés en attente pour {{count}} groupe(s) : une personne partie, ou une clé de séquestre remplacée, peut encore les lire jusqu'au renouvellement des clés.",
       "rewrapPending": "Réenveloppement en attente pour {{count}} élément(s) : ils passeront aux clés actuelles lors de la prochaine exécution sur l'appareil d'un administrateur."
     }
   }

@@ -18,8 +18,7 @@ use crate::hub_chain::{
 use crate::sealed::{rej, Recipient, RecipientKind};
 use crate::sigchain::{SigchainLink, SigchainVerifiedState};
 
-/// The kind of a group as the chain names it.
-pub const KIND_PURPOSE: &str = "purpose";
+/// The kind of a user's own group, as the chain names it.
 pub const KIND_USER: &str = "user";
 
 /// A hub chain verified by the crate, with the user chains it was verified
@@ -146,8 +145,11 @@ impl HubContext {
         self.recipient(&g.group, g.epoch)
     }
 
-    /// Whether `user` is a member of `group` per the current state.
+    /// Whether `user` is a member of `group` per the current state. A user
+    /// group's subject is in it only while they are in the hub.
     pub fn is_member(&self, group: &str, user: &str) -> Result<bool, CryptoError> {
-        Ok(self.group(group)?.members.iter().any(|m| m == user))
+        let g = self.group(group)?;
+        Ok(g.members.iter().any(|m| m == user)
+            && (g.kind != KIND_USER || self.verified.holds_role(user)))
     }
 }

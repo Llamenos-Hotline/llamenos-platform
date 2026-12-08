@@ -534,6 +534,22 @@ pub struct EpochRecord {
     pub index: Option<IndexCommit>,
 }
 
+/// What happened to a group's membership from its current epoch's link to the
+/// head: who could hold that epoch. A grant is accepted only for a member at
+/// the moment it is checked (§2.8 check 2), and every epoch is granted to every
+/// member there then is, so someone who joined after the link and left again
+/// could hold it as well as anyone who was there when it was made (#2961
+/// Model 3). History, not state: no `checkpoint` commits it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct EpochWindow {
+    /// Every user the chain placed in the group after any of those links.
+    seen: BTreeSet<String>,
+    /// A user group only: after one of them, its subject held no role. Leaving
+    /// a hub deletes the leaver's grants and only the subject may grant a user
+    /// group, so the epoch cannot be handed back to them if they return.
+    lapsed: bool,
+}
+
 /// The chain-derived state after a verified prefix (§5.4, §5.6). Every
 /// collection is sorted by its key, so its canonical form is deterministic;
 /// a `checkpoint` link commits `H(canonical(state))`.
@@ -575,6 +591,8 @@ struct Replay {
     rotations: BTreeMap<String, u64>,
     recovery_group: Option<RecoveryGroupState>,
     epochs: BTreeMap<(String, u64), EpochRecord>,
+    /// Per group, since its current epoch.
+    windows: BTreeMap<String, EpochWindow>,
 }
 
 impl Replay {
@@ -612,16 +630,40 @@ impl Replay {
             .collect()
     }
 
+    fn members_of(&self, g: &GroupState) -> Vec<String> {
+        match g.kind.as_str() {
+            "purpose" => self.purpose_members(&g.subject),
+            _ => vec![g.subject.clone()],
+        }
+    }
+
+    /// Add what the state now says to every group's [`EpochWindow`].
+    fn observe_membership(&mut self) {
+        let now: Vec<(String, Vec<String>, bool)> = self
+            .groups
+            .values()
+            .map(|g| {
+                (
+                    g.group.clone(),
+                    self.members_of(g),
+                    g.kind == "user" && !self.is_member(&g.subject),
+                )
+            })
+            .collect();
+        for (group, members, lapsed) in now {
+            let window = self.windows.entry(group).or_default();
+            window.seen.extend(members);
+            window.lapsed |= lapsed;
+        }
+    }
+
     fn view(&self) -> HubState {
         let groups = self
             .groups
             .values()
             .map(|g| {
                 let mut g = g.clone();
-                g.members = match g.kind.as_str() {
-                    "purpose" => self.purpose_members(&g.subject),
-                    _ => vec![g.subject.clone()],
-                };
+                g.members = self.members_of(&g);
                 g
             })
             .collect();
@@ -1281,6 +1323,14 @@ fn apply_link(
         }
     }
 
+    // Every link but these may change who is in a group (a link type added
+    // later is observed until it is listed here).
+    if !matches!(
+        body.ty,
+        "connector_enroll" | "connector_revoke" | "escrow_set" | "recovery_group" | "checkpoint"
+    ) {
+        st.observe_membership();
+    }
     st.user_heads
         .insert(user.to_string(), link.signer_user_head.clone());
     st.head = Some(ChainHead {
@@ -1488,6 +1538,8 @@ fn apply_group_epoch(
             index: index.clone(),
         },
     );
+    // A new epoch's window opens at its own link.
+    st.windows.remove(group);
     st.groups.insert(
         group.to_string(),
         GroupState {
@@ -1550,6 +1602,10 @@ pub struct HubChainVerified {
     /// Every epoch of every group, in `(group, epoch)` order. Not part of
     /// `state_hash`: it is the history the state's latest epochs came from.
     pub epochs: Vec<EpochRecord>,
+    /// Per group, since its current epoch ([`Self::departed`]). Never
+    /// serialised: only a verification fills it.
+    #[serde(skip)]
+    pub(crate) windows: BTreeMap<String, EpochWindow>,
 }
 
 impl HubChainVerified {
@@ -1572,6 +1628,66 @@ impl HubChainVerified {
             .groups
             .iter()
             .find(|g| g.kind == kind && g.subject == subject)
+    }
+
+    /// Whether `user` holds a role grant: a member of the hub.
+    pub fn holds_role(&self, user: &str) -> bool {
+        self.state.members.iter().any(|m| m.user == user)
+    }
+
+    /// Who could hold `g`'s current epoch and is not entitled to it now (#2961
+    /// Models 3 and 7): users by key, and the escrow key, a member of every
+    /// group, as `""` (as on a grant). While this is not empty, the epoch must
+    /// not be written to.
+    ///
+    /// - Could hold: everyone in the group at any link from the epoch's own to
+    ///   the head ([`EpochWindow`]), and the escrow key the epoch names (§2.8
+    ///   check 1 refuses a grant of it to any other).
+    /// - Entitled now: the group's members, and the escrow key in force. The
+    ///   subject of a user group who has left the hub since the epoch is not,
+    ///   back or not.
+    pub fn departed(&self, g: &GroupState) -> Vec<String> {
+        // A recipient of an epoch: a user, or ("") an escrow key by its hash.
+        type Holder = (String, String);
+        fn user(u: &String) -> Holder {
+            (u.clone(), String::new())
+        }
+        fn escrow(hash: &str) -> Holder {
+            (String::new(), hash.to_ascii_lowercase())
+        }
+        let window = self.windows.get(&g.group);
+        let lapsed = window.is_some_and(|w| w.lapsed);
+        let could_hold: BTreeSet<Holder> = window
+            .into_iter()
+            .flat_map(|w| w.seen.iter().map(user))
+            .chain(g.escrow.as_deref().map(escrow))
+            .collect();
+        let entitled: BTreeSet<Holder> = g
+            .members
+            .iter()
+            .filter(|_| !lapsed)
+            .map(user)
+            .chain(self.state.escrow.as_ref().map(|e| escrow(&e.hash)))
+            .collect();
+        could_hold
+            .difference(&entitled)
+            .map(|(u, _)| u.clone())
+            .collect()
+    }
+
+    /// Whether anyone can sign `g`'s next epoch: not for the user group of
+    /// someone who holds no role, nor for a revoked connector's group
+    /// (`apply_group_epoch` refuses both).
+    pub fn can_rotate(&self, g: &GroupState) -> bool {
+        match g.kind.as_str() {
+            "user" => self.holds_role(&g.subject),
+            "connector" => self
+                .state
+                .connectors
+                .iter()
+                .any(|c| c.connector == g.subject),
+            _ => true,
+        }
     }
 
     /// The member's chain-derived permissions (empty for a non-member).
@@ -1646,6 +1762,7 @@ pub fn verify_hub_chain(input: &HubChainInput) -> Result<HubChainVerified, Crypt
         state_hash,
         alerts,
         epochs: st.epochs.values().cloned().collect(),
+        windows: st.windows,
     })
 }
 

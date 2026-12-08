@@ -295,7 +295,15 @@ export interface V2ServerOps {
   verifyThreadRecord: { request: { chain: HubChainInput; record: ThreadGenerationRecord }; answer: { ok: true } }
   threadRid: { request: { hub: string; thread: string }; answer: { rid: string } }
   rkeyId: { request: { format: number; rkey: string }; answer: { rkeyId: string } }
+  threadAssignee: { request: { chain: HubChainInput; user: string }; answer: { status: V2ThreadAssignee } }
 }
+
+/**
+ * Whether a thread may be assigned to a user, who reads it through their own
+ * user group (wire §2.7). `awaiting_epoch`: they left the hub since that
+ * group's current epoch, whose grants went with them.
+ */
+export type V2ThreadAssignee = 'ready' | 'not_member' | 'no_user_group' | 'awaiting_epoch'
 
 /** An alert from adopting a grant or generation: the closed code, shown to the user (#2961 A2). */
 export interface V2KeyAlert {
@@ -306,10 +314,17 @@ export interface V2KeyAlert {
   detail: string
 }
 
-/** A group whose current epoch a departed member still holds ("rotation pending"). */
+/**
+ * A group whose current epoch someone who could hold it is no longer entitled
+ * to ("rotation pending"). A `user` group's next epoch is signed by its
+ * subject's own device; the rest by anyone who may manage groups.
+ */
 export interface V2RotationPending {
   group: string
+  kind: 'purpose' | 'user' | 'connector'
+  subject: string
   epoch: number
+  /** Users by key; `''` for an escrow key since replaced or removed. */
   departed: string[]
 }
 

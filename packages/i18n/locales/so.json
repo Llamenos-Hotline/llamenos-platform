@@ -4965,7 +4965,7 @@
       "unreachable": "Xubnaha sugaya in maamule dhammeeyo habaynta: {{count}}. Waxay u baahan yihiin inay ku galaan qalab taageera sir-qarinta hadda jirta.",
       "escrowRotated": "Noocyada furaha ee uusan daboolin furaha kaydka ee hadda: {{count}}. Waxaa lagu sameeyay fure kayd oo markii dambe la beddelay ama la saaray.",
       "refused": "Furayaasha aan la wadaagi karin: {{count}} ({{codes}}). Kuwa kale waa la wadaagay.",
-      "rotationPending": "Wareejinta furayaasha ayaa u taagan {{count}} koox: qof baxay ayaa weli akhrin kara ilaa qalabka maamule uu furayaasha wareejiyo.",
+      "rotationPending": "Wareejinta furayaasha ayaa u taagan {{count}} koox: qof baxay, ama furaha dammaanadda ee la beddelay, ayaa weli akhrin kara ilaa furayaasha la wareejiyo.",
       "rewrapPending": "Dib-u-duubidda ayaa u taagan {{count}} shay: waxay u guuri doonaan furayaasha hadda jira marka xigta ee qalabka maamule shaqeeyo."
     }
   }

@@ -4966,7 +4966,7 @@
       "unreachable": "Bir yöneticinin kurulumu tamamlamasını bekleyen üyeler: {{count}}. Mevcut şifrelemeyi destekleyen bir cihazda oturum açmaları gerekiyor.",
       "escrowRotated": "Geçerli emanet anahtarının kapsamadığı anahtar sürümleri: {{count}}. Sonradan değiştirilen veya kaldırılan bir emanet anahtarıyla oluşturuldular.",
       "refused": "Paylaşılamayan anahtarlar: {{count}} ({{codes}}). Diğerleri paylaşıldı.",
-      "rotationPending": "{{count}} grup için anahtar değişimi bekliyor: bir yöneticinin cihazı anahtarları değiştirene kadar ayrılan biri bunları hâlâ okuyabilir.",
+      "rotationPending": "{{count}} grup için anahtar değişimi bekliyor: anahtarlar değiştirilene kadar ayrılan biri veya değiştirilmiş bir emanet anahtarı bunları hâlâ okuyabilir.",
       "rewrapPending": "{{count}} öğe için yeniden sarma bekliyor: bir yöneticinin cihazı bir sonraki çalıştığında mevcut anahtarlara taşınacaklar."
     }
   }

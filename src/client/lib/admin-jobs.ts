@@ -222,7 +222,7 @@ function revocationsFor(state: HubChainState, signer: string, pubkey: string): L
 
 /**
  * Keep the hub's groups current (#2961 Model 3, A3): create every missing
- * reader-purpose group, rotate every group a departed member can still read,
+ * reader-purpose group, rotate every group a departed member or escrow key can still read,
  * and declare the weekly rotation of `admin` and `members` (decision 4). Each
  * `group_epoch` is built and signed by the crate's keyring, which keeps the
  * fresh secret; the pending-grant job then hands it out.
@@ -237,11 +237,12 @@ export const maintainGroups: AdminJob = {
 }
 
 /**
- * Create this member's own user group (§5.6: only its subject's device signs
- * its epochs). Every member runs it; it is the one job that needs no role.
+ * Create this member's own user group and rotate it when it is due (§5.6: only
+ * its subject's device signs its epochs). Every member runs it; it needs no
+ * role.
  */
-export const createOwnUserGroup: AdminJob = {
-  id: 'create-own-user-group',
+export const maintainOwnUserGroup: AdminJob = {
+  id: 'maintain-own-user-group',
   applies: isMember,
   async run(hubId, signer) {
     await appendKeyringLinks(hubId, signer, ({ state }, head) => nextOwnUserGroupLink(hubId, state, head))
@@ -278,7 +279,7 @@ export const rewrapStaleHeadersJob: AdminJob = {
  * then groups (an epoch must exist before it is granted), then grants, then
  * the re-wrap (which needs the new epoch held).
  */
-export const ADMIN_JOBS: readonly AdminJob[] = [revokeErasedMembers, signPendingMembers, maintainGroups, createOwnUserGroup, grantPendingEpochsJob, rewrapStaleHeadersJob]
+export const ADMIN_JOBS: readonly AdminJob[] = [revokeErasedMembers, signPendingMembers, maintainGroups, maintainOwnUserGroup, grantPendingEpochsJob, rewrapStaleHeadersJob]
 
 /**
  * Log a failure the next run retries. A request the server never answered

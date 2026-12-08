@@ -77,7 +77,7 @@ vi.mock('./hub-chain', async importOriginal => ({
   }),
 }))
 
-const { ADMIN_JOBS, approvePendingMember, createOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, rewrapStaleHeadersJob, revokeErasedMembers, runAdminJobs: runAll, signPendingMembers } = await import('./admin-jobs')
+const { ADMIN_JOBS, approvePendingMember, maintainOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, rewrapStaleHeadersJob, revokeErasedMembers, runAdminJobs: runAll, signPendingMembers } = await import('./admin-jobs')
 /** The signPendingMembers tests run that job alone; the stage-2 jobs have their own below. */
 const runAdminJobs = (hubs: string[], signer: string) => runAll(hubs, signer, [signPendingMembers])
 const { ApiError, NetworkError, NoSessionError } = await import('./api/client')
@@ -309,7 +309,7 @@ describe('the stage-2 jobs (#2961)', () => {
 
   it('run in dependency order: removals and members, then groups, then grants, then the re-wrap', () => {
     expect(ADMIN_JOBS.map(j => j.id)).toEqual([
-      revokeErasedMembers.id, signPendingMembers.id, maintainGroups.id, createOwnUserGroup.id, grantPendingEpochsJob.id, rewrapStaleHeadersJob.id,
+      revokeErasedMembers.id, signPendingMembers.id, maintainGroups.id, maintainOwnUserGroup.id, grantPendingEpochsJob.id, rewrapStaleHeadersJob.id,
     ])
   })
 

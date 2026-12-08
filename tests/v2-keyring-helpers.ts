@@ -161,8 +161,9 @@ export async function ensureHubGroupsViaApi(request: APIRequestContext, hubId: s
 
 /**
  * Play the admin client's removal rotation on `hubId` as `seedHex`: rotate
- * every group a departed member's devices still hold an epoch of
- * (`rotationPending`), each to a fresh keypair, then grant the new epochs to
+ * every group but the user groups (their subjects' to sign) that a departed
+ * member's devices still hold an epoch of (`rotationPending`), each to a fresh
+ * keypair, then grant the new epochs to
  * every remaining member device. A head that moved (another admin client
  * rotated first) is re-read and re-decided. Returns each rotated group's new
  * epoch, as the chain names it afterwards.
@@ -173,10 +174,11 @@ export async function rotateDepartedGroupsViaApi(
   seedHex: string = ADMIN_SEED,
 ): Promise<{ group: string; epoch: number }[]> {
   await loadHubKeyringViaApi(request, hubId, seedHex)
-  const due = (await v2CallViaApi(request, seedHex, 'rotationPending', { hub: hubId })).pending.map(p => p.group)
+  const adminDue = async () => (await v2CallViaApi(request, seedHex, 'rotationPending', { hub: hubId })).pending.filter(p => p.kind !== 'user')
+  const due = (await adminDue()).map(p => p.group)
   if (due.length === 0) throw new Error(`hub ${hubId}: no group is due a rotation`)
   for (let attempt = 0; attempt < 10; attempt++) {
-    const { pending } = await v2CallViaApi(request, seedHex, 'rotationPending', { hub: hubId })
+    const pending = await adminDue()
     if (pending.length === 0) break
     const link: HubChainLink = await v2CallViaApi(request, seedHex, 'rotateGroup', {
       hub: hubId, signerUserHead: await founderHead(request, seedHex), target: { group: pending[0].group }, reason: 'removal',
@@ -185,7 +187,7 @@ export async function rotateDepartedGroupsViaApi(
     if (appended.status !== 201 && appended.status !== 409) throw new Error(`rotating ${pending[0].group} in ${hubId} failed: ${appended.status} ${JSON.stringify(appended.data)}`)
     await loadHubKeyringViaApi(request, hubId, seedHex)
   }
-  const left = (await v2CallViaApi(request, seedHex, 'rotationPending', { hub: hubId })).pending
+  const left = await adminDue()
   if (left.length > 0) throw new Error(`hub ${hubId}: still due a rotation: ${left.map(p => p.group).join(', ')}`)
   await grantPendingEpochsViaApi(request, hubId, seedHex)
   const epochs = await apiGet<CurrentEpochsResponse>(request, `/hubs/${hubId}/keys/epochs`, seedHex)

@@ -4967,7 +4967,7 @@
       "unreachable": "Thành viên đang chờ quản trị viên hoàn tất thiết lập: {{count}}. Họ cần đăng nhập trên thiết bị hỗ trợ mã hóa hiện tại.",
       "escrowRotated": "Phiên bản khóa mà khóa ký quỹ hiện tại không bao phủ: {{count}}. Chúng được tạo dưới một khóa ký quỹ sau đó đã bị thay đổi hoặc gỡ bỏ.",
       "refused": "Khóa không thể chia sẻ: {{count}} ({{codes}}). Các khóa còn lại đã được chia sẻ.",
-      "rotationPending": "Đang chờ xoay vòng khóa cho {{count}} nhóm: người đã rời đi vẫn có thể đọc chúng cho đến khi thiết bị của quản trị viên xoay vòng khóa.",
+      "rotationPending": "Đang chờ xoay vòng khóa cho {{count}} nhóm: người đã rời đi, hoặc khóa ký quỹ đã bị thay, vẫn có thể đọc chúng cho đến khi khóa được xoay vòng.",
       "rewrapPending": "Đang chờ bọc lại cho {{count}} mục: chúng sẽ chuyển sang các khóa hiện tại vào lần tới thiết bị của quản trị viên chạy."
     }
   }

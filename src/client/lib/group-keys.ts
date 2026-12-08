@@ -62,7 +62,7 @@ const pendingWork = new Map<string, GroupKeysPendingWork>()
 export interface GroupKeysPendingWork {
   /** What the pending-grant job did not grant, each with its reason (#1105). */
   unreachable: V2Unreachable[]
-  /** Groups whose current epoch a departed member still holds: "rotation pending". */
+  /** Groups whose current epoch a departed member or escrow key still holds: "rotation pending". */
   rotationPending: V2RotationPending[]
   /** Headers still below their group's current epoch: "re-wrap pending". */
   rewrapPending: number
@@ -238,10 +238,13 @@ export const SCHEDULED_ROTATION = { subjects: ['admin', 'members'], periodDays: 
 /**
  * The next `group_epoch` link this device should sign in a hub whose chain it
  * has just verified, or `null`: first a missing purpose group — a reader
- * purpose or a channel's responders (reason `create`), then a group a departed member can still read (reason
- * `removal`, #2961 Model 3), then a group whose declared rotation period has
- * passed (reason `schedule`, decision 4). The crate's keyring builds and signs the link and
- * keeps the fresh secret; the caller appends it ({@link appendKeyringLinks}).
+ * purpose or a channel's responders (reason `create`), then a group a departed
+ * member or a replaced escrow key can still read (reason `removal`, #2961
+ * Models 3 and 7), then a group whose declared rotation period has passed
+ * (reason `schedule`, decision 4). A user group is left to its subject's device
+ * ({@link nextOwnUserGroupLink}), which alone may sign it. The crate's keyring
+ * builds and signs the link and keeps the fresh secret; the caller appends it
+ * ({@link appendKeyringLinks}).
  */
 export async function nextGroupEpochLink(hubId: string, state: HubChainState, signerUserHead: ChainHead): Promise<HubChainLink | null> {
   const signer = user()
@@ -251,7 +254,7 @@ export async function nextGroupEpochLink(hubId: string, state: HubChainState, si
   }
   const { pending } = await v2Call(signer, 'rotationPending', { hub: hubId })
   notePending(hubId, { rotationPending: pending })
-  const first = pending[0]
+  const first = pending.find(p => p.kind !== 'user')
   if (first) {
     return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: first.group }, reason: 'removal' })
   }
@@ -293,14 +296,21 @@ export function scheduledRotationDue(hubId: string, state: HubChainState, now: n
 }
 
 /**
- * The next `group_epoch` link that creates THIS user's own user group, or
- * `null` once it exists. A user group's epochs are signed by its subject's own
- * device (§5.6), so every member's client runs this, not an admin's.
+ * The next `group_epoch` link of THIS user's own user group: its creation, or
+ * its rotation when the crate says it is due (an escrow key since replaced or
+ * removed, or this user having left the hub and come back), or `null`. A user
+ * group's epochs are signed by its subject's own device (§5.6), so every
+ * member's client runs this, not an admin's.
  */
 export async function nextOwnUserGroupLink(hubId: string, state: HubChainState, signerUserHead: ChainHead): Promise<HubChainLink | null> {
   const signer = user()
-  if (state.groups.some(g => g.kind === 'user' && g.subject === signer)) return null
-  return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { kind: 'user', subject: signer }, reason: 'create' })
+  if (!state.groups.some(g => g.kind === 'user' && g.subject === signer)) {
+    return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { kind: 'user', subject: signer }, reason: 'create' })
+  }
+  const { pending } = await v2Call(signer, 'rotationPending', { hub: hubId })
+  const own = pending.find(p => p.kind === 'user' && p.subject === signer)
+  if (!own) return null
+  return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: own.group }, reason: 'removal' })
 }
 
 /** The rotation policies decision 4 declares, for the scheduled groups that have none yet. */
