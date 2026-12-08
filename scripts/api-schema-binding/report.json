@@ -4219,10 +4219,10 @@
     {
       "functionName": "getSipTrunkStatus",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 147,
+      "line": 150,
       "method": "GET",
       "pathPattern": "/provider-setup/sip-trunk",
-      "serverPath": "/api/hubs/:hubId/provider-setup/sip-trunk",
+      "serverPath": "/api/provider-setup/sip-trunk",
       "body": {
         "verdict": "N/A"
       },
@@ -4236,7 +4236,7 @@
     {
       "functionName": "startSignalRegistration",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 169,
+      "line": 172,
       "method": "POST",
       "pathPattern": "/provider-setup/signal/register",
       "serverPath": "/api/provider-setup/signal/register",
@@ -4256,7 +4256,7 @@
     {
       "functionName": "getSignalStatus",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 178,
+      "line": 181,
       "method": "GET",
       "pathPattern": "/provider-setup/signal/status",
       "serverPath": "/api/provider-setup/signal/status",
@@ -4273,7 +4273,7 @@
     {
       "functionName": "verifySignalCode",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 187,
+      "line": 190,
       "method": "POST",
       "pathPattern": "/provider-setup/signal/verify",
       "serverPath": "/api/provider-setup/signal/verify",
@@ -4293,7 +4293,7 @@
     {
       "functionName": "unregisterSignal",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 194,
+      "line": 197,
       "method": "DELETE",
       "pathPattern": "/provider-setup/signal/unregister",
       "serverPath": "/api/provider-setup/signal/unregister",
@@ -4310,7 +4310,7 @@
     {
       "functionName": "getSignalAccount",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 204,
+      "line": 207,
       "method": "GET",
       "pathPattern": "/provider-setup/signal/account",
       "serverPath": "/api/provider-setup/signal/account",
@@ -4324,7 +4324,7 @@
     {
       "functionName": "submitA2PBrand",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 241,
+      "line": 244,
       "method": "POST",
       "pathPattern": "/provider-setup/a2p/brand",
       "serverPath": "/api/provider-setup/a2p/brand",
@@ -4344,7 +4344,7 @@
     {
       "functionName": "submitA2PCampaign",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 252,
+      "line": 255,
       "method": "POST",
       "pathPattern": "/provider-setup/a2p/campaign",
       "serverPath": "/api/provider-setup/a2p/campaign",
@@ -4364,7 +4364,7 @@
     {
       "functionName": "getA2PStatus",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 263,
+      "line": 266,
       "method": "GET",
       "pathPattern": "/provider-setup/a2p/status",
       "serverPath": "/api/provider-setup/a2p/status",
@@ -4381,7 +4381,7 @@
     {
       "functionName": "skipA2P",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 272,
+      "line": 275,
       "method": "POST",
       "pathPattern": "/provider-setup/a2p/skip",
       "serverPath": "/api/provider-setup/a2p/skip",
