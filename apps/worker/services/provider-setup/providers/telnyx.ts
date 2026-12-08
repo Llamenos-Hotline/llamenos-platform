@@ -1,3 +1,4 @@
+import { isIPv4 } from 'node:net'
 import type {
   OwnedNumber,
   AvailableNumber,
@@ -6,7 +7,7 @@ import type {
 } from '@protocol/schemas/provider-setup'
 import type { ProviderCapabilityImpl, ConnectionTestResult, SipTrunkConfig, SipTrunkRequest, WebhookUrls } from '../types'
 import { ProviderApiError, ProviderUpstreamError } from '../types'
-import { nowISO } from '../utils'
+import { nowISO, parseOriginationTarget } from '../utils'
 import { safeFetch } from '../../../lib/safe-fetch'
 
 export const telnyxProvider: ProviderCapabilityImpl = {
@@ -203,25 +204,34 @@ export const telnyxProvider: ProviderCapabilityImpl = {
     }
   },
 
+  /**
+   * Point a Telnyx SIP connection at the operator's PBX.
+   *
+   * Telnyx holds the address on a record of its own, and the connection type
+   * follows the address: an IP connection takes IPv4 records, an FQDN connection
+   * host names. A connection without one routes nowhere.
+   *
+   * No SIP credentials are made: a connection authenticated by address uses none.
+   */
   async createSipTrunk(
     credentials: Record<string, unknown>,
-    { domain }: SipTrunkRequest,
+    request: SipTrunkRequest,
   ): Promise<SipTrunkConfig> {
+    const { address, host, port = 5060 } = parseOriginationTarget(request)
     const apiKey = String(credentials.apiKey ?? credentials.accessToken ?? '')
-    const sipUsername = `llamenos-${crypto.randomUUID().slice(0, 8)}`
-    const sipPassword = Array.from(crypto.getRandomValues(new Uint8Array(24)))
-      .map((b) => b.toString(36).padStart(2, '0'))
-      .join('')
-      .slice(0, 32)
+    const headers = {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    }
+    const kind = isIPv4(host)
+      ? { connections: 'ip_connections', records: 'ips', record: { ip_address: host, port } }
+      : { connections: 'fqdn_connections', records: 'fqdns', record: { fqdn: host, port, dns_record_type: 'a' } }
 
-    const res = await safeFetch('https://api.telnyx.com/v2/ip_connections', {
+    const res = await safeFetch(`https://api.telnyx.com/v2/${kind.connections}`, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
+      headers,
       body: JSON.stringify({
-        connection_name: `Llamenos SIP - ${domain}`,
+        connection_name: `Llamenos SIP - ${address}`,
         active: true,
         transport_protocol: 'UDP',
         default_on_hold_comfort_noise_enabled: true,
@@ -233,11 +243,20 @@ export const telnyxProvider: ProviderCapabilityImpl = {
     }
     const data = (await res.json()) as { data: { id: string } }
 
-    return {
-      sipProvider: 'sip.telnyx.com',
-      sipUsername,
-      sipPassword,
-      connectionId: data.data.id,
+    const recordRes = await safeFetch(`https://api.telnyx.com/v2/${kind.records}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ connection_id: data.data.id, ...kind.record }),
+    })
+    if (!recordRes.ok) {
+      const text = await recordRes.text()
+      throw new ProviderUpstreamError(
+        "Failed to add the PBX's address to the Telnyx SIP connection",
+        recordRes.status,
+        text,
+      )
     }
+
+    return { sipProvider: 'sip.telnyx.com', connectionId: data.data.id }
   },
 }

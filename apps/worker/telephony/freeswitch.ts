@@ -33,7 +33,7 @@ export class FreeSwitchAdapter extends SipBridgeAdapter {
   }
 
   getEndpointFormat(phone: string): string {
-    return `sofia/internal/${phone}@trunk`
+    return `sofia/gateway/trunk/${phone}`
   }
 
   getPbxType(): string {

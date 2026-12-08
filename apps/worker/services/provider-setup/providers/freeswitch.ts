@@ -2,8 +2,8 @@ import type {
   OwnedNumber,
   AvailableNumber,
 } from '@protocol/schemas/provider-setup'
-import type { ProviderCapabilityImpl, ConnectionTestResult, SipTrunkConfig, SipTrunkRequest } from '../types'
-import { ProviderApiError, ProviderUpstreamError } from '../types'
+import type { ProviderCapabilityImpl, ConnectionTestResult } from '../types'
+import { ProviderApiError } from '../types'
 import { isInternalAddress } from '../../../lib/ssrf-guard'
 import { safeFetch } from '../../../lib/safe-fetch'
 
@@ -34,7 +34,7 @@ function getEslBaseUrl(credentials: Record<string, unknown>): string {
 
 export const freeswitchProvider: ProviderCapabilityImpl = {
   providerType: 'freeswitch',
-  capabilities: ['sipTrunks'],
+  capabilities: [],
 
   async testConnection(credentials: Record<string, unknown>): Promise<ConnectionTestResult> {
     const eslPassword = String(credentials.eslPassword ?? '')
@@ -83,37 +83,17 @@ export const freeswitchProvider: ProviderCapabilityImpl = {
     throw new ProviderApiError('FreeSWITCH does not support webhook configuration via API', 400, 'Not supported')
   },
 
-  async createSipTrunk(
-    credentials: Record<string, unknown>,
-    { domain }: SipTrunkRequest,
-  ): Promise<SipTrunkConfig> {
-    const eslPassword = String(credentials.eslPassword ?? '')
-    const baseUrl = getEslBaseUrl(credentials)
-
-    const sipUsername = `llamenos-${crypto.randomUUID().slice(0, 8)}`
-    const sipPassword = Array.from(crypto.getRandomValues(new Uint8Array(24)))
-      .map((b) => b.toString(36).padStart(2, '0'))
-      .join('')
-      .slice(0, 32)
-
-    const res = await safeFetch(`${baseUrl}/api/bgapi`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${btoa(`:${eslPassword}`)}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: `command=sofia profile external gwadd ${sipUsername} ${domain} ${sipUsername} ${sipPassword}`,
-      ssrfGuard: false,
-    })
-    if (!res.ok) {
-      const text = await res.text()
-      throw new ProviderUpstreamError('Failed to create FreeSWITCH SIP trunk', res.status, text)
-    }
-
-    return {
-      sipProvider: domain,
-      sipUsername,
-      sipPassword,
-    }
+  /**
+   * Not offered. A FreeSWITCH gateway persists only as a file on the FreeSWITCH
+   * host (`sip_profiles/external/*.xml`): mod_sofia has no command that adds one
+   * at runtime, and this server cannot write that file. The operator writes it,
+   * with the credentials the carrier issued (docs/QUICKSTART.md).
+   */
+  async createSipTrunk(): Promise<never> {
+    throw new ProviderApiError(
+      'A FreeSWITCH SIP trunk is a gateway file on the FreeSWITCH host; this server does not provision it',
+      400,
+      'Not supported',
+    )
   },
 }

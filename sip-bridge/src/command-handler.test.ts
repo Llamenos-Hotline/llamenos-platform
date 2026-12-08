@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AllRingLegsFailedError, CommandHandler, RING_ALL_DIALS_FAILED, legStatusFromCause, ringResponse } from './command-handler'
+import { AllRingLegsFailedError, CommandHandler, RING_ALL_DIALS_FAILED, legStatusFromCause, ringEndpoint, ringResponse } from './command-handler'
 import type { BridgeClient, BridgeEvent } from './bridge-client'
 import type { WebhookSender } from './webhook-sender'
 import type { BridgeCommand, BridgeConfig, WebhookPayload } from './types'
@@ -1009,6 +1009,14 @@ describe('CommandHandler', () => {
     await handler.handleEvent(answered('leg-x', ''))
     expect(pbx.of('hangup')).toEqual([['leg-x']])
     expect(worker.sent).toEqual([])
+  })
+})
+
+describe('ringEndpoint', () => {
+  it('rings a phone through the PBX trunk, which on FreeSWITCH is the gateway named trunk', () => {
+    expect(ringEndpoint('asterisk', '+15550200')).toBe('PJSIP/+15550200@trunk')
+    // `sofia/internal/<phone>@trunk` would send to a HOST called trunk, past any gateway.
+    expect(ringEndpoint('freeswitch', '+15550200')).toBe('sofia/gateway/trunk/+15550200')
   })
 })
 

@@ -39,6 +39,16 @@ Feature: Provider Setup PBAC Permission Enforcement
     When I POST to create a SIP trunk
     Then the provider setup response is 403
 
+  # The provider issues SIP credentials or nobody does: the server makes none up (#1333).
+  # Writes the instance-wide provider, like the webhooks scenario below (#1071).
+  @global-setting
+  Scenario: A hosted provider's trunk comes with no generated SIP credentials
+    Given I am a provider setup admin
+    And provider "twilio" is configured for tests
+    When I POST to create a SIP trunk with provider "twilio" and domain "pbx.example.org"
+    Then the SIP trunk response is 200
+    And the SIP trunk answer names a trunk and no SIP credentials
+
   Scenario: A provider with no saved configuration holds no SIP trunk
     Given I am a provider setup admin
     And a provider setup hub exists

@@ -6,7 +6,7 @@ import type {
 } from '@protocol/schemas/provider-setup'
 import type { ProviderCapabilityImpl, ConnectionTestResult, SipTrunkConfig, SipTrunkRequest, WebhookUrls } from '../types'
 import { ProviderUpstreamError } from '../types'
-import { basicAuth, nowISO } from '../utils'
+import { basicAuth, nowISO, parseOriginationTarget } from '../utils'
 import { safeFetch } from '../../../lib/safe-fetch'
 
 /** Detect test/mock credentials used in BDD and unit tests. */
@@ -223,17 +223,22 @@ export const twilioProvider: ProviderCapabilityImpl = {
     }
   },
 
+  /**
+   * Point a Twilio Elastic SIP trunk at the operator's PBX: a trunk, and an
+   * origination URI naming `domain`.
+   *
+   * No SIP credentials are made. Origination is Twilio calling the PBX, which
+   * authenticates Twilio by source address at its edge. Calls the other way
+   * (termination) need a Termination URI and a Credential List or IP list that
+   * the account holder sets up in Twilio; what is set there goes to the PBX.
+   */
   async createSipTrunk(
     credentials: Record<string, unknown>,
-    { domain }: SipTrunkRequest,
+    request: SipTrunkRequest,
   ): Promise<SipTrunkConfig> {
+    const { address } = parseOriginationTarget(request)
     if (isTestCredentials(credentials)) {
-      return {
-        sipProvider: 'twilio',
-        sipUsername: `llamenos_test@${domain}`,
-        sipPassword: 'test_sip_password',
-        trunkSid: 'TK_test_mock',
-      }
+      return { sipProvider: 'sip.twilio.com', trunkSid: 'TK_test_mock' }
     }
     const accountSid = String(credentials.accountSid ?? credentials.authId ?? '')
     const authToken = String(credentials.authToken ?? '')
@@ -246,7 +251,7 @@ export const twilioProvider: ProviderCapabilityImpl = {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: new URLSearchParams({
-        FriendlyName: `Llamenos SIP Trunk - ${domain}`,
+        FriendlyName: `Llamenos SIP Trunk - ${address}`,
       }).toString(),
     })
     if (!trunkRes.ok) {
@@ -265,7 +270,7 @@ export const twilioProvider: ProviderCapabilityImpl = {
         },
         body: new URLSearchParams({
           FriendlyName: 'Llamenos Origination',
-          SipUrl: `sip:${domain}`,
+          SipUrl: `sip:${address}`,
           Priority: '1',
           Weight: '1',
           Enabled: 'true',
@@ -281,17 +286,6 @@ export const twilioProvider: ProviderCapabilityImpl = {
       )
     }
 
-    const sipUsername = `llamenos-${crypto.randomUUID().slice(0, 8)}`
-    const sipPassword = Array.from(crypto.getRandomValues(new Uint8Array(24)))
-      .map((b) => b.toString(36).padStart(2, '0'))
-      .join('')
-      .slice(0, 32)
-
-    return {
-      sipProvider: 'sip.twilio.com',
-      sipUsername,
-      sipPassword,
-      trunkSid: trunk.sid,
-    }
+    return { sipProvider: 'sip.twilio.com', trunkSid: trunk.sid }
   },
 }

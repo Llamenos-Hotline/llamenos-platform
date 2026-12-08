@@ -902,7 +902,7 @@ providerSetup.post('/create-sip-trunk',
           registration: Boolean(body.username),
         }, { request: c.req.raw, hmacSecret: c.env.HMAC_SECRET }, null)
       }
-      // Never return a SIP password: carrier-issued ones live only on the PBX
+      // Field by field: a carrier-issued password lives only on the PBX
       return c.json({
         sipProvider: trunk.sipProvider,
         sipUsername: trunk.sipUsername,

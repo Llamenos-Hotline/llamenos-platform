@@ -671,6 +671,37 @@ echo "PBX_TYPE=asterisk" >> .env   # Options: asterisk, freeswitch, kamailio (th
 docker compose --profile telephony up -d
 ```
 
+**Asterisk trunk:** the app writes it for you. The SIP trunk step of the
+[first-deploy guide](deployment/first-deploy.md#the-sip-leg-does-not-need-a-public-certificate--and-is-not-pinned-to-one)
+says how.
+
+**FreeSWITCH trunk:** you write it on your FreeSWITCH host; the app does not provision it. The
+compose stack ships no FreeSWITCH. Save the gateway as
+`sip_profiles/external/trunk.xml` under FreeSWITCH's configuration directory, with the
+host and credentials your carrier issued. The name must be `trunk`: volunteers are rung as
+`sofia/gateway/trunk/<number>`.
+
+```xml
+<include>
+  <gateway name="trunk">
+    <param name="proxy" value="sip.carrier.example"/>
+    <param name="register" value="true"/>   <!-- "false" for an IP-authenticated trunk -->
+    <param name="username" value="your-carrier-username"/>
+    <param name="password" value="your-carrier-password"/>
+  </gateway>
+</include>
+```
+
+Load it and check it, without restarting:
+
+```bash
+fs_cli -x "sofia profile external rescan"
+fs_cli -x "sofia status gateway trunk"
+```
+
+The file holds your carrier password, so make it readable by FreeSWITCH only. To change an
+existing gateway, run `fs_cli -x "sofia profile external killgw trunk"` before the rescan.
+
 ### Signal Messaging
 
 Enables the Signal messaging channel for text-based communication.

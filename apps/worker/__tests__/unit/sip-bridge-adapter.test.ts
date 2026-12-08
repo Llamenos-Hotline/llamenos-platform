@@ -949,7 +949,7 @@ describe('FreeSwitchAdapter', () => {
 
   describe('getEndpointFormat', () => {
     it('returns sofia endpoint format', () => {
-      expect(adapter.getEndpointFormat('+15552222222')).toBe('sofia/internal/+15552222222@trunk')
+      expect(adapter.getEndpointFormat('+15552222222')).toBe('sofia/gateway/trunk/+15552222222')
     })
   })
 
