@@ -153,6 +153,13 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 # Serve a minimal download page for browsers hitting the root URL
 COPY --chown=llamenos:llamenos deploy/docker/download-page/ public/
 
+# Outbound TLS trusts the roots compiled into Bun and nothing else (#3543). Left to
+# itself Bun also trusts OpenSSL's default paths, here Debian's /etc/ssl/certs, which
+# keeps roots Mozilla has dropped. A private CA goes in NODE_EXTRA_CA_CERTS.
+# scripts/check-image-trust-sources.sh verifies the built image.
+ENV SSL_CERT_FILE=/nonexistent \
+    SSL_CERT_DIR=/nonexistent
+
 # Switch to non-root user
 USER llamenos
 

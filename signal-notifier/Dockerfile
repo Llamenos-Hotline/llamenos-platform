@@ -15,9 +15,9 @@ ADD https://deb.debian.org/debian-security/dists/trixie-security/InRelease /trix
 # deploy/docker/Dockerfile's `app-base` and independently of .mise.toml's
 # dev/CI tool pin (see that file's `deps` stage for why the two may diverge).
 #
-# Bun verifies TLS against the root store compiled into the binary and never
-# consults the container's /etc/ssl bundle (which the 1.3.5 base did not even
-# have), so the Bun release IS this service's outbound trust store. 1.3.5 still trusted
+# Bun verifies TLS against the root store compiled into the binary, and the ENV below
+# keeps it from also reading the container's /etc/ssl (#3543), so the Bun release IS
+# this service's outbound trust store. 1.3.5 still trusted
 # emSign ECC Root CA - G3 and accepted chains through the eMudhra intermediates
 # whose private keys were disclosed on 2026-10-20 (#2582); 1.4.4 drops that
 # root and refuses those chains as revoked. Dependabot watches this directory
@@ -37,6 +37,10 @@ COPY package.json bun.lock* ./
 RUN bun install --frozen-lockfile --production --ignore-scripts
 COPY tsconfig.json ./
 COPY src/ ./src/
+# Trust only Bun's compiled-in roots, not also Debian's /etc/ssl/certs; same reasoning
+# as deploy/docker/Dockerfile. A private CA goes in NODE_EXTRA_CA_CERTS.
+ENV SSL_CERT_FILE=/nonexistent \
+    SSL_CERT_DIR=/nonexistent
 # Drop root (#2152). This process holds the bearer token, the at-rest key and
 # DATABASE_URL; with docker userns-remap off by default, container uid 0 is host
 # uid 0. The oven/bun base ships an unprivileged `bun` user. The sidecar writes
