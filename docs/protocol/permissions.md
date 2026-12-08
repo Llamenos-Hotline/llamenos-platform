@@ -119,12 +119,26 @@ resolvePermissions(role_ids[], all_role_definitions[]):
 
 | Permission | Description |
 |------------|-------------|
-| `shifts:read-own` | Check own shift status |
-| `shifts:read` | View all shifts |
+| `shifts:read-own` | View the shift schedule, seeing only own roster entries |
+| `shifts:read` | View all shifts, including who is on each roster |
 | `shifts:create` | Create shifts |
 | `shifts:update` | Modify shifts |
 | `shifts:delete` | Delete shifts |
+| `shifts:manage` | See who is clocked in, change shifts others created, and remove others' availability blocks |
 | `shifts:manage-fallback` | Manage fallback ring group |
+| `shifts:manage-overrides` | Manage shift overrides |
+| `shifts:manage-ring-groups` | Manage ring groups and membership |
+| `shifts:approve-requests` | Approve/deny shift join/leave requests |
+| `shifts:request-join` | Submit shift join/leave requests |
+| `shifts:set-availability` | Set own availability blocks |
+| `shifts:read-availability` | View everyone's availability blocks and the reasons given for them |
+
+**Upgrading an existing hub.** A hub's authority chain records each role's permissions as the
+concrete ids that existed when the bundle was signed. When the catalog gains a permission that a
+role's wildcard covers (`shifts:*` here), the server stops resolving that role from the older,
+narrower bundle for any member whose roles it re-derives. No client re-signs an existing bundle yet, so
+for a hub founded before the upgrade the remedy today is to create the hub again. Accepted while the
+project is pre-production.
 
 #### Bans
 

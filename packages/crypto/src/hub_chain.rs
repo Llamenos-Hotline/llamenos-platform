@@ -3163,6 +3163,12 @@ pub(crate) mod tests {
         })
     }
 
+    fn current_genesis_body(founder: &str) -> Value {
+        let mut body = genesis_body(founder);
+        body["catalog"] = serde_json::json!(catalogue_version());
+        body
+    }
+
     pub(crate) fn bundle_body(bundle: &str, perms: &[&str]) -> Value {
         let perms: Vec<String> = perms.iter().map(|s| s.to_string()).collect();
         serde_json::json!({
@@ -3568,7 +3574,7 @@ pub(crate) mod tests {
         let b = device(2);
         let (ca, cb) = (user_chain(&a), user_chain(&b));
         let mut c = Builder::new("hub-1");
-        c.push(&a, head_of(&ca), genesis_body(&pk(&a)))
+        c.push(&a, head_of(&ca), current_genesis_body(&pk(&a)))
             .push(&a, head_of(&ca), bundle_body("role-hub-admin", ADMIN_PERMS))
             .push(&a, head_of(&ca), bundle_body("role-volunteer", &["calls:answer"]))
             .push(
@@ -3675,7 +3681,7 @@ pub(crate) mod tests {
     fn four_link_hub(a: &DeviceSecrets, b: &DeviceSecrets) -> (Builder, Vec<Vec<SigchainLink>>) {
         let (ca, cb) = (user_chain(a), user_chain(b));
         let mut c = Builder::new("hub-1");
-        c.push(a, head_of(&ca), genesis_body(&pk(a)))
+        c.push(a, head_of(&ca), current_genesis_body(&pk(a)))
             .push(a, head_of(&ca), bundle_body("role-hub-admin", ADMIN_PERMS))
             .push(a, head_of(&ca), bundle_body("role-volunteer", &["calls:answer"]))
             .push(
@@ -3765,11 +3771,13 @@ pub(crate) mod tests {
         // A rewrite: same genesis, a DIFFERENT link at seq 2, shorter than the anchor.
         let ca = &users[0];
         let mut other = Builder::new("hub-1");
-        other.push(&a, head_of(ca), genesis_body(&pk(&a))).push(
-            &a,
-            head_of(ca),
-            bundle_body("role-volunteer", &["calls:answer"]),
-        );
+        other
+            .push(&a, head_of(ca), current_genesis_body(&pk(&a)))
+            .push(
+                &a,
+                head_of(ca),
+                bundle_body("role-volunteer", &["calls:answer"]),
+            );
         assert_eq!(other.links[0], c.links[0]);
         assert_ne!(other.links[1], c.links[1]);
         let err = behind(&other.links, &c.links, &users, anchor.clone()).unwrap_err();
@@ -3790,7 +3798,7 @@ pub(crate) mod tests {
         // The server serves seq 1..=3 with a different link at seq 3.
         let mut other = Builder::new("hub-1");
         other
-            .push(&a, head_of(ca), genesis_body(&pk(&a)))
+            .push(&a, head_of(ca), current_genesis_body(&pk(&a)))
             .push(&a, head_of(ca), bundle_body("role-hub-admin", ADMIN_PERMS))
             .push(
                 &a,
