@@ -288,6 +288,52 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
         return node
     }
 
+    // ---- Admin Shifts tab ----
+
+    /** Wait until the Shifts tab has read the schedule: a list or the empty state, not a spinner. */
+    protected fun awaitAdminShiftsRead() {
+        awaitAnyTag("admin-shifts-list", "admin-shifts-empty", timeoutMillis = 10_000)
+    }
+
+    /**
+     * Leave the Shifts tab and come back, which reads it again: what a person does to see
+     * something made elsewhere.
+     */
+    protected fun reshowAdminShiftsTab() {
+        clickTag("admin-tab-volunteers")
+        clickTag("admin-tab-shifts")
+        awaitAdminShiftsRead()
+    }
+
+    /** Ids of the shift cards composed on the Shifts tab. */
+    protected fun shiftCardIds(): List<String> =
+        composeRule.onAllNodes(hasTestTagPrefix("shift-card-")).fetchSemanticsNodes()
+            .map { it.config[SemanticsProperties.TestTag].removePrefix("shift-card-") }
+
+    /** The text of the node tagged [tag] inside a card, whose semantics the card otherwise merges. */
+    protected fun textInCard(tag: String): String? =
+        composeRule.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()
+            ?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+
+    /**
+     * A shift that exists before the admin acts on it: created on the server in the scenario's
+     * hub with this identity on its roster, then read by the Shifts tab on screen. Returns its id.
+     */
+    protected fun seedShiftOnShiftsTab(): String {
+        awaitAdminShiftsRead()
+        val before = shiftCardIds().toSet()
+        val pubkey = checkNotNull(
+            EntryPointAccessors.fromApplication(LlamenosApp.instance, CryptoEntryPoint::class.java)
+                .cryptoService().signingPubkeyHex,
+        ) { "No device identity — navigateToMainScreen() must run first" }
+        val result = SimulationClient.createShift(pubkey, ScenarioHooks.currentHubId)
+        check(result.ok) { "test-create-shift failed: ${result.error ?: result.detail}" }
+        reshowAdminShiftsTab()
+        waitForNode("admin-shifts-list")
+        return (shiftCardIds() - before).singleOrNull()
+            ?: throw AssertionError("The seeded shift is not the one new card. On screen: ${tagsOnScreen()}")
+    }
+
     /**
      * Wait for the first of [tags] (in the order given) to appear and return it, or fail the step
      * naming all of them. For screens that carry one of several equivalent tags.
@@ -380,6 +426,31 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
             true
         } catch (_: AssertionError) {
             false
+        }
+    }
+
+    /**
+     * Wait until the lazy list tagged [listTag] holds the item tagged [tag] and has scrolled to
+     * it, for a list that is still receiving its items. Fails naming both if it never does.
+     */
+    protected fun awaitListHolds(listTag: String, tag: String, timeoutMillis: Long = 10_000) {
+        waitForNode(listTag, timeoutMillis)
+        var missing: AssertionError? = null
+        try {
+            composeRule.waitUntil(timeoutMillis) {
+                try {
+                    composeRule.onNodeWithTag(listTag).performScrollToNode(hasTestTag(tag))
+                    tagExists(tag)
+                } catch (e: AssertionError) {
+                    missing = e
+                    false
+                }
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError(
+                "List '$listTag' never held '$tag' within ${timeoutMillis}ms. On screen: ${tagsOnScreen()}",
+                missing ?: e,
+            )
         }
     }
 

@@ -44,7 +44,8 @@ class AdminSteps : BaseSteps() {
 
     @Then("I should see the admin screen")
     fun iShouldSeeTheAdminScreen() {
-        assertAnyTagDisplayed("admin-title", "admin-tabs", "dashboard-title")
+        assertTagDisplayed("admin-title")
+        assertTagDisplayed("admin-tabs")
     }
 
     @Then("the admin title should be displayed")

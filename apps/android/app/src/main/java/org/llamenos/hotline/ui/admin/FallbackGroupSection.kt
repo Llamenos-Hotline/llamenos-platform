@@ -141,7 +141,11 @@ fun FallbackGroupDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.shifts_fallback_group)) },
         text = {
-            LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
+            LazyColumn(
+                modifier = Modifier
+                    .heightIn(max = 320.dp)
+                    .testTag("fallback-group-choices"),
+            ) {
                 items(choices, key = { it }) { pubkey ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

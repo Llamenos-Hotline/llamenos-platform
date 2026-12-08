@@ -418,7 +418,7 @@ private fun ShiftDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("cancel-shift-button")) {
                 Text(stringResource(android.R.string.cancel))
             }
         },

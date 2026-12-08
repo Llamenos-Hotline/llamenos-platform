@@ -1096,12 +1096,16 @@ class AdminViewModel @Inject constructor(
     }
 
     fun setFallbackGroup(volunteerIds: List<String>) {
-        viewModelScope.launch {
+        // A read still in flight was asked before this save: it must not put the old group back.
+        fallbackJob?.cancel()
+        fallbackJob = viewModelScope.launch {
             _uiState.update { it.copy(showFallbackDialog = false, isSavingFallback = true, fallbackError = null) }
             try {
                 val request = FallbackGroup(userPubkeys = volunteerIds)
                 apiService.requestNoContent("PUT", apiService.activeHubPath("/api/shifts/fallback"), request)
                 _uiState.update { it.copy(fallbackPubkeys = volunteerIds, isSavingFallback = false) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isSavingFallback = false, fallbackError = e.message ?: "Failed to set fallback group")
