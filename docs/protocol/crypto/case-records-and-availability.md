@@ -137,7 +137,7 @@ banned. It is client-sealed with the §2.18 construction, under its own label:
 
 | Purpose | Label | Registry `labelId` |
 |---------|-------|--------------------|
-| hub ban reason | `LABEL_BAN_REASON` (`llamenos:ban-reason:v1`) | 117 |
+| hub ban reason | `LABEL_BAN_REASON` (`llamenos:ban-reason:v1`) | 122 |
 
 On the wire it is the same `SealedShiftField` object as §2.19 (codegen emits one type for
 every structurally identical sealed field), or absent when there is no text:
