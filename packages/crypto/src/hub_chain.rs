@@ -125,15 +125,22 @@ pub(crate) struct CatalogueVersion {
 /// existing one, or chains written under it stop verifying.
 /// `packages/protocol/hub-chain-permissions.json` (`catalogVersions`) states
 /// the same table; `vocabulary_matches_protocol_json` pins the two.
-const CATALOGUE: &[CatalogueVersion] = &[CatalogueVersion {
-    version: 1,
-    permissions: &[],
-    reader_purposes: &[
-        ("admin", &["notes:read-all", "settings:manage"]),
-        ("call-history", &["calls:read-history"]),
-        ("shift-overrides", &["shifts:manage-overrides"]),
-    ],
-}];
+const CATALOGUE: &[CatalogueVersion] = &[
+    CatalogueVersion {
+        version: 1,
+        permissions: &[],
+        reader_purposes: &[
+            ("admin", &["notes:read-all", "settings:manage"]),
+            ("call-history", &["calls:read-history"]),
+            ("shift-overrides", &["shifts:manage-overrides"]),
+        ],
+    },
+    CatalogueVersion {
+        version: 2,
+        permissions: &["shifts:manage", "shifts:read-availability"],
+        reader_purposes: &[("shift-availability", &["shifts:read-availability"])],
+    },
+];
 
 /// The rules a chain is evaluated under, indexed from a [`CatalogueVersion`] table.
 pub(crate) struct Rules {
@@ -3167,12 +3174,21 @@ pub(crate) mod tests {
         })
     }
 
+    pub(crate) const PRE_GROWTH_ADMIN_PERMS: &[&str] = &[
+        "calls:read-history",
+        "hubs:manage-members",
+        "notes:read-all",
+        "settings:manage",
+        "shifts:manage-overrides",
+    ];
+
     pub(crate) const ADMIN_PERMS: &[&str] = &[
         "calls:read-history",
         "hubs:manage-members",
         "notes:read-all",
         "settings:manage",
         "shifts:manage-overrides",
+        "shifts:read-availability",
     ];
 
     fn verify(
@@ -3190,11 +3206,10 @@ pub(crate) mod tests {
 
     // ── Catalogue growth (#3648) ──
     //
-    // The production catalogue has one version, so growth is exercised against
-    // GROWN: today's version 1 plus a version 2 shaped like #3645's — two new
-    // shift permissions and a reader purpose gated by one of them (which makes
-    // it a new requirement of `escrow_set`). The same chain is replayed under
-    // both tables: what a chain written before the growth proves under the
+    // The production catalogue's version 2 adds two shift permissions and a
+    // reader purpose gated by one of them (which makes it a new requirement of
+    // `escrow_set`). GROWN repeats that growth so the same chain can be replayed
+    // under both tables: what a chain written before the growth proves under the
     // old catalogue, it must still prove under the new one.
 
     const GROWN_TABLE: &[CatalogueVersion] = &[
@@ -3250,7 +3265,11 @@ pub(crate) mod tests {
         let (ca, cb) = (user_chain(&a), user_chain(&b));
         let mut c = Builder::new("hub-1");
         c.push(&a, head_of(&ca), genesis_body(&pk(&a)))
-            .push(&a, head_of(&ca), bundle_body("role-hub-admin", ADMIN_PERMS))
+            .push(
+                &a,
+                head_of(&ca),
+                bundle_body("role-hub-admin", PRE_GROWTH_ADMIN_PERMS),
+            )
             .push(&a, head_of(&ca), bundle_body("role-volunteer", &["calls:answer"]))
             .push(
                 &a,
@@ -3318,7 +3337,7 @@ pub(crate) mod tests {
         assert_eq!(group.members, vec![alice.clone()]);
         // She adopts catalogue 2 by a signed link, then re-signs her bundle
         // and a shift-lead bundle with the new permissions, and grants it.
-        let mut grown_admin: Vec<&str> = ADMIN_PERMS.to_vec();
+        let mut grown_admin: Vec<&str> = PRE_GROWTH_ADMIN_PERMS.to_vec();
         grown_admin.extend(["shifts:manage", "shifts:read-availability"]);
         grown_admin.sort();
         c.push(&a, head_of(ca), catalog_body(2))
@@ -3446,12 +3465,10 @@ pub(crate) mod tests {
                 .code(),
             "chain_catalog_unknown"
         );
-        // The production crate knows version 1 only: version 2 is a version
-        // it cannot evaluate, and it refuses it rather than guessing.
-        assert_eq!(
-            verify(&with(catalog_body(2)), &users).unwrap_err().code(),
-            "chain_catalog_unknown"
-        );
+        // The production crate evaluates version 2, so the same signed upgrade
+        // succeeds under the production rules too.
+        let production = verify(&with(catalog_body(2)), &users).unwrap();
+        assert_eq!(production.state.catalog_version, 2);
         let mut extra = catalog_body(2);
         extra["bundle"] = serde_json::json!("role-hub-admin");
         assert_eq!(
@@ -3484,12 +3501,8 @@ pub(crate) mod tests {
         let v = verify_under(&GROWN, &c.links, &users).unwrap();
         assert_eq!(v.state.catalog_version, 2);
         assert_eq!(v.state.bundles[0].catalog_version, 2);
-        assert_eq!(
-            verify(&genesis(serde_json::json!(2)).links, &users)
-                .unwrap_err()
-                .code(),
-            "chain_catalog_unknown"
-        );
+        let production = verify(&genesis(serde_json::json!(2)).links, &users).unwrap();
+        assert_eq!(production.state.catalog_version, 2);
         assert_eq!(
             verify(&genesis(serde_json::json!(0)).links, &users)
                 .unwrap_err()

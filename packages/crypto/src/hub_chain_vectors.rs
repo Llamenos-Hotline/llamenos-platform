@@ -14,7 +14,9 @@ use rand_chacha::ChaCha20Rng;
 use serde_json::{json, Value};
 
 use crate::device_keys::DeviceSecrets;
-use crate::hub_chain::tests::{bundle_body, genesis_body, Builder, ADMIN_PERMS};
+use crate::hub_chain::tests::{
+    bundle_body, genesis_body, Builder, ADMIN_PERMS, PRE_GROWTH_ADMIN_PERMS,
+};
 use crate::hub_chain::{
     self, sign_hub_link, sign_recovery_approval, ChainHead, HubAnchor, HubChainInput, HubChainLink,
     UnsignedRecoveryApproval,
@@ -127,6 +129,12 @@ fn verify(
     })
 }
 
+fn current_genesis(founder: &str) -> Value {
+    let mut body = genesis_body(founder);
+    body["catalog"] = json!(hub_chain::catalogue_version());
+    body
+}
+
 /// Re-sign `link` in place with `signer` after editing its body (its entry
 /// hash and signature are recomputed, so only the edit is wrong).
 fn resign(link: &HubChainLink, signer: &DeviceSecrets, body: Value) -> HubChainLink {
@@ -182,7 +190,7 @@ pub(crate) fn generate_hub_chain() -> Value {
     holders.sort();
 
     let mut c = Builder::new(HUB);
-    c.push(&alice, ca.head(), genesis_body(&pk(&alice)))
+    c.push(&alice, ca.head(), current_genesis(&pk(&alice)))
         .push(&alice, ca.head(), bundle_body("role-hub-admin", ADMIN_PERMS))
         .push(&alice, ca.head(), bundle_body("role-volunteer", &["calls:answer"]))
         .push(
@@ -261,16 +269,16 @@ pub(crate) fn generate_hub_chain() -> Value {
         "anchor": full.head,
         "expect": {"head": full.head, "stateHash": full.state_hash, "state": full.state, "alerts": full.alerts},
     }));
-    // #3648: a genesis that pins its catalogue version explicitly — the body
-    // the crate's `build` makes. Version 1 adds no key to the state, so it is
-    // the same state a pre-versioning genesis makes (every other positive).
+    // #3648: a version-1 genesis with the pre-growth admin bundle. Version 1
+    // adds no key to the state, so it is the same state a pre-versioning
+    // genesis makes.
     let mut pinned = Builder::new(HUB);
     let mut g = genesis_body(&pk(&alice));
     g["catalog"] = json!(1);
     pinned.push(&alice, ca.head(), g).push(
         &alice,
         ca.head(),
-        bundle_body("role-hub-admin", ADMIN_PERMS),
+        bundle_body("role-hub-admin", PRE_GROWTH_ADMIN_PERMS),
     );
     let v = verify(&pinned.links, &users, None).unwrap();
     positives.push(json!({
@@ -543,17 +551,15 @@ pub(crate) fn generate_hub_chain() -> Value {
         "chain_stale_head",
     );
 
-    // #3648: catalogue versions. The chain this file carries was written
-    // before versioning, so it is at version 1 — and every positive above
-    // (its escrow_set at seq 6 and checkpoint at seq 12 among them) must keep
-    // verifying, unchanged, after the catalogue grows. Only a role manager may
-    // advance the version, only upward, and never past what the verifier knows.
+    // #3648: catalogue versions. The valid chain pins the current version, 2.
+    // Only a role manager may advance the version, only upward, and never past
+    // what the verifier knows.
     let catalog = |version: u64| json!({"type": "policy", "kind": "catalog", "version": version});
     let b = Builder {
         hub: HUB.into(),
         links: prefix(5),
     };
-    let mut u = b.unsigned(&carol2, cc.head(), catalog(2));
+    let mut u = b.unsigned(&carol2, cc.head(), catalog(3));
     u.signer_user = pk(&carol);
     neg(
         "catalog-upgrade-by-non-admin",
@@ -565,7 +571,7 @@ pub(crate) fn generate_hub_chain() -> Value {
         "catalog-upgrade-to-an-unknown-version",
         with_last(
             5,
-            sign_hub_link(&alice, &b.unsigned(&alice, ca.head(), catalog(2))).unwrap(),
+            sign_hub_link(&alice, &b.unsigned(&alice, ca.head(), catalog(3))).unwrap(),
         ),
         None,
         "chain_catalog_unknown",
@@ -574,13 +580,13 @@ pub(crate) fn generate_hub_chain() -> Value {
         "catalog-upgrade-not-advancing",
         with_last(
             5,
-            sign_hub_link(&alice, &b.unsigned(&alice, ca.head(), catalog(1))).unwrap(),
+            sign_hub_link(&alice, &b.unsigned(&alice, ca.head(), catalog(2))).unwrap(),
         ),
         None,
         "chain_catalog_not_advancing",
     );
     let mut g = genesis_body(&pk(&alice));
-    g["catalog"] = json!(2);
+    g["catalog"] = json!(3);
     neg(
         "genesis-catalog-unknown",
         vec![sign_hub_link(&alice, &gb.unsigned(&alice, ca.head(), g)).unwrap()],
@@ -655,7 +661,7 @@ pub(crate) fn generate_recovery() -> Value {
     holders.sort();
 
     let mut c = Builder::new(HUB);
-    c.push(&alice, ca.head(), genesis_body(&pk(&alice)))
+    c.push(&alice, ca.head(), current_genesis(&pk(&alice)))
         .push(
             &alice,
             ca.head(),
@@ -868,7 +874,7 @@ pub(crate) fn generate_hub_invite() -> Value {
     admin_perms.push("calls:answer");
     admin_perms.sort_unstable();
     let mut c = Builder::new(HUB);
-    c.push(&alice, ca.head(), genesis_body(&pk(&alice)))
+    c.push(&alice, ca.head(), current_genesis(&pk(&alice)))
         .push(
             &alice,
             ca.head(),
