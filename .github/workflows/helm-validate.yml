@@ -192,6 +192,49 @@ jobs:
           fi
           grep -q "secrets.messagingHashKey is required" /tmp/should-have-failed-5.log
 
+      # The outage fallback settings (#2170, #3632): they were documented and passed to
+      # no pod, so the fallback could not be turned on. Set and unset are both asserted
+      # on the OUTPUT. The export directory needs a volume (the root filesystem is
+      # read-only), a PVC when persistence is on -- and a ReadWriteOnce PVC needs the
+      # Recreate strategy, or a rolling update waits for ever on a volume the old pod
+      # still holds. The Compose and Ansible halves are in ansible-validate.
+      - name: Verify the outage fallback settings and their volume render
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1 (#3632)"; exit 1; }
+          env_value() { grep -A1 "name: $1\$" "$2" | grep -q "value: \"$3\"\$" || fail "$2: $1 is not \"$3\""; }
+          render() { helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" "$@"; }
+
+          render --set app.env.FALLBACK_BASE_URL= --set app.env.OUTAGE_EXPORT_DIR= > /tmp/outage-unset.yaml
+          env_value FALLBACK_BASE_URL /tmp/outage-unset.yaml ""
+          env_value OUTAGE_EXPORT_DIR /tmp/outage-unset.yaml ""
+          if grep -q 'outage-export' /tmp/outage-unset.yaml; then
+            fail "an unset OUTAGE_EXPORT_DIR still rendered a volume"
+          fi
+
+          render --set app.outageExport.persistence.enabled=false > /tmp/outage-emptydir.yaml
+          env_value FALLBACK_BASE_URL /tmp/outage-emptydir.yaml "https://fallback.example.invalid"
+          env_value OUTAGE_EXPORT_DIR /tmp/outage-emptydir.yaml "/var/lib/llamenos/outage-export"
+          grep -A1 'name: outage-export$' /tmp/outage-emptydir.yaml | grep -q 'mountPath: "/var/lib/llamenos/outage-export"' || fail "the export directory is not mounted"
+          grep -A1 -- '- name: outage-export$' /tmp/outage-emptydir.yaml | grep -q 'emptyDir: {}' || fail "persistence off did not render an emptyDir"
+          if grep -q 'kind: PersistentVolumeClaim' /tmp/outage-emptydir.yaml; then
+            fail "persistence off still rendered a PVC"
+          fi
+          grep -q 'type: RollingUpdate' /tmp/outage-emptydir.yaml || fail "an emptyDir export changed the update strategy"
+
+          render > /tmp/outage-pvc.yaml
+          grep -q 'kind: PersistentVolumeClaim' /tmp/outage-pvc.yaml || fail "persistence on rendered no PVC"
+          grep -q 'claimName: llamenos-ci-outage-export' /tmp/outage-pvc.yaml || fail "the deployment does not use the PVC"
+          grep -q 'type: Recreate' /tmp/outage-pvc.yaml || fail "a ReadWriteOnce PVC kept the RollingUpdate strategy"
+
+          render --set 'app.outageExport.persistence.accessModes={ReadWriteMany}' > /tmp/outage-rwx.yaml
+          grep -q 'type: RollingUpdate' /tmp/outage-rwx.yaml || fail "a ReadWriteMany PVC should keep RollingUpdate"
+
+          if render --set app.env.OUTAGE_EXPORT_DIR=relative/dir > /tmp/outage-bad.yaml 2>/tmp/outage-bad.log; then
+            fail "helm template accepted a relative OUTAGE_EXPORT_DIR"
+          fi
+          grep -q "OUTAGE_EXPORT_DIR must be an absolute path" /tmp/outage-bad.log
+
       # Verify-by-breaking: these two guards exist specifically to stop a
       # `helm install` from ever again starting more than one app replica
       # (deployment-app.yaml) or a bare, misleading image reference

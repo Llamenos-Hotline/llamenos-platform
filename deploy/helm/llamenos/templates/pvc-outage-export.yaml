@@ -1,0 +1,20 @@
+{{- /* The outage export's volume (OUTAGE_EXPORT_DIR, #2170), when persistence is on.
+       No secrets and no caller data: the app rewrites it, so it needs no backup. */}}
+{{- if and .Values.app.env.OUTAGE_EXPORT_DIR .Values.app.outageExport.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "llamenos.fullname" . }}-outage-export
+  labels:
+    {{- include "llamenos.labels" . | nindent 4 }}
+    app.kubernetes.io/component: app
+spec:
+  accessModes:
+    {{- toYaml .Values.app.outageExport.persistence.accessModes | nindent 4 }}
+  {{- with .Values.app.outageExport.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.app.outageExport.persistence.size }}
+{{- end }}

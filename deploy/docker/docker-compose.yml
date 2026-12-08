@@ -131,6 +131,14 @@ services:
       # Optional: the invite page's "Get the app" link — an absolute https:// URL
       # (the app refuses to boot on anything else). Empty: no download link.
       - APP_DOWNLOAD_URL=${APP_DOWNLOAD_URL:-}
+      # Optional: what a caller gets while this server is down (#2170). The https://
+      # origin of a SECOND host that serves the exported documents; empty = no provider
+      # fallback is registered.
+      - FALLBACK_BASE_URL=${FALLBACK_BASE_URL:-}
+      # Optional: where those documents are written. Empty = nothing is exported. The
+      # container's root is read-only, so it must be the `outage-export` volume's mount
+      # point below (or a directory under it).
+      - OUTAGE_EXPORT_DIR=${OUTAGE_EXPORT_DIR:-}
       # Optional: the country (ISO 3166-1 alpha-2, e.g. US, GB, MX) national-format phone
       # numbers are read in — by the server and by every phone field in the app (#3563).
       # Empty: only numbers typed with their own + country code are accepted.
@@ -203,6 +211,9 @@ services:
     volumes:
       # Read-only: the app publishes the anchor, it never writes one.
       - sip-tls-anchor:/var/lib/llamenos/sip-tls:ro
+      # The outage export (OUTAGE_EXPORT_DIR above): survives a restart, and a relay
+      # can mount this volume to copy it to the fallback host.
+      - outage-export:/var/lib/llamenos/outage-export
     # BAN_HASH_KEY and MESSAGING_HASH_KEY reach the app ONLY as these files
     # (/run/secrets/ban-hash-key, /run/secrets/messaging-hash-key), never as
     # environment variables: the app refuses them there. The sources are
@@ -957,6 +968,9 @@ volumes:
   # terminates client TLS, read-only for the app, which publishes it to clients
   # in /api/telephony/sip-token. Certificates only — never key material.
   sip-tls-anchor:
+  # Static per-hub documents the app exports for the fallback host. No secrets and
+  # no caller data; the app rewrites it, so it needs no backup.
+  outage-export:
   postgres-data:
   caddy-data:
   caddy-config:

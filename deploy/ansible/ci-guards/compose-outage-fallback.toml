@@ -1,0 +1,7 @@
+name = "Check Compose passes the outage-fallback settings to the app"
+run = "python3 deploy/ansible/scripts/check-compose-outage-fallback.py"
+why = """
+FALLBACK_BASE_URL and OUTAGE_EXPORT_DIR were passed to no app container, so the
+outage fallback could not be turned on and the only sign was a startup warning
+(#3632). Renders the base and production stacks with the settings set and unset.
+"""

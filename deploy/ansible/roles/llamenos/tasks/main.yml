@@ -125,6 +125,13 @@
     mode: "0600"
   notify: Restart llamenos stack
 
+# After the .env render (which validates the path), before anything starts the app.
+- name: Create the outage export directory
+  ansible.builtin.include_role:
+    name: llamenos-app
+    tasks_from: outage-export
+  when: (outage_export_dir | default('', true) | trim) | length > 0
+
 # Pull policy: honour llamenos_app_image_pull_policy, exactly as
 # roles/llamenos-app does. `missing` (the default) pulls only images that are
 # absent locally, so an app image put on the host with

@@ -160,6 +160,11 @@ COPY --chown=llamenos:llamenos deploy/docker/download-page/ public/
 ENV SSL_CERT_FILE=/nonexistent \
     SSL_CERT_DIR=/nonexistent
 
+# Mount point of the outage export (OUTAGE_EXPORT_DIR, #2170). A fresh named volume
+# takes its ownership from this directory; without it the volume is root's and the app,
+# whose root filesystem is read-only, could write nowhere.
+RUN install -d -o llamenos -g llamenos /var/lib/llamenos/outage-export
+
 # Switch to non-root user
 USER llamenos
 

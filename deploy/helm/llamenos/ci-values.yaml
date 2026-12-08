@@ -21,6 +21,11 @@ app:
     # CI render takes the explicit opt-out, and helm-validate.yml exercises both
     # arms and every refusal.
     WEBHOOK_IP_ALLOWLIST: "disabled"
+    FALLBACK_BASE_URL: "https://fallback.example.invalid"
+    OUTAGE_EXPORT_DIR: "/var/lib/llamenos/outage-export"
+  outageExport:
+    persistence:
+      enabled: true
 
 postgres:
   host: postgres.example.invalid

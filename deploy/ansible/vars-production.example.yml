@@ -244,6 +244,23 @@ app_download_url: ""
 # refuses it.
 default_phone_country: ""
 
+# ─── Caller fallback while this server is down ───────────────────
+# Both empty (the default): no fallback. A deploy restart, a database outage or a
+# flood on this host then leaves callers with the phone provider's generic error.
+#
+# fallback_base_url  https:// origin of a SECOND host (never this one) that serves
+#                    the exported documents. Providers are told to ask it when
+#                    this server cannot answer.
+# outage_export_dir  Absolute directory on the app host the documents are written
+#                    to, e.g. "{{ app_dir }}/outage-export". The app role creates
+#                    it, owned by the app user, and mounts it into the app. Copy
+#                    its contents to the fallback host.
+#
+# Acted on from the release whose changelog lists the outage fallback; an earlier
+# release ignores both. Self-hosting guide: "Outage fallback".
+fallback_base_url: ""
+outage_export_dir: ""
+
 # ─── Signal queue retention ──────────────────────────────────────
 # Days the Signal delivery queue keeps rows before cleanup (1-3650). Unset
 # keeps the worker's 30-day default. The worker refuses to boot on a value

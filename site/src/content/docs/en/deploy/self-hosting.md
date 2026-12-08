@@ -103,6 +103,65 @@ Self-hosting gives you more control but also more responsibility:
 - **Updates**: Pull new images regularly. Watch the changelog for security fixes.
 - **Backups**: Back up the PostgreSQL database and RustFS storage regularly.
 
+## Outage fallback
+
+When your server cannot answer (a restart, a database outage, a flood), your phone provider plays its own generic error and hangs up. The outage fallback points the provider at a second host that plays your hotline's unavailable message instead.
+
+**Check your release first.** These settings do something only from the release whose [changelog](/changelog) lists the outage fallback. An earlier release ignores them, even though the deployment files already pass them to the app.
+
+### The two settings
+
+| Setting | What it does | While it is empty (the default) |
+|---|---|---|
+| `FALLBACK_BASE_URL` | The `https://` address of your second host. The app gives each provider a fallback URL under it. | **The fallback is off.** No provider gets a fallback URL. |
+| `OUTAGE_EXPORT_DIR` | The directory the app writes the files for that host into, one per hub. | Nothing is written. |
+
+You need both. Set them where your deployment keeps its settings:
+
+| Deployment | Where to set them | Value for `OUTAGE_EXPORT_DIR` | Where the files end up |
+|---|---|---|---|
+| Docker Compose | `FALLBACK_BASE_URL` and `OUTAGE_EXPORT_DIR` in `.env` | `/var/lib/llamenos/outage-export`, or a directory under it (the rest of the container is read-only) | The `outage-export` volume |
+| Ansible | `fallback_base_url` and `outage_export_dir` in your vars file | A directory of its own on the server, for example `/opt/llamenos/outage-export` | That same directory, owned by the app user |
+| Kubernetes (Helm) | `app.env.FALLBACK_BASE_URL` and `app.env.OUTAGE_EXPORT_DIR` | `/var/lib/llamenos/outage-export` | A volume mounted at that path |
+
+With Helm, the volume is temporary unless you set `app.outageExport.persistence.enabled: true`, which creates a persistent volume claim that your copy job can mount. With a `ReadWriteOnce` claim, the app is stopped before its replacement starts on each upgrade.
+
+### Point it at a second host
+
+1. **Get a second host** with its own hostname and a valid TLS certificate. It must not be your app server, and it is best with a different provider: a fallback that goes down with your server answers nobody.
+2. **Serve the files, and answer `POST`.** Providers request the fallback with `POST`, which a plain static file server refuses with `405 Method Not Allowed`. With Caddy:
+
+   ```caddyfile
+   fallback.example.org {
+       root * /srv/fallback
+       method GET
+       file_server
+   }
+   ```
+
+3. **Copy the exported `outage/` directory** into that web root, keeping its layout. Nothing copies it for you, so schedule it. From an Ansible host:
+
+   ```bash
+   rsync -a --delete /opt/llamenos/outage-export/outage/ you@fallback.example.org:/srv/fallback/outage/
+   ```
+
+   With Docker Compose or Kubernetes, copy the files out of the container first, then run `rsync` on that copy:
+
+   ```bash
+   # Docker Compose
+   docker compose cp app:/var/lib/llamenos/outage-export/outage/. ./outage/
+   # Kubernetes
+   kubectl cp <app pod>:/var/lib/llamenos/outage-export/outage ./outage
+   ```
+
+4. **Set both settings** (`FALLBACK_BASE_URL=https://fallback.example.org`) and redeploy.
+5. **Configure each phone number again** in the admin settings. A number gets the fallback URL when it is configured, so numbers set up earlier have none. If you set a number up by hand in your provider's console, add the fallback URL there, with method `POST`.
+6. **Test it** before you rely on it: `curl -X POST https://fallback.example.org/outage/<hub id>/answer.xml` should return the document (`answer.json` for Vonage).
+
+The exported files hold no secrets and no caller data. The provider's request to your second host does carry the caller's number in its body, so do not log request bodies there.
+
+The fallback covers new calls from hosted phone providers. A caller already waiting in the queue may still be dropped, and self-hosted PBXes (Asterisk, FreeSWITCH) are not covered.
+
 ## Ansible playbooks
 
 The `deploy/ansible/` directory contains preflight and smoke-check playbooks:

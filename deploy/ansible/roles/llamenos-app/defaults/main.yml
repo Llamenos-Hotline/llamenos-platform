@@ -1,0 +1,10 @@
+---
+# What a caller gets while this server is down (#2170). Both empty = the fallback is
+# off. Set them in your vars file; see vars.example.yml.
+
+# https:// origin of a SECOND host that serves the exported documents.
+fallback_base_url: ""
+
+# Absolute directory on the app host that the app exports them to. Bind-mounted into
+# the app container at the same path, and owned by the app user.
+outage_export_dir: ""

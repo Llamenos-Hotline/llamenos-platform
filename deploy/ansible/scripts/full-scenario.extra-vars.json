@@ -25,6 +25,9 @@
   "ssrf_sidecar_hosts": ["signal-notifier", "sip-bridge"],
   "_comment_3563": "Added with #3563: DEFAULT_PHONE_COUNTRY, the country national-format phone numbers are read in, consumed by apps/worker/lib/phone-number.ts and served as defaultPhoneCountry by apps/worker/routes/config.ts. Lower case on purpose: the template normalises it to the upper-case code the worker expects.",
   "default_phone_country": "gb",
+  "_comment_3632": "Added with #3632: the outage-fallback settings (#2170). check-required-env.py asserts these exact values reach both .env renders and that the directory is mounted.",
+  "fallback_base_url": "https://fallback.example.org",
+  "outage_export_dir": "/var/lib/llamenos-outage-export",
   "webhook_ip_allowlists": {
     "twilio": ["203.0.113.0/24"]
   }
