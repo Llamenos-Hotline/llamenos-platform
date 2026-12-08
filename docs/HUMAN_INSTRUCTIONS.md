@@ -737,9 +737,9 @@ script to keep all four version files in sync.
    macOS (universal), Windows (x64), and Linux (x64). Creates GitHub Release
    with `latest.json` manifest for auto-updater.
 
-3. **Docker image releases**: `release.yml`'s `docker-stable` job builds and
-   pushes the app image to GHCR with Trivy vulnerability scanning when a
-   release PR merges.
+3. **Docker image releases**: when a release PR merges, `release.yml`'s
+   `docker-stable` job builds the app image once, smoke-tests and Trivy-scans
+   that digest, then copies the same digest to the release tags on GHCR.
 
 The desktop release is independent of the API release. Version numbers should
 be coordinated but do not need to match exactly -- the desktop app connects to

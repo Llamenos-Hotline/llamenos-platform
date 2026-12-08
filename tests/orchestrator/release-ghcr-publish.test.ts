@@ -248,14 +248,14 @@ describe('rail: docker-stable publishes to GHCR under this repository\'s own low
     const doc = loadWorkflow()
     const j = dockerStableJob(doc)
 
-    const attestStep = step(j, 'Generate SBOM attestation')
+    const attestStep = step(j, 'Attest image build provenance')
     expect(attestStep.with?.['subject-name']).toBe('${{ steps.meta.outputs.image }}')
 
     const signStep = step(j, 'Sign container image (keyless)')
     expect(signStep.run).toContain('${{ steps.meta.outputs.image }}')
 
-    // The vulnerability gate (#3483) runs BEFORE the push, on the smoke image
-    // built from the same Dockerfile target, so it names no registry address;
+    // The vulnerability gate (#3483) runs BEFORE the publish, on the local name
+    // of the built digest, so it names no registry address;
     // release-image-scan-gate.test.ts owns its shape and ordering.
     const scanStep = step(j, 'Gate on fixable CRITICAL/HIGH vulnerabilities')
     expect(scanStep.with?.['image-ref']).toContain('llamenos-release-smoke')
@@ -281,8 +281,10 @@ describe('rail: docker-stable publishes to GHCR under this repository\'s own low
 
   const CRITICAL_STEP_NAMES = [
     'Log in to GHCR',
-    'Build and push stable image',
-    'Generate SBOM attestation',
+    'Build the release image',
+    'Load the built digest for the gates',
+    'Publish the gated digest to GHCR',
+    'Attest image build provenance',
     'Sign container image (keyless)',
     'Gate on fixable CRITICAL/HIGH vulnerabilities',
   ]
@@ -298,10 +300,10 @@ describe('rail: docker-stable publishes to GHCR under this repository\'s own low
 
   // MUTATION (mandatory per the task's rail instructions): make the push
   // step tolerate an error and prove the assertion above would fail.
-  it('MUTATION: making "Build and push stable image" tolerate an error is caught by the no-tolerance assertion', () => {
+  it('MUTATION: making "Publish the gated digest to GHCR" tolerate an error is caught by the no-tolerance assertion', () => {
     const doc = loadWorkflow()
     const j = dockerStableJob(doc)
-    const pushStep = step(j, 'Build and push stable image')
+    const pushStep = step(j, 'Publish the gated digest to GHCR')
     const mutated: WorkflowStep = { ...pushStep, 'continue-on-error': true }
 
     // Sanity: the mutation was actually applied to a copy, not the original.

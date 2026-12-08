@@ -24,6 +24,7 @@ import { parse as parseYaml } from 'yaml'
 interface Step {
   name?: string
   uses?: string
+  run?: string
   with?: Record<string, unknown>
   'continue-on-error'?: boolean
 }
@@ -37,8 +38,9 @@ function load(file: string): { jobs: Record<string, Job> } {
 }
 
 const trivy = (s: Step) => (s.uses ?? '').startsWith('aquasecurity/trivy-action@')
-const pushes = (s: Step) =>
-  (s.uses ?? '').startsWith('docker/build-push-action@') && s.with?.push === true
+/** The step that puts the release on GHCR. The build's own push goes to a
+ *  job-local registry (release-tested-image.test.ts owns that). */
+const publishes = (s: Step) => (s.run ?? '').includes('imagetools create')
 
 /** Returns every defect of a docker-stable job; empty means the rail holds. */
 function defects(job: Job): string[] {
@@ -49,13 +51,13 @@ function defects(job: Job): string[] {
   if (job.permissions?.['security-events'] !== undefined) {
     out.push('holds a security-events permission')
   }
-  const push = job.steps.findIndex(pushes)
+  const publish = job.steps.findIndex(publishes)
   const gates = job.steps.map((s, i) => (trivy(s) ? i : -1)).filter((i) => i >= 0)
-  if (push < 0) out.push('has no pushing build step')
+  if (publish < 0) out.push('has no publishing step')
   if (gates.length === 0) out.push('has no Trivy step')
   for (const i of gates) {
     const s = job.steps[i]!
-    if (push >= 0 && i > push) out.push(`Trivy step "${s.name}" runs after the push`)
+    if (publish >= 0 && i > publish) out.push(`Trivy step "${s.name}" runs after the publish`)
     if (String(s.with?.['exit-code']) !== '1') out.push(`Trivy step "${s.name}" does not fail the job`)
     if (s.with?.['ignore-unfixed'] !== true) out.push(`Trivy step "${s.name}" does not ignore unfixed CVEs`)
     if (s.with?.severity !== 'CRITICAL,HIGH') out.push(`Trivy step "${s.name}" is not CRITICAL,HIGH`)
@@ -77,12 +79,12 @@ describe('rail: docker-stable gates before publish and uploads nothing to code s
     expect(String(gate.with?.['image-ref'])).toContain('llamenos-release-smoke')
   })
 
-  it('MUTATION: moving the Trivy step after the push is caught', () => {
+  it('MUTATION: moving the Trivy step after the publish is caught', () => {
     const job = dockerStable()
     const idx = job.steps.findIndex(trivy)
     const [gate] = job.steps.splice(idx, 1)
     job.steps.push(gate!)
-    expect(defects(job).join('\n')).toMatch(/runs after the push/)
+    expect(defects(job).join('\n')).toMatch(/runs after the publish/)
   })
 
   it('MUTATION: reintroducing upload-sarif or security-events is caught', () => {

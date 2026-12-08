@@ -89,7 +89,7 @@ const CASES: ReadonlyArray<{
   step: string
   /** Job- and workflow-level env the run block reads, beyond the step's own. */
   inheritedEnv: (doc: WorkflowDoc, j: WorkflowJob) => Record<string, string>
-  /** Every `with:` value that must consume a meta output, never the raw name. */
+  /** Every `with:`/`env:` value that must consume a meta output, never the raw name. */
   consumers: (j: WorkflowJob) => string[]
   /** The output that is derived from `github.repository` and so must be folded. */
   foldedOutput: string
@@ -132,13 +132,12 @@ const CASES: ReadonlyArray<{
     foldedOutput: 'image',
     expectedFolded: FOLDED_REPOSITORY,
     consumers: (j) => {
-      const smoke = getStep(j, 'Build image for the pre-publish smoke')
-      const push = getStep(j, 'Build and push stable image')
+      const build = getStep(j, 'Build the release image')
+      const publish = getStep(j, 'Publish the gated digest to GHCR')
       return [
-        String(smoke.with?.['cache-from']),
-        String(push.with?.['tags']),
-        String(push.with?.['cache-from']),
-        String(push.with?.['cache-to']),
+        String(build.with?.['cache-from']),
+        String(build.with?.['cache-to']),
+        String(publish.env?.['RELEASE_TAGS']),
       ]
     },
   },
@@ -192,7 +191,7 @@ describe.each(CASES)('rail: $file folds the repository path to lowercase before 
     expect(caught, 'the lowercase assertion is vacuous — it accepted a mixed-case ref').toBeDefined()
   })
 
-  it('every image-consuming `with:` input reads the folded step output, never the raw repository', () => {
+  it('every image-consuming input reads the folded step output, never the raw repository', () => {
     const { j } = metaStep()
     const consumers = c.consumers(j)
     expect(consumers.length, 'found no consumers — the parser must not pass vacuously').toBeGreaterThan(0)
