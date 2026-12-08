@@ -68,7 +68,7 @@ A volunteer is a row in `users`, and the tables keyed by their public key. What 
 | Devices: model, OS, app version, push tokens, last seen, IP **digest** | `devices` | **R** / **D** | Operator. Raw IPs are not stored. |
 | Sessions | `sessions` | **R** | Operator; short-lived |
 | Security events: logins, device changes (IP digest) | `security_events` | **R** / **D** | Operator |
-| Authorised device chain and per-user key envelopes | `sigchain_links`, `puk_envelopes`, `user_role_envelopes` | **R** (public keys, signatures) / **E** (envelopes) | Operator reads the public part |
+| Authorised device chain, per-user key envelopes and group key grants | `sigchain_links`, `puk_envelopes`, `user_role_envelopes`, `group_grants` | **R** (public keys, signatures) / **E** (envelopes and grants) | Operator reads the public part |
 | Shift membership, availability blocks, join requests | `shifts`, `shift_overrides`, `shift_join_requests`, `user_availability_blocks`, `ring_group_members` | **R**, plus **E** for the reason and note text | Operator for the plain part; the volunteer or a hub admin for the sealed text |
 | Their Signal contact for notifications | `user_signal_contacts` | **D** (digest) / **E** (identifier, sealed to the volunteer) | The volunteer, in the app. The operator has the digest only. |
 | Calls they answered | `call_records.answered_by`, `active_calls.answered_by` | **R** (who answered, when, duration) | Operator |
@@ -170,6 +170,7 @@ missing from this section, so a new table cannot ship without being classified h
 | `contact_identifiers` | child | C | **K** the reply address (the caller's number or handle) |
 | `files` | child | V, C | **R** sizes, status, uploader; **E** metadata and key envelopes; blobs in object storage are **E** |
 | `signal_message_queue` | ttl | C | **K** destination and body; **D** recipient digest; **R** status |
+| `thread_key_generations` | child | V | **E** a conversation's thread key, sealed to its readers; **R** public key and the signing member's public key |
 
 ### Audit
 
@@ -250,7 +251,6 @@ missing from this section, so a new table cannot ship without being classified h
 | `sigchain_links` | owned:user | V | **R** signed device-authorisation records (public) |
 | `user_security_prefs` | owned:user | V | **R** notification and alert preferences |
 | `user_role_envelopes` | owned:user | V | **E** wrapped role permissions |
-| `platform_role_envelopes` | owned:platform | n | **E** role name and description for super-admins |
 | `sessions` | ttl | V | **R** token, pubkey, device info |
 | `webauthn_challenges` | ttl | V | **R** single-use challenge |
 | `provision_rooms` | ttl | V | **E** device-linking payload |
@@ -275,9 +275,11 @@ missing from this section, so a new table cannot ship without being classified h
 
 | Table | Lifetime | Person | Class and notes |
 |---|---|---|---|
-| `hubs` | owned:hub | n | **R** name, slug, key epoch and rotation state |
+| `hubs` | owned:hub | n | **R** name, slug, description, status, timezone |
 | `hub_settings` | owned:hub | n | **R** settings |
-| `hub_keys` | owned:hub | V | **E** the hub key, wrapped to each member's device key |
+| `group_grants` | owned:hub | V | **E** a group's epoch key, wrapped to one member device or to the escrow key; **R** recipient and granter public keys. A removed member's own rows are deleted with the removal |
+| `sealed_document_headers` | owned:hub | n | **E** a document's content key, wrapped to a reader group or thread key; **R** document id and type |
+| `index_key_wraps` | owned:hub | n | **E** a search-index key, wrapped to a group epoch |
 | `hub_chain_links` | owned:hub | V | **R** signed membership chain |
 | `hub_incidents` | owned:hub | n | **R** counts and timings |
 | `hub_numbers` | owned:hub | n | **R** the hub's own phone numbers |
