@@ -81,49 +81,159 @@ fn is_instance_level(permission: &str) -> bool {
     permission.starts_with("system:") && !permission.starts_with("system:view-")
 }
 
-/// Each closed reader-purpose word and the permissions whose holders are that
-/// purpose group's members.
-const READER_PURPOSES: &[(&str, &[&str])] = &[
-    ("admin", &["notes:read-all", "settings:manage"]),
-    ("call-history", &["calls:read-history"]),
-    ("shift-overrides", &["shifts:manage-overrides"]),
-];
+// ── Catalogue versions (#3648) ──
+//
+// The permission catalogue grows (M3 adds whole domains), and a hub chain
+// written under an older catalogue must keep verifying, and keep its admins,
+// after it does. So the rules a link is judged by are versioned, and a chain
+// PINS the version it is evaluated against:
+//
+// - a genesis may name `catalog: N` (absent: version 1, the catalogue every
+//   chain written before versioning was written under);
+// - only a signed `policy {kind: catalog, version}` link — by a holder of role
+//   management — advances it, strictly upward, and never past the newest
+//   version this verifier knows (`chain_catalog_unknown`: an older verifier
+//   refuses rules it cannot evaluate rather than guessing);
+// - every link is judged under the version in force at its position: an
+//   `escrow_set` needs the reader purposes of THAT version, a purpose group may
+//   only be created for a purpose that version knows, and a bundle written
+//   under version N may not name a permission a later version introduces
+//   (`chain_permission_after_catalog`). History therefore verifies under the
+//   rules in force when it was written, and a new permission reaches a role
+//   only by a bundle policy signed after the chain adopted it;
+// - each bundle remembers the version it was defined under
+//   (`BundleState::catalog_version`): the server bounds a role it resolves
+//   from the chain to that version, so growing the catalogue neither strips an
+//   existing bundle's role nor widens it without a signature.
 
-struct Vocabulary {
-    role_management: String,
-    reader_purposes: BTreeMap<String, Vec<String>>,
-    escrow_management: Vec<String>,
+/// One version of the catalogue: what it introduces over the one before.
+pub(crate) struct CatalogueVersion {
+    pub(crate) version: u64,
+    /// The permission ids this version introduces. Version 1 is the baseline
+    /// and lists none here: an id no later version introduces is a version-1 id
+    /// (the chain treats bundle permission ids as opaque, exactly as before
+    /// versioning — it refuses only an id from a version the chain has not
+    /// adopted, never an id it does not recognise).
+    pub(crate) permissions: &'static [&'static str],
+    /// The reader purposes this version introduces, each with the permissions
+    /// whose holders are that purpose group's members.
+    pub(crate) reader_purposes: &'static [(&'static str, &'static [&'static str])],
 }
 
-static VOCABULARY: LazyLock<Vocabulary> = LazyLock::new(|| {
-    let reader_purposes: BTreeMap<String, Vec<String>> = READER_PURPOSES
-        .iter()
-        .map(|(purpose, perms)| {
-            (
-                purpose.to_string(),
-                perms.iter().map(|p| p.to_string()).collect(),
-            )
-        })
-        .collect();
-    // Escrow management is every permission of every reader purpose (the same
-    // rule as the escrow-key route's `assertMayManageHubEscrow`).
-    let escrow_management = reader_purposes
-        .values()
-        .flatten()
-        .cloned()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    Vocabulary {
-        role_management: ROLE_MANAGEMENT.to_string(),
-        reader_purposes,
-        escrow_management,
+/// The catalogue versions, oldest first, numbered from 1 without gaps. To grow
+/// the catalogue, APPEND a version naming what it introduces — never edit an
+/// existing one, or chains written under it stop verifying.
+/// `packages/protocol/hub-chain-permissions.json` (`catalogVersions`) states
+/// the same table; `vocabulary_matches_protocol_json` pins the two.
+const CATALOGUE: &[CatalogueVersion] = &[CatalogueVersion {
+    version: 1,
+    permissions: &[],
+    reader_purposes: &[
+        ("admin", &["notes:read-all", "settings:manage"]),
+        ("call-history", &["calls:read-history"]),
+        ("shift-overrides", &["shifts:manage-overrides"]),
+    ],
+}];
+
+/// The rules a chain is evaluated under, indexed from a [`CatalogueVersion`] table.
+pub(crate) struct Rules {
+    current: u64,
+    /// Permission id → the version that introduced it, for ids after version 1.
+    introduced: BTreeMap<String, u64>,
+    /// Reader purpose → (the version that introduced it, its permissions).
+    purposes: BTreeMap<String, (u64, Vec<String>)>,
+}
+
+impl Rules {
+    pub(crate) fn from_versions(versions: &[CatalogueVersion]) -> Self {
+        let mut introduced = BTreeMap::new();
+        let mut purposes = BTreeMap::new();
+        for (i, v) in versions.iter().enumerate() {
+            assert_eq!(
+                v.version,
+                i as u64 + 1,
+                "catalogue versions are 1, 2, … without gaps"
+            );
+            for p in v.permissions {
+                assert!(
+                    introduced.insert(p.to_string(), v.version).is_none(),
+                    "{p} is introduced twice"
+                );
+            }
+            for (purpose, perms) in v.reader_purposes {
+                let perms = perms.iter().map(|p| p.to_string()).collect();
+                assert!(
+                    purposes
+                        .insert(purpose.to_string(), (v.version, perms))
+                        .is_none(),
+                    "reader purpose {purpose} is introduced twice"
+                );
+            }
+        }
+        Rules {
+            current: versions.len() as u64,
+            introduced,
+            purposes,
+        }
     }
-});
+
+    /// The newest catalogue version this verifier can evaluate.
+    pub(crate) fn current(&self) -> u64 {
+        self.current
+    }
+
+    /// The version that introduced `permission` (1 for every baseline id).
+    fn permission_version(&self, permission: &str) -> u64 {
+        self.introduced.get(permission).copied().unwrap_or(1)
+    }
+
+    /// A purpose's permissions, whatever version introduced it — for the
+    /// membership of a purpose group that already exists.
+    fn purpose_permissions(&self, purpose: &str) -> Option<&[String]> {
+        self.purposes.get(purpose).map(|(_, p)| p.as_slice())
+    }
+
+    /// The reader purposes of catalogue version `at`.
+    fn purposes_at(&self, at: u64) -> BTreeMap<String, Vec<String>> {
+        self.purposes
+            .iter()
+            .filter(|(_, (since, _))| *since <= at)
+            .map(|(k, (_, p))| (k.clone(), p.clone()))
+            .collect()
+    }
+
+    /// Escrow management under version `at`: every permission of every reader
+    /// purpose that version knows (the escrow-key route's rule,
+    /// `HUB_ESCROW_MANAGE_PERMISSIONS`, bounded the same way).
+    fn escrow_management(&self, at: u64) -> Vec<String> {
+        self.purposes_at(at)
+            .into_values()
+            .flatten()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+}
+
+static RULES: LazyLock<Rules> = LazyLock::new(|| Rules::from_versions(CATALOGUE));
+
+/// The newest catalogue version this crate evaluates, and the one a genesis it
+/// builds pins.
+pub fn catalogue_version() -> u64 {
+    RULES.current()
+}
 
 /// The permission that authorises role and group administration links.
 pub fn role_management_permission() -> &'static str {
-    &VOCABULARY.role_management
+    ROLE_MANAGEMENT
+}
+
+fn is_base_catalogue(v: &u64) -> bool {
+    *v == 1
+}
+
+fn base_catalogue() -> u64 {
+    1
 }
 
 // ── Canonical profile (D10) ──
@@ -427,6 +537,12 @@ pub struct BundleState {
     pub bundle: String,
     pub permissions: Vec<String>,
     pub perms_hash: String,
+    /// The catalogue version in force when this bundle's policy link was
+    /// applied (#3648). The server resolves a role from this bundle bounded to
+    /// that version. Omitted at version 1, so a state written before versioning
+    /// hashes exactly as it did (a `checkpoint` commits that hash).
+    #[serde(skip_serializing_if = "is_base_catalogue", default = "base_catalogue")]
+    pub catalog_version: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -496,6 +612,11 @@ pub struct HubState {
     pub founder: String,
     /// `1` until the first bundle policy link: the founder holds every permission.
     pub bootstrap: u64,
+    /// The catalogue version the chain is evaluated under at its head (#3648):
+    /// its genesis's `catalog`, advanced only by `policy {kind: catalog}`.
+    /// Omitted at version 1, so a pre-versioning state hashes as it did.
+    #[serde(skip_serializing_if = "is_base_catalogue", default = "base_catalogue")]
+    pub catalog_version: u64,
     pub bundles: Vec<BundleState>,
     pub members: Vec<MemberState>,
     /// Per user, the highest `signerUserHead` any accepted link referenced (D13).
@@ -510,13 +631,20 @@ pub struct HubState {
 }
 
 /// Mutable state while replaying a chain.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Replay {
+    /// The catalogue table the chain is judged against: [`RULES`] in
+    /// production, a grown table in the catalogue-growth tests.
+    rules: &'static Rules,
+    /// The catalogue version in force (#3648).
+    catalog: u64,
     hub: String,
     head: Option<ChainHead>,
     founder: String,
     bootstrap: bool,
     bundles: BTreeMap<String, BTreeSet<String>>,
+    /// The catalogue version each bundle was defined under.
+    bundle_versions: BTreeMap<String, u64>,
     roles: BTreeMap<String, BTreeSet<String>>,
     user_heads: BTreeMap<String, ChainHead>,
     groups: BTreeMap<String, GroupState>,
@@ -528,6 +656,27 @@ struct Replay {
 }
 
 impl Replay {
+    fn new(hub: &str, rules: &'static Rules) -> Self {
+        Replay {
+            rules,
+            catalog: 1,
+            hub: hub.to_string(),
+            head: None,
+            founder: String::new(),
+            bootstrap: false,
+            bundles: BTreeMap::new(),
+            bundle_versions: BTreeMap::new(),
+            roles: BTreeMap::new(),
+            user_heads: BTreeMap::new(),
+            groups: BTreeMap::new(),
+            escrow: None,
+            connectors: BTreeMap::new(),
+            revoked_connectors: BTreeSet::new(),
+            rotations: BTreeMap::new(),
+            recovery_group: None,
+        }
+    }
+
     fn is_member(&self, user: &str) -> bool {
         self.roles.get(user).is_some_and(|b| !b.is_empty())
     }
@@ -552,7 +701,7 @@ impl Replay {
     }
 
     fn purpose_members(&self, purpose: &str) -> Vec<String> {
-        let Some(perms) = VOCABULARY.reader_purposes.get(purpose) else {
+        let Some(perms) = self.rules.purpose_permissions(purpose) else {
             return vec![];
         };
         self.roles
@@ -583,6 +732,7 @@ impl Replay {
             }),
             founder: self.founder.clone(),
             bootstrap: u64::from(self.bootstrap),
+            catalog_version: self.catalog,
             bundles: self
                 .bundles
                 .iter()
@@ -592,6 +742,7 @@ impl Replay {
                         bundle: b.clone(),
                         perms_hash: bundle_perms_hash(&permissions).unwrap_or_default(),
                         permissions,
+                        catalog_version: self.bundle_versions.get(b).copied().unwrap_or(1),
                     }
                 })
                 .collect(),
@@ -762,6 +913,8 @@ struct Context<'a> {
     /// hub chain that matched a trusted anchor this device holds for it.
     anchored: BTreeSet<String>,
     depth: u8,
+    /// The catalogue table every hub chain in this context is judged against.
+    rules: &'static Rules,
 }
 
 impl<'a> Context<'a> {
@@ -807,6 +960,7 @@ impl<'a> Context<'a> {
             hubs,
             anchored,
             depth: 0,
+            rules: &RULES,
         })
     }
 
@@ -822,6 +976,7 @@ impl<'a> Context<'a> {
             hubs: self.hubs.clone(),
             anchored: self.anchored.clone(),
             depth: self.depth + 1,
+            rules: self.rules,
         })
     }
 
@@ -889,10 +1044,7 @@ fn replay(
         .first()
         .ok_or_else(|| rej("chain_genesis", "a hub chain has at least its genesis"))?;
     crate::id_profile::check_id("hub", &first.hub)?;
-    let mut st = Replay {
-        hub: first.hub.clone(),
-        ..Replay::default()
-    };
+    let mut st = Replay::new(&first.hub, ctx.rules);
     for (i, link) in links.iter().enumerate() {
         apply_link(&mut st, link, i as u64 + 1, ctx, alerts)?;
     }
@@ -1003,7 +1155,7 @@ fn apply_link(
     if n > 1 && body.ty == "genesis" {
         return Err(rej("chain_genesis", format!("genesis at seq {n}")));
     }
-    let role_mgmt = [VOCABULARY.role_management.clone()];
+    let role_mgmt = [ROLE_MANAGEMENT.to_string()];
     let require = |st: &Replay, perms: &[String]| -> Result<(), CryptoError> {
         if (st.is_member(user) || (st.bootstrap && user == st.founder)) && st.has_all(user, perms) {
             return Ok(());
@@ -1091,7 +1243,10 @@ fn apply_link(
             st.revoked_connectors.insert(id.to_string());
         }
         "escrow_set" => {
-            require(st, &VOCABULARY.escrow_management)?;
+            // The requirement of the catalogue version in force HERE: a link
+            // written before a version added a reader purpose is judged
+            // without it, so it keeps verifying after the catalogue grows.
+            require(st, &st.rules.escrow_management(st.catalog))?;
             body.only(&["format", "pk"])?;
             let format = body.obj.get("format");
             let pk = body.opt_str("pk")?;
@@ -1131,6 +1286,22 @@ fn apply_link(
                             format!("bundle {bundle} carries the instance-level permission {p}"),
                         ));
                     }
+                    // A permission reaches a bundle only after the chain adopted
+                    // the catalogue version that introduced it, by its own signed
+                    // `policy {kind: catalog}` link.
+                    if let Some(p) = perms
+                        .iter()
+                        .find(|p| st.rules.permission_version(p) > st.catalog)
+                    {
+                        return Err(rej(
+                            "chain_permission_after_catalog",
+                            format!(
+                                "bundle {bundle} names {p}, which catalogue version {} introduces; the chain is at version {}",
+                                st.rules.permission_version(p),
+                                st.catalog
+                            ),
+                        ));
+                    }
                     let expected = bundle_perms_hash(&perms)?;
                     if !crate::ct_hex_eq(&expected, body.str("permsHash")?) {
                         return Err(rej(
@@ -1140,7 +1311,31 @@ fn apply_link(
                     }
                     st.bundles
                         .insert(bundle.to_string(), perms.into_iter().collect());
+                    st.bundle_versions.insert(bundle.to_string(), st.catalog);
                     st.bootstrap = false;
+                }
+                "catalog" => {
+                    body.only(&["kind", "version"])?;
+                    let version = body.int("version")?;
+                    if version <= st.catalog {
+                        return Err(rej(
+                            "chain_catalog_not_advancing",
+                            format!(
+                                "catalog link at seq {n} names version {version}; the chain is already at {}",
+                                st.catalog
+                            ),
+                        ));
+                    }
+                    if version > st.rules.current() {
+                        return Err(rej(
+                            "chain_catalog_unknown",
+                            format!(
+                                "catalogue version {version} is newer than this verifier's {}",
+                                st.rules.current()
+                            ),
+                        ));
+                    }
+                    st.catalog = version;
                 }
                 "rotation" => {
                     body.only(&["kind", "group", "periodDays"])?;
@@ -1244,7 +1439,7 @@ fn apply_link(
 type Require<'a> = dyn Fn(&Replay, &[String]) -> Result<(), CryptoError> + 'a;
 
 fn apply_genesis(st: &mut Replay, body: &Body<'_>, signer: &str) -> Result<(), CryptoError> {
-    body.only(&["founder", "migration", "members"])?;
+    body.only(&["founder", "migration", "members", "catalog"])?;
     let founder = body.str("founder")?;
     user_id(founder, "founder")?;
     if founder != signer {
@@ -1294,6 +1489,24 @@ fn apply_genesis(st: &mut Replay, body: &Body<'_>, signer: &str) -> Result<(), C
     for b in &bundles {
         slug_id(b, "bundle")?;
     }
+    // The catalogue version the hub is founded under; a genesis written before
+    // versioning names none and is a version-1 chain.
+    if body.obj.contains_key("catalog") {
+        let version = body.int("catalog")?;
+        if version == 0 {
+            return Err(rej("chain_invalid_body", "catalog is at least 1"));
+        }
+        if version > st.rules.current() {
+            return Err(rej(
+                "chain_catalog_unknown",
+                format!(
+                    "catalogue version {version} is newer than this verifier's {}",
+                    st.rules.current()
+                ),
+            ));
+        }
+        st.catalog = version;
+    }
     st.founder = founder.to_string();
     st.bootstrap = true;
     st.roles
@@ -1323,10 +1536,19 @@ fn apply_group_epoch(
     let subject = body.str("subject")?;
     match kind {
         "purpose" => {
-            if !VOCABULARY.reader_purposes.contains_key(subject) {
+            if st.rules.purpose_permissions(subject).is_none() {
                 return Err(rej(
                     "chain_invalid_body",
                     format!("{subject} is not a reader purpose"),
+                ));
+            }
+            if !st.rules.purposes_at(st.catalog).contains_key(subject) {
+                return Err(rej(
+                    "chain_purpose_after_catalog",
+                    format!(
+                        "reader purpose {subject} belongs to a catalogue version the chain (at {}) has not adopted",
+                        st.catalog
+                    ),
                 ));
             }
             require(st, role_mgmt)?;
@@ -1516,6 +1738,16 @@ fn check_anchor(links: &[HubChainLink], anchor: &ChainHead) -> Result<(), Crypto
 
 /// Verify a hub chain from genesis (§5.4), against `input.anchor` if given.
 pub fn verify_hub_chain(input: &HubChainInput) -> Result<HubChainVerified, CryptoError> {
+    verify_hub_chain_under(input, &RULES)
+}
+
+/// [`verify_hub_chain`] against a given catalogue table. Production always
+/// passes [`RULES`]; the catalogue-growth tests pass a grown table, to replay
+/// one chain under the catalogue before and after it grows.
+pub(crate) fn verify_hub_chain_under(
+    input: &HubChainInput,
+    rules: &'static Rules,
+) -> Result<HubChainVerified, CryptoError> {
     if let Some(anchor) = &input.anchor {
         check_anchor(&input.links, anchor)?;
     }
@@ -1524,6 +1756,7 @@ pub fn verify_hub_chain(input: &HubChainInput) -> Result<HubChainVerified, Crypt
     let mut hub_chains = input.hub_chains.clone();
     hub_chains.push(input.links.clone());
     let mut ctx = Context::new(&input.user_chains, &hub_chains, &input.hub_anchors)?;
+    ctx.rules = rules;
     if let Some(first) = input.links.first() {
         ctx.anchored.insert(first.hub.clone());
     }
@@ -1813,10 +2046,10 @@ impl RecoveryVerifier for Context<'_> {
         if let Some(e) = p.obj.get("emergency") {
             let (a, approver_device) = open_approval(e)?;
             expect(&a)?;
-            let admin = VOCABULARY
-                .reader_purposes
-                .get("admin")
-                .cloned()
+            let admin = hub_state
+                .rules
+                .purpose_permissions("admin")
+                .map(<[String]>::to_vec)
                 .unwrap_or_default();
             if !hub_state.is_member(&a.holder_user) || !hub_state.has_all(&a.holder_user, &admin) {
                 return Err(rej(
@@ -2210,7 +2443,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, Crypto
 /// | `verifyInvite` | [`HubInviteInput`] | [`HubInviteVerified`] |
 /// | `build` | [`LinkIntentRequest`] | [`UnsignedHubLink`] (for hosts whose key is outside a crate session) |
 /// | `usersNamed` | `{links}` | `{users}`: every user whose chain a verifier of `links` needs (each signer, each recovery holder), sorted |
-/// | `vocabulary` | `{}` | `{roleManagement, readerPurposes}`: the permission ids the chain evaluates, so no host restates them |
+/// | `vocabulary` | `{}` | `{roleManagement, readerPurposes, catalogVersion}`: the permission ids the chain evaluates and the newest catalogue version this crate knows, so no host restates them |
 pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
     Ok(match op {
         "verify" => serde_json::to_value(verify_hub_chain(&parse(request, op)?)?)?,
@@ -2243,8 +2476,9 @@ pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
         }
         "build" => serde_json::to_value(build_intent(&parse(request, op)?)?)?,
         "vocabulary" => serde_json::json!({
-            "roleManagement": VOCABULARY.role_management,
-            "readerPurposes": VOCABULARY.reader_purposes,
+            "roleManagement": ROLE_MANAGEMENT,
+            "readerPurposes": RULES.purposes_at(RULES.current()),
+            "catalogVersion": RULES.current(),
         }),
         "usersNamed" => {
             #[derive(Deserialize)]
@@ -2362,6 +2596,8 @@ pub enum LinkIntent {
     RoleGrant { user: String, bundle: String },
     /// `role_revoke {user, bundle}`.
     RoleRevoke { user: String, bundle: String },
+    /// `policy {kind: catalog, version}` (#3648): adopt catalogue `version`.
+    CatalogUpgrade { version: u64 },
 }
 
 /// A request to build and sign one link.
@@ -2404,10 +2640,12 @@ pub fn build_intent(req: &LinkIntentRequest) -> Result<UnsignedHubLink, CryptoEr
         (_, None) => return Err(rej("chain_seq", "only a genesis extends no head")),
     };
     let body = match &req.intent {
+        // A new hub is founded under the newest catalogue this crate knows.
         LinkIntent::Genesis { bundles } => serde_json::json!({
             "type": "genesis",
             "founder": req.signer_user,
             "migration": 0,
+            "catalog": RULES.current(),
             "members": [{ "user": req.signer_user, "bundles": sorted_set(bundles) }],
         }),
         LinkIntent::BundlePolicy {
@@ -2429,6 +2667,9 @@ pub fn build_intent(req: &LinkIntentRequest) -> Result<UnsignedHubLink, CryptoEr
         }
         LinkIntent::RoleRevoke { user, bundle } => {
             serde_json::json!({ "type": "role_revoke", "user": user, "bundle": bundle })
+        }
+        LinkIntent::CatalogUpgrade { version } => {
+            serde_json::json!({ "type": "policy", "kind": "catalog", "version": version })
         }
     };
     Ok(UnsignedHubLink {
@@ -2675,9 +2916,46 @@ pub(crate) mod tests {
         let json: BTreeMap<String, Vec<String>> =
             serde_json::from_value(v["readerPurposes"].clone()).expect("readerPurposes map");
         assert_eq!(
-            json, VOCABULARY.reader_purposes,
+            json,
+            RULES.purposes_at(RULES.current()),
             "readerPurposes drifted from the crate"
         );
+        // The catalogue versions, version by version: what each introduces.
+        // Version 1's permission list is the baseline catalogue, which the
+        // crate does not hold (an id no later version introduces is a
+        // version-1 id), so only the later versions' permissions are compared.
+        let versions = v["catalogVersions"].as_array().expect("catalogVersions");
+        assert_eq!(
+            versions.len(),
+            CATALOGUE.len(),
+            "catalogVersions drifted from the crate's CATALOGUE"
+        );
+        for (json, ours) in versions.iter().zip(CATALOGUE) {
+            assert_eq!(json["version"].as_u64(), Some(ours.version));
+            let mut purposes: Vec<String> =
+                serde_json::from_value(json["readerPurposes"].clone()).expect("purpose names");
+            purposes.sort();
+            let mut expected: Vec<String> = ours
+                .reader_purposes
+                .iter()
+                .map(|(p, _)| p.to_string())
+                .collect();
+            expected.sort();
+            assert_eq!(
+                purposes, expected,
+                "version {} reader purposes",
+                ours.version
+            );
+            if ours.version > 1 {
+                let mut perms: Vec<String> =
+                    serde_json::from_value(json["permissions"].clone()).expect("permissions");
+                perms.sort();
+                let mut expected: Vec<String> =
+                    ours.permissions.iter().map(|p| p.to_string()).collect();
+                expected.sort();
+                assert_eq!(perms, expected, "version {} permissions", ours.version);
+            }
+        }
     }
 
     pub(crate) fn device(seed: u8) -> DeviceSecrets {
@@ -2788,6 +3066,367 @@ pub(crate) mod tests {
             anchor: None,
             hub_anchors: vec![],
         })
+    }
+
+    // ── Catalogue growth (#3648) ──
+    //
+    // The production catalogue has one version, so growth is exercised against
+    // GROWN: today's version 1 plus a version 2 shaped like #3645's — two new
+    // shift permissions and a reader purpose gated by one of them (which makes
+    // it a new requirement of `escrow_set`). The same chain is replayed under
+    // both tables: what a chain written before the growth proves under the
+    // old catalogue, it must still prove under the new one.
+
+    const GROWN_TABLE: &[CatalogueVersion] = &[
+        CatalogueVersion {
+            version: 1,
+            permissions: &[],
+            reader_purposes: CATALOGUE[0].reader_purposes,
+        },
+        CatalogueVersion {
+            version: 2,
+            permissions: &["shifts:manage", "shifts:read-availability"],
+            reader_purposes: &[("shift-availability", &["shifts:read-availability"])],
+        },
+    ];
+
+    static GROWN: LazyLock<Rules> = LazyLock::new(|| Rules::from_versions(GROWN_TABLE));
+
+    fn verify_under(
+        rules: &'static Rules,
+        links: &[HubChainLink],
+        users: &[Vec<SigchainLink>],
+    ) -> Result<HubChainVerified, CryptoError> {
+        verify_hub_chain_under(
+            &HubChainInput {
+                links: links.to_vec(),
+                user_chains: users.to_vec(),
+                hub_chains: vec![],
+                anchor: None,
+                hub_anchors: vec![],
+            },
+            rules,
+        )
+    }
+
+    fn catalog_body(version: u64) -> Value {
+        serde_json::json!({"type": "policy", "kind": "catalog", "version": version})
+    }
+
+    fn escrow_body(seed: u8) -> Value {
+        let pk = hex::encode(crate::device_keys::xwing_public_key(&[seed; 32]));
+        serde_json::json!({"type": "escrow_set", "format": 2, "pk": pk})
+    }
+
+    /// Alice founds a hub before the catalogue grows: her admin bundle, a
+    /// volunteer bundle granted to Bob, an escrow key, and a checkpoint.
+    fn pre_growth_hub() -> (
+        DeviceSecrets,
+        DeviceSecrets,
+        Vec<Vec<SigchainLink>>,
+        Builder,
+    ) {
+        let (a, b) = (device(1), device(2));
+        let (ca, cb) = (user_chain(&a), user_chain(&b));
+        let mut c = Builder::new("hub-1");
+        c.push(&a, head_of(&ca), genesis_body(&pk(&a)))
+            .push(&a, head_of(&ca), bundle_body("role-hub-admin", ADMIN_PERMS))
+            .push(&a, head_of(&ca), bundle_body("role-volunteer", &["calls:answer"]))
+            .push(
+                &a,
+                head_of(&ca),
+                serde_json::json!({"type": "role_grant", "user": pk(&b), "bundle": "role-volunteer"}),
+            )
+            .push(&a, head_of(&ca), escrow_body(7));
+        let users = vec![ca.clone(), cb];
+        let hash = verify(&c.links, &users).unwrap().state_hash;
+        c.push(
+            &a,
+            head_of(&ca),
+            serde_json::json!({"type": "checkpoint", "state": hash}),
+        );
+        (a, b, users, c)
+    }
+
+    #[test]
+    fn an_escrow_set_written_before_a_requirement_existed_still_verifies_after_it_is_added() {
+        let (_, _, users, c) = pre_growth_hub();
+        let before = verify(&c.links, &users).unwrap();
+        // GROWN adds `shifts:read-availability` to escrow management. Alice's
+        // escrow_set (seq 5) was written without it, and so was the
+        // checkpoint over the state it made: both still verify, to the same
+        // head, state and hash.
+        assert!(GROWN
+            .escrow_management(2)
+            .contains(&"shifts:read-availability".to_string()));
+        assert!(!before.state.bundles[0]
+            .permissions
+            .contains(&"shifts:read-availability".to_string()));
+        let after = verify_under(&GROWN, &c.links, &users).unwrap();
+        assert_eq!(after.head, before.head);
+        assert_eq!(after.state, before.state);
+        assert_eq!(after.state_hash, before.state_hash);
+        assert_eq!(after.state.catalog_version, 1);
+    }
+
+    #[test]
+    fn a_hub_founded_before_the_catalogue_grows_keeps_its_admin_and_its_admin_can_grant_the_new_permission_after_the_signed_upgrade(
+    ) {
+        let (a, b, users, mut c) = pre_growth_hub();
+        let alice = pk(&a);
+        let ca = &users[0];
+        // After the growth, Alice is still the hub's admin: she holds the
+        // admin purpose (so an admin group created now names her) and role
+        // management, and every link she signs under it verifies.
+        let admins_group = "0123456789abcdef0123456789abcdef";
+        let epoch_pk = hex::encode(crate::device_keys::xwing_public_key(&[9; 32]));
+        let escrow_hash = verify(&c.links, &users).unwrap().state.escrow.unwrap().hash;
+        c.push(
+            &a,
+            head_of(ca),
+            serde_json::json!({"type": "group_epoch", "group": admins_group, "kind": "purpose",
+                "subject": "admin", "epoch": 1, "format": 2, "pk": epoch_pk, "escrow": escrow_hash,
+                "reason": "create"}),
+        );
+        let v = verify_under(&GROWN, &c.links, &users).unwrap();
+        let group = v
+            .state
+            .groups
+            .iter()
+            .find(|g| g.group == admins_group)
+            .unwrap();
+        assert_eq!(group.members, vec![alice.clone()]);
+        // She adopts catalogue 2 by a signed link, then re-signs her bundle
+        // and a shift-lead bundle with the new permissions, and grants it.
+        let mut grown_admin: Vec<&str> = ADMIN_PERMS.to_vec();
+        grown_admin.extend(["shifts:manage", "shifts:read-availability"]);
+        grown_admin.sort();
+        c.push(&a, head_of(ca), catalog_body(2))
+            .push(&a, head_of(ca), bundle_body("role-hub-admin", &grown_admin))
+            .push(&a, head_of(ca), bundle_body("role-shift-lead", &["shifts:manage"]))
+            .push(
+                &a,
+                head_of(ca),
+                serde_json::json!({"type": "role_grant", "user": pk(&b), "bundle": "role-shift-lead"}),
+            );
+        let v = verify_under(&GROWN, &c.links, &users).unwrap();
+        assert_eq!(v.state.catalog_version, 2);
+        let bundle = |id: &str| {
+            v.state
+                .bundles
+                .iter()
+                .find(|x| x.bundle == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(bundle("role-hub-admin").catalog_version, 2);
+        assert_eq!(bundle("role-shift-lead").catalog_version, 2);
+        // The bundle nobody re-signed keeps the version it was written under.
+        assert_eq!(bundle("role-volunteer").catalog_version, 1);
+        let bob = v.state.members.iter().find(|m| m.user == pk(&b)).unwrap();
+        assert!(bob.permissions.contains(&"shifts:manage".to_string()));
+        // And now the new requirement of escrow_set holds for her, so a new
+        // escrow key verifies under version 2.
+        c.push(&a, head_of(ca), escrow_body(8));
+        verify_under(&GROWN, &c.links, &users).unwrap();
+    }
+
+    #[test]
+    fn a_new_permission_reaches_a_bundle_only_through_a_signed_catalog_upgrade() {
+        let (a, _, users, c) = pre_growth_hub();
+        let ca = &users[0];
+        // Without the upgrade link, the chain is at version 1, and a bundle
+        // naming a version-2 permission is refused by name — under the grown
+        // catalogue, where the permission exists.
+        let mut no_upgrade = Builder {
+            hub: c.hub.clone(),
+            links: c.links.clone(),
+        };
+        no_upgrade.push(
+            &a,
+            head_of(ca),
+            bundle_body("role-shift-lead", &["shifts:manage"]),
+        );
+        assert_eq!(
+            verify_under(&GROWN, &no_upgrade.links, &users)
+                .unwrap_err()
+                .code(),
+            "chain_permission_after_catalog"
+        );
+        // Nor may a purpose group of a version-2 purpose be created.
+        let mut no_upgrade = Builder {
+            hub: c.hub.clone(),
+            links: c.links.clone(),
+        };
+        let escrow_hash = verify(&c.links, &users).unwrap().state.escrow.unwrap().hash;
+        no_upgrade.push(
+            &a,
+            head_of(ca),
+            serde_json::json!({"type": "group_epoch", "group": "00112233445566778899aabbccddeeff",
+                "kind": "purpose", "subject": "shift-availability", "epoch": 1, "format": 2,
+                "pk": hex::encode(crate::device_keys::xwing_public_key(&[3; 32])),
+                "escrow": escrow_hash, "reason": "create"}),
+        );
+        assert_eq!(
+            verify_under(&GROWN, &no_upgrade.links, &users)
+                .unwrap_err()
+                .code(),
+            "chain_purpose_after_catalog"
+        );
+        // After the upgrade, an escrow_set by an admin whose bundle predates
+        // version 2 is refused: the requirement in force now includes the new
+        // purpose's permission, and only a re-signed bundle carries it.
+        let mut upgraded = Builder {
+            hub: c.hub.clone(),
+            links: c.links.clone(),
+        };
+        upgraded
+            .push(&a, head_of(ca), catalog_body(2))
+            .push(&a, head_of(ca), escrow_body(8));
+        assert_eq!(
+            verify_under(&GROWN, &upgraded.links, &users)
+                .unwrap_err()
+                .code(),
+            "chain_unauthorised_signer"
+        );
+    }
+
+    #[test]
+    fn a_catalog_upgrade_from_a_non_admin_is_refused() {
+        let (_, b, users, mut c) = pre_growth_hub();
+        // Bob holds only the volunteer bundle: no role management.
+        c.push(&b, head_of(&users[1]), catalog_body(2));
+        assert_eq!(
+            verify_under(&GROWN, &c.links, &users).unwrap_err().code(),
+            "chain_unauthorised_signer"
+        );
+    }
+
+    #[test]
+    fn a_catalog_upgrade_advances_strictly_and_never_past_what_the_verifier_knows() {
+        let (a, _, users, c) = pre_growth_hub();
+        let ca = &users[0];
+        let with = |body: Value| {
+            let mut b = Builder {
+                hub: c.hub.clone(),
+                links: c.links.clone(),
+            };
+            b.push(&a, head_of(ca), body);
+            b.links
+        };
+        assert_eq!(
+            verify_under(&GROWN, &with(catalog_body(1)), &users)
+                .unwrap_err()
+                .code(),
+            "chain_catalog_not_advancing"
+        );
+        assert_eq!(
+            verify_under(&GROWN, &with(catalog_body(3)), &users)
+                .unwrap_err()
+                .code(),
+            "chain_catalog_unknown"
+        );
+        // The production crate knows version 1 only: version 2 is a version
+        // it cannot evaluate, and it refuses it rather than guessing.
+        assert_eq!(
+            verify(&with(catalog_body(2)), &users).unwrap_err().code(),
+            "chain_catalog_unknown"
+        );
+        let mut extra = catalog_body(2);
+        extra["bundle"] = serde_json::json!("role-hub-admin");
+        assert_eq!(
+            verify_under(&GROWN, &with(extra), &users)
+                .unwrap_err()
+                .code(),
+            "chain_invalid_body"
+        );
+    }
+
+    #[test]
+    fn a_genesis_pins_the_catalogue_it_founds_the_hub_under() {
+        let a = device(1);
+        let ca = user_chain(&a);
+        let users = vec![ca.clone()];
+        let genesis = |catalog: Value| {
+            let mut g = genesis_body(&pk(&a));
+            g["catalog"] = catalog;
+            let mut c = Builder::new("hub-1");
+            c.push(&a, head_of(&ca), g);
+            c
+        };
+        // Founded under version 2: the new permissions are available at once.
+        let mut c = genesis(serde_json::json!(2));
+        c.push(
+            &a,
+            head_of(&ca),
+            bundle_body("role-hub-admin", &["hubs:manage-members", "shifts:manage"]),
+        );
+        let v = verify_under(&GROWN, &c.links, &users).unwrap();
+        assert_eq!(v.state.catalog_version, 2);
+        assert_eq!(v.state.bundles[0].catalog_version, 2);
+        assert_eq!(
+            verify(&genesis(serde_json::json!(2)).links, &users)
+                .unwrap_err()
+                .code(),
+            "chain_catalog_unknown"
+        );
+        assert_eq!(
+            verify(&genesis(serde_json::json!(0)).links, &users)
+                .unwrap_err()
+                .code(),
+            "chain_invalid_body"
+        );
+        // An explicit version 1 is the same chain state as none.
+        let explicit = verify(&genesis(serde_json::json!(1)).links, &users).unwrap();
+        assert_eq!(explicit.state.catalog_version, 1);
+    }
+
+    #[test]
+    fn a_version_1_state_serialises_without_catalogue_fields() {
+        // A checkpoint commits H(canonical(state)); a pre-versioning chain's
+        // checkpoints must hash the same, so version 1 adds no key.
+        let (_, _, users, c) = pre_growth_hub();
+        let v = verify(&c.links, &users).unwrap();
+        let text = serde_json::to_string(&v.state).unwrap();
+        assert!(!text.contains("catalogVersion"), "{text}");
+        let back: HubState = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.catalog_version, 1);
+        assert!(back.bundles.iter().all(|b| b.catalog_version == 1));
+    }
+
+    #[test]
+    fn build_pins_the_current_catalogue_in_a_genesis_and_builds_a_catalog_upgrade() {
+        let a = device(1);
+        let ca = user_chain(&a);
+        let req = |prev: Option<ChainHead>, intent: Value| -> Value {
+            call(
+                "build",
+                serde_json::json!({
+                    "hub": "hub-1", "prev": prev, "signerUser": pk(&a),
+                    "signerUserHead": head_of(&ca), "intent": intent,
+                }),
+            )
+            .unwrap()
+        };
+        let g = req(
+            None,
+            serde_json::json!({"type": "genesis", "bundles": ["role-hub-admin"]}),
+        );
+        assert_eq!(g["body"]["catalog"], serde_json::json!(catalogue_version()));
+        let head = ChainHead {
+            seq: 1,
+            hash: "00".repeat(32),
+        };
+        let u = req(
+            Some(head),
+            serde_json::json!({"type": "catalogUpgrade", "version": 2}),
+        );
+        assert_eq!(u["body"], catalog_body(2));
+        let vocab = call("vocabulary", serde_json::json!({})).unwrap();
+        assert_eq!(
+            vocab["catalogVersion"],
+            serde_json::json!(catalogue_version())
+        );
     }
 
     #[test]
