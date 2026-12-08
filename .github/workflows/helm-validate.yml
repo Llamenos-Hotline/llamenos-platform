@@ -230,6 +230,11 @@ jobs:
           render --set 'app.outageExport.persistence.accessModes={ReadWriteMany}' > /tmp/outage-rwx.yaml
           grep -q 'type: RollingUpdate' /tmp/outage-rwx.yaml || fail "a ReadWriteMany PVC should keep RollingUpdate"
 
+          # `helm upgrade --reuse-values` from an older chart has no app.outageExport.
+          render --set app.outageExport=null --set app.env.OUTAGE_EXPORT_DIR= > /tmp/outage-reused-unset.yaml
+          render --set app.outageExport=null > /tmp/outage-reused-set.yaml
+          grep -A1 -- '- name: outage-export$' /tmp/outage-reused-set.yaml | grep -q 'emptyDir: {}' || fail "reused values without app.outageExport did not fall back to an emptyDir"
+
           if render --set app.env.OUTAGE_EXPORT_DIR=relative/dir > /tmp/outage-bad.yaml 2>/tmp/outage-bad.log; then
             fail "helm template accepted a relative OUTAGE_EXPORT_DIR"
           fi

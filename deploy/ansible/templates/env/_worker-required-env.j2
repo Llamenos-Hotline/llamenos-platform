@@ -409,24 +409,17 @@ DEFAULT_PHONE_COUNTRY={{ (default_phone_country | trim | upper) if (default_phon
 
   The URL must be https, or the render refuses it here, where the operator can act.
 
-  The directory is bind-mounted into the app at the same path (both app compose
-  templates) and CHOWNED to the app user (roles/llamenos-app/tasks/outage-export.yml),
-  so it is validated hard: an absolute path at least two levels deep, no `.`/`..`,
-  not under a system directory, not app_dir or anything above it, and not inside the
-  secrets or services directories.
+  The directory is bind-mounted read-write into the app at the same path (both app
+  compose templates) and CHOWNED to the app user
+  (roles/llamenos-app/tasks/outage-export.yml). So the rule is an ALLOW rule: an
+  absolute path whose last component is exactly `outage-export`, with no `.`/`..`
+  and no empty component. Only a directory of that name can ever change hands; a
+  list of forbidden places would have to name every host directory worth taking.
 #}
 {% set _fallback_url = fallback_base_url | default('', true) | trim %}
 FALLBACK_BASE_URL={{ _fallback_url if not _fallback_url or (_fallback_url is match('https://[^/\s]+') and not (_fallback_url is search('\s'))) else undef(hint='fallback_base_url must be an absolute https:// URL with no whitespace (got: ' ~ _fallback_url ~ ') — or leave it empty to run with no outage fallback') }}
 {% set _outage_dir = outage_export_dir | default('', true) | trim %}
-{% set _app_dir = app_dir | default('/opt/llamenos') %}
-OUTAGE_EXPORT_DIR={{ _outage_dir if not _outage_dir or (
-  _outage_dir is match('(/[A-Za-z0-9._-]+){2,}$')
-  and not (_outage_dir is search('/\.\.?(/|$)'))
-  and not (_outage_dir is match('/(app|bin|boot|dev|etc|lib|lib64|proc|run|sbin|sys|tmp|usr)/'))
-  and not (_app_dir ~ '/').startswith(_outage_dir ~ '/')
-  and not (_outage_dir ~ '/').startswith(_app_dir ~ '/secrets/')
-  and not (_outage_dir ~ '/').startswith(_app_dir ~ '/services/')
-) else undef(hint='outage_export_dir must be a directory of its own: an absolute path at least two levels deep with no trailing slash, not under a system directory, not app_dir or above it, not inside its secrets/ or services/ (got: ' ~ _outage_dir ~ ') — for example ' ~ _app_dir ~ '/outage-export') }}
+OUTAGE_EXPORT_DIR={{ _outage_dir if not _outage_dir or (_outage_dir is match('(/[A-Za-z0-9._-]+)*/outage-export$') and not (_outage_dir is search('/\.\.?/'))) else undef(hint='outage_export_dir must be an absolute path to a directory named outage-export, with no trailing slash (got: ' ~ _outage_dir ~ ') — for example ' ~ (app_dir | default('/opt/llamenos')) ~ '/outage-export') }}
 {% if llamenos_signal_enabled | default(false) | bool %}
 SIGNAL_NOTIFIER_BEARER_TOKEN={{ signal_notifier_bearer_token }}
 {% endif %}

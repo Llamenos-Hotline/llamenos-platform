@@ -457,9 +457,11 @@ default_phone_country: ""
 #                    the exported documents. Providers are told to ask it when
 #                    this server cannot answer.
 # outage_export_dir  Absolute directory on the app host the documents are written
-#                    to, e.g. "{{ app_dir }}/outage-export". The app role creates
-#                    it, owned by the app user, and mounts it into the app. Copy
-#                    its contents to the fallback host.
+#                    to, e.g. "{{ app_dir }}/outage-export". It must be named
+#                    outage-export (the render refuses anything else): the app
+#                    role creates it, hands it to the app user, and mounts it
+#                    read-write into the app. Copy its contents to the fallback
+#                    host.
 #
 # Acted on from the release whose changelog lists the outage fallback; an earlier
 # release ignores both. Self-hosting guide: "Outage fallback".

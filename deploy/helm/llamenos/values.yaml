@@ -65,7 +65,8 @@ app:
     persistence:
       # false: an emptyDir, which the app refills at start-up and which only this pod
       # can read. true: a PVC, which whatever copies the files to the fallback host
-      # can mount.
+      # can mount. The storage driver must apply podSecurityContext.fsGroup, or the
+      # app cannot write to the claim (NFS-style drivers often do not).
       enabled: false
       size: 100Mi
       storageClass: ""

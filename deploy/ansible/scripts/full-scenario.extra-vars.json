@@ -27,7 +27,7 @@
   "default_phone_country": "gb",
   "_comment_3632": "Added with #3632: the outage-fallback settings (#2170). check-required-env.py asserts these exact values reach both .env renders and that the directory is mounted.",
   "fallback_base_url": "https://fallback.example.org",
-  "outage_export_dir": "/var/lib/llamenos-outage-export",
+  "outage_export_dir": "/var/lib/llamenos/outage-export",
   "webhook_ip_allowlists": {
     "twilio": ["203.0.113.0/24"]
   }

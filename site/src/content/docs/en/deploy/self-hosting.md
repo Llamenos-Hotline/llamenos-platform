@@ -121,7 +121,7 @@ You need both. Set them where your deployment keeps its settings:
 | Deployment | Where to set them | Value for `OUTAGE_EXPORT_DIR` | Where the files end up |
 |---|---|---|---|
 | Docker Compose | `FALLBACK_BASE_URL` and `OUTAGE_EXPORT_DIR` in `.env` | `/var/lib/llamenos/outage-export`, or a directory under it (the rest of the container is read-only) | The `outage-export` volume |
-| Ansible | `fallback_base_url` and `outage_export_dir` in your vars file | A directory of its own on the server, for example `/opt/llamenos/outage-export` | That same directory, owned by the app user |
+| Ansible | `fallback_base_url` and `outage_export_dir` in your vars file | An absolute path ending in `/outage-export`, for example `/opt/llamenos/outage-export`. Other names are refused | That same directory, owned by the app user |
 | Kubernetes (Helm) | `app.env.FALLBACK_BASE_URL` and `app.env.OUTAGE_EXPORT_DIR` | `/var/lib/llamenos/outage-export` | A volume mounted at that path |
 
 With Helm, the volume is temporary unless you set `app.outageExport.persistence.enabled: true`, which creates a persistent volume claim that your copy job can mount. With a `ReadWriteOnce` claim, the app is stopped before its replacement starts on each upgrade.

@@ -5,6 +5,7 @@
 # https:// origin of a SECOND host that serves the exported documents.
 fallback_base_url: ""
 
-# Absolute directory on the app host that the app exports them to. Bind-mounted into
-# the app container at the same path, and owned by the app user.
+# Absolute directory on the app host that the app exports them to; its name must be
+# `outage-export`. Bind-mounted into the app container at the same path, and owned by
+# the app user.
 outage_export_dir: ""

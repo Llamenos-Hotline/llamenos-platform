@@ -14,7 +14,8 @@
 {{- if and $outageDir (not (hasPrefix "/" $outageDir)) }}
 {{- fail (printf "app.env.OUTAGE_EXPORT_DIR must be an absolute path in the app container (got %q), e.g. /var/lib/llamenos/outage-export." $outageDir) }}
 {{- end }}
-{{- $outagePersistence := .Values.app.outageExport.persistence }}
+{{- /* Absent on `helm upgrade --reuse-values` from a chart without it. */}}
+{{- $outagePersistence := (.Values.app.outageExport | default dict).persistence | default dict }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

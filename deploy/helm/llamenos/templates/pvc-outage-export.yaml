@@ -1,6 +1,7 @@
 {{- /* The outage export's volume (OUTAGE_EXPORT_DIR, #2170), when persistence is on.
        No secrets and no caller data: the app rewrites it, so it needs no backup. */}}
-{{- if and .Values.app.env.OUTAGE_EXPORT_DIR .Values.app.outageExport.persistence.enabled }}
+{{- $persistence := (.Values.app.outageExport | default dict).persistence | default dict }}
+{{- if and .Values.app.env.OUTAGE_EXPORT_DIR $persistence.enabled }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -10,11 +11,11 @@ metadata:
     app.kubernetes.io/component: app
 spec:
   accessModes:
-    {{- toYaml .Values.app.outageExport.persistence.accessModes | nindent 4 }}
-  {{- with .Values.app.outageExport.persistence.storageClass }}
+    {{- toYaml $persistence.accessModes | nindent 4 }}
+  {{- with $persistence.storageClass }}
   storageClassName: {{ . | quote }}
   {{- end }}
   resources:
     requests:
-      storage: {{ .Values.app.outageExport.persistence.size }}
+      storage: {{ $persistence.size }}
 {{- end }}

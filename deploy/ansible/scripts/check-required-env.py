@@ -770,15 +770,31 @@ OUTAGE_VARS = {
     "OUTAGE_EXPORT_DIR": "outage_export_dir",
 }
 
-# Values the render must refuse, each naming its variable in the error. The
-# export directory is chowned to the app user, so a path that is app_dir (or
-# above it) would hand the whole deployment to the container.
+# Values the render must refuse, each naming its variable in the error. The export
+# directory is chowned to the app user and mounted read-write into it, so the rule
+# is an ALLOW rule -- a directory named `outage-export` and nothing else. A list of
+# forbidden places missed host state, backups, TLS keys and scripts. Each case is
+# (app_dir, bad value).
 OUTAGE_REFUSED = [
-    "fallback_base_url=http://fallback.example.org",
-    "outage_export_dir=relative/dir",
-    "outage_export_dir=/var",
-    "outage_export_dir=/opt/llamenos",
-    "outage_export_dir=/opt/llamenos/../etc",
+    ("/opt/llamenos", "fallback_base_url=http://fallback.example.org"),
+    *(
+        ("/opt/llamenos", f"outage_export_dir={path}")
+        for path in (
+            "relative/outage-export",
+            "/outage-export/..",
+            "/opt/llamenos/../outage-export",
+            "/opt/llamenos/outage-export/",
+            "/var/lib",
+            "/var/lib/docker",
+            "/root/.ssh",
+            "/opt/llamenos",
+            "/opt/llamenos/backups",
+            "/opt/llamenos/tls",
+            "/opt/llamenos/scripts",
+            "/opt/llamenos/my-outage-export",
+        )
+    ),
+    ("/opt/llamenos/", "outage_export_dir=/opt/llamenos/secrets"),
 ]
 
 
@@ -819,14 +835,14 @@ def check_outage_fallback(
 def check_outage_refusals(repo_root: Path, dest_dir: Path) -> list[str]:
     ansible_dir = repo_root / "deploy" / "ansible"
     failures: list[str] = []
-    for bad in OUTAGE_REFUSED:
+    for app_dir, bad in OUTAGE_REFUSED:
         name = bad.split("=", 1)[0]
         proc = subprocess.run(
             [
                 "ansible-playbook",
                 str(ansible_dir / "playbooks" / "check-env-templates.yml"),
                 "-e", "@vars.example.yml",
-                "-e", "app_dir=/opt/llamenos",
+                "-e", f"app_dir={app_dir}",
                 "-e", bad,
                 "-e", f"env_check_dest_dir={dest_dir}",
             ],
