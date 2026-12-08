@@ -58,6 +58,7 @@ Feature: Group key lifecycle (format 2)
     And the server holds a grant for "Carol" that no device of theirs has adopted
     When "Carol" leaves the hub
     Then the server should hold no grant addressed to "Carol"'s devices
+    And the audit log should not mark "Carol"'s removal as erasure-driven
 
   Scenario: A remaining member still opens what was sealed before the rotation
     Given a hub with 3 members: "Alice", "Bob", and "Carol"
@@ -74,7 +75,8 @@ Feature: Group key lifecycle (format 2)
     And the admin's device has granted the hub's epochs
     When the admin erases "Carol"'s account
     And the admin's device signs the erased members out of the hub
-    Then the members group should be due a rotation
+    Then the audit log should mark "Carol"'s removal as erasure-driven, naming the signing device
+    And the members group should be due a rotation
     When the admin's device rotates the members group and grants the new epoch
     Then "Alice" should hold the new members epoch
     When the admin seals a hub value after the rotation

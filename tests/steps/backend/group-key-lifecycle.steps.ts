@@ -8,6 +8,8 @@
  * a rotation or an open here is the code the apps run.
  */
 import { expect } from '@playwright/test'
+import { ed25519 } from '@noble/curves/ed25519.js'
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import { setHubMemberBundlesViaChain, founderHead } from '../../hub-chain-helpers'
 import { Given, When, Then, getState, setState } from './fixtures'
 import { ADMIN_SEED, apiGet, apiPost, foundHubViaApi, createVolunteerViaApi, uniqueName, addHubMemberViaApi } from '../../api-helpers'
@@ -219,6 +221,37 @@ When("the admin's device signs the erased members out of the hub", async ({ requ
   expect(listed.data.members).toEqual([st(world).erased])
   for (const pubkey of listed.data.members) await setHubMemberBundlesViaChain(request, hubId, ADMIN_SEED, pubkey, [])
   expect((await apiGet<HubErasedMembersResponse>(request, `/hubs/${hubId}/erased-members`)).data.members).toEqual([])
+})
+
+// Who is erased is the server's word (#2961 Model 3): the removal's audit entry
+// says an erasure triggered it, with the audit log's own account-erasure marker,
+// and an admin's own removal of a member who is not erased says nothing of it.
+type HubAuditPage = { entries: Array<{ action: string; details?: Record<string, unknown> | null }> }
+
+async function removalsOf(request: Parameters<typeof apiGet>[0], hubId: string, pubkey: string) {
+  const res = await apiGet<HubAuditPage>(request, `/hubs/${hubId}/audit?limit=100`)
+  expect(res.status).toBe(200)
+  return res.data.entries.filter(e => e.action === 'userRemoved' && e.details?.target === pubkey)
+}
+
+Then('the audit log should mark {string}\'s removal as erasure-driven, naming the signing device', async ({ request, world }, name: string) => {
+  const [removal, ...rest] = await removalsOf(request, hubIdOf(world), memberOf(world, name).pubkey)
+  expect(rest).toEqual([])
+  expect(removal?.details).toMatchObject({
+    via: 'chain',
+    trigger: '[erased]',
+    signerDevice: bytesToHex(ed25519.getPublicKey(hexToBytes(ADMIN_SEED))),
+  })
+  expect(removal?.details?.signerUser).toMatch(/^[0-9a-f]{64}$/)
+})
+
+Then('the audit log should not mark {string}\'s removal as erasure-driven', async ({ request, world }, name: string) => {
+  const removals = await removalsOf(request, hubIdOf(world), memberOf(world, name).pubkey)
+  expect(removals.length).toBe(1)
+  for (const removal of removals) {
+    expect(removal.details).not.toHaveProperty('trigger')
+    expect(removal.details).not.toHaveProperty('signerDevice')
+  }
 })
 
 Then('the members group should be due a rotation', async ({ request, world }) => {
