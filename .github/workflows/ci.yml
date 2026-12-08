@@ -3612,6 +3612,31 @@ jobs:
           fi
           echo "No raw crypto label violations found."
 
+      # Pinned-index snapshots are append-only AGAINST THE MERGE BASE (#3641).
+      # `label_registry_indices_are_append_only` (crypto-tests) compares the
+      # registry with the in-tree snapshot, which the PR author regenerates, so
+      # a renumber shipped together with a regenerated snapshot passes it. This
+      # step reads each snapshot in WIRE_SNAPSHOTS at the base and at the head
+      # and fails, naming the index, on any changed, removed, inserted or
+      # gapped entry. It runs on pull_request AND merge_group: in the queue the
+      # head is the group, so two PRs that are each fine alone are judged
+      # together. Exit 1 is a violation; exit 2 is "did not run" (no base, an
+      # unreadable revision); both fail this step, which fails crypto-guardrails
+      # and therefore ci-status.
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Check pinned-index snapshots are append-only against the merge base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bun scripts/ci/wire-snapshot-append-only.ts
+
       - name: Check for 'as any' in new code
         if: github.event_name == 'pull_request'
         run: |
