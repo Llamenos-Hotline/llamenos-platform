@@ -44,7 +44,21 @@ sealed interface GroupKeysNotice {
      */
     data class GrantsPending(val groups: Int) : GroupKeysNotice
 
+    /**
+     * Members this device signed out because the server reported them erased (#2961
+     * Model 3). Who is erased is the server's word; this notice is the record of it a
+     * server cannot suppress. Shown beside, never instead of, the notice from [of].
+     */
+    data class ErasureRevoked(val members: List<String>) : GroupKeysNotice
+
     companion object {
+        /** The erasure notice for [hubId], or null when this device revoked no one on one. */
+        fun erasure(hubId: String, revoked: Map<String, List<String>>): ErasureRevoked? =
+            revoked[hubId]?.takeIf { it.isNotEmpty() }?.let(::ErasureRevoked)
+
+        /** A member's pubkey as the notice names it: enough hex to tell members apart. */
+        fun shortKey(pubkey: String): String = pubkey.take(8) + "…"
+
         /**
          * The notice for [hubId], or null when there is nothing to say. A refused grant
          * comes first, then grants awaiting upload. "Waiting" needs the hub to have been
@@ -87,6 +101,7 @@ class GroupKeysViewModel @Inject constructor(
     val keyAlerts: StateFlow<Map<String, List<GroupKeysService.KeyAlert>>> = groupKeys.keyAlerts
     val heldEpochs: StateFlow<Map<String, List<GroupKeysService.HeldEpoch>>> = groupKeys.heldEpochs
     val awaitingGrants: StateFlow<Map<String, Set<String>>> = groupKeys.awaitingGrants
+    val erasureRevoked: StateFlow<Map<String, List<String>>> = groupKeys.erasureRevoked
 
     init {
         viewModelScope.launch {
@@ -115,7 +130,8 @@ class GroupKeysViewModel @Inject constructor(
  * finish setup** (Model 5, #1105): this device holds no epoch in the hub yet, so nothing
  * sealed there opens here. And it shows **grants awaiting upload**: an epoch this device
  * made (a rotation) whose grants the server has not stored yet, which the outbox keeps
- * and the grant job retries.
+ * and the grant job retries. On the admin device that signed them, it shows the members
+ * it revoked because the server reported them erased — beside, never instead of, the rest.
  *
  * Browsing context only. The keyring itself follows every member hub's chain
  * ([GroupKeysService]), whatever hub is on screen. An admin's outstanding key work
@@ -127,6 +143,20 @@ fun GroupKeysBanner(viewModel: GroupKeysViewModel) {
     val alerts by viewModel.keyAlerts.collectAsState()
     val held by viewModel.heldEpochs.collectAsState()
     val awaiting by viewModel.awaitingGrants.collectAsState()
+    val revoked by viewModel.erasureRevoked.collectAsState()
+    hubId?.let { GroupKeysNotice.erasure(it, revoked) }?.let { notice ->
+        Notice(
+            tag = "erasure-revoked",
+            background = MaterialTheme.colorScheme.tertiaryContainer,
+            foreground = MaterialTheme.colorScheme.onTertiaryContainer,
+            title = stringResource(
+                R.string.group_keys_admin_erasure_revoked,
+                notice.members.size.toString(),
+                notice.members.joinToString(", ") { GroupKeysNotice.shortKey(it) },
+            ),
+            body = null,
+        )
+    }
     when (val notice = hubId?.let { GroupKeysNotice.of(it, alerts, held, awaiting) }) {
         is GroupKeysNotice.GrantRefused -> Notice(
             tag = "grant-refused",
@@ -149,7 +179,7 @@ fun GroupKeysBanner(viewModel: GroupKeysViewModel) {
             title = stringResource(R.string.group_keys_admin_grants_pending, notice.groups.toString()),
             body = null,
         )
-        null -> Unit
+        is GroupKeysNotice.ErasureRevoked, null -> Unit
     }
 }
 

@@ -202,6 +202,11 @@ class AdminJobRunner @Inject constructor(
          * Who was erased is the server's word, the one thing here the chain cannot prove.
          * A revoke only takes access away, and the crate and the server refuse one that
          * would strand the hub. This device never signs out its own user.
+         *
+         * That trade rests on someone noticing a revoke the server talked this device
+         * into, so each one this device signs is shown to its admin
+         * ([GroupKeysService.noteErasureRevoked]): the server's audit entry marks it too,
+         * but a server lying about an erasure can leave that out, and it cannot reach this.
          */
         val REVOKE_ERASED_MEMBERS = Job(
             id = "revoke-erased-members",
@@ -209,9 +214,17 @@ class AdminJobRunner @Inject constructor(
             run = { hubChain, apiService, hubId, signer, _ ->
                 val erased = apiService.request<HubErasedMembersResponse>("GET", apiService.hubPath(hubId, "/api/erased-members"))
                 for (user in erased.members.filter { it != signer }) {
+                    // Shown whenever any decision signed a revoke for them — on a lost race a
+                    // re-read then finds settled, and when an append failed: some revokes may
+                    // have landed, and neither a server's refusal nor its "the head moved" may
+                    // be what hides that it named them erased.
+                    var signed = false
                     runCatching {
-                        hubChain.appendIntents(hubId) { current -> revocationsFor(hubChain, current.state, signer, user) }
+                        hubChain.appendIntents(hubId) { current ->
+                            revocationsFor(hubChain, current.state, signer, user).also { if (it.isNotEmpty()) signed = true }
+                        }
                     }.onFailure { Log.w(TAG, "revoke-erased-members in hub $hubId: an erased member stays on the chain", it) }
+                    if (signed) hubChain.groupKeys.noteErasureRevoked(hubId, user)
                 }
             },
         )

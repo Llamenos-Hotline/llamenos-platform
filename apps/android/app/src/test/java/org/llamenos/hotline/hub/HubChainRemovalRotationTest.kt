@@ -311,6 +311,28 @@ class HubChainRemovalRotationTest {
         }
         assertEquals(listOf("roleRevoke", "removal:members"), appended)
         assertEquals(listOf("members"), granted)
+        // Who is erased is the server's word, and its audit entry may not say so: this
+        // device does, to the admin whose device signed it.
+        assertEquals(listOf(member), service.groupKeys.erasureRevoked.value[hub])
+    }
+
+    @Test
+    fun `an admin's own removal is not shown as an erasure's`() {
+        memberBundles = listOf("role-volunteer")
+        stale = listOf(Stale("members", listOf(member)))
+        setBundles(emptyList())
+        assertEquals(listOf("roleRevoke", "removal:members"), appended)
+        // A notice on every revoke would hide the one a server talked this device into.
+        assertEquals(null, service.groupKeys.erasureRevoked.value[hub])
+    }
+
+    @Test
+    fun `an erased member another device already signed out is not shown here`() {
+        ownUserGroup = true
+        erased = listOf(member)
+        runBlocking { AdminJobRunner(service, server.apiService).run(listOf(hub), signer) }
+        assertEquals(emptyList<String>(), appended)
+        assertEquals(null, service.groupKeys.erasureRevoked.value[hub])
     }
 
     @Test

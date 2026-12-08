@@ -127,6 +127,15 @@ class ThreadKeysRulesTest {
         )
     }
 
+    @Test
+    fun `the erasure notice names what this device revoked, per hub, and nothing otherwise`() {
+        val revoked = mapOf("h" to listOf("e".repeat(64)))
+        assertEquals(GroupKeysNotice.ErasureRevoked(listOf("e".repeat(64))), GroupKeysNotice.erasure("h", revoked))
+        assertNull("another hub's revokes are not this hub's", GroupKeysNotice.erasure("other", revoked))
+        assertNull(GroupKeysNotice.erasure("h", mapOf("h" to emptyList())))
+        assertEquals("eeeeeeee…", GroupKeysNotice.shortKey("e".repeat(64)))
+    }
+
     private companion object {
         val USER = "ab".repeat(32)
     }

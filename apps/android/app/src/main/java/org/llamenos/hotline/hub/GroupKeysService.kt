@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -94,6 +95,7 @@ class GroupKeysService @Inject constructor(
     private val _alerts = MutableStateFlow<Map<String, List<KeyAlert>>>(emptyMap())
     private val _held = MutableStateFlow<Map<String, List<HeldEpoch>>>(emptyMap())
     private val _awaitingGrants = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    private val _erasureRevoked = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     private val outboxLock = Mutex()
 
     /** Per hub, the `(group, epoch)`s this device rotated whose own grants are not in the outbox yet. */
@@ -116,6 +118,23 @@ class GroupKeysService @Inject constructor(
      */
     val awaitingGrants: StateFlow<Map<String, Set<String>>> = _awaitingGrants.asStateFlow()
 
+    /**
+     * Per hub, the members this device signed out because the server reported them
+     * erased ([AdminJobRunner.REVOKE_ERASED_MEMBERS], #2961 Model 3). Who is erased is
+     * the server's word: a lying one could have this device revoke a real member. The
+     * server's audit entry for the removal is the server's to write — or not — so the
+     * admin whose device signed it is told here, on the device.
+     */
+    val erasureRevoked: StateFlow<Map<String, List<String>>> = _erasureRevoked.asStateFlow()
+
+    /** Record that this device signed [user] out of [hubId] on the server's report of their erasure. */
+    fun noteErasureRevoked(hubId: String, user: String) {
+        _erasureRevoked.update { all ->
+            val prev = all[hubId].orEmpty()
+            if (user in prev) all else all + (hubId to prev + user)
+        }
+    }
+
     init {
         // Locking zeroizes the keyring in Rust, so what this service remembers of it
         // goes too. Without that, a re-unlocked device would show the old hubs as loaded
@@ -126,10 +145,11 @@ class GroupKeysService @Inject constructor(
             .launchIn(CoroutineScope(SupervisorJob() + Dispatchers.Default))
     }
 
-    /** Forget every hub's alerts and held epochs. Called on lock, wipe and logout. */
+    /** Forget every hub's alerts, held epochs and erasure revokes. Called on lock, wipe and logout. */
     fun reset() {
         _alerts.value = emptyMap()
         _held.value = emptyMap()
+        _erasureRevoked.value = emptyMap()
         synchronized(unstashed) { unstashed.clear() }
     }
 
