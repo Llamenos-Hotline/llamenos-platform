@@ -244,6 +244,8 @@ const SIP_USER_RE = /^[A-Za-z0-9._~+-]{1,64}$/
 const INTERNAL_SIP_HOSTS = new Set(['kamailio', 'asterisk', 'localhost'])
 /** Shorter than this is "every address", not a carrier's network */
 const MIN_INBOUND_PREFIX = 8
+/** The edge holds the whole resolved list in a fixed buffer (kamailio.cfg `pv_buffer_size`) */
+const MAX_CARRIER_SOURCES = 64
 
 interface TrunkSpec {
   domain: string
@@ -264,6 +266,9 @@ function validateCarrierSources(sources: string[], pbxHost: string): string[] {
   const malformed = 'Inbound addresses must be hostnames, IPv4 addresses or IPv4 CIDRs'
   const entries = sources.map((m) => m.trim())
   if (entries.length === 0 || !entries.every((m) => MATCH_RE.test(m))) throw invalid(malformed)
+  if (entries.length > MAX_CARRIER_SOURCES) {
+    throw invalid(`List at most ${MAX_CARRIER_SOURCES} inbound addresses: use CIDRs for a carrier's ranges`)
+  }
   for (const entry of entries) {
     const [address, prefix] = entry.split('/')
     const lower = address.toLowerCase()

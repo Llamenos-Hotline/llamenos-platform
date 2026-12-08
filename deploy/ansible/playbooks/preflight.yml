@@ -571,6 +571,38 @@
         success_msg: "sip_registrar_secret: [set, {{ (sip_registrar_secret | trim) | length }} chars]"
       when: llamenos_asterisk_enabled | default(false) | bool
 
+    - name: Assert the SIP edge secrets are set when a PBX or the edge is enabled
+      ansible.builtin.assert:
+        that:
+          - sip_trunk_header_secret | default('') is match('^[A-Za-z0-9_-]{32,}$')
+          - sip_edge_token | default('') is match('^[A-Za-z0-9_-]{32,}$')
+        fail_msg: |
+          REQUIRED when llamenos_asterisk_enabled or kamailio_enabled is true:
+            sip_trunk_header_secret — the PBX takes a request as the carrier's
+                                      only when it carries this value (#3579).
+            sip_edge_token          — what the edge presents to read the carrier
+                                      list from the app (#3240).
+          Each at least 32 characters of A-Z a-z 0-9 _ - .
+
+          Seen: sip_trunk_header_secret {{ sip_trunk_header_secret | default('') | length }} chars,
+                sip_edge_token {{ sip_edge_token | default('') | length }} chars
+
+          Set both BEFORE upgrading, then re-create the SIP trunk once. To
+          generate each:
+            openssl rand -hex 32
+        success_msg: "sip_trunk_header_secret, sip_edge_token: [set]"
+      when: (llamenos_asterisk_enabled | default(false) | bool) or (kamailio_enabled | default(false) | bool)
+
+    # A vars file that still lists the carrier here would silently admit nobody.
+    - name: Assert the retired carrier variable is gone
+      ansible.builtin.assert:
+        that:
+          - (kamailio_carrier_sources | default([])) | length == 0
+        fail_msg: |
+          'kamailio_carrier_sources' is no longer used (#3240). Remove it from
+          your vars file. The edge now reads the carrier's addresses from the
+          app: re-create the SIP trunk once, listing them as `inboundMatch`.
+
     - name: Assert the TURN relay is configured when coturn is enabled
       ansible.builtin.assert:
         that:

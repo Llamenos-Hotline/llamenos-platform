@@ -11,10 +11,12 @@
  *   1. the edge strips `X-Llamenos-Trunk` from EVERY request, first of all;
  *   2. a request on UDP/TCP 5060 from neither the PBX nor a carrier address is
  *      refused with 403 and not relayed — including in-dialog requests;
- *   3. a request from a carrier address is stamped `X-Llamenos-Trunk: trunk`;
+ *   3. a carrier's INITIAL request is stamped
+ *      `X-Llamenos-Trunk: <trunk id>.<per-deployment secret>` (#3579), and the
+ *      carriers are the list the edge pulls from the app (#3240), the one writer;
  *   4. Asterisk identifies the trunk by that header, never by source address;
- *   5. the header is believable only because Asterisk's SIP listeners are
- *      reachable from the edge alone: nothing may publish them;
+ *   5. the secret is what makes the header believable; as well, nothing may
+ *      publish Asterisk's SIP listeners;
  *   6. a request inside a dialog is relayed to the request-URI its sender chose,
  *      so it is relayed only for a dialog the edge itself recorded (#3239) — and
  *      the Route's `received` is never honoured for it, which is what keeps the
@@ -27,8 +29,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { randomBytes } from 'node:crypto'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { TRUNK_HEADER } from '../../../../apps/worker/services/provider-setup/providers/asterisk'
 
@@ -60,6 +62,9 @@ function routeBody(cfg: string, header: string): string {
 /** Statements with whitespace collapsed, so two files that differ only in layout compare equal */
 const normalise = (body: string) => body.replace(/\s+/g, ' ').trim()
 
+/** The one header write: the trunk id from the pulled list, and the deployment's secret */
+const STAMP = `append_hf("${TRUNK_HEADER}: $(sht(carriers=>list){s.select,0,|}).$env(SIP_TRUNK_HEADER_SECRET)\\r\\n")`
+
 const CONFIGS = {
   docker: code(read(path.join(DOCKER, 'kamailio/kamailio.cfg'))),
   ansible: code(read(path.join(ANSIBLE, 'roles/kamailio/templates/kamailio.cfg.j2'))),
@@ -72,22 +77,57 @@ describe.each(Object.entries(CONFIGS))('%s Kamailio config: the carrier is authe
   })
 
   it('writes the trunk header in exactly one place: the carrier branch of route[CARRIER]', () => {
-    const writes = cfg.match(/append_hf\("X-Llamenos-Trunk[^)]*\)/gi) ?? []
-    expect(writes).toEqual([`append_hf("${TRUNK_HEADER}: trunk\\r\\n")`])
+    const writes = cfg.split('\n').filter((line) => /append_hf\("X-Llamenos-Trunk/i.test(line)).map((line) => line.trim())
+    expect(writes).toEqual([`${STAMP};`])
     // …and nothing else writes a header of that name another way.
     expect(cfg.match(/insert_hf|add_hf|\$hdr\(X-Llamenos/gi) ?? []).toEqual([])
-    expect(routeBody(cfg, 'route[CARRIER]')).toContain(`append_hf("${TRUNK_HEADER}: trunk\\r\\n");`)
+    expect(routeBody(cfg, 'route[CARRIER]')).toContain(STAMP)
   })
 
-  it('stamps only a source in the carrier address table, and refuses every other initial request on 5060', () => {
-    const body = normalise(routeBody(cfg, 'route[CARRIER]'))
-    // In order: clients (TLS) pass unstamped, the PBX passes unstamped, a
-    // carrier is stamped, an in-dialog request from anyone else passes UNSTAMPED
-    // (to the dialog check, which relays it only for a dialog the edge recorded),
-    // and any other initial request is refused and not relayed.
-    expect(body).toMatch(
-      /^if \(\$pr == "tls"\) \{ return; \} if \(ds_is_from_list\("1"\)\) \{ return; \} if \(allow_source_address\("1"\)\) \{ append_hf\("X-Llamenos-Trunk: trunk\\r\\n"\); return; \} if \(has_totag\(\)\) \{ return; \} xlog\([^)]*\); sl_send_reply\("403", "Forbidden"\); exit;$/,
+  it('stamps only the initial request of a listed carrier, and refuses every other initial request on 5060', () => {
+    // In order: clients (TLS) pass unstamped, the PBX passes unstamped, a listed
+    // carrier passes — stamped only outside a dialog, where the request's
+    // destination is not the sender's to choose — an in-dialog request from
+    // anyone else passes UNSTAMPED (to the dialog check), and any other initial
+    // request is refused and not relayed.
+    expect(normalise(routeBody(cfg, 'route[CARRIER]'))).toBe(
+      'if ($pr == "tls") { return; } if (ds_is_from_list("1")) { return; } '
+        + 'if ($sht(carriers=>list) != $null && is_in_subnet($si, "$(sht(carriers=>list){s.select,1,|})")) { '
+        + `if (!has_totag()) { ${STAMP}; } return; } `
+        + 'if (has_totag()) { return; } '
+        + 'xlog("L_WARN", "refused $rm from $si:$sp: not the PBX and not a carrier\\n"); '
+        + 'sl_send_reply("403", "Forbidden"); exit;',
     )
+  })
+
+  it('pulls the list from the app\'s internal route with the edge token, and keeps it through a failure', () => {
+    const pull = normalise(routeBody(cfg, 'route[CARRIERPULL]'))
+    expect(pull).toContain(
+      'http_client_query("$env(SIP_EDGE_APP_URL)/internal/sip-edge/carrier-sources", "", "Authorization: Bearer $env(SIP_EDGE_TOKEN)", "$var(body)")',
+    )
+    // Anything but a 200 list returns before the table is touched.
+    const refusal = pull.indexOf('return -1;')
+    expect(refusal).toBeGreaterThan(pull.indexOf('$var(code) != 200 || !jansson_array_size'))
+    expect(pull.indexOf('$sht(carriers=>')).toBeGreaterThan(refusal)
+    // The edge holds an entry to the same floor the app does: nothing wider than /8.
+    expect(pull).toContain('/([89]|[12][0-9]|3[0-2])$')
+    // The token goes to the app alone.
+    expect(cfg).toContain('modparam("http_client", "httpredirect", 0)')
+    expect(cfg).toContain('modparam("http_client", "query_result", 0)')
+  })
+
+  it('pulls on a timer, and when the app asks on the control listener with the edge token', () => {
+    expect(cfg).toContain('modparam("rtimer", "exec", "timer=carriers;route=CARRIERTICK")')
+    expect(normalise(routeBody(cfg, 'route[CARRIERTICK]'))).toContain('route(CARRIERPULL);')
+    const http = normalise(routeBody(cfg, 'event_route[xhttp:request]'))
+    // Refusals first: another listener, then a missing or wrong token, then any other request.
+    expect(http).toMatch(/^if \(\$Rp != 5070\) \{ [^}]*exit; \} if \(\$env\(SIP_EDGE_TOKEN\) == \$null \|\| \$hdr\(Authorization\) != "Bearer " \+ \$env\(SIP_EDGE_TOKEN\)\) \{ xhttp_reply\("403"/)
+    expect(http).toContain('if ($rm != "POST" || $hu != "/carriers/reload")')
+    expect(http.indexOf('route(CARRIERPULL);')).toBeGreaterThan(http.indexOf('/carriers/reload'))
+  })
+
+  it('takes no SIP on the control listener', () => {
+    expect(normalise(routeBody(cfg, 'route[REQINIT]')).startsWith('if ($Rp == 5070) { exit; }')).toBe(true)
   })
 
   it('applies the gate before the edge answers or relays anything', () => {
@@ -109,15 +149,24 @@ describe.each(Object.entries(CONFIGS))('%s Kamailio config: the carrier is authe
     expect(routeBody(cfg, 'request_route').trim().split('\n').map((l) => l.trim()).filter(Boolean)[1]).toBe('route(REQINIT);')
   })
 
-  it('loads permissions and reads the carrier table from the file the edge renders', () => {
-    expect(cfg).toContain('loadmodule "permissions.so"')
-    expect(cfg).toContain('modparam("permissions", "address_file", "/etc/kamailio/carrier-addresses.list")')
+  it('has no other source of carriers', () => {
+    expect(cfg).not.toMatch(/permissions\.so|address_file|allow_source_address|carrier-addresses/)
   })
 })
 
 describe('the docker config and the Ansible template agree', () => {
-  it('route[CARRIER] is the same policy in both', () => {
-    expect(normalise(routeBody(CONFIGS.docker, 'route[CARRIER]'))).toBe(normalise(routeBody(CONFIGS.ansible, 'route[CARRIER]')))
+  it.each(['route[CARRIER]', 'route[CARRIERTICK]', 'route[CARRIERPULL]', 'event_route[xhttp:request]'])(
+    '%s is the same in both',
+    (header) => {
+      expect(normalise(routeBody(CONFIGS.docker, header))).toBe(normalise(routeBody(CONFIGS.ansible, header)))
+    },
+  )
+
+  it('both load and configure the pull modules the same way', () => {
+    const pull = (cfg: string) =>
+      cfg.match(/(?:loadmodule "(?:htable|ipops|rtimer|http_client|jansson|xhttp)\.so"|modparam\("(?:http_client|rtimer)"[^\n]*\)|modparam\("htable", "htable", "carriers[^\n]*\)|^(?:max_while_loops|pv_buffer_size)=\d+)/gm)
+    expect(pull(CONFIGS.docker)).toEqual(pull(CONFIGS.ansible))
+    expect(pull(CONFIGS.docker)).toHaveLength(14)
   })
 
   it('both load the dialog module with the same parameters', () => {
@@ -126,9 +175,7 @@ describe('the docker config and the Ansible template agree', () => {
     expect(dialog(CONFIGS.docker)).toHaveLength(2)
   })
 
-  it('both strip first and gate inside REQINIT, with the same permissions parameters', () => {
-    const permissions = (cfg: string) => cfg.match(/(?:loadmodule "permissions\.so"|modparam\("permissions"[^)]*\))/g)
-    expect(permissions(CONFIGS.docker)).toEqual(permissions(CONFIGS.ansible))
+  it('both strip first and gate inside REQINIT', () => {
     for (const cfg of Object.values(CONFIGS)) {
       expect(normalise(routeBody(cfg, 'request_route')).startsWith(`remove_hf("${TRUNK_HEADER}"); route(REQINIT);`)).toBe(true)
     }
@@ -169,27 +216,100 @@ describe.each(Object.entries(CONFIGS))('%s Kamailio config: a request inside a d
   })
 })
 
-describe('the carrier address table reaches the edge', () => {
-  it('the docker entrypoint renders it from SIP_CARRIER_SOURCES into the file the config reads', () => {
-    const entrypoint = read(path.join(DOCKER, 'kamailio/kamailio-entrypoint.sh'))
-    expect(entrypoint).toContain('carrier_list=/etc/kamailio/carrier-addresses.list')
-    expect(entrypoint).toContain('SIP_CARRIER_SOURCES')
-  })
+describe('compose and Ansible wire the edge and the app to the same secrets and route (#3240, #3579)', () => {
+  const SECRETS = ['SIP_TRUNK_HEADER_SECRET', 'SIP_EDGE_TOKEN'] as const
 
-  it('both docker compose files hand the edge SIP_CARRIER_SOURCES, empty by default (no carrier accepted)', () => {
-    for (const file of ['docker-compose.yml', 'docker-compose.dev.yml']) {
-      expect(read(path.join(DOCKER, file)), file).toContain('- SIP_CARRIER_SOURCES=${SIP_CARRIER_SOURCES:-}')
+  /** The text of one service in a compose file, by its two-space-indented key */
+  function service(file: string, name: string): string {
+    const lines = read(path.join(DOCKER, file)).split('\n')
+    const start = lines.findIndex((l) => l === `  ${name}:`)
+    expect(start, `${name} in ${file}`).toBeGreaterThanOrEqual(0)
+    const end = lines.findIndex((l, i) => i > start && /^ {0,2}[a-z]/.test(l))
+    return lines.slice(start, end === -1 ? undefined : end).join('\n')
+  }
+
+  it('production compose hands both services the operator\'s secrets, with no default', () => {
+    for (const name of SECRETS) {
+      for (const svc of ['app', 'kamailio']) {
+        expect(service('docker-compose.yml', svc), `${svc} ${name}`).toContain(`${name}=\${${name}:-}`)
+      }
     }
+    expect(service('docker-compose.yml', 'app')).toContain('SIP_EDGE_CONTROL_URL=${SIP_EDGE_CONTROL_URL:-http://kamailio:5070}')
+    expect(service('docker-compose.yml', 'kamailio')).toContain('SIP_EDGE_APP_URL=${SIP_EDGE_APP_URL:-http://app:3000}')
   })
 
-  it('the Ansible role renders the table, mounts it where the config reads it, and defaults to none', () => {
-    const role = path.join(ANSIBLE, 'roles/kamailio')
-    expect(read(path.join(role, 'defaults/main.yml'))).toMatch(/^kamailio_carrier_sources: \[\]$/m)
-    expect(read(path.join(role, 'tasks/main.yml'))).toContain('dest: "{{ app_dir }}/services/kamailio/config/carrier-addresses.list"')
-    expect(read(path.join(role, 'templates/compose/kamailio.j2'))).toContain(
-      './config/carrier-addresses.list:/etc/kamailio/carrier-addresses.list:ro',
+  it('production compose starts the edge only after a preflight has judged both secrets', () => {
+    const preflight = service('docker-compose.yml', 'secrets-preflight-sip-edge')
+    for (const name of SECRETS) expect(preflight).toContain(`${name}=\${${name}:-}`)
+    expect(service('docker-compose.yml', 'kamailio')).toMatch(
+      /secrets-preflight-sip-edge:\s*\n\s*condition: service_completed_successfully/,
     )
-    expect(read(path.join(role, 'templates/carrier-addresses.list.j2'))).toContain('1 {{ source.split(\'/\')[0] }}')
+  })
+
+  it('the dev and e2e compose files wire the edge the same way', () => {
+    const kamailio = service('docker-compose.dev.yml', 'kamailio')
+    for (const name of [...SECRETS, 'SIP_EDGE_APP_URL']) expect(kamailio).toContain(`- ${name}=`)
+    const overlay = read(path.join(DOCKER, 'tests/telephony/docker-compose.carrier.yml'))
+    for (const name of SECRETS) {
+      expect(overlay.match(new RegExp(`- ${name}=\\$\\{${name}:\\?`, 'g')), name).toHaveLength(2)
+    }
+    expect(overlay).toContain('SIP_EDGE_APP_URL=http://app:3000')
+    expect(overlay).toContain('SIP_EDGE_CONTROL_URL=http://kamailio:5070')
+  })
+
+  it('Ansible renders the same two secrets to the app and to the edge', () => {
+    const worker = read(path.join(ANSIBLE, 'templates/env/_worker-required-env.j2'))
+    const edge = read(path.join(ANSIBLE, 'roles/kamailio/templates/env/kamailio.j2'))
+    for (const template of [worker, edge]) {
+      expect(template).toContain('SIP_TRUNK_HEADER_SECRET={{ sip_trunk_header_secret')
+      expect(template).toContain('SIP_EDGE_TOKEN={{ sip_edge_token')
+    }
+    expect(worker).toContain("SIP_EDGE_CONTROL_URL={{ sip_edge_control_url | default('http://kamailio:5070') }}")
+    expect(edge).toContain("SIP_EDGE_APP_URL={{ sip_edge_app_url | default('http://app:3000') }}")
+    expect(read(path.join(ANSIBLE, 'roles/kamailio/templates/compose/kamailio.j2'))).toMatch(/env_file:\s*\n\s*- \.env\.kamailio/)
+  })
+
+  it('no second source of carriers is left: SIP_CARRIER_SOURCES and kamailio_carrier_sources are gone', () => {
+    const walk = (dir: string): string[] =>
+      readdirSync(dir).flatMap((entry) => {
+        if (entry === 'node_modules' || entry === '.git' || entry === 'tests' || entry === 'secrets') return []
+        const full = path.join(dir, entry)
+        return statSync(full).isDirectory() ? walk(full) : [full]
+      })
+    const mentions = walk(DEPLOY)
+      .concat(path.join(DEPLOY, '../.env.example'))
+      .filter((file) => /SIP_CARRIER_SOURCES|kamailio_carrier_sources/.test(read(file)))
+      .map((file) => path.relative(DEPLOY, file))
+    // preflight.yml names the retired variable to refuse a vars file that still sets it.
+    expect(mentions).toEqual(['ansible/playbooks/preflight.yml'])
+  })
+})
+
+describe('no reverse proxy serves the app\'s internal routes (#3240)', () => {
+  const walk = (dir: string): string[] =>
+    readdirSync(dir).flatMap((entry) => {
+      if (entry === 'node_modules' || entry === '.git' || entry === 'tests' || entry === 'scripts') return []
+      const full = path.join(dir, entry)
+      return statSync(full).isDirectory() ? walk(full) : [full]
+    })
+  const caddyConfigs = walk(DEPLOY).filter((f) => /(?:Caddyfile[^/]*|caddy\.j2)$/.test(f))
+  /** Top-level blocks that proxy to the app, by the unindented lines that open and close them */
+  const appSites = caddyConfigs.flatMap((file) =>
+    (read(file).match(/^\S[^\n]*\{\n(?:(?:[ \t][^\n]*|\{%[^\n]*|#[^\n]*)?\n)*?\}/gm) ?? [])
+      .filter((block) => /reverse_proxy app:3000/.test(block))
+      .map((block) => [`${path.relative(DEPLOY, file)} ${block.split('\n')[0]}`, block] as const),
+  )
+
+  it('finds the sites that proxy to the app (the scan is not vacuous)', () => {
+    const proxied = caddyConfigs.reduce((n, f) => n + (code(read(f)).match(/reverse_proxy app:3000/g)?.length ?? 0), 0)
+    const inSites = appSites.reduce((n, [, block]) => n + (code(block).match(/reverse_proxy app:3000/g)?.length ?? 0), 0)
+    expect(inSites).toBe(proxied)
+    expect(appSites.length).toBeGreaterThanOrEqual(7)
+  })
+
+  // asterisk-call.e2e.ts also asks a real Caddy, running deploy/docker/Caddyfile.
+  it.each(appSites)('%s answers /internal itself with 404', (_site, block) => {
+    expect(normalise(block)).toContain('handle /internal* { respond 404 }')
   })
 })
 
@@ -201,9 +321,10 @@ describe('the PBX identifies the trunk by header, never by source address', () =
     expect(order).toEqual(['username', 'header'])
   })
 
-  it('the edge writes the header and value the provider matches on', () => {
-    // asterisk.ts matches `${TRUNK_HEADER}: trunk`; the configs stamp the same.
-    expect(CONFIGS.docker).toContain(`append_hf("${TRUNK_HEADER}: trunk\\r\\n")`)
+  it('the edge writes the header the provider matches on, with the same trunk id and secret', () => {
+    // asterisk.ts writes `match_header: <header>: <trunk id>.<SIP_TRUNK_HEADER_SECRET>`
+    // (asterisk-trunk-provisioning.test.ts); the edge takes the id from the list the app serves.
+    expect(CONFIGS.docker).toContain(STAMP)
     expect(TRUNK_HEADER).toBe('X-Llamenos-Trunk')
   })
 })
@@ -300,80 +421,40 @@ describe('docs never tell an operator to name the edge as the carrier', () => {
   })
 })
 
-describe('kamailio-entrypoint.sh renders the carrier table', () => {
+describe('kamailio-entrypoint.sh refuses to start an edge that cannot be trusted', () => {
   const entrypoint = read(path.join(DOCKER, 'kamailio/kamailio-entrypoint.sh'))
-  /** Only the carrier section, run in isolation: no openssl, no kamailio */
+  /** Only that section, run in isolation: no openssl, no kamailio */
   const section = entrypoint.slice(
-    entrypoint.indexOf('# ── Carrier sources'),
+    entrypoint.indexOf('# ── The carrier list and the trunk header'),
     entrypoint.indexOf("# The image's own command"),
   )
-
-  function render(sources: string | undefined, hosts: Record<string, string> = {}) {
-    const dir = mkdtempSync(path.join(tmpdir(), 'carrier-sources-'))
-    const bin = path.join(dir, 'bin')
-    mkdirSync(bin)
-    // A getent that answers from the table the test gives it.
-    const table = Object.entries(hosts).map(([h, ip]) => `${h}) echo "${ip} STREAM ${h}";;`).join('\n')
-    writeFileSync(path.join(bin, 'getent'), `#!/bin/sh\ncase "$2" in\n${table}\nesac\n`)
-    chmodSync(path.join(bin, 'getent'), 0o755)
-    const list = path.join(dir, 'carrier-addresses.list')
-    const script = [
-      'set -eu',
-      'pbx_host=kamailio; edge_host=sip.example.org',
-      section.replace('/etc/kamailio/carrier-addresses.list', list),
-    ].join('\n')
-    const result = spawnSync('sh', ['-c', script], {
-      encoding: 'utf8',
-      env: { PATH: `${bin}:${process.env.PATH}`, ...(sources === undefined ? {} : { SIP_CARRIER_SOURCES: sources }) },
-    })
-    let rows: string[] = []
-    try {
-      rows = read(list).split('\n').filter((l) => l && !l.startsWith('#'))
-    } catch {
-      /* not written: the script stopped */
-    }
-    return { status: result.status, stderr: result.stderr, rows }
+  const good = {
+    SIP_TRUNK_HEADER_SECRET: randomBytes(32).toString('hex'),
+    SIP_EDGE_TOKEN: randomBytes(32).toString('hex'),
+    SIP_EDGE_APP_URL: 'http://app:3000',
   }
+  const run = (env: Record<string, string>) =>
+    spawnSync('sh', ['-c', `set -eu\n${section}`], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', ...env } })
 
-  it('renders addresses, CIDRs and resolved hostnames as group-1 rows; an empty list accepts nobody', () => {
-    expect(render(undefined).rows).toEqual([])
-    expect(render('').rows).toEqual([])
-    const out = render('203.0.113.7, 198.51.100.0/24 sip.carrier.example', { 'sip.carrier.example': '192.0.2.50' })
-    expect(out.status).toBe(0)
-    expect(out.rows).toEqual(['1 203.0.113.7 32 0 carrier', '1 198.51.100.0 24 0 carrier', '1 192.0.2.50 32 0 carrier'])
-  })
-
-  it('skips a hostname that does not resolve, rather than take the client edge down with it', () => {
-    const out = render('203.0.113.7 gone.carrier.example')
-    expect(out.status).toBe(0)
-    expect(out.rows).toEqual(['1 203.0.113.7 32 0 carrier'])
-    expect(out.stderr).toContain("carrier host 'gone.carrier.example' does not resolve")
+  it('starts with both secrets and the app URL', () => {
+    expect(section.length).toBeGreaterThan(200)
+    expect(run(good).status).toBe(0)
   })
 
   it.each([
-    ['0.0.0.0/0', 'prefix length must be 8-32'],
-    ['10.0.0.0/7', 'prefix length must be 8-32'],
-    ['10.0.0.0/33', 'prefix length must be 8-32'],
-    ['10.0.0.0/x', 'bad prefix length'],
-    ['0.0.0.0', 'not a carrier address'],
-    ['127.0.0.1', 'not a carrier address'],
-    ['256.1.1.1', 'neither an IPv4 address nor a hostname'],
-    ['kamailio', 'names the edge or the PBX'],
-    ['sip.example.org', 'names the edge or the PBX'],
-    ['asterisk', 'names the edge or the PBX'],
-    ['localhost', 'names the edge or the PBX'],
-    ['bad host!', 'neither an IPv4 address nor a hostname'],
-    ['evil.example/24', 'a CIDR must be an IPv4 network'],
-  ])('refuses %s and does not start', (source, reason) => {
-    const out = render(`203.0.113.7 ${source}`.replace(' bad host!', ' bad!host'), { 'evil.example': '192.0.2.9' })
+    ['SIP_TRUNK_HEADER_SECRET', ''],
+    ['SIP_TRUNK_HEADER_SECRET', 'trunk'],
+    ['SIP_TRUNK_HEADER_SECRET', `${'a1b2'.repeat(10)}"x`],
+    ['SIP_EDGE_TOKEN', ''],
+    ['SIP_EDGE_TOKEN', 'short'],
+    ['SIP_EDGE_APP_URL', ''],
+    ['SIP_EDGE_APP_URL', 'app:3000'],
+    ['SIP_EDGE_APP_URL', 'http://app:3000/'],
+  ])('does not start when %s is %j, and says which', (name, value) => {
+    const out = run({ ...good, [name]: value })
     expect(out.status).toBe(1)
-    expect(out.stderr).toContain(reason)
-    expect(out.rows).toEqual([])
-  })
-
-  it('refuses a hostname that resolves to a loopback address', () => {
-    const out = render('sneaky.example', { 'sneaky.example': '127.0.0.1' })
-    expect(out.status).toBe(1)
-    expect(out.stderr).toContain('resolves to 127.0.0.1')
+    expect(out.stderr).toContain(name)
+    // The value is never printed.
+    if (value.length > 8 && name !== 'SIP_EDGE_APP_URL') expect(out.stderr).not.toContain(value)
   })
 })

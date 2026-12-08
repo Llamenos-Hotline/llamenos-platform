@@ -169,9 +169,11 @@
       - llamenos_internal_subnet is defined
       - llamenos_internal_ip_range is defined
       - asterisk_internal_ip is defined
+      - kamailio_internal_ip is defined
     fail_msg: >-
-      llamenos_internal_subnet, llamenos_internal_ip_range and asterisk_internal_ip
-      are required (#2136). They are in vars.example.yml; copy them into vars.yml.
+      llamenos_internal_subnet, llamenos_internal_ip_range, asterisk_internal_ip
+      and kamailio_internal_ip are required (#2136, #3579). They are in
+      vars.example.yml; copy them into vars.yml.
   tags: [docker, deploy]
 
 - name: Create the llamenos-internal Docker network with its declared subnet

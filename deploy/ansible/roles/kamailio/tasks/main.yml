@@ -30,36 +30,17 @@
           - sip:asterisk2.internal:5060
     success_msg: "Dispatcher targets: {{ kamailio_dispatcher_targets | length }} backend(s)"
 
-# Strict, because a malformed entry is dropped by the daemon at load and a
-# loose one is the open edge: a prefix shorter than /8 is every address, and the
-# loopback/unspecified ranges are never a carrier.
-- name: Assert the carrier sources are carrier addresses
+# Without them the edge would stamp a value anyone can guess, or none the PBX
+# knows, and could never learn who the carrier is.
+- name: Assert the trunk header secret and the edge token are set
   ansible.builtin.assert:
     that:
-      - kamailio_carrier_sources is sequence
-      - kamailio_carrier_sources is not string
-      - >-
-        kamailio_carrier_sources
-        | reject('match', '^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(/([0-9]|[12][0-9]|3[0-2]))?$')
-        | list | length == 0
-      - >-
-        kamailio_carrier_sources
-        | select('match', '^(0|127)\\.')
-        | list | length == 0
-      - >-
-        kamailio_carrier_sources
-        | select('match', '.*/')
-        | map('regex_replace', '^.*/', '')
-        | map('int')
-        | select('lt', 8)
-        | list | length == 0
+      - sip_trunk_header_secret | default('') is match('^[A-Za-z0-9_-]{32,}$')
+      - sip_edge_token | default('') is match('^[A-Za-z0-9_-]{32,}$')
     fail_msg: |
-      kamailio_carrier_sources must list the CARRIER's source addresses: IPv4
-      addresses or IPv4 CIDRs with a prefix of /8 or longer, never a loopback or
-      unspecified address. It is where the carrier is authenticated; naming the
-      edge, the PBX or a wide network would make everything that reaches UDP/TCP
-      5060 the carrier.
-    success_msg: "Carrier sources: {{ kamailio_carrier_sources | length }} address(es)"
+      REQUIRED: sip_trunk_header_secret and sip_edge_token, each at least 32
+      characters of A-Z a-z 0-9 _ - . Generate each with: openssl rand -hex 32
+    success_msg: "sip_trunk_header_secret, sip_edge_token: [set]"
 
 - name: Assert the advertised SIP addresses are real, not a wildcard
   ansible.builtin.assert:
@@ -138,16 +119,11 @@
     mode: "0644"
   notify: Restart kamailio service
 
-# 0644 for the reason the other configs are: the container's root is a remapped
-# uid under docker_userns_remap. Public addresses, no key material.
-- name: Template the carrier source addresses
-  ansible.builtin.template:
-    src: carrier-addresses.list.j2
-    dest: "{{ app_dir }}/services/kamailio/config/carrier-addresses.list"
-    owner: "{{ deploy_user }}"
-    group: "{{ deploy_group }}"
-    mode: "0644"
-  notify: Restart kamailio service
+# The carrier list this role used to render: the edge now pulls it from the app.
+- name: Remove the retired carrier address list
+  ansible.builtin.file:
+    path: "{{ app_dir }}/services/kamailio/config/carrier-addresses.list"
+    state: absent
 
 - name: Template TLS configuration
   ansible.builtin.template:

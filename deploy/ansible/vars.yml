@@ -193,6 +193,9 @@ turn_realm: "{{ domain }}"
 llamenos_internal_subnet: "172.30.255.0/24"
 llamenos_internal_ip_range: "172.30.255.128/25"
 asterisk_internal_ip: "172.30.255.10"
+# The SIP edge's address on that network, pinned for the same reason: the PBX's
+# SIP ACL refuses every other address on it. Inside the subnet, outside the range.
+kamailio_internal_ip: "172.30.255.11"
 # The one address a TURN relay may send to. Leave it at Asterisk's.
 turn_media_peer_ip: "{{ asterisk_internal_ip }}"
 
@@ -201,6 +204,17 @@ turn_media_peer_ip: "{{ asterisk_internal_ip }}"
 # volunteer's SIP credential at once, which is why it is not HMAC_SECRET.
 # Generate with: openssl rand -hex 32
 sip_registrar_secret: ""
+
+# The SIP edge. REQUIRED when llamenos_asterisk_enabled or kamailio_enabled is
+# true; each at least 32 characters of A-Z a-z 0-9 _ - (openssl rand -hex 32).
+# sip_trunk_header_secret is the unguessable half of the header the edge stamps
+# on carrier calls (re-create the SIP trunk after changing it); sip_edge_token
+# is what the edge and the app present to each other.
+sip_trunk_header_secret: ""
+sip_edge_token: ""
+# The two as they reach each other. Set them only when they are on different hosts.
+# sip_edge_app_url: "http://app:3000"
+# sip_edge_control_url: "http://kamailio:5070"
 
 # ─── Server Identity ─────────────────────────────────────────────
 # Generate with: openssl rand -hex 32

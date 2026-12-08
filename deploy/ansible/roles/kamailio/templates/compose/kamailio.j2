@@ -22,7 +22,6 @@ services:
       # put it on one.
       - ./config/kamailio.cfg:/etc/kamailio/kamailio.cfg:ro
       - ./config/dispatcher.list:/etc/kamailio/dispatcher.list:ro
-      - ./config/carrier-addresses.list:/etc/kamailio/carrier-addresses.list:ro
       - ./config/tls.cfg:/etc/kamailio/tls.cfg:ro
 {% if kamailio_tls_enabled | default(true) | bool %}
       # The TLS material tls.cfg names. WITHOUT this mount the certificate is
@@ -35,8 +34,14 @@ services:
       # llamenos-sip-tls-reload timer, not by a restart.
       - {{ kamailio_tls_cert_source_dir | default(kamailio_tls_dir) }}:{{ kamailio_tls_container_dir }}:ro
 {% endif %}
+    # The trunk header secret, the edge token and the app's URL (kamailio.cfg
+    # reads them with $env). 0600 on the host.
+    env_file:
+      - .env.kamailio
+    # Pinned: the PBX's SIP ACL names this address (roles/llamenos-asterisk).
     networks:
-      - llamenos-internal
+      llamenos-internal:
+        ipv4_address: {{ kamailio_internal_ip }}
     healthcheck:
       test: ["CMD", "kamcmd", "core.version"]
       interval: 30s

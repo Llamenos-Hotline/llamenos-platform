@@ -79,6 +79,12 @@
 
 # ─── API origin — api.<parent> ──────────────────────────────────────
 {$API_DOMAIN} {
+	# The app's internal routes (the SIP edge's carrier list) are for the
+	# internal network only: no public request reaches them (#3240).
+	handle /internal* {
+		respond 404
+	}
+
 	# NO `encode` here, on purpose — see COMPRESSION at the top of this file.
 	# The mobile HTTP stacks (OkHttp, URLSession) and browsers send
 	# Accept-Encoding by default, so an `encode` line would compress nearly

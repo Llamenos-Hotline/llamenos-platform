@@ -399,6 +399,11 @@ CALLING_VARS = {
     "ARI_REST_URL": "llamenos_asterisk_enabled",
     "ARI_USERNAME": "llamenos_asterisk_enabled",
     "ARI_PASSWORD": "llamenos_asterisk_enabled",
+    # The SIP edge (#3579, #3240): without them no trunk can be created and the
+    # edge learns no carrier.
+    "SIP_TRUNK_HEADER_SECRET": "llamenos_asterisk_enabled",
+    "SIP_EDGE_TOKEN": "llamenos_asterisk_enabled",
+    "SIP_EDGE_CONTROL_URL": "llamenos_asterisk_enabled",
     "TURN_HOST": "llamenos_coturn_enabled",
     "TURN_SECRET": "llamenos_coturn_enabled",
     "SIP_TLS_CA_FILE": "kamailio_enabled",

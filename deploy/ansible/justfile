@@ -294,6 +294,8 @@ generate-secrets:
     echo "server_secret: $(openssl rand -hex 32)"
     echo "ari_password: $(openssl rand -base64 24)"
     echo "bridge_secret: $(openssl rand -base64 24)"
+    echo "sip_trunk_header_secret: $(openssl rand -hex 32)"
+    echo "sip_edge_token: $(openssl rand -hex 32)"
     echo "grafana_admin_password: $(openssl rand -base64 24)"
     echo ""
     echo "Copy these into your vars.yml before encrypting."

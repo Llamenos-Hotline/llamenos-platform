@@ -1,4 +1,10 @@
 {$DOMAIN:localhost} {
+	# The app's internal routes (the SIP edge's carrier list) are for the
+	# internal network only: no public request reaches them (#3240).
+	handle /internal* {
+		respond 404
+	}
+
 	# API, telephony, and messaging routes → app
 	handle /api/* {
 		reverse_proxy app:3000

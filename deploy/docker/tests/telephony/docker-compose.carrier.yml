@@ -64,6 +64,10 @@ services:
       - ARI_PASSWORD=${ARI_PASSWORD:?ARI_PASSWORD is required — the credential Asterisk's ari.conf is rendered from}
       - TURN_HOST=${TURN_HOST:-}
       - TURN_SECRET=${TURN_SECRET:-}
+      # The SIP edge, by its name on the compose network (sip-edge-env.sh).
+      - SIP_TRUNK_HEADER_SECRET=${SIP_TRUNK_HEADER_SECRET:?source sip-edge-env.sh}
+      - SIP_EDGE_TOKEN=${SIP_EDGE_TOKEN:?source sip-edge-env.sh}
+      - SIP_EDGE_CONTROL_URL=http://kamailio:5070
       - SIP_TLS_CA_FILE=/var/lib/llamenos/sip-tls/kamailio.pem
     volumes:
       - sip-tls-anchor:/var/lib/llamenos/sip-tls:ro
@@ -89,14 +93,17 @@ services:
 
   kamailio:
     environment:
-      # The simulated carrier is the one source the edge accepts on 5060 besides
-      # the PBX, and the one whose requests it stamps `X-Llamenos-Trunk` — the
-      # operator's `inboundMatch` for it, as the edge's allowlist. By name, which
-      # the edge resolves when it starts; the carrier is up first.
-      - SIP_CARRIER_SOURCES=sip-carrier
+      # No carrier is configured here: the test creates the SIP trunk through the
+      # API, and the edge pulls the simulated carrier's address from the app,
+      # which runs in this project.
+      - SIP_TRUNK_HEADER_SECRET=${SIP_TRUNK_HEADER_SECRET:?source sip-edge-env.sh}
+      - SIP_EDGE_TOKEN=${SIP_EDGE_TOKEN:?source sip-edge-env.sh}
+      - SIP_EDGE_APP_URL=http://app:3000
     depends_on:
       sip-carrier:
         condition: service_started
+      app:
+        condition: service_healthy
 
   asterisk:
     depends_on:

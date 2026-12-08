@@ -221,6 +221,8 @@ describe('asteriskProvider.createSipTrunk', () => {
     // with no list the carrier's SIP host is the allowlist, so it is held to the same rule
     [{ domain: 'kamailio' }, 'not the carrier'],
     [{ domain: '127.0.0.1:5060' }, 'not the carrier'],
+    // the edge holds the whole resolved list in a fixed buffer, so it is bounded here
+    [{ domain: 'sip.carrier.example', inboundMatch: Array.from({ length: 65 }, (_, i) => `203.0.113.${i}`) }, 'at most 64'],
   ])('refuses %j before touching the PBX', async (request, reason) => {
     const err = await asteriskProvider.createSipTrunk(CREDENTIALS, request).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(ProviderApiError)

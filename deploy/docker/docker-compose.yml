@@ -184,6 +184,15 @@ services:
       - ARI_REST_URL=${ARI_REST_URL:-http://asterisk:8088/ari}
       - ARI_USERNAME=${ARI_USERNAME:-llamenos}
       - ARI_PASSWORD=${ARI_PASSWORD:-}
+      # The SIP edge (profile: telephony). SIP_TRUNK_HEADER_SECRET is written into
+      # the trunk's `identify`, so only a request the edge stamped is the carrier
+      # (#3579); SIP_EDGE_TOKEN is what the edge presents to pull the carrier
+      # allowlist, and the app to ask it to pull now (#3240). Both must be set to
+      # the values the kamailio service gets; the secrets preflight refuses a
+      # weak one. Unset = a SIP trunk cannot be created.
+      - SIP_TRUNK_HEADER_SECRET=${SIP_TRUNK_HEADER_SECRET:-}
+      - SIP_EDGE_TOKEN=${SIP_EDGE_TOKEN:-}
+      - SIP_EDGE_CONTROL_URL=${SIP_EDGE_CONTROL_URL:-http://kamailio:5070}
       # CoTURN relay (profile: telephony). Both must be set for /sip-token
       # to return time-limited TURN credentials; TURN_SECRET must equal the
       # coturn --static-auth-secret above. Unset = STUN-only ICE servers.
@@ -547,14 +556,15 @@ services:
       # What the PBX and carriers dial for UDP/TCP 5060: Kamailio's name on the
       # `internal` network.
       - SIP_PBX_ADVERTISE=${SIP_PBX_ADVERTISE:-kamailio:5060}
-      # Who the edge accepts on UDP/TCP 5060 besides the PBX: the carrier's
-      # source addresses (IPv4, IPv4 CIDR or hostname), the same list the
-      # operator gives as `inboundMatch` when it creates the SIP trunk. The edge
-      # authenticates the carrier and tells the PBX which trunk a call is from;
-      # the PBX cannot, because it only ever sees the edge's address. Empty (the
-      # default) accepts no carrier, so the trunk takes no call. Never name the
-      # edge or the PBX here. See kamailio/kamailio-entrypoint.sh.
-      - SIP_CARRIER_SOURCES=${SIP_CARRIER_SOURCES:-}
+      # The edge authenticates the carrier and tells the PBX which trunk a call
+      # is from; the PBX cannot, because it only ever sees the edge's address.
+      # Who the carrier is comes from the app, which stored it when the SIP
+      # trunk was created: pulled from SIP_EDGE_APP_URL with SIP_EDGE_TOKEN.
+      # SIP_TRUNK_HEADER_SECRET is the unguessable half of the header value the
+      # PBX identifies the trunk by. The app service above gets the same two.
+      - SIP_TRUNK_HEADER_SECRET=${SIP_TRUNK_HEADER_SECRET:-}
+      - SIP_EDGE_TOKEN=${SIP_EDGE_TOKEN:-}
+      - SIP_EDGE_APP_URL=${SIP_EDGE_APP_URL:-http://app:3000}
     volumes:
       - ./kamailio/kamailio.cfg:/etc/kamailio/kamailio.cfg:ro
       # The TEMPLATE, not the live config: tls.cfg names the certificate and
@@ -578,6 +588,9 @@ services:
       - internal
       - sip-edge
     depends_on:
+      # No edge on a blank or placeholder trunk secret or edge token (#3579).
+      secrets-preflight-sip-edge:
+        condition: service_completed_successfully
       asterisk:
         condition: service_healthy
     healthcheck:
@@ -886,6 +899,14 @@ services:
     environment:
       - "ARI_PASSWORD=${ARI_PASSWORD:-}"
       - "BRIDGE_SECRET=${BRIDGE_SECRET:-}"
+
+  secrets-preflight-sip-edge:
+    <<: *secrets-preflight
+    profiles: ["telephony"]
+    command: ["SIP_TRUNK_HEADER_SECRET", "SIP_EDGE_TOKEN"]
+    environment:
+      - "SIP_TRUNK_HEADER_SECRET=${SIP_TRUNK_HEADER_SECRET:-}"
+      - "SIP_EDGE_TOKEN=${SIP_EDGE_TOKEN:-}"
 
   secrets-preflight-turn:
     <<: *secrets-preflight

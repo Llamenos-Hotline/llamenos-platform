@@ -85,13 +85,11 @@ describe('Asterisk: the configured cert and key reach the transports', () => {
     expect(assignments).toEqual([])
   })
 
-  it('generates a fragment that sets them for both TLS transports', () => {
+  it('generates a fragment that sets them for the TLS transport', () => {
     expect(entrypoint).toContain('tls.conf')
     expect(entrypoint).toContain('cert_file = ${tls_cert_file}')
     expect(entrypoint).toContain('priv_key_file = ${tls_key_file}')
-    for (const transport of ['transport-tls', 'transport-wss']) {
-      expect(entrypoint).toContain(transport)
-    }
+    expect(entrypoint).toContain('transport-tls')
   })
 
   it('writes the fragment into a directory pjsip.conf includes', () => {

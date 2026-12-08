@@ -42,6 +42,10 @@ services:
     <<: *preflight-off
     profiles: ["preflight-off", "telephony"]
   secrets-preflight-turn: *preflight-off
+  # The base file's kamailio waits on this, and both are in `telephony`.
+  secrets-preflight-sip-edge:
+    <<: *preflight-off
+    profiles: ["preflight-off", "telephony"]
   secrets-preflight-glitchtip: *preflight-off
   secrets-preflight-signal: *preflight-off
   notifier-db-init: *preflight-off
@@ -369,14 +373,15 @@ services:
       - SIP_EDGE_ADVERTISE=${SIP_EDGE_ADVERTISE:-}
       - SIP_EDGE_TLS_PUBLISHED_PORT=${SIPS_PORT:-5061}
       - SIP_PBX_ADVERTISE=${SIP_PBX_ADVERTISE:-kamailio:5060}
-      # Who the edge accepts on UDP/TCP 5060 besides the PBX: the carrier's
-      # source addresses (IPv4, IPv4 CIDR or hostname), the same list the
-      # operator gives as `inboundMatch` when it creates the SIP trunk. The edge
-      # authenticates the carrier and tells the PBX which trunk a call is from;
-      # the PBX cannot, because it only ever sees the edge's address. Empty (the
-      # default) accepts no carrier, so the trunk takes no call. Never name the
-      # edge or the PBX here. See kamailio/kamailio-entrypoint.sh.
-      - SIP_CARRIER_SOURCES=${SIP_CARRIER_SOURCES:-}
+      # Throwaway values for a local stack, never a deployment. The edge pulls
+      # the carrier allowlist from the app on the host (`bun run dev:server`):
+      # give that process the same SIP_TRUNK_HEADER_SECRET and SIP_EDGE_TOKEN
+      # (.env.example) or it cannot create a trunk and the edge pulls nothing.
+      - SIP_TRUNK_HEADER_SECRET=${SIP_TRUNK_HEADER_SECRET:-devdevdevdevdevdevdevdevdevdevdevdev}
+      - SIP_EDGE_TOKEN=${SIP_EDGE_TOKEN:-devdevdevdevdevdevdevdevdevdevdevdev}
+      - SIP_EDGE_APP_URL=${SIP_EDGE_APP_URL:-http://host.docker.internal:3000}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./kamailio/kamailio.cfg:/etc/kamailio/kamailio.cfg:ro
       - ./kamailio/tls.cfg.template:/usr/local/share/llamenos/tls.cfg.template:ro

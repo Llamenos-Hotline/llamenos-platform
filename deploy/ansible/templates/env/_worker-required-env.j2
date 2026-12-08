@@ -160,6 +160,19 @@ ARI_USERNAME={{ ari_username | default('llamenos') }}
 ARI_PASSWORD={{ ari_password }}
 {% endif %}
 {#
+  The SIP edge (#3579, #3240). SIP_TRUNK_HEADER_SECRET is written into the PBX
+  trunk's `identify`, so only a request the edge stamped is the carrier.
+  SIP_EDGE_TOKEN guards the carrier list the edge pulls from the app, and the
+  app's request that it pull now. roles/kamailio renders the same two for the
+  edge, from the same vars, so they cannot disagree. sip_edge_control_url is the
+  edge as the app reaches it; set it when the edge is on another host.
+#}
+{% if (llamenos_asterisk_enabled | default(false) | bool) or (kamailio_enabled | default(false) | bool) %}
+SIP_TRUNK_HEADER_SECRET={{ sip_trunk_header_secret }}
+SIP_EDGE_TOKEN={{ sip_edge_token }}
+SIP_EDGE_CONTROL_URL={{ sip_edge_control_url | default('http://kamailio:5070') }}
+{% endif %}
+{#
   SSRF_SIDECAR_HOSTS — the hostnames of the stack's OWN sidecars that
   apps/worker/lib/ssrf-guard.ts's safeFetch may connect to although they
   resolve to private (compose-network) addresses (#2155, #3432). It is an

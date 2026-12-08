@@ -89,6 +89,16 @@ describe('secrets-preflight.sh', () => {
     expect(preflight({ NOTIFIER_TOKEN_SECRET: `${RANDOM_64.slice(0, 40)}/ab+cd=` }, ['NOTIFIER_TOKEN_SECRET']).code).toBe(0)
   })
 
+  // The app and the edge take only [A-Za-z0-9_-]; a value they would refuse must
+  // be refused here, by name, before anything starts (#3579).
+  it.each(['SIP_TRUNK_HEADER_SECRET', 'SIP_EDGE_TOKEN'])('holds %s to characters a SIP header can carry', (name) => {
+    const base64 = preflight({ [name]: `${RANDOM_64.slice(0, 40)}/ab+cd=` }, [name])
+    expect(base64.code).toBe(1)
+    expect(base64.out).toContain(`REFUSING TO START: ${name}`)
+    expect(base64.out).toMatch(/other than A-Z a-z 0-9 _ -/)
+    expect(preflight({ [name]: RANDOM_64 }, [name]).code).toBe(0)
+  })
+
   it('refuses to run with no names rather than pass vacuously', () => {
     expect(preflight({}, []).code).toBe(2)
   })
