@@ -7,7 +7,8 @@
  * End to end through the CLI, in a scratch git repo holding a copy of this
  * repo's drizzle tree as "main". The open-PR sweep runs against a stand-in
  * `gh` (MIGRATION_CLAIMS_GH) that serves a fixture and records that it was
- * called, so the test can also pin when the sweep is NOT made.
+ * called, so the test can also pin when the sweep is NOT made. It truncates
+ * file lists where GitHub does (#3643).
  */
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
@@ -123,20 +124,55 @@ interface FakePr {
   files: { path: string }[]
 }
 
-/** A stand-in `gh` serving `prs`, recording every call to `<root>/gh-called`. */
-function fakeGh(r: Repo, prs: FakePr[] | 'fail'): string {
+/** `gh pr list --json files` is the GraphQL connection's first page. */
+const LIST_FILES_CAP = 100
+/** `GET pulls/{n}/files` stops here, across all its pages. */
+const REST_FILES_CAP = 3000
+
+/**
+ * A stand-in `gh` serving `prs`, recording every call to `<root>/gh-called`.
+ * `pr list` cuts each file list to its first 100 and reports the true count as
+ * `changedFiles`; `api …/pulls/{n}/files` serves the pages of `--slurp`, up to
+ * 3000 files. Neither says that it cut anything, as GitHub does not.
+ * `'fail'` fails every call; `'fail-files'` only the file reads.
+ */
+function fakeGh(r: Repo, prs: FakePr[] | 'fail', mode?: 'fail-files'): string {
   const bin = join(r.root, 'fake-gh')
   const fixture = join(r.root, 'prs.json')
-  writeFileSync(fixture, prs === 'fail' ? '' : JSON.stringify(prs))
+  const list = prs === 'fail' ? [] : prs
+  writeFileSync(
+    fixture,
+    JSON.stringify(list.map((p) => ({ ...p, changedFiles: p.files.length, files: p.files.slice(0, LIST_FILES_CAP) }))),
+  )
+  for (const pr of list) {
+    const all = pr.files.slice(0, REST_FILES_CAP).map((f) => ({ filename: f.path }))
+    const pages = []
+    for (let i = 0; i < all.length; i += 100) pages.push(all.slice(i, i + 100))
+    writeFileSync(join(r.root, `files-${pr.number}.json`), JSON.stringify(pages))
+  }
+  const fail = 'echo "HTTP 502" >&2; exit 1'
   writeFileSync(
     bin,
-    prs === 'fail'
-      ? `#!/bin/sh\necho called >> "${r.root}/gh-called"\necho "HTTP 502" >&2\nexit 1\n`
-      : `#!/bin/sh\necho "$@" >> "${r.root}/gh-called"\ncat "${fixture}"\n`,
+    `#!/bin/sh
+echo "$@" >> "${r.root}/gh-called"
+${prs === 'fail' ? fail : ''}
+case "$1" in
+  pr) cat "${fixture}" ;;
+  api)
+    ${mode === 'fail-files' ? fail : ''}
+    for url; do :; done
+    n=\${url#*/pulls/}
+    cat "${r.root}/files-\${n%%/*}.json" ;;
+esac
+`,
   )
   chmodSync(bin, 0o755)
   return bin
 }
+
+/** `count` paths that sort before drizzle/, as a large client change's do. */
+const clientFiles = (count: number) =>
+  Array.from({ length: count }, (_, i) => ({ path: `apps/ios/Sources/File${String(i).padStart(4, '0')}.swift` }))
 
 function run(r: Repo, args: string[], gh?: string): { code: number; out: string } {
   const p = Bun.spawnSync([process.execPath, join(ROOT, 'scripts', 'check-migration-claims.ts'), '--root', r.root, '--base', r.base, ...args], {
@@ -343,5 +379,60 @@ describe('the open-PR sweep', () => {
     const res = run(r, ['--against-open-prs'], fakeGh(r, 'fail'))
     expect(res.code).toBe(2)
     expect(res.out).toContain('gh pr list failed: HTTP 502')
+  })
+})
+
+describe('open PRs larger than one page of files (#3643)', () => {
+  const big = (migration: string, before = 150) => ({
+    number: 3247,
+    createdAt: OLDER,
+    headRefName: 'big',
+    files: [...clientFiles(before), { path: `drizzle/migrations/${migration}` }],
+  })
+  const small = { number: 3300, createdAt: OLDER, headRefName: 'small', files: [{ path: 'README.md' }] }
+  const calls = (r: Repo) => readFileSync(join(r.root, 'gh-called'), 'utf-8').trim().split('\n')
+
+  test('BREAK IT: a claim past file 100 still refuses the same number', () => {
+    const r = repo()
+    addNumbered(r, '0070', 'mine')
+    const res = run(r, ['--against-open-prs'], fakeGh(r, [big('0070_theirs.sql')]))
+    expect(res.out).toContain('open PR #3247')
+    expect(res.out).toContain('already claims 0070 with drizzle/migrations/0070_theirs.sql')
+    expect(res.code).toBe(1)
+  })
+
+  test('BREAK IT: …and one on the last page of several', () => {
+    const r = repo()
+    addNumbered(r, '0070', 'mine')
+    const res = run(r, ['--against-open-prs'], fakeGh(r, [big('0070_theirs.sql', 450)]))
+    expect(res.out).toContain('already claims 0070 with drizzle/migrations/0070_theirs.sql')
+    expect(res.code).toBe(1)
+  })
+
+  test('a large PR claiming a different number passes; only it needs its files re-read', () => {
+    const r = repo()
+    addNumbered(r, '0070', 'mine')
+    const res = run(r, ['--against-open-prs'], fakeGh(r, [big('0071_theirs.sql'), small]))
+    expect(res.out).toContain('OK: 0070_mine.sql can land')
+    expect(res.out).toContain('checked against 2 other open PR(s)')
+    expect(res.code).toBe(0)
+    expect(calls(r).slice(1)).toEqual(['api --paginate --slurp repos/{owner}/{repo}/pulls/3247/files?per_page=100'])
+  })
+
+  test('BREAK IT: a PR the API cannot list in full is a failed check, not a checked prefix', () => {
+    const r = repo()
+    addNumbered(r, '0070', 'mine')
+    const res = run(r, ['--against-open-prs'], fakeGh(r, [big('0070_theirs.sql', 3000)]))
+    expect(res.out).toContain('could not run')
+    expect(res.out).toContain('open PR #3247 changes 3001 files, but only 3000 could be listed')
+    expect(res.code).toBe(2)
+  })
+
+  test('BREAK IT: a failed file read is a failed check (exit 2), never a pass', () => {
+    const r = repo()
+    addNumbered(r, '0070', 'mine')
+    const res = run(r, ['--against-open-prs'], fakeGh(r, [big('0070_theirs.sql')], 'fail-files'))
+    expect(res.out).toContain('listing the files of open PR #3247 failed: HTTP 502')
+    expect(res.code).toBe(2)
   })
 })
