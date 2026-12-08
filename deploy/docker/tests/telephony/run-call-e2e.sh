@@ -66,6 +66,8 @@ export SIP_EDGE_ADVERTISE="${SIP_EDGE_ADVERTISE:-${E2E_SIP_EDGE_HOST:-127.0.0.1}
 export E2E_ARI_REST_URL="http://127.0.0.1:$E2E_PBX_ARI_PORT/ari"
 export E2E_BRIDGE_URL="http://127.0.0.1:$E2E_BRIDGE_PORT"
 
+source "$ROOT/deploy/docker/tests/telephony/sip-edge-env.sh"
+
 COMPOSE=(docker compose -p "$PROJECT"
   -f deploy/docker/docker-compose.dev.yml
   -f deploy/docker/tests/telephony/docker-compose.carrier.yml

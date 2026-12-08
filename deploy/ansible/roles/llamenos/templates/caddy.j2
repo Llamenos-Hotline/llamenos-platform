@@ -32,18 +32,36 @@
 }
 
 {{ domain }} {
+    # The app's internal routes (the SIP edge's carrier list) are for the
+    # internal network only: no public request reaches them (#3240).
+    handle /internal* {
+        respond 404
+    }
+
     reverse_proxy app:3000 {
         import client_ip_headers
     }
 }
 
 app.{{ domain }} {
+    # The app's internal routes (the SIP edge's carrier list) are for the
+    # internal network only: no public request reaches them (#3240).
+    handle /internal* {
+        respond 404
+    }
+
     reverse_proxy app:3000 {
         import client_ip_headers
     }
 }
 
 api.{{ domain }} {
+    # The app's internal routes (the SIP edge's carrier list) are for the
+    # internal network only: no public request reaches them (#3240).
+    handle /internal* {
+        respond 404
+    }
+
     reverse_proxy app:3000 {
         import client_ip_headers
     }

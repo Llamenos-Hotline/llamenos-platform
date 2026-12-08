@@ -128,23 +128,6 @@ kamailio_edge_advertise_port: "{{ kamailio_tls_port }}"
 # every INVITE for a registered client to this name.
 kamailio_pbx_advertise_host: kamailio
 
-# The CARRIER's source addresses: IPv4 addresses or IPv4 CIDRs (prefix /8 or
-# longer). The edge authenticates the carrier here, where its real source
-# address is still visible: an initial request on UDP/TCP 5060 is relayed only
-# if it comes from the PBX or from one of these, and a request from one of these
-# is stamped `X-Llamenos-Trunk: trunk`, which is how the PBX tells the trunk's
-# calls from anyone else's (it only ever sees the edge's own address). It is the
-# SAME list the operator names as `inboundMatch` when it creates the SIP trunk
-# (POST /api/provider-setup/create-sip-trunk).
-#
-# Never name the edge, the PBX, a loopback address or a wide network: that is
-# "everyone", which is exactly what this list exists to exclude. Empty (the
-# default) accepts no carrier, so the trunk takes no call.
-kamailio_carrier_sources: []
-# Example:
-# kamailio_carrier_sources:
-#   - 203.0.113.10
-#   - 198.51.100.0/24
 
 # Rate limiting
 kamailio_rate_limit_enabled: true

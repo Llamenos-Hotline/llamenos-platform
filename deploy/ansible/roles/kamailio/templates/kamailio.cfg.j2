@@ -34,6 +34,11 @@ log_name="kamailio"
 debug={{ kamailio_log_level }}
 children=4
 
+# The carrier list is walked entry by entry and held in one value (route[CARRIERPULL]);
+# the defaults (100 loops, 8 KiB) would cut a long list off.
+max_while_loops=2048
+pv_buffer_size=65536
+
 # === Network Interfaces ===
 # TLS needs the explicit global switch in 5.7 (the tls module logs "tls
 # support is disabled (set enable_tls=1)" and the listener fails otherwise).
@@ -53,6 +58,9 @@ listen=tcp:0.0.0.0:{{ kamailio_http_port }} advertise {{ kamailio_pbx_advertise_
 {% if kamailio_tls_enabled | default(true) | bool %}
 listen=tls:0.0.0.0:{{ kamailio_tls_port }} advertise {{ kamailio_edge_advertise_host }}:{{ kamailio_edge_advertise_port }}
 {% endif %}
+# The app's "pull the carrier list now" (event_route[xhttp:request]). Published
+# nowhere: only the internal network reaches it.
+listen=tcp:0.0.0.0:5070 advertise {{ kamailio_pbx_advertise_host }}:5070
 # A request addressed to an advertised name is "myself" only if it is an alias;
 # without these loose_route() will not consume a Route naming this proxy.
 alias={{ kamailio_pbx_advertise_host }}
@@ -85,10 +93,13 @@ loadmodule "xlog.so"
 loadmodule "sanity.so"
 loadmodule "ctl.so"
 loadmodule "dispatcher.so"
-loadmodule "permissions.so"
 loadmodule "dialog.so"
 loadmodule "htable.so"
 loadmodule "ipops.so"
+loadmodule "rtimer.so"
+loadmodule "http_client.so"
+loadmodule "jansson.so"
+loadmodule "xhttp.so"
 loadmodule "nathelper.so"
 {% if kamailio_tls_enabled | default(true) | bool %}
 loadmodule "tls.so"
@@ -138,12 +149,19 @@ modparam("rr", "append_fromtag", 1)
 # loose_route() sends it on to `received`, over the client's own connection.
 modparam("path", "use_received", 1)
 
-# Permissions: the carriers the edge believes. The addresses an INITIAL request on
-# UDP/TCP 5060 may come from, besides the PBX (group 1) — rendered from
-# kamailio_carrier_sources, the same list the operator names as the carrier's
-# `inboundMatch` when it creates the SIP trunk. Empty = no carrier is accepted:
-# the edge fails closed, it never falls back to "everyone".
-modparam("permissions", "address_file", "/etc/kamailio/carrier-addresses.list")
+# ----- the carriers the edge believes (#3240) -----
+# The app is the one writer of the allowlist: create-sip-trunk stores the
+# carrier's addresses with the trunk, and this proxy pulls them over the internal
+# network into `carriers` — at start, every 30 seconds, and when the app asks it
+# to (event_route[xhttp:request]). Nothing pulled yet means nobody is a carrier
+# (fail closed), and a pull that fails keeps the last list that worked.
+# The list decides who gets an `X-Llamenos-Trunk` stamp (route[CARRIER]).
+modparam("htable", "htable", "carriers=>size=2;")
+modparam("http_client", "query_result", 0)
+modparam("http_client", "connection_timeout", 3)
+modparam("http_client", "httpredirect", 0)
+modparam("rtimer", "timer", "name=carriers;interval=5;mode=1;")
+modparam("rtimer", "exec", "timer=carriers;route=CARRIERTICK")
 
 # Dialog: what the edge itself recorded. Every INVITE this proxy relays, in either
 # direction, is recorded as a dialog (dlg_manage() in route[REQINIT]), and every
@@ -211,8 +229,8 @@ request_route {
     # identification is gone (asterisk-config/pjsip.conf:
     # endpoint_identifier_order = username,header) and the trunk endpoint says
     # `identify_by = header`, so a From user of `trunk` does not select it
-    # (#3249). This header must be impossible for anyone but this proxy to put
-    # on a request.
+    # (#3249). Its value carries a per-deployment secret (#3579), so a request
+    # that reaches the PBX some other way cannot write it either.
     # Strip it from EVERY request, on every listener, before anything else looks
     # at the message — a client over TLS, a stranger on UDP 5060, and the PBX
     # itself alike. remove_hf removes every header of that name, whatever its
@@ -285,6 +303,11 @@ request_route {
 
 # Request initialization
 route[REQINIT] {
+    # tcp 5070 is the app's reload listener (event_route[xhttp:request]): no SIP there.
+    if ($Rp == 5070) {
+        exit;
+    }
+
 {% if kamailio_rate_limit_enabled | default(true) | bool %}
     # Pike rate limiting.
     #
@@ -397,22 +420,26 @@ route[REQINIT] {
 # must not try: identifying the proxy as the carrier would make everything that
 # can reach UDP/TCP 5060 (a published port, and Docker-published ports bypass
 # the host firewall) the carrier. The question is answered here instead, and
-# the answer is handed to the PBX in a header only this proxy can write.
+# the answer is handed to the PBX in a header whose value only this proxy and
+# the app know.
 #
 #   TLS 5061   clients. Authenticated by the PBX's digest challenge, as before.
 #              Never stamped: a client is not a carrier.
 #   the PBX    requests it addresses to a registered client, and its own pings.
-#   a carrier  a source in the permissions address table (group 1): stamped
-#              `X-Llamenos-Trunk: trunk`, the id of the trunk
-#              apps/worker/services/provider-setup/providers/asterisk.ts
-#              provisions, which its `identify` matches on.
+#   a carrier  a source in the list pulled from the app (route[CARRIERPULL]).
+#              Its INITIAL request is stamped
+#              `X-Llamenos-Trunk: <trunk id>.<SIP_TRUNK_HEADER_SECRET>`, which
+#              the trunk's `identify` matches on (apps/worker/services/
+#              provider-setup/providers/asterisk.ts writes the same value).
+#              A request inside a dialog is never stamped: it is relayed to a
+#              request-URI its sender chose, which would hand that address the
+#              secret, and the PBX knows its endpoint from the dialog.
 #   anyone else on 5060: an INITIAL request is refused with 403 and not relayed.
 #              A request inside a dialog (it carries a To tag) is not judged here,
-#              by its source: it is let through UNSTAMPED to route[REQINIT]'s
-#              dialog check, which relays it only if it belongs to a dialog this
-#              edge recorded and refuses it with 403 otherwise. It is unstamped, so
-#              a stranger cannot be the trunk by it, and the header it might carry
-#              was stripped above.
+#              by its source: it is let through UNSTAMPED to route[REQINIT]'s dialog check, which
+#              relays it only if it belongs to a dialog this edge recorded and
+#              refuses it with 403 otherwise. It is unstamped, so a stranger cannot
+#              be the trunk by it, and the header it might carry was stripped above.
 route[CARRIER] {
     if ($pr == "tls") {
         return;
@@ -420,8 +447,11 @@ route[CARRIER] {
     if (ds_is_from_list("1")) {
         return;
     }
-    if (allow_source_address("1")) {
-        append_hf("X-Llamenos-Trunk: trunk\r\n");
+    # `carriers=>list` is "<trunk id>|<cidr>,<cidr>,..."
+    if ($sht(carriers=>list) != $null && is_in_subnet($si, "$(sht(carriers=>list){s.select,1,|})")) {
+        if (!has_totag()) {
+            append_hf("X-Llamenos-Trunk: $(sht(carriers=>list){s.select,0,|}).$env(SIP_TRUNK_HEADER_SECRET)\r\n");
+        }
         return;
     }
     if (has_totag()) {
@@ -430,6 +460,74 @@ route[CARRIER] {
     xlog("L_WARN", "refused $rm from $si:$sp: not the PBX and not a carrier\n");
     sl_send_reply("403", "Forbidden");
     exit;
+}
+
+# Every 5s: pull while there is no list yet, and when the last good one is 30s old.
+route[CARRIERTICK] {
+    if ($sht(carriers=>pulled) == $null || $Ts - $sht(carriers=>pulled) >= 30) {
+        route(CARRIERPULL);
+    }
+}
+
+# Replace the carrier list with the app's. Any failure leaves the list as it is.
+# One PBX has one trunk, so the list carries one trunk id.
+route[CARRIERPULL] {
+    $var(code) = http_client_query("$env(SIP_EDGE_APP_URL)/internal/sip-edge/carrier-sources", "", "Authorization: Bearer $env(SIP_EDGE_TOKEN)", "$var(body)");
+    if ($var(code) != 200 || !jansson_array_size("", $var(body), "$var(n)")) {
+        xlog("L_ERR", "carrier list NOT reloaded (HTTP $var(code)); the previous list stays in force\n");
+        return -1;
+    }
+    $var(i) = 0;
+    $var(cidrs) = "";
+    $var(id) = "";
+    while ($var(i) < $var(n)) {
+        # Held to what a carrier can be here too: an IPv4 network of /8 or longer.
+        if (jansson_get("[$var(i)].cidr", $var(body), "$var(cidr)")
+                && jansson_get("[$var(i)].trunkId", $var(body), "$var(trunk)")
+                && $var(cidr) =~ "^([0-9]{1,3}\.){3}[0-9]{1,3}/([89]|[12][0-9]|3[0-2])$"
+                && $var(trunk) =~ "^[A-Za-z0-9_-]+$") {
+            if ($var(cidrs) == "") {
+                $var(cidrs) = $var(cidr);
+            } else {
+                $var(cidrs) = $var(cidrs) + "," + $var(cidr);
+            }
+            $var(id) = $var(trunk);
+        } else {
+            xlog("L_ERR", "carrier list entry $var(i) is not a carrier network; skipped\n");
+        }
+        $var(i) = $var(i) + 1;
+    }
+    if ($var(cidrs) == "") {
+        $sht(carriers=>list) = $null;
+    } else {
+        $sht(carriers=>list) = $var(id) + "|" + $var(cidrs);
+    }
+    $sht(carriers=>pulled) = $Ts;
+    return 1;
+}
+
+# The app's "pull now" after it changed the list, and nothing else. It has its own
+# listener, tcp 5070, published nowhere: HTTP on a SIP listener is dropped here,
+# and SIP on this one is dropped in route[REQINIT].
+event_route[xhttp:request] {
+    if ($Rp != 5070) {
+        xlog("L_WARN", "dropped an HTTP request on a SIP listener from $si\n");
+        exit;
+    }
+    if ($env(SIP_EDGE_TOKEN) == $null || $hdr(Authorization) != "Bearer " + $env(SIP_EDGE_TOKEN)) {
+        xhttp_reply("403", "Forbidden", "text/plain", "forbidden");
+        exit;
+    }
+    if ($rm != "POST" || $hu != "/carriers/reload") {
+        xhttp_reply("404", "Not Found", "text/plain", "not found");
+        exit;
+    }
+    route(CARRIERPULL);
+    if ($rc < 0) {
+        xhttp_reply("502", "Bad Gateway", "text/plain", "carrier list not reloaded");
+        exit;
+    }
+    xhttp_reply("200", "OK", "text/plain", "reloaded");
 }
 
 # A client's registration is routable only if the registrar keeps the way back
