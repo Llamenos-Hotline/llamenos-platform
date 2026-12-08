@@ -155,6 +155,8 @@ describe('a volunteer phone is sealed at rest', () => {
 
 describe('one row whose seal will not open does not stop ringing (#2181)', () => {
   const BAD_NAME_PHONE = '+34622333444'
+  const RING_HUB = `hub-ring-isolation-${rand}`
+  const RINGABLE = [MARIA, JUAN, DAMAGED, BAD_NAME]
 
   /** The roster around the real resolver and the real IdentityService: `onShift` is scheduled, clocked in, free. */
   function ringServices(onShift: string[]): Services {
@@ -177,9 +179,12 @@ describe('one row whose seal will not open does not stop ringing (#2181)', () =>
     const [maria] = await db.select().from(users).where(eq(users.pubkey, MARIA))
     await db.update(users).set({ phoneSealed: maria.phoneSealed, nameSealed: 'ab'.repeat(40) }).where(eq(users.pubkey, DAMAGED))
     await db.update(users).set({ nameSealed: 'cd'.repeat(40) }).where(eq(users.pubkey, BAD_NAME))
+    // A global role carries no authority inside a hub (#1044): each is a member of the hub rung.
+    await db.update(users).set({ hubRoles: [{ hubId: RING_HUB, roleIds: ['role-volunteer'] }] }).where(inArray(users.pubkey, RINGABLE))
   })
 
   afterAll(async () => {
+    await db.update(users).set({ hubRoles: [] }).where(inArray(users.pubkey, [MARIA, JUAN]))
     await db.delete(users).where(inArray(users.pubkey, [DAMAGED, BAD_NAME]))
   })
 
@@ -188,7 +193,7 @@ describe('one row whose seal will not open does not stop ringing (#2181)', () =>
   })
 
   it("a damaged row elsewhere on the instance does not stop another roster's call", async () => {
-    const resolved = await resolveRingableVolunteers(ringServices([MARIA, JUAN]), 'hub-ring-isolation')
+    const resolved = await resolveRingableVolunteers(ringServices([MARIA, JUAN]), RING_HUB)
     expect(resolved?.available.map(v => v.pubkey).sort()).toEqual([MARIA, JUAN].sort())
     const { phones, unopenable } = await identity.openRingPhones([MARIA, JUAN])
     expect(phones.get(MARIA)).toBe(PHONE)
@@ -198,7 +203,7 @@ describe('one row whose seal will not open does not stop ringing (#2181)', () =>
 
   it("a damaged row in the roster itself costs only that volunteer's phone leg", async () => {
     const roster = [MARIA, DAMAGED, BAD_NAME]
-    const resolved = await resolveRingableVolunteers(ringServices(roster), 'hub-ring-isolation')
+    const resolved = await resolveRingableVolunteers(ringServices(roster), RING_HUB)
     // Everyone stays in the ring set: choosing who rings opened no seal, and
     // DAMAGED can still answer in the app.
     expect(resolved?.available.map(v => v.pubkey).sort()).toEqual([...roster].sort())
