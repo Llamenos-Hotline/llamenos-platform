@@ -291,4 +291,46 @@ final class CryptoServiceTests: XCTestCase {
         XCTAssertNotEqual(a.secretHex, b.secretHex)
         XCTAssertNotEqual(a.publicHex, b.publicHex)
     }
+
+    // MARK: - Shape wraps (spec D1)
+
+    func testAShapeWrapRoundTripsThroughTheDeviceKey() throws {
+        let service = CryptoService()
+        _ = try service.generateDeviceKeys(deviceId: UUID().uuidString, pin: "12345678")
+        let pubkey = try XCTUnwrap(service.encryptionPubkeyHex)
+        let plaintextHex = String(repeating: "7a", count: 32)
+
+        let sealed = try service.shapeSeal(shape: .hubKey, recipientPubkeyHex: pubkey, plaintextHex: plaintextHex)
+
+        XCTAssertEqual(try service.shapeOpen(shape: .hubKey, envelope: sealed), plaintextHex)
+    }
+
+    func testAnotherShapesWrapDoesNotOpen() throws {
+        let service = CryptoService()
+        _ = try service.generateDeviceKeys(deviceId: UUID().uuidString, pin: "12345678")
+        let pubkey = try XCTUnwrap(service.encryptionPubkeyHex)
+
+        let sealed = try service.shapeSeal(shape: .noteKey, recipientPubkeyHex: pubkey, plaintextHex: String(repeating: "7a", count: 32))
+
+        XCTAssertEqual(codeOfFailure { _ = try service.shapeOpen(shape: .hubKey, envelope: sealed) }, "decryption_failed")
+    }
+
+    // MARK: - Relay-event keys (#2999)
+
+    func testAMalformedEventKeyListIsRefusedWhole() {
+        let service = CryptoService()
+        XCTAssertEqual(codeOfFailure {
+            try service.setServerEventKeys([
+                ServerEventKey(hubId: "Hub_A", epoch: 1, keyHex: String(repeating: "11", count: 32)),
+            ])
+        }, "invalid_id")
+    }
+
+    // MARK: - Hex parsing
+
+    func testHexStringParsingRefusesOddLengthAndNonHex() {
+        XCTAssertEqual(Data(hexString: "deadbeef"), Data([0xDE, 0xAD, 0xBE, 0xEF]))
+        XCTAssertNil(Data(hexString: "abc"))
+        XCTAssertNil(Data(hexString: "zz"))
+    }
 }

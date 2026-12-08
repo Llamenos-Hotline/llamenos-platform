@@ -2970,6 +2970,66 @@ pub(crate) mod tests {
         })
     }
 
+    /// The chain is the escrow key's only source (#2961 Model 7), and the key
+    /// reads every group epoch made after it: naming one takes every
+    /// reader-purpose permission. Managing hub keys confers none of them.
+    #[test]
+    fn escrow_set_needs_every_reader_permission() {
+        let founder = device(1);
+        let signer = device(2);
+        let (cf, cs) = (user_chain(&founder), user_chain(&signer));
+        // A bundle's permissions are a sorted set on the wire.
+        let readers: Vec<&str> = READER_PURPOSES
+            .iter()
+            .flat_map(|(_, perms)| perms.iter().copied())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        assert!(readers.len() > 1, "more than one reader permission to omit");
+        let escrow = hex::encode(device(9).kem_pubkey());
+
+        // `signer` holds `perms` (nothing when empty), then names an escrow key.
+        let attempt = |perms: &[&str]| {
+            let mut c = Builder::new("hub-1");
+            c.push(&founder, head_of(&cf), genesis_body(&pk(&founder)))
+                .push(
+                    &founder,
+                    head_of(&cf),
+                    bundle_body("role-hub-admin", ADMIN_PERMS),
+                );
+            if !perms.is_empty() {
+                c.push(&founder, head_of(&cf), bundle_body("role-custom", perms))
+                    .push(
+                        &founder,
+                        head_of(&cf),
+                        serde_json::json!({"type": "role_grant", "user": pk(&signer), "bundle": "role-custom"}),
+                    );
+            }
+            c.push(
+                &signer,
+                head_of(&cs),
+                serde_json::json!({"type": "escrow_set", "format": 2, "pk": escrow}),
+            );
+            verify(&c.links, &[cf.clone(), cs.clone()])
+        };
+        let refused = |perms: &[&str]| match attempt(perms) {
+            Err(e) => assert_eq!(e.code(), "chain_unauthorised_signer", "{perms:?}"),
+            Ok(_) => panic!("escrow_set accepted from a signer holding {perms:?}"),
+        };
+
+        // No role in this hub, which is what another hub's admin is here.
+        refused(&[]);
+        refused(&["hubs:manage-keys"]);
+        for missing in &readers {
+            let rest: Vec<&str> = readers.iter().copied().filter(|p| p != missing).collect();
+            refused(&rest);
+        }
+        assert!(
+            attempt(&readers).is_ok(),
+            "every reader permission names the escrow key"
+        );
+    }
+
     #[test]
     fn genesis_bootstrap_then_bundles_and_grants() {
         let a = device(1);

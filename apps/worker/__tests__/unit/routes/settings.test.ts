@@ -913,6 +913,8 @@ describe('settings route', () => {
 
     it.each([
       ['a plaintext name beside the sealed value', { id: ID, permissions: ['calls:answer'], sealed: SEALED, name: 'Legal observer' }],
+      ['a plaintext slug beside the sealed value', { id: ID, permissions: ['calls:answer'], sealed: SEALED, slug: 'legal-observer' }],
+      ['a plaintext description beside the sealed value', { id: ID, permissions: ['calls:answer'], sealed: SEALED, description: 'Observes arrests' }],
       ['a value that is not a hub tier', { id: ID, permissions: ['calls:answer'], sealed: { ...SEALED, tier: 2 } }],
       ['a value with no header', { id: ID, permissions: ['calls:answer'], sealed: { ...SEALED, headers: [] } }],
       ['an id that is not role-<uuid>', { id: 'legal-observer', permissions: ['calls:answer'], sealed: SEALED }],
@@ -944,6 +946,18 @@ describe('settings route', () => {
       })
       expect(res.status).toBe(403)
       expect(createSpy).not.toHaveBeenCalled()
+    })
+
+    it('PATCH under a hub refuses a plaintext name rather than dropping it (#2780)', async () => {
+      const updateSpy = vi.fn()
+      const app = createTestApp({ hubMount: true, hubId: 'hub-a', services: { roles: { updateHubRole: updateSpy } } })
+      const res = await app.request('/roles/role-x', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sealed: SEALED, name: 'Legal observer' }),
+      })
+      expect(res.status).toBe(400)
+      expect(updateSpy).not.toHaveBeenCalled()
     })
 
     it('PATCH and DELETE under a hub act on that hub\'s role', async () => {
