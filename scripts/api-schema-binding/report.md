@@ -7,12 +7,12 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 
 | Verdict | Count |
 |---|---|
-| BOUND | 406 |
-| N/A | 229 |
+| BOUND | 407 |
+| N/A | 230 |
 | UNRESOLVED | 157 |
 | NO_SERVER_ROUTE | 2 |
 
-Client functions analyzed: **397**
+Client functions analyzed: **398**
 Server mount targets that could not be statically resolved: **0**
 
 ## Per-function bindings
@@ -202,14 +202,15 @@ Server mount targets that could not be statically resolved: **0**
 | `postGrants` | src/client/lib/api/group-keys.ts:31 | POST | `/hubs/:param/keys/grants` | BOUND | BOUND |  |
 | `getStaleHeaders` | src/client/lib/api/group-keys.ts:36 | GET | `/hubs/:param/keys/stale-headers` | N/A | BOUND |  |
 | `postRewrap` | src/client/lib/api/group-keys.ts:41 | POST | `/hubs/:param/keys/headers/rewrap` | BOUND | BOUND |  |
-| `getHubChainPage` | src/client/lib/api/hub-chain.ts:15 | GET | `/hubs/:param/chain` | N/A | BOUND |  |
-| `appendHubChainLink` | src/client/lib/api/hub-chain.ts:20 | POST | `/hubs/:param/chain` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `getHubFounding` | src/client/lib/api/hub-chain.ts:29 | GET | `/hubs/founding` | N/A | BOUND |  |
-| `getHubBundles` | src/client/lib/api/hub-chain.ts:34 | GET | `/hubs/:param/bundles` | N/A | BOUND |  |
-| `getPendingMembers` | src/client/lib/api/hub-chain.ts:41 | GET | `/hubs/:param/pending-members` | N/A | BOUND |  |
-| `rejectPendingMember` | src/client/lib/api/hub-chain.ts:46 | DELETE | `/hubs/:param/pending-members/:param` | N/A | BOUND |  |
-| `getMyPendingHubs` | src/client/lib/api/hub-chain.ts:51 | GET | `/hubs/pending` | N/A | BOUND |  |
-| `getPendingHubChainPage` | src/client/lib/api/hub-chain.ts:56 | GET | `/hubs/pending/:param/chain` | N/A | BOUND |  |
+| `getHubChainPage` | src/client/lib/api/hub-chain.ts:16 | GET | `/hubs/:param/chain` | N/A | BOUND |  |
+| `appendHubChainLink` | src/client/lib/api/hub-chain.ts:21 | POST | `/hubs/:param/chain` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `getHubFounding` | src/client/lib/api/hub-chain.ts:30 | GET | `/hubs/founding` | N/A | BOUND |  |
+| `getHubBundles` | src/client/lib/api/hub-chain.ts:35 | GET | `/hubs/:param/bundles` | N/A | BOUND |  |
+| `getErasedMembers` | src/client/lib/api/hub-chain.ts:42 | GET | `/hubs/:param/erased-members` | N/A | BOUND |  |
+| `getPendingMembers` | src/client/lib/api/hub-chain.ts:49 | GET | `/hubs/:param/pending-members` | N/A | BOUND |  |
+| `rejectPendingMember` | src/client/lib/api/hub-chain.ts:54 | DELETE | `/hubs/:param/pending-members/:param` | N/A | BOUND |  |
+| `getMyPendingHubs` | src/client/lib/api/hub-chain.ts:59 | GET | `/hubs/pending` | N/A | BOUND |  |
+| `getPendingHubChainPage` | src/client/lib/api/hub-chain.ts:64 | GET | `/hubs/pending/:param/chain` | N/A | BOUND |  |
 | `startOnboarding` | src/client/lib/api/hub-onboard.ts:11 | POST | `/hubs/:param/onboard` | UNRESOLVED | N/A | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `getOnboardingStatus` | src/client/lib/api/hub-onboard.ts:21 | GET | `/hubs/:param/onboard/status` | N/A | N/A |  |
 | `completeOnboardingStep` | src/client/lib/api/hub-onboard.ts:29 | PUT | `/hubs/:param/onboard/step` | UNRESOLVED | N/A | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
