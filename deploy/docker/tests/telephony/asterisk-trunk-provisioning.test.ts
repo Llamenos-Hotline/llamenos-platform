@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asteriskProvider, TRUNK_HEADER } from '../../../../apps/worker/services/provider-setup/providers/asterisk'
 import { ProviderApiError } from '../../../../apps/worker/services/provider-setup/types'
 import { declareDeploymentAri } from '../../../../apps/worker/__tests__/helpers/deployment-ari'
+import { declareDeploymentSipEdge, TEST_SIP_EDGE } from '../../../../apps/worker/__tests__/helpers/deployment-sip-edge'
 
 // The PBX is the deployment's (ARI_REST_URL, ARI_USERNAME, ARI_PASSWORD), declared in
 // beforeEach — the credentials a hub saved are not consulted, so none are passed (#1332).
@@ -23,11 +24,13 @@ let calls: AriCall[]
 /** Every origin the app wrote to */
 let origins: Set<string>
 let restoreAri: () => void
+let restoreEdge: () => void
 /** Status ARI answers with, by "METHOD type/id"; anything unlisted is 200 (PUT) or 204 (DELETE) */
 let statusFor: Record<string, number>
 
 beforeEach(() => {
   restoreAri = declareDeploymentAri()
+  restoreEdge = declareDeploymentSipEdge()
   calls = []
   origins = new Set()
   statusFor = {}
@@ -53,7 +56,11 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   restoreAri()
+  restoreEdge()
 })
+
+/** What the identify matches: the trunk's id and this deployment's secret, as the edge stamps them */
+const MATCH_HEADER = `X-Llamenos-Trunk: trunk.${TEST_SIP_EDGE.SIP_TRUNK_HEADER_SECRET}`
 
 const put = (object: string) => calls.find((c) => c.method === 'PUT' && c.object === object)
 
@@ -76,8 +83,8 @@ describe('asteriskProvider.createSipTrunk', () => {
     expect(put('endpoint/trunk')?.fields).not.toHaveProperty('outbound_auth')
     // The trunk is identified by the header the edge stamps on the carrier's
     // requests, never by source address: the PBX only ever sees the edge's.
-    expect(put('identify/trunk')?.fields).toEqual({ endpoint: 'trunk', match_header: 'X-Llamenos-Trunk: trunk' })
-    expect(trunk).toEqual({ sipProvider: 'sip.carrier.example:5080', sipUsername: undefined })
+    expect(put('identify/trunk')?.fields).toEqual({ endpoint: 'trunk', match_header: MATCH_HEADER })
+    expect(trunk).toEqual({ sipProvider: 'sip.carrier.example:5080', sipUsername: undefined, carrierSources: ['sip.carrier.example'] })
   })
 
   it('lets nothing a client writes select the trunk endpoint: identify_by is the header and nothing else (#3249)', async () => {
@@ -97,7 +104,7 @@ describe('asteriskProvider.createSipTrunk', () => {
     // `match` is res_pjsip's source-address identification: behind the edge it
     // would name the edge and make everything the edge relays the carrier.
     expect(Object.keys(fields).sort()).toEqual(['endpoint', 'match_header'])
-    expect(fields.match_header).toBe(`${TRUNK_HEADER}: trunk`)
+    expect(fields.match_header).toBe(`${TRUNK_HEADER}: trunk.${TEST_SIP_EDGE.SIP_TRUNK_HEADER_SECRET}`)
   })
 
   it('accepts the carrier\'s own addresses as the edge\'s allowlist', async () => {
@@ -137,7 +144,7 @@ describe('asteriskProvider.createSipTrunk', () => {
     })
     // `inboundMatch` is the EDGE's allowlist of the carrier's addresses: it
     // reaches no object on the PBX.
-    expect(put('identify/trunk')?.fields).toEqual({ endpoint: 'trunk', match_header: 'X-Llamenos-Trunk: trunk' })
+    expect(put('identify/trunk')?.fields).toEqual({ endpoint: 'trunk', match_header: MATCH_HEADER })
     expect(JSON.stringify(calls)).not.toContain('203.0.113.0/24')
     expect(JSON.stringify(calls)).not.toContain('sip2.carrier.example')
     expect(put('registration/trunk')?.fields).toMatchObject({
@@ -152,7 +159,11 @@ describe('asteriskProvider.createSipTrunk', () => {
     // The password reached the PBX's auth object and nothing else.
     expect(calls.filter((c) => JSON.stringify(c.fields ?? {}).includes(CARRIER_PASSWORD)).map((c) => c.object)).toEqual(['auth/trunk-auth'])
     expect(JSON.stringify(trunk)).not.toContain(CARRIER_PASSWORD)
-    expect(trunk).toEqual({ sipProvider: 'sip.carrier.example', sipUsername: 'acct-1234' })
+    expect(trunk).toEqual({
+      sipProvider: 'sip.carrier.example',
+      sipUsername: 'acct-1234',
+      carrierSources: ['203.0.113.0/24', 'sip2.carrier.example'],
+    })
   })
 
   it('treats a missing object as already removed, but stops on any other refusal', async () => {
@@ -203,6 +214,13 @@ describe('asteriskProvider.createSipTrunk', () => {
     // a network wide enough to be everyone is not a carrier
     [{ domain: 'sip.carrier.example', inboundMatch: ['0.0.0.0/0'] }, 'not the carrier'],
     [{ domain: 'sip.carrier.example', inboundMatch: ['10.0.0.0/7'] }, 'too wide'],
+    // the app is the allowlist's only writer, so what the edge cannot match is refused here
+    [{ domain: 'sip.carrier.example', inboundMatch: ['10.0.0.0/33'] }, 'IPv4 CIDR'],
+    [{ domain: 'sip.carrier.example', inboundMatch: ['carrier.example/24'] }, 'IPv4 CIDR'],
+    [{ domain: 'sip.carrier.example', inboundMatch: ['256.1.1.1'] }, 'IPv4 addresses'],
+    // with no list the carrier's SIP host is the allowlist, so it is held to the same rule
+    [{ domain: 'kamailio' }, 'not the carrier'],
+    [{ domain: '127.0.0.1:5060' }, 'not the carrier'],
   ])('refuses %j before touching the PBX', async (request, reason) => {
     const err = await asteriskProvider.createSipTrunk(CREDENTIALS, request).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(ProviderApiError)

@@ -57,6 +57,12 @@ export const systemSettings = pgTable('system_settings', {
   cleanupMetrics: jsonb('cleanup_metrics').notNull().default({}),
   geocodingConfig: jsonb('geocoding_config').notNull().default({}),
   platformSettings: jsonb('platform_settings').notNull().default({}),
+  // The SIP trunk's carrier addresses, written with the trunk and pulled by the
+  // SIP edge as its allowlist (#3240). One trunk per PBX, so one list.
+  sipCarrierSources: text('sip_carrier_sources')
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
 })
 
 // ---------------------------------------------------------------------------

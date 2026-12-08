@@ -1,0 +1,1 @@
+ALTER TABLE "system_settings" ADD COLUMN "sip_carrier_sources" text[] DEFAULT '{}'::text[] NOT NULL;

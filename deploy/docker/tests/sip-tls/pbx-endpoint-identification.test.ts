@@ -29,6 +29,7 @@ import { asteriskProvider } from '../../../../apps/worker/services/provider-setu
 import { provisionVolunteerEndpoint } from '../../../../apps/worker/telephony/registrar'
 import type { TelephonyProviderConfig } from '../../../../packages/shared/types'
 import { declareDeploymentAri } from '../../../../apps/worker/__tests__/helpers/deployment-ari'
+import { declareDeploymentSipEdge } from '../../../../apps/worker/__tests__/helpers/deployment-sip-edge'
 
 const DEPLOY = path.resolve(__dirname, '../../..')
 const DOCKER = path.join(DEPLOY, 'docker')
@@ -85,9 +86,11 @@ const ASTERISK_CONFIG = {
 
 let written: PjsipObject[]
 let restoreAri: () => void
+let restoreEdge: () => void
 
 beforeEach(() => {
   restoreAri = declareDeploymentAri()
+  restoreEdge = declareDeploymentSipEdge()
   written = []
   vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
     const [type, id] = new URL(String(input)).pathname.split('/res_pjsip/')[1].split('/')
@@ -107,6 +110,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   restoreAri()
+  restoreEdge()
 })
 
 describe('the ARI objects the app writes', () => {

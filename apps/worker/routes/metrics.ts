@@ -15,6 +15,7 @@ import { auth } from '../middleware/auth'
 import { requirePermission } from '../middleware/permission-guard'
 import { getAllCircuitBreakerMetrics } from '../lib/circuit-breaker'
 import { renderWorkerLivenessMetrics } from '../metrics/worker-liveness'
+import { renderSipEdgeMetrics } from '../metrics/sip-edge'
 import { metricsResponseSchema } from '@protocol/schemas/metrics'
 import { authErrors } from '../openapi/helpers'
 
@@ -267,6 +268,9 @@ function formatPrometheusMetrics(): string {
   // Scheduler worker liveness — judged out of process by the WorkerStalled
   // alert rule, since a worker cannot report its own absence (#2323).
   lines.push(...renderWorkerLivenessMetrics())
+
+  // Judged out of process too: an edge that stopped pulling says nothing here.
+  lines.push(...renderSipEdgeMetrics())
 
   // Circuit breaker metrics
   const cbMetrics = getAllCircuitBreakerMetrics()

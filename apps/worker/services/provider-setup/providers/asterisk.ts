@@ -1,3 +1,4 @@
+import { isIPv4 } from 'node:net'
 import type {
   OwnedNumber,
   AvailableNumber,
@@ -8,6 +9,7 @@ import type { ProviderCapabilityImpl, ConnectionTestResult, SipTrunkConfig, SipT
 import { ProviderApiError, ProviderUpstreamError } from '../types'
 import { safeFetch } from '../../../lib/safe-fetch'
 import { ariAuthorization, deploymentAri, requireDeploymentAri, type DeploymentAri } from '../../../lib/deployment-ari'
+import { requireDeploymentSipEdge, type DeploymentSipEdge } from '../../../lib/deployment-sip-edge'
 
 export const asteriskProvider: ProviderCapabilityImpl = {
   providerType: 'asterisk',
@@ -88,19 +90,26 @@ export const asteriskProvider: ProviderCapabilityImpl = {
    * Carrier traffic is identified as the trunk by the `X-Llamenos-Trunk`
    * header and by nothing else: the trunk endpoint says `identify_by: header`,
    * so pjsip.conf's `username` identifier, which every volunteer endpoint needs,
-   * cannot select it by a From user (#3249). Nor by source address: Kamailio is
-   * the only way to this PBX's SIP listeners, so every request reaches it from
-   * Kamailio's address and the address says nothing.
-   * Kamailio strips that header from everything it receives and writes it back
-   * only on a request from a source it has authenticated as the carrier — which
-   * is why `inboundMatch`, the carrier's addresses, is the EDGE's allowlist
-   * (SIP_CARRIER_SOURCES / kamailio_carrier_sources) and reaches no object here.
+   * cannot select it by a From user (#3249). Nor by source address: behind the
+   * edge every request reaches the PBX from Kamailio's address, so the address
+   * says nothing.
+   *
+   * What makes the header believable is its VALUE (#3579): the trunk's id and
+   * this deployment's SIP_TRUNK_HEADER_SECRET, which only the app and the edge
+   * hold. Kamailio strips the header from everything it receives and writes it
+   * back only on a request from a source it has authenticated as the carrier; a
+   * request that reaches the PBX any other way cannot write the value.
+   *
+   * `inboundMatch`, the carrier's addresses (its SIP host when none are given),
+   * is the EDGE's allowlist. It reaches no object here: it is returned for the
+   * caller to store, and the edge pulls it (#3240).
    */
   async createSipTrunk(
     _credentials: Record<string, unknown>,
     request: SipTrunkRequest,
   ): Promise<SipTrunkConfig> {
     const deployment = declaredPbx()
+    const edge = declaredSipEdge()
     const trunk = parseTrunkRequest(request, new URL(deployment.ariUrl).hostname)
     const ari = ariConfigClient(deployment)
 
@@ -149,7 +158,7 @@ export const asteriskProvider: ProviderCapabilityImpl = {
     })
     await ari.put('identify', TRUNK, {
       endpoint: TRUNK,
-      match_header: TRUNK_MATCH_HEADER,
+      match_header: `${TRUNK_HEADER}: ${TRUNK}.${edge.trunkHeaderSecret}`,
     })
     if (trunk.auth) {
       await ari.put('registration', TRUNK, {
@@ -169,7 +178,7 @@ export const asteriskProvider: ProviderCapabilityImpl = {
       })
     }
 
-    return { sipProvider: trunk.domain, sipUsername: trunk.auth?.username }
+    return { sipProvider: trunk.domain, sipUsername: trunk.auth?.username, carrierSources: trunk.carrierSources }
   },
 
   /**
@@ -204,15 +213,14 @@ export const asteriskProvider: ProviderCapabilityImpl = {
  * volunteers as PJSIP/<number>@trunk and extensions.conf answers the carrier in
  * [from-trunk]. In creation order — each object refers only to earlier ones.
  */
-const TRUNK = 'trunk'
+export const TRUNK = 'trunk'
 /**
  * What identifies the trunk's calls: the header Kamailio stamps on a request
- * from the carrier, with the trunk's id as its value. deploy/docker/kamailio
- * and the Ansible kamailio role write it; pjsip.conf's
+ * from the carrier, valued `<trunk id>.<SIP_TRUNK_HEADER_SECRET>`.
+ * deploy/docker/kamailio and the Ansible kamailio role write it; pjsip.conf's
  * `endpoint_identifier_order` lets it identify an endpoint.
  */
 export const TRUNK_HEADER = 'X-Llamenos-Trunk'
-const TRUNK_MATCH_HEADER = `${TRUNK_HEADER}: ${TRUNK}`
 const TRUNK_AUTH = 'trunk-auth'
 /** Never presented: see the endpoint's `callerid` in createSipTrunk */
 const TRUNK_CALLERID_NAME = 'Carrier trunk'
@@ -228,6 +236,8 @@ type TrunkObjectType = (typeof TRUNK_OBJECTS)[number][0]
 // A host[:port] (hostname or IPv4); an inbound address may also be an IPv4 CIDR.
 const HOST_RE = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::\d{1,5})?$/
 const MATCH_RE = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?:\/\d{1,2})?$/
+/** Nothing but digits and dots is meant as an IPv4 address, not a hostname */
+const NUMERIC_RE = /^[0-9.]+$/
 // The user part of a SIP URI, restricted to what carriers actually issue.
 const SIP_USER_RE = /^[A-Za-z0-9._~+-]{1,64}$/
 /** Names of the SIP edge and the PBX on the compose network — never a carrier */
@@ -239,22 +249,21 @@ interface TrunkSpec {
   domain: string
   host: string
   auth?: { username: string; password: string }
+  carrierSources: string[]
 }
 
 /**
- * `inboundMatch` lists the CARRIER's source addresses. It is what the SIP edge
- * must be configured to accept (it is where the carrier is authenticated), and
- * it is refused when it names something that is not a carrier: the edge or the
- * PBX, a loopback or unspecified address, or a network wide enough to be anyone.
- * Naming the edge — the old way to make a trunk work behind it — would make
- * every request the edge relays the carrier's.
+ * The carrier's source addresses: the SIP edge's allowlist, which is where the
+ * carrier is authenticated. Refused when an entry names something that is not a
+ * carrier — the edge or the PBX, a loopback or unspecified address, or a network
+ * wide enough to be anyone — or is something the edge cannot match. Naming the
+ * edge would make every request the edge relays the carrier's.
  */
-function validateInboundMatch(inboundMatch: string[], pbxHost: string): void {
+function validateCarrierSources(sources: string[], pbxHost: string): string[] {
   const invalid = (reason: string) => new ProviderApiError(reason, 400, 'Invalid SIP trunk')
-  const entries = inboundMatch.map((m) => m.trim())
-  if (!entries.every((m) => MATCH_RE.test(m))) {
-    throw invalid('Inbound addresses must be hostnames, IPv4 addresses or IPv4 CIDRs')
-  }
+  const malformed = 'Inbound addresses must be hostnames, IPv4 addresses or IPv4 CIDRs'
+  const entries = sources.map((m) => m.trim())
+  if (entries.length === 0 || !entries.every((m) => MATCH_RE.test(m))) throw invalid(malformed)
   for (const entry of entries) {
     const [address, prefix] = entry.split('/')
     const lower = address.toLowerCase()
@@ -263,10 +272,15 @@ function validateInboundMatch(inboundMatch: string[], pbxHost: string): void {
         `Inbound address ${entry} is the SIP edge, the PBX or this host, not the carrier. List the carrier's own source addresses`,
       )
     }
-    if (prefix !== undefined && Number(prefix) < MIN_INBOUND_PREFIX) {
-      throw invalid(`Inbound network ${entry} is too wide to be a carrier: use a prefix of /${MIN_INBOUND_PREFIX} or longer`)
+    if ((prefix !== undefined || NUMERIC_RE.test(address)) && !isIPv4(address)) throw invalid(malformed)
+    if (prefix !== undefined) {
+      if (Number(prefix) > 32) throw invalid(malformed)
+      if (Number(prefix) < MIN_INBOUND_PREFIX) {
+        throw invalid(`Inbound network ${entry} is too wide to be a carrier: use a prefix of /${MIN_INBOUND_PREFIX} or longer`)
+      }
     }
   }
+  return entries
 }
 
 function parseTrunkRequest(request: SipTrunkRequest, pbxHost: string): TrunkSpec {
@@ -281,15 +295,12 @@ function parseTrunkRequest(request: SipTrunkRequest, pbxHost: string): TrunkSpec
   }
   if (username && !SIP_USER_RE.test(username)) throw invalid('Carrier username contains characters a SIP URI cannot carry')
 
-  if (request.inboundMatch !== undefined) {
-    if (request.inboundMatch.length === 0) throw invalid('Inbound addresses must be hostnames, IPv4 addresses or IPv4 CIDRs')
-    validateInboundMatch(request.inboundMatch, pbxHost)
-  }
-
   return {
     domain,
     host,
     auth: username && password ? { username, password } : undefined,
+    // With no list the carrier's SIP host is the allowlist, held to the same rule.
+    carrierSources: validateCarrierSources(request.inboundMatch ?? [host], pbxHost),
   }
 }
 
@@ -299,6 +310,15 @@ function declaredPbx(): DeploymentAri {
     return requireDeploymentAri()
   } catch (err) {
     throw new ProviderApiError(err instanceof Error ? err.message : 'No ARI endpoint', 503, 'PBX not declared')
+  }
+}
+
+/** The deployment's SIP edge, without which a trunk could not take a call */
+function declaredSipEdge(): DeploymentSipEdge {
+  try {
+    return requireDeploymentSipEdge()
+  } catch (err) {
+    throw new ProviderApiError(err instanceof Error ? err.message : 'No SIP edge', 503, 'SIP edge not declared')
   }
 }
 
