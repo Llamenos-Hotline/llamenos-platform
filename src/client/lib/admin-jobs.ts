@@ -222,8 +222,9 @@ function revocationsFor(state: HubChainState, signer: string, pubkey: string): L
 
 /**
  * Keep the hub's groups current (#2961 Model 3, A3): create every missing
- * reader-purpose group, rotate every group a departed member or escrow key can still read,
- * and declare the weekly rotation of `admin` and `members` (decision 4). Each
+ * reader-purpose group, rotate every group a departed member or escrow key can still read
+ * (the backstop: a removal rotates in the removing admin's own action,
+ * `setMemberBundles`), and declare the weekly rotation of `admin` and `members` (decision 4). Each
  * `group_epoch` is built and signed by the crate's keyring, which keeps the
  * fresh secret; the pending-grant job then hands it out.
  */

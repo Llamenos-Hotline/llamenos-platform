@@ -19,7 +19,7 @@
  * Nothing here canonicalises, hashes or checks a link: every such step is the
  * crate's. This module only fetches, calls the crate and remembers verdicts.
  */
-import { syncKeyring } from './group-keys'
+import { grantPendingEpochs, nextRemovalEpochLink, refreshRotationPending, syncKeyring } from './group-keys'
 import type {
   ChainHead,
   CrateSigchainLink,
@@ -428,33 +428,40 @@ export function appendIntents(
   signer: string,
   intents: (verified: HubChainVerified) => LinkIntent[] | Promise<LinkIntent[]>,
 ): Promise<HubChainVerified> {
-  return serialisedForHub(hubId, async () => {
-    for (let attempt = 1; ; attempt++) {
-      const status = await loadHubChainNow(hubId)
-      if (status.kind !== 'verified') throw new HubChainWriteRefusedError(hubId, status)
-      const wanted = await intents(status.verified)
-      if (wanted.length === 0) return status.verified
-      const head = await ownHead(signer)
-      let prev = status.verified.head
-      try {
-        for (const intent of wanted) {
-          const signed = await hubChainSign({ hub: hubId, prev, signerUser: signer, signerUserHead: head, intent })
-          await appendHubChainLink(hubId, signed.link)
-          await advanceHubAnchor(hubId, signed.head)
-          prev = signed.head
-        }
-      } catch (err) {
-        // Only a lost head race is worth rebuilding. Every other 409 — the
-        // server's `chain_last_admin` refusal (hubChainConflictResponseSchema)
-        // — answers the intent itself, so re-signing it cannot succeed.
-        if (isHeadMoved(err) && attempt < APPEND_ATTEMPTS) continue
-        throw err
+  return serialisedForHub(hubId, () => appendIntentsNow(hubId, signer, intents))
+}
+
+/** {@link appendIntents}, for a caller already holding the hub's queue. */
+async function appendIntentsNow(
+  hubId: string,
+  signer: string,
+  intents: (verified: HubChainVerified) => LinkIntent[] | Promise<LinkIntent[]>,
+): Promise<HubChainVerified> {
+  for (let attempt = 1; ; attempt++) {
+    const status = await loadHubChainNow(hubId)
+    if (status.kind !== 'verified') throw new HubChainWriteRefusedError(hubId, status)
+    const wanted = await intents(status.verified)
+    if (wanted.length === 0) return status.verified
+    const head = await ownHead(signer)
+    let prev = status.verified.head
+    try {
+      for (const intent of wanted) {
+        const signed = await hubChainSign({ hub: hubId, prev, signerUser: signer, signerUserHead: head, intent })
+        await appendHubChainLink(hubId, signed.link)
+        await advanceHubAnchor(hubId, signed.head)
+        prev = signed.head
       }
-      const after = await loadHubChainNow(hubId)
-      if (after.kind !== 'verified') throw new HubChainWriteRefusedError(hubId, after)
-      return after.verified
+    } catch (err) {
+      // Only a lost head race is worth rebuilding. Every other 409 — the
+      // server's `chain_last_admin` refusal (hubChainConflictResponseSchema)
+      // — answers the intent itself, so re-signing it cannot succeed.
+      if (isHeadMoved(err) && attempt < APPEND_ATTEMPTS) continue
+      throw err
     }
-  })
+    const after = await loadHubChainNow(hubId)
+    if (after.kind !== 'verified') throw new HubChainWriteRefusedError(hubId, after)
+    return after.verified
+  }
 }
 
 /**
@@ -473,48 +480,55 @@ export function appendKeyringLinks(
   signer: string,
   next: (verified: HubChainVerified, signerUserHead: ChainHead) => Promise<HubChainLink | null>,
 ): Promise<HubChainVerified> {
-  return serialisedForHub(hubId, async () => {
-    // Two budgets per link, both reset when one lands. A race lost to another
-    // device's link — the refusal names a head past the one this device
-    // verified — is that device's progress, and the next round builds on it:
-    // another admin client creating the same groups, the members creating
-    // their own. A race lost with no such link — this device built on a head
-    // the chain had already passed — is a fault here, and gets three tries.
-    let lost = 0
-    let raced = 0
-    for (let appended = 0; ; ) {
-      const status = await loadHubChainNow(hubId)
-      if (status.kind !== 'verified') throw new HubChainWriteRefusedError(hubId, status)
-      const builtOn = status.verified.head
-      const link = await next(status.verified, await ownHead(signer))
-      if (!link) return status.verified
-      // A decision that never converges must not grow the chain without bound.
-      if (appended >= KEYRING_LINKS_PER_RUN) throw new Error(`hub ${hubId}: more than ${KEYRING_LINKS_PER_RUN} keyring links in one run`)
-      try {
-        await appendHubChainLink(hubId, link)
-        appended++
-        lost = 0
-        raced = 0
-      } catch (err) {
-        if (isHeadMoved(err)) {
-          const head = movedTo(err)
-          const overtaken = head !== null && head.seq > builtOn.seq
-          if (overtaken ? ++raced < KEYRING_RACES_PER_LINK : ++lost < APPEND_ATTEMPTS) continue
-        }
-        // The keyring holds the secret of the link that never landed until it
-        // next loads the chain, which drops every epoch the chain does not
-        // sign. Load it now: left in, that secret is a group the chain does
-        // not declare, and the grant job after this one is refused for it
-        // (`unknown_group`) until a later verification.
-        await loadHubChainNow(hubId).catch((reloadErr: unknown) => {
-          console.warn(`[hub-chain] hub ${hubId}: could not re-verify after a refused append`, reloadErr)
-        })
-        throw err
+  return serialisedForHub(hubId, () => appendKeyringLinksNow(hubId, signer, next))
+}
+
+/** {@link appendKeyringLinks}, for a caller already holding the hub's queue. */
+async function appendKeyringLinksNow(
+  hubId: string,
+  signer: string,
+  next: (verified: HubChainVerified, signerUserHead: ChainHead) => Promise<HubChainLink | null>,
+): Promise<HubChainVerified> {
+  // Two budgets per link, both reset when one lands. A race lost to another
+  // device's link — the refusal names a head past the one this device
+  // verified — is that device's progress, and the next round builds on it:
+  // another admin client creating the same groups, the members creating
+  // their own. A race lost with no such link — this device built on a head
+  // the chain had already passed — is a fault here, and gets three tries.
+  let lost = 0
+  let raced = 0
+  for (let appended = 0; ; ) {
+    const status = await loadHubChainNow(hubId)
+    if (status.kind !== 'verified') throw new HubChainWriteRefusedError(hubId, status)
+    const builtOn = status.verified.head
+    const link = await next(status.verified, await ownHead(signer))
+    if (!link) return status.verified
+    // A decision that never converges must not grow the chain without bound.
+    if (appended >= KEYRING_LINKS_PER_RUN) throw new Error(`hub ${hubId}: more than ${KEYRING_LINKS_PER_RUN} keyring links in one run`)
+    try {
+      await appendHubChainLink(hubId, link)
+      appended++
+      lost = 0
+      raced = 0
+    } catch (err) {
+      if (isHeadMoved(err)) {
+        const head = movedTo(err)
+        const overtaken = head !== null && head.seq > builtOn.seq
+        if (overtaken ? ++raced < KEYRING_RACES_PER_LINK : ++lost < APPEND_ATTEMPTS) continue
       }
-      // The next verification advances the anchor to this link and reloads
-      // the keyring, which keeps the new epoch's secret now the chain signs it.
+      // The keyring holds the secret of the link that never landed until it
+      // next loads the chain, which drops every epoch the chain does not
+      // sign. Load it now: left in, that secret is a group the chain does
+      // not declare, and the grant job after this one is refused for it
+      // (`unknown_group`) until a later verification.
+      await loadHubChainNow(hubId).catch((reloadErr: unknown) => {
+        console.warn(`[hub-chain] hub ${hubId}: could not re-verify after a refused append`, reloadErr)
+      })
+      throw err
     }
-  })
+    // The next verification advances the anchor to this link and reloads
+    // the keyring, which keeps the new epoch's secret now the chain signs it.
+  }
 }
 
 /** Found a hub: this device signs its genesis; then its bundle policies (§5.6). */
@@ -584,17 +598,55 @@ export function ensureBundlesDefined(hubId: string, signer: string, bundleIds: r
  * Make `user` hold exactly `bundleIds` in `hubId`: define any bundle the chain
  * lacks, grant what they lack, revoke what they hold beyond it — each a link
  * this device signs. An empty `bundleIds` removes them from the hub.
+ *
+ * A revoke re-keys in the same action ({@link rotateAfterRemovalNow}): removing
+ * someone IS the authorisation to rotate what they could hold. A grant rotates
+ * nothing — a new member is granted the existing epochs, history included
+ * (#2961 Model 5).
  */
 export function setMemberBundles(hubId: string, signer: string, user: string, bundleIds: readonly string[]): Promise<HubChainVerified> {
-  return appendIntents(hubId, signer, async v => {
-    const held = new Set(v.state.members.find(m => m.user === user)?.bundles ?? [])
-    const wanted = new Set(bundleIds)
-    return [
-      ...(await missingBundlePolicies(hubId, signer, v.state, bundleIds)),
-      ...[...wanted].filter(b => !held.has(b)).sort().map(bundle => ({ type: 'roleGrant', user, bundle }) satisfies LinkIntent),
-      ...[...held].filter(b => !wanted.has(b)).sort().map(bundle => ({ type: 'roleRevoke', user, bundle }) satisfies LinkIntent),
-    ]
+  return serialisedForHub(hubId, async () => {
+    let revoked = false
+    const verified = await appendIntentsNow(hubId, signer, async v => {
+      const held = new Set(v.state.members.find(m => m.user === user)?.bundles ?? [])
+      const wanted = new Set(bundleIds)
+      const revokes = [...held].filter(b => !wanted.has(b)).sort().map(bundle => ({ type: 'roleRevoke', user, bundle }) satisfies LinkIntent)
+      revoked = revokes.length > 0
+      return [
+        ...(await missingBundlePolicies(hubId, signer, v.state, bundleIds)),
+        ...[...wanted].filter(b => !held.has(b)).sort().map(bundle => ({ type: 'roleGrant', user, bundle }) satisfies LinkIntent),
+        ...revokes,
+      ]
+    })
+    return revoked ? rotateAfterRemovalNow(hubId, signer, user, verified) : verified
   })
+}
+
+/**
+ * The second half of a removal, inside the same hold of the hub's queue: a
+ * `removal` epoch for every group `removed` could still hold (the crate's
+ * `rotationPending`), then the grants of those epochs — this device alone holds
+ * their secrets until it has made them.
+ *
+ * Never rejects: the removal has landed and stands. A rotation that could not
+ * be signed or appended stays "rotation pending", and the admin job
+ * `maintain-groups` is the backstop.
+ */
+async function rotateAfterRemovalNow(hubId: string, signer: string, removed: string, verified: HubChainVerified): Promise<HubChainVerified> {
+  let after = verified
+  try {
+    after = await appendKeyringLinksNow(hubId, signer, ({ state }, head) =>
+      managesRoles(state, signer) ? nextRemovalEpochLink(hubId, head, p => p.departed.includes(removed)) : Promise.resolve(null))
+  } catch (err) {
+    console.error(`[hub-chain] hub ${hubId}: the removal stands; a key rotation is pending`, err)
+    await refreshRotationPending(hubId).catch((pendingErr: unknown) => {
+      console.error(`[hub-chain] hub ${hubId}: could not list the pending rotations`, pendingErr)
+    })
+  }
+  await grantPendingEpochs(hubId).catch((err: unknown) => {
+    console.error(`[hub-chain] hub ${hubId}: the new epochs are not yet granted`, err)
+  })
+  return after
 }
 
 /**

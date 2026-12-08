@@ -27,6 +27,18 @@ const mocks = vi.hoisted(() => ({
   templateRoles: [] as string[],
   /** The crate's verdict per invite record, by `sig`: a record verifies unless listed. */
   refusedInvites: new Set<string>(),
+  /** Whether the key manager is unlocked: only then does the keyring follow the chain. */
+  unlocked: false,
+  /** Every group whose current epoch the crate would call stale, until a link rotates it. */
+  stale: [] as { group: string; kind: string; subject: string; epoch: number; departed: string[] }[],
+  /** The epochs the pending-grant job posted. */
+  granted: [] as unknown[],
+}))
+
+vi.mock('./key-manager', async importOriginal => ({
+  ...(await importOriginal<typeof import('./key-manager')>()),
+  isUnlocked: () => mocks.unlocked,
+  getPublicKeyHex: () => SIGNER,
 }))
 
 vi.mock('./api', () => ({
@@ -51,6 +63,9 @@ vi.mock('./api', () => ({
   createInvite: vi.fn(async (body: unknown) => { mocks.invitesCreated.push(body); return { invite: { code: (body as { code: string }).code } } }),
   getInviteDefaultRoles: vi.fn(async () => ({ roleIds: mocks.templateRoles })),
   getActiveHub: vi.fn(),
+  getMyGrants: vi.fn(async () => ({ grants: [] })),
+  getGrantIndex: vi.fn(async () => ({ existing: [] })),
+  postGrants: vi.fn(async (_hub: string, body: { grants: unknown[] }) => { mocks.granted.push(...body.grants); return { stored: body.grants.length } }),
 }))
 vi.mock('./platform', async importOriginal => ({
   ...(await importOriginal<typeof import('./platform')>()),
@@ -77,11 +92,23 @@ vi.mock('./platform', async importOriginal => ({
     head: { seq: req.prev.seq + 1, hash: (req.prev.seq + 1).toString(16).padStart(64, '0') },
   })),
   getDevicePubkeys: vi.fn(async () => ({ signingPubkeyHex: SIGNER })),
+  // The crate's keyring: a group stays stale until an appended link rotates it,
+  // and a grant is owed for each rotation that landed.
+  v2Call: vi.fn(async (_user: string, op: string, req: { target?: { group: string }; reason?: string }) => {
+    const landed = (mocks.appended as { rotate?: string }[]).flatMap(l => (l.rotate ? [l.rotate] : []))
+    if (op === 'rotationPending') return { pending: mocks.stale.filter(g => !landed.includes(g.group)) }
+    if (op === 'rotateGroup') return { rotate: req.target?.group, reason: req.reason }
+    if (op === 'pendingGrants') return { grants: landed.map(group => ({ group })), unreachable: [] }
+    if (op === 'adoptGrants') return { adopted: [], alerts: [] }
+    if (op === 'heldEpochs') return { held: [] }
+    return {}
+  }),
 }))
 vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
 
 const { appendKeyringLinks, assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
+const { groupKeysPendingWork } = await import('./group-keys')
 
 const H = (n: number) => n.toString(16).padStart(64, '0')
 const link = (hub: string, seq: number) => ({ hub, seq, entryHash: H(seq), signerUser: H(99), body: { type: seq === 1 ? 'genesis' : 'policy' } })
@@ -105,6 +132,9 @@ beforeEach(() => {
   mocks.invitesCreated = []
   mocks.templateRoles = []
   mocks.refusedInvites = new Set()
+  mocks.unlocked = false
+  mocks.stale = []
+  mocks.granted = []
 })
 
 describe('loadHubChain', () => {
@@ -392,6 +422,85 @@ describe('role writes are signed links built from intent (#3133)', () => {
   })
 })
 
+describe('a removal rotates in the same action (#2961)', () => {
+  const MEMBER = 'b'.repeat(64)
+  const group = (id: string, departed: string[], kind = 'purpose') => ({ group: id, kind, subject: id, epoch: 1, departed })
+  /** A chain where the signer manages roles and MEMBER holds `memberBundles` until revoked. */
+  const chainOf = (hub: string, memberBundles: string[], signerPerms = ['hubs:manage-members']) => {
+    mocks.unlocked = true
+    mocks.pages = Array.from({ length: 24 }, () => ({ links: [link(hub, 1)], head: null, hasMore: false }))
+    mocks.verify.mockImplementation(() => ({
+      ...verified(hub, 4 + mocks.appended.length),
+      state: {
+        bootstrap: 0,
+        founder: SIGNER,
+        bundles: ['role-volunteer', 'role-reviewer'].map(b => ({ bundle: b, permissions: [], permsHash: H(1) })),
+        members: [
+          { user: SIGNER, bundles: ['role-hub-admin'], permissions: signerPerms },
+          ...(memberBundles.length ? [{ user: MEMBER, bundles: memberBundles, permissions: [] }] : []),
+        ],
+      },
+    }))
+  }
+  /** What was appended, in order: each role intent, and each group epoch as `reason:group`. */
+  const appended = () => (mocks.appended as { intent?: { type: string }; rotate?: string; reason?: string }[])
+    .map(l => (l.rotate ? `${l.reason}:${l.rotate}` : l.intent?.type))
+
+  it('signs the revoke, then a removal epoch for every group the member could hold, and grants them', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-volunteer'])
+    mocks.stale = [
+      group('members', [MEMBER]),
+      // Not theirs to rotate here: a user group (only its subject signs), and a
+      // group stale for someone else (the background job's).
+      group('theirs', [MEMBER], 'user'),
+      group('escrowed', ['']),
+      group('responders', [MEMBER, '']),
+    ]
+    await setMemberBundles(hub, SIGNER, MEMBER, [])
+    expect(appended()).toEqual(['roleRevoke', 'removal:members', 'removal:responders'])
+    expect(mocks.granted).toEqual([{ group: 'members' }, { group: 'responders' }])
+    expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['theirs', 'escrowed'])
+  })
+
+  it('a role change that takes a bundle away rotates in the same action too', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-reviewer'])
+    mocks.stale = [group('admin', [MEMBER])]
+    await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])
+    expect(appended()).toEqual(['roleGrant', 'roleRevoke', 'removal:admin'])
+  })
+
+  it('a refused rotation leaves the removal standing and the groups rotation pending', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-volunteer'])
+    mocks.stale = [group('members', [MEMBER]), group('responders', [MEMBER])]
+    // The revoke lands; the first epoch lands; the second is refused.
+    mocks.appendFails = [undefined, undefined, new ApiError(500, '{"error":"unavailable"}')]
+    await expect(setMemberBundles(hub, SIGNER, MEMBER, [])).resolves.toBeDefined()
+    expect(appended()).toEqual(['roleRevoke', 'removal:members'])
+    expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['responders'])
+    // The epoch that did land is still handed out: only this device holds its secret.
+    expect(mocks.granted).toEqual([{ group: 'members' }])
+  })
+
+  it('a join rotates nothing: new members are granted the existing epochs (#2961 Model 5)', async () => {
+    const hub = newHub()
+    chainOf(hub, [])
+    // Stale for an earlier reason: a join is no authority to act on it.
+    mocks.stale = [group('members', [MEMBER])]
+    await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])
+    expect(appended()).toEqual(['roleGrant'])
+  })
+
+  it('a signer the removal leaves without role management signs no epoch', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-volunteer'], ['calls:answer'])
+    mocks.stale = [group('members', [MEMBER])]
+    await setMemberBundles(hub, SIGNER, MEMBER, [])
+    expect(appended()).toEqual(['roleRevoke'])
+  })
+})
 
 describe('keyring links (#2961)', () => {
   // The crate's keyring holds a group_epoch link's secret from the moment it

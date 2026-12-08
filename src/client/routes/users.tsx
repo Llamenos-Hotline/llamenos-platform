@@ -353,8 +353,8 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
       if (!hubId || !publicKey) throw new Error('no hub or device key')
       await setMemberBundles(hubId, publicKey, user.pubkey, [newRoleId])
       onUpdate({ ...user, roles: [newRoleId] })
-      // A role change can take someone out of a group, and a group a departed
-      // member can still read is "rotation pending": rotate it now (#2961 Model 3).
+      // A revoke has already re-keyed in the same action (setMemberBundles); the
+      // jobs pick up whatever it could not.
       void runAdminJobs([hubId], publicKey)
     } catch {
       toast(t('common.error'), 'error')

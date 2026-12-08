@@ -252,15 +252,36 @@ export async function nextGroupEpochLink(hubId: string, state: HubChainState, si
   if (missing !== undefined) {
     return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: missing, reason: 'create' })
   }
-  const { pending } = await v2Call(signer, 'rotationPending', { hub: hubId })
-  notePending(hubId, { rotationPending: pending })
-  const first = pending.find(p => p.kind !== 'user')
-  if (first) {
-    return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: first.group }, reason: 'removal' })
-  }
+  const removal = await nextRemovalEpochLink(hubId, signerUserHead)
+  if (removal) return removal
   const scheduled = scheduledRotationDue(hubId, state, Date.now())
   if (scheduled === null) return null
   return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: scheduled }, reason: 'schedule' })
+}
+
+/**
+ * The groups the crate calls rotation pending in `hubId` now (the one
+ * departed-holder computation), kept for the admin view.
+ */
+export async function refreshRotationPending(hubId: string): Promise<V2RotationPending[]> {
+  const { pending } = await v2Call(user(), 'rotationPending', { hub: hubId })
+  notePending(hubId, { rotationPending: pending })
+  return pending
+}
+
+/**
+ * The next `removal` epoch this device may sign among the pending groups `due`
+ * accepts, or `null`. A user group is left to its subject's device.
+ */
+export async function nextRemovalEpochLink(
+  hubId: string,
+  signerUserHead: ChainHead,
+  due: (pending: V2RotationPending) => boolean = () => true,
+): Promise<HubChainLink | null> {
+  const first = (await refreshRotationPending(hubId)).find(p => p.kind !== 'user' && due(p))
+  return first
+    ? v2Call(user(), 'rotateGroup', { hub: hubId, signerUserHead, target: { group: first.group }, reason: 'removal' })
+    : null
 }
 
 /** Where a device records when it first saw a group epoch: what the schedule is measured from. */
