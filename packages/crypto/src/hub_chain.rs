@@ -1649,8 +1649,8 @@ impl HubChainVerified {
     pub fn departed(&self, g: &GroupState) -> Vec<String> {
         // A recipient of an epoch: a user, or ("") an escrow key by its hash.
         type Holder = (String, String);
-        fn user(u: &String) -> Holder {
-            (u.clone(), String::new())
+        fn user(u: &str) -> Holder {
+            (u.to_owned(), String::new())
         }
         fn escrow(hash: &str) -> Holder {
             (String::new(), hash.to_ascii_lowercase())
@@ -1659,14 +1659,14 @@ impl HubChainVerified {
         let lapsed = window.is_some_and(|w| w.lapsed);
         let could_hold: BTreeSet<Holder> = window
             .into_iter()
-            .flat_map(|w| w.seen.iter().map(user))
+            .flat_map(|w| w.seen.iter().map(|u| user(u)))
             .chain(g.escrow.as_deref().map(escrow))
             .collect();
         let entitled: BTreeSet<Holder> = g
             .members
             .iter()
             .filter(|_| !lapsed)
-            .map(user)
+            .map(|u| user(u))
             .chain(self.state.escrow.as_ref().map(|e| escrow(&e.hash)))
             .collect();
         could_hold
