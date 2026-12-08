@@ -233,7 +233,9 @@ describe('through git, on the real label-registry snapshot', () => {
 
   // Swap two pinned indices and rewrite the snapshot consistently.
   const entries = parseSnapshot(real).entries
-  const [a, b] = [entries.at(-2)!, entries.at(-1)!]
+  const a = entries.at(-2)
+  const b = entries.at(-1)
+  if (!a || !b) throw new Error(`${REGISTRY.path} has fewer than two entries to renumber`)
   const renumbered = real
     .replace(`${a.index}\t${a.value}\n`, `${a.index}\t${b.value}\n`)
     .replace(new RegExp(`\\n${b.index}\\t${b.value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n`), `\n${b.index}\t${a.value}\n`)
