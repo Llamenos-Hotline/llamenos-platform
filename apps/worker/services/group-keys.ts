@@ -44,10 +44,10 @@ type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
 type Reader = Pick<Database, 'select'>
 type Writer = Pick<Database, 'insert' | 'delete' | 'select'>
 
-/** A crate refusal, by its closed rejection code. */
+/** A crate refusal, by its closed rejection code: `reason` is also the answer's `code`. */
 export class V2RejectedError extends ServiceError {
   constructor(public readonly reason: string, message: string) {
-    super(400, message)
+    super(400, message, reason)
     this.name = 'V2RejectedError'
   }
 }

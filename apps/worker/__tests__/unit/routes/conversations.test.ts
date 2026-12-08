@@ -5,11 +5,11 @@ import conversationsRoute from '@worker/routes/conversations'
 import * as wsEvents from '@worker/lib/ws-events'
 import * as serviceFactories from '@worker/lib/service-factories'
 import * as metrics from '@worker/routes/metrics'
-import { ServiceError } from '@worker/services/service-error'
 import type { conversations as conversationsTable, messages as messagesTable } from '@worker/db/schema'
 import { conversationListResponseSchema, messageListResponseSchema } from '@protocol/schemas/conversations'
 import { CRYPTO_FORMAT_CURRENT } from '@protocol/crypto-format'
 import { V2RejectedError } from '../../../services/group-keys'
+import { serviceErrorHandler } from '../../helpers/service-error-handler'
 
 /**
  * A conversation row as the service returns it: the database's shape, with
@@ -160,12 +160,7 @@ function createTestApp(opts: {
   conversationsMock.getByIdForHub ??= (id: string) => conversationsMock.getById(id)
 
   const app = new Hono<AppEnv>()
-  // Same mapping as the app's global handler: a ServiceError carries its own status.
-  app.onError((err, c) => (
-    err instanceof ServiceError
-      ? c.json({ error: err.message }, err.status as 400 | 403 | 404 | 422)
-      : c.json({ error: 'Internal server error' }, 500)
-  ))
+  app.onError(serviceErrorHandler)
 
   app.use('*', async (c, next) => {
     c.set('pubkey', pubkey)
@@ -629,9 +624,30 @@ describe('conversations route', () => {
         body: JSON.stringify({ id: MSG_ID, sealed: SEALED, plaintextForSending: 'Hello' }),
       })
       expect(res.status).toBe(400)
+      // The client branches on the code: stale means mint the next generation and retry.
+      expect(await res.json()).toEqual({ error: 'The thread has no fresh generation', code: 'thread_stale' })
       expect(checkSpy).toHaveBeenCalledWith('conv-1', MSG_ID, { format: 2, sealed: SEALED })
       expect(identifierSpy).not.toHaveBeenCalled()
       expect(addSpy).not.toHaveBeenCalled()
+    })
+
+    it('names the reader rule that refused a thread-key generation (#2961)', async () => {
+      const generation = {
+        record: { thread: 'conv-1', gen: 2, format: 2, pk: '33'.repeat(1216), signer: '44'.repeat(32), signerUser: '55'.repeat(32), sig: '66'.repeat(64) },
+        sealed: { ...SEALED, tier: 5, headers: [{ ...SEALED.headers[0], tier: 5, rk: 1, epoch: 1 }] },
+      }
+      const putSpy = vi.fn().mockRejectedValue(new V2RejectedError('reader_not_declared', 'A reader outside the declared set'))
+      const app = createTestApp({ services: { conversations: { putThreadGeneration: putSpy } } })
+
+      const res = await app.request('/conv-1/thread-keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ generation }),
+      })
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'A reader outside the declared set', code: 'reader_not_declared' })
+      expect(putSpy).toHaveBeenCalledWith('conv-1', expect.any(String), generation)
+      expect(wsEvents.publishEvent).not.toHaveBeenCalled()
     })
 
     it('refuses a web-channel message the client did not seal, and a client seal that names no id', async () => {

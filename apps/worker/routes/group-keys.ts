@@ -30,8 +30,6 @@ import {
 } from '@protocol/schemas/sealed'
 import { errorResponseSchema } from '@protocol/schemas/common'
 import { requirePermission } from '../middleware/permission-guard'
-import { V2RejectedError } from '../services/group-keys'
-import { ServiceError } from '../services/service-error'
 import { audit } from '../services/audit'
 import { hubKeysRelayEventSchema } from '@protocol/schemas/hub-chain'
 import { KIND_HUB_KEYS } from '@shared/event-kinds'
@@ -44,11 +42,6 @@ const rejected = {
     description: 'The crate refused it, by its closed rejection code',
     content: { 'application/json': { schema: resolver(errorResponseSchema) } },
   },
-}
-
-function refusal(err: unknown) {
-  if (err instanceof V2RejectedError) return { body: { error: err.message, code: err.reason }, status: 400 as const }
-  return null
 }
 
 routes.get('/epochs',
@@ -108,18 +101,12 @@ routes.post('/grants',
     const hubId = c.get('hubId') as string
     const services = c.get('services')
     const { grants } = c.req.valid('json')
-    try {
-      const stored = await services.groupKeys.putGrants(hubId, c.get('pubkey'), grants)
-      await audit(services.audit, 'groupGrantsStored', c.get('pubkey'), { count: stored }, undefined, hubId)
-      // The devices these grants address adopt them now, not at their next
-      // verification. The doorbell names no group, epoch or recipient.
-      if (stored > 0) publishEvent(c.env, KIND_HUB_KEYS, hubKeysRelayEventSchema.parse({ change: 'grants' }), hubId)
-      return c.json({ stored }, 201)
-    } catch (err) {
-      const r = refusal(err)
-      if (r) return c.json(r.body, r.status)
-      throw err
-    }
+    const stored = await services.groupKeys.putGrants(hubId, c.get('pubkey'), grants)
+    await audit(services.audit, 'groupGrantsStored', c.get('pubkey'), { count: stored }, undefined, hubId)
+    // The devices these grants address adopt them now, not at their next
+    // verification. The doorbell names no group, epoch or recipient.
+    if (stored > 0) publishEvent(c.env, KIND_HUB_KEYS, hubKeysRelayEventSchema.parse({ change: 'grants' }), hubId)
+    return c.json({ stored }, 201)
   },
 )
 
@@ -159,25 +146,18 @@ routes.post('/headers/rewrap',
     if (to.rk !== 1) {
       return c.json({ error: 'Only group-epoch headers are re-wrapped; a thread moves by a new generation', code: 'invalid_rewrap' }, 400)
     }
-    try {
-      // A re-wrap moves a header to its group's CURRENT epoch, never anywhere else.
-      // The server cannot open a header, so it cannot tell a faithful re-wrap
-      // from a wrap of another key: a wrong DEK only fails to open (the blob's
-      // AEAD binds the DEK), it never forges content, and the route is a role
-      // manager's alone.
-      const { groups } = await services.groupKeys.currentEpochs(hubId)
-      const g = groups.find(x => x.group === to.rid)
-      if (!g || g.epoch !== to.epoch) {
-        return c.json({ error: "A re-wrap moves a header to its group's current epoch", code: 'stale_epoch' }, 400)
-      }
-      const replaced = await services.groupKeys.replaceHeader({ hub: hubId, typeRef: doc.typeRef, doc: doc.doc }, from, to)
-      return c.json({ replaced })
-    } catch (err) {
-      const r = refusal(err)
-      if (r) return c.json(r.body, r.status)
-      if (err instanceof ServiceError) return c.json({ error: err.message }, err.status as 409)
-      throw err
+    // A re-wrap moves a header to its group's CURRENT epoch, never anywhere else.
+    // The server cannot open a header, so it cannot tell a faithful re-wrap
+    // from a wrap of another key: a wrong DEK only fails to open (the blob's
+    // AEAD binds the DEK), it never forges content, and the route is a role
+    // manager's alone.
+    const { groups } = await services.groupKeys.currentEpochs(hubId)
+    const g = groups.find(x => x.group === to.rid)
+    if (!g || g.epoch !== to.epoch) {
+      return c.json({ error: "A re-wrap moves a header to its group's current epoch", code: 'stale_epoch' }, 400)
     }
+    const replaced = await services.groupKeys.replaceHeader({ hub: hubId, typeRef: doc.typeRef, doc: doc.doc }, from, to)
+    return c.json({ replaced })
   },
 )
 
