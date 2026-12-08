@@ -203,7 +203,7 @@ services:
       # Kamailio edge certificate. 10.0.2.2 is the Android emulator's alias
       # for the host; 127.0.0.1/localhost are added unconditionally.
       - SIP_TLS_SANS=${SIP_TLS_SANS:-10.0.2.2}
-      # Certificate and key the TLS/WSS transports serve. Unset = the
+      # Certificate and key the TLS transport serves. Unset = the
       # entrypoint generates a self-signed combined PEM at
       # /var/lib/asterisk/keys/asterisk.pem, which is what dev and the
       # telephony e2e harnesses rely on — so leave them unset there.

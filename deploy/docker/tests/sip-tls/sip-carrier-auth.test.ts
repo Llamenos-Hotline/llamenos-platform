@@ -330,7 +330,7 @@ describe('the PBX identifies the trunk by header, never by source address', () =
 })
 
 describe('Asterisk\'s SIP listeners are reachable from the edge alone', () => {
-  /** Container ports that carry SIP into Asterisk: UDP/TCP 5060, TLS 5061, WSS 8089 */
+  /** UDP/TCP 5060 and TLS 5061 carry SIP into Asterisk; 8089 carried SIP over WSS until #3579 and stays refused */
   const SIP_PORTS = [5060, 5061, 8089]
 
   const walk = (dir: string): string[] =>
