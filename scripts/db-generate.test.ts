@@ -49,11 +49,11 @@ function bun(root: string, script: string, ...args: string[]): { code: number; o
   return { code: r.exitCode, out: `${r.stdout.toString()}${r.stderr.toString()}` }
 }
 
-/** main: this repo's schema, migrations and scripts, as one commit. */
+/** main: this repo's schema, migrations and scripts (with what they import), as one commit. */
 function mainRepo(): string {
   const root = mkdtempSync(join(tmpdir(), 'db-generate-'))
   scratch.push(root)
-  for (const p of ['drizzle', 'scripts', 'apps/worker/db', 'packages/protocol/crypto-format.ts', 'packages/protocol/crypto-formats.json', 'deploy/docker/docker-compose.dev.yml', 'package.json', 'tsconfig.json']) {
+  for (const p of ['drizzle', 'scripts', 'orchestrator/src', 'apps/worker/db', 'packages/protocol/crypto-format.ts', 'packages/protocol/crypto-formats.json', 'deploy/docker/docker-compose.dev.yml', 'package.json', 'tsconfig.json']) {
     cpSync(join(ROOT, p), join(root, p), { recursive: true })
   }
   symlinkSync(join(ROOT, 'node_modules'), join(root, 'node_modules'))
