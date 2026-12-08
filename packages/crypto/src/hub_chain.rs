@@ -447,7 +447,7 @@ pub struct GroupState {
     /// Derived, never listed in a link: a purpose group's members are the
     /// users holding its purpose's permissions; a user group's is its subject
     /// user (whose active devices hold its grants; a PUK grant is not accepted
-    /// yet, #3608); a connector group's is the connector.
+    /// yet, #3606); a connector group's is the connector.
     pub members: Vec<String>,
 }
 

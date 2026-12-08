@@ -36,7 +36,7 @@ Auth: Required
 Body: { "confirm": true, "signature"?: hex128, "sigchainHash"?: hex64, "sigchainSeqNo"?: number, "sigchainPrevHash"?: hex64 }
 Response: { "revoked": true, "deviceId": string, "hubIdsRequiringKeyRotation": string[], "pukRotationNeeded": boolean }
 Rate limit: strict (3/hour)
-// Revocation rotates no format-2 group epoch and deletes no group grant of the device (#3607).
+// Revocation rotates no format-2 group epoch and deletes no group grant of the device (#3605).
 
 POST   /api/devices/:id/verify
 Permission: users:manage-devices

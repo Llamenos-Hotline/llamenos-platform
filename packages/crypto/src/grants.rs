@@ -13,7 +13,7 @@
 //!
 //! `rkind` 1 is a device's X-Wing key, 2 the owner's PUK key (user groups
 //! only; every such grant is refused until the user chain anchors a format-2
-//! PUK key, #3608), 3 the hub's escrow key. The row carries `rkeyId = H(rkey)`; the key
+//! PUK key, #3606), 3 the hub's escrow key. The row carries `rkeyId = H(rkey)`; the key
 //! itself is always resolved from the owner's verified user chain or the
 //! chain's `escrow_set`, never from the row.
 //!
