@@ -32,29 +32,68 @@ const git = (dir: string, ...args: string[]): string => execFileSync('git', args
 
 type Files = Record<string, string>
 
-/** A repo with `base` committed and then `head` applied, left parked on the base. */
-function judged(base: Files, head: Files): { dir: string; baseSha: string; headSha: string } {
+/** What one gate run judges: the diff range `baseSha...headSha` in `dir`. */
+type Judged = { dir: string; baseSha: string; headSha: string }
+
+function tempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'llamenos-scope-shapes-'))
   repos.push(dir)
+  return dir
+}
+
+/** Writes `files` and commits them; the new commit's sha. */
+function commit(dir: string, files: Files, message: string): string {
+  for (const [p, c] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, p)), { recursive: true })
+    writeFileSync(join(dir, p), c)
+  }
+  git(dir, 'add', '-A')
+  git(dir, 'commit', '-q', '-m', message)
+  return git(dir, 'rev-parse', 'HEAD')
+}
+
+/** A new repo whose first commit on `main` holds `base`. */
+function repoWith(base: Files): { dir: string; baseSha: string } {
+  const dir = tempDir()
   git(dir, 'init', '-q', '-b', 'main')
   git(dir, 'config', 'user.email', 'test@example.com')
   git(dir, 'config', 'user.name', 'Test')
-  const put = (files: Files) => {
-    for (const [p, c] of Object.entries(files)) {
-      mkdirSync(dirname(join(dir, p)), { recursive: true })
-      writeFileSync(join(dir, p), c)
-    }
-  }
-  put({ 'README.md': 'base\n', ...base })
-  git(dir, 'add', '-A')
-  git(dir, 'commit', '-q', '-m', 'base')
-  const baseSha = git(dir, 'rev-parse', 'HEAD')
-  put(head)
-  git(dir, 'add', '-A')
-  git(dir, 'commit', '-q', '-m', 'head')
-  const headSha = git(dir, 'rev-parse', 'HEAD')
+  return { dir, baseSha: commit(dir, { 'README.md': 'base\n', ...base }, 'base') }
+}
+
+/** A repo with `base` committed and then `head` applied, left parked on the base. */
+function judged(base: Files, head: Files): Judged {
+  const { dir, baseSha } = repoWith(base)
+  const headSha = commit(dir, head, 'head')
   git(dir, 'checkout', '-q', '--detach', baseSha)
   return { dir, baseSha, headSha }
+}
+
+/** Two bumps far enough apart that git merges edits to either independently. */
+const workflow = (first: string, last: string): string =>
+  `name: ci\nuses: a@${first}\n${'# step\n'.repeat(8)}uses: b@${last}\n`
+
+/**
+ * A queued PR the way the merge queue builds it (squash): the PR's commits on
+ * their own branch, `main` moved on since they forked, and a group commit that
+ * is NOT one of them. `earlier` are queue entries stacked between `main` and
+ * this PR; `smuggled` is content the group commit holds that the PR does not.
+ */
+function queued(
+  prFiles: Files[],
+  opts: { earlier?: Files; smuggled?: Files } = {},
+): { dir: string; forkSha: string; prShas: string[]; mainSha: string; entryBaseSha: string; groupSha: string } {
+  const { dir, baseSha: forkSha } = repoWith({ '.github/workflows/ci.yml': workflow('v1', 'v1') })
+  git(dir, 'checkout', '-q', '-b', 'pr')
+  const prShas = prFiles.map((files, i) => commit(dir, files, `pr ${i}`))
+  git(dir, 'checkout', '-q', 'main')
+  const mainSha = commit(dir, { 'docs/ahead.md': 'main moved on\n' }, 'main moved on')
+  git(dir, 'checkout', '-q', '-b', 'group')
+  const entryBaseSha = opts.earlier === undefined ? mainSha : commit(dir, opts.earlier, 'the entry ahead')
+  git(dir, 'merge', '-q', '--squash', 'pr')
+  const groupSha = commit(dir, opts.smuggled ?? {}, 'squashed pr')
+  git(dir, 'checkout', '-q', '--detach', forkSha)
+  return { dir, forkSha, prShas, mainSha, entryBaseSha, groupSha }
 }
 
 /** Paths that decide what CI, the scanners and the deploy accept. Each is in
@@ -204,8 +243,9 @@ describe('the supply-chain scope guard does not depend on the branch name (#3308
     type Over = Partial<Parameters<typeof automatedProvenance>[0]>
     const depFiles: Files = { '.github/workflows/ci.yml': 'name: ci\nuses: a@v2\n', 'package.json': '{"name":"x"}\n' }
     const automated = (over: Over = {}) =>
-      (r: { headSha: string }, branch: string) => () => automatedProvenance({
-        ctx: { branch, headSha: r.headSha },
+      (r: Judged, branch: string) => () => automatedProvenance({
+        ctx: { branch, repoDir: r.dir, baseSha: r.baseSha, headSha: r.headSha },
+        eventName: 'pull_request', prHead: r.headSha,
         diff: async () => '', changedFiles: async () => [],
         prAuthor: 'dependabot[bot]',
         prCommits: async () => [bot(r.headSha)],
@@ -259,12 +299,142 @@ describe('the supply-chain scope guard does not depend on the branch name (#3308
       expect(lookup).not.toHaveBeenCalled()
     })
 
+    // #3599. In a merge group the judged head is the commit the QUEUE built, which
+    // is in no PR's commit list, so the waiver could never be given there: green on
+    // `pull_request`, refused on `merge_group`, for every Dependabot PR.
+    describe('in a merge group as on pull_request', () => {
+      const BRANCH = 'dependabot/github_actions/a-2'
+      const bump: Files = { '.github/workflows/ci.yml': workflow('v2', 'v1') }
+      const second: Files = { 'package.json': '{"name":"x"}\n' }
+      const human = { authorLogin: 'someone', committerLogin: 'someone' }
+
+      type Queued = ReturnType<typeof queued>
+      type EventName = 'pull_request' | 'merge_group'
+      type Overrides = { commits?: PrCommitIdentity[]; prHead?: string | undefined; range?: Judged }
+
+      /** Runs the gate as the named event would, with the real git proof, and keeps the log. */
+      const gate = async (event: EventName, q: Queued, over: Overrides = {}) => {
+        const prHead = q.prShas.at(-1) as string
+        const range = over.range ?? (event === 'merge_group'
+          ? { dir: q.dir, baseSha: q.entryBaseSha, headSha: q.groupSha }
+          : { dir: q.dir, baseSha: q.forkSha, headSha: prHead })
+        const logged: string[] = []
+        const verdict = await run(BRANCH, range, {
+          automated: () => automatedProvenance({
+            ctx: { branch: BRANCH, repoDir: range.dir, baseSha: range.baseSha, headSha: range.headSha },
+            eventName: event,
+            prHead: 'prHead' in over ? over.prHead : prHead,
+            diff: async () => '', changedFiles: async () => [],
+            prAuthor: 'dependabot[bot]',
+            prCommits: async () => over.commits ?? q.prShas.map((sha) => bot(sha)),
+            log: (m) => logged.push(m),
+          }),
+        })
+        return { ...verdict, log: logged.join('\n') }
+      }
+      const admitted = (v: { ok: boolean; summary: string; log: string }) => {
+        expect(v.ok, `${v.summary}\n${v.log}`).toBe(true)
+        expect(v.summary).toContain('supply-chain refusal lifted: bot-authored')
+      }
+      const refused = (v: { ok: boolean; summary: string; log: string }, why: string | RegExp) => {
+        expect(v.ok, v.summary).toBe(false)
+        expect(v.summary).toContain('only their owning lane')
+        expect(v.log).toMatch(why)
+      }
+
+      it('merge_group: an all-bot PR gets the waiver although the judged head is none of its commits', async () => {
+        const q = queued([bump, second])
+        expect(q.prShas).not.toContain(q.groupSha)
+        admitted(await gate('merge_group', q))
+      })
+
+      it('pull_request: the same PR still gets it', async () => {
+        admitted(await gate('pull_request', queued([bump, second])))
+      })
+
+      describe.each<EventName>(['pull_request', 'merge_group'])('%s', (event) => {
+        it('refuses a PR whose commit is not a bot\'s', async () => {
+          const q = queued([bump])
+          refused(await gate(event, q, { commits: [bot(q.prShas[0] as string, human)] }),
+            /commit \w{8} is authored by someone, not a bot/)
+        })
+
+        it('refuses a bot commit followed by a non-bot commit', async () => {
+          const q = queued([bump, second])
+          const [first, later] = q.prShas as [string, string]
+          refused(await gate(event, q, { commits: [bot(first), bot(later, human)] }),
+            `commit ${later.slice(0, 8)} is authored by someone, not a bot`)
+        })
+
+        it('refuses a commit that only CLAIMS the bot\'s name: no GitHub-verified signature', async () => {
+          const q = queued([bump])
+          refused(await gate(event, q, { commits: [bot(q.prShas[0] as string, { verified: false })] }),
+            'has no GitHub-verified signature')
+        })
+      })
+
+      it('merge_group: an entry stacked on the one ahead of it is judged against that base and admitted', async () => {
+        admitted(await gate('merge_group', queued([bump], { earlier: { 'apps/worker/a.ts': 'export {}\n' } })))
+      })
+
+      it('merge_group: a group holding a non-bot change as well is refused, naming the file', async () => {
+        const q = queued([bump], { smuggled: { '.github/workflows/evil.yml': 'name: evil\n' } })
+        refused(await gate('merge_group', q), /is not PR head \w{8} merged onto its base \w{8}.*\.github\/workflows\/evil\.yml/)
+      })
+
+      it('merge_group: a group of several entries is refused — another PR\'s supply chain inherits nothing', async () => {
+        const q = queued([bump], { earlier: { '.github/workflows/other.yml': 'name: other\n' } })
+        const several = { dir: q.dir, baseSha: q.mainSha, headSha: q.groupSha }
+        refused(await gate('merge_group', q, { range: several }), '.github/workflows/other.yml')
+      })
+
+      it('merge_group: another change to the SAME file is refused, though the file list is identical', async () => {
+        const q = queued([bump], { earlier: { '.github/workflows/ci.yml': workflow('v1', 'v9') } })
+        const several = { dir: q.dir, baseSha: q.mainSha, headSha: q.groupSha }
+        expect(git(q.dir, 'diff', '--name-only', `${q.mainSha}...${q.groupSha}`))
+          .toBe(git(q.dir, 'diff', '--name-only', `${q.forkSha}...${q.prShas[0]}`))
+        refused(await gate('merge_group', q, { range: several }), /is not PR head .*\.github\/workflows\/ci\.yml/)
+      })
+
+      it('merge_group: a PR head that could not be read is refused', async () => {
+        refused(await gate('merge_group', queued([bump]), { prHead: undefined }), 'the PR\'s head could not be read')
+      })
+
+      it('merge_group: a PR head the group was not built from is refused', async () => {
+        const q = queued([bump])
+        git(q.dir, 'checkout', '-q', 'pr')
+        const pushedLater = commit(q.dir, second, 'pushed after the group was built')
+        refused(await gate('merge_group', q, { prHead: pushedLater, commits: [bot(pushedLater)] }),
+          /is not PR head .*package\.json/)
+      })
+
+      it('merge_group: a PR head that no longer merges onto the group base is refused', async () => {
+        const q = queued([bump], { earlier: { 'apps/worker/a.ts': 'export {}\n' } })
+        git(q.dir, 'checkout', '-q', 'main')
+        const conflicting = commit(q.dir, { '.github/workflows/ci.yml': workflow('v3', 'v1') }, 'main bumps a too')
+        refused(await gate('merge_group', q, { range: { dir: q.dir, baseSha: conflicting, headSha: q.groupSha } }),
+          'could not be merged onto the group base')
+      })
+
+      it('merge_group: fetches a PR head the base checkout does not have yet', async () => {
+        const q = queued([bump])
+        // The checkout holds `main` and the group, as the runner's does; the PR's
+        // own commits are reachable only on the remote.
+        git(q.dir, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+        const checkout = tempDir()
+        git(checkout, 'clone', '-q', '--no-local', '--single-branch', '--branch', 'group', q.dir, '.')
+        expect(() => git(checkout, 'cat-file', '-e', `${q.prShas[0]}^{commit}`)).toThrow()
+        admitted(await gate('merge_group', q, { range: { dir: checkout, baseSha: q.entryBaseSha, headSha: q.groupSha } }))
+      })
+    })
+
     describe("knope's release PR", () => {
       const KNOPE = '[package]\nversioned_files = [\n    "package.json",\n]\nchangelog = "CHANGELOG.md"\n'
       const base: Files = { 'package.json': '{\n  "name": "x",\n  "version": "1.0.0"\n}\n', 'CHANGELOG.md': '# log\n' }
       const bump: Files = { 'package.json': '{\n  "name": "x",\n  "version": "1.0.1"\n}\n', 'CHANGELOG.md': '# log\n\n## 1.0.1\n- a\n' }
-      const release = (r: { dir: string; baseSha: string; headSha: string }, branch: string) => () => automatedProvenance({
-        ctx: { branch, headSha: r.headSha },
+      const release = (r: Judged, branch: string) => () => automatedProvenance({
+        ctx: { branch, repoDir: r.dir, baseSha: r.baseSha, headSha: r.headSha },
+        eventName: 'pull_request', prHead: r.headSha,
         diff: async () => git(r.dir, 'diff', '--full-index', '--no-color', `${r.baseSha}...${r.headSha}`),
         changedFiles: async () => git(r.dir, 'diff', '--name-only', `${r.baseSha}...${r.headSha}`).split('\n'),
         knopeConfig: async () => KNOPE,

@@ -186,10 +186,11 @@ export const PR_COMMITS_PAGE_SIZE = 100
  * do): author and committer are plain git fields any pusher can write, so
  * without it an unsigned commit claiming to be Dependabot would pass.
  *
- * The list must contain `headSha` — the commit this run actually judges. The
- * list is a live read and a push can land between the gate's checkout and it;
- * a list that does not end at the judged head describes some other tree, so
- * it proves nothing about this one.
+ * The list must contain `headSha` — the PR commit this run actually judges:
+ * the judged head itself, or in a merge group the PR head the group was built
+ * from (`prHeadBehind`). The list is a live read and a push can land between
+ * the gate's checkout and it; a list that does not end at the judged head
+ * describes some other tree, so it proves nothing about this one.
  *
  * Fails closed: no commits, an unresolvable login, an unverified commit, a
  * list that omits the judged head, or a possibly-truncated list all answer
@@ -230,6 +231,64 @@ export function commitsAllBotAuthored(
 }
 
 /**
+ * Does the commit the merge queue built hold `prHead` merged onto the group's
+ * base, and nothing else? Compared by TREE, so content and not file names
+ * answers: another entry's edit to a file this PR also touches is caught. The
+ * queue squashes, and `git merge-tree` reproduces the tree it builds.
+ *
+ * `prHead` may be missing from the base checkout, so it is fetched by sha.
+ * Throws when git cannot answer.
+ */
+async function mergeGroupHoldsOnly(
+  ctx: Pick<CiContext, 'repoDir' | 'baseSha' | 'headSha'>,
+  prHead: string,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const git = async (...args: string[]): Promise<string> =>
+    (await execFileAsync('git', ['-C', ctx.repoDir, ...args], { maxBuffer: 32 * 1024 * 1024 })).stdout.trim()
+  try {
+    await git('cat-file', '-e', `${prHead}^{commit}`)
+  } catch {
+    await git('fetch', '--quiet', '--no-tags', 'origin', prHead)
+  }
+  let merged: string
+  try {
+    merged = await git('merge-tree', '--write-tree', '--no-messages', ctx.baseSha, prHead)
+  } catch (e) {
+    return { ok: false, reason: `PR head ${prHead.slice(0, 8)} could not be merged onto the group base ${ctx.baseSha.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}` }
+  }
+  const group = await git('rev-parse', '--verify', `${ctx.headSha}^{tree}`)
+  if (merged === group) return { ok: true }
+  const differing = changedFilesFrom(await git('diff', '--name-only', '--no-renames', merged, group))
+  return {
+    ok: false,
+    reason: `the merge group ${ctx.headSha.slice(0, 8)} is not PR head ${prHead.slice(0, 8)} merged onto its base ` +
+      `${ctx.baseSha.slice(0, 8)} — they differ in ${differing.join(', ')}`,
+  }
+}
+
+/**
+ * The PR commit that a run's judged head stands for. On `pull_request` that is
+ * the judged head itself. A `merge_group` run judges a commit the QUEUE built,
+ * which is in no PR's commit list, so it stands for the PR's own head — and
+ * only once the group is shown to hold that head and nothing else (#3599).
+ */
+async function prHeadBehind(input: {
+  ctx: Pick<CiContext, 'repoDir' | 'baseSha' | 'headSha'>
+  eventName: string | undefined
+  prHead: string | undefined
+}): Promise<{ ok: true; sha: string } | { ok: false; reason: string }> {
+  const { ctx, eventName, prHead } = input
+  if (eventName !== 'merge_group') return { ok: true, sha: ctx.headSha }
+  if (prHead === undefined) return { ok: false, reason: 'the PR\'s head could not be read, so nothing ties this merge group to it' }
+  try {
+    const only = await mergeGroupHoldsOnly(ctx, prHead)
+    return only.ok ? { ok: true, sha: prHead } : only
+  } catch (e) {
+    return { ok: false, reason: `the merge group could not be compared with PR head ${prHead.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}` }
+  }
+}
+
+/**
  * Is this lane-less PR automation — and so entitled to the supply chain its
  * branch name could never earn it? (#3308)
  *
@@ -246,12 +305,18 @@ export function commitsAllBotAuthored(
  *  - a Dependabot PR, by IDENTITY: the PR's author and EVERY commit on it a
  *    bot's, each carrying a signature GitHub verified (`commitsAllBotAuthored`).
  *    The same evidence the review gate asks before it skips a model review.
+ *    In a merge group those commits are the PR's behind the queue entry, and
+ *    the group must hold nothing but them (`prHeadBehind`).
  *
  * Fails closed in every direction: an unwired lookup, a throw, an unreadable
- * `knope.toml` or commit list is `undefined`, which is the strict case.
+ * `knope.toml`, PR head or commit list is `undefined`, which is the strict case.
  */
 export async function automatedProvenance(input: {
-  ctx: Pick<CiContext, 'branch' | 'headSha'>
+  ctx: Pick<CiContext, 'branch' | 'repoDir' | 'baseSha' | 'headSha'>
+  /** `GITHUB_EVENT_NAME`, which the runner sets. */
+  eventName: string | undefined
+  /** The PR's head from the live PR read — never derived from a branch name. */
+  prHead: string | undefined
   diff: () => Promise<string>
   changedFiles: () => Promise<readonly string[]>
   knopeConfig?: (() => Promise<string>) | undefined
@@ -285,7 +350,8 @@ export async function automatedProvenance(input: {
     } catch (e) {
       log(`reading the PR's commits threw (fail closed): ${e instanceof Error ? e.message : String(e)}`)
     }
-    const allBot = commitsAllBotAuthored(commits, ctx.headSha)
+    const behind = await prHeadBehind(input)
+    const allBot = behind.ok ? commitsAllBotAuthored(commits, behind.sha) : behind
     if (allBot.ok) {
       return { kind: 'bot-authored', reason: `authored by ${author}, every commit a bot's with a GitHub-verified signature` }
     }

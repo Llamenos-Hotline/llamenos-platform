@@ -922,6 +922,13 @@ supply-chain refusal only; never-write still binds, an unreadable lookup is the
 strict case, and the waiver is printed in the check's output
 (`supply-chain refusal lifted: …`).
 
+In a merge group the judged head is a commit the queue built, which is in no
+PR's commit list (#3599). There the commits are checked against the PR's head
+from the live PR read, and only once the group's tree equals `git merge-tree
+<group base> <PR head>`: the group holds that PR and nothing else. A group
+carrying another change, even to a file the PR also touches, is refused, as is
+an unreadable head or a head that no longer merges onto the base.
+
 Known residual, unchanged: a `fleet/<lane>/<item>` name still *claims* that lane,
 so an author can name a branch `fleet/infra/x` to be judged as infra. CODEOWNERS
 and the required non-author review bind such a PR either way. Closing it needs a

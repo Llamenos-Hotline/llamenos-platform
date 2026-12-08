@@ -2274,6 +2274,10 @@ interface ReviewPrFacts {
    *  `REVIEW_REQUEST_LOGIN`, which on a PR that login authored is the PR's
    *  own author: advice GitHub answers 422. */
   author: string | undefined
+  /** The PR's LIVE head sha. A merge-group run judges a commit the queue built,
+   *  so this is how the supply-chain waiver knows which PR commit it stands for
+   *  (#3599). */
+  headSha: string | undefined
   /** The PR's LIVE `requested_reviewers` logins — what makes the dead end
    *  loud (`reviewNotRequestedAdvice`): "request a review from X" is a
    *  guaranteed no-op when X is already on this list. */
@@ -2306,6 +2310,7 @@ async function readPrFacts(
     title?: string
     body?: string | null
     user?: { login?: string | null } | null
+    head?: { sha?: string | null } | null
     requested_reviewers?: { login?: string | null }[] | null
   }>(
     ['api', `repos/${REPO}/pulls/${pr}`],
@@ -2318,6 +2323,7 @@ async function readPrFacts(
     description: `${data.title ?? ''}\n\n${data.body ?? ''}`,
     claim: { title: data.title ?? '', body: data.body ?? '' },
     author: data.user?.login ?? undefined,
+    headSha: data.head?.sha ?? undefined,
     requestedReviewers: (data.requested_reviewers ?? []).flatMap((r) => (r.login == null ? [] : [r.login])),
   }
 }
@@ -2433,16 +2439,21 @@ const HANDLERS: Record<string, CommandHandler> = {
     // supply chain (#3308): the same two facts the review gate's own skips read,
     // the release diff's shape and the bot's verified identity, never the branch
     // name. Read only for a branch that names no lane (`runVerifyCi`).
-    automated: async () => automatedProvenance({
-      ctx,
-      diff: () => ciDiff(ctx),
-      changedFiles: () => ciChangedFiles(ctx),
-      knopeConfig: async () => readFileSync(join(REPO_ROOT, 'knope.toml'), 'utf8'),
-      prAuthor: (await readPrFacts(ctx.pr, 'the PR\'s author is unknown, so it gets no supply-chain waiver'))?.author,
-      prCommits: () => readPrCommits(ctx.pr, (detail) => ciLog(
-        `reading the commits of PR #${ctx.pr} failed — no supply-chain waiver, fails closed: ${detail}`)),
-      log: ciLog,
-    }),
+    automated: async () => {
+      const facts = await readPrFacts(ctx.pr, 'the PR\'s author and head are unknown, so it gets no supply-chain waiver')
+      return automatedProvenance({
+        ctx,
+        eventName: process.env['GITHUB_EVENT_NAME'],
+        prHead: facts?.headSha,
+        diff: () => ciDiff(ctx),
+        changedFiles: () => ciChangedFiles(ctx),
+        knopeConfig: async () => readFileSync(join(REPO_ROOT, 'knope.toml'), 'utf8'),
+        prAuthor: facts?.author,
+        prCommits: () => readPrCommits(ctx.pr, (detail) => ciLog(
+          `reading the commits of PR #${ctx.pr} failed — no supply-chain waiver, fails closed: ${detail}`)),
+        log: ciLog,
+      })
+    },
   }))),
   'review-ci': asVerification(() => runCiGate(REVIEW_JOB, (ctx) => runReviewCi({
     ctx,
