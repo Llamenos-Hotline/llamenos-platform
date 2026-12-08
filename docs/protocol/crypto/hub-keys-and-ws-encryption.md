@@ -18,7 +18,7 @@ A manager generates a hub's key only when the hub holds **no wrap for anyone** (
 
 #### Distribution
 
-Wraps are HPKE (§2.2) under `LABEL_HUB_KEY_WRAP`, in the wire encoding (hex `enc`/`ct`). The label, its registry `labelId` and the AAD are fixed by the crate -- `encryption::hpke_wrap_key` / `hpke_unwrap_key` -- which every platform calls; no client passes them:
+Wraps are HPKE (§2.2) of the `hub-key` shape: `{ enc, ct }`, lowercase hex, under `LABEL_HUB_KEY_WRAP`. The label and the AAD are fixed by the crate (`shape::seal_to` / `shape::open_key_from` with `Shape::HubKey`), and no client passes them. Clients reach it through the desktop commands `wrap_hub_key_for_member` (wrap) and `hpke_unwrap_and_set_hub_key` (open), and through `mobile_load_hub_key` (open) on iOS and Android:
 
 ```
 wrap(hub_key[32], member_device_x25519_pubkey_hex):

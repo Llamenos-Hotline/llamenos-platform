@@ -18,7 +18,7 @@ aliases the Tauri IPC layer to the JavaScript mock in `tests/mocks/`.
 - **Ed25519/X25519 device keys** — per-device signing + encryption keypairs; PIN-protected storage via Argon2id
 - **Sigchain** — append-only, hash-chained, Ed25519-signed device authorization log
 - **PUK (Per-User Key)** — user-level key hierarchy with Cascading Lazy Key Rotation (CLKR)
-- **Domain separation labels** — Albrecht defense; enforced at decrypt. The label strings live in `../protocol/crypto-labels.json`; the numeric `labelId` is the index into `LABEL_REGISTRY` (`src/labels.rs`), pinned append-only by `label-registry.wire.snapshot`. Do not restate the count anywhere — it changes.
+- **Domain separation labels** — Albrecht defense; enforced at decrypt. The label strings live in `../protocol/crypto-labels.json`; each also has a fixed index in `LABEL_REGISTRY` (`src/labels.rs`), a pinned identity used for membership and not carried on the wire, kept append-only by `label-registry.wire.snapshot`. Do not restate the count anywhere — it changes.
 - **Blind indexing** — HMAC-SHA256-based server-side search over encrypted data
 - **MLS** (RFC 9420, OpenMLS 0.9) — group key management for hub state, behind the default-off `mls` feature
 - **SFrame** — voice E2EE key derivation

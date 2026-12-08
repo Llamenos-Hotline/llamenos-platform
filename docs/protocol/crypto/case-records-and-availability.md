@@ -11,11 +11,11 @@ timeline carries a third (`encryptedContent` / `contentEnvelopes` on an
 interaction of type `comment`). All three use one construction, differing only in
 the label:
 
-| Purpose | Label | Registry `labelId` |
-|---------|-------|--------------------|
-| summary | `LABEL_CASE_SUMMARY` (`llamenos:case-summary`) | 30 |
-| fields | `LABEL_CASE_FIELDS` (`llamenos:case-fields`) | 31 |
-| comment | `LABEL_CASE_COMMENT` (`llamenos:case-comment`) | 109 |
+| Purpose | Label |
+|---------|-------|
+| summary | `LABEL_CASE_SUMMARY` (`llamenos:case-summary`) |
+| fields | `LABEL_CASE_FIELDS` (`llamenos:case-fields`) |
+| comment | `LABEL_CASE_COMMENT` (`llamenos:case-comment`) |
 
 ```
 content_key      = random 32 bytes, fresh per ciphertext
@@ -94,10 +94,10 @@ Two shift rows carry a sentence a person typed: an availability block's **reason
 **note** (`encryptedNote`, why a shift is cancelled or who covers it). Both are
 client-sealed with the §2.18 construction, differing only in the label:
 
-| Purpose | Label | Registry `labelId` |
-|---------|-------|--------------------|
-| availability reason | `LABEL_AVAILABILITY_REASON` (`llamenos:availability-reason`) | 81 |
-| override note | `LABEL_SHIFT_OVERRIDE_NOTE` (`llamenos:shift-override-note`) | 84 |
+| Purpose | Label |
+|---------|-------|
+| availability reason | `LABEL_AVAILABILITY_REASON` (`llamenos:availability-reason`) |
+| override note | `LABEL_SHIFT_OVERRIDE_NOTE` (`llamenos:shift-override-note`) |
 
 On the wire each is one object, `SealedShiftField`, or `null` when there is no text:
 

@@ -12,8 +12,10 @@
 //!
 //! ## Label Registry
 //!
-//! The `LABEL_REGISTRY` array maps numeric IDs (u8) to label strings.
-//! This is used in the HPKE envelope `labelId` field for compact wire representation.
+//! The `LABEL_REGISTRY` array lists every label string at a fixed index. The
+//! crate uses it for membership: sealing under an unregistered label is refused.
+//! The index is the label's pinned identity and is NOT on the wire — an HPKE
+//! envelope is `{enc, ct}` (`crate::hpke_envelope`).
 //! Indices are stable — never reorder or reuse indices.
 
 // --- HPKE Key Wrapping ---
@@ -506,9 +508,11 @@ pub const LABEL_RECOVERY_APPROVAL: &str = "llamenos:recovery-approval:v1";
 pub const LABEL_HUB_INVITE_SIG: &str = "llamenos:hub-invite-sig:v1";
 
 // =============================================================================
-// LABEL REGISTRY — maps numeric IDs (u8) to label strings.
+// LABEL REGISTRY — every label string at a fixed index (u8).
 //
-// The index IS the labelId in the HPKE envelope wire format.
+// The index is NOT on the wire: no envelope, signature or stored record carries
+// it. The crate uses the registry for membership, and the index is each label's
+// pinned identity.
 // Indices are stable and MUST NEVER be reordered or reused. This is ENFORCED:
 // `label_registry_indices_are_append_only` pins every index -> label-string
 // pair against `packages/crypto/label-registry.wire.snapshot` (#1646). Append
@@ -517,28 +521,10 @@ pub const LABEL_HUB_INVITE_SIG: &str = "llamenos:hub-invite-sig:v1";
 // `packages/protocol/crypto-labels.json` is NOT the authority for these numbers.
 // It is a JSON object (unordered members), it is the source of truth for the
 // label STRINGS and for codegen, and its member order does not match this array
-// — they diverge from index 7 onward. Never derive a labelId from it.
+// — they diverge from index 7 onward. Never derive an index from it.
 //
-// Indices 0-35: the labels that existed when the registry was introduced
-// Indices 36-46: new v3 labels (PUK, device auth, items key, SFrame, MLS)
-// Index 53: TOMBSTONE (was LABEL_ECIES_V2_SALT — ECIES removed, index reserved)
-// Indices 57-68: labels synced from crypto-labels.json
-// Indices 69-72: EP08 Account Lifecycle
-// Indices 73-76: Recovery Group (EP09-P1)
-// Indices 77-79: Role Encryption (EP01)
-// Index 80: EP02 Device Identity
-// Indices 92-94: Firehose Agent (EP-Firehose)
-// Index 96: IVR media URL signing
-// Index 98: Per-volunteer SIP registrar (#1556)
-// Index 99: Device provisioning key bundle
-// Index 100: Device provisioning claim signature (#1865)
-// Index 101: Server seal of the per-user audit key (#2054)
-// Indices 102-104: Ban-list hashing and the live-call caller number seal (#2182)
-// Indices 105-106: Messaging-thread hashing prefix and per-hub key derivation (#2182)
-// Index 109: Case comment (#2499)
-// Index 110: Device-local offline write queue
-// Index 111: Hub key rotation statement
-// Index 112: Device possession signature (#2496)
+// The sections of the array are commented where they are declared. Index 53 is
+// a TOMBSTONE (was LABEL_ECIES_V2_SALT — ECIES removed, index reserved).
 // =============================================================================
 
 pub const LABEL_REGISTRY: &[&str] = &[
@@ -710,9 +696,9 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_HUB_INVITE_SIG, // 116
 ];
 
-/// Look up a label string by its numeric ID.
+/// Look up a label string by its registry index.
 ///
-/// Returns `None` for out-of-range IDs and for tombstoned indices (empty strings).
+/// Returns `None` for out-of-range indices and for tombstoned ones (empty strings).
 pub fn id_to_label(id: u8) -> Option<&'static str> {
     LABEL_REGISTRY
         .get(id as usize)
@@ -733,7 +719,7 @@ static LABEL_MAP: LazyLock<HashMap<&'static str, u8>> = LazyLock::new(|| {
     map
 });
 
-/// Look up the numeric ID for a label string.
+/// Look up the registry index of a label string; `None` means unregistered.
 ///
 /// Empty strings (tombstoned indices) are never matched.
 pub fn label_to_id(label: &str) -> Option<u8> {
@@ -1107,16 +1093,12 @@ mod tests {
     }
 
     // =========================================================================
-    // WIRE-FORMAT APPEND-ONLY GUARD (#1646)
+    // REGISTRY APPEND-ONLY GUARD (#1646)
     //
-    // `LABEL_REGISTRY`'s index IS the `labelId` byte in the HPKE envelope wire
-    // format, so index -> label-string is a published contract shared by
-    // desktop, iOS, Android and the server. Inserting, reordering, removing or
-    // re-using an index silently repoints every envelope already in the field:
-    // a receiver resolves the old id to a different label, and either rejects
-    // the envelope (label enforcement, the Albrecht defense) or — worse —
-    // accepts it under a label the sender never intended, which is the exact
-    // confusion domain separation exists to prevent.
+    // `LABEL_REGISTRY`'s index is each label's pinned identity, so index ->
+    // label-string is a contract: it is not carried on the wire, but the specs
+    // and docs cite it, and it must keep meaning what it meant. Inserting,
+    // reordering, removing or re-using an index silently reassigns an identity.
     //
     // The three pre-existing guards cannot see this. `label_registry_matches_json`
     // and `label_count_matches_json` compare SET MEMBERSHIP and COUNT; both are
@@ -1128,11 +1110,10 @@ mod tests {
     // Note what is deliberately NOT guarded: `packages/protocol/crypto-labels.json`
     // order. That file is a JSON object whose member order is incidental, it is
     // the source of truth for label STRINGS and codegen only, and its order has
-    // never matched the registry (they diverge from index 7 and disagree at 92
-    // of 99 positions). A guard asserting they match would be asserting
-    // something untrue of main, and making it true would invent an ordering
-    // nothing reads. The registry's own indices are the thing with wire meaning,
-    // so they are what gets pinned.
+    // never matched the registry (they diverge from index 7). A guard asserting
+    // they match would be asserting something untrue of main, and making it true
+    // would invent an ordering nothing reads. The registry's own indices are the
+    // pinned identities, so they are what gets pinned.
     // =========================================================================
 
     /// The exact bytes of `label-registry.wire.snapshot`, rendered from the
@@ -1151,17 +1132,18 @@ mod tests {
     const TOMBSTONE: &str = "<TOMBSTONE>";
 
     const SNAPSHOT_HEADER: &str = "\
-# LABEL_REGISTRY wire snapshot — the labelId -> label-string contract.
+# LABEL_REGISTRY snapshot — the pinned index -> label-string identities.
 #
-# Each line is `<index>\\t<label string>`, where <index> is the labelId byte in
-# the HPKE envelope wire format. `<TOMBSTONE>` is a permanently retired index.
+# Each line is `<index>\\t<label string>`, where <index> is the label's position
+# in LABEL_REGISTRY. The index is not carried on the wire.
+# `<TOMBSTONE>` is a permanently retired index.
 #
 # APPEND ONLY. An existing line may NEVER change: no insertion, no reordering,
-# no removal, no reuse of a tombstoned index. Any of those repoints labelIds
-# that are already on the wire and in stored envelopes on every platform.
+# no removal, no reuse of a tombstoned index. Any of those reassigns an index
+# that is already pinned to a label.
 #
 # Rust constant NAMES are intentionally absent: renaming a constant does not
-# change the wire, so it must not churn this file. Only the strings are pinned.
+# change a label, so it must not churn this file. Only the strings are pinned.
 #
 # To APPEND a label: add it to the end of LABEL_REGISTRY, then regenerate:
 #   cargo test --manifest-path packages/crypto/Cargo.toml -- --ignored \\
@@ -1174,7 +1156,7 @@ mod tests {
     ///
     /// Fails on insertion, reordering, removal and tombstone reuse — and on a
     /// legitimate append until the snapshot is deliberately regenerated, so the
-    /// wire-format change is visible in review rather than implicit.
+    /// new identity is visible in review rather than implicit.
     #[test]
     fn label_registry_indices_are_append_only() {
         let expected = include_str!("../label-registry.wire.snapshot");
@@ -1212,12 +1194,9 @@ mod tests {
         for (idx, (was, now)) in pinned.iter().zip(live.iter()).enumerate() {
             assert_eq!(
                 was, now,
-                "LABEL_REGISTRY index {idx} CHANGED: labelId {idx} was \"{was}\" and is now \
-                 \"{now}\".\n\n\
-                 That index is the labelId byte in the HPKE envelope wire format. Changing it \
-                 repoints every envelope already produced with labelId {idx} on desktop, iOS, \
-                 Android and the server — they will reject it, or decrypt it under a label the \
-                 sender never intended.\n\n\
+                "LABEL_REGISTRY index {idx} CHANGED: it was \"{was}\" and is now \"{now}\".\n\n\
+                 An index is a label's pinned identity (it is not carried on the wire). Changing \
+                 it reassigns an identity that is already pinned to \"{was}\".\n\n\
                  Indices are APPEND ONLY. If you inserted or reordered a label, move it to the \
                  END of LABEL_REGISTRY instead. If you removed one, restore it, or retire it in \
                  place by replacing its entry with \"\" (a tombstone, as index 53 already is) and \
@@ -1230,7 +1209,7 @@ mod tests {
         assert!(
             live.len() >= pinned.len(),
             "LABEL_REGISTRY SHRANK from {} entries to {}: indices {}..{} were removed.\n\n\
-             Retiring a label does not free its index — the labelId stays spent forever. Replace \
+             Retiring a label does not free its index — the index stays spent forever. Replace \
              the entry with \"\" in place (a tombstone, as index 53 already is) rather than \
              deleting it, then regenerate the snapshot.",
             pinned.len(),
@@ -1243,9 +1222,9 @@ mod tests {
         //    change, so it has to be recorded deliberately.
         let appended: Vec<String> = live[pinned.len()..].to_vec();
         panic!(
-            "LABEL_REGISTRY grew by {} entry/entries ({}) — a WIRE FORMAT CHANGE for every \
+            "LABEL_REGISTRY grew by {} entry/entries ({}) — a CONTRACT CHANGE for every \
              platform.\n\n\
-             The append itself is fine; the snapshot has to record it so the new labelId is \
+             The append itself is fine; the snapshot has to record it so the new index is \
              visible in review. Regenerate:\n\n  \
              cargo test --manifest-path packages/crypto/Cargo.toml -- --ignored --exact \
              labels::tests::regenerate_label_registry_snapshot\n\n\

@@ -23,7 +23,7 @@ Every file below is part of the normative specification.
 | Sections | File | Contents |
 |---|---|---|
 | 1 | [authentication.md](authentication.md) | Signature auth, session tokens, WebAuthn |
-| 2, 2.1–2.2.1 | [crypto/labels-and-envelopes.md](crypto/labels-and-envelopes.md) | Domain-separation constants, HPKE envelopes, legacy ECIES wrapping |
+| 2, 2.1–2.2 | [crypto/labels-and-envelopes.md](crypto/labels-and-envelopes.md) | Domain-separation constants, label registry, HPKE envelopes |
 | 2.3–2.4 | [crypto/notes-and-messages.md](crypto/notes-and-messages.md) | Per-note and per-message encryption |
 | 2.4.1–2.4.2 | [crypto/reader-sets-and-rewrap.md](crypto/reader-sets-and-rewrap.md) | Client-mediated assignee re-wrap, hub reader sets |
 | 2.5–2.6 | [crypto/call-records-and-key-storage.md](crypto/call-records-and-key-storage.md) | Call record metadata, PIN-encrypted key storage |

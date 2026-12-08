@@ -155,7 +155,7 @@ Every user is created with the same sigchain and PUK state, produced by the devi
 
 2. (pukState, seed, envelope) = puk::create_initial_puk(deviceEncryptionPubkey, deviceId)
      seed: random 32 bytes, kept in CryptoState — never exposed to the UI layer
-     envelope: HPKE v3 seal of seed, label LABEL_PUK_WRAP_TO_DEVICE,
+     envelope: HPKE {enc, ct} of seed (§2.2, shape puk-seed): label LABEL_PUK_WRAP_TO_DEVICE,
                AAD = UTF-8("<LABEL_PUK_WRAP_TO_DEVICE>:<deviceId>")
    POST /api/puk/envelopes { envelopes: [{ deviceId, generation: 1, envelope }] }
 

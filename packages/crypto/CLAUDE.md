@@ -17,7 +17,7 @@ There is no WASM build: the Playwright test build aliases the Tauri IPC layer to
 
 | Module | Purpose |
 |--------|---------|
-| `labels` | Domain separation constants. Strings: `../../packages/protocol/crypto-labels.json`. Numeric `labelId`: the index into `LABEL_REGISTRY`, pinned append-only by `label-registry.wire.snapshot` (never read a labelId from the JSON; never restate the count) |
+| `labels` | Domain separation constants. Strings: `../../packages/protocol/crypto-labels.json`. Membership and identity: `LABEL_REGISTRY`, whose index is pinned append-only by `label-registry.wire.snapshot` and is not on the wire (never read an index from the JSON; never restate the count) |
 | `hpke_envelope` | HPKE key wrapping/unwrapping (RFC 9180 X25519-HKDF-SHA256-AES256-GCM) |
 | `encryption` | Per-note/message/file envelope encryption (HPKE + AES-256-GCM), stored multi-reader records, drafts, hub fields |
 | `readers` | The one rule for turning a hub's server-served admin reader list into HPKE recipients (normalise, drop malformed, dedupe, refuse empty). Mobile calls it as `mobileResolveAdminReaders`; no client decides who counts as a reader (#1035) |

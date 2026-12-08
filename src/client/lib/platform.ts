@@ -611,9 +611,9 @@ export interface HubKeyWrap {
 }
 
 /**
- * Open this device's wrap of `hubId`'s key into Rust CryptoState. The label,
- * registry `labelId` and AAD are fixed by the crate (`encryption::hpke_unwrap_key`
- * under `LABEL_HUB_KEY_WRAP`); the webview passes the wire form only.
+ * Open this device's wrap of `hubId`'s key into Rust CryptoState. The label and
+ * AAD are fixed by the crate (`Shape::HubKey`); the webview passes the wire form
+ * only.
  * The hub key NEVER enters JavaScript.
  */
 export async function hpkeUnwrapAndSetHubKey(hubId: string, wrap: HubKeyWrap): Promise<void> {
