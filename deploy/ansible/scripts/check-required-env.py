@@ -45,6 +45,7 @@ root is wrong.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 import subprocess
@@ -757,6 +758,107 @@ def check_webhook_allowlist_posture(
     return failures
 
 
+# --- Outage-fallback settings (#2170, #3632) ----------------------------------
+#
+# FALLBACK_BASE_URL and OUTAGE_EXPORT_DIR must reach the app on both Ansible
+# paths: with the operator's values when set, and as empty assignments when not
+# (the fallback is off). A set export directory must also be bind-mounted into
+# the app at the same path -- the app's root filesystem is read-only. The Compose
+# half is check-compose-outage-fallback.py, the Helm half helm-validate.yml.
+OUTAGE_VARS = {
+    "FALLBACK_BASE_URL": "fallback_base_url",
+    "OUTAGE_EXPORT_DIR": "outage_export_dir",
+}
+
+# Values the render must refuse, each naming its variable in the error. The export
+# directory is chowned to the app user and mounted read-write into it, so the rule
+# is an ALLOW rule -- a directory named `outage-export` and nothing else. A list of
+# forbidden places missed host state, backups, TLS keys and scripts. Each case is
+# (app_dir, bad value).
+OUTAGE_REFUSED = [
+    ("/opt/llamenos", "fallback_base_url=http://fallback.example.org"),
+    *(
+        ("/opt/llamenos", f"outage_export_dir={path}")
+        for path in (
+            "relative/outage-export",
+            "/outage-export/..",
+            "/opt/llamenos/../outage-export",
+            "/opt/llamenos/outage-export/",
+            "/var/lib",
+            "/var/lib/docker",
+            "/root/.ssh",
+            "/opt/llamenos",
+            "/opt/llamenos/backups",
+            "/opt/llamenos/tls",
+            "/opt/llamenos/scripts",
+            "/opt/llamenos/my-outage-export",
+        )
+    ),
+    ("/opt/llamenos/", "outage_export_dir=/opt/llamenos/secrets"),
+]
+
+
+def check_outage_fallback(
+    scenario_vars: dict,
+    set_env: dict[str, Path],
+    unset_env: dict[str, Path],
+    set_compose: dict[str, Path],
+    unset_compose: dict[str, Path],
+) -> list[str]:
+    failures: list[str] = []
+    expected = {var: str(scenario_vars.get(name, "")) for var, name in OUTAGE_VARS.items()}
+    if not all(expected.values()):
+        return [
+            "scripts/full-scenario.extra-vars.json must set "
+            f"{' and '.join(OUTAGE_VARS.values())}, or this check proves nothing"
+        ]
+
+    for targets, want in ((set_env, expected), (unset_env, dict.fromkeys(OUTAGE_VARS, ""))):
+        for label, path in targets.items():
+            env = rendered_env(path)
+            for var, value in want.items():
+                if env.get(var) != value:
+                    failures.append(f"{label}: {var} is {env.get(var)!r}, expected {value!r}")
+
+    export_dir = expected["OUTAGE_EXPORT_DIR"]
+    mount = f"- {export_dir}:{export_dir}"
+    for label, path in set_compose.items():
+        lines = [line.strip() for line in _compose_app_block(path.read_text()).splitlines()]
+        if mount not in lines:
+            failures.append(f"{label}: the app service does not mount {export_dir}")
+    for label, path in unset_compose.items():
+        if export_dir in path.read_text():
+            failures.append(f"{label}: mounts the export directory with outage_export_dir unset")
+    return failures
+
+
+def check_outage_refusals(repo_root: Path, dest_dir: Path) -> list[str]:
+    ansible_dir = repo_root / "deploy" / "ansible"
+    failures: list[str] = []
+    for app_dir, bad in OUTAGE_REFUSED:
+        name = bad.split("=", 1)[0]
+        proc = subprocess.run(
+            [
+                "ansible-playbook",
+                str(ansible_dir / "playbooks" / "check-env-templates.yml"),
+                "-e", "@vars.example.yml",
+                "-e", f"app_dir={app_dir}",
+                "-e", bad,
+                "-e", f"env_check_dest_dir={dest_dir}",
+            ],
+            cwd=ansible_dir,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0:
+            failures.append(f"render accepted {bad}")
+        elif f"{name} must be" not in proc.stdout + proc.stderr:
+            failures.append(
+                f"render of {bad} failed for some other reason:\n{proc.stdout[-2000:]}"
+            )
+    return failures
+
+
 def extract_required_vars(config_ts: Path) -> tuple[list[str], list[str]]:
     src = config_ts.read_text()
     unconditional = sorted(set(UNCONDITIONAL_RE.findall(src)))
@@ -847,6 +949,9 @@ RENDER_FILES = {
     "compose_monolithic_calling": "llamenos-check-compose-monolithic-calling.yml",
     "compose_app_base": "llamenos-check-compose-app.yml",
     "compose_coturn_calling": "llamenos-check-compose-coturn-calling.yml",
+    "compose_app_full": "llamenos-check-compose-app-full.yml",
+    "compose_monolithic_full": "llamenos-check-compose-monolithic-full.yml",
+    "compose_monolithic_base": "llamenos-check-compose-monolithic.yml",
 }
 
 
@@ -1207,6 +1312,34 @@ def run_checks(repo_root: Path, renders: SimpleNamespace) -> int:
         print(
             "[check-required-env] OK   both templates render exactly one of "
             f"{WEBHOOK_ALLOWLIST_OFF_VAR}=disabled / <PROVIDER>_WEBHOOK_IPS per scenario"
+        )
+
+    print(
+        f"\n[check-required-env] Outage fallback ({', '.join(OUTAGE_VARS)}), set and unset:"
+    )
+    full_vars = json.loads(
+        (repo_root / "deploy" / "ansible" / "scripts" / "full-scenario.extra-vars.json").read_text()
+    )
+    outage_failures = check_outage_fallback(
+        full_vars,
+        set_env=full_targets,
+        unset_env=targets,
+        set_compose={
+            "roles/llamenos-app/templates/compose/app.j2 (outage export set)": renders.compose_app_full,
+            "roles/llamenos/templates/docker-compose.j2 (outage export set)": renders.compose_monolithic_full,
+        },
+        unset_compose={
+            "roles/llamenos-app/templates/compose/app.j2 (outage export unset)": renders.compose_app_base,
+            "roles/llamenos/templates/docker-compose.j2 (outage export unset)": renders.compose_monolithic_base,
+        },
+    )
+    with tempfile.TemporaryDirectory(prefix="llamenos-check-refused-") as refused_dir:
+        outage_failures += check_outage_refusals(repo_root, Path(refused_dir))
+    failures.extend(outage_failures)
+    if not outage_failures:
+        print(
+            "[check-required-env] OK   both settings reach both app .env renders, empty when unset; "
+            f"the export directory is mounted only when set; {len(OUTAGE_REFUSED)} bad values refused"
         )
 
     print("\n[check-required-env] BAN_HASH_KEY and MESSAGING_HASH_KEY are secret files, never env vars:")

@@ -24,13 +24,21 @@ services:
     secrets:
       - ban-hash-key
       - messaging-hash-key
-{% if (kamailio_enabled | default(false) | bool) and (kamailio_tls_enabled | default(true) | bool) and (kamailio_tls_publish_anchor | default(true) | bool) %}
+{% set _sip_anchor = (kamailio_enabled | default(false) | bool) and (kamailio_tls_enabled | default(true) | bool) and (kamailio_tls_publish_anchor | default(true) | bool) %}
+{% set _outage_dir = outage_export_dir | default('', true) | trim %}
+{% if _sip_anchor or _outage_dir %}
+    volumes:
+{% endif %}
+{% if _sip_anchor %}
     # The SIP edge's PUBLIC trust anchor the app publishes to clients in
     # /api/telephony/sip-token (SIP_TLS_CA_FILE in .env). Same mount, same
     # reasoning, as roles/llamenos-app/templates/compose/app.j2 — see the long
     # note there. Read-only, directory not file, certificate only.
-    volumes:
       - {{ kamailio_tls_anchor_dir | default(app_dir ~ '/services/kamailio/anchor') }}:{{ sip_tls_anchor_container_path | default('/var/lib/llamenos/sip-tls') }}:ro
+{% endif %}
+{% if _outage_dir %}
+    # The outage export (OUTAGE_EXPORT_DIR, #2170), writable, same path on both sides.
+      - {{ _outage_dir }}:{{ _outage_dir }}
 {% endif %}
     # Loopback-only publish, matching roles/llamenos-app's compose. The host
     # has to be able to reach the app directly for two reasons: the "Wait for

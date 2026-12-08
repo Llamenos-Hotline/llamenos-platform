@@ -52,6 +52,29 @@ app:
     # Set for ONE boot to acknowledge a deliberately replaced ban-hash-key (#2829); the app's
     # refusal prints the value. Leave empty otherwise.
     BAN_KEY_REPLACED_ACK: ""
+    # What a caller gets while this server is down (#2170). Both empty: no fallback.
+    # FALLBACK_BASE_URL is the https:// origin of a SECOND host, outside this
+    # deployment, that serves the exported documents.
+    FALLBACK_BASE_URL: ""
+    # Absolute directory in the app container the documents are written to, e.g.
+    # /var/lib/llamenos/outage-export. Setting it mounts a volume there (below).
+    # Empty: nothing is exported.
+    OUTAGE_EXPORT_DIR: ""
+  # The volume behind OUTAGE_EXPORT_DIR; unused while that is empty.
+  outageExport:
+    persistence:
+      # false: an emptyDir, which the app refills at start-up and which only this pod
+      # can read. true: a PVC, which whatever copies the files to the fallback host
+      # can mount. The storage driver must apply podSecurityContext.fsGroup, or the
+      # app cannot write to the claim (NFS-style drivers often do not).
+      enabled: false
+      size: 100Mi
+      storageClass: ""
+      # Without ReadWriteMany, the app Deployment switches to the Recreate strategy
+      # (a rolling update would wait on a volume the old pod still holds), so every
+      # upgrade has a short gap with no app pod.
+      accessModes:
+        - ReadWriteOnce
   # <PROVIDER>_WEBHOOK_IPS, one entry per provider the app reads it for:
   # telephony, messaging, sms, whatsapp, signal, telegram, rcs. Each value is a
   # list of CIDRs copied from what the provider itself publishes; a stale CIDR

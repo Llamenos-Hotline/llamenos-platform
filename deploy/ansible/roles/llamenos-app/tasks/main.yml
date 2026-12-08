@@ -75,6 +75,10 @@
 - name: Judge the image's migrations against this database before it starts
   ansible.builtin.include_tasks: migration-gate.yml
 
+- name: Create the outage export directory
+  ansible.builtin.include_tasks: outage-export.yml
+  when: (outage_export_dir | default('', true) | trim) | length > 0
+
 - name: Start app service
   community.docker.docker_compose_v2:
     project_src: "{{ app_dir }}/services/app"

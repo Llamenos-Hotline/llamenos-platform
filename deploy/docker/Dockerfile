@@ -106,8 +106,10 @@ RUN --mount=type=bind,from=debian-archive-state,target=/run/debian-archive-state
     && apt-get install -y --no-install-recommends espeak-ng \
     && rm -rf /var/lib/apt/lists/*
 
-# Create non-root user
-RUN groupadd -r llamenos && useradd -r -g llamenos -d /app -s /sbin/nologin llamenos
+# Create non-root user. The ids are pinned because files outlive the image: the outage
+# export volume (and the Ansible export directory) is owned by number, so an id that
+# moved with a base-image change would leave the new container unable to write it.
+RUN groupadd -r -g 999 llamenos && useradd -r -u 999 -g llamenos -d /app -s /sbin/nologin llamenos
 
 WORKDIR /app
 
@@ -159,6 +161,11 @@ COPY --chown=llamenos:llamenos deploy/docker/download-page/ public/
 # scripts/check-image-trust-sources.sh verifies the built image.
 ENV SSL_CERT_FILE=/nonexistent \
     SSL_CERT_DIR=/nonexistent
+
+# Mount point of the outage export (OUTAGE_EXPORT_DIR, #2170). A fresh named volume
+# takes its ownership from this directory; without it the volume is root's and the app,
+# whose root filesystem is read-only, could write nowhere.
+RUN install -d -o llamenos -g llamenos /var/lib/llamenos/outage-export
 
 # Switch to non-root user
 USER llamenos

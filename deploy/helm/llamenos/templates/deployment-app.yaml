@@ -10,6 +10,12 @@
 {{- if ne (int .Values.app.replicas) 1 }}
 {{- fail (printf "app.replicas is %d, but this chart only supports 1: Llamenos's call routing and WebSocket/relay sessions are process-local with no shared state across pods. See values.yaml's comment on app.replicas and issue #1120." (int .Values.app.replicas)) }}
 {{- end }}
+{{- $outageDir := .Values.app.env.OUTAGE_EXPORT_DIR | default "" }}
+{{- if and $outageDir (not (hasPrefix "/" $outageDir)) }}
+{{- fail (printf "app.env.OUTAGE_EXPORT_DIR must be an absolute path in the app container (got %q), e.g. /var/lib/llamenos/outage-export." $outageDir) }}
+{{- end }}
+{{- /* Absent on `helm upgrade --reuse-values` from a chart without it. */}}
+{{- $outagePersistence := (.Values.app.outageExport | default dict).persistence | default dict }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -20,10 +26,16 @@ metadata:
 spec:
   replicas: {{ .Values.app.replicas }}
   strategy:
+    {{- /* A new pod cannot attach a volume the old one still holds unless it is
+           ReadWriteMany; surging first would then never finish. */}}
+    {{- if and $outageDir $outagePersistence.enabled (not (has "ReadWriteMany" $outagePersistence.accessModes)) }}
+    type: Recreate
+    {{- else }}
     type: RollingUpdate
     rollingUpdate:
       maxSurge: 1
       maxUnavailable: 0
+    {{- end }}
   selector:
     matchLabels:
       {{- include "llamenos.selectorLabels" . | nindent 6 }}
@@ -175,6 +187,11 @@ spec:
             - name: DEFAULT_PHONE_COUNTRY
               value: {{ . | quote }}
             {{- end }}
+            {{- /* The outage fallback (#2170). Always set: empty means off. */}}
+            - name: FALLBACK_BASE_URL
+              value: {{ .Values.app.env.FALLBACK_BASE_URL | default "" | quote }}
+            - name: OUTAGE_EXPORT_DIR
+              value: {{ $outageDir | quote }}
             {{- with .Values.app.env.BAN_KEY_REPLACED_ACK }}
             {{- /* One-boot acknowledgement of a deliberately replaced ban-hash-key (#2829). */}}
             - name: BAN_KEY_REPLACED_ACK
@@ -214,6 +231,10 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if $outageDir }}
+            - name: outage-export
+              mountPath: {{ $outageDir | quote }}
+            {{- end }}
             {{- /* BAN_HASH_KEY is a file, never an env var: the app refuses it in the
                    environment. subPath mounts just the one file at the path the app reads. */}}
             - name: ban-hash-key
@@ -230,6 +251,15 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 64Mi
+        {{- if $outageDir }}
+        - name: outage-export
+          {{- if $outagePersistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "llamenos.fullname" . }}-outage-export
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- end }}
         - name: ban-hash-key
           secret:
             secretName: {{ include "llamenos.banHashKeySecretName" . }}

@@ -1,0 +1,41 @@
+---
+# Creates the outage export directory (outage_export_dir, #2170) owned by the app user,
+# before the app container starts: Docker would otherwise create a missing bind source
+# as root, and the app could not write to it.
+#
+# Included by roles/llamenos-app and, for the deprecated monolithic path, by
+# roles/llamenos. The path is validated where .env is rendered
+# (templates/env/_worker-required-env.j2), which both roles do before this.
+#
+# The owner is read from the image and the running daemon rather than written down
+# here. The app's uid is whatever the image allocates, and with
+# `docker_userns_remap: true` (roles/docker) the host sees it shifted into the
+# remapped range, so neither number is knowable from the vars.
+- name: Read the app user's uid and gid as this host sees them
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network=none
+      - "--pull={{ 'never' if (llamenos_app_image_pull_policy | default('missing')) == 'never' else 'missing' }}"
+      - --entrypoint=sh
+      - "{{ llamenos_app_image }}"
+      - -c
+      - >-
+        set -e;
+        set -- $(cat /proc/self/uid_map); u=$(($2 + $(id -u) - $1));
+        set -- $(cat /proc/self/gid_map); echo "$u $(($2 + $(id -g) - $1))"
+  register: _outage_export_owner
+  changed_when: false
+  check_mode: false
+
+# 0755: the documents are public (no secret, no caller data), and whatever copies them
+# to the fallback host has to read them without being the app user.
+- name: Create the outage export directory, owned by the app user
+  ansible.builtin.file:
+    path: "{{ outage_export_dir | trim }}"
+    state: directory
+    owner: "{{ _outage_export_owner.stdout.split()[0] }}"
+    group: "{{ _outage_export_owner.stdout.split()[1] }}"
+    mode: "0755"

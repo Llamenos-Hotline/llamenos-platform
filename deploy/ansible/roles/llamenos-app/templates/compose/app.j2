@@ -24,7 +24,12 @@ services:
     secrets:
       - ban-hash-key
       - messaging-hash-key
-{% if (kamailio_enabled | default(false) | bool) and (kamailio_tls_enabled | default(true) | bool) and (kamailio_tls_publish_anchor | default(true) | bool) %}
+{% set _sip_anchor = (kamailio_enabled | default(false) | bool) and (kamailio_tls_enabled | default(true) | bool) and (kamailio_tls_publish_anchor | default(true) | bool) %}
+{% set _outage_dir = outage_export_dir | default('', true) | trim %}
+{% if _sip_anchor or _outage_dir %}
+    volumes:
+{% endif %}
+{% if _sip_anchor %}
     # The SIP edge's PUBLIC trust anchor, which the app publishes to clients in
     # /api/telephony/sip-token (SIP_TLS_CA_FILE in .env.app). roles/kamailio
     # writes `sip-edge-anchor.pem` into kamailio_tls_anchor_dir on the HOST;
@@ -52,8 +57,12 @@ services:
     # Only certificates ever leave the worker (`certificatesOnly` strips key
     # material even if the operator points this at a keypair), and the role
     # copies the certificate only — never kamailio.key.
-    volumes:
       - {{ kamailio_tls_anchor_dir | default(app_dir ~ '/services/kamailio/anchor') }}:{{ sip_tls_anchor_container_path | default('/var/lib/llamenos/sip-tls') }}:ro
+{% endif %}
+{% if _outage_dir %}
+    # The outage export (OUTAGE_EXPORT_DIR in .env.app, #2170). Writable, and the same
+    # path on both sides so whatever copies it to the fallback host reads the setting.
+      - {{ _outage_dir }}:{{ _outage_dir }}
 {% endif %}
     ports:
       - "127.0.0.1:3000:3000"
