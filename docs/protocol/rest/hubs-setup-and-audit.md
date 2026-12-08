@@ -145,8 +145,9 @@ Response: as GET /api/hubs/:hubId/chain
 
 // Group keys (format 2, §2.7; wire spec §2.7-§2.8). The routes are under /api/hubs/:hubId/keys and admit
 // hub members. The hub key and its /api/hubs/:hubId/key routes are retired. The routes that read the chain
-// (epochs, grant upload, stale headers, re-wrap) answer 409 for a shredded hub or one with no authority
-// chain. Byte strings are lowercase hex; sizes are in bytes.
+// (epochs, grant upload, stale headers, re-wrap) answer 409 { "code": "hub_shredded" } for a shredded hub
+// and 409 { "code": "no_hub_chain" } for one with no authority chain. Byte strings are lowercase hex;
+// sizes are in bytes.
 
 GET /api/hubs/:hubId/keys/epochs
 Auth: Required (hub member)
@@ -198,6 +199,7 @@ Response: { "replaced": bool }  // false: no header matched `from` (already move
 Error: 400 { "code": "invalid_rewrap" } -- `doc` names another hub; `to` changes tier, rk or rid, or does
            not move to a later epoch; or the header is not a group header (rk 1)
        400 { "code": "stale_epoch" } -- `to` is not at its group's current epoch
+       409 { "code": "no_hub_chain" | "hub_shredded" }
 // Compare-and-set on `from`. Thread-key headers never move by re-wrap: a claim or transfer mints a new
 // generation (§4.9).
 

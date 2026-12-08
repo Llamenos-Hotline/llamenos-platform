@@ -39,10 +39,14 @@ POST /api/hubs/:hubId/conversations/:id/thread-keys
 Auth: Required: a thread reader
 Body: { "generation": ThreadGeneration }  // the next one, minted and signed by this device
 Response: { "ok": true } (201)
-Error: 400 the record or its readers are refused: it names another thread, fails the crate's check, or
-           its sealed tier is not exactly one header per reader group at that group's current epoch
+Error: 400 { "error", "code" } -- the record or its readers are refused; nothing is stored:
+           thread_mismatch (it names another thread) | the crate's closed rejection code (the record
+           does not verify) | reader_not_declared (a header for anyone but the reader groups, or two
+           for one of them) | stale_epoch (not one header per reader group at its current epoch) |
+           unknown_group (the chain declares no such reader group)
        403 record.signerUser is not the caller
        409 { "code": "thread_generation_conflict" } -- not the next generation: re-read, then adopt or re-mint
+       409 { "code": "no_hub_chain" | "hub_shredded" }
        409 the conversation is a report (it has no thread key)
 // The reader groups (§2.7): the assignee's user group and `admins` once assigned, otherwise the
 // channel's responders group and `admins`. Publishes `conversation:thread-key` { conversationId, gen }.
@@ -60,9 +64,13 @@ Response: ConversationMessage (201)
 Error: 422 { "code": "plaintext_for_sending_required" } -- external channel without plaintext
        400 { "code": "sealed_required" } -- web channel without `sealed`
        400 { "code": "id_required" } -- `sealed` without `id`
-       400 `sealed` does not reach exactly the thread's readers: it carries neither the one header of the
-           thread's current generation, while that generation still serves them, nor exactly one header
-           per reader group at that group's current epoch
+       400 { "error", "code" } -- `sealed` does not reach exactly the thread's readers: it carries neither
+           the one header of the thread's current generation, while that generation still serves them,
+           nor exactly one header per reader group at that group's current epoch. The code is
+           thread_stale | reader_not_declared | stale_epoch | unknown_group | tier_mismatch
+       400 { "error", "code" } -- without `sealed`, the server cannot seal to those readers (the crate's
+           closed rejection code)
+       409 { "code": "no_hub_chain" | "hub_shredded" }
 // Nothing is sent or stored on a refusal. Without `sealed` (external channels) the server seals the
 // plaintext to the same readers (§2.7) and discards it. A send the provider does not accept is still
 // 201, stored with `status: "failed"` and `failureReason`.
