@@ -109,6 +109,15 @@ const incoming = (channelId = CALLER, args: string[] = []): BridgeEvent => ({
   args,
   timestamp: ts,
 })
+/** An incoming call from `callerNumber` that arrived on the hotline number `calledNumber` */
+const incomingOn = (channelId: string, callerNumber: string, calledNumber: string): BridgeEvent => ({
+  type: 'channel_create',
+  channelId,
+  callerNumber,
+  calledNumber,
+  args: [],
+  timestamp: ts,
+})
 const answered = (legId: string, token: string, parent = CALLER): BridgeEvent => ({
   type: 'channel_create',
   channelId: legId,
@@ -419,7 +428,7 @@ describe('CommandHandler', () => {
         { action: 'record', maxDuration: 120, finishOnKey: '#', callbackEvent: 'recording_complete', metadata: CONTEXT },
       ])
       await queuedCaller()
-      const legs = await handler.ringVolunteers({ parentCallSid: CALLER, callerNumber: '+15557770001', volunteers: [{ pubkey: 'tok-a', phone: '+15550200' }] })
+      const legs = await handler.ringVolunteers({ parentCallSid: CALLER, volunteers: [{ pubkey: 'tok-a', phone: '+15550200' }] })
 
       worker.reply('/api/telephony/wait-music', [{ action: 'leave_queue' }])
       await vi.advanceTimersByTimeAsync(10_000)
@@ -441,7 +450,6 @@ describe('CommandHandler', () => {
       await queuedCaller()
       const legs = await handler.ringVolunteers({
         parentCallSid: CALLER,
-        callerNumber: '+15557770001',
         volunteers: [
           { pubkey: 'tok-a', phone: '+15550200' },
           { pubkey: 'tok-b', phone: '+15550201' },
@@ -460,11 +468,10 @@ describe('CommandHandler', () => {
   })
 
   describe('ringing volunteers', () => {
-    it('originates one leg per volunteer phone through the trunk, carrying the parent call and token', async () => {
+    it('originates one leg per volunteer phone through the trunk, presenting the hotline number and carrying the parent call and token', async () => {
       await queuedCaller()
       const legs = await handler.ringVolunteers({
         parentCallSid: CALLER,
-        callerNumber: '+15557770001',
         volunteers: [
           { pubkey: 'tok-a', phone: '+15550200' },
           { pubkey: 'tok-b', phone: '+15550201' },
@@ -473,14 +480,58 @@ describe('CommandHandler', () => {
 
       expect(legs).toHaveLength(2)
       expect(pbx.of('originate')).toEqual([
-        [{ endpoint: 'PJSIP/+15550200@trunk', callerId: '+15557770001', timeout: 30, appArgs: `dialed,${CALLER},tok-a` }],
-        [{ endpoint: 'PJSIP/+15550201@trunk', callerId: '+15557770001', timeout: 30, appArgs: `dialed,${CALLER},tok-b` }],
+        [{ endpoint: 'PJSIP/+15550200@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},tok-a` }],
+        [{ endpoint: 'PJSIP/+15550201@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},tok-b` }],
       ])
       expect(handler.getStatus().ringingChannels).toBe(2)
     })
 
+    // #3650: a phone leg goes out through a third-party carrier. It presents the
+    // hotline number the call came in on, never the caller's own number.
+    it('presents the number each call came in on, so a hotline with several numbers stays correct', async () => {
+      worker.reply('/api/telephony/incoming', [queueCmd])
+      await handler.handleEvent(incomingOn('caller-a', '+15557770011', '+15550111'))
+      await handler.handleEvent(incomingOn('caller-b', '+15557770022', '+15550122'))
+
+      await handler.ringVolunteers({ parentCallSid: 'caller-b', volunteers: [{ pubkey: 'tok-b', phone: '+15550201' }] })
+      await handler.ringVolunteers({ parentCallSid: 'caller-a', volunteers: [{ pubkey: 'tok-a', phone: '+15550200' }] })
+
+      expect(pbx.of('originate').map(([opts]) => (opts as { callerId: string }).callerId)).toEqual(['+15550122', '+15550111'])
+    })
+
+    it('presents the configured hotline number when the dialplan names no called number', async () => {
+      handler.setHotlineNumber('+15550199')
+      worker.reply('/api/telephony/incoming', [queueCmd])
+      await handler.handleEvent(incomingOn(CALLER, '+15557770001', ''))
+
+      await handler.ringVolunteers({ parentCallSid: CALLER, volunteers: [{ pubkey: 'tok-a', phone: '+15550200' }] })
+
+      expect(pbx.of('originate')).toEqual([
+        [{ endpoint: 'PJSIP/+15550200@trunk', callerId: '+15550199', timeout: 30, appArgs: `dialed,${CALLER},tok-a` }],
+      ])
+    })
+
+    it("puts the caller's number nowhere in what any leg is originated with — phone or in-app, caller ID, dial string or header", async () => {
+      await queuedCaller()
+      await handler.ringVolunteers({
+        parentCallSid: CALLER,
+        volunteers: [
+          { pubkey: 'tok-a', phone: '+15550200' },
+          { pubkey: 'tok-b', phone: '+15550201' },
+        ],
+        appTargets: [{ callToken: 'tok-app', sipEndpoint: 'vol_0123456789abcdef_ring' }],
+        pushRef: '3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6',
+      })
+
+      // Over the WHOLE parameter set, serialised, so a field added later cannot
+      // carry it unnoticed. The digits alone match it with or without the `+`.
+      const originated = pbx.of('originate')
+      expect(originated).toHaveLength(3)
+      expect(JSON.stringify(originated)).not.toContain('5557770001')
+    })
+
     it('rings nobody for a caller who already hung up', async () => {
-      expect(await handler.ringVolunteers({ parentCallSid: 'gone', callerNumber: '+1', volunteers: [{ pubkey: 't', phone: '+2' }] })).toEqual([])
+      expect(await handler.ringVolunteers({ parentCallSid: 'gone', volunteers: [{ pubkey: 't', phone: '+2' }] })).toEqual([])
       expect(pbx.of('originate')).toEqual([])
     })
 
@@ -491,7 +542,6 @@ describe('CommandHandler', () => {
       const err = await handler
         .ringVolunteers({
           parentCallSid: CALLER,
-          callerNumber: '+15557770001',
           volunteers: [
             { pubkey: 'tok-a', phone: '+15550200' },
             { pubkey: 'tok-b', phone: '+15550201' },
@@ -515,7 +565,6 @@ describe('CommandHandler', () => {
 
       const legs = await handler.ringVolunteers({
         parentCallSid: CALLER,
-        callerNumber: '+15557770001',
         volunteers: [
           { pubkey: 'tok-a', phone: '+15550200' },
           { pubkey: 'tok-b', phone: '+15550201' },
@@ -526,7 +575,7 @@ describe('CommandHandler', () => {
     })
 
     describe('/ring response (#1136)', () => {
-      const request = { parentCallSid: CALLER, callerNumber: '+15557770001', volunteers: [{ pubkey: 'tok-a', phone: '+15550200' }] }
+      const request = { parentCallSid: CALLER, volunteers: [{ pubkey: 'tok-a', phone: '+15550200' }] }
 
       it('answers a total outage with a machine-readable 502, so the worker can tell it from any other failure', async () => {
         await queuedCaller()
@@ -574,7 +623,6 @@ describe('CommandHandler', () => {
       await queuedCaller()
       const [busy, noAnswer] = await handler.ringVolunteers({
         parentCallSid: CALLER,
-        callerNumber: '+15557770001',
         volunteers: [
           { pubkey: 'tok-a', phone: '+15550200' },
           { pubkey: 'tok-b', phone: '+15550201' },
@@ -594,7 +642,6 @@ describe('CommandHandler', () => {
       await queuedCaller()
       const legs = await handler.ringVolunteers({
         parentCallSid: CALLER,
-        callerNumber: '+15557770001',
         volunteers: [{ pubkey: 'tok-phone', phone: '+15550200' }],
         appTargets: [{ callToken: 'tok-app', sipEndpoint: 'vol_0123456789abcdef_ring' }],
       })
@@ -604,7 +651,7 @@ describe('CommandHandler', () => {
       // in-app leg (the app shows only the last four, from its push).
       expect(legs).toHaveLength(2)
       expect(pbx.of('originate')).toEqual([
-        [{ endpoint: 'PJSIP/+15550200@trunk', callerId: '+15557770001', timeout: 30, appArgs: `dialed,${CALLER},tok-phone` }],
+        [{ endpoint: 'PJSIP/+15550200@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},tok-phone` }],
         [{
           endpoint: 'PJSIP/vol_0123456789abcdef_ring',
           callerId: 'Llamenos',
@@ -620,7 +667,6 @@ describe('CommandHandler', () => {
       await queuedCaller()
       await handler.ringVolunteers({
         parentCallSid: CALLER,
-        callerNumber: '+15557770001',
         volunteers: [{ pubkey: 'tok-phone', phone: '+15550200' }],
         appTargets: [{ callToken: 'tok-app', sipEndpoint: 'vol_0123456789abcdef_ring' }],
         pushRef: '3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6',
@@ -647,7 +693,6 @@ describe('CommandHandler', () => {
 
       const legs = await handler.ringVolunteers({
         parentCallSid: CALLER,
-        callerNumber: '+15557770001',
         volunteers: [{ pubkey: 'tok-phone', phone: '+15550200' }],
         appTargets: [{ callToken: 'tok-app', sipEndpoint: 'vol_0123456789abcdef_ring' }],
       })
@@ -664,7 +709,6 @@ describe('CommandHandler', () => {
       await queuedCaller()
       const [phone, app] = await handler.ringVolunteers({
         parentCallSid: CALLER,
-        callerNumber: '+1',
         volunteers: [{ pubkey: 'tok-phone', phone: '+15550200' }],
         appTargets: [{ callToken: 'tok-app', sipEndpoint: 'vol_0123456789abcdef_ring' }],
       })
@@ -677,7 +721,6 @@ describe('CommandHandler', () => {
       await queuedCaller()
       const [a, b, c] = await handler.ringVolunteers({
         parentCallSid: CALLER,
-        callerNumber: '+1',
         volunteers: ['a', 'b', 'c'].map((t) => ({ pubkey: t, phone: `+1555020${t}` })),
       })
       handler.cancelRinging([a, b, c], b)
@@ -693,7 +736,6 @@ describe('CommandHandler', () => {
       await queuedCaller()
       legs = await handler.ringVolunteers({
         parentCallSid: CALLER,
-        callerNumber: '+15557770001',
         volunteers: [
           { pubkey: 'tok-a', phone: '+15550200' },
           { pubkey: 'tok-b', phone: '+15550201' },
@@ -829,7 +871,7 @@ describe('CommandHandler', () => {
     })
 
     it('are bridged passthrough and never recorded, even when the worker asks', async () => {
-      const [leg] = await handler.ringVolunteers({ parentCallSid: CALLER, callerNumber: '+1', volunteers: [{ pubkey: 'tok', phone: '+2' }] })
+      const [leg] = await handler.ringVolunteers({ parentCallSid: CALLER, volunteers: [{ pubkey: 'tok', phone: '+2' }] })
       worker.reply('/api/telephony/user-answer', [{ action: 'bridge', queueName: CALLER, record: true }])
 
       await handler.handleEvent(answered(leg, 'tok'))
@@ -942,7 +984,6 @@ describe('CommandHandler', () => {
       await queuedCaller()
       const [leg] = await handler.ringVolunteers({
         parentCallSid: CALLER,
-        callerNumber: '+15557770001',
         volunteers: [{ pubkey: 'tok-a', phone: '+15550200' }],
       })
       expect(handler.getStatus().ringingChannels).toBe(1)

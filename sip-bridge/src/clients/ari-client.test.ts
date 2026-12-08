@@ -384,9 +384,10 @@ describe('AriClient', () => {
       ari = fakeAri([(req) => (req.method === 'POST' && req.path === '/channels' ? json(channel('leg-1')) : undefined)])
       vi.stubGlobal('fetch', ari.fetchImpl)
 
+      // A phone leg presents the hotline number the call came in on (#3650).
       const leg = await client.originate({
         endpoint: 'PJSIP/+15550200@trunk',
-        callerId: '+15557770001',
+        callerId: '+15550100',
         timeout: 30,
         appArgs: 'dialed,parent-1,token-1',
       })
@@ -396,7 +397,7 @@ describe('AriClient', () => {
         endpoint: 'PJSIP/+15550200@trunk',
         app: 'llamenos',
         timeout: 30,
-        callerId: '+15557770001',
+        callerId: '+15550100',
         appArgs: 'dialed,parent-1,token-1',
       })
       expect(ari.requests[0].authorization).toBe(`Basic ${btoa('llamenos:p+ss/w=rd')}`)
