@@ -4,6 +4,9 @@ import { chmod, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { BridgeEvent } from '../bridge-client'
+import { CommandHandler } from '../command-handler'
+import type { BridgeConfig } from '../types'
+import type { WebhookSender } from '../webhook-sender'
 
 // ---- Fake FreeSWITCH Event Socket -------------------------------------------------
 // vitest runs under Node, so Bun.connect is stubbed with a fake socket the test drives
@@ -311,6 +314,75 @@ describe('EslClient', () => {
       } finally {
         await chmod(dir, 0o700)
         await rm(dir, { recursive: true, force: true })
+      }
+    })
+  })
+
+  // #3650, on the wire: a real inbound call drives the handler, and the handler's
+  // legs go out through this real client. The originate command FreeSWITCH
+  // receives — channel variables, dial string, cid arguments — must not carry the
+  // caller's number.
+  describe('ringing a volunteer for a real inbound call', () => {
+    const handlerConfig: BridgeConfig = {
+      pbxType: 'freeswitch',
+      ariUrl: '',
+      ariRestUrl: '',
+      ariUsername: '',
+      ariPassword: '',
+      eslHost: 'localhost',
+      eslPort: 8021,
+      eslPassword: 'pw',
+      kamailioJsonrpcUrl: '',
+      workerWebhookUrl: 'http://worker:3000',
+      bridgeSecret: 'secret',
+      bridgePort: 3000,
+      bridgeHost: '0.0.0.0',
+      stasisApp: 'llamenos',
+      connectionTimeoutMs: 60_000,
+    }
+
+    it("sends FreeSWITCH the hotline number as a phone leg's caller ID, and the caller's number in no originate", async () => {
+      const sock = await connected(client)
+      // Play FreeSWITCH: answer every api command with a fresh uuid.
+      let uuids = 0
+      const write = sock.write.bind(sock)
+      sock.write = (text: string) => {
+        write(text)
+        if (text.startsWith('api ')) queueMicrotask(() => sock.apiResponse(`+OK uuid-${++uuids}`))
+      }
+      const seen: BridgeEvent[] = []
+      client.onEvent((e) => seen.push(e))
+      const worker = { sendWebhookForCommands: async () => [] } as unknown as WebhookSender
+      const handler = new CommandHandler(client, worker, handlerConfig)
+      try {
+        // A caller on +15557770001 dials the hotline +15550100.
+        sock.event({
+          'Event-Name': 'CHANNEL_CREATE',
+          'Unique-ID': 'caller-uuid',
+          'Caller-Caller-ID-Number': '+15557770001',
+          'Caller-Destination-Number': '+15550100',
+        })
+        const inbound = seen.find((e) => e.type === 'channel_create')
+        if (!inbound) throw new Error('the inbound call was not translated')
+        await handler.handleEvent(inbound)
+
+        await handler.ringVolunteers({
+          parentCallSid: 'caller-uuid',
+          volunteers: [{ pubkey: 'tok-phone', phone: '+15550200' }],
+          appTargets: [{ callToken: 'tok-app', sipEndpoint: 'vol_0123456789abcdef_ring' }],
+          pushRef: '3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6',
+        })
+
+        const originates = sock.written.filter((w) => w.startsWith('api originate '))
+        expect(originates).toHaveLength(2)
+        expect(originates[0]).toContain('origination_caller_id_number=+15550100')
+        expect(originates[0]).toContain(' XML default +15550100')
+        expect(originates[1]).toContain('origination_caller_id_number=Llamenos')
+        // The whole command text of every originate, so a variable added later
+        // cannot carry it unnoticed.
+        expect(originates.join('\n')).not.toContain('5557770001')
+      } finally {
+        handler.dispose()
       }
     })
   })
