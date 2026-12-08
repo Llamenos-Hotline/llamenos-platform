@@ -682,7 +682,20 @@ jobs:
       id-token: write
       attestations: write
 
+    # Where the one build of this release's image is held while it is gated:
+    # a registry that exists only for this job. See "Build the release image".
+    services:
+      candidate-registry:
+        image: registry:3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
+        ports:
+          - 5000:5000
+        options: >-
+          --health-cmd "wget -q --spider http://127.0.0.1:5000/v2/"
+          --health-interval 2s
+          --health-retries 15
+
     env:
+      CANDIDATE: localhost:5000/llamenos-release-candidate
       REGISTRY: ghcr.io
       # Published under this repository's own GHCR namespace — no
       # operator-provided secret to configure or rotate (unlike the Docker
@@ -709,6 +722,10 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # The builder runs in its own container; the host network is what
+          # lets it push to the candidate registry on localhost.
+          driver-opts: network=host
 
       # GITHUB_TOKEN already carries `packages: write` from this job's
       # permissions block above, so — unlike the Docker Hub login it
@@ -745,66 +762,21 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      # ── Pre-publish gate: the image must actually boot against PostgreSQL ──
-      # CI's E2E jobs build this Dockerfile too, but only ever run it on CI
-      # hardware, whose CPUID is honest. 0.19.16 shipped an image that could
-      # not authenticate to PostgreSQL (empty SCRAM proof) on a VPS whose
-      # virtual CPU model hides SSE4.2 — see the "simdutf kernel pin" block in
-      # deploy/docker/Dockerfile. Both smokes below must pass before anything
-      # is pushed; the push step then rebuilds from this builder's cache, so
-      # the published image is the one that was tested.
-      - name: Build image for the pre-publish smoke
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: deploy/docker/Dockerfile
-          target: app
-          load: true
-          push: false
-          tags: llamenos-release-smoke:${{ github.sha }}
-          cache-from: type=registry,ref=${{ steps.meta.outputs.image }}:buildcache
-
-      - name: Smoke image against PostgreSQL 17 (runner CPU)
-        env:
-          IMAGE: llamenos-release-smoke:${{ github.sha }}
-        run: scripts/image-smoke.sh "$IMAGE"
-
-      - name: Enable KVM for the CPUID-masked smoke
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils genisoimage
-
-      - name: Smoke image on a CPUID-masked KVM guest (-cpu kvm64)
-        env:
-          IMAGE: llamenos-release-smoke:${{ github.sha }}
-        run: scripts/image-smoke.sh --cpu kvm64 "$IMAGE"
-
-      # Pre-publish vulnerability gate (#3483). Scans the exact image the two
-      # smokes above just exercised, BEFORE anything is pushed, attested or
-      # signed: a fixable CRITICAL/HIGH fails the job while the registry
-      # still holds nothing for this release. (It used to run after the
-      # push with exit-code 0, so a release shipped regardless, and it
-      # uploaded a per-release SARIF snapshot that never re-ran and
-      # double-counted the same `app` image security-audit.yml's
-      # `image-scan` leg already tracks.) `ignore-unfixed` keeps it
-      # actionable: a CVE with no upstream fix cannot block a release, and
-      # the daily audit surfaces it in its job summary until one ships.
-      # No SARIF upload here, hence no `security-events: write` on this job.
-      - name: Gate on fixable CRITICAL/HIGH vulnerabilities
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: llamenos-release-smoke:${{ github.sha }}
-          format: 'table'
-          severity: 'CRITICAL,HIGH'
-          ignore-unfixed: true
-          exit-code: '1'
-
-      - name: Build and push stable image
-        id: build-push
+      # ── Build once, gate that digest, publish that digest (#3602) ──
+      # This is the job's only image build. It pushes to the job-local
+      # candidate registry, the two smokes and the vulnerability gate below run
+      # the digest it produced, and "Publish the gated digest" copies that same
+      # digest to GHCR. Nothing is built again, so the published image is the
+      # tested one. (A second build is not: the Dockerfile re-fetches Debian's
+      # release files on every build, and a cache hit is never guaranteed.)
+      # Until the gates pass, GHCR gets no tag or digest of this release; only
+      # the layer cache (`cache-to` below) is written, to `:buildcache`.
+      #
+      # BuildKit's own provenance attestation travels with the digest. Its
+      # subject carries the candidate name; the signed attestation and the
+      # cosign signature further down name the GHCR image.
+      - name: Build the release image
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -816,7 +788,7 @@ jobs:
           # publish the Caddy static-file server under the app image tags.
           target: app
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ${{ env.CANDIDATE }}:${{ github.sha }}
           # Registry-backed cache, not `type=gha`. `type=gha,mode=max` was
           # the actual cause of every `docker-stable` failure on 0.19.14
           # (run 35520224670, three consecutive attempts): `mode=max`
@@ -840,11 +812,91 @@ jobs:
           cache-from: type=registry,ref=${{ steps.meta.outputs.image }}:buildcache
           cache-to: type=registry,ref=${{ steps.meta.outputs.image }}:buildcache,mode=max
 
-      - name: Generate SBOM attestation
+      # ── Pre-publish gate: the image must actually boot against PostgreSQL ──
+      # CI's E2E jobs build this Dockerfile too, but only ever run it on CI
+      # hardware, whose CPUID is honest. 0.19.16 shipped an image that could
+      # not authenticate to PostgreSQL (empty SCRAM proof) on a VPS whose
+      # virtual CPU model hides SSE4.2 — see the "simdutf kernel pin" block in
+      # deploy/docker/Dockerfile. Both smokes below must pass before anything
+      # is published. They and the vulnerability gate use the local name given
+      # here to the digest the build step produced.
+      - name: Load the built digest for the gates
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE: llamenos-release-smoke:${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker pull "${CANDIDATE}@${DIGEST}"
+          docker tag "${CANDIDATE}@${DIGEST}" "$IMAGE"
+
+      - name: Smoke image against PostgreSQL 17 (runner CPU)
+        env:
+          IMAGE: llamenos-release-smoke:${{ github.sha }}
+        run: scripts/image-smoke.sh "$IMAGE"
+
+      - name: Enable KVM for the CPUID-masked smoke
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils genisoimage
+
+      - name: Smoke image on a CPUID-masked KVM guest (-cpu kvm64)
+        env:
+          IMAGE: llamenos-release-smoke:${{ github.sha }}
+        run: scripts/image-smoke.sh --cpu kvm64 "$IMAGE"
+
+      # Pre-publish vulnerability gate (#3483). Scans the exact image the two
+      # smokes above just exercised, BEFORE anything is published, attested or
+      # signed: a fixable CRITICAL/HIGH fails the job while GHCR holds no tag
+      # or digest of this release. (It used to run after the
+      # push with exit-code 0, so a release shipped regardless, and it
+      # uploaded a per-release SARIF snapshot that never re-ran and
+      # double-counted the same `app` image security-audit.yml's
+      # `image-scan` leg already tracks.) `ignore-unfixed` keeps it
+      # actionable: a CVE with no upstream fix cannot block a release, and
+      # the daily audit surfaces it in its job summary until one ships.
+      # No SARIF upload here, hence no `security-events: write` on this job.
+      - name: Gate on fixable CRITICAL/HIGH vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: llamenos-release-smoke:${{ github.sha }}
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          exit-code: '1'
+
+      # The only step that puts a release tag on GHCR, and it copies rather
+      # than builds. `--prefer-index=false` makes the copy byte-for-byte (the
+      # default may wrap a single manifest in a new index, under a new digest).
+      # Each tag is then read back: attest and sign below name `$DIGEST`, so a
+      # tag resolving to anything else fails the release.
+      - name: Publish the gated digest to GHCR
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          RELEASE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          mapfile -t tags <<<"$RELEASE_TAGS"
+          args=()
+          for tag in "${tags[@]}"; do args+=(--tag "$tag"); done
+          docker buildx imagetools create --prefer-index=false "${args[@]}" "${CANDIDATE}@${DIGEST}"
+          for tag in "${tags[@]}"; do
+            published=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')
+            if [ "$published" != "$DIGEST" ]; then
+              echo "::error::${tag} resolves to ${published}, but the gated image is ${DIGEST}"
+              exit 1
+            fi
+            echo "OK: ${tag} is the gated image ${DIGEST}"
+          done
+
+      - name: Attest image build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.meta.outputs.image }}
-          subject-digest: ${{ steps.build-push.outputs.digest }}
+          subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
 
       - name: Install cosign
@@ -857,7 +909,7 @@ jobs:
 
       - name: Sign container image (keyless)
         env:
-          DIGEST: ${{ steps.build-push.outputs.digest }}
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           cosign sign --yes \
             "${{ steps.meta.outputs.image }}@${DIGEST}"

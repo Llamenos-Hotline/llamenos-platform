@@ -169,8 +169,10 @@ const UNGATED_STEP_NAMES = [
   'Set up Docker Buildx',
   'Log in to GHCR',
   'Compute stable tags',
-  'Build and push stable image',
-  'Generate SBOM attestation',
+  'Build the release image',
+  'Load the built digest for the gates',
+  'Publish the gated digest to GHCR',
+  'Attest image build provenance',
   'Install cosign',
   'Sign container image (keyless)',
   'Gate on fixable CRITICAL/HIGH vulnerabilities',
@@ -213,14 +215,14 @@ describe('rail: docker-stable (GHCR) runs unconditionally and never tolerates fa
   })
 
   // MUTATION GUARD (per "audit gates by breaking them"): add
-  // continue-on-error to the real "Build and push stable image" step
+  // continue-on-error to the real "Publish the gated digest to GHCR" step
   // definition — the exact class of regression that would let a broken
   // GHCR push silently "succeed" — and prove the assertion above would have
   // caught it.
-  it('MUTATION: adding continue-on-error to "Build and push stable image" is caught by the no-tolerance assertion', () => {
+  it('MUTATION: adding continue-on-error to "Publish the gated digest to GHCR" is caught by the no-tolerance assertion', () => {
     const doc = loadWorkflow()
     const dockerStable = job(doc, 'docker-stable')
-    const pushStep = step(dockerStable, 'Build and push stable image')
+    const pushStep = step(dockerStable, 'Publish the gated digest to GHCR')
     const mutated: WorkflowStep = { ...pushStep, 'continue-on-error': true }
     expect(mutated['continue-on-error']).toBe(true) // sanity: mutation applied
     // The real assertion this mirrors (`expect(s['continue-on-error']).not.toBe(true)`)
@@ -233,14 +235,14 @@ describe('rail: docker-stable (GHCR) runs unconditionally and never tolerates fa
   })
 
   // MUTATION GUARD: reintroduce a docker-creds-style `if:` gate onto a copy
-  // of the real "Build and push stable image" step and prove the
+  // of the real "Publish the gated digest to GHCR" step and prove the
   // ungated-ness assertion above would have caught it — this guards against
   // silently reintroducing the pre-GHCR skip-when-unconfigured shape, which
   // no longer applies once auth is GITHUB_TOKEN (always present).
   it('MUTATION: reintroducing an `if:` gate on the push step is caught by the ungated assertion', () => {
     const doc = loadWorkflow()
     const dockerStable = job(doc, 'docker-stable')
-    const pushStep = step(dockerStable, 'Build and push stable image')
+    const pushStep = step(dockerStable, 'Publish the gated digest to GHCR')
     const mutated: WorkflowStep = { ...pushStep, if: "steps.docker-creds.outputs.configured == 'true'" }
     expect(mutated.if).toBeDefined() // sanity: mutation applied
     expect(() => {

@@ -63,8 +63,8 @@ function dockerStableJob(doc: WorkflowDoc): WorkflowJob {
 }
 
 function buildPushStep(j: WorkflowJob): WorkflowStep {
-  const s = j.steps.find((s) => s.name === 'Build and push stable image')
-  if (!s) throw new Error('no "Build and push stable image" step found — the parser must not pass vacuously')
+  const s = j.steps.find((s) => s.name === 'Build the release image')
+  if (!s) throw new Error('no "Build the release image" step found — the parser must not pass vacuously')
   return s
 }
 
@@ -76,7 +76,7 @@ function usesSharedActionsCacheQuota(cacheValue: unknown): boolean {
 }
 
 describe('rail: docker-stable cache export no longer draws on the shared Actions cache quota', () => {
-  it('finds a non-trivial "Build and push stable image" step with real cache-from/cache-to', () => {
+  it('finds a non-trivial "Build the release image" step with real cache-from/cache-to', () => {
     const doc = loadWorkflow()
     const step = buildPushStep(dockerStableJob(doc))
     expect(step.with?.['cache-from']).toBeTruthy()
@@ -140,13 +140,13 @@ describe('rail: docker-stable cache export no longer draws on the shared Actions
   // an error just because its cache backend changed — a green job that
   // pushes nothing is not success.
   // -------------------------------------------------------------------
-  it('the push step still does not tolerate failure after the cache backend change', () => {
+  it('the build step still does not tolerate failure after the cache backend change', () => {
     const doc = loadWorkflow()
     const step = buildPushStep(dockerStableJob(doc))
     expect(step['continue-on-error']).not.toBe(true)
   })
 
-  it('MUTATION: making the push step tolerate an error is caught by the no-tolerance assertion', () => {
+  it('MUTATION: making the build step tolerate an error is caught by the no-tolerance assertion', () => {
     const doc = loadWorkflow()
     const step = buildPushStep(dockerStableJob(doc))
     const mutated: WorkflowStep = { ...step, 'continue-on-error': true }
