@@ -212,12 +212,13 @@ function loadPackage(path: string): KnopePackage {
   return config.package ?? {}
 }
 
-/** `type` or `type(scope)`: what a retitled commit's subject should have started with. */
-const TITLE_PREFIX = /^[a-z]+(?:\([^()]+\))?$/
+/** `type` or `type(scope)`, with `!` if it breaks: what a retitled commit's subject should have started with. */
+const TITLE_PREFIX = /^([a-z]+)(?:\([^()]+\))?!?$/
 
 /**
  * `[package] retitled_commits`: commit sha (a prefix of at least 12 hex digits) → the
- * `type` or `type(scope)` it should have carried. The only way to correct a commit that
+ * `type` or `type(scope)` it should have carried, ending in `!` if it was a breaking
+ * change that merged unmarked. The only way to correct a commit that
  * already merged and can no longer be edited, so `check` can pass and the note appears
  * (or does not) through the normal path instead of a backfill. Not a waiver: the gate
  * judges the corrected commit like any other.
@@ -230,9 +231,10 @@ export function loadRetitles(path: string = KNOPE_TOML): ReadonlyMap<string, str
   const types = commitTypes(loadNoteSections(path))
   const out = new Map<string, string>()
   for (const [sha, prefix] of Object.entries(table)) {
-    if (!/^[0-9a-f]{12,40}$/.test(sha) || typeof prefix !== 'string' || !TITLE_PREFIX.test(prefix) || !types.includes(prefix.split('(')[0])) {
+    const type = typeof prefix === 'string' ? TITLE_PREFIX.exec(prefix)?.[1] : undefined
+    if (!/^[0-9a-f]{12,40}$/.test(sha) || typeof prefix !== 'string' || type === undefined || !types.includes(type)) {
       throw new Error(
-        `${path}: [package.retitled_commits] ${sha} = ${JSON.stringify(prefix)} must be a sha of at least 12 hex digits and a "type" or "type(scope)" with a known type`,
+        `${path}: [package.retitled_commits] ${sha} = ${JSON.stringify(prefix)} must be a sha of at least 12 hex digits and a "type" or "type(scope)" with a known type, optionally ending in "!"`,
       )
     }
     out.set(sha, prefix)
@@ -240,12 +242,12 @@ export function loadRetitles(path: string = KNOPE_TOML): ReadonlyMap<string, str
   return out
 }
 
-/** The commits with the subject prefix of each retitled one replaced; a `!` is kept. */
+/** The commits with the subject prefix of each retitled one replaced; a `!` can be added, never removed. */
 export function applyRetitles(commits: readonly Commit[], retitles: ReadonlyMap<string, string>): Commit[] {
   return commits.map((c) => {
     const to = [...retitles].find(([sha]) => c.sha.startsWith(sha))?.[1]
     if (to === undefined) return c
-    const message = c.message.replace(/^[\w-]+(?:\([^()]*\))?(!)?:/, (_m, bang?: string) => `${to}${bang ?? ''}:`)
+    const message = c.message.replace(/^[\w-]+(?:\([^()]*\))?(!)?:/, (_m, bang?: string) => `${to}${to.endsWith('!') ? '' : (bang ?? '')}:`)
     return { ...c, message }
   })
 }
