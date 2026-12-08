@@ -77,8 +77,14 @@ Response: { "members": string[] }
 // lands no group they read is rotation pending and every epoch they hold stays current. An admin device's
 // `revoke-erased-members` job revokes every bundle they hold, then rotates. Meanwhile the server stores no
 // grant owned by an erased account, releases the conversations they had claimed, and refuses to assign one
-// to them (409 assignee_erased). That job runs on desktop; a hub whose admins use no desktop app keeps its
-// epochs until one does.
+// to them (409 assignee_erased). That job runs on desktop, Android and iOS.
+// Who is erased is this server's word, so a lying server could have an admin device revoke a real member.
+// Two records make that noticeable. When the chain append that removes a member lands and their account is
+// erased, the `userRemoved` audit entry carries `trigger: "[erased]"` (the audit log's account-erasure
+// marker) with `signerUser` and `signerDevice`; an admin's own removal of a member who is not erased carries
+// none of them. And the admin device that signed the revoke shows "signed out N member(s) because the server
+// reported them erased" in its group-keys banner, which a server cannot suppress the way it can skip its own
+// audit entry.
 
 GET /api/hubs/:hubId/pending-members
 Permission: hubs:manage-members
