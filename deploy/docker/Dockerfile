@@ -106,8 +106,10 @@ RUN --mount=type=bind,from=debian-archive-state,target=/run/debian-archive-state
     && apt-get install -y --no-install-recommends espeak-ng \
     && rm -rf /var/lib/apt/lists/*
 
-# Create non-root user
-RUN groupadd -r llamenos && useradd -r -g llamenos -d /app -s /sbin/nologin llamenos
+# Create non-root user. The ids are pinned because files outlive the image: the outage
+# export volume (and the Ansible export directory) is owned by number, so an id that
+# moved with a base-image change would leave the new container unable to write it.
+RUN groupadd -r -g 999 llamenos && useradd -r -u 999 -g llamenos -d /app -s /sbin/nologin llamenos
 
 WORKDIR /app
 
