@@ -3,7 +3,7 @@ import { eq, and, desc, sql } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
 import type { Database } from '../../db'
 import { RETIRED_PROVIDER_FIELDS } from '@protocol/schemas/settings'
-import { providerConfigs, oauthStates, signalRegistrations, a2pRegistrations } from '../../db/schema'
+import { providerConfigs, oauthStates, signalRegistrations, a2pRegistrations, systemSettings } from '../../db/schema'
 import type { TelephonyProviderType } from '@protocol/schemas/settings'
 import type {
   OwnedNumber,
@@ -22,12 +22,16 @@ import { getProviderCapability, hasCapability } from './registry'
 import { encryptCredentials, decryptCredentials } from './crypto'
 import type { WebhookUrls, ConnectionTestResult, SipTrunkConfig, SipTrunkRequest } from './types'
 import { ProviderApiError } from './types'
+import { TRUNK } from './providers/asterisk'
+import { createCarrierResolver, reloadSipEdge } from '../../lib/sip-edge-carriers'
+import { getSettings, SINGLETON_ID } from '../system-settings-row'
 
 /** Fields a hub admin used to type for Asterisk that the deployment now owns (#1332) */
 const ASTERISK_DEPLOYMENT_FIELDS = ['ariUrl', 'ariUsername', 'ariPassword'] as const
 
 export class ProviderSetup {
   private readonly providerConfig: ProviderConfigService
+  private readonly carrierCidrs = createCarrierResolver()
 
   constructor(
     private readonly db: Database,
@@ -281,10 +285,29 @@ export class ProviderSetup {
       if (!impl?.createSipTrunk) {
         throw new ProviderApiError('Provider asterisk does not support sipTrunks', 400, 'Capability not supported')
       }
-      return impl.createSipTrunk({}, request)
+      // One writer: the PBX gets the trunk's identify and the SIP edge gets the
+      // carrier's addresses from this call (#3240). Stored only once the PBX has
+      // the trunk, so a refused write leaves the edge as it was.
+      const trunk = await impl.createSipTrunk({}, request)
+      await this.storeSipCarrierSources(trunk.carrierSources ?? [])
+      await reloadSipEdge()
+      return trunk
     }
     const { impl, creds } = await this.resolveProvider(provider, hubId, 'sipTrunks')
     return impl.createSipTrunk(creds, request)
+  }
+
+  private async storeSipCarrierSources(sipCarrierSources: string[]): Promise<void> {
+    await this.db
+      .insert(systemSettings)
+      .values({ id: SINGLETON_ID, sipCarrierSources })
+      .onConflictDoUpdate({ target: systemSettings.id, set: { sipCarrierSources } })
+  }
+
+  /** The carrier allowlist the SIP edge pulls: which CIDRs are which trunk (#3240). */
+  async sipEdgeCarrierSources(): Promise<{ cidr: string; trunkId: string }[]> {
+    const { sipCarrierSources } = await getSettings(this.db)
+    return (await this.carrierCidrs(sipCarrierSources)).map((cidr) => ({ cidr, trunkId: TRUNK }))
   }
 
   /**
