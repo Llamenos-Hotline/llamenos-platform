@@ -147,9 +147,16 @@ services:
 
   # signal-notifier: expose port so BDD tests can hit /health and /notify directly.
   # Don't depend on signal-cli being healthy — in CI it has no registered number.
+  # Base compose puts the notifier on `internal` only, and Docker silently drops a
+  # port mapping there, so `web` is added exactly as for postgres and sip-bridge.
+  # Without it the job waited 90s for a healthy sidecar it could not reach and
+  # warned that the sidecar never became healthy, on every run (#3597).
   signal-notifier:
     ports:
       - "3100:3100"
+    networks:
+      - internal
+      - web
     depends_on:
       signal-cli:
         condition: service_started

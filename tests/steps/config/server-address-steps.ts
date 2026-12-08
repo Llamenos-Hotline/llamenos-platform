@@ -259,6 +259,48 @@ When('I enter the test backend server\'s address and save', async ({ page }) => 
   await page.getByTestId(TestIds.SETTINGS_SERVER_ADDRESS_SUBMIT).click()
 })
 
+// --- The page being replaced, before the next one arrives (#3597) ---
+
+const reloadRequestedByPage = new WeakMap<object, Promise<void>>()
+
+Given('the reload that follows a server change has not arrived yet', async ({ page }) => {
+  // An aborted navigation leaves the current page running, which is the state
+  // between `location.reload()` and the next document, held open. (Delaying the
+  // response instead leaves Playwright unable to touch the page at all.)
+  let markRequested!: () => void
+  reloadRequestedByPage.set(page, new Promise<void>(resolve => { markRequested = resolve }))
+  await page.route('**/*', async route => {
+    if (route.request().resourceType() !== 'document') return route.continue()
+    markRequested()
+    await route.abort('aborted')
+  })
+})
+
+When('the page being replaced renders the first-run screen', async ({ page }) => {
+  const requested = reloadRequestedByPage.get(page)
+  if (!requested) throw new Error('This scenario is not holding back a reload')
+  await requested
+  // The old address is gone and the new one staged, so any re-render lands on the
+  // first-run screen; an in-app navigation is one that does not depend on what
+  // else happens to be in flight.
+  await page.evaluate(() => {
+    const router = (window as unknown as Record<string, unknown>).__TEST_ROUTER as
+      { navigate: (opts: { to: string }) => Promise<void> }
+    void router.navigate({ to: '/help' })
+  })
+  await expect(page.getByTestId(TestIds.SERVER_ADDRESS_TITLE)).toBeVisible({ timeout: Timeouts.ELEMENT })
+})
+
+Then('that screen has not taken up the new address', async ({ page }) => {
+  await expect(page.getByTestId(TestIds.SERVER_ADDRESS_INPUT)).not.toHaveValue(lastServer(page).origin)
+  expect(lastServer(page).requests).toEqual([])
+})
+
+When('the reload arrives', async ({ page }) => {
+  await page.unroute('**/*')
+  await page.reload()
+})
+
 Then('my session is cleared', async ({ page }) => {
   const sessionToken = await page.evaluate(() => sessionStorage.getItem('llamenos-session-token'))
   expect(sessionToken).toBeNull()

@@ -34,7 +34,7 @@
 import { createHmac } from 'node:crypto'
 import { expect } from '@playwright/test'
 import { Given, When, Then, getState, setState } from './fixtures'
-import { ADMIN_SEED, apiGet, apiPost, apiPut } from '../../api-helpers'
+import { ADMIN_SEED, apiGet, apiPost, apiPut, createUserViaApi } from '../../api-helpers'
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -166,7 +166,7 @@ async function notifierHealth(
 async function registerSignalContact(
   request: import('@playwright/test').APIRequestContext,
   phoneNumber: string,
-  seed: string = ADMIN_SEED,
+  seed: string,
 ): Promise<string> {
   const { status: hmacStatus, data: hmacData } = await apiGet<{ hmacKey: string }>(
     request,
@@ -211,27 +211,43 @@ async function registerSignalContact(
     )
   }
 
+  // The token signs whatever hash the user's one contact row holds when it is
+  // issued. Without this, a registration filed under another hash goes unnoticed
+  // and "an unregistered contact receives nothing" holds for a contact that never was.
+  const { status: checkStatus, data: checkData } = await notifierRequest<{ registered: boolean }>(
+    request,
+    'get',
+    `/check/${identifierHash}`,
+  )
+  assertSidecarReachable(checkStatus, 'confirming the registration')
+  expect(checkData?.registered, 'the sidecar must hold the hash this scenario registered').toBe(true)
+
   return identifierHash
+}
+
+/**
+ * Register a contact for a user of this scenario's own. A user has exactly one
+ * contact row, so scenarios running in parallel must not share a user.
+ */
+async function registerOwnContact(
+  request: import('@playwright/test').APIRequestContext,
+  notifState: SignalNotificationState,
+): Promise<void> {
+  const { seedHex } = await createUserViaApi(request)
+  const contactNumber = `+1555${Date.now().toString().slice(-7)}`
+  notifState.identifierHash = await registerSignalContact(request, contactNumber, seedHex)
+  notifState.contactNumber = contactNumber
+  notifState.registered = true
 }
 
 // ── Given ────────────────────────────────────────────────────────────
 
 Given('a registered Signal notification contact', async ({ request, world }) => {
-  const notifState = ensureNotifState(world)
-  const contactNumber = `+1555${Date.now().toString().slice(-7)}`
-  const identifierHash = await registerSignalContact(request, contactNumber)
-  notifState.contactNumber = contactNumber
-  notifState.identifierHash = identifierHash
-  notifState.registered = true
+  await registerOwnContact(request, ensureNotifState(world))
 })
 
 Given('a volunteer has a registered Signal notification contact', async ({ request, world }) => {
-  const notifState = ensureNotifState(world)
-  const contactNumber = `+1555${Date.now().toString().slice(-7)}`
-  const identifierHash = await registerSignalContact(request, contactNumber)
-  notifState.contactNumber = contactNumber
-  notifState.identifierHash = identifierHash
-  notifState.registered = true
+  await registerOwnContact(request, ensureNotifState(world))
 })
 
 Given(
@@ -239,11 +255,7 @@ Given(
   async ({ request, world }, preferences: string) => {
     const notifState = ensureNotifState(world)
     notifState.preferences = preferences
-    const contactNumber = `+1555${Date.now().toString().slice(-7)}`
-    const identifierHash = await registerSignalContact(request, contactNumber)
-    notifState.contactNumber = contactNumber
-    notifState.identifierHash = identifierHash
-    notifState.registered = true
+    await registerOwnContact(request, notifState)
   },
 )
 

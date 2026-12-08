@@ -51,9 +51,9 @@ export async function endServerSession(): Promise<void> {
 export async function leaveServer(nextAddress: string | null): Promise<void> {
   await endServerSession()
   await resetApiBase()
-  // The first-run screen consumes a staged address when it mounts. Nothing is
-  // awaited between staging it and requesting the reload, so this document
-  // cannot re-render into that screen before the reload is under way.
+  // The staged address is for the document after the reload. This one keeps
+  // running until that arrives and may still render the first-run screen;
+  // `peekPendingServerAddress` never hands it what it staged itself.
   if (nextAddress) {
     stagePendingServerAddress(nextAddress)
   } else {

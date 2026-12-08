@@ -48,6 +48,8 @@ const PENDING_SERVER_ADDRESS_KEY = 'llamenos-pending-server-address'
 
 let cachedApiBase: string = DEFAULT_API_BASE
 let initialized = false
+/** Set once this document stages an address: it is addressed to the next one. See `peekPendingServerAddress`. */
+let stagedByThisDocument = false
 
 /** A server address this build refuses to use (insecure scheme, credentials, unparsable). */
 export class ServerAddressError extends Error {
@@ -275,10 +277,22 @@ export function normalizeServerInput(raw: string): string {
  * are only permitted while no server is configured). Set by `leaveServer()`.
  */
 export function stagePendingServerAddress(origin: string): void {
+  stagedByThisDocument = true
   sessionStorage.setItem(PENDING_SERVER_ADDRESS_KEY, origin)
 }
 
+/**
+ * The address a PREVIOUS document staged for this one, or `null`.
+ *
+ * `window.location.reload()` does not stop the document that calls it: until the
+ * next one arrives it keeps running, and with the old address already forgotten
+ * any re-render puts it on the first-run screen. If it could read what it had
+ * just staged it would submit it, and its probe, cut off as the page unloads,
+ * would settle as a failure and clear the handoff — the reloaded app then offers
+ * the hosted default instead of the server the user chose (#3597).
+ */
 export function peekPendingServerAddress(): string | null {
+  if (stagedByThisDocument) return null
   return sessionStorage.getItem(PENDING_SERVER_ADDRESS_KEY)
 }
 

@@ -70,3 +70,21 @@ Feature: Desktop server address configuration (#738, #739)
     And the test backend server should have received a request to "/api/health"
     And the test backend server should have received a request to "/api/config"
     And my session is cleared
+
+  # A reload does not stop the page that asks for it: until the next one arrives
+  # it keeps running and can render the first-run screen. The address chosen in
+  # Settings is the next page's to verify; taken by the outgoing one, it is lost
+  # with it and the next screen offers the hosted default instead (#3597).
+  Scenario: The new address is left for the reloaded app, not taken by the page being replaced
+    Given a real test backend server is running
+    And I am logged in as an admin
+    And the desktop app is now simulating a packaged build connected to its own origin
+    And the reload that follows a server change has not arrived yet
+    When I open the settings server address section
+    And I enter the test backend server's address and save
+    And the page being replaced renders the first-run screen
+    Then that screen has not taken up the new address
+    When the reload arrives
+    Then I should be on the login screen
+    And the test backend server should have received a request to "/api/config"
+
