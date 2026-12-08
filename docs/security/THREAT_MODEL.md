@@ -679,8 +679,8 @@ Entity records (cases, contacts, events) use a 3-tier encryption model that limi
 |--------|---------|------------|
 | Shift schedule reconnaissance | Server operator reads shift names to learn volunteer schedule patterns (e.g., "Emergency Weekend Team") | Shift names, ring group names, and override notes hub-key encrypted; start/end times and days are plaintext (required for server-side routing — accepted trade-off) |
 | Clock-in spoofing | Attacker sends forged clock-in requests to appear on-shift | Clock-in requires authenticated session; heartbeat liveness (30s interval, 90s timeout) confirms continued presence; stale records auto-cleaned |
-| Shift routing manipulation | Attacker modifies shift user assignments to redirect calls | Shift CRUD requires `shifts:manage` permission; all changes audit-logged; routing pipeline validates assignments against current shift state |
-| Override abuse | Attacker creates substitute overrides to redirect calls to accomplices | Override creation requires `shifts:manage` permission; overrides audit-logged with creator pubkey; substitute overrides specify replacement user pubkeys explicitly |
+| Shift routing manipulation | Attacker modifies shift user assignments to redirect calls | Shift CRUD requires `shifts:create` / `shifts:update` / `shifts:delete`, and changing a shift someone else created also requires `shifts:manage`; all changes audit-logged; routing pipeline validates assignments against current shift state |
+| Override abuse | Attacker creates substitute overrides to redirect calls to accomplices | Override creation requires `shifts:manage-overrides` permission; overrides audit-logged with creator pubkey; substitute overrides specify replacement user pubkeys explicitly |
 
 ## Account Lifecycle Attack Surface (EP08)
 

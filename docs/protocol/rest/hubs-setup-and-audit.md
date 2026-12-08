@@ -150,9 +150,9 @@ Response: { "generation": int, "epoch": int }  // HubKeyRotateResponse
 // One transaction (§2.7 Key Rotation): 409 on a stale generation, a member left out, a value not
 // re-sealed or changed since the read, or a shredded hub; 403 for a wrap addressed to a non-member.
 
-GET /api/hubs/:hubId/readers?purpose=admin|call-history|shift-overrides
+GET /api/hubs/:hubId/readers?purpose=admin|call-history|shift-overrides|shift-availability
 Auth: Required (hub member)
-Response: { "hubId": string, "purpose": "admin" | "call-history" | "shift-overrides", "recipients": hex64[] }  // HubReadersResponse
+Response: { "hubId": string, "purpose": "admin" | "call-history" | "shift-overrides" | "shift-availability", "recipients": hex64[] }  // HubReadersResponse
 // The hub's reader set for the purpose (§2.4.2): X25519 device keys of every member holding the
 // purpose's permissions in this hub's own role assignments, then the hub escrow key. Never an Ed25519
 // identity key, never ADMIN_DECRYPTION_PUBKEY, never a super-admin's device unless it holds the

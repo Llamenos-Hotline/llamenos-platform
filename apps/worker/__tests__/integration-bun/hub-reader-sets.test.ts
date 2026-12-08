@@ -179,6 +179,22 @@ describe('readersFor: who is in a purpose\'s reader set', () => {
     expect(await readersOf(hubId, 'admin')).not.toContain(coordinator.deviceKey)
   })
 
+  it('shift-availability = holders of shifts:read-availability, and no other shift permission (#2821)', async () => {
+    const founder = await makePerson('rs-sav-founder')
+    const hubId = await makeHub('rs-sav', founder)
+    const readerRole = await makeRole([...READER_PURPOSE_PERMISSIONS['shift-availability']])
+    const reader = await makePerson('rs-sav-reader', { hubRoles: [{ hubId, roleIds: [readerRole] }] })
+    const managerRole = await makeRole(['shifts:manage', 'shifts:manage-overrides', 'shifts:read'])
+    const manager = await makePerson('rs-sav-manager', { hubRoles: [{ hubId, roleIds: [managerRole] }] })
+    const volunteer = await makePerson('rs-sav-vol', { hubRoles: [{ hubId, roleIds: ['role-volunteer'] }] })
+
+    const readers = await readersOf(hubId, 'shift-availability')
+    expect(readers).toContain(reader.deviceKey)
+    expect(readers).toContain(founder.deviceKey) // role-hub-admin grants shifts:*
+    expect(readers).not.toContain(manager.deviceKey)
+    expect(readers).not.toContain(volunteer.deviceKey)
+  })
+
   it('holds a role only for the hub it is held in', async () => {
     const founderA = await makePerson('rs-a')
     const hubA = await makeHub('rs-a', founderA)
@@ -310,7 +326,7 @@ describe('the hub escrow key (D1, A7)', () => {
       const err = await refusal(() => assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId, roleIds: [keysOnly] }] }, hubId, roleCatalog))
       expect(err.status).toBe(403)
       expect(HUB_ESCROW_MANAGE_PERMISSIONS).toEqual(expect.arrayContaining([
-        'hubs:manage-keys', ...READER_PURPOSE_PERMISSIONS.admin, ...READER_PURPOSE_PERMISSIONS['call-history'],
+        'hubs:manage-keys', ...Object.values(READER_PURPOSE_PERMISSIONS).flat(),
       ]))
     })
 

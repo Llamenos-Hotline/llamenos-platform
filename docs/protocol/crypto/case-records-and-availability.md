@@ -115,12 +115,12 @@ The server stores the object as two columns (`encrypted_reason` + `reason_envelo
 the two reads as `null`.
 
 **Readers.** The sealing device is always a reader. The others are the hub's
-`admin` reader set (§2.4.2) — and, for an override note, the `shift-overrides` set,
-whose holders can list overrides without being admins. An availability reason is
-sealed to admins only: the route that lists every block requires `shifts:manage`,
-which only a `shifts:*` or `*` wildcard grants, so admins are exactly who can read
-reasons today; a reason is never sealed to every hub member. A client with no
-`admin` reader refuses to write. The server refuses (422) a field whose envelopes
+`admin` reader set (§2.4.2) and the set of whoever else lists those rows: for an
+availability reason the `shift-availability` set (`shifts:read-availability`, the
+permission the hub-wide list requires), for an override note the `shift-overrides`
+set (`shifts:manage-overrides`). A reason is never sealed to every hub member, and
+readers are fixed at write time: a member granted the permission later does not
+open earlier text. A client with no `admin` reader refuses to write. The server refuses (422) a field whose envelopes
 name no admin recipient, and 503 when the hub has no admin recipient at all (§4.7
 write guard, `assertAdminCanRead`). The note is never written to the audit log.
 
