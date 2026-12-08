@@ -679,7 +679,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      security-events: write   # required by github/codeql-action/upload-sarif
       id-token: write
       attestations: write
 
@@ -784,6 +783,26 @@ jobs:
           IMAGE: llamenos-release-smoke:${{ github.sha }}
         run: scripts/image-smoke.sh --cpu kvm64 "$IMAGE"
 
+      # Pre-publish vulnerability gate (#3483). Scans the exact image the two
+      # smokes above just exercised, BEFORE anything is pushed, attested or
+      # signed: a fixable CRITICAL/HIGH fails the job while the registry
+      # still holds nothing for this release. (It used to run after the
+      # push with exit-code 0, so a release shipped regardless, and it
+      # uploaded a per-release SARIF snapshot that never re-ran and
+      # double-counted the same `app` image security-audit.yml's
+      # `image-scan` leg already tracks.) `ignore-unfixed` keeps it
+      # actionable: a CVE with no upstream fix cannot block a release, and
+      # the daily audit surfaces it in its job summary until one ships.
+      # No SARIF upload here, hence no `security-events: write` on this job.
+      - name: Gate on fixable CRITICAL/HIGH vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: llamenos-release-smoke:${{ github.sha }}
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          exit-code: '1'
+
       - name: Build and push stable image
         id: build-push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -843,26 +862,6 @@ jobs:
           cosign sign --yes \
             "${{ steps.meta.outputs.image }}@${DIGEST}"
           echo "Signed: ${{ steps.meta.outputs.image }}@${DIGEST}"
-
-      - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ steps.meta.outputs.image }}:${{ needs.check.outputs.version }}
-          format: 'sarif'
-          output: 'trivy-results.sarif'
-          severity: 'CRITICAL,HIGH'
-
-      - name: Upload Trivy scan results
-        # `always()` (pre-existing intent): upload even if the scan step
-        # above failed, so a scan failure is still visible in the Security
-        # tab rather than just failing the job silently-from-a-log-only
-        # perspective. No gating condition needed anymore — this job runs
-        # unconditionally, so there is no "scan never ran" case to guard
-        # against as there was under the old Docker-Hub-configured gate.
-        if: always()
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          sarif_file: 'trivy-results.sarif'
 
   # --- Dispatch what nothing in the release depends on ---
   #
