@@ -17,8 +17,8 @@
 # rustc: rustc 1.99.1 (58cf8f9c3 2026-10-13)
 # arch: x64-linux
 
-chains::hub_chain_verify.links_100	363808518
-chains::hub_chain_verify.links_470	1712082347
+chains::hub_chain_verify.links_100	370350047
+chains::hub_chain_verify.links_470	1743518160
 chains::sigchain_verify.links_10	5293054
 chains::sigchain_verify.links_100	45001056
 chains::sigchain_verify.links_1000	441851564
