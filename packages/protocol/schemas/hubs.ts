@@ -315,8 +315,11 @@ export type HubKeyRotateResponse = z.infer<typeof hubKeyRotateResponseSchema>
  * - `shift-overrides`: holders, in the hub, of `shifts:manage-overrides` — the
  *   permission that reads override notes (#2778). Clients seal a note to this
  *   set AND the `admin` set, so an admin can always read it.
+ * - `shift-availability`: holders, in the hub, of `shifts:read-availability` —
+ *   the permission that lists every availability block (#2821). Clients seal a
+ *   reason to this set AND the `admin` set.
  */
-export const readerPurposeSchema = z.enum(['admin', 'call-history', 'shift-overrides'])
+export const readerPurposeSchema = z.enum(['admin', 'call-history', 'shift-overrides', 'shift-availability'])
 
 export type ReaderPurpose = z.infer<typeof readerPurposeSchema>
 
