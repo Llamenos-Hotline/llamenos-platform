@@ -417,12 +417,16 @@ final class AdminViewModel {
             // chain (#3133) — the server has no unsigned role write.
             guard let hubChain = apiService.hubChain else { throw HubChainService.ChainError.sealingStopped(hubId: "") }
             let hubId = try apiService.activeHubIdOrThrow()
-            try await hubChain.setMemberBundles(hubId: hubId, user: pubkey, bundleIds: [newRole.roleId])
+            // A revoke re-keys in the same action; what it could not finish is said.
+            let unfinished = try await hubChain.setMemberBundles(hubId: hubId, user: pubkey, bundleIds: [newRole.roleId])
 
             let generator = UINotificationFeedbackGenerator()
             generator.notificationOccurred(.success)
 
             successMessage = NSLocalizedString("admin_role_updated", comment: "Role updated successfully")
+            if unfinished > 0 {
+                errorMessage = L10n.format("group_keys_admin_rotation_pending", comment: "Key rotation pending", unfinished)
+            }
             await loadUsers()
         } catch {
             errorMessage = error.localizedDescription

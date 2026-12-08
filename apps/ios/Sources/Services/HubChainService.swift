@@ -54,7 +54,7 @@ final class HubChainService: @unchecked Sendable {
         self.apiService = apiService
         self.cryptoService = cryptoService
         self.keychainService = keychainService
-        self.groupKeys = GroupKeysService(apiService: apiService, cryptoService: cryptoService)
+        self.groupKeys = GroupKeysService(apiService: apiService, cryptoService: cryptoService, keychainService: keychainService)
     }
 
     func status(hubId: String) -> Status? {
@@ -371,34 +371,41 @@ final class HubChainService: @unchecked Sendable {
         intents: @escaping @Sendable (HubChainVerified) async throws -> [[String: Any]]
     ) async throws -> HubChainVerified {
         guard let signer = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
-        return try await serialised(hubId) {
-            for attempt in 1...Self.appendAttempts {
-                let status = try await self.loadNow(hubId: hubId)
-                guard case .verified = status, let verified = self.verified(hubId: hubId) else {
-                    throw WriteRefused(hubId: hubId, status: status)
-                }
-                let wanted = try await intents(verified)
-                if wanted.isEmpty { return verified }
-                let signerHead = try await self.ownHead(user: signer)
-                var prev = Head(seq: verified.head.seq, hash: verified.head.hash)
-                do {
-                    for intent in wanted {
-                        let signed = try self.sign(hubId: hubId, prev: prev, signer: signer, signerHead: signerHead, intent: intent)
-                        try await self.append(hubId: hubId, signed)
-                        try self.advanceAnchor(hubId: hubId, head: signed.head)
-                        prev = signed.head
-                    }
-                } catch APIError.requestFailed(let code, _) where code == 409 && attempt < Self.appendAttempts {
-                    continue
-                }
-                let after = try await self.loadNow(hubId: hubId)
-                guard case .verified = after, let state = self.verified(hubId: hubId) else {
-                    throw WriteRefused(hubId: hubId, status: after)
-                }
-                return state
+        return try await serialised(hubId) { try await self.appendIntentsNow(hubId: hubId, signer: signer, intents: intents) }
+    }
+
+    /// ``appendIntents(hubId:intents:)``, for a caller already holding the hub's queue.
+    private func appendIntentsNow(
+        hubId: String,
+        signer: String,
+        intents: @Sendable (HubChainVerified) async throws -> [[String: Any]]
+    ) async throws -> HubChainVerified {
+        for attempt in 1...Self.appendAttempts {
+            let status = try await loadNow(hubId: hubId)
+            guard case .verified = status, let verified = self.verified(hubId: hubId) else {
+                throw WriteRefused(hubId: hubId, status: status)
             }
-            throw WriteRefused(hubId: hubId, status: .none)
+            let wanted = try await intents(verified)
+            if wanted.isEmpty { return verified }
+            let signerHead = try await ownHead(user: signer)
+            var prev = Head(seq: verified.head.seq, hash: verified.head.hash)
+            do {
+                for intent in wanted {
+                    let signed = try sign(hubId: hubId, prev: prev, signer: signer, signerHead: signerHead, intent: intent)
+                    try await append(hubId: hubId, signed)
+                    try advanceAnchor(hubId: hubId, head: signed.head)
+                    prev = signed.head
+                }
+            } catch APIError.requestFailed(let code, _) where code == 409 && attempt < Self.appendAttempts {
+                continue
+            }
+            let after = try await loadNow(hubId: hubId)
+            guard case .verified = after, let state = self.verified(hubId: hubId) else {
+                throw WriteRefused(hubId: hubId, status: after)
+            }
+            return state
         }
+        throw WriteRefused(hubId: hubId, status: .none)
     }
 
     static let appendAttempts = 3
@@ -415,36 +422,55 @@ final class HubChainService: @unchecked Sendable {
     /// made on the head this device has just verified. A lost head race (409)
     /// re-verifies and re-decides, as ``appendIntents(hubId:intents:)`` does. The next
     /// verification advances the anchor to the new link and reloads the keyring,
-    /// which keeps the new epoch's secret now that the chain signs it.
+    /// which keeps the new epoch's secret now that the chain signs it — and writes this
+    /// user's own grants of it to the durable outbox (``GroupKeysService/epochLanded(hubId:link:)``),
+    /// since until those grants are stored this process holds the only copy of the secret.
     @discardableResult
     func appendKeyringLinks(
         hubId: String,
         next: @escaping @Sendable (HubChainVerified, Head) async throws -> Any?
     ) async throws -> HubChainVerified {
         guard let signer = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
-        return try await serialised(hubId) {
-            var lost = 0
-            var appended = 0
-            while true {
-                let status = try await self.loadNow(hubId: hubId)
-                guard case .verified = status, let verified = self.verified(hubId: hubId) else {
-                    throw WriteRefused(hubId: hubId, status: status)
-                }
-                guard let link = try await next(verified, try await self.ownHead(user: signer)) else { return verified }
-                // A decision that never converges must not grow the chain without bound.
-                guard appended < Self.keyringLinksPerRun else { throw KeyringLinksUnbounded(hubId: hubId) }
-                let (code, body) = try await self.apiService.rawRequest(
-                    method: "POST", path: APIService.hubPath(hubId, "/api/chain"),
-                    body: String(decoding: try JSONSerialization.data(withJSONObject: ["link": link]), as: UTF8.self)
-                )
-                if code == 201 {
-                    appended += 1
-                    continue
-                }
-                lost += 1
-                if code == 409 && lost < Self.appendAttempts { continue }
-                throw APIError.requestFailed(statusCode: code, body: body)
+        return try await serialised(hubId) { try await self.appendKeyringLinksNow(hubId: hubId, signer: signer, next: next) }
+    }
+
+    /// ``appendKeyringLinks(hubId:next:)``, for a caller already holding the hub's queue.
+    private func appendKeyringLinksNow(
+        hubId: String,
+        signer: String,
+        next: @Sendable (HubChainVerified, Head) async throws -> Any?
+    ) async throws -> HubChainVerified {
+        var lost = 0
+        var appended = 0
+        while true {
+            let status = try await loadNow(hubId: hubId)
+            guard case .verified = status, let verified = self.verified(hubId: hubId) else {
+                throw WriteRefused(hubId: hubId, status: status)
             }
+            guard let link = try await next(verified, try await ownHead(user: signer)) else { return verified }
+            // A decision that never converges must not grow the chain without bound.
+            guard appended < Self.keyringLinksPerRun else { throw KeyringLinksUnbounded(hubId: hubId) }
+            let (code, body) = try await apiService.rawRequest(
+                method: "POST", path: APIService.hubPath(hubId, "/api/chain"),
+                body: String(decoding: try JSONSerialization.data(withJSONObject: ["link": link]), as: UTF8.self)
+            )
+            if code == 201 {
+                // Until its grants are stored this process holds the epoch's only copy:
+                // the next verification writes this user's own grants to the outbox.
+                groupKeys.epochLanded(hubId: hubId, link: link)
+                appended += 1
+                continue
+            }
+            lost += 1
+            if code == 409 && lost < Self.appendAttempts { continue }
+            // The keyring holds the secret of the link that never landed until it next
+            // loads the chain, and refuses to grant while it does: load it now.
+            do { _ = try await loadNow(hubId: hubId) } catch {
+                #if DEBUG
+                print("[hub-chain] hub \(hubId): could not re-verify after a refused append: \(error)")
+                #endif
+            }
+            throw APIError.requestFailed(statusCode: code, body: body)
         }
     }
 
@@ -501,17 +527,73 @@ final class HubChainService: @unchecked Sendable {
 
     /// Make `user` hold exactly `bundleIds` in `hubId`: define what the chain lacks,
     /// grant what they lack, revoke what they hold beyond it. `[]` removes them.
+    ///
+    /// A revoke re-keys in the same action (``rotateAfterRemovalNow(hubId:signer:removed:)``):
+    /// removing someone IS the authorisation to rotate what they could hold. A grant
+    /// rotates nothing — a new member is granted the existing epochs, history included
+    /// (#2961 Model 5). Returns how many groups the re-key did not finish: still rotation
+    /// pending, or rotated with the new epoch's grants not yet stored. Android's
+    /// `HubChainService.setMemberBundles` and desktop's `setMemberBundles` are the same.
     @discardableResult
-    func setMemberBundles(hubId: String, user: String, bundleIds: [String]) async throws -> HubChainVerified {
+    func setMemberBundles(hubId: String, user: String, bundleIds: [String]) async throws -> Int {
         guard let signer = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
-        return try await appendIntents(hubId: hubId) { verified in
-            let held = Set(verified.state.members.first { $0.user == user }?.bundles ?? [])
-            let wanted = Set(bundleIds)
-            let policies = try await self.missingBundlePolicies(hubId: hubId, signer: signer, state: verified.state, bundleIds: bundleIds)
-            let grants: [[String: Any]] = wanted.subtracting(held).sorted().map { ["type": "roleGrant", "user": user, "bundle": $0] }
-            let revokes: [[String: Any]] = held.subtracting(wanted).sorted().map { ["type": "roleRevoke", "user": user, "bundle": $0] }
-            return policies + grants + revokes
+        return try await serialised(hubId) {
+            let revoked = RevokeFlag()
+            _ = try await self.appendIntentsNow(hubId: hubId, signer: signer) { verified in
+                let held = Set(verified.state.members.first { $0.user == user }?.bundles ?? [])
+                let wanted = Set(bundleIds)
+                let policies = try await self.missingBundlePolicies(hubId: hubId, signer: signer, state: verified.state, bundleIds: bundleIds)
+                let grants: [[String: Any]] = wanted.subtracting(held).sorted().map { ["type": "roleGrant", "user": user, "bundle": $0] }
+                let revokes: [[String: Any]] = held.subtracting(wanted).sorted().map { ["type": "roleRevoke", "user": user, "bundle": $0] }
+                revoked.set(!revokes.isEmpty)
+                return policies + grants + revokes
+            }
+            guard revoked.value else { return 0 }
+            return try await self.rotateAfterRemovalNow(hubId: hubId, signer: signer, removed: user)
         }
+    }
+
+    /// Whether the last decision of a write revoked anything (a decision may run more
+    /// than once: a lost head race re-decides on the new head).
+    private final class RevokeFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var revoked = false
+        func set(_ value: Bool) { lock.withLock { revoked = value } }
+        var value: Bool { lock.withLock { revoked } }
+    }
+
+    /// The second half of a removal, inside the same hold of the hub's queue: a `removal`
+    /// epoch for every group `removed` could still hold, then the grants of those epochs,
+    /// whose secrets only this device holds until it has made them.
+    ///
+    /// A refused rotation or grant upload does not undo the removal. The result counts
+    /// every group whose re-key did not finish: still rotation pending, or rotated with
+    /// its grants awaiting upload (kept in ``GroupKeysService``'s durable outbox). Every
+    /// admin device's `maintain-groups` job and every member device's
+    /// `grant-pending-epochs` job (``AdminJobRunner``) finish them.
+    private func rotateAfterRemovalNow(hubId: String, signer: String, removed: String) async throws -> Int {
+        let keys = groupKeys
+        do {
+            _ = try await appendKeyringLinksNow(hubId: hubId, signer: signer) { verified, head in
+                guard try self.managesRoles(verified.state, user: signer) else { return nil }
+                return try keys.nextRemovalEpochLink(hubId: hubId, signerUserHead: head) { $0.awaitsAdminAfterRemoval(of: removed) }
+            }
+        } catch {
+            #if DEBUG
+            print("[hub-chain] hub \(hubId): the removal stands; a key rotation is pending: \(error)")
+            #endif
+        }
+        do {
+            try await keys.grantPendingEpochs(hubId: hubId)
+        } catch {
+            // Not forgotten: the outbox keeps the grants, the result below counts their
+            // groups, and the grant-pending-epochs job retries them.
+            #if DEBUG
+            print("[hub-chain] hub \(hubId): the new epochs are not yet granted: \(error)")
+            #endif
+        }
+        let rotations = try keys.rotationPending(hubId: hubId).filter { $0.awaitsAdminAfterRemoval(of: removed) }.map(\.group)
+        return Set(rotations).union(keys.awaitingGrants(hubId: hubId)).count
     }
 
     /// The anchor an invite into `hubId` carries (§5.7): this device's verified

@@ -6,16 +6,25 @@ enum GroupKeysNotice: Equatable {
     case grantRefused(count: Int, codes: [String])
     /// The keyring has loaded the hub and holds no epoch in it (Model 5, #1105).
     case waitingForAdmin
+    /// Epochs this device made whose grants the server has not stored (#2961): the
+    /// rotation is not finished. The outbox keeps them and the grant job retries.
+    case grantsPending(groups: Int)
 
     /// The notice for a hub, or nil when there is nothing to say. A refused grant comes
-    /// first. "Waiting" needs the hub to have been loaded: a hub the keyring has not
-    /// seen yet is not a hub without keys.
-    static func of(alerts: [GroupKeysService.KeyAlert], loaded: Bool, held: [GroupKeysService.HeldEpoch]) -> GroupKeysNotice? {
+    /// first, then grants awaiting upload. "Waiting" needs the hub to have been loaded: a
+    /// hub the keyring has not seen yet is not a hub without keys.
+    static func of(
+        alerts: [GroupKeysService.KeyAlert],
+        loaded: Bool,
+        held: [GroupKeysService.HeldEpoch],
+        awaitingGrants: Set<String> = []
+    ) -> GroupKeysNotice? {
         if !alerts.isEmpty {
             var codes: [String] = []
             for alert in alerts where !codes.contains(alert.code) { codes.append(alert.code) }
             return .grantRefused(count: alerts.count, codes: codes)
         }
+        if !awaitingGrants.isEmpty { return .grantsPending(groups: awaitingGrants.count) }
         return loaded && held.isEmpty ? .waitingForAdmin : nil
     }
 }
@@ -24,13 +33,14 @@ enum GroupKeysNotice: Equatable {
 /// **refused grant** (A2): a grant this device was handed failed one of the crate's four
 /// checks, so it is shown by its closed code. It also shows **waiting for an admin to
 /// finish setup** (Model 5, #1105): this device holds no epoch in the hub yet, so
-/// nothing sealed there opens here.
+/// nothing sealed there opens here. And it shows **grants awaiting upload**: an epoch
+/// this device made (a rotation) whose grants the server has not stored yet, which the
+/// outbox keeps and the grant job retries.
 ///
 /// Browsing context only. The keyring follows every member hub's chain
 /// (``GroupKeysService``, on each ``HubChainService`` verification), whatever hub is on
 /// screen. An admin's outstanding key work (unreachable members, pending rotations and
-/// re-wraps) comes from the admin-client jobs, which run on desktop. Desktop's banner
-/// shows it.
+/// re-wraps) is shown by desktop's banner.
 struct GroupKeysBanner: View {
     let hubChain: HubChainService
     let hubId: String?
@@ -52,6 +62,12 @@ struct GroupKeysBanner: View {
                     body: NSLocalizedString("group_keys_waiting_body", comment: "Waiting for an admin"),
                     icon: "key", tint: .orange, kind: "waiting-for-admin"
                 )
+            case .grantsPending(let groups)?:
+                row(
+                    title: L10n.format("group_keys_admin_grants_pending", comment: "Grants awaiting upload", groups),
+                    body: nil,
+                    icon: "key", tint: .orange, kind: "grants-pending"
+                )
             case nil:
                 EmptyView()
             }
@@ -71,16 +87,17 @@ struct GroupKeysBanner: View {
         notice = GroupKeysNotice.of(
             alerts: keys.keyAlerts(hubId: hubId),
             loaded: keys.isLoaded(hubId: hubId),
-            held: keys.heldEpochs(hubId: hubId)
+            held: keys.heldEpochs(hubId: hubId),
+            awaitingGrants: keys.awaitingGrants(hubId: hubId)
         )
     }
 
-    private func row(title: String, body: String, icon: String, tint: Color, kind: String) -> some View {
+    private func row(title: String, body: String?, icon: String, tint: Color, kind: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon).foregroundStyle(tint).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.subheadline.weight(.semibold))
-                Text(body).font(.footnote)
+                if let body { Text(body).font(.footnote) }
             }
             Spacer()
         }
