@@ -288,12 +288,22 @@ export class ProviderSetup {
   }
 
   /**
-   * What the provider's PBX holds. A hub that has not saved the provider holds
-   * no trunk — that is an answer, not a failure: the screen that reads this is
-   * the one that saves the provider in the first place. The self-hosted PBX is
-   * read where it is written, at the deployment's ARI endpoint (#1332).
+   * What the provider holds. The self-hosted PBX's one trunk is read where it
+   * is written, at the deployment's ARI endpoint (#1332): like the write it
+   * takes no hub and consults no saved config, and the caller has already been
+   * held to a platform permission (`routes/provider-setup.ts`).
+   *
+   * A hosted provider the hub has not saved holds no trunk — that is an answer,
+   * not a failure.
    */
   async getSipTrunkStatus(provider: TelephonyProviderType, hubId?: string): Promise<SipTrunkStatus> {
+    if (provider === 'asterisk') {
+      const impl = getProviderCapability('asterisk')
+      if (!impl?.getSipTrunkStatus) {
+        throw new ProviderApiError('Provider asterisk cannot report its SIP trunk', 400, 'Capability not supported')
+      }
+      return impl.getSipTrunkStatus({})
+    }
     if (!(await this.getProviderConfigRow(provider, hubId))?.credentials) return { provisioned: false }
     const { impl, creds } = await this.resolveProvider(provider, hubId, 'sipTrunks')
     if (!impl.getSipTrunkStatus) {

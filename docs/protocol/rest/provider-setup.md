@@ -95,6 +95,20 @@ or unspecified address, or a network wider than `/8`: listing any of them would 
 everything that reaches the edge the carrier.
 
 ```
+GET  /api/provider-setup/sip-trunk
+Permission: telephony:view-providers (a hosted provider's trunk — the hub's own account);
+            system:manage-instance, held globally, for provider "asterisk"
+Query: ?provider=&hubId=
+Response: { "provisioned": boolean, "domain"?: string, "authentication"?: "ip"|"registration", "username"?: string, "carrier"?: "reachable"|"unreachable"|"unknown" }
+```
+
+Reading the PBX's trunk back names the operator's carrier host and account username, so
+`provider=asterisk` is held to the same rule as writing it: `403` without a global
+`system:manage-instance`, `400` under a hub path or with a `hubId`. It is read from the PBX the
+deployment declared, whether or not any provider configuration has been saved. The password is
+never returned.
+
+```
 
 // Signal Bridge Registration
 POST /api/provider-setup/signal/register

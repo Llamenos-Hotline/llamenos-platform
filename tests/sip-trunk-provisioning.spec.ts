@@ -8,8 +8,10 @@ import { mockAdminSettingsApi } from './admin-settings-api-mock'
 test.setTimeout(90_000)
 
 const TRUNK_ROUTE = /\/api\/(hubs\/[^/]+\/)?provider-setup\/(create-sip-trunk|sip-trunk)(\?|$)/
-// The PBX has one trunk for every hub, and the server refuses to write it under one (#1332).
+// The PBX has one trunk for every hub, and the server refuses to write it (#1332) or read it
+// (#3580) under one.
 const PLATFORM_CREATE_PATH = '/api/provider-setup/create-sip-trunk'
+const PLATFORM_STATUS_PATH = '/api/provider-setup/sip-trunk'
 const CARRIER_PASSWORD = 'carrier-issued-secret'
 
 interface ProvisionedTrunk {
@@ -38,6 +40,7 @@ async function mockPbx(page: Page, opts: { carrier?: 'reachable' | 'unreachable'
       })
       return
     }
+    expect(new URL(request.url()).pathname).toBe(PLATFORM_STATUS_PATH)
     const trunk = provisioned.at(-1)
     await route.fulfill({
       status: 200,

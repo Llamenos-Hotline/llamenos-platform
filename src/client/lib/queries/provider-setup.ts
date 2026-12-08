@@ -5,7 +5,7 @@ import { getActiveHub } from '@/lib/api/client'
 export const providerSetupKeys = {
   all: ['provider-setup'] as const,
   webhookUrls: (hubId: string | null) => [...providerSetupKeys.all, 'webhook-urls', hubId] as const,
-  sipTrunk: (hubId: string | null) => [...providerSetupKeys.all, 'sip-trunk', hubId] as const,
+  sipTrunk: () => [...providerSetupKeys.all, 'sip-trunk'] as const,
 }
 
 /**
@@ -23,14 +23,14 @@ export function useWebhookUrls(enabled = true) {
 }
 
 /**
- * The SIP trunk the PBX holds for the hub being browsed, and whether it can
- * reach the carrier (#1330). Only meaningful once the provider is saved: until
- * then the server answers that the hub holds no trunk.
+ * The PBX's one SIP trunk, and whether it can reach the carrier (#1330). It
+ * belongs to no hub, so it is not keyed by one; the server answers only the
+ * instance operator (#3580). `enabled` once the provider is saved.
  */
 export function useSipTrunkStatus(enabled: boolean) {
   return useQuery({
-    queryKey: providerSetupKeys.sipTrunk(getActiveHub()),
-    queryFn: () => getSipTrunkStatus('asterisk'),
+    queryKey: providerSetupKeys.sipTrunk(),
+    queryFn: getSipTrunkStatus,
     enabled,
     refetchOnWindowFocus: false,
   })
@@ -41,6 +41,6 @@ export function useProvisionSipTrunk() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: createSipTrunk,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: providerSetupKeys.sipTrunk(getActiveHub()) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: providerSetupKeys.sipTrunk() }),
   })
 }

@@ -5,8 +5,7 @@
  * never come back from this API as a 401 — nor as any other status the upstream
  * chose. It is a 502 naming the class of failure, and nothing the upstream said
  * (body or headers) reaches the client: that response can describe our own
- * infrastructure, and the routes are open to anyone holding
- * `telephony:view-providers`.
+ * infrastructure.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Hono } from 'hono'
@@ -21,6 +20,9 @@ import {
 import { declareDeploymentAri } from '../../helpers/deployment-ari'
 
 const HUB = 'hub-1'
+
+/** The PBX's trunk is read by the instance operator, under no hub (#3580) */
+const OPERATOR = ['system:manage-instance']
 
 /** What a hostile or merely chatty upstream puts in its refusal */
 const UPSTREAM_BODY = 'UPSTREAM-BODY-asterisk-internal-10.0.3.7 realm=pbx-1.internal'
@@ -82,9 +84,9 @@ afterEach(() => {
 describe('GET /sip-trunk when ARI refuses the deployment\'s credentials', () => {
   it('answers 502 CREDENTIALS_REJECTED, never the ARI 401, and echoes nothing the ARI said', async () => {
     vi.stubGlobal('fetch', async () => new Response(UPSTREAM_BODY, { status: 401, headers: UPSTREAM_HEADERS }))
-    const app = makeApp(['telephony:view-providers'], {
+    const app = makeApp(OPERATOR, {
       getSipTrunkStatus: () => asteriskProvider.getSipTrunkStatus!({}),
-    })
+    }, null)
 
     const res = await app.request('/sip-trunk?provider=asterisk')
 
@@ -110,9 +112,9 @@ describe('GET /sip-trunk when ARI refuses the deployment\'s credentials', () => 
     [409, PROVIDER_UPSTREAM_CODES.rejected],
   ])('maps an upstream %i to 502 with code %s', async (upstreamStatus, code) => {
     vi.stubGlobal('fetch', async () => new Response(UPSTREAM_BODY, { status: upstreamStatus, headers: UPSTREAM_HEADERS }))
-    const app = makeApp(['telephony:view-providers'], {
+    const app = makeApp(OPERATOR, {
       getSipTrunkStatus: () => asteriskProvider.getSipTrunkStatus!({}),
-    })
+    }, null)
 
     const res = await app.request('/sip-trunk?provider=asterisk')
 
@@ -140,8 +142,8 @@ describe('every provider-setup route maps an upstream failure the same way', () 
       json('POST', { provider: 'twilio', numberId: 'PN1' })],
     ['POST /create-sip-trunk', ['system:manage-instance'], { createSipTrunk: reject() }, '/create-sip-trunk',
       json('POST', { provider: 'asterisk', domain: 'sip.carrier.example' }), null],
-    ['GET /sip-trunk', ['telephony:view-providers'], { getSipTrunkStatus: reject() }, '/sip-trunk?provider=asterisk',
-      { method: 'GET' }],
+    ['GET /sip-trunk', OPERATOR, { getSipTrunkStatus: reject() }, '/sip-trunk?provider=asterisk',
+      { method: 'GET' }, null],
   ]
 
   it.each(cases)('%s: an upstream 401 is a 502, not a 401', async (_name, permissions, service, path, init, hubId) => {
@@ -167,7 +169,7 @@ describe('every provider-setup route maps an upstream failure the same way', () 
 describe('failures that are this API\'s own keep their own status', () => {
   it('a caller without telephony:view-providers is refused 403 before anything is asked of the PBX', async () => {
     const getSipTrunkStatus = vi.fn()
-    const res = await makeApp(['telephony:view-numbers'], { getSipTrunkStatus }).request('/sip-trunk?provider=asterisk')
+    const res = await makeApp(['telephony:view-numbers'], { getSipTrunkStatus }).request('/sip-trunk?provider=twilio')
 
     expect(res.status).toBe(403)
     expect(getSipTrunkStatus).not.toHaveBeenCalled()
@@ -176,7 +178,7 @@ describe('failures that are this API\'s own keep their own status', () => {
   it('a hub the caller does not act in is refused 403, with no failure class', async () => {
     const getSipTrunkStatus = vi.fn()
     const res = await makeApp(['telephony:view-providers'], { getSipTrunkStatus })
-      .request('/sip-trunk?provider=asterisk&hubId=other-hub')
+      .request('/sip-trunk?provider=twilio&hubId=other-hub')
 
     expect(res.status).toBe(403)
     expect(await res.json()).toEqual({ error: 'Access denied' })
@@ -186,19 +188,19 @@ describe('failures that are this API\'s own keep their own status', () => {
   it('a provider with no saved configuration is an answer (200, nothing provisioned), not a failure', async () => {
     const res = await makeApp(['telephony:view-providers'], {
       getSipTrunkStatus: vi.fn().mockResolvedValue({ provisioned: false }),
-    }).request('/sip-trunk?provider=asterisk')
+    }).request('/sip-trunk?provider=twilio')
 
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ provisioned: false })
   })
 
   it.each([
-    [400, 'Provider asterisk cannot report its SIP trunk'],
+    [400, 'Provider twilio cannot report its SIP trunk'],
     [424, 'Provider not configured — call /configure first'],
   ])('a local %i stays a %i', async (status, message) => {
     const res = await makeApp(['telephony:view-providers'], {
       getSipTrunkStatus: vi.fn().mockRejectedValue(new ProviderApiError(message, status, 'local')),
-    }).request('/sip-trunk?provider=asterisk')
+    }).request('/sip-trunk?provider=twilio')
 
     expect(res.status).toBe(status)
     expect(await res.json()).toEqual({ error: message })

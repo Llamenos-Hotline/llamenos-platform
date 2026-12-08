@@ -143,9 +143,12 @@ export async function createSipTrunk(
   })
 }
 
-/** The trunk the PBX holds, and whether it can reach the carrier. */
-export async function getSipTrunkStatus(provider: TelephonyProviderType = 'asterisk'): Promise<SipTrunkStatus> {
-  return request<SipTrunkStatus>(hp(`/provider-setup/sip-trunk?provider=${encodeURIComponent(provider)}`))
+/**
+ * The trunk the PBX holds, and whether it can reach the carrier. Read where it
+ * is written — under no hub, with the instance operator's permission (#3580).
+ */
+export async function getSipTrunkStatus(): Promise<SipTrunkStatus> {
+  return request<SipTrunkStatus>('/provider-setup/sip-trunk?provider=asterisk')
 }
 
 // ── Signal Registration ────────────────────────────────────────────────────

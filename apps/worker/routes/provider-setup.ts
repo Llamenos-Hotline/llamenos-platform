@@ -139,15 +139,33 @@ const ConfigureWebhooksRequestSchema = z.object({
 })
 
 /**
- * What may provision the self-hosted PBX's SIP trunk. The trunk is ONE object
+ * What may provision or read the self-hosted PBX's SIP trunk. The trunk is ONE object
  * for the whole PBX — fixed ids, one carrier for every hub — and it routes
  * volunteer ringing (`PJSIP/<volunteer phone>@trunk`), so whoever sets its
  * carrier host decides where every volunteer's number is sent (#1332). That is
  * a platform control, held by the instance's operator and by no hub role:
- * `telephony:manage-providers` is a hub's and stays the gate for a hosted
- * provider's trunk, which is that hub's own account.
+ * `telephony:manage-providers` / `telephony:view-providers` are a hub's and stay
+ * the gates for a hosted provider's trunk, which is that hub's own account.
+ * Reading it back names the operator's carrier and account (#3580).
  */
 const PLATFORM_TRUNK_PERMISSION = 'system:manage-instance'
+
+/**
+ * The one gate on the PBX's trunk, for writing and for reading it. The trunk
+ * belongs to the PBX, not to a hub: a platform permission, held globally (under
+ * a hub path the permission set is the hub's, and a hub names no part of this),
+ * and no hub — neither in the path nor named by the request. Returns the
+ * refusal, or null when the caller may proceed.
+ */
+function refusePlatformTrunk(c: Context<AppEnv>, requestedHubId: string | undefined): Response | null {
+  if (!permissionGranted(c.get('permissions'), PLATFORM_TRUNK_PERMISSION)) {
+    return c.json({ error: 'Forbidden', required: PLATFORM_TRUNK_PERMISSION }, 403)
+  }
+  if (requestedHubId || c.get('hubId')) {
+    return c.json({ error: 'The self-hosted PBX has one SIP trunk for every hub; it does not belong to a hub' }, 400)
+  }
+  return null
+}
 
 const TestConnectionRequestSchema = z.object({
   provider: z.string(),
@@ -855,16 +873,10 @@ providerSetup.post('/create-sip-trunk',
 
     try {
       if (body.provider === 'asterisk') {
-        // The PBX's trunk belongs to the PBX, not to a hub: a platform
-        // permission, held globally (under a hub path the permission set is
-        // the hub's, and a hub names no part of this), against the PBX the
-        // deployment declared — so there is no hub and no endpoint to supply.
-        if (!permissionGranted(c.get('permissions'), PLATFORM_TRUNK_PERMISSION)) {
-          return c.json({ error: 'Forbidden', required: PLATFORM_TRUNK_PERMISSION }, 403)
-        }
-        if (body.hubId || c.get('hubId')) {
-          return c.json({ error: 'The self-hosted PBX has one SIP trunk for every hub; it is not provisioned per hub' }, 400)
-        }
+        // Written to the PBX the deployment declared — so there is no hub and
+        // no endpoint to supply.
+        const refusal = refusePlatformTrunk(c, body.hubId)
+        if (refusal) return refusal
       } else if (!permissionGranted(c.get('permissions'), 'telephony:manage-providers')) {
         return c.json({ error: 'Forbidden', required: 'telephony:manage-providers' }, 403)
       }
@@ -910,10 +922,11 @@ providerSetup.post('/create-sip-trunk',
 // What the PBX holds, read back: so an operator can see the trunk they provisioned
 // took, and whether the PBX can reach the carrier. Never carries the password.
 providerSetup.get('/sip-trunk',
-  requirePermission('telephony:view-providers'),
+  // Coarse gate only, as for create-sip-trunk: the provider decides which applies.
+  requireAnyPermission('telephony:view-providers', PLATFORM_TRUNK_PERMISSION),
   describeRoute({
     tags: ['Provider Setup'],
-    summary: 'Get the SIP trunk a provider holds, and whether the carrier is reachable',
+    summary: 'Get the SIP trunk a provider holds, and whether the carrier is reachable (the self-hosted PBX\'s needs system:manage-instance and no hub)',
     responses: {
       200: {
         description: 'SIP trunk status',
@@ -928,7 +941,15 @@ providerSetup.get('/sip-trunk',
     const services = c.get('services')
 
     try {
-      const hubId = validateBodyHubAccess(c, query.hubId, 'telephony:view-providers')
+      if (query.provider === 'asterisk') {
+        const refusal = refusePlatformTrunk(c, query.hubId)
+        if (refusal) return refusal
+      } else if (!permissionGranted(c.get('permissions'), 'telephony:view-providers')) {
+        return c.json({ error: 'Forbidden', required: 'telephony:view-providers' }, 403)
+      }
+      const hubId = query.provider === 'asterisk'
+        ? undefined
+        : validateBodyHubAccess(c, query.hubId, 'telephony:view-providers')
       return c.json(await services.providerSetup.getSipTrunkStatus(query.provider, hubId))
     } catch (err) {
       if (err instanceof ProviderApiError) {
