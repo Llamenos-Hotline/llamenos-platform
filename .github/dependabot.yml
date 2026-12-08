@@ -1,9 +1,12 @@
 version: 2
+# github-actions and docker updates merge unattended, so the `cooldown` delay before a new release is proposed is the control (#3616).
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "ci"
     labels:
@@ -28,6 +31,8 @@ updates:
       - "/sip-bridge"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     commit-message:
       # Not "ci": these change the images a deployment runs. `build` is the commit
       # type for external dependencies; scripts/release/notes-scope.ts refuses a
