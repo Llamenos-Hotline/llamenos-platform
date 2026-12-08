@@ -175,7 +175,7 @@ const ALLOWED: Record<string, { kind: Kind; sites: number }> = {
 const FIXTURE_SITES: ReadonlyArray<{ file: string; text: string }> = [
   {
     file: 'apps/worker/services/hubs.ts',
-    text: 'replaceHubRole((founderRow.hubRoles as HubRoleAssignment[] | null) ?? [], hub.id, founderRoleIds)',
+    text: 'replaceHubRole((founderRow.hubRoles as HubRoleAssignment[] | null) ?? [], hub.id, founderRoleIds, foundedUnder)',
   },
 ]
 const isFixtureSite = (s: Site) => s.kind === 'property' && FIXTURE_SITES.some(f => f.file === s.file && f.text === s.text)

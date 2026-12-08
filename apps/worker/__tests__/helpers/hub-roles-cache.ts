@@ -17,12 +17,21 @@ import type { Database } from '../../db'
 import { users } from '../../db/schema'
 import { ServiceError } from '../../services/service-error'
 import { replaceHubRole, type HubRoleAssignment } from '../../lib/hub-admin'
+import { CATALOG_VERSION } from '@shared/permissions'
 
-export async function seedHubRolesCache(db: Database, data: { pubkey: string; hubId: string; roleIds: string[] }): Promise<void> {
+/**
+ * `catalogVersions` bounds each role (#3648); a role it does not name is
+ * bounded to the newest catalogue, as a chainless hub's founder is.
+ */
+export async function seedHubRolesCache(
+  db: Database,
+  data: { pubkey: string; hubId: string; roleIds: string[]; catalogVersions?: Record<string, number> },
+): Promise<void> {
   await db.transaction(async (tx) => {
     const [row] = await tx.select({ hubRoles: users.hubRoles }).from(users).where(eq(users.pubkey, data.pubkey)).for('update').limit(1)
     if (!row) throw new ServiceError(404, 'User not found')
-    const hubRoles = replaceHubRole((row.hubRoles as HubRoleAssignment[] | null) ?? [], data.hubId, data.roleIds)
+    const versions = Object.fromEntries(data.roleIds.map(id => [id, data.catalogVersions?.[id] ?? CATALOG_VERSION]))
+    const hubRoles = replaceHubRole((row.hubRoles as HubRoleAssignment[] | null) ?? [], data.hubId, data.roleIds, versions)
     await tx.update(users).set({ hubRoles, updatedAt: new Date() }).where(eq(users.pubkey, data.pubkey))
   })
 }

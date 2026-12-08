@@ -46,7 +46,7 @@ vi.mock('./api', () => ({
   }),
   createHub: vi.fn(),
   getHubFounding: vi.fn(),
-  getHubBundles: vi.fn(async () => ({ bundles: mocks.bundles })),
+  getHubBundles: vi.fn(async () => ({ bundles: mocks.bundles, catalogVersion: 1 })),
   getPendingHubChainPage: vi.fn(),
   createInvite: vi.fn(async (body: unknown) => { mocks.invitesCreated.push(body); return { invite: { code: (body as { code: string }).code } } }),
   getInviteDefaultRoles: vi.fn(async () => ({ roleIds: mocks.templateRoles })),
@@ -345,8 +345,8 @@ describe('role writes are signed links built from intent (#3133)', () => {
 
   it('defines an undefined bundle first, with the permissions the client ships for a default role', async () => {
     const hub = newHub()
-    const { DEFAULT_ROLES, expandPermissions } = await import('@shared/permissions')
-    const volunteer = expandPermissions(DEFAULT_ROLES.find(r => r.id === 'role-volunteer')!.permissions)
+    const { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } = await import('@shared/permissions')
+    const volunteer = expandPermissions(DEFAULT_ROLES.find(r => r.id === 'role-volunteer')!.permissions, CATALOG_VERSION)
     mocks.bundles = [{ bundle: 'role-volunteer', permissions: volunteer }]
     chainAt(hub, 2, ['hubs:manage-members', ...volunteer], [], [])
     await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])

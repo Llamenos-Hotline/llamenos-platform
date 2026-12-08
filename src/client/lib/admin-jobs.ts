@@ -25,7 +25,8 @@ import type { HubChainState, HubInviteVerified, LinkIntent } from '@protocol/sch
 import type { HubPendingMember } from '@protocol/schemas/invites'
 import { getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
-import { appendIntents, chainPermissionsFor, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, verifyInviteRecords } from './hub-chain'
+import { appendIntents, chainPermissionsFor, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, upgradeHubCatalog, verifyInviteRecords } from './hub-chain'
+import { CATALOG_VERSION, catalogVersionOf } from '@shared/permissions'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
 export interface AdminJob {
@@ -181,7 +182,20 @@ export async function approvePendingMember(hubId: string, signer: string, pubkey
   await appendIntents(hubId, signer, ({ state }) => grantsFor(state, signer, pubkey, bundles))
 }
 
-export const ADMIN_JOBS: readonly AdminJob[] = [signPendingMembers]
+/**
+ * Adopt the catalogue this client ships in a hub whose chain is at an older
+ * one (#3648): the signed act by which new permissions reach the hub's roles.
+ * It runs first, so the other jobs decide from bundles signed under it.
+ */
+export const adoptCatalog: AdminJob = {
+  id: 'adopt-catalog',
+  applies: (state, signer) => catalogVersionOf(state) < CATALOG_VERSION && managesRoles(state, signer),
+  async run(hubId, signer) {
+    await upgradeHubCatalog(hubId, signer)
+  },
+}
+
+export const ADMIN_JOBS: readonly AdminJob[] = [adoptCatalog, signPendingMembers]
 
 /**
  * Log a failure the next run retries. A request the server never answered

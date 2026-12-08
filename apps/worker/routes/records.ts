@@ -37,7 +37,7 @@ import { toRecordContact } from '../services/cases'
 import { mergeRecordsBodySchema, mergeRecordsResponseSchema } from '@protocol/schemas/entity-merge'
 import { KIND_RECORD_CREATED, KIND_RECORD_UPDATED, KIND_RECORD_ASSIGNED } from '@shared/event-kinds'
 import { publishEvent } from '../lib/ws-events'
-import { resolveHubRoleIds, resolvePermissions } from '@shared/permissions'
+import { resolveHubPermissions, resolveHubRoleIds } from '@shared/permissions'
 import { determineEnvelopeRecipients } from '../lib/envelope-recipients'
 import { assertSealedTiersReadable, type SealedTier } from '../lib/admin-envelopes'
 import type { HubMemberInfo } from '../lib/envelope-recipients'
@@ -86,7 +86,9 @@ async function resolveHubMembers(services: Services, hubId: string): Promise<Hub
         roles: roleIds
           .map(roleId => roleDefs.find(r => r.id === roleId)?.slug)
           .filter((s): s is string => !!s),
-        permissions: resolvePermissions(roleIds, roleDefs),
+        // Bounded to each role's chain catalogue version (#3648), as the
+        // permission guards resolve it.
+        permissions: resolveHubPermissions(v.roles, v.hubRoles ?? [], roleDefs, hubId),
       }
     })
     .filter(m => m.permissions.length > 0)

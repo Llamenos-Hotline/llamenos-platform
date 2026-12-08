@@ -21,13 +21,14 @@ import type { Database } from '../../db'
 import { users } from '../../db/schema'
 import { loadRoleCatalog, type HubRoleAssignment } from '../../lib/hub-admin'
 import { chainDerivedHubRoles, HubChainService } from '../../services/hub-chain'
+import { assignmentCatalogVersion } from '@shared/permissions'
 
 export interface HubRolesDrift {
   hubId: string
   pubkey: string
-  /** What the chain's derivation says the user holds in the hub. */
+  /** What the chain's derivation says the user holds in the hub, as `roleId@catalogVersion`. */
   expected: string[]
-  /** What `users.hub_roles` holds for them in the hub. */
+  /** What `users.hub_roles` holds for them in the hub, as `roleId@catalogVersion`. */
   cached: string[]
 }
 
@@ -46,8 +47,12 @@ export async function hubRolesDrift(db: Database, hubIds: readonly string[]): Pr
       .where(sql`${users.hubRoles} @> jsonb_build_array(jsonb_build_object('hubId', ${hubId}::text))
         OR ${users.pubkey} IN (${sql.join(state.members.map(m => sql`${m.user}`), sql`, `)})`)
     for (const row of rows) {
-      const cached = [...(((row.hubRoles as HubRoleAssignment[] | null) ?? []).find(hr => hr.hubId === hubId)?.roleIds ?? [])].sort()
-      const want = [...(expected.get(row.pubkey) ?? [])].sort()
+      // A role and the catalogue version it is bounded to (#3648): a cache
+      // holding the right role at the wrong version is drift too.
+      const assignment = ((row.hubRoles as HubRoleAssignment[] | null) ?? []).find(hr => hr.hubId === hubId)
+      const cached = (assignment?.roleIds ?? []).map(id => `${id}@${assignmentCatalogVersion(assignment ?? {}, id)}`).sort()
+      const derived = expected.get(row.pubkey)
+      const want = (derived?.roleIds ?? []).map(id => `${id}@${derived?.catalogVersions[id] ?? 1}`).sort()
       if (cached.join('\n') !== want.join('\n')) drift.push({ hubId, pubkey: row.pubkey, expected: want, cached })
     }
   }

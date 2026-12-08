@@ -39,7 +39,7 @@ import { assertExtendsVerifiedHead, initializeUserIdentity, recordVerifiedHead, 
 import type { Hub } from '@shared/types'
 import type { InviteAnchor, InviteCode } from '@protocol/schemas/invites'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
-import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, catalogVersionOf, expandPermissions, permissionIntroducedIn } from '@shared/permissions'
 
 /** What loading a hub's chain concluded. */
 export type HubChainStatus =
@@ -301,10 +301,15 @@ async function ownHead(userPubkey: string): Promise<ChainHead> {
  * crate builds every link from its intent (#3133).
  */
 export async function signGenesis(hubId: string, founder: string): Promise<{ genesis: HubChainLink; policies: (prev: ChainHead) => Promise<SignedIntent[]> }> {
-  const { bundles } = await getHubFounding()
+  const { bundles, catalogVersion } = await getHubFounding()
   if (bundles.length === 0) throw new Error('The server names no founder role for a new hub')
+  // The crate pins the newest catalogue it knows in the genesis it builds; the
+  // bundles must be expanded at that same version (#3648).
+  if (catalogVersion !== CATALOG_VERSION) {
+    throw new Error(`The server founds hubs under catalogue ${catalogVersion}; this client ships catalogue ${CATALOG_VERSION}`)
+  }
   // This device signs these permission sets: a default role's must be its own.
-  for (const b of bundles) assertShippedBundle(b.bundle, b.permissions)
+  for (const b of bundles) assertShippedBundle(b.bundle, b.permissions, catalogVersion)
   const head = await ownHead(founder)
   const { link: genesis } = await hubChainSign({
     hub: hubId,
@@ -431,11 +436,14 @@ export function managesRoles(state: HubChainState, user: string): boolean {
   return p !== undefined && (p.all || p.permissions.includes(ROLE_MANAGEMENT_PERMISSION))
 }
 
-/** A default role's bundle must declare exactly the permissions this client ships for it. */
-function assertShippedBundle(bundle: string, permissions: readonly string[]): void {
+/**
+ * A default role's bundle must declare exactly the permissions this client
+ * ships for it, under the catalogue version the bundle is signed at (#3648).
+ */
+function assertShippedBundle(bundle: string, permissions: readonly string[], catalogVersion: number): void {
   const shipped = DEFAULT_ROLES.find(r => r.id === bundle)
   if (!shipped) return
-  const expected = expandPermissions(shipped.permissions)
+  const expected = expandPermissions(shipped.permissions, catalogVersion)
   const declared = [...permissions].sort()
   if (declared.length !== expected.length || declared.some((p, i) => p !== expected[i])) {
     throw new Error(`The server's permissions for ${bundle} are not the role's own`)
@@ -454,16 +462,76 @@ async function missingBundlePolicies(hubId: string, signer: string, state: HubCh
   const defined = new Set(state.bundles.map(b => b.bundle))
   const missing = [...new Set(bundleIds)].filter(b => !defined.has(b))
   if (missing.length === 0) return []
-  const { bundles } = await getHubBundles(hubId)
+  const { bundles, catalogVersion } = await getHubBundles(hubId)
+  // A bundle is signed under the catalogue version this device VERIFIED the
+  // chain at, never the version the server says it is at (#3648).
+  if (catalogVersion !== catalogVersionOf(state)) {
+    throw new Error(`The server expanded this hub's bundles at catalogue ${catalogVersion}; its verified chain is at ${catalogVersionOf(state)}`)
+  }
   const own = chainPermissionsFor(state, signer)
   return missing.map(bundle => {
     const def = bundles.find(b => b.bundle === bundle)
     if (!def) throw new Error(`Bundle ${bundle} cannot be granted in this hub`)
-    assertShippedBundle(bundle, def.permissions)
+    assertShippedBundle(bundle, def.permissions, catalogVersion)
     const beyond = own === undefined ? def.permissions : own.all ? [] : def.permissions.filter(p => !own.permissions.includes(p))
     if (beyond.length > 0) throw new Error(`Bundle ${bundle} would grant permissions this device does not hold: ${beyond.join(', ')}`)
     return { type: 'bundlePolicy', bundle, permissions: def.permissions } satisfies LinkIntent
   })
+}
+
+/**
+ * Adopt the newest catalogue in a hub whose chain is at an older one (#3648):
+ * one signed `policy {kind: catalog}` link, then a re-signed `policy {kind:
+ * bundle}` for each defined bundle the catalogue's growth added permissions
+ * to. Until a bundle is re-signed, the server keeps resolving its role bounded
+ * to the version it was signed under, so nothing is lost meanwhile and nothing
+ * is gained without this signature.
+ *
+ * What this device will sign is checked here, against its verified chain:
+ *  - a default role's new set must be exactly the one this client ships for
+ *    it at the new version;
+ *  - a re-signed bundle may only GAIN permissions, and only ids a version
+ *    after the chain's introduced — anything else is a role edit, not
+ *    catalogue growth, and that bundle is left as it is;
+ *  - and, as for any bundle this device signs, nothing the signer will not
+ *    itself hold once its own bundles are re-signed.
+ */
+export async function catalogUpgradeIntents(hubId: string, signer: string, state: HubChainState): Promise<LinkIntent[]> {
+  const from = catalogVersionOf(state)
+  if (from >= CATALOG_VERSION || !managesRoles(state, signer)) return []
+  const { bundles, catalogVersion } = await getHubBundles(hubId, CATALOG_VERSION)
+  if (catalogVersion !== CATALOG_VERSION) {
+    throw new Error(`The server expanded this hub's bundles at catalogue ${catalogVersion}, not the ${CATALOG_VERSION} being adopted`)
+  }
+  const grown = new Map<string, { permissions: string[]; added: string[] }>()
+  for (const defined of state.bundles) {
+    const def = bundles.find(b => b.bundle === defined.bundle)
+    if (!def) continue
+    assertShippedBundle(def.bundle, def.permissions, CATALOG_VERSION)
+    const before = new Set(defined.permissions)
+    const added = def.permissions.filter(p => !before.has(p))
+    const kept = defined.permissions.every(p => def.permissions.includes(p))
+    const growthOnly = added.every(p => permissionIntroducedIn(p) > from)
+    if (added.length > 0 && kept && growthOnly) grown.set(def.bundle, { permissions: [...def.permissions].sort(), added })
+  }
+  const own = chainPermissionsFor(state, signer)
+  if (own === undefined) return []
+  const ownBundles = state.members.find(m => m.user === signer)?.bundles ?? []
+  const ownAfter = new Set(own.all ? [] : own.permissions)
+  for (const b of ownBundles) for (const p of grown.get(b)?.added ?? []) ownAfter.add(p)
+  const resigned: LinkIntent[] = []
+  for (const [bundle, { permissions, added }] of grown) {
+    // What re-signing grants is what it adds; the rest was signed already.
+    const beyond = own.all ? [] : added.filter(p => !ownAfter.has(p))
+    if (beyond.length > 0) throw new Error(`Re-signing bundle ${bundle} would grant permissions this device will not hold: ${beyond.join(', ')}`)
+    resigned.push({ type: 'bundlePolicy', bundle, permissions })
+  }
+  return [{ type: 'catalogUpgrade', version: CATALOG_VERSION }, ...resigned]
+}
+
+/** Adopt the newest catalogue in `hubId` by signed links ({@link catalogUpgradeIntents}). */
+export function upgradeHubCatalog(hubId: string, signer: string): Promise<HubChainVerified> {
+  return appendIntents(hubId, signer, v => catalogUpgradeIntents(hubId, signer, v.state))
 }
 
 /** Define, by signed bundle policies, every one of `bundleIds` the hub's chain does not define yet. */

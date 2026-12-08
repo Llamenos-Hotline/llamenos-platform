@@ -33,7 +33,7 @@ import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { bundlePermsHashMock, newHubGenesisMock, signHubInviteMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink, HubInviteIntent, SignedHubInvite } from '@protocol/schemas/hub-chain'
-import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 
 const db = createDatabase(requireDatabaseUrl())
@@ -89,7 +89,7 @@ function next(prev: HubChainLink, signer: TestUser, body: HubChainLink['body']):
   return signHubLinkMock({ hub: prev.hub, seq: prev.seq + 1, prevHash: prev.entryHash, signerUser: signer.pubkey, signerUserHead: signer.head, body }, signer.seedHex)
 }
 
-const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions)
+const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions, CATALOG_VERSION)
 const bundle = (name: string, permissions: string[]) => ({
   type: 'policy' as const, kind: 'bundle', bundle: name, permissions, permsHash: bundlePermsHashMock(permissions),
 })

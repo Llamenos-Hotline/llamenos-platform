@@ -41,7 +41,7 @@ import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
-import { DEFAULT_ROLES, PERMISSION_CATALOG, expandPermissions, isInstanceLevel } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions, isInstanceLevel, PERMISSION_CATALOG } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { revokedSigningKeys } from '../../lib/revoked-signing-keys'
 import { seedHubRolesCache } from '../helpers/hub-roles-cache'
@@ -132,7 +132,7 @@ function next(prev: HubChainLink, signer: TestUser, body: HubChainLink['body']):
 }
 
 /** A bundle declaring exactly what the catalog role of the same id confers — the form a client commits. */
-const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions)
+const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions, CATALOG_VERSION)
 const ADMIN_PERMS = rolePerms('role-hub-admin')
 const VOLUNTEER_PERMS = rolePerms('role-volunteer')
 const bundle = (name: string, permissions: string[]) => ({

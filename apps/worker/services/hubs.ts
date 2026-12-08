@@ -49,6 +49,7 @@ import {
   users,
 } from '../db/schema'
 import type { Hub } from '@shared/types'
+import { CATALOG_VERSION } from '@shared/permissions'
 import type { SealedRecordingEraser } from './call-recordings'
 import type { ProviderMediaEraser } from './provider-recordings'
 import {
@@ -287,10 +288,13 @@ export class HubService {
         // `createHubWithoutChain` gets here — `createHub` requires a genesis in
         // its type — and nothing in production source calls that (#3237). This
         // is the one grant of hub_roles outside the chain's derivation, pinned
-        // by its exact text in unit/hub-roles-writers.test.ts (#3185).
+        // by its exact text in unit/hub-roles-writers.test.ts (#3185). With no
+        // chain to pin a catalogue version, the founder's roles are bounded to
+        // the catalogue the hub is founded under: the current one (#3648).
+        const foundedUnder = Object.fromEntries(founderRoleIds.map(id => [id, CATALOG_VERSION]))
         await tx
           .update(users)
-          .set({ hubRoles: replaceHubRole((founderRow.hubRoles as HubRoleAssignment[] | null) ?? [], hub.id, founderRoleIds), updatedAt: now })
+          .set({ hubRoles: replaceHubRole((founderRow.hubRoles as HubRoleAssignment[] | null) ?? [], hub.id, founderRoleIds, foundedUnder), updatedAt: now })
           .where(eq(users.pubkey, founder.pubkey))
       }
     })

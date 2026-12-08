@@ -470,7 +470,4 @@ export const ENTITY_CATEGORY_LABELS: Record<string, string> = {
 // Canonical Hub type is in @protocol/schemas/hubs
 export type { Hub } from '@protocol/schemas/hubs'
 
-export interface HubRoleAssignment {
-  hubId: string
-  roleIds: string[]
-}
+export type { HubRoleAssignment } from './permissions'
