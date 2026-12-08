@@ -22,13 +22,25 @@ and message plaintext, are exactly as safe as that store. The store is not alway
 | `deploy/docker/Dockerfile.asterisk` | OpenSSL | Debian `ca-certificates` bundle |
 | `deploy/docker/Dockerfile` (`static`, Caddy) | Go `crypto/x509` (ACME) | Alpine `ca-certificates` bundle |
 
-Bun and Node ignore the distro bundle unless told otherwise, and no image or deploy
-config tells them otherwise (`NODE_EXTRA_CA_CERTS`, `NODE_USE_SYSTEM_CA`,
-`--use-system-ca`, `SSL_CERT_FILE` appear nowhere). For a Bun service, **upgrading
-`ca-certificates` changes nothing; the Bun release is the trust store.** That is how
-signal-notifier and sip-bridge kept trusting the compromised eMudhra hierarchy on Bun
-1.3.5 after every Debian bundle in the repo was patched. Trivy, which scans packages,
-cannot see a runtime's compiled-in roots.
+Bun does **not** ignore the distro store by itself. Besides its compiled-in roots it
+trusts OpenSSL's default paths: `$SSL_CERT_FILE` (else `/etc/ssl/cert.pem`) and the
+hashed directory `$SSL_CERT_DIR` (else `/etc/ssl/certs`). On Debian that directory still
+holds roots Mozilla has dropped. The three Bun images therefore set both variables to
+`/nonexistent` (#3543), and `scripts/check-image-trust-sources.sh` proves on each built
+image that `fetch`, `WebSocket` and `node:tls` refuse a certificate only the distro store
+would vouch for. With that in place, **upgrading `ca-certificates` changes nothing for a
+Bun service; the Bun release is the trust store.** That is how signal-notifier and
+sip-bridge kept trusting the compromised eMudhra hierarchy on Bun 1.3.5 after every
+Debian bundle in the repo was patched. Trivy, which scans packages, cannot see a
+runtime's compiled-in roots.
+
+The compiled-in roots themselves cannot be switched off: `--use-openssl-ca`,
+`--use-system-ca` and `tls.setDefaultCACertificates()` do not remove them from `fetch`
+or `WebSocket` (Bun 1.4.5).
+
+**Self-hosters with a private CA** (an internal Postgres, object store, bridge or model
+endpoint): mount the CA certificate into the container and set `NODE_EXTRA_CA_CERTS` to
+its path. A CA installed only into the container's `/etc/ssl` is not trusted.
 
 ### How each kind of store stays current, and how staleness is caught
 

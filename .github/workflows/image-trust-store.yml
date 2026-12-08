@@ -13,6 +13,11 @@
 # known-distrusted chain, when the effective compiled-in store trusts a root Mozilla
 # has since removed, or when the distro ca-certificates is older than the archive's.
 #
+# "The compiled-in store" is only the whole of a Bun service's trust while nothing else
+# feeds it. Bun also reads OpenSSL's default certificate paths unless the image points
+# them away, so scripts/check-image-trust-sources.sh makes each built Bun image prove it
+# refuses a certificate that only the distro store would vouch for (#3543).
+#
 # The weekly schedule exists because staleness happens without a commit. Mozilla
 # removes a root, or Debian publishes a ca-certificates update, and an image that was
 # fine at merge is no longer current. A red scheduled run means: bump the runtime
@@ -27,6 +32,7 @@ on:
       - 'signal-notifier/Dockerfile'
       - 'sip-bridge/Dockerfile'
       - 'scripts/check-image-trust-store.sh'
+      - 'scripts/check-image-trust-sources.sh'
       - 'deploy/docker/distrusted-tls-chains/**'
       - '.github/workflows/image-trust-store.yml'
   schedule:
@@ -69,6 +75,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build image
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.image.context }}
@@ -87,3 +94,11 @@ jobs:
           IMAGE: llamenos-trust:${{ matrix.image.name }}
           STORE: ${{ matrix.image.store }}
         run: scripts/check-image-trust-store.sh "$IMAGE" "$STORE"
+
+      # Runs when the step above fails too: a stale compiled-in root must not hide a
+      # second trust source.
+      - name: Check nothing else feeds the Bun trust store
+        if: ${{ !cancelled() && matrix.image.store == 'bun' && steps.build.outcome == 'success' }}
+        env:
+          IMAGE: llamenos-trust:${{ matrix.image.name }}
+        run: scripts/check-image-trust-sources.sh "$IMAGE"
