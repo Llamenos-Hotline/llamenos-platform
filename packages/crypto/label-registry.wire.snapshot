@@ -1,14 +1,15 @@
-# LABEL_REGISTRY wire snapshot — the labelId -> label-string contract.
+# LABEL_REGISTRY snapshot — the pinned index -> label-string identities.
 #
-# Each line is `<index>\t<label string>`, where <index> is the labelId byte in
-# the HPKE envelope wire format. `<TOMBSTONE>` is a permanently retired index.
+# Each line is `<index>\t<label string>`, where <index> is the label's position
+# in LABEL_REGISTRY. The index is not carried on the wire.
+# `<TOMBSTONE>` is a permanently retired index.
 #
 # APPEND ONLY. An existing line may NEVER change: no insertion, no reordering,
-# no removal, no reuse of a tombstoned index. Any of those repoints labelIds
-# that are already on the wire and in stored envelopes on every platform.
+# no removal, no reuse of a tombstoned index. Any of those reassigns an index
+# that is already pinned to a label.
 #
 # Rust constant NAMES are intentionally absent: renaming a constant does not
-# change the wire, so it must not churn this file. Only the strings are pinned.
+# change a label, so it must not churn this file. Only the strings are pinned.
 #
 # To APPEND a label: add it to the end of LABEL_REGISTRY, then regenerate:
 #   cargo test --manifest-path packages/crypto/Cargo.toml -- --ignored \

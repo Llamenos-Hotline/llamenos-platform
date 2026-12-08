@@ -122,7 +122,7 @@ interface AuditLogEntry {
 
 ECIES was the key-wrapping primitive in v1. It used secp256k1 ECDH + XChaCha20-Poly1305 instead of X25519 HPKE + AES-256-GCM.
 
-See Section 2.2.1 for the full ECIES algorithm specification (retained in the main body for backward-compat read path).
+ECIES has been removed: no code seals or opens it, and the protocol no longer specifies it.
 
 ### C.2 nsec-per-User Key Storage (Replaced by Section 2.11)
 

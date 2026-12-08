@@ -52,7 +52,7 @@ POST /api/puk/envelopes
 Auth: Required
 Body: { "envelopes": [{ "deviceId": string, "generation": number (≥ 1), "envelope": HpkeEnvelope }] }
   deviceId: sigchain device ID (§2.11); must be authorised by the caller's sigchain
-  envelope: { "v": 3, "labelId": number, "enc": base64url, "ct": base64url }
+  envelope: { "enc": hex (64 chars), "ct": hex (96 chars) }   // §2.2, shape puk-seed
 Response: { "distributed": number, "envelopes": PukEnvelope[] } (201)
 Error: 400 if any envelope is addressed to a device the sigchain does not authorise (nothing stored)
 

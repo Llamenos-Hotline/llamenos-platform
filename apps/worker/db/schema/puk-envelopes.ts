@@ -46,7 +46,7 @@ export const pukEnvelopes = pgTable(
      */
     generation: integer('generation').notNull(),
     /**
-     * HPKE v3 envelope of the PUK seed (packages/crypto HpkeEnvelope), sealed
+     * HPKE envelope `{enc, ct}` of the PUK seed (packages/crypto HpkeEnvelope), sealed
      * to the device's X25519 key under LABEL_PUK_WRAP_TO_DEVICE.
      */
     envelope: jsonb('envelope').$type<KeyEnvelope>().notNull(),

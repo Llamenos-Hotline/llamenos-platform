@@ -163,9 +163,9 @@ The `state` field contains only public values. Private key material is inside th
 
 ---
 
-## HPKE Envelope Format (Version 3)
+## HPKE Envelope Format
 
-All new key wrapping uses HPKE (RFC 9180) with the following suite:
+All key wrapping uses HPKE (RFC 9180) with the following suite:
 
 - **KEM**: DHKEM(X25519, HKDF-SHA256)
 - **KDF**: HKDF-SHA256
@@ -175,26 +175,23 @@ All new key wrapping uses HPKE (RFC 9180) with the following suite:
 
 ```json
 {
-  "v": 3,
-  "labelId": 0,
-  "enc": "<base64url — 32-byte HPKE encapsulated key>",
-  "ct": "<base64url — AEAD ciphertext>"
+  "enc": "<lowercase hex — 32-byte HPKE encapsulated key>",
+  "ct": "<lowercase hex — AEAD ciphertext>"
 }
 ```
 
-- `v`: Always `3` for HPKE envelopes
-- `labelId`: Numeric ID from the label registry (compact wire representation)
 - `enc`: HPKE encapsulated shared secret (KEM output)
 - `ct`: AES-256-GCM ciphertext with authentication tag
 
+An envelope has no version field and no label identifier. The label and AAD are fixed by the *shape* of what is being sealed or opened (`packages/crypto/src/shape.rs`), so no host chooses them. The full table is in [the protocol specification, §2.2](../protocol/crypto/labels-and-envelopes.md).
+
 ### Label Enforcement (Albrecht Defense)
 
-Every HPKE operation requires a domain separation label. At decryption:
+Every HPKE operation is bound to a domain separation label as its HPKE `info`:
 
-1. Parse envelope, resolve `labelId` → label string via registry
-2. Compare resolved label to caller's expected label
-3. **If mismatch → reject immediately** (no decryption attempted)
-4. Pass label as HPKE `info` parameter for cryptographic binding
+1. The receiver names the shape it is opening; the crate supplies the label and AAD
+2. HPKE open runs with that label as `info`
+3. An envelope sealed under any other label, key or AAD fails the AEAD with the same opaque error
 
 This prevents cross-context key reuse attacks (e.g., using a note key envelope to decrypt a message).
 
@@ -202,7 +199,7 @@ This prevents cross-context key reuse attacks (e.g., using a note key envelope t
 
 ## Domain Separation Labels
 
-All domain separation labels are defined in `packages/protocol/crypto-labels.json` (source of truth) and generated to TypeScript, Swift, Kotlin, and Rust via codegen. Labels are registered in `packages/crypto/src/labels.rs` with stable numeric IDs (never reordered). Index 53 is a tombstone (removed `LABEL_ECIES_V2_SALT`). Some newer labels in the JSON source use string-based lookup only. See the JSON file for the current count.
+All domain separation labels are defined in `packages/protocol/crypto-labels.json` (source of truth) and generated to TypeScript, Swift, Kotlin, and Rust via codegen. Labels are registered in `packages/crypto/src/labels.rs` at stable indices: append at the end, never reorder, never reuse a tombstone. The index is a pinned identity used for membership, not a wire field. Index 53 is a tombstone (removed `LABEL_ECIES_V2_SALT`). See the JSON file for the current count.
 
 | Range | Category | Examples |
 |-------|----------|----------|
@@ -210,7 +207,7 @@ All domain separation labels are defined in `packages/protocol/crypto-labels.jso
 | 4–7 | Content encryption | `LABEL_MESSAGE`, `LABEL_CALL_META`, `LABEL_TRANSCRIPTION`, `LABEL_SHIFT_SCHEDULE` |
 | 8–12 | HKDF/KDF | `HKDF_SALT`, `HKDF_CONTEXT_NOTES`, `HKDF_CONTEXT_DRAFTS`, `HKDF_CONTEXT_EXPORT`, `LABEL_HUB_EVENT` |
 | 13 | Key agreement | `LABEL_DEVICE_PROVISION` |
-| 14–16 | SAS/Auth | `SAS_SALT`, `AUTH_PREFIX`, `LABEL_DEVICE_AUTH` |
+| 14–16 | SAS/Auth | `SAS_SALT`, `SAS_INFO`, `AUTH_PREFIX` |
 | 17–21 | HMAC prefixes | `HMAC_PHONE_PREFIX`, `HMAC_IP_PREFIX`, `HMAC_KEYID_PREFIX`, `HMAC_SUBSCRIBER`, `HMAC_PREFERENCE_TOKEN` |
 | 22–23 | Recovery/Backup | `RECOVERY_SALT`, `LABEL_BACKUP` |
 | 24–25 | Server identity | `LABEL_SERVER_NOSTR_KEY`, `LABEL_SERVER_NOSTR_KEY_INFO` |

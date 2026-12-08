@@ -320,10 +320,10 @@ What exists at the time of writing, with evidence. This table is the thing to up
 | §6.7.2 v1 bundle payload, transcript AAD | **Implemented** in Rust | `packages/crypto/src/provisioning.rs` |
 | Ephemeral–ephemeral key agreement (§6.3) | **Implemented** in Rust | `provisioning.rs` `encrypt_device_bundle_for_provisioning` (fresh `EphemeralSecret` per room, consumed by its one ECDH); forward secrecy pinned by `long_term_keys_cannot_open_a_past_provisioning_room` |
 | Claim seal / verify (§6.3.1) | **Implemented** in Rust | `provisioning.rs` `compute_provisioning_sas` (verify, then SAS) and `decrypt_provisioned_bundle` (verify, decrypt, identity checks); not yet exported over UniFFI or WASM |
-| `LABEL_DEVICE_PROVISION_CLAIM` | **Registered** as `labelId` 100 | `crypto-labels.json`, `labels.rs`, `label-registry.wire.snapshot`, generated constants |
+| `LABEL_DEVICE_PROVISION_CLAIM` | **Registered** at registry index 100 | `crypto-labels.json`, `labels.rs`, `label-registry.wire.snapshot`, generated constants |
 | QR `k` parameter (§6.4) | **Not implemented** | no QR encoder or parser exists |
 | QR `d` parameter, `deviceKeys` check and `pop` (§6.4, §6.12 target profile) | **Specified, not implemented** | `LABEL_DEVICE_LINK_KEYS` not yet registered; `createRoomBodySchema` has no `deviceKeys`; no QR parser exists. Built by #2975 with every client |
-| `LABEL_DEVICE_PROVISION_BUNDLE` | **Registered** as `labelId` 99 | `crypto-labels.json`, `labels.rs`, generated constants (§6.2) |
+| `LABEL_DEVICE_PROVISION_BUNDLE` | **Registered** at registry index 99 | `crypto-labels.json`, `labels.rs`, generated constants (§6.2) |
 | `PROVISIONING_BUNDLE_VERSION` | **Defined** in Rust | `packages/crypto/src/provisioning.rs` |
 | 6-digit SAS derivation | **Implemented** in Rust + reachable via FFI on all platforms | `provisioning.rs` `compute_sas`; `packages/crypto/src/ffi.rs` |
 | Two-screen SAS ceremony | **Not implemented** on any client | no link UI exists (#1405); and not constructible without the claim step |

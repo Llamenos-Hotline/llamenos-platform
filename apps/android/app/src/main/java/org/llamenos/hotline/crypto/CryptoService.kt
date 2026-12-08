@@ -1076,7 +1076,7 @@ class CryptoService @Inject constructor() {
     }
 
     /**
-     * Decrypt data encrypted with a shared secret (XChaCha20-Poly1305).
+     * Decrypt data encrypted with a shared secret (AES-256-GCM).
      * Used during device linking.
      */
     suspend fun decryptWithSharedSecret(
@@ -1137,8 +1137,8 @@ class CryptoService @Inject constructor() {
      * Unwrap and cache the hub key using HPKE from a server-provided envelope.
      *
      * The unwrapped key is stored in Rust memory — it never enters JVM memory.
-     * Envelope version and label ID are constructed by Rust from the label registry,
-     * so Kotlin never hardcodes protocol constants.
+     * The envelope is `{enc, ct}`; Rust takes the label and AAD from the hub-key
+     * shape, so Kotlin never hardcodes protocol constants.
      */
     suspend fun loadHubKey(hubId: String, envelope: HubKeyEnvelopeResponse): Unit =
         withContext(computeDispatcher) {

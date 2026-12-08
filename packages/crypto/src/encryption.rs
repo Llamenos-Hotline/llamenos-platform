@@ -315,9 +315,9 @@ pub(crate) fn seal_multi_reader(
 /// Open a stored record with the envelope addressed to any of `reader_addresses`.
 ///
 /// Every envelope is compared (constant time, no early exit). The label is the
-/// caller's expected label; the envelope is rebuilt with that label's registry ID
-/// and `hpke_open` binds it as HPKE `info`, so an envelope sealed under any other
-/// label fails. All failures past envelope lookup are `DecryptionFailed`.
+/// caller's expected label, and `hpke_open_key` binds it as HPKE `info`, so an
+/// envelope sealed under any other label fails. An encoding fault is
+/// `InvalidFormat`; every failure past decoding is `DecryptionFailed`.
 pub fn open_record_for_reader(
     encrypted_content: &str,
     envelopes: &[RecipientKeyEnvelope],

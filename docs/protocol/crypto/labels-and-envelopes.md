@@ -8,9 +8,15 @@ All cryptographic operations in Llamenos use domain separation constants to prev
 
 ### 2.1 Domain Separation Constants
 
-Every HPKE/ECIES derivation, HKDF context, HMAC key, and signature binding uses a unique context string from this list. Clients MUST use these exact strings. Using raw string literals instead of these constants is a protocol violation.
+Every HPKE operation, HKDF context, HMAC key, and signature binding uses a unique context string from this list. Clients MUST use these exact strings. Using raw string literals instead of these constants is a protocol violation.
 
 > **Note:** The authoritative source of truth for all domain separation constants is `packages/protocol/crypto-labels.json`. The tables below list the most commonly used labels. Refer to the source file for the complete and current count.
+
+#### Label Registry
+
+`LABEL_REGISTRY` (`packages/crypto/src/labels.rs`) lists every label string at a fixed index. **The index is not on the wire:** no envelope, signature or stored record carries it, and an implementation never needs it to interoperate. The crate uses the registry for membership: sealing under a label that is not registered is refused.
+
+The index is the label's pinned identity. A new label is appended at the **end**; an existing index is never reordered, removed or reused, and a retired label leaves a tombstone (index 53 is one). `packages/crypto/label-registry.wire.snapshot` pins every index-to-string pair, and the crate's tests fail on any other change. `crypto-labels.json` is the source of the label **strings** only: its member order does not match the registry.
 
 #### Device Authentication
 
@@ -113,164 +119,113 @@ Every HPKE/ECIES derivation, HKDF context, HMAC key, and signature binding uses 
 | `LABEL_SERVER_NOSTR_KEY` | `llamenos:server-nostr-key` | HKDF salt for server WebSocket keypair derivation |
 | `LABEL_SERVER_NOSTR_KEY_INFO` | `llamenos:server-nostr-key:v1` | HKDF info parameter (versioned for rotation) |
 
-### 2.2 HPKE Envelope Encryption (Current)
+### 2.2 HPKE Envelope Encryption
 
-HPKE (Hybrid Public Key Encryption, RFC 9180) is the current envelope encryption primitive for wrapping symmetric keys for specific recipients. It replaces the legacy ECIES scheme (Section 2.2.1) for all new encryption operations.
+HPKE (Hybrid Public Key Encryption, RFC 9180) wraps a symmetric key, or a short payload, for one recipient. The reference implementation is `packages/crypto/src/hpke_envelope.rs` (the envelope) and `packages/crypto/src/shape.rs` (what each envelope is sealed under).
 
 #### Algorithm
 
 ```
+Mode:      Base (anonymous sender), single-shot
 Suite:     DHKEM(X25519, HKDF-SHA256) + HKDF-SHA256 + AES-256-GCM
 KEM ID:    0x0020 (X25519)
 KDF ID:    0x0001 (HKDF-SHA256)
 AEAD ID:   0x0002 (AES-256-GCM)
+info:      UTF-8(label), fixed by the shape
+aad:       bytes fixed by the shape, possibly empty
 ```
 
-#### Wire Format (v3 Envelope)
+#### Wire Format
+
+An envelope has two fields and nothing else:
 
 ```json
 {
-  "v": 3,
-  "labelId": 1,
-  "enc": "<base64url — 32-byte HPKE encapsulated key>",
-  "ct": "<base64url — AEAD ciphertext>"
+  "enc": "<lowercase hex: HPKE encapsulated key, 32 bytes>",
+  "ct":  "<lowercase hex: AEAD ciphertext, 16-byte tag included>"
 }
 ```
 
-Where:
-- `v`: Envelope version (always 3 for HPKE)
-- `labelId`: Integer ID mapping to a domain separation label (see `crypto-labels.json`)
-- `enc`: The HPKE KEM encapsulated shared secret (32 bytes, base64url-encoded)
-- `ct`: The AEAD ciphertext (base64url-encoded)
+There is **no version field and no label identifier**. Nothing in an envelope says which label or AAD it was sealed under: the receiver knows what it is opening and takes both from the shape.
 
-#### Albrecht Defense (Label Enforcement)
+Both fields are lowercase hex and length-checked. `enc` is 64 characters. For a 32-byte key, `ct` is exactly 96 characters (48 bytes). Uppercase, base64url, an odd length or a wrong length is rejected as `invalid_format`, never normalised.
 
-Before decryption, the `labelId` in the envelope MUST match the expected label for the operation context. This prevents ciphertext misuse attacks where an attacker substitutes an envelope from one context into another (e.g., using a note key envelope as a hub key envelope). Mismatched labels MUST cause decryption to fail.
-
-#### Encryption
-
-```
-hpkeWrapKey(plaintext_key[32], recipient_x25519_pubkey[32], label_string):
-
-  1. Look up label ID from crypto-labels.json
-  2. HPKE.Seal(recipient_x25519_pubkey, plaintext_key, info=label_string)
-  3. Return v3 envelope JSON
-```
-
-#### Decryption
-
-```
-hpkeUnwrapKey(envelope, device_x25519_secret_key[32], expected_label_string):
-
-  1. Verify envelope.v === 3
-  2. Verify envelope.labelId matches expected label
-  3. HPKE.Open(device_x25519_secret_key, envelope.enc, envelope.ct, info=expected_label_string)
-  4. Return plaintext key (32 bytes)
-```
-
-### 2.2.1 ECIES Key Wrapping (Legacy)
-
-> **Deprecation Notice:** ECIES is retained for backwards compatibility with existing encrypted data. All new encryption operations SHOULD use HPKE (Section 2.2). ECIES uses secp256k1 ECDH + XChaCha20-Poly1305 while HPKE uses X25519 + AES-256-GCM.
-
-ECIES (Elliptic Curve Integrated Encryption Scheme) is the legacy primitive for encrypting symmetric keys for specific recipients.
-
-#### Algorithm
-
-```
-Curve:     secp256k1
-AEAD:      XChaCha20-Poly1305
-
-eciesWrapKey(plaintext_key[32], recipient_pubkey_hex[64], label_string):
-
-  1. Generate ephemeral keypair:
-     ephemeral_secret = random(32)
-     ephemeral_pubkey = secp256k1.getPublicKey(ephemeral_secret, compressed=true)
-     // ephemeral_pubkey: 33 bytes (compressed format, 0x02 or 0x03 prefix)
-
-  2. Prepare recipient compressed pubkey:
-     // WebSocket pubkeys are x-only (32 bytes / 64 hex chars). Prepend 0x02.
-     recipient_compressed = 0x02 || hex_to_bytes(recipient_pubkey_hex)
-     // Result: 33 bytes
-
-  3. ECDH shared secret:
-     shared = secp256k1.getSharedSecret(ephemeral_secret, recipient_compressed)
-     // shared: 33 bytes (compressed point)
-     shared_x = shared[1..33]
-     // shared_x: 32 bytes (x-coordinate only, strip the 0x02/0x03 prefix byte)
-
-  4. Derive symmetric key (domain-separated):
-     label_bytes = UTF-8(label_string)
-     key_input = label_bytes || shared_x
-     symmetric_key = SHA-256(key_input)
-     // symmetric_key: 32 bytes
-
-  5. Encrypt the plaintext key:
-     nonce = random(24)
-     cipher = XChaCha20-Poly1305(symmetric_key, nonce)
-     ciphertext = cipher.encrypt(plaintext_key)
-     // ciphertext: 32 + 16 = 48 bytes (32 plaintext + 16 auth tag)
-
-  6. Pack output:
-     packed = nonce || ciphertext
-     // packed: 24 + 48 = 72 bytes
-
-  7. Return:
-     KeyEnvelope {
-       wrappedKey:      hex(packed)           // 144 hex chars
-       ephemeralPubkey: hex(ephemeral_pubkey)  // 66 hex chars (compressed 33 bytes)
-     }
-```
-
-#### Byte Layout of `wrappedKey`
-
-```
-Offset  Length  Content
-------  ------  -------
-0       24      XChaCha20-Poly1305 nonce (random)
-24      32      Encrypted symmetric key
-56      16      Poly1305 authentication tag
-------  ------
-Total:  72 bytes (144 hex chars)
-```
-
-#### Unwrapping
-
-```
-eciesUnwrapKey(envelope: KeyEnvelope, secret_key[32], label_string):
-
-  1. Parse ephemeral pubkey:
-     ephemeral_pub = hex_to_bytes(envelope.ephemeralPubkey)
-     // 33 bytes, already compressed
-
-  2. ECDH shared secret:
-     shared = secp256k1.getSharedSecret(secret_key, ephemeral_pub)
-     shared_x = shared[1..33]
-
-  3. Derive symmetric key (same as wrapping):
-     label_bytes = UTF-8(label_string)
-     key_input = label_bytes || shared_x
-     symmetric_key = SHA-256(key_input)
-
-  4. Unpack and decrypt:
-     data = hex_to_bytes(envelope.wrappedKey)
-     nonce = data[0..24]
-     ciphertext = data[24..]
-     cipher = XChaCha20-Poly1305(symmetric_key, nonce)
-     plaintext_key = cipher.decrypt(ciphertext)
-     // plaintext_key: 32 bytes
-```
-
-#### RecipientKeyEnvelope
-
-When wrapping a key for multiple recipients, each envelope is tagged with the recipient's pubkey:
+An envelope addressed to one of several readers carries a lookup tag beside the two fields:
 
 ```typescript
-interface RecipientKeyEnvelope {
-  pubkey: string           // recipient's x-only pubkey (64 hex chars)
-  wrappedKey: string       // 144 hex chars (nonce + ciphertext + tag)
-  ephemeralPubkey: string  // 66 hex chars (compressed 33-byte ephemeral pubkey)
+interface RecipientEnvelope {
+  pubkey: string  // 64 hex chars: which reader this wrap is for (a lookup tag only)
+  enc: string     // as above
+  ct: string      // as above
 }
 ```
 
-A unique ephemeral keypair is generated per-recipient per-wrap operation. This ensures that compromising one recipient's envelope reveals nothing about other recipients' envelopes.
+`pubkey` is not an input to HPKE: the wrap is always sealed to the reader's X25519 key. Each recipient gets its own encapsulation.
 
+#### Shapes: label, `info` and AAD
+
+A caller names a **shape**. The crate derives the label (the HPKE `info`) and the AAD from it, so no platform chooses either one. In the table, `label` is the shape's own label string.
+
+| Shape | Label (`info`) | HPKE AAD (UTF-8) | Plaintext | Content-layer AAD |
+|-------|----------------|------------------|-----------|-------------------|
+| `note-key` | `llamenos:note-key` | `label:key-wrap` | 32-byte key | `label` |
+| `file-key` | `llamenos:file-key` | `label:key-wrap` | 32-byte key | `label` |
+| `file-metadata-key` | `llamenos:file-metadata` | `label:key-wrap` | 32-byte key | `label` |
+| `contact-profile-key` | `llamenos:contact-profile` | `label:key-wrap` | 32-byte key | `label` |
+| `contact-id-key` | `llamenos:contact-identifier` | `label:key-wrap` | 32-byte key | `label` |
+| `hub-key` | `llamenos:hub-key-wrap` | `label:key-wrap` | 32-byte key | none |
+| `firehose-window-key` | `llamenos:firehose:buffer-encrypt` | `label:key-wrap` | 32-byte key | `label` |
+| `message-key` | `llamenos:message` | empty | 32-byte key | empty |
+| `call-meta-key` | `llamenos:call-meta` | empty | 32-byte key | empty |
+| `puk-seed` | `llamenos:puk:wrap:device:v1` | `label:{deviceId}` | 32-byte key | none |
+| `audit-user-key` | `llamenos:audit-user-key-wrap:v1` | `label:{auditedUserPubkey}` | 32-byte key | none |
+| `push-wake` | `llamenos:push-wake` | `label:push` | bytes | none |
+| `push-full` | `llamenos:push-full` | `label:push` | bytes | none |
+| `platform-role-name` | `llamenos:platform-role-name-encrypt:v1` | `{roleId}:name` | bytes | none |
+| `platform-role-description` | `llamenos:platform-role-desc-encrypt:v1` | `{roleId}:description` | bytes | none |
+| `recovery-group-share` | `llamenos:recovery-group:share-wrap:v1` | empty | bytes | none |
+| `recovery-share-contribution` | `llamenos:recovery-group:share-contribute:v1` | `{sessionId}:{contributorSigningPubkey}` | bytes | none |
+| `recovery-puk-seed` | `llamenos:recovery-group:puk-seed-wrap:v1` | empty | 32-byte key | none |
+
+A value in braces is an AAD field the caller supplies. A shape takes exactly the fields shown, and each one must be non-empty and contain no `:`.
+
+The shape name (a Tauri IPC argument) and the shape byte (a server C ABI argument) are arguments to the crate on one host. Neither is part of an envelope.
+
+Case records and comments (§2.18), availability reasons and shift override notes (§2.19) produce the same `{enc, ct}` wraps through their own purpose-typed APIs rather than through a shape; those sections give their labels and AADs.
+
+#### Content Layer
+
+A shape with a content-layer AAD encrypts the content under a symmetric key and wraps that key with HPKE, one envelope per reader:
+
+```
+content = nonce(12) || AES-256-GCM(content_key, plaintext, aad = content-layer AAD) || tag(16)
+```
+
+The key is fresh for every item, except the firehose buffer window key, which seals every message buffered in its window. An empty content-layer AAD and `none` differ: `none` means the shape has no content layer.
+
+#### Sealing and Opening
+
+```
+seal(recipient_x25519_pubkey[32], shape, aad_fields, plaintext):
+
+  1. label, aad = from the shape and aad_fields
+  2. enc, ct    = HPKE.SealBase(recipient_x25519_pubkey, info = UTF-8(label), aad, plaintext)
+  3. Return { enc: hex(enc), ct: hex(ct) }
+
+open(recipient_x25519_secret[32], shape, aad_fields, envelope):
+
+  1. label, aad = from the shape and aad_fields (the receiver's, never the sender's)
+  2. Require lowercase hex and the lengths above
+  3. plaintext = HPKE.OpenBase(envelope.enc, recipient_x25519_secret, info = UTF-8(label), aad, envelope.ct)
+  4. Return plaintext
+```
+
+#### Domain Separation at Decrypt (Albrecht Defense)
+
+The label is bound into the HPKE key schedule as `info`. An envelope sealed as one shape (a note key) and opened as another (a hub key) therefore fails the AEAD, even with the right private key. A wrong label, key or AAD and a tampered ciphertext all return the same opaque `decryption_failed`; there is no separate, earlier label check.
+
+An implementation MUST take the label and AAD from what it is opening, and MUST NOT take either from the envelope or from the server.
+
+#### Conformance Vector
+
+`packages/crypto/tests/fixtures/v2/hpke-wrap.json` holds one envelope for every shape, with the recipient's test key, the AAD fields, the AAD bytes and the plaintext, plus negative cases with the rejection code each must produce. It is generated by `packages/crypto/src/vectors.rs`, and `cargo test` fails if the committed file differs from what the code produces. A conforming implementation MUST open every positive and reject every negative with its code.
