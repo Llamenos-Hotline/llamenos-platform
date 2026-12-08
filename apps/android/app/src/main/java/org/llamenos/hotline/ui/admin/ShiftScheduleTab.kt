@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,6 +35,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +52,8 @@ import org.llamenos.hotline.model.ShiftResponse
 import org.llamenos.hotline.model.dayIndices
 import org.llamenos.hotline.model.name
 import org.llamenos.hotline.model.volunteerCount
+import org.llamenos.hotline.ui.components.ErrorCard
+import org.llamenos.hotline.ui.components.InfoBadge
 import org.llamenos.hotline.ui.components.fabListContentPadding
 import org.llamenos.hotline.util.DateFormatUtils
 
@@ -70,6 +72,19 @@ fun ShiftScheduleTab(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var shiftToDelete by remember { mutableStateOf<ShiftResponse?>(null) }
+
+    // Read each time the tab is shown, including on return from a shift's detail screen,
+    // where its roster may have changed.
+    LaunchedEffect(Unit) { viewModel.loadShiftsTab() }
+
+    if (uiState.showFallbackDialog) {
+        FallbackGroupDialog(
+            saved = uiState.fallbackPubkeys.orEmpty(),
+            candidates = uiState.fallbackCandidates,
+            onDismiss = { viewModel.dismissFallbackDialog() },
+            onSave = { viewModel.setFallbackGroup(it) },
+        )
+    }
 
     // Deleting a shift can leave its hours with nobody on shift: ask first (#2540). The dialog is
     // the only thing that mints the confirmation `deleteShift` requires.
@@ -120,81 +135,89 @@ fun ShiftScheduleTab(
                 .fillMaxSize()
                 .padding(paddingValues),
         ) {
-            when {
-                uiState.isLoadingAdminShifts -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("admin-shifts-loading"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                }
-
-                uiState.adminShifts.isEmpty() && !uiState.isLoadingAdminShifts -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(32.dp)
-                            .testTag("admin-shifts-empty"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Filled.Schedule,
-                                contentDescription = null,
-                                modifier = Modifier.size(48.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = stringResource(R.string.shifts_empty_scheduled),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-
-                else -> {
-                    LazyColumn(
-                        contentPadding = fabListContentPadding(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("admin-shifts-list"),
-                    ) {
-                        items(
-                            items = uiState.adminShifts,
-                            key = { it.id },
-                        ) { shift ->
-                            ShiftCard(
-                                shift = shift,
-                                onClick = { onNavigateToShiftDetail(shift.id) },
-                                onEdit = { viewModel.showEditShiftDialog(shift) },
-                                onDelete = { shiftToDelete = shift },
-                            )
-                        }
-                    }
-                }
+            // Above the content, which fills what is left: below it, an error had no room
+            // and was never seen.
+            uiState.adminShiftsError?.let { error ->
+                ErrorCard(
+                    error = error,
+                    onDismiss = { viewModel.dismissAdminShiftsError() },
+                    onRetry = { viewModel.loadShiftsTab() },
+                    testTag = "admin-shifts-error",
+                )
             }
 
-            if (uiState.adminShiftsError != null) {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                        .testTag("admin-shifts-error"),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                    ),
-                ) {
-                    Text(
-                        text = uiState.adminShiftsError ?: "",
-                        modifier = Modifier.padding(16.dp),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                    )
+            FallbackGroupSection(
+                pubkeys = uiState.fallbackPubkeys,
+                candidates = uiState.fallbackCandidates,
+                error = uiState.fallbackError,
+                isSaving = uiState.isSavingFallback,
+                onEdit = { viewModel.showFallbackDialog() },
+                onRetry = { viewModel.loadFallbackGroup() },
+                onDismissError = { viewModel.dismissFallbackError() },
+            )
+
+            Box(modifier = Modifier.weight(1f)) {
+                when {
+                    uiState.isLoadingAdminShifts -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("admin-shifts-loading"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    }
+
+                    // A schedule that could not be read is not an empty schedule.
+                    uiState.adminShifts.isEmpty() && uiState.adminShiftsError != null -> {}
+
+                    uiState.adminShifts.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(32.dp)
+                                .testTag("admin-shifts-empty"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    imageVector = Icons.Filled.Schedule,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(48.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    text = stringResource(R.string.shifts_empty_scheduled),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        LazyColumn(
+                            contentPadding = fabListContentPadding(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("admin-shifts-list"),
+                        ) {
+                            items(
+                                items = uiState.adminShifts,
+                                key = { it.id },
+                            ) { shift ->
+                                ShiftCard(
+                                    shift = shift,
+                                    onClick = { onNavigateToShiftDetail(shift.id) },
+                                    onEdit = { viewModel.showEditShiftDialog(shift) },
+                                    onDelete = { shiftToDelete = shift },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -242,26 +265,11 @@ private fun ShiftCard(
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (shift.dayIndices.isNotEmpty()) {
-                        AssistChip(
-                            onClick = {},
-                            label = {
-                                Text(
-                                    text = formatDays(shift.dayIndices),
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            },
-                            modifier = Modifier.height(24.dp),
-                        )
+                        InfoBadge(text = formatDays(shift.dayIndices))
                     }
-                    AssistChip(
-                        onClick = {},
-                        label = {
-                            Text(
-                                text = "${shift.volunteerCount} volunteer${if (shift.volunteerCount != 1) "s" else ""}",
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        },
-                        modifier = Modifier.height(24.dp),
+                    InfoBadge(
+                        text = "${shift.volunteerCount} volunteer${if (shift.volunteerCount != 1) "s" else ""}",
+                        textTag = "shift-volunteer-count-${shift.id}",
                     )
                 }
             }

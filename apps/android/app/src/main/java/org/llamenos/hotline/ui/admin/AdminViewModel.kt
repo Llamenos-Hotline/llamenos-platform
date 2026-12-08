@@ -4,6 +4,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,7 +13,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
+import org.llamenos.hotline.api.HubMembershipPendingException
 import org.llamenos.hotline.api.NoActiveHubException
 import org.llamenos.protocol.AdminErasureBody
 import org.llamenos.protocol.SharedEntry
@@ -61,7 +65,9 @@ import org.llamenos.hotline.api.SessionState
 import org.llamenos.hotline.crypto.BanReason
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.OpenedBanReason
+import org.llamenos.hotline.hub.ActiveHubState
 import org.llamenos.hotline.hub.InviteSigner
+import org.llamenos.hotline.hub.launchOnBrowsingChange
 import org.llamenos.hotline.model.Member
 import org.llamenos.hotline.model.MemberDirectory
 import javax.inject.Inject
@@ -172,6 +178,14 @@ data class AdminUiState(
     val adminShiftsError: String? = null,
     val showCreateShiftDialog: Boolean = false,
     val editingShift: ShiftResponse? = null,
+
+    // Fallback ring group: who is rung when no shift is scheduled. [fallbackPubkeys] is null
+    // until the server has said who is in it — an empty list means it said "nobody".
+    val fallbackPubkeys: List<String>? = null,
+    val fallbackCandidates: List<Member> = emptyList(),
+    val fallbackError: String? = null,
+    val showFallbackDialog: Boolean = false,
+    val isSavingFallback: Boolean = false,
 
     // Admin settings (transcription) — `globalEnabled` / `allowUserOptOut` of
     // `transcriptionSettingsSchema`, which is the whole of what the server has.
@@ -321,6 +335,7 @@ class AdminViewModel @Inject constructor(
     private val cryptoService: CryptoService,
     private val inviteSigner: InviteSigner,
     private val sessionState: SessionState,
+    private val activeHubState: ActiveHubState,
 ) : ViewModel() {
 
     companion object {
@@ -339,9 +354,38 @@ class AdminViewModel @Inject constructor(
     private val _nsecEvent = Channel<String>(Channel.CONFLATED)
     val nsecEvent = _nsecEvent.receiveAsFlow()
 
+    private var adminShiftsJob: Job? = null
+    private var fallbackJob: Job? = null
+
     init {
         val section = savedStateHandle.get<String>(SECTION_ARG)
         if (section != null) selectAdminSection(section) else loadVolunteers()
+        activeHubState.launchOnBrowsingChange(viewModelScope) { onBrowsingChanged() }
+    }
+
+    /**
+     * The Shifts tab shows one hub's schedule: when the browsed hub changes (or the hub list
+     * settles after the tab was opened) the previous hub's rows are dropped and, if the tab is
+     * the one on screen, read again.
+     */
+    private fun onBrowsingChanged() {
+        adminShiftsJob?.cancel()
+        fallbackJob?.cancel()
+        _uiState.update {
+            it.copy(
+                adminShifts = emptyList(),
+                isLoadingAdminShifts = false,
+                adminShiftsError = null,
+                showCreateShiftDialog = false,
+                editingShift = null,
+                fallbackPubkeys = null,
+                fallbackCandidates = emptyList(),
+                fallbackError = null,
+                showFallbackDialog = false,
+                isSavingFallback = false,
+            )
+        }
+        if (_uiState.value.selectedTab == AdminTab.SHIFTS) loadShiftsTab()
     }
 
     /**
@@ -356,7 +400,9 @@ class AdminViewModel @Inject constructor(
             AdminTab.INVITES -> loadInvites()
             AdminTab.FIELDS -> loadCustomFields()
             AdminTab.SCHEMA -> { /* Schema browser handled inline via SchemaBrowserViewModel */ }
-            AdminTab.SHIFTS -> loadAdminShifts()
+            // ShiftScheduleTab loads when it is shown, which also covers coming back to it
+            // from a shift's detail screen.
+            AdminTab.SHIFTS -> {}
             AdminTab.SETTINGS -> loadAdminSettings()
             AdminTab.SYSTEM_HEALTH -> loadSystemHealth()
         }
@@ -865,8 +911,15 @@ class AdminViewModel @Inject constructor(
 
     // ---- Admin Shift Management ----
 
+    /** Everything the Shifts tab shows. */
+    fun loadShiftsTab() {
+        loadAdminShifts()
+        loadFallbackGroup()
+    }
+
     fun loadAdminShifts() {
-        viewModelScope.launch {
+        adminShiftsJob?.cancel()
+        adminShiftsJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingAdminShifts = true, adminShiftsError = null) }
             try {
                 val response = apiService.request<ShiftsListResponse>(
@@ -875,9 +928,14 @@ class AdminViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(adminShifts = response.shifts, isLoadingAdminShifts = false)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: NoActiveHubException) {
                 // No hub to browse: nothing to load, which is not a failure (#2405, #2461).
                 _uiState.update { it.copy(adminShifts = emptyList(), isLoadingAdminShifts = false) }
+            } catch (_: HubMembershipPendingException) {
+                // The hub list is still loading: [onBrowsingChanged] reads again when it settles.
+                _uiState.update { it.copy(adminShifts = emptyList(), isLoadingAdminShifts = true) }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -887,6 +945,54 @@ class AdminViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * Read who is in the fallback ring group, then the hub's members to name them and to choose
+     * from. A user without `shifts:manage-fallback` is answered 403 and is simply not offered
+     * the section; any other failure is reported, never shown as an empty group.
+     */
+    fun loadFallbackGroup() {
+        fallbackJob?.cancel()
+        fallbackJob = viewModelScope.launch {
+            _uiState.update { it.copy(fallbackError = null) }
+            try {
+                val group = apiService.request<FallbackGroup>(
+                    "GET", apiService.activeHubPath("/api/shifts/fallback"),
+                )
+                _uiState.update { it.copy(fallbackPubkeys = group.userPubkeys) }
+                val directory = apiService.getMemberDirectory()
+                _uiState.update { it.copy(fallbackCandidates = directory.members) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: NoActiveHubException) {
+                _uiState.update { it.copy(fallbackPubkeys = null) }
+            } catch (_: HubMembershipPendingException) {
+                _uiState.update { it.copy(fallbackPubkeys = null) }
+            } catch (e: Exception) {
+                if (e is ApiException && e.code == 403) {
+                    _uiState.update { it.copy(fallbackPubkeys = null) }
+                } else {
+                    _uiState.update { it.copy(fallbackError = e.message ?: "Failed to load fallback group") }
+                }
+            }
+        }
+    }
+
+    fun dismissAdminShiftsError() {
+        _uiState.update { it.copy(adminShiftsError = null) }
+    }
+
+    fun dismissFallbackError() {
+        _uiState.update { it.copy(fallbackError = null) }
+    }
+
+    fun showFallbackDialog() {
+        _uiState.update { it.copy(showFallbackDialog = true) }
+    }
+
+    fun dismissFallbackDialog() {
+        _uiState.update { it.copy(showFallbackDialog = false) }
     }
 
     fun showCreateShiftDialog() {
@@ -991,13 +1097,14 @@ class AdminViewModel @Inject constructor(
 
     fun setFallbackGroup(volunteerIds: List<String>) {
         viewModelScope.launch {
-            _uiState.update { it.copy(adminShiftsError = null) }
+            _uiState.update { it.copy(showFallbackDialog = false, isSavingFallback = true, fallbackError = null) }
             try {
                 val request = FallbackGroup(userPubkeys = volunteerIds)
                 apiService.requestNoContent("PUT", apiService.activeHubPath("/api/shifts/fallback"), request)
+                _uiState.update { it.copy(fallbackPubkeys = volunteerIds, isSavingFallback = false) }
             } catch (e: Exception) {
                 _uiState.update {
-                    it.copy(adminShiftsError = e.message ?: "Failed to set fallback group")
+                    it.copy(isSavingFallback = false, fallbackError = e.message ?: "Failed to set fallback group")
                 }
             }
         }

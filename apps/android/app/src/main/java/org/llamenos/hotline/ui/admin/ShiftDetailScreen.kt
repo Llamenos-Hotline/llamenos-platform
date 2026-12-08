@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,6 +48,7 @@ import org.llamenos.hotline.model.Member
 import org.llamenos.hotline.model.dayIndices
 import org.llamenos.hotline.model.name
 import org.llamenos.hotline.model.labelRes
+import org.llamenos.hotline.ui.components.InfoBadge
 import org.llamenos.hotline.util.DateFormatUtils
 
 /**
@@ -118,7 +118,19 @@ fun ShiftDetailScreen(
                 }
             }
 
-            uiState.shift == null && !uiState.isLoading -> {
+            // The load failed: say so. It is not known whether the shift exists. Dismissing
+            // leaves the screen, so a failure can never turn into "not found".
+            uiState.shift == null && uiState.error != null -> {
+                org.llamenos.hotline.ui.components.ErrorCard(
+                    error = uiState.error ?: "",
+                    onDismiss = onNavigateBack,
+                    onRetry = { viewModel.loadShift(shiftId) },
+                    testTag = "shift-detail-error",
+                    modifier = Modifier.padding(paddingValues),
+                )
+            }
+
+            uiState.shift == null -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -187,17 +199,9 @@ fun ShiftDetailScreen(
                                     Spacer(Modifier.height(8.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         shift.dayIndices.forEach { day ->
-                                            AssistChip(
-                                                onClick = {},
-                                                label = {
-                                                    Text(
-                                                        text = DateFormatUtils.shortDayName(day),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                    )
-                                                },
-                                                modifier = Modifier
-                                                    .height(28.dp)
-                                                    .testTag("shift-day-$day"),
+                                            InfoBadge(
+                                                text = DateFormatUtils.shortDayName(day),
+                                                modifier = Modifier.testTag("shift-day-$day"),
                                             )
                                         }
                                     }
