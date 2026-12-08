@@ -73,7 +73,7 @@ function delivery(users: ReturnType<typeof user>[]) {
   const userNotifications = { sendAlert: vi.fn(async () => ({ delivered: true })) }
   const d = new IncidentDelivery({
     env: { SERVER_SECRET: 'ab'.repeat(32) } as never,
-    identity: { getUsers: vi.fn(async () => ({ users })) } as never,
+    identity: { listUserFacts: vi.fn(async () => ({ users })) } as never,
     roles: { getRoles: vi.fn(async () => ({ roles: ROLES })) } as never,
     shifts: {} as never,
     userNotifications,
@@ -157,7 +157,7 @@ describe('resolveIncidentHolders', () => {
       // A super-admin who IS a member of this hub is a holder like anyone else.
       { ...user('member-admin', ['role-volunteer']), roles: ['role-super-admin'] },
     ]
-    const identity = { getUsers: vi.fn(async () => ({ users })) }
+    const identity = { listUserFacts: vi.fn(async () => ({ users })) }
     const settings = { getRoles: vi.fn(async () => ({ roles: ROLES })) }
 
     const spam = await resolveIncidentHolders(identity as never, settings as never, HUB, 'spam')
@@ -165,7 +165,7 @@ describe('resolveIncidentHolders', () => {
 
     expect(spam.map((h) => h.pubkey)).toEqual(['spam', 'member-admin'])
     expect(provider.map((h) => h.pubkey)).toEqual(['prov', 'member-admin'])
-    expect(identity.getUsers).toHaveBeenCalledWith(HUB)
+    expect(identity.listUserFacts).toHaveBeenCalledWith(HUB)
   })
 })
 
@@ -233,7 +233,7 @@ describe('platform-scope incidents (#2347)', () => {
       user('vol', ['role-volunteer']),
     ]
     const holders = await resolvePlatformIncidentHolders(
-      { getUsers: vi.fn(async () => ({ users })) } as never,
+      { listUserFacts: vi.fn(async () => ({ users })) } as never,
       { getRoles: vi.fn(async () => ({ roles: ROLES })) } as never,
     )
     expect(holders.map((h) => h.pubkey)).toEqual(['operator'])

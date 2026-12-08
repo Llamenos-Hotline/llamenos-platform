@@ -41,7 +41,7 @@ function makeApp(opts: {
   }
 
   const mockIdentity = {
-    getUsers: vi.fn().mockResolvedValue({ users: [] }),
+    listUserFacts: vi.fn().mockResolvedValue({ users: [] }),
     ...ringIdentityStub([]),
   }
 
@@ -215,7 +215,7 @@ describe('GET /system/health', () => {
       { pubkey: 'pk2', active: true, onBreak: true, roles: [], hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }] },
       { pubkey: 'pk3', active: false, onBreak: false, roles: [], hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }] },
     ]
-    mockIdentity.getUsers.mockResolvedValue({ users: roster })
+    mockIdentity.listUserFacts.mockResolvedValue({ users: roster })
     // `onlineNow` is presence, which reads the ring resolver's roster (#2181).
     Object.assign(mockIdentity, ringIdentityStub(roster))
     mockShifts.getCurrentVolunteers.mockResolvedValue(['pk1', 'pk2'])
@@ -229,9 +229,9 @@ describe('GET /system/health', () => {
     expect(users.shiftCoverage).toBe(100) // 2 on shift / 2 active = 100%
   })
 
-  it('returns zero user counts when getUsers throws', async () => {
+  it('returns zero user counts when listUserFacts throws', async () => {
     const { app, mockIdentity } = makeApp()
-    mockIdentity.getUsers.mockRejectedValue(new Error('DB error'))
+    mockIdentity.listUserFacts.mockRejectedValue(new Error('DB error'))
 
     const res = await app.request('/health')
     // Should still return 200 due to Promise.allSettled

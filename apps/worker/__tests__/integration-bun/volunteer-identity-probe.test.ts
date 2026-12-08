@@ -272,8 +272,9 @@ describe('the values are sealed, not lost: the API answers them where a client i
   })
 
   it('the ring leg and the push send still get the number and the tokens', async () => {
-    const { users: ringable } = await services.identity.getUsers()
-    expect(ringable.find(u => u.pubkey === VOLUNTEER)?.phone).toBe(PROBE.newPhone)
+    const { phones, unopenable } = await services.identity.openRingPhones([VOLUNTEER])
+    expect(unopenable).toEqual([])
+    expect(phones.get(VOLUNTEER)).toBe(PROBE.newPhone)
     expect((await services.identity.getDevices(VOLUNTEER)).devices.map(d => d.pushToken)).toContain(PROBE.pushToken)
     expect((await services.identity.getVoipTokens([VOLUNTEER])).devices.map(d => d.voipToken)).toContain(PROBE.voipToken)
   })

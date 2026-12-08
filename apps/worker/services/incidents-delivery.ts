@@ -55,13 +55,13 @@ export interface IncidentHolder {
  * Inactive accounts are skipped.
  */
 export async function resolveIncidentHolders(
-  identity: Pick<IdentityService, 'getUsers'>,
+  identity: Pick<IdentityService, 'listUserFacts'>,
   rolesService: Pick<RolesService, 'getRoles'>,
   hubId: string,
   category: IncidentCategory,
 ): Promise<IncidentHolder[]> {
   const permission = INCIDENT_CATEGORIES[category].permission
-  const [{ users }, { roles }] = await Promise.all([identity.getUsers(hubId), rolesService.getRoles()])
+  const [{ users }, { roles }] = await Promise.all([identity.listUserFacts(hubId), rolesService.getRoles()])
   return users
     .filter((u) => u.active)
     .filter((u) => (u.hubRoles ?? []).some((assignment) => assignment.hubId === hubId))
@@ -75,10 +75,10 @@ export async function resolveIncidentHolders(
  * that belongs to no hub. Inactive accounts are skipped.
  */
 export async function resolvePlatformIncidentHolders(
-  identity: Pick<IdentityService, 'getUsers'>,
+  identity: Pick<IdentityService, 'listUserFacts'>,
   rolesService: Pick<RolesService, 'getRoles'>,
 ): Promise<IncidentHolder[]> {
-  const [{ users }, { roles }] = await Promise.all([identity.getUsers(), rolesService.getRoles()])
+  const [{ users }, { roles }] = await Promise.all([identity.listUserFacts(), rolesService.getRoles()])
   return users
     .filter((u) => u.active)
     .filter((u) => permissionGranted(resolvePermissions(u.roles, roles), PLATFORM_INCIDENT_PERMISSION))

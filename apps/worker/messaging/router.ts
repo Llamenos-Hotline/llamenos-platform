@@ -528,8 +528,10 @@ async function tryAutoAssign(
     const onShiftPubkeys = await services.shifts.getCurrentVolunteers(hubId)
     if (onShiftPubkeys.length === 0) return
 
-    // 3. Get user details to filter by channel capability
-    const { users: allUsers } = await services.identity.getUsers()
+    // 3. Get user details to filter by channel capability. No seal is opened to
+    // choose an assignee (#2181): a row whose name or number will not open
+    // cannot stop this conversation being assigned.
+    const { users: allUsers } = await services.identity.listUserFacts()
     const { roles: roleDefs } = await services.roles.getRoles()
     // The assignee must be able to claim conversations in the conversation's
     // hub — a volunteer removed from the hub may linger in its shift roster (#1037).

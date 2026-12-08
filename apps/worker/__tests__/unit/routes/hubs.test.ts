@@ -673,7 +673,7 @@ describe('hubs routes', () => {
           hubStorage: {
             getHubStorageCredentials: getHubStorageCredentialsSpy,
           },
-          identity: { getUsers: vi.fn().mockResolvedValue({ users: [] }) },
+          identity: { listUserFacts: vi.fn().mockResolvedValue({ users: [] }) },
           hubBlobs,
         },
       })
@@ -694,7 +694,7 @@ describe('hubs routes', () => {
         permissions: ['system:manage-hubs'],
         serviceMock: {
           hubs: { deleteHub: deleteHubSpy }, hubStorage: { getHubStorageCredentials: getHubStorageCredentialsSpy },
-          identity: { getUsers: vi.fn().mockResolvedValue({ users: [] }) },
+          identity: { listUserFacts: vi.fn().mockResolvedValue({ users: [] }) },
           hubBlobs: {
             eraseForHub: vi.fn().mockRejectedValue(new SealedRecordingDeleteError('hub-1', [
               { callId: 'call-1', error: 'the server\'s copy of the recording could not be deleted: store down' },
@@ -723,8 +723,8 @@ describe('hubs routes', () => {
     // member the deletion leaves roleless loses their SIP identity (#1540).
     it('reads the roster before deleting and revokes the roleless members', async () => {
       const order: string[] = []
-      const getUsersSpy = vi.fn().mockImplementation(async () => {
-        order.push('getUsers')
+      const listUserFactsSpy = vi.fn().mockImplementation(async () => {
+        order.push('listUserFacts')
         return { users: [{ pubkey: 'member-1' }, { pubkey: 'member-2' }] }
       })
       const getUserInternalSpy = vi.fn().mockImplementation(async (pk: string) => {
@@ -747,13 +747,13 @@ describe('hubs routes', () => {
           providerConfig: {
             getTelephonyProvider: getTelephonyProviderSpy,
           },
-          identity: { getUsers: getUsersSpy, getUserInternal: getUserInternalSpy },
+          identity: { listUserFacts: listUserFactsSpy, getUserInternal: getUserInternalSpy },
         },
       })
 
       expect((await app.request('/hubs/hub-1', { method: 'DELETE' })).status).toBe(200)
-      expect(getUsersSpy).toHaveBeenCalledWith('hub-1')
-      expect(order[0]).toBe('getUsers')
+      expect(listUserFactsSpy).toHaveBeenCalledWith('hub-1')
+      expect(order[0]).toBe('listUserFacts')
       expect(order[1]).toBe('deleteHub')
       // Only the member left with no hub role is checked against the PBX.
       expect(getTelephonyProviderSpy).toHaveBeenCalledTimes(1)
@@ -770,7 +770,7 @@ describe('hubs routes', () => {
           hubStorage: {
             getHubStorageCredentials: vi.fn().mockResolvedValue(undefined),
           },
-          identity: { getUsers: vi.fn().mockRejectedValue(new Error('db down')) },
+          identity: { listUserFacts: vi.fn().mockRejectedValue(new Error('db down')) },
         },
       })
       expect((await app.request('/hubs/hub-1', { method: 'DELETE' })).status).toBe(200)
@@ -793,7 +793,7 @@ describe('hubs routes', () => {
           hubStorage: {
             getHubStorageCredentials: vi.fn().mockResolvedValue({ userName: 'hub-user' }),
           },
-          identity: { getUsers: vi.fn().mockResolvedValue({ users: [] }) },
+          identity: { listUserFacts: vi.fn().mockResolvedValue({ users: [] }) },
         },
       })
       expect((await app.request('/hubs/hub-1', { method: 'DELETE' })).status).toBe(200)
@@ -810,7 +810,7 @@ describe('hubs routes', () => {
           hubs: {
             deleteHub: vi.fn().mockRejectedValue(new ServiceError(502, 'Hub deletion refused: caller audio is still held')),
           },
-          identity: { getUsers: vi.fn().mockResolvedValue({ users: [] }) },
+          identity: { listUserFacts: vi.fn().mockResolvedValue({ users: [] }) },
         },
       })
       const res = await app.request('/hubs/hub-1', { method: 'DELETE' })

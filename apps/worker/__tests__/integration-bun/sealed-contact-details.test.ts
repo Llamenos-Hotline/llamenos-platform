@@ -33,6 +33,7 @@ import { createDatabase } from '../../db'
 import { devices, users } from '../../db/schema'
 import { IdentityService } from '../../services/identity'
 import { resolveRingableVolunteers } from '../../services/ringing'
+import { getHubPresence } from '../../services/presence'
 import type { Services } from '../../services'
 import { DEFAULT_ROLES } from '@shared/permissions'
 import { openPushToken, openUserPhone, sealPushToken } from '../../lib/crypto'
@@ -165,7 +166,7 @@ describe('one row whose seal will not open does not stop ringing (#2181)', () =>
       shifts: { getCurrentVolunteers: async () => onShift },
       activeShifts: { listClockedInPubkeys: async () => new Set(onShift) },
       callSettings: { getFallbackGroup: async () => ({ userPubkeys: [] }) },
-      calls: { getBusyPubkeys: async () => new Set<string>() },
+      calls: { getBusyPubkeys: async () => new Set<string>(), getActiveCalls: async () => [] },
       roles: { getRoles: async () => ({ roles: DEFAULT_ROLES }) },
       identity,
     } as unknown as Services
@@ -199,6 +200,29 @@ describe('one row whose seal will not open does not stop ringing (#2181)', () =>
     expect(phones.get(MARIA)).toBe(PHONE)
     expect(phones.get(JUAN)).toBe(OTHER_PHONE)
     expect(unopenable).toEqual([])
+  })
+
+  it('presence for a roster holding the damaged rows still answers, and lists them as a call would ring them', async () => {
+    const roster = [MARIA, DAMAGED, BAD_NAME]
+    const presence = await getHubPresence(ringServices(roster), RING_HUB)
+    expect(presence.users.map(u => u.pubkey).sort()).toEqual([...roster].sort())
+    expect(presence.users.every(u => u.status === 'available')).toBe(true)
+    expect(presence.availableVolunteers).toBe(roster.length)
+  })
+
+  it('the seal-free listing every non-display decision reads lists the damaged rows, and carries no name or number', async () => {
+    const { users: everyone } = await identity.listUserFacts()
+    for (const pubkey of RINGABLE) expect(everyone.some(u => u.pubkey === pubkey)).toBe(true)
+    const damaged = everyone.find(u => u.pubkey === DAMAGED)
+    expect(damaged?.hasPhone).toBe(true)
+    expect(damaged).not.toHaveProperty('name')
+    expect(damaged).not.toHaveProperty('phone')
+    expect(damaged).not.toHaveProperty('encryptedSecretKey')
+
+    // Under a hub, only its members, each scoped to their assignment in it — as getUsers(hubId).
+    const { users: members } = await identity.listUserFacts(RING_HUB)
+    expect(members.map(u => u.pubkey).sort()).toEqual([...RINGABLE].sort())
+    expect(members.every(u => u.hubRoles?.every(hr => hr.hubId === RING_HUB))).toBe(true)
   })
 
   it("a damaged row in the roster itself costs only that volunteer's phone leg", async () => {

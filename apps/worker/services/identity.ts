@@ -119,17 +119,27 @@ function ringsPstn(callPreference: string | null | undefined): boolean {
   return PSTN_CALL_PREFERENCES.has(callPreference ?? 'phone')
 }
 
-/** Map a DB volunteer row to the legacy User interface shape; `phone` and `name` are the opened values. */
-function rowToUser(row: typeof users.$inferSelect, phone: string, name: string): User {
+/**
+ * A user as far as a server-side decision needs them — who a call rings or a
+ * conversation is assigned to, who is paged for an incident, who a record key
+ * is wrapped for, whose SIP endpoint is torn down (#2181). It carries no opened
+ * value: no name, and the phone only as whether one is stored. Reading it
+ * decrypts nothing, so a seal anywhere on the instance that will not open
+ * cannot stop any of those decisions. Display paths, which do need the name or
+ * number, read a {@link User} and fail loudly on a seal that will not open.
+ */
+export type UserFacts = Omit<User, 'name' | 'phone' | 'encryptedSecretKey'> & {
+  hasPhone: boolean
+}
+
+/** Map a DB volunteer row to {@link UserFacts}, opening nothing. */
+function rowToUserFacts(row: typeof users.$inferSelect): UserFacts {
   return {
     pubkey: row.pubkey,
-    name,
-    phone,
     roles: row.roles,
     hubRoles: (row.hubRoles as User['hubRoles']) ?? [],
     active: row.active,
     createdAt: row.createdAt.toISOString(),
-    encryptedSecretKey: row.encryptedSecretKey ?? '',
     transcriptionEnabled: row.transcriptionEnabled ?? true,
     spokenLanguages: row.spokenLanguages ?? [],
     uiLanguage: row.uiLanguage ?? 'en',
@@ -142,7 +152,14 @@ function rowToUser(row: typeof users.$inferSelect, phone: string, name: string):
     maxCaseAssignments: row.maxCaseAssignments ?? undefined,
     teamId: row.teamId ?? undefined,
     supervisorPubkey: row.supervisorPubkey ?? undefined,
+    hasPhone: row.phoneSealed !== null,
   }
+}
+
+/** Map a DB volunteer row to the legacy User interface shape; `phone` and `name` are the opened values. */
+function rowToUser(row: typeof users.$inferSelect, phone: string, name: string): User {
+  const { hasPhone: _hasPhone, ...facts } = rowToUserFacts(row)
+  return { ...facts, name, phone, encryptedSecretKey: row.encryptedSecretKey ?? '' }
 }
 
 /** The display name a configured (ADMIN_PUBKEY) or bootstrapped admin starts with. */
@@ -196,9 +213,7 @@ export interface MemberDirectoryEntry {
  * of the volunteers it dials with {@link IdentityService.openRingPhones},
  * one row at a time.
  */
-export type RingCandidate = Pick<User, 'pubkey' | 'roles' | 'hubRoles' | 'active' | 'onBreak' | 'callPreference'> & {
-  hasPhone: boolean
-}
+export type RingCandidate = Pick<UserFacts, 'pubkey' | 'roles' | 'hubRoles' | 'active' | 'onBreak' | 'callPreference' | 'hasPhone'>
 
 /**
  * The phones a call's PSTN legs dial. `unopenable` lists the volunteers whose
@@ -257,7 +272,7 @@ function hubMember(hubId: string): SQL {
 }
 
 /** A user as seen from inside one hub: their role assignments in other hubs are not its business */
-function scopeToHub(user: User, hubId: string | undefined): User {
+function scopeToHub<U extends Pick<User, 'hubRoles'>>(user: U, hubId: string | undefined): U {
   if (!hubId) return user
   return { ...user, hubRoles: (user.hubRoles ?? []).filter(hr => hr.hubId === hubId) }
 }
@@ -944,6 +959,19 @@ export class IdentityService {
   async getUsers(hubId?: string): Promise<{ users: ReturnType<typeof sanitizeUser>[] }> {
     const rows = await this.listableUserRows(hubId)
     return { users: rows.map(r => sanitizeUser(scopeToHub(this.toUser(r), hubId))) }
+  }
+
+  /**
+   * The same people {@link getUsers} lists — a hub's members, each scoped to
+   * their assignment in it, or every user on the instance; never a revoked
+   * signing key — as {@link UserFacts}, opening no seal (#2181). For every
+   * caller that decides something about users without showing their name or
+   * number: one row whose seal will not open cannot fail that decision for
+   * everyone else.
+   */
+  async listUserFacts(hubId?: string): Promise<{ users: UserFacts[] }> {
+    const rows = await this.listableUserRows(hubId)
+    return { users: rows.map(r => scopeToHub(rowToUserFacts(r), hubId)) }
   }
 
   private async listableUserRows(hubId?: string): Promise<(typeof users.$inferSelect)[]> {

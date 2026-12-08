@@ -100,7 +100,7 @@ function makeApp(opts: {
   }
   const mockIdentity = {
     listAdminEnvelopeRecipients: vi.fn().mockResolvedValue([HEX64]),
-    getUsers: vi.fn().mockResolvedValue({ users: opts.users ?? [] }),
+    listUserFacts: vi.fn().mockResolvedValue({ users: opts.users ?? [] }),
     // Mirrors IdentityService.resolveDeviceEncryptionPubkeys: users with no
     // registered device key are ABSENT from the map, never mapped to [].
     resolveDeviceEncryptionPubkeys: vi.fn(async (pubkeys: string[]) => {

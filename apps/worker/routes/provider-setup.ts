@@ -510,7 +510,7 @@ providerSetup.post('/configure',
         numberScope(c),
       )
       if (previous?.type === 'asterisk' && body.provider !== 'asterisk') {
-        const { users } = await services.identity.getUsers()
+        const { users } = await services.identity.listUserFacts()
         await removeAllVolunteerEndpoints(
           previous,
           users.map((u) => u.pubkey),
