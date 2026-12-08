@@ -77,6 +77,19 @@ fun interface InviteSigner {
     suspend fun signInvite(hubId: String, bundleIds: List<String>): SignedInviteFields
 }
 
+/**
+ * Makes a user hold exactly a set of bundles in a hub, as links this device
+ * signs. The narrow seam the admin screens need, so they are testable without
+ * the native crate.
+ */
+fun interface MemberBundlesWriter {
+    /**
+     * `emptyList()` removes [user] from [hubId]. A revoke re-keys in the same
+     * action; the result is how many groups it left rotation pending.
+     */
+    suspend fun setMemberBundles(hubId: String, user: String, bundleIds: List<String>): Int
+}
+
 @Singleton
 class HubChainService @Inject constructor(
     private val apiService: ApiService,
@@ -84,7 +97,7 @@ class HubChainService @Inject constructor(
     private val keyValueStore: KeyValueStore,
     /** The format-2 keyring, which follows every verification of every member hub (#2961). */
     val groupKeys: GroupKeysService,
-) : InviteSigner {
+) : InviteSigner, MemberBundlesWriter {
     sealed interface Status {
         data class Verified(
             val seq: Int,
@@ -328,34 +341,37 @@ class HubChainService @Inject constructor(
      */
     suspend fun appendIntents(hubId: String, intents: suspend (HubChainVerified) -> List<JsonObject>): HubChainVerified {
         val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
-        return serialised(hubId) {
-            var result: HubChainVerified? = null
-            for (attempt in 1..APPEND_ATTEMPTS) {
-                val status = loadNow(hubId)
-                val verified = _verified.value[hubId]
-                if (status !is Status.Verified || verified == null) throw WriteRefusedException(hubId, status)
-                val wanted = intents(verified)
-                if (wanted.isEmpty()) { result = verified; break }
-                val signerHead = ownHead(signer)
-                var prev = verified.head
-                try {
-                    for (intent in wanted) {
-                        val signed = sign(hubId, prev, signer, signerHead, intent)
-                        append(hubId, signed)
-                        advanceAnchor(hubId, signed.head)
-                        prev = signed.head
-                    }
-                } catch (e: ApiException) {
-                    if (e.isChainHeadMoved && attempt < APPEND_ATTEMPTS) continue
-                    throw e
+        return serialised(hubId) { appendIntentsNow(hubId, signer, intents) }
+    }
+
+    /** [appendIntents], for a caller already holding the hub's queue. */
+    private suspend fun appendIntentsNow(hubId: String, signer: String, intents: suspend (HubChainVerified) -> List<JsonObject>): HubChainVerified {
+        var result: HubChainVerified? = null
+        for (attempt in 1..APPEND_ATTEMPTS) {
+            val status = loadNow(hubId)
+            val verified = _verified.value[hubId]
+            if (status !is Status.Verified || verified == null) throw WriteRefusedException(hubId, status)
+            val wanted = intents(verified)
+            if (wanted.isEmpty()) { result = verified; break }
+            val signerHead = ownHead(signer)
+            var prev = verified.head
+            try {
+                for (intent in wanted) {
+                    val signed = sign(hubId, prev, signer, signerHead, intent)
+                    append(hubId, signed)
+                    advanceAnchor(hubId, signed.head)
+                    prev = signed.head
                 }
-                val after = loadNow(hubId)
-                result = _verified.value[hubId]
-                if (after !is Status.Verified || result == null) throw WriteRefusedException(hubId, after)
-                break
+            } catch (e: ApiException) {
+                if (e.isChainHeadMoved && attempt < APPEND_ATTEMPTS) continue
+                throw e
             }
-            result ?: throw WriteRefusedException(hubId, Status.None)
+            val after = loadNow(hubId)
+            result = _verified.value[hubId]
+            if (after !is Status.Verified || result == null) throw WriteRefusedException(hubId, after)
+            break
         }
+        return result ?: throw WriteRefusedException(hubId, Status.None)
     }
 
     /**
@@ -369,29 +385,37 @@ class HubChainService @Inject constructor(
      */
     suspend fun appendKeyringLinks(hubId: String, next: suspend (HubChainVerified, ChainHead) -> JsonElement?): HubChainVerified {
         val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
-        return serialised(hubId) {
-            var lost = 0
-            var appended = 0
-            var done: HubChainVerified? = null
-            while (done == null) {
-                val status = loadNow(hubId)
-                val verified = _verified.value[hubId]
-                if (status !is Status.Verified || verified == null) throw WriteRefusedException(hubId, status)
-                val link = next(verified, ownHead(signer))
-                if (link == null) {
-                    done = verified
-                    continue
-                }
-                // A decision that never converges must not grow the chain without bound.
-                check(appended < KEYRING_LINKS_PER_RUN) { "hub $hubId: more than $KEYRING_LINKS_PER_RUN keyring links in one run" }
-                try {
-                    apiService.request<JsonObject>("POST", apiService.hubPath(hubId, "/api/chain"), buildJsonObject { put("link", link) })
-                    appended++
-                } catch (e: ApiException) {
-                    if (e.code != 409 || ++lost >= APPEND_ATTEMPTS) throw e
-                }
+        return serialised(hubId) { appendKeyringLinksNow(hubId, signer, next) }
+    }
+
+    /** [appendKeyringLinks], for a caller already holding the hub's queue. */
+    private suspend fun appendKeyringLinksNow(
+        hubId: String,
+        signer: String,
+        next: suspend (HubChainVerified, ChainHead) -> JsonElement?,
+    ): HubChainVerified {
+        var lost = 0
+        var appended = 0
+        while (true) {
+            val status = loadNow(hubId)
+            val verified = _verified.value[hubId]
+            if (status !is Status.Verified || verified == null) throw WriteRefusedException(hubId, status)
+            val link = next(verified, ownHead(signer)) ?: return verified
+            // A decision that never converges must not grow the chain without bound.
+            check(appended < KEYRING_LINKS_PER_RUN) { "hub $hubId: more than $KEYRING_LINKS_PER_RUN keyring links in one run" }
+            try {
+                apiService.request<JsonObject>("POST", apiService.hubPath(hubId, "/api/chain"), buildJsonObject { put("link", link) })
+                appended++
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is ApiException && e.code == 409 && ++lost < APPEND_ATTEMPTS) continue
+                // The keyring holds the secret of the link that never landed until it
+                // next loads the chain, and refuses to grant while it does.
+                runCatching { loadNow(hubId) }
+                    .onFailure { android.util.Log.w("HubChainService", "hub $hubId: could not re-verify after a refused append: ${it.message}") }
+                throw e
             }
-            done
         }
     }
 
@@ -439,16 +463,56 @@ class HubChainService @Inject constructor(
         }
     }
 
-    /** Make [user] hold exactly [bundleIds] in [hubId]; `emptyList()` removes them. */
-    suspend fun setMemberBundles(hubId: String, user: String, bundleIds: List<String>): HubChainVerified {
+    /**
+     * Make [user] hold exactly [bundleIds] in [hubId]; `emptyList()` removes them.
+     *
+     * A revoke re-keys in the same action ([rotateAfterRemovalNow]): removing someone
+     * IS the authorisation to rotate what they could hold. A grant rotates nothing —
+     * a new member is granted the existing epochs, history included (#2961 Model 5).
+     */
+    override suspend fun setMemberBundles(hubId: String, user: String, bundleIds: List<String>): Int {
         val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
-        return appendIntents(hubId) { verified ->
-            val held = verified.state.members.firstOrNull { it.user == user }?.bundles?.toSet() ?: emptySet()
-            val wanted = bundleIds.toSet()
-            missingBundlePolicies(hubId, signer, verified.state, bundleIds) +
-                (wanted - held).sorted().map { b -> buildJsonObject { put("type", "roleGrant"); put("user", user); put("bundle", b) } } +
-                (held - wanted).sorted().map { b -> buildJsonObject { put("type", "roleRevoke"); put("user", user); put("bundle", b) } }
+        return serialised(hubId) {
+            var revoked = false
+            appendIntentsNow(hubId, signer) { verified ->
+                val held = verified.state.members.firstOrNull { it.user == user }?.bundles?.toSet() ?: emptySet()
+                val wanted = bundleIds.toSet()
+                val revokes = (held - wanted).sorted().map { b -> buildJsonObject { put("type", "roleRevoke"); put("user", user); put("bundle", b) } }
+                revoked = revokes.isNotEmpty()
+                missingBundlePolicies(hubId, signer, verified.state, bundleIds) +
+                    (wanted - held).sorted().map { b -> buildJsonObject { put("type", "roleGrant"); put("user", user); put("bundle", b) } } +
+                    revokes
+            }
+            if (revoked) rotateAfterRemovalNow(hubId, signer, user) else 0
         }
+    }
+
+    /**
+     * The second half of a removal, inside the same hold of the hub's queue: a
+     * `removal` epoch for every group [removed] could still hold, then the grants of
+     * those epochs, whose secrets only this device holds until it has made them.
+     *
+     * A refused rotation does not undo the removal. The groups it left are counted in
+     * the result, and an admin's desktop job (`maintain-groups`) is the backstop.
+     */
+    private suspend fun rotateAfterRemovalNow(hubId: String, signer: String, removed: String): Int {
+        try {
+            appendKeyringLinksNow(hubId, signer) { verified, head ->
+                if (managesRoles(verified.state, signer)) groupKeys.nextRemovalEpochLink(hubId, head, removed) else null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("HubChainService", "hub $hubId: the removal stands; a key rotation is pending: ${e.message}")
+        }
+        try {
+            groupKeys.grantPendingEpochs(hubId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("HubChainService", "hub $hubId: the new epochs are not yet granted: ${e.message}")
+        }
+        return groupKeys.rotationPending(hubId).count { it.awaitsAdminAfterRemovalOf(removed) }
     }
 
     /** The anchor an invite into [hubId] carries (§5.7): this device's verified head after defining its bundles. */

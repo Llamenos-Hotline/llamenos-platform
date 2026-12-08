@@ -62,6 +62,7 @@ import org.llamenos.hotline.crypto.BanReason
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.OpenedBanReason
 import org.llamenos.hotline.hub.InviteSigner
+import org.llamenos.hotline.hub.MemberBundlesWriter
 import org.llamenos.hotline.model.Member
 import org.llamenos.hotline.model.MemberDirectory
 import javax.inject.Inject
@@ -126,6 +127,8 @@ data class AdminUiState(
     val volunteers: List<Member> = emptyList(),
     val isLoadingVolunteers: Boolean = false,
     val volunteersError: String? = null,
+    /** Groups the last removal could not re-key in the same action (#2961). */
+    val rotationPendingGroups: Int = 0,
     val volunteerSearchQuery: String = "",
     val showAddVolunteerDialog: Boolean = false,
     val createdVolunteerDeviceKey: String? = null,
@@ -321,6 +324,7 @@ class AdminViewModel @Inject constructor(
     private val cryptoService: CryptoService,
     private val inviteSigner: InviteSigner,
     private val sessionState: SessionState,
+    private val memberBundles: MemberBundlesWriter,
 ) : ViewModel() {
 
     companion object {
@@ -727,9 +731,14 @@ class AdminViewModel @Inject constructor(
 
     fun deleteVolunteer(volunteerId: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(showDeleteVolunteerDialog = null, volunteersError = null) }
+            _uiState.update { it.copy(showDeleteVolunteerDialog = null, volunteersError = null, rotationPendingGroups = 0) }
             try {
+                val hubId = apiService.activeHubIdOrThrow()
+                // The account first, while they are still a member; then off the hub's
+                // chain, which re-keys what they could read in the same action.
                 apiService.requestNoContent("DELETE", "/api/users/$volunteerId")
+                val pending = memberBundles.setMemberBundles(hubId, volunteerId, emptyList())
+                _uiState.update { it.copy(rotationPendingGroups = pending) }
                 loadVolunteers()
             } catch (e: Exception) {
                 _uiState.update {

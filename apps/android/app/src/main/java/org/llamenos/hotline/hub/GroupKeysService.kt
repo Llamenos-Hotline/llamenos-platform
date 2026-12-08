@@ -60,6 +60,19 @@ class GroupKeysService @Inject constructor(
     @Serializable
     private data class Held(val held: List<HeldEpoch>)
 
+    /**
+     * A group whose current epoch someone who could hold it is no longer entitled
+     * to (the crate's `rotationPending`). [departed] names them by user key.
+     */
+    @Serializable
+    data class RotationPending(val group: String, val kind: String, val departed: List<String>) {
+        /** An admin's to rotate because [user] was removed: a user group only its subject signs. */
+        fun awaitsAdminAfterRemovalOf(user: String): Boolean = kind != "user" && user in departed
+    }
+
+    @Serializable
+    private data class Pending(val pending: List<RotationPending>)
+
     private val json = Json { ignoreUnknownKeys = true }
     private val _alerts = MutableStateFlow<Map<String, List<KeyAlert>>>(emptyMap())
     private val _held = MutableStateFlow<Map<String, List<HeldEpoch>>>(emptyMap())
@@ -131,6 +144,31 @@ class GroupKeysService @Inject constructor(
                     put("signerUserHead", json.encodeToJsonElement(ChainHead.serializer(), signerUserHead))
                     put("target", buildJsonObject { put("kind", "user"); put("subject", me) })
                     put("reason", "create")
+                }.toString(),
+            ),
+        )
+    }
+
+    /** The groups due a rotation in [hubId], per the crate's one departed-holder rule. */
+    suspend fun rotationPending(hubId: String): List<RotationPending> =
+        json.decodeFromString<Pending>(
+            cryptoService.v2Call(buildJsonObject { put("op", "rotationPending"); put("hub", hubId) }.toString()),
+        ).pending
+
+    /**
+     * The next `removal` epoch this device signs for a group [removed] could still
+     * hold, or null once none is left (#2961).
+     */
+    suspend fun nextRemovalEpochLink(hubId: String, signerUserHead: ChainHead, removed: String): JsonElement? {
+        val due = rotationPending(hubId).firstOrNull { it.awaitsAdminAfterRemovalOf(removed) } ?: return null
+        return json.parseToJsonElement(
+            cryptoService.v2Call(
+                buildJsonObject {
+                    put("op", "rotateGroup")
+                    put("hub", hubId)
+                    put("signerUserHead", json.encodeToJsonElement(ChainHead.serializer(), signerUserHead))
+                    put("target", buildJsonObject { put("group", due.group) })
+                    put("reason", "removal")
                 }.toString(),
             ),
         )

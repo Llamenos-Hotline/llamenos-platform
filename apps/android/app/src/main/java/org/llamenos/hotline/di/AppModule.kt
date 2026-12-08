@@ -10,6 +10,7 @@ import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.ConversationThreadKeys
 import org.llamenos.hotline.hub.HubChainService
 import org.llamenos.hotline.hub.InviteSigner
+import org.llamenos.hotline.hub.MemberBundlesWriter
 import org.llamenos.hotline.hub.ThreadKeysService
 import org.llamenos.hotline.service.AndroidUnifiedPushGateway
 import org.llamenos.hotline.service.UnifiedPushGateway
@@ -52,6 +53,10 @@ abstract class AppModule {
     @Binds
     @Singleton
     abstract fun bindInviteSigner(hubChain: HubChainService): InviteSigner
+
+    @Binds
+    @Singleton
+    abstract fun bindMemberBundlesWriter(hubChain: HubChainService): MemberBundlesWriter
 
     @Binds
     @Singleton
