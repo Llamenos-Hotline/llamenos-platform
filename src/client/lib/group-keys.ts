@@ -33,6 +33,7 @@ import {
   type DocRef,
   type SealedHeader,
   type SealedTier,
+  type HostOpenableTierName,
   type SealedTierName,
   type V2KeyAlert,
   type V2RotationPending,
@@ -286,8 +287,8 @@ export async function openNotesExport(file: NotesExportFile): Promise<Uint8Array
   return openTier(file.doc, 'export', file.sealed)
 }
 
-/** Open any tier with whichever epoch or thread secret this device holds. */
-export async function openTier(doc: DocRef, tier: SealedTierName, sealed: { format: number; blob: string; headers: SealedHeader[] }): Promise<Uint8Array> {
+/** Open any host-openable tier (never `thread-key`) with whichever epoch or thread secret this device holds. */
+export async function openTier(doc: DocRef, tier: HostOpenableTierName, sealed: { format: number; blob: string; headers: SealedHeader[] }): Promise<Uint8Array> {
   const { plaintextHex } = await v2Call(user(), 'openTier', { format: sealed.format, doc, tier, blob: sealed.blob, headers: sealed.headers })
   return hexToBytes(plaintextHex)
 }

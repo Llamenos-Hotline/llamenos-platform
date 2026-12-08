@@ -983,6 +983,25 @@ pub(crate) fn generate_thread_key() -> Value {
             name,
         ));
     }
+    // A held generation's secret is never returned to the host.
+    for (name, g) in [
+        ("generation 1's secret is not returned to the host", &gen1),
+        ("generation 2's secret is not returned to the host", &gen2),
+        ("generation 3's secret is not returned to the host", &gen3),
+    ] {
+        steps.push(bad(
+            name,
+            "openTier",
+            open_step(
+                g.record.format,
+                &thread_key::generation_doc(HUB, &g.record),
+                Tier::ThreadKey,
+                &g.sealed.blob,
+                &g.sealed.headers,
+            ),
+            "thread_key_not_host_readable",
+        ));
+    }
     steps.push(bad("a client seal to the unsigned generation 1", "sealTier", json!({"doc": mdoc("msg-9"), "tier": "message", "plaintextHex": "00", "threads": [g1.record]}), "thread_unsigned_seal"));
     let mut unsigned = gen2.clone();
     unsigned.record.signer = None;

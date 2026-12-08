@@ -961,7 +961,7 @@ struct OpenReq {
 /// | `heldEpochs` | `{hub}` | `{held: [{group, epoch}], forked}` |
 /// | `rotationPending` | `{hub}` | `{pending}` — [`RotationPending`] |
 /// | `sealTier` | `{doc, tier, plaintextHex, groups, threads, sensitive}` | [`SealedTier`] |
-/// | `openTier` | `{format, doc, tier, blob, headers}` | `{plaintextHex}` |
+/// | `openTier` | `{format, doc, tier, blob, headers}` | `{plaintextHex}`; tier `thread-key` is refused (`thread_key_not_host_readable`) — the secret stays in the crate |
 /// | `rewrap` | `{format, doc, tier, header, to}` | [`Header`] |
 /// | `rotateGroup` | `{hub, signerUserHead, target, reason}` | [`HubChainLink`] |
 /// | `pendingGrants` | `{hub, existing}` | `{grants, unreachable}` |
@@ -1030,6 +1030,15 @@ pub fn call(
         }
         "openTier" => {
             let r: OpenReq = parse(request, op)?;
+            // A thread key's secret never leaves the crate: generations are
+            // opened by `adoptThread` and held here; the host reads only the
+            // messages sealed to them (§2.7).
+            if r.tier == Tier::ThreadKey {
+                return Err(rej(
+                    "thread_key_not_host_readable",
+                    "a thread-key tier is opened only inside the crate (adoptThread), never returned to the host",
+                ));
+            }
             let pt = keyring.open_tier(r.format, &r.doc, r.tier, &r.blob, &r.headers)?;
             json!({"plaintextHex": hex::encode(&*pt)})
         }
@@ -1836,6 +1845,205 @@ mod tests {
                 .code(),
             "format_mismatch"
         );
+    }
+
+    /// The host op surface never hands out a thread key's secret: `openTier`
+    /// refuses the thread-key tier, by name, for a server-minted generation 1
+    /// and a client-minted generation 2 alike. Adopting a generation and
+    /// opening the messages sealed to it (the real route) still work, on the
+    /// minting device and on a second device that only holds the grants.
+    #[test]
+    fn the_open_tier_op_refuses_the_thread_key_tier() {
+        let admin = device(1);
+        let ca = user_chain(&admin);
+        let a = pk(&admin);
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), genesis_body(&a))
+            .push(&admin, head_of(&ca), {
+                let mut perms = [ADMIN_PERMS, &["conversations:claim-sms"]].concat();
+                perms.sort_unstable();
+                bundle_body("role-hub-admin", &perms)
+            });
+        let mut kr = Keyring::new();
+        call(&mut kr, &admin, &a, "loadHub", json!({"chain": w.input()})).unwrap();
+        for subject in ["admin", "perm:conversations:claim-sms"] {
+            let link: HubChainLink = serde_json::from_value(
+                call(
+                    &mut kr,
+                    &admin,
+                    &a,
+                    "rotateGroup",
+                    json!({"hub": HUB, "signerUserHead": head_of(&ca), "target": purpose(subject), "reason": "create"}),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            w.b.links.push(link);
+            call(&mut kr, &admin, &a, "loadHub", json!({"chain": w.input()})).unwrap();
+        }
+        let grants = call(
+            &mut kr,
+            &admin,
+            &a,
+            "pendingGrants",
+            json!({"hub": HUB, "existing": []}),
+        )
+        .unwrap()["grants"]
+            .clone();
+        let readers = json!([purpose("perm:conversations:claim-sms"), purpose("admin")]);
+        let thread = "conv-1";
+        let msg_doc =
+            |id: &str| json!({"hub": HUB, "typeRef": "message", "doc": id, "schemaVersion": 1});
+
+        // Generation 1 (server-minted) and an inbound message sealed to it.
+        let g1: Value = server_call(
+            "mintThreadGen1",
+            json!({"chain": w.input(), "thread": thread, "readers": readers}),
+        )
+        .unwrap();
+        let gen1 = json!({"record": g1["record"], "sealed": g1["sealed"]});
+        let inbound: SealedTier = serde_json::from_value(
+            server_call(
+                "sealFor",
+                json!({
+                    "chain": w.input(), "doc": msg_doc("msg-1"), "tier": "message",
+                    "plaintextHex": hex::encode(b"hello"), "threads": [g1["record"]],
+                }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        // Generation 2 (client-minted through the op) and a reply sealed to it.
+        let gen2: Generation = serde_json::from_value(
+            call(
+                &mut kr,
+                &admin,
+                &a,
+                "mintThread",
+                json!({"hub": HUB, "thread": thread, "gen": 2, "readers": readers}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let reply: SealedTier = serde_json::from_value(
+            call(
+                &mut kr,
+                &admin,
+                &a,
+                "sealTier",
+                json!({
+                    "doc": msg_doc("msg-2"), "tier": "message",
+                    "plaintextHex": hex::encode(b"reply"), "threads": [gen2.record],
+                }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+        // The refusal: a generation's sealed tier, opened through the host op,
+        // is refused by name, whichever generation and whichever device.
+        let open_key = |kr: &mut Keyring, generation: &Generation| {
+            call(
+                kr,
+                &admin,
+                &a,
+                "openTier",
+                json!({
+                    "format": generation.record.format,
+                    "doc": thread_key::generation_doc(HUB, &generation.record),
+                    "tier": "thread-key",
+                    "blob": generation.sealed.blob,
+                    "headers": generation.sealed.headers,
+                }),
+            )
+        };
+        let gen1_typed: Generation = serde_json::from_value(gen1.clone()).unwrap();
+        for g in [&gen1_typed, &gen2] {
+            assert_eq!(
+                open_key(&mut kr, g).unwrap_err().code(),
+                "thread_key_not_host_readable"
+            );
+        }
+
+        // The real route still works on the minting device: adopt generation
+        // 1, open the inbound message; open the reply to generation 2.
+        let open_msg = |kr: &mut Keyring, id: &str, t: &SealedTier| {
+            call(
+                kr,
+                &admin,
+                &a,
+                "openTier",
+                json!({"format": 2, "doc": msg_doc(id), "tier": "message", "blob": t.blob, "headers": t.headers}),
+            )
+            .map(|v| v["plaintextHex"].as_str().unwrap().to_string())
+        };
+        assert_eq!(
+            call(
+                &mut kr,
+                &admin,
+                &a,
+                "adoptThread",
+                json!({"hub": HUB, "generation": gen1})
+            )
+            .unwrap(),
+            json!({"gen": 1})
+        );
+        assert_eq!(
+            open_msg(&mut kr, "msg-1", &inbound).unwrap(),
+            hex::encode(b"hello")
+        );
+        assert_eq!(
+            open_msg(&mut kr, "msg-2", &reply).unwrap(),
+            hex::encode(b"reply")
+        );
+
+        // And on a second keyring that holds only the grants: nothing opens
+        // before adoption, both messages open after it, and the thread-key
+        // tier is still refused once it holds every reader secret.
+        let mut kr2 = Keyring::new();
+        call(&mut kr2, &admin, &a, "loadHub", json!({"chain": w.input()})).unwrap();
+        call(
+            &mut kr2,
+            &admin,
+            &a,
+            "adoptGrants",
+            json!({"hub": HUB, "grants": grants}),
+        )
+        .unwrap();
+        assert_eq!(
+            open_msg(&mut kr2, "msg-2", &reply).unwrap_err().code(),
+            "no_held_epoch"
+        );
+        for (g, n) in [(json!(gen1), 1), (serde_json::to_value(&gen2).unwrap(), 2)] {
+            assert_eq!(
+                call(
+                    &mut kr2,
+                    &admin,
+                    &a,
+                    "adoptThread",
+                    json!({"hub": HUB, "generation": g})
+                )
+                .unwrap(),
+                json!({"gen": n})
+            );
+        }
+        assert_eq!(
+            open_msg(&mut kr2, "msg-1", &inbound).unwrap(),
+            hex::encode(b"hello")
+        );
+        assert_eq!(
+            open_msg(&mut kr2, "msg-2", &reply).unwrap(),
+            hex::encode(b"reply")
+        );
+        for g in [&gen1_typed, &gen2] {
+            assert_eq!(
+                open_key(&mut kr2, g).unwrap_err().code(),
+                "thread_key_not_host_readable"
+            );
+        }
     }
 
     /// The held head is checked against every chain loaded after it, whatever

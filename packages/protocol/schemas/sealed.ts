@@ -27,6 +27,12 @@ const idSchema = z.string().regex(/^(?:[0-9a-z][0-9a-z-]{0,63}|[0-9a-f]{1,128})$
 /** The crate's closed tier enum (§2.1), as the client op surface names it. */
 export const sealedTierNameSchema = z.enum(['summary', 'fields', 'pii', 'hub', 'thread-key', 'message', 'export'])
 export type SealedTierName = z.infer<typeof sealedTierNameSchema>
+/**
+ * The tiers the `openTier` op returns to a host. A thread key's secret never
+ * leaves the crate: `openTier` refuses `thread-key` (`thread_key_not_host_readable`)
+ * and a generation is opened only by `adoptThread`.
+ */
+export type HostOpenableTierName = Exclude<SealedTierName, 'thread-key'>
 
 /** The tier numbers the database and headers carry. */
 export const SEALED_TIER_NUMBER = {
@@ -355,7 +361,7 @@ export interface V2ClientOps {
     request: { doc: DocRef; tier: SealedTierName; plaintextHex: string; groups?: GroupRef[]; threads?: ThreadGenerationRecord[]; sensitive?: boolean }
     answer: SealedTier
   }
-  openTier: { request: { format: number; doc: DocRef; tier: SealedTierName; blob: string; headers: SealedHeader[] }; answer: { plaintextHex: string } }
+  openTier: { request: { format: number; doc: DocRef; tier: HostOpenableTierName; blob: string; headers: SealedHeader[] }; answer: { plaintextHex: string } }
   rewrap: { request: { format: number; doc: DocRef; tier: SealedTierName; header: SealedHeader; to: GroupRef }; answer: SealedHeader }
   rotateGroup: {
     request: { hub: string; signerUserHead: { seq: number; hash: string }; target: Partial<{ group: string; kind: string; subject: string }>; reason: 'create' | 'removal' | 'schedule' | 'device' }
