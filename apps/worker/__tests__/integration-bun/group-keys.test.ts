@@ -25,7 +25,7 @@ import { auditLog, envelopeRevocationJobs, groupGrants, hubs, sigchainLinks, use
 import { AuditService } from '../../services/audit'
 import { ErasureService } from '../../services/erasure'
 import { createSettingsDomain } from '../../services/settings-domain'
-import { HubChainService } from '../../services/hub-chain'
+import { HubChainService, type AppendEffects } from '../../services/hub-chain'
 import { GroupKeysService, V2RejectedError } from '../../services/group-keys'
 import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { v2ServerCallJson } from '@llamenos/crypto/ffi'
@@ -129,12 +129,16 @@ const bundle = (name: string, permissions: string[]) => {
 }
 
 async function appendSigned(hubId: string, signer: Client, body: HubChainLink['body']): Promise<HubChainLink> {
+  return (await appendSignedEffects(hubId, signer, body)).link
+}
+
+/** {@link appendSigned}, with what the append changed for the hub's members. */
+async function appendSignedEffects(hubId: string, signer: Client, body: HubChainLink['body']): Promise<{ link: HubChainLink; effects: AppendEffects }> {
   const head = await chain.head(db, hubId)
   const link = signHubLinkMock({
     hub: hubId, seq: head!.seq + 1, prevHash: head!.hash, signerUser: signer.pubkey, signerUserHead: signer.head, body,
   }, signer.seedHex)
-  await chain.append(hubId, link)
-  return link
+  return { link, effects: await chain.append(hubId, link) }
 }
 
 /** A hub founded by `admin`, with `vol` granted the volunteer bundle, and a `members` group granted. */
@@ -371,8 +375,11 @@ describe('erasure (#2961 Model 3)', () => {
 
     // The admin device's job: revoke each bundle of each member the server lists as erased.
     expect(await chain.erasedMembers(hubId)).toEqual([vol.pubkey])
-    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol.pubkey, bundle: 'role-volunteer' })
+    const { effects } = await appendSignedEffects(hubId, admin, { type: 'role_revoke', user: vol.pubkey, bundle: 'role-volunteer' })
     expect(await chain.erasedMembers(hubId)).toEqual([])
+    // The removal is marked erasure-driven, for its audit entry (routes/hub-chain.ts).
+    expect(effects.departed).toEqual([vol.pubkey])
+    expect(effects.departedErased).toEqual([vol.pubkey])
 
     await admin.load(hubId)
     const { pending } = admin.call<{ pending: { group: string; departed: string[] }[] }>('rotationPending', { hub: hubId })
@@ -431,6 +438,15 @@ describe('erasure (#2961 Model 3)', () => {
     expect(await hubRolesDrift(db, [hubId])).toEqual([
       { hubId, pubkey: vol.pubkey, expected: ['role-volunteer'], cached: [] },
     ])
+  })
+
+  it('an admin removing a member who is not erased is not marked erasure-driven', async () => {
+    const { admin, vol, hubId } = await granted()
+    expect(await chain.erasedMembers(hubId)).toEqual([])
+    const { effects } = await appendSignedEffects(hubId, admin, { type: 'role_revoke', user: vol.pubkey, bundle: 'role-volunteer' })
+    expect(effects.departed).toEqual([vol.pubkey])
+    // An audit log that marked every removal as an erasure's would hide the one that was.
+    expect(effects.departedErased).toEqual([])
   })
 })
 

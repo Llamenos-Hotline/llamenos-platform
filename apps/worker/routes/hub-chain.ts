@@ -22,16 +22,30 @@ import {
   hubChainRejectedResponseSchema,
   hubChainResponseSchema,
   hubKeysRelayEventSchema,
+  type HubChainLink,
 } from '@protocol/schemas/hub-chain'
 import { KIND_HUB_KEYS } from '@shared/event-kinds'
 import { publishEvent } from '../lib/ws-events'
 import { HubChainConflictError, HubChainRejectedError } from '../services/hub-chain'
-import { audit } from '../services/audit'
+import { audit, ERASED_ACTOR } from '../services/audit'
 import { ServiceError } from '../services/service-error'
 import { getConnectionManager } from '../lib/ws-manager'
 import { revokeSipIdentityIfRoleless } from '../telephony/registrar'
 
 const routes = new Hono<AppEnv>()
+
+/**
+ * What a removal's audit entry adds when the removed member's account is erased
+ * (#2961 Model 3): the account-erasure marker the audit log already uses
+ * (`ERASED_ACTOR`) as the trigger, and the user and device that signed the
+ * link. Who is erased is this server's word, and an admin's device signs the
+ * revoke on it (`revoke-erased-members`); marking the entry is what lets an
+ * admin reading the log tell an erasure-driven removal from their own. The
+ * half a server cannot suppress is the notice on the signing device itself.
+ */
+function erasureTrigger(link: HubChainLink): { trigger: typeof ERASED_ACTOR; signerUser: string; signerDevice: string } {
+  return { trigger: ERASED_ACTOR, signerUser: link.signerUser, signerDevice: link.signerDevice }
+}
 
 routes.get('/',
   describeRoute({
@@ -93,6 +107,7 @@ routes.post('/',
       for (const user of effects.joined) {
         await audit(services.audit, 'userAdded', actor, { target: user, via: 'chain', seq: link.seq }, undefined, hubId)
       }
+      const erased = new Set(effects.departedErased)
       for (const user of effects.departed) {
         // Their live relay subscription for this hub goes now, not at the next
         // periodic membership revalidation (#1655).
@@ -100,7 +115,12 @@ routes.post('/',
         // A member who holds no hub role anywhere loses their SIP identity on
         // our own PBX with it (#1540).
         await revokeSipIdentityIfRoleless(services, c.env.SERVER_KEK, user, c.get('allRoles'))
-        await audit(services.audit, 'userRemoved', actor, { target: user, via: 'chain', seq: link.seq }, undefined, hubId)
+        await audit(services.audit, 'userRemoved', actor, {
+          target: user,
+          via: 'chain',
+          seq: link.seq,
+          ...(erased.has(user) ? erasureTrigger(link) : {}),
+        }, undefined, hubId)
       }
       // Every remaining member device re-verifies and re-adopts its grants
       // now: a new epoch (a rotation, a new group) is held mid-session, on

@@ -77,6 +77,13 @@ export interface AppendEffects {
   head: ChainHead
   /** Users the chain no longer lists as members of the hub. */
   departed: string[]
+  /**
+   * The `departed` whose account is erased (`users.status`): an erasure, not an
+   * admin's own decision, is why a device signed them out — the admin-client
+   * job `revoke-erased-members` acting on {@link HubChainService.erasedMembers}.
+   * The route marks their removal so in the audit log (#2961 Model 3).
+   */
+  departedErased: string[]
   /** Users the chain lists who it did not before. */
   joined: string[]
   /** Pending members whose every invited bundle the chain now grants (their row is gone). */
@@ -246,9 +253,15 @@ export class HubChainService {
     const isMember = new Set(verified.state.members.map(m => m.user))
     const departed = [...wasMember].filter(u => !isMember.has(u))
     for (const user of departed) await revokeHubDepartureInTx(tx, hubId, user)
+    const departedErased = departed.length === 0 ? [] : (await tx
+      .select({ pubkey: users.pubkey })
+      .from(users)
+      .where(and(inArray(users.pubkey, departed), eq(users.status, 'erased')))
+      .orderBy(asc(users.pubkey))).map(r => r.pubkey)
     return {
       head: verified.head,
       departed,
+      departedErased,
       joined: [...isMember].filter(u => !wasMember.has(u)),
       admitted,
     }
