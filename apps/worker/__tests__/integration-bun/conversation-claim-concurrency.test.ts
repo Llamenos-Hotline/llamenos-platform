@@ -48,22 +48,22 @@ const HUB_ID = crypto.randomUUID()
 const createdUsers: string[] = []
 let claimants: string[] = []
 
-async function identity(name: string): Promise<{ seedHex: string; pubkey: string }> {
+async function identity(): Promise<{ seedHex: string; pubkey: string }> {
   const seed = randomBytes(32)
   const pubkey = bytesToHex(ed25519.getPublicKey(seed))
-  await db.insert(users).values({ pubkey, displayName: name })
+  await db.insert(users).values({ pubkey })
   createdUsers.push(pubkey)
   return { seedHex: bytesToHex(seed), pubkey }
 }
 
 beforeAll(async () => {
-  const admin = await identity('claim-admin')
+  const admin = await identity()
   const now = new Date().toISOString()
   await services.devFixtures.foundHub(
     { id: HUB_ID, name: `claim ${HUB_ID}`, slug: `claim-${HUB_ID}`, status: 'active', timezone: 'UTC', createdBy: admin.pubkey, createdAt: now, updatedAt: now },
     admin.seedHex,
   )
-  const volunteers = await Promise.all(Array.from({ length: N }, (_, i) => identity(`claimant-${i}`)))
+  const volunteers = await Promise.all(Array.from({ length: N }, () => identity()))
   for (const v of volunteers) await services.devFixtures.setMemberBundles(HUB_ID, admin.seedHex, v.pubkey, ['role-volunteer'])
   await services.devFixtures.ensureReaderGroups(HUB_ID, admin.seedHex, volunteers.map(v => v.seedHex), [ADMINS_GROUP, respondersGroup('sms')])
   claimants = volunteers.map(v => v.pubkey)

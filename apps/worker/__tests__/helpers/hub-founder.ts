@@ -45,7 +45,7 @@ export async function foundThreadHub(
   const seed = crypto.getRandomValues(new Uint8Array(32))
   const seedHex = Array.from(seed, b => b.toString(16).padStart(2, '0')).join('')
   const pubkey = bytesToHex(ed25519.getPublicKey(seed))
-  await db.insert(users).values({ pubkey, displayName: 'Hub founder' })
+  await db.insert(users).values({ pubkey })
   await devFixtures.foundHub(hub, seedHex)
   await devFixtures.ensureReaderGroups(hub.id, seedHex, [], [ADMINS_GROUP, ...RESPONDER_GROUPS])
   return { seedHex, pubkey }

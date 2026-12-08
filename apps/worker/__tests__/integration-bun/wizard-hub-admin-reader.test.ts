@@ -127,7 +127,7 @@ class Person {
 
   /** The `users` row and the one-device user chain a client uploads (`user_init`). */
   async enrol(name: string, roles: string[] = []): Promise<void> {
-    await db.insert(schema.users).values({ pubkey: this.pubkey, displayName: name, roles })
+    await db.insert(schema.users).values({ pubkey: this.pubkey, roles })
     const payloadJson = userInitPayloadMock(
       this.signingSeed, `${name}-dev`, this.devicePubkey, bytesToHex(ml_kem768_x25519.keygen(this.kemSeed).publicKey),
     )

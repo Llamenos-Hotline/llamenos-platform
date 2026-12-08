@@ -149,7 +149,7 @@ async function makeClient(name: string): Promise<Client> {
   const encryptionSeed = randomBytes(32)
   const kemSeed = randomBytes(32)
   const pubkey = bytesToHex(ed25519.getPublicKey(signingSeed))
-  await db.insert(users).values({ pubkey, displayName: name })
+  await db.insert(users).values({ pubkey })
   createdUsers.push(pubkey)
   const payloadJson = userInitPayloadMock(
     signingSeed,

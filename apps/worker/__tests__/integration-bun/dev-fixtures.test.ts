@@ -177,7 +177,7 @@ async function makeDevice(name: string) {
   const encryptionSeed = randomBytes(32)
   const kemSeed = randomBytes(32)
   const pubkey = bytesToHex(ed25519.getPublicKey(signingSeed))
-  await db.insert(users).values({ pubkey, displayName: name })
+  await db.insert(users).values({ pubkey })
   createdUsers.push(pubkey)
   const payloadJson = userInitPayloadMock(
     signingSeed, `${name}-dev`, bytesToHex(x25519.getPublicKey(encryptionSeed)), bytesToHex(ml_kem768_x25519.keygen(kemSeed).publicKey),
