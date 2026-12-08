@@ -330,7 +330,7 @@ const CI_PATHS: readonly RegExp[] = [
   // CI gates, named individually: no image, playbook or client runs them. Not
   // `check-migration-safety.ts`, which the app image runs.
   /^scripts\/check-(amendment-pointers|codeql-languages|migration-claims|migration-drift|migration-order)\.(ts|sh)$/,
-  /^scripts\/check-(bddgen-warmup|ecies-active|i18n-codegen-output|image-trust-store|ipc-allowlist|label-count)\.sh$/,
+  /^scripts\/check-(bddgen-warmup|ecies-active|i18n-codegen-output|image-trust-sources|image-trust-store|ipc-allowlist|label-count)\.sh$/,
   /^scripts\/(check-consumed-env\.py|check-db-identity\.ts|check-unique-test-names\.ts|ci-run-gate\.sh)$/,
   /^scripts\/lib\/git-ancestry\.ts$/,
   // The Ansible guard runner and its manifests. Playbooks do run some `check-*.py` beside it.

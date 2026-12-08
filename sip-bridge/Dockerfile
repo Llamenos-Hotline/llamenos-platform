@@ -33,9 +33,9 @@ ADD https://deb.debian.org/debian-security/dists/trixie-security/InRelease /trix
 
 # Production stage.
 #
-# Bun verifies TLS against the root store compiled into the binary and never
-# consults the container's /etc/ssl bundle (which the 1.3.5 base did not even
-# have), so the Bun release IS the bridge's outbound trust store — for WORKER_WEBHOOK_URL, ARI and
+# Bun verifies TLS against the root store compiled into the binary, and the ENV below
+# keeps it from also reading the container's /etc/ssl (#3543), so the Bun release IS
+# the bridge's outbound trust store — for WORKER_WEBHOOK_URL, ARI and
 # the Kamailio JSON-RPC whenever an operator points them at https://. 1.3.5
 # still trusted emSign ECC Root CA - G3 and accepted chains through the eMudhra
 # intermediates whose private keys were disclosed on 2026-10-20 (#2582); 1.4.4
@@ -83,6 +83,11 @@ ENV KAMAILIO_JSONRPC_URL=http://kamailio:5060/jsonrpc
 # BRIDGE_SECRET=<random>
 
 ENV STASIS_APP=llamenos
+
+# Trust only Bun's compiled-in roots, not also Debian's /etc/ssl/certs; same reasoning
+# as deploy/docker/Dockerfile. A private CA goes in NODE_EXTRA_CA_CERTS.
+ENV SSL_CERT_FILE=/nonexistent \
+    SSL_CERT_DIR=/nonexistent
 
 # Drop root (#2152). This process holds ARI_PASSWORD and BRIDGE_SECRET and can
 # fetch call recordings; with docker userns-remap off by default, container uid 0
