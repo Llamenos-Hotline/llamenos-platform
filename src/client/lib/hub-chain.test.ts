@@ -33,6 +33,10 @@ const mocks = vi.hoisted(() => ({
   stale: [] as { group: string; kind: string; subject: string; epoch: number; departed: string[] }[],
   /** The epochs the pending-grant job posted. */
   granted: [] as unknown[],
+  /** The durable grant outbox, per hub (the secure store, stood in for). */
+  outbox: new Map<string, unknown[]>(),
+  /** What the grant upload fails with, if anything. */
+  grantsFail: null as Error | null,
 }))
 
 vi.mock('./key-manager', async importOriginal => ({
@@ -65,7 +69,11 @@ vi.mock('./api', () => ({
   getActiveHub: vi.fn(),
   getMyGrants: vi.fn(async () => ({ grants: [] })),
   getGrantIndex: vi.fn(async () => ({ existing: [] })),
-  postGrants: vi.fn(async (_hub: string, body: { grants: unknown[] }) => { mocks.granted.push(...body.grants); return { stored: body.grants.length } }),
+  postGrants: vi.fn(async (_hub: string, body: { grants: unknown[] }) => {
+    if (mocks.grantsFail) throw mocks.grantsFail
+    mocks.granted.push(...body.grants)
+    return { stored: body.grants.length }
+  }),
 }))
 vi.mock('./platform', async importOriginal => ({
   ...(await importOriginal<typeof import('./platform')>()),
@@ -92,15 +100,21 @@ vi.mock('./platform', async importOriginal => ({
     head: { seq: req.prev.seq + 1, hash: (req.prev.seq + 1).toString(16).padStart(64, '0') },
   })),
   getDevicePubkeys: vi.fn(async () => ({ signingPubkeyHex: SIGNER })),
+  getGrantOutbox: vi.fn(async (hub: string) => mocks.outbox.get(hub) ?? []),
+  updateGrantOutbox: vi.fn(async (hub: string, change: (prev: unknown[]) => unknown[]) => {
+    const next = change(mocks.outbox.get(hub) ?? [])
+    mocks.outbox.set(hub, next)
+    return next
+  }),
   // The crate's keyring: a group stays stale until an appended link rotates it,
   // and a grant is owed for each rotation that landed.
   v2Call: vi.fn(async (_user: string, op: string, req: { target?: { group: string }; reason?: string }) => {
     const landed = (mocks.appended as { rotate?: string }[]).flatMap(l => (l.rotate ? [l.rotate] : []))
     if (op === 'rotationPending') return { pending: mocks.stale.filter(g => !landed.includes(g.group)) }
-    if (op === 'rotateGroup') return { rotate: req.target?.group, reason: req.reason }
-    if (op === 'pendingGrants') return { grants: landed.map(group => ({ group })), unreachable: [] }
+    if (op === 'rotateGroup') return { rotate: req.target?.group, reason: req.reason, body: { type: 'group_epoch', group: req.target?.group, epoch: 2 } }
+    if (op === 'pendingGrants') return { grants: landed.map(group => ({ group, epoch: 2, rkeyId: group, ownerUser: SIGNER })), unreachable: [] }
     if (op === 'adoptGrants') return { adopted: [], alerts: [] }
-    if (op === 'heldEpochs') return { held: [] }
+    if (op === 'heldEpochs') return { held: landed.map(group => ({ group, epoch: 2 })) }
     return {}
   }),
 }))
@@ -108,7 +122,7 @@ vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initiali
 
 const { appendKeyringLinks, assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
-const { groupKeysPendingWork } = await import('./group-keys')
+const { grantPendingEpochs, groupKeysPendingWork } = await import('./group-keys')
 
 const H = (n: number) => n.toString(16).padStart(64, '0')
 const link = (hub: string, seq: number) => ({ hub, seq, entryHash: H(seq), signerUser: H(99), body: { type: seq === 1 ? 'genesis' : 'policy' } })
@@ -135,6 +149,8 @@ beforeEach(() => {
   mocks.unlocked = false
   mocks.stale = []
   mocks.granted = []
+  mocks.outbox = new Map()
+  mocks.grantsFail = null
 })
 
 describe('loadHubChain', () => {
@@ -442,6 +458,8 @@ describe('a removal rotates in the same action (#2961)', () => {
       },
     }))
   }
+  /** The groups whose grants the server stored, in order. */
+  const granted = () => (mocks.granted as { group: string }[]).map(g => g.group)
   /** What was appended, in order: each role intent, and each group epoch as `reason:group`. */
   const appended = () => (mocks.appended as { intent?: { type: string }; rotate?: string; reason?: string }[])
     .map(l => (l.rotate ? `${l.reason}:${l.rotate}` : l.intent?.type))
@@ -459,7 +477,7 @@ describe('a removal rotates in the same action (#2961)', () => {
     ]
     await setMemberBundles(hub, SIGNER, MEMBER, [])
     expect(appended()).toEqual(['roleRevoke', 'removal:members', 'removal:responders'])
-    expect(mocks.granted).toEqual([{ group: 'members' }, { group: 'responders' }])
+    expect(granted()).toEqual(['members', 'responders'])
     expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['theirs', 'escrowed'])
   })
 
@@ -481,7 +499,7 @@ describe('a removal rotates in the same action (#2961)', () => {
     expect(appended()).toEqual(['roleRevoke', 'removal:members'])
     expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['responders'])
     // The epoch that did land is still handed out: only this device holds its secret.
-    expect(mocks.granted).toEqual([{ group: 'members' }])
+    expect(granted()).toEqual(['members'])
   })
 
   it('a join rotates nothing: new members are granted the existing epochs (#2961 Model 5)', async () => {
@@ -491,6 +509,24 @@ describe('a removal rotates in the same action (#2961)', () => {
     mocks.stale = [group('members', [MEMBER])]
     await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])
     expect(appended()).toEqual(['roleGrant'])
+  })
+
+  it('a failed grant upload leaves the rotation visibly pending in the outbox, and the grant job finishes it', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-hub-admin', 'role-volunteer'])
+    mocks.stale = [group('admin', [MEMBER])]
+    mocks.grantsFail = new ApiError(400, '{"error":"grant_unknown_group"}')
+    await expect(setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).resolves.toBeDefined()
+    expect(appended()).toEqual(['roleRevoke', 'removal:admin'])
+    expect(granted()).toEqual([])
+    // Not logged and forgotten: this user's own grant of the new epoch is on disk, and shown.
+    expect((mocks.outbox.get(hub) as { group: string }[]).map(g => g.group)).toEqual(['admin'])
+    expect(groupKeysPendingWork(hub)?.grantsPending).toEqual(['admin'])
+    mocks.grantsFail = null
+    await grantPendingEpochs(hub)
+    expect(granted()).toEqual(['admin'])
+    expect(mocks.outbox.get(hub)).toEqual([])
+    expect(groupKeysPendingWork(hub)?.grantsPending).toEqual([])
   })
 
   it('a signer the removal leaves without role management signs no epoch', async () => {
@@ -513,7 +549,9 @@ describe('keyring links (#2961)', () => {
     mocks.pages = Array.from({ length: 8 }, () => page)
     mocks.verify.mockImplementation(() => verified(hub, 4))
   }
-  const next = () => vi.fn(async () => ({ seq: 5 }) as never)
+  /** A `group_epoch` link as the crate's keyring builds it (only what this module reads). */
+  const EPOCH_LINK = { seq: 5, body: { type: 'group_epoch', group: 'g', epoch: 2 } }
+  const next = () => vi.fn(async () => EPOCH_LINK as never)
 
   it('loads the chain again after the last lost head race, before the refusal propagates', async () => {
     const hub = newHub()
@@ -535,7 +573,7 @@ describe('keyring links (#2961)', () => {
     loadsOf(hub)
     const moved = () => new ApiError(409, '{"code":"chain_head_moved"}')
     mocks.appendFails = [moved(), moved(), undefined, moved(), moved(), undefined]
-    const build = vi.fn(async () => (mocks.appended.length >= 2 ? null : { seq: 5 }) as never)
+    const build = vi.fn(async () => (mocks.appended.length >= 2 ? null : EPOCH_LINK) as never)
     await expect(appendKeyringLinks(hub, SIGNER, build)).resolves.toBeDefined()
     expect(mocks.appended).toHaveLength(2)
   })
@@ -547,7 +585,7 @@ describe('keyring links (#2961)', () => {
     const hub = newHub()
     loadsOf(hub)
     mocks.appendFails = [movedPast(5), movedPast(6), movedPast(7), movedPast(8), movedPast(9)]
-    const build = vi.fn(async () => (mocks.appended.length >= 1 ? null : { seq: 5 }) as never)
+    const build = vi.fn(async () => (mocks.appended.length >= 1 ? null : EPOCH_LINK) as never)
     await expect(appendKeyringLinks(hub, SIGNER, build)).resolves.toBeDefined()
     expect(mocks.appended).toHaveLength(1)
   })

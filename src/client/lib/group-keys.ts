@@ -11,10 +11,18 @@
  * - each grant passes all four checks in the crate; a refused one is a
  *   visible alert, never a silent skip (#2961 A2);
  * - sealing goes to the declared groups' CURRENT epochs per the chain, and a
- *   forked hub refuses (the crate's `chain_fork`).
+ *   forked hub refuses (the crate's `chain_fork`);
+ * - a fresh epoch's secret is in the keyring alone (cleared on lock) until its
+ *   grants are stored. This user's own grants of every unstored epoch go to a
+ *   durable outbox (`platform.ts` `updateGrantOutbox`) on the first verification
+ *   after its link lands and before any upload; every verification re-adopts
+ *   them, and the pending-grant job retries the upload until the server's index
+ *   lists them. A rotation whose grants did not upload stays visibly pending
+ *   (`grantsPending`), never logged and forgotten.
  */
 import type { ChainHead, HubChainInput, HubChainLink, HubChainState } from '@protocol/schemas/hub-chain'
 import {
+  type GroupGrant,
   ADMINS_GROUP,
   HUB_VALUE_SCHEMA_VERSION,
   MEMBERS_GROUP,
@@ -33,7 +41,7 @@ import {
 import { getGrantIndex, getMyGrants, getStaleHeaders, postGrants, postRewrap } from './api'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
-import { v2Call } from './platform'
+import { getGrantOutbox, updateGrantOutbox, v2Call } from './platform'
 import { KeyLockedError, getPublicKeyHex, isUnlocked, onLock } from './key-manager'
 import { bytesToHex, hexToBytes, utf8ToBytes, bytesToUtf8 } from '@shared/encoding'
 
@@ -57,6 +65,8 @@ const alerts = new Map<string, V2KeyAlert[]>()
 const held = new Map<string, { group: string; epoch: number }[]>()
 /** Per hub, the admin jobs' outstanding work, as the last run left it (admin view). */
 const pendingWork = new Map<string, GroupKeysPendingWork>()
+/** Per hub, the `group:epoch`s this device rotated whose own grants are not in the outbox yet. */
+const unstashed = new Map<string, Set<string>>()
 
 /** What the admin-client jobs could not finish in a hub. */
 export interface GroupKeysPendingWork {
@@ -66,6 +76,8 @@ export interface GroupKeysPendingWork {
   rotationPending: V2RotationPending[]
   /** Headers still below their group's current epoch: "re-wrap pending". */
   rewrapPending: number
+  /** Groups an epoch of which this device made whose grants the server has not stored: the outbox. */
+  grantsPending: string[]
 }
 const listeners = new Set<(hubId: string) => void>()
 
@@ -76,6 +88,7 @@ onLock(() => {
   alerts.clear()
   held.clear()
   pendingWork.clear()
+  unstashed.clear()
   for (const hubId of new Set(hubs)) changed(hubId)
 })
 
@@ -109,7 +122,7 @@ export function groupKeysPendingWork(hubId: string): GroupKeysPendingWork | unde
 }
 
 function notePending(hubId: string, patch: Partial<GroupKeysPendingWork>): void {
-  const prev = pendingWork.get(hubId) ?? { unreachable: [], rotationPending: [], rewrapPending: 0 }
+  const prev = pendingWork.get(hubId) ?? { unreachable: [], rotationPending: [], rewrapPending: 0, grantsPending: [] }
   pendingWork.set(hubId, { ...prev, ...patch })
   changed(hubId)
 }
@@ -124,13 +137,57 @@ export async function syncKeyring(hubId: string, input: HubChainInput): Promise<
   if (!pubkey) return
   await v2Call(pubkey, 'loadHub', { chain: input })
   const { grants } = await getMyGrants(hubId)
-  const adopted = await v2Call(pubkey, 'adoptGrants', { hub: hubId, grants })
+  // The outbox first: an epoch this device made before a lock or a restart,
+  // whose grants never reached the server, is held again from its own grant.
+  const outbox = await getGrantOutbox(hubId)
+  const adopted = await v2Call(pubkey, 'adoptGrants', { hub: hubId, grants: [...outbox, ...grants] })
   if (adopted.alerts.length > 0) {
     console.error(`[group-keys] hub ${hubId}: ${adopted.alerts.length} grant(s) refused`, adopted.alerts.map(a => a.code))
   }
   alerts.set(hubId, adopted.alerts)
-  held.set(hubId, (await v2Call(pubkey, 'heldEpochs', { hub: hubId })).held)
+  const nowHeld = (await v2Call(pubkey, 'heldEpochs', { hub: hubId })).held
+  held.set(hubId, nowHeld)
   changed(hubId)
+  // An outbox grant of an epoch this device does not hold opens nothing here:
+  // the chain never signed it, or it no longer verifies. The rest stay until stored.
+  const heldKeys = new Set(nowHeld.map(h => `${h.group}:${h.epoch}`))
+  await changeOutbox(hubId, entries => entries.filter(g => heldKeys.has(`${g.group}:${g.epoch}`)))
+  await stashLanded(hubId)
+}
+
+// --- The grant outbox (#2961) ---
+
+const grantKey = (g: Pick<GroupGrant, 'group' | 'epoch' | 'rkeyId'>): string => `${g.group}:${g.epoch}:${g.rkeyId}`
+
+/** Change `hubId`'s outbox, keeping one grant per key, and show what it now holds. */
+async function changeOutbox(hubId: string, change: (entries: GroupGrant[]) => GroupGrant[]): Promise<void> {
+  const next = await updateGrantOutbox(hubId, entries => {
+    const byKey = new Map<string, GroupGrant>()
+    for (const g of change(entries)) if (!byKey.has(grantKey(g))) byKey.set(grantKey(g), g)
+    return [...byKey.values()]
+  })
+  notePending(hubId, { grantsPending: [...new Set(next.map(g => g.group))].sort() })
+}
+
+/**
+ * Record that a `group_epoch` link this device signed has landed. Its secret is
+ * in this process's keyring only, so the next verification ({@link syncKeyring})
+ * writes this user's own grants of it to the outbox before anything can lose it.
+ */
+export function epochLanded(hubId: string, link: HubChainLink): void {
+  const { group, epoch } = link.body as { group?: unknown; epoch?: unknown }
+  if (link.body.type !== 'group_epoch' || typeof group !== 'string' || typeof epoch !== 'number') return
+  const set = unstashed.get(hubId) ?? new Set<string>()
+  set.add(`${group}:${epoch}`)
+  unstashed.set(hubId, set)
+}
+
+/** Write the outbox for every epoch of `hubId` this device rotated and has not yet written. */
+async function stashLanded(hubId: string): Promise<void> {
+  const landed = [...(unstashed.get(hubId) ?? [])]
+  if (landed.length === 0) return
+  await prepareGrants(hubId)
+  for (const key of landed) unstashed.get(hubId)?.delete(key)
 }
 
 /** The members group: every user holding a role grant in the hub (#2961 decision 1). */
@@ -343,20 +400,42 @@ export function missingRotationPolicies(state: HubChainState): { type: 'rotation
 }
 
 /**
- * The pending-grant job (#2961 Model 5): grant every epoch this device holds
- * to every member device and the escrow key that has none. Whatever the crate
- * did not grant is kept for the admin view — reported, never skipped silently
- * (#1105).
+ * This hub's grants still to upload, with this user's own written to the
+ * outbox first: the only copy of a fresh epoch's secret outside this process
+ * is then on disk. An outbox grant the server's index lists is stored, and
+ * leaves it. Whatever the crate did not grant is kept for the admin view.
  */
-export async function grantPendingEpochs(hubId: string): Promise<number> {
+async function prepareGrants(hubId: string): Promise<GroupGrant[]> {
   const signer = user()
   const { existing } = await getGrantIndex(hubId)
   const { grants, unreachable } = await v2Call(signer, 'pendingGrants', { hub: hubId, existing })
   notePending(hubId, { unreachable })
+  const stored = new Set(existing.map(grantKey))
+  const own = grants.filter(g => g.ownerUser === signer)
+  const ownKeys = new Set(own.map(grantKey))
+  await changeOutbox(hubId, entries => [...entries.filter(g => !stored.has(grantKey(g)) && !ownKeys.has(grantKey(g))), ...own])
+  return grants
+}
+
+/**
+ * The pending-grant job (#2961 Model 5): grant every epoch this device holds
+ * to every member device and the escrow key that has none. Whatever the crate
+ * did not grant is kept for the admin view — reported, never skipped silently
+ * (#1105).
+ *
+ * A failed upload REJECTS and leaves the outbox as it is: the rotation stays
+ * `grantsPending`, the outbox keeps its secret through a lock or a restart, and
+ * the next run retries.
+ */
+export async function grantPendingEpochs(hubId: string): Promise<number> {
+  const grants = await prepareGrants(hubId)
   let stored = 0
   // The route takes at most 500 grants a request.
   for (let i = 0; i < grants.length; i += GRANT_BATCH) {
-    stored += (await postGrants(hubId, { grants: grants.slice(i, i + GRANT_BATCH) })).stored
+    const batch = grants.slice(i, i + GRANT_BATCH)
+    stored += (await postGrants(hubId, { grants: batch })).stored
+    const sent = new Set(batch.map(grantKey))
+    await changeOutbox(hubId, entries => entries.filter(g => !sent.has(grantKey(g))))
   }
   return stored
 }

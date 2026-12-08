@@ -13,7 +13,7 @@ const state = vi.hoisted(() => ({
   alerts: [] as { hub: string; group: string; epoch: number; code: string; detail: string }[],
   loaded: true,
   held: [] as { group: string; epoch: number }[],
-  work: undefined as undefined | { unreachable: { group: string; epoch: number; user: string; reason: string }[]; rotationPending: { group: string; epoch: number; departed: string[] }[]; rewrapPending: number },
+  work: undefined as undefined | { unreachable: { group: string; epoch: number; user: string; reason: string }[]; rotationPending: { group: string; epoch: number; departed: string[] }[]; rewrapPending: number; grantsPending: string[] },
 }))
 
 vi.mock('@/lib/config', () => ({ useConfig: () => ({ currentHubId: HUB }) }))
@@ -72,6 +72,7 @@ describe('GroupKeysBanner', () => {
       unreachable: [{ group: 'g', epoch: 1, user: 'u1', reason: 'no_device_key' }, { group: 'h', epoch: 1, user: 'u1', reason: 'no_device_key' }],
       rotationPending: [{ group: 'g', epoch: 1, departed: ['u2'] }],
       rewrapPending: 3,
+      grantsPending: [],
     }
     render(<GroupKeysBanner />)
     const alert = screen.getByTestId('group-keys-alert')
@@ -93,11 +94,20 @@ describe('GroupKeysBanner', () => {
       ],
       rotationPending: [],
       rewrapPending: 0,
+      grantsPending: [],
     }
     render(<GroupKeysBanner />)
     const alert = screen.getByTestId('group-keys-alert')
     expect(alert.textContent).toContain('groupKeys.admin.escrowRotated {"count":2}')
     expect(alert.textContent).toContain('groupKeys.admin.refused {"count":2,"codes":"grant_pk_mismatch"}')
     expect(alert.textContent).not.toContain('groupKeys.admin.unreachable')
+  })
+
+  it('shows new epochs whose grants have not uploaded yet: the rotation is not finished (#2961)', () => {
+    state.work = { unreachable: [], rotationPending: [], rewrapPending: 0, grantsPending: ['g', 'h'] }
+    render(<GroupKeysBanner />)
+    const alert = screen.getByTestId('group-keys-alert')
+    expect(alert.getAttribute('data-alert-kind')).toBe('admin-pending')
+    expect(alert.textContent).toContain('groupKeys.admin.grantsPending {"count":2}')
   })
 })

@@ -21,6 +21,11 @@ const mocks = vi.hoisted(() => ({
   replaced: true,
   stale: [] as unknown[],
   lockListeners: [] as (() => void)[],
+  /** The durable grant outbox, per hub (the secure store, stood in for). */
+  outbox: new Map<string, GroupGrant[]>(),
+  myGrants: [] as GroupGrant[],
+  index: [{ group: 'b'.repeat(32), epoch: 1, rkeyId: 'c'.repeat(64) }] as { group: string; epoch: number; rkeyId: string }[],
+  postFails: null as Error | null,
 }))
 
 vi.mock('./key-manager', () => ({
@@ -37,11 +42,21 @@ vi.mock('./platform', async importOriginal => ({
     if (a instanceof Error) throw a
     return typeof a === 'function' ? (a as (r: unknown) => unknown)(request) : a
   }),
+  getGrantOutbox: vi.fn(async (hub: string) => mocks.outbox.get(hub) ?? []),
+  updateGrantOutbox: vi.fn(async (hub: string, change: (prev: GroupGrant[]) => GroupGrant[]) => {
+    const next = change(mocks.outbox.get(hub) ?? [])
+    mocks.outbox.set(hub, next)
+    return next
+  }),
 }))
 vi.mock('./api', () => ({
-  getMyGrants: vi.fn(async () => ({ grants: [] })),
-  getGrantIndex: vi.fn(async () => ({ existing: [{ group: GROUP, epoch: 1, rkeyId: 'c'.repeat(64) }] })),
-  postGrants: vi.fn(async (_hub: string, body: { grants: unknown[] }) => { mocks.posted.push(body.grants); return { stored: body.grants.length } }),
+  getMyGrants: vi.fn(async () => ({ grants: mocks.myGrants })),
+  getGrantIndex: vi.fn(async () => ({ existing: mocks.index })),
+  postGrants: vi.fn(async (_hub: string, body: { grants: unknown[] }) => {
+    if (mocks.postFails) throw mocks.postFails
+    mocks.posted.push(body.grants)
+    return { stored: body.grants.length }
+  }),
   getStaleHeaders: vi.fn(async () => ({ stale: mocks.stale })),
   postRewrap: vi.fn(async (_hub: string, body: unknown) => { mocks.rewraps.push(body); return { replaced: mocks.replaced } }),
 }))
@@ -66,6 +81,10 @@ beforeEach(() => {
   mocks.rewraps = []
   mocks.replaced = true
   mocks.stale = []
+  mocks.outbox = new Map()
+  mocks.myGrants = []
+  mocks.index = [{ group: GROUP, epoch: 1, rkeyId: 'c'.repeat(64) }]
+  mocks.postFails = null
 })
 
 describe('nextGroupEpochLink', () => {
@@ -275,5 +294,87 @@ describe('locking', () => {
     for (const l of mocks.lockListeners) l()
     expect(gk.groupKeysPendingWork('hub-3')).toBeUndefined()
     expect(gk.heldEpochs('hub-3')).toEqual([])
+  })
+})
+
+describe('the grant outbox: a fresh epoch is never only in memory (#2961)', () => {
+  const NEW = 'd'.repeat(32)
+  const grant = (owner: string, rkey: string, group = NEW, epoch = 2) =>
+    ({ hub: 'hub-o', group, epoch, rkeyId: rkey.repeat(64), ownerUser: owner }) as unknown as GroupGrant
+  const mine = grant(USER, '1')
+  const theirs = grant('e'.repeat(64), '2')
+  const input = { links: [], userChains: [] } as never
+
+  it("writes this user's own grants to the outbox BEFORE the upload, and empties it once the server has them", async () => {
+    mocks.answers.pendingGrants = { grants: [mine, theirs], unreachable: [] }
+    let atUpload: GroupGrant[] = []
+    mocks.postFails = null
+    const { postGrants } = await import('./api')
+    vi.mocked(postGrants).mockImplementationOnce(async (_hub, body) => {
+      atUpload = [...(mocks.outbox.get('hub-o') ?? [])]
+      mocks.posted.push(body.grants)
+      return { stored: body.grants.length }
+    })
+    expect(await gk.grantPendingEpochs('hub-o')).toBe(2)
+    expect(atUpload).toEqual([mine])
+    expect(mocks.outbox.get('hub-o')).toEqual([])
+    expect(gk.groupKeysPendingWork('hub-o')?.grantsPending).toEqual([])
+  })
+
+  it('a failed upload rejects, keeps the outbox and shows the rotation as grants pending', async () => {
+    mocks.answers.pendingGrants = { grants: [mine, theirs], unreachable: [] }
+    mocks.postFails = new Error('grant_unknown_group')
+    await expect(gk.grantPendingEpochs('hub-o')).rejects.toThrow('grant_unknown_group')
+    expect(mocks.outbox.get('hub-o')).toEqual([mine])
+    expect(gk.groupKeysPendingWork('hub-o')?.grantsPending).toEqual([NEW])
+    // The next run retries; the server takes it, and the outbox is empty.
+    mocks.postFails = null
+    expect(await gk.grantPendingEpochs('hub-o')).toBe(2)
+    expect(mocks.outbox.get('hub-o')).toEqual([])
+  })
+
+  it('drops an outbox grant once the server index lists it', async () => {
+    mocks.outbox.set('hub-o', [mine])
+    mocks.index = [{ group: NEW, epoch: 2, rkeyId: '1'.repeat(64) }]
+    mocks.answers.pendingGrants = { grants: [], unreachable: [] }
+    await gk.grantPendingEpochs('hub-o')
+    expect(mocks.outbox.get('hub-o')).toEqual([])
+  })
+
+  it('every verification re-adopts the outbox first, so a lock or a restart loses nothing', async () => {
+    mocks.outbox.set('hub-o', [mine])
+    const served = grant(USER, '3', GROUP, 1)
+    mocks.myGrants = [served]
+    mocks.answers.loadHub = {}
+    mocks.answers.adoptGrants = { adopted: [], alerts: [] }
+    mocks.answers.heldEpochs = { held: [{ group: NEW, epoch: 2 }, { group: GROUP, epoch: 1 }] }
+    await gk.syncKeyring('hub-o', input)
+    expect(mocks.calls.find(c => c.op === 'adoptGrants')?.request).toEqual({ hub: 'hub-o', grants: [mine, served] })
+    expect(mocks.outbox.get('hub-o')).toEqual([mine])
+    expect(gk.groupKeysPendingWork('hub-o')?.grantsPending).toEqual([NEW])
+  })
+
+  it('drops an outbox grant whose epoch the keyring does not hold after adoption: it opens nothing here', async () => {
+    mocks.outbox.set('hub-o', [mine])
+    mocks.answers.loadHub = {}
+    mocks.answers.adoptGrants = { adopted: [], alerts: [] }
+    mocks.answers.heldEpochs = { held: [] }
+    await gk.syncKeyring('hub-o', input)
+    expect(mocks.outbox.get('hub-o')).toEqual([])
+  })
+
+  it('a rotation that landed is written to the outbox on the next verification, before any upload', async () => {
+    gk.epochLanded('hub-o', { body: { type: 'group_epoch', group: NEW, epoch: 2 } } as never)
+    mocks.answers.loadHub = {}
+    mocks.answers.adoptGrants = { adopted: [], alerts: [] }
+    mocks.answers.heldEpochs = { held: [{ group: NEW, epoch: 2 }] }
+    mocks.answers.pendingGrants = { grants: [mine, theirs], unreachable: [] }
+    await gk.syncKeyring('hub-o', input)
+    expect(mocks.outbox.get('hub-o')).toEqual([mine])
+    expect(mocks.posted).toEqual([])
+    // Written once: the next verification does not compute it again.
+    mocks.calls = []
+    await gk.syncKeyring('hub-o', input)
+    expect(mocks.calls.map(c => c.op)).not.toContain('pendingGrants')
   })
 })

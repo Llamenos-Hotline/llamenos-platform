@@ -19,7 +19,7 @@
  * Nothing here canonicalises, hashes or checks a link: every such step is the
  * crate's. This module only fetches, calls the crate and remembers verdicts.
  */
-import { grantPendingEpochs, nextRemovalEpochLink, refreshRotationPending, syncKeyring } from './group-keys'
+import { epochLanded, grantPendingEpochs, nextRemovalEpochLink, refreshRotationPending, syncKeyring } from './group-keys'
 import type {
   ChainHead,
   CrateSigchainLink,
@@ -507,6 +507,9 @@ async function appendKeyringLinksNow(
     if (appended >= KEYRING_LINKS_PER_RUN) throw new Error(`hub ${hubId}: more than ${KEYRING_LINKS_PER_RUN} keyring links in one run`)
     try {
       await appendHubChainLink(hubId, link)
+      // Until its grants are stored, this process holds the epoch's only copy:
+      // the next verification writes this user's own grants to the outbox.
+      epochLanded(hubId, link)
       appended++
       lost = 0
       raced = 0
@@ -630,7 +633,10 @@ export function setMemberBundles(hubId: string, signer: string, user: string, bu
  *
  * Never rejects: the removal has landed and stands. A rotation that could not
  * be signed or appended stays "rotation pending", and the admin job
- * `maintain-groups` is the backstop.
+ * `maintain-groups` is the backstop (on every client). A grant upload that
+ * failed is not forgotten: the outbox keeps this user's own grants of the new
+ * epochs, the banner shows them as `grantsPending`, and the pending-grant job
+ * retries until the server stores them.
  */
 async function rotateAfterRemovalNow(hubId: string, signer: string, removed: string, verified: HubChainVerified): Promise<HubChainVerified> {
   let after = verified
@@ -644,7 +650,7 @@ async function rotateAfterRemovalNow(hubId: string, signer: string, removed: str
     })
   }
   await grantPendingEpochs(hubId).catch((err: unknown) => {
-    console.error(`[hub-chain] hub ${hubId}: the new epochs are not yet granted`, err)
+    console.error(`[hub-chain] hub ${hubId}: the new epochs are not yet granted; the outbox keeps them for the next run`, err)
   })
   return after
 }

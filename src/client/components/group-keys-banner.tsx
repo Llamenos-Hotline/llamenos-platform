@@ -19,7 +19,8 @@ import {
  *   holds no epoch in the hub yet, so nothing sealed there opens here;
  * - for an admin, the jobs' outstanding work: members the pending-grant job
  *   could not reach, epochs the escrow key does not cover, grants the crate
- *   refused, groups whose rotation is pending, headers still to be re-wrapped.
+ *   refused, groups whose rotation is pending, new epochs whose grants have
+ *   not uploaded yet, headers still to be re-wrapped.
  *
  * Browsing context only: the keyring itself follows every member hub's chain
  * (`lib/group-keys.ts`), whatever hub is on screen.
@@ -47,6 +48,7 @@ export function GroupKeysBanner() {
         escrowRotated.length > 0 ? t('groupKeys.admin.escrowRotated', { count: escrowRotated.length }) : null,
         refused.length > 0 ? t('groupKeys.admin.refused', { count: refused.length, codes: [...new Set(refused.map(u => u.reason))].join(', ') }) : null,
         work.rotationPending.length > 0 ? t('groupKeys.admin.rotationPending', { count: work.rotationPending.length }) : null,
+        work.grantsPending.length > 0 ? t('groupKeys.admin.grantsPending', { count: work.grantsPending.length }) : null,
         work.rewrapPending > 0 ? t('groupKeys.admin.rewrapPending', { count: work.rewrapPending }) : null,
       ].filter((line): line is string => line !== null)
     : []

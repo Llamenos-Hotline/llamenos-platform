@@ -26,7 +26,7 @@ import type {
   SigchainVerifiedState,
   UnsignedRecoveryApproval,
 } from '@protocol/schemas/hub-chain'
-import type { V2ClientOps } from '@protocol/schemas/sealed'
+import type { GroupGrant, V2ClientOps } from '@protocol/schemas/sealed'
 import type { KeyEnvelope, RelayEventKey } from '@protocol/schemas'
 
 export type { KeyEnvelope, RelayEventKey, Shape }
@@ -823,6 +823,37 @@ export function setHubChainAnchor(hubId: string, head: { seq: number; hash: stri
     await store.set(HUB_CHAIN_ANCHORS_KEY, { ...anchors, [hubId]: head })
   })
   anchorWrites = write.catch(() => undefined)
+  return write
+}
+
+const GRANT_OUTBOX_KEY = 'llamenos-group-key-grant-outbox'
+
+/** Grant-outbox writes are one read-modify-write of one record, so they run one at a time. */
+let outboxWrites: Promise<unknown> = Promise.resolve()
+
+/**
+ * This user's own grants in `hubId` that the server has not confirmed storing
+ * (#2961): the durable copy of a fresh epoch's secret, which otherwise lives
+ * only in the Rust keyring (cleared on lock) until its grants upload. Each is
+ * HPKE-sealed to a device key — what the server would store anyway.
+ */
+export async function getGrantOutbox(hubId: string): Promise<GroupGrant[]> {
+  await outboxWrites
+  const store = await getSecureStore()
+  return (await store.get<Record<string, GroupGrant[]>>(GRANT_OUTBOX_KEY))?.[hubId] ?? []
+}
+
+/** Replace `hubId`'s outbox with `change` of it, serialised; returns what was stored. */
+export function updateGrantOutbox(hubId: string, change: (prev: GroupGrant[]) => GroupGrant[]): Promise<GroupGrant[]> {
+  const write = outboxWrites.then(async () => {
+    const store = await getSecureStore()
+    const all = (await store.get<Record<string, GroupGrant[]>>(GRANT_OUTBOX_KEY)) ?? {}
+    const next = change(all[hubId] ?? [])
+    const { [hubId]: _dropped, ...rest } = all
+    await store.set(GRANT_OUTBOX_KEY, next.length > 0 ? { ...rest, [hubId]: next } : rest)
+    return next
+  })
+  outboxWrites = write.catch(() => undefined)
   return write
 }
 
