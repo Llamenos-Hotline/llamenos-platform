@@ -179,12 +179,12 @@ The server must read a volunteer's personal phone number to dial the PSTN ring l
 
 | Value | Column | Label (`crypto-labels.json`, `LABEL_REGISTRY` index) | AAD |
 |---|---|---|---|
-| Volunteer phone (E.164) | `users.phone_sealed` | `LABEL_USER_PHONE_SEAL` = `llamenos:user-phone-seal:v1` (117) | `label:userPubkey` |
-| Push token / UnifiedPush endpoint | `devices.push_token_sealed` | `LABEL_DEVICE_PUSH_TOKEN_SEAL` = `llamenos:device-push-token-seal:v1` (118) | `label:deviceId` |
-| VoIP token | `devices.voip_token_sealed` | `LABEL_DEVICE_PUSH_TOKEN_SEAL` (118) | `label:deviceId` |
-| Volunteer display name | `users.name_sealed` | `LABEL_USER_NAME_SEAL` = `llamenos:user-name-seal:v1` (119) | `label:userPubkey` |
-| Invitee name and phone (one JSON value `{ name, phone }`) | `invite_codes.contact_sealed` | `LABEL_INVITE_CONTACT_SEAL` = `llamenos:invite-contact-seal:v1` (120) | `label:inviteCode` |
-| Device name | `devices.device_name_sealed` | `LABEL_DEVICE_NAME_SEAL` = `llamenos:device-name-seal:v1` (121) | `label:deviceId` |
+| Volunteer phone (E.164) | `users.phone_sealed` | `LABEL_USER_PHONE_SEAL` = `llamenos:user-phone-seal:v1` (126) | `label:userPubkey` |
+| Push token / UnifiedPush endpoint | `devices.push_token_sealed` | `LABEL_DEVICE_PUSH_TOKEN_SEAL` = `llamenos:device-push-token-seal:v1` (127) | `label:deviceId` |
+| VoIP token | `devices.voip_token_sealed` | `LABEL_DEVICE_PUSH_TOKEN_SEAL` (127) | `label:deviceId` |
+| Volunteer display name | `users.name_sealed` | `LABEL_USER_NAME_SEAL` = `llamenos:user-name-seal:v1` (128) | `label:userPubkey` |
+| Invitee name and phone (one JSON value `{ name, phone }`) | `invite_codes.contact_sealed` | `LABEL_INVITE_CONTACT_SEAL` = `llamenos:invite-contact-seal:v1` (129) | `label:inviteCode` |
+| Device name | `devices.device_name_sealed` | `LABEL_DEVICE_NAME_SEAL` = `llamenos:device-name-seal:v1` (130) | `label:deviceId` |
 
 Each is `hex(AES-256-GCM(HKDF-SHA256(SERVER_KEK, info = label), AAD = label:id))`, the same construction as the live caller number (§2.5). The AAD binds a value to its row: a value copied onto another user's, device's or invite's row fails to open. Redemption opens an invite's details and re-seals each value under the new user's own labels. Each label has its own derived key, so neither opens as a caller number, a contact identifier or the other.
 
