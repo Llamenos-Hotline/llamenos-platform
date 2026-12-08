@@ -20,7 +20,7 @@ import {
   v2CallViaApi,
 } from '../../v2-keyring-helpers'
 import { buildSigchainLink, deviceAddPayload, getSigchainViaApi, randomTestDevice, testDevice } from '../../identity-helpers'
-import { HUB_VALUE_SCHEMA_VERSION, type CurrentEpochsResponse, type GroupGrantsResponse, type HubTier } from '@protocol/schemas/sealed'
+import { HUB_VALUE_SCHEMA_VERSION, type CurrentEpochsResponse, type GroupGrantIndexResponse, type GroupGrantsResponse, type HubTier } from '@protocol/schemas/sealed'
 import type { HubChainLink, HubErasedMembersResponse } from '@protocol/schemas/hub-chain'
 
 // ── Local State ────────────────────────────────────────────────────
@@ -41,6 +41,8 @@ interface GroupKeyState {
   /** Every hub value sealed in the scenario, in order. */
   sealedAll: { docId: string; value: string; tier: HubTier }[]
   nonMemberSeedHex?: string
+  /** The recipient key ids of the grants an offline member never fetched into a keyring. */
+  unadopted?: string[]
   /** The member whose account the scenario erased. */
   erased?: string
   lastStatus?: number
@@ -159,6 +161,43 @@ Then('each member should hold a grant of their own', async ({ request, world }) 
 })
 
 // ── Revocation on removal ──────────────────────────────────────────
+
+When('{string} joins the hub', async ({ request, world }, name: string) => {
+  await addMember(request, world, hubIdOf(world), name)
+})
+
+Then('the members group should be due a rotation naming {string}', async ({ request, world }, name: string) => {
+  const hubId = hubIdOf(world)
+  await loadHubKeyringViaApi(request, hubId)
+  const { group } = await membersGroup(request, hubId)
+  const { pending } = await v2CallViaApi(request, ADMIN_SEED, 'rotationPending', { hub: hubId })
+  expect(pending.find(p => p.group === group)?.departed).toEqual([memberOf(world, name).pubkey])
+})
+
+/** Every grant the hub holds, by group, epoch and recipient key. */
+async function grantIndex(request: import('@playwright/test').APIRequestContext, hubId: string) {
+  const res = await apiGet<GroupGrantIndexResponse>(request, `/hubs/${hubId}/keys/grants/index`)
+  expect(res.status).toBe(200)
+  return res.data.existing
+}
+
+Given('the server holds a grant for {string} that no device of theirs has adopted', async ({ request, world }, name: string) => {
+  const hubId = hubIdOf(world)
+  const member = memberOf(world, name)
+  // Reading the rows adopts nothing: this scenario never loads their keyring.
+  const res = await apiGet<GroupGrantsResponse>(request, `/hubs/${hubId}/keys/grants`, member.seedHex)
+  expect(res.status).toBe(200)
+  expect(res.data.grants.length).toBeGreaterThan(0)
+  st(world).unadopted = res.data.grants.map(g => g.rkeyId)
+  expect((await grantIndex(request, hubId)).map(g => g.rkeyId)).toEqual(expect.arrayContaining(st(world).unadopted!))
+})
+
+Then("the server should hold no grant addressed to {string}'s devices", async ({ request, world }, _name: string) => {
+  const rows = await grantIndex(request, hubIdOf(world))
+  // The other members' grants are still there.
+  expect(rows.length).toBeGreaterThan(0)
+  expect(rows.filter(g => st(world).unadopted!.includes(g.rkeyId))).toEqual([])
+})
 
 When('{string} leaves the hub', async ({ request, world }, name: string) => {
   // Leaving is a signed role_revoke of every bundle they hold (#3133).

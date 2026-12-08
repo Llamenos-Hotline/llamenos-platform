@@ -33,6 +33,32 @@ Feature: Group key lifecycle (format 2)
     Then "Alice" should be able to open the hub value
     And "Carol" should not be able to open the hub value
 
+  # Whoever could hold the current epoch counts as departed, not only whoever
+  # was a member when it was made: a later joiner is granted it too.
+  Scenario: A member who joined after the current epoch is rotated out when removed
+    Given a hub with 3 members: "Alice", "Bob", and "Carol"
+    And the admin's device has granted the hub's epochs
+    When "Dave" joins the hub
+    And the admin's device grants the pending epochs
+    Then "Dave" should hold the members epoch
+    When "Dave" leaves the hub
+    Then the members group should be due a rotation naming "Dave"
+    When the admin's device rotates the members group and grants the new epoch
+    Then "Alice" should hold the new members epoch
+    And "Dave" should not hold the new members epoch
+    When the admin seals a hub value after the rotation
+    Then "Alice" should be able to open the hub value
+    And "Dave" should not be able to open the hub value
+
+  # Deleting the rows covers a grant the member's device never fetched; the
+  # rotation above covers what is sealed afterwards. Both are needed.
+  Scenario: A member removed while offline has no grant left on the server
+    Given a hub with 3 members: "Alice", "Bob", and "Carol"
+    And the admin's device creates the hub's groups and grants their epochs
+    And the server holds a grant for "Carol" that no device of theirs has adopted
+    When "Carol" leaves the hub
+    Then the server should hold no grant addressed to "Carol"'s devices
+
   Scenario: A remaining member still opens what was sealed before the rotation
     Given a hub with 3 members: "Alice", "Bob", and "Carol"
     And the admin's device has granted the hub's epochs
