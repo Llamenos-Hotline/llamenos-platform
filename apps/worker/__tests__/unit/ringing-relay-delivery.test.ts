@@ -14,6 +14,7 @@ import { DEFAULT_ROLES } from '@shared/permissions'
 import type { Role } from '@shared/permissions'
 import type { WsEventMessage } from '@protocol/schemas/ws-messages'
 import { startParallelRinging } from '../../services/ringing'
+import { ringIdentityStub } from '../helpers/ring-identity'
 import { initConnectionManager, type ConnectionManager, type ConnectionState } from '../../lib/ws-manager'
 import type { Env } from '../../types'
 import type { Services } from '../../services'
@@ -92,13 +93,11 @@ function makeServices(rosters: Record<string, string[]>): Services {
       getRoles: vi.fn().mockResolvedValue({ roles: DEFAULT_ROLES as unknown as Role[] }),
     },
     identity: {
-      getUsers: vi.fn().mockResolvedValue({
-        users: everyone.map(pubkey => ({
-          pubkey, active: true, onBreak: false, callPreference: 'browser', phone: null,
-          roles: [],
-          hubRoles: hubRolesOf(pubkey),
-        })),
-      }),
+      ...ringIdentityStub(everyone.map(pubkey => ({
+        pubkey, active: true, onBreak: false, callPreference: 'browser', phone: null,
+        roles: [],
+        hubRoles: hubRolesOf(pubkey),
+      }))),
     },
     calls: {
       addCall: vi.fn().mockResolvedValue({ pushRef: 'push-ref-test' }),
@@ -165,9 +164,9 @@ describe('call:ring relay delivery (#1013)', () => {
     const member = connect(mgr, 'pk-member', [HUB_A], [HUB_A])
     const services = makeServices({ [HUB_A]: [] })
     vi.mocked(services.callSettings.getFallbackGroup).mockResolvedValue({ userPubkeys: ['pk-nohub'] })
-    vi.mocked(services.identity.getUsers).mockResolvedValue({
-      users: [{ pubkey: 'pk-nohub', active: true, onBreak: false, callPreference: 'browser', phone: null, roles: [], hubRoles: [] }],
-    } as unknown as Awaited<ReturnType<Services['identity']['getUsers']>>)
+    Object.assign(services.identity, ringIdentityStub([
+      { pubkey: 'pk-nohub', active: true, onBreak: false, callPreference: 'browser', phone: null, roles: [], hubRoles: [] },
+    ]))
 
     const result = await startParallelRinging('CA-nonmember', '+15551230005', 'http://x', env, services, HUB_A)
 

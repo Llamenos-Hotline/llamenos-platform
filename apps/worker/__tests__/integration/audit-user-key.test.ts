@@ -296,7 +296,6 @@ describe('per-user audit key — wired', () => {
     const admin = reader()
     await fresh.db.insert(schema.users).values({
       pubkey: admin.pubkey,
-      displayName: 'Admin AK',
       roles: ['role-super-admin'],
       active: true,
     })
@@ -333,7 +332,7 @@ describe('per-user audit key — wired', () => {
     const user = 'ab'.repeat(32)
 
     // The user must exist for the erasure transaction's user-row update.
-    await fresh.db.insert(schema.users).values({ pubkey: user, displayName: 'Erase Me' })
+    await fresh.db.insert(schema.users).values({ pubkey: user })
     await audit.log('noteCreated', user, { noteId: 'n-erasure-8' }, 'hub-ak-7')
     expect(await keyRow(user)).toBeTruthy()
 
@@ -359,7 +358,7 @@ describe('per-user audit key — wired', () => {
     const user = 'ac'.repeat(32)
     const hub = 'hub-ak-8'
 
-    await fresh.db.insert(schema.users).values({ pubkey: user, displayName: 'Erase Me Too' })
+    await fresh.db.insert(schema.users).values({ pubkey: user })
     await audit.log('noteCreated', user, { noteId: 'n-pre-erasure-9' }, hub)
     expect(await keyRow(user)).toBeTruthy()
 
@@ -390,7 +389,7 @@ describe('per-user audit key — wired', () => {
   it('ensureAuditUserKey refuses to re-create a shredded key for an erased user', async () => {
     const erasure = new ErasureService(fresh.db)
     const user = 'ad'.repeat(32)
-    await fresh.db.insert(schema.users).values({ pubkey: user, displayName: 'Erased', status: 'erased' })
+    await fresh.db.insert(schema.users).values({ pubkey: user, status: 'erased' })
 
     const create = vi.fn(async () => ({ encryptedKey: 'unused', adminEnvelopes: [] }))
     expect(await erasure.ensureAuditUserKey(user, create)).toBeNull()
@@ -405,7 +404,7 @@ describe('per-user audit key — wired', () => {
     const user = 'ae'.repeat(32)
     const hub = 'hub-ak-9'
 
-    await fresh.db.insert(schema.users).values({ pubkey: user, displayName: 'Racing' })
+    await fresh.db.insert(schema.users).values({ pubkey: user })
     await audit.log('login', user, {}, hub)
 
     // Stand in for an AuditService.log append that is mid-transaction when
@@ -488,7 +487,7 @@ describe('per-user audit key — wired', () => {
     const erasure = new ErasureService(fresh.db)
     const self = 'af'.repeat(32)
 
-    await fresh.db.insert(schema.users).values({ pubkey: self, displayName: 'Self Eraser' })
+    await fresh.db.insert(schema.users).values({ pubkey: self })
     await audit.log('login', self, {}, null)
 
     // Would deadlock if the userErasureExecuted append ran while the erasure

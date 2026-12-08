@@ -50,7 +50,7 @@ const PLAINTEXT = 'I need help tonight'
 /** A hub whose founder is its admin and has registered a device with a REAL X25519 key. */
 async function hubWithAdminDevice(withDevice: boolean) {
   const pubkey = hexKey('a0')
-  await db.insert(users).values({ pubkey, displayName: 'founder' })
+  await db.insert(users).values({ pubkey })
   createdUsers.push(pubkey)
   const secret = x25519.utils.randomSecretKey()
   const deviceKey = bytesToHex(x25519.getPublicKey(secret))

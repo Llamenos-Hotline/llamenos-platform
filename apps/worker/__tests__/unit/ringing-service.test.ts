@@ -15,6 +15,7 @@ import { KIND_CALL_RING } from '@shared/event-kinds'
 import { getCircuitBreaker, resetAllCircuitBreakers } from '../../lib/circuit-breaker'
 import { AllDialsFailedError } from '../../telephony/adapter'
 import { AsteriskAdapter } from '../../telephony/asterisk'
+import { ringIdentityStub } from '../helpers/ring-identity'
 
 const TEST_HMAC_SECRET = 'a'.repeat(64)
 const TEST_KEK = 'c'.repeat(64)
@@ -118,6 +119,8 @@ function makeServices(overrides: {
   allUsers?: ReturnType<typeof makeUser>[]
   /** Pubkeys answering an in-progress call in any hub. */
   busyPubkeys?: string[]
+  /** Pubkeys whose stored phone number does not open (#2181). */
+  unopenablePhones?: string[]
 }): Services {
   const {
     onShiftPubkeys = [],
@@ -125,6 +128,7 @@ function makeServices(overrides: {
     fallbackPubkeys = [],
     allUsers = [],
     busyPubkeys = [],
+    unopenablePhones = [],
   } = overrides
 
   return {
@@ -144,7 +148,7 @@ function makeServices(overrides: {
       getRoles: vi.fn().mockResolvedValue({ roles: DEFAULT_ROLES as unknown as Role[] }),
     },
     identity: {
-      getUsers: vi.fn().mockResolvedValue({ users: allUsers }),
+      ...ringIdentityStub(allUsers, unopenablePhones),
     },
     calls: {
       addCall: vi.fn().mockResolvedValue({ callId: 'CA-test', pushRef: 'push-ref-test' }),
@@ -446,6 +450,51 @@ describe('startParallelRinging', () => {
     })
   })
 
+  describe('a sealed phone number that does not open (#2181)', () => {
+    it("costs only that volunteer's phone leg: everyone else's phone still rings, and the failure is counted", async () => {
+      const services = makeServices({
+        onShiftPubkeys: ['pk-damaged', 'pk-ok-1', 'pk-ok-2'],
+        allUsers: [
+          makeUser({ pubkey: 'pk-damaged', phone: '+15550000009' }),
+          makeUser({ pubkey: 'pk-ok-1', phone: '+15550000001' }),
+          makeUser({ pubkey: 'pk-ok-2', phone: '+15550000002' }),
+        ],
+        unopenablePhones: ['pk-damaged'],
+      })
+
+      const result = await startParallelRinging('CA-unopenable', '+15551234567', 'http://localhost', makeEnv(), services, 'hub-1')
+
+      // The call still rings, and the damaged volunteer stays in the ring set
+      // (their app can still answer); only their PSTN leg is not dialled.
+      expect(result).toEqual({ ringing: true, volunteersNotified: 3 })
+      expect(services.calls.recordRingSet).toHaveBeenCalledWith('CA-unopenable', {
+        volunteers: ['pk-damaged', 'pk-ok-1', 'pk-ok-2'],
+        usedFallback: false,
+      })
+      expect(services.identity.openRingPhones).toHaveBeenCalledWith(['pk-damaged', 'pk-ok-1', 'pk-ok-2'])
+      const dialled = mockAdapter.ringVolunteers.mock.calls[0][0].volunteers.map((v: { phone: string }) => v.phone)
+      expect(dialled).toEqual(['+15550000001', '+15550000002'])
+      const tokened = (services.calls.createCallToken as ReturnType<typeof vi.fn>).mock.calls.map(c => c[0].volunteerPubkey)
+      expect(tokened).toEqual(['pk-ok-1', 'pk-ok-2'])
+      // Visible: one count per number that would not open.
+      expect(vi.mocked(incCounter).mock.calls.filter(c => c[0] === 'llamenos_ring_phone_unopenable_total')).toHaveLength(1)
+    })
+
+    it('choosing who rings opens no seal, so a damaged row anywhere cannot stop the choice', async () => {
+      const services = makeServices({
+        onShiftPubkeys: ['pk-browser'],
+        allUsers: [makeUser({ pubkey: 'pk-browser', callPreference: 'browser', phone: '+15550000001' })],
+      })
+
+      await startParallelRinging('CA-noopen', '+15551234567', 'http://localhost', makeEnv(), services, 'hub-1')
+
+      // The roster is read for exactly the scheduled pubkeys, not the whole instance.
+      expect(services.identity.getRingCandidates).toHaveBeenCalledWith(['pk-browser'])
+      // An app-only volunteer has no phone leg, so no number is opened at all.
+      expect(services.identity.openRingPhones).toHaveBeenCalledWith([])
+    })
+  })
+
   it('does not consult the fallback group when an on-shift volunteer is available', async () => {
     const services = makeServices({
       onShiftPubkeys: ['pk-1'],
@@ -643,8 +692,8 @@ describe('startParallelRinging', () => {
     const services = makeServices({
       onShiftPubkeys: ['pk-1'],
     })
-    // Make identity.getUsers throw
-    ;(services.identity.getUsers as ReturnType<typeof vi.fn>).mockRejectedValue(
+    // Make the roster read throw
+    ;(services.identity.getRingCandidates as ReturnType<typeof vi.fn>).mockRejectedValue(
       new Error('DB connection failed'),
     )
 

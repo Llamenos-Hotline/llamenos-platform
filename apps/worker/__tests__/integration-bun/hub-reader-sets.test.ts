@@ -68,7 +68,7 @@ interface Person { pubkey: string; deviceKey: string }
 
 async function makePerson(label: string, extra: Partial<typeof users.$inferInsert> = {}, withDevice = true): Promise<Person> {
   const pubkey = hexKey('a0')
-  await db.insert(users).values({ pubkey, displayName: label, ...extra })
+  await db.insert(users).values({ pubkey, ...extra })
   createdUsers.push(pubkey)
   const deviceKey = hexKey('d0')
   if (withDevice) await db.insert(devices).values({ pubkey, platform: 'desktop', x25519Pubkey: deviceKey })

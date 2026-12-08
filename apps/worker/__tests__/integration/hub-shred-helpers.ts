@@ -226,7 +226,7 @@ export function freshHubDb(name: string): FreshHubDb {
       // serialized by a toDriver (e.g. the test-jsonb vitest alias).
       const serializers = (sql as unknown as { options: { serializers: Record<string, (v: unknown) => unknown> } }).options.serializers
       serializers['3802'] = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
-      const identity = new IdentityService(db)
+      const identity = new IdentityService(db, undefined, 'a'.repeat(64))
       const audit = new AuditService(db)
       const erasure = new ErasureService(db, {
         deleteEnvelopeMirrors: (fileIds) =>

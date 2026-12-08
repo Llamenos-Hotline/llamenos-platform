@@ -61,7 +61,7 @@ const svc = {
   // The auto-assign branch of convert-from-report reads these; the entity type
   // seeded here has autoAssign off, so they are never reached.
   shifts: { getCurrentVolunteers: async () => [] as string[] },
-  identity: { getUsers: async () => ({ users: [] }) },
+  identity: { listUserFacts: async () => ({ users: [] }) },
 }
 
 const ALL_ROLES: Role[] = DEFAULT_ROLES.map(r => ({

@@ -114,9 +114,9 @@ beforeAll(async () => {
     { id: sealedRole, hubId, slug: sealedRole, permissions: ['notes:read-own'], encryptedName: 'sealed-role-name' },
   ])
   await db.insert(users).values([
-    { pubkey: admin, displayName: 'Admin', hubRoles: [{ hubId, roleIds: [adminRole] }] },
-    { pubkey: staying, displayName: 'Staying', hubRoles: [{ hubId, roleIds: [memberRole] }] },
-    { pubkey: departing, displayName: 'Departing', hubRoles: [{ hubId, roleIds: [memberRole] }] },
+    { pubkey: admin, hubRoles: [{ hubId, roleIds: [adminRole] }] },
+    { pubkey: staying, hubRoles: [{ hubId, roleIds: [memberRole] }] },
+    { pubkey: departing, hubRoles: [{ hubId, roleIds: [memberRole] }] },
   ])
   await db.insert(devices).values(people.map((pubkey, i) => ({
     pubkey,

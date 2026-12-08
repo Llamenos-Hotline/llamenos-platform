@@ -7,6 +7,7 @@ import type { Services } from '@worker/services'
 import { ServiceError } from '@worker/services/service-error'
 import { getIvrVoiceCatalogForProvider } from '@worker/telephony/ivr-voice-catalogs'
 import { GENERATED_SPEECH_LOCALES } from '@worker/services/ivr-speech'
+import { ringIdentityStub } from '@worker/__tests__/helpers/ring-identity'
 import { LANGUAGE_CODES } from '@shared/languages'
 // Ensure the crypto FFI mock is loaded before any code that imports @llamenos/crypto/ffi.
 // The real ffi.ts uses bun:ffi to load a native .so — unavailable in the Vitest environment.
@@ -128,7 +129,7 @@ function makeServices(): Services {
     },
     identity: {
       getUser: vi.fn().mockResolvedValue({ name: 'Volunteer' }),
-      getUsers: vi.fn().mockResolvedValue({ users: [] }),
+      ...ringIdentityStub([]),
     },
     audit: {
       log: vi.fn().mockResolvedValue(undefined),

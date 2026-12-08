@@ -118,7 +118,7 @@ beforeAll(async () => {
   sql = postgres(urlFor(DB_NAME), { max: 4 })
   db = drizzle(sql, { schema }) as unknown as Database
   settings = createSettingsDomain(db)
-  identity = new IdentityService(db)
+  identity = new IdentityService(db, undefined, 'a'.repeat(64))
 }, 180_000)
 
 afterAll(async () => {
@@ -203,8 +203,8 @@ describe('redeemInvite makes a pending member, never a member', () => {
 
     await identity.redeemInvite({ code: await invite(hubB, ['role-super-admin']), pubkey })
 
-    const [row] = await sql`SELECT display_name, roles, active FROM users WHERE pubkey = ${pubkey}`
-    expect(row.display_name, 'an invite renamed an existing identity').toBe('Already Registered')
+    const [row] = await sql`SELECT roles, active FROM users WHERE pubkey = ${pubkey}`
+    expect((await identity.getUserInternal(pubkey))?.name, 'an invite renamed an existing identity').toBe('Already Registered')
     expect(row.roles, 'an invite escalated an existing identity\'s global roles').toEqual(['role-volunteer'])
     expect(row.active, 'an invite reactivated a deactivated identity').toBe(false)
   })
@@ -316,7 +316,7 @@ describe('redeemInvite makes a pending member, never a member', () => {
     // strip it, and must not be the reason it is missing.
     const hubId = await createHub()
     const adminPubkey = freshPubkey()
-    const withAdmin = new IdentityService(db, adminPubkey)
+    const withAdmin = new IdentityService(db, adminPubkey, 'a'.repeat(64))
 
     const { volunteer } = await withAdmin.redeemInvite({ code: await invite(hubId, ['role-volunteer']), pubkey: adminPubkey })
 

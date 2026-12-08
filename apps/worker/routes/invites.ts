@@ -325,7 +325,9 @@ invites.post('/',
       createdBy: pubkey,
     })
 
-    await audit(services.audit, 'inviteCreated', pubkey, { name: body.name, hubId }, undefined, null)
+    // The entry names the hub and the roles granted, never the invitee: their name and
+    // phone are sealed on the invite (#2181), and an audit entry is not a copy of them.
+    await audit(services.audit, 'inviteCreated', pubkey, { hubId, roles: roleIds }, undefined, null)
     return c.json(result, 201)
   },
 )

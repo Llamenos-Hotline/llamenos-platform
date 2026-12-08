@@ -22,18 +22,19 @@
  * trigger must null it, so a rollout leaves nothing behind either.
  */
 import { describe, it, expect, afterAll } from 'bun:test'
-import { sql, eq } from 'drizzle-orm'
+import { sql, eq, inArray } from 'drizzle-orm'
 import { x25519 } from '@noble/curves/ed25519.js'
 import { caseOpen } from '@llamenos/crypto/ffi'
 import { bytesToHex } from '@shared/encoding'
 import type { RecipientEnvelope } from '@shared/types'
-import { devices, users } from '../../db/schema'
+import { devices, sigchainLinks, users } from '../../db/schema'
 import { Hono } from 'hono'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import { createServices } from '../../services'
 import { seedSampleDataset } from '../../services/sample-seeder'
 import { sampleIdentities } from '../../lib/sample-identities'
+import { SAMPLE_HUB } from '../../lib/sample-dataset'
 import dev from '../../routes/dev'
 import type { AppEnv } from '../../types'
 import { requireDatabaseUrl } from '../helpers/database-url'
@@ -98,6 +99,13 @@ const ADMIN_SEED = 'ab'.repeat(32)
 
 afterAll(async () => {
   await services.hubs.purgeHub(HUB_ID, services.callRecordings).catch(() => undefined)
+  // The sample cast's phones are sealed under THIS file's SERVER_KEK, which no other
+  // file can open: leave the rows behind and every later test that lists the
+  // instance's users fails closed on them (#2181).
+  await services.hubs.purgeHub(SAMPLE_HUB.id, services.callRecordings).catch(() => undefined)
+  const cast = sampleIdentities(ENV).map(a => a.pubkey)
+  await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, cast))
+  await db.delete(users).where(inArray(users.pubkey, cast))
 })
 
 describe('POST /api/test-seed', () => {
@@ -139,7 +147,7 @@ describe('POST /api/test-seed — a record a client will change the status of', 
     const assignee = bytesToHex(crypto.getRandomValues(new Uint8Array(32)))
     const secret = crypto.getRandomValues(new Uint8Array(32))
     const x25519Pubkey = bytesToHex(x25519.getPublicKey(secret))
-    await db.insert(users).values({ pubkey: assignee, displayName: 'seed-assignee', hubRoles: [] })
+    await db.insert(users).values({ pubkey: assignee, hubRoles: [] })
     await db.insert(devices).values({ pubkey: assignee, platform: 'android', x25519Pubkey })
     await db.execute(sql`INSERT INTO hubs (id, name, slug, status, created_by) VALUES (${hubId}, 'seal', ${hubId}, 'active', ${assignee})`)
     try {

@@ -7,6 +7,7 @@ import type { AppEnv } from '@worker/types'
 import type { activeCalls, callRecords } from '@worker/db/schema'
 import { ServiceError } from '@worker/services/service-error'
 import { cancelLosingLegs, canAnswerInApp } from '@worker/services/ringing'
+import { ringIdentityStub } from '@worker/__tests__/helpers/ring-identity'
 import { DEFAULT_ROLES } from '@shared/permissions'
 import type { Role } from '@shared/permissions'
 import { CRYPTO_FORMAT_CURRENT } from '@protocol/crypto-format'
@@ -195,11 +196,9 @@ function makeRingRoster(onShift: string[], users = onShift) {
         activeShifts: onShift.map(pubkey => ({ pubkey, hubId: 'hub-1' })),
       }),
     },
-    identity: {
-      getUsers: vi.fn().mockResolvedValue({
-        users: users.map(pubkey => ({ pubkey, active: true, onBreak: false, callPreference: 'phone', phone: '+1555', ...HUB_MEMBER })),
-      }),
-    },
+    identity: ringIdentityStub(
+      users.map(pubkey => ({ pubkey, active: true, onBreak: false, callPreference: 'phone', phone: '+1555', ...HUB_MEMBER })),
+    ),
   }
 }
 
@@ -727,9 +726,9 @@ describe('Calls Routes', () => {
     it('returns 403 when the volunteer is on shift but on break (not rung)', async () => {
       const callsSvc = makeMockCallsService()
       const roster = makeRingRoster([ME])
-      roster.identity.getUsers.mockResolvedValue({
-        users: [{ pubkey: ME, active: true, onBreak: true, callPreference: 'phone', phone: '+1555', ...HUB_MEMBER }],
-      })
+      roster.identity = ringIdentityStub([
+        { pubkey: ME, active: true, onBreak: true, callPreference: 'phone', phone: '+1555', ...HUB_MEMBER },
+      ])
       const { app } = answerApp(callsSvc, roster)
 
       const res = await app.request('/call-1/answer', { method: 'POST' })

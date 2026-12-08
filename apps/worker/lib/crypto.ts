@@ -12,7 +12,7 @@ import {
   banDigestBlindEvaluate,
 } from '@llamenos/crypto/ffi'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
-import { LABEL_CONTACT_ID, LABEL_STORAGE_CREDENTIAL_WRAP, LABEL_AUDIT_USER_KEY_SERVER_SEAL, LABEL_AUDIT_DETAILS, HMAC_PHONE_PREFIX, HMAC_IP_PREFIX, LABEL_CALLER_NUMBER_SEAL, LABEL_CALL_RECORDING_SEAL } from '@shared/crypto-labels'
+import { LABEL_CONTACT_ID, LABEL_STORAGE_CREDENTIAL_WRAP, LABEL_AUDIT_USER_KEY_SERVER_SEAL, LABEL_AUDIT_DETAILS, HMAC_PHONE_PREFIX, HMAC_IP_PREFIX, LABEL_CALLER_NUMBER_SEAL, LABEL_CALL_RECORDING_SEAL, LABEL_USER_PHONE_SEAL, LABEL_DEVICE_PUSH_TOKEN_SEAL, LABEL_USER_NAME_SEAL, LABEL_INVITE_CONTACT_SEAL, LABEL_DEVICE_NAME_SEAL } from '@shared/crypto-labels'
 import type { RecipientEnvelope } from '@shared/types'
 import { assertNeverScope, hubScope, PLATFORM_SCOPE, type OwnerScope } from '@shared/owner-scope'
 
@@ -376,6 +376,93 @@ export function sealCallerNumber(phone: string, callId: string, serverKek: strin
 /** Open a number sealed by sealCallerNumber. Throws on a wrong key, wrong call, or tampered value. */
 export function openCallerNumber(sealed: string, callId: string, serverKek: string): string {
   return new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_CALLER_NUMBER_SEAL, hexToBytes(serverKek), callId))
+}
+
+// --- Volunteer Phone and Device Push Tokens (#2181, D3) ---
+
+/**
+ * Seal a volunteer's personal phone number for the `users` row. The server must
+ * read it to dial the PSTN ring leg, so it is sealed to the server (SERVER_KEK,
+ * its own label) rather than to a reader, and bound to the user's pubkey: a value
+ * copied onto another user's row fails to open.
+ */
+export function sealUserPhone(phone: string, userPubkey: string, serverKek: string): string {
+  return bytesToHex(serverEncrypt(utf8ToBytes(phone), LABEL_USER_PHONE_SEAL, hexToBytes(serverKek), userPubkey))
+}
+
+/** Open a number sealed by sealUserPhone. Throws on a wrong key, wrong user, or tampered value. */
+export function openUserPhone(sealed: string, userPubkey: string, serverKek: string): string {
+  return new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_USER_PHONE_SEAL, hexToBytes(serverKek), userPubkey))
+}
+
+/**
+ * Seal a device's push or VoIP token (an FCM/APNs registration token, or a
+ * UnifiedPush endpoint URL) for the `devices` row: SERVER_KEK, its own label,
+ * bound to the device id. Both token columns share the label and the id, so a
+ * token copied onto another device's row fails to open.
+ */
+export function sealPushToken(token: string, deviceId: string, serverKek: string): string {
+  return bytesToHex(serverEncrypt(utf8ToBytes(token), LABEL_DEVICE_PUSH_TOKEN_SEAL, hexToBytes(serverKek), deviceId))
+}
+
+/** Open a token sealed by sealPushToken. Throws on a wrong key, wrong device, or tampered value. */
+export function openPushToken(sealed: string, deviceId: string, serverKek: string): string {
+  return new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_DEVICE_PUSH_TOKEN_SEAL, hexToBytes(serverKek), deviceId))
+}
+
+/**
+ * Seal a volunteer's display name for the `users` row: SERVER_KEK, its own label,
+ * bound to the user's pubkey (#2181). The server never needs the name, so this is
+ * at-rest protection only — the API still opens it for the clients that show it.
+ * The end state is a name sealed to the hub's admin readers (D3/A11).
+ */
+export function sealUserName(name: string, userPubkey: string, serverKek: string): string {
+  return bytesToHex(serverEncrypt(utf8ToBytes(name), LABEL_USER_NAME_SEAL, hexToBytes(serverKek), userPubkey))
+}
+
+/** Open a name sealed by sealUserName. Throws on a wrong key, wrong user, or tampered value. */
+export function openUserName(sealed: string, userPubkey: string, serverKek: string): string {
+  return new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_USER_NAME_SEAL, hexToBytes(serverKek), userPubkey))
+}
+
+/** The invitee's details an invite carries until it is redeemed. */
+export interface InviteContact {
+  name: string
+  phone: string
+}
+
+/**
+ * Seal the invitee's name and phone on an invite: SERVER_KEK, its own label, bound
+ * to the invite code (#2181). Redemption opens it and re-seals each value under the
+ * new user's own labels.
+ */
+export function sealInviteContact(contact: InviteContact, code: string, serverKek: string): string {
+  const plaintext = JSON.stringify({ name: contact.name, phone: contact.phone })
+  return bytesToHex(serverEncrypt(utf8ToBytes(plaintext), LABEL_INVITE_CONTACT_SEAL, hexToBytes(serverKek), code))
+}
+
+/** Open details sealed by sealInviteContact. Throws on a wrong key, wrong invite, tampered or malformed value. */
+export function openInviteContact(sealed: string, code: string, serverKek: string): InviteContact {
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_INVITE_CONTACT_SEAL, hexToBytes(serverKek), code)))
+  if (
+    typeof parsed !== 'object' || parsed === null
+    || typeof (parsed as Record<string, unknown>).name !== 'string'
+    || typeof (parsed as Record<string, unknown>).phone !== 'string'
+  ) {
+    throw new Error('Sealed invite contact is not { name, phone }')
+  }
+  const { name, phone } = parsed as InviteContact
+  return { name, phone }
+}
+
+/** Seal a device's name for the `devices` row: SERVER_KEK, its own label, bound to the device id (#2181). */
+export function sealDeviceName(name: string, deviceId: string, serverKek: string): string {
+  return bytesToHex(serverEncrypt(utf8ToBytes(name), LABEL_DEVICE_NAME_SEAL, hexToBytes(serverKek), deviceId))
+}
+
+/** Open a name sealed by sealDeviceName. Throws on a wrong key, wrong device, or tampered value. */
+export function openDeviceName(sealed: string, deviceId: string, serverKek: string): string {
+  return new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_DEVICE_NAME_SEAL, hexToBytes(serverKek), deviceId))
 }
 
 // --- Stored Call Recording ---

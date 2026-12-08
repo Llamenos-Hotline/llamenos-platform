@@ -86,7 +86,7 @@ interface Person { pubkey: string; deviceKey: string }
 async function makePerson(_label: string, extra: Partial<typeof users.$inferInsert> = {}, withDevice = true): Promise<Person> {
   // Audit entries require a real 64-hex actor key, so users get one too.
   const pubkey = hexKey('a0')
-  await db.insert(users).values({ pubkey, displayName: _label, ...extra })
+  await db.insert(users).values({ pubkey, ...extra })
   createdUsers.push(pubkey)
   const deviceKey = hexKey('d0')
   if (withDevice) await db.insert(devices).values({ pubkey, platform: 'desktop', x25519Pubkey: deviceKey })
@@ -225,7 +225,7 @@ describe('who the envelope guard accepts is who the invariant counts', () => {
     // Its private half is published, so it must carry no authority at all. The
     // key is fixed, so clear any row a previously aborted run left behind.
     await db.delete(users).where(eq(users.pubkey, revokedKey))
-    await db.insert(users).values({ pubkey: revokedKey, displayName: 'revoked', hubRoles: [{ hubId, roleIds: ['role-hub-admin'] }] })
+    await db.insert(users).values({ pubkey: revokedKey, hubRoles: [{ hubId, roleIds: ['role-hub-admin'] }] })
     createdUsers.push(revokedKey)
     const revokedDevice = hexKey('d1')
     await db.insert(devices).values({ pubkey: revokedKey, platform: 'desktop', x25519Pubkey: revokedDevice })

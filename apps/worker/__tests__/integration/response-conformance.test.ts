@@ -77,6 +77,7 @@ import { loginResponseSchema, meResponseSchema } from '@protocol/schemas/auth'
 import { configResponseSchema } from '@protocol/schemas/config'
 import { activeCallsResponseSchema, todayCountResponseSchema, callPresenceResponseSchema } from '@protocol/schemas/calls'
 import type { activeCalls, noteReplies } from '../../db/schema'
+import type { RingCandidate } from '../../services/identity'
 import { hubListResponseSchema, hubDetailResponseSchema, type Hub } from '@protocol/schemas/hubs'
 import { noteListResponseSchema, noteStoredResponseSchema, noteReplyStoredResponseSchema, noteRepliesResponseSchema } from '@protocol/schemas/notes'
 import { banListResponseSchema } from '@protocol/schemas/bans'
@@ -433,7 +434,11 @@ describe('Calls Routes — response conformance', () => {
           }),
         },
         identity: {
-          getUsers: vi.fn().mockResolvedValue({
+          // The ring resolver reads the roster's own rows through
+          // `getRingCandidates`, which opens no seal (#2181) — a stub of
+          // `getUsers` here is never called, and the route 500s on the
+          // missing method.
+          getRingCandidates: vi.fn().mockResolvedValue({
             // `hubRoles` carries the hub assignment, and it is load-bearing:
             // the ring resolver drops anyone whose authority in the hub is
             // empty, and a non-super-admin GLOBAL role grants nothing inside a
@@ -448,7 +453,9 @@ describe('Calls Routes — response conformance', () => {
               onBreak: false,
               roles: [],
               hubRoles: [{ hubId: DEFAULT_HUB_ID, roleIds: ['role-volunteer'] }],
-            }],
+              callPreference: 'phone',
+              hasPhone: false,
+            } satisfies RingCandidate],
           }),
         },
       },

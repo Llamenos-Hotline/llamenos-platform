@@ -41,7 +41,7 @@ const deviceSecret = x25519.utils.randomSecretKey()
 beforeAll(async () => {
   await fresh.setup()
   services = createServices(fresh.db, { hmacSecret: ENV.HMAC_SECRET, serverKek: ENV.SERVER_KEK, env: { ENVIRONMENT: 'test' } })
-  await fresh.db.insert(schema.users).values({ pubkey: identity.pubkey, displayName: 'Setup admin', roles: ['role-super-admin'] })
+  await fresh.db.insert(schema.users).values({ pubkey: identity.pubkey, roles: ['role-super-admin'] })
   await fresh.db.insert(schema.devices).values({
     pubkey: identity.pubkey, platform: 'desktop', x25519Pubkey: bytesToHex(x25519.getPublicKey(deviceSecret)),
   })

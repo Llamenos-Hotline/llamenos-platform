@@ -119,6 +119,11 @@
     "LABEL_HUB_CHAIN_SIG": "llamenos:hub-chain-sig:v1",
     "LABEL_HUB_BUNDLE_PERMS": "llamenos:hub-bundle-perms:v1",
     "LABEL_RECOVERY_APPROVAL": "llamenos:recovery-approval:v1",
-    "LABEL_HUB_INVITE_SIG": "llamenos:hub-invite-sig:v1"
+    "LABEL_HUB_INVITE_SIG": "llamenos:hub-invite-sig:v1",
+    "LABEL_USER_PHONE_SEAL": "llamenos:user-phone-seal:v1",
+    "LABEL_DEVICE_PUSH_TOKEN_SEAL": "llamenos:device-push-token-seal:v1",
+    "LABEL_USER_NAME_SEAL": "llamenos:user-name-seal:v1",
+    "LABEL_INVITE_CONTACT_SEAL": "llamenos:invite-contact-seal:v1",
+    "LABEL_DEVICE_NAME_SEAL": "llamenos:device-name-seal:v1"
   }
 }

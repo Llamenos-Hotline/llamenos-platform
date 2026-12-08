@@ -498,7 +498,7 @@ routes.delete('/:hubId',
       // hub from being deleted.
       let members: string[] = []
       try {
-        members = (await services.identity.getUsers(hubId)).users.map(u => u.pubkey)
+        members = (await services.identity.listUserFacts(hubId)).users.map(u => u.pubkey)
       } catch (err) {
         logger.error('Hub deletion: member roster unreadable — SIP endpoints may linger', { hubId, err })
       }

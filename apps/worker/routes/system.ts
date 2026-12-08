@@ -117,7 +117,7 @@ async function fetchCallMetrics(services: Services, hubId: string): Promise<Syst
 async function fetchUserInfo(services: Services, hubId: string): Promise<SystemHealth['users']> {
   try {
     const [volResult, presenceResult, onShiftPubkeys] = await Promise.all([
-      services.identity.getUsers(),
+      services.identity.listUserFacts(),
       getHubPresence(services, hubId),
       services.shifts.getCurrentVolunteers(hubId),
     ])

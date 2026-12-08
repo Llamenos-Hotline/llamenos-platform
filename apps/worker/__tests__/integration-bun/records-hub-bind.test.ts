@@ -68,7 +68,7 @@ const svc = {
   // is a fixed device key, which `createBody` seals to (#2174). The guard itself
   // runs against the real reader sets in sealed-write-readers.test.ts.
   identity: {
-    getUsers: async () => ({ users: [] }),
+    listUserFacts: async () => ({ users: [] }),
     listAdminEnvelopeRecipients: async () => [ADMIN_DEVICE_KEY],
   },
 }

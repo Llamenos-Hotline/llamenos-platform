@@ -22,6 +22,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { getHubPresence } from '../../services/presence'
 import { resolveRingableVolunteers } from '../../services/ringing'
+import { ringIdentityStub } from '../helpers/ring-identity'
 import type { Services } from '../../services'
 import { DEFAULT_ROLES } from '@shared/permissions'
 import type { Role } from '@shared/permissions'
@@ -83,7 +84,7 @@ function makeServices(overrides: {
       getRoles: vi.fn().mockResolvedValue({ roles: DEFAULT_ROLES as unknown as Role[] }),
     },
     identity: {
-      getUsers: vi.fn().mockResolvedValue({ users: allUsers }),
+      ...ringIdentityStub(allUsers),
     },
     activeShifts: {
       listActiveByHub: vi.fn().mockResolvedValue({

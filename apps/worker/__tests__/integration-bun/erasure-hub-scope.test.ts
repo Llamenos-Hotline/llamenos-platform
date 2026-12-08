@@ -20,12 +20,13 @@
  * real rows, so the permission set a handler sees is the one a request carries.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
-import { inArray } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { Hono } from 'hono'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import { erasureRequests, hubKeys, hubs, envelopeRevocationJobs, users } from '../../db/schema'
 import { ErasureService } from '../../services/erasure'
+import { openUserPhone, sealUserPhone } from '../../lib/crypto'
 import erasureRoutes from '../../routes/erasure'
 import { hubContext } from '../../middleware/hub'
 import type { AppEnv } from '../../types'
@@ -36,6 +37,10 @@ const DATABASE_URL = requireDatabaseUrl()
 
 const db = createDatabase(DATABASE_URL)
 const erasure = new ErasureService(db)
+
+/** Every subject carries a sealed personal number (#2181): the thing a wrongly-allowed erasure would destroy. */
+const KEK = 'a'.repeat(64)
+const PHONE = '+15550002363'
 
 /** Holds ONLY the platform permission — no `erasure:admin`, in any hub or globally. */
 const PLATFORM_READER_ROLE = 'role-platform-reader-2363'
@@ -142,8 +147,7 @@ beforeAll(async () => {
   await db.insert(users).values(
     [...ACTORS, ...SUBJECTS].map(a => ({
       pubkey: a.pubkey,
-      displayName: null,
-      phone: '+15550002363',
+      phoneSealed: sealUserPhone(PHONE, a.pubkey, KEK),
       roles: a.roles,
       hubRoles: a.hubRoles,
       active: true,
@@ -339,17 +343,26 @@ describe('POST /erasure/:userId — the same boundary, before anything is erased
   const erase = (as: Actor, subject: Actor, hubId?: string) =>
     call(as, 'POST', `${hubId ? `/api/hubs/${hubId}` : '/api'}/erasure/${subject.pubkey}`)
 
+  /** The subject's stored number, opened: a refusal must leave it exactly as it was. */
+  async function storedPhone(subject: Actor): Promise<string | null> {
+    const [row] = await db.select({ sealed: users.phoneSealed }).from(users).where(eq(users.pubkey, subject.pubkey))
+    return row?.sealed ? openUserPhone(row.sealed, subject.pubkey, KEK) : null
+  }
+
   it('refuses hub A’s admin a person who belongs only to hub B', async () => {
     const { status, body } = await erase(HUB_A_ADMIN, IN_B, HUB_A)
     expect(status).toBe(403)
     expect(body.ok).toBeUndefined()
+    expect(await storedPhone(IN_B), 'a refused erasure must not touch the sealed number').toBe(PHONE)
   })
 
   it('refuses hub A’s admin a person in both hubs', async () => {
     expect((await erase(HUB_A_ADMIN, IN_A_AND_B, HUB_A)).status).toBe(403)
+    expect(await storedPhone(IN_A_AND_B)).toBe(PHONE)
   })
 
   it('refuses a super-admin outside a hub a person who belongs to one', async () => {
     expect((await erase(SUPER_ADMIN, IN_A)).status).toBe(403)
+    expect(await storedPhone(IN_A)).toBe(PHONE)
   })
 })

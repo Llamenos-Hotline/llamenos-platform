@@ -99,7 +99,6 @@ async function seedMemberOf(hubIds: string[]): Promise<ReturnType<typeof reader>
   const u = reader()
   await db.insert(schema.users).values({
     pubkey: u.pubkey,
-    displayName: 'Shared User',
     hubRoles: hubIds.map(hubId => ({ hubId, roleIds: ['role-volunteer'] })),
   })
   const [device] = await db

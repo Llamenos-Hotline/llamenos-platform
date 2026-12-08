@@ -75,7 +75,7 @@ function getAccessLevel(permissions: string[]): 'all' | 'assigned' | 'own' | nul
  */
 async function resolveHubMembers(services: Services, hubId: string): Promise<HubMemberInfo[]> {
   const { roles: roleDefs } = await services.roles.getRoles()
-  const { users: allUsers } = await services.identity.getUsers()
+  const { users: allUsers } = await services.identity.listUserFacts()
 
   const members = allUsers
     .filter(v => v.active)
@@ -447,7 +447,7 @@ records.post('/convert-from-report',
     let assignedTo: string[] = []
     if (autoAssign) {
       const onShiftPubkeys = await services.shifts.getCurrentVolunteers(hubId)
-      const { users: allUsers } = await services.identity.getUsers()
+      const { users: allUsers } = await services.identity.listUserFacts()
       const activeCaseCounts = new Map<string, number>()
       for (const vol of allUsers) {
         if (!vol.active || vol.onBreak) continue
@@ -627,7 +627,7 @@ records.post('/',
         const threshold = entityType.autoAssignThreshold ?? 30
         const hubId = pathHubId(c)
         const onShiftPubkeys = await services.shifts.getCurrentVolunteers(hubId)
-        const { users: allUsers } = await services.identity.getUsers()
+        const { users: allUsers } = await services.identity.listUserFacts()
         const activeCaseCounts = new Map<string, number>()
         for (const vol of allUsers) {
           if (!vol.active || vol.onBreak) continue
@@ -914,7 +914,7 @@ records.get('/:id/suggest-assignees',
     const onShiftPubkeys = await services.shifts.getCurrentVolunteers(hubId)
 
     // 3. Get all user profiles
-    const { users: allUsers } = await services.identity.getUsers()
+    const { users: allUsers } = await services.identity.listUserFacts()
 
     // 4. Gather workload counts for on-shift volunteers
     const activeCaseCounts = new Map<string, number>()

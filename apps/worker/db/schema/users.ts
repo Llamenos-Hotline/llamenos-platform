@@ -12,6 +12,7 @@ import {
   timestamp,
 } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
+import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // users
@@ -23,8 +24,23 @@ export const users = pgTable('users', {
     .array()
     .notNull()
     .default(sql`'{}'::text[]`),
-  displayName: text('display_name'),
-  phone: text('phone'),
+  /**
+   * The volunteer's display name, sealed to the server (#2181): `sealUserName` —
+   * SERVER_KEK, `LABEL_USER_NAME_SEAL`, AAD = `pubkey`. The server never needs the
+   * name; the seal keeps it out of a dump, backup or replica. The plaintext
+   * `display_name` column the previous release wrote is no longer declared; a
+   * trigger refuses a write to it and the boot-time re-seal moves its rows here.
+   */
+  nameSealed: text('name_sealed'),
+  /**
+   * The volunteer's personal phone number, sealed to the server (#2181, D3):
+   * `sealUserPhone` — SERVER_KEK, `LABEL_USER_PHONE_SEAL`, AAD = `pubkey`. The
+   * server needs it only to dial the PSTN ring leg, so it is stored only while the
+   * call preference includes PSTN (`phone` / `both`) and NULL otherwise. The
+   * plaintext `phone` column the previous release wrote is no longer declared; a
+   * trigger refuses a write to it and the boot-time re-seal moves its rows here.
+   */
+  phoneSealed: text('phone_sealed'),
     // Valid values: 'active', 'inactive', 'erased' (EP08: set on account erasure)
     status: text('status').notNull().default('active'),
   hubRoles: jsonb('hub_roles').notNull().default([]),
@@ -58,7 +74,9 @@ export const users = pgTable('users', {
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
-})
+  /** The crypto format that wrote `name_sealed` and `phone_sealed` (#2964). */
+  cryptoFormat: cryptoFormatColumn(),
+}, (table) => [cryptoFormatCheck('users', table.cryptoFormat)])
 
 // ---------------------------------------------------------------------------
 // sessions
@@ -92,8 +110,16 @@ export const sessions = pgTable(
 
 export const inviteCodes = pgTable('invite_codes', {
   code: text('code').primaryKey(),
-  name: text('name').notNull().default(''),
-  phone: text('phone').notNull().default(''),
+  /**
+   * The invitee's name and phone, sealed to the server as one value (#2181):
+   * `sealInviteContact` — SERVER_KEK, `LABEL_INVITE_CONTACT_SEAL`, AAD = `code`.
+   * Redemption opens it and re-seals each value onto the new user's row. The
+   * plaintext `name` / `phone` columns the previous release wrote are no longer
+   * declared; a trigger refuses a write to them and the boot-time re-seal moves
+   * their rows here. Nullable only because a previous-release pod's INSERT does
+   * not name it; this release never writes an invite without it.
+   */
+  contactSealed: text('contact_sealed'),
   roleIds: text('role_ids')
     .array()
     .notNull()
@@ -122,7 +148,9 @@ export const inviteCodes = pgTable('invite_codes', {
    * that has none — a pending member needs an inviter's signature.
    */
   signedInvite: jsonb('signed_invite'),
-})
+  /** The crypto format that wrote `contact_sealed` (#2964). */
+  cryptoFormat: cryptoFormatColumn(),
+}, (table) => [cryptoFormatCheck('invite_codes', table.cryptoFormat)])
 
 // ---------------------------------------------------------------------------
 // webauthn_credentials
@@ -187,8 +215,15 @@ export const devices = pgTable(
       .notNull()
       .references(() => users.pubkey, { onDelete: 'cascade' }),
     platform: text('platform').notNull(),
-    pushToken: text('push_token'),
-    voipToken: text('voip_token'),
+    /**
+     * Push and VoIP tokens, sealed to the server (#2181, D3): `sealPushToken` —
+     * SERVER_KEK, `LABEL_DEVICE_PUSH_TOKEN_SEAL`, AAD = this row's `id`. An
+     * FCM/APNs token resolves to a device and account at Google or Apple, so a
+     * dumped table must not hold one. The plaintext `push_token` / `voip_token`
+     * columns the previous release wrote are no longer declared.
+     */
+    pushTokenSealed: text('push_token_sealed'),
+    voipTokenSealed: text('voip_token_sealed'),
     wakeKeyPublic: text('wake_key_public'),
     // Phase 6 crypto: per-device key material for HPKE/PUK distribution
     ed25519Pubkey: text('ed25519_pubkey'),   // hex-encoded Ed25519 signing public key
@@ -206,13 +241,24 @@ export const devices = pgTable(
       .notNull()
       .defaultNow(),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
-    deviceName: text('device_name'),
+    /**
+     * The device's name, sealed to the server (#2181): `sealDeviceName` — SERVER_KEK,
+     * `LABEL_DEVICE_NAME_SEAL`, AAD = the device id. An OS-assigned device name
+     * routinely carries its owner's name. The plaintext `device_name` column the
+     * previous release wrote is no longer declared; a trigger refuses a write to it.
+     */
+    deviceNameSealed: text('device_name_sealed'),
     deviceModel: text('device_model'),
     osVersion: text('os_version'),
     appVersion: text('app_version'),
     lastIpHash: text('last_ip_hash'),
+    /** The crypto format that wrote the sealed tokens and name (#2964). */
+    cryptoFormat: cryptoFormatColumn(),
   },
-  (table) => [index('devices_pubkey_idx').on(table.pubkey)],
+  (table) => [
+    index('devices_pubkey_idx').on(table.pubkey),
+    cryptoFormatCheck('devices', table.cryptoFormat),
+  ],
 )
 
 // ---------------------------------------------------------------------------

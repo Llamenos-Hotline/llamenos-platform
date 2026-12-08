@@ -19,7 +19,7 @@ const randomHex32 = () => Array.from(crypto.getRandomValues(new Uint8Array(32)),
  */
 export async function insertHubFounder(db: Database): Promise<{ pubkey: string; roleIds: string[] }> {
   const pubkey = randomHex32()
-  await db.insert(users).values({ pubkey, displayName: 'Hub founder' })
+  await db.insert(users).values({ pubkey })
   await db.insert(devices).values({ pubkey, platform: 'desktop', x25519Pubkey: randomHex32() })
   return { pubkey, roleIds: ['role-hub-admin'] }
 }

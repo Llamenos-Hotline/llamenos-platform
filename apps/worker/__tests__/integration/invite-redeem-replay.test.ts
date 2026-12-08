@@ -118,8 +118,6 @@ async function seedInvite(): Promise<string> {
     .onConflictDoNothing()
   await fresh.db.insert(schema.inviteCodes).values({
     code,
-    name: 'Invitee',
-    phone: '',
     roleIds: ['role-volunteer'],
     hubId: 'hub-replay',
     createdBy: 'admin',

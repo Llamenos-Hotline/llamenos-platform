@@ -31,6 +31,7 @@ import { AuditService } from '../../services/audit'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainService } from '../../services/hub-chain'
 import { IdentityService } from '../../services/identity'
+import { sealUserPhone } from '../../lib/crypto'
 import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { bundlePermsHashMock, newHubGenesisMock, signHubInviteMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
@@ -41,7 +42,8 @@ import { requireDatabaseUrl } from '../helpers/database-url'
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
 const chain = new HubChainService(db)
-const identity = new IdentityService(db)
+const KEK = 'a'.repeat(64)
+const identity = new IdentityService(db, undefined, KEK)
 const erasure = new ErasureService(db)
 const audit = new AuditService(db)
 
@@ -70,7 +72,7 @@ interface TestUser { seedHex: string; pubkey: string; head: ChainHead }
 async function makeUser(name: string): Promise<TestUser> {
   const seed = randomBytes(32)
   const pubkey = bytesToHex(ed25519.getPublicKey(seed))
-  await db.insert(users).values({ pubkey, displayName: name, phone: '+15550100' })
+  await db.insert(users).values({ pubkey, phoneSealed: sealUserPhone('+15550100', pubkey, KEK) })
   createdUsers.push(pubkey)
   const payloadJson = userInitPayloadMock(
     seed,
@@ -165,8 +167,8 @@ describe('an erased admin who signed a hub link and invited a pending member', (
       const [row] = await db.select().from(users).where(eq(users.pubkey, s.departing.pubkey))
       expect(row, 'a user with a sigchain keeps a minimal identity row in both modes').toBeDefined()
       expect(row?.status).toBe('erased')
-      expect(row?.displayName).toBeNull()
-      expect(row?.phone).toBeNull()
+      expect(row?.nameSealed).toBeNull()
+      expect(row?.phoneSealed).toBeNull()
       expect(row?.roles).toEqual([])
       expect(row?.hubRoles).toEqual([])
       expect(row?.active).toBe(false)
@@ -198,7 +200,7 @@ describe('an erased admin who signed a hub link and invited a pending member', (
 
   it('deletes the row of an administrator-deleted user who has no sigchain: nothing to keep', async () => {
     const pubkey = bytesToHex(randomBytes(32))
-    await db.insert(users).values({ pubkey, displayName: 'no chain' })
+    await db.insert(users).values({ pubkey })
     createdUsers.push(pubkey)
     await erasure.executeErasure(pubkey, 'system', 'account deleted by an administrator', audit, 'delete')
     expect(await db.select().from(users).where(eq(users.pubkey, pubkey))).toHaveLength(0)
@@ -218,7 +220,7 @@ describe('an erased admin who signed a hub link and invited a pending member', (
     expect(await db.select().from(securityEvents).where(eq(securityEvents.userPubkey, user.pubkey))).toHaveLength(0)
     const [row] = await db.select().from(users).where(eq(users.pubkey, user.pubkey))
     expect(row?.status).toBe('erased')
-    expect(row?.displayName).toBeNull()
+    expect(row?.nameSealed).toBeNull()
     expect(await db.select().from(sigchainLinks).where(eq(sigchainLinks.userPubkey, user.pubkey))).toHaveLength(1)
   })
 })

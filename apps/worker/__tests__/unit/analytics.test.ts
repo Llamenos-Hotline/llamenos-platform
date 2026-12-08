@@ -144,18 +144,24 @@ describe('AnalyticsService', () => {
       const { db, service } = setup()
       db.$setSelectResults([
         [
-          { pubkey: 'pk-alice', displayName: 'Alice', callsAnswered: 15, avgDuration: 180 },
-          { pubkey: 'pk-bob', displayName: 'Bob', callsAnswered: 8, avgDuration: 120 },
+          { pubkey: 'pk-alice', callsAnswered: 15, avgDuration: 180 },
+          { pubkey: 'pk-bob', callsAnswered: 8, avgDuration: 120 },
         ],
         [
           { authorPubkey: 'pk-alice', notesCount: 10 },
           { authorPubkey: 'pk-bob', notesCount: 3 },
         ],
       ])
+      const asked: string[][] = []
       const result = await service.getUserStats('hub-1', {
         from: new Date('2026-05-01'),
         to: new Date('2026-05-07'),
+      }, async (pubkeys) => {
+        asked.push(pubkeys)
+        return new Map([['pk-alice', 'Alice'], ['pk-bob', 'Bob']])
       })
+      // Names are opened for exactly the users the stats name (#2181).
+      expect(asked).toEqual([['pk-alice', 'pk-bob']])
       expect(result.users).toHaveLength(2)
       expect(result.users[0]).toEqual({
         pubkey: 'pk-alice',
@@ -170,13 +176,13 @@ describe('AnalyticsService', () => {
     it('handles users with no notes', async () => {
       const { db, service } = setup()
       db.$setSelectResults([
-        [{ pubkey: 'pk-carol', displayName: null, callsAnswered: 5, avgDuration: 90 }],
+        [{ pubkey: 'pk-carol', callsAnswered: 5, avgDuration: 90 }],
         [],
       ])
       const result = await service.getUserStats('hub-1', {
         from: new Date('2026-05-01'),
         to: new Date('2026-05-07'),
-      })
+      }, async () => new Map())
       expect(result.users[0].notesCreated).toBe(0)
       expect(result.users[0].displayName).toBeNull()
     })

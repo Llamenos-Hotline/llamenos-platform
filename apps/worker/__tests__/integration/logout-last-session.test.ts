@@ -64,14 +64,13 @@ async function insertSession(
 beforeAll(async () => {
   sql = postgres(DATABASE_URL, { max: 4 })
   db = drizzle(sql, { schema }) as unknown as Database
-  identity = new IdentityService(db)
+  identity = new IdentityService(db, undefined, 'a'.repeat(64))
   shiftsService = new ActiveShiftsService(db)
 
   await db.insert(users).values(
     [PK_USER, PK_BYSTANDER].map(pubkey => ({
       pubkey,
       roles: [],
-      displayName: pubkey.slice(0, 12),
       active: true,
       hubRoles: [],
     })),

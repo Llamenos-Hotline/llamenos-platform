@@ -47,6 +47,7 @@ import { hubContext } from '../../middleware/hub'
 import usersRoutes from '../../routes/users'
 import type { AppEnv } from '../../types'
 import { DEFAULT_ROLES, resolvePermissions, type Role } from '@shared/permissions'
+import { openUserName, openUserPhone, sealUserName } from '../../lib/crypto'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { seedHubRolesCache } from '../helpers/hub-roles-cache'
 
@@ -54,7 +55,8 @@ const DATABASE_URL = requireDatabaseUrl()
 
 const db = createDatabase(DATABASE_URL)
 const audit = new AuditService(db)
-const identity = new IdentityService(db)
+const KEK = 'a'.repeat(64)
+const identity = new IdentityService(db, undefined, KEK)
 const svc = {
   identity,
   ...createSettingsDomain(db),
@@ -131,7 +133,13 @@ async function call(as: string, method: string, path: string, body?: unknown) {
 
 async function row(pubkey: string) {
   const [r] = await db.select().from(users).where(eq(users.pubkey, pubkey))
-  return r
+  if (!r) throw new Error(`no users row for ${pubkey}`)
+  // The stored number and name are sealed (#2181); `phone` and `displayName` are what they open to.
+  return {
+    ...r,
+    phone: r.phoneSealed ? openUserPhone(r.phoneSealed, pubkey, KEK) : '',
+    displayName: r.nameSealed ? openUserName(r.nameSealed, pubkey, KEK) : null,
+  }
 }
 
 function createBody(pubkey: string, name: string, roleIds: string[]) {
@@ -140,7 +148,7 @@ function createBody(pubkey: string, name: string, roleIds: string[]) {
 
 beforeAll(async () => {
   await db.insert(users).values({
-    pubkey: SUPER, displayName: 'Super', phone: '', roles: ['role-super-admin'], encryptedSecretKey: '',
+    pubkey: SUPER, nameSealed: sealUserName('Super', SUPER, KEK), roles: ['role-super-admin'], encryptedSecretKey: '',
   })
   for (const id of [HUB_A, HUB_B]) {
     await db.insert(hubs).values({ id, name: id, slug: id, createdBy: SUPER })
@@ -397,7 +405,7 @@ describe('the super-admin keeps the instance view', () => {
     // A phone, if present, must still be dialable: nothing is stored.
     const refused = await call(SUPER, 'POST', '/api/users', { ...createBody(badKey, 'bad phone', ['role-volunteer']), phone: '(555) 555-0133' })
     expect(refused.status).toBe(400)
-    expect(await row(badKey)).toBeUndefined()
+    expect(await db.select().from(users).where(eq(users.pubkey, badKey))).toEqual([])
   })
 
   it('administers a hub from inside it, and keeps reaching every hub', async () => {

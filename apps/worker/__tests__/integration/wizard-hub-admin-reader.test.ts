@@ -91,7 +91,7 @@ beforeEach(() => vi.clearAllMocks())
 async function completeSetup(admin: ReturnType<typeof person>) {
   // The wizard's device signs the default hub's genesis (#2963): the admin's
   // user chain first, then the genesis naming its head.
-  await fresh.db.insert(schema.users).values({ pubkey: admin.pubkey, displayName: 'Setup admin' }).onConflictDoNothing()
+  await fresh.db.insert(schema.users).values({ pubkey: admin.pubkey }).onConflictDoNothing()
   const head = await storeUserChain(fresh.db, admin.identity).catch(async () => {
     const [last] = (await fresh.db.select().from(schema.sigchainLinks).where(eq(schema.sigchainLinks.userPubkey, admin.pubkey)))
     return { seq: last.seqNo, hash: last.hash }
@@ -158,7 +158,7 @@ describe('the setup wizard provisions a hub admin who reads inbound messages (#1
   async function insertAdmin() {
     if (adminInserted) return
     await fresh.db.delete(schema.hubs)
-    await fresh.db.insert(schema.users).values({ pubkey: admin.pubkey, displayName: 'Setup admin', roles: ['role-super-admin'] })
+    await fresh.db.insert(schema.users).values({ pubkey: admin.pubkey, roles: ['role-super-admin'] })
     adminInserted = true
   }
 
@@ -202,7 +202,7 @@ describe('the setup wizard provisions a hub admin who reads inbound messages (#1
     const hubId = await wizardHub()
     const second = person()
     await fresh.db.insert(schema.users).values({
-      pubkey: second.pubkey, displayName: 'Second admin', hubRoles: [{ hubId, roleIds: ['role-hub-admin'] }],
+      pubkey: second.pubkey, hubRoles: [{ hubId, roleIds: ['role-hub-admin'] }],
     })
     await registerDevice(second)
 

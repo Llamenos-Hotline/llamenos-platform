@@ -41,6 +41,7 @@ import { IdentityService } from '../../services/identity'
 import identityRoutes from '../../routes/identity'
 import type { AppEnv } from '../../types'
 import { revokedSigningKeys } from '../../lib/revoked-signing-keys'
+import { sealUserName, sealUserPhone } from '../../lib/crypto'
 import { memberDirectoryResponseSchema } from '@protocol/schemas/users'
 import {
   DEFAULT_ROLES,
@@ -54,7 +55,9 @@ import { requireDatabaseUrl } from '../helpers/database-url'
 const DATABASE_URL = requireDatabaseUrl()
 
 const db = createDatabase(DATABASE_URL)
-const identity = new IdentityService(db)
+/** The server key every stored number is sealed under (#2181). */
+const KEK = 'a'.repeat(64)
+const identity = new IdentityService(db, undefined, KEK)
 
 const ALL_ROLES: Role[] = DEFAULT_ROLES.map(r => ({
   ...r,
@@ -145,6 +148,12 @@ async function directory(actor: Actor, hubId?: string): Promise<{ status: number
   return { status: res.status, body: await res.json() as Record<string, unknown> }
 }
 
+/** The sealed numbers actually stored for the seeded members: the directory must carry neither these nor the number they open to. */
+async function storedSealedPhones(): Promise<string[]> {
+  const rows = await db.select({ sealed: users.phoneSealed }).from(users).where(inArray(users.pubkey, ownPubkeys))
+  return rows.flatMap(r => (r.sealed ? [r.sealed] : []))
+}
+
 function byPubkey(body: Record<string, unknown>): Map<string, Member> {
   return new Map((body.members as Member[]).map(m => [m.pubkey, m]))
 }
@@ -155,8 +164,8 @@ beforeAll(async () => {
   }
   const row = (a: Actor, displayName: string | null, active = true) => ({
     pubkey: a.pubkey,
-    displayName,
-    phone: PHONE,
+    nameSealed: displayName === null ? null : sealUserName(displayName, a.pubkey, KEK),
+    phoneSealed: sealUserPhone(PHONE, a.pubkey, KEK),
     roles: a.roles,
     hubRoles: a.hubRoles,
     active,
@@ -171,7 +180,7 @@ beforeAll(async () => {
   ])
   const revoked = await db
     .insert(users)
-    .values({ pubkey: REVOKED, displayName: 'Revoked key', roles: [], hubRoles: [{ hubId: HUB_A, roleIds: ['role-volunteer'] }] })
+    .values({ pubkey: REVOKED, roles: [], hubRoles: [{ hubId: HUB_A, roleIds: ['role-volunteer'] }] })
     .onConflictDoNothing()
     .returning({ pubkey: users.pubkey })
   insertedRevoked = revoked.length === 1
@@ -209,6 +218,9 @@ describe('GET /api/identity/members — response shape (iOS UsersListResponse)',
     const { body } = await directory(SUPER_ADMIN)
     const raw = JSON.stringify(body)
     expect(raw).not.toContain(PHONE)
+    const sealed = await storedSealedPhones()
+    expect(sealed.length, 'the members were seeded with sealed numbers').toBe(ownPubkeys.length)
+    for (const value of sealed) expect(raw).not.toContain(value)
     expect(raw).not.toContain(HUB_A)
     expect(raw).not.toContain(HUB_B)
     expect(raw).not.toContain('role-hub-admin')
@@ -227,13 +239,14 @@ describe('GET /api/identity/members — response shape (iOS UsersListResponse)',
     // under a renamed key would pass the first check and fail the second).
     for (const { body } of [await directory(SUPER_ADMIN), await directory(HUB_A_ADMIN, HUB_A)]) {
       for (const member of body.members as Record<string, unknown>[]) {
-        for (const forbidden of ['roles', 'roleIds', 'hubRoles', 'hubs', 'phone']) {
+        for (const forbidden of ['roles', 'roleIds', 'hubRoles', 'hubs', 'phone', 'phoneSealed']) {
           expect(Object.keys(member), `member exposes ${forbidden}`).not.toContain(forbidden)
         }
       }
       const raw = JSON.stringify(body)
       expect(raw).not.toMatch(/role-[a-z-]+/)
       expect(raw).not.toContain(PHONE)
+      for (const value of await storedSealedPhones()) expect(raw).not.toContain(value)
     }
   })
 
@@ -296,8 +309,9 @@ describe('GET /api/hubs/:hubId/identity/members — one hub’s directory', () =
     const raw = JSON.stringify(scoped.body)
     expect(raw).not.toMatch(/role-[a-z-]+/)
     expect(raw).not.toContain(PHONE)
+    for (const value of await storedSealedPhones()) expect(raw).not.toContain(value)
     for (const member of scoped.body.members as Record<string, unknown>[]) {
-      for (const forbidden of ['roles', 'roleIds', 'hubRoles', 'hubs', 'phone']) {
+      for (const forbidden of ['roles', 'roleIds', 'hubRoles', 'hubs', 'phone', 'phoneSealed']) {
         expect(Object.keys(member)).not.toContain(forbidden)
       }
     }

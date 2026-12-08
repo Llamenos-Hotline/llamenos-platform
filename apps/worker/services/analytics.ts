@@ -217,9 +217,15 @@ export class AnalyticsService {
   // Per-User Stats
   // =========================================================================
 
+  /**
+   * @param displayNames opens the display names of the given users. Names are
+   *   sealed at rest (#2181), so they are opened for the users the stats name
+   *   rather than joined in SQL; a user with no name is absent from the map.
+   */
   async getUserStats(
     hubId: string | undefined,
-    range?: Partial<DateRange>,
+    range: Partial<DateRange> | undefined,
+    displayNames: (pubkeys: string[]) => Promise<ReadonlyMap<string, string>>,
   ): Promise<{
     users: Array<{
       pubkey: string
@@ -234,12 +240,10 @@ export class AnalyticsService {
     const callStats = await this.db
       .select({
         pubkey: callRecords.answeredBy,
-        displayName: users.displayName,
         callsAnswered: count(),
         avgDuration: sql<number>`COALESCE(AVG(${callRecords.duration}), 0)`.mapWith(Number),
       })
       .from(callRecords)
-      .leftJoin(users, eq(callRecords.answeredBy, users.pubkey))
       .where(
         and(
           hubId ? eq(callRecords.hubId, hubId) : undefined,
@@ -249,7 +253,7 @@ export class AnalyticsService {
           sql`${callRecords.answeredBy} IS NOT NULL`,
         ),
       )
-      .groupBy(callRecords.answeredBy, users.displayName)
+      .groupBy(callRecords.answeredBy)
       .orderBy(sql`COUNT(*) DESC`)
 
     const noteCounts = await this.db
@@ -268,11 +272,12 @@ export class AnalyticsService {
       .groupBy(notes.authorPubkey)
 
     const noteMap = new Map(noteCounts.map((n) => [n.authorPubkey, n.notesCount]))
+    const names = await displayNames(callStats.flatMap((row) => (row.pubkey ? [row.pubkey] : [])))
 
     return {
       users: callStats.map((row) => ({
         pubkey: row.pubkey!,
-        displayName: row.displayName ?? null,
+        displayName: names.get(row.pubkey!) ?? null,
         callsAnswered: row.callsAnswered,
         avgDurationSeconds: Math.round(row.avgDuration),
         notesCreated: noteMap.get(row.pubkey!) ?? 0,

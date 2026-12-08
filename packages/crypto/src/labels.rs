@@ -507,6 +507,35 @@ pub const LABEL_RECOVERY_APPROVAL: &str = "llamenos:recovery-approval:v1";
 /// hash the record names.
 pub const LABEL_HUB_INVITE_SIG: &str = "llamenos:hub-invite-sig:v1";
 
+/// A volunteer's personal phone number at rest (#2181, D3) — AES-256-GCM under a
+/// key HKDF-derived from SERVER_KEK (HKDF info = this label, AAD = the user's
+/// pubkey). The server must read the number to dial the PSTN ring leg, so it is
+/// sealed to the server rather than to a reader; the AAD makes a value copied onto
+/// another user's row fail to open. Its own label, so the derived key is not the
+/// one that opens caller numbers or contact identifiers.
+pub const LABEL_USER_PHONE_SEAL: &str = "llamenos:user-phone-seal:v1";
+
+/// A device's push and VoIP tokens at rest (#2181, D3) — SERVER_KEK under its own
+/// label, AAD = the device id. FCM/APNs registration tokens resolve to a device
+/// and account at Google or Apple, so a dumped `devices` table must not hold them.
+pub const LABEL_DEVICE_PUSH_TOKEN_SEAL: &str = "llamenos:device-push-token-seal:v1";
+
+/// A volunteer's display name at rest (#2181) — SERVER_KEK under its own label,
+/// AAD = the user's pubkey. The server never needs the name; this seal closes the
+/// at-rest disclosure (dump, backup, replica) while every client still reads the
+/// name from the API. The end state is a name sealed to the hub's admin readers
+/// and the user's own devices (D3/A11), which needs every client to open it.
+pub const LABEL_USER_NAME_SEAL: &str = "llamenos:user-name-seal:v1";
+
+/// The invitee's name and phone on an unredeemed invite at rest (#2181) —
+/// SERVER_KEK under its own label, AAD = the invite code. Redemption opens it and
+/// re-seals each value under the user's own labels for the new user's row.
+pub const LABEL_INVITE_CONTACT_SEAL: &str = "llamenos:invite-contact-seal:v1";
+
+/// A device's user-chosen name at rest (#2181) — SERVER_KEK under its own label,
+/// AAD = the device id. OS-assigned device names routinely carry the owner's name.
+pub const LABEL_DEVICE_NAME_SEAL: &str = "llamenos:device-name-seal:v1";
+
 // =============================================================================
 // LABEL REGISTRY — every label string at a fixed index (u8).
 //
@@ -694,6 +723,16 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_RECOVERY_APPROVAL, // 115
     // 116: Hub invite record signature (#3142, wire spec §5.7)
     LABEL_HUB_INVITE_SIG, // 116
+    // 117: Server seal of a volunteer's phone number (#2181)
+    LABEL_USER_PHONE_SEAL, // 117
+    // 118: Server seal of a device's push / VoIP tokens (#2181)
+    LABEL_DEVICE_PUSH_TOKEN_SEAL, // 118
+    // 119: Server seal of a volunteer's display name (#2181)
+    LABEL_USER_NAME_SEAL, // 119
+    // 120: Server seal of an invitee's name and phone on an invite (#2181)
+    LABEL_INVITE_CONTACT_SEAL, // 120
+    // 121: Server seal of a device's name (#2181)
+    LABEL_DEVICE_NAME_SEAL, // 121
 ];
 
 /// Look up a label string by its registry index.
@@ -890,6 +929,14 @@ mod tests {
         assert_eq!(HMAC_BAN_PREFIX, "llamenos:ban:");
         assert_eq!(LABEL_BAN_KEY_DERIVE, "llamenos:ban-key-derive:v1");
         assert_eq!(LABEL_CALLER_NUMBER_SEAL, "llamenos:caller-number-seal:v1");
+        assert_eq!(LABEL_USER_PHONE_SEAL, "llamenos:user-phone-seal:v1");
+        assert_eq!(
+            LABEL_DEVICE_PUSH_TOKEN_SEAL,
+            "llamenos:device-push-token-seal:v1"
+        );
+        assert_eq!(LABEL_USER_NAME_SEAL, "llamenos:user-name-seal:v1");
+        assert_eq!(LABEL_INVITE_CONTACT_SEAL, "llamenos:invite-contact-seal:v1");
+        assert_eq!(LABEL_DEVICE_NAME_SEAL, "llamenos:device-name-seal:v1");
         assert_eq!(HMAC_MESSAGING_CONTACT_PREFIX, "llamenos:messaging-contact:");
         assert_eq!(
             LABEL_MESSAGING_CONTACT_HUB_KEY,
@@ -978,6 +1025,11 @@ mod tests {
         assert_eq!(id_to_label(107), Some(LABEL_CALL_RECORDING_SEAL));
         assert_eq!(id_to_label(108), Some(LABEL_PROVIDER_REF_KEY));
         assert_eq!(id_to_label(109), Some(LABEL_CASE_COMMENT));
+        assert_eq!(id_to_label(117), Some(LABEL_USER_PHONE_SEAL));
+        assert_eq!(id_to_label(118), Some(LABEL_DEVICE_PUSH_TOKEN_SEAL));
+        assert_eq!(id_to_label(119), Some(LABEL_USER_NAME_SEAL));
+        assert_eq!(id_to_label(120), Some(LABEL_INVITE_CONTACT_SEAL));
+        assert_eq!(id_to_label(121), Some(LABEL_DEVICE_NAME_SEAL));
     }
 
     /// Verify bidirectional lookup (skipping tombstoned indices).

@@ -4,11 +4,15 @@ import { IdentityService } from '../../services/identity'
 import { ServiceError } from '../../services/service-error'
 import { cacheChainRolesOfRegistrant } from '../../services/hub-chain'
 import { storedInvite } from '../helpers/signed-invite'
+import { openUserName, openUserPhone, sealInviteContact, sealUserName } from '../../lib/crypto'
 
 // Deriving a registrant's cached hub roles from the verified chains (#3133) is
 // covered against real PostgreSQL in integration-bun/hub-chain-append.test.ts;
 // here it is the call createUser must make inside its transaction.
 vi.mock('../../services/hub-chain', () => ({ cacheChainRolesOfRegistrant: vi.fn().mockResolvedValue(undefined) }))
+
+/** SERVER_KEK the service under test seals phones and tokens with (#2181). */
+const KEK = 'a'.repeat(64)
 
 // ---------------------------------------------------------------------------
 // DB row factory
@@ -16,8 +20,8 @@ vi.mock('../../services/hub-chain', () => ({ cacheChainRolesOfRegistrant: vi.fn(
 
 function makeUserRow(overrides: Partial<{
   pubkey: string
-  displayName: string
-  phone: string
+  nameSealed: string | null
+  phoneSealed: string | null
   roles: string[]
   hubRoles: unknown
   active: boolean
@@ -39,8 +43,8 @@ function makeUserRow(overrides: Partial<{
 }> = {}) {
   return {
     pubkey: 'pk-default',
-    displayName: 'Test User',
-    phone: '+15551234567',
+    nameSealed: sealUserName('Test User', overrides.pubkey ?? 'pk-default', KEK),
+    phoneSealed: null,
     roles: ['role-volunteer'],
     hubRoles: [],
     active: true,
@@ -83,8 +87,7 @@ function plainUpdateDb(updatedRow: ReturnType<typeof makeUserRow>) {
 
 function makeInviteRow(overrides: Partial<{
   code: string
-  name: string
-  phone: string
+  contactSealed: string | null
   roleIds: string[]
   createdBy: string
   createdAt: Date
@@ -97,8 +100,7 @@ function makeInviteRow(overrides: Partial<{
 }> = {}) {
   return {
     code: 'inv-1',
-    name: 'Invited Person',
-    phone: '+15559999999',
+    contactSealed: sealInviteContact({ name: 'Invited Person', phone: '+15559999999' }, overrides.code ?? 'inv-1', KEK),
     roleIds: ['role-volunteer'],
     createdBy: 'admin-pk',
     createdAt: new Date('2026-01-01'),
@@ -143,7 +145,7 @@ describe('IdentityService — Admin Bootstrap', () => {
           }),
         }),
       }
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.hasAdmin()
       expect(result).toEqual({ hasAdmin: false })
     })
@@ -158,7 +160,7 @@ describe('IdentityService — Admin Bootstrap', () => {
           }),
         }),
       }
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.hasAdmin()
       expect(result).toEqual({ hasAdmin: true })
     })
@@ -183,7 +185,7 @@ describe('IdentityService — Admin Bootstrap', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       await svc.bootstrapAdmin('new-admin-pk')
 
       expect(insertValues).toHaveBeenCalled()
@@ -204,7 +206,7 @@ describe('IdentityService — Admin Bootstrap', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       await expect(svc.bootstrapAdmin('new-pk')).rejects.toThrow('Admin already exists')
     })
   })
@@ -248,7 +250,7 @@ describe('IdentityService — User CRUD', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.getUsers()
 
       expect(result.users).toHaveLength(1)
@@ -270,7 +272,7 @@ describe('IdentityService — User CRUD', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.getUser('pk-1')
       expect(result.pubkey).toBe('pk-1')
       expect(result.encryptedSecretKey).toBeUndefined()
@@ -287,7 +289,7 @@ describe('IdentityService — User CRUD', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       await expect(svc.getUser('nonexistent')).rejects.toThrow('Not found')
     })
   })
@@ -305,7 +307,7 @@ describe('IdentityService — User CRUD', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.getUserInternal('pk-1')
       expect(result).not.toBeNull()
       expect(result!.encryptedSecretKey).toBe('SENSITIVE')
@@ -322,7 +324,7 @@ describe('IdentityService — User CRUD', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.getUserInternal('nonexistent')
       expect(result).toBeNull()
     })
@@ -332,7 +334,7 @@ describe('IdentityService — User CRUD', () => {
     it('creates a user with no role when none is given', async () => {
       const { db, insertValues } = createUserDb([makeUserRow({ pubkey: 'new-pk' })])
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const { volunteer } = await svc.createUser({
         pubkey: 'new-pk',
         name: 'New User',
@@ -348,10 +350,32 @@ describe('IdentityService — User CRUD', () => {
       expect(vals.roles).toEqual([])
     })
 
+    it('stores the phone sealed to the user (#2181), never in the clear', async () => {
+      const { db, insertValues } = createUserDb([makeUserRow({ pubkey: 'new-pk' })])
+
+      const svc = new IdentityService(db as never, undefined, KEK)
+      await svc.createUser({ pubkey: 'new-pk', name: 'New User', phone: '+15551111111', encryptedSecretKey: 'enc' })
+
+      const vals = insertValues.mock.calls[0][0]
+      expect(vals.phone).toBeUndefined()
+      expect(JSON.stringify(vals)).not.toContain('5551111111')
+      expect(openUserPhone(vals.phoneSealed, 'new-pk', KEK)).toBe('+15551111111')
+      expect(() => openUserPhone(vals.phoneSealed, 'other-pk', KEK)).toThrow()
+    })
+
+    it('refuses to store a phone without SERVER_KEK rather than keep it in the clear', async () => {
+      const { db, insertValues } = createUserDb([makeUserRow({ pubkey: 'new-pk' })])
+
+      const svc = new IdentityService(db as never)
+      await expect(svc.createUser({ pubkey: 'new-pk', name: 'New User', phone: '+15551111111', encryptedSecretKey: 'enc' }))
+        .rejects.toMatchObject({ status: 500 })
+      expect(insertValues).not.toHaveBeenCalled()
+    })
+
     it('uses provided roleIds', async () => {
       const { db, insertValues } = createUserDb([makeUserRow({ pubkey: 'new-pk', roles: ['role-admin'] })])
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       await svc.createUser({
         pubkey: 'new-pk',
         name: 'Admin User',
@@ -371,7 +395,7 @@ describe('IdentityService — User CRUD', () => {
       // catch-all 500 handler.
       const { db } = createUserDb([])
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       await expect(svc.createUser({
         pubkey: 'existing-pk',
         name: 'Duplicate',
@@ -382,11 +406,29 @@ describe('IdentityService — User CRUD', () => {
   })
 
   describe('updateUser', () => {
+    it('clears the stored phone when the call preference leaves the PSTN, whatever else the request says (#2181)', async () => {
+      const { db, updateSet } = plainUpdateDb(makeUserRow({ pubkey: 'pk-1' }))
+      const svc = new IdentityService(db as never, undefined, KEK)
+      await svc.updateUser('pk-1', { callPreference: 'browser', phone: '+15551111111' } as never, true)
+      const set = updateSet.mock.calls[0][0]
+      expect(set.phoneSealed).toBeNull()
+      expect(JSON.stringify(set)).not.toContain('5551111111')
+    })
+
+    it('seals a new phone for the user when the preference rings the PSTN (#2181)', async () => {
+      const { db, updateSet } = plainUpdateDb(makeUserRow({ pubkey: 'pk-1' }))
+      const svc = new IdentityService(db as never, undefined, KEK)
+      await svc.updateUser('pk-1', { callPreference: 'both', phone: '+15551111111' } as never, true)
+      const set = updateSet.mock.calls[0][0]
+      expect(set.phone).toBeUndefined()
+      expect(openUserPhone(set.phoneSealed, 'pk-1', KEK)).toBe('+15551111111')
+    })
+
     it('non-admin can only update safe fields', async () => {
       const existingRow = makeUserRow({ pubkey: 'pk-1' })
       const updatedRow = makeUserRow({
         pubkey: 'pk-1',
-        displayName: 'New Name',
+        nameSealed: sealUserName('New Name', 'pk-1', KEK),
         onBreak: true,
       })
 
@@ -408,7 +450,7 @@ describe('IdentityService — User CRUD', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       await svc.updateUser(
         'pk-1',
         { name: 'New Name', onBreak: true, roles: ['role-admin'] } as never,
@@ -416,7 +458,9 @@ describe('IdentityService — User CRUD', () => {
       )
 
       const setVals = updateSet.mock.calls[0][0]
-      expect(setVals.displayName).toBe('New Name')
+      // The name is stored only sealed to the user's row (#2181).
+      expect(setVals.displayName).toBeUndefined()
+      expect(openUserName(setVals.nameSealed, 'pk-1', KEK)).toBe('New Name')
       expect(setVals.onBreak).toBe(true)
       // roles should NOT be in the update for non-admin
       expect(setVals.roles).toBeUndefined()
@@ -426,7 +470,7 @@ describe('IdentityService — User CRUD', () => {
       const updatedRow = makeUserRow({ pubkey: 'admin-pk', roles: ['role-super-admin'] })
       const { db, updateSet } = plainUpdateDb(updatedRow)
 
-      const svc = new IdentityService(db as never, 'admin-pk')
+      const svc = new IdentityService(db as never, 'admin-pk', KEK)
       await svc.updateUser('admin-pk', { roles: ['role-volunteer'] } as never, true)
 
       expect(updateSet.mock.calls[0][0].roles).toEqual(['role-super-admin'])
@@ -435,7 +479,7 @@ describe('IdentityService — User CRUD', () => {
     it('creates the configured platform admin as super-admin even without explicit roles', async () => {
       const { db, insertValues } = createUserDb([makeUserRow({ pubkey: 'admin-pk', roles: ['role-super-admin'] })])
 
-      const svc = new IdentityService(db as never, 'admin-pk')
+      const svc = new IdentityService(db as never, 'admin-pk', KEK)
       await svc.createUser({ pubkey: 'admin-pk', name: 'Admin', phone: '', encryptedSecretKey: '' })
 
       expect(insertValues.mock.calls[0][0].roles).toEqual(['role-super-admin'])
@@ -445,7 +489,7 @@ describe('IdentityService — User CRUD', () => {
       const updatedRow = makeUserRow({ pubkey: 'pk-1', roles: ['role-admin'] })
       const { db, updateSet } = plainUpdateDb(updatedRow)
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       await svc.updateUser(
         'pk-1',
         { roles: ['role-admin'] } as never,
@@ -477,7 +521,7 @@ describe('IdentityService — User CRUD', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       await svc.updateUser(
         'pk-1',
         { pubkey: 'evil-pk', name: 'Legit' } as never,
@@ -487,7 +531,7 @@ describe('IdentityService — User CRUD', () => {
       const setVals = updateSet.mock.calls[0][0]
       // pubkey should never be in the update set
       expect(setVals.pubkey).toBeUndefined()
-      expect(setVals.displayName).toBe('Legit')
+      expect(openUserName(setVals.nameSealed, 'pk-1', KEK)).toBe('Legit')
     })
 
     it('throws 404 when user does not exist', async () => {
@@ -502,7 +546,7 @@ describe('IdentityService — User CRUD', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       await expect(
         svc.updateUser('nonexistent', { name: 'x' } as never, true),
       ).rejects.toThrow('Not found')
@@ -520,7 +564,7 @@ describe('IdentityService — User CRUD', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       await expect(
         svc.updateUser('pk-1', { active: false } as never, false),
       ).rejects.toMatchObject({ status: 403 })
@@ -546,7 +590,7 @@ describe('IdentityService — Invites', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.validateInvite('inv-1')
       expect(result.valid).toBe(true)
       expect(result.name).toBe('Invited Person')
@@ -564,7 +608,7 @@ describe('IdentityService — Invites', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.validateInvite('nonexistent')
       expect(result.valid).toBe(false)
       expect(result.error).toBe('not_found')
@@ -582,7 +626,7 @@ describe('IdentityService — Invites', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.validateInvite('inv-1')
       expect(result.valid).toBe(false)
       expect(result.error).toBe('already_used')
@@ -602,7 +646,7 @@ describe('IdentityService — Invites', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.validateInvite('inv-expired')
       expect(result.valid).toBe(false)
       expect(result.error).toBe('expired')
@@ -618,7 +662,7 @@ describe('IdentityService — Invites', () => {
     it('createInvite refuses to mint an invite that grants no role', async () => {
       const values = vi.fn().mockReturnValue({ returning: vi.fn().mockResolvedValue([makeInviteRow({ roleIds: [] })]) })
       const db = { insert: vi.fn().mockReturnValue({ values }) }
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
 
       const attempt = svc.createInvite({
         name: 'Invited Person',
@@ -657,7 +701,7 @@ describe('IdentityService — Invites', () => {
         insert: vi.fn().mockReturnValue({ values: pendingInsert }),
       }
       const db = { transaction: vi.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)) }
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
 
       const attempt = svc.redeemInvite({ code: 'inv-1', pubkey: 'pk-redeemer' })
 
@@ -686,7 +730,7 @@ describe('IdentityService — Sessions', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.validateSession('session-token-abc')
       expect(result.token).toBe('session-token-abc')
       expect(result.pubkey).toBe('pk-1')
@@ -703,7 +747,7 @@ describe('IdentityService — Sessions', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       await expect(svc.validateSession('bad-token')).rejects.toThrow('Invalid session')
     })
 
@@ -726,7 +770,7 @@ describe('IdentityService — Sessions', () => {
         delete: deleteFn,
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       // B-M15: token must match the mock row's token for constant-time comparison to pass
       await expect(svc.validateSession('session-token-abc')).rejects.toThrow('Session expired')
       expect(deleteFn).toHaveBeenCalled()
@@ -755,7 +799,7 @@ describe('IdentityService — Sessions', () => {
         update: vi.fn().mockReturnValue({ set: updateSet }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       // B-M15: token must match the mock row's token for constant-time comparison
       const result = await svc.validateSession('session-token-abc')
 
@@ -797,7 +841,7 @@ describe('IdentityService — WebAuthn Challenges', () => {
         delete: deleteFn,
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.getWebAuthnChallenge('ch-1')
 
       expect(result.challenge).toBe('random-challenge-data')
@@ -823,7 +867,7 @@ describe('IdentityService — WebAuthn Challenges', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       await expect(svc.getWebAuthnChallenge('unknown')).rejects.toThrow('Challenge not found')
     })
 
@@ -863,7 +907,7 @@ describe('IdentityService — WebAuthn Challenges', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       try {
         await svc.getWebAuthnChallenge('ch-expired')
         expect.unreachable('should have thrown')
@@ -907,7 +951,7 @@ describe('IdentityService — Provisioning Rooms', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       await expect(
         svc.getProvisionRoom('room-1', 'wrong-token'),
       ).rejects.toThrow('Invalid token')
@@ -939,7 +983,7 @@ describe('IdentityService — Provisioning Rooms', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.getProvisionRoom('room-1', 'correct-token')
       expect(result.status).toBe('expired')
     })
@@ -963,7 +1007,7 @@ describe('IdentityService — Provisioning Rooms', () => {
         delete: deleteFn,
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.getProvisionRoom('room-1', 'correct-token')
 
       expect(result.status).toBe('ready')
@@ -997,7 +1041,7 @@ describe('IdentityService — Provisioning Rooms', () => {
         }),
       }
 
-      const svc = new IdentityService(db as never)
+      const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.getProvisionRoom('room-1', 'correct-token')
       expect(result.status).toBe('waiting')
       expect(result.ephemeralPubkey).toBe('eph-pk')
@@ -1065,7 +1109,7 @@ describe('IdentityService — Reset', () => {
 
   it('refuses on ENVIRONMENT=production even with a valid secret', async () => {
     const { db, transaction } = mockDb()
-    const svc = new IdentityService(db as never)
+    const svc = new IdentityService(db as never, undefined, KEK)
     await expect(
       svc.reset({ ENVIRONMENT: 'production', DEV_ROUTES_ENABLED: 'true', DEV_RESET_SECRET: SECRET }, SECRET),
     ).rejects.toThrow('ENVIRONMENT=production never serves /api/test-*')
@@ -1074,21 +1118,21 @@ describe('IdentityService — Reset', () => {
 
   it('refuses on ENVIRONMENT=staging when the request presents no secret', async () => {
     const { db, transaction } = mockDb()
-    const svc = new IdentityService(db as never)
+    const svc = new IdentityService(db as never, undefined, KEK)
     await expect(svc.reset(STAGING, undefined)).rejects.toThrow('requires the dev-surface shared secret')
     expect(transaction).not.toHaveBeenCalled()
   })
 
   it('refuses on ENVIRONMENT=staging when the request presents the wrong secret', async () => {
     const { db, transaction } = mockDb()
-    const svc = new IdentityService(db as never)
+    const svc = new IdentityService(db as never, undefined, KEK)
     await expect(svc.reset(STAGING, 'b'.repeat(64))).rejects.toThrow('requires the dev-surface shared secret')
     expect(transaction).not.toHaveBeenCalled()
   })
 
   it('allows the reset on ENVIRONMENT=staging with the correct secret', async () => {
     const { db, transaction, deletes } = mockDb()
-    const svc = new IdentityService(db as never)
+    const svc = new IdentityService(db as never, undefined, KEK)
 
     await svc.reset(STAGING, SECRET)
 
@@ -1098,7 +1142,7 @@ describe('IdentityService — Reset', () => {
 
   it('refuses on ENVIRONMENT=staging when DEV_ROUTES_ENABLED is not set', async () => {
     const { db } = mockDb()
-    const svc = new IdentityService(db as never)
+    const svc = new IdentityService(db as never, undefined, KEK)
     await expect(
       svc.reset({ ENVIRONMENT: 'staging', DEV_RESET_SECRET: SECRET }, SECRET),
     ).rejects.toThrow('DEV_ROUTES_ENABLED is not "true"')
@@ -1106,7 +1150,7 @@ describe('IdentityService — Reset', () => {
 
   it('allows the reset on ENVIRONMENT=development with the configured secret', async () => {
     const { db, transaction, deletes } = mockDb()
-    const svc = new IdentityService(db as never)
+    const svc = new IdentityService(db as never, undefined, KEK)
 
     await svc.reset({ ENVIRONMENT: 'development', DEV_ROUTES_ENABLED: 'true', DEV_RESET_SECRET: SECRET }, SECRET)
 

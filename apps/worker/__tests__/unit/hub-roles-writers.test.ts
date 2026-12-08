@@ -189,8 +189,8 @@ const isFixtureSite = (s: Site) => s.kind === 'property' && FIXTURE_SITES.some(f
  */
 const OPAQUE_ALLOWED: ReadonlyArray<{ file: string; text: string }> = [
   { file: 'apps/worker/services/identity.ts', text: 'updates' },
-  { file: 'apps/worker/services/identity.ts', text: 'platformAdminRow(adminPubkey)' },
-  { file: 'apps/worker/services/identity.ts', text: 'platformAdminRow(this.adminPubkey)' },
+  { file: 'apps/worker/services/identity.ts', text: 'platformAdminRow(adminPubkey, this.sealName(adminPubkey, DEFAULT_ADMIN_NAME))' },
+  { file: 'apps/worker/services/identity.ts', text: 'platformAdminRow(this.adminPubkey, this.sealName(this.adminPubkey, DEFAULT_ADMIN_NAME))' },
 ]
 
 describe('users.hub_roles has one grant writer (#3185)', () => {

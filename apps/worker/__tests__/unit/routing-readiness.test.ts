@@ -10,6 +10,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { currentRingDecision, hubRoutingReadiness, warnOnUnroutableHubs } from '../../services/routing-readiness'
 import { resolveRingableVolunteers } from '../../services/ringing'
+import { ringIdentityStub } from '../helpers/ring-identity'
 import type { Services } from '../../services'
 import { DEFAULT_ROLES } from '@shared/permissions'
 import type { Role } from '@shared/permissions'
@@ -212,7 +213,7 @@ function makeRingServices(opts: {
     messagingConfig: {
       isHubChannelEnabled: vi.fn().mockResolvedValue(voiceEnabled),
     },
-    identity: { getUsers: vi.fn().mockResolvedValue({ users }) },
+    identity: ringIdentityStub(users),
     calls: { getBusyPubkeys: vi.fn().mockResolvedValue(new Set(busy)) },
   } as unknown as Services
 }

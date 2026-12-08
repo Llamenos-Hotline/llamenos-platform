@@ -64,7 +64,7 @@ async function makePerson(
   opts: { device?: string | false; roles?: string[] } = {},
 ): Promise<Person> {
   const pubkey = hexKey('a0')
-  await db.insert(users).values({ pubkey, displayName: label, hubRoles, roles: opts.roles ?? [] })
+  await db.insert(users).values({ pubkey, hubRoles, roles: opts.roles ?? [] })
   createdUsers.push(pubkey)
   const deviceKey = opts.device === false ? '' : (opts.device ?? hexKey('d0'))
   if (deviceKey) await db.insert(devices).values({ pubkey, platform: 'desktop', x25519Pubkey: deviceKey })

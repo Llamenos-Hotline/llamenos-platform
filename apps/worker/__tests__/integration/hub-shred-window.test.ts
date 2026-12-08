@@ -79,7 +79,6 @@ async function registerDevice(
     pubkey: device.pubkey,
     roles: device.roles,
     hubRoles,
-    displayName: 'Approver',
   })
 }
 

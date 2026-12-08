@@ -60,7 +60,7 @@ async function setup() {
   const secret = x25519.utils.randomSecretKey()
   const deviceKey = bytesToHex(x25519.getPublicKey(secret))
   const pubkey = bytesToHex(crypto.getRandomValues(new Uint8Array(32)))
-  await db.insert(users).values({ pubkey, displayName: 'wire-admin', hubRoles: [], roles: [] })
+  await db.insert(users).values({ pubkey, hubRoles: [], roles: [] })
   createdUsers.push(pubkey)
   await db.insert(devices).values({ pubkey, platform: 'desktop', x25519Pubkey: deviceKey })
   const hubId = `hub-wire-${suite}-${pubkey.slice(0, 8)}`

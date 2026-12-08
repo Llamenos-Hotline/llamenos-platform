@@ -314,7 +314,7 @@ describe('the rest of the table list', () => {
 
   it('never rewinds a volunteer SIP credential epoch: revocations outlive the security window', async () => {
     const { retention } = build(new ListableStore())
-    const identity = new IdentityService(fresh.db)
+    const identity = new IdentityService(fresh.db, undefined, 'a'.repeat(64))
     const pubkey = `sip-epoch-${Math.random().toString(36).slice(2, 10)}`
     await fresh.db.insert(schema.securityEvents).values([
       // Two revocations far older than the window, after the user row is gone (user_pubkey NULL).
@@ -346,12 +346,12 @@ describe('the rest of the table list', () => {
     const founder = await insertHubFounder(fresh.db)
     const { retention } = build(new ListableStore())
     const [device] = await fresh.db.insert(schema.devices).values({
-      pubkey: founder.pubkey, platform: 'ios', pushToken: 'apns-token', voipToken: 'voip-token',
+      pubkey: founder.pubkey, platform: 'ios', pushTokenSealed: 'apns-token', voipTokenSealed: 'voip-token',
       lastIpHash: 'iphash', x25519Pubkey: 'ab'.repeat(32), lastSeenAt: ago(900),
     }).returning()
     await retention.executePurge(fresh.audit, noProviderMedia)
     const [after] = await fresh.db.select().from(schema.devices).where(eq(schema.devices.id, device.id))
-    expect(after).toMatchObject({ pushToken: null, voipToken: null, lastIpHash: null, x25519Pubkey: 'ab'.repeat(32) })
+    expect(after).toMatchObject({ pushTokenSealed: null, voipTokenSealed: null, lastIpHash: null, x25519Pubkey: 'ab'.repeat(32) })
   })
 })
 
@@ -583,7 +583,7 @@ describe('an administrator deleting a user runs the erasure cascade (#1620 gap 3
     const hubId = await createHub()
     const pubkey = crypto.randomUUID().replace(/-/g, '').padEnd(64, '0')
     await fresh.db.insert(schema.users).values({
-      pubkey, displayName: 'Leaving', hubRoles: [{ hubId, roleIds: ['role-volunteer'] }],
+      pubkey, hubRoles: [{ hubId, roleIds: ['role-volunteer'] }],
     } as never)
     await fresh.db.insert(schema.hubKeys).values({ hubId, recipientPubkey: pubkey, enc: 'enc', ct: 'ct' })
 
