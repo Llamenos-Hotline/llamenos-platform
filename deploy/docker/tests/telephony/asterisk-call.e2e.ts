@@ -853,7 +853,10 @@ test('the PBX takes no SIP over WebSocket on the port ARI runs on (#3579)', asyn
   // Control: this probe does complete a WebSocket upgrade that the PBX offers.
   const ariEvents = await websocketUpgrade('/ari/events?app=e2e-upgrade-probe', [`Authorization: ${ARI_AUTH.Authorization}`])
   expect(ariEvents).toBe(101)
-  expect(await websocketUpgrade('/ws', ['Sec-WebSocket-Protocol: sip'])).toBe(404)
+  // `/ws` is res_http_websocket's, which stays; with pjsip's transport not loaded
+  // nothing serves the `sip` subprotocol there, so the upgrade is refused (400).
+  // Loaded, this same request is answered 101.
+  expect(await websocketUpgrade('/ws', ['Sec-WebSocket-Protocol: sip'])).toBe(400)
 })
 
 /** Restart the PBX and wait until the bridge has re-registered its Stasis app with it */
@@ -885,7 +888,8 @@ test('with the edge\'s address pinned, the SIP ACL refuses the rest of the netwo
     '-e', `SIP_ACL_EDGE_ADDRESS=${containerAddress(KAMAILIO)}`,
     HOTLINE_PBX, 'sh', '-c', `set -eu\npjsip_frag_dir=/var/lib/asterisk/pjsip.d\n${section}`,
   ])
-  pbxCli('module reload res_pjsip_acl.so')
+  // res_pjsip_acl has no reload of its own; res_pjsip's re-reads the `acl` objects.
+  pbxCli('module reload res_pjsip.so')
   try {
     for (const transport of ['udp', 'tcp'] as const) {
       const caller = uniqueNumber('+1555996')
