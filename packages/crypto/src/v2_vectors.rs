@@ -1011,7 +1011,7 @@ pub(crate) fn generate_thread_key() -> Value {
         "format_mismatch",
     ));
     let rid = thread_key::thread_rid(HUB, thread).unwrap();
-    let server = vec![
+    let mut server = vec![
         named(
             ok(
                 "threadRid",
@@ -1035,8 +1035,74 @@ pub(crate) fn generate_thread_key() -> Value {
             "thread_unsigned_generation",
         ),
     ];
+    // Membership is the signer's permissions at the head, the founder's too.
+    // `chainBootstrap`: the genesis alone, where the founder's grant names a
+    // bundle no policy defines yet and so confers every permission.
+    let mut boot = Builder::new(HUB);
+    boot.links.push(f.b.links[0].clone());
+    let boot_input = HubChainInput {
+        links: boot.links.clone(),
+        ..f.input()
+    };
+    let boot_ctx = HubContext::verify(&boot_input).unwrap();
+    assert_eq!(boot_ctx.state().bootstrap, 1);
+    let (_, at_genesis) = thread_key::mint_generation(
+        &boot_ctx,
+        &a,
+        &f.admin.signing_key(),
+        thread,
+        2,
+        2,
+        &[thread_key::server_thread_recipient(HUB, &g1.record).unwrap()],
+        &mut r,
+    )
+    .unwrap();
+    // `chainFounderRevoked`: this file's chain, then a second admin who
+    // revokes the founder's role. The founder is a genesis fact that never
+    // changes; their membership does.
+    let mut revoked = Builder::new(HUB);
+    revoked.links = f.b.links.clone();
+    revoked
+        .push(
+            &f.admin,
+            head_of(&f.users[0]),
+            json!({"type": "role_grant", "user": pk(&f.vol), "bundle": "role-hub-admin"}),
+        )
+        .push(
+            &f.vol,
+            head_of(&f.users[1]),
+            json!({"type": "role_revoke", "user": a, "bundle": "role-hub-admin"}),
+        );
+    let revoked_input = HubChainInput {
+        links: revoked.links.clone(),
+        ..f.input()
+    };
+    server.extend([
+        named(
+            ok(
+                "verifyThreadRecord",
+                json!({"chain": "$chainBootstrap", "record": at_genesis.record}),
+                json!({"ok": true}),
+            ),
+            "the founder's generation in the bootstrap",
+        ),
+        bad(
+            "a generation of the founder after their role is revoked",
+            "verifyThreadRecord",
+            json!({"chain": "$chainFounderRevoked", "record": gen2.record}),
+            "thread_bad_signature",
+        ),
+        bad(
+            "the founder's bootstrap generation after their role is revoked",
+            "verifyThreadRecord",
+            json!({"chain": "$chainFounderRevoked", "record": at_genesis.record}),
+            "thread_bad_signature",
+        ),
+    ]);
     let mut out = f.header();
-    out["description"] = json!("Thread keys (wire spec §2.7): a server-minted generation 1 (no signer, no secret returned), the client-minted generation 2 on first open, generation 3 on claim to the claimant's user group and admins, messages under each, and the unsigned-seal, unsigned-generation, bad-signature and format refusals.");
+    out["description"] = json!("Thread keys (wire spec §2.7): a server-minted generation 1 (no signer, no secret returned), the client-minted generation 2 on first open, generation 3 on claim to the claimant's user group and admins, messages under each, and the unsigned-seal, unsigned-generation, bad-signature and format refusals. A signed generation verifies only while its signer holds a hub permission: the founder's in the bootstrap (`chainBootstrap`, the genesis alone), and none of the founder's once a second admin revokes their role (`chainFounderRevoked`).");
+    out["chainBootstrap"] = serde_json::to_value(boot_input).unwrap();
+    out["chainFounderRevoked"] = serde_json::to_value(revoked_input).unwrap();
     out["thread"] = json!(thread);
     out["steps"] = Value::Array(steps);
     out["serverSteps"] = Value::Array(server);
@@ -1044,7 +1110,7 @@ pub(crate) fn generate_thread_key() -> Value {
     out
 }
 
-/// Replace a request's `"$chain"` / `"$chain2"` references with the fixture's.
+/// Replace a request's `"$name"` references (`"$chain"`, `"$chainFounderRevoked"`, …) with the fixture's top-level value of that name.
 fn resolve(f: &Value, mut request: Value) -> Value {
     if let Some(obj) = request.as_object_mut() {
         for v in obj.values_mut() {
