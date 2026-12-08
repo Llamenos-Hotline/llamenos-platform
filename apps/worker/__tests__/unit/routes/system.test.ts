@@ -9,6 +9,7 @@ import { Hono } from 'hono'
 import type { AppEnv } from '@worker/types'
 import systemRoutes from '@worker/routes/system'
 import { settingsDomainMock } from '../../helpers/settings-domain-mock'
+import { ringIdentityStub } from '../../helpers/ring-identity'
 
 // ---------------------------------------------------------------------------
 // Test app factory
@@ -41,6 +42,7 @@ function makeApp(opts: {
 
   const mockIdentity = {
     getUsers: vi.fn().mockResolvedValue({ users: [] }),
+    ...ringIdentityStub([]),
   }
 
   const mockShifts = {
@@ -206,15 +208,16 @@ describe('GET /system/health', () => {
    */
   it('returns correct user counts from service', async () => {
     const { app, mockIdentity, mockShifts } = makeApp()
-    mockIdentity.getUsers.mockResolvedValue({
-      users: [
-        // Hub members of the hub the health route rings — global roles alone
-        // carry no authority inside a hub (#1044).
-        { pubkey: 'pk1', active: true, onBreak: false, roles: [], hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }] },
-        { pubkey: 'pk2', active: true, onBreak: true, roles: [], hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }] },
-        { pubkey: 'pk3', active: false, onBreak: false, roles: [], hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }] },
-      ],
-    })
+    const roster = [
+      // Hub members of the hub the health route rings — global roles alone
+      // carry no authority inside a hub (#1044).
+      { pubkey: 'pk1', active: true, onBreak: false, roles: [], hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }] },
+      { pubkey: 'pk2', active: true, onBreak: true, roles: [], hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }] },
+      { pubkey: 'pk3', active: false, onBreak: false, roles: [], hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }] },
+    ]
+    mockIdentity.getUsers.mockResolvedValue({ users: roster })
+    // `onlineNow` is presence, which reads the ring resolver's roster (#2181).
+    Object.assign(mockIdentity, ringIdentityStub(roster))
     mockShifts.getCurrentVolunteers.mockResolvedValue(['pk1', 'pk2'])
 
     const res = await app.request('/health')

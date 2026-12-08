@@ -189,6 +189,28 @@ export interface MemberDirectoryEntry {
 }
 
 /**
+ * What the call-ring resolver knows about a volunteer (#2181). It carries no
+ * opened value: no name, and the phone only as whether one is stored. Picking
+ * who a call rings decrypts nothing, so no seal that fails to open can stop
+ * that choice, for this hub or for any other. The ring path opens the numbers
+ * of the volunteers it dials with {@link IdentityService.openRingPhones},
+ * one row at a time.
+ */
+export type RingCandidate = Pick<User, 'pubkey' | 'roles' | 'hubRoles' | 'active' | 'onBreak' | 'callPreference'> & {
+  hasPhone: boolean
+}
+
+/**
+ * The phones a call's PSTN legs dial. `unopenable` lists the volunteers whose
+ * stored number did not open. Each one has already been logged as an error,
+ * and none of them stopped the rest from opening.
+ */
+export interface RingPhones {
+  phones: ReadonlyMap<string, string>
+  unopenable: string[]
+}
+
+/**
  * "Admin" is the same predicate the auth middleware uses for the admin
  * passkey requirement: the roles grant `settings:manage`. From inside a hub
  * only the roles that carry authority THERE count (`resolveHubPermissions`),
@@ -929,6 +951,74 @@ export class IdentityService {
       ? await this.db.select().from(users).where(hubMember(hubId))
       : await this.db.select().from(users)
     return rows.filter(r => !isRevokedSigningKey(r.pubkey))
+  }
+
+  /**
+   * The volunteers named by `pubkeys`, as far as choosing who a call rings needs
+   * them (#2181). Reads only those rows, and opens no seal: see {@link RingCandidate}.
+   * A revoked signing key is never a candidate, as in `getUsers`.
+   */
+  async getRingCandidates(pubkeys: readonly string[]): Promise<{ users: RingCandidate[] }> {
+    if (pubkeys.length === 0) return { users: [] }
+    const rows = await this.db
+      .select({
+        pubkey: users.pubkey,
+        roles: users.roles,
+        hubRoles: users.hubRoles,
+        active: users.active,
+        onBreak: users.onBreak,
+        callPreference: users.callPreference,
+        phoneSealed: users.phoneSealed,
+      })
+      .from(users)
+      .where(inArray(users.pubkey, [...new Set(pubkeys)]))
+    return {
+      users: rows
+        .filter(r => !isRevokedSigningKey(r.pubkey))
+        .map(r => ({
+          pubkey: r.pubkey,
+          roles: r.roles,
+          hubRoles: (r.hubRoles as User['hubRoles']) ?? [],
+          active: r.active,
+          onBreak: r.onBreak ?? false,
+          callPreference: (r.callPreference as User['callPreference']) ?? 'phone',
+          hasPhone: r.phoneSealed !== null,
+        })),
+    }
+  }
+
+  /**
+   * Open the stored phones of the volunteers a call is about to dial (#2181).
+   *
+   * Each row is opened on its own. A number that does not open is logged as an
+   * error naming the volunteer, listed in `unopenable`, and left out of
+   * `phones`. The other numbers still open, so the other volunteers' phones
+   * still ring. A damaged, mis-keyed or half-migrated row costs only that
+   * volunteer's own phone leg. It never silences the line for everyone else.
+   * Nothing falls back to a plaintext value: an unopenable number is simply
+   * not dialled.
+   */
+  async openRingPhones(pubkeys: readonly string[]): Promise<RingPhones> {
+    const phones = new Map<string, string>()
+    const unopenable: string[] = []
+    if (pubkeys.length === 0) return { phones, unopenable }
+    const rows = await this.db
+      .select({ pubkey: users.pubkey, phoneSealed: users.phoneSealed })
+      .from(users)
+      .where(inArray(users.pubkey, [...new Set(pubkeys)]))
+    for (const row of rows) {
+      if (!row.phoneSealed) continue
+      try {
+        phones.set(row.pubkey, this.openPhone(row))
+      } catch (err) {
+        unopenable.push(row.pubkey)
+        log.error('Ring: a volunteer\'s sealed phone number does not open — their phone leg is not dialled', {
+          pubkeyPrefix: row.pubkey.slice(0, 8),
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+    return { phones, unopenable }
   }
 
   /**

@@ -14,6 +14,9 @@
  *     the token the push provider reported stale;
  *   - a phone copied onto another user's row, or a token onto another device's,
  *     fails to open, as an error naming that user or device — never `''`;
+ *   - a volunteer whose stored name or number will not open does not stop a call from
+ *     ringing anyone else: the ring resolver opens no seal, and the phone legs open
+ *     each number on its own, so only that volunteer's own phone leg is lost;
  *   - moving the call preference off the PSTN clears the stored phone, and a phone
  *     sent to a browser-only user is not stored;
  *   - the boot re-seal moves rows an older release wrote in the clear into the sealed
@@ -29,6 +32,9 @@ import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import { devices, users } from '../../db/schema'
 import { IdentityService } from '../../services/identity'
+import { resolveRingableVolunteers } from '../../services/ringing'
+import type { Services } from '../../services'
+import { DEFAULT_ROLES } from '@shared/permissions'
 import { openPushToken, openUserPhone, sealPushToken } from '../../lib/crypto'
 import { requireDatabaseUrl } from '../helpers/database-url'
 
@@ -44,7 +50,9 @@ const JUAN = hex('e2')
 const BROWSER = hex('e3')
 const LEGACY = hex('e4')
 const LEGACY_BROWSER = hex('e5')
-const ALL = [MARIA, JUAN, BROWSER, LEGACY, LEGACY_BROWSER]
+const DAMAGED = hex('e6')
+const BAD_NAME = hex('e7')
+const ALL = [MARIA, JUAN, BROWSER, LEGACY, LEGACY_BROWSER, DAMAGED, BAD_NAME]
 
 const PHONE = '+34611222333'
 const OTHER_PHONE = '+34699888777'
@@ -98,7 +106,10 @@ describe('a volunteer phone is sealed at rest', () => {
     expect(JSON.parse(dump).phone).toBeNull()
   })
 
-  it('the service opens it where it is used: ringing reads it from getUsers, /me from getUserInternal', async () => {
+  it('the service opens it where it is used: ringing reads it from openRingPhones, /me from getUserInternal', async () => {
+    const { phones } = await identity.openRingPhones([MARIA, JUAN])
+    expect(phones.get(MARIA)).toBe(PHONE)
+    expect(phones.get(JUAN)).toBe(OTHER_PHONE)
     const { users: listed } = await identity.getUsers()
     expect(listed.find(u => u.pubkey === MARIA)?.phone).toBe(PHONE)
     expect(listed.find(u => u.pubkey === JUAN)?.phone).toBe(OTHER_PHONE)
@@ -139,6 +150,67 @@ describe('a volunteer phone is sealed at rest', () => {
     expect(() => openUserPhone(row.phoneSealed as string, JUAN, KEK)).toThrow()
     expect(await rawUser(MARIA)).not.toContain('600000001')
     await identity.updateUser(MARIA, { phone: PHONE }, true)
+  })
+})
+
+describe('one row whose seal will not open does not stop ringing (#2181)', () => {
+  const BAD_NAME_PHONE = '+34622333444'
+
+  /** The roster around the real resolver and the real IdentityService: `onShift` is scheduled, clocked in, free. */
+  function ringServices(onShift: string[]): Services {
+    return {
+      messagingConfig: { isHubChannelEnabled: async () => true },
+      shifts: { getCurrentVolunteers: async () => onShift },
+      activeShifts: { listClockedInPubkeys: async () => new Set(onShift) },
+      callSettings: { getFallbackGroup: async () => ({ userPubkeys: [] }) },
+      calls: { getBusyPubkeys: async () => new Set<string>() },
+      roles: { getRoles: async () => ({ roles: DEFAULT_ROLES }) },
+      identity,
+    } as unknown as Services
+  }
+
+  beforeAll(async () => {
+    // DAMAGED: a number sealed to another row (its AAD names Maria) and a name
+    // that is not a seal at all. BAD_NAME: a sound number, a name that will not open.
+    await newUser(DAMAGED, '+34633444555')
+    await newUser(BAD_NAME, BAD_NAME_PHONE)
+    const [maria] = await db.select().from(users).where(eq(users.pubkey, MARIA))
+    await db.update(users).set({ phoneSealed: maria.phoneSealed, nameSealed: 'ab'.repeat(40) }).where(eq(users.pubkey, DAMAGED))
+    await db.update(users).set({ nameSealed: 'cd'.repeat(40) }).where(eq(users.pubkey, BAD_NAME))
+  })
+
+  afterAll(async () => {
+    await db.delete(users).where(inArray(users.pubkey, [DAMAGED, BAD_NAME]))
+  })
+
+  it('the instance-wide listing fails closed on the damaged row: the reason ringing no longer reads it', async () => {
+    await expect(identity.getUsers()).rejects.toThrow()
+  })
+
+  it("a damaged row elsewhere on the instance does not stop another roster's call", async () => {
+    const resolved = await resolveRingableVolunteers(ringServices([MARIA, JUAN]), 'hub-ring-isolation')
+    expect(resolved?.available.map(v => v.pubkey).sort()).toEqual([MARIA, JUAN].sort())
+    const { phones, unopenable } = await identity.openRingPhones([MARIA, JUAN])
+    expect(phones.get(MARIA)).toBe(PHONE)
+    expect(phones.get(JUAN)).toBe(OTHER_PHONE)
+    expect(unopenable).toEqual([])
+  })
+
+  it("a damaged row in the roster itself costs only that volunteer's phone leg", async () => {
+    const roster = [MARIA, DAMAGED, BAD_NAME]
+    const resolved = await resolveRingableVolunteers(ringServices(roster), 'hub-ring-isolation')
+    // Everyone stays in the ring set: choosing who rings opened no seal, and
+    // DAMAGED can still answer in the app.
+    expect(resolved?.available.map(v => v.pubkey).sort()).toEqual([...roster].sort())
+    expect(resolved?.available.every(v => v.hasPhone)).toBe(true)
+
+    // The phone legs open each number on its own. DAMAGED's does not open: it
+    // is reported, not dialled and not replaced by anything, and the rest open.
+    const { phones, unopenable } = await identity.openRingPhones(roster)
+    expect(unopenable).toEqual([DAMAGED])
+    expect(phones.has(DAMAGED)).toBe(false)
+    expect(phones.get(MARIA)).toBe(PHONE)
+    expect(phones.get(BAD_NAME)).toBe(BAD_NAME_PHONE)
   })
 })
 

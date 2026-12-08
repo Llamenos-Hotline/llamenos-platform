@@ -1,5 +1,6 @@
 import type { Env } from '../types'
 import type { Services } from '../services'
+import type { RingCandidate } from './identity'
 import { getHubTelephonyFromService, resolveHubTelephonyConfig } from '../lib/service-factories'
 import { dispatchVoipPushFromService } from '../lib/voip-push'
 import { publishEvent } from '../lib/ws-events'
@@ -44,7 +45,7 @@ function reportUnroutableCall(
   incCounter('llamenos_calls_unroutable_total', { reason })
 }
 
-type RingableUser = Awaited<ReturnType<Services['identity']['getUsers']>>['users'][number]
+type RingableUser = RingCandidate
 
 /**
  * Resolve the volunteers a call for this hub rings.
@@ -126,8 +127,6 @@ export async function resolveRingableVolunteers(
 
   if (onShiftPubkeys.length === 0) return null
 
-  const { users: allUsers } = await services.identity.getUsers()
-
   // Busy = answering an in-progress call in ANY hub (one phone, one pair of ears).
   const busyPubkeys = await services.calls.getBusyPubkeys()
 
@@ -142,20 +141,24 @@ export async function resolveRingableVolunteers(
     resolveHubPermissions(v.roles ?? [], v.hubRoles ?? [], allRoles, hubId).length > 0
 
   // Availability rules: a volunteer must be active, not on break, not on a live call,
-  // and a member of the hub.
-  const pickAvailable = (pubkeys: string[]) =>
-    allUsers.filter(v =>
+  // and a member of the hub. Only the roster's own rows are read, and no seal is
+  // opened to choose among them (#2181): a row anywhere on the instance whose
+  // name or number will not open cannot stop this hub's calls from ringing.
+  const pickAvailable = async (pubkeys: string[]) => {
+    const { users: candidates } = await services.identity.getRingCandidates(pubkeys)
+    return candidates.filter(v =>
       pubkeys.includes(v.pubkey) && v.active && !v.onBreak && !busyPubkeys.has(v.pubkey) && hasHubAccess(v),
     )
+  }
 
-  let available = pickAvailable(onShiftPubkeys)
+  let available = await pickAvailable(onShiftPubkeys)
 
   // Everyone on shift is unavailable (inactive / on break / on a call) — try the fallback
   // group with the same availability rules before giving up. The fallback is
   // meant for exactly this case, not only for an empty intersection.
   if (available.length === 0 && !usedFallback) {
     const fallback = await services.callSettings.getFallbackGroup(hubId)
-    available = pickAvailable(fallback.userPubkeys)
+    available = await pickAvailable(fallback.userPubkeys)
     usedFallback = true
     logger.info('On-shift volunteers unavailable — tried fallback group', {
       hubId,
@@ -370,13 +373,30 @@ export async function startParallelRinging(
     // restart nothing else could say who was rung.
     await services.calls.recordRingSet(callSid, { volunteers: available.map(v => v.pubkey), usedFallback })
 
-    // Only ring phones for volunteers with phone or both preference (and who have a phone number)
-    const toRingPhone = available
+    // Only ring phones for volunteers with phone or both preference (and who have a phone number).
+    // Their numbers are opened here, one row at a time (#2181): a number that will
+    // not open loses that one volunteer their phone leg, is logged and counted, and
+    // every other volunteer's phone still rings.
+    const phoneLegPubkeys = available
       .filter(v => {
         const pref = v.callPreference ?? 'phone'
-        return (pref === 'phone' || pref === 'both') && v.phone
+        return (pref === 'phone' || pref === 'both') && v.hasPhone
       })
-      .map(v => ({ pubkey: v.pubkey, phone: v.phone }))
+      .map(v => v.pubkey)
+    const { phones, unopenable } = await services.identity.openRingPhones(phoneLegPubkeys)
+    if (unopenable.length > 0) {
+      logger.error('Ring: sealed phone numbers that do not open — those volunteers\' phones are not rung', {
+        callSid,
+        hubId,
+        unopenable: unopenable.length,
+        ringingPhones: phones.size,
+      })
+      unopenable.forEach(() => incCounter('llamenos_ring_phone_unopenable_total'))
+    }
+    const toRingPhone = phoneLegPubkeys.flatMap(pubkey => {
+      const phone = phones.get(pubkey)
+      return phone ? [{ pubkey, phone }] : []
+    })
 
     // Browser/VoIP volunteers get notified via Nostr relay and VoIP push
     const browserVoip = available.filter(wantsInApp)
@@ -434,7 +454,7 @@ export async function startParallelRinging(
             volunteerPubkey: vol.pubkey,
             hubId,
           })
-          return { phone: vol.phone as string, callToken }
+          return { phone: vol.phone, callToken }
         }),
       )
 

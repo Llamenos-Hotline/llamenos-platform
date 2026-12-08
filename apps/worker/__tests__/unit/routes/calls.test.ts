@@ -9,6 +9,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { Hono } from 'hono'
 import calls from '@worker/routes/calls'
+import { ringIdentityStub } from '@worker/__tests__/helpers/ring-identity'
 import type { AppEnv } from '@worker/types'
 import type { activeCalls, callRecords } from '@worker/db/schema'
 import {
@@ -107,19 +108,15 @@ function ringRoster() {
     activeShifts: {
       listClockedInPubkeys: vi.fn().mockResolvedValue(new Set([VOLUNTEER])),
     },
-    identity: {
-      getUsers: vi.fn().mockResolvedValue({
-        users: [{
-          pubkey: VOLUNTEER,
-          active: true,
-          onBreak: false,
-          callPreference: 'phone',
-          phone: '+1555',
-          roles: [] as string[],
-          hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }],
-        }],
-      }),
-    },
+    identity: ringIdentityStub([{
+      pubkey: VOLUNTEER,
+      active: true,
+      onBreak: false,
+      callPreference: 'phone',
+      phone: '+1555',
+      roles: [] as string[],
+      hubRoles: [{ hubId: 'hub-1', roleIds: ['role-volunteer'] }],
+    }]),
     callSettings: {
       getFallbackGroup: vi.fn().mockResolvedValue({ userPubkeys: [] }),
     },
