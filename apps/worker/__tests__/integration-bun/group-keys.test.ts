@@ -7,20 +7,21 @@
  * grant, header and generation is made by the code the apps run, and the
  * server checks them with the code its routes run.
  *
- * Covers the stage 2 gate's server half: a removed member's device gets no
- * grant of the epoch after the removal and cannot open what is written to it;
- * a write missing a current-epoch header for a declared group is refused.
+ * Covers the stage 2 gate's server half: a removed member's grants are deleted,
+ * their device gets none of the epoch after the removal and cannot open what is
+ * written to it; a write missing a current-epoch header for a declared group is
+ * refused.
  *
  * Needs DATABASE_URL (a per-run database, #2912). MUST run under `bun test`.
  */
 import { afterAll, describe, expect, it } from 'bun:test'
-import { eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { auditLog, envelopeRevocationJobs, hubs, sigchainLinks, users } from '../../db/schema'
+import { auditLog, envelopeRevocationJobs, groupGrants, hubs, sigchainLinks, users } from '../../db/schema'
 import { AuditService } from '../../services/audit'
 import { ErasureService } from '../../services/erasure'
 import { createSettingsDomain } from '../../services/settings-domain'
@@ -213,6 +214,9 @@ describe('the write guard and the removal gate (§2.7, #2974 stage 2)', () => {
     })
     const declared = [{ tier: 'hub' as const, groups: [{ kind: 'purpose' as const, subject: 'members' }] }]
     await keys.assertHeadersCurrent(hubId, [{ tier: 'hub', headers: before.headers }], declared)
+    // The volunteer's device adopts its grant while still a member.
+    await vol.load(hubId)
+    vol.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, vol.pubkey) })
     // A write missing the declared group is refused.
     const adminOnly = admin.call<SealedTier>('sealTier', {
       doc: doc(hubId, 'tag-x'), tier: 'hub', plaintextHex: hex('x'), groups: [{ kind: 'purpose', subject: 'admin' }],
@@ -240,15 +244,87 @@ describe('the write guard and the removal gate (§2.7, #2974 stage 2)', () => {
     })
     await keys.assertHeadersCurrent(hubId, [{ tier: 'hub', headers: after.headers }], declared)
 
-    // The removed volunteer holds no grant of epoch 2 and cannot open the new write.
-    expect((await keys.grantsFor(hubId, vol.pubkey)).map(g => g.epoch)).toEqual([1])
+    // The server serves the removed volunteer no grant; their device keeps epoch 1
+    // and cannot open the new write.
+    expect(await keys.grantsFor(hubId, vol.pubkey)).toEqual([])
     await vol.load(hubId)
-    vol.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, vol.pubkey) })
+    expect(vol.call<{ held: { epoch: number }[] }>('heldEpochs', { hub: hubId }).held.map(h => h.epoch)).toEqual([1])
     expect(() => vol.call('openTier', { format: 2, doc: doc(hubId, 'tag-2'), tier: 'hub', blob: after.blob, headers: after.headers }))
       .toThrow(/^no_held_epoch:/)
     // The admin reads both epochs.
     expect(text(admin.call<{ plaintextHex: string }>('openTier', { format: 2, doc: doc(hubId, 'tag-1'), tier: 'hub', blob: before.blob, headers: before.headers }).plaintextHex)).toBe('urgent')
     expect(text(admin.call<{ plaintextHex: string }>('openTier', { format: 2, doc: doc(hubId, 'tag-2'), tier: 'hub', blob: after.blob, headers: after.headers }).plaintextHex)).toBe('after removal')
+  })
+})
+
+/** Every grant row addressed to a device of `user` in the hub, as stored. */
+const grantRowsOf = (hubId: string, user: string) =>
+  db.select({ epoch: groupGrants.epoch, rkeyId: groupGrants.rkeyId }).from(groupGrants)
+    .where(and(eq(groupGrants.hubId, hubId), eq(groupGrants.ownerUser, user)))
+
+/** Until `settled`, or some statement of this database is waiting on a lock. */
+async function untilBlockedOr(settled: () => boolean): Promise<void> {
+  for (;;) {
+    const waiting = await db.execute<{ n: number }>(sql`
+      SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`)
+    if (settled() || waiting[0]!.n > 0) return
+  }
+}
+
+// Deleting the rows protects a grant not yet adopted; the removal rotation
+// protects what is written afterwards. Neither does the other's job.
+describe('removal deletes the member’s grant rows (#2961 Model 3)', () => {
+  it('an epoch granted while the member was offline is gone before they ever fetch it, in that hub only', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    await keys.putGrants(hubId, admin.pubkey, grants)
+    const { hubId: otherHub, grants: otherGrants } = await hubWithMembers(admin, vol)
+    await keys.putGrants(otherHub, admin.pubkey, otherGrants)
+    expect((await grantRowsOf(hubId, vol.pubkey)).map(r => r.epoch)).toEqual([1])
+    const adminsRows = await grantRowsOf(hubId, admin.pubkey)
+
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol.pubkey, bundle: 'role-volunteer' })
+
+    expect(await grantRowsOf(hubId, vol.pubkey)).toEqual([])
+    expect(await keys.grantsFor(hubId, vol.pubkey)).toEqual([])
+    expect(await grantRowsOf(hubId, admin.pubkey)).toEqual(adminsRows)
+    expect((await grantRowsOf(otherHub, vol.pubkey)).map(r => r.epoch)).toEqual([1])
+    // And it cannot be uploaded again.
+    const theirs = grants.filter(g => g.ownerUser === vol.pubkey)
+    expect(((await keys.putGrants(hubId, admin.pubkey, theirs).catch(e => e)) as V2RejectedError).reason).toBe('grant_not_member')
+    expect(await grantRowsOf(hubId, vol.pubkey)).toEqual([])
+  })
+
+  it('a grant upload racing the removal stores nothing for the removed member', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    const theirs = grants.filter(g => g.ownerUser === vol.pubkey)
+    const head = (await chain.head(db, hubId))!
+    const revoke = signHubLinkMock({
+      hub: hubId, seq: head.seq + 1, prevHash: head.hash, signerUser: admin.pubkey, signerUserHead: admin.head,
+      body: { type: 'role_revoke', user: vol.pubkey, bundle: 'role-volunteer' },
+    }, admin.seedHex)
+    // The removal has run, deletion and all, and not yet committed.
+    const appended = Promise.withResolvers<void>()
+    const commit = Promise.withResolvers<void>()
+    const removing = db.transaction(async (tx) => {
+      await chain.appendInTx(tx, hubId, revoke)
+      appended.resolve()
+      await commit.promise
+    })
+    await Promise.race([appended.promise, removing])
+    let settled = false
+    const upload = keys.putGrants(hubId, admin.pubkey, theirs)
+      .then(() => null, (error: unknown) => error)
+      .finally(() => { settled = true })
+    await untilBlockedOr(() => settled)
+    commit.resolve()
+    await removing
+    expect(((await upload) as V2RejectedError | null)?.reason).toBe('grant_not_member')
+    expect(await grantRowsOf(hubId, vol.pubkey)).toEqual([])
   })
 })
 
@@ -338,12 +414,7 @@ describe('erasure (#2961 Model 3)', () => {
     let settled = false
     const upload = keys.putGrants(hubId, admin.pubkey, theirs).finally(() => { settled = true })
     // Until the upload is waiting on that row (or, wrongly, has finished without looking).
-    for (;;) {
-      const waiting = await db.execute<{ n: number }>(sql`
-        SELECT count(*)::int AS n FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock'`)
-      if (settled || waiting[0]!.n > 0) break
-    }
+    await untilBlockedOr(() => settled)
     commit.resolve()
     await erasing
     expect(await upload).toBe(0)

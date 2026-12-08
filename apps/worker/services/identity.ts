@@ -34,6 +34,7 @@ import {
   deviceKeyClaims,
   hubPendingMembers,
   hubPendingInvites,
+  groupGrants,
 } from '../db/schema'
 import type {
   User,
@@ -45,7 +46,7 @@ import type {
 } from '../types'
 import { ServiceError } from './service-error'
 import { cacheChainRolesOfRegistrant } from './hub-chain'
-import { removeUserRow } from './erasure-user-references'
+import { releaseAssignedConversations, removeUserRow } from './erasure-user-references'
 import { chainDeviceEncryptionKeys, claimDeviceKeys, DeviceKeyReusedError, DeviceNotInChainError } from '../lib/device-key-claims'
 import type { SampleIdentity } from '../lib/sample-identities'
 import { destructiveResetRefusal, type DevSurfacesEnv } from '../lib/dev-surfaces'
@@ -3005,18 +3006,26 @@ export class IdentityService {
  * hubs at once, so the job carries `hubId`. Removal from one hub must never
  * strip envelopes in another.
  *
- * **Format-2 groups rotate separately.** The departed member's grants of the
- * groups they read stay; what protects content written after the removal is
- * the removal rotation (#2961 Model 3): an admin device's job sees the group's
- * current epoch held by someone the chain no longer lists ("rotation
- * pending") and appends a new epoch granted only to current members. The
- * envelope strip queued here protects format-1 content that already exists,
- * and is the only half the server can guarantee. It is enqueued inside this transaction (the same
- * reason the erasure cascade's enqueue is inside its own, RACE-10): a crash
- * between the role removal and the enqueue would otherwise commit the
- * removal while silently losing the revocation.
+ * The envelope strip is for format-1 content. It is enqueued inside this
+ * transaction (the same reason the erasure cascade's enqueue is inside its
+ * own, RACE-10): a crash between the role removal and the enqueue would
+ * otherwise commit the removal while silently losing the revocation.
+ *
+ * **Format 2.** The member's grant rows in this hub are deleted here, the
+ * counterpart of deleting their hub-key wrap: an epoch their devices had not
+ * adopted is no longer there to fetch. That takes back nothing they did adopt,
+ * so it protects no later write by itself. The removal rotation does (#2961
+ * Model 3), and only a device can sign it: until an admin's does, the groups
+ * they could read are "rotation pending" and those epochs stay current.
+ *
+ * A thread assigned to them is sealed to their own user group, which nobody
+ * else can rotate, so it is released here as erasure releases it
+ * ({@link releaseAssignedConversations}).
  */
 export async function revokeHubDepartureInTx(tx: Tx, hubId: string, pubkey: string): Promise<void> {
+  await tx.delete(groupGrants).where(and(eq(groupGrants.hubId, hubId), eq(groupGrants.ownerUser, pubkey)))
+  await releaseAssignedConversations(tx, pubkey, hubId)
+
   // Idempotent: a member may leave, rejoin and leave again before the worker
   // runs, and a second strip of the same (user, hub) would be pure duplicate work —
   // one queued job strips every envelope the member holds in this hub at

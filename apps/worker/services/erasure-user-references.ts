@@ -212,11 +212,25 @@ export async function scrubErasedUserFromOtherRows(
   // `added_by` is NOT NULL; the sentinel audit entries already use says "a removed account".
   await tx.update(teamMembers).set({ addedBy: ERASED_ACTOR }).where(eq(teamMembers.addedBy, userPubkey))
 
-  // A claimed thread is sealed to its assignee's own user group (wire §2.7),
-  // whose epochs only the assignee's device may sign: left assigned, everything
-  // that arrives would stay readable with a key the erased user holds. Released,
-  // its readers are the channel's responders and `admins` again, and an active
-  // one waits for a claim.
+  await releaseAssignedConversations(tx, userPubkey)
+}
+
+/**
+ * Release every conversation assigned to `userPubkey`: in one hub when they are
+ * removed from it, in every hub when they are erased.
+ *
+ * A claimed thread is sealed to its assignee's own user group (wire §2.7),
+ * whose epochs only the assignee's device may sign: left assigned, everything
+ * that arrives would stay readable with a key they hold. Released, its readers
+ * are the channel's responders and `admins` again, and an active one waits for
+ * a claim.
+ */
+export async function releaseAssignedConversations(
+  tx: Pick<Database, 'update'>,
+  userPubkey: string,
+  hubId?: string,
+): Promise<void> {
+  const theirs = eq(conversations.assignedTo, userPubkey)
   await tx
     .update(conversations)
     .set({
@@ -224,7 +238,7 @@ export async function scrubErasedUserFromOtherRows(
       status: sql`CASE WHEN ${conversations.status} = 'active' THEN 'waiting' ELSE ${conversations.status} END`,
       updatedAt: new Date(),
     })
-    .where(eq(conversations.assignedTo, userPubkey))
+    .where(hubId === undefined ? theirs : and(theirs, eq(conversations.hubId, hubId)))
 }
 
 /**

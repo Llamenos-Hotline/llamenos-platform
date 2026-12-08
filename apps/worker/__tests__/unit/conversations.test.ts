@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { ConversationsService } from '@worker/services/conversations'
 import type { GroupKeysService } from '@worker/services/group-keys'
+import type { V2ThreadAssignee } from '@protocol/schemas/sealed'
 import { createMockDb } from './mock-db'
 import { CRYPTO_FORMAT_V1, CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 
@@ -8,16 +9,13 @@ describe('ConversationsService', () => {
   /**
    * The thread-key side is the crate's, pinned against the real one in
    * integration-bun/conversation-thread-keys.test.ts; here it is a stub whose
-   * chain holds `userGroups` (the users whose app created their user group).
+   * chain holds `userGroups` (the members whose app created their user group).
    */
   function setup(userGroups: string[] = ['pk1']) {
     const { db } = createMockDb(['conversations', 'messages', 'files', 'contactIdentifiers'])
     const keys = {
       mintGeneration1: vi.fn().mockResolvedValue({ thread: 'conv-1', gen: 1 }),
-      currentEpochs: vi.fn().mockResolvedValue({
-        head: { seq: 1, hash: '00' },
-        groups: userGroups.map(subject => ({ group: subject, kind: 'user', subject, epoch: 1 })),
-      }),
+      threadAssignee: vi.fn(async (_hubId: string, user: string): Promise<V2ThreadAssignee> => userGroups.includes(user) ? 'ready' : 'no_user_group'),
     }
     const service = new ConversationsService(db as any, 'hmac-secret', keys as unknown as GroupKeysService)
     return { db, service, keys }
@@ -167,6 +165,14 @@ describe('ConversationsService', () => {
       db.$setSelectResult([makeConv({ status: 'waiting' })])
 
       await expect(service.claim('conv-1', 'pk1')).rejects.toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
+    })
+
+    it('refuses a claimant who is not a member of the hub', async () => {
+      const { db, service, keys } = setup()
+      keys.threadAssignee.mockResolvedValue('not_member')
+      db.$setSelectResult([makeConv({ status: 'waiting' })])
+
+      await expect(service.claim('conv-1', 'pk1')).rejects.toMatchObject({ status: 409, code: 'assignee_not_member' })
     })
 
     it('refuses an erased claimant, whose user group the chain still names', async () => {

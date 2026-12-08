@@ -87,6 +87,17 @@ export function hubChainLockKey(hubId: string): string {
   return `hub-chain:${hubId}`
 }
 
+/**
+ * Hold `hubId`'s chain still until `tx` commits: no link is appended meanwhile,
+ * so a departure never runs between a check of who is a member and the write
+ * that check allowed. Shared, so writers do not serialise each other. Take it
+ * before any row lock: an append holds this lock exclusively while it updates
+ * rows.
+ */
+export async function lockHubChainShared(tx: Pick<Database, 'execute'>, hubId: string): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${hubChainLockKey(hubId)}))`)
+}
+
 function rowToLink(row: typeof hubChainLinks.$inferSelect): HubChainLink {
   return hubChainLinkSchema.parse(row.linkJson)
 }

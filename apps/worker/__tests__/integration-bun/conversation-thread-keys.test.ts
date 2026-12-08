@@ -21,6 +21,8 @@
  * - A client seals only to the thread's fresh generation.
  * - The removal gate's server half: after a responder is removed and the
  *   responders group rotated, nothing written later opens on their device.
+ * - Removal and erasure release the threads assigned to the member, so nothing
+ *   written later is sealed to their user group.
  *
  * Needs DATABASE_URL (a per-run database, #2912). MUST run under `bun test`.
  */
@@ -190,6 +192,14 @@ async function rotate(hubId: string, signer: Client, target: GroupRef, reason: '
   await chain.append(hubId, signer.call<HubChainLink>('rotateGroup', { hub: hubId, signerUserHead: signer.head, target, reason }))
 }
 
+/** The admin app's removal job: rotate every group someone who left could still hold, then grant. */
+async function rotateAfterRemoval(hubId: string, admin: Client): Promise<void> {
+  admin.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+  const { pending } = admin.call<{ pending: { group: string; kind: string }[] }>('rotationPending', { hub: hubId })
+  for (const p of pending.filter(p => p.kind !== 'user')) await rotate(hubId, admin, { group: p.group }, 'removal')
+  await grantPending(hubId, admin)
+}
+
 /** The pending-grant job of `granter`'s app: grant every epoch it holds to every member device that lacks it. */
 async function grantPending(hubId: string, granter: Client): Promise<void> {
   granter.call('loadHub', { chain: await keys.chainInput(db, hubId) })
@@ -209,14 +219,17 @@ const SCENARIO_MS = 20_000
 const SMS = respondersGroup('sms')
 const ADMINS: GroupRef = { kind: 'purpose', subject: 'admin' }
 
+const makePeople = () => Promise.all(['admin', 'vol1', 'vol2', 'observer'].map(makeClient))
+
 /**
  * A hub founded by `admin`, `vol1` and `vol2` volunteers (responders on SMS),
  * `observer` a member who holds no claim permission. With `groups`, the
  * admin's app has created `admin`, `members` and the SMS responders group, and
- * `vol1`'s app its own user group; every epoch is granted.
+ * `vol1`'s app its own user group; every epoch is granted. Pass `people` to
+ * found a further hub with the same accounts.
  */
-async function hub(groups: boolean) {
-  const [admin, vol1, vol2, observer] = await Promise.all(['admin', 'vol1', 'vol2', 'observer'].map(makeClient))
+async function hub(groups: boolean, people?: Client[]) {
+  const [admin, vol1, vol2, observer] = people ?? await makePeople()
   const hubId = crypto.randomUUID()
   const now = new Date().toISOString()
   await settings.hubs.createHub(
@@ -252,6 +265,26 @@ async function receive(hubId: string, from: string, body: string) {
 async function headersOf(conversationId: string, messageId: string): Promise<SealedHeader[]> {
   const { messages } = await service.listMessages(conversationId)
   return messages.find(m => m.id === messageId)!.headers as SealedHeader[]
+}
+
+/** `claimant` claims the thread and mints its generation 2, to their own user group and admins. */
+async function claimAndMint(hubId: string, conversationId: string, claimant: Client): Promise<void> {
+  await service.claim(conversationId, claimant.pubkey)
+  await claimant.sync(hubId)
+  await claimant.adoptThread(hubId, conversationId)
+  await service.putThreadGeneration(conversationId, claimant.pubkey, claimant.call<ThreadGeneration>('mintThread', {
+    hub: hubId, thread: conversationId, gen: 2, readers: [{ kind: 'user', subject: claimant.pubkey }, ADMINS],
+  }))
+}
+
+/** Until `settled`, or some statement of this database is waiting on a lock. */
+async function untilBlockedOr(settled: () => boolean): Promise<void> {
+  for (;;) {
+    const waiting = await db.execute<{ n: number }>(sql`
+      SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`)
+    if (settled() || waiting[0]!.n > 0) return
+  }
 }
 
 async function groupId(hubId: string, ref: GroupRef): Promise<{ group: string; epoch: number }> {
@@ -419,19 +452,102 @@ describe('the removal gate, server half (#2974 stage 2)', () => {
   }, SCENARIO_MS)
 })
 
+describe('removal of a responder releases their threads (#2961 Model 3)', () => {
+  it('a claimed thread returns to the queue and nothing new is sealed to their user group; their other hubs are untouched', async () => {
+    const people = await makePeople()
+    const { hubId, admin, vol1, vol2 } = await hub(true, people)
+    const elsewhere = await hub(true, people)
+    const theirs = await receive(elsewhere.hubId, sender(), 'another hub')
+    await service.claim(theirs.conversationId, vol1.pubkey)
+    const contact = sender()
+    const { conversationId: conv } = await receive(hubId, contact, 'before the removal')
+    await claimAndMint(hubId, conv, vol1)
+    const claimed = await receive(hubId, contact, 'while claimed')
+    expect(await vol1.read(hubId, conv, claimed.messageId)).toBe('while claimed')
+    const userGroup = await groupId(hubId, { kind: 'user', subject: vol1.pubkey })
+
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol1.pubkey, bundle: 'role-volunteer' })
+
+    // With the removal itself, before any admin device acts.
+    expect(await service.getById(conv)).toMatchObject({ assignedTo: null, status: 'waiting' })
+    expect(await service.getById(theirs.conversationId)).toMatchObject({ assignedTo: vol1.pubkey, status: 'active' })
+    const between = await receive(hubId, contact, 'before the admin device acts')
+    const betweenHeaders = await headersOf(conv, between.messageId)
+    expect(betweenHeaders.every(h => h.rk === 1)).toBe(true)
+    expect(betweenHeaders.map(h => h.rid)).not.toContain(userGroup.group)
+
+    await rotateAfterRemoval(hubId, admin)
+    for (const c of [admin, vol1, vol2]) await c.sync(hubId)
+    const after = await receive(hubId, contact, 'after the rotation')
+    expect((await headersOf(conv, after.messageId)).map(h => h.rid)).not.toContain(userGroup.group)
+    // vol1 keeps the thread key they minted and every epoch they adopted.
+    expect(await vol1.open(hubId, conv, after.messageId)).toBe('refused:no_held_epoch')
+    expect(await vol2.open(hubId, conv, after.messageId)).toBe('after the rotation')
+    expect(await admin.open(hubId, conv, after.messageId)).toBe('after the rotation')
+  }, SCENARIO_MS)
+
+  it('a removed member cannot be assigned; added back, only once their app has made a new user-group epoch', async () => {
+    const { hubId, admin, vol1 } = await hub(true)
+    const contact = sender()
+    const { conversationId: conv } = await receive(hubId, contact, 'hello')
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol1.pubkey, bundle: 'role-volunteer' })
+    expect(await service.claim(conv, vol1.pubkey).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_not_member' })
+    expect(await service.update(conv, { assignedTo: vol1.pubkey }).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_not_member' })
+
+    await rotateAfterRemoval(hubId, admin)
+    await appendSigned(hubId, admin, { type: 'role_grant', user: vol1.pubkey, bundle: 'role-volunteer' })
+    await grantPending(hubId, admin)
+    // Their user group's current epoch is the one from before they left, whose
+    // grants the removal deleted.
+    expect(await service.claim(conv, vol1.pubkey).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
+
+    const userGroup = await groupId(hubId, { kind: 'user', subject: vol1.pubkey })
+    await rotate(hubId, vol1, { group: userGroup.group }, 'removal')
+    await grantPending(hubId, vol1)
+    await service.claim(conv, vol1.pubkey)
+    const reply = await receive(hubId, contact, 'welcome back')
+    await vol1.sync(hubId)
+    expect(await vol1.open(hubId, conv, reply.messageId)).toBe('welcome back')
+  }, SCENARIO_MS)
+
+  it.each(['claim', 'transfer'] as const)('a %s racing the removal waits for it and is refused', async (how) => {
+    const { hubId, admin, vol1 } = await hub(true)
+    const { conversationId } = await receive(hubId, sender(), 'hello')
+    const head = (await chain.head(db, hubId))!
+    const revoke = signHubLinkMock({
+      hub: hubId, seq: head.seq + 1, prevHash: head.hash, signerUser: admin.pubkey, signerUserHead: admin.head,
+      body: { type: 'role_revoke', user: vol1.pubkey, bundle: 'role-volunteer' },
+    }, admin.seedHex)
+    // The removal has run, release and all, and not yet committed.
+    const appended = Promise.withResolvers<void>()
+    const commit = Promise.withResolvers<void>()
+    const removing = db.transaction(async (tx) => {
+      await chain.appendInTx(tx, hubId, revoke)
+      appended.resolve()
+      await commit.promise
+    })
+    await Promise.race([appended.promise, removing])
+    let settled = false
+    const assigning = (how === 'claim'
+      ? service.claim(conversationId, vol1.pubkey)
+      : service.update(conversationId, { assignedTo: vol1.pubkey }))
+      .catch((e: unknown) => e)
+      .finally(() => { settled = true })
+    await untilBlockedOr(() => settled)
+    commit.resolve()
+    await removing
+    expect(await assigning).toMatchObject({ status: 409, code: 'assignee_not_member' })
+    expect((await service.getById(conversationId)).assignedTo).toBeNull()
+  }, SCENARIO_MS)
+})
+
 describe('erasure of a responder (#2961 Model 3)', () => {
   it('a thread they claimed returns to the queue, and nothing written after opens with a key they held', async () => {
     const { hubId, admin, vol1, vol2 } = await hub(true)
     const contact = sender()
     const first = await receive(hubId, contact, 'before the erasure')
     const conv = first.conversationId
-    await service.claim(conv, vol1.pubkey)
-    // vol1 mints the claimed thread's generation, to their own user group and admins.
-    await vol1.sync(hubId)
-    await vol1.adoptThread(hubId, conv)
-    await service.putThreadGeneration(conv, vol1.pubkey, vol1.call<ThreadGeneration>('mintThread', {
-      hub: hubId, thread: conv, gen: 2, readers: [{ kind: 'user', subject: vol1.pubkey }, ADMINS],
-    }))
+    await claimAndMint(hubId, conv, vol1)
 
     await new ErasureService(db).executeErasure(vol1.pubkey, admin.pubkey, 'erasure requested', new AuditService(db))
 
@@ -450,11 +566,7 @@ describe('erasure of a responder (#2961 Model 3)', () => {
 
     // The admin device signs them out, rotates what they read and grants.
     await appendSigned(hubId, admin, { type: 'role_revoke', user: vol1.pubkey, bundle: 'role-volunteer' })
-    admin.call('loadHub', { chain: await keys.chainInput(db, hubId) })
-    for (const p of admin.call<{ pending: { group: string }[] }>('rotationPending', { hub: hubId }).pending) {
-      await rotate(hubId, admin, { group: p.group }, 'removal')
-    }
-    await grantPending(hubId, admin)
+    await rotateAfterRemoval(hubId, admin)
     for (const c of [admin, vol1, vol2]) await c.sync(hubId)
 
     const after = await receive(hubId, contact, 'after the erasure')
@@ -487,12 +599,7 @@ describe('erasure of a responder (#2961 Model 3)', () => {
       .catch((e: unknown) => e)
       .finally(() => { settled = true })
     // Until it is waiting on that row (or, wrongly, has finished without looking).
-    for (;;) {
-      const waiting = await db.execute<{ n: number }>(sql`
-        SELECT count(*)::int AS n FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock'`)
-      if (settled || waiting[0]!.n > 0) break
-    }
+    await untilBlockedOr(() => settled)
     commit.resolve()
     await erasing
     expect(await assigning).toMatchObject({ status: 409, code: 'assignee_erased' })

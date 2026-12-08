@@ -23,6 +23,7 @@ import type { MessagingChannelType, FileKeyEnvelope, FileOwner } from '@shared/t
 import type { RecipientEnvelope } from '@shared/types'
 import { encryptContactIdentifier, decryptContactIdentifier } from '../lib/crypto'
 import { GroupKeysService, V2RejectedError } from './group-keys'
+import { lockHubChainShared } from './hub-chain'
 import { ServiceError } from './service-error'
 import {
   messageDocRef,
@@ -359,11 +360,17 @@ export class ConversationsService {
 
   /**
    * An assignee reads a claimed thread through their own user group (wire
-   * §2.7): a claim or transfer to someone whose app has not yet created it
-   * would leave the thread with no reader but `admins`, so it is refused,
-   * naming why. Their app creates it when they next open it.
+   * §2.7), so a claim or transfer is refused, naming why, to someone who is not
+   * a member of the hub, or whose user group's current epoch their devices
+   * cannot have: not yet created, or from before they last left. Their app
+   * makes it when they next open it.
+   *
+   * Run it before the caller's transaction locks an existing conversation's row:
+   * the chain is held still to commit, so a removal either is seen here or runs
+   * afterwards and releases what this assignment wrote.
    */
-  private async assertAssigneeCanHoldThread(hubId: string, assignee: string, db: Pick<Database, 'select'>): Promise<void> {
+  private async assertAssigneeCanHoldThread(hubId: string, assignee: string, db: Pick<Database, 'select' | 'execute'>): Promise<void> {
+    await lockHubChainShared(db, hubId)
     // An erased account's user group stays on the chain, and its device kept
     // the secret: nothing may be sealed to it again. FOR SHARE, held by the
     // caller's transaction to commit: an assignment racing an erasure either
@@ -372,9 +379,12 @@ export class ConversationsService {
     if (account?.status === 'erased') {
       throw new ServiceError(409, 'The assignee\'s account has been erased', 'assignee_erased')
     }
-    const { groups } = await this.keys.currentEpochs(hubId, db)
-    if (!groups.some(g => g.kind === 'user' && g.subject === assignee)) {
-      throw new ServiceError(409, 'The assignee has no user group in this hub yet: they must open the app once before a conversation can be assigned to them', 'assignee_has_no_user_group')
+    const status = await this.keys.threadAssignee(hubId, assignee, db)
+    if (status === 'not_member') {
+      throw new ServiceError(409, 'The assignee is not a member of this hub', 'assignee_not_member')
+    }
+    if (status !== 'ready') {
+      throw new ServiceError(409, 'The assignee has no current user group in this hub: they must open the app once before a conversation can be assigned to them', 'assignee_has_no_user_group')
     }
   }
 

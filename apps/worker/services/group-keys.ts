@@ -31,12 +31,13 @@ import type {
   SealedTierName,
   ThreadGeneration,
   ThreadGenerationRecord,
+  V2ThreadAssignee,
 } from '@protocol/schemas/sealed'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import { HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, SEALED_TIER_NUMBER, type StoredSealedTier } from '@protocol/schemas/sealed'
 import type { Database } from '../db'
 import { groupGrants, hubs, sealedDocumentHeaders, threadKeyGenerations, users } from '../db/schema'
-import { allHubLinks, userChainsFor } from './hub-chain'
+import { allHubLinks, lockHubChainShared, userChainsFor } from './hub-chain'
 import { ServiceError } from './service-error'
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
@@ -113,6 +114,12 @@ export class GroupKeysService {
     return { chain, head, groups }
   }
 
+  /** Whether a thread of `hubId` may be assigned to `user`, as the crate reads the chain. */
+  async threadAssignee(hubId: string, user: string, db: Reader = this.db): Promise<V2ThreadAssignee> {
+    const chain = await this.chainInput(db, hubId)
+    return crate(() => v2ServerCall('threadAssignee', { chain, user })).status
+  }
+
   // --- Grants (§2.8) ---
 
   /**
@@ -128,6 +135,9 @@ export class GroupKeysService {
    */
   async putGrants(hubId: string, caller: string, grants: GroupGrant[]): Promise<number> {
     return this.db.transaction(async (tx) => {
+      // A removal deletes the leaver's grants: an upload racing it either
+      // commits first and is deleted, or verifies against the chain without them.
+      await lockHubChainShared(tx, hubId)
       const chain = await this.chainInput(tx, hubId)
       for (const g of grants) {
         if (g.hub !== hubId) throw new V2RejectedError('grant_wrong_hub', 'A grant names another hub')
