@@ -24,6 +24,7 @@ fi
 
 source "$PROJECT_DIR/scripts/lib/worktree-db.sh"
 source "$PROJECT_DIR/scripts/lib/server-hash-keys.sh"
+source "$PROJECT_DIR/scripts/lib/dev-server-secret.sh"
 
 # One shared dev stack, addressed by a fixed project name — never inherited.
 # The stack publishes fixed host ports (5432, 9000) and holds every worktree's own
@@ -134,7 +135,7 @@ cmd_start() {
   export STORAGE_ACCESS_KEY="${STORAGE_ACCESS_KEY:-rustfsadmin}"
   export STORAGE_SECRET_KEY="${STORAGE_SECRET_KEY:-rustfsadmin}"
   export STORAGE_BUCKET=llamenos-files
-  export SERVER_SECRET="${SERVER_SECRET:-0000000000000000000000000000000000000000000000000000000000000001}"
+  dev_server_secret_export "$PROJECT_DIR"
 
   log "Starting Bun server on http://localhost:${PORT}..."
   log "Bun watches source files directly — single process, no build step"
