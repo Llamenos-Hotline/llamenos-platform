@@ -52,6 +52,10 @@ services:
       # none. Asterisk is not the client-facing SIP edge for signalling here
       # (Kamailio is), so these matter for the internal hop and DTLS-SRTP.
       - SIP_TLS_SANS={{ asterisk_tls_sans | default(kamailio_sip_domain | default(domain)) }}
+      # The SIP ACL (#3579): of the internal network, only the edge may send
+      # this PBX SIP. See "SIP ACL" in deploy/docker/asterisk-entrypoint.sh.
+      - SIP_ACL_INTERNAL_SUBNET={{ llamenos_internal_subnet }}
+      - SIP_ACL_EDGE_ADDRESS={{ kamailio_internal_ip }}
     volumes:
       - ./asterisk-config:/etc/asterisk:ro
       - ./asterisk-entrypoint.sh:/usr/local/share/llamenos/asterisk-entrypoint.sh:ro

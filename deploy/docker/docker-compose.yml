@@ -436,7 +436,7 @@ services:
       # mounted real certificate.
       - SIP_TLS_SANS=${SIP_TLS_SANS:-${DOMAIN:-localhost}}
       - SIP_TLS_ANCHOR_SOURCE=${ASTERISK_TLS_ANCHOR_SOURCE:-}
-      # Certificate and key for transport-tls/transport-wss. Unset = the
+      # Certificate and key for transport-tls. Unset = the
       # entrypoint generates a self-signed combined PEM at the previous
       # hardcoded path, so nothing changes for a deployment that sets neither.
       - ASTERISK_TLS_CERT_FILE=${ASTERISK_TLS_CERT_FILE:-}
