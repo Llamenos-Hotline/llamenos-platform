@@ -155,7 +155,7 @@ class CaseFilterScanTimingTest {
 
         // The production session, behind the production hub-chain gate (#2963) — the same graph
         // Hilt builds, so nothing on the scan path is stubbed.
-        val sessionState = SessionState(store, HubChainService(apiService, crypto, store, GroupKeysService(apiService, crypto)))
+        val sessionState = SessionState(store, HubChainService(apiService, crypto, store, GroupKeysService(apiService, crypto, store)))
         instrumentation.runOnMainSync {
             viewModel = CaseManagementViewModel(apiService, crypto, sessionState, activeHubState)
         }

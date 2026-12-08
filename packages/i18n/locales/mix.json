@@ -4972,6 +4972,7 @@
       "escrowRotated": "Versión llave ña ko̱ chíndee llave custodia ña vitin: {{count}}. Ni kivi na ji̱'in iin llave custodia ña ni nasama á ni xita.",
       "refused": "Llave ña ko̱ ni kivi taji: {{count}} ({{codes}}). Inka ña ni taji.",
       "rotationPending": "Kúu ndátu̱ ña nasama llave {{count}} tiin: iin ñayiví ña ni̱ kee, á iin llave escrow ña ni̱ nasama, kúú ka'vi tukú ña nda tá nasama llave.",
+      "grantsPending": "Llave jaá ña {{count}} tiin tu̱ ña'a ka ña: aparato yó'o ndáa va̱'a ña ta nandukú tukú ña taxi ña.",
       "rewrapPending": "Kúu ndátu̱ ña nachiyo tuku {{count}} ña: ná ya'a ña nu̱ú llave vitin tá kida tuku aparato iin admin."
     }
   }

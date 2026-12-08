@@ -15,11 +15,19 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.encodeToString
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.CryptoService
+import org.llamenos.hotline.crypto.KeyValueStore
 import org.llamenos.protocol.ChainHead
 import org.llamenos.protocol.HubChainState
 import org.llamenos.protocol.SharedKind
@@ -40,11 +48,17 @@ import javax.inject.Singleton
  * - Each grant passes all four checks in the crate. A refused one is a visible alert
  *   ([keyAlerts], shown by `GroupKeysBanner`), never a silent skip (#2961 A2).
  * - [CryptoService.lock] zeroizes the Rust keyring, and the state kept here goes with it.
+ * - A fresh epoch's secret exists only in this process's keyring until its grants are
+ *   stored. This user's own grants of every epoch not yet stored are kept in a durable
+ *   outbox ([keyValueStore]) BEFORE any upload, re-adopted on every verification (so a
+ *   lock or a restart before the upload loses nothing), and retried by every run of the
+ *   pending-grant job until the server's index lists them ([awaitingGrants]).
  */
 @Singleton
 class GroupKeysService @Inject constructor(
     private val apiService: ApiService,
     private val cryptoService: CryptoService,
+    private val keyValueStore: KeyValueStore,
 ) {
     /** A grant the crate refused, by its closed code (#2961 A2). */
     @Serializable
@@ -65,9 +79,12 @@ class GroupKeysService @Inject constructor(
      * to (the crate's `rotationPending`). [departed] names them by user key.
      */
     @Serializable
-    data class RotationPending(val group: String, val kind: String, val departed: List<String>) {
-        /** An admin's to rotate because [user] was removed: a user group only its subject signs. */
-        fun awaitsAdminAfterRemovalOf(user: String): Boolean = kind != "user" && user in departed
+    data class RotationPending(val group: String, val kind: String, val subject: String = "", val departed: List<String>) {
+        /** An admin's to rotate: any group but a user group, which only its subject signs. */
+        val awaitsAdmin: Boolean get() = kind != "user"
+
+        /** An admin's to rotate because [user] was removed. */
+        fun awaitsAdminAfterRemovalOf(user: String): Boolean = awaitsAdmin && user in departed
     }
 
     @Serializable
@@ -76,6 +93,11 @@ class GroupKeysService @Inject constructor(
     private val json = Json { ignoreUnknownKeys = true }
     private val _alerts = MutableStateFlow<Map<String, List<KeyAlert>>>(emptyMap())
     private val _held = MutableStateFlow<Map<String, List<HeldEpoch>>>(emptyMap())
+    private val _awaitingGrants = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    private val outboxLock = Mutex()
+
+    /** Per hub, the `(group, epoch)`s this device rotated whose own grants are not in the outbox yet. */
+    private val unstashed = mutableMapOf<String, MutableSet<Pair<String, Int>>>()
 
     /** The refused grants of each hub's last adoption. */
     val keyAlerts: StateFlow<Map<String, List<KeyAlert>>> = _alerts.asStateFlow()
@@ -86,6 +108,13 @@ class GroupKeysService @Inject constructor(
      * that is absent has not been loaded on this device yet.
      */
     val heldEpochs: StateFlow<Map<String, List<HeldEpoch>>> = _held.asStateFlow()
+
+    /**
+     * Per hub, the groups an epoch of which this device made but whose grants the
+     * server has not stored yet: the rotation is not finished. Read from the durable
+     * outbox, so it survives a lock and a restart, and the pending-grant job retries it.
+     */
+    val awaitingGrants: StateFlow<Map<String, Set<String>>> = _awaitingGrants.asStateFlow()
 
     init {
         // Locking zeroizes the keyring in Rust, so what this service remembers of it
@@ -101,6 +130,7 @@ class GroupKeysService @Inject constructor(
     fun reset() {
         _alerts.value = emptyMap()
         _held.value = emptyMap()
+        synchronized(unstashed) { unstashed.clear() }
     }
 
     /**
@@ -112,7 +142,10 @@ class GroupKeysService @Inject constructor(
         if (!cryptoService.isUnlocked) return
         cryptoService.v2Call(buildJsonObject { put("op", "loadHub"); put("chain", chain) }.toString())
         val response = apiService.request<JsonObject>("GET", apiService.hubPath(hubId, "/api/keys/grants"))
-        val grants = response["grants"]?.jsonArray ?: JsonArray(emptyList())
+        // The outbox first: an epoch this device made before a lock or a restart, whose
+        // grants never reached the server, is held again from its own grant.
+        val outbox = outbox(hubId)
+        val grants = JsonArray(outbox + (response["grants"]?.jsonArray ?: JsonArray(emptyList())))
         val adopted = json.decodeFromString<Adopted>(
             cryptoService.v2Call(buildJsonObject { put("op", "adoptGrants"); put("hub", hubId); put("grants", grants) }.toString()),
         )
@@ -124,30 +157,71 @@ class GroupKeysService @Inject constructor(
         )
         _alerts.value = _alerts.value + (hubId to adopted.alerts)
         _held.value = _held.value + (hubId to held.held)
+        // An outbox grant of an epoch this device does not hold now opens nothing here: the
+        // chain never signed it, or it no longer verifies. Every other one stays until stored.
+        val heldKeys = held.held.map { it.group to it.epoch }.toSet()
+        updateOutbox(hubId) { entries -> entries.filter { (it.group to it.epoch) in heldKeys } }
+        stashLanded(hubId)
+    }
+
+    // ── The grant outbox ──
+
+    private val JsonElement.group: String get() = jsonObject["group"]?.jsonPrimitive?.content.orEmpty()
+    private val JsonElement.epoch: Int get() = jsonObject["epoch"]?.jsonPrimitive?.intOrNull ?: -1
+    private val JsonElement.rkeyId: String get() = jsonObject["rkeyId"]?.jsonPrimitive?.content.orEmpty()
+    private val JsonElement.owner: String get() = jsonObject["ownerUser"]?.jsonPrimitive?.content.orEmpty()
+    private val JsonElement.key: Triple<String, Int, String> get() = Triple(group, epoch, rkeyId)
+
+    /** Every hub's outbox. Fails closed: an unreadable stored value throws, never "empty". */
+    private fun outboxes(): Map<String, List<JsonElement>> {
+        val raw = keyValueStore.retrieve(KEY_OUTBOX) ?: return emptyMap()
+        return json.decodeFromString<Map<String, JsonArray>>(raw).mapValues { it.value.toList() }
+    }
+
+    /** This user's grants in [hubId] that the server has not confirmed storing. */
+    suspend fun outbox(hubId: String): List<JsonElement> = outboxLock.withLock { outboxes()[hubId].orEmpty() }
+
+    private suspend fun updateOutbox(hubId: String, change: (List<JsonElement>) -> List<JsonElement>) {
+        outboxLock.withLock {
+            val all = outboxes()
+            val next = change(all[hubId].orEmpty()).distinctBy { it.key }
+            val stored = if (next.isEmpty()) all - hubId else all + (hubId to JsonArray(next))
+            if (stored.isEmpty()) keyValueStore.delete(KEY_OUTBOX) else keyValueStore.store(KEY_OUTBOX, json.encodeToString(stored.mapValues { JsonArray(it.value) }))
+            _awaitingGrants.value = _awaitingGrants.value + (hubId to next.map { it.group }.toSet())
+        }
     }
 
     /**
-     * The next `group_epoch` link that creates THIS user's own user group, or null
-     * once it exists. A user group's epochs are signed by its subject's own device
-     * (§5.6), so every member's client runs this, not an admin's. A claim or a
-     * transfer seals a thread to the assignee's user group. Until it exists, the
-     * server refuses one to this user (`assignee_has_no_user_group`).
+     * The next `group_epoch` link of THIS user's own user group: its creation, or its
+     * rotation when the crate says it is due (an escrow key since replaced or removed,
+     * or this user having left the hub and come back), or null. A user group's epochs
+     * are signed by its subject's own device (§5.6), so every member's client runs
+     * this, not an admin's. A claim or a transfer seals a thread to the assignee's user
+     * group. Until it exists, the server refuses one to this user
+     * (`assignee_has_no_user_group`). Desktop's `nextOwnUserGroupLink` is the same rule.
      */
     suspend fun nextOwnUserGroupLink(hubId: String, state: HubChainState, signerUserHead: ChainHead): JsonElement? {
         val me = cryptoService.signingPubkeyHex ?: return null
-        if (state.groups.any { it.kind == SharedKind.User && it.subject == me }) return null
-        return json.parseToJsonElement(
+        if (state.groups.none { it.kind == SharedKind.User && it.subject == me }) {
+            return rotate(hubId, signerUserHead, buildJsonObject { put("kind", "user"); put("subject", me) }, "create")
+        }
+        val own = rotationPending(hubId).firstOrNull { it.kind == "user" && it.subject == me } ?: return null
+        return rotate(hubId, signerUserHead, buildJsonObject { put("group", own.group) }, "removal")
+    }
+
+    /** The crate's keyring builds, signs and keeps the secret of a `group_epoch` for [target]. */
+    private suspend fun rotate(hubId: String, signerUserHead: ChainHead, target: JsonObject, reason: String): JsonElement =
+        json.parseToJsonElement(
             cryptoService.v2Call(
                 buildJsonObject {
                     put("op", "rotateGroup")
                     put("hub", hubId)
                     put("signerUserHead", json.encodeToJsonElement(ChainHead.serializer(), signerUserHead))
-                    put("target", buildJsonObject { put("kind", "user"); put("subject", me) })
-                    put("reason", "create")
+                    put("target", target)
+                    put("reason", reason)
                 }.toString(),
             ),
         )
-    }
 
     /** The groups due a rotation in [hubId], per the crate's one departed-holder rule. */
     suspend fun rotationPending(hubId: String): List<RotationPending> =
@@ -156,22 +230,62 @@ class GroupKeysService @Inject constructor(
         ).pending
 
     /**
-     * The next `removal` epoch this device signs for a group [removed] could still
-     * hold, or null once none is left (#2961).
+     * The next `removal` epoch this device signs among the pending groups [due]
+     * accepts, or null once none is left (#2961). A user group is left to its subject.
      */
-    suspend fun nextRemovalEpochLink(hubId: String, signerUserHead: ChainHead, removed: String): JsonElement? {
-        val due = rotationPending(hubId).firstOrNull { it.awaitsAdminAfterRemovalOf(removed) } ?: return null
-        return json.parseToJsonElement(
+    suspend fun nextRemovalEpochLink(
+        hubId: String,
+        signerUserHead: ChainHead,
+        due: (RotationPending) -> Boolean = { true },
+    ): JsonElement? {
+        val first = rotationPending(hubId).firstOrNull { it.awaitsAdmin && due(it) } ?: return null
+        return rotate(hubId, signerUserHead, buildJsonObject { put("group", first.group) }, "removal")
+    }
+
+    /**
+     * Record that a `group_epoch` link this device signed has landed (#2961). Its secret
+     * is in this process's keyring only, so the next verification ([sync]) writes this
+     * user's own grants of it to the outbox before anything else can lose it.
+     */
+    fun epochLanded(hubId: String, link: JsonElement) {
+        val body = link.jsonObject["body"]?.jsonObject ?: return
+        val group = body["group"]?.jsonPrimitive?.content ?: return
+        val epoch = body["epoch"]?.jsonPrimitive?.intOrNull ?: return
+        synchronized(unstashed) { unstashed.getOrPut(hubId) { mutableSetOf() }.add(group to epoch) }
+    }
+
+    /**
+     * This hub's grants still to upload, with this user's own written to the outbox
+     * first: the only copy of a fresh epoch's secret outside this process is then on
+     * disk. An outbox grant the server's index lists is stored, and leaves it.
+     */
+    private suspend fun prepareGrants(hubId: String): List<JsonElement> {
+        val me = cryptoService.signingPubkeyHex ?: error("Device is locked")
+        val index = apiService.request<JsonObject>("GET", apiService.hubPath(hubId, "/api/keys/grants/index"))
+        val existing = index["existing"] as? JsonArray ?: JsonArray(emptyList())
+        val stored = existing.map { it.key }.toSet()
+        val answer = json.parseToJsonElement(
             cryptoService.v2Call(
                 buildJsonObject {
-                    put("op", "rotateGroup")
+                    put("op", "pendingGrants")
                     put("hub", hubId)
-                    put("signerUserHead", json.encodeToJsonElement(ChainHead.serializer(), signerUserHead))
-                    put("target", buildJsonObject { put("group", due.group) })
-                    put("reason", "removal")
+                    put("existing", existing)
                 }.toString(),
             ),
-        )
+        ) as JsonObject
+        val grants = answer["grants"]?.jsonArray ?: JsonArray(emptyList())
+        val own = grants.filter { it.owner == me }
+        val ownKeys = own.map { it.key }.toSet()
+        updateOutbox(hubId) { entries -> entries.filter { it.key !in stored && it.key !in ownKeys } + own }
+        return grants
+    }
+
+    /** Write the outbox for every epoch of [hubId] this device rotated and has not yet written. */
+    private suspend fun stashLanded(hubId: String) {
+        val landed = synchronized(unstashed) { unstashed[hubId]?.toSet().orEmpty() }
+        if (landed.isEmpty()) return
+        prepareGrants(hubId)
+        synchronized(unstashed) { unstashed[hubId]?.removeAll(landed) }
     }
 
     /**
@@ -180,20 +294,14 @@ class GroupKeysService @Inject constructor(
      * grants the purpose groups, and every member grants its own user group. The
      * crate decides which epochs this signer may grant. Returns how many the server
      * stored.
+     *
+     * A failed upload THROWS and leaves the outbox as it is: the rotation stays
+     * [awaitingGrants], the outbox keeps its secret through a lock or a restart, and
+     * the next run retries. It is never logged and forgotten.
      */
     suspend fun grantPendingEpochs(hubId: String): Int {
-        val index = apiService.request<JsonObject>("GET", apiService.hubPath(hubId, "/api/keys/grants/index"))
-        val answer = json.parseToJsonElement(
-            cryptoService.v2Call(
-                buildJsonObject {
-                    put("op", "pendingGrants")
-                    put("hub", hubId)
-                    put("existing", index["existing"] ?: JsonArray(emptyList()))
-                }.toString(),
-            ),
-        ) as JsonObject
-        val grants = answer["grants"]?.jsonArray ?: return 0
-        var stored = 0
+        val grants = prepareGrants(hubId)
+        var count = 0
         // The route takes at most GRANT_BATCH grants a request.
         for (batch in grants.chunked(GRANT_BATCH)) {
             val response = apiService.request<JsonObject>(
@@ -201,13 +309,16 @@ class GroupKeysService @Inject constructor(
                 apiService.hubPath(hubId, "/api/keys/grants"),
                 buildJsonObject { put("grants", JsonArray(batch)) },
             )
-            stored += (response["stored"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 0
+            count += (response["stored"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+            val sent = batch.map { it.key }.toSet()
+            updateOutbox(hubId) { entries -> entries.filter { it.key !in sent } }
         }
-        return stored
+        return count
     }
 
     private companion object {
         const val TAG = "GroupKeysService"
         const val GRANT_BATCH = 500
+        const val KEY_OUTBOX = "group-key-grant-outbox"
     }
 }

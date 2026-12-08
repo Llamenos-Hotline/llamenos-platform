@@ -4967,6 +4967,7 @@
       "escrowRotated": "Geçerli emanet anahtarının kapsamadığı anahtar sürümleri: {{count}}. Sonradan değiştirilen veya kaldırılan bir emanet anahtarıyla oluşturuldular.",
       "refused": "Paylaşılamayan anahtarlar: {{count}} ({{codes}}). Diğerleri paylaşıldı.",
       "rotationPending": "{{count}} grup için anahtar değişimi bekliyor: anahtarlar değiştirilene kadar ayrılan biri veya değiştirilmiş bir emanet anahtarı bunları hâlâ okuyabilir.",
+      "grantsPending": "{{count}} grubun yeni anahtarları henüz paylaşılmadı: bu cihaz onları güvenle saklıyor ve dağıtmayı yeniden deneyecek.",
       "rewrapPending": "{{count}} öğe için yeniden sarma bekliyor: bir yöneticinin cihazı bir sonraki çalıştığında mevcut anahtarlara taşınacaklar."
     }
   }

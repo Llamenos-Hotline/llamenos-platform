@@ -4966,6 +4966,7 @@
       "escrowRotated": "Guhertoyên kilîtê yên ku kilîta emanetê ya niha nagire nav xwe: {{count}}. Ew di bin kilîteke emanetê de hatine çêkirin ku paşê hatiye guhertin an rakirin.",
       "refused": "Kilîtên ku nehatin parvekirin: {{count}} ({{codes}}). Yên din hatin parvekirin.",
       "rotationPending": "Guhertina mifteyan ji bo {{count}} komê li bendê ye: kesê ku derketiye, an mifteyeke emanetê ya hatî guhertin, dikare wan hîn bixwîne heta ku mifte werin guhertin.",
+      "grantsPending": "Mifteyên nû yên {{count}} komê hîn nehatine parvekirin: ev amûr wan bi ewlehî diparêze û dîsa hewl dide wan belav bike.",
       "rewrapPending": "Ji nû ve pêçandin ji bo {{count}} hêmanê li bendê ye: cara din ku amûra rêveberekî bixebite, ew ê derbasî mifteyên niha bibin."
     }
   }

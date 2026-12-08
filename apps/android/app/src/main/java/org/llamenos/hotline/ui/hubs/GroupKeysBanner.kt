@@ -38,19 +38,28 @@ sealed interface GroupKeysNotice {
     /** The keyring has loaded the hub and holds no epoch in it (Model 5, #1105). */
     data object WaitingForAdmin : GroupKeysNotice
 
+    /**
+     * Epochs this device made whose grants the server has not stored (#2961): the
+     * rotation is not finished. The outbox keeps them and the grant job retries.
+     */
+    data class GrantsPending(val groups: Int) : GroupKeysNotice
+
     companion object {
         /**
          * The notice for [hubId], or null when there is nothing to say. A refused grant
-         * comes first. "Waiting" needs the hub to have been loaded: a hub the keyring has
-         * not seen yet is not a hub without keys.
+         * comes first, then grants awaiting upload. "Waiting" needs the hub to have been
+         * loaded: a hub the keyring has not seen yet is not a hub without keys.
          */
         fun of(
             hubId: String,
             alerts: Map<String, List<GroupKeysService.KeyAlert>>,
             held: Map<String, List<GroupKeysService.HeldEpoch>>,
+            awaitingGrants: Map<String, Set<String>> = emptyMap(),
         ): GroupKeysNotice? {
             val refused = alerts[hubId].orEmpty()
             if (refused.isNotEmpty()) return GrantRefused(refused.size, refused.map { it.code }.distinct())
+            val ungranted = awaitingGrants[hubId].orEmpty()
+            if (ungranted.isNotEmpty()) return GrantsPending(ungranted.size)
             val epochs = held[hubId] ?: return null
             return if (epochs.isEmpty()) WaitingForAdmin else null
         }
@@ -77,6 +86,7 @@ class GroupKeysViewModel @Inject constructor(
     val activeHubId: StateFlow<String?> = activeHubState.activeHubId
     val keyAlerts: StateFlow<Map<String, List<GroupKeysService.KeyAlert>>> = groupKeys.keyAlerts
     val heldEpochs: StateFlow<Map<String, List<GroupKeysService.HeldEpoch>>> = groupKeys.heldEpochs
+    val awaitingGrants: StateFlow<Map<String, Set<String>>> = groupKeys.awaitingGrants
 
     init {
         viewModelScope.launch {
@@ -103,19 +113,21 @@ class GroupKeysViewModel @Inject constructor(
  * **refused grant** (A2): a grant this device was handed failed one of the crate's four
  * checks, so it is shown by its closed code. It also shows **waiting for an admin to
  * finish setup** (Model 5, #1105): this device holds no epoch in the hub yet, so nothing
- * sealed there opens here.
+ * sealed there opens here. And it shows **grants awaiting upload**: an epoch this device
+ * made (a rotation) whose grants the server has not stored yet, which the outbox keeps
+ * and the grant job retries.
  *
  * Browsing context only. The keyring itself follows every member hub's chain
  * ([GroupKeysService]), whatever hub is on screen. An admin's outstanding key work
- * (unreachable members, pending rotations and re-wraps) comes from the admin-client jobs,
- * which run on desktop. Desktop's banner shows it.
+ * (unreachable members, pending rotations and re-wraps) is shown by desktop's banner.
  */
 @Composable
 fun GroupKeysBanner(viewModel: GroupKeysViewModel) {
     val hubId by viewModel.activeHubId.collectAsState()
     val alerts by viewModel.keyAlerts.collectAsState()
     val held by viewModel.heldEpochs.collectAsState()
-    when (val notice = hubId?.let { GroupKeysNotice.of(it, alerts, held) }) {
+    val awaiting by viewModel.awaitingGrants.collectAsState()
+    when (val notice = hubId?.let { GroupKeysNotice.of(it, alerts, held, awaiting) }) {
         is GroupKeysNotice.GrantRefused -> Notice(
             tag = "grant-refused",
             background = MaterialTheme.colorScheme.errorContainer,
@@ -130,12 +142,19 @@ fun GroupKeysBanner(viewModel: GroupKeysViewModel) {
             title = stringResource(R.string.group_keys_waiting_title),
             body = stringResource(R.string.group_keys_waiting_body),
         )
+        is GroupKeysNotice.GrantsPending -> Notice(
+            tag = "grants-pending",
+            background = MaterialTheme.colorScheme.tertiaryContainer,
+            foreground = MaterialTheme.colorScheme.onTertiaryContainer,
+            title = stringResource(R.string.group_keys_admin_grants_pending, notice.groups.toString()),
+            body = null,
+        )
         null -> Unit
     }
 }
 
 @Composable
-private fun Notice(tag: String, background: Color, foreground: Color, title: String, body: String) {
+private fun Notice(tag: String, background: Color, foreground: Color, title: String, body: String?) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -145,6 +164,6 @@ private fun Notice(tag: String, background: Color, foreground: Color, title: Str
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(text = title, color = foreground, style = MaterialTheme.typography.titleSmall)
-        Text(text = body, color = foreground, style = MaterialTheme.typography.bodySmall)
+        if (body != null) Text(text = body, color = foreground, style = MaterialTheme.typography.bodySmall)
     }
 }

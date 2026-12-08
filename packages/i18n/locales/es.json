@@ -4969,6 +4969,7 @@
       "escrowRotated": "Versiones de clave que la clave de custodia actual no cubre: {{count}}. Se crearon con una clave de custodia que después se cambió o se eliminó.",
       "refused": "Claves que no se pudieron compartir: {{count}} ({{codes}}). Las demás se compartieron.",
       "rotationPending": "Rotación de claves pendiente para {{count}} grupo(s): alguien que se fue, o una clave de custodia reemplazada, aún puede leerlos hasta que se roten las claves.",
+      "grantsPending": "Las nuevas claves de {{count}} grupo(s) aún no se han compartido: este dispositivo las guarda de forma segura y vuelve a intentar entregarlas.",
       "rewrapPending": "Reenvoltura pendiente para {{count}} elemento(s): pasarán a las claves actuales la próxima vez que se ejecute el dispositivo de un administrador."
     }
   }

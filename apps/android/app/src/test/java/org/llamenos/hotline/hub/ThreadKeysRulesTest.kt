@@ -115,6 +115,18 @@ class ThreadKeysRulesTest {
         assertNull(GroupKeysNotice.of("h", emptyMap(), mapOf("h" to listOf(GroupKeysService.HeldEpoch("g", 1)))))
     }
 
+    @Test
+    fun `the banner shows grants awaiting upload after a refused grant and before waiting`() {
+        val held = mapOf("h" to listOf(GroupKeysService.HeldEpoch("g", 2)))
+        assertEquals(GroupKeysNotice.GrantsPending(groups = 1), GroupKeysNotice.of("h", emptyMap(), held, mapOf("h" to setOf("g"))))
+        assertNull("an empty outbox says nothing", GroupKeysNotice.of("h", emptyMap(), held, mapOf("h" to emptySet())))
+        val alert = GroupKeysService.KeyAlert(hub = "h", group = "g", epoch = 1, code = "grant_pk_mismatch", detail = "")
+        assertEquals(
+            GroupKeysNotice.GrantRefused(count = 1, codes = listOf("grant_pk_mismatch")),
+            GroupKeysNotice.of("h", mapOf("h" to listOf(alert)), held, mapOf("h" to setOf("g"))),
+        )
+    }
+
     private companion object {
         val USER = "ab".repeat(32)
     }

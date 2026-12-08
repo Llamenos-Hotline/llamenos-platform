@@ -4968,6 +4968,7 @@
       "escrowRotated": "Vèsyon kle ke kle depo aktyèl la pa kouvri: {{count}}. Yo te fèt ak yon kle depo ki te chanje oswa retire apre sa.",
       "refused": "Kle ki pa t ka pataje: {{count}} ({{codes}}). Lòt yo te pataje.",
       "rotationPending": "Wotasyon kle an atant pou {{count}} gwoup: yon moun ki te kite, oswa yon kle sekès yo ranplase, ka toujou li yo jiskaske yo chanje kle yo.",
+      "grantsPending": "Nouvo kle pou {{count}} gwoup poko pataje: aparèy sa a kenbe yo an sekirite epi l ap eseye distribye yo ankò.",
       "rewrapPending": "Re-anvlòp an atant pou {{count}} eleman: y ap pase sou kle aktyèl yo pwochen fwa aparèy yon administratè mache."
     }
   }

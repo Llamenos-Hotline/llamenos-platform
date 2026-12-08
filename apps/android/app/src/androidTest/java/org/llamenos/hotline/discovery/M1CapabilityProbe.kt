@@ -1065,7 +1065,7 @@ class M1CapabilityProbe {
     /**
      * The id of [pubkey]'s own user group in [hub], or null while there is none. Only that
      * member's device creates and signs it (#2961, wire §5.6): the app does on its periodic
-     * recheck once it finds itself a member (`AdminJobRunner` CREATE_OWN_USER_GROUP).
+     * recheck once it finds itself a member (`AdminJobRunner` MAINTAIN_OWN_USER_GROUP).
      */
     private fun ownUserGroup(flow: String, hub: String, pubkey: String): String? =
         json.parseToJsonElement(adminApi(flow, "GET", "/api/hubs/$hub/keys/epochs")).jsonObject["groups"]!!.jsonArray

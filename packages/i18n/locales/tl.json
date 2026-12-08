@@ -4969,6 +4969,7 @@
       "escrowRotated": "Mga bersyon ng key na hindi saklaw ng kasalukuyang escrow key: {{count}}. Ginawa ang mga ito sa ilalim ng escrow key na pinalitan o inalis na.",
       "refused": "Mga key na hindi naibahagi: {{count}} ({{codes}}). Naibahagi ang iba.",
       "rotationPending": "Nakabinbin ang pagpapalit ng key para sa {{count}} grupo: mababasa pa rin ang mga ito ng taong umalis, o ng napalitang escrow key, hanggang mapalitan ang mga key.",
+      "grantsPending": "Hindi pa naibabahagi ang mga bagong key para sa {{count}} grupo: ligtas na iniingatan ng device na ito ang mga ito at susubukan muling ipamahagi.",
       "rewrapPending": "Nakabinbin ang muling pag-wrap para sa {{count}} item: lilipat ang mga ito sa kasalukuyang mga key sa susunod na pagtakbo ng device ng isang admin."
     }
   }

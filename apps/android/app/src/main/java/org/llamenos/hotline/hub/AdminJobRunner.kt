@@ -11,6 +11,7 @@ import kotlinx.serialization.json.put
 import org.llamenos.hotline.api.ApiService
 import kotlinx.serialization.json.JsonObject
 import org.llamenos.protocol.HubChainState
+import org.llamenos.protocol.HubErasedMembersResponse
 import org.llamenos.protocol.HubPendingMember
 import org.llamenos.protocol.HubPendingMembersResponse
 import javax.inject.Inject
@@ -37,11 +38,12 @@ class AdminJobRunner @Inject constructor(
     )
 
     /**
-     * In order: members first (a member must exist before a grant can reach it), then
-     * this member's own user group (an epoch must exist before it is granted), then
-     * grants.
+     * In order, as desktop's `ADMIN_JOBS`: removals and members first (a group rotates
+     * only once its departed member is off the chain, and a member must exist before a
+     * grant can reach it), then groups and this member's own user group (an epoch must
+     * exist before it is granted), then grants.
      */
-    private val jobs: List<Job> = listOf(SIGN_PENDING_MEMBERS, CREATE_OWN_USER_GROUP, GRANT_PENDING_EPOCHS)
+    private val jobs: List<Job> = DEFAULT_JOBS
     private val running = Mutex()
 
     /**
@@ -190,11 +192,64 @@ class AdminJobRunner @Inject constructor(
             state.members.any { it.user == signer && it.bundles.isNotEmpty() }
 
         /**
-         * Create this member's own user group (§5.6: only its subject's device signs
-         * its epochs). Every member runs it. It is the one job that needs no role.
+         * Sign erased members out of the hub (#2961 Model 3), as desktop's
+         * `revoke-erased-members`. Erasure is the server's act and signs no link: until a
+         * `role_revoke` lands the chain lists the erased member, no group they read is
+         * rotation pending, and every epoch they hold stays current. This revokes every
+         * bundle the verified state shows them holding; [MAINTAIN_GROUPS], which runs
+         * after it, then rotates.
+         *
+         * Who was erased is the server's word, the one thing here the chain cannot prove.
+         * A revoke only takes access away, and the crate and the server refuse one that
+         * would strand the hub. This device never signs out its own user.
          */
-        val CREATE_OWN_USER_GROUP = Job(
-            id = "create-own-user-group",
+        val REVOKE_ERASED_MEMBERS = Job(
+            id = "revoke-erased-members",
+            applies = { hubChain, state, signer -> hubChain.managesRoles(state, signer) },
+            run = { hubChain, apiService, hubId, signer, _ ->
+                val erased = apiService.request<HubErasedMembersResponse>("GET", apiService.hubPath(hubId, "/api/erased-members"))
+                for (user in erased.members.filter { it != signer }) {
+                    runCatching {
+                        hubChain.appendIntents(hubId) { current -> revocationsFor(hubChain, current.state, signer, user) }
+                    }.onFailure { Log.w(TAG, "revoke-erased-members in hub $hubId: an erased member stays on the chain", it) }
+                }
+            },
+        )
+
+        /** The `role_revoke`s that take every bundle [pubkey] holds, from the verified [state]. */
+        private suspend fun revocationsFor(hubChain: HubChainService, state: HubChainState, signer: String, pubkey: String): List<JsonObject> {
+            if (!hubChain.managesRoles(state, signer)) return emptyList()
+            val held = state.members.firstOrNull { it.user == pubkey }?.bundles.orEmpty()
+            return held.sorted().map { bundle ->
+                buildJsonObject { put("type", "roleRevoke"); put("user", pubkey); put("bundle", bundle) }
+            }
+        }
+
+        /**
+         * Rotate every group a departed member or a replaced escrow key can still read
+         * (#2961 Models 3 and 7, A3): a `removal` epoch each, built and signed by the
+         * crate's keyring. The backstop of desktop's `maintain-groups`: a removal rotates
+         * in the removing admin's own action ([HubChainService.setMemberBundles]), and
+         * this catches what that missed — a refused append, an erasure, an escrow change,
+         * a removal made on another device. [GRANT_PENDING_EPOCHS] then hands it out.
+         */
+        val MAINTAIN_GROUPS = Job(
+            id = "maintain-groups",
+            applies = { hubChain, state, signer -> hubChain.managesRoles(state, signer) },
+            run = { hubChain, _, hubId, signer, _ ->
+                hubChain.appendKeyringLinks(hubId) { verified, head ->
+                    if (hubChain.managesRoles(verified.state, signer)) hubChain.groupKeys.nextRemovalEpochLink(hubId, head) else null
+                }
+            },
+        )
+
+        /**
+         * Create this member's own user group and rotate it when it is due (§5.6: only
+         * its subject's device signs its epochs). Every member runs it. It is the one
+         * job that needs no role.
+         */
+        val MAINTAIN_OWN_USER_GROUP = Job(
+            id = "maintain-own-user-group",
             applies = { _, state, signer -> isMember(state, signer) },
             run = { hubChain, _, hubId, _, _ ->
                 hubChain.appendKeyringLinks(hubId) { verified, head ->
@@ -228,6 +283,15 @@ class AdminJobRunner @Inject constructor(
                     hubChain.appendIntents(hubId) { current -> grants(hubChain, current.state, signer, item.member.pubkey, decision.bundles) }
                 }
             },
+        )
+
+        /** Every job, in the order [AdminJobRunner.run] offers them. */
+        val DEFAULT_JOBS: List<Job> = listOf(
+            REVOKE_ERASED_MEMBERS,
+            SIGN_PENDING_MEMBERS,
+            MAINTAIN_GROUPS,
+            MAINTAIN_OWN_USER_GROUP,
+            GRANT_PENDING_EPOCHS,
         )
     }
 }

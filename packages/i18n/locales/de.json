@@ -4968,6 +4968,7 @@
       "escrowRotated": "Schlüsselversionen, die der aktuelle Treuhandschlüssel nicht abdeckt: {{count}}. Sie wurden unter einem inzwischen geänderten oder entfernten Treuhandschlüssel erstellt.",
       "refused": "Schlüssel, die nicht geteilt werden konnten: {{count}} ({{codes}}). Die übrigen wurden geteilt.",
       "rotationPending": "Schlüsselrotation ausstehend für {{count}} Gruppe(n): Wer gegangen ist oder ein ersetzter Treuhandschlüssel kann sie noch lesen, bis die Schlüssel rotiert sind.",
+      "grantsPending": "Neue Schlüssel für {{count}} Gruppe(n) sind noch nicht verteilt: Dieses Gerät bewahrt sie sicher auf und versucht die Verteilung erneut.",
       "rewrapPending": "Neu-Verpackung ausstehend für {{count}} Eintrag/Einträge: Sie wechseln beim nächsten Lauf auf dem Gerät eines Admins zu den aktuellen Schlüsseln."
     }
   }

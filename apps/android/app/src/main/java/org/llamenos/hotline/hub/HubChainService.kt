@@ -85,7 +85,8 @@ fun interface InviteSigner {
 fun interface MemberBundlesWriter {
     /**
      * `emptyList()` removes [user] from [hubId]. A revoke re-keys in the same
-     * action; the result is how many groups it left rotation pending.
+     * action; the result is how many groups its re-key did not finish: still
+     * rotation pending, or rotated with the new epoch's grants not yet stored.
      */
     suspend fun setMemberBundles(hubId: String, user: String, bundleIds: List<String>): Int
 }
@@ -381,7 +382,9 @@ class HubChainService @Inject constructor(
      * made on the head this device has just verified. A lost head race (409)
      * re-verifies and re-decides, as [appendIntents] does. The next verification
      * advances the anchor to the new link and reloads the keyring, which keeps the new
-     * epoch's secret now that the chain signs it.
+     * epoch's secret now that the chain signs it — and writes this user's own grants of
+     * it to the durable outbox ([GroupKeysService.epochLanded]), since until those grants
+     * are stored this process holds the only copy of the secret.
      */
     suspend fun appendKeyringLinks(hubId: String, next: suspend (HubChainVerified, ChainHead) -> JsonElement?): HubChainVerified {
         val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
@@ -405,6 +408,7 @@ class HubChainService @Inject constructor(
             check(appended < KEYRING_LINKS_PER_RUN) { "hub $hubId: more than $KEYRING_LINKS_PER_RUN keyring links in one run" }
             try {
                 apiService.request<JsonObject>("POST", apiService.hubPath(hubId, "/api/chain"), buildJsonObject { put("link", link) })
+                groupKeys.epochLanded(hubId, link)
                 appended++
             } catch (e: CancellationException) {
                 throw e
@@ -492,13 +496,16 @@ class HubChainService @Inject constructor(
      * `removal` epoch for every group [removed] could still hold, then the grants of
      * those epochs, whose secrets only this device holds until it has made them.
      *
-     * A refused rotation does not undo the removal. The groups it left are counted in
-     * the result, and an admin's desktop job (`maintain-groups`) is the backstop.
+     * A refused rotation or grant upload does not undo the removal. The result counts
+     * every group whose re-key did not finish: still rotation pending, or rotated with
+     * its grants awaiting upload (kept in [GroupKeysService]'s durable outbox). Every
+     * admin device's `maintain-groups` job and every member device's
+     * `grant-pending-epochs` job ([AdminJobRunner]) finish them.
      */
     private suspend fun rotateAfterRemovalNow(hubId: String, signer: String, removed: String): Int {
         try {
             appendKeyringLinksNow(hubId, signer) { verified, head ->
-                if (managesRoles(verified.state, signer)) groupKeys.nextRemovalEpochLink(hubId, head, removed) else null
+                if (managesRoles(verified.state, signer)) groupKeys.nextRemovalEpochLink(hubId, head) { it.awaitsAdminAfterRemovalOf(removed) } else null
             }
         } catch (e: CancellationException) {
             throw e
@@ -510,9 +517,13 @@ class HubChainService @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // Not forgotten: the outbox keeps the grants, the result below counts their
+            // groups, and the grant-pending-epochs job retries them.
             android.util.Log.w("HubChainService", "hub $hubId: the new epochs are not yet granted: ${e.message}")
         }
-        return groupKeys.rotationPending(hubId).count { it.awaitsAdminAfterRemovalOf(removed) }
+        val rotations = groupKeys.rotationPending(hubId).filter { it.awaitsAdminAfterRemovalOf(removed) }.map { it.group }
+        val ungranted = groupKeys.awaitingGrants.value[hubId].orEmpty()
+        return (rotations + ungranted).toSet().size
     }
 
     /** The anchor an invite into [hubId] carries (§5.7): this device's verified head after defining its bundles. */

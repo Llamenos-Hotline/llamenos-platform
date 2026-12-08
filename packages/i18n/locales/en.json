@@ -4963,6 +4963,7 @@
       "escrowRotated": "Key versions the current escrow key does not cover: {{count}}. They were made under an escrow key that has since been changed or removed.",
       "refused": "Keys that could not be shared: {{count}} ({{codes}}). The others were shared.",
       "rotationPending": "Key rotation pending for {{count}} group(s): someone who left, or a replaced escrow key, can still read them until the keys are rotated.",
+      "grantsPending": "New keys for {{count}} group(s) are not shared yet: this device keeps them safe and retries handing them out.",
       "rewrapPending": "Re-wrap pending for {{count}} item(s): they will move to the current keys the next time an admin's device runs."
     }
   }

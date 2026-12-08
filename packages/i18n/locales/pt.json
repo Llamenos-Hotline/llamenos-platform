@@ -4968,6 +4968,7 @@
       "escrowRotated": "Versões de chave que a chave de custódia atual não abrange: {{count}}. Foram criadas com uma chave de custódia que depois foi alterada ou removida.",
       "refused": "Chaves que não puderam ser compartilhadas: {{count}} ({{codes}}). As demais foram compartilhadas.",
       "rotationPending": "Rotação de chaves pendente para {{count}} grupo(s): alguém que saiu, ou uma chave de custódia substituída, ainda pode lê-los até que as chaves sejam trocadas.",
+      "grantsPending": "As novas chaves de {{count}} grupo(s) ainda não foram compartilhadas: este dispositivo as guarda com segurança e tenta distribuí-las novamente.",
       "rewrapPending": "Reembalagem pendente para {{count}} item(ns): eles passarão para as chaves atuais na próxima vez que o dispositivo de um administrador for executado."
     }
   }
