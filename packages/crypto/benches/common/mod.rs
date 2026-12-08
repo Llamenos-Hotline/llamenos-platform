@@ -178,7 +178,14 @@ pub fn hub_chain(n: usize) -> HubChainInput {
         json!({"type": "escrow_set", "format": 2, "pk": escrow_pk}),
     ];
     for epoch in 1..=(n - 3) as u64 {
-        let pk = llamenos_core::device_keys::xwing_public_key(&[epoch as u8; 32]);
+        // Every epoch is a new key: the verifier refuses an epoch `pk` any
+        // earlier epoch named (`chain_key_reused`). The seed carries the whole
+        // `u64` epoch, so no two epochs share one however long the chain is, and
+        // its `epoch-pk` prefix keeps it apart from the escrow seed above.
+        let mut seed = [0u8; 32];
+        seed[..8].copy_from_slice(b"epoch-pk");
+        seed[8..16].copy_from_slice(&epoch.to_be_bytes());
+        let pk = llamenos_core::device_keys::xwing_public_key(&seed);
         bodies.push(json!({
             "type": "group_epoch", "group": group, "kind": "purpose", "subject": "admin",
             "epoch": epoch, "format": 2, "pk": hex::encode(pk), "escrow": escrow_hash,
