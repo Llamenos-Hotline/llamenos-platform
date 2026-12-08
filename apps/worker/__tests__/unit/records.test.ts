@@ -199,20 +199,20 @@ describe('RecordsService', () => {
   describe('addBan', () => {
     it('creates new ban when not existing', async () => {
       const { db, service } = setup()
-      const ban = { id: 'ban-1', phone: HASH_A, reason: 'spam' }
+      const ban = { id: 'ban-1', phone: HASH_A }
       db.$setSelectResult([])
       db.$setInsertResult([ban])
 
-      const result = await service.addBan({ scope: PLATFORM_SCOPE, phoneHash: HASH_A, reason: 'spam', bannedBy: 'pk1' })
+      const result = await service.addBan({ scope: PLATFORM_SCOPE, phoneHash: HASH_A, reason: null, bannedBy: 'pk1' })
       expect(result.phone).toBe(HASH_A)
     })
 
     it('returns existing ban when already banned', async () => {
       const { db, service } = setup()
-      const existing = { id: 'ban-1', phone: HASH_A, reason: 'spam' }
+      const existing = { id: 'ban-1', phone: HASH_A }
       db.$setSelectResult([existing])
 
-      const result = await service.addBan({ scope: PLATFORM_SCOPE, phoneHash: HASH_A, reason: 'spam', bannedBy: 'pk1' })
+      const result = await service.addBan({ scope: PLATFORM_SCOPE, phoneHash: HASH_A, reason: null, bannedBy: 'pk1' })
       expect(result.id).toBe('ban-1')
     })
 
@@ -221,7 +221,7 @@ describe('RecordsService', () => {
       db.$setSelectResult([])
       db.$setInsertResult([{ id: 'ban-1', hubId: 'hub-1', phone: HASH_A }])
 
-      const result = await service.addBan({ scope: hubScope('hub-1'), phoneHash: HASH_A, reason: 'spam', bannedBy: 'pk1' })
+      const result = await service.addBan({ scope: hubScope('hub-1'), phoneHash: HASH_A, reason: null, bannedBy: 'pk1' })
       expect(result.hubId).toBe('hub-1')
     })
   })
@@ -243,13 +243,20 @@ describe('RecordsService', () => {
       expect(result.bans).toHaveLength(1)
     })
 
-    it('returns an opaque handle, reason and date for each ban, and no number of any kind', async () => {
+    it('returns an opaque handle, the sealed reason and date for each ban, and no number of any kind', async () => {
       const { db, service } = setup()
       const bannedAt = new Date('2026-10-01T00:00:00Z')
-      db.$setSelectResult([{ id: 'ban-1', hubId: 'hub-1', phone: HASH_A, reason: 'abuse', bannedBy: 'pk1', bannedAt }])
+      const envelopes = [{ pubkey: 'ab'.repeat(32), enc: 'cd'.repeat(32), ct: 'ef'.repeat(48) }]
+      db.$setSelectResult([{ id: 'ban-1', hubId: 'hub-1', phone: HASH_A, encryptedReason: 'ab'.repeat(30), reasonEnvelopes: envelopes, bannedBy: 'pk1', bannedAt }])
 
       const { bans } = await service.listBans(hubScope('hub-1'))
-      expect(bans).toEqual([{ phoneHash: HASH_A, reason: 'abuse', bannedBy: 'pk1', bannedAt }])
+      expect(bans).toEqual([{ phoneHash: HASH_A, encryptedReason: { encryptedContent: 'ab'.repeat(30), envelopes }, bannedBy: 'pk1', bannedAt }])
+    })
+
+    it('reads a ban with ciphertext but no envelopes as no reason: a ciphertext nobody can open is not shown', async () => {
+      const { db, service } = setup()
+      db.$setSelectResult([{ id: 'ban-1', hubId: 'hub-1', phone: HASH_A, encryptedReason: 'ab'.repeat(30), reasonEnvelopes: null, bannedBy: 'pk1', bannedAt: new Date() }])
+      expect((await service.listBans(hubScope('hub-1'))).bans[0].encryptedReason).toBeNull()
     })
   })
 
@@ -262,7 +269,7 @@ describe('RecordsService', () => {
       const count = await service.bulkAddBans(
         hubScope('hub-1'),
         [HASH_A, HASH_B, HASH_A],
-        'spam',
+        null,
         'pk1',
       )
 
@@ -278,7 +285,7 @@ describe('RecordsService', () => {
       const count = await service.bulkAddBans(
         PLATFORM_SCOPE,
         [HASH_A, HASH_B],
-        'spam',
+        null,
         'pk1',
       )
       // ON CONFLICT DO NOTHING skipped one; only 1 actually inserted

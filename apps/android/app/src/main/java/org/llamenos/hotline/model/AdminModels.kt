@@ -26,7 +26,8 @@ typealias Member = org.llamenos.protocol.MemberDirectoryResponseMember
 typealias MemberDirectory = org.llamenos.protocol.MemberDirectoryResponse
 
 // ---- Ban List ----
-// Generated BanListResponseBan has: phoneHash (opaque unban handle, not a number), bannedBy, bannedAt, reason.
+// Generated BanListResponseBan has: phoneHash (opaque unban handle, not a number), bannedBy, bannedAt,
+// encryptedReason (the reason sealed to the hub's admins, #2191 — opened with BanReason.open).
 // Extension properties in Extensions.kt provide identifierHash, createdBy, createdAt.
 typealias BanEntry = org.llamenos.protocol.BanListResponseBan
 typealias BanListResponse = org.llamenos.protocol.BanListResponse

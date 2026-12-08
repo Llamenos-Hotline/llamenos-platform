@@ -20,6 +20,7 @@ import {
   listNotesViaApi,
   listShiftsViaApi,
   bulkAddBansViaApi,
+  sealBanReasonForTest,
   setFallbackGroupViaApi,
   getFallbackGroupViaApi,
   updateShiftViaApi,
@@ -171,7 +172,7 @@ Then('{int} bans should be returned', async ({ world }, count: number) => {
 
 When('an admin bans phone {string} again', async ({ request, world }, phone: string) => {
   // The same hub as the first ban: a duplicate is only a duplicate within one list (#2463).
-  getSharedState(world).lastResponse = await apiPost(request, `/hubs/${getScenarioState(world).hubId}/bans`, { phone, reason: 'duplicate test' })
+  getSharedState(world).lastResponse = await apiPost(request, `/hubs/${getScenarioState(world).hubId}/bans`, { phone, encryptedReason: await sealBanReasonForTest('duplicate test') })
 })
 
 Then('the ban list should contain exactly {int} entry for {string}', async ({request, world}, count: number, phone: string) => {
@@ -231,7 +232,7 @@ Then('the volunteer should be created successfully', async ({ world }) => {
 When('an admin creates a ban with reason {string}', async ({ request, world }, reason: string) => {
   const response = await apiPost(request, `/hubs/${getScenarioState(world).hubId}/bans`, {
     phone: uniquePhone(),
-    reason,
+    encryptedReason: await sealBanReasonForTest(reason),
   })
   getSharedState(world).lastResponse = response
   getEdgeState(world).createdSuccessfully = response.status < 300

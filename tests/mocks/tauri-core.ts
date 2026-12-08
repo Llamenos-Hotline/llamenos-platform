@@ -58,6 +58,7 @@ import { shamirCommitment } from './shamir-mock'
 import { banDigestBlind, banDigestFinalize } from './ban-digest-mock'
 import { decryptProvisioningBundle, newDeviceProvisioningSas } from './provisioning-mock'
 import { openCaseMock, sealCaseMock, type CaseCiphertextMock, type CasePurposeMock } from './case-record-mock'
+import { openBanReasonMock, sealBanReasonMock, type BanReasonCiphertextMock } from './ban-reason-mock'
 import { livenessPublicKey, signLivenessProof } from '../helpers/recovery-liveness'
 import { signHubInviteMock, signHubLinkMock } from './hub-chain-mock'
 import { HUB_CHAIN_BRIDGE_BINDING, type HubChainBridge, type HubChainBridgeResponse } from './hub-chain-bridge'
@@ -1035,6 +1036,20 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     await openCaseMock(
       a.purpose as CasePurposeMock,
       { encryptedContent: a.encryptedContent as string, readerEnvelopes: a.envelopes as CaseCiphertextMock['readerEnvelopes'] },
+      requireDeviceState(),
+      bytesToHex(requireSecrets().encryptionSeed),
+    ),
+
+  // --- A hub ban's sealed reason (#2191) ---
+  // Mirrors apps/desktop/src/crypto.rs seal_ban_reason_from_state / open_ban_reason_from_state
+  // over packages/crypto/src/ban_reason.rs.
+
+  seal_ban_reason_from_state: async (a) =>
+    await sealBanReasonMock(a.plaintext as string, a.readerPubkeys as string[], requireDeviceState()),
+
+  open_ban_reason_from_state: async (a) =>
+    await openBanReasonMock(
+      { encryptedContent: a.encryptedContent as string, readerEnvelopes: a.envelopes as BanReasonCiphertextMock['readerEnvelopes'] },
       requireDeviceState(),
       bytesToHex(requireSecrets().encryptionSeed),
     ),

@@ -11,6 +11,8 @@ import { audit } from '../services/audit'
 import { banHash } from '../lib/crypto'
 import { hubOnly, pathHubId } from '../lib/hub-scope'
 import { hubScope } from '@shared/owner-scope'
+import { assertAdminCanRead } from '../lib/admin-envelopes'
+import { sealedFieldFromColumns } from '../lib/sealed-shift-field'
 
 const bans = new Hono<AppEnv>()
 
@@ -79,16 +81,28 @@ bans.post('/',
     if (!isValidE164(body.phone)) {
       return c.json({ error: 'Invalid phone number. Use E.164 format (e.g. +12125551234)' }, 400)
     }
+    // The reason is the client's sealed note about the caller, never text (#2191): refuse a set
+    // no admin of this hub can open, since nothing can repair it afterwards.
+    if (body.encryptedReason) {
+      await assertAdminCanRead(services, c.env, hubId, body.encryptedReason.envelopes, 'A ban reason', { authorPubkey: pubkey })
+    }
     // Never store the number or any digits of it: only the scope-keyed hash that ban matching needs.
     const phoneHash = banHash(body.phone, scope, c.env.BAN_HASH_KEY)
     const ban = await services.records.addBan({
       scope,
       phoneHash,
-      reason: body.reason ?? '',
+      reason: body.encryptedReason ?? null,
       bannedBy: pubkey,
     })
     await audit(services.audit, 'numberBanned', pubkey, { phoneHash }, undefined, hubId)
-    return c.json({ ban: { phoneHash: ban.phone, reason: ban.reason, bannedBy: ban.bannedBy, bannedAt: ban.bannedAt } })
+    return c.json({
+      ban: {
+        phoneHash: ban.phone,
+        encryptedReason: sealedFieldFromColumns(ban.encryptedReason, ban.reasonEnvelopes),
+        bannedBy: ban.bannedBy,
+        bannedAt: ban.bannedAt,
+      },
+    })
   },
 )
 
@@ -120,8 +134,11 @@ bans.post('/bulk',
     if (invalidPhones.length > 0) {
       return c.json({ error: `Invalid phone number(s): ${invalidPhones[0]}. Use E.164 format (e.g. +12125551234)` }, 400)
     }
+    if (body.encryptedReason) {
+      await assertAdminCanRead(services, c.env, hubId, body.encryptedReason.envelopes, 'A ban reason', { authorPubkey: pubkey })
+    }
     const phoneHashes = body.phones.map(p => banHash(p, scope, c.env.BAN_HASH_KEY))
-    const added = await services.records.bulkAddBans(scope, phoneHashes, body.reason ?? '', pubkey)
+    const added = await services.records.bulkAddBans(scope, phoneHashes, body.encryptedReason ?? null, pubkey)
     await audit(services.audit, 'numberBanned', pubkey, { count: body.phones.length, bulk: true }, undefined, hubId)
     return c.json({ count: added })
   },

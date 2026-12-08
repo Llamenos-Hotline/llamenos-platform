@@ -79,7 +79,9 @@ struct PlatformBansView: View {
             Section(header: Text(NSLocalizedString("platform_bans_title", comment: "Platform Bans"))) {
                 ForEach(viewModel.platformBans) { ban in
                     BanRowView(ban: ban) {
-                        pendingDeletion = PendingDeletion(.platformBan, targetId: ban.id, subject: ban.reasonText ?? "")
+                        // A platform ban carries no free text (#2191): the dialog names it by the start of
+                        // its digest, as its row does.
+                        pendingDeletion = PendingDeletion(.platformBan, targetId: ban.id, subject: String(ban.phoneHash.prefix(12)))
                     }
                     .accessibilityIdentifier("platform-ban-row-\(ban.id)")
                 }
@@ -111,20 +113,6 @@ struct PlatformBansView: View {
                         .textInputAutocapitalization(.never)
                         .accessibilityIdentifier("platform-ban-phone-input")
                     }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(NSLocalizedString("admin_ban_reason_label", comment: "Reason (Optional)"))
-                            .font(.brand(.caption))
-                            .foregroundStyle(.secondary)
-                            .textCase(.uppercase)
-
-                        TextField(
-                            NSLocalizedString("admin_ban_reason_placeholder", comment: "Reason for ban"),
-                            text: $viewModel.newBanReason,
-                            axis: .vertical
-                        )
-                        .lineLimit(2...4)
-                    }
                 } header: {
                     Text(NSLocalizedString("platform_bans_create_button", comment: "Create Platform Ban"))
                 } footer: {
@@ -141,7 +129,6 @@ struct PlatformBansView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(NSLocalizedString("cancel", comment: "Cancel")) {
                         viewModel.newPlatformBanPhone = ""
-                        viewModel.newBanReason = ""
                         viewModel.showAddPlatformBanSheet = false
                     }
                 }

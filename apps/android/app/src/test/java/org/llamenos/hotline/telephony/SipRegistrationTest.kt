@@ -1,5 +1,6 @@
 package org.llamenos.hotline.telephony
 
+import org.llamenos.hotline.api.SessionState
 import android.content.Context
 import io.mockk.coVerify
 import io.mockk.every
@@ -683,6 +684,7 @@ class SipRegistrationTest {
             mockk<HubRepository>(relaxed = true),
             mockPushRegistrationManager(),
             EndedCallHold(),
+            mockk<SessionState>(relaxed = true),
         )
     }
 

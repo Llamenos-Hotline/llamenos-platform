@@ -103,13 +103,14 @@ Response: { "evaluatedElements": string[] }   // in request order, under the pla
 
 POST   /api/admin/bans
 Permission: bans:create-platform
-Body: { "phoneHash": string (128-hex ban digest, §2.10), "reason"?: string }
+Body: { "phoneHash": string (128-hex ban digest, §2.10) }
 Response: { "ok": true }
 // A plaintext "phone" is refused (400): the server never receives the number.
+// A platform ban carries no reason: any "reason" or "encryptedReason" is refused (400), §2.20.
 
 POST   /api/admin/bans/bulk
 Permission: bans:create-platform
-Body: { "phoneHashes": string[] (1..500), "reason"?: string }
+Body: { "phoneHashes": string[] (1..500) }
 Response: { "ok": true, "count": number }
 
 DELETE /api/admin/bans/:id
@@ -125,7 +126,7 @@ Response: { "evaluations": [{ "hubId"?: string, "evaluatedElement": string }] }
 POST   /api/admin/bans/search
 Permission: bans:read-platform
 Body: { "lookups": [{ "hubId"?: string, "phoneHash": string }] (1..1000) }
-Response: { "bans": [{ id, hubId: string | null, phoneHash, reason, bannedBy, bannedAt }] }
+Response: { "bans": [{ id, hubId: string | null, phoneHash, bannedBy, bannedAt }] }
 // Each digest only selects rows of its own scope.
 
 POST   /api/admin/bans/promote

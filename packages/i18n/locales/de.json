@@ -2999,8 +2999,6 @@
     "promoteConfirmMessage": "This will apply this ban across all hubs. Continue?",
     "promoteConfirmTitle": "Promote Ban to Platform",
     "promotedFrom": "Promoted from hub",
-    "reason": "Reason",
-    "reasonPlaceholder": "Reason for ban",
     "removeConfirmMessage": "Diese anrufende Person kann wieder alle Hubs dieser Installation erreichen, nicht nur einen. Es wird nur ein nicht umkehrbarer Hash der Nummer gespeichert – du kannst sie nur erneut sperren, wenn du die Nummer noch hast. Das Aufheben wird im Audit-Protokoll festgehalten.",
     "removeConfirmTitle": "Diese Plattformsperre aufheben?",
     "scopeHub": "Hub",

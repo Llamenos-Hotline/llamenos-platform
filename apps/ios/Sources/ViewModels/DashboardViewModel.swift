@@ -35,6 +35,9 @@ final class DashboardViewModel {
     private let webSocketService: WebSocketService
     private let hubContext: HubContext
     private let shiftClockService: ShiftClockService
+    /// The admin reader keys of one hub, for sealing a ban's reason to them (#2191).
+    /// Injected so a test can answer without a verified hub chain.
+    private let adminReaders: (String) async throws -> [String]
 
     /// What the server will do with a ring for this volunteer: scheduled ∧ clocked in ∧ not
     /// on break, on any member hub (rings come from all of them, not just the one being
@@ -136,8 +139,12 @@ final class DashboardViewModel {
         cryptoService: CryptoService,
         webSocketService: WebSocketService,
         hubContext: HubContext,
-        shiftClockService: ShiftClockService
+        shiftClockService: ShiftClockService,
+        adminReaders: ((String) async throws -> [String])? = nil
     ) {
+        self.adminReaders = adminReaders ?? { hubId in
+            try await HubAdminReaders.resolve(apiService: apiService, hubId: hubId)
+        }
         self.apiService = apiService
         self.cryptoService = cryptoService
         self.webSocketService = webSocketService
@@ -313,10 +320,21 @@ final class DashboardViewModel {
     func banAndHangup(reason: String?) async {
         guard let call = currentCall else { return }
         let path = APIService.hubPath(call.hubId, "/api/calls/\(call.id)/ban")
-        let body: [String: String]? = reason.map { ["reason": $0] }
+        // The reason is sealed to the call's own hub's admins before it leaves the phone
+        // (#2191). If it cannot be sealed the call is left as it is: banning without the
+        // note the volunteer wrote would silently drop it.
+        let sealed: SealedShiftField?
+        do {
+            let readers = adminReaders
+            sealed = try await BanReason.seal(reason ?? "", crypto: cryptoService) { try await readers(call.hubId) }
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        let body = BanCallerBody(encryptedReason: sealed)
         let outcome: BanCallResponse
         do {
-            outcome = try await apiService.request(method: "POST", path: path, body: body)
+            outcome = try await apiService.request(method: "POST", path: path, wireBody: body)
         } catch {
             errorMessage = NSLocalizedString("call_actions_ban_failed", comment: "Failed to ban caller")
             return

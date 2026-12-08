@@ -2999,8 +2999,6 @@
     "promoteConfirmMessage": "This will apply this ban across all hubs. Continue?",
     "promoteConfirmTitle": "Promote Ban to Platform",
     "promotedFrom": "Promoted from hub",
-    "reason": "Reason",
-    "reasonPlaceholder": "Reason for ban",
     "removeConfirmMessage": "Этот абонент снова сможет дозвониться во все хабы этой установки, а не только в один. Хранится только необратимый хеш номера, поэтому заблокировать его снова можно, только если номер у вас остался. Снятие блокировки записывается в журнал аудита.",
     "removeConfirmTitle": "Снять эту блокировку платформы?",
     "scopeHub": "Hub",

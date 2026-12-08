@@ -130,5 +130,51 @@ label or AAD: `mobile_seal_shift_field` / `mobile_open_shift_field` on iOS and
 Android. A reason opens as no note and a note as no reason, and neither opens as a
 case ciphertext. Desktop and Android do not collect either field yet.
 
----
+### 2.20 Hub Ban Reasons
 
+A hub ban may carry a sentence an admin or volunteer typed: **why** the number was
+banned. It is client-sealed with the §2.18 construction, under its own label:
+
+| Purpose | Label | Registry `labelId` |
+|---------|-------|--------------------|
+| hub ban reason | `LABEL_BAN_REASON` (`llamenos:ban-reason:v1`) | 122 |
+
+On the wire it is the same `SealedShiftField` object as §2.19 (codegen emits one type for
+every structurally identical sealed field), or absent when there is no text:
+
+```
+encryptedReason = { "encryptedContent": hex, "envelopes": RecipientEnvelope[] (≥ 1) }
+  encryptedContent = hex(iv(12) || AES-256-GCM(content_key, plaintext, aad = UTF-8(label)) || tag(16))
+  envelope.ct      = HPKE(info = label, aad = UTF-8(label + ":key-wrap")).Seal(content_key)
+```
+
+A plaintext `reason` is **refused** (400): the create bodies of `POST /hubs/:hubId/bans`,
+`POST /hubs/:hubId/bans/bulk` and `POST /hubs/:hubId/calls/:callId/ban` are strict. The
+reason used to be a plain column on `bans` and `ban_reentries`, readable by anyone with
+the database; no migration carries old text forward (pre-production reset, #3068). The
+server stores the object as `encrypted_reason` + `reason_envelopes` and returns it
+unchanged as `encryptedReason`; a row with only one of the two reads as `null`.
+
+**Readers.** The sealing device is always a reader; the others are the hub's `admin`
+reader set (§2.4.2) of the hub the ban lives in — for a ban placed on a call, the
+call's own hub, never the one being browsed. The hub key is not a reader (every member
+holds it) and neither is the instance-wide admin key. A client with no `admin` reader
+refuses to write; the server refuses (422) a reason whose envelopes name no admin
+recipient and answers 503 when the hub has no admin recipient at all (§4.7 write guard,
+`assertAdminCanRead`).
+
+**Platform bans carry no reason.** A platform-wide ban has no hub, hence no reader set
+to seal to, and sealing to the instance admin key is forbidden (super-admins are
+zero-knowledge, D1–D4). `POST /admin/bans`, `/admin/bans/bulk` and `/admin/bans/promote`
+refuse any reason, sealed or not (400), and the database holds the same line
+(`bans_platform_has_no_reason`, `ban_reentries_platform_has_no_reason`). Promoting a hub
+ban to the platform does not copy its reason. When a ban stops enforcing (§2.10) its
+sealed reason moves with it into `ban_reentries`, still readable by the same admins.
+
+**Where the decision lives.** `packages/crypto/src/ban_reason.rs`, reached through
+`mobile_seal_ban_reason` / `mobile_open_ban_reason` on iOS and Android and the
+`seal_ban_reason` / `open_ban_reason` IPC commands on desktop. A ban reason opens as no
+case record, no shift field and no note, and none of those opens as a ban reason.
+Matching and the ban digest (§2.10) are unchanged: the reason never takes part in either.
+
+---

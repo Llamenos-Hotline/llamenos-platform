@@ -64,22 +64,15 @@ describe('bans route validation', () => {
       expect(res.status).toBe(400)
     })
 
-    it('rejects reason that is too long', async () => {
+    it('rejects a plaintext reason: a ban reason is sealed on the client (#2191)', async () => {
       const app = createApp()
-      const res = await sendJSON(app, '/bans', {
-        phone: VALID_E164,
-        reason: 'x'.repeat(501),
-      })
-      expect(res.status).toBe(400)
-    })
-
-    it('accepts valid ban', async () => {
-      const app = createApp()
-      const res = await sendJSON(app, '/bans', {
-        phone: VALID_E164,
-        reason: 'Spam caller',
-      })
-      expect(res.status).not.toBe(400)
+      for (const body of [
+        { phone: VALID_E164, reason: 'Spam caller' },
+        { phone: VALID_E164, encryptedReason: 'Spam caller' },
+        { phone: VALID_E164, encryptedReason: { encryptedContent: 'f0'.repeat(40), envelopes: [] } },
+      ]) {
+        expect((await sendJSON(app, '/bans', body)).status).toBe(400)
+      }
     })
 
     it('accepts ban without reason (optional)', async () => {
@@ -114,6 +107,12 @@ describe('bans route validation', () => {
       const res = await sendJSON(app, '/bans/bulk', {
         phones: [VALID_E164, 'invalid'],
       })
+      expect(res.status).toBe(400)
+    })
+
+    it('rejects a plaintext reason on a bulk ban', async () => {
+      const app = createApp()
+      const res = await sendJSON(app, '/bans/bulk', { phones: [VALID_E164], reason: 'Spam caller' })
       expect(res.status).toBe(400)
     })
 

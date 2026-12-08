@@ -80,6 +80,9 @@ pub mod case_record;
 // === Free-text shift fields (availability reason, override note), sealed per purpose (#2777, #2778) ===
 pub mod shift_record;
 
+// === A hub ban's free-text reason, sealed per reader (#2191) ===
+pub mod ban_reason;
+
 // === Offline key backup — the one canonical backup file format (v6) ===
 pub mod backup;
 

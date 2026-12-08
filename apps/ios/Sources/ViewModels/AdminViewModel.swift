@@ -105,9 +105,10 @@ final class AdminViewModel {
     var showAddBanSheet: Bool = false
 
     /// Input for new ban identifier hash.
-    var newBanIdentifierHash: String = ""
+    var newBanPhone: String = ""
 
-    /// Input for new ban reason.
+    /// Input for new ban reason. Sealed to the hub's admins before it is sent (#2191);
+    /// a platform ban has no reason, so the platform sheet never reads this.
     var newBanReason: String = ""
 
     // MARK: - Audit Log State
@@ -451,10 +452,11 @@ final class AdminViewModel {
         isLoadingBans = false
     }
 
-    /// Add a new ban entry.
+    /// Add a new ban entry. The reason, when there is one, is sealed in Rust to this
+    /// device and the hub's admins; the server only ever sees ciphertext (#2191).
     func addBan() async {
-        let hash = newBanIdentifierHash.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !hash.isEmpty else {
+        let phone = newBanPhone.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !phone.isEmpty else {
             errorMessage = NSLocalizedString("admin_ban_hash_required", comment: "Identifier hash is required")
             return
         }
@@ -463,21 +465,21 @@ final class AdminViewModel {
         successMessage = nil
 
         do {
-            let reason = newBanReason.trimmingCharacters(in: .whitespacesAndNewlines)
-            let request = CreateBanRequest(
-                identifierHash: hash,
-                reason: reason.isEmpty ? nil : reason
-            )
+            let apiService = self.apiService
+            let sealed = try await BanReason.seal(newBanReason, crypto: cryptoService) {
+                try await HubAdminReaders.resolve(apiService: apiService)
+            }
+            let request = CreateBanBody(encryptedReason: sealed, phone: phone)
             try await apiService.request(
                 method: "POST",
                 path: apiService.activeHubPath("/api/bans"),
-                body: request
+                wireBody: request
             )
 
             let generator = UINotificationFeedbackGenerator()
             generator.notificationOccurred(.success)
 
-            newBanIdentifierHash = ""
+            newBanPhone = ""
             newBanReason = ""
             showAddBanSheet = false
             successMessage = NSLocalizedString("admin_ban_added", comment: "Ban entry added")
@@ -485,6 +487,12 @@ final class AdminViewModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// A ban's reason as this device can show it: the opened text, "encrypted" when no
+    /// envelope on the ban is addressed to this device, `nil` when the ban has none.
+    func reason(of ban: BanListResponseBan) -> OpenedShiftField? {
+        BanReason.open(ban.encryptedReason, with: cryptoService)
     }
 
     /// Remove a ban entry. Needs the confirmation only its dialog mints (#2575).
@@ -1479,9 +1487,9 @@ final class AdminViewModel {
         successMessage = nil
 
         do {
-            let reason = newBanReason.trimmingCharacters(in: .whitespacesAndNewlines)
             let phoneHash = try await platformBanDigest(phone: phone)
-            let body = CreatePlatformBanBody(phoneHash: phoneHash, reason: reason.isEmpty ? nil : reason)
+            // A platform ban has no reader set to seal a reason to, so it carries none.
+            let body = CreatePlatformBanBody(phoneHash: phoneHash)
             try await apiService.request(
                 method: "POST",
                 path: "/api/admin/bans",
@@ -1492,7 +1500,6 @@ final class AdminViewModel {
             generator.notificationOccurred(.success)
 
             newPlatformBanPhone = ""
-            newBanReason = ""
             showAddPlatformBanSheet = false
             successMessage = NSLocalizedString("admin_ban_added", comment: "Ban entry added")
             await loadPlatformBans()

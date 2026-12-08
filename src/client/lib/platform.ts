@@ -76,6 +76,8 @@ export type TauriIpcCommand =
   | 'shape_content_aad'
   | 'seal_case_from_state'
   | 'open_case_from_state'
+  | 'seal_ban_reason_from_state'
+  | 'open_ban_reason_from_state'
   | 'puk_create_from_state'
   | 'puk_rotate_from_state'
   | 'puk_unwrap_seed_from_state'
@@ -1289,6 +1291,47 @@ export async function openCase(
     })
   } catch (err) {
     reportEnvelopeOpenFailure(`case ${purpose}`, err)
+    return null
+  }
+}
+
+// ── A hub ban's free-text reason (sealed, #2191) ──────────────────────
+
+/**
+ * Seal a hub ban's reason as this device, for this device plus `readerPubkeys`
+ * (the hub's admin reader set, X25519). The label and AAD are fixed by
+ * `packages/crypto/src/ban_reason.rs`: the webview names neither. The result is
+ * the create-ban body's `encryptedReason` once `readerEnvelopes` is renamed
+ * `envelopes` (`sealBanReason` in `./ban-reason` does that).
+ */
+export async function sealBanReasonText(
+  plaintext: string,
+  readerPubkeys: readonly string[],
+): Promise<EncryptedMessageResult> {
+  return tauriInvoke<EncryptedMessageResult>('seal_ban_reason_from_state', {
+    plaintext,
+    readerPubkeys: [...readerPubkeys],
+  })
+}
+
+/**
+ * Open a hub ban's reason as this device; Rust picks the envelope addressed to
+ * this device's X25519 key. Returns `null` when this device is not a reader. An
+ * envelope addressed to this device that does not open is reported, then `null`.
+ */
+export async function openBanReasonText(
+  encryptedContent: string,
+  readerEnvelopes: readonly RecipientEnvelope[],
+): Promise<string | null> {
+  const deviceState = await getDevicePubkeys()
+  if (!deviceState || !readerEnvelopes.some(e => e.pubkey === deviceState.encryptionPubkeyHex)) return null
+  try {
+    return await tauriInvoke<string>('open_ban_reason_from_state', {
+      encryptedContent,
+      envelopes: readerEnvelopes,
+    })
+  } catch (err) {
+    reportEnvelopeOpenFailure('ban reason', err)
     return null
   }
 }

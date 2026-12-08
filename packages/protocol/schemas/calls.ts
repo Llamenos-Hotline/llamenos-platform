@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { paginationSchema, paginatedMeta, recipientEnvelopeSchema } from './common'
 import { forPatch } from './patch'
+import { sealedShiftFieldSchema } from './shifts'
 
 // --- Response schemas ---
 
@@ -165,9 +166,10 @@ export type CallHistoryAccessSettingsPatch = z.infer<typeof callHistoryAccessSet
 
 // --- Input schemas ---
 
+/** Ban the caller of an active call. The volunteer's optional reason is sealed (#2191), never text. */
 export const banCallerBodySchema = z.object({
-  reason: z.string().max(500).optional(),
-})
+  encryptedReason: z.optional(sealedShiftFieldSchema),
+}).strict()
 
 export const callHistoryQuerySchema = paginationSchema.extend({
   cursor: z.string().optional(),

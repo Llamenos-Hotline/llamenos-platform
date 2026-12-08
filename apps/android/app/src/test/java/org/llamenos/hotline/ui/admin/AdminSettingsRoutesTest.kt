@@ -1,5 +1,6 @@
 package org.llamenos.hotline.ui.admin
 
+import org.llamenos.hotline.api.SessionState
 import org.llamenos.hotline.crypto.CryptoService
 import androidx.lifecycle.SavedStateHandle
 import io.mockk.every
@@ -179,7 +180,7 @@ class AdminSettingsRoutesTest {
         }
     }
 
-    private fun newViewModel() = AdminViewModel(apiService(), SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS)
+    private fun newViewModel() = AdminViewModel(apiService(), SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true))
 
     private fun seen() = requests.map { "${it.method} ${it.path?.substringBefore('?')}" }
 

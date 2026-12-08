@@ -9,7 +9,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 const server = vi.hoisted(() => ({ config: {} as Record<string, unknown> }))
-const addBan = vi.hoisted(() => vi.fn(async () => ({ ban: { phoneHash: 'h', reason: 'r' } })))
+const addBan = vi.hoisted(() => vi.fn(async () => ({
+  ban: { phoneHash: 'h', encryptedReason: null, bannedBy: 'admin', bannedAt: '2026-01-01T00:00:00.000Z' },
+})))
+// The reason is sealed before it leaves the device (#2191). Sealing itself is the crate's and
+// `lib/ban-reason`'s concern; here it only has to stand in, so the request can be checked to
+// carry the sealed reason and never the text the admin typed.
+const SEALED = vi.hoisted(() => ({ encryptedContent: 'sealed-reason', envelopes: [] }))
+const sealBanReason = vi.hoisted(() => vi.fn(async (_text: string, _hubId: string | null) => SEALED))
 
 vi.mock('@/lib/api/client', async (importActual) => ({
   ...(await importActual<typeof import('@/lib/api/client')>()),
@@ -18,6 +25,10 @@ vi.mock('@/lib/api/client', async (importActual) => ({
 vi.mock('@/lib/api', async (importActual) => ({
   ...(await importActual<typeof import('@/lib/api')>()),
   addBan,
+}))
+vi.mock('@/lib/ban-reason', async (importActual) => ({
+  ...(await importActual<typeof import('@/lib/ban-reason')>()),
+  sealBanReason,
 }))
 
 import { getConfig } from '@/lib/api/client'
@@ -36,26 +47,29 @@ async function submitBan(typed: string, config: Record<string, unknown>) {
   fireEvent.submit(screen.getByTestId('ban-form'))
 }
 
-beforeEach(() => { addBan.mockClear(); vi.mocked(getConfig).mockClear() })
+beforeEach(() => { addBan.mockClear(); sealBanReason.mockClear(); vi.mocked(getConfig).mockClear() })
 afterEach(cleanup)
 
 describe('the ban form reads national input in the deployment\'s country (#3563)', () => {
   it('(212) 555-0133 on a US deployment bans +12125550133', async () => {
     await submitBan('(212) 555-0133', { defaultPhoneCountry: 'US' })
     await waitFor(() => expect(addBan).toHaveBeenCalledTimes(1))
-    expect(addBan).toHaveBeenCalledWith({ phone: '+12125550133', reason: 'harassment' })
+    expect(addBan).toHaveBeenCalledWith({ phone: '+12125550133', encryptedReason: SEALED })
+    expect(sealBanReason.mock.calls.map(([text]) => text)).toEqual(['harassment'])
   })
 
   it('national input on a GB deployment bans the +44 number', async () => {
     await submitBan('020 7946 0123', { defaultPhoneCountry: 'GB' })
     await waitFor(() => expect(addBan).toHaveBeenCalledTimes(1))
-    expect(addBan).toHaveBeenCalledWith({ phone: '+442079460123', reason: 'harassment' })
+    expect(addBan).toHaveBeenCalledWith({ phone: '+442079460123', encryptedReason: SEALED })
+    expect(sealBanReason.mock.calls.map(([text]) => text)).toEqual(['harassment'])
   })
 
   it('still bans an unroutable shape-valid number typed with its +', async () => {
     await submitBan('+9995550133', { defaultPhoneCountry: 'US' })
     await waitFor(() => expect(addBan).toHaveBeenCalledTimes(1))
-    expect(addBan).toHaveBeenCalledWith({ phone: '+9995550133', reason: 'harassment' })
+    expect(addBan).toHaveBeenCalledWith({ phone: '+9995550133', encryptedReason: SEALED })
+    expect(sealBanReason.mock.calls.map(([text]) => text)).toEqual(['harassment'])
   })
 
   it('refuses what is not E.164-shaped rather than banning something else', async () => {

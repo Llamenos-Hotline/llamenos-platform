@@ -248,6 +248,8 @@ pub fn run() {
             crypto::shape_content_aad,
             crypto::seal_case_from_state,
             crypto::open_case_from_state,
+            crypto::seal_ban_reason_from_state,
+            crypto::open_ban_reason_from_state,
             // PUK (Per-User Key — seed stays in Rust CryptoState)
             crypto::puk_create_from_state,
             crypto::puk_rotate_from_state,

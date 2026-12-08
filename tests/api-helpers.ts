@@ -20,7 +20,7 @@ import { ed25519 } from '@noble/curves/ed25519.js'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
 import { sha256 } from '@noble/hashes/sha2.js'
 import type { FileOwner, UploadCompleteResponse } from '@protocol/schemas'
-import { LABEL_NOTE_KEY, LABEL_FILE_KEY, LABEL_FILE_METADATA } from '@shared/crypto-labels'
+import { LABEL_NOTE_KEY, LABEL_FILE_KEY, LABEL_FILE_METADATA, LABEL_BAN_REASON } from '@shared/crypto-labels'
 import { buildAuthMessage, randomAuthNonce } from '@shared/auth-message'
 import { openCaseMock, sealCaseMock, type CasePurposeMock } from './mocks/case-record-mock'
 import type { SeedResultBody } from '@worker/lib/test-seed-result'
@@ -30,6 +30,8 @@ import {
   encryptContent,
   wrapKeyForRecipient,
   hpkeRecipientForSeed,
+  unwrapKey,
+  decryptContent,
   importedDeviceHpkeRecipient,
   encryptMessageForDesktop,
   type DesktopReaderEnvelope,
@@ -794,6 +796,27 @@ export interface CreateBanResult {
   reason: string
 }
 
+/** A ban's reason as the server stores and returns it: sealed to the hub's admins (#2191). */
+type SealedBanReasonBody = { encryptedContent: string; envelopes: Array<{ pubkey: string; ct: string; enc: string }> }
+
+/**
+ * A hub ban's reason the way a client sends it: sealed under `LABEL_BAN_REASON` to the hub
+ * admin's device key (`ADMIN_SEED`). The server refuses a ban reason in any other form.
+ */
+export async function sealBanReasonForTest(reason: string, readerSeeds: string[] = [ADMIN_SEED]): Promise<SealedBanReasonBody> {
+  return encryptForTest(reason, readerSeeds, LABEL_BAN_REASON)
+}
+
+/** Open a ban's sealed reason as the hub admin; `null` for a ban with none. */
+export async function openBanReasonForTest(sealed: SealedBanReasonBody | null): Promise<string | null> {
+  if (!sealed) return null
+  const admin = hpkeRecipientForSeed(ADMIN_SEED)
+  const mine = sealed.envelopes.find(e => e.pubkey === admin.pubkeyHex)
+  if (!mine) throw new Error('ban reason carries no envelope addressed to the hub admin')
+  const contentKey = await unwrapKey(mine.ct, mine.enc, admin.skHex, LABEL_BAN_REASON)
+  return decryptContent(sealed.encryptedContent, contentKey, LABEL_BAN_REASON)
+}
+
 export async function createBanViaApi(
   request: APIRequestContext,
   options: { phone?: string; reason?: string; hubId: string },
@@ -801,7 +824,8 @@ export async function createBanViaApi(
   const phone = options.phone ?? uniquePhone()
   const reason = options.reason ?? 'E2E test ban'
 
-  const { status, data } = await apiPost<{ ban: { phoneHash: string; reason: string } }>(request, hubOwnedPath('/bans', options.hubId), { phone, reason })
+  const encryptedReason = await sealBanReasonForTest(reason)
+  const { status, data } = await apiPost<{ ban: { phoneHash: string } }>(request, hubOwnedPath('/bans', options.hubId), { phone, encryptedReason })
   if (status !== 200 && status !== 201) {
     throw new Error(`Failed to create ban: ${status}`)
   }
@@ -818,13 +842,23 @@ export async function removeBanViaApi(
   if (status !== 200) throw new Error(`Failed to remove ban: ${status}`)
 }
 
+export interface ListedBan {
+  phoneHash: string
+  /** The reason as the server returns it: sealed, or `null` for a ban with none. */
+  encryptedReason: SealedBanReasonBody | null
+  /** `encryptedReason` opened as the hub admin — what the admin's own client shows. */
+  reason: string | null
+  bannedBy: string
+  bannedAt: string
+}
+
 export async function listBansViaApi(
   request: APIRequestContext,
   hubId: string,
-): Promise<Array<{ phoneHash: string; reason: string; bannedBy: string; bannedAt: string }>> {
-  const { status, data } = await apiGet<{ bans: Array<{ phoneHash: string; reason: string; bannedBy: string; bannedAt: string }> }>(request, hubOwnedPath('/bans', hubId))
+): Promise<ListedBan[]> {
+  const { status, data } = await apiGet<{ bans: Array<Omit<ListedBan, 'reason'>> }>(request, hubOwnedPath('/bans', hubId))
   if (status !== 200) throw new Error(`Failed to list bans: ${status}`)
-  return data.bans
+  return Promise.all(data.bans.map(async (ban) => ({ ...ban, reason: await openBanReasonForTest(ban.encryptedReason) })))
 }
 
 export async function bulkAddBansViaApi(
@@ -833,7 +867,8 @@ export async function bulkAddBansViaApi(
   reason: string,
   hubId: string,
 ): Promise<{ count: number }> {
-  const { status, data } = await apiPost<{ count: number }>(request, hubOwnedPath('/bans/bulk', hubId), { phones, reason })
+  const encryptedReason = await sealBanReasonForTest(reason)
+  const { status, data } = await apiPost<{ count: number }>(request, hubOwnedPath('/bans/bulk', hubId), { phones, encryptedReason })
   if (status !== 200) throw new Error(`Failed to bulk add bans: ${status}`)
   return data
 }

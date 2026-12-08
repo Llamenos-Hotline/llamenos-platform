@@ -26,6 +26,7 @@ import {
   createUserViaApi,
   addHubMemberViaApi,
   uniquePhone,
+  sealBanReasonForTest,
 } from '../../api-helpers'
 import { simulateIncomingCallResponse } from '../../simulation-helpers'
 import { banDigestBlind, banDigestFinalize } from '../../mocks/ban-digest-mock'
@@ -60,7 +61,6 @@ interface SearchBanEntry {
   id: string
   hubId: string | null
   phoneHash: string
-  reason: string | null
   bannedBy: string | null
   bannedAt: string
 }
@@ -149,11 +149,10 @@ async function createPlatformBan(
   request: Request,
   world: Record<string, unknown>,
   phone: string,
-  reason: string,
 ): Promise<void> {
   const actor = getActingAdmin(world)
   const [phoneHash] = await platformDigests(request, world, [phone])
-  const res = await apiPost(request, '/admin/bans', { phoneHash, reason }, actor?.deviceKey)
+  const res = await apiPost(request, '/admin/bans', { phoneHash }, actor?.deviceKey)
   expect(res.status, `failed to create platform ban for ${phone}: ${JSON.stringify(res.data)}`).toBe(200)
   const s = getS(world)
   s.platformPhones.add(phone)
@@ -211,25 +210,25 @@ Given('a hub admin user \\(without platform ban permission\\)', async ({ request
 })
 
 Given('a platform ban exists for {string}', async ({ request, world }, phone: string) => {
-  await createPlatformBan(request, world, phone, 'BDD platform ban')
+  await createPlatformBan(request, world, phone)
 })
 
 Given('a platform ban exists with id {string}', async ({ request, world }, label: string) => {
   const phone = uniquePhone()
-  await createPlatformBan(request, world, phone, 'BDD labeled platform ban')
+  await createPlatformBan(request, world, phone)
   getS(world).banLabels[label] = await resolveBanId(request, world, phone)
 })
 
 Given('a platform-scoped ban exists with id {string}', async ({ request, world }, label: string) => {
   const phone = uniquePhone()
-  await createPlatformBan(request, world, phone, 'BDD labeled platform-scoped ban')
+  await createPlatformBan(request, world, phone)
   getS(world).banLabels[label] = await resolveBanId(request, world, phone)
 })
 
 Given('a hub-scoped ban exists with id {string}', async ({ request, world, workerHub }, label: string) => {
   const phone = uniquePhone()
   const actor = getActingAdmin(world)
-  const res = await apiPost(request, `/hubs/${workerHub}/bans`, { phone, reason: 'BDD hub ban' }, actor?.deviceKey)
+  const res = await apiPost(request, `/hubs/${workerHub}/bans`, { phone, encryptedReason: await sealBanReasonForTest('BDD hub ban') }, actor?.deviceKey)
   expect(res.status, `failed to create hub ban for ${phone}: ${JSON.stringify(res.data)}`).toBe(200)
   getS(world).lastPhone = phone
   getS(world).banLabels[label] = await resolveBanId(request, world, phone, workerHub)
@@ -239,9 +238,9 @@ Given('a hub ban and a platform ban exist for the same phone number', async ({ r
   // The scenario's subsequent search step queries this exact literal number.
   const phone = '+12125551234'
   const actor = getActingAdmin(world)
-  const hubRes = await apiPost(request, `/hubs/${workerHub}/bans`, { phone, reason: 'BDD hub ban' }, actor?.deviceKey)
+  const hubRes = await apiPost(request, `/hubs/${workerHub}/bans`, { phone, encryptedReason: await sealBanReasonForTest('BDD hub ban') }, actor?.deviceKey)
   expect(hubRes.status, `failed to create hub ban for ${phone}: ${JSON.stringify(hubRes.data)}`).toBe(200)
-  await createPlatformBan(request, world, phone, 'BDD platform ban (shared phone)')
+  await createPlatformBan(request, world, phone)
 })
 
 Given('hub {string} has no hub-specific ban for that number', async () => {
@@ -253,11 +252,11 @@ Given('hub {string} has no hub-specific ban for that number', async () => {
 // ── When ───────────────────────────────────────────────────────────
 
 When(
-  'the admin POSTs to {string} with phone {string} and reason {string}',
-  async ({ request, world }, path: string, phone: string, reason: string) => {
+  'the admin POSTs to {string} with phone {string}',
+  async ({ request, world }, path: string, phone: string) => {
     const actor = getActingAdmin(world)
     const [phoneHash] = await platformDigests(request, world, [phone])
-    const res = await apiPost(request, path, { phoneHash, reason }, actor?.deviceKey)
+    const res = await apiPost(request, path, { phoneHash }, actor?.deviceKey)
     setLastResponse(world, res)
     if (res.status === 200) {
       const s = getS(world)
@@ -271,7 +270,7 @@ When('the admin POSTs to {string} with {int} phone numbers', async ({ request, w
   const actor = getActingAdmin(world)
   const phones = Array.from({ length: count }, () => uniquePhone())
   const phoneHashes = await platformDigests(request, world, phones)
-  const res = await apiPost(request, path, { phoneHashes, reason: 'BDD bulk import' }, actor?.deviceKey)
+  const res = await apiPost(request, path, { phoneHashes }, actor?.deviceKey)
   setLastResponse(world, res)
   if (res.status === 200) {
     const s = getS(world)
@@ -281,7 +280,7 @@ When('the admin POSTs to {string} with {int} phone numbers', async ({ request, w
 
 When('the admin POSTs to {string} with an entry that is not a ban digest', async ({ request, world }, path: string) => {
   const actor = getActingAdmin(world)
-  const res = await apiPost(request, path, { phoneHashes: ['not-a-ban-digest'], reason: 'invalid' }, actor?.deviceKey)
+  const res = await apiPost(request, path, { phoneHashes: ['not-a-ban-digest'] }, actor?.deviceKey)
   setLastResponse(world, res)
 })
 
@@ -289,6 +288,19 @@ When('the admin POSTs a plaintext phone number {string} to {string}', async ({ r
   const actor = getActingAdmin(world)
   const body = path.endsWith('/bulk') ? { phones: [phone], reason: 'plaintext' } : { phone, reason: 'plaintext' }
   setLastResponse(world, await apiPost(request, path, body, actor?.deviceKey))
+})
+
+When('the admin POSTs a plaintext reason with a ban digest to {string}', async ({ request, world }, path: string) => {
+  const actor = getActingAdmin(world)
+  const [phoneHash] = await platformDigests(request, world, [uniquePhone()])
+  setLastResponse(world, await apiPost(request, path, { phoneHash, reason: 'plaintext' }, actor?.deviceKey))
+})
+
+When('the admin POSTs a sealed reason with a ban digest to {string}', async ({ request, world }, path: string) => {
+  const actor = getActingAdmin(world)
+  const [phoneHash] = await platformDigests(request, world, [uniquePhone()])
+  const encryptedReason = await sealBanReasonForTest('a reason a platform ban cannot carry')
+  setLastResponse(world, await apiPost(request, path, { phoneHash, encryptedReason }, actor?.deviceKey))
 })
 
 When('the admin asks {string} to evaluate an element that is not a group element', async ({ request, world }, path: string) => {

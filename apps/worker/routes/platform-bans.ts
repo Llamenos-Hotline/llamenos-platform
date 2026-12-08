@@ -126,7 +126,6 @@ platformBans.get(
       bans: rows.map((b) => ({
         id: b.id,
         phoneHash: b.phone,
-        reason: b.reason,
         bannedBy: b.bannedBy,
         bannedAt: b.bannedAt?.toISOString() ?? '',
       })),
@@ -163,7 +162,7 @@ platformBans.post(
     await services.records.addBan({
       scope: PLATFORM_SCOPE,
       phoneHash,
-      reason: body.reason ?? '',
+      reason: null,
       bannedBy: pubkey,
     })
     await audit(
@@ -203,7 +202,7 @@ platformBans.post(
     const added = await services.records.bulkAddBans(
       PLATFORM_SCOPE,
       phoneHashes,
-      body.reason ?? '',
+      null,
       pubkey,
     )
     await audit(services.audit, 'platformBanBulkImport', pubkey, {
@@ -359,7 +358,6 @@ platformBans.post(
         id: b.id,
         hubId: b.hubId,
         phoneHash: b.phone,
-        reason: b.reason,
         bannedBy: b.bannedBy,
         bannedAt: b.bannedAt?.toISOString() ?? '',
       })),
@@ -413,7 +411,8 @@ platformBans.post(
     await services.records.addBan({
       scope: PLATFORM_SCOPE,
       phoneHash: body.phoneHash,
-      reason: sourceBan.reason ?? '',
+      // A platform ban carries no free text, so the hub's note does not travel with it (#2191).
+      reason: null,
       bannedBy: pubkey,
     })
 

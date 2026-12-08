@@ -4,8 +4,15 @@ import type { AppEnv } from '@worker/types'
 import banRoutes from '@worker/routes/bans'
 import { banHash } from '@worker/lib/crypto'
 import { hubScope } from '@shared/owner-scope'
+import { ServiceError } from '@worker/services/service-error'
 
 const TEST_BAN_HASH_KEY = 'b'.repeat(64)
+
+// A hub ban's reason is the client's sealed note, never text (#2191).
+const ADMIN = 'ad'.repeat(32)
+const MEMBER = 'be'.repeat(32)
+const envelope = (pubkey: string) => ({ pubkey, enc: 'e1'.repeat(32), ct: 'c7'.repeat(48) })
+const sealed = (readers: string[]) => ({ encryptedContent: 'f0'.repeat(40), envelopes: readers.map(envelope) })
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -31,10 +38,16 @@ function createTestApp(opts: {
 
   const services: Record<string, unknown> = {
     records: serviceMock.records || {},
+    identity: serviceMock.identity || { listAdminEnvelopeRecipients: vi.fn().mockResolvedValue([ADMIN]) },
     audit: mockAuditService,
   }
 
   const app = new Hono<AppEnv>()
+  // As apps/worker/app.ts: a ServiceError is its own status.
+  app.onError((err, c) => {
+    if (err instanceof ServiceError) return c.json({ error: err.message }, err.status as 400 | 422 | 503)
+    throw err
+  })
 
   app.use('*', async (c, next) => {
     c.set('pubkey', pubkey)
@@ -119,9 +132,9 @@ describe('bans routes', () => {
   describe('GET /bans', () => {
     it('lists bans', async () => {
       const listBansSpy = vi.fn().mockResolvedValue({
-        bans: [{ phoneHash: 'f'.repeat(64), reason: 'Spam', bannedBy: 'admin', bannedAt: new Date().toISOString() }],
+        bans: [{ phoneHash: 'f'.repeat(64), encryptedReason: sealed([ADMIN]), bannedBy: 'admin', bannedAt: new Date().toISOString() }],
       })
-      const reentry = { id: 'r1', reason: 'Threats', bannedBy: 'admin', bannedAt: new Date().toISOString(), cause: 'digest-scheme', retiredAt: new Date().toISOString() }
+      const reentry = { id: 'r1', encryptedReason: sealed([ADMIN]), bannedBy: 'admin', bannedAt: new Date().toISOString(), cause: 'digest-scheme', retiredAt: new Date().toISOString() }
       const listReentriesSpy = vi.fn().mockResolvedValue([reentry])
       const { app } = createTestApp({
         permissions: ['bans:read'],
@@ -175,7 +188,8 @@ describe('bans routes', () => {
     it('bans a valid phone number', async () => {
       const addBanSpy = vi.fn().mockResolvedValue({
         phone: banHash('+12125551234', hubScope('hub-1'), TEST_BAN_HASH_KEY),
-        reason: 'Spam',
+        encryptedReason: 'f0'.repeat(40),
+        reasonEnvelopes: sealed([ADMIN]).envelopes,
         bannedBy: 'a'.repeat(64),
         bannedAt: new Date().toISOString(),
       })
@@ -188,28 +202,67 @@ describe('bans routes', () => {
       const res = await app.request('/bans', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: '+12125551234', reason: 'Spam' }),
+        body: JSON.stringify({ phone: '+12125551234', encryptedReason: sealed([ADMIN]) }),
       })
 
       expect(res.status).toBe(200)
       const json = await res.json()
-      // The response carries an opaque handle, a reason and a date: no number, masked or not.
-      expect(Object.keys(json.ban).sort()).toEqual(['bannedAt', 'bannedBy', 'phoneHash', 'reason'])
+      // The response carries an opaque handle, the sealed reason and a date: no number, masked or not.
+      expect(Object.keys(json.ban).sort()).toEqual(['bannedAt', 'bannedBy', 'encryptedReason', 'phoneHash'])
+      expect(json.ban.encryptedReason).toEqual(sealed([ADMIN]))
       expect(JSON.stringify(json)).not.toContain('1234')
       expect(json.ban.phoneHash).toBe(banHash('+12125551234', hubScope('hub-1'), TEST_BAN_HASH_KEY))
       expect(addBanSpy).toHaveBeenCalledWith({
         scope: hubScope('hub-1'),
         phoneHash: banHash('+12125551234', hubScope('hub-1'), TEST_BAN_HASH_KEY),
-        reason: 'Spam',
+        reason: sealed([ADMIN]),
         bannedBy: 'a'.repeat(64),
       })
       expect(auditLogSpy).toHaveBeenCalledOnce()
     })
 
+    it('refuses a plaintext reason: the retired field is an error, not silently dropped', async () => {
+      const addBanSpy = vi.fn()
+      const { app } = createTestApp({ permissions: ['bans:create'], serviceMock: { records: { addBan: addBanSpy } } })
+      for (const body of [
+        { phone: '+12125551234', reason: 'harassing caller named Bob' },
+        { phone: '+12125551234', encryptedReason: 'harassing caller named Bob' },
+      ]) {
+        const res = await app.request('/bans', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+        expect(res.status).toBe(400)
+      }
+      expect(addBanSpy).not.toHaveBeenCalled()
+    })
+
+    it('refuses a sealed reason no admin of the hub can open, and stores nothing', async () => {
+      const addBanSpy = vi.fn()
+      const identity = { listAdminEnvelopeRecipients: vi.fn().mockResolvedValue([ADMIN]) }
+      const { app } = createTestApp({ permissions: ['bans:create'], serviceMock: { records: { addBan: addBanSpy }, identity } })
+      const res = await app.request('/bans', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: '+12125551234', encryptedReason: sealed([MEMBER]) }),
+      })
+      expect(res.status).toBe(422)
+      expect(addBanSpy).not.toHaveBeenCalled()
+      expect(identity.listAdminEnvelopeRecipients).toHaveBeenCalledWith(undefined, 'hub-1')
+    })
+
+    it('keeps the reason out of the audit entry: only the handle is recorded', async () => {
+      const addBanSpy = vi.fn().mockResolvedValue({ phone: 'x', encryptedReason: null, reasonEnvelopes: null, bannedBy: 'a', bannedAt: new Date().toISOString() })
+      const { app, auditLogSpy } = createTestApp({ permissions: ['bans:create'], serviceMock: { records: { addBan: addBanSpy } } })
+      await app.request('/bans', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: '+12125551234', encryptedReason: sealed([ADMIN]) }),
+      })
+      expect(JSON.stringify(auditLogSpy.mock.calls)).not.toContain('f0f0')
+    })
+
     it('keys the hash to the hub it is made in, so another hub gets a different hash for the same number', async () => {
       const hashesByHub = new Map<string, string>()
       for (const hubId of ['hub-1', 'hub-2']) {
-        const addBanSpy = vi.fn().mockResolvedValue({ phone: 'x', reason: '', bannedBy: 'a', bannedAt: new Date().toISOString() })
+        const addBanSpy = vi.fn().mockResolvedValue({ phone: 'x', encryptedReason: null, reasonEnvelopes: null, bannedBy: 'a', bannedAt: new Date().toISOString() })
         const { app } = createTestApp({ permissions: ['bans:create'], hubId, serviceMock: { records: { addBan: addBanSpy } } })
         await app.request('/bans', {
           method: 'POST',
@@ -230,7 +283,7 @@ describe('bans routes', () => {
       const res = await app.request('/bans', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: 'invalid', reason: 'Spam' }),
+        body: JSON.stringify({ phone: 'invalid', encryptedReason: sealed([ADMIN]) }),
       })
 
       expect(res.status).toBe(400)
@@ -263,7 +316,7 @@ describe('bans routes', () => {
       const res = await app.request('/bans/bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phones: ['+12125551234', '+12125555678'], reason: 'Spam' }),
+        body: JSON.stringify({ phones: ['+12125551234', '+12125555678'], encryptedReason: sealed([ADMIN]) }),
       })
 
       expect(res.status).toBe(200)
@@ -275,7 +328,7 @@ describe('bans routes', () => {
           banHash('+12125551234', hubScope('hub-1'), TEST_BAN_HASH_KEY),
           banHash('+12125555678', hubScope('hub-1'), TEST_BAN_HASH_KEY),
         ],
-        'Spam', 'a'.repeat(64),
+        sealed([ADMIN]), 'a'.repeat(64),
       )
       expect(auditLogSpy).toHaveBeenCalledOnce()
     })
@@ -289,7 +342,7 @@ describe('bans routes', () => {
       const res = await app.request('/bans/bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phones: ['+12125551234', 'invalid'], reason: 'Spam' }),
+        body: JSON.stringify({ phones: ['+12125551234', 'invalid'] }),
       })
 
       expect(res.status).toBe(400)
@@ -300,7 +353,7 @@ describe('bans routes', () => {
       const res = await app.request('/bans/bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phones: ['+12125551234'], reason: 'Spam' }),
+        body: JSON.stringify({ phones: ['+12125551234'] }),
       })
       expect(res.status).toBe(403)
     })

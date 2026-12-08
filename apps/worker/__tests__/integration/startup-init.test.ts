@@ -270,14 +270,14 @@ describe('server startup: the ban list and the ban key agree (#2829)', () => {
     const url = await freshMigratedDatabase()
     // What the HMAC-era release left behind: a 64-hex digest and no recorded key.
     await withDb(url, (sql) => sql`
-      INSERT INTO bans (id, hub_id, phone_hash, reason, banned_by, banned_at)
-      VALUES ('legacy', NULL, ${'1a'.repeat(32)}, 'coordinated spam', ${ADMIN_PUBKEY}, '2026-10-02T12:00:00Z')`)
+      INSERT INTO bans (id, hub_id, phone_hash, banned_by, banned_at)
+      VALUES ('legacy', NULL, ${'1a'.repeat(32)}, ${ADMIN_PUBKEY}, '2026-10-02T12:00:00Z')`)
 
     await bootServer(url, ADMIN_PUBKEY)
     await withDb(url, async (sql) => {
       expect(await sql`SELECT 1 FROM bans`).toHaveLength(0)
-      const reentries = await sql<{ reason: string; cause: string }[]>`SELECT reason, cause FROM ban_reentries`
-      expect(reentries).toEqual([{ reason: 'coordinated spam', cause: 'digest-scheme' }])
+      const reentries = await sql<{ encrypted_reason: string | null; cause: string }[]>`SELECT encrypted_reason, cause FROM ban_reentries`
+      expect(reentries).toEqual([{ encrypted_reason: null, cause: 'digest-scheme' }])
     })
 
     // A restart with the same key is quiet.

@@ -1,5 +1,6 @@
 import { DeletionConfirmed } from '@/lib/admin-deletion'
 import { request, activeHubPath, hubPath } from './client'
+import type { SealedBanReason } from '@protocol/schemas/bans'
 import type { BanEntry, BanListResponse, BanCallResponse, BulkBanBody, BulkBanResponse, CreateBanBody, CreateBanResponse, OkResponse } from '@protocol/schemas'
 
 export type { BanEntry }
@@ -21,10 +22,11 @@ export async function addBan(data: CreateBanBody) {
   })
 }
 
-export async function banAndHangup(callId: string, hubId: string, reason?: string) {
+/** Ban the caller of an active call. The reason, if any, is already sealed to the call's hub (#2191). */
+export async function banAndHangup(callId: string, hubId: string, encryptedReason?: SealedBanReason) {
   return request<BanCallResponse>(
     hubPath(hubId, `/calls/${callId}/ban`),
-    { method: 'POST', body: JSON.stringify({ reason }) },
+    { method: 'POST', body: JSON.stringify({ encryptedReason }) },
   )
 }
 

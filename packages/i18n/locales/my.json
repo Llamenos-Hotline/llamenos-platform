@@ -3035,7 +3035,6 @@
   "platformBans": {
     "scopePlatform": "Platform",
     "confirmBulkImport": "တင်သွင်းမည်",
-    "reason": "အကြောင်းပြချက်",
     "confirmCreate": "ပိတ်ပင်ချက် ထည့်မည်",
     "createBan": "ပိတ်ပင်ချက် ထည့်မည်",
     "clearSearch": "ရှင်းလင်းမည်",
@@ -3064,7 +3063,6 @@
     "promoteConfirmMessage": "This will apply this ban across all hubs. Continue?",
     "promoteConfirmTitle": "Promote Ban to Platform",
     "promotedFrom": "Promoted from hub",
-    "reasonPlaceholder": "Reason for ban",
     "searchPlaceholder": "Search bans by identifier hash...",
     "searchResults": "{{count}} results",
     "searchTitle": "Search All Bans",

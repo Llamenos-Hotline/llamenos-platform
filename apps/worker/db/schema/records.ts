@@ -5,6 +5,7 @@
 import { sql } from 'drizzle-orm'
 import {
   bigint,
+  check,
   index,
   integer,
   pgTable,
@@ -15,6 +16,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
 import { hubs } from './settings'
+import type { RecipientEnvelope } from '@protocol/schemas/common'
 import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
@@ -99,13 +101,22 @@ export const bans = pgTable(
     // DeriveKeyPair(BAN_HASH_KEY, hubId | 'platform') — see `banHash` (#2759). Rows exist
     // only for banned numbers; no digits of the number are stored beside it.
     phone: text('phone_hash').notNull(),
-    reason: text('reason'),
+    // The admin's free-text note about the caller, sealed on the client to the hub's admin
+    // readers (#2191): the ciphertext and the envelopes that open it, written and cleared
+    // together. There is no plaintext `reason` column. A platform-wide ban (`hub_id IS NULL`)
+    // has no reader set and carries no free text, so both stay NULL there.
+    encryptedReason: text('encrypted_reason'),
+    reasonEnvelopes: jsonb('reason_envelopes').$type<RecipientEnvelope[]>(),
     bannedBy: text('banned_by'),
     bannedAt: timestamp('banned_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
+    cryptoFormat: cryptoFormatColumn(),
   },
   (table) => [
+    cryptoFormatCheck('bans', table.cryptoFormat),
+    check('bans_reason_is_sealed', sql`(${table.encryptedReason} IS NULL) = (${table.reasonEnvelopes} IS NULL)`),
+    check('bans_platform_has_no_reason', sql`${table.hubId} IS NOT NULL OR ${table.encryptedReason} IS NULL`),
     uniqueIndex('bans_hub_id_phone_hash_idx').on(table.hubId, table.phone),
     // Closes the dedup gap for platform-wide bans (#1144): in Postgres
     // NULL <> NULL for uniqueness purposes, so the composite index above
@@ -144,7 +155,9 @@ export const banReentries = pgTable(
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID()),
     hubId: text('hub_id'),
-    reason: text('reason'),
+    // Still sealed to the hub's admin readers, exactly as it was on the ban (#2191).
+    encryptedReason: text('encrypted_reason'),
+    reasonEnvelopes: jsonb('reason_envelopes').$type<RecipientEnvelope[]>(),
     bannedBy: text('banned_by'),
     bannedAt: timestamp('banned_at', { withTimezone: true }).notNull(),
     // Why the ban stopped enforcing: 'digest-scheme' (the digest function changed) or
@@ -153,8 +166,15 @@ export const banReentries = pgTable(
     retiredAt: timestamp('retired_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
+    // The format of the ban's sealed reason, carried over from the ban as it retires.
+    cryptoFormat: cryptoFormatColumn(),
   },
-  (table) => [index('ban_reentries_hub_id_idx').on(table.hubId)],
+  (table) => [
+    cryptoFormatCheck('ban_reentries', table.cryptoFormat),
+    index('ban_reentries_hub_id_idx').on(table.hubId),
+    check('ban_reentries_reason_is_sealed', sql`(${table.encryptedReason} IS NULL) = (${table.reasonEnvelopes} IS NULL)`),
+    check('ban_reentries_platform_has_no_reason', sql`${table.hubId} IS NOT NULL OR ${table.encryptedReason} IS NULL`),
+  ],
 )
 
 // ---------------------------------------------------------------------------

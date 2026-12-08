@@ -15,7 +15,7 @@ it is created, at the platform default, and the daily purge enforces them with n
 | `audit_log` | audit entries | created |
 | `records` | closed case records and their children and files; events and contacts with no remaining case and no activity | closed / last activity |
 | `identities` | Signal identities, subscribers | last seen / last delivery |
-| `bans` | bans and re-entry notes (digest and free-text reason) | created |
+| `bans` | bans and re-entry notes (digest and sealed free-text reason) | created |
 | `broadcasts` | blast content, after delivery (counts stay) | delivered |
 | `security` | security events, push reminders | created |
 | `devices` | push/VoIP tokens, wake key and IP hash of an inactive device (the key stays) | last seen |

@@ -53,6 +53,12 @@ const HUB = 'hub-continuity'
 const OTHER_HUB = 'hub-other'
 const NUMBER = '+15550100707'
 
+/** A sealed ban reason in wire shape, addressed to the transitional admin recipient (#2191). */
+const sealed = (tag: string) => ({
+  encryptedContent: Buffer.from(`sealed:${tag}`).toString('hex').padEnd(56, '0'),
+  envelopes: [{ pubkey: ADMIN, enc: 'cd'.repeat(32), ct: 'ef'.repeat(48) }],
+})
+
 /** A server process: services over the one database, holding one ban key, like a boot. */
 function boot(banHashKey: string): { services: Services; app: Hono<AppEnv> } {
   const services = createServices(fresh.db, {
@@ -60,7 +66,7 @@ function boot(banHashKey: string): { services: Services; app: Hono<AppEnv> } {
     serverKek: SERVER_KEK,
     env: { ENVIRONMENT: 'test', SERVER_SECRET: 'ab'.repeat(32) },
   })
-  const env = { HMAC_SECRET, SERVER_KEK, BAN_HASH_KEY: banHashKey } as unknown as Env
+  const env = { HMAC_SECRET, SERVER_KEK, BAN_HASH_KEY: banHashKey, ADMIN_DECRYPTION_PUBKEY: ADMIN } as unknown as Env
   const app = new Hono<AppEnv>()
   app.use('*', async (c, next) => {
     c.set('pubkey', ADMIN)
@@ -78,17 +84,18 @@ function boot(banHashKey: string): { services: Services; app: Hono<AppEnv> } {
   return { services, app }
 }
 
-interface ListedReentry { id: string; reason: string | null; bannedBy: string | null; bannedAt: string; cause: string; retiredAt: string }
+interface ListedReentry { id: string; encryptedReason: { encryptedContent: string; envelopes: unknown[] } | null; bannedBy: string | null; bannedAt: string; cause: string; retiredAt: string }
 const hubList = async (app: Hono<AppEnv>, hubId = HUB) =>
   (await (await app.request(`/hubs/${hubId}/bans`)).json()) as { bans: { phoneHash: string }[]; reentries: ListedReentry[] }
 const platformList = async (app: Hono<AppEnv>) =>
   (await (await app.request('/admin/bans')).json()) as { bans: { phoneHash: string }[]; reentries: ListedReentry[] }
 
 async function banViaRoute(app: Hono<AppEnv>, hubId: string, phone: string, reason: string) {
+  // The reason is sealed on the client; the route only ever sees ciphertext (#2191).
   const res = await app.request(`/hubs/${hubId}/bans`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ phone, reason }),
+    body: JSON.stringify({ phone, encryptedReason: sealed(reason) }),
   })
   expect(res.status).toBe(200)
 }
@@ -172,10 +179,10 @@ describe('a replaced key is detected, never silently run with', () => {
     const list = await hubList(replaced.app)
     expect(list.bans).toEqual([])
     expect(list.reentries).toHaveLength(1)
-    expect(list.reentries[0]).toMatchObject({ reason: 'harassment', bannedBy: ADMIN, cause: 'key-replaced' })
+    expect(list.reentries[0]).toMatchObject({ encryptedReason: sealed('harassment'), bannedBy: ADMIN, cause: 'key-replaced' })
     expect(Date.parse(list.reentries[0]!.bannedAt)).not.toBeNaN()
     // The other hub's re-entry is its own.
-    expect((await hubList(replaced.app, OTHER_HUB)).reentries.map((r) => r.reason)).toEqual(['spam'])
+    expect((await hubList(replaced.app, OTHER_HUB)).reentries.map((r) => r.encryptedReason)).toEqual([sealed('spam')])
 
     // Nothing that re-identifies the number survives: not the digest, not the number.
     const stored = JSON.stringify(await fresh.raw`SELECT * FROM ban_reentries`) + JSON.stringify(await fresh.raw`SELECT * FROM ban_key_check`)
@@ -193,10 +200,11 @@ describe('a replaced key is detected, never silently run with', () => {
 describe('the HMAC → OPRF switch does not leave bans that read as enforced and match nothing', () => {
   /** What the previous release stored: a 64-hex HMAC-SHA256 digest, and no key fingerprint. */
   async function seedLegacyBans() {
+    // A hub ban with its sealed note, and a platform ban, which has none (#2191).
     await fresh.raw`
-      INSERT INTO bans (id, hub_id, phone_hash, reason, banned_by, banned_at) VALUES
-        ('legacy-hub', ${HUB}, ${'1a'.repeat(32)}, 'threats', ${ADMIN}, '2026-10-01T12:00:00Z'),
-        ('legacy-platform', NULL, ${'2b'.repeat(32)}, 'coordinated spam', ${ADMIN}, '2026-10-02T12:00:00Z')`
+      INSERT INTO bans (id, hub_id, phone_hash, encrypted_reason, reason_envelopes, banned_by, banned_at) VALUES
+        ('legacy-hub', ${HUB}, ${'1a'.repeat(32)}, ${sealed('threats').encryptedContent}, ${fresh.raw.json(sealed('threats').envelopes)}, ${ADMIN}, '2026-10-01T12:00:00Z'),
+        ('legacy-platform', NULL, ${'2b'.repeat(32)}, NULL, NULL, ${ADMIN}, '2026-10-02T12:00:00Z')`
   }
 
   it('retires them on the first boot of the new release and says so', async () => {
@@ -218,13 +226,13 @@ describe('the HMAC → OPRF switch does not leave bans that read as enforced and
     const hub = await hubList(app)
     expect(hub.bans).toEqual([])
     expect(hub.reentries).toHaveLength(1)
-    expect(hub.reentries[0]).toMatchObject({ reason: 'threats', bannedBy: ADMIN, cause: 'digest-scheme' })
+    expect(hub.reentries[0]).toMatchObject({ encryptedReason: sealed('threats'), bannedBy: ADMIN, cause: 'digest-scheme' })
     expect(new Date(hub.reentries[0]!.bannedAt).toISOString()).toBe('2026-10-01T12:00:00.000Z')
 
     const platform = await platformList(app)
     expect(platform.bans).toEqual([])
     expect(platform.reentries).toHaveLength(1)
-    expect(platform.reentries[0]).toMatchObject({ reason: 'coordinated spam', cause: 'digest-scheme' })
+    expect(platform.reentries[0]).toMatchObject({ encryptedReason: null, cause: 'digest-scheme' })
 
     // The old digests are dropped with the scheme that made them: the list reveals nothing about them.
     expect(JSON.stringify([hub, platform])).not.toContain('1a1a1a1a')
@@ -247,9 +255,9 @@ describe('the HMAC → OPRF switch does not leave bans that read as enforced and
 describe('dismissing a re-entry', () => {
   it('removes it from its own scope only, once the number is banned again', async () => {
     await fresh.raw`
-      INSERT INTO bans (id, hub_id, phone_hash, reason, banned_by, banned_at) VALUES
-        ('l1', ${HUB}, ${'1a'.repeat(32)}, 'threats', ${ADMIN}, now()),
-        ('l2', NULL, ${'2b'.repeat(32)}, 'spam', ${ADMIN}, now())`
+      INSERT INTO bans (id, hub_id, phone_hash, banned_by, banned_at) VALUES
+        ('l1', ${HUB}, ${'1a'.repeat(32)}, ${ADMIN}, now()),
+        ('l2', NULL, ${'2b'.repeat(32)}, ${ADMIN}, now())`
     const { services, app } = boot(KEY)
     await services.records.reconcileBanKey(banKeyFingerprint(KEY))
     const [hubEntry] = (await hubList(app)).reentries

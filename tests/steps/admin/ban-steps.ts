@@ -209,7 +209,7 @@ Then('both phone numbers should appear in the ban list', async ({ page, backendR
   await expect(rows).toHaveCount(2, { timeout: Timeouts.ELEMENT })
 
   // API: exactly those two, neither carrying a number.
-  const bans = (await listBansViaApi(request, workerHub)).filter(b => reasons.includes(b.reason))
+  const bans = (await listBansViaApi(request, workerHub)).filter(b => b.reason !== null && reasons.includes(b.reason))
   expect(bans).toHaveLength(2)
   for (const ban of bans) expect(ban).not.toHaveProperty('phone')
 

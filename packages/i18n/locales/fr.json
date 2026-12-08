@@ -2999,8 +2999,6 @@
     "promoteConfirmMessage": "This will apply this ban across all hubs. Continue?",
     "promoteConfirmTitle": "Promote Ban to Platform",
     "promotedFrom": "Promoted from hub",
-    "reason": "Reason",
-    "reasonPlaceholder": "Reason for ban",
     "removeConfirmMessage": "Cet appelant pourra de nouveau joindre tous les hubs de ce déploiement, pas seulement un. Seule une empreinte irréversible du numéro est conservée : vous ne pourrez le bloquer à nouveau que si vous avez encore le numéro. La levée est enregistrée dans le journal d'audit.",
     "removeConfirmTitle": "Lever ce blocage de plateforme ?",
     "scopeHub": "Hub",

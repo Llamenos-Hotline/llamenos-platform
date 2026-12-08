@@ -2999,8 +2999,6 @@
     "promoteConfirmMessage": "This will apply this ban across all hubs. Continue?",
     "promoteConfirmTitle": "Promote Ban to Platform",
     "promotedFrom": "Promoted from hub",
-    "reason": "Reason",
-    "reasonPlaceholder": "Reason for ban",
     "removeConfirmMessage": "Moun k ap rele a ap kapab rele tout ib nan deplwaman sa a ankò, pa sèlman yon sèl. Se sèlman yon anprent ki pa ka dechifre nan nimewo a ki konsève, kidonk ou pa ka bloke l ankò sof si ou toujou gen nimewo a. Retire blokaj la anrejistre nan jounal odit la.",
     "removeConfirmTitle": "Retire blokaj platfòm sa a?",
     "scopeHub": "Hub",

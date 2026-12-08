@@ -13,6 +13,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { PhoneInput, isValidE164 } from '@/components/phone-input'
+import { BanReasonText } from '@/components/ban-reason-text'
+import { sealBanReason } from '@/lib/ban-reason'
+import { NoAdminReaderError } from '@/lib/admin-recipient'
+import { getActiveHub } from '@/lib/api'
 import { TEXT_INPUT_PRIVACY_PROPS } from '@/lib/text-input-privacy'
 
 export const Route = createFileRoute('/bans')({
@@ -138,11 +142,14 @@ export function AddBanForm({ onAdded, onCancel }: {
     }
     setSaving(true)
     try {
-      const res = await addBan({ phone, reason })
+      // Sealed to this hub's admins before it leaves the device (#2191). No admin able to read
+      // it means the write is refused here, with the text still in the form.
+      const encryptedReason = await sealBanReason(reason, getActiveHub())
+      const res = await addBan({ phone, encryptedReason })
       onAdded(res.ban)
       toast(t('common.success'), 'success')
-    } catch {
-      toast(t('common.error'), 'error')
+    } catch (err) {
+      toast(err instanceof NoAdminReaderError ? t('shifts.noAdminReader') : t('common.error'), 'error')
     } finally {
       setSaving(false)
     }
@@ -199,10 +206,13 @@ function BanRow({ ban, onRemoved }: {
   const { t } = useTranslation()
   const { toast } = useToast()
   const [showConfirm, setShowConfirm] = useState(false)
+  const [reasonText, setReasonText] = useState<string | null>(null)
 
   return (
     <div data-testid="ban-row" className="flex flex-wrap items-center gap-4 px-4 py-3 sm:px-6">
-      <span className="flex-1 text-sm text-muted-foreground">{ban.reason}</span>
+      <span className="flex-1 text-sm text-muted-foreground">
+        <BanReasonText sealed={ban.encryptedReason} onOpened={setReasonText} />
+      </span>
       <span className="text-xs text-muted-foreground">
         {new Date(ban.bannedAt).toLocaleDateString()}
       </span>
@@ -220,7 +230,7 @@ function BanRow({ ban, onRemoved }: {
       <DeletionConfirmed.Dialog
         action="ban"
         targetId={ban.phoneHash}
-        subject={ban.reason}
+        subject={reasonText}
         open={showConfirm}
         onOpenChange={setShowConfirm}
         onConfirmed={async (confirmed) => {
@@ -257,11 +267,12 @@ function BulkImportForm({ onImported, onCancel }: {
         setSaving(false)
         return
       }
-      const res = await bulkAddBans({ phones, reason })
+      const encryptedReason = await sealBanReason(reason, getActiveHub())
+      const res = await bulkAddBans({ phones, encryptedReason })
       onImported(res.count)
       toast(t('common.success'), 'success')
-    } catch {
-      toast(t('common.error'), 'error')
+    } catch (err) {
+      toast(err instanceof NoAdminReaderError ? t('shifts.noAdminReader') : t('common.error'), 'error')
     } finally {
       setSaving(false)
     }

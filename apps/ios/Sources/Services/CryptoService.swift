@@ -508,6 +508,35 @@ final class CryptoService: @unchecked Sendable {
         )
     }
 
+    // MARK: - Hub ban reasons (sealed, #2191)
+
+    /// Seal a hub ban's free-text reason as this device, for this device plus
+    /// `readerPubkeys` (X25519, the hub's admin readers).
+    ///
+    /// Label and AAD are chosen inside `packages/crypto/src/ban_reason.rs`
+    /// (`LABEL_BAN_REASON`); a reason sealed here does not open as a case record,
+    /// a shift field or a note. The wire shape is the shared `SealedShiftField`
+    /// (`encryptedContent` + per-reader `envelopes`), which codegen emits once
+    /// for every structurally identical sealed field.
+    func sealBanReason(plaintext: String, readerPubkeys: [String]) throws -> SealedShiftField {
+        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
+        let sealed = try mobileSealBanReason(plaintext: plaintext, readerPubkeys: readerPubkeys)
+        return SealedShiftField(
+            encryptedContent: sealed.encryptedContent,
+            envelopes: sealed.readerEnvelopes.map { SharedAdminEnvelope(ct: $0.ct, enc: $0.enc, pubkey: $0.pubkey) }
+        )
+    }
+
+    /// Open a sealed ban reason as this device from all of its envelopes; Rust
+    /// picks the one addressed to this device's X25519 key.
+    func openBanReason(_ sealed: SealedShiftField) throws -> String {
+        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
+        return try mobileOpenBanReason(
+            encryptedContent: sealed.encryptedContent,
+            envelopes: sealed.envelopes.map { RecipientKeyEnvelope(pubkey: $0.pubkey, enc: $0.enc, ct: $0.ct) }
+        )
+    }
+
     /// Generate 32 random bytes as hex (for content keys, etc.).
     func randomBytesHex() -> String {
         ffiMobileRandomBytesHex()

@@ -657,6 +657,32 @@ pub fn mobile_open_shift_field(
     })
 }
 
+// ── A hub ban's free-text reason, sealed (#2191) ──────────────────────
+
+/// Seal a hub ban's reason as this device, for this device plus
+/// `reader_pubkeys` (X25519, hex). No label and no AAD argument:
+/// `crate::ban_reason` fixes both. The result maps onto the create-ban body's
+/// `encryptedReason` as `{ encryptedContent, envelopes: readerEnvelopes }`.
+#[uniffi::export]
+pub fn mobile_seal_ban_reason(
+    plaintext: String,
+    reader_pubkeys: Vec<String>,
+) -> Result<crate::ban_reason::EncryptedBanReason, CryptoError> {
+    with_secrets(|_, ds| crate::ban_reason::seal_as_device(ds, &plaintext, &reader_pubkeys))
+}
+
+/// Open a ban reason as this device from all of its envelopes; Rust picks the
+/// one addressed to this device's X25519 key.
+#[uniffi::export]
+pub fn mobile_open_ban_reason(
+    encrypted_content: String,
+    envelopes: Vec<RecipientKeyEnvelope>,
+) -> Result<String, CryptoError> {
+    with_secrets(|secrets, ds| {
+        crate::ban_reason::open_as_device(secrets, ds, &encrypted_content, &envelopes)
+    })
+}
+
 // ── Envelope AAD derivation (exported so mobile never re-spells the rule) ──
 
 /// `UTF-8(label)` as hex — the AAD bound to an envelope's *content* layer.
