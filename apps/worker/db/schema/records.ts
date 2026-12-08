@@ -111,7 +111,7 @@ export const bans = pgTable(
     bannedAt: timestamp('banned_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('bans', table.cryptoFormat),
@@ -167,7 +167,7 @@ export const banReentries = pgTable(
       .notNull()
       .defaultNow(),
     // The format of the ban's sealed reason, carried over from the ban as it retires.
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('ban_reentries', table.cryptoFormat),
