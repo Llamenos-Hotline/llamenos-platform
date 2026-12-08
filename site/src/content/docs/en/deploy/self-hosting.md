@@ -137,6 +137,12 @@ Settings that are newly required:
 
 This affects only deployments that run the `signal` profile. Its secrets preflight refuses to pass while the value is empty, short or a placeholder, and the profile's services wait for it, so the stack does not come up until you set it in `.env`. Give it its own value; do not reuse `SIGNAL_NOTIFIER_BEARER_TOKEN` or `NOTIFIER_TOKEN_SECRET`.
 
+Certificates that are no longer trusted:
+
+A private CA installed **only** into a container's distro certificate store (`/etc/ssl`) is no longer trusted by `app`, `signal-notifier` or `sip-bridge`. If a server that one of them connects to (a database, object store, bridge or model endpoint, for example) has a certificate from your internal CA, that outbound connection now fails. The error may not point at the certificate store, so it can look like a network, DNS or application fault.
+
+Instead, mount the CA certificate into the container and set `NODE_EXTRA_CA_CERTS` to its path there, in each of those three services that needs it. The shipped Compose, Ansible and Helm files have no setting for this, so add it as your own override before you pull. A deployment with no private CA needs nothing.
+
 ## Next steps
 
 - [Docker Compose Deployment](/docs/deploy/docker) — single-server guide

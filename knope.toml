@@ -71,10 +71,10 @@ extra_changelog_sections = [
 ]
 
 # Commits already on main whose message was wrong and can no longer be edited:
-# sha prefix → the "type" or "type(scope)" they should have carried. Applied before
-# the rule runs, so the note appears (or does not) through the normal path. Not a
-# waiver: the gate judges the corrected commit like any other. Add an entry only for
-# a commit already on main.
+# sha prefix → the "type" or "type(scope)" they should have carried, ending in "!"
+# for a breaking change that merged unmarked. Applied before the rule runs, so the
+# note appears (or does not) through the normal path. Not a waiver: the gate judges
+# the corrected commit like any other. Add an entry only for a commit already on main.
 [package.retitled_commits]
 "8970ad807b21" = "fix(deploy)"          # #3419: no default secrets on the compose path, verified SSH host keys
 "9d5fbd1622af" = "fix(signal-notifier)" # #3403: NOTIFIER_URL retired, SIGNAL_NOTIFIER_URL is the address
@@ -83,6 +83,7 @@ extra_changelog_sections = [
 "5c4820d3bfcf" = "refactor(deploy)"     # #2669: `deploy` is a scope, not a type; removed a dead Dockerfile
 "dcb1039d21bd" = "refactor"             # #3536: `docs` that also renamed placeholders in deploy files
 "973a9f6a582e" = "style"                # #3533: `docs` that also reworded a comment in a checksum file
+"bcb8b0f41fb5" = "security(docker)!"    # #3601: breaking for a self-hoster whose private CA is only in a container's distro store
 
 # knope reads no commits: scripts/release/notes-scope.ts is the one thing that
 # decides what is in the notes, and writes a changeset per entry it admits. With

@@ -931,6 +931,24 @@ describe('retitled_commits — correcting a commit that already merged', () => {
     expect(b).toBe(other)
   })
 
+  // #3601 merged as `fix(docker): …` with no `!` and no footer, so only a retitle can say it breaks.
+  test.each(['security(docker)!', 'security!'])('%s adds the bang a merged commit was missing', (to) => {
+    const merged = commit('fix(docker): drop the distro store (#3601)', ['deploy/docker/Dockerfile'], sha)
+    const toml = join(mkdtempSync(join(tmpdir(), 'notes-scope-')), 'knope.toml')
+    writeFileSync(toml, `[package]\nextra_changelog_sections = [{ name = "Security", types = ["security"] }]\n[package.retitled_commits]\n"${sha.slice(0, 12)}" = "${to}"\n`)
+    const [retitled] = applyRetitles([merged], loadRetitles(toml))
+    expect(retitled.message).toBe(`${to}: drop the distro store (#3601)`)
+    expect(placeCommit(retitled, sections)).toEqual({
+      kind: 'listed',
+      entries: [{ type: 'major', section: 'Breaking Changes', description: 'drop the distro store (#3601)' }],
+    })
+  })
+
+  test('a bang on both sides stays one bang', () => {
+    const [a] = applyRetitles([wrong], new Map([[sha.slice(0, 12), 'fix(signal-notifier)!']]))
+    expect(a.message).toBe('fix(signal-notifier)!: retire NOTIFIER_URL (#3403)')
+  })
+
   test('not a way to silence a commit: the gate judges the corrected title', () => {
     const merged = commit('feat(x): y', SHIPPING, sha)
     const retitled = applyRetitles([merged], new Map([[sha.slice(0, 12), 'chore']]))
@@ -945,6 +963,7 @@ describe('retitled_commits — correcting a commit that already merged', () => {
       ['5c4820d3bfcf', 'refactor(deploy)'],
       ['dcb1039d21bd', 'refactor'],
       ['973a9f6a582e', 'style'],
+      ['bcb8b0f41fb5', 'security(docker)!'],
     ])
   })
 
@@ -952,6 +971,9 @@ describe('retitled_commits — correcting a commit that already merged', () => {
     ['abc = "fix"'],
     ['aaaaaaaaaaaa = "deploy"'],
     ['aaaaaaaaaaaa = "fix(a)(b)"'],
+    ['aaaaaaaaaaaa = "fix!!"'],
+    ['aaaaaaaaaaaa = "fix!(a)"'],
+    ['aaaaaaaaaaaa = "deploy!"'],
     ['aaaaaaaaaaaa = ""'],
   ])('a malformed entry is refused: %s', (entry) => {
     const toml = join(mkdtempSync(join(tmpdir(), 'notes-scope-')), 'knope.toml')
