@@ -1,0 +1,10 @@
+# fixture snapshot — `<index>\t<value>`, `<TOMBSTONE>` is a retired index.
+#
+0	llamenos:note-key
+1	llamenos:file-key
+2	<TOMBSTONE>
+3	llamenos:hub-key-wrap
+4	llamenos:user-phone-seal:v1
+5	llamenos:device-push-token-seal:v1
+6	llamenos:user-name-seal:v1
+7	llamenos:invite-contact-seal:v1
