@@ -191,6 +191,14 @@ final class AdminJobRunner: @unchecked Sendable {
     /// Who was erased is the server's word, the one thing here the chain cannot prove. A
     /// revoke only takes access away, and the crate and the server refuse one that would
     /// strand the hub. This device never signs out its own user.
+    ///
+    /// That trade rests on someone noticing a revoke the server talked this device into,
+    /// so each one this device signs is shown to its admin
+    /// (``GroupKeysService/noteErasureRevoked(hubId:user:)``): the server's audit entry
+    /// marks it too, but a server lying about an erasure can leave that out, and it
+    /// cannot reach this. Recorded whenever a decision signs a revoke for them — before
+    /// the append, so neither a server's refusal nor its "the head moved" can hide that
+    /// it named them erased.
     static let revokeErasedMembers = Job(
         id: "revoke-erased-members",
         applies: { hubChain, state, signer in try hubChain.managesRoles(state, user: signer) },
@@ -201,7 +209,9 @@ final class AdminJobRunner: @unchecked Sendable {
             for user in erased.members where user != signer {
                 do {
                     try await hubChain.appendIntents(hubId: hubId) { current in
-                        try AdminJobRunner.revocations(hubChain: hubChain, state: current.state, signer: signer, pubkey: user)
+                        let revokes = try AdminJobRunner.revocations(hubChain: hubChain, state: current.state, signer: signer, pubkey: user)
+                        if !revokes.isEmpty { hubChain.groupKeys.noteErasureRevoked(hubId: hubId, user: user) }
+                        return revokes
                     }
                 } catch {
                     #if DEBUG

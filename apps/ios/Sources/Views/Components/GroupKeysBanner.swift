@@ -9,6 +9,15 @@ enum GroupKeysNotice: Equatable {
     /// Epochs this device made whose grants the server has not stored (#2961): the
     /// rotation is not finished. The outbox keeps them and the grant job retries.
     case grantsPending(groups: Int)
+    /// Members this device signed out because the server reported them erased (#2961
+    /// Model 3). Who is erased is the server's word; this notice is the record of it a
+    /// server cannot suppress. Shown beside, never instead of, the notice from ``of``.
+    case erasureRevoked(members: [String])
+
+    /// The erasure notice for a hub, or nil when this device revoked no one on one.
+    static func erasure(revoked: [String]) -> GroupKeysNotice? {
+        revoked.isEmpty ? nil : .erasureRevoked(members: revoked)
+    }
 
     /// The notice for a hub, or nil when there is nothing to say. A refused grant comes
     /// first, then grants awaiting upload. "Waiting" needs the hub to have been loaded: a
@@ -35,7 +44,9 @@ enum GroupKeysNotice: Equatable {
 /// finish setup** (Model 5, #1105): this device holds no epoch in the hub yet, so
 /// nothing sealed there opens here. And it shows **grants awaiting upload**: an epoch
 /// this device made (a rotation) whose grants the server has not stored yet, which the
-/// outbox keeps and the grant job retries.
+/// outbox keeps and the grant job retries. On the admin device that signed them, it
+/// shows the members it revoked because the server reported them erased — beside, never
+/// instead of, the rest.
 ///
 /// Browsing context only. The keyring follows every member hub's chain
 /// (``GroupKeysService``, on each ``HubChainService`` verification), whatever hub is on
@@ -46,9 +57,20 @@ struct GroupKeysBanner: View {
     let hubId: String?
 
     @State private var notice: GroupKeysNotice?
+    @State private var erasure: GroupKeysNotice?
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            if case .erasureRevoked(let members)? = erasure {
+                row(
+                    title: L10n.format(
+                        "group_keys_admin_erasure_revoked", comment: "Members revoked on the server's report of their erasure",
+                        members.count, members.map { $0.truncatedPubkey() }.joined(separator: ", ")
+                    ),
+                    body: nil,
+                    icon: "person.crop.circle.badge.xmark", tint: .orange, kind: "erasure-revoked"
+                )
+            }
             switch notice {
             case .grantRefused(let count, let codes)?:
                 row(
@@ -68,7 +90,7 @@ struct GroupKeysBanner: View {
                     body: nil,
                     icon: "key", tint: .orange, kind: "grants-pending"
                 )
-            case nil:
+            case .erasureRevoked?, nil:
                 EmptyView()
             }
         }
@@ -82,8 +104,9 @@ struct GroupKeysBanner: View {
     }
 
     private func refresh(_ hubId: String?) {
-        guard let hubId else { notice = nil; return }
+        guard let hubId else { notice = nil; erasure = nil; return }
         let keys = hubChain.groupKeys
+        erasure = GroupKeysNotice.erasure(revoked: keys.erasureRevocations(hubId: hubId))
         notice = GroupKeysNotice.of(
             alerts: keys.keyAlerts(hubId: hubId),
             loaded: keys.isLoaded(hubId: hubId),

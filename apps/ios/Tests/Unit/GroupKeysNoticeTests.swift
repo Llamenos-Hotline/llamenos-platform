@@ -39,6 +39,41 @@ struct GroupKeysNoticeTests {
     }
 }
 
+/// The admin notice of an erasure-driven revoke (#2961 Model 3): who is erased is the
+/// server's word, and its audit entry may not say so, so the device that signed the
+/// revoke does — and says nothing for an admin's own removal.
+@Suite("Erasure-driven revoke notice")
+struct ErasureRevokeNoticeTests {
+    private static let gone = String(repeating: "e", count: 64)
+
+    private static func service() -> GroupKeysService {
+        let crypto = CryptoService()
+        return GroupKeysService(
+            apiService: APIService(cryptoService: crypto, hubContext: HubContext()),
+            cryptoService: crypto,
+            keychainService: KeychainService()
+        )
+    }
+
+    @Test func aRevokeThisDeviceSignedOnAnErasureIsShown() {
+        #expect(GroupKeysNotice.erasure(revoked: [Self.gone]) == .erasureRevoked(members: [Self.gone]))
+    }
+
+    @Test func noRevokeOnAnErasureShowsNothing() {
+        #expect(GroupKeysNotice.erasure(revoked: []) == nil)
+    }
+
+    @Test func eachMemberIsRecordedOncePerHubAndForgottenOnLock() {
+        let keys = Self.service()
+        keys.noteErasureRevoked(hubId: "h", user: Self.gone)
+        keys.noteErasureRevoked(hubId: "h", user: Self.gone)
+        #expect(keys.erasureRevocations(hubId: "h") == [Self.gone])
+        #expect(keys.erasureRevocations(hubId: "other").isEmpty)
+        keys.reset()
+        #expect(keys.erasureRevocations(hubId: "h").isEmpty)
+    }
+}
+
 /// Who rotates a pending group after a removal (#2961): an admin's device, any group but a
 /// user group — which only its own subject's device signs (`nextOwnUserGroupLink`).
 @Suite("Rotation pending after a removal")

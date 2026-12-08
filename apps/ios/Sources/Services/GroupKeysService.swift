@@ -57,6 +57,8 @@ final class GroupKeysService: @unchecked Sendable {
     private var awaiting: [String: Set<String>] = [:]
     /// Per hub, the `group:epoch`s this device rotated whose own grants are not in the outbox yet.
     private var unstashed: [String: Set<String>] = [:]
+    /// Per hub, the members this device signed out because the server reported them erased.
+    private var erasureRevoked: [String: [String]] = [:]
 
     init(apiService: APIService, cryptoService: CryptoService, keychainService: KeychainService) {
         self.apiService = apiService
@@ -75,14 +77,39 @@ final class GroupKeysService: @unchecked Sendable {
         lock.withLock { loaded.contains(hubId) }
     }
 
-    /// Forget every hub's alerts and loaded state. Called on lock, wipe and logout
-    /// (`AppState`): locking zeroizes the keyring in Rust, so what is kept here goes too.
+    /// Forget every hub's alerts, loaded state and erasure revokes. Called on lock, wipe
+    /// and logout (`AppState`): locking zeroizes the keyring in Rust, so what is kept here
+    /// goes too.
     func reset() {
         lock.withLock {
             alerts.removeAll()
             loaded.removeAll()
             unstashed.removeAll()
+            erasureRevoked.removeAll()
         }
+    }
+
+    /// The members this device signed out of `hubId` because the server reported their
+    /// account erased (``AdminJobRunner/revokeErasedMembers``, #2961 Model 3). Who is
+    /// erased is the server's word: a lying one could have this device revoke a real
+    /// member. The server's audit entry for the removal is the server's to write — or
+    /// not — so the admin whose device signed it is told here, on the device.
+    func erasureRevocations(hubId: String) -> [String] {
+        lock.withLock { erasureRevoked[hubId] ?? [] }
+    }
+
+    /// Record that this device signed `user` out of `hubId` on the server's report of
+    /// their erasure.
+    func noteErasureRevoked(hubId: String, user: String) {
+        let added: Bool = lock.withLock {
+            var members = erasureRevoked[hubId] ?? []
+            guard !members.contains(user) else { return false }
+            members.append(user)
+            erasureRevoked[hubId] = members
+            return true
+        }
+        // The banner refreshes on the chain-status notification.
+        if added { NotificationCenter.default.post(name: HubChainService.statusDidChange, object: hubId) }
     }
 
     /// One `(group, epoch)` this device holds.
