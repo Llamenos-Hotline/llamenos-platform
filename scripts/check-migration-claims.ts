@@ -29,8 +29,10 @@
  *     - retired; nothing may add it back.
  *   --against-open-prs (CI on pull_request; the pre-push hook)
  *     - no OLDER open PR adds a migration with the same prefix. Oldest PR
- *       keeps the claim, so two claimants never block each other. One
- *       `gh pr list` call, made only when this branch adds a migration.
+ *       keeps the claim, so two claimants never block each other. The sweep
+ *       is made only when this branch adds a migration: one `gh pr list`,
+ *       plus the paginated file list of each PR whose files that call cut
+ *       off (#3643). A PR whose files cannot all be listed fails the check.
  *
  * Usage:
  *   bun run migration:claims [--base <rev>] [--against-open-prs] [--pr <n>] [--root <repo>]
@@ -38,6 +40,7 @@
  * Exit: 0 clean, 1 a claim that cannot land, 2 the check itself could not run.
  */
 import { join } from 'node:path'
+import { GH_PR_FILES_PAGE_CAP } from '../orchestrator/src/review-and-merge'
 import {
   LEGACY_PREFIX,
   MigrationGraph,
@@ -249,18 +252,53 @@ function arg(name: string): string | undefined {
   return v
 }
 
+/** A `gh pr list` row: `files` may be only the first page of `changedFiles`. */
+type ListedPr = OpenPr & { changedFiles: number }
+
+function ghOut(root: string, what: string, args: string[]): string {
+  const gh = process.env.MIGRATION_CLAIMS_GH ?? 'gh'
+  const r = Bun.spawnSync([gh, ...args], { cwd: root, stdout: 'pipe', stderr: 'pipe', maxBuffer: 64 * 1024 * 1024 })
+  if (r.exitCode !== 0) throw new Error(`${what} failed: ${r.stderr.toString().trim()}`)
+  return r.stdout.toString()
+}
+
+/**
+ * Every file of a listed PR. `gh pr list --json files` stops at
+ * GH_PR_FILES_PAGE_CAP without saying so, and paths sort, so a large client
+ * change hides `drizzle/` entirely (#3643). A full page is re-read from the
+ * paginated REST list, which itself stops at 3000 files: a list shorter than
+ * the PR's own count throws, because a claim in the unread part is unknown.
+ */
+function allFiles(root: string, pr: ListedPr): OpenPr['files'] {
+  if (pr.files.length < GH_PR_FILES_PAGE_CAP) return pr.files
+  const pages = JSON.parse(
+    ghOut(root, `listing the files of open PR #${pr.number}`, [
+      'api', '--paginate', '--slurp', `repos/{owner}/{repo}/pulls/${pr.number}/files?per_page=100`,
+    ]),
+  ) as { filename: string }[][]
+  const files = pages.flat().map((f) => ({ path: f.filename }))
+  if (files.length < pr.changedFiles) {
+    throw new Error(
+      `open PR #${pr.number} changes ${pr.changedFiles} files, but only ${files.length} could be listed ` +
+        '(GitHub lists at most 3000), so what migrations it claims is unknown',
+    )
+  }
+  return files
+}
+
 /** The open-PR sweep. `MIGRATION_CLAIMS_GH` names the gh binary (tests substitute one). */
 function openPrs(root: string, self: string | undefined): { prs: OpenPr[]; selfCreatedAt?: string } {
-  const gh = process.env.MIGRATION_CLAIMS_GH ?? 'gh'
-  const r = Bun.spawnSync(
-    [gh, 'pr', 'list', '--state', 'open', '--limit', '300', '--json', 'number,createdAt,headRefName,files'],
-    { cwd: root, stdout: 'pipe', stderr: 'pipe' },
-  )
-  if (r.exitCode !== 0) throw new Error(`gh pr list failed: ${r.stderr.toString().trim()}`)
-  const all = JSON.parse(r.stdout.toString()) as OpenPr[]
+  const all = JSON.parse(
+    ghOut(root, 'gh pr list', [
+      'pr', 'list', '--state', 'open', '--limit', '300', '--json', 'number,createdAt,headRefName,files,changedFiles',
+    ]),
+  ) as ListedPr[]
   const branch = git(root, 'rev-parse', '--abbrev-ref', 'HEAD').trim()
   const mine = all.find((p) => (self !== undefined ? String(p.number) === self : p.headRefName === branch))
-  return { prs: all.filter((p) => p !== mine), selfCreatedAt: mine?.createdAt }
+  return {
+    prs: all.filter((p) => p !== mine).map((p) => ({ ...p, files: allFiles(root, p) })),
+    selfCreatedAt: mine?.createdAt,
+  }
 }
 
 async function main() {

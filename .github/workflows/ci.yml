@@ -3845,9 +3845,9 @@ jobs:
       # A numbered migration that cannot land as named (a number the base or
       # an older open PR already has, a stale prevId), and a timestamped one
       # without its snapshot, fail HERE with the command that fixes them,
-      # instead of in the merge group (#2391). The open-PR sweep is one
-      # `gh pr list`, made only when the PR adds a migration, and only on
-      # pull_request: in a merge group the queue has already ordered them.
+      # instead of in the merge group (#2391). The open-PR sweep reads every
+      # open PR's files, is made only when the PR adds a migration, and only
+      # on pull_request: in a merge group the queue has already ordered them.
       - name: Check migration claims
         id: claims
         env:
