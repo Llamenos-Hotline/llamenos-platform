@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { REPO, gh, ghJson } from './gh.js'
+import { GH_PR_FILES_PAGE_CAP } from './gh-pr-files.js'
 import {
   GITHUB_API, appApiRequest, checkVerdictRecorder, describeRecorderFailure, fetchAppHttp,
   githubErrorDetail, mintInstallationToken, VerdictRecorderError,
@@ -273,15 +274,6 @@ interface GhPrViewForReview {
   title?: string
   body?: string | null
 }
-
-/**
- * `gh pr view --json files` returns at most this many files — the GraphQL
- * connection's first page. On a larger PR the list is silently truncated:
- * #3247 (394 files) reads back 100, so every decision made from it (the impact
- * tier, which reviewer profiles run, which files a salvaged verdict says were
- * not reached) would be made from a quarter of the diff.
- */
-export const GH_PR_FILES_PAGE_CAP = 100
 
 export interface ChangedFileStat {
   path: string

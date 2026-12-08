@@ -40,7 +40,7 @@
  * Exit: 0 clean, 1 a claim that cannot land, 2 the check itself could not run.
  */
 import { join } from 'node:path'
-import { GH_PR_FILES_PAGE_CAP } from '../orchestrator/src/review-and-merge'
+import { GH_PR_FILES_PAGE_CAP } from '../orchestrator/src/gh-pr-files'
 import {
   LEGACY_PREFIX,
   MigrationGraph,
