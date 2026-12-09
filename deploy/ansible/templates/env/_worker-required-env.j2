@@ -330,7 +330,7 @@ SIP_REGISTRAR_SECRET={{ sip_registrar_secret }}
    and /api/telephony/sip-token then emits STUN only — a valid ICE
    configuration, a 200, and no media path for a volunteer behind a symmetric
    NAT (common on mobile carriers, i.e. exactly the volunteers this is for).
-   TURN_SECRET must equal roles/llamenos-coturn's --static-auth-secret: the
+   TURN_SECRET must equal roles/llamenos-coturn's static-auth-secret (turnserver.conf): the
    worker MINTS credentials under it and coturn VERIFIES them. Both render from
    `turn_secret`, so they cannot drift.
    Gated on the role that runs the relay, so these never name a host that

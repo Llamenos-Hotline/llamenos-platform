@@ -50,15 +50,24 @@ services:
     read_only: true
     tmpfs:
       - /var/tmp:size=8M
+    # The shared secret lives in this file and nowhere on the command line. A
+    # container's argv is /proc/<pid>/cmdline, readable by EVERY account on the
+    # host, and with the secret a local account could mint TURN credentials and
+    # relay to the allowed media peer. The file is rendered by the role at 0400,
+    # owned by the uid coturn runs as (65534 — the image's USER, and the role
+    # sets `userns_mode: host` above, so that is the host uid as well), so only
+    # that process and root can read it. (#3530)
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
     # Time-limited per-volunteer credentials (the RFC 8489 long-term-credential
     # REST convention): the worker mints `username = <expiry>:<vol_…>` /
     # `credential = base64(HMAC-SHA1(TURN_SECRET, username))` for
     # /api/telephony/sip-token (apps/worker/telephony/registrar.ts
     # `mintTurnCredentials`), and coturn verifies them against the shared
-    # --static-auth-secret below. The secret never leaves the server side, and a
-    # seized client credential dies at its expiry. So TURN_SECRET here and
-    # TURN_SECRET in the app's .env MUST be the same value — they are, because
-    # both render from `turn_secret`.
+    # `static-auth-secret` in turnserver.conf (-c below). The secret never leaves
+    # the server side, and a seized client credential dies at its expiry. So
+    # TURN_SECRET here and TURN_SECRET in the app's .env MUST be the same value —
+    # they are, because both render from `turn_secret`.
     #
     # No --no-auth and no --lt-cred-mech: an open relay is abuse infrastructure,
     # and this one is reachable from the internet by design.
@@ -108,10 +117,10 @@ services:
     # the address in --denied-peer-ip. The ranges and the allowance still hold on
     # such a host; the host-address denial does not.
     command: >
+      -c /etc/coturn/turnserver.conf
       --realm={{ turn_realm }}
       --fingerprint
       --use-auth-secret
-      --static-auth-secret={{ turn_secret }}
       --listening-port={{ turn_port }}
       --min-port={{ turn_relay_min_port }}
       --max-port={{ turn_relay_max_port }}

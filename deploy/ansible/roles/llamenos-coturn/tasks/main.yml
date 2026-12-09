@@ -25,7 +25,7 @@
 
 # Asserted here as well as in preflight: this role can be invoked on its own
 # with `--tags coturn`, which never runs preflight.yml. An empty secret renders
-# `--static-auth-secret=` and coturn then honours a credential the worker cannot
+# `static-auth-secret=` and coturn then honours a credential the worker cannot
 # have minted, i.e. nothing registers and nothing says why.
 - name: Assert the TURN shared secret and host are set
   ansible.builtin.assert:
@@ -106,16 +106,36 @@
     group: "{{ deploy_group }}"
     mode: "0750"
 
+# The shared secret, in a file of its own and not on coturn's command line (#3530).
+# A container's argv is /proc/<pid>/cmdline, readable by every account on the
+# host; with the secret a local account could mint TURN credentials and relay to
+# the allowed media peer. 0400 and owned by uid/gid 65534, the user the coturn
+# image runs as and, because the compose file sets `userns_mode: host`, the host
+# uid as well: only the relay process and root can read it. no_log: the task's
+# diff would otherwise print the secret into the play output.
+#
+# It is written BEFORE the compose file so a restart triggered by the compose
+# change never starts coturn against a config that is not there yet.
+- name: Template coturn config (holds the TURN shared secret)
+  ansible.builtin.template:
+    src: turnserver.conf.j2
+    dest: "{{ app_dir }}/services/coturn/turnserver.conf"
+    owner: "65534"
+    group: "65534"
+    mode: "0400"
+  no_log: true
+  notify: Restart coturn service
+
 - name: Template coturn compose file
   ansible.builtin.template:
     src: compose/coturn.j2
     dest: "{{ app_dir }}/services/coturn/docker-compose.yml"
     owner: "{{ deploy_user }}"
     group: "{{ deploy_group }}"
-    # 0600, not 0640: the compose file carries --static-auth-secret on the
-    # command line. Every other service role's compose file is 0640 because it
-    # holds no secret.
-    mode: "0600"
+    # 0640 like every other service role's compose file: it holds no secret
+    # since the shared secret moved to turnserver.conf above (it used to carry
+    # --static-auth-secret on the command line, hence 0600).
+    mode: "0640"
   notify: Restart coturn service
 
 # The relay is useless behind a closed firewall, and the ports it needs are not

@@ -1,0 +1,11 @@
+# coturn configuration — managed by Ansible. Do not edit manually.
+#
+# This file exists to carry the one value that must not be on coturn's command
+# line (#3530): the command line of a container is /proc/<pid>/cmdline, which
+# every account on the host can read. The role installs it at mode 0400, owned
+# by uid 65534 (the coturn image's user), so only the relay itself and root can
+# read it. Every other option is in docker-compose.yml.
+#
+# It MUST equal TURN_SECRET in the app's .env: the worker mints credentials under
+# it and coturn verifies them against it. Both render from `turn_secret`.
+static-auth-secret={{ turn_secret }}
