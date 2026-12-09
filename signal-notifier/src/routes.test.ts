@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeAll, afterAll, beforeEach } from 'vitest'
+import { describe, expect, test, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import { createHmac } from 'node:crypto'
 import { buildRoutes, type AuthConfig } from './routes'
 import { IdentifierStore } from './store'
@@ -340,6 +340,130 @@ describe('notifier routes (PostgreSQL)', () => {
       expect(failed[0].errorMessage).toBe(code)
       const everything = JSON.stringify(await ctx.db.select().from(signalAuditLog))
       expect(everything).not.toContain('5551234567')
+    })
+
+    describe('the disappearing timer is set on the conversation, not sent on the message (#3508)', () => {
+      interface Seen {
+        method: string
+        url: string
+        body: Record<string, unknown>
+      }
+      let seen: Seen[]
+      let putReply: { status: number; body: string }
+      let timerBridge: Server
+      let timerBridgeUrl: string
+
+      beforeAll(async () => {
+        timerBridge = createServer((req, res) => {
+          const chunks: Buffer[] = []
+          req.on('data', (d: Buffer) => chunks.push(d))
+          req.on('end', () => {
+            seen.push({
+              method: req.method ?? '',
+              url: req.url ?? '',
+              body: JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'),
+            })
+            const r = req.method === 'PUT' ? putReply : { status: 201, body: '{"timestamp":1}' }
+            res.writeHead(r.status, { 'content-type': 'application/json' })
+            res.end(r.body)
+          })
+        })
+        await new Promise<void>((resolve) => timerBridge.listen(0, '127.0.0.1', resolve))
+        timerBridgeUrl = `http://127.0.0.1:${(timerBridge.address() as AddressInfo).port}`
+      })
+
+      afterAll(async () => {
+        await new Promise((resolve) => timerBridge.close(resolve))
+      })
+
+      beforeEach(() => {
+        seen = []
+        putReply = { status: 204, body: '' }
+      })
+
+      function notify(app: ReturnType<typeof buildRoutes>, hash: string, timer?: number) {
+        return app.fetch(new Request('http://localhost/notify', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${API_KEY}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ identifierHash: hash, message: 'hello', disappearingTimerSeconds: timer }),
+        }))
+      }
+
+      function app() {
+        return buildRoutes(
+          auth, TOKEN_SECRET, store,
+          { bridgeUrl: timerBridgeUrl, bridgeApiKey: '', registeredNumber: '+15550000000' },
+          audit
+        )
+      }
+
+      test('the contacts call precedes the send and the send has no message_timer', async () => {
+        await store.register('hash-timer', PHONE, 'phone')
+        const res = await notify(app(), 'hash-timer', 86400)
+        expect(res.status).toBe(200)
+        expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual([
+          `PUT /v1/contacts/${encodeURIComponent('+15550000000')}`,
+          'POST /v2/send',
+        ])
+        expect(seen[0].body).toEqual({ recipient: PHONE, expiration_in_seconds: 86400 })
+        expect(Object.keys(seen[1].body)).not.toContain('message_timer')
+      })
+
+      test('the timer is set once per recipient and again when the configured value changes', async () => {
+        await store.register('hash-once', PHONE, 'phone')
+        const a = app()
+        for (const timer of [3600, 3600, 3600, 7200, 7200]) expect((await notify(a, 'hash-once', timer)).status).toBe(200)
+        expect(seen.filter((r) => r.method === 'PUT').map((r) => r.body.expiration_in_seconds)).toEqual([3600, 7200])
+        expect(seen.filter((r) => r.method === 'POST')).toHaveLength(5)
+      })
+
+      test('0 turns the timer off', async () => {
+        await store.register('hash-off', PHONE, 'phone')
+        expect((await notify(app(), 'hash-off', 0)).status).toBe(200)
+        expect(seen[0].body).toEqual({ recipient: PHONE, expiration_in_seconds: 0 })
+      })
+
+      test('no configured timer leaves the conversation alone', async () => {
+        await store.register('hash-none', PHONE, 'phone')
+        expect((await notify(app(), 'hash-none')).status).toBe(200)
+        expect(seen.map((r) => r.method)).toEqual(['POST'])
+      })
+
+      test('a timer that could not be set is an audited failure and the message is not sent', async () => {
+        await store.register('hash-fail', PHONE, 'phone')
+        putReply = { status: 400, body: `{"error":"Unregistered user ${PHONE}"}` }
+        const errors: string[] = []
+        const spy = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void errors.push(a.join(' ')))
+        let res: Response
+        try {
+          res = await notify(app(), 'hash-fail', 86400)
+        } finally {
+          spy.mockRestore()
+        }
+        expect(res.status).toBe(502)
+        expect(seen.map((r) => r.method)).toEqual(['PUT'])
+        const failed = (await ctx.db.select().from(signalAuditLog)).filter((r) => r.action === 'notify_failed')
+        expect(failed).toHaveLength(1)
+        expect(failed[0].errorMessage).toBe('expiration_failed')
+        expect(errors.join('\n')).toContain('unregistered')
+        expect(errors.join('\n')).not.toContain('5551234567')
+        expect(JSON.stringify(await ctx.db.select().from(signalAuditLog))).not.toContain('5551234567')
+      })
+
+      test('a failed timer set is retried by the next message', async () => {
+        await store.register('hash-retry', PHONE, 'phone')
+        const a = app()
+        putReply = { status: 500, body: '' }
+        const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        try {
+          expect((await notify(a, 'hash-retry', 3600)).status).toBe(502)
+        } finally {
+          spy.mockRestore()
+        }
+        putReply = { status: 204, body: '' }
+        expect((await notify(a, 'hash-retry', 3600)).status).toBe(200)
+        expect(seen.map((r) => r.method)).toEqual(['PUT', 'PUT', 'POST'])
+      })
     })
 
     test('rotating the bearer token leaves stored identifiers readable', async () => {
