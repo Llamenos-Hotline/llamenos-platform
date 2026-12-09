@@ -157,6 +157,7 @@ async function runSchedulerUntil(
   scheduler.start({
     ...schedulerServiceDeps(services),
     resolveAdapter: async () => null,
+    resolveTelephony: async () => null,
     resolveIdentifier: async () => null,
     // The registry's own ledger, as the entrypoint wires it; these hubs track no
     // provider recordings, so no adapter is ever asked.

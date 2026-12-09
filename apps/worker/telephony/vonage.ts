@@ -2,12 +2,17 @@ import { safeFetch } from '../lib/safe-fetch'
 import { createLogger } from '../lib/logger'
 import {
   ProviderRecordingDeleteError,
+  ProviderCallStateError,
+  parseProviderTime,
+  readCallStateBody,
+  refuseCallStateResponse,
   assertHangupResponse,
   assertRecordingDeleted,
   collectRingResults,
 } from './adapter'
 import type {
   TelephonyAdapter,
+  ProviderCallState,
   IncomingCallParams,
   CaptchaResponseParams,
   CallAnsweredParams,
@@ -426,6 +431,34 @@ export class VonageAdapter implements TelephonyAdapter {
    */
   async webhookReplayKey(request: Request): Promise<string> {
     return `${this.signingInput(request)}\n${await request.clone().text()}`
+  }
+
+  /**
+   * `GET /v1/calls/{uuid}` (#3510). `started`, `ringing`, `answered` and `machine`
+   * are up; every other documented status is terminal. A 404 is not read as
+   * ended: Vonage keeps the call's record, so a missing one is a wrong lookup.
+   */
+  async getCallState(callSid: string): Promise<ProviderCallState> {
+    const res = await this.vonageApi(`/v1/calls/${encodeURIComponent(callSid)}`, { method: 'GET' })
+    if (!res.ok) return refuseCallStateResponse(res, 'Vonage')
+    const body = await readCallStateBody(res, 'Vonage')
+    switch (body.status) {
+      case 'started':
+      case 'ringing':
+      case 'answered':
+      case 'machine':
+        return { state: 'live' }
+      case 'completed':
+      case 'busy':
+      case 'cancelled':
+      case 'failed':
+      case 'rejected':
+      case 'timeout':
+      case 'unanswered':
+        return { state: 'ended', endedAt: parseProviderTime(body.end_time) }
+      default:
+        throw new ProviderCallStateError('Vonage', `unrecognised call status ${JSON.stringify(body.status)}`)
+    }
   }
 
   async getCallRecording(callSid: string): Promise<ArrayBuffer | null> {

@@ -67,7 +67,7 @@ import {
   startActiveShiftReaperWorker,
   stopActiveShiftReaperWorker,
 } from '../lib/active-shift-reaper-worker'
-import type { ProviderMediaEraser } from './provider-recordings'
+import type { ProviderMediaEraser, TelephonyAdapterForHub } from './provider-recordings'
 import type { IncidentNotifier, IncidentService } from './incidents'
 import type { RetentionService } from './retention'
 import type { ErasureService } from './erasure'
@@ -134,6 +134,12 @@ export type TaskSchedulerServiceDeps = {
 
 export interface TaskSchedulerDeps extends TaskSchedulerServiceDeps {
   resolveAdapter: AdapterResolver
+  /**
+   * A hub's telephony adapter — what the stuck-call reaper asks whether an
+   * in-progress call is still up (#3510). Built by the entrypoint, which alone
+   * can resolve a hub's adapter.
+   */
+  resolveTelephony: TelephonyAdapterForHub
   /**
    * Deletes provider-held caller audio through each hub's TelephonyAdapter
    * (#2297) — for the retention purge, the hub shred and the voicemail sweep.
@@ -259,7 +265,7 @@ export class TaskScheduler {
     // fixed schedule. Previously this only happened lazily, as a side effect of
     // `CallsService.getActiveCalls(hubId)` — so a hub with no open dashboard
     // leaked `active_calls`/`call_tokens` rows indefinitely (#1136).
-    startStaleCallReaperWorker(deps.callsService)
+    startStaleCallReaperWorker(deps.callsService, deps.resolveTelephony)
     started.push('stale-call-reaper')
 
     // Voicemail recordings whose provider-side deletion failed are retried

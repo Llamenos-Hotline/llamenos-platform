@@ -3,6 +3,10 @@ import { buildWebhookUrl } from '../lib/webhook-url'
 import { createLogger } from '../lib/logger'
 import {
   assertHangupResponse,
+  ProviderCallStateError,
+  parseProviderTime,
+  readCallStateBody,
+  refuseCallStateResponse,
   assertRecordingDeleted,
   collectRingResults,
   combineReadings,
@@ -11,6 +15,7 @@ import {
 } from './adapter'
 import type {
   TelephonyAdapter,
+  ProviderCallState,
   IncomingCallParams,
   CaptchaResponseParams,
   CallAnsweredParams,
@@ -324,6 +329,29 @@ export class PlivoAdapter implements TelephonyAdapter {
     // Throws when EVERY leg failed (total outage) — see AllDialsFailedError. A partial
     // failure returns whatever succeeded (#1136).
     return collectRingResults(calls, 'Plivo', (msg, err) => logger.error(msg, err))
+  }
+
+  /**
+   * `GET /Call/{uuid}/?status=live` answers 200 while the call is up. When it
+   * does not, the call's CDR (`GET /Call/{uuid}/`) is what proves it ended: a
+   * lookup that finds neither has told us nothing — the CDR can lag the hangup
+   * — so it rejects rather than being read as "ended" (#3510).
+   */
+  async getCallState(callSid: string): Promise<ProviderCallState> {
+    const id = encodeURIComponent(callSid)
+    const live = await this.plivoApi(`/Call/${id}/?status=live`, { method: 'GET' })
+    if (live.ok) return { state: 'live' }
+    if (live.status !== 404) return refuseCallStateResponse(live, 'Plivo')
+
+    const cdr = await this.plivoApi(`/Call/${id}/`, { method: 'GET' })
+    if (!cdr.ok) return refuseCallStateResponse(cdr, 'Plivo')
+    const body = await readCallStateBody(cdr, 'Plivo')
+    // A CDR is written once the call has hung up; one that names no end is not proof of one.
+    const endedAt = parseProviderTime(body.end_time)
+    if (!endedAt && typeof body.hangup_cause_name !== 'string') {
+      throw new ProviderCallStateError('Plivo', 'the call detail record carries no end')
+    }
+    return { state: 'ended', endedAt }
   }
 
   async cancelRinging(callSids: string[], exceptSid?: string): Promise<void> {

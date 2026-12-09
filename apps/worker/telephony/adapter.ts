@@ -45,6 +45,53 @@ export interface WebhookRecordingStatus {
 }
 
 /**
+ * What a provider says about one call (`TelephonyAdapter.getCallState`). `endedAt`
+ * is the provider's own end time, when it reports one — the call record's duration
+ * is measured to it rather than to whenever this server noticed.
+ */
+export type ProviderCallState =
+  | { state: 'live' }
+  | { state: 'ended'; endedAt?: Date }
+
+/** A provider's timestamp as a Date, or undefined when it is absent or unparseable. */
+export function parseProviderTime(value: unknown): Date | undefined {
+  if (typeof value !== 'string' || value === '') return undefined
+  const ms = Date.parse(value)
+  return Number.isNaN(ms) ? undefined : new Date(ms)
+}
+
+/** `getCallState` failed to get an answer it can stand behind: the call is left alone. */
+export class ProviderCallStateError extends Error {
+  constructor(provider: string, detail: string) {
+    super(`${provider} call state unavailable: ${detail}`)
+    this.name = 'ProviderCallStateError'
+  }
+}
+
+/**
+ * Read a call-status response body as JSON, or reject: a provider that answers
+ * 2xx with something unreadable has told us nothing.
+ */
+export async function readCallStateBody(res: Response, provider: string): Promise<Record<string, unknown>> {
+  let body: unknown
+  try {
+    body = await res.json()
+  } catch {
+    throw new ProviderCallStateError(provider, 'the response was not JSON')
+  }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new ProviderCallStateError(provider, 'the response was not an object')
+  }
+  return body as Record<string, unknown>
+}
+
+/** A non-2xx the provider does not document as "the call is over": rejects with the status. */
+export async function refuseCallStateResponse(res: Response, provider: string): Promise<never> {
+  const detail = await res.text().catch(() => '')
+  throw new ProviderCallStateError(provider, `${res.status}${detail ? ` ${detail.slice(0, 200)}` : ''}`)
+}
+
+/**
  * TelephonyAdapter — abstract interface for telephony providers.
  * All telephony logic goes through this adapter.
  * Twilio is the first implementation; designed for future provider swaps (e.g., SIP trunks).
@@ -241,6 +288,35 @@ export interface TelephonyAdapter {
    * 404, rejects in every other case (including a call still in progress).
    */
   deleteCallLog?(callSid: string): Promise<void>
+
+  /**
+   * Ask the provider whether a call is still up (#3510). The calls service uses
+   * it to settle a call whose final status callback never arrived — the answering
+   * volunteer is otherwise busy for the whole `IN_PROGRESS_TTL_MS`.
+   *
+   * `callSid` is the call's own id — the caller's leg, the one the server keyed
+   * the call on — and the answer is about that leg.
+   *
+   * Present ONLY on adapters whose provider documents a call-status lookup. An
+   * adapter without it is NOT reconciled: its in-progress calls end on the
+   * provider's callback or on the staleness TTL, and nothing in between (see
+   * `CallsService.reconcileInProgressCalls`). `telephony-call-state-coverage.test.ts`
+   * pins which adapters those are, so a new adapter must pick a side.
+   *
+   * The contract is asymmetric on purpose, because the two mistakes are not
+   * equal: settling a call that is still live frees a volunteer who is talking to
+   * a caller in crisis, while failing to settle one only delays the TTL. So:
+   *
+   *  - resolve `{ state: 'ended' }` ONLY on the provider's positive statement
+   *    that the call has ended (a documented terminal status, or its documented
+   *    "no longer live" answer);
+   *  - resolve `{ state: 'live' }` when it says the call is up;
+   *  - REJECT for everything else — a transport or auth failure, a non-2xx the
+   *    provider does not document as "ended", an unrecognised status string, a
+   *    malformed body. A rejection leaves the call alone; it is never read as
+   *    "ended".
+   */
+  getCallState?(callSid: string): Promise<ProviderCallState>
 
   // --- Webhook parsing (provider-specific field names → agnostic types) ---
 
