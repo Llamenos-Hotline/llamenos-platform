@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
@@ -47,15 +48,27 @@ class CaseDetailSteps : BaseSteps() {
     @Given("an unassigned case detail is open")
     fun anUnassignedCaseDetailIsOpen() {
         aCaseDetailIsOpen()
-        // "Unassigned" means not assigned to the signed-in user: the assign button is enabled only
-        // then, and the unassign button is shown only when assigned. Say so rather than assume it.
+        // The seeded case is assigned to the signed-in user (a record is sealed to its assignees),
+        // so "unassigned" has to be brought about: through the app's own unassign action, which the
+        // case then has to show having taken effect. The assign button is enabled only for a case
+        // not assigned to the signed-in user, so waiting on that is waiting on the state the
+        // scenario needs - and a case that never gets there fails here, not in the When.
         clickTag("case-tab-details")
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("case-assign-btn-header").fetchSemanticsNodes().isNotEmpty()
         }
-        check(composeRule.onAllNodesWithTag("case-unassign-btn").fetchSemanticsNodes().isEmpty()) {
-            "the case opened is already assigned to the signed-in user, so this scenario cannot assign it"
+        if (composeRule.onAllNodesWithTag("case-unassign-btn").fetchSemanticsNodes().isNotEmpty()) {
+            onNodeWithTag("case-unassign-btn").performScrollTo()
+            clickTag("case-unassign-btn")
+            try {
+                composeRule.waitUntil(10_000) {
+                    composeRule.onAllNodesWithTag("case-unassign-btn").fetchSemanticsNodes().isEmpty()
+                }
+            } catch (e: ComposeTimeoutException) {
+                throw AssertionError("The case could not be unassigned from the signed-in user", e)
+            }
         }
+        onNodeWithTag("case-assign-btn-header").performScrollTo().assertIsEnabled()
     }
 
     // ---- When ----
