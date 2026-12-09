@@ -328,26 +328,54 @@ used to break when the catalogue grew:
   Under the newest version this is the role itself, so a hub whose bundles are current behaves
   exactly as before. A role with no recorded version is bounded to version 1, the narrowest reading.
 - **New permissions reach a hub's roles only through a signed act.** An admin device signs the
-  `catalog` link, then re-signs each bundle the growth added to. The desktop admin job `adopt-catalog`
-  offers this automatically when the shipped catalogue is newer than the chain. Until a bundle is
-  re-signed, its role keeps resolving to its old version's permissions: nothing is lost, and nothing
-  is gained without a signature. A bundle may not name a permission from a version the chain has not
-  adopted (`chain_permission_after_catalog`).
+  `catalog` link, then re-signs each bundle the growth added to. Until a bundle is re-signed, its
+  role keeps resolving to its old version's permissions: nothing is lost, and nothing is gained
+  without a signature. A bundle may not name a permission from a version the chain has not adopted
+  (`chain_permission_after_catalog`). The version adopted is always the newest **this client
+  ships**, never one a server names.
+- **What a device signs with nobody looking, and what waits for an admin.** No signature may cover
+  permissions nobody saw, so the desktop admin job `adopt-catalog`, which runs unattended every
+  minute, signs an upgrade only when **all** of it is content the client computed itself and would
+  grant unattended anyway:
+  - every re-signed bundle is a **shipped default role**, and its new set is the client's **own**
+    definition of that role at the shipped version (`shippedCatalogPlan`). The server is not asked
+    for it;
+  - every re-signed bundle passes the same `autoGrantable` rule that signs pending members in. That
+    rule is called directly, not re-implemented. It refuses a bundle that confers role management
+    or any reader-purpose permission, or that grants anything the signing device does not already
+    hold.
+
+  If any part fails these tests, the job signs **nothing**, the `catalog` link included, so the
+  chain never moves ahead of bundles no admin has re-signed. A **custom** role's new set can only
+  come from the server, so it never qualifies. Neither does the hub admin role, which confers role
+  management. Such an upgrade is shown to an admin instead (`CatalogUpgradeReview` on the users
+  page, `reviewCatalogUpgrade`): each role, with exactly the ids re-signing adds. Confirming signs
+  that plan and nothing else (`confirmCatalogUpgrade`). If what is left to sign changed since it was
+  shown, the confirmation is refused (`HubCatalogUpgradeChangedError`).
 - **An interrupted upgrade is resumed, and is never reported done before it is.** The `catalog`
   link and the re-signed bundles are separate appends, so a run can stop between them: a dropped
   connection, a closed app, or another device's link winning the head race. The chain then shows
   the half-done state itself: it is at the new version, and some bundle is still signed under an
   older one. Whether there is work left is decided from the verified chain alone
-  (`catalogUpgradePending`: the chain or any bundle is behind the shipped version), so the next run
-  of `adopt-catalog` on **any** admin device finishes it. Each bundle is judged against the version
+  (`catalogUpgradePending`: the chain or any bundle is behind the shipped version), so the next
+  confirmation, or the next run of `adopt-catalog` when only unattended work is left, finishes it
+  on **any** admin device. Each bundle is judged against the version
   **it** was signed under. A bundle that gained nothing is re-signed too, so a finished upgrade
   leaves no bundle behind. A bundle the server names more than growth for is left bounded to its own
-  version, because that is a role edit and not this job's to sign. Every chain write
+  version, because that is a role edit and not catalogue growth. Every chain write
   (`appendIntents`) succeeds only once the re-verified chain leaves nothing to sign. Otherwise it
   fails with `HubChainWriteIncompleteError`. A lost head race is re-decided from the new head, never
   read as success.
 - The escrow-key route asks what the chain asks: under the hub chain's version, a reader purpose or
   permission a later version introduced is no requirement yet (`hubEscrowManagePermissions`).
+- **No code tests a resolved hub authority for a literal `domain:*`.** Once a later version adds
+  under a domain, a role bounded to an older version holds that domain's ids, not the wildcard. Every
+  question asked in wildcard form goes through the same function the authority was resolved with.
+  That covers the entity-type bypass (`cases:*`), the grant ceiling for a role's permissions, and
+  the hub-owned role ceiling. Each asks `boundedShortfall`, which applies `boundToCatalog` to the
+  requirement's wildcards at the hub chain's version. An id the requirement names explicitly is
+  never dropped, even if the version predates it. A wildcard survives in `boundToCatalog` where
+  nothing later was added under it, because some guards name ids the catalogue does not list.
 
 **Why this design, and not the alternative.** The other candidate kept wildcard *patterns* in the
 bundles and expanded them at check time against a catalogue version the chain pins. Several things
