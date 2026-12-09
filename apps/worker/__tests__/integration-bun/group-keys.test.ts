@@ -21,7 +21,7 @@ import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { auditLog, envelopeRevocationJobs, groupGrants, hubs, indexKeyWraps, sealedDocumentHeaders, sigchainLinks, threadKeyGenerations, users } from '../../db/schema'
+import { auditLog, auditUserKeys, envelopeRevocationJobs, groupGrants, hubs, indexKeyWraps, sealedDocumentHeaders, sigchainLinks, threadKeyGenerations, users } from '../../db/schema'
 import { AuditService } from '../../services/audit'
 import { ErasureService } from '../../services/erasure'
 import { createSettingsDomain } from '../../services/settings-domain'
@@ -58,6 +58,7 @@ afterAll(async () => {
     await db.delete(hubs).where(inArray(hubs.id, createdHubs))
   }
   if (createdUsers.length > 0) {
+    await db.delete(auditUserKeys).where(inArray(auditUserKeys.userPubkey, createdUsers))
     await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, createdUsers))
     await db.delete(users).where(inArray(users.pubkey, createdUsers))
   }
@@ -736,5 +737,92 @@ describe('a hub shred and the writes racing it (#2961 review)', () => {
     // And the hub refuses the write from now on.
     const again = await db.transaction(tx => keys.putHubValue(tx, hubId, HUB_VALUE_TYPE.tag, racingId, racing)).catch(e => e)
     expect((again as ServiceError).code).toBe('hub_shredded')
+  })
+})
+
+describe('a user-actor audit entry logged inside the caller\'s transaction (#3668)', () => {
+  // Production's wiring (services/index.ts): a keyed service, so a user
+  // actor's details are sealed under that user's audit key, which the append
+  // looks up, creates or repairs. On the gated pool (`createDatabase`) any of
+  // that reaching the root pool from inside the caller's transaction is a
+  // PoolReentryError that aborts the caller's own write.
+  // One server secret for every service here: a key stored by one is opened by the next.
+  const serverSecret = randomBytes(32)
+  const keyed = (recipients: string[] = []) => new AuditService(db, {
+    serverSecret,
+    resolveAdminRecipients: async () => recipients,
+    keyStore: erasure,
+  })
+
+  async function userAndHub() {
+    const pubkey = bytesToHex(randomBytes(32))
+    await db.insert(users).values({ pubkey })
+    createdUsers.push(pubkey)
+    const hubId = `hub-audit-within-${crypto.randomUUID()}`
+    await db.insert(hubs).values({ id: hubId, name: hubId, slug: hubId, createdBy: 'integration-test' })
+    createdHubs.push(hubId)
+    return { pubkey, hubId }
+  }
+  const keyRowOf = async (pubkey: string) =>
+    (await db.select().from(auditUserKeys).where(eq(auditUserKeys.userPubkey, pubkey)))[0] ?? null
+  const entriesOf = (hubId: string) => db.select().from(auditLog).where(eq(auditLog.hubId, hubId))
+
+  it('a user with no audit key yet: the key is made inside the transaction, and the entry commits with it', async () => {
+    const audit = keyed()
+    const { pubkey, hubId } = await userAndHub()
+    expect(await keyRowOf(pubkey)).toBeNull()
+
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM hubs WHERE id = ${hubId} FOR NO KEY UPDATE`)
+      await audit.log('hubChainLinkAppended', pubkey, { seq: 1 }, hubId, undefined, tx)
+    })
+
+    expect(await keyRowOf(pubkey)).not.toBeNull()
+    const [entry] = await entriesOf(hubId)
+    expect(entry.actorPubkey).toBe(pubkey)
+    expect(entry.details, 'a user actor\'s details are sealed at rest').not.toEqual({ seq: 1 })
+    const { entries } = await audit.list(hubId)
+    expect(entries.map(e => e.details)).toEqual([{ seq: 1 }])
+    expect(await audit.verifyChain(hubId)).toMatchObject({ valid: true })
+  })
+
+  it('a user whose key already exists: the lookup runs inside the transaction', async () => {
+    const audit = keyed()
+    const { pubkey, hubId } = await userAndHub()
+    await audit.log('hubChainLinkAppended', pubkey, { seq: 1 }, hubId)
+    expect(await keyRowOf(pubkey)).not.toBeNull()
+
+    await db.transaction(tx => audit.log('hubChainLinkAppended', pubkey, { seq: 2 }, hubId, undefined, tx))
+
+    const { entries } = await audit.list(hubId)
+    expect(entries.map(e => e.details)).toHaveLength(2)
+    expect(entries.map(e => e.details)).toEqual(expect.arrayContaining([{ seq: 1 }, { seq: 2 }]))
+  })
+
+  it('a key stored without admin envelopes is repaired inside the transaction', async () => {
+    const { pubkey, hubId } = await userAndHub()
+    await keyed([]).log('hubChainLinkAppended', pubkey, { seq: 1 }, hubId)
+    expect((await keyRowOf(pubkey))?.adminEnvelopes).toEqual([])
+
+    const admin = bytesToHex(x25519.getPublicKey(randomBytes(32)))
+    await db.transaction(tx => keyed([admin]).log('hubChainLinkAppended', pubkey, { seq: 2 }, hubId, undefined, tx))
+
+    expect((await keyRowOf(pubkey))?.adminEnvelopes).toHaveLength(1)
+    expect(await entriesOf(hubId)).toHaveLength(2)
+  })
+
+  it('a transaction that rolls back takes the entry and the key it made with it', async () => {
+    const audit = keyed()
+    const { pubkey, hubId } = await userAndHub()
+    const abort = new Error('the caller\'s write failed')
+
+    const outcome = await db.transaction(async (tx) => {
+      await audit.log('hubChainLinkAppended', pubkey, { seq: 1 }, hubId, undefined, tx)
+      throw abort
+    }).catch((error: unknown) => error)
+
+    expect(outcome).toBe(abort)
+    expect(await entriesOf(hubId)).toEqual([])
+    expect(await keyRowOf(pubkey)).toBeNull()
   })
 })

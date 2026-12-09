@@ -1308,10 +1308,16 @@ export class ErasureService {
   // Audit user key management
   // ---------------------------------------------------------------------------
 
+  /**
+   * `db` is the caller's transaction when the read belongs to it (an audit
+   * append inside a caller's transaction, AuditService.log `within`): the root
+   * pool refuses a query from inside an open transaction (#1208, #3668).
+   */
   async getAuditUserKey(
     userPubkey: string,
+    db: Pick<Database, 'select'> = this.db,
   ): Promise<typeof auditUserKeys.$inferSelect | null> {
-    const [row] = await this.db
+    const [row] = await db
       .select()
       .from(auditUserKeys)
       .where(eq(auditUserKeys.userPubkey, userPubkey))
@@ -1352,15 +1358,20 @@ export class ErasureService {
    *
    * `create` produces the key material (caller owns the crypto); it runs at
    * most once per call, inside the lock.
+   *
+   * On `db`, the caller's transaction when there is one: the creation is then
+   * a savepoint of it, and its lock is held until the caller's transaction
+   * ends — a key made for an entry that rolls back is rolled back with it.
    */
   async ensureAuditUserKey(
     userPubkey: string,
     create: () => Promise<{ encryptedKey: string; adminEnvelopes: unknown[] }>,
+    db: Pick<Database, 'select' | 'transaction'> = this.db,
   ): Promise<typeof auditUserKeys.$inferSelect | null> {
-    const existing = await this.getAuditUserKey(userPubkey)
+    const existing = await this.getAuditUserKey(userPubkey, db)
     if (existing) return existing
 
-    return await this.db.transaction(async (tx) => {
+    return await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${auditKeyLockKey(userPubkey)}))`)
       const [raced] = await tx
         .select()
@@ -1404,8 +1415,9 @@ export class ErasureService {
   async backfillAuditUserKeyEnvelopes(
     userPubkey: string,
     adminEnvelopes: unknown[],
+    db: Pick<Database, 'update'> = this.db,
   ): Promise<boolean> {
-    const updated = await this.db
+    const updated = await db
       .update(auditUserKeys)
       .set({ adminEnvelopes })
       .where(and(
