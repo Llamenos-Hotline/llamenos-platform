@@ -40,6 +40,7 @@ import { HUB_NOT_FOUND_CODE } from '@protocol/schemas/common'
 import { hubReadersResponseSchema, type ReaderPurpose } from '@protocol/schemas/hubs'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { seedHubRolesCache } from '../helpers/hub-roles-cache'
+import { HubChainService } from '../../services/hub-chain'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -47,7 +48,8 @@ const db = createDatabase(DATABASE_URL)
 const identity = new IdentityService(db)
 const settings = createSettingsDomain(db)
 const audit = new AuditService(db)
-const services = { identity, ...settings, audit }
+// hubChain: the escrow routes read the hub chain's catalogue version (#3648).
+const services = { identity, ...settings, audit, hubChain: new HubChainService(db) }
 
 const suite = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 const rand = Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, '0')).join('')

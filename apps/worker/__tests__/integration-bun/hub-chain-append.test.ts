@@ -41,7 +41,7 @@ import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
-import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions, isInstanceLevel, PERMISSION_CATALOG } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions, isInstanceLevel, PERMISSION_CATALOG, type HubRoleAssignment } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { revokedSigningKeys } from '../../lib/revoked-signing-keys'
 import { seedHubRolesCache } from '../helpers/hub-roles-cache'
@@ -139,9 +139,10 @@ const bundle = (name: string, permissions: string[]) => ({
   type: 'policy' as const, kind: 'bundle', bundle: name, permissions, permsHash: bundlePermsHashMock(permissions),
 })
 
-async function hubRolesOf(pubkey: string): Promise<{ hubId: string; roleIds: string[] }[]> {
+/** A user's cached hub roles, each with the catalogue version it is bounded to (#3648). */
+async function hubRolesOf(pubkey: string): Promise<HubRoleAssignment[]> {
   const [row] = await db.select({ hubRoles: users.hubRoles }).from(users).where(eq(users.pubkey, pubkey))
-  return (row?.hubRoles as { hubId: string; roleIds: string[] }[]) ?? []
+  return (row?.hubRoles as HubRoleAssignment[]) ?? []
 }
 
 describe('hub chain: founding', () => {
@@ -151,7 +152,7 @@ describe('hub chain: founding', () => {
     const page = await chain.read(id, 1, 10)
     expect(page.links).toEqual([genesis])
     expect(page.head).toEqual({ seq: 1, hash: genesis.entryHash })
-    expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+    expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } })
   })
 
   it('refuses a genesis signed by someone other than the founder, and creates no hub', async () => {
@@ -190,7 +191,7 @@ describe('hub chain: append', () => {
     await chain.append(id, l3)
     const l4 = next(l3, founder, { type: 'role_grant', user: volunteer.pubkey, bundle: 'role-volunteer' })
     await chain.append(id, l4)
-    expect(await hubRolesOf(volunteer.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-volunteer'] })
+    expect(await hubRolesOf(volunteer.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-volunteer'], catalogVersions: { 'role-volunteer': CATALOG_VERSION } })
     const l5 = next(l4, founder, { type: 'role_revoke', user: volunteer.pubkey, bundle: 'role-volunteer' })
     await chain.append(id, l5)
     expect((await hubRolesOf(volunteer.pubkey)).some(hr => hr.hubId === id)).toBe(false)
@@ -301,7 +302,7 @@ describe('hub chain: membership is the chain\'s (#3133)', () => {
     const strand = next(l2, founder, { type: 'role_revoke', user: founder.pubkey, bundle: 'role-hub-admin' })
     expect(await chain.append(id, strand).catch(e => e)).toMatchObject({ status: 409, code: 'chain_last_admin' })
     expect((await chain.read(id, 1, 10)).links).toEqual([genesis, l2])
-    expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+    expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } })
   })
 
   // The guard counts only role managers who could actually act: the same
@@ -328,7 +329,7 @@ describe('hub chain: membership is the chain\'s (#3133)', () => {
       const strand = next(l3, founder, { type: 'role_revoke', user: founder.pubkey, bundle: 'role-hub-admin' })
       expect(await chain.append(id, strand).catch(e => e)).toMatchObject({ status: 409, code: 'chain_last_admin' })
       expect((await chain.read(id, 1, 10)).links).toEqual([genesis, l2, l3])
-      expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+      expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } })
     })
   }
 
@@ -382,13 +383,13 @@ describe('hub chain: membership is the chain\'s (#3133)', () => {
     expect(refused).toMatchObject({ status: 409, code: 'chain_last_admin' })
     expect(refused.message).toContain(id)
     expect((await chain.read(id, 1, 10)).links).toEqual([genesis, l2, l3, l4])
-    expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+    expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } })
 
     // Paired: once the manager is also an admin reader the same revoke goes through.
     const l5 = next(l4, founder, { type: 'role_grant', user: manager.pubkey, bundle: 'role-hub-admin' })
     const l6 = next(l5, founder, { type: 'role_revoke', user: founder.pubkey, bundle: 'role-hub-admin' })
     for (const l of [l5, l6]) await chain.append(id, l)
-    expect(await hubRolesOf(manager.pubkey)).toContainEqual({ hubId: id, roleIds: expect.arrayContaining(['role-hub-admin', managerRole]) })
+    expect(await hubRolesOf(manager.pubkey)).toContainEqual({ hubId: id, roleIds: expect.arrayContaining(['role-hub-admin', managerRole]), catalogVersions: { 'role-hub-admin': CATALOG_VERSION, [managerRole]: CATALOG_VERSION } })
   })
 
   it('a handover: the successor is granted, then the outgoing admin may revoke themselves', async () => {
@@ -402,7 +403,7 @@ describe('hub chain: membership is the chain\'s (#3133)', () => {
     const effects = await chain.append(id, l4)
     expect(effects.departed).toEqual([outgoing.pubkey])
     expect((await hubRolesOf(outgoing.pubkey)).some(hr => hr.hubId === id)).toBe(false)
-    expect(await hubRolesOf(incoming.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+    expect(await hubRolesOf(incoming.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } })
   })
 
   it('a departure revokes the hub-key wrap and queues the envelope strip, in the append\'s transaction', async () => {
@@ -515,16 +516,16 @@ describe('hub chain: a grant made before the grantee registered (#3133)', () => 
     const grantee = unregistered()
     const { id, founder, head } = await hubGranting(grantee.pubkey, 'role-hub-admin')
     const { volunteer } = await redeem(id, founder, head, grantee.pubkey, ['role-hub-admin'])
-    expect(await hubRolesOf(grantee.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
-    expect(volunteer.hubRoles).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+    expect(await hubRolesOf(grantee.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } })
+    expect(volunteer.hubRoles).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } })
   })
 
   it('operator account creation caches the role the chain already grants', async () => {
     const grantee = unregistered()
     const { id } = await hubGranting(grantee.pubkey, 'role-volunteer')
     const { volunteer } = await identity.createUser({ pubkey: grantee.pubkey, name: 'created', phone: '', encryptedSecretKey: '' })
-    expect(await hubRolesOf(grantee.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-volunteer'] })
-    expect(volunteer.hubRoles).toContainEqual({ hubId: id, roleIds: ['role-volunteer'] })
+    expect(await hubRolesOf(grantee.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-volunteer'], catalogVersions: { 'role-volunteer': CATALOG_VERSION } })
+    expect(volunteer.hubRoles).toContainEqual({ hubId: id, roleIds: ['role-volunteer'], catalogVersions: { 'role-volunteer': CATALOG_VERSION } })
   })
 
   it('admitting a pending member caches the roles the chain grants them, whatever link admits them', async () => {
@@ -542,7 +543,7 @@ describe('hub chain: a grant made before the grantee registered (#3133)', () => 
     // The admitting link touches someone else: only admission writes the grantee's cache.
     const unrelated = next(head, founder, { type: 'role_grant', user: other.pubkey, bundle: 'role-hub-admin' })
     expect((await chain.append(id, unrelated)).admitted).toEqual([grantee.pubkey])
-    expect(await hubRolesOf(grantee.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+    expect(await hubRolesOf(grantee.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } })
   })
 
   it('a chain-listed admin who registers after the grant is an admin reader, and opens what is sealed to the hub\'s admins', async () => {
@@ -584,7 +585,7 @@ describe('hub chain: a grant made before the grantee registered (#3133)', () => 
     await db.insert(hubChainLinks).values({ hubId: badHub, seq: forged.seq, prevHash: forged.prevHash, entryHash: forged.entryHash, linkJson: forged })
     await identity.createUser({ pubkey: grantee.pubkey, name: 'created', phone: '', encryptedSecretKey: '' })
     const cached = await hubRolesOf(grantee.pubkey)
-    expect(cached).toContainEqual({ hubId: goodHub, roleIds: ['role-volunteer'] })
+    expect(cached).toContainEqual({ hubId: goodHub, roleIds: ['role-volunteer'], catalogVersions: { 'role-volunteer': CATALOG_VERSION } })
     expect(cached.find(hr => hr.hubId === badHub)).toBeUndefined()
     // The invariant check refuses to pass over a chain it cannot verify, so the
     // forged link goes before this test's afterEach walks the hubs it made.
@@ -607,11 +608,16 @@ describe('hub_roles invariant (#3185)', () => {
     expect(await hubRolesDrift(db, [id])).toEqual([])
     // A grant the chain never made.
     await seedHubRolesCache(db, { pubkey: stranger.pubkey, hubId: id, roleIds: ['role-hub-admin'] })
-    expect(await hubRolesDrift(db, [id])).toEqual([{ hubId: id, pubkey: stranger.pubkey, expected: [], cached: ['role-hub-admin'] }])
+    expect(await hubRolesDrift(db, [id])).toEqual([{ hubId: id, pubkey: stranger.pubkey, expected: [], cached: [`role-hub-admin@${CATALOG_VERSION}`] }])
     await seedHubRolesCache(db, { pubkey: stranger.pubkey, hubId: id, roleIds: [] })
     // The founder's chain grant, missing from the cache.
     await db.update(users).set({ hubRoles: [] }).where(eq(users.pubkey, founder.pubkey))
-    expect(await hubRolesDrift(db, [id])).toEqual([{ hubId: id, pubkey: founder.pubkey, expected: ['role-hub-admin'], cached: [] }])
+    expect(await hubRolesDrift(db, [id])).toEqual([{ hubId: id, pubkey: founder.pubkey, expected: [`role-hub-admin@${CATALOG_VERSION}`], cached: [] }])
+    // The right role bounded to the wrong catalogue version is drift too (#3648).
+    await seedHubRolesCache(db, { pubkey: founder.pubkey, hubId: id, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION + 1 } })
+    expect(await hubRolesDrift(db, [id])).toEqual([{
+      hubId: id, pubkey: founder.pubkey, expected: [`role-hub-admin@${CATALOG_VERSION}`], cached: [`role-hub-admin@${CATALOG_VERSION + 1}`],
+    }])
     await seedHubRolesCache(db, { pubkey: founder.pubkey, hubId: id, roleIds: ['role-hub-admin'] })
   })
 
@@ -624,7 +630,7 @@ describe('hub_roles invariant (#3185)', () => {
       { pubkey: founder.pubkey, roleIds: ['role-hub-admin'] },
     )
     createdHubs.push(id)
-    expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+    expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } })
     expect(await hubRolesDrift(db, [id])).toEqual([])
   })
 
@@ -633,7 +639,7 @@ describe('hub_roles invariant (#3185)', () => {
     const key = deviceKey()
     await db.insert(devices).values({ pubkey: founder.pubkey, platform: 'desktop', x25519Pubkey: key })
     const { id } = await foundHub(founder)
-    expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'] })
+    expect(await hubRolesOf(founder.pubkey)).toContainEqual({ hubId: id, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } })
     expect(await readersFor(db, id, 'admin')).toEqual([key])
   })
 
