@@ -12,7 +12,7 @@
  * The admin-client jobs a hub admin's app runs (src/client/lib/group-keys.ts:
  * create the reader-purpose groups, grant every member device its epoch) are
  * played by {@link ensureHubGroupsViaApi}; a step that only needs a sealed hub
- * value calls {@link sealHubValueViaApi}, which runs them first.
+ * value calls {@link sealHubValueViaApi}, which runs them for the `members` group alone.
  *
  * Pure of Playwright fixtures: callers pass an APIRequestContext.
  */
@@ -170,16 +170,22 @@ export async function loadHubKeyringViaApi(request: APIRequestContext, hubId: st
 
 /**
  * Play the admin client's jobs on `hubId` as `seedHex` (an admin of its chain):
- * create every missing reader-purpose group, then grant every epoch this
- * device holds to every member device that lacks it. Leaves the keyring loaded.
+ * create each of `purposes` the hub is missing — by default every purpose group
+ * the admin app keeps — then grant every epoch this device holds to every
+ * member device that lacks it. Leaves the keyring loaded.
  */
-export async function ensureHubGroupsViaApi(request: APIRequestContext, hubId: string, seedHex: string = ADMIN_SEED): Promise<void> {
+export async function ensureHubGroupsViaApi(
+  request: APIRequestContext,
+  hubId: string,
+  seedHex: string = ADMIN_SEED,
+  purposes: ReadonlyArray<{ kind: 'purpose'; subject: string }> = HUB_PURPOSE_GROUPS,
+): Promise<void> {
   const signerUserHead = await founderHead(request, seedHex)
   await loadHubKeyringViaApi(request, hubId, seedHex)
   for (;;) {
     const epochs = await apiGet<CurrentEpochsResponse>(request, `/hubs/${hubId}/keys/epochs`, seedHex)
     if (epochs.status !== 200) throw new Error(`GET /hubs/${hubId}/keys/epochs failed: ${epochs.status} ${JSON.stringify(epochs.data)}`)
-    const missing = HUB_PURPOSE_GROUPS.find(t => !epochs.data.groups.some(g => g.kind === t.kind && g.subject === t.subject))
+    const missing = purposes.find(t => !epochs.data.groups.some(g => g.kind === t.kind && g.subject === t.subject))
     if (missing === undefined) break
     const link: HubChainLink = await v2CallViaApi(request, seedHex, 'rotateGroup', {
       hub: hubId, signerUserHead, target: missing, reason: 'create',
@@ -250,6 +256,13 @@ export async function grantPendingEpochsViaApi(request: APIRequestContext, hubId
  * Seal a hub-vocabulary value (a hub role's `{name, description}`, a tag, a
  * team) as `seedHex`'s device does: the `hub` tier of `(hubId, typeRef,
  * docId)`, to the `members` group's current epoch, with a fresh DEK.
+ *
+ * Only the `members` group is ensured — the one this seals to — as
+ * `DevFixtureService.sealHubValue` does. Every other purpose group is a group
+ * key the scenario never reads, and each costs a chain append, a full
+ * re-verification and a keyring reload: creating all of them on a hub's first
+ * sealed value made every scenario that writes a hub role pay for nine groups
+ * (#3247). A step that needs them says so with {@link ensureHubGroupsViaApi}.
  */
 export async function sealHubValueViaApi(
   request: APIRequestContext,
@@ -259,7 +272,7 @@ export async function sealHubValueViaApi(
   value: unknown,
   seedHex: string = ADMIN_SEED,
 ): Promise<HubTier> {
-  await ensureHubGroupsViaApi(request, hubId, seedHex)
+  await ensureHubGroupsViaApi(request, hubId, seedHex, [MEMBERS_GROUP])
   const sealed = await v2CallViaApi(request, seedHex, 'sealTier', {
     doc: { hub: hubId, typeRef, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION },
     tier: 'hub',
