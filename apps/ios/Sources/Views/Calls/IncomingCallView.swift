@@ -134,7 +134,7 @@ struct EndedCallView: View {
 
 /// Shown after a caller was banned and hung up WITHOUT the reason the volunteer typed,
 /// because it could not be sealed to the hub's admins (#3697). It says so, keeps what they
-/// wrote where they can read and copy it, and says the reason can be added to the ban
+/// wrote where they can read it and copy it through ``SensitivePasteboard``, and says the reason can be added to the ban
 /// later. It shows nothing about the caller.
 struct BanReasonUnsavedView: View {
     let reason: String
@@ -159,8 +159,16 @@ struct BanReasonUnsavedView: View {
                 Text(reason)
                     .font(.brand(.body))
                     .foregroundStyle(Color.brandForeground)
-                    .textSelection(.enabled)
                     .accessibilityIdentifier("ban-reason-unsaved-text")
+                // The system copy menu would bypass SensitivePasteboard (local-only, expiring).
+                Button {
+                    SensitivePasteboard.copyAndAnnounce(reason)
+                } label: {
+                    Label(NSLocalizedString("note_copy_text", comment: "Copy Text"), systemImage: "doc.on.doc")
+                        .font(.brand(.subheadline))
+                        .foregroundStyle(Color.brandPrimary)
+                }
+                .accessibilityIdentifier("ban-reason-unsaved-copy")
             }
             .padding(16)
         }
