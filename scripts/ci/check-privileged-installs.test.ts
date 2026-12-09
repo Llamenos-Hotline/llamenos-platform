@@ -76,7 +76,9 @@ describe('the real tree', () => {
       expect(job.needs).toContain(needed)
       const text = job.steps.map((s) => String(s.run ?? '')).join('\n')
       expect(text).not.toMatch(/cdxgen/)
-      expect(job.steps.some((s) => String(s.uses ?? '').startsWith('actions/download-artifact@') && String(s.with?.name).startsWith('sbom'))).toBe(true)
+      const dl = job.steps.find((s) => String(s.uses ?? '').startsWith('actions/download-artifact@') && String(s.with?.name).startsWith('sbom'))
+      expect(dl).toBeDefined()
+      expect(String(dl!.with.path)).toContain('runner.temp')
     }
   })
 
