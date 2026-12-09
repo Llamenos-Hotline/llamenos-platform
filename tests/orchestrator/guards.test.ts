@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import ts from 'typescript'
+import { parse as parseYaml } from 'yaml'
 import { checkRunsViolations, orchestratorSources, statusesViolations, MISSING_CHECKS_FILE, REVIEW_AND_MERGE_FILE } from './forgery-rails.js'
 import { commitSha as commitShaOf } from '../../orchestrator/src/gh.js'
 import {
@@ -5788,11 +5789,14 @@ ${cause}
       expect(existsSync(join(process.cwd(), 'scripts', 'ci', 'assert-connected-test-offline.sh'))).toBe(true)
     })
 
-    it('#2971: the main-branch cache warmer primes the connected-test classpaths too, and re-runs when the init script changes', () => {
+    it('#2971: the main-branch cache warmer primes the connected-test classpaths too, and re-runs on every push to main', () => {
       const warm = readFileSync(join(process.cwd(), '.github', 'workflows', 'android-cache-warm.yml'), 'utf8')
       const runs = warm.split('\n').filter((l) => !l.trim().startsWith('#') && l.includes('gradle-retry.sh'))
       expect(runs.some((l) => l.includes('-I ../../scripts/ci/gradle-resolve-connected-test.init.gradle.kts') && l.includes('resolveConnectedTestDependencies'))).toBe(true)
-      expect(warm).toContain('"scripts/ci/gradle-resolve-connected-test.init.gradle.kts"')
+      const on = (parseYaml(warm) as { on: { push: Record<string, unknown> } }).on
+      // No path filter at all, so a change to the init script (or anything else) re-runs it, and
+      // every merge restores the entry before the quota's least-recently-used eviction reaches it.
+      expect(Object.keys(on.push)).toEqual(['branches'])
     })
 
     // #3222: two merge groups (#3133, #3192) were ejected by ONE shard's registry miss while its three siblings

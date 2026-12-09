@@ -188,19 +188,15 @@ jobs:
           wait_for_signal: 'true'
           wait_for_sip_bridge: 'true'
 
-      - name: Cache AVD snapshot
-        id: avd-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.android/avd/*
-            ~/.android/adb*
-          key: avd-34-default-x86_64-${{ runner.os }}
-
-      # The AVD snapshot is a *speed* optimisation: pre-booting the AVD here
-      # populates the cache above and — more importantly — leaves the SDK
-      # packages installed, so the test step's own `sdkmanager --install` is a
-      # no-op instead of a fresh download.
+      # Pre-booting the AVD here leaves the SDK packages installed, so the test
+      # step's own `sdkmanager --install` is a no-op instead of a fresh download,
+      # and puts that download behind the retries below.
+      #
+      # The AVD is deliberately NOT in the Actions cache. It was 1.6 GB of a 10 GB
+      # repository quota, written by merge groups onto refs no later run can read,
+      # and GitHub evicts the least recently used entry past the quota: that is how
+      # the warm Gradle cache disappeared and every job cold-fetched from Maven
+      # Central into a 429 (see android-cache-warm.yml).
       #
       # Creating it is unreliable, and never for emulator reasons. Measured
       # across merge-queue runs 37464036761 and 37467885061, one shard in four
@@ -218,9 +214,8 @@ jobs:
       # cost time, not coverage — it must never skip the test steps below.
       # The test steps themselves stay fatal: a real Cucumber failure must
       # still fail this job, and therefore `ci-status`.
-      - name: Create AVD snapshot (cache miss only)
+      - name: Create AVD snapshot
         id: avd-create
-        if: steps.avd-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
