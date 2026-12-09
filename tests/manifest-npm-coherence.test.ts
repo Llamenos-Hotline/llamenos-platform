@@ -5,8 +5,9 @@
 // bun accepts that mismatch silently — every bun-based CI job (typecheck, unit,
 // integration, BDD, `bun install --frozen-lockfile`) stays green. The mismatch only
 // surfaces when something shells out to real npm, which is exactly what the release
-// job's SBOM step does (`npx --yes @cyclonedx/cdxgen`). npm calls it `EOVERRIDE` and
-// hard-fails:
+// SBOM job does (cdxgen, pinned in scripts/release/sbom, runs the package manager of
+// the tree it scans; it was `npx --yes @cyclonedx/cdxgen` until #3693). npm calls it
+// `EOVERRIDE` and hard-fails:
 //
 //   npm error code EOVERRIDE
 //   npm error Override for hono@^4.13.8 conflicts with direct dependency
