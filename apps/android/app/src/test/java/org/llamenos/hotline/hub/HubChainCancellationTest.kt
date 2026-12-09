@@ -149,6 +149,9 @@ class HubChainCancellationTest {
                     path.endsWith("/chain") -> """{"links":[{"hub":"${segments[3]}"}],"hasMore":false}"""
                     path.endsWith("/pending-members") -> PENDING_MEMBERS(inviter)
                     path.endsWith("/sigchain") -> """{"links":[]}"""
+                    path.endsWith("/erased-members") -> """{"members":[]}"""
+                    path.endsWith("/keys/grants") -> """{"grants":[]}"""
+                    path.endsWith("/keys/grants/index") -> """{"existing":[]}"""
                     else -> return MockResponse().setResponseCode(404).setBody("""{"error":"Not Found"}""")
                 }
                 return MockResponse().setResponseCode(200).setBody(body)
@@ -191,6 +194,20 @@ class HubChainCancellationTest {
 
     private val crypto = mockk<CryptoService> {
         every { signingPubkeyHex } returns signer
+        every { isUnlocked } returns true
+        every { unlockedState } returns MutableStateFlow(true)
+        // The keyring every verification now loads (#2961): this device holds no epoch
+        // and no group awaits a rotation, so it adds no link and no grant of its own.
+        coEvery { v2Call(any()) } answers {
+            when (val op = Json.parseToJsonElement(firstArg<String>()).jsonObject.getValue("op").jsonPrimitive.content) {
+                "loadHub" -> "{}"
+                "adoptGrants" -> """{"alerts":[]}"""
+                "heldEpochs" -> """{"held":[]}"""
+                "rotationPending" -> """{"pending":[]}"""
+                "pendingGrants" -> """{"grants":[]}"""
+                else -> error("unexpected keyring op $op")
+            }
+        }
         coEvery { hubChainCall(any()) } answers {
             val request = Json.parseToJsonElement(firstArg<String>()).jsonObject
             when (val op = request.getValue("op").jsonPrimitive.content) {
@@ -208,7 +225,7 @@ class HubChainCancellationTest {
     }
 
     private val store = GatedStore()
-    private val service by lazy { HubChainService(apiService, crypto, store) }
+    private val service by lazy { HubChainService(apiService, crypto, store, GroupKeysService(apiService, crypto, store)) }
 
     /** [step] returns: a step stuck on a lock nobody will release fails here. */
     private fun completes(what: String, step: suspend () -> Unit) = runBlocking {

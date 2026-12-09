@@ -3,6 +3,7 @@ package org.llamenos.hotline.hub
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
@@ -49,6 +50,17 @@ class HubChainAppendConflictTest {
 
     private val crypto = mockk<CryptoService> {
         every { signingPubkeyHex } returns signer
+        every { isUnlocked } returns true
+        every { unlockedState } returns MutableStateFlow(true)
+        // The keyring every verification now loads (#2961), holding nothing.
+        coEvery { v2Call(any()) } answers {
+            when (val op = Json.parseToJsonElement(firstArg<String>()).jsonObject.getValue("op").jsonPrimitive.content) {
+                "loadHub" -> "{}"
+                "adoptGrants" -> """{"alerts":[]}"""
+                "heldEpochs" -> """{"held":[]}"""
+                else -> error("unexpected keyring op $op")
+            }
+        }
         coEvery { hubChainCall(any()) } answers {
             val op = Json.parseToJsonElement(firstArg<String>()).jsonObject.getValue("op").jsonPrimitive.content
             when (op) {
@@ -72,7 +84,8 @@ class HubChainAppendConflictTest {
         return """{"alerts":[],"head":$head,"hub":"hub-a","state":$state,"stateHash":"${hashAt(0)}"}"""
     }
 
-    private val service = HubChainService(backend.apiService, crypto, InMemoryKeyValueStore())
+    private val store = InMemoryKeyValueStore()
+    private val service = HubChainService(backend.apiService, crypto, store, GroupKeysService(backend.apiService, crypto, store))
 
     private val revoke = buildJsonObject { put("type", "roleRevoke") }
 
