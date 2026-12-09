@@ -1,7 +1,7 @@
 import { lt } from 'drizzle-orm'
 import { signalAuditLog } from './db/schema'
 import type { Db } from './db/connection'
-import type { SendFailureCode } from './signal-client'
+import type { NotifyFailureCode } from './signal-client'
 
 export type AuditAction =
   | 'register'
@@ -12,7 +12,7 @@ export type AuditAction =
   | 'rate_limited'
 
 /** The only failure reasons the audit log can hold. No free text (#2138). */
-export type AuditErrorCode = 'not_found' | 'unclassified' | SendFailureCode
+export type AuditErrorCode = 'not_found' | 'unclassified' | NotifyFailureCode
 
 /** The route a rate-limit refusal happened on. The caller's address is never recorded. */
 export type AuditRoute = 'register' | 'check' | 'unregister' | 'notify'
@@ -30,7 +30,7 @@ export const AUDIT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
 const AUDIT_SWEEP_INTERVAL_MS = 60 * 60 * 1000
 
-const ERROR_CODE_SHAPE = /^(not_found|unclassified|unregistered|rate_limited|untrusted_identity|bridge_unreachable|http_\d{3})$/
+const ERROR_CODE_SHAPE = /^(not_found|unclassified|unregistered|rate_limited|untrusted_identity|bridge_unreachable|expiration_failed|http_\d{3})$/
 
 export class AuditLogger {
   constructor(private db: Db) {}

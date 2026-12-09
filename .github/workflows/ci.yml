@@ -716,25 +716,15 @@ jobs:
       - name: Install dependencies
         uses: ./.github/actions/bun-install
 
-      - name: Audit dependencies
-        run: |
-          # Fails on any HIGH or CRITICAL advisory that is not in the
-          # explicit, dated, individually-justified allowlist at
-          # .github/ci/audit-allowlist.txt. Any *new* high/critical finding
-          # fails CI immediately — nothing here is a blanket suppression.
-          #
-          # To update: re-run this command locally, diff the findings
-          # against the allowlist, and add a justified entry (or fix the
-          # dependency) for anything new. Do not widen --audit-level.
-          ALLOWLIST=.github/ci/audit-allowlist.txt
-          IGNORE_ARGS=()
-          while IFS= read -r id; do
-            [[ -z "$id" ]] && continue
-            IGNORE_ARGS+=("--ignore=$id")
-          done < <(grep -oE '^GHSA-[a-z0-9-]+' "$ALLOWLIST")
-
-          echo "Ignoring ${#IGNORE_ARGS[@]} allowlisted advisories from $ALLOWLIST"
-          bun audit --audit-level=high "${IGNORE_ARGS[@]}"
+      - name: Audit dependencies (every tree)
+        # Fails on any HIGH or CRITICAL advisory in ANY dependency tree the repo
+        # resolves — the root workspaces and each independently-locked sidecar
+        # (signal-notifier/, sip-bridge/) — that is not in the explicit, dated,
+        # individually-justified allowlist at .github/ci/audit-allowlist.txt.
+        # The trees are derived from the tracked lockfiles, not listed here, and
+        # a lockfile or package.json nothing audits is itself an error (#3389).
+        # Do not widen --audit-level (set inside the script).
+        run: bun scripts/ci/audit-dependency-trees.ts
 
   # ─── E2E + Backend BDD Tests (Docker Compose) ──────────────
   e2e:

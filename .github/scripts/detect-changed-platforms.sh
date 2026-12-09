@@ -212,7 +212,13 @@ ANSIBLE_RE='^deploy/ansible/'
 # Dependency manifests only — deliberately narrower than SHARED_DEPS_RE: a
 # docs- or workflow-only PR must not be blocked by a dependency advisory it
 # could not possibly have introduced.
-AUDIT_RE='^(package\.json$|bun\.lock)'
+#
+# At ANY depth (#3389): the audit job covers every dependency tree the repo
+# resolves, and `signal-notifier/` and `sip-bridge/` each have their own manifest
+# and lockfile outside the root workspaces. The root-only anchor let a PR that
+# bumped just `signal-notifier/package.json` skip the audit entirely. Also the
+# policy inputs: the allowlist and the script that reads every tree.
+AUDIT_RE='(^|/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$|^(\.github/ci/audit-allowlist\.txt|scripts/ci/audit-dependency-trees\.ts)$'
 # The marketing site (site/) and the one file outside it that it reads at build
 # time (CHANGELOG.md, imported raw by pages/changelog.astro and read by
 # site/src/utils/changelog.test.ts). `site-tests` builds the site and runs its
