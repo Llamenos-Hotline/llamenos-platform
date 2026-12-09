@@ -11,7 +11,10 @@
 #   APP_DOMAIN      — e.g. app.hotline.example
 #   API_DOMAIN      — e.g. api.hotline.example
 #   CRYPTO_DOMAIN   — e.g. crypto.hotline.example
-#   ACME_EMAIL      — Let's Encrypt contact email
+#   DOWNLOADS_DOMAIN — e.g. downloads.hotline.example (Caddyfile.production's downloads origin)
+#   UPDATES_DOMAIN  — e.g. updates.hotline.example   (Caddyfile.production's updater origin)
+#   ACME_EMAIL      — Let's Encrypt contact email (a real address; the `tls-preflight`
+#                     one-shot refuses a reserved one such as admin@example.org)
 #   BUILD_VERSION   — image tag to deploy (set by CI)
 #   BUILD_COMMIT    — git SHA (set by CI)
 #   GHCR_USERNAME   — GitHub username for GHCR pull auth
@@ -69,6 +72,10 @@ services:
       - APP_DOMAIN=${APP_DOMAIN:?APP_DOMAIN is required — e.g. app.hotline.example}
       - API_DOMAIN=${API_DOMAIN:?API_DOMAIN is required — e.g. api.hotline.example}
       - CRYPTO_DOMAIN=${CRYPTO_DOMAIN:?CRYPTO_DOMAIN is required — e.g. crypto.hotline.example}
+      # Caddyfile.production has a site block for each of these. Unset, a site
+      # address expands to nothing and the file does not parse (#3585).
+      - DOWNLOADS_DOMAIN=${DOWNLOADS_DOMAIN:?DOWNLOADS_DOMAIN is required — e.g. downloads.hotline.example}
+      - UPDATES_DOMAIN=${UPDATES_DOMAIN:?UPDATES_DOMAIN is required — e.g. updates.hotline.example}
       - ACME_EMAIL=${ACME_EMAIL:?ACME_EMAIL is required}
     security_opt:
       - no-new-privileges:true

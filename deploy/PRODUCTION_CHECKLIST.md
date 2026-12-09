@@ -45,7 +45,8 @@ Detailed procedures are in `docs/runbooks/`:
       it rather than encrypt notes to a key that cannot decrypt them (#1283).
 
 - [ ] `DOMAIN` set to actual production domain
-- [ ] `ACME_EMAIL` set for Let's Encrypt notifications
+- [ ] `ACME_EMAIL` set to a real address at a domain you control (Let's Encrypt refuses `example.com`/`.net`/`.org` and the reserved `.test`/`.example`/`.invalid`/`.localhost` names; the `tls-preflight` one-shot refuses them and Caddy does not start until it passes)
+- [ ] With `docker-compose.production.yml`: `APP_DOMAIN`, `API_DOMAIN`, `CRYPTO_DOMAIN`, `DOWNLOADS_DOMAIN` and `UPDATES_DOMAIN` all set, each with its own DNS record
 - [ ] `ENVIRONMENT=production` (not development)
 - [ ] Docker network isolation: internal services not exposed to host
 - [ ] Read-only root filesystem for app container

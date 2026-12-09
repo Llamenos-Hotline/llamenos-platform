@@ -1,0 +1,30 @@
+---
+# CI/dev verification playbook — NOT part of the deployment flow.
+#
+# Renders a Caddyfile template once per scenario so that
+# scripts/check-caddy-adapt.py can run `caddy adapt` over every combination of
+# the template's feature flags and assert what it would issue (#3585). The
+# scenarios come from the checker (`caddy_scenarios`: a list of
+# {name, src, vars}, where `src` is relative to deploy/ansible); `vars` is the
+# whole variable set one render sees, so a flag a scenario does not name is a
+# flag the template reads undefined and the render fails, rather than silently
+# taking a branch nobody chose.
+#
+# `caddy_render_dir` is REQUIRED (no default): every render lands in it, so a
+# caller can only read files it just wrote (see check-required-env.py for the
+# failure a fixed /tmp default caused).
+
+- name: Render Caddyfile templates for the issuer check
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Render each scenario
+      ansible.builtin.copy:
+        dest: "{{ caddy_render_dir }}/{{ item.name }}.Caddyfile"
+        content: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../' ~ item.src, template_vars=item.vars) }}"
+        mode: "0600"
+      loop: "{{ caddy_scenarios }}"
+      loop_control:
+        label: "{{ item.name }}"

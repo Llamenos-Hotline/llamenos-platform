@@ -120,6 +120,10 @@ evaluate real chains anchored at each of the four roots (accepted) and at an unp
 (refused), and show that a Y-anchored chain is refused under the old X1 / X2-only set.
 
 **Caddy**: `acme_ca` is pinned to Let's Encrypt with no fallback issuer and does not choose a root.
+This holds for every Caddy config in the repo, on both deploy paths (the Ansible templates and the
+Docker Compose Caddyfiles): `deploy/ansible/scripts/check-caddy-adapt.py` runs `caddy adapt` over each
+with the environment it ships with and fails on a config that does not parse or can issue from anyone
+but Let's Encrypt production (#3585).
 Nothing in `deploy/` constrains which root a renewal ends at, and nothing needs to; do not add
 `preferred_chains` or an ACME `profile` to steer it, because a chain ending at an unpinned root is
 the outage.
