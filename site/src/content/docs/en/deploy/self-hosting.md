@@ -186,7 +186,15 @@ Settings renamed so far (the old names are no longer read):
 | `NOTIFIER_URL` | `SIGNAL_NOTIFIER_URL` |
 | `NOTIFIER_API_KEY_PREVIOUS` | `SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS` |
 
-If an old name is still set, the server warns at boot and Signal notifications stop until you rename it. The Signal notifier sidecar warns the same way, naming each old variable and its new name, even when `SIGNAL_NOTIFIER_BEARER_TOKEN` is set. In the middle of a token rotation that matters: with only `NOTIFIER_API_KEY_PREVIOUS` set, the sidecar starts but no longer accepts the previous token.
+If an old name is still set, Signal notifications stop until you rename it. In the middle of a token rotation that matters: with only `NOTIFIER_API_KEY_PREVIOUS` set, the Signal notifier sidecar starts but no longer accepts the previous token.
+
+Nothing in the stack will tell you. Docker Compose gives each container an explicit list of variables that names only the new settings, so an old name in `.env` never reaches the server or the sidecar, and neither can log a warning about it. Check `.env` yourself before you pull the new images, from `deploy/docker/`:
+
+```bash
+bash check-legacy-env.sh
+```
+
+It names every old setting that still has a value (it never prints the value), says what to rename it to, and exits non-zero if it finds any. `first-run.sh` runs the same check and stops before starting the stack.
 
 Settings that are newly required:
 

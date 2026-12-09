@@ -28,8 +28,12 @@
 # compose bind-mounts prometheus.yml and rules/ into the prometheus container,
 # which runs as `nobody` (uid 65534) — prom/prometheus sets USER nobody — so a
 # 0640 file owned by the deploy user was unreadable to it, whether or not
-# docker_userns_remap is on. Neither of these files holds a credential; a
-# config that does must keep 0600 and be made readable by owner instead.
+# docker_userns_remap is on. Neither of these files holds a credential: the
+# scrape token is in its own file (next task) and prometheus.yml only names it
+# (`credentials_file`). It used to be rendered inline, and the file stayed 0644
+# under a comment saying it held no credential — so the metrics token was readable
+# by every account on the host (#3530). A config that does come to hold a
+# credential must not be 0644: put the value in a file like the token's.
 - name: Template prometheus.yml config
   ansible.builtin.template:
     src: prometheus.yml.j2
@@ -37,6 +41,25 @@
     owner: "{{ deploy_user }}"
     group: "{{ deploy_group }}"
     mode: "0644"
+  notify: Restart prometheus
+
+# The token the app's /api/metrics/prometheus takes as a bearer (METRICS_SCRAPE_TOKEN).
+# 0400, owned by the host uid the prometheus container runs as (prometheus_host_uid:
+# 65534, shifted by the dockremap range when userns-remap is on): the container
+# reads it as itself and no other account on the host can. A 0644 file here, or
+# the token inline in a 0644 prometheus.yml, handed it to anyone with a shell.
+# no_log keeps the value out of the play's diff output. Content has no trailing
+# newline; Prometheus trims whitespace either way.
+- name: Write the metrics scrape token
+  ansible.builtin.copy:
+    content: "{{ metrics_scrape_token }}"
+    dest: "{{ app_dir }}/observability/prometheus/metrics-scrape-token"
+    owner: "{{ prometheus_host_uid }}"
+    group: "{{ prometheus_host_uid }}"
+    mode: "0400"
+  no_log: true
+  when:
+    - llamenos_app_enabled | default(true) | bool
   notify: Restart prometheus
 
 - name: Template alert rules

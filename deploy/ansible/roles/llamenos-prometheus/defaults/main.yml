@@ -4,6 +4,15 @@ prometheus_retention: 15d
 prometheus_retention_size: 5GB
 prometheus_scrape_interval: 15s
 
+# The uid the prom/prometheus image runs as (USER nobody), and the HOST uid that is
+# once userns-remap shifts it (docker_userns_remap_base_uid, group_vars/all/docker.yml).
+# The scrape token file is owned by it and no one else can read it (#3530).
+prometheus_container_uid: 65534
+prometheus_host_uid: >-
+  {{ (docker_userns_remap_base_uid | int + prometheus_container_uid | int)
+     if (docker_userns_remap | default(false) | bool)
+     else prometheus_container_uid | int }}
+
 # ── Routing backstop alerts (#2330) ──────────────────────────────────────────
 # Generic defaults: the alerts work as shipped, with only the Alertmanager
 # receiver (llamenos-alertmanager role) filled in. Tune these to your own call

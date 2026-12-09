@@ -41,7 +41,10 @@ scrape_configs:
   #
   # The token is the same `metrics_scrape_token` the worker's .env renders
   # (templates/env/_worker-required-env.j2) — set it in one place and both
-  # sides pick it up. It is asserted non-empty by playbooks/preflight.yml
+  # sides pick it up. It is NOT in this file (#3530): this file is 0644 so the
+  # `nobody` container can read it, which would make the token world-readable. The
+  # role writes it to metrics-scrape-token at 0400, owned by the container's uid,
+  # and this job names that file. It is asserted non-empty by playbooks/preflight.yml
   # whenever this job is active (#1148), so there is no "scrape without a
   # token" branch to render: an empty token is a refused deploy, not a job
   # that silently 401s.
@@ -50,7 +53,7 @@ scrape_configs:
     metrics_path: /api/metrics/prometheus
     authorization:
       type: Bearer
-      credentials: {{ metrics_scrape_token | to_json }}
+      credentials_file: /etc/prometheus/secrets/metrics-scrape-token
     static_configs:
       - targets: ["app:3000"]
         labels:
