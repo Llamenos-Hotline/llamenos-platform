@@ -166,3 +166,68 @@ describe('the gate cannot pass on a title it cannot read', () => {
     expect(v.pr.output).toContain(reason)
   })
 })
+
+/**
+ * The pull-request workflow checks out the BASE and runs the script it finds there; the PR head
+ * is only a ref to judge (#3535). Running the head's copy failed with a usage error on any branch
+ * cut before `check-pr` existed, and let a branch that edited the checker rule on itself.
+ */
+describe('the checker comes from the base, never from the branch it judges', () => {
+  const OLD_CHECKER = "console.error('usage: bun scripts/release/notes-scope.ts excluded <from-ref> [<to-ref>]'); process.exit(2)\n"
+  const DISARMED_CHECKER = 'process.exit(0)\n'
+
+  /**
+   * A branch cut when the checker was `branchChecker`, changing `paths`, while `main` has since moved
+   * on to the current script. Judged the way the workflow does: from main's checkout, the branch by ref.
+   */
+  function judgeBranch(branchChecker: string, title: string, paths: readonly string[]): { passed: boolean; output: string } {
+    const dir = mkdtempSync(join(tmpdir(), 'notes-gate-base-'))
+    repos.push(dir)
+    const run = (cmd: string[], env: Record<string, string> = {}) => {
+      const r = Bun.spawnSync(cmd, { cwd: dir, env: { ...ENV, ...env }, stderr: 'pipe' })
+      return { passed: r.exitCode === 0, stdout: r.stdout.toString(), output: r.stdout.toString() + r.stderr.toString() }
+    }
+    const git = (...args: string[]): void => {
+      const r = run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args])
+      if (!r.passed) throw new Error(`git ${args.join(' ')}: ${r.output}`)
+    }
+    const write = (path: string, content: string): void => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true })
+      writeFileSync(join(dir, path), content)
+    }
+    git('init', '-q', '-b', 'main')
+    write('scripts/release/notes-scope.ts', OLD_CHECKER)
+    copyFileSync(join(ROOT, 'knope.toml'), join(dir, 'knope.toml'))
+    git('add', '.')
+    git('commit', '-q', '-m', 'chore: the checker before check-pr existed')
+    git('checkout', '-q', '-b', 'pr')
+    write('scripts/release/notes-scope.ts', branchChecker)
+    for (const path of paths) write(path, 'changed\n')
+    git('add', '.')
+    git('commit', '-q', '-m', title)
+    git('checkout', '-q', 'main')
+    copyFileSync(join(ROOT, 'scripts/release/notes-scope.ts'), join(dir, 'scripts/release/notes-scope.ts'))
+    git('add', '.')
+    git('commit', '-q', '-m', 'chore: main gains check-pr')
+    return run(['bun', 'scripts/release/notes-scope.ts', 'check-pr', 'main', 'pr'], { PR_TITLE: title, PR_BODY: '' })
+  }
+
+  test('a branch cut before check-pr existed gets a verdict, not a usage error', () => {
+    const v = judgeBranch(OLD_CHECKER, 'fix(infra): refuse a phone the hotline cannot dial', ['apps/worker/lib/phone.ts'])
+    expect(v.passed).toBe(true)
+    expect(v.output).not.toContain('usage:')
+  })
+
+  test('the same old branch is still refused for a scope violation, and the file is named', () => {
+    const v = judgeBranch(OLD_CHECKER, 'chore(worker): add a retry to the call router', ['apps/worker/lib/call-router.ts'])
+    expect(v.passed).toBe(false)
+    expect(v.output).not.toContain('usage:')
+    expect(v.output).toContain('`apps/worker/lib/call-router.ts`')
+  })
+
+  test('a branch that replaces the checker with one that always passes is still refused', () => {
+    const v = judgeBranch(DISARMED_CHECKER, 'chore(worker): add a retry to the call router', ['apps/worker/lib/call-router.ts'])
+    expect(v.passed).toBe(false)
+    expect(v.output).toContain('`apps/worker/lib/call-router.ts`')
+  })
+})
