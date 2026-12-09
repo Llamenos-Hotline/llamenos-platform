@@ -280,7 +280,7 @@ If any container consistently uses >80% of available memory, consider upgrading 
 
 **Read the release's Breaking Changes before you pull.** A breaking change can rename or retire a setting in `.env`. Make the change first, then update.
 
-Settings renamed so far (the old names are no longer read; the server warns once at boot if one is still set):
+Settings renamed so far (the old names are no longer read):
 
 | Old name | Rename to | Since |
 |---|---|---|
@@ -288,7 +288,15 @@ Settings renamed so far (the old names are no longer read; the server warns once
 | `NOTIFIER_URL` | `SIGNAL_NOTIFIER_URL` | first release after 0.21.26 |
 | `NOTIFIER_API_KEY_PREVIOUS` | `SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS` | first release after 0.21.26 |
 
-If you upgrade with an old name still set, Signal notifications stop until it is renamed. `NOTIFIER_API_KEY_PREVIOUS` is the one to check mid-rotation: with only the old name set, the sidecar still starts, but it no longer accepts the previous token, so anything still presenting it is rejected. The sidecar logs `NOTIFIER_API_KEY_PREVIOUS is no longer read: rename it to SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS` at boot, whether or not the main token is set.
+If you upgrade with an old name still set, Signal notifications stop until it is renamed. `NOTIFIER_API_KEY_PREVIOUS` is the one to check mid-rotation: with only the old name set, the sidecar still starts, but it no longer accepts the previous token, so anything still presenting it is rejected.
+
+**Nothing in the stack will tell you.** Docker Compose gives each container an explicit list of variables that names only the new settings, so an old name in `.env` never reaches the app or the sidecar, and neither can log a warning about it. Check `.env` yourself, from `deploy/docker/`, before you pull:
+
+```bash
+bash check-legacy-env.sh
+```
+
+It names every old setting that still has a value (never printing the value), says what to rename it to, and exits non-zero if it finds any. `first-run.sh` runs it too and stops before starting the stack.
 
 Settings that are newly required:
 

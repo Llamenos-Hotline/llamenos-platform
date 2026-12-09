@@ -529,6 +529,7 @@ def check_calling_vars(
     calling_compose: dict[str, Path],
     base_compose: dict[str, Path],
     coturn_compose: Path,
+    coturn_conf: Path,
 ) -> list[str]:
     """The in-app calling vars must render when their feature is on, and not otherwise.
 
@@ -609,37 +610,167 @@ def check_calling_vars(
             )
 
     # One secret, two consumers. The worker MINTS credentials under TURN_SECRET
-    # and coturn VERIFIES them against --static-auth-secret: a mismatch refuses
+    # and coturn VERIFIES them against `static-auth-secret`: a mismatch refuses
     # every allocation while /sip-token still returns 200, with nothing in any
     # log naming the cause. Both render from `turn_secret`, and this is what
     # keeps that true.
+    #
+    # And the secret is in the config file ONLY (#3530). A container's command
+    # line is /proc/<pid>/cmdline, readable by every account on the host, and
+    # with the secret any of them can mint TURN credentials and relay to the
+    # allowed media peer. So the compose file must name the file (-c), mount it,
+    # and carry no secret flag and no secret value at all. Messages below name
+    # the file and the flag, never the value.
     if not coturn_compose.is_file():
         failures.append(f"coturn compose: rendered file {coturn_compose} does not exist")
+    elif not coturn_conf.is_file():
+        failures.append(f"coturn config: rendered file {coturn_conf} does not exist")
     else:
         text = coturn_compose.read_text()
-        match = re.search(r"--static-auth-secret=(\S+)", text)
+        code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        conf_lines = [
+            l for l in coturn_conf.read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")
+        ]
+        match = next((m for m in map(re.compile(r"static-auth-secret=(\S+)\s*$").fullmatch, conf_lines) if m), None)
         if not match:
             failures.append(
-                f"coturn compose: no --static-auth-secret in {coturn_compose}. "
+                f"coturn config: no static-auth-secret in {coturn_conf}. "
                 "Without it coturn runs with no credential check at all, which is "
                 "an open relay on a port reachable from the internet"
             )
         else:
-            secret = match.group(1)
+            conf_value = match.group(1)
+            if conf_value in text:
+                failures.append(
+                    f"coturn compose: the TURN shared secret is written into {coturn_compose}. "
+                    "A container's command line is readable by every account on the host "
+                    "(/proc/<pid>/cmdline); it belongs in the 0400 config file only (#3530)"
+                )
             for label, path in calling_env.items():
                 if not path.is_file():
                     continue
-                app_secret = rendered_env(path).get("TURN_SECRET")
-                if app_secret != secret:
+                env_value = rendered_env(path).get("TURN_SECRET")
+                if env_value != conf_value:
                     failures.append(
                         f"{label}: TURN_SECRET does not equal coturn's "
-                        f"--static-auth-secret. The worker's minted credentials "
+                        f"static-auth-secret. The worker's minted credentials "
                         f"would be refused by the relay and /sip-token would "
-                        f"still return 200 (rendered: {path}, {coturn_compose})"
+                        f"still return 200 (rendered: {path}, {coturn_conf})"
                     )
+        if "--static-auth-secret" in code:
+            failures.append(
+                f"coturn compose: --static-auth-secret is on the command line in {coturn_compose}, "
+                "whatever its value: the command line is readable by every account on the host "
+                "(#3530). Put it in turnserver.conf and pass -c"
+            )
+        if "--use-auth-secret" not in code:
+            failures.append(
+                f"coturn compose: --use-auth-secret is missing from {coturn_compose}: without it "
+                "the shared secret is not used at all"
+            )
+        if not re.search(r"^\s*-c /etc/coturn/turnserver\.conf\s*$", code, re.M):
+            failures.append(
+                f"coturn compose: the command does not pass `-c /etc/coturn/turnserver.conf` in "
+                f"{coturn_compose}, so coturn never reads its static-auth-secret"
+            )
+        if "./turnserver.conf:/etc/coturn/turnserver.conf:ro" not in code:
+            failures.append(
+                f"coturn compose: turnserver.conf is not bind-mounted read-only at "
+                f"/etc/coturn/turnserver.conf in {coturn_compose}"
+            )
 
         failures.extend(_coturn_peer_acl_failures(text, coturn_compose))
 
+    return failures
+
+
+# Modes a file holding a secret may have: readable by its one owner and nobody else.
+PRIVATE_FILE_MODES = {"0400", "0600"}
+
+
+def _role_tasks(repo_root: Path, role: str) -> list[dict]:
+    import yaml  # PyYAML ships with ansible, which this script already requires
+
+    return yaml.safe_load((repo_root / "deploy" / "ansible" / "roles" / role / "tasks" / "main.yml").read_text())
+
+
+def _task_mode(tasks: list[dict], name: str, module: str) -> str | None:
+    task = next((t for t in tasks if t.get("name") == name), None)
+    if task is None:
+        return None
+    return str(task[f"ansible.builtin.{module}"].get("mode"))
+
+
+def check_private_file_delivery(
+    repo_root: Path,
+    prometheus_yml: Path,
+    prometheus_compose: Path,
+    canary: str,
+) -> list[str]:
+    """Secrets that must reach a container through a file only its uid can read (#3530).
+
+    TURN's half lives in check_calling_vars (it needs the app's rendered .env). This
+    is the other two: the role must install each secret file at a mode no other
+    account can read, and the world-readable prometheus.yml must not carry the
+    metrics scrape token, however the role comment describes it.
+
+    `canary` is the fixture value the full scenario plants; it is only ever tested for
+    presence (`in`). A failure message names the file and the assertion that failed and
+    never carries a value, so nothing this prints can be a secret.
+    """
+    failures: list[str] = []
+    coturn = _role_tasks(repo_root, "llamenos-coturn")
+    mode = _task_mode(coturn, "Template coturn config (holds the TURN shared secret)", "template")
+    if mode not in PRIVATE_FILE_MODES:
+        failures.append(
+            f"roles/llamenos-coturn: the turnserver.conf task is mode {mode!r}, not one of "
+            f"{sorted(PRIVATE_FILE_MODES)}: the shared secret would be readable by other accounts"
+        )
+
+    prom = _role_tasks(repo_root, "llamenos-prometheus")
+    mode = _task_mode(prom, "Write the metrics scrape token", "copy")
+    if mode not in PRIVATE_FILE_MODES:
+        failures.append(
+            f"roles/llamenos-prometheus: the metrics-scrape-token task is mode {mode!r}, not one of "
+            f"{sorted(PRIVATE_FILE_MODES)}: the scrape token would be readable by other accounts"
+        )
+
+    if not canary:
+        failures.append(
+            "scripts/full-scenario.extra-vars.json must set metrics_scrape_token, or the "
+            "Prometheus checks below prove nothing"
+        )
+        return failures
+    for label, path in (("prometheus.yml", prometheus_yml), ("prometheus compose", prometheus_compose)):
+        if not path.is_file():
+            failures.append(f"{label}: rendered file {path} does not exist")
+            continue
+        text = path.read_text()
+        if canary in text:
+            failures.append(
+                f"{label}: the metrics scrape token is written into {path}. That file is "
+                "world-readable (0644, so the `nobody` container can read it); the token belongs "
+                "in the 0400 metrics-scrape-token file only (#3530)"
+            )
+    if prometheus_yml.is_file():
+        code = "\n".join(l for l in prometheus_yml.read_text().splitlines() if not l.lstrip().startswith("#"))
+        if re.search(r"^\s*credentials:", code, re.M):
+            failures.append(
+                f"prometheus.yml: an inline `credentials:` is rendered in {prometheus_yml}; "
+                "use `credentials_file:` pointing at the token file"
+            )
+        if "credentials_file: /etc/prometheus/secrets/metrics-scrape-token" not in code:
+            failures.append(
+                f"prometheus.yml: the llamenos-app job does not read its bearer from "
+                f"/etc/prometheus/secrets/metrics-scrape-token in {prometheus_yml}"
+            )
+    if prometheus_compose.is_file():
+        if "./metrics-scrape-token:/etc/prometheus/secrets/metrics-scrape-token:ro" not in prometheus_compose.read_text():
+            failures.append(
+                f"prometheus compose: the token file is not bind-mounted read-only at "
+                f"/etc/prometheus/secrets/metrics-scrape-token in {prometheus_compose}, so the "
+                "scrape job's credentials_file does not exist in the container"
+            )
     return failures
 
 
@@ -949,6 +1080,9 @@ RENDER_FILES = {
     "compose_monolithic_calling": "llamenos-check-compose-monolithic-calling.yml",
     "compose_app_base": "llamenos-check-compose-app.yml",
     "compose_coturn_calling": "llamenos-check-compose-coturn-calling.yml",
+    "coturn_conf_calling": "llamenos-check-coturn-conf-calling.conf",
+    "prometheus_yml_full": "llamenos-check-prometheus-full.yml",
+    "prometheus_compose_full": "llamenos-check-compose-prometheus-full.yml",
     "compose_app_full": "llamenos-check-compose-app-full.yml",
     "compose_monolithic_full": "llamenos-check-compose-monolithic-full.yml",
     "compose_monolithic_base": "llamenos-check-compose-monolithic.yml",
@@ -1275,6 +1409,7 @@ def run_checks(repo_root: Path, renders: SimpleNamespace) -> int:
                 renders.compose_monolithic_prod,
         },
         coturn_compose=renders.compose_coturn_calling,
+        coturn_conf=renders.coturn_conf_calling,
     )
     failures.extend(calling_failures)
     if not calling_failures:
@@ -1282,7 +1417,24 @@ def run_checks(repo_root: Path, renders: SimpleNamespace) -> int:
             f"[check-required-env] OK   all {len(CALLING_VARS)} calling vars render "
             "when their feature is on and not when it is off, the anchor mount "
             "accompanies SIP_TLS_CA_FILE, and TURN_SECRET matches coturn's "
-            "--static-auth-secret"
+            "static-auth-secret, which is in its config file and not on its command line"
+        )
+
+    print(
+        "\n[check-required-env] Secret files (#3530): the TURN secret and the metrics scrape "
+        "token each reach their container through a file only its uid can read:"
+    )
+    file_delivery_failures = check_private_file_delivery(
+        repo_root,
+        prometheus_yml=renders.prometheus_yml_full,
+        prometheus_compose=renders.prometheus_compose_full,
+        canary=str(json.loads((repo_root / "deploy/ansible/scripts/full-scenario.extra-vars.json").read_text()).get("metrics_scrape_token", "")),
+    )
+    failures.extend(file_delivery_failures)
+    if not file_delivery_failures:
+        print(
+            "[check-required-env] OK   neither secret is in a world-readable file or on a "
+            "command line, and each secret file is installed 0400/0600"
         )
 
     print(

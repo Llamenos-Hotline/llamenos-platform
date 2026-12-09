@@ -570,7 +570,7 @@
             turn_secret — the shared secret the worker mints time-limited TURN
                           credentials under and coturn verifies them against.
                           One value renders into both, so they cannot drift —
-                          but an EMPTY one renders `--static-auth-secret=` and
+                          but an EMPTY one renders `static-auth-secret=` and
                           every relay allocation is then refused, silently.
             turn_host   — the hostname clients are told to reach the relay on.
                           It must resolve, from a volunteer's network, to the
