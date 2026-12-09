@@ -25,8 +25,7 @@ import type { HubChainState, HubInviteVerified, LinkIntent } from '@protocol/sch
 import type { HubPendingMember } from '@protocol/schemas/invites'
 import { getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
-import { appendIntents, chainPermissionsFor, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, upgradeHubCatalog, verifyInviteRecords } from './hub-chain'
-import { CATALOG_VERSION, catalogVersionOf } from '@shared/permissions'
+import { appendIntents, catalogUpgradePending, chainPermissionsFor, completeUnfinishedFounding, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, unfinishedFoundingBundles, upgradeHubCatalog, verifyInviteRecords } from './hub-chain'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
 export interface AdminJob {
@@ -183,19 +182,40 @@ export async function approvePendingMember(hubId: string, signer: string, pubkey
 }
 
 /**
+ * Finish a founding that stopped after the genesis (§5.6): the founder's
+ * device defines the bundles its genesis named. Until it does, the hub is in
+ * bootstrap, and the first bundle policy of any other bundle would end
+ * bootstrap with the founder holding nothing. Decided from the verified chain
+ * ({@link unfinishedFoundingBundles}), so it resumes on any run, on any of the
+ * founder's devices.
+ */
+export const completeFounding: AdminJob = {
+  id: 'complete-founding',
+  applies: (state, signer) => state.founder === signer && unfinishedFoundingBundles(state).length > 0,
+  async run(hubId, signer) {
+    await completeUnfinishedFounding(hubId, signer)
+  },
+}
+
+/**
  * Adopt the catalogue this client ships in a hub whose chain is at an older
- * one (#3648): the signed act by which new permissions reach the hub's roles.
- * It runs first, so the other jobs decide from bundles signed under it.
+ * one, or finish an adoption an earlier run left half-done (#3648): the signed
+ * acts by which new permissions reach the hub's roles. Whether there is work
+ * left is read from the verified chain ({@link catalogUpgradePending}) — the
+ * chain behind, or a bundle signed under an older version than the one being
+ * adopted — so an upgrade interrupted after its `catalog` link is resumed by
+ * the next run on any admin device. It runs before the jobs that grant, so
+ * they decide from bundles signed under it.
  */
 export const adoptCatalog: AdminJob = {
   id: 'adopt-catalog',
-  applies: (state, signer) => catalogVersionOf(state) < CATALOG_VERSION && managesRoles(state, signer),
+  applies: (state, signer) => managesRoles(state, signer) && catalogUpgradePending(state),
   async run(hubId, signer) {
     await upgradeHubCatalog(hubId, signer)
   },
 }
 
-export const ADMIN_JOBS: readonly AdminJob[] = [adoptCatalog, signPendingMembers]
+export const ADMIN_JOBS: readonly AdminJob[] = [completeFounding, adoptCatalog, signPendingMembers]
 
 /**
  * Log a failure the next run retries. A request the server never answered
