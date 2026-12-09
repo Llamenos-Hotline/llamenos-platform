@@ -20,6 +20,9 @@ type EventHandler = (event: BridgeEvent) => void
 /** Events the bridge needs from FreeSWITCH — re-sent on EVERY (re)connect. */
 const EVENT_SUBSCRIPTION = 'event plain CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_HANGUP_COMPLETE RECORD_STOP DTMF'
 
+/** FreeSWITCH channel variable: the leg drops display updates instead of sending them to its far end (#3694). */
+export const IGNORE_DISPLAY_UPDATES = 'ignore_display_updates'
+
 /** How long an API command may wait for its reply before it is failed. */
 const COMMAND_TIMEOUT_MS = 10_000
 
@@ -466,7 +469,16 @@ export class EslClient implements BridgeClient {
   // ---- BridgeClient: Call Control ----
 
   async originate(params: OriginateParams): Promise<{ id: string }> {
-    const vars: string[] = []
+    // Every leg this bridge originates is a volunteer's, and the caller on the other
+    // end of the bridge is a stranger on a crisis line. When two legs are joined
+    // FreeSWITCH can tell each end who the other is — a display update, sent after
+    // answer as an INFO or an UPDATE carrying P-Asserted-Identity — and whether a
+    // SIP profile does is the operator's setting (`send-display-update`, on by
+    // default), not ours. This variable makes the leg refuse them whatever the
+    // profile says, so the caller's identity never reaches the volunteer's carrier
+    // or handset after answer (#3694). It comes first and is not a parameter: a leg
+    // that wants display updates does not exist.
+    const vars: string[] = [`${IGNORE_DISPLAY_UPDATES}=true`]
     if (params.callerId) vars.push(`origination_caller_id_number=${params.callerId}`)
     if (params.timeout) vars.push(`originate_timeout=${params.timeout}`)
     if (params.appArgs) vars.push(params.appArgs)
