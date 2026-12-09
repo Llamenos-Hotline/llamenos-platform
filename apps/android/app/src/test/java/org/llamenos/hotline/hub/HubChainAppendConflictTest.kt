@@ -3,13 +3,16 @@ package org.llamenos.hotline.hub
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.llamenos.hotline.InMemoryKeyValueStore
 import org.llamenos.hotline.ScriptedBackend
@@ -136,5 +139,36 @@ class HubChainAppendConflictTest {
 
         assertEquals(3, backend.posts(chainPath).size)
         assertEquals(409, refusal?.code)
+    }
+
+    /**
+     * A refusal is thrown out of the hub's queue (#3661), which since #3653 is a lock the service
+     * releases on its own dispatcher. The next write to the hub must find it free: a refusal that
+     * kept the queue would leave every later role write to the hub waiting for good.
+     */
+    private fun assertHubFreeAfter(firstAnswers: List<() -> Answer>) {
+        appendAnswers = firstAnswers + accepted
+        appends = 0
+        val refusal = runBlocking { refusalFrom { service.appendIntents("hub-a") { listOf(revoke) } } }
+        assertNotNull("the first write was refused", refusal)
+
+        val next = runBlocking {
+            withTimeoutOrNull(HANG_MS) { service.appendIntents("hub-a") { listOf(revoke) } }
+        }
+
+        assertNotNull("the hub's queue was left held by the refused write", next)
+    }
+
+    @Test
+    fun `a refused write releases its hub for the next one`() =
+        assertHubFreeAfter(listOf(lastAdmin))
+
+    @Test
+    fun `a write that gave up on a moving head releases its hub for the next one`() =
+        assertHubFreeAfter(listOf(headMoved, headMoved, headMoved))
+
+    private companion object {
+        /** A ceiling for a hang to fail on, not a wait: the write returns as soon as it can. */
+        const val HANG_MS = 10_000L
     }
 }
