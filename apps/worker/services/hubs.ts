@@ -290,11 +290,11 @@ export class HubService {
         // is the one grant of hub_roles outside the chain's derivation, pinned
         // by its exact text in unit/hub-roles-writers.test.ts (#3185). With no
         // chain to pin a catalogue version, the founder's roles are bounded to
-        // the catalogue the hub is founded under: the current one (#3648).
-        const foundedUnder = Object.fromEntries(founderRoleIds.map(id => [id, CATALOG_VERSION]))
+        // the catalogue the hub is founded under: the current one (#3648). The
+        // bound is written inline so the pinned text fixes it too.
         await tx
           .update(users)
-          .set({ hubRoles: replaceHubRole((founderRow.hubRoles as HubRoleAssignment[] | null) ?? [], hub.id, founderRoleIds, foundedUnder), updatedAt: now })
+          .set({ hubRoles: replaceHubRole((founderRow.hubRoles as HubRoleAssignment[] | null) ?? [], hub.id, founderRoleIds, Object.fromEntries(founderRoleIds.map(id => [id, CATALOG_VERSION]))), updatedAt: now })
           .where(eq(users.pubkey, founder.pubkey))
       }
     })

@@ -256,6 +256,47 @@ describe('hub chain: append', () => {
     expect((await chain.read(id, 1, 10)).links).toEqual([genesis, l2])
   })
 
+  // A forged catalogue upgrade (#3648), through the real crate: refused by its
+  // named code, nothing stored, and the chain's version untouched — the claim
+  // is rejected, never rewritten into one the server would accept.
+  it('refuses a catalogue upgrade signed by a member without role management, by name', async () => {
+    const founder = await makeUser('founder')
+    const volunteer = await makeUser('volunteer')
+    const { id, genesis } = await foundHub(founder)
+    const l2 = next(genesis, founder, bundle('role-hub-admin', ADMIN_PERMS))
+    const l3 = next(l2, founder, bundle('role-volunteer', VOLUNTEER_PERMS))
+    const l4 = next(l3, founder, { type: 'role_grant', user: volunteer.pubkey, bundle: 'role-volunteer' })
+    for (const l of [l2, l3, l4]) await chain.append(id, l)
+    // A member, but one whose bundle carries no role management. The crate
+    // checks the signer's authority before the version, so this is refused for
+    // who signed it, whatever version it names.
+    expect(VOLUNTEER_PERMS).not.toContain('hubs:manage-members')
+    const forged = next(l4, volunteer, { type: 'policy', kind: 'catalog', version: CATALOG_VERSION + 1 })
+    const err = await chain.append(id, forged).catch(e => e)
+    expect(err).toBeInstanceOf(HubChainRejectedError)
+    expect(err).toMatchObject({ status: 400, code: 'chain_unauthorised_signer' })
+    expect((await chain.read(id, 1, 10)).links).toEqual([genesis, l2, l3, l4])
+    expect((await chain.state(id))?.catalogVersion ?? 1).toBe(CATALOG_VERSION)
+  })
+
+  it('refuses a catalogue upgrade beyond what the catalogue offers, by name — it is not clamped to the newest version', async () => {
+    const founder = await makeUser('founder')
+    const { id, genesis } = await foundHub(founder)
+    const l2 = next(genesis, founder, bundle('role-hub-admin', ADMIN_PERMS))
+    await chain.append(id, l2)
+    // Signed by the hub's admin, who may sign a catalog link: only the version is wrong.
+    for (const version of [CATALOG_VERSION + 1, CATALOG_VERSION + 50]) {
+      const beyond = next(l2, founder, { type: 'policy', kind: 'catalog', version })
+      const err = await chain.append(id, beyond).catch(e => e)
+      expect(err).toBeInstanceOf(HubChainRejectedError)
+      expect(err).toMatchObject({ status: 400, code: 'chain_catalog_unknown' })
+    }
+    // Clamping would have stored a link and moved the chain to the newest
+    // version; instead nothing landed and the version is the genesis's.
+    expect((await chain.read(id, 1, 10)).links).toEqual([genesis, l2])
+    expect((await chain.state(id))?.catalogVersion ?? 1).toBe(CATALOG_VERSION)
+  })
+
   it('never accepts a genesis on the append path', async () => {
     const founder = await makeUser('founder')
     const id = crypto.randomUUID()

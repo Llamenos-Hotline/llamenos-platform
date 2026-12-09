@@ -175,7 +175,7 @@ const ALLOWED: Record<string, { kind: Kind; sites: number }> = {
 const FIXTURE_SITES: ReadonlyArray<{ file: string; text: string }> = [
   {
     file: 'apps/worker/services/hubs.ts',
-    text: 'replaceHubRole((founderRow.hubRoles as HubRoleAssignment[] | null) ?? [], hub.id, founderRoleIds, foundedUnder)',
+    text: 'replaceHubRole((founderRow.hubRoles as HubRoleAssignment[] | null) ?? [], hub.id, founderRoleIds, Object.fromEntries(founderRoleIds.map(id => [id, CATALOG_VERSION])))',
   },
 ]
 const isFixtureSite = (s: Site) => s.kind === 'property' && FIXTURE_SITES.some(f => f.file === s.file && f.text === s.text)
@@ -269,6 +269,13 @@ describe('users.hub_roles has one grant writer (#3185)', () => {
       const widened = scanSource(FIXTURE_SITES[0].file, `await tx.update(users).set({ hubRoles: replaceHubRole(current, hub.id, ['role-hub-admin']) })`)
       expect(widened.filter(isFixtureSite)).toEqual([])
       expect(isRemoval(widened[0])).toBe(false)
+      // The catalogue bound is part of the pinned text (#3648): the same grant
+      // under any other bound — a variable, another version — is not the fixture.
+      for (const bound of ['foundedUnder', 'Object.fromEntries(founderRoleIds.map(id => [id, CATALOG_VERSION + 1]))']) {
+        const rebound = FIXTURE_SITES[0].text.replace('Object.fromEntries(founderRoleIds.map(id => [id, CATALOG_VERSION]))', bound)
+        expect(rebound).not.toBe(FIXTURE_SITES[0].text)
+        expect(scanSource(FIXTURE_SITES[0].file, `await tx.update(users).set({ hubRoles: ${rebound}, updatedAt: now })`).filter(isFixtureSite)).toEqual([])
+      }
     })
 
     it('does not accept a statement that could grant as a removal', () => {
