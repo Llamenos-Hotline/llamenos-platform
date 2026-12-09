@@ -735,6 +735,7 @@
     "banConfirmTitle": "Bloke epi rakwoche?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "Moun ki te rele a bani e apèl la fini, men nou pa t kapab anrejistre rezon ou a an sekirite. Tèks ou a toujou la; ou ka ajoute yon rezon sou entèdiksyon an pita.",
     "banReasonPlaceholder": "Rezon (opsyonèl)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}",

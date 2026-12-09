@@ -735,6 +735,7 @@
     "banConfirmTitle": "Chặn người gọi và ngắt máy?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "Người gọi đã bị chặn và cuộc gọi đã kết thúc, nhưng không thể lưu lý do của bạn một cách an toàn. Nội dung bạn nhập vẫn còn ở đây; bạn có thể thêm lý do vào lệnh chặn sau.",
     "banReasonPlaceholder": "Lý do (tùy chọn)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}",
