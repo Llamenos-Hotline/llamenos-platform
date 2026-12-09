@@ -101,8 +101,26 @@ export type ExpirationOutcome =
  */
 export class ExpirationTracker {
   private applied = new Map<string, number>()
+  /** The latest ensure() per key. Calls for one key run one after another, so two messages racing with different values cannot leave the map naming a timer the bridge no longer holds. */
+  private tail = new Map<string, Promise<unknown>>()
 
-  async ensure(
+  ensure(
+    cfg: BridgeConfig,
+    key: string,
+    recipient: string,
+    expirationSeconds: number
+  ): Promise<ExpirationOutcome> {
+    const run = (this.tail.get(key) ?? Promise.resolve()).then(() =>
+      this.apply(cfg, key, recipient, expirationSeconds)
+    )
+    const settled = run.finally(() => {
+      if (this.tail.get(key) === settled) this.tail.delete(key)
+    })
+    this.tail.set(key, settled)
+    return run
+  }
+
+  private async apply(
     cfg: BridgeConfig,
     key: string,
     recipient: string,
@@ -110,7 +128,11 @@ export class ExpirationTracker {
   ): Promise<ExpirationOutcome> {
     if (this.applied.get(key) === expirationSeconds) return { ok: true }
     const result = await setConversationExpiration(cfg, recipient, expirationSeconds)
-    if (!result.ok) return { ok: false, code: 'expiration_failed', cause: result.code }
+    if (!result.ok) {
+      // The bridge may or may not have changed: forget what was applied so the next message sets it again.
+      this.applied.delete(key)
+      return { ok: false, code: 'expiration_failed', cause: result.code }
+    }
     this.applied.set(key, expirationSeconds)
     return { ok: true }
   }

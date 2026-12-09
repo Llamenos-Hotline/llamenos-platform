@@ -124,6 +124,17 @@ describe('conversation timer against a bridge (#3508)', () => {
       expect(seen.map((r) => r.body.expiration_in_seconds)).toEqual([3600, 7200, 0])
     })
 
+    test('concurrent messages for one recipient set the timer in order, one at a time', async () => {
+      const tracker = new ExpirationTracker()
+      const outcomes = await Promise.all([
+        tracker.ensure(cfg, 'h1', PEER, 3600),
+        tracker.ensure(cfg, 'h1', PEER, 3600),
+        tracker.ensure(cfg, 'h1', PEER, 7200),
+      ])
+      expect(outcomes.every((o) => o.ok)).toBe(true)
+      expect(seen.map((r) => r.body.expiration_in_seconds)).toEqual([3600, 7200])
+    })
+
     test('a failure is reported with its cause and retried by the next message', async () => {
       const tracker = new ExpirationTracker()
       reply = { status: 500, body: `boom ${PEER}` }
