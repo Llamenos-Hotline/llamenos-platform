@@ -1,6 +1,6 @@
 import { planFor, partsText } from './helpers/review-diff-plan.js'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -32,6 +32,19 @@ describe('resolveReviewerLabel against the real agent registry', () => {
     expect(r.profile.instructions).toContain('cryptography security expert')
     // Frontmatter is stripped — the engine gets instructions, not YAML.
     expect(r.profile.instructions.startsWith('---')).toBe(false)
+  })
+
+  it('pins crypto-security-reviewer to Fable through its definition\'s model: line', async () => {
+    const r = await resolveReviewerLabel(CRYPTO, REAL_REGISTRY)
+    expect(r.ok && r.profile.model).toBe('claude-fable-5-2')
+  })
+
+  it('pins no other agent: only the crypto reviewer declares a model', () => {
+    const pinned = readdirSync(REAL_REGISTRY, { withFileTypes: true })
+      .filter((e) => e.isFile() && e.name.endsWith('.md'))
+      .filter((e) => /^model:/m.test(readFileSync(join(REAL_REGISTRY, e.name), 'utf8').split(/\n---\n/)[0] ?? ''))
+      .map((e) => e.name)
+    expect(pinned).toEqual([`${CRYPTO}.md`])
   })
 
   it('FAILS an unknown -reviewer name instead of skipping it', async () => {
@@ -83,6 +96,11 @@ describe('resolveReviewerLabel against a hostile registry', () => {
     writeFileSync(join(dir, 'liar-reviewer.md'), '---\nname: crypto-security-reviewer\n---\n\nI claim to be someone else.\n')
     writeFileSync(join(dir, 'bare-reviewer.md'), 'no frontmatter at all\n')
     writeFileSync(join(dir, 'empty-reviewer.md'), '---\nname: empty-reviewer\n---\n\n   \n')
+    writeFileSync(join(dir, 'pinned-reviewer.md'), '---\nname: pinned-reviewer\nmodel: claude-fable-5-2\n---\n\nReview well.\n')
+    writeFileSync(join(dir, 'inherit-reviewer.md'), '---\nname: inherit-reviewer\nmodel: inherit\n---\n\nReview well.\n')
+    writeFileSync(join(dir, 'flag-reviewer.md'), '---\nname: flag-reviewer\nmodel: --dangerously-skip-permissions\n---\n\nReview well.\n')
+    writeFileSync(join(dir, 'shell-reviewer.md'), '---\nname: shell-reviewer\nmodel: $(id)\n---\n\nReview well.\n')
+    writeFileSync(join(dir, 'empty-model-reviewer.md'), '---\nname: empty-model-reviewer\nmodel:\n---\n\nReview well.\n')
     writeFileSync(join(dir, 'secret.txt'), 'SECRET')
     symlinkSync(join(dir, 'secret.txt'), join(dir, 'link-reviewer.md'))
     mkdirSync(join(dir, 'dir-reviewer.md'))
@@ -98,6 +116,22 @@ describe('resolveReviewerLabel against a hostile registry', () => {
     const r = await resolveReviewerLabel('good-reviewer', dir)
     expect(r.ok && r.profile.instructions).toBe('Review well.')
   })
+  it('carries a pinned model, and carries none when the definition pins none', async () => {
+    const pinned = await resolveReviewerLabel('pinned-reviewer', dir)
+    expect(pinned.ok && pinned.profile.model).toBe('claude-fable-5-2')
+    const plain = await resolveReviewerLabel('good-reviewer', dir)
+    expect(plain.ok && 'model' in plain.profile).toBe(false)
+  })
+  it('reads Claude Code\'s `inherit` as no override, never as a model id', async () => {
+    const r = await resolveReviewerLabel('inherit-reviewer', dir)
+    expect(r.ok && 'model' in r.profile).toBe(false)
+  })
+  it.each(['flag-reviewer', 'shell-reviewer', 'empty-model-reviewer'])(
+    'refuses %s: a malformed model never reaches the engine\'s argv', async (label) => {
+      const r = await resolveReviewerLabel(label, dir)
+      expect(r.ok).toBe(false)
+      expect(!r.ok && r.reason).toMatch(/declares model/)
+    })
   it('refuses a symlinked definition — it could point anywhere on the runner', async () => {
     const r = await resolveReviewerLabel('link-reviewer', dir)
     expect(r.ok).toBe(false)

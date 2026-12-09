@@ -368,3 +368,137 @@ describe('a chunked review, end to end', () => {
     expect(run.failureKind).toBe('verdict-missing')
   })
 })
+
+// ---------------------------------------------------------------------------
+// An agent-pinned model the engine cannot honour must say so.
+// ---------------------------------------------------------------------------
+
+/** `claude` stand-in that reads every part its brief lists and records its argv,
+ *  so a test can see which `--model` the engine was actually started with. */
+const FAKE_CLAUDE_READING = `#!/usr/bin/env node
+const fs = require('fs'), path = require('path')
+const emit = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
+fs.writeFileSync(path.join(__dirname, 'claude-argv'), JSON.stringify(process.argv.slice(2)))
+const text = fs.readFileSync(0, 'utf8')
+emit({ type: 'system', subtype: 'init', model: 'claude-fable-5-2' })
+let id = 0
+for (const m of text.matchAll(/\`(\\/[^\`]*\\/part-\\d+\\.diff)\`/g)) {
+  const lines = fs.readFileSync(m[1], 'utf8').split('\\n'); if (lines[lines.length - 1] === '') lines.pop()
+  const tid = 'toolu_' + id++
+  emit({ type: 'assistant', message: { model: 'claude-fable-5-2', content: [{ type: 'tool_use', id: tid, name: 'Read', input: { file_path: m[1] } }] } })
+  emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: tid, content: lines.map((l, i) => (i + 1) + '\\t' + l).join('\\n') }] } })
+}
+emit({ type: 'result', subtype: 'success', num_turns: 2, result: 'Reviewed.\\nVERDICT: PASS' })
+`
+
+describe('an unhonoured model pin announces itself', () => {
+  let scratch: string
+  let binDir: string
+  let exportDir: string
+  const saved: Record<string, string | undefined> = {}
+  const setEnv = (k: string, v: string | undefined): void => {
+    if (!(k in saved)) saved[k] = process.env[k]
+    if (v === undefined) delete process.env[k]; else process.env[k] = v
+  }
+  const PIN = 'claude-fable-5-2'
+
+  beforeEach(() => {
+    scratch = mkdtempSync(join(tmpdir(), 'llamenos-review-pin-test-'))
+    binDir = join(scratch, 'bin')
+    exportDir = join(scratch, 'export')
+    mkdirSync(binDir)
+    mkdirSync(exportDir)
+    mkdirSync(join(scratch, 'home'))
+    writeFileSync(join(binDir, 'kimi'), FAKE_KIMI)
+    writeFileSync(join(binDir, 'claude'), FAKE_CLAUDE_READING)
+    writeFileSync(join(binDir, 'mode'), 'all-pass')
+    writeFileSync(join(binDir, 'reask'), 'VERDICT: UNDECIDED')
+    chmodSync(join(binDir, 'kimi'), 0o755)
+    chmodSync(join(binDir, 'claude'), 0o755)
+    setEnv('PATH', `${binDir}${delimiter}${process.env['PATH'] ?? ''}`)
+    setEnv('HOME', join(scratch, 'home'))
+    setEnv('FLEET_REVIEW_FALLBACK', 'on')
+  })
+
+  afterEach(() => {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+    for (const k of Object.keys(saved)) delete saved[k]
+    rmSync(scratch, { recursive: true, force: true })
+  })
+
+  /** Runs one pinned review and returns what it produced and what it logged. */
+  async function pinnedReview(primary: 'kimi' | 'claude', pin: string | undefined) {
+    setEnv('FLEET_REVIEW_PRIMARY', primary)
+    const logged: string[] = []
+    const realWrite = process.stderr.write.bind(process.stderr)
+    process.stderr.write = ((chunk: string | Uint8Array): boolean => { logged.push(String(chunk)); return true }) as typeof process.stderr.write
+    try {
+      const run = await invokeVerifierEngine({
+        authorEngine: 'claude', exportDir, diff: diffOfParts(3), maxTurns: 1, timeoutMs: 120_000, pr: '3709',
+        ...(pin === undefined ? {} : { modelPin: pin }),
+        brief: (plan) => buildReviewPrompt('3709', plan, report, exportDir),
+      })
+      return { run, logged: logged.join('') }
+    } finally {
+      process.stderr.write = realWrite
+    }
+  }
+
+  it('the default engine (kimi) cannot honour a pin: the log AND the published review text say so, and the verdict is untouched', async () => {
+    const { run, logged } = await pinnedReview('kimi', PIN)
+    expect(run.engine).toBe('kimi')
+    expect(run.reached, run.diagnostics).toBe(true)
+    expect(logged).toContain(`model pin ${PIN} not honoured on engine kimi`)
+    const result = toSecondOpinion(run)
+    expect(result.text).toContain(`model pin ${PIN} not honoured on engine kimi`)
+    // Not a failure: the review's own verdict stands, and its final line is still the verdict.
+    expect(result.verdict).toBe('PASS')
+    expect(result.text.trimEnd().split('\n').at(-1)).toMatch(/^VERDICT: PASS/)
+    const composed = composeReviewSet(['crypto-security-reviewer'], [{ status: 'fulfilled', value: result }])
+    expect(composed.ok).toBe(true)
+    expect(composed.summary).toContain(`model pin ${PIN} not honoured on engine kimi`)
+  })
+
+  it('a pin on a diff that kimi reviews in chunks is announced once, on the combined review', async () => {
+    setEnv('FLEET_REVIEW_PRIMARY', 'kimi')
+    const logged: string[] = []
+    const realWrite = process.stderr.write.bind(process.stderr)
+    process.stderr.write = ((chunk: string | Uint8Array): boolean => { logged.push(String(chunk)); return true }) as typeof process.stderr.write
+    try {
+      const run = await invokeVerifierEngine({
+        authorEngine: 'claude', exportDir, diff: diffOfParts(70), maxTurns: 1, timeoutMs: 120_000, pr: '3709', modelPin: PIN,
+        brief: (plan) => buildReviewPrompt('3709', plan, report, exportDir),
+      })
+      expect(toSecondOpinion(run).text).toContain(`model pin ${PIN} not honoured on engine kimi`)
+      expect(logged.join('').match(/not honoured/g)).toHaveLength(1)
+    } finally {
+      process.stderr.write = realWrite
+    }
+  })
+
+  it('an unreached run on an engine that cannot honour the pin still says so, and stays UNREADABLE', async () => {
+    writeFileSync(join(binDir, 'mode'), 'no-verdict')
+    const { run } = await pinnedReview('kimi', PIN)
+    expect(run.reached).toBe(false)
+    const result = toSecondOpinion(run)
+    expect(result.verdict).toBe('UNREADABLE')
+    expect(result.text).toContain(`model pin ${PIN} not honoured on engine kimi`)
+  })
+
+  it('claude honours the pin: no notice, in the log or in the text', async () => {
+    const { run, logged } = await pinnedReview('claude', PIN)
+    expect(run.engine).toBe('claude')
+    expect(run.reached, run.diagnostics).toBe(true)
+    const argv = JSON.parse(readFileSync(join(binDir, 'claude-argv'), 'utf8')) as string[]
+    expect(argv[argv.indexOf('--model') + 1], 'the pin reached the engine\'s argv').toBe(PIN)
+    expect(logged).not.toContain('not honoured')
+    expect(toSecondOpinion(run).text).not.toContain('not honoured')
+  })
+
+  it('no pin, no notice — even on kimi', async () => {
+    const { run, logged } = await pinnedReview('kimi', undefined)
+    expect(run.reached, run.diagnostics).toBe(true)
+    expect(logged).not.toContain('not honoured')
+    expect(toSecondOpinion(run).text).not.toContain('not honoured')
+  })
+})
