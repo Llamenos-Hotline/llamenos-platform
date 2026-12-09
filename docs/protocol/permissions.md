@@ -333,6 +333,19 @@ used to break when the catalogue grew:
   re-signed, its role keeps resolving to its old version's permissions: nothing is lost, and nothing
   is gained without a signature. A bundle may not name a permission from a version the chain has not
   adopted (`chain_permission_after_catalog`).
+- **An interrupted upgrade is resumed, and is never reported done before it is.** The `catalog`
+  link and the re-signed bundles are separate appends, so a run can stop between them: a dropped
+  connection, a closed app, or another device's link winning the head race. The chain then shows
+  the half-done state itself: it is at the new version, and some bundle is still signed under an
+  older one. Whether there is work left is decided from the verified chain alone
+  (`catalogUpgradePending`: the chain or any bundle is behind the shipped version), so the next run
+  of `adopt-catalog` on **any** admin device finishes it. Each bundle is judged against the version
+  **it** was signed under. A bundle that gained nothing is re-signed too, so a finished upgrade
+  leaves no bundle behind. A bundle the server names more than growth for is left bounded to its own
+  version, because that is a role edit and not this job's to sign. Every chain write
+  (`appendIntents`) succeeds only once the re-verified chain leaves nothing to sign. Otherwise it
+  fails with `HubChainWriteIncompleteError`. A lost head race is re-decided from the new head, never
+  read as success.
 - The escrow-key route asks what the chain asks: under the hub chain's version, a reader purpose or
   permission a later version introduced is no requirement yet (`hubEscrowManagePermissions`).
 
