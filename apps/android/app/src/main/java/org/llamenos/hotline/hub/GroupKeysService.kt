@@ -49,11 +49,15 @@ import javax.inject.Singleton
  * - Each grant passes all four checks in the crate. A refused one is a visible alert
  *   ([keyAlerts], shown by `GroupKeysBanner`), never a silent skip (#2961 A2).
  * - [CryptoService.lock] zeroizes the Rust keyring, and the state kept here goes with it.
- * - A fresh epoch's secret exists only in this process's keyring until its grants are
- *   stored. This user's own grants of every epoch not yet stored are kept in a durable
- *   outbox ([keyValueStore]) BEFORE any upload, re-adopted on every verification (so a
- *   lock or a restart before the upload loses nothing), and retried by every run of the
- *   pending-grant job until the server's index lists them ([awaitingGrants]).
+ * - A fresh epoch is never held by this process's keyring alone: the crate's
+ *   `rotateGroup` answers the signed link WITH the epoch's grants, signed against the
+ *   chain the link extends, and [HubChainService.appendKeyringLinks] appends both in one
+ *   request that the server stores in one transaction (#3247). A lock, a kill or a lost
+ *   response after the append loses nothing: every holder re-adopts the epoch from the
+ *   server.
+ * - Grants the pending-grant job makes later (a member's new device) keep this user's
+ *   own in a durable outbox ([keyValueStore]) until the server's index lists them,
+ *   re-adopted on every verification and retried by every run ([awaitingGrants]).
  */
 @Singleton
 class GroupKeysService @Inject constructor(
@@ -97,9 +101,6 @@ class GroupKeysService @Inject constructor(
     private val _awaitingGrants = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     private val _erasureRevoked = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     private val outboxLock = Mutex()
-
-    /** Per hub, the `(group, epoch)`s this device rotated whose own grants are not in the outbox yet. */
-    private val unstashed = mutableMapOf<String, MutableSet<Pair<String, Int>>>()
 
     /** The refused grants of each hub's last adoption. */
     val keyAlerts: StateFlow<Map<String, List<KeyAlert>>> = _alerts.asStateFlow()
@@ -150,7 +151,6 @@ class GroupKeysService @Inject constructor(
         _alerts.value = emptyMap()
         _held.value = emptyMap()
         _erasureRevoked.value = emptyMap()
-        synchronized(unstashed) { unstashed.clear() }
     }
 
     /**
@@ -181,7 +181,6 @@ class GroupKeysService @Inject constructor(
         // chain never signed it, or it no longer verifies. Every other one stays until stored.
         val heldKeys = held.held.map { it.group to it.epoch }.toSet()
         updateOutbox(hubId) { entries -> entries.filter { (it.group to it.epoch) in heldKeys } }
-        stashLanded(hubId)
     }
 
     // ── The grant outbox ──
@@ -229,7 +228,11 @@ class GroupKeysService @Inject constructor(
         return rotate(hubId, signerUserHead, buildJsonObject { put("group", own.group) }, "removal")
     }
 
-    /** The crate's keyring builds, signs and keeps the secret of a `group_epoch` for [target]. */
+    /**
+     * The crate's keyring builds, signs and keeps the secret of a `group_epoch` for
+     * [target]. The answer is the rotation: `{link, grants, unreachable}`, the link to
+     * append WITH its grants ([HubChainService.appendKeyringLinks]).
+     */
     private suspend fun rotate(hubId: String, signerUserHead: ChainHead, target: JsonObject, reason: String): JsonElement =
         json.parseToJsonElement(
             cryptoService.v2Call(
@@ -263,21 +266,8 @@ class GroupKeysService @Inject constructor(
     }
 
     /**
-     * Record that a `group_epoch` link this device signed has landed (#2961). Its secret
-     * is in this process's keyring only, so the next verification ([sync]) writes this
-     * user's own grants of it to the outbox before anything else can lose it.
-     */
-    fun epochLanded(hubId: String, link: JsonElement) {
-        val body = link.jsonObject["body"]?.jsonObject ?: return
-        val group = body["group"]?.jsonPrimitive?.content ?: return
-        val epoch = body["epoch"]?.jsonPrimitive?.intOrNull ?: return
-        synchronized(unstashed) { unstashed.getOrPut(hubId) { mutableSetOf() }.add(group to epoch) }
-    }
-
-    /**
      * This hub's grants still to upload, with this user's own written to the outbox
-     * first: the only copy of a fresh epoch's secret outside this process is then on
-     * disk. An outbox grant the server's index lists is stored, and leaves it.
+     * first. An outbox grant the server's index lists is stored, and leaves it.
      */
     private suspend fun prepareGrants(hubId: String): List<JsonElement> {
         val me = cryptoService.signingPubkeyHex ?: error("Device is locked")
@@ -298,14 +288,6 @@ class GroupKeysService @Inject constructor(
         val ownKeys = own.map { it.key }.toSet()
         updateOutbox(hubId) { entries -> entries.filter { it.key !in stored && it.key !in ownKeys } + own }
         return grants
-    }
-
-    /** Write the outbox for every epoch of [hubId] this device rotated and has not yet written. */
-    private suspend fun stashLanded(hubId: String) {
-        val landed = synchronized(unstashed) { unstashed[hubId]?.toSet().orEmpty() }
-        if (landed.isEmpty()) return
-        prepareGrants(hubId)
-        synchronized(unstashed) { unstashed[hubId]?.removeAll(landed) }
     }
 
     /**

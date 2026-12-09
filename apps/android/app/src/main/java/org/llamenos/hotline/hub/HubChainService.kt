@@ -398,16 +398,16 @@ class HubChainService @Inject constructor(
     }
 
     /**
-     * Append the `group_epoch` links [next] returns, one at a time, until it returns
-     * null (#2961). The crate's keyring builds and signs each one (`rotateGroup`) and
-     * keeps the fresh secret, so no host assembles a signed field. Each decision is
-     * made on the head this device has just verified. A lost head race
-     * (`chain_head_moved`) re-verifies and re-decides, as [appendIntents] does; every
-     * other refusal, the other 409s included, is thrown (#3661). The next verification
-     * advances the anchor to the new link and reloads the keyring, which keeps the new
-     * epoch's secret now that the chain signs it — and writes this user's own grants of
-     * it to the durable outbox ([GroupKeysService.epochLanded]), since until those grants
-     * are stored this process holds the only copy of the secret.
+     * Append the rotations [next] returns, one at a time, until it returns null
+     * (#2961). The crate's keyring builds and signs each `group_epoch` link
+     * (`rotateGroup`) and keeps the fresh secret, so no host assembles a signed field.
+     * Each decision is made on the head this device has just verified. Each link is
+     * POSTed WITH its epoch's grants, which the server stores in the same transaction
+     * (#3247): from the 201 on — or a lost 201 — the epoch is not this process's to
+     * lose, so a lock or a kill right after the append is recovered by the next
+     * verification's adoption. A lost head race (`chain_head_moved`) re-verifies and
+     * re-decides, as [appendIntents] does; every other refusal, the other 409s
+     * included, is thrown (#3661).
      */
     suspend fun appendKeyringLinks(hubId: String, next: suspend (HubChainVerified, ChainHead) -> JsonElement?): HubChainVerified {
         val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
@@ -426,12 +426,23 @@ class HubChainService @Inject constructor(
             val status = loadNow(hubId)
             val verified = _verified.value[hubId]
             if (status !is Status.Verified || verified == null) throw WriteRefusedException(hubId, status)
-            val link = next(verified, ownHead(signer)) ?: return verified
+            val rotation = next(verified, ownHead(signer))?.jsonObject ?: return verified
+            val link = rotation["link"] ?: error("hub $hubId: rotateGroup answered no link")
+            // The crate orders this user's own grants and the escrow's first: a rotation
+            // larger than one request keeps those with its link, and the pending-grant job
+            // uploads the rest from the secret this device holds.
+            val grants = (rotation["grants"] as? JsonArray).orEmpty().take(APPEND_GRANTS_MAX)
             // A decision that never converges must not grow the chain without bound.
             check(appended < KEYRING_LINKS_PER_RUN) { "hub $hubId: more than $KEYRING_LINKS_PER_RUN keyring links in one run" }
             try {
-                apiService.request<JsonObject>("POST", apiService.hubPath(hubId, "/api/chain"), buildJsonObject { put("link", link) })
-                groupKeys.epochLanded(hubId, link)
+                apiService.request<JsonObject>(
+                    "POST",
+                    apiService.hubPath(hubId, "/api/chain"),
+                    buildJsonObject {
+                        put("link", link)
+                        if (grants.isNotEmpty()) put("grants", JsonArray(grants))
+                    },
+                )
                 appended++
             } catch (e: CancellationException) {
                 throw e
@@ -518,14 +529,14 @@ class HubChainService @Inject constructor(
 
     /**
      * The second half of a removal, inside the same hold of the hub's queue: a
-     * `removal` epoch for every group [removed] could still hold, then the grants of
-     * those epochs, whose secrets only this device holds until it has made them.
+     * `removal` epoch for every group [removed] could still hold, each appended with
+     * its grants (#3247), then whatever grants of them one append could not carry.
      *
      * A refused rotation or grant upload does not undo the removal. The result counts
-     * every group whose re-key did not finish: still rotation pending, or rotated with
-     * its grants awaiting upload (kept in [GroupKeysService]'s durable outbox). Every
-     * admin device's `maintain-groups` job and every member device's
-     * `grant-pending-epochs` job ([AdminJobRunner]) finish them.
+     * every group whose re-key did not finish: still rotation pending, or with grants
+     * awaiting upload (kept in [GroupKeysService]'s durable outbox). Every admin
+     * device's `maintain-groups` job and every member device's `grant-pending-epochs`
+     * job ([AdminJobRunner]) finish them.
      */
     private suspend fun rotateAfterRemovalNow(hubId: String, signer: String, removed: String): Int {
         try {
@@ -542,9 +553,9 @@ class HubChainService @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Not forgotten: the outbox keeps the grants, the result below counts their
-            // groups, and the grant-pending-epochs job retries them.
-            android.util.Log.w("HubChainService", "hub $hubId: the new epochs are not yet granted: ${e.message}")
+            // Not forgotten: the outbox keeps this user's own, the result below counts
+            // their groups, and the grant-pending-epochs job retries them.
+            android.util.Log.w("HubChainService", "hub $hubId: some grants of the new epochs are not yet stored: ${e.message}")
         }
         val rotations = groupKeys.rotationPending(hubId).filter { it.awaitsAdminAfterRemovalOf(removed) }.map { it.group }
         val ungranted = groupKeys.awaitingGrants.value[hubId].orEmpty()
@@ -681,6 +692,9 @@ class HubChainService @Inject constructor(
         private const val VERIFIED_TTL_MS = 5 * 60 * 1000L
         private const val APPEND_ATTEMPTS = 3
         private const val KEYRING_LINKS_PER_RUN = 32
+
+        /** The most grants one append may carry (the server's `appendHubChainLinkBodySchema`). */
+        private const val APPEND_GRANTS_MAX = 500
 
         /** The crate's closed rejection code of an error (`chain_fork`, …). */
         fun rejectionCode(e: Throwable): String {

@@ -30,11 +30,12 @@ import org.robolectric.annotation.Config
 
 /**
  * A removal rotates in the removing admin's own action (#2961), the admin jobs are its
- * backstop on Android too, and a rotation whose grants did not upload stays pending in
- * a durable outbox until they do. The crate is stood in for: a group stays stale until
- * an appended link rotates it, and this user's grant is owed for each rotation that
- * landed. Desktop holds the same cases (`src/client/lib/hub-chain.test.ts`,
- * `src/client/lib/group-keys.test.ts`).
+ * backstop on Android too, and a rotation's link is appended WITH its grants, so the
+ * epoch survives a lock or a kill right after the append (#3247). The crate is stood
+ * in for: a group stays stale until an appended link rotates it; a rotation's secret
+ * is in this process's keyring ([heldGroups]) from the moment it is built, a lock
+ * zeroes it, and only a grant the server stores brings it back. Desktop holds the same
+ * cases (`src/client/lib/hub-chain.test.ts`, `src/client/lib/group-keys.test.ts`).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = ScreenshotTestApp::class)
@@ -62,8 +63,14 @@ class HubChainRemovalRotationTest {
     /** Every grant handed to `adoptGrants`, by group. */
     private val adopted = mutableListOf<String>()
 
-    /** The groups whose epoch this device's keyring holds a secret for. */
+    /** The groups whose epoch this device's keyring holds a secret for: what a lock zeroes. */
     private val heldGroups = mutableSetOf<String>()
+
+    /** Locked: the keyring is zeroed and every keyring op refuses, as `CryptoService.lock` leaves it. */
+    private var locked = false
+
+    /** Lock the device the instant the server answers 201 to a rotation's append. */
+    private var lockAfterRotation = false
 
     /** Appended links, in order: each role intent's type, each group epoch as `reason:group`. */
     private val appended = mutableListOf<String>()
@@ -111,7 +118,7 @@ class HubChainRemovalRotationTest {
 
     private val crypto = mockk<CryptoService> {
         every { signingPubkeyHex } returns signer
-        every { isUnlocked } returns true
+        every { isUnlocked } answers { !locked }
         every { unlockedState } returns MutableStateFlow(true)
         coEvery { hubChainCall(any()) } answers {
             when (val op = parse(firstArg()).string("op")) {
@@ -128,6 +135,7 @@ class HubChainRemovalRotationTest {
             """{"link":{"intent":${request.getValue("intent")}},"head":{"seq":$seq,"hash":"${hash(seq)}"}}"""
         }
         coEvery { v2Call(any()) } answers {
+            check(!locked) { "Device is locked" }
             val request = parse(firstArg())
             when (val op = request.string("op")) {
                 "loadHub" -> "{}"
@@ -137,7 +145,7 @@ class HubChainRemovalRotationTest {
                     heldGroups += groups
                     """{"alerts":[]}"""
                 }
-                "heldEpochs" -> """{"held":${array((heldGroups + landed()).map { """{"group":"$it","epoch":2}""" })}}"""
+                "heldEpochs" -> """{"held":${array(heldGroups.filter { it in landed() }.map { """{"group":"$it","epoch":2}""" })}}"""
                 "rotationPending" -> {
                     val pending = stale.filter { it.group !in landed() }
                         .map { """{"group":"${it.group}","kind":"${it.kind}","subject":"${it.subject}","epoch":1,"departed":${strings(it.departed)}}""" }
@@ -146,11 +154,12 @@ class HubChainRemovalRotationTest {
                 "rotateGroup" -> {
                     val target = request.getValue("target").jsonObject
                     val group = target["group"]?.jsonPrimitive?.content ?: "user-of-${target.string("subject")}"
-                    """{"rotate":"$group","reason":"${request.string("reason")}","body":{"group":"$group","epoch":2}}"""
+                    heldGroups += group
+                    """{"link":{"rotate":"$group","reason":"${request.string("reason")}","body":{"group":"$group","epoch":2}},"grants":[${ownGrant(group)}],"unreachable":[]}"""
                 }
                 "pendingGrants" -> {
                     val have = request.getValue("existing").jsonArray.map { it.jsonObject.string("rkeyId") }
-                    """{"grants":${array(landed().filter { "rk-$it" !in have }.map(::ownGrant))}}"""
+                    """{"grants":${array(heldGroups.filter { it in landed() && "rk-$it" !in have }.map(::ownGrant))}}"""
                 }
                 else -> error("unexpected keyring op $op")
             }
@@ -164,13 +173,20 @@ class HubChainRemovalRotationTest {
                 if (++posts == refusedPost) {
                     json(refusal.second, refusal.first)
                 } else {
-                    val link = parse(call.body).getValue("link").jsonObject
+                    val body = parse(call.body)
+                    val link = body.getValue("link").jsonObject
                     appended += link["intent"]?.jsonObject?.string("type") ?: "${link.string("reason")}:${link.string("rotate")}"
+                    // One transaction: the link and the grants sent with it.
+                    granted += body["grants"]?.jsonArray.orEmpty().map { it.jsonObject.string("group") }
+                    if (lockAfterRotation && "rotate" in link) {
+                        locked = true
+                        heldGroups.clear()
+                    }
                     json("{}", 201)
                 }
             },
             Route("GET", "/api/users/:pubkey/sigchain") { json("""{"links":[]}""") },
-            Route("GET", "/api/hubs/:hubId/keys/grants") { json("""{"grants":[]}""") },
+            Route("GET", "/api/hubs/:hubId/keys/grants") { json("""{"grants":${array(granted.map(::ownGrant))}}""") },
             Route("GET", "/api/hubs/:hubId/keys/grants/index") {
                 json("""{"existing":${array(granted.map { """{"group":"$it","epoch":2,"rkeyId":"rk-$it"}""" })}}""")
             },
@@ -265,43 +281,59 @@ class HubChainRemovalRotationTest {
     }
 
     @Test
-    fun `a failed grant upload leaves the rotation pending in a durable outbox and the next run finishes it`() {
+    fun `a failed grant upload after a rotation loses nothing - its grants were stored with its link`() {
         memberBundles = listOf("role-volunteer")
         stale = listOf(Stale("members", listOf(member)))
         grantsRefused = true
         val pending = setBundles(emptyList())
         assertEquals(listOf("roleRevoke", "removal:members"), appended)
-        // The removal stands, the epoch rotated, and its grant did not upload: not finished.
-        assertEquals(1, pending)
-        assertEquals(emptyList<String>(), granted)
-        assertEquals(setOf("members"), service.groupKeys.awaitingGrants.value[hub])
-        assertEquals(listOf("members"), runBlocking { service.groupKeys.outbox(hub) }.map { it.jsonObject.string("group") })
+        // Stored in the append's own transaction, before any upload could fail (#3247).
+        assertEquals(listOf("members"), granted)
+        assertEquals(0, pending)
+        assertEquals(emptyList<JsonObject>(), runBlocking { service.groupKeys.outbox(hub) })
+        assertEquals(emptySet<String>(), service.groupKeys.awaitingGrants.value[hub].orEmpty())
+    }
 
-        // A lock or a restart drops the keyring; the outbox is on disk. A fresh service
-        // over the same store re-adopts this device's own grant on its next verification.
-        val restarted = HubChainService(server.apiService, crypto, store, GroupKeysService(server.apiService, crypto, store))
+    @Test
+    fun `a lock right after a rotation's 201 loses no epoch - the next pass re-adopts it from the server`() {
+        memberBundles = listOf("role-volunteer")
+        stale = listOf(Stale("members", listOf(member)))
+        lockAfterRotation = true
+        // Locked mid-action, the rest of it refuses (the keyring is gone); the removal
+        // and the rotation that landed stand.
+        runCatching { setBundles(emptyList()) }
+        assertEquals(listOf("roleRevoke", "removal:members"), appended)
+        // The lock zeroed the only in-process copy of the new epoch's secret.
+        assertTrue(locked)
+        assertEquals(emptySet<String>(), heldGroups.toSet())
+
+        // Unlocked again (or restarted): a fresh service's first verification adopts the
+        // epoch from the grant the server stored with the link.
+        locked = false
+        lockAfterRotation = false
         adopted.clear()
-        heldGroups.clear()
+        val restarted = HubChainService(server.apiService, crypto, store, GroupKeysService(server.apiService, crypto, store))
         runBlocking { restarted.load(hub) }
         assertEquals(listOf("members"), adopted)
-
-        // The grant job retries, and once the server stores it the outbox is empty.
-        grantsRefused = false
-        runBlocking { AdminJobRunner.GRANT_PENDING_EPOCHS.run(restarted, server.apiService, hub, signer, restarted.verified.value.getValue(hub).state) }
-        assertEquals(listOf("members"), granted)
-        assertEquals(emptyList<JsonObject>(), runBlocking { restarted.groupKeys.outbox(hub) })
-        assertEquals(emptySet<String>(), restarted.groupKeys.awaitingGrants.value[hub])
+        assertTrue(GroupKeysService.HeldEpoch("members", 2) in restarted.groupKeys.heldEpochs.value[hub].orEmpty())
     }
 
     @Test
     fun `the grant job throws when the upload fails - it is never logged and forgotten`() {
         memberBundles = listOf("role-volunteer")
         stale = listOf(Stale("members", listOf(member)))
-        grantsRefused = true
         setBundles(emptyList())
+        // A grant the server does not hold yet (a member's new device, say): the job owes it.
+        granted.clear()
+        grantsRefused = true
         val failure = runCatching { runBlocking { service.groupKeys.grantPendingEpochs(hub) } }
         assertTrue(failure.isFailure)
         assertEquals(setOf("members"), service.groupKeys.awaitingGrants.value[hub])
+        // Kept on disk and retried: once the server takes it, nothing is pending.
+        grantsRefused = false
+        runBlocking { service.groupKeys.grantPendingEpochs(hub) }
+        assertEquals(listOf("members"), granted)
+        assertEquals(emptySet<String>(), service.groupKeys.awaitingGrants.value[hub])
     }
 
     @Test

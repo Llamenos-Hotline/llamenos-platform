@@ -307,7 +307,7 @@ class HubChainCancellationTest {
         // its third re-verifies after the refusal.
         val reverify = hold(chainPath("hub-a"), nth = 3)
         val write = background.async {
-            service.appendKeyringLinks("hub-a") { _, _ -> buildJsonObject { put("rotate", "members") } }
+            service.appendKeyringLinks("hub-a") { _, _ -> buildJsonObject { put("link", buildJsonObject { put("rotate", "members") }) } }
         }
         reverify.awaitArrival()
         write.cancel()
