@@ -1,0 +1,99 @@
+# THROWAWAY (#3693 / PR #3701): proves the release SBOM job's artifact handoff in real
+# Actions. Deleted in the same PR before it merges.
+name: sbom-handoff-probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [fleet/infra/3693]
+    paths: [.github/workflows/sbom-handoff-probe.yml]
+
+permissions: {}
+
+env:
+  BUN_VERSION: "1.3.5"
+
+jobs:
+  sbom:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install the pinned SBOM tool (frozen lockfile)
+        working-directory: scripts/release/sbom
+        env:
+          BUN_INSTALL_IGNORE_SCRIPTS: "1"
+          BUN_INSTALL_BUDGET_SEC: "300"
+          BUN_INSTALL_STEP_NAME: Install the pinned SBOM tool
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/bun-install-bounded.sh"
+
+      - name: Probe the installed tool
+        run: |
+          set -euo pipefail
+          v=$(jq -r .version scripts/release/sbom/node_modules/@cyclonedx/cdxgen/package.json)
+          echo "installed cdxgen: $v"
+          [ "$v" = "12.9.3" ]
+          scripts/release/sbom/node_modules/.bin/cdxgen --version || true
+
+      - name: Generate CycloneDX SBOM
+        run: |
+          set -euo pipefail
+          scripts/release/sbom/node_modules/.bin/cdxgen -o sbom.cdx.json --spec-version 1.5 \
+            --exclude ".mcp.json" --exclude "scripts/release/sbom/**"
+          count=$(jq '.components | length' sbom.cdx.json)
+          echo "SBOM generated: ${count} components"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::the SBOM has no components; refusing to hand an empty SBOM to the release job"
+            exit 1
+          fi
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 1
+
+  consume:
+    needs: sbom
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: ${{ runner.temp }}/sbom-in
+
+      - name: Accept the SBOM as data
+        env:
+          SBOM_IN: ${{ runner.temp }}/sbom-in
+        run: |
+          set -euo pipefail
+          entries=$(find "$SBOM_IN" -mindepth 1 | wc -l)
+          if [ "$entries" -ne 1 ] || [ ! -f "$SBOM_IN/sbom.cdx.json" ] || [ -L "$SBOM_IN/sbom.cdx.json" ]; then
+            echo "::error::the SBOM artifact must contain exactly one regular file, sbom.cdx.json; it contains:"
+            find "$SBOM_IN" -mindepth 1
+            exit 1
+          fi
+          jq -e '.bomFormat == "CycloneDX" and (.components | length) > 0' "$SBOM_IN/sbom.cdx.json" > /dev/null
+          cp -- "$SBOM_IN/sbom.cdx.json" ./sbom.cdx.json
+          echo "SBOM received: $(jq '.components | length' sbom.cdx.json) components"
+          jq '{bomFormat, specVersion, components: (.components|length)}' sbom.cdx.json
+          sha256sum sbom.cdx.json
