@@ -279,9 +279,19 @@ class CaseListSteps : BaseSteps() {
                         )
             }
         } catch (e: ComposeTimeoutException) {
-            throw AssertionError("The '$tag' tab was tapped but the list did not settle on it. On screen: ${tagsOnScreen()}", e)
+            throw AssertionError(
+                "The '$tag' tab was tapped but the list did not settle on it. Tabs: ${tabSelection()}. On screen: ${tagsOnScreen()}",
+                e,
+            )
         }
     }
+
+    /** Which entity type tabs the semantics tree reports as selected, e.g. `all=false, arrest_case=true`. */
+    private fun tabSelection(): String =
+        composeRule.onAllNodes(hasTestTagPrefix("case-tab-")).fetchSemanticsNodes().joinToString(", ") {
+            "${it.config[SemanticsProperties.TestTag].removePrefix("case-tab-")}=" +
+                it.config.getOrNull(SemanticsProperties.Selected)
+        }
 
     /** The tag of the entity type tab the scenario tapped. */
     private var tappedTab: String? = null
