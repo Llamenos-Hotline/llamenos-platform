@@ -483,7 +483,12 @@ Problem = tuple[str, str, str]  # (config, scenario, what is wrong)
 
 def judge(config: Path, scenario: str, rc: int, out: str, err: str = "") -> list[Problem]:
     if rc != 0:
-        return [(str(config), scenario, f"caddy adapt failed (exit {rc}): {(err or out).strip()[-400:]}")]
+        detail = (err or out).strip()[-400:]
+        hint = (
+            " A site address expanded to nothing: an environment variable it names is empty or not passed to the container."
+            if "without any key" in detail else ""
+        )
+        return [(str(config), scenario, f"caddy adapt failed (exit {rc}): {detail}{hint}")]
     try:
         adapted = json.loads(out)
     except json.JSONDecodeError as e:
