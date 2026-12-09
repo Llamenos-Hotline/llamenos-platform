@@ -31,6 +31,13 @@
  * a broken one already fails loudly without an explicit `expect()`. See the
  * comment on `hasAssertion` for the measurement that justifies this split.
  *
+ * Android has a third rule, which no baseline can waive (#3673): a silent step that a
+ * scenario the DEVICE RUNS binds. A step in a feature file the APK does not ship cannot
+ * report a pass, so those are debt the ratchet below only lets shrink; the moment its
+ * scenario ships, the scenario is green whatever the app does. `androidSilentStepsOnDevice`
+ * names every such step, and the run fails on any, baselined or not. So the class cannot
+ * come back through shipping a feature: its steps have to assert first.
+ *
  * This is a heuristic, not a type checker: it proves a `Then` step calls
  * *some* function whose name looks like an assertion, not that the
  * assertion is meaningful (`expect(true).toBe(true)` would not be
@@ -44,6 +51,7 @@
  *   bun packages/test-specs/tools/audit-silent-steps.ts --platform desktop-backend
  *   bun packages/test-specs/tools/audit-silent-steps.ts --platform android
  *   bun packages/test-specs/tools/audit-silent-steps.ts --json
+ *   bun packages/test-specs/tools/audit-silent-steps.ts --report   # every Android silent step, by whether a device runs it
  *
  * Exit codes:
  *   0 — every platform's silent-step count is at or below its baseline.
@@ -629,6 +637,77 @@ export function androidScenariosThroughSwallow(
   return hits;
 }
 
+export interface SilentStepOnDevice {
+  scenario: Scenario;
+  /** The scenario step text that binds to the silent step definition. */
+  step: string;
+  silent: SilentStepFinding;
+}
+
+/**
+ * Android silent steps that a scenario the device runs binds - the ones that turn a
+ * green run into a claim nobody checked (#3673).
+ *
+ * "Runs" is `executed` in `classifyAndroid`: selected by the runner's tag expression,
+ * shipped in the test APK, and every step bound. Every step of such a scenario is listed
+ * against the silent definitions of ANY keyword and ANY reason, so an empty Given counts
+ * as much as a vacuous Then: the scenario's verdict then rests on something that cannot
+ * fail. This is deliberately not a baseline: a baseline entry says "known debt", and debt
+ * is only tolerable while nothing the device runs depends on it.
+ */
+export function androidSilentStepsOnDevice(
+  scenarios: Scenario[],
+  silent: SilentStepFinding[],
+  paths?: AndroidPaths
+): SilentStepOnDevice[] {
+  const featuresDir = paths?.featuresDir ?? FEATURES_DIR;
+  const android = silent.filter((f) => f.platform === "android");
+  const { verdicts } = classifyAndroid(scenarios, paths);
+  const hits: SilentStepOnDevice[] = [];
+  for (const v of verdicts) {
+    if (!v.executed) continue;
+    for (const step of extractScenarioSteps(join(featuresDir, v.scenario.featureFile), v.scenario.title)) {
+      for (const finding of android) {
+        if (stepMatchesCucumberPhrase(step, finding.pattern)) hits.push({ scenario: v.scenario, step, silent: finding });
+      }
+    }
+  }
+  return hits;
+}
+
+export type AndroidSilentReach = "runs-on-device" | "never-reaches-a-device" | "bound-by-no-scenario";
+
+/**
+ * Where each Android silent step stands: bound by a scenario the device runs (a defect, always),
+ * bound only by scenarios that do not reach one (ratcheted debt, by feature file), or bound by
+ * no scenario the runner selects at all. `--report` prints this so a sweep can be read, not
+ * re-derived.
+ */
+export function classifyAndroidSilentReach(
+  scenarios: Scenario[],
+  silent: SilentStepFinding[],
+  paths?: AndroidPaths
+): { finding: SilentStepFinding; reach: AndroidSilentReach; features: string[] }[] {
+  const featuresDir = paths?.featuresDir ?? FEATURES_DIR;
+  const { verdicts } = classifyAndroid(scenarios, paths);
+  const stepsOf = verdicts.map((v) => ({
+    v,
+    steps: extractScenarioSteps(join(featuresDir, v.scenario.featureFile), v.scenario.title),
+  }));
+  return silent
+    .filter((f) => f.platform === "android")
+    .map((finding) => {
+      const binders = stepsOf.filter(({ steps }) => steps.some((st) => stepMatchesCucumberPhrase(st, finding.pattern)));
+      const selected = binders.filter(({ v }) => v.selected);
+      const reach: AndroidSilentReach = binders.some(({ v }) => v.executed)
+        ? "runs-on-device"
+        : selected.length > 0
+          ? "never-reaches-a-device"
+          : "bound-by-no-scenario";
+      return { finding, reach, features: [...new Set(selected.map(({ v }) => v.scenario.featureFile))].sort() };
+    });
+}
+
 export function loadAllScenarios(): Scenario[] {
   return findFiles(FEATURES_DIR, ".feature").flatMap((f) => parseFeatureFile(f));
 }
@@ -835,6 +914,22 @@ function reportSwallowing(
   return failed;
 }
 
+function reportAndroidSilentReach(findings: SilentStepFinding[]): void {
+  const rows = classifyAndroidSilentReach(loadAllScenarios(), findings);
+  console.log("\nAndroid silent steps, by where they run (#3673)\n");
+  for (const reach of ["runs-on-device", "never-reaches-a-device", "bound-by-no-scenario"] as const) {
+    const mine = rows.filter((r) => r.reach === reach);
+    console.log(`  ${reach}: ${mine.length}`);
+    for (const r of mine) {
+      const f = r.finding;
+      console.log(
+        `      ${f.file.replace(/^.*\/steps\//, "")}:${f.line}  @${f.keyword}("${f.pattern}")  ${f.reason}` +
+          (r.features.length ? `  [${r.features.join(", ")}]` : "")
+      );
+    }
+  }
+}
+
 function main() {
   const asJson = process.argv.includes("--json");
   const platforms = parsePlatformArg();
@@ -849,7 +944,7 @@ function main() {
     : [];
 
   if (asJson) {
-    console.log(JSON.stringify({ silent: allFindings, swallowing, androidExecutedThroughSwallowingThen: throughThen.map((t) => ({ feature: t.scenario.featureFile, scenario: t.scenario.title, step: t.step, definition: `${t.swallow.file}:${t.swallow.line}` })) }, null, 2));
+    console.log(JSON.stringify({ silent: allFindings, swallowing, androidExecutedThroughSwallowingThen: throughThen.map((t) => ({ feature: t.scenario.featureFile, scenario: t.scenario.title, step: t.step, definition: `${t.swallow.file}:${t.swallow.line}` })), androidSilentStepsOnDevice: platforms.includes("android") ? androidSilentStepsOnDevice(loadAllScenarios(), allFindings.filter((f) => f.platform === "android")).map((h) => ({ feature: h.scenario.featureFile, scenario: h.scenario.title, step: h.step, definition: `${h.silent.file}:${h.silent.line}`, reason: h.silent.reason })) : [] }, null, 2));
   } else {
     console.log("Silent-pass step audit (#709)\n");
   }
@@ -903,6 +998,31 @@ function main() {
 
   const swallowFailed = reportSwallowing(platforms, swallowing, throughThen, asJson);
   if (swallowFailed) failed = true;
+
+  if (platforms.includes("android")) {
+    const androidFindings = allFindings.filter((f) => f.platform === "android");
+    const onDevice = androidSilentStepsOnDevice(loadAllScenarios(), androidFindings);
+    if (onDevice.length > 0) failed = true;
+    if (!asJson) {
+      console.log(
+        `\nSilent steps a device-run scenario binds (#3673): ${onDevice.length} ` +
+          `${onDevice.length === 0 ? "[ok]" : "[FAIL] - no baseline waives these"}`
+      );
+      for (const h of onDevice) {
+        console.log(
+          `      ${h.scenario.featureFile} :: "${h.scenario.title}"\n` +
+            `        "${h.step}"  ->  ${h.silent.file}:${h.silent.line}  @${h.silent.keyword}("${h.silent.pattern}")  ${h.silent.reason}`
+        );
+      }
+      if (onDevice.length > 0) {
+        console.log(
+          "      The scenario runs on a device and one of its steps cannot fail, so it is green whatever the app does." +
+            " Make the step assert (and break the behaviour once to see it fail); do not baseline it."
+        );
+      }
+    }
+    if (process.argv.includes("--report") && !asJson) reportAndroidSilentReach(androidFindings);
+  }
 
   process.exit(failed ? 1 : 0);
 }
