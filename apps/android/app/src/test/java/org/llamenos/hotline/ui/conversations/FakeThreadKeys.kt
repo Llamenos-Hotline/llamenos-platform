@@ -1,5 +1,6 @@
 package org.llamenos.hotline.ui.conversations
 
+import kotlinx.coroutines.CompletableDeferred
 import org.llamenos.hotline.hub.ConversationThreadKeys
 import org.llamenos.hotline.hub.SealedReply
 import org.llamenos.hotline.hub.ThreadOpenOutcome
@@ -25,12 +26,24 @@ class FakeThreadKeys(
     /** The conversations brought current, in order. */
     val broughtCurrent = mutableListOf<SharedConversation>()
 
+    /**
+     * A conversation id named here does not finish being brought current until its gate
+     * is completed — a thread whose new generation is slow to mint, held deterministically.
+     */
+    val bringCurrentGates = mutableMapOf<String, CompletableDeferred<Unit>>()
+
+    /** When set, a message of conversation `id` opens as `openedTextFor(id)` instead of [openedText]. */
+    var openedTextFor: ((conversationId: String) -> String)? = null
+
     override suspend fun bringCurrent(hubId: String, conversation: SharedConversation) {
         broughtCurrent += conversation
+        bringCurrentGates[conversation.id]?.await()
     }
 
-    override suspend fun open(hubId: String, conversationId: String, messages: List<Message>): Map<String, ThreadOpenOutcome> =
-        messages.associate { it.id to (outcome ?: ThreadOpenOutcome.Opened(openedText)) }
+    override suspend fun open(hubId: String, conversationId: String, messages: List<Message>): Map<String, ThreadOpenOutcome> {
+        val text = openedTextFor?.invoke(conversationId) ?: openedText
+        return messages.associate { it.id to (outcome ?: ThreadOpenOutcome.Opened(text)) }
+    }
 
     override suspend fun seal(hubId: String, conversation: SharedConversation, text: String): SealedReply {
         sealedFor += conversation

@@ -308,11 +308,17 @@ class ConversationsViewModel @Inject constructor(
 
     /**
      * Load and open the messages of a conversation.
+     *
+     * Every write is made only while [conversationId] is still the selected conversation.
+     * Opening and assigning bring the thread key current before they load, and that can
+     * be slow: a load that finishes after the volunteer moved to another conversation
+     * must not put this caller's messages under that one — a reply typed there is sealed
+     * and sent to the conversation that is selected (#2961).
      */
     fun loadMessages(conversationId: String) {
         val hubId = loadedHubId ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMessages = true, messagesError = null) }
+            updateIfSelected(conversationId) { it.copy(isLoadingMessages = true, messagesError = null) }
 
             try {
                 val response = apiService.request<MessageListResponse>(
@@ -320,27 +326,40 @@ class ConversationsViewModel @Inject constructor(
                     conversationsPath("/$conversationId/messages"),
                 )
 
-                val channelType = _uiState.value.selectedConversation?.channelType.orEmpty()
+                val conversation = _uiState.value.selectedConversation
+                    ?.takeIf { it.id == conversationId } ?: return@launch
                 val outcomes = threadKeys.open(hubId, conversationId, response.messages)
                 val decrypted = response.messages.mapNotNull { message ->
-                    openedMessage(message, outcomes[message.id], channelType)
+                    openedMessage(message, outcomes[message.id], conversation.channelType)
                 }
 
-                _uiState.update {
+                updateIfSelected(conversationId) {
                     it.copy(
                         messages = decrypted,
                         isLoadingMessages = false,
                         totalMessages = response.total.toInt(),
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _uiState.update {
+                updateIfSelected(conversationId) {
                     it.copy(
                         isLoadingMessages = false,
                         messagesError = e.message ?: "Failed to load messages",
                     )
                 }
             }
+        }
+    }
+
+    /** Apply [transform] atomically, and only while [conversationId] is the selected conversation. */
+    private inline fun updateIfSelected(
+        conversationId: String,
+        crossinline transform: (ConversationsUiState) -> ConversationsUiState,
+    ) {
+        _uiState.update { state ->
+            if (state.selectedConversation?.id == conversationId) transform(state) else state
         }
     }
 
@@ -444,7 +463,8 @@ class ConversationsViewModel @Inject constructor(
                     conversation.id,
                     UpdateConversationBody(status = SharedReportResponseStatus.Closed),
                 )
-                _uiState.update {
+                // The patched conversation's state, never stamped on one selected since.
+                updateIfSelected(conversation.id) {
                     it.copy(
                         selectedConversation = it.selectedConversation?.copy(
                             status = SharedReportResponseStatus.Closed,
@@ -471,7 +491,8 @@ class ConversationsViewModel @Inject constructor(
                     conversation.id,
                     UpdateConversationBody(status = SharedReportResponseStatus.Active),
                 )
-                _uiState.update {
+                // The patched conversation's state, never stamped on one selected since.
+                updateIfSelected(conversation.id) {
                     it.copy(
                         selectedConversation = it.selectedConversation?.copy(
                             status = SharedReportResponseStatus.Active,
@@ -499,7 +520,8 @@ class ConversationsViewModel @Inject constructor(
                     conversation.id,
                     UpdateConversationBody(assignedTo = volunteerPubkey),
                 )
-                _uiState.update {
+                // The patched conversation's state, never stamped on one selected since.
+                updateIfSelected(conversation.id) {
                     it.copy(
                         selectedConversation = it.selectedConversation?.copy(
                             assignedTo = volunteerPubkey,
