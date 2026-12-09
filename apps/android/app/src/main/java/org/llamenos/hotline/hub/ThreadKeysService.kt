@@ -223,7 +223,7 @@ class ThreadKeysService @Inject constructor(
                         buildJsonObject {
                             put("op", "openTier")
                             put("format", message.cryptoFormat)
-                            put("doc", messageDoc(hubId, message.id))
+                            put("doc", messageDoc(hubId, conversationId, message.id))
                             put("tier", "message")
                             put("blob", message.encryptedContent)
                             put("headers", json.encodeToJsonElement(message.headers))
@@ -247,7 +247,7 @@ class ThreadKeysService @Inject constructor(
             cryptoService.v2Call(
                 buildJsonObject {
                     put("op", "sealTier")
-                    put("doc", messageDoc(hubId, id))
+                    put("doc", messageDoc(hubId, conversation.id, id))
                     put("tier", "message")
                     put("plaintextHex", text.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) })
                     put("threads", buildJsonArray { add(json.encodeToJsonElement(record)) })
@@ -265,11 +265,13 @@ class ThreadKeysService @Inject constructor(
         const val MESSAGE_DOC_TYPE = "message"
         const val MESSAGE_SCHEMA_VERSION = 1
 
-        fun messageDoc(hubId: String, messageId: String): JsonObject = buildJsonObject {
+        /** The thread is bound in the content AAD: a message opens under its own conversation only. */
+        fun messageDoc(hubId: String, conversationId: String, messageId: String): JsonObject = buildJsonObject {
             put("hub", hubId)
             put("typeRef", MESSAGE_DOC_TYPE)
             put("doc", messageId)
             put("schemaVersion", MESSAGE_SCHEMA_VERSION)
+            put("thread", conversationId)
         }
 
         /** Who a conversation's thread key is sealed to (`threadReadersFor`, packages/protocol/schemas/sealed.ts). */

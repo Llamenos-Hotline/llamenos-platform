@@ -696,7 +696,7 @@ export class ConversationsService {
     }
     if (content.format !== CRYPTO_FORMAT_V2) throw new ServiceError(400, 'A conversation\'s messages are sealed to its thread key (format 2)', 'format_mismatch')
     const readers = threadReadersFor(conversation.channelType, conversation.assignedTo)
-    const doc = messageDocRef(conversation.hubId, id)
+    const doc = messageDocRef(conversation.hubId, conversation.id, id)
     let sealed: SealedTier
     if ('sealed' in content) {
       sealed = content.sealed

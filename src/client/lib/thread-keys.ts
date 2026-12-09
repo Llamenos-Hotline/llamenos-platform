@@ -204,16 +204,16 @@ async function freshGenerationNow(hubId: string, conv: ThreadConversation, mine:
 export async function sealThreadMessage(hubId: string, conv: ThreadConversation, messageId: string, text: string) {
   const generation = await freshGeneration(hubId, conv, true)
   return v2Call(signer(), 'sealTier', {
-    doc: messageDocRef(hubId, messageId),
+    doc: messageDocRef(hubId, conv.id, messageId),
     tier: 'message',
     plaintextHex: bytesToHex(utf8ToBytes(text)),
     threads: [generation],
   })
 }
 
-/** Open a message with whichever generation or epoch secret this device holds. */
-export async function openThreadMessage(hubId: string, message: StoredThreadMessage): Promise<string> {
-  const plaintext = await openTier(messageDocRef(hubId, message.id), 'message', {
+/** Open a message of `conversationId` with whichever generation or epoch secret this device holds. */
+export async function openThreadMessage(hubId: string, conversationId: string, message: StoredThreadMessage): Promise<string> {
+  const plaintext = await openTier(messageDocRef(hubId, conversationId, message.id), 'message', {
     format: message.cryptoFormat,
     blob: message.encryptedContent,
     headers: message.headers,

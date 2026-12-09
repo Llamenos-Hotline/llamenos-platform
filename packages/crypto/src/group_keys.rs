@@ -104,6 +104,51 @@ fn stale_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, Rotation
     })
 }
 
+/// Refuse a tier whose thread headers name a thread other than the one its
+/// document belongs to (`thread_mismatch`): a message re-filed under another
+/// thread is refused by name on open, not opened with that thread's key.
+fn check_thread_headers(doc: &DocRef, headers: &[Header]) -> Result<(), CryptoError> {
+    let thread_headers = headers
+        .iter()
+        .filter(|h| h.rk == RecipientKind::Thread as u8);
+    let mut thread_headers = thread_headers.peekable();
+    if thread_headers.peek().is_none() {
+        return Ok(());
+    }
+    let t = doc.thread.as_deref().ok_or_else(|| {
+        rej(
+            "thread_mismatch",
+            "a tier sealed to a thread key is a message of that thread",
+        )
+    })?;
+    let rid = thread_key::thread_rid(&doc.hub, t)?;
+    for h in thread_headers {
+        if h.rid != rid {
+            return Err(rej(
+                "thread_mismatch",
+                format!("a header names another thread than {t}, the one being read"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse sealing a message to a thread other than its own (`thread_mismatch`).
+fn check_sealing_thread(doc: &DocRef, rec: &GenerationRecord) -> Result<(), CryptoError> {
+    if doc.thread.as_deref() == Some(rec.thread.as_str()) {
+        Ok(())
+    } else {
+        Err(rej(
+            "thread_mismatch",
+            format!(
+                "a message of {} is sealed to its own thread, not {}",
+                doc.thread.as_deref().unwrap_or("no thread"),
+                rec.thread
+            ),
+        ))
+    }
+}
+
 /// The current-epoch recipient of `g` for a client WRITE: refused while the
 /// group awaits a removal rotation (`rotation_pending`).
 fn writable_recipient(ctx: &HubContext, g: &GroupRef) -> Result<Recipient, CryptoError> {
@@ -334,7 +379,15 @@ impl Keyring {
             .collect())
     }
 
-    fn secret_for(&self, hub: &str, h: &Header) -> Option<(u32, &Zeroizing<[u8; 32]>)> {
+    /// The held secret a header opens with. A thread header opens only with
+    /// the key of `thread` — the thread the caller is reading — at the
+    /// header's generation; never with whichever held thread its rid names.
+    fn secret_for(
+        &self,
+        hub: &str,
+        thread: Option<&str>,
+        h: &Header,
+    ) -> Option<(u32, &Zeroizing<[u8; 32]>)> {
         let keys = self.hubs.get(hub)?;
         let ctx = keys.ctx.as_ref()?;
         match RecipientKind::from_u8(h.rk).ok()? {
@@ -344,13 +397,15 @@ impl Keyring {
                     u32::try_from(ctx.epoch(&h.rid, u64::from(h.epoch)).ok()?.format).ok()?;
                 Some((format, sk))
             }
-            RecipientKind::Thread => keys
-                .threads
-                .iter()
-                .find(|((t, g), _)| {
-                    *g == h.epoch && thread_key::thread_rid(hub, t).is_ok_and(|r| r == h.rid)
-                })
-                .map(|(_, sk)| (CRYPTO_FORMAT_CURRENT, sk)),
+            RecipientKind::Thread => {
+                let t = thread?;
+                if thread_key::thread_rid(hub, t).ok()? != h.rid {
+                    return None;
+                }
+                keys.threads
+                    .get(&(t.to_string(), h.epoch))
+                    .map(|sk| (CRYPTO_FORMAT_CURRENT, sk))
+            }
         }
     }
 
@@ -385,6 +440,7 @@ impl Keyring {
             .map(|g| writable_recipient(ctx, g))
             .collect::<Result<Vec<_>, _>>()?;
         for t in threads {
+            check_sealing_thread(doc, t)?;
             recipients.push(thread_key::client_thread_recipient(
                 ctx,
                 t,
@@ -414,8 +470,9 @@ impl Keyring {
         headers: &[Header],
     ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
         let ctx = self.ctx(&doc.hub)?;
+        check_thread_headers(doc, headers)?;
         for h in headers {
-            if let Some((f, sk)) = self.secret_for(&doc.hub, h) {
+            if let Some((f, sk)) = self.secret_for(&doc.hub, doc.thread.as_deref(), h) {
                 ctx.check_head(&h.head).or_else(|e| {
                     if e.code() == "head_ahead" {
                         Ok(())
@@ -450,7 +507,7 @@ impl Keyring {
     ) -> Result<Header, CryptoError> {
         let ctx = self.ctx(&doc.hub)?;
         let (f, sk) = self
-            .secret_for(&doc.hub, header)
+            .secret_for(&doc.hub, doc.thread.as_deref(), header)
             .ok_or_else(|| rej("no_held_epoch", "no secret for the header being re-wrapped"))?;
         let st = to.resolve(ctx)?;
         let r = ctx.current_recipient(&st.group)?;
@@ -745,7 +802,7 @@ impl Keyring {
             thread_key::verify_record(ctx, &generation.record, CRYPTO_FORMAT_CURRENT)?;
             let mut found = None;
             for h in &generation.sealed.headers {
-                if let Some((f, sk)) = self.secret_for(hub, h) {
+                if let Some((f, sk)) = self.secret_for(hub, None, h) {
                     found = Some(thread_key::open_generation(
                         hub,
                         generation,
@@ -1258,6 +1315,7 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
                 recipients.push(ctx.current_recipient(&st.group)?);
             }
             for t in &r.threads {
+                check_sealing_thread(&r.doc, t)?;
                 recipients.push(thread_key::server_thread_recipient(
                     &ctx,
                     t,
@@ -1427,6 +1485,7 @@ mod tests {
             type_ref: "tags".into(),
             doc: id.into(),
             schema_version: 1,
+            thread: None,
         }
     }
 
@@ -1734,7 +1793,7 @@ mod tests {
                 "sealFor",
                 json!({
                     "chain": w.input(),
-                    "doc": {"hub": HUB, "typeRef": "message", "doc": "msg-1", "schemaVersion": 1},
+                    "doc": {"hub": HUB, "typeRef": "message", "doc": "msg-1", "schemaVersion": 1, "thread": thread},
                     "tier": "message", "plaintextHex": hex::encode(b"hello"), "threads": [rec1],
                 }),
             )
@@ -1747,6 +1806,7 @@ mod tests {
             type_ref: "message".into(),
             doc: "msg-2".into(),
             schema_version: 1,
+            thread: Some("conv-1".into()),
         };
         assert_eq!(
             kr.seal_tier(
@@ -1771,6 +1831,7 @@ mod tests {
             type_ref: "message".into(),
             doc: "msg-1".into(),
             schema_version: 1,
+            thread: Some("conv-1".into()),
         };
         assert_eq!(
             &*kr.open_tier(2, &idoc, Tier::Message, &inbound.blob, &inbound.headers)
@@ -1921,11 +1982,16 @@ mod tests {
     }
 
     fn message_doc(id: &str) -> DocRef {
+        message_doc_in("conv-1", id)
+    }
+
+    fn message_doc_in(thread: &str, id: &str) -> DocRef {
         DocRef {
             hub: HUB.into(),
             type_ref: "message".into(),
             doc: id.into(),
             schema_version: 1,
+            thread: Some(thread.into()),
         }
     }
 
@@ -2383,6 +2449,108 @@ mod tests {
             .unwrap();
     }
 
+    /// A message's sealed content is bound to its thread: a message of
+    /// thread A, re-filed by the server under thread B with its id kept, does
+    /// not open on a device that holds both threads' keys — refused by name
+    /// (`thread_mismatch`) whether it is served with its thread A header or
+    /// with that header relabelled to B. Sealing a message of one thread to
+    /// another thread's key is refused too.
+    #[test]
+    fn a_message_moved_to_another_held_thread_does_not_open() {
+        let (admin, resp) = (device(1), device(3));
+        let r = pk(&resp);
+        let cr = user_chain(&resp);
+        let (_w, mut kr_a, mut kr_r) = responder_world(&admin, &resp, &cr, &[&resp]);
+        let readers = [purpose(SMS), purpose("admin")];
+        let ga = kr_r
+            .mint_thread(&resp, &r, HUB, "thread-a", 2, &readers)
+            .unwrap();
+        let gb = kr_r
+            .mint_thread(&resp, &r, HUB, "thread-b", 2, &readers)
+            .unwrap();
+        kr_a.adopt_thread(HUB, &ga).unwrap();
+        kr_a.adopt_thread(HUB, &gb).unwrap();
+        let in_a = kr_r
+            .seal_tier(
+                &message_doc_in("thread-a", "m-1"),
+                Tier::Message,
+                b"thread a only",
+                &[],
+                std::slice::from_ref(&ga.record),
+            )
+            .unwrap();
+        // Its own thread reads it.
+        assert_eq!(
+            &*kr_a
+                .open_tier(
+                    2,
+                    &message_doc_in("thread-a", "m-1"),
+                    Tier::Message,
+                    &in_a.blob,
+                    &in_a.headers
+                )
+                .unwrap(),
+            b"thread a only"
+        );
+        // Re-filed under thread B: refused, by name.
+        let in_b = message_doc_in("thread-b", "m-1");
+        assert_eq!(
+            kr_a.open_tier(2, &in_b, Tier::Message, &in_a.blob, &in_a.headers)
+                .unwrap_err()
+                .code(),
+            "thread_mismatch"
+        );
+        // Its header relabelled to thread B's rid: the AAD still binds A.
+        let mut relabelled = in_a.headers.clone();
+        relabelled[0].rid = thread_key::thread_rid(HUB, "thread-b").unwrap();
+        assert!(kr_a
+            .open_tier(2, &in_b, Tier::Message, &in_a.blob, &relabelled)
+            .is_err());
+        // A message of thread B is not sealed to thread A's key.
+        assert_eq!(
+            kr_r.seal_tier(
+                &in_b,
+                Tier::Message,
+                b"x",
+                &[],
+                std::slice::from_ref(&ga.record)
+            )
+            .unwrap_err()
+            .code(),
+            "thread_mismatch"
+        );
+        // A message names its thread; nothing else does.
+        let mut threadless = in_b.clone();
+        threadless.thread = None;
+        assert_eq!(
+            kr_r.seal_tier(
+                &threadless,
+                Tier::Message,
+                b"x",
+                &[],
+                std::slice::from_ref(&gb.record)
+            )
+            .unwrap_err()
+            .code(),
+            "thread_mismatch"
+        );
+        assert_eq!(
+            kr_a.seal_tier(
+                &DocRef {
+                    thread: Some("thread-a".into()),
+                    ..doc("t-1")
+                },
+                Tier::Hub,
+                b"x",
+                &[purpose("admin")],
+                &[]
+            )
+            .unwrap_err()
+            .code(),
+            "thread_mismatch"
+        );
+    }
+
     /// The host op surface never hands out a thread key's secret: `openTier`
     /// refuses the thread-key tier, by name, for a server-minted generation 1
     /// and a client-minted generation 2 alike. Adopting a generation and
@@ -2431,8 +2599,7 @@ mod tests {
             .clone();
         let readers = json!([purpose("perm:conversations:claim-sms"), purpose("admin")]);
         let thread = "conv-1";
-        let msg_doc =
-            |id: &str| json!({"hub": HUB, "typeRef": "message", "doc": id, "schemaVersion": 1});
+        let msg_doc = |id: &str| json!({"hub": HUB, "typeRef": "message", "doc": id, "schemaVersion": 1, "thread": thread});
 
         // Generation 1 (server-minted) and an inbound message sealed to it.
         let g1: Value = server_call(

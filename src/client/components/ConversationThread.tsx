@@ -55,7 +55,7 @@ export function ConversationThread({ conversationId, hubId, messages, isLoading,
         if (msg.cryptoFormat === CRYPTO_FORMAT_V2) {
           if (!threadHub) continue
           try {
-            newDecrypted.set(msg.id, await openThreadMessage(threadHub, msg))
+            newDecrypted.set(msg.id, await openThreadMessage(threadHub, conversationId, msg))
           } catch (err) {
             console.warn(`[conversation-thread] message ${msg.id} is not readable on this device`, err)
           }

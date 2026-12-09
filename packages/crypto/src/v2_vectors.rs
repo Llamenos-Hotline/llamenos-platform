@@ -270,6 +270,7 @@ fn doc(id: &str, ty: &str) -> DocRef {
         type_ref: ty.into(),
         doc: id.into(),
         schema_version: 1,
+        thread: None,
     }
 }
 
@@ -863,7 +864,10 @@ pub(crate) fn generate_thread_key() -> Value {
         record: g1.record.clone(),
         sealed: g1.sealed.clone(),
     };
-    let mdoc = |id: &str| doc(id, "message");
+    let mdoc = |id: &str| DocRef {
+        thread: Some(thread.into()),
+        ..doc(id, "message")
+    };
     let inbound = sealed::seal_tier_with_rng(
         2,
         &mdoc("msg-1"),
@@ -1000,6 +1004,21 @@ pub(crate) fn generate_thread_key() -> Value {
             "thread_key_not_host_readable",
         ));
     }
+    steps.push(bad(
+        "a message of this thread re-filed under another thread",
+        "openTier",
+        open_step(
+            2,
+            &DocRef {
+                thread: Some("7d6c5b4a-3928-4170-8e6f-5a4b3c2d1e0f".into()),
+                ..mdoc("msg-2")
+            },
+            Tier::Message,
+            &reply.blob,
+            &reply.headers,
+        ),
+        "thread_mismatch",
+    ));
     steps.push(bad("a client seal to the unsigned generation 1", "sealTier", json!({"doc": mdoc("msg-9"), "tier": "message", "plaintextHex": "00", "threads": [g1.record]}), "thread_unsigned_seal"));
     let mut unsigned = gen2.clone();
     unsigned.record.signer = None;

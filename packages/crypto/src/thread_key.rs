@@ -135,6 +135,7 @@ fn key_doc(hub: &str, thread: &str, gen: u32) -> DocRef {
         type_ref: THREAD_KEY_TYPE.to_string(),
         doc: thread.to_string(),
         schema_version: gen,
+        thread: None,
     }
 }
 

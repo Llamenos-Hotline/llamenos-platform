@@ -175,7 +175,7 @@ class Person {
     }
     try {
       const { plaintextHex } = this.call<{ plaintextHex: string }>('openTier', {
-        format: row.cryptoFormat, doc: messageDocRef(hubId, row.id), tier: 'message', blob: row.encryptedContent, headers: row.headers,
+        format: row.cryptoFormat, doc: messageDocRef(hubId, row.conversationId, row.id), tier: 'message', blob: row.encryptedContent, headers: row.headers,
       })
       return Buffer.from(plaintextHex, 'hex').toString()
     } catch (err) {

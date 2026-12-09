@@ -51,6 +51,8 @@ export const docRefSchema = z.object({
   typeRef: idSchema,
   doc: idSchema,
   schemaVersion: z.number().int().min(0),
+  /** The thread a `message` tier belongs to, and only that tier: the content AAD binds it (§2.7). */
+  thread: idSchema.optional(),
 })
 export type DocRef = z.infer<typeof docRefSchema>
 
@@ -108,9 +110,12 @@ export const ADMINS_GROUP = { kind: 'purpose', subject: 'admin' } as const
 export const MESSAGE_DOC_TYPE = 'message'
 export const MESSAGE_SCHEMA_VERSION = 1
 
-/** The `message` document `messageId` of a thread in `hub`. */
-export function messageDocRef(hub: string, messageId: string): DocRef {
-  return { hub, typeRef: MESSAGE_DOC_TYPE, doc: messageId, schemaVersion: MESSAGE_SCHEMA_VERSION }
+/**
+ * The `message` document `messageId` of `thread` in `hub`. The thread is bound
+ * in the content AAD, so a message opens under its own thread only.
+ */
+export function messageDocRef(hub: string, thread: string, messageId: string): DocRef {
+  return { hub, typeRef: MESSAGE_DOC_TYPE, doc: messageId, schemaVersion: MESSAGE_SCHEMA_VERSION, thread }
 }
 
 /**

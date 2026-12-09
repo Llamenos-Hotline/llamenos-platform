@@ -310,7 +310,7 @@ export async function sealThreadMessageViaApi(
     }
     const id = crypto.randomUUID()
     const sealed = await v2CallViaApi(request, seedHex, 'sealTier', {
-      doc: messageDocRef(hubId, id),
+      doc: messageDocRef(hubId, conversation.id, id),
       tier: 'message',
       plaintextHex: bytesToHex(utf8ToBytes(text)),
       threads: [record],
@@ -337,7 +337,7 @@ export async function openThreadMessageViaApi(
   }
   const { plaintextHex } = await v2CallViaApi(request, seedHex, 'openTier', {
     format: message.cryptoFormat,
-    doc: messageDocRef(hubId, message.id),
+    doc: messageDocRef(hubId, message.conversationId, message.id),
     tier: 'message',
     blob: message.encryptedContent,
     headers: message.headers,

@@ -242,10 +242,12 @@ async function sendSealed(
 
 When('the admin sends a message into that conversation sealed only to the admins group', async ({ request, world }) => {
   const hub = hubId(world, 'Alpha')
+  const conversationId = s(world).conversationId
+  if (!conversationId) throw new Error('no conversation was opened in this scenario')
   await loadHubKeyringViaApi(request, hub)
   const id = crypto.randomUUID()
   const sealed = await v2CallViaApi(request, ADMIN_SEED, 'sealTier', {
-    doc: messageDocRef(hub, id),
+    doc: messageDocRef(hub, conversationId, id),
     tier: 'message',
     plaintextHex: bytesToHex(utf8ToBytes('a reply the responders could not read')),
     groups: [ADMINS_GROUP],

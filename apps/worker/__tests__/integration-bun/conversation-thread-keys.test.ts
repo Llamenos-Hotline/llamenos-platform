@@ -135,7 +135,7 @@ class Client {
     const m = messages.find(x => x.id === messageId)!
     try {
       const { plaintextHex } = this.call<{ plaintextHex: string }>('openTier', {
-        format: m.cryptoFormat, doc: messageDocRef(hubId, m.id), tier: 'message', blob: m.encryptedContent, headers: m.headers,
+        format: m.cryptoFormat, doc: messageDocRef(hubId, conversationId, m.id), tier: 'message', blob: m.encryptedContent, headers: m.headers,
       })
       return Buffer.from(plaintextHex, 'hex').toString()
     } catch (err) {
@@ -369,7 +369,7 @@ describe('the thread key follows the conversation\'s readers (wire §2.7 rules 2
     // A client may not seal to the now-stale generation 2.
     const staleId = crypto.randomUUID()
     const stale = vol2.call<SealedTier>('sealTier', {
-      doc: messageDocRef(hubId, staleId), tier: 'message', plaintextHex: Buffer.from('stale').toString('hex'), threads: [g2.record],
+      doc: messageDocRef(hubId, conv, staleId), tier: 'message', plaintextHex: Buffer.from('stale').toString('hex'), threads: [g2.record],
     })
     const refused = await service.addMessage({ id: staleId, conversationId: conv, direction: 'outbound', authorPubkey: vol2.pubkey, content: { format: CRYPTO_FORMAT_V2, sealed: stale } }).catch(e => e)
     expect((refused as V2RejectedError).reason).toBe('thread_stale')
@@ -380,7 +380,7 @@ describe('the thread key follows the conversation\'s readers (wire §2.7 rules 2
     await service.putThreadGeneration(conv, vol1.pubkey, g3)
     const replyId = crypto.randomUUID()
     const reply = vol1.call<SealedTier>('sealTier', {
-      doc: messageDocRef(hubId, replyId), tier: 'message', plaintextHex: Buffer.from('we are here').toString('hex'), threads: [g3.record],
+      doc: messageDocRef(hubId, conv, replyId), tier: 'message', plaintextHex: Buffer.from('we are here').toString('hex'), threads: [g3.record],
     })
     await service.addMessage({ id: replyId, conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, sealed: reply } })
     expect(await admin.read(hubId, conv, replyId)).toBe('we are here')

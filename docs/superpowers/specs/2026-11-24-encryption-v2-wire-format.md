@@ -321,7 +321,13 @@ content_aad =
   ‖ lp(utf8(doc_id))
   ‖ u8(tier)
   ‖ u32be(schema_version)          // the definition version the tier was written under
+  ‖ lp(utf8(thread_id))            // tier 6 (message) only: the thread it belongs to (#3247)
 ```
+
+A `message` tier's document names its thread (`DocRef.thread`), and no other tier's does. Binding
+it means a message opens only under the thread it was written in: one the server re-files under
+another thread fails, and a thread header whose `rid` is not the thread being read is refused by
+name (`thread_mismatch`), not opened with another held thread's key.
 
 **Header AAD:** the content AAD, plus `(group, epoch)` from #2961, plus the writer's validated
 chain head from #2963 §2. The head is what makes fork detection work on every document read.

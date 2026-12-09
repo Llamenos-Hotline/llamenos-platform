@@ -153,13 +153,27 @@ pub struct DocRef {
     pub doc: String,
     /// The definition version the tier was written under.
     pub schema_version: u32,
+    /// The thread a `message` tier belongs to (§2.7), and only that tier: the
+    /// content AAD binds it, so a message's blob opens under its own thread
+    /// alone — never one the server re-files it under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
 }
 
 impl DocRef {
-    fn check(&self) -> Result<(), CryptoError> {
+    fn check(&self, tier: Tier) -> Result<(), CryptoError> {
         check_id("hub", &self.hub)?;
         check_id("typeRef", &self.type_ref)?;
-        check_id("doc", &self.doc)
+        check_id("doc", &self.doc)?;
+        match (tier, &self.thread) {
+            (Tier::Message, Some(t)) => check_id("thread", t),
+            (Tier::Message, None) => Err(rej(
+                "thread_mismatch",
+                "a message names the thread it belongs to",
+            )),
+            (_, Some(_)) => Err(rej("thread_mismatch", "only a message names a thread")),
+            (_, None) => Ok(()),
+        }
     }
 }
 
@@ -204,8 +218,8 @@ pub struct SealedTier {
 // ── AADs (D3, D4) ──
 
 pub(crate) fn content_aad(format: u32, doc: &DocRef, tier: Tier) -> Result<Vec<u8>, CryptoError> {
-    doc.check()?;
-    let mut a = Vec::with_capacity(160);
+    doc.check(tier)?;
+    let mut a = Vec::with_capacity(200);
     lp(&mut a, LABEL_V2_CONTENT.as_bytes())?;
     a.extend_from_slice(&format_u16(format)?.to_be_bytes());
     lp(&mut a, doc.hub.as_bytes())?;
@@ -213,6 +227,10 @@ pub(crate) fn content_aad(format: u32, doc: &DocRef, tier: Tier) -> Result<Vec<u
     lp(&mut a, doc.doc.as_bytes())?;
     a.push(tier as u8);
     a.extend_from_slice(&doc.schema_version.to_be_bytes());
+    // A message's thread (only a message has one, `DocRef::check`).
+    if let Some(t) = &doc.thread {
+        lp(&mut a, t.as_bytes())?;
+    }
     Ok(a)
 }
 
@@ -460,6 +478,7 @@ pub(crate) mod tests {
             type_ref: "tags".into(),
             doc: "doc-1".into(),
             schema_version: 1,
+            thread: None,
         }
     }
 

@@ -253,7 +253,7 @@ async function receiveMessage(request: APIRequestContext, hubId: string, sender:
   if (!m) throw new Error(`message ${inbound.messageId} is not listed`)
   return {
     conversationId: inbound.conversationId,
-    sealed: { label: `message "${body}"`, doc: messageDocRef(hubId, m.id), tier: 'message', format: m.cryptoFormat, blob: m.encryptedContent, headers: m.headers, plaintext: body },
+    sealed: { label: `message "${body}"`, doc: messageDocRef(hubId, inbound.conversationId, m.id), tier: 'message', format: m.cryptoFormat, blob: m.encryptedContent, headers: m.headers, plaintext: body },
   }
 }
 

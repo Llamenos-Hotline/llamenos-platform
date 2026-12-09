@@ -69,8 +69,9 @@ final class ThreadKeysService: ConversationThreadKeys {
     static let messageDocType = "message"
     static let messageSchemaVersion = 1
 
-    static func messageDoc(hubId: String, messageId: String) -> [String: Any] {
-        ["hub": hubId, "typeRef": messageDocType, "doc": messageId, "schemaVersion": messageSchemaVersion]
+    /// The thread is bound in the content AAD: a message opens under its own conversation only.
+    static func messageDoc(hubId: String, conversationId: String, messageId: String) -> [String: Any] {
+        ["hub": hubId, "typeRef": messageDocType, "doc": messageId, "schemaVersion": messageSchemaVersion, "thread": conversationId]
     }
 
     /// Who a conversation's thread key is sealed to (`threadReadersFor`, packages/protocol/schemas/sealed.ts).
@@ -197,7 +198,7 @@ final class ThreadKeysService: ConversationThreadKeys {
                 let opened = try JSONDecoder().decode(Opened.self, from: try cryptoService.v2Call([
                     "op": "openTier",
                     "format": message.cryptoFormat,
-                    "doc": Self.messageDoc(hubId: hubId, messageId: message.id),
+                    "doc": Self.messageDoc(hubId: hubId, conversationId: conversationId, messageId: message.id),
                     "tier": "message",
                     "blob": message.encryptedContent,
                     "headers": try Self.jsonObject(message.headers),
@@ -220,7 +221,7 @@ final class ThreadKeysService: ConversationThreadKeys {
         let id = UUID().uuidString.lowercased()
         let sealed = try JSONDecoder().decode(SealedTier.self, from: try cryptoService.v2Call([
             "op": "sealTier",
-            "doc": Self.messageDoc(hubId: hubId, messageId: id),
+            "doc": Self.messageDoc(hubId: hubId, conversationId: conversation.id, messageId: id),
             "tier": "message",
             "plaintextHex": Data(text.utf8).map { String(format: "%02x", $0) }.joined(),
             "threads": [try Self.jsonObject(record)],

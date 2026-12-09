@@ -575,10 +575,10 @@ describe('sealFor and thread keys (§2.7)', () => {
     const readers = [{ kind: 'purpose' as const, subject: 'members' }, { kind: 'purpose' as const, subject: 'admin' }]
     const g1 = await db.transaction(tx => keys.mintGeneration1(tx, hubId, thread, readers))
     expect(g1.signer).toBeNull()
-    const msg = await keys.sealFor(hubId, { hub: hubId, typeRef: 'message', doc: 'm-1', schemaVersion: 1 }, 'message', Buffer.from('inbound'), { threads: [g1] })
+    const msg = await keys.sealFor(hubId, { hub: hubId, typeRef: 'message', doc: 'm-1', schemaVersion: 1, thread }, 'message', Buffer.from('inbound'), { threads: [g1] })
     const gens = await keys.generations(thread)
     expect(vol.call<{ gen: number }>('adoptThread', { hub: hubId, generation: gens[0] })).toEqual({ gen: 1 })
-    expect(text(vol.call<{ plaintextHex: string }>('openTier', { format: 2, doc: { hub: hubId, typeRef: 'message', doc: 'm-1', schemaVersion: 1 }, tier: 'message', blob: msg.blob, headers: msg.headers }).plaintextHex)).toBe('inbound')
+    expect(text(vol.call<{ plaintextHex: string }>('openTier', { format: 2, doc: { hub: hubId, typeRef: 'message', doc: 'm-1', schemaVersion: 1, thread }, tier: 'message', blob: msg.blob, headers: msg.headers }).plaintextHex)).toBe('inbound')
 
     // The first opener mints generation 2; a racing second generation 2 loses with 409.
     const g2 = vol.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 2, readers })
