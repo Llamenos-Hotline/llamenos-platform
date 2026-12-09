@@ -11,6 +11,10 @@ import {
   type EngineRun,
 } from '../../orchestrator/src/review.js'
 import { composeReviewSet, REVIEW_OUTCOME_TOKENS } from '../../orchestrator/src/ci.js'
+import { defaultReviewAndMergeDeps, type PrSnapshotFacts } from '../../orchestrator/src/review-and-merge.js'
+import {
+  AGENT_REGISTRY_DIR, buildProfileReviewPrompt, profileEngineInputs, resolveReviewerLabel, type ReviewerProfile,
+} from '../../orchestrator/src/specialist.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
 
 /**
@@ -500,5 +504,83 @@ describe('an unhonoured model pin announces itself', () => {
     expect(run.reached, run.diagnostics).toBe(true)
     expect(logged).not.toContain('not honoured')
     expect(toSecondOpinion(run).text).not.toContain('not honoured')
+  })
+
+  describe('a crypto review runs on claude whatever the primary dial says', () => {
+    const repoRoot = join(import.meta.dirname, '..', '..')
+    const profileFrom = async (name: string): Promise<ReviewerProfile> => {
+      const resolved = await resolveReviewerLabel(name, join(repoRoot, AGENT_REGISTRY_DIR))
+      if (!resolved.ok) throw new Error(resolved.reason)
+      return resolved.profile
+    }
+    const claudeArgv = (): string[] => JSON.parse(readFileSync(join(binDir, 'claude-argv'), 'utf8')) as string[]
+    const runProfile = (profile: ReviewerProfile) => invokeVerifierEngine({
+      authorEngine: 'claude', exportDir, diff: diffOfParts(3), maxTurns: 1, timeoutMs: 120_000, pr: '3709',
+      ...profileEngineInputs(profile),
+      brief: (plan) => buildProfileReviewPrompt(profile, '3709', plan, report.changedFiles, exportDir),
+    })
+
+    it('the operator command\'s set, dial at kimi: the crypto profile runs on claude and the general reviewer stays on kimi', async () => {
+      setEnv('FLEET_REVIEW_PRIMARY', 'kimi')
+      const deps = defaultReviewAndMergeDeps(repoRoot, () => {})
+      const facts: PrSnapshotFacts = {
+        headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40), changedFiles: ['apps/worker/f0.ts'], addedLines: 3,
+        authorLogin: 'someone', authorIsBot: false, headBranch: 'fleet/shared/x', claim: { title: 't', body: 'b' },
+      }
+      const general = await deps.invokeReviewer('3709', diffOfParts(3), facts, exportDir)
+      expect(general.sessions?.map((x) => x.engine)).toEqual(['kimi'])
+      const crypto = await deps.invokeProfileReviewer(
+        await profileFrom('crypto-security-reviewer'), '3709', diffOfParts(3), facts, exportDir)
+      expect(crypto.sessions?.map((x) => x.engine)).toEqual(['claude'])
+      expect(crypto.verdict).toBe('PASS')
+      expect(claudeArgv()[claudeArgv().indexOf('--model') + 1]).toBe(PIN)
+      expect(crypto.text).not.toContain('not honoured')
+    })
+
+    it.each(['kimi', 'claude'])('with the dial at %s the crypto profile runs on claude', async (dial) => {
+      setEnv('FLEET_REVIEW_PRIMARY', dial)
+      const run = await runProfile(await profileFrom('crypto-security-reviewer'))
+      expect(run.engine).toBe('claude')
+      expect(run.fallbackFor).toBeUndefined()
+      expect(run.reached, run.diagnostics).toBe(true)
+    })
+
+    it('every other profile still follows the dial', async () => {
+      setEnv('FLEET_REVIEW_PRIMARY', 'kimi')
+      const run = await runProfile({ agent: 'other-reviewer', instructions: 'Review it.' })
+      expect(run.engine).toBe('kimi')
+      expect(run.reached, run.diagnostics).toBe(true)
+    })
+
+    it('claude cannot run: the fallback answers, the review is not failed, and the notice says the pin was not honoured', async () => {
+      setEnv('FLEET_REVIEW_PRIMARY', 'kimi')
+      writeFileSync(join(binDir, 'claude'), '#!/bin/sh\necho "API Error: 529 overloaded" >&2\nexit 1\n')
+      const run = await runProfile(await profileFrom('crypto-security-reviewer'))
+      expect(run.engine).toBe('kimi')
+      expect(run.fallbackFor).toBe('claude')
+      const result = toSecondOpinion(run)
+      expect(result.verdict).toBe('PASS')
+      expect(result.text).toContain(`model pin ${PIN} not honoured on engine kimi`)
+      expect(result.text).toContain('requires claude whatever FLEET_REVIEW_PRIMARY says')
+      expect(result.text).not.toContain('set FLEET_REVIEW_PRIMARY=claude')
+    })
+
+    it('claude exiting before it reads its brief is an engine failure, not a crash', async () => {
+      setEnv('FLEET_REVIEW_FALLBACK', 'off')
+      writeFileSync(join(binDir, 'claude'), '#!/bin/sh\necho "usage limit reached" >&2\nexit 1\n')
+      const run = await invokeVerifierEngine({
+        authorEngine: 'claude', exportDir, diff: diffOfParts(3), maxTurns: 1, timeoutMs: 120_000, pr: '3709',
+        requiredEngine: 'claude',
+        // Far past any pipe buffer, so the write is still in flight when the child is gone.
+        brief: () => 'x'.repeat(4 * 1024 * 1024),
+      })
+      expect(run.reached).toBe(false)
+      expect(run.engine).toBe('claude')
+    })
+
+    it('the CI gate takes its profiles\' engine from the same function', () => {
+      const cli = readFileSync(join(repoRoot, 'orchestrator', 'src', 'cli.ts'), 'utf8')
+      expect(cli).toMatch(/profileReview: [\s\S]{0,600}?\.\.\.profileEngineInputs\(profile\),/)
+    })
   })
 })

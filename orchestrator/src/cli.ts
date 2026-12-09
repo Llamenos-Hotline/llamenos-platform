@@ -30,7 +30,7 @@ import {
   HIGH_IMPACT_MAX_TURNS, HIGH_IMPACT_TIMEOUT_MS,
   type PrClaim,
 } from './review.js'
-import { resolveReviewerLabel, buildProfileReviewPrompt, AGENT_REGISTRY_DIR } from './specialist.js'
+import { resolveReviewerLabel, buildProfileReviewPrompt, profileEngineInputs, AGENT_REGISTRY_DIR } from './specialist.js'
 import { artifactReviewCache, diffHash, lastEarnedVerdict, liveLastVerdictDeps } from './review-cache.js'
 import { readAppRecordedVerdict, REVIEW_RECORDER_APP_SLUG } from './review-app-verdict.js'
 import { runReviewAndMerge, defaultReviewAndMergeDeps, describeOutcome, verdictRecorderPorts } from './review-and-merge.js'
@@ -2508,10 +2508,8 @@ const HANDLERS: Record<string, CommandHandler> = {
       baseDir,
       diff,
       brief: (parts) => buildProfileReviewPrompt(profile, ctx.pr, parts, changedFiles, ctx.headDir, claim, baseDir),
-      // The profile's own pinned claude model, when its definition has one;
-      // absent, `invokeVerifierEngine` resolves `FLEET_REVIEW_MODEL`. Passed
-      // as a PIN, so a run on an engine that cannot honour it says so.
-      ...(profile.model === undefined ? {} : { modelPin: profile.model }),
+      // The profile's pinned model, and the engine it requires if any.
+      ...profileEngineInputs(profile),
       maxTurns: HIGH_IMPACT_MAX_TURNS,
       timeoutMs: HIGH_IMPACT_TIMEOUT_MS,
     })),

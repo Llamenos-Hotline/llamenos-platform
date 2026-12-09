@@ -48,9 +48,11 @@ emit({ role: 'assistant', content: 'Reviewed.\\nVERDICT: PASS' })
 /** `claude` stand-in with the real stream's model fields (`system/init` and
  *  each assistant message), reading every part its brief lists. */
 const FAKE_CLAUDE = `#!/usr/bin/env node
-const fs = require('fs')
+const fs = require('fs'), path = require('path')
 const emit = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
 const text = fs.readFileSync(0, 'utf8')
+const who = text.includes('YOU-ARE-THE-PROFILE') ? 'profile' : 'general'
+fs.writeFileSync(path.join(__dirname, 'received-' + who + '-' + process.pid), text)
 const model = 'claude-test-model-1'
 emit({ type: 'system', subtype: 'init', model })
 let id = 0
@@ -160,10 +162,13 @@ describe('a recorded verdict says what produced it', () => {
     const { posted } = await record()
     const reviewers = reviewersOf(posted)
     expect(reviewers.map((r) => r.reviewer)).toEqual(['general', 'crypto-security-reviewer'])
-    for (const r of reviewers) {
+    // The dial says kimi: the general reviewer follows it, the crypto profile
+    // requires claude (`profileEngineInputs`).
+    const ran = [{ engine: 'kimi', model: 'test/kimi-model' }, { engine: 'claude', model: 'claude-test-model-1' }]
+    for (const [i, r] of reviewers.entries()) {
       expect(r.verdict).toBe('PASS')
       expect(r.sessions).toEqual([{
-        engine: 'kimi', model: 'test/kimi-model',
+        ...ran[i],
         brief: expect.stringMatching(/^[0-9a-f]{64}$/), diff: expect.stringMatching(/^[0-9a-f]{64}$/),
       }])
     }
@@ -224,9 +229,10 @@ describe('a recorded verdict says what produced it', () => {
     const viaKimi = (await record()).posted
     writeFileSync(join(binDir, 'kimi-down'), '')
     const fellBack = (await record()).posted
-    for (const r of reviewersOf(fellBack)) {
-      expect(r.sessions).toMatchObject([{ engine: 'claude', fallbackFor: 'kimi', model: 'claude-test-model-1' }])
-    }
+    expect(session(fellBack, 0)).toMatchObject({ engine: 'claude', fallbackFor: 'kimi', model: 'claude-test-model-1' })
+    // The crypto profile started on claude, so a kimi outage is no fallback for it.
+    expect(session(fellBack, 1)).toMatchObject({ engine: 'claude', model: 'claude-test-model-1' })
+    expect(session(fellBack, 1)).not.toHaveProperty('fallbackFor')
     expect(briefsOf(fellBack)).toEqual(briefsOf(viaKimi))
   })
 
