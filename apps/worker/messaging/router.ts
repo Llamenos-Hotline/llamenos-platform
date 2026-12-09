@@ -1,10 +1,10 @@
 import { Hono, type Context } from 'hono'
-import type { AppEnv, Env } from '../types'
+import type { AppEnv } from '../types'
 import type { MessagingChannelType, WhatsAppConfig } from '@shared/types'
 import type { MessagingAdapter, IncomingMessage } from './adapter'
 import { getMessagingAdapterFromService } from '../lib/service-factories'
 import { audit } from '../services/audit'
-import { KIND_MESSAGE_NEW, KIND_CONVERSATION_ASSIGNED, KIND_MESSAGE_REACTION, KIND_TYPING_INDICATOR } from '@shared/event-kinds'
+import { KIND_MESSAGE_NEW, KIND_MESSAGE_REACTION, KIND_TYPING_INDICATOR } from '@shared/event-kinds'
 import { publishEvent } from '../lib/ws-events'
 import { createPushDispatcherFromService } from '../lib/push-dispatch'
 import { createLogger } from '../lib/logger'
@@ -23,7 +23,7 @@ import { ServiceError } from '../services/service-error'
 import { isIpInCidrs } from '../middleware/webhook-ip-allowlist'
 import { getClientIp } from '../lib/client-ip'
 import { webhookAuth } from '../middleware/webhook-auth'
-import { hasHubPermission } from '@shared/permissions'
+import { tryAutoAssign } from './auto-assign'
 
 const logger = createLogger('messaging')
 
@@ -505,95 +505,6 @@ async function subscriberHashesFor(
     if (known?.number) identifiers.push(known.number)
   }
   return { identifiers, ...subscriberHashes(incoming.channelType, identifiers, hubId, messagingHashKey) }
-}
-
-/**
- * Try to auto-assign a new conversation to an available volunteer.
- * This runs in background via backgroundTask() to not delay webhook response.
- */
-async function tryAutoAssign(
-  services: Services,
-  env: Env,
-  conversationId: string,
-  channelType: MessagingChannelType,
-  hubId: string,
-): Promise<void> {
-  try {
-    // 1. Check if auto-assign is enabled
-    const messagingConfig = await services.messagingConfig.getMessagingConfig()
-    if (!messagingConfig?.autoAssign) return
-
-    const maxConcurrent = messagingConfig.maxConcurrentPerUser || 3
-
-    // 2. Get the conversation's hub's on-shift volunteers
-    const onShiftPubkeys = await services.shifts.getCurrentVolunteers(hubId)
-    if (onShiftPubkeys.length === 0) return
-
-    // 3. Get user details to filter by channel capability. No seal is opened to
-    // choose an assignee (#2181): a row whose name or number will not open
-    // cannot stop this conversation being assigned.
-    const { users: allUsers } = await services.identity.listUserFacts()
-    const { roles: roleDefs } = await services.roles.getRoles()
-    // The assignee must be able to claim conversations in the conversation's
-    // hub — a volunteer removed from the hub may linger in its shift roster (#1037).
-    const canClaimHere = (v: (typeof allUsers)[number]) =>
-      hasHubPermission(v.roles, v.hubRoles ?? [], roleDefs, hubId, 'conversations:claim')
-    const onShiftVolunteers = allUsers.filter(v =>
-      onShiftPubkeys.includes(v.pubkey) &&
-      v.active &&
-      !v.onBreak &&
-      v.messagingEnabled !== false &&
-      canClaimHere(v)
-    )
-
-    // Filter by channel capability
-    const eligibleVolunteers = onShiftVolunteers.filter(v => {
-      // If no channels specified, volunteer can handle all
-      if (!v.supportedMessagingChannels || v.supportedMessagingChannels.length === 0) {
-        return true
-      }
-      return v.supportedMessagingChannels.includes(channelType)
-    })
-
-    if (eligibleVolunteers.length === 0) return
-
-    // 4. Load is counted per PERSON, across every hub they belong to — on purpose.
-    // `maxConcurrentPerUser` lives on the deployment-wide messaging config and caps
-    // how many conversations one volunteer is holding at once, which is a limit on
-    // that person's attention, not on one hub's queue: a volunteer at the cap in
-    // hub A has no spare capacity for hub B. Only the count leaves the service, so
-    // no other hub's conversation is disclosed here (#2395).
-    const loads = await services.conversations.getAllVolunteerLoads()
-
-    // 5. Find least-loaded volunteer under max capacity
-    let bestCandidate: string | null = null
-    let lowestLoad = Infinity
-
-    for (const vol of eligibleVolunteers) {
-      const currentLoad = loads[vol.pubkey] || 0
-      if (currentLoad < maxConcurrent && currentLoad < lowestLoad) {
-        lowestLoad = currentLoad
-        bestCandidate = vol.pubkey
-      }
-    }
-
-    if (!bestCandidate) return // All volunteers at capacity
-
-    // 6. Auto-assign the conversation via service
-    await services.conversations.claim(conversationId, bestCandidate)
-
-    // Publish assignment to the conversation's hub — clients subscribe per hub
-    publishEvent(env, KIND_CONVERSATION_ASSIGNED, {
-      type: 'conversation:assigned',
-      conversationId,
-      assignedTo: bestCandidate,
-      autoAssigned: true,
-    }, hubId)
-
-    logger.info('Auto-assigned conversation', { conversationId, assignedTo: bestCandidate.slice(0, 8) })
-  } catch (err) {
-    logger.error('Auto-assignment failed', err)
-  }
 }
 
 /**

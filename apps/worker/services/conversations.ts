@@ -389,6 +389,24 @@ export class ConversationsService {
     }
   }
 
+  /**
+   * Which of `candidates` a thread of `hubId` may be assigned to now: the same
+   * rule {@link assertAssigneeCanHoldThread} refuses a claim by (a member whose
+   * user group's current epoch their devices can have, and not erased), read
+   * once for the whole roster. Auto-assignment picks only among these, so a
+   * claim it makes is one the claim path accepts.
+   */
+  async threadHolders(hubId: string, candidates: readonly string[]): Promise<string[]> {
+    if (candidates.length === 0) return []
+    const erased = new Set(
+      (await this.db.select({ pubkey: users.pubkey }).from(users)
+        .where(and(inArray(users.pubkey, [...candidates]), eq(users.status, 'erased'))))
+        .map(r => r.pubkey),
+    )
+    const statuses = await this.keys.threadAssignees(hubId, candidates.filter(c => !erased.has(c)))
+    return candidates.filter(c => statuses.get(c) === 'ready')
+  }
+
   /** Every thread-key generation of a conversation, in order. */
   async threadGenerations(conversationId: string): Promise<ThreadGeneration[]> {
     return this.keys.generations(conversationId)

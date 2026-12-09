@@ -120,6 +120,15 @@ export class GroupKeysService {
     return crate(() => v2ServerCall('threadAssignee', { chain, user })).status
   }
 
+  /** {@link threadAssignee} for each of `users`, against one read of the chain. */
+  async threadAssignees(hubId: string, users: readonly string[], db: Reader = this.db): Promise<Map<string, V2ThreadAssignee>> {
+    const statuses = new Map<string, V2ThreadAssignee>()
+    if (users.length === 0) return statuses
+    const chain = await this.chainInput(db, hubId)
+    for (const user of users) statuses.set(user, crate(() => v2ServerCall('threadAssignee', { chain, user })).status)
+    return statuses
+  }
+
   // --- Grants (§2.8) ---
 
   /**

@@ -395,6 +395,17 @@ describe('the thread key follows the conversation\'s readers (wire §2.7 rules 2
     expect(await vol2.read(hubId, conv, fourth.messageId)).toBe('refused:no_held_epoch')
   }, SCENARIO_MS)
 
+  it('threadHolders names exactly the candidates a claim accepts, so auto-assignment never picks a refused one', async () => {
+    const { hubId, vol1, vol2 } = await hub(true)
+    const outsider = (await makeClient('outsider')).pubkey
+    expect(await service.threadHolders(hubId, [vol2.pubkey, outsider, vol1.pubkey])).toEqual([vol1.pubkey])
+    // The claim path agrees on each of them.
+    const r = await receive(hubId, sender(), 'hello')
+    expect(await service.claim(r.conversationId, vol2.pubkey).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
+    expect(await service.claim(r.conversationId, outsider).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_not_member' })
+    expect((await service.claim(r.conversationId, vol1.pubkey)).assignedTo).toBe(vol1.pubkey)
+  }, SCENARIO_MS)
+
   it('a transfer to someone with no user group is refused before anything changes', async () => {
     const { hubId, vol2 } = await hub(true)
     const r = await receive(hubId, sender(), 'hello')
