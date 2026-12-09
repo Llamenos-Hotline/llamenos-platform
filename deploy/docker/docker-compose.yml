@@ -214,7 +214,7 @@ services:
       - ARI_PASSWORD=${ARI_PASSWORD:-}
       # CoTURN relay (profile: telephony). Both must be set for /sip-token
       # to return time-limited TURN credentials; TURN_SECRET must equal the
-      # coturn --static-auth-secret above. Unset = STUN-only ICE servers.
+      # coturn `static-auth-secret` (the coturn_auth config). Unset = STUN-only ICE servers.
       - TURN_HOST=${TURN_HOST:-}
       - TURN_SECRET=${TURN_SECRET:-}
       # The SIP edge's PUBLIC TLS trust anchor, published to clients in
@@ -647,8 +647,16 @@ services:
     # credential scheme): the worker mints `username = <expiry>:<vol_…>` /
     # `credential = base64(HMAC-SHA1(TURN_SECRET, username))` tokens for
     # /api/telephony/sip-token, and coturn verifies them against the shared
-    # --static-auth-secret below. The secret stays server-side; a seized
-    # client credential dies at its expiry.
+    # `static-auth-secret` in the `coturn_auth` config below (-c). The secret
+    # stays server-side; a seized client credential dies at its expiry.
+    #
+    # The secret is NOT on the command line (#3530). A container's argv is
+    # /proc/<pid>/cmdline, which every account on the host can read, and with the
+    # secret a local account could mint TURN credentials and relay to the allowed
+    # media peer. Compose places `coturn_auth` in the container as a file of its
+    # own, mode 0400, owned by uid/gid 65534 (the image's user, `nobody`), so only
+    # the relay process and root can read it. `uid`/`gid`/`mode` on a config need a
+    # current Docker Compose v2 (older ones ignore them and leave the file 0444).
     #
     # --external-ip is needed only behind 1:1 NAT (a cloud VM whose public
     # address the host does not see on an interface); set TURN_EXTERNAL_IP to
@@ -702,10 +710,10 @@ services:
     # this ACL whatever is denied — measured. Do not treat the host-address denial
     # as holding there.
     command: >
+      -c /run/llamenos/coturn-auth.conf
       --realm=${DOMAIN:-localhost}
       --fingerprint
       --use-auth-secret
-      --static-auth-secret=${TURN_SECRET:-}
       --listening-port=${TURN_PORT:-3478}
       --min-port=${TURN_RELAY_MIN_PORT:-49160}
       --max-port=${TURN_RELAY_MAX_PORT:-49200}
@@ -734,6 +742,12 @@ services:
       --no-dtls
       --no-cli
       --log-file=stdout
+    configs:
+      - source: coturn_auth
+        target: /run/llamenos/coturn-auth.conf
+        uid: "65534"
+        gid: "65534"
+        mode: 0400
     healthcheck:
       # A STUN Binding request, which coturn answers UNAUTHENTICATED even in
       # --use-auth-secret mode (only TURN allocation needs the credential). So
@@ -1001,6 +1015,12 @@ configs:
   ari_credentials:
     content: |
       password = ${ARI_PASSWORD:-}
+  # coturn's shared secret (#3530), placed in the container as a 0400 file owned by
+  # the relay's uid so it is never on coturn's command line. Must equal the app's
+  # TURN_SECRET: both render from the same variable.
+  coturn_auth:
+    content: |
+      static-auth-secret=${TURN_SECRET:-}
 
 volumes:
   asterisk-db:
