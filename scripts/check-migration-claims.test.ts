@@ -8,7 +8,7 @@
  * repo's drizzle tree as "main". The open-PR sweep runs against a stand-in
  * `gh` (MIGRATION_CLAIMS_GH) that serves a fixture and records that it was
  * called, so the test can also pin when the sweep is NOT made. It truncates
- * file lists where GitHub does (#3643).
+ * file lists where GitHub does (#3643), and the PR list at `--limit` (#3649).
  */
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
@@ -131,18 +131,19 @@ const REST_FILES_CAP = 3000
 
 /**
  * A stand-in `gh` serving `prs`, recording every call to `<root>/gh-called`.
- * `pr list` cuts each file list to its first 100 and reports the true count as
- * `changedFiles`; `api …/pulls/{n}/files` serves the pages of `--slurp`, up to
- * 3000 files. Neither says that it cut anything, as GitHub does not.
+ * `pr list` returns the first `--limit` of `prs`, cuts each file list to its
+ * first 100 and reports the true count as `changedFiles`; `api …/pulls/{n}/files`
+ * serves the pages of `--slurp`, up to 3000 files. Neither says that it cut
+ * anything, as GitHub does not.
  * `'fail'` fails every call; `'fail-files'` only the file reads.
  */
 function fakeGh(r: Repo, prs: FakePr[] | 'fail', mode?: 'fail-files'): string {
   const bin = join(r.root, 'fake-gh')
-  const fixture = join(r.root, 'prs.json')
+  const fixture = join(r.root, 'prs.jsonl')
   const list = prs === 'fail' ? [] : prs
   writeFileSync(
     fixture,
-    JSON.stringify(list.map((p) => ({ ...p, changedFiles: p.files.length, files: p.files.slice(0, LIST_FILES_CAP) }))),
+    list.map((p) => `${JSON.stringify({ ...p, changedFiles: p.files.length, files: p.files.slice(0, LIST_FILES_CAP) })}\n`).join(''),
   )
   for (const pr of list) {
     const all = pr.files.slice(0, REST_FILES_CAP).map((f) => ({ filename: f.path }))
@@ -157,7 +158,9 @@ function fakeGh(r: Repo, prs: FakePr[] | 'fail', mode?: 'fail-files'): string {
 echo "$@" >> "${r.root}/gh-called"
 ${prs === 'fail' ? fail : ''}
 case "$1" in
-  pr) cat "${fixture}" ;;
+  pr)
+    while [ "$1" != --limit ]; do shift; done
+    echo "[$(head -n "$2" "${fixture}" | paste -sd, -)]" ;;
   api)
     ${mode === 'fail-files' ? fail : ''}
     for url; do :; done
@@ -434,5 +437,52 @@ describe('open PRs larger than one page of files (#3643)', () => {
     const res = run(r, ['--against-open-prs'], fakeGh(r, [big('0070_theirs.sql')], 'fail-files'))
     expect(res.out).toContain('listing the files of open PR #3247 failed: HTTP 502')
     expect(res.code).toBe(2)
+  })
+})
+
+describe('more open PRs than the list returns (#3649)', () => {
+  /** The `--limit` the sweep passes to `gh pr list`. */
+  const LIMIT = 300
+  /** `count` open PRs that claim nothing. */
+  const others = (count: number): FakePr[] =>
+    Array.from({ length: count }, (_, i) => ({ number: i + 1, createdAt: OLDER, headRefName: `b${i}`, files: [{ path: 'README.md' }] }))
+  const claimant = (migration: string): FakePr => ({
+    number: 9000,
+    createdAt: OLDER,
+    headRefName: 'claimant',
+    files: [{ path: `drizzle/migrations/${migration}` }],
+  })
+  const sweep = (prs: FakePr[]) => {
+    const r = repo()
+    addNumbered(r, '0070', 'mine')
+    return run(r, ['--against-open-prs'], fakeGh(r, prs))
+  }
+
+  test('BREAK IT: a claim on the first PR past the limit is a failed check, never a pass', () => {
+    const res = sweep([...others(LIMIT), claimant('0070_theirs.sql')])
+    expect(res.out).toContain('could not run')
+    expect(res.out).toContain(`gh pr list returned ${LIMIT} open PRs, its limit`)
+    expect(res.out).not.toContain('OK:')
+    expect(res.code).toBe(2)
+  })
+
+  test('BREAK IT: a list that exactly fills the limit cannot be told from a cut one', () => {
+    const res = sweep(others(LIMIT))
+    expect(res.out).toContain('so the sweep is incomplete')
+    expect(res.code).toBe(2)
+  })
+
+  test('one under the limit is the whole list: a claim on its last PR is found', () => {
+    const res = sweep([...others(LIMIT - 2), claimant('0070_theirs.sql')])
+    expect(res.out).toContain('open PR #9000')
+    expect(res.out).toContain('already claims 0070 with drizzle/migrations/0070_theirs.sql')
+    expect(res.code).toBe(1)
+  })
+
+  test('…and with no collision it passes', () => {
+    const res = sweep([...others(LIMIT - 2), claimant('0071_theirs.sql')])
+    expect(res.out).toContain('OK: 0070_mine.sql can land')
+    expect(res.out).toContain(`checked against ${LIMIT - 1} other open PR(s)`)
+    expect(res.code).toBe(0)
   })
 })
