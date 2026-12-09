@@ -4261,6 +4261,7 @@ jobs:
           for _ in $(seq 1 24); do
             compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$ca" >/dev/null 2>&1 &&
               code=$(curl -sS --cacert "$ca" -o /dev/null -w '%{http_code}' "https://localhost:$https_port/api/health/ready") &&
+              [ "$code" = "200" ] &&
               break
             sleep 5
           done
