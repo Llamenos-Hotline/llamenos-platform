@@ -6,7 +6,7 @@
     and the gateway the bridge dials (`sofia/gateway/trunk/<number>`), with every
     caller-ID and display setting left at FreeSWITCH's default. In particular it sets
     neither `send-display-update` nor `pass-callee-id`, both of which default to on —
-    freeswitch-wire-config.test.ts fails if either is ever set here, because a harness
+    pbx-wire-config.test.ts fails if either is ever set here, because a harness
     that quietly switched them off would prove nothing about the operator who did not.
 
     Test only: the ESL password, the host names and the 555-01xx numbers are not
