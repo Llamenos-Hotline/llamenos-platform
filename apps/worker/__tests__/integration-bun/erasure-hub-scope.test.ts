@@ -157,7 +157,7 @@ beforeAll(async () => {
   await db.insert(groupGrants).values({
     hubId: HUB_B, groupId: '00'.repeat(16), epoch: 1, rkind: 1, rkeyId: '11'.repeat(32),
     ownerUser: FORMER_B_MEMBER.pubkey, enc: 'aa', ct: 'bb', granterUser: HUB_A_ADMIN.pubkey,
-    granterDevice: '22'.repeat(32), granterHeadSeq: 1, granterHeadHash: '33'.repeat(32), sig: '44'.repeat(64),
+    granterDevice: '22'.repeat(32), granterHeadSeq: 1, granterHeadHash: '33'.repeat(32), granterUserHeadSeq: 1, granterUserHeadHash: '35'.repeat(32), sig: '44'.repeat(64),
   })
   const executeAt = new Date(Date.now() + 72 * 3600_000)
   const person = (label: keyof typeof REQ, subject: Actor) => ({ label, row: { scope: 'user', userId: subject.pubkey, status: 'pending', requestedBy: subject.pubkey, executeAt } })

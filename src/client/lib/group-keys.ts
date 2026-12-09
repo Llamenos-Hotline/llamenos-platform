@@ -259,14 +259,16 @@ export async function openHubValueOrNull<T>(hubId: string, typeRef: string, docI
   }
 }
 
-/** Seal any tier to the given groups' current epochs. */
-export async function sealTier(doc: DocRef, tier: SealedTierName, plaintext: Uint8Array, groups: { kind: string; subject: string }[], sensitive = false): Promise<SealedTier> {
+/**
+ * Seal any tier to the given groups' current epochs. The crate refuses a group
+ * awaiting a removal rotation (`rotation_pending`) until it is rotated.
+ */
+export async function sealTier(doc: DocRef, tier: SealedTierName, plaintext: Uint8Array, groups: { kind: string; subject: string }[]): Promise<SealedTier> {
   return v2Call(user(), 'sealTier', {
     doc,
     tier,
     plaintextHex: bytesToHex(plaintext),
     groups: groups.map(g => ({ kind: g.kind as 'purpose' | 'user', subject: g.subject })),
-    sensitive,
   })
 }
 

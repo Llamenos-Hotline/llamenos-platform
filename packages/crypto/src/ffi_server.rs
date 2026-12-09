@@ -1285,7 +1285,7 @@ pub extern "C" fn ffi_hub_chain(
 
 /// One stateless format-2 server operation, JSON in and JSON out:
 /// `{"op": "verifyGrant" | "currentEpochs" | "sealFor" | "mintThreadGen1" |
-/// "verifyThreadRecord" | "threadRid" | "rkeyId", …}` — see
+/// "verifyGeneration" | "threadRid" | "rkeyId", …}` — see
 /// `crate::group_keys::server_call`. The server holds no epoch secret: every
 /// seal is to a chain-signed public key, and `mintThreadGen1` returns no secret.
 #[no_mangle]

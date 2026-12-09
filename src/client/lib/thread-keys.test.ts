@@ -55,7 +55,7 @@ const tk = await import('./thread-keys')
 
 function generation(gen: number, signed: boolean, headers: Array<[string, number]>): ThreadGeneration {
   return {
-    record: { thread: 'conv-1', gen, format: 2, pk: '00', signer: signed ? USER : null, signerUser: signed ? USER : null, sig: signed ? '0'.repeat(128) : null },
+    record: { thread: 'conv-1', gen, format: 2, pk: '00', signer: signed ? USER : null, signerUser: signed ? USER : null, head: signed ? HEAD : null, signerUserHead: signed ? HEAD : null, sig: signed ? '0'.repeat(128) : null },
     sealed: { tier: 5, blob: '00', headers: headers.map(([rid, epoch]) => ({ tier: 5, rk: 1, rid, epoch, head: HEAD, enc: '00', ct: '00' })) },
   } as ThreadGeneration
 }

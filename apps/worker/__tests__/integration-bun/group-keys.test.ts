@@ -496,6 +496,34 @@ describe('a document is (hub, type, doc), never a bare id (#2961 review)', () =>
   })
 })
 
+describe('the hub-value write guard is exact (#2961 review)', () => {
+  // A hub value is sealed to `members` and nobody else: a header for one more
+  // group widens who reads it, so the guard refuses it by name rather than
+  // checking only that `members` is covered.
+  it('refuses a hub value carrying a header for a reader beside members', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    await keys.putGrants(hubId, admin.pubkey, grants)
+    const id = crypto.randomUUID()
+    const doc = { hub: hubId, typeRef: HUB_VALUE_TYPE.tag, doc: id, schemaVersion: HUB_VALUE_SCHEMA_VERSION }
+    const seal = (groups: { kind: 'purpose'; subject: string }[]) => admin.call<HubTier>('sealTier', {
+      doc, tier: 'hub', plaintextHex: hex('a tag'), groups,
+    })
+    const widened = seal([{ kind: 'purpose', subject: 'members' }, { kind: 'purpose', subject: 'admin' }])
+    expect(widened.headers).toHaveLength(2)
+    const refused = await db.transaction(tx => keys.putHubValue(tx, hubId, HUB_VALUE_TYPE.tag, id, widened)).catch(e => e)
+    expect(refused).toBeInstanceOf(V2RejectedError)
+    expect((refused as V2RejectedError).reason).toBe('reader_not_declared')
+    expect((await keys.hubValues(hubId, HUB_VALUE_TYPE.tag, [{ id, sealedBlob: widened.blob }])).get(id)!.headers).toEqual([])
+
+    // Exactly `members` is stored.
+    const exact = seal([{ kind: 'purpose', subject: 'members' }])
+    await db.transaction(tx => keys.putHubValue(tx, hubId, HUB_VALUE_TYPE.tag, id, exact))
+    expect((await keys.hubValues(hubId, HUB_VALUE_TYPE.tag, [{ id, sealedBlob: exact.blob }])).get(id)!.headers).toEqual(exact.headers)
+  })
+})
+
 describe('the re-wrap queue (§2.7)', () => {
   // The limit bounds the queue, not the rows looked at: headers already at the
   // current epoch must not fill it and leave a stale one never listed.
@@ -564,5 +592,17 @@ describe('sealFor and thread keys (§2.7)', () => {
     // A generation sealed to a reader set the thread does not declare is refused by name.
     const wider = vol.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 3, readers })
     expect(((await db.transaction(tx => keys.putGeneration(tx, hubId, vol.pubkey, thread, wider, [{ kind: 'purpose', subject: 'admin' }])).catch(e => e)) as V2RejectedError).reason).toBe('reader_not_declared')
+    // A responder cannot publish a generation that locks admins out: the crate
+    // will not mint one, and the server's write guard refuses one whose
+    // headers leave admins out, and any declared reader set without them.
+    expect(() => vol.call('mintThread', { hub: hubId, thread, gen: 3, readers: [readers[0]] })).toThrow(/^thread_admins_omitted:/)
+    const adminGroup = (await keys.currentEpochs(hubId)).groups.find(g => g.kind === 'purpose' && g.subject === 'admin')!.group
+    const lockedOut = { ...wider, sealed: { ...wider.sealed, headers: wider.sealed.headers.filter(h => h.rid !== adminGroup) } }
+    expect(lockedOut.sealed.headers.length).toBe(wider.sealed.headers.length - 1)
+    const refuse = async (g: ThreadGeneration, declared: typeof readers) =>
+      ((await db.transaction(tx => keys.putGeneration(tx, hubId, vol.pubkey, thread, g, declared)).catch(e => e)) as V2RejectedError).reason
+    expect(await refuse(lockedOut, readers)).toBe('thread_admins_omitted')
+    expect(await refuse(lockedOut, [readers[0]])).toBe('thread_admins_omitted')
+    expect((await keys.currentGeneration(thread))!.gen).toBe(2)
   })
 })

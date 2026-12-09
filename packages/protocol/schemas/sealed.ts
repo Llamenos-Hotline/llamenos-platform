@@ -170,6 +170,8 @@ export const groupGrantSchema = z.object({
   granterUser: hex32Schema,
   granterDevice: hex32Schema,
   granterHead: chainHeadSchema,
+  /** The granter's user-chain head at signing: check 3 judges its device there (§2.8). */
+  granterUserHead: chainHeadSchema,
   sig: ed25519SignatureHexSchema,
 })
 export type GroupGrant = z.infer<typeof groupGrantSchema>
@@ -219,7 +221,12 @@ export const indexKeyWrapSchema = z.object({
 })
 export type IndexKeyWrap = z.infer<typeof indexKeyWrapSchema>
 
-/** A thread-key generation record (§2.7). `signer`, `signerUser` and `sig` are null only at generation 1. */
+/**
+ * A thread-key generation record (§2.7). `signer`, `signerUser`, `head`,
+ * `signerUserHead` and `sig` are null only at generation 1. The two heads are
+ * where the signer is judged: its permission at `head`, its device at
+ * `signerUserHead` — a later removal does not reach back into history.
+ */
 export const threadGenerationRecordSchema = z.object({
   thread: idSchema,
   gen: z.number().int().min(1),
@@ -227,6 +234,8 @@ export const threadGenerationRecordSchema = z.object({
   pk: kemPk(2),
   signer: hex32Schema.nullable(),
   signerUser: hex32Schema.nullable(),
+  head: chainHeadSchema.nullable(),
+  signerUserHead: chainHeadSchema.nullable(),
   sig: ed25519SignatureHexSchema.nullable(),
 })
 export type ThreadGenerationRecord = z.infer<typeof threadGenerationRecordSchema>
@@ -298,7 +307,7 @@ export interface V2ServerOps {
     answer: SealedTier
   }
   mintThreadGen1: { request: { chain: HubChainInput; thread: string; readers: GroupRef[] }; answer: MintedGeneration1 }
-  verifyThreadRecord: { request: { chain: HubChainInput; record: ThreadGenerationRecord }; answer: { ok: true } }
+  verifyGeneration: { request: { chain: HubChainInput; generation: ThreadGeneration }; answer: { ok: true } }
   threadRid: { request: { hub: string; thread: string }; answer: { rid: string } }
   rkeyId: { request: { format: number; rkey: string }; answer: { rkeyId: string } }
   threadAssignee: { request: { chain: HubChainInput; user: string }; answer: { status: V2ThreadAssignee } }
@@ -358,7 +367,7 @@ export interface V2ClientOps {
   heldEpochs: { request: { hub: string }; answer: { held: { group: string; epoch: number }[]; forked: boolean } }
   rotationPending: { request: { hub: string }; answer: { pending: V2RotationPending[] } }
   sealTier: {
-    request: { doc: DocRef; tier: SealedTierName; plaintextHex: string; groups?: GroupRef[]; threads?: ThreadGenerationRecord[]; sensitive?: boolean }
+    request: { doc: DocRef; tier: SealedTierName; plaintextHex: string; groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }
     answer: SealedTier
   }
   openTier: { request: { format: number; doc: DocRef; tier: HostOpenableTierName; blob: string; headers: SealedHeader[] }; answer: { plaintextHex: string } }

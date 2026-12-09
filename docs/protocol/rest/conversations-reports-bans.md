@@ -40,8 +40,10 @@ Auth: Required: a thread reader
 Body: { "generation": ThreadGeneration }  // the next one, minted and signed by this device
 Response: { "ok": true } (201)
 Error: 400 { "error", "code" } -- the record or its readers are refused; nothing is stored:
-           thread_mismatch (it names another thread) | the crate's closed rejection code (the record
-           does not verify) | reader_not_declared (a header for anyone but the reader groups, or two
+           thread_mismatch (it names another thread) | thread_admins_omitted (the readers, or the
+           thread-key tier's headers, leave out admins) | the crate's closed rejection code (the record
+           does not verify, e.g. thread_unauthorised_signer, or its signer is no longer entitled:
+           thread_signer_revoked) | reader_not_declared (a header for anyone but the reader groups, or two
            for one of them) | stale_epoch (not one header per reader group at its current epoch) |
            unknown_group (the chain declares no such reader group)
        403 record.signerUser is not the caller
@@ -124,8 +126,11 @@ SealedHeader = {
 
 ThreadGeneration = {
   "record": { "thread": string, "gen": int, "format": 2, "pk": hex (1216),
-              "signer": hex (32) | null, "signerUser": hex (32) | null, "sig": hex (64) | null },
-              // the last three are null only at generation 1, which the server mints
+              "signer": hex (32) | null, "signerUser": hex (32) | null,
+              "head": { "seq": int, "hash": hex (32) } | null,           // hub head it was minted at
+              "signerUserHead": { "seq": int, "hash": hex (32) } | null, // signer's user head then
+              "sig": hex (64) | null },
+              // the last five are null only at generation 1, which the server mints
   "sealed": SealedTier            // the generation's secret, the `thread-key` tier (5)
 }
 ```

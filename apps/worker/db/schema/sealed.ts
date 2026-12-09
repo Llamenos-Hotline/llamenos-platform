@@ -44,6 +44,9 @@ export const groupGrants = pgTable(
     granterDevice: text('granter_device').notNull(),
     granterHeadSeq: integer('granter_head_seq').notNull(),
     granterHeadHash: text('granter_head_hash').notNull(),
+    /** The granter's user-chain head at signing (§2.8 check 3 judges the device there). */
+    granterUserHeadSeq: integer('granter_user_head_seq').notNull(),
+    granterUserHeadHash: text('granter_user_head_hash').notNull(),
     sig: text('sig').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -126,9 +129,15 @@ export const threadKeyGenerations = pgTable(
     gen: integer('gen').notNull(),
     cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V2),
     pk: text('pk').notNull(),
-    /** `null` only for the server-minted generation 1. */
+    /** `null` only for the server-minted generation 1 — as are the heads and `sig`. */
     signer: text('signer'),
     signerUser: text('signer_user'),
+    /** The hub-chain head the signer minted at: its permission is judged there. */
+    headSeq: integer('head_seq'),
+    headHash: text('head_hash'),
+    /** The signer's user-chain head at signing: its device is judged there. */
+    signerUserHeadSeq: integer('signer_user_head_seq'),
+    signerUserHeadHash: text('signer_user_head_hash'),
     sig: text('sig'),
     /** The `thread_key` tier: its blob and headers, as the crate seals them. */
     sealed: jsonb('sealed').notNull(),
@@ -140,7 +149,7 @@ export const threadKeyGenerations = pgTable(
     check('thread_key_generations_gen_positive', sql`${table.gen} >= 1`),
     check(
       'thread_key_generations_signed_after_1',
-      sql`(${table.gen} = 1) OR (${table.signer} IS NOT NULL AND ${table.signerUser} IS NOT NULL AND ${table.sig} IS NOT NULL)`,
+      sql`(${table.gen} = 1) OR (${table.signer} IS NOT NULL AND ${table.signerUser} IS NOT NULL AND ${table.sig} IS NOT NULL AND ${table.headSeq} IS NOT NULL AND ${table.headHash} IS NOT NULL AND ${table.signerUserHeadSeq} IS NOT NULL AND ${table.signerUserHeadHash} IS NOT NULL)`,
     ),
     index('thread_key_generations_hub_idx').on(table.hubId),
   ],

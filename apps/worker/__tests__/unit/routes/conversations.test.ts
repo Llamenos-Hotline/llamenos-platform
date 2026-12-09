@@ -633,7 +633,7 @@ describe('conversations route', () => {
 
     it('names the reader rule that refused a thread-key generation (#2961)', async () => {
       const generation = {
-        record: { thread: 'conv-1', gen: 2, format: 2, pk: '33'.repeat(1216), signer: '44'.repeat(32), signerUser: '55'.repeat(32), sig: '66'.repeat(64) },
+        record: { thread: 'conv-1', gen: 2, format: 2, pk: '33'.repeat(1216), signer: '44'.repeat(32), signerUser: '55'.repeat(32), head: { seq: 3, hash: '77'.repeat(32) }, signerUserHead: { seq: 1, hash: '88'.repeat(32) }, sig: '66'.repeat(64) },
         sealed: { ...SEALED, tier: 5, headers: [{ ...SEALED.headers[0], tier: 5, rk: 1, epoch: 1 }] },
       }
       const putSpy = vi.fn().mockRejectedValue(new V2RejectedError('reader_not_declared', 'A reader outside the declared set'))

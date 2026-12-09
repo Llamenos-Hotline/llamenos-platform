@@ -183,6 +183,7 @@ GroupGrant = {
   "enc": hex (1120), "ct": hex (48),
   "granterUser": hex (32), "granterDevice": hex (32),
   "granterHead": { "seq": int, "hash": hex (32) },
+  "granterUserHead": { "seq": int, "hash": hex (32) },  // the granter's user-chain head at signing
   "sig": hex (64)
 }
 

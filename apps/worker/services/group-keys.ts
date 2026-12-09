@@ -34,7 +34,7 @@ import type {
   V2ThreadAssignee,
 } from '@protocol/schemas/sealed'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
-import { HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, SEALED_TIER_NUMBER, type StoredSealedTier } from '@protocol/schemas/sealed'
+import { ADMINS_GROUP, HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, SEALED_TIER_NUMBER, type StoredSealedTier } from '@protocol/schemas/sealed'
 import type { Database } from '../db'
 import { groupGrants, hubs, sealedDocumentHeaders, threadKeyGenerations, users } from '../db/schema'
 import { allHubLinks, lockHubChainShared, userChainsFor } from './hub-chain'
@@ -167,6 +167,8 @@ export class GroupKeysService {
         granterDevice: g.granterDevice,
         granterHeadSeq: g.granterHead.seq,
         granterHeadHash: g.granterHead.hash,
+        granterUserHeadSeq: g.granterUserHead.seq,
+        granterUserHeadHash: g.granterUserHead.hash,
         sig: g.sig,
       }))
       if (rows.length === 0) return 0
@@ -312,14 +314,16 @@ export class GroupKeysService {
   /**
    * Store a hub-vocabulary value's headers — a tag, team or hub role, sealed
    * by a member's device to `members` — after the write guard: its one tier is
-   * `hub`, and it carries a header for `members` at that group's current epoch
-   * per the chain. Run it in the transaction that writes the row's blob.
+   * `hub`, and it carries exactly one header, for `members` at that group's
+   * current epoch per the chain — no other reader (`reader_not_declared`), no
+   * older epoch (`stale_epoch`). Run it in the transaction that writes the
+   * row's blob.
    */
   async putHubValue(tx: Tx, hubId: string, type: HubValueType, docId: string, sealed: HubTier): Promise<void> {
     if (sealed.headers.some(h => h.tier !== SEALED_TIER_NUMBER.hub)) {
       throw new V2RejectedError('tier_mismatch', 'Every header of a hub value is at the hub tier')
     }
-    await this.assertHeadersCurrent(hubId, [{ tier: 'hub', headers: sealed.headers }], [{ tier: 'hub', groups: [MEMBERS_GROUP] }], tx)
+    await this.assertHeadersExactly(hubId, 'hub', sealed.headers, [MEMBERS_GROUP], tx)
     await this.putHeaders(tx, { hub: hubId, typeRef: type, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION }, [sealed])
   }
 
@@ -360,7 +364,7 @@ export class GroupKeysService {
   async generations(threadId: string, db: Reader = this.db): Promise<ThreadGeneration[]> {
     const rows = await db.select().from(threadKeyGenerations).where(eq(threadKeyGenerations.threadId, threadId)).orderBy(asc(threadKeyGenerations.gen))
     return rows.map(r => ({
-      record: { thread: r.threadId, gen: r.gen, format: r.cryptoFormat, pk: r.pk, signer: r.signer, signerUser: r.signerUser, sig: r.sig },
+      record: rowToRecord(r),
       sealed: r.sealed as SealedTier,
     }))
   }
@@ -368,7 +372,7 @@ export class GroupKeysService {
   /** The current (latest) generation's record, or `null` for a thread with none. */
   async currentGeneration(threadId: string, db: Reader = this.db): Promise<ThreadGenerationRecord | null> {
     const [r] = await db.select().from(threadKeyGenerations).where(eq(threadKeyGenerations.threadId, threadId)).orderBy(desc(threadKeyGenerations.gen)).limit(1)
-    return r ? { thread: r.threadId, gen: r.gen, format: r.cryptoFormat, pk: r.pk, signer: r.signer, signerUser: r.signerUser, sig: r.sig } : null
+    return r ? rowToRecord(r) : null
   }
 
   /**
@@ -386,7 +390,7 @@ export class GroupKeysService {
       if (err instanceof V2RejectedError) return null
       throw err
     }
-    return { thread: r.threadId, gen: r.gen, format: r.cryptoFormat, pk: r.pk, signer: r.signer, signerUser: r.signerUser, sig: r.sig }
+    return rowToRecord(r)
   }
 
   /**
@@ -435,6 +439,10 @@ export class GroupKeysService {
       pk: minted.record.pk,
       signer: null,
       signerUser: null,
+      headSeq: null,
+      headHash: null,
+      signerUserHeadSeq: null,
+      signerUserHeadHash: null,
       sig: null,
       sealed: minted.sealed,
     })
@@ -443,7 +451,9 @@ export class GroupKeysService {
 
   /**
    * Store a client-minted generation (rules 3, 4): its record verifies against
-   * the chain, it is the next generation, its signer is the caller, and its
+   * the chain and its signer is entitled now, its thread-key tier is sealed to
+   * `admins` (`thread_admins_omitted` — an admin can always read what a user
+   * creates), it is the next generation, its signer is the caller, and its
    * thread-key tier is sealed to exactly `readers` at their current epochs.
    * A racing mint loses on `(thread_id, gen)` with a 409; the loser re-reads.
    * Run it in the transaction that holds the thread's row, so the readers
@@ -453,11 +463,16 @@ export class GroupKeysService {
     const { record } = generation
     if (record.thread !== threadId) throw new V2RejectedError('thread_mismatch', 'The generation names another thread')
     if (record.signerUser !== caller) throw new ServiceError(403, 'A generation is uploaded by its signer')
+    if (!readers.some(r => 'kind' in r && r.kind === ADMINS_GROUP.kind && r.subject === ADMINS_GROUP.subject)) {
+      throw new V2RejectedError('thread_admins_omitted', 'A thread key is always sealed to admins')
+    }
     const view = await this.chainView(hubId, tx)
-    checkHeadersExactly(view.groups, 'thread-key', generation.sealed.headers, readers)
     {
       const { chain } = view
-      crate(() => v2ServerCall('verifyThreadRecord', { chain, record }))
+      // The crate's guard first, so a generation that omits admins is refused
+      // by that name rather than as a missing declared reader.
+      crate(() => v2ServerCall('verifyGeneration', { chain, generation }))
+      checkHeadersExactly(view.groups, 'thread-key', generation.sealed.headers, readers)
       const current = await this.currentGeneration(threadId, tx)
       if (record.gen !== (current?.gen ?? 0) + 1) {
         throw new ServiceError(409, `Generation ${record.gen} does not follow ${current?.gen ?? 0}`, 'thread_generation_conflict')
@@ -470,6 +485,10 @@ export class GroupKeysService {
         pk: record.pk,
         signer: record.signer,
         signerUser: record.signerUser,
+        headSeq: record.head?.seq ?? null,
+        headHash: record.head?.hash ?? null,
+        signerUserHeadSeq: record.signerUserHead?.seq ?? null,
+        signerUserHeadHash: record.signerUserHead?.hash ?? null,
         sig: record.sig,
         sealed: generation.sealed,
       }).onConflictDoNothing().returning({ g: threadKeyGenerations.gen })
@@ -528,6 +547,15 @@ function resolveGroup(groups: CurrentEpochGroup[], ref: GroupRef): CurrentEpochG
   return groups.find(g => g.kind === ref.kind && g.subject === ref.subject)
 }
 
+/** A generation row as its record: the heads are null exactly when the signer is (generation 1). */
+function rowToRecord(r: typeof threadKeyGenerations.$inferSelect): ThreadGenerationRecord {
+  const head = r.headSeq !== null && r.headHash !== null ? { seq: r.headSeq, hash: r.headHash } : null
+  const signerUserHead = r.signerUserHeadSeq !== null && r.signerUserHeadHash !== null
+    ? { seq: r.signerUserHeadSeq, hash: r.signerUserHeadHash }
+    : null
+  return { thread: r.threadId, gen: r.gen, format: r.cryptoFormat, pk: r.pk, signer: r.signer, signerUser: r.signerUser, head, signerUserHead, sig: r.sig }
+}
+
 function rowToGrant(r: typeof groupGrants.$inferSelect): GroupGrant {
   return {
     hub: r.hubId,
@@ -543,6 +571,7 @@ function rowToGrant(r: typeof groupGrants.$inferSelect): GroupGrant {
     granterUser: r.granterUser,
     granterDevice: r.granterDevice,
     granterHead: { seq: r.granterHeadSeq, hash: r.granterHeadHash },
+    granterUserHead: { seq: r.granterUserHeadSeq, hash: r.granterUserHeadHash },
     sig: r.sig,
   }
 }

@@ -591,7 +591,7 @@ describe('an administrator deleting a user runs the erasure cascade (#1620 gap 3
     await fresh.db.insert(schema.groupGrants).values({
       hubId, groupId: '00'.repeat(16), epoch: 1, rkind: 1, rkeyId: '11'.repeat(32), ownerUser: pubkey,
       enc: 'enc', ct: 'ct', granterUser: pubkey, granterDevice: '22'.repeat(32), granterHeadSeq: 1,
-      granterHeadHash: '33'.repeat(32), sig: '44'.repeat(64),
+      granterHeadHash: '33'.repeat(32), granterUserHeadSeq: 1, granterUserHeadHash: '35'.repeat(32), sig: '44'.repeat(64),
     })
 
     await fresh.erasure.executeErasure(pubkey, 'ab'.repeat(32), 'account deleted by an administrator', fresh.audit, 'delete')

@@ -145,7 +145,7 @@ function run(f: Fixture, s: Step): { ok: true; answer: unknown } | { ok: false; 
   }
 }
 
-for (const [file, count] of [['group-grant.json', 19], ['thread-key.json', 6]] as const) {
+for (const [file, count] of [['group-grant.json', 19], ['thread-key.json', 7]] as const) {
   describe(`${file} serverSteps through ffi_v2`, () => {
     const f = load(file)
     const steps = f.serverSteps ?? []

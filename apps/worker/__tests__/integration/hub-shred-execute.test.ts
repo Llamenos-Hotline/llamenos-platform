@@ -95,7 +95,7 @@ describe('HubShredService.execute', () => {
     const grant = {
       hubId, groupId: '00'.repeat(16), epoch: 1, rkind: 1, rkeyId: '11'.repeat(32), ownerUser: 'aa'.repeat(32),
       enc: 'e', ct: 'c', granterUser: 'aa'.repeat(32), granterDevice: '22'.repeat(32), granterHeadSeq: 1,
-      granterHeadHash: '33'.repeat(32), sig: '44'.repeat(64),
+      granterHeadHash: '33'.repeat(32), granterUserHeadSeq: 1, granterUserHeadHash: '35'.repeat(32), sig: '44'.repeat(64),
     }
     await fresh.db.insert(schema.groupGrants).values(grant)
     await fresh.db.insert(schema.sealedDocumentHeaders).values({
