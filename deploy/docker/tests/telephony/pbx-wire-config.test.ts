@@ -1,8 +1,8 @@
 /**
- * The FreeSWITCH the wire harness (run-freeswitch-wire.sh) runs against is an operator who
- * changed nothing (#3694).
+ * The PBXes the wire harnesses (run-freeswitch-wire.sh, run-asterisk-wire.sh) run against are
+ * an operator who changed nothing (#3694).
  *
- * The harness proves the bridge's volunteer leg never receives the caller's number after
+ * The FreeSWITCH harness proves the bridge's volunteer leg never receives the caller's number after
  * answer, whatever the SIP profile says. That proof is worth something only if the profile
  * it ran against really is the default one: a config that quietly set `send-display-update`
  * or `pass-callee-id` to false would pass the harness for the wrong reason. And the gateway
@@ -51,5 +51,51 @@ describe('run-freeswitch-wire.sh', () => {
     expect(numbers.length).toBeGreaterThan(0)
     for (const n of numbers) expect(n, 'a real-looking number').toMatch(/^15550[1]\d{2}$/)
     expect(`${script}${harness}${config}`).not.toMatch(/https?:\/\/(?!worker\.invalid)/)
+  })
+})
+
+describe('the wire harness Asterisk is left at its defaults', () => {
+  const pjsip = readFileSync(path.join(HERE, 'asterisk-wire', 'pjsip.conf'), 'utf8')
+  /** `[name]` sections of type endpoint, as option -> value */
+  const endpoints = new Map<string, Map<string, string>>()
+  let current: Map<string, string> | null = null
+  let isEndpoint = false
+  let pending: string | null = null
+  const flush = () => { if (pending && current && isEndpoint) endpoints.set(pending, current) }
+  for (const raw of pjsip.split('\n')) {
+    const line = raw.replace(/;.*$/, '').trim()
+    const header = /^\[([^\]]+)\]$/.exec(line)
+    if (header) {
+      flush()
+      pending = header[1]!
+      current = new Map()
+      isEndpoint = false
+    } else if (current && line.includes('=')) {
+      const [k, ...v] = line.split('=')
+      current.set(k!.trim(), v.join('=').trim())
+      if (k!.trim() === 'type' && v.join('=').trim() === 'endpoint') isEndpoint = true
+    }
+  }
+  flush()
+
+  it('has the endpoint the bridge dials, with every identity option at its default', () => {
+    const dialled = /^PJSIP\/[^@]+@(.+)$/.exec(ringEndpoint('asterisk', '15550101'))?.[1]
+    const trunk = endpoints.get(dialled ?? '')
+    expect(trunk, `no [${dialled}] endpoint`).toBeDefined()
+    for (const option of ['send_pai', 'send_rpid', 'trust_id_outbound', 'trust_id_inbound', 'send_connected_line', 'trust_connected_line', 'callerid_privacy', 'identify_by']) {
+      expect(trunk!.has(option), `[${dialled}] sets ${option}`).toBe(false)
+    }
+  })
+
+  it('keeps the identity-asserting control endpoint apart from the one the bridge dials', () => {
+    const control = endpoints.get('trunk-control')
+    expect(control?.get('send_pai')).toBe('yes')
+    expect(endpoints.get('trunk')?.get('send_pai')).toBeUndefined()
+  })
+
+  it('pins the Asterisk image the repo builds on', () => {
+    const base = readFileSync(path.join(HERE, '..', '..', 'Dockerfile.asterisk'), 'utf8')
+    expect(base).toMatch(/^FROM andrius\/asterisk@sha256:[0-9a-f]{64}/m)
+    expect(readFileSync(path.join(HERE, 'run-asterisk-wire.sh'), 'utf8')).toContain('Dockerfile.asterisk')
   })
 })
