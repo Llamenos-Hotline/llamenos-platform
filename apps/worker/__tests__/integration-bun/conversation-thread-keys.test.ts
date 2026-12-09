@@ -46,7 +46,7 @@ import { v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
-import { messageDocRef, respondersGroup, type GroupGrant, type GroupRef, type SealedHeader, type SealedTier, type ThreadGeneration } from '@protocol/schemas/sealed'
+import { messageDocRef, respondersGroup, type GroupGrant, type GroupRef, type SealedHeader, type SealedTier, type ThreadGeneration, type V2Rotation } from '@protocol/schemas/sealed'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
@@ -189,7 +189,7 @@ async function appendSigned(hubId: string, signer: Client, body: HubChainLink['b
 /** `rotateGroup` in `signer`'s keyring, appended; the keyring keeps the fresh secret. */
 async function rotate(hubId: string, signer: Client, target: GroupRef, reason: 'create' | 'removal'): Promise<void> {
   signer.call('loadHub', { chain: await keys.chainInput(db, hubId) })
-  await chain.append(hubId, signer.call<HubChainLink>('rotateGroup', { hub: hubId, signerUserHead: signer.head, target, reason }))
+  await chain.append(hubId, signer.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: signer.head, target, reason }).link)
 }
 
 /** The admin app's removal job: rotate every group someone who left could still hold, then grant. */

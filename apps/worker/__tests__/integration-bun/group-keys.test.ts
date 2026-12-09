@@ -35,7 +35,7 @@ import { v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
-import type { GroupGrant, HubTier, HubValueType, SealedTier, StoredSealedTier, ThreadGeneration } from '@protocol/schemas/sealed'
+import type { GroupGrant, HubTier, HubValueType, SealedTier, StoredSealedTier, ThreadGeneration, V2Rotation } from '@protocol/schemas/sealed'
 import { HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
 import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
@@ -160,9 +160,9 @@ async function hubWithMembers(admin: Client, vol: Client): Promise<{ hubId: stri
   await appendSigned(hubId, admin, { type: 'role_grant', user: vol.pubkey, bundle: 'role-volunteer' })
   await admin.load(hubId)
   for (const subject of ['members', 'admin']) {
-    const link = admin.call<HubChainLink>('rotateGroup', {
+    const link = admin.call<V2Rotation>('rotateGroup', {
       hub: hubId, signerUserHead: admin.head, target: { kind: 'purpose', subject }, reason: 'create',
-    })
+    }).link
     await chain.append(hubId, link)
     await admin.load(hubId)
   }
@@ -211,6 +211,91 @@ describe('grants (§2.8)', () => {
   })
 })
 
+describe('a rotation is appended with its grants (#3247)', () => {
+  /** `rotateGroup` on `members` in `admin`'s keyring: the link and the epoch's grants. */
+  async function rotateMembers(hubId: string, admin: Client): Promise<V2Rotation> {
+    await admin.load(hubId)
+    const members = (await keys.currentEpochs(hubId)).groups.find(g => g.subject === 'members')!.group
+    return admin.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: admin.head, target: { group: members }, reason: 'schedule' })
+  }
+  const withGrants = (hubId: string, caller: string, r: V2Rotation) =>
+    (tx: Parameters<NonNullable<Parameters<HubChainService['append']>[2]>>[0]) => keys.putRotationGrantsInTx(tx, hubId, caller, r.link, r.grants).then(() => undefined)
+
+  it('a lock right after the 201 loses no epoch: every holder, the signer included, re-adopts it from the server', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    await keys.putGrants(hubId, admin.pubkey, grants)
+    const rotation = await rotateMembers(hubId, admin)
+    // The signer's own device first, then the volunteer's.
+    expect(rotation.grants.map(g => g.ownerUser)).toEqual([admin.pubkey, vol.pubkey])
+    expect(rotation.grants.every(g => g.epoch === 2)).toBe(true)
+    await chain.append(hubId, rotation.link, withGrants(hubId, admin.pubkey, rotation))
+    // Stored by the append itself: nothing was left for a later step to do.
+    const index = await keys.grantIndex(hubId)
+    for (const g of rotation.grants) expect(index).toContainEqual({ group: g.group, epoch: 2, rkeyId: g.rkeyId })
+
+    // The lock right after the 201: the admin's keyring is zeroed before any
+    // verification or pending-grant step runs. Nothing on this device holds epoch 2.
+    admin.snapshot = { hubs: [] }
+    await admin.load(hubId)
+    expect(admin.call<{ held: unknown[] }>('heldEpochs', { hub: hubId }).held).toEqual([])
+
+    // The next pass: the admin re-adopts epoch 2 from the server, writes to it, and
+    // the volunteer — whose device never saw the rotation — opens that write.
+    const adopted = admin.call<{ adopted: { epoch: number }[]; alerts: unknown[] }>('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, admin.pubkey) })
+    expect(adopted.alerts).toEqual([])
+    expect(adopted.adopted.map(a => a.epoch).sort()).toEqual([1, 1, 2])
+    const written = admin.call<SealedTier>('sealTier', {
+      doc: doc(hubId, 'after-lock'), tier: 'hub', plaintextHex: hex('written after the lock'), groups: [{ kind: 'purpose', subject: 'members' }],
+    })
+    expect(written.headers.map(h => h.epoch)).toEqual([2])
+    await vol.load(hubId)
+    vol.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, vol.pubkey) })
+    const opened = vol.call<{ plaintextHex: string }>('openTier', { format: 2, doc: doc(hubId, 'after-lock'), tier: 'hub', blob: written.blob, headers: written.headers })
+    expect(text(opened.plaintextHex)).toBe('written after the lock')
+  })
+
+  it('the link and its grants commit together: a refused grant refuses the link', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId } = await hubWithMembers(admin, vol)
+    const before = await chain.head(db, hubId)
+    const rotation = await rotateMembers(hubId, admin)
+    const refusedBy = async (r: V2Rotation, caller = admin.pubkey) => {
+      const err = await chain.append(hubId, r.link, withGrants(hubId, caller, r)).catch(e => e)
+      expect(await chain.head(db, hubId)).toEqual(before)
+      expect(await keys.grantIndex(hubId)).toEqual([])
+      return err
+    }
+    // A forged grant: the whole append is refused, the link with it.
+    const forged = { ...rotation, grants: [rotation.grants[0]!, { ...rotation.grants[1]!, sig: '00'.repeat(64) }] }
+    expect(((await refusedBy(forged)) as V2RejectedError).reason).toBe('grant_bad_signature')
+    // A grant of another group's epoch is not this link's.
+    const other = { ...rotation, grants: [{ ...rotation.grants[0]!, epoch: 1 }] }
+    expect(((await refusedBy(other)) as V2RejectedError).reason).toBe('grant_wrong_link')
+    // Only the link's signer appends it with grants.
+    expect(await refusedBy(rotation, vol.pubkey)).toMatchObject({ status: 403 })
+    // The rotation as made lands, with every grant.
+    await chain.append(hubId, rotation.link, withGrants(hubId, admin.pubkey, rotation))
+    expect((await keys.grantIndex(hubId)).length).toBe(rotation.grants.length)
+  })
+
+  it('grants are refused with a link that is not a group epoch', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId } = await hubWithMembers(admin, vol)
+    const rotation = await rotateMembers(hubId, admin)
+    const head = await chain.head(db, hubId)
+    const policy = signHubLinkMock({
+      hub: hubId, seq: head!.seq + 1, prevHash: head!.hash, signerUser: admin.pubkey, signerUserHead: admin.head, body: bundle('role-extra', ['calls:answer']),
+    }, admin.seedHex)
+    const err = await chain.append(hubId, policy, tx => keys.putRotationGrantsInTx(tx, hubId, admin.pubkey, policy, rotation.grants).then(() => undefined)).catch(e => e)
+    expect((err as V2RejectedError).reason).toBe('grant_wrong_link')
+    expect(await chain.head(db, hubId)).toEqual(head)
+  })
+})
+
 describe('the write guard and the removal gate (§2.7, #2974 stage 2)', () => {
   it('accepts headers at every declared group’s current epoch and refuses a stale one after rotation', async () => {
     const admin = await makeClient('admin')
@@ -236,9 +321,9 @@ describe('the write guard and the removal gate (§2.7, #2974 stage 2)', () => {
     await admin.load(hubId)
     const pending = admin.call<{ pending: { group: string; departed: string[] }[] }>('rotationPending', { hub: hubId })
     expect(pending.pending.map(p => p.departed)).toEqual([[vol.pubkey]])
-    const link = admin.call<HubChainLink>('rotateGroup', {
+    const link = admin.call<V2Rotation>('rotateGroup', {
       hub: hubId, signerUserHead: admin.head, target: { group: pending.pending[0]!.group }, reason: 'removal',
-    })
+    }).link
     await chain.append(hubId, link)
     await admin.load(hubId)
     const { grants: next } = admin.call<{ grants: GroupGrant[] }>('pendingGrants', { hub: hubId, existing: await keys.grantIndex(hubId) })
@@ -388,9 +473,9 @@ describe('erasure (#2961 Model 3)', () => {
     await admin.load(hubId)
     const { pending } = admin.call<{ pending: { group: string; departed: string[] }[] }>('rotationPending', { hub: hubId })
     expect(pending.map(p => p.departed)).toEqual([[vol.pubkey]])
-    await chain.append(hubId, admin.call<HubChainLink>('rotateGroup', {
+    await chain.append(hubId, admin.call<V2Rotation>('rotateGroup', {
       hub: hubId, signerUserHead: admin.head, target: { group: pending[0]!.group }, reason: 'removal',
-    }))
+    }).link)
     const next = await pendingGrantsOf(hubId, admin)
     expect(next.map(g => g.ownerUser)).toEqual([admin.pubkey])
     await keys.putGrants(hubId, admin.pubkey, next)
@@ -465,9 +550,9 @@ describe('erasure (#2961 Model 3)', () => {
     await admin.load(hubId)
     const { pending } = admin.call<{ pending: { group: string; departed: string[] }[] }>('rotationPending', { hub: hubId })
     expect(pending.map(p => p.departed)).toEqual([[vol.pubkey]])
-    await chain.append(hubId, admin.call<HubChainLink>('rotateGroup', {
+    await chain.append(hubId, admin.call<V2Rotation>('rotateGroup', {
       hub: hubId, signerUserHead: admin.head, target: { group: pending[0]!.group }, reason: 'removal',
-    }))
+    }).link)
     await keys.putGrants(hubId, admin.pubkey, await pendingGrantsOf(hubId, admin))
     expect(await membersEpoch(hubId)).toBe(2)
     await admin.load(hubId)
@@ -588,9 +673,9 @@ describe('the re-wrap queue (§2.7)', () => {
     await appendSigned(hubId, admin, { type: 'role_revoke', user: vol.pubkey, bundle: 'role-volunteer' })
     await admin.load(hubId)
     const { pending } = admin.call<{ pending: { group: string }[] }>('rotationPending', { hub: hubId })
-    await chain.append(hubId, admin.call<HubChainLink>('rotateGroup', {
+    await chain.append(hubId, admin.call<V2Rotation>('rotateGroup', {
       hub: hubId, signerUserHead: admin.head, target: { group: pending[0]!.group }, reason: 'removal',
-    }))
+    }).link)
     await keys.putGrants(hubId, admin.pubkey, await pendingGrantsOf(hubId, admin))
     await admin.load(hubId)
     for (const id of ['current-1', 'current-2', 'current-3']) {
