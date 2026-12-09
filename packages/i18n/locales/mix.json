@@ -4896,6 +4896,15 @@
       "approved": "Ni̱ nakachí",
       "rejected": "Ñá ni̱ nakachí",
       "failed": "Ñá ni̱ kúu ndiꞌi ña yóꞌo. Kida tuku."
+    },
+    "catalogUpgrade": {
+      "title": "Nasama ña̱ nákuni permiso",
+      "description": "Aplikasión vitin nákuniña permiso ña̱ ko̱ó firma xa̱ʼa̱ rol ña̱ hub yóʼo. Nasama yóʼo firma tukuña rol yóʼo xíʼin ña̱ ndáa nu̱ lista; ni iin ña̱ va̱ʼa kúnduu nu̱ tá ko̱ó kíʼin ndóʼo.",
+      "adds": "Chíkaʼa: {{permissions}}",
+      "addsNothing": "Ni iin ña̱ chíkaʼa; ñuʼu versión ña̱ lista nasama",
+      "confirm": "Nasama",
+      "done": "Nasama rol",
+      "failed": "Ko̱ó ní kúu ndi̱ʼi nasama. Kotoña tuku ta ndukú tuku."
     }
   },
   "_same_as_en": [

@@ -4898,6 +4898,15 @@
       "approved": "Freigegeben",
       "rejected": "Abgelehnt",
       "failed": "Das konnte nicht abgeschlossen werden. Versuchen Sie es erneut."
+    },
+    "catalogUpgrade": {
+      "title": "Upgrade des Berechtigungskatalogs",
+      "description": "Die App kennt jetzt Berechtigungen, für die die Rollen dieses Hubs noch nicht signiert sind. Das Upgrade signiert diese Rollen mit dem Aufgeführten neu; nichts wird hinzugefügt, bevor du bestätigst.",
+      "adds": "Fügt hinzu: {{permissions}}",
+      "addsNothing": "Fügt nichts hinzu; nur die Katalogversion ändert sich",
+      "confirm": "Aktualisieren",
+      "done": "Rollen aktualisiert",
+      "failed": "Das Upgrade konnte nicht abgeschlossen werden. Prüfe es erneut und versuche es noch einmal."
     }
   },
   "_same_as_en": [

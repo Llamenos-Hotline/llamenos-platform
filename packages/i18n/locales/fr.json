@@ -4898,6 +4898,15 @@
       "approved": "Approuvé",
       "rejected": "Rejeté",
       "failed": "Impossible de terminer l'opération. Réessayez."
+    },
+    "catalogUpgrade": {
+      "title": "Mise à niveau du catalogue des permissions",
+      "description": "L'application connaît désormais des permissions pour lesquelles les rôles de ce hub n'ont pas été signés. La mise à niveau signe à nouveau ces rôles avec ce qui est listé ; rien n'est ajouté tant que vous n'avez pas confirmé.",
+      "adds": "Ajoute : {{permissions}}",
+      "addsNothing": "N'ajoute rien ; seule la version du catalogue change",
+      "confirm": "Mettre à niveau",
+      "done": "Rôles mis à niveau",
+      "failed": "Impossible de terminer la mise à niveau. Vérifiez-la à nouveau et réessayez."
     }
   },
   "_same_as_en": [

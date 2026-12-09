@@ -4898,6 +4898,15 @@
       "approved": "Aprobado",
       "rejected": "Rechazado",
       "failed": "No se pudo completar. Inténtalo de nuevo."
+    },
+    "catalogUpgrade": {
+      "title": "Actualización del catálogo de permisos",
+      "description": "La app conoce permisos que los roles de este hub aún no tienen firmados. Actualizar vuelve a firmar estos roles con lo indicado; no se añade nada hasta que confirmes.",
+      "adds": "Añade: {{permissions}}",
+      "addsNothing": "No añade nada; solo cambia la versión del catálogo",
+      "confirm": "Actualizar",
+      "done": "Roles actualizados",
+      "failed": "No se pudo completar la actualización. Revísala de nuevo e inténtalo otra vez."
     }
   },
   "_same_as_en": [

@@ -4898,6 +4898,15 @@
       "approved": "Apwouve",
       "rejected": "Rejte",
       "failed": "Nou pa t ka fini sa. Eseye ankò."
+    },
+    "catalogUpgrade": {
+      "title": "Mizajou katalòg pèmisyon",
+      "description": "Aplikasyon an konnen kounye a pèmisyon ke wòl hub sa a poko siyen pou yo. Mizajou a re-siyen wòl sa yo ak sa ki nan lis la; anyen pa ajoute jiskaske ou konfime.",
+      "adds": "Ajoute: {{permissions}}",
+      "addsNothing": "Pa ajoute anyen; se sèlman vèsyon katalòg la ki chanje",
+      "confirm": "Mete ajou",
+      "done": "Wòl yo mete ajou",
+      "failed": "Pa t kapab fini mizajou a. Revize l ankò epi eseye ankò."
     }
   },
   "_same_as_en": [

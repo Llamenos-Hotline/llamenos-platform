@@ -558,81 +558,177 @@ export class HubCatalogUpgradeBlockedError extends Error {
   }
 }
 
+/** The catalogue upgrade still to sign is no longer the one the admin confirmed. */
+export class HubCatalogUpgradeChangedError extends Error {
+  constructor(readonly hubId: string) {
+    super(`Hub ${hubId}'s catalogue upgrade changed since you looked: review it again`)
+    this.name = 'HubCatalogUpgradeChangedError'
+  }
+}
+
+/** One bundle a catalogue upgrade re-signs, exactly as an admin is shown it. */
+export interface CatalogBundleStep {
+  bundle: string
+  /** The bundle's whole set under the version being adopted, sorted. */
+  permissions: string[]
+  /** What re-signing adds to the set already signed, sorted (empty: only the version moves). */
+  added: string[]
+  /**
+   * Whether this client ships the role and computed `permissions` itself from
+   * its own definition. A custom bundle's set is the server's: only an admin
+   * who was shown it may sign it.
+   */
+  shipped: boolean
+}
+
 /**
  * What adopting the newest catalogue in a hub still needs (#3648), decided
- * from the verified chain alone, so that it is the same answer whether the
- * upgrade has not started, stopped half-way, or lost a head race:
+ * from the verified chain, so the answer is the same whether the upgrade has
+ * not started, stopped half-way, or lost a head race.
+ */
+export interface CatalogUpgradePlan {
+  hubId: string
+  /** The version adopted: the newest THIS client ships, never one the server names. */
+  version: number
+  /** Whether the chain still needs its `policy {kind: catalog}` link. */
+  adopt: boolean
+  bundles: CatalogBundleStep[]
+  /**
+   * Custom bundles still behind whose new set this client cannot compute
+   * itself, not yet resolved into `bundles`: only {@link reviewCatalogUpgrade}
+   * asks the server for them, for an admin to look at.
+   */
+  custom: string[]
+}
+
+/**
+ * The re-sign of `defined` (signed under `from`) to `permissions`, or `null`
+ * when that is not catalogue growth: a re-signed bundle keeps every permission
+ * it had and gains only ids introduced after the version IT was signed under.
+ * Anything else is a role edit, and the bundle is left as it is, still
+ * bounded to its own version.
+ */
+function growthStep(defined: { bundle: string; permissions: readonly string[] }, from: number, permissions: readonly string[], shipped: boolean): CatalogBundleStep | null {
+  const next = [...new Set(permissions)].sort()
+  const before = new Set(defined.permissions)
+  const added = next.filter(p => !before.has(p))
+  if (!defined.permissions.every(p => next.includes(p))) return null
+  if (!added.every(p => permissionIntroducedIn(p) > from)) return null
+  return { bundle: defined.bundle, permissions: next, added, shipped }
+}
+
+/** A plan with nothing left to sign is no plan. */
+function nonEmpty(plan: CatalogUpgradePlan): CatalogUpgradePlan | null {
+  return plan.adopt || plan.bundles.length > 0 || plan.custom.length > 0 ? plan : null
+}
+
+/**
+ * The catalogue upgrade as this client computes it ALONE (#3648): no server
+ * answer goes into it. The version is {@link CATALOG_VERSION}; each shipped
+ * default bundle still behind is re-signed to the set this client's own role
+ * definition has at that version; each custom bundle still behind is only
+ * NAMED in `custom`, because its new set would have to come from the server.
+ * `null` when nothing is left to sign.
  *
- *  - the `policy {kind: catalog}` link, if the chain is at an older version;
- *  - then a re-signed `policy {kind: bundle}` for each defined bundle still
- *    signed under an older version than {@link CATALOG_VERSION} whose set at
- *    that version only adds to it. Re-signing one that gained nothing records
- *    it as signed under the new version, so a finished upgrade is visible in
- *    the chain itself: no bundle left behind.
- *
- * Until a bundle is re-signed, the server keeps resolving its role bounded to
- * the version it was signed under, so nothing is lost meanwhile and nothing is
- * gained without this signature.
- *
- * What this device will sign is checked here, against its verified chain:
- *  - a default role's new set must be exactly the one this client ships for
- *    it at the new version;
- *  - a re-signed bundle may only GAIN permissions, and only ids introduced
- *    after the version THAT BUNDLE was signed under — anything else is a role
- *    edit, not catalogue growth, and that bundle is left as it is, still
- *    bounded to its own version;
- *  - and, as for any bundle this device signs, nothing the signer will not
- *    itself hold once its own bundles are re-signed.
+ * This is what an unattended run may draw on, and all it may draw on: it never
+ * signs content a server chose (`admin-jobs.ts`, `adoptCatalog`).
  *
  * Work left that this signer may not sign (it lost role management mid-way)
- * is {@link HubCatalogUpgradeBlockedError}, never an empty answer: an empty
- * answer is how appendIntents learns the upgrade is complete.
+ * is {@link HubCatalogUpgradeBlockedError}, never `null`: an empty answer is
+ * how appendIntents learns the upgrade is complete.
  */
-export async function catalogUpgradeIntents(hubId: string, signer: string, state: HubChainState): Promise<LinkIntent[]> {
-  if (!catalogUpgradePending(state)) return []
-  if (!managesRoles(state, signer)) throw new HubCatalogUpgradeBlockedError(hubId)
-  const { bundles, catalogVersion } = await getHubBundles(hubId, CATALOG_VERSION)
-  if (catalogVersion !== CATALOG_VERSION) {
-    throw new Error(`The server expanded this hub's bundles at catalogue ${catalogVersion}, not the ${CATALOG_VERSION} being adopted`)
-  }
-  const behind = new Map<string, { permissions: string[]; added: string[] }>()
+export function shippedCatalogPlan(state: HubChainState, signer: string): CatalogUpgradePlan | null {
+  if (!catalogUpgradePending(state)) return null
+  if (!managesRoles(state, signer)) throw new HubCatalogUpgradeBlockedError(state.hub)
+  const bundles: CatalogBundleStep[] = []
+  const custom: string[] = []
   for (const defined of state.bundles) {
     const from = catalogVersionOf(defined)
     if (from >= CATALOG_VERSION) continue
-    const def = bundles.find(b => b.bundle === defined.bundle)
-    if (!def) continue
-    assertShippedBundle(def.bundle, def.permissions, CATALOG_VERSION)
-    const before = new Set(defined.permissions)
-    const added = def.permissions.filter(p => !before.has(p))
-    const kept = defined.permissions.every(p => def.permissions.includes(p))
-    const growthOnly = added.every(p => permissionIntroducedIn(p) > from)
-    if (kept && growthOnly) behind.set(def.bundle, { permissions: [...def.permissions].sort(), added })
+    const shipped = DEFAULT_ROLES.find(r => r.id === defined.bundle)
+    if (!shipped) {
+      custom.push(defined.bundle)
+      continue
+    }
+    const step = growthStep(defined, from, expandPermissions(shipped.permissions, CATALOG_VERSION), true)
+    if (step) bundles.push(step)
   }
+  return nonEmpty({ hubId: state.hub, version: CATALOG_VERSION, adopt: catalogVersionOf(state) < CATALOG_VERSION, bundles, custom })
+}
+
+/**
+ * The catalogue upgrade an ADMIN reviews (#3648): {@link shippedCatalogPlan},
+ * with each custom bundle resolved from the server's expansion of the role at
+ * the version being adopted — shown to the admin, signed only on their
+ * {@link confirmCatalogUpgrade}. A custom bundle whose set there is not growth
+ * is left as it is. `null` when nothing is left to sign.
+ */
+export async function reviewCatalogUpgrade(state: HubChainState, signer: string): Promise<CatalogUpgradePlan | null> {
+  const plan = shippedCatalogPlan(state, signer)
+  if (!plan || plan.custom.length === 0) return plan
+  const { bundles: served, catalogVersion } = await getHubBundles(state.hub, CATALOG_VERSION)
+  if (catalogVersion !== CATALOG_VERSION) {
+    throw new Error(`The server expanded this hub's bundles at catalogue ${catalogVersion}, not the ${CATALOG_VERSION} being adopted`)
+  }
+  const bundles = [...plan.bundles]
+  for (const id of plan.custom) {
+    const defined = state.bundles.find(b => b.bundle === id)
+    const def = served.find(b => b.bundle === id)
+    if (!defined || !def) continue
+    const step = growthStep(defined, catalogVersionOf(defined), def.permissions, false)
+    if (step) bundles.push(step)
+  }
+  return nonEmpty({ ...plan, bundles, custom: [] })
+}
+
+/**
+ * The links that carry out `plan`: the `catalog` link if the chain still needs
+ * it, then one re-signed `policy {kind: bundle}` per step. Refuses a step that
+ * would grant a permission the signer will not itself hold once its own
+ * bundles are re-signed — as for any bundle this device signs, a server cannot
+ * borrow an admin's signature to escalate.
+ */
+export function catalogPlanIntents(state: HubChainState, signer: string, plan: CatalogUpgradePlan): LinkIntent[] {
+  if (plan.custom.length > 0) throw new Error(`Custom bundles ${plan.custom.join(', ')} have not been reviewed`)
   const own = chainPermissionsFor(state, signer)
-  if (own === undefined) throw new HubCatalogUpgradeBlockedError(hubId)
-  const ownBundles = state.members.find(m => m.user === signer)?.bundles ?? []
+  if (own === undefined) throw new HubCatalogUpgradeBlockedError(plan.hubId)
+  const ownBundles = new Set(state.members.find(m => m.user === signer)?.bundles ?? [])
   const ownAfter = new Set(own.all ? [] : own.permissions)
-  for (const b of ownBundles) for (const p of behind.get(b)?.added ?? []) ownAfter.add(p)
-  const resigned: LinkIntent[] = []
-  for (const [bundle, { permissions, added }] of behind) {
+  for (const step of plan.bundles) if (ownBundles.has(step.bundle)) for (const p of step.added) ownAfter.add(p)
+  const resigned = plan.bundles.map(step => {
     // What re-signing grants is what it adds; the rest was signed already.
-    const beyond = own.all ? [] : added.filter(p => !ownAfter.has(p))
-    if (beyond.length > 0) throw new Error(`Re-signing bundle ${bundle} would grant permissions this device will not hold: ${beyond.join(', ')}`)
-    resigned.push({ type: 'bundlePolicy', bundle, permissions })
-  }
-  const upgrade: LinkIntent[] = catalogVersionOf(state) < CATALOG_VERSION ? [{ type: 'catalogUpgrade', version: CATALOG_VERSION }] : []
+    const beyond = own.all ? [] : step.added.filter(p => !ownAfter.has(p))
+    if (beyond.length > 0) throw new Error(`Re-signing bundle ${step.bundle} would grant permissions this device will not hold: ${beyond.join(', ')}`)
+    return { type: 'bundlePolicy', bundle: step.bundle, permissions: step.permissions } satisfies LinkIntent
+  })
+  const upgrade: LinkIntent[] = plan.adopt ? [{ type: 'catalogUpgrade', version: plan.version }] : []
   return [...upgrade, ...resigned]
 }
 
 /**
- * Adopt the newest catalogue in `hubId` by signed links
- * ({@link catalogUpgradeIntents}), or finish an adoption an earlier run left
- * half-done. Resolves only once the verified chain has nothing left to sign;
- * otherwise rejects (appendIntents' {@link HubChainWriteIncompleteError}, or
- * the refusal that stopped it).
+ * An admin's deliberate adoption of the newest catalogue (#3648): sign exactly
+ * the upgrade they were shown (`seen`, from {@link reviewCatalogUpgrade}) —
+ * custom bundles, and bundles conferring role management or a reader purpose,
+ * included. Re-reviewed against each verified head the links are signed on
+ * (every lost race re-reads), and anything still to sign that the admin did
+ * not see — a bundle they were not shown, a different set — is
+ * {@link HubCatalogUpgradeChangedError}, never signed unseen. Resolves only
+ * once nothing is left to sign; an interrupted confirmation leaves the rest
+ * on the chain for the next review.
  */
-export function upgradeHubCatalog(hubId: string, signer: string): Promise<HubChainVerified> {
-  return appendIntents(hubId, signer, v => catalogUpgradeIntents(hubId, signer, v.state))
+export function confirmCatalogUpgrade(hubId: string, signer: string, seen: CatalogUpgradePlan): Promise<HubChainVerified> {
+  return appendIntents(hubId, signer, async v => {
+    const now = await reviewCatalogUpgrade(v.state, signer)
+    if (!now) return []
+    const sawStep = (step: CatalogBundleStep) => {
+      const shown = seen.bundles.find(b => b.bundle === step.bundle)
+      return shown !== undefined && shown.permissions.length === step.permissions.length && shown.permissions.every((p, i) => p === step.permissions[i])
+    }
+    if (seen.hubId !== hubId || now.version !== seen.version || (now.adopt && !seen.adopt) || !now.bundles.every(sawStep)) {
+      throw new HubCatalogUpgradeChangedError(hubId)
+    }
+    return catalogPlanIntents(v.state, signer, now)
+  })
 }
 
 /** Define, by signed bundle policies, every one of `bundleIds` the hub's chain does not define yet. */

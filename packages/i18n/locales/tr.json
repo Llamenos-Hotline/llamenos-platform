@@ -4896,6 +4896,15 @@
       "approved": "Onaylandı",
       "rejected": "Reddedildi",
       "failed": "Bu tamamlanamadı. Tekrar deneyin."
+    },
+    "catalogUpgrade": {
+      "title": "İzin kataloğu yükseltmesi",
+      "description": "Uygulama artık bu merkezin rollerinin henüz imzalanmadığı izinleri biliyor. Yükseltme bu rolleri listelenenlerle yeniden imzalar; siz onaylayana kadar hiçbir şey eklenmez.",
+      "adds": "Ekler: {{permissions}}",
+      "addsNothing": "Hiçbir şey eklemez; yalnızca katalog sürümü değişir",
+      "confirm": "Yükselt",
+      "done": "Roller yükseltildi",
+      "failed": "Yükseltme tamamlanamadı. Yeniden gözden geçirip tekrar deneyin."
     }
   },
   "_same_as_en": [

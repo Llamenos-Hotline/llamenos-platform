@@ -19,6 +19,7 @@ import { getHubOrigin } from '@/lib/api-config'
 import { buildInviteLink } from '@/lib/invite-code'
 import { createAnchoredInvite, setMemberBundles } from '@/lib/hub-chain'
 import { PendingMembersReview } from '@/components/pending-members-review'
+import { CatalogUpgradeReview } from '@/components/catalog-upgrade-review'
 import { useToast } from '@/lib/toast'
 import { useSensitiveCopy } from '@/lib/use-sensitive-copy'
 import { UserPlus, Shield, ShieldCheck, Trash2, Copy, Coffee, Eye, EyeOff, Mail, X } from 'lucide-react'
@@ -147,6 +148,9 @@ function UsersPage() {
 
       {/* Pending members the admin job will not sign in on its own (#3142) */}
       <PendingMembersReview />
+
+      {/* A catalogue upgrade the admin job will not sign on its own (#3648) */}
+      <CatalogUpgradeReview />
 
       {/* Pending invites */}
       {invites.length > 0 && (

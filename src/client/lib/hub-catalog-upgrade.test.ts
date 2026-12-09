@@ -1,10 +1,12 @@
 /**
- * Adopting a grown catalogue from an admin's device (#3648): what
- * `catalogUpgradeIntents` will sign when the client ships a newer catalogue
- * than the hub's verified chain is at, and that an upgrade which stops part
- * way — after its `catalog` link, before the bundles are re-signed — is
- * finished by the next run instead of being left half-done, and never
- * reported as done while it is not.
+ * Adopting a grown catalogue from an admin's device (#3648): what an
+ * UNATTENDED run may sign (only shipped default bundles whose new set this
+ * client computes itself, and only what `autoGrantable` would grant — never a
+ * custom bundle, never role management or a reader purpose, never anything a
+ * server named), what an admin is shown and confirms, and that an upgrade
+ * which stops part way — after its `catalog` link, before the bundles are
+ * re-signed — is finished by the next confirmation or run instead of being
+ * left half-done, and never reported as done while it is not.
  *
  * The real catalogue has one version, so this file grows it the way
  * apps/worker/__tests__/unit/catalog-growth.test.ts does: two real ids, and
@@ -115,8 +117,8 @@ vi.mock('./platform', async importOriginal => ({
 vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
 
 const { CATALOG_VERSION, DEFAULT_ROLES, READER_PURPOSE_PERMISSIONS, catalogVersionOf, expandPermissions, isInstanceLevel, permissionGranted, permissionIntroducedIn, resolveHubPermissions } = await import('@shared/permissions')
-const { HubCatalogUpgradeBlockedError, HubChainWriteIncompleteError, catalogUpgradeIntents, ensureBundlesDefined, managesRoles, upgradeHubCatalog } = await import('./hub-chain')
-const { adoptCatalog, completeFounding, runAdminJobs } = await import('./admin-jobs')
+const { HubCatalogUpgradeBlockedError, HubCatalogUpgradeChangedError, HubChainWriteIncompleteError, catalogPlanIntents, confirmCatalogUpgrade, ensureBundlesDefined, managesRoles, reviewCatalogUpgrade, shippedCatalogPlan } = await import('./hub-chain')
+const { HubCatalogUpgradeNeedsAdminError, adoptCatalog, catalogUpgradeAwaitsAdmin, completeFounding, runAdminJobs, unattendedCatalogIntents } = await import('./admin-jobs')
 const { holdsInHub } = await import('../../../apps/worker/lib/hub-admin')
 const { chainDerivedHubRoles } = await import('../../../apps/worker/services/hub-chain')
 
@@ -251,20 +253,36 @@ describe('the grown catalogue this file runs under', () => {
   })
 })
 
+/** Review the upgrade as the admin would see it, and confirm exactly that. */
+async function confirmAsShown(hub: string) {
+  const plan = await reviewCatalogUpgrade(chain.state, SIGNER)
+  if (!plan) throw new Error('nothing to review')
+  return confirmCatalogUpgrade(hub, SIGNER, plan)
+}
+
 describe('an interrupted catalogue upgrade is resumed, never left half-done (#3648)', () => {
-  it('stopped right after its catalog link: the next run re-signs the bundles, and the admin holds the new permissions and still reads what members create', async () => {
+  it('stopped right after its catalog link: the unattended run leaves the admin bundle, the next confirmation re-signs the bundles, and the admin holds the new permissions and still reads what members create', async () => {
     const hub = newHub()
+    // The hub admin bundle confers role management and reader purposes: the
+    // job does not sign this upgrade; it waits for an admin.
+    expect(adoptCatalog.applies(chain.state, SIGNER)).toBe(false)
+    expect(catalogUpgradeAwaitsAdmin(chain.state, SIGNER)).toBe(true)
     // The catalog link lands; the connection drops before the first bundle.
     chain.appends = [null, new TypeError('Failed to fetch')]
-    await expect(adoptCatalog.run(hub, SIGNER, chain.state)).rejects.toThrow('Failed to fetch')
+    await expect(confirmAsShown(hub)).rejects.toThrow('Failed to fetch')
     // The half-done state: the chain adopted version 2, its bundles did not.
     expect(catalogVersionOf(chain.state)).toBe(2)
     expect(bundlesBehind()).toEqual(['role-hub-admin', 'role-volunteer'])
 
-    // The next run of the admin jobs sees it in the verified chain and finishes.
+    // The admin jobs still sign nothing of it unattended …
+    chain.landed = []
     await runAdminJobs([hub], SIGNER)
+    expect(chain.landed).toEqual([])
+    expect(catalogUpgradeAwaitsAdmin(chain.state, SIGNER)).toBe(true)
+    // … and the next confirmation, from what the verified chain shows, finishes it.
+    await confirmAsShown(hub)
     expect(bundlesBehind()).toEqual([])
-    expect(chain.landed.filter(i => i.type === 'catalogUpgrade')).toHaveLength(1)
+    expect(chain.landed.filter(i => i.type === 'catalogUpgrade')).toHaveLength(0)
     const admin = bundleOf('role-hub-admin')
     expect(admin.permissions).toEqual(rolePerms('role-hub-admin', 2))
     expect(catalogVersionOf(admin)).toBe(2)
@@ -278,18 +296,25 @@ describe('an interrupted catalogue upgrade is resumed, never left half-done (#36
     for (const p of GROWN) expect(permissionGranted(perms, p), p).toBe(true)
     expect(holdsInHub(signer, hub, READER_PURPOSE_PERMISSIONS.admin, catalog)).toBe(true)
     expect(holdsInHub(signer, hub, READER_PURPOSE_PERMISSIONS['shift-overrides'], catalog)).toBe(true)
-    // Nothing left: the job no longer applies.
+    // Nothing left: neither the job nor the review applies.
     expect(adoptCatalog.applies(chain.state, SIGNER)).toBe(false)
+    expect(catalogUpgradeAwaitsAdmin(chain.state, SIGNER)).toBe(false)
   })
 
-  it('stopped between two re-signed bundles: the next run signs only what is still behind', async () => {
+  it('stopped between two re-signed bundles: the next unattended run signs only what is still behind, from this client\'s own definition', async () => {
     const hub = newHub()
     chain.appends = [null, null, new TypeError('Failed to fetch')]
-    await expect(upgradeHubCatalog(hub, SIGNER)).rejects.toThrow('Failed to fetch')
+    await expect(confirmAsShown(hub)).rejects.toThrow('Failed to fetch')
     expect(bundlesBehind()).toEqual(['role-volunteer'])
+    // What is left is a shipped default the job may grant: it finishes it,
+    // with the set this client ships — whatever the server would say.
     chain.landed = []
-    await upgradeHubCatalog(hub, SIGNER)
+    chain.asked = []
+    chain.served = { bundles: [{ bundle: 'role-volunteer', permissions: [...rolePerms('role-volunteer', 2), 'notes:read-all'].sort() }], catalogVersion: 2 }
+    expect(adoptCatalog.applies(chain.state, SIGNER)).toBe(true)
+    await runAdminJobs([hub], SIGNER)
     expect(chain.landed).toEqual([{ type: 'bundlePolicy', bundle: 'role-volunteer', permissions: rolePerms('role-volunteer', 2) }])
+    expect(chain.asked).toEqual([])
     expect(bundlesBehind()).toEqual([])
   })
 
@@ -298,20 +323,22 @@ describe('an interrupted catalogue upgrade is resumed, never left half-done (#36
     // The catalog link lands; another device's link lands before our first
     // bundle, which loses the compare-and-set.
     chain.appends = [null, anotherDevicesLink]
-    await upgradeHubCatalog(hub, SIGNER)
+    await confirmAsShown(hub)
     // It resolved, so it must have finished: no bundle left behind.
     expect(bundlesBehind()).toEqual([])
     expect(bundleOf('role-hub-admin').permissions).toEqual(rolePerms('role-hub-admin', 2))
   })
 
-  it('a head that keeps moving fails loudly, naming what is left, and leaves the half-done state for the next run', async () => {
+  it('a head that keeps moving fails loudly, naming what is left, and leaves the half-done state for the next confirmation', async () => {
     const hub = newHub()
     chain.appends = [null, anotherDevicesLink, anotherDevicesLink, anotherDevicesLink]
-    const err = await upgradeHubCatalog(hub, SIGNER).catch((e: unknown) => e)
+    const err = await confirmAsShown(hub).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(HubChainWriteIncompleteError)
     expect((err as InstanceType<typeof HubChainWriteIncompleteError>).remaining.map(i => i.type)).toEqual(['bundlePolicy', 'bundlePolicy'])
     expect(bundlesBehind()).toEqual(['role-hub-admin', 'role-volunteer'])
     await runAdminJobs([hub], SIGNER)
+    expect(bundlesBehind()).toEqual(['role-hub-admin', 'role-volunteer'])
+    await confirmAsShown(hub)
     expect(bundlesBehind()).toEqual([])
   })
 
@@ -319,11 +346,13 @@ describe('an interrupted catalogue upgrade is resumed, never left half-done (#36
     const hub = newHub()
     // Another admin revokes SIGNER's admin bundle between the catalog link and the bundles.
     chain.state.members.push({ user: THIRD, bundles: ['role-hub-admin'], permissions: [] })
+    const plan = await reviewCatalogUpgrade(chain.state, SIGNER)
+    if (!plan) throw new Error('nothing to review')
     chain.appends = [null, () => applyLink(THIRD, { type: 'roleRevoke', user: SIGNER, bundle: 'role-hub-admin' })]
-    await expect(upgradeHubCatalog(hub, SIGNER)).rejects.toBeInstanceOf(HubCatalogUpgradeBlockedError)
+    await expect(confirmCatalogUpgrade(hub, SIGNER, plan)).rejects.toBeInstanceOf(HubCatalogUpgradeBlockedError)
     expect(bundlesBehind()).toEqual(['role-hub-admin', 'role-volunteer'])
-    // The other admin's device finishes it.
-    expect(adoptCatalog.applies(chain.state, THIRD)).toBe(true)
+    // The other admin is shown it to finish.
+    expect(catalogUpgradeAwaitsAdmin(chain.state, THIRD)).toBe(true)
   })
 })
 
@@ -356,14 +385,22 @@ describe('an interrupted founding is resumed (§5.6)', () => {
   })
 })
 
-describe('catalogUpgradeIntents (#3648)', () => {
-  const ADMIN = ['hubs:manage-members', 'notes:read-all', 'settings:manage']
 
-  /** A verified chain: SIGNER holds `role-lead-admin`, OTHER holds `role-lead`, both signed under `bundlesAt`. */
+describe('what a catalogue upgrade signs, and who decides (#3648)', () => {
+  const ADMIN = ['hubs:manage-members', 'notes:read-all', 'settings:manage']
+  /** An admin holding every permission version 2 knows: the strongest signer a server could borrow. */
+  const EVERYTHING = expandPermissions(['*'], 2).filter(p => !isInstanceLevel(p))
+
+  /**
+   * A verified chain in which SIGNER holds the CUSTOM bundle `role-lead-admin`
+   * and OTHER the CUSTOM bundle `role-lead`, both signed under `bundlesAt`,
+   * installed as the modelled chain so the admin jobs run against it.
+   */
   function stateAt(catalogVersion: number | undefined, signerPerms = ADMIN, bundlesAt?: number): HubChainState {
     const at = bundlesAt === undefined ? {} : { catalogVersion: bundlesAt }
-    return {
-      hub: 'hub-1',
+    hubCounter += 1
+    chain.state = {
+      hub: `hub-custom-${hubCounter}`,
       head: { seq: 4, hash: H(4) },
       founder: SIGNER,
       bootstrap: 0,
@@ -381,85 +418,183 @@ describe('catalogUpgradeIntents (#3648)', () => {
       connectors: [],
       rotations: [],
     }
+    return chain.state
   }
   const serve = (bundles: { bundle: string; permissions: string[] }[], catalogVersion = 2) => { chain.served = { bundles, catalogVersion } }
+  const growthToLead = () => serve([
+    { bundle: 'role-lead-admin', permissions: [...EVERYTHING].sort() },
+    { bundle: 'role-lead', permissions: ['calls:answer', NEW_ID] },
+  ])
 
-  it('signs the upgrade, then re-signs every bundle the growth added to', async () => {
+  // Item 3 of the #3651 review: this test used to have the client sign a
+  // server-chosen addition to a custom bundle. It now asserts the refusal.
+  it('the server proposes an addition to a custom bundle: an unattended run signs nothing, and never asks', async () => {
+    const st = stateAt(undefined, EVERYTHING)
+    growthToLead()
+    // The signer holds every id the server adds — the check the old code
+    // relied on passes — and still nothing is signed unattended.
+    await runAdminJobs([st.hub], SIGNER)
+    expect(chain.landed).toEqual([])
+    expect(chain.asked).toEqual([])
+    expect(catalogVersionOf(chain.state)).toBe(1)
+    expect(bundleOf('role-lead').permissions).toEqual(['calls:answer'])
+  })
+
+  it('an unattended run cannot widen a custom bundle at all: not by the job, not by running it directly, not half-way through an upgrade', async () => {
+    // The chain already adopted version 2; the custom bundles were left behind.
+    const st = stateAt(2, EVERYTHING)
+    growthToLead()
+    expect(adoptCatalog.applies(st, SIGNER)).toBe(false)
+    expect(unattendedCatalogIntents(st, SIGNER)).toBeNull()
+    await runAdminJobs([st.hub], SIGNER)
+    // Run past `applies`, as a race between the check and the run would.
+    await expect(adoptCatalog.run(st.hub, SIGNER, st)).rejects.toBeInstanceOf(HubCatalogUpgradeNeedsAdminError)
+    expect(chain.landed).toEqual([])
+    expect(chain.asked).toEqual([])
+    expect(bundleOf('role-lead').permissions).toEqual(['calls:answer'])
+    // It is surfaced for an admin instead.
+    expect(catalogUpgradeAwaitsAdmin(chain.state, SIGNER)).toBe(true)
+  })
+
+  it('a shipped default bundle conferring role management or a reader purpose is never re-signed unattended', async () => {
+    const hub = newHub()
+    // The hub admin role confers both, so autoGrantable refuses it.
+    const readerPurpose = new Set<string>(Object.values(READER_PURPOSE_PERMISSIONS).flat())
+    const perms = rolePerms('role-hub-admin', 2)
+    expect(perms).toContain(ROLE_MANAGEMENT)
+    expect(perms.some(p => readerPurpose.has(p))).toBe(true)
+    expect(unattendedCatalogIntents(chain.state, SIGNER)).toBeNull()
+    await runAdminJobs([hub], SIGNER)
+    expect(chain.landed).toEqual([])
+    expect(catalogVersionOf(chain.state)).toBe(1)
+  })
+
+  it('the unattended plan is this client\'s alone: shipped sets at the shipped version, custom bundles only named', () => {
+    const st = preGrowthHub('hub-plan')
+    st.bundles.push({ bundle: 'role-lead', permissions: ['calls:answer'], permsHash: H(3) })
+    const plan = shippedCatalogPlan(st, SIGNER)
+    expect(plan).toEqual({
+      hubId: 'hub-plan',
+      version: CATALOG_VERSION,
+      adopt: true,
+      bundles: [
+        { bundle: 'role-hub-admin', permissions: rolePerms('role-hub-admin', 2), added: [...GROWN].sort(), shipped: true },
+        { bundle: 'role-volunteer', permissions: rolePerms('role-volunteer', 2), added: [], shipped: true },
+      ],
+      custom: ['role-lead'],
+    })
+    expect(chain.asked).toEqual([])
+  })
+
+  it('an admin is shown the upgrade, custom additions included, and confirming signs exactly that', async () => {
+    const st = stateAt(undefined, [...ADMIN, NEW_ID].sort())
     serve([
       { bundle: 'role-lead-admin', permissions: [...ADMIN, NEW_ID] },
       { bundle: 'role-lead', permissions: ['calls:answer', NEW_ID] },
     ])
-    const intents = await catalogUpgradeIntents('hub-1', SIGNER, stateAt(undefined))
-    // The bundles are expanded at the version being adopted, not the chain's.
+    const plan = await reviewCatalogUpgrade(st, SIGNER)
+    // The custom sets are expanded at the version being adopted, not the chain's.
     expect(chain.asked).toEqual([2])
-    expect(intents).toEqual([
+    expect(plan?.bundles).toEqual([
+      { bundle: 'role-lead-admin', permissions: [...ADMIN, NEW_ID].sort(), added: [], shipped: false },
+      { bundle: 'role-lead', permissions: ['calls:answer', NEW_ID], added: [NEW_ID], shipped: false },
+    ])
+    if (!plan) throw new Error('nothing to review')
+    await confirmCatalogUpgrade(st.hub, SIGNER, plan)
+    expect(chain.landed).toEqual([
       { type: 'catalogUpgrade', version: 2 },
       { type: 'bundlePolicy', bundle: 'role-lead-admin', permissions: [...ADMIN, NEW_ID].sort() },
       { type: 'bundlePolicy', bundle: 'role-lead', permissions: ['calls:answer', NEW_ID] },
     ])
   })
 
-  it('in a chain already at the new version, re-signs the bundles still behind it, with no second catalog link', async () => {
+  it('a confirmation is refused, with nothing signed, when what is left to sign is not what the admin was shown', async () => {
+    const st = stateAt(undefined, EVERYTHING)
+    serve([{ bundle: 'role-lead', permissions: ['calls:answer'] }])
+    const plan = await reviewCatalogUpgrade(st, SIGNER)
+    if (!plan) throw new Error('nothing to review')
+    // Between the look and the click, the server widens what it names.
+    growthToLead()
+    await expect(confirmCatalogUpgrade(st.hub, SIGNER, plan)).rejects.toBeInstanceOf(HubCatalogUpgradeChangedError)
+    expect(chain.landed).toEqual([])
+  })
+
+  it('in a chain already at the new version, an admin re-signs the bundles still behind, with no second catalog link', async () => {
+    const st = stateAt(2, [...ADMIN, NEW_ID].sort())
     serve([
       { bundle: 'role-lead-admin', permissions: [...ADMIN, NEW_ID] },
       { bundle: 'role-lead', permissions: ['calls:answer', NEW_ID] },
     ])
-    expect(await catalogUpgradeIntents('hub-1', SIGNER, stateAt(2))).toEqual([
+    const plan = await reviewCatalogUpgrade(st, SIGNER)
+    if (!plan) throw new Error('nothing to review')
+    expect(catalogPlanIntents(st, SIGNER, plan)).toEqual([
       { type: 'bundlePolicy', bundle: 'role-lead-admin', permissions: [...ADMIN, NEW_ID].sort() },
       { type: 'bundlePolicy', bundle: 'role-lead', permissions: ['calls:answer', NEW_ID] },
     ])
   })
 
   it('re-signs a bundle that gained nothing, so a finished upgrade leaves no bundle behind', async () => {
+    const st = stateAt(undefined)
     serve([
-      { bundle: 'role-lead-admin', permissions: [...ADMIN, NEW_ID] },
+      { bundle: 'role-lead-admin', permissions: ADMIN },
       { bundle: 'role-lead', permissions: ['calls:answer'] },
     ])
-    const intents = await catalogUpgradeIntents('hub-1', SIGNER, stateAt(undefined))
-    expect(intents).toContainEqual({ type: 'bundlePolicy', bundle: 'role-lead', permissions: ['calls:answer'] })
+    const plan = await reviewCatalogUpgrade(st, SIGNER)
+    if (!plan) throw new Error('nothing to review')
+    expect(catalogPlanIntents(st, SIGNER, plan)).toContainEqual({ type: 'bundlePolicy', bundle: 'role-lead', permissions: ['calls:answer'] })
   })
 
   it('leaves a bundle as it is when the server names anything but growth for it', async () => {
+    const st = stateAt(undefined, [...ADMIN, NEW_ID].sort())
     serve([
       { bundle: 'role-lead-admin', permissions: [...ADMIN, NEW_ID] },
       // `notes:read-all` is a version-1 id: adding it is a role edit, not growth.
       { bundle: 'role-lead', permissions: ['calls:answer', 'notes:read-all', NEW_ID] },
     ])
-    const intents = await catalogUpgradeIntents('hub-1', SIGNER, stateAt(undefined))
-    expect(intents.map(i => (i.type === 'bundlePolicy' ? i.bundle : i.type))).toEqual(['catalogUpgrade', 'role-lead-admin'])
+    const plan = await reviewCatalogUpgrade(st, SIGNER)
+    if (!plan) throw new Error('nothing to review')
+    expect(catalogPlanIntents(st, SIGNER, plan).map(i => (i.type === 'bundlePolicy' ? i.bundle : i.type))).toEqual(['catalogUpgrade', 'role-lead-admin'])
   })
 
   it('refuses to re-sign a bundle with a new permission the signer will not itself hold', async () => {
     // The server names no growth for the signer's own bundle, but gives the
     // other bundle the new id: this device would grant what it lacks.
+    const st = stateAt(undefined)
     serve([
       { bundle: 'role-lead-admin', permissions: ADMIN },
       { bundle: 'role-lead', permissions: ['calls:answer', NEW_ID] },
     ])
-    await expect(catalogUpgradeIntents('hub-1', SIGNER, stateAt(undefined))).rejects.toThrow(`will not hold: ${NEW_ID}`)
+    const plan = await reviewCatalogUpgrade(st, SIGNER)
+    if (!plan) throw new Error('nothing to review')
+    expect(() => catalogPlanIntents(st, SIGNER, plan)).toThrow(`will not hold: ${NEW_ID}`)
   })
 
-  it('refuses bundles the server expanded at a version other than the one being adopted', async () => {
+  it('refuses custom sets the server expanded at a version other than the one being adopted', async () => {
+    const st = stateAt(undefined)
     serve([], 1)
-    await expect(catalogUpgradeIntents('hub-1', SIGNER, stateAt(undefined))).rejects.toThrow(/catalogue 1, not the 2/)
+    await expect(reviewCatalogUpgrade(st, SIGNER)).rejects.toThrow(/catalogue 1, not the 2/)
   })
 
   it('signs nothing in a chain whose bundles are all at the shipped catalogue', async () => {
-    expect(await catalogUpgradeIntents('hub-1', SIGNER, stateAt(2, ADMIN, 2))).toEqual([])
+    const st = stateAt(2, ADMIN, 2)
+    expect(shippedCatalogPlan(st, SIGNER)).toBeNull()
+    expect(await reviewCatalogUpgrade(st, SIGNER)).toBeNull()
+    expect(unattendedCatalogIntents(st, SIGNER)).toEqual([])
     expect(chain.asked).toEqual([])
   })
 
   it('refuses by name, rather than answering "nothing to do", when work is left that the signer may not sign', async () => {
-    await expect(catalogUpgradeIntents('hub-1', SIGNER, stateAt(undefined, ['notes:read-all', 'settings:manage']))).rejects.toBeInstanceOf(HubCatalogUpgradeBlockedError)
-    await expect(catalogUpgradeIntents('hub-1', SIGNER, stateAt(2, ['notes:read-all', 'settings:manage']))).rejects.toBeInstanceOf(HubCatalogUpgradeBlockedError)
+    await expect(reviewCatalogUpgrade(stateAt(undefined, ['notes:read-all', 'settings:manage']), SIGNER)).rejects.toBeInstanceOf(HubCatalogUpgradeBlockedError)
+    expect(() => shippedCatalogPlan(stateAt(2, ['notes:read-all', 'settings:manage']), SIGNER)).toThrow(HubCatalogUpgradeBlockedError)
     expect(chain.asked).toEqual([])
   })
 
-  it('the adopt-catalog admin job applies while the chain or any bundle is behind and the signer manages roles', () => {
-    expect(adoptCatalog.applies(stateAt(undefined), SIGNER)).toBe(true)
+  it('the adopt-catalog job applies only to unattended work; an upgrade with a custom bundle behind is the admin\'s', () => {
+    expect(adoptCatalog.applies(stateAt(undefined), SIGNER)).toBe(false)
+    expect(catalogUpgradeAwaitsAdmin(stateAt(undefined), SIGNER)).toBe(true)
     // The half-done upgrade: the chain is at 2, its bundles are not.
-    expect(adoptCatalog.applies(stateAt(2), SIGNER)).toBe(true)
-    expect(adoptCatalog.applies(stateAt(2, ADMIN, 2), SIGNER)).toBe(false)
-    expect(adoptCatalog.applies(stateAt(undefined), OTHER)).toBe(false)
+    expect(catalogUpgradeAwaitsAdmin(stateAt(2), SIGNER)).toBe(true)
+    expect(catalogUpgradeAwaitsAdmin(stateAt(2, ADMIN, 2), SIGNER)).toBe(false)
+    expect(catalogUpgradeAwaitsAdmin(stateAt(undefined), OTHER)).toBe(false)
   })
 })

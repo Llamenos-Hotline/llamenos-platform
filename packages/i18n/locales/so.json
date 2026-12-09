@@ -4896,6 +4896,15 @@
       "approved": "La oggolaaday",
       "rejected": "La diiday",
       "failed": "Tan lama dhammaystiri karin. Isku day mar kale."
+    },
+    "catalogUpgrade": {
+      "title": "Cusboonaysiinta liiska ogolaanshaha",
+      "description": "Barnaamijku hadda wuxuu yaqaanaa ogolaansho aan doorarka xaruntan weli loo saxiixin. Cusboonaysiintu waxay dib u saxiixdaa doorarkan iyadoo la raacayo waxa liiska ku jira; waxba laguma darayo ilaa aad xaqiijiso.",
+      "adds": "Wuxuu ku darayaa: {{permissions}}",
+      "addsNothing": "Waxba kuma darayo; kaliya nooca liiska ayaa isbeddelaya",
+      "confirm": "Cusboonaysii",
+      "done": "Doorarka waa la cusboonaysiiyay",
+      "failed": "Cusboonaysiinta lama dhammaystiri karin. Mar kale dib u eeg oo isku day."
     }
   },
   "_same_as_en": [

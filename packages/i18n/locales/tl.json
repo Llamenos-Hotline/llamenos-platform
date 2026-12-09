@@ -4898,6 +4898,15 @@
       "approved": "Naaprubahan",
       "rejected": "Tinanggihan",
       "failed": "Hindi ito natapos. Subukang muli."
+    },
+    "catalogUpgrade": {
+      "title": "Pag-upgrade ng katalogo ng pahintulot",
+      "description": "May mga pahintulot na alam na ng app na hindi pa napipirmahan para sa mga tungkulin ng hub na ito. Ang pag-upgrade ay muling pumipirma sa mga tungkuling ito ayon sa nakalista; walang idaragdag hangga't hindi mo kinukumpirma.",
+      "adds": "Idinaragdag: {{permissions}}",
+      "addsNothing": "Walang idinaragdag; bersyon lang ng katalogo ang nagbabago",
+      "confirm": "I-upgrade",
+      "done": "Na-upgrade ang mga tungkulin",
+      "failed": "Hindi natapos ang pag-upgrade. Suriin itong muli at subukan ulit."
     }
   },
   "_same_as_en": [
