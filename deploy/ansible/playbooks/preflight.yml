@@ -158,21 +158,8 @@
           ===========================================
       tags: always
 
-    - name: Assert domain is set
-      ansible.builtin.assert:
-        that:
-          - domain is defined
-          - domain | length > 0
-          - domain != "hotline.yourdomain.org"
-        fail_msg: |
-          REQUIRED: 'domain' must be set to your actual domain name.
-
-          Current value: {{ domain | default('NOT SET') }}
-
-          To fix:
-            1. Edit vars.yml
-            2. Set domain: your-actual-domain.org
-        success_msg: "domain: {{ domain }}"
+    - name: Assert domain is a name Let's Encrypt can issue for
+      ansible.builtin.import_tasks: tasks/assert-domain.yml
 
     - name: Assert acme_email is an address Let's Encrypt will accept
       ansible.builtin.import_tasks: tasks/assert-acme-email.yml

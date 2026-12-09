@@ -1,0 +1,51 @@
+---
+# One definition of "a public domain name a certificate can be issued for",
+# imported by playbooks/preflight.yml so a bad value fails before any host is
+# touched.
+#
+# preflight used to refuse exactly one literal, the placeholder in
+# vars.example.yml (hotline.yourdomain.org). Every other placeholder passed, and
+# `domain` is the name Caddy requests a certificate for, so a reserved name
+# (example.org, hotline.test) or a mistyped one sat behind a host that reported
+# healthy while :443 served nothing (#3585, the same outage class as #1803).
+#
+# The rule is not written here: deploy/docker/tls-identity-check.sh holds it
+# once, shared with the `acme_email` assertion and with the Docker Compose
+# path's `tls-preflight` one-shot, so the paths cannot drift. See
+# assert-acme-email.yml for why the script runs first and the assert second.
+
+- name: Judge domain with the shared TLS-identity rule
+  ansible.builtin.command:
+    argv:
+      - sh
+      - "{{ _tls_identity_check }}"
+      - domain
+      - "{{ _domain }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  register: _domain_verdict
+  vars:
+    _domain: "{{ domain | default('') | string }}"
+    _tls_identity_check: "{{ tls_identity_check | default(playbook_dir ~ '/../../docker/tls-identity-check.sh') }}"
+  tags: always
+
+- name: Assert domain is a name Let's Encrypt can issue for
+  ansible.builtin.assert:
+    that:
+      - domain is defined
+      - domain is string
+      - _domain_verdict.rc == 0
+    fail_msg: |
+      REQUIRED: 'domain' must be set to your actual domain name.
+
+      Current value: {{ domain | default('NOT SET') }}
+      Problem: {{ _domain_verdict.stderr | default('') | trim | default('it is not a string.', true) }}
+
+      To fix:
+        1. Edit vars.yml
+        2. Set domain: your-actual-domain.org
+    success_msg: "domain: {{ domain | default('') }}"
+  tags: always
