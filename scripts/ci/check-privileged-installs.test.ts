@@ -11,13 +11,13 @@
 //      #3693 removed, put back, must be refused by name.
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { loadDocs, type Doc } from './bun-cache-trust.ts'
+import { loadDocs, type Doc } from './bun-cache-trust'
 import {
   checkPrivilegedInstalls,
   commandsOf,
   effectiveCommand,
   violationsInScript,
-} from './check-privileged-installs.ts'
+} from './check-privileged-installs'
 
 const ROOT = join(import.meta.dir, '..', '..')
 const RELEASE = '.github/workflows/release.yml'

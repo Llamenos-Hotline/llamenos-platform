@@ -40,7 +40,7 @@
 //   bun scripts/ci/check-privileged-installs.ts [repo-root]
 //
 // Exit code: 0 = pass, 1 = violations found.
-import { type Doc, type Job, type Step, type Violation, loadDocs } from './bun-cache-trust.ts'
+import { type Doc, type Job, type Step, type Violation, loadDocs } from './bun-cache-trust'
 
 export type { Violation }
 
