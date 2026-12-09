@@ -34,7 +34,7 @@ import type {
   V2ThreadAssignee,
 } from '@protocol/schemas/sealed'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
-import { ADMINS_GROUP, HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, SEALED_TIER_NUMBER, type StoredSealedTier } from '@protocol/schemas/sealed'
+import { ADMINS_GROUP, HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, SEALED_PLAINTEXT_MAX_BYTES, SEALED_TIER_NUMBER, sealedBlobWithin, type StoredSealedTier } from '@protocol/schemas/sealed'
 import type { Database } from '../db'
 import { groupGrants, hubs, sealedDocumentHeaders, threadKeyGenerations, users } from '../db/schema'
 import { allHubLinks, holdHubForKeyWrite, userChainsFor } from './hub-chain'
@@ -334,6 +334,9 @@ export class GroupKeysService {
     if (sealed.headers.some(h => h.tier !== SEALED_TIER_NUMBER.hub)) {
       throw new V2RejectedError('tier_mismatch', 'Every header of a hub value is at the hub tier')
     }
+    if (!sealedBlobWithin(sealed.blob, SEALED_PLAINTEXT_MAX_BYTES[type])) {
+      throw new ServiceError(413, `A sealed ${type} is larger than ${SEALED_PLAINTEXT_MAX_BYTES[type]} bytes of plaintext`, 'sealed_too_large')
+    }
     await holdHubForKeyWrite(tx, hubId)
     await this.assertHeadersExactly(hubId, 'hub', sealed.headers, [MEMBERS_GROUP], tx)
     await this.putHeaders(tx, { hub: hubId, typeRef: type, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION }, [sealed])
@@ -476,6 +479,9 @@ export class GroupKeysService {
     const { record } = generation
     if (record.thread !== threadId) throw new V2RejectedError('thread_mismatch', 'The generation names another thread')
     if (record.signerUser !== caller) throw new ServiceError(403, 'A generation is uploaded by its signer')
+    if (!sealedBlobWithin(generation.sealed.blob, SEALED_PLAINTEXT_MAX_BYTES['thread-key'])) {
+      throw new ServiceError(413, 'A thread key generation seals one 32-byte secret', 'sealed_too_large')
+    }
     if (!readers.some(r => 'kind' in r && r.kind === ADMINS_GROUP.kind && r.subject === ADMINS_GROUP.subject)) {
       throw new V2RejectedError('thread_admins_omitted', 'A thread key is always sealed to admins')
     }

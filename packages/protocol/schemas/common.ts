@@ -24,6 +24,18 @@ export function hexBytesMin(n: number) {
   )
 }
 
+/**
+ * Between `min` and `max` bytes as lowercase hex, even length (spec D2). The
+ * length bound runs first and stops the parse: an oversized string never
+ * reaches the pattern, whose backtracking would cost time — and on V8, stack —
+ * in proportion to it.
+ */
+export function hexBytesBetween(min: number, max: number) {
+  return z.string()
+    .max(2 * max, { message: `Must be at most ${max} bytes of lowercase hex`, abort: true })
+    .regex(new RegExp(`^(?:[0-9a-f]{2}){${min},}$`), `Must be at least ${min} bytes of lowercase hex`)
+}
+
 /** The HPKE encapsulated key of the X25519 suite: 32 bytes, lowercase hex. */
 export const hpkeEncSchema = hexBytes(32)
 

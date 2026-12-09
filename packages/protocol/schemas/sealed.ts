@@ -10,7 +10,7 @@
  * format-2 suite (X-Wing, D16); no `enc` or `ct` here is a bare string.
  */
 import { z } from 'zod'
-import { hexBytes, hexBytesMin, hpkeKeyWrapCtSchema, kemEnc, kemPk } from './common'
+import { hexBytes, hexBytesBetween, hpkeKeyWrapCtSchema, kemEnc, kemPk } from './common'
 import { chainHeadSchema, type HubChainInput, type HubChainLink } from './hub-chain'
 
 const hex16Schema = hexBytes(16)
@@ -68,12 +68,69 @@ export const sealedHeaderSchema = z.object({
 })
 export type SealedHeader = z.infer<typeof sealedHeaderSchema>
 
-/** A sealed tier: `hex(u16be(format) ‖ nonce ‖ ct ‖ tag)` and one header per reader. */
+/** The crate's smallest padded bucket (`padding.rs`): every bucket is a power of two from here. */
+const MIN_PADDED_BUCKET = 512
+
+/** The padded bucket `plaintextBytes` lands in: `[u32 length ‖ plaintext ‖ padding]`, rounded up to a power of two. */
+export function paddedBucketFor(plaintextBytes: number): number {
+  let bucket = MIN_PADDED_BUCKET
+  while (bucket < 4 + plaintextBytes) bucket *= 2
+  return bucket
+}
+
+/** The size of a sealed blob whose plaintext is at most `plaintextBytes`: format prefix 2 + nonce 12 + bucket + tag 16. */
+export function sealedBlobBytesFor(plaintextBytes: number): number {
+  return 2 + 12 + paddedBucketFor(plaintextBytes) + 16
+}
+
+/**
+ * The largest plaintext each sealed document type may carry, in bytes. A write
+ * whose blob is larger than that plaintext's bucket is refused: the server
+ * cannot read the blob, so its size is the only thing it can bound.
+ *
+ * - `message`: a message's text is at most 65536 UTF-16 units (the same cap
+ *   `plaintextForSending` carries), which is at most 3 bytes each in UTF-8.
+ * - `tag`, `team`: their label/name and category/description were each capped
+ *   at 65536 hex characters (32 KiB) before format 2; one document holds both.
+ * - `hub-role`: its name and description were each capped at 4096 hex
+ *   characters (#2780); one document holds both, so 4 KiB of plaintext.
+ * - `thread-key`: a generation's secret is a 32-byte X-Wing seed.
+ */
+export const SEALED_PLAINTEXT_MAX_BYTES = {
+  message: 3 * 65536,
+  tag: 65536 - 4,
+  team: 65536 - 4,
+  'hub-role': 4096 - 4,
+  'thread-key': 32,
+} as const
+
+/** Whether `blobHex` is no larger than a blob sealing `maxPlaintextBytes` of plaintext. */
+export function sealedBlobWithin(blobHex: string, maxPlaintextBytes: number): boolean {
+  return blobHex.length <= 2 * sealedBlobBytesFor(maxPlaintextBytes)
+}
+
+/**
+ * The most headers one sealed tier carries. A header is per reader GROUP, not
+ * per device: every document the server accepts names one to three groups (a
+ * thread key, a user group and `admins`, `members`), and each write guard then
+ * checks them exactly. Sixteen bounds what is parsed before that check.
+ */
+export const MAX_SEALED_HEADERS = 16
+
+/** The smallest blob any tier has: the smallest bucket. */
+const MIN_SEALED_BLOB_BYTES = sealedBlobBytesFor(0)
+
+/**
+ * A sealed tier: `hex(u16be(format) ‖ nonce ‖ ct ‖ tag)` and one header per reader.
+ *
+ * The blob is bounded by the largest document type any write carries (a
+ * `message`, {@link SEALED_PLAINTEXT_MAX_BYTES}); each write guard then holds
+ * its own type to its own bound ({@link sealedBlobWithin}).
+ */
 export const sealedTierSchema = z.object({
   tier: z.number().int().min(1).max(7),
-  /** Format prefix 2 + nonce 12 + the smallest padded bucket (512) + tag 16. */
-  blob: hexBytesMin(2 + 12 + 512 + 16),
-  headers: z.array(sealedHeaderSchema).min(1),
+  blob: hexBytesBetween(MIN_SEALED_BLOB_BYTES, sealedBlobBytesFor(SEALED_PLAINTEXT_MAX_BYTES.message)),
+  headers: z.array(sealedHeaderSchema).min(1).max(MAX_SEALED_HEADERS),
 })
 export type SealedTier = z.infer<typeof sealedTierSchema>
 
@@ -155,6 +212,9 @@ export const NOTES_EXPORT_TYPE = 'notes-export'
  */
 export const notesExportFileSchema = z.object({
   doc: docRefSchema,
+  // A file the user keeps, never a write: nothing parses it with this schema
+  // (its inferred type only), so the write bound on `blob` never refuses an
+  // export. Parsing one would: an export of many notes outgrows any one document.
   sealed: storedSealedTierSchema,
 })
 export type NotesExportFile = z.infer<typeof notesExportFileSchema>

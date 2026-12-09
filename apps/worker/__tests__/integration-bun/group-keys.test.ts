@@ -560,6 +560,41 @@ describe('the re-wrap queue (§2.7)', () => {
   })
 })
 
+describe('each sealed document type holds its own size bound (#2961 review)', () => {
+  // A hub role's name and description were capped at 4096 characters each before
+  // format 2, and a thread key seals one 32-byte secret. The server cannot read a
+  // blob, so its size is what it bounds.
+  it('a hub role over 4 KiB is refused, the same value as a tag is stored, and an inflated generation is refused', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    await keys.putGrants(hubId, admin.pubkey, grants)
+    const id = crypto.randomUUID()
+    const sealAs = (typeRef: string, plaintext: string) => admin.call<HubTier>('sealTier', {
+      doc: { hub: hubId, typeRef, doc: id, schemaVersion: HUB_VALUE_SCHEMA_VERSION }, tier: 'hub', plaintextHex: hex(plaintext), groups: [{ kind: 'purpose', subject: 'members' }],
+    })
+    const long = 'd'.repeat(5000)
+    const refused = await db.transaction(tx => keys.putHubValue(tx, hubId, HUB_VALUE_TYPE.role, id, sealAs(HUB_VALUE_TYPE.role, long))).catch(e => e)
+    expect(refused).toMatchObject({ status: 413, code: 'sealed_too_large' })
+    expect((await keys.headersOf({ hub: hubId, typeRef: HUB_VALUE_TYPE.role }, [id])).get(id) ?? []).toEqual([])
+    const fits = sealAs(HUB_VALUE_TYPE.role, 'd'.repeat(4000))
+    await db.transaction(tx => keys.putHubValue(tx, hubId, HUB_VALUE_TYPE.role, id, fits))
+    await db.transaction(tx => keys.putHubValue(tx, hubId, HUB_VALUE_TYPE.tag, id, sealAs(HUB_VALUE_TYPE.tag, long)))
+
+    const thread = crypto.randomUUID()
+    const readers = [{ kind: 'purpose' as const, subject: 'members' }, { kind: 'purpose' as const, subject: 'admin' }]
+    await db.transaction(tx => keys.mintGeneration1(tx, hubId, thread, readers))
+    await vol.load(hubId)
+    vol.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, vol.pubkey) })
+    const g2 = vol.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 2, readers })
+    const inflated = { ...g2, sealed: { ...g2.sealed, blob: g2.sealed.blob + '00'.repeat(1024) } }
+    const tooLarge = await db.transaction(tx => keys.putGeneration(tx, hubId, vol.pubkey, thread, inflated, readers)).catch(e => e)
+    expect(tooLarge).toMatchObject({ status: 413, code: 'sealed_too_large' })
+    await db.transaction(tx => keys.putGeneration(tx, hubId, vol.pubkey, thread, g2, readers))
+    expect((await keys.currentGeneration(thread))!.gen).toBe(2)
+  })
+})
+
 describe('sealFor and thread keys (§2.7)', () => {
   it('seals server-written content to chain-signed keys; generation 1 then a client generation 2', async () => {
     const admin = await makeClient('admin')
