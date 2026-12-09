@@ -1,8 +1,9 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-  DIFF_SCOPE_CONTRACT, READ_ONLY_CONTRACT, VERDICT_CONTRACT, prClaimSection, reviewFilesSection,
-  type PrClaim,
+  CRYPTO_SECURITY_REVIEWER_AGENT, DIFF_SCOPE_CONTRACT, READ_ONLY_CONTRACT, VERDICT_CONTRACT,
+  prClaimSection, reviewFilesSection,
+  type PrClaim, type invokeVerifierEngine,
 } from './review.js'
 import { reviewDiffSection, type ReviewDiffPlan } from './review-diff.js'
 
@@ -72,7 +73,8 @@ export interface ReviewerProfile {
    * `model:` line, or `undefined` when it pins none. This is the only
    * per-profile model dial the review engine has: it replaces
    * `FLEET_REVIEW_MODEL` for this profile, and only on a run where claude is
-   * the engine — kimi never receives a claude model id (see
+   * the engine (always the first choice for the crypto profile, see
+   * `profileEngineInputs`) — kimi never receives a claude model id (see
    * `invokeVerifierEngine`). Read from the trusted BASE registry like the
    * rest of the definition, and held to `REVIEWER_MODEL_RE` because it
    * reaches `claude --model` as an argv element.
@@ -194,4 +196,26 @@ export function buildProfileReviewPrompt(
     `${READ_ONLY_CONTRACT}\n\n${DIFF_SCOPE_CONTRACT}\n\n${VERDICT_CONTRACT}\n\n` +
     `${prClaimSection(pr, claim)}\n\n${reviewFilesSection(changedFiles, exportDir, baseDir)}\n\n` +
     `${reviewDiffSection(diff)}\n`
+}
+
+/**
+ * What a profile decides about the engine that runs it — spread into
+ * `invokeVerifierEngine` by both profile paths (the CI gate and
+ * `review-and-merge`), so the two cannot disagree.
+ *
+ * Decided here, where the profile is known: `crypto-security-reviewer`
+ * requires the claude engine whatever `FLEET_REVIEW_PRIMARY` says. The engine
+ * is chosen per reviewer session, so every other reviewer in the same run
+ * (the general one included) still follows the dial.
+ *
+ * The pinned model travels as a PIN, so a run on an engine that cannot honour
+ * it says so (`EngineRun.modelPinNotice`).
+ */
+export function profileEngineInputs(
+  profile: ReviewerProfile,
+): Pick<Parameters<typeof invokeVerifierEngine>[0], 'modelPin' | 'requiredEngine'> {
+  return {
+    ...(profile.model === undefined ? {} : { modelPin: profile.model }),
+    ...(profile.agent === CRYPTO_SECURITY_REVIEWER_AGENT ? { requiredEngine: 'claude' } : {}),
+  }
 }

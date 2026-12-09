@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
+import type { Writable } from 'node:stream'
 import { promisify } from 'node:util'
 import { chmod, copyFile, cp, link, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { accessSync, constants as fsConstants, existsSync, readFileSync } from 'node:fs'
@@ -341,6 +342,8 @@ export function verifierFor(authorEngine: EngineId): ReviewRunEngine {
  * the default must never be defeated by a typo, and the smoke step's
  * `reviewerInvocationFor` import resolves through this exact function, so
  * the smoke test and the real review can never disagree about the order.
+ * The dial does not reach a reviewer that requires an engine of its own
+ * (`profileEngineInputs`, specialist.ts).
  */
 export function reviewPrimaryEngine(): ReviewRunEngine {
   return process.env['FLEET_REVIEW_PRIMARY'] === 'claude' ? 'claude' : 'kimi'
@@ -2740,6 +2743,13 @@ export async function invokeVerifierEngine(input: {
    *  therefore says so (`EngineRun.modelPinNotice`) instead of looking like
    *  the pinned model judged the diff. */
   modelPin?: string
+  /** The engine this REVIEWER must run on, whatever `FLEET_REVIEW_PRIMARY`
+   *  says (`profileEngineInputs`, specialist.ts). It takes the primary
+   *  position only: a cannot-run failure still crosses to the other engine
+   *  under `FLEET_REVIEW_FALLBACK`, so a down engine does not fail the
+   *  review by itself, and a pinned model says it was not honoured. Absent,
+   *  the dial decides. */
+  requiredEngine?: ReviewRunEngine
   /** The BASE tree's export, when one exists: a SECOND read grant, never a
    *  second thing under judgement. See `reviewFilesSection` for why the
    *  reviewer needs it and `verifierArgs`/`kimiArgs` for how it is granted.
@@ -2762,9 +2772,9 @@ export async function invokeVerifierEngine(input: {
   // why `review-and-merge.ts` needs that. The primary/fallback positions
   // come from `reviewPrimaryEngine()` (the same source `verifierFor`
   // resolves), so this function and the smoke step cannot disagree about
-  // the order.
+  // the order — except for a reviewer that names its own (`requiredEngine`).
   const claudeModel = input.modelPin ?? input.model ?? reviewerInvocationForEngine('claude').model
-  const primary = reviewPrimaryEngine()
+  const primary = input.requiredEngine ?? reviewPrimaryEngine()
   // The one choke point every reviewer's export passes through (the gate's
   // head, a profile review, review-and-merge, the operator-box worktree
   // path), so no caller can hand a reviewer a tree without its generated
@@ -2788,7 +2798,7 @@ export async function invokeVerifierEngine(input: {
     const run = plans.length === 1
       ? runs[0] as EngineRun
       : { ...combineChunkRuns(runs, plans), sessions: runs.flatMap((r) => r.sessions ?? []) }
-    return withModelPinNotice(run, input.modelPin)
+    return withModelPinNotice(run, input.modelPin, input.requiredEngine)
   } finally {
     await diffParts.cleanup()
   }
@@ -2806,13 +2816,15 @@ export async function invokeVerifierEngine(input: {
  * a bad diff, and failing the review for it would block a merge for a reason
  * its author cannot fix.
  */
-function withModelPinNotice(run: EngineRun, pin: string | undefined): EngineRun {
+function withModelPinNotice(run: EngineRun, pin: string | undefined, required: ReviewRunEngine | undefined): EngineRun {
   if (pin === undefined) return run
   const engines = [...new Set((run.sessions ?? []).map((s) => s.engine).filter((e) => e !== 'claude'))]
   if (engines.length === 0) return run
   const notice = `model pin ${pin} not honoured on engine ${engines.join(', ')}: a pin is a claude model id and ` +
     `${engines.join(', ')} resolves its own model, so the pinned model did not review this diff ` +
-    `(set FLEET_REVIEW_PRIMARY=claude for the pin to apply)`
+    (required === 'claude'
+      ? '(this reviewer requires claude whatever FLEET_REVIEW_PRIMARY says: claude could not run, so fix the claude engine)'
+      : '(set FLEET_REVIEW_PRIMARY=claude for the pin to apply)')
   process.stderr.write(`warning: ${notice}\n`)
   return { ...run, modelPinNotice: notice }
 }
@@ -3280,7 +3292,7 @@ async function runSalvageOnce(input: {
         timeout: SALVAGE_TIMEOUT_MS,
         maxBuffer: 16 * 1024 * 1024,
       })
-    call.child?.stdin?.end(input.prompt)
+    writePrompt(call.child?.stdin, input.prompt)
     const { stdout, stderr } = await call
     await writeSessionTranscript('claude-salvage', stdout, stderr ?? '')
     return decodeEngineOutput(stdout, stderr ?? '').assistantText
@@ -3388,6 +3400,15 @@ async function runKimiOnce(input: {
   }
 }
 
+/** Hands a child its prompt on stdin. A child that exits before reading it (a
+ *  usage limit, a refused model id) breaks the pipe, and with no listener that
+ *  EPIPE is an uncaught exception that kills the whole review process. The
+ *  child's exit status and output already say what went wrong. */
+function writePrompt(stdin: Writable | null | undefined, prompt: string): void {
+  stdin?.on('error', () => {})
+  stdin?.end(prompt)
+}
+
 /**
  * ONE claude invocation — the mirror of `runKimiOnce`: same argv
  * (`verifierArgs`), same gate-owned HOME env, same decode and
@@ -3422,7 +3443,7 @@ async function runClaudeOnce(input: {
         timeout: input.timeoutMs,
         maxBuffer: 16 * 1024 * 1024,
       })
-    call.child?.stdin?.end(input.prompt)
+    writePrompt(call.child?.stdin, input.prompt)
     const { stdout, stderr } = await call
     await writeSessionTranscript('claude', stdout, stderr ?? '')
     return withDiffCoverage('claude', stdout, input.diffPlan, decodeEngineOutput(stdout, stderr ?? ''))
