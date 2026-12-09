@@ -57,8 +57,8 @@ import {
   type GroupGrant,
   type GroupGrantIndexResponse,
   type GroupGrantsResponse,
+  type HostOpenableTierName,
   type SealedHeader,
-  type SealedTierName,
   type ThreadGenerationsResponse,
 } from '@protocol/schemas/sealed'
 
@@ -66,7 +66,8 @@ import {
 interface Sealed {
   label: string
   doc: DocRef
-  tier: SealedTierName
+  /** Every document here is one a reader opens: a thread key's secret is opened only by adopting its generation. */
+  tier: HostOpenableTierName
   format: number
   blob: string
   headers: SealedHeader[]
