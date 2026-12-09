@@ -267,7 +267,24 @@ describe('EslClient', () => {
     sock.apiResponse('+OK leg-uuid-1')
     await expect(p).resolves.toEqual({ id: 'leg-uuid-1' })
     const command = sock.written[sock.written.length - 1]
-    expect(command).toContain('{origination_caller_id_number=Llamenos,originate_timeout=30,sip_h_X-Llamenos-Push-Ref=3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6}sofia/internal/vol_0123456789abcdef')
+    expect(command).toContain('{ignore_display_updates=true,origination_caller_id_number=Llamenos,originate_timeout=30,sip_h_X-Llamenos-Push-Ref=3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6}sofia/internal/vol_0123456789abcdef')
+  })
+
+  it('originate makes the leg refuse display updates, whatever the SIP profile says (#3694)', async () => {
+    const sock = await connected(client)
+    // A bare leg, a leg with a caller ID, and a leg with everything: none can opt out.
+    for (const params of [
+      { endpoint: 'sofia/gateway/trunk/+15550200' },
+      { endpoint: 'sofia/gateway/trunk/+15550200', callerId: '+15550100', timeout: 30 },
+      { endpoint: 'sofia/internal/vol_0123456789abcdef', callerId: 'Llamenos', timeout: 30, sipHeaders: { 'X-Llamenos-Call-Id': 'c1' } },
+    ]) {
+      const p = client.originate(params)
+      await flush()
+      sock.apiResponse('+OK leg-uuid')
+      await p
+      const command = sock.written[sock.written.length - 1]
+      expect(command).toMatch(/^api originate \{ignore_display_updates=true[,}]/)
+    }
   })
 
   it('originate refuses a SIP header value that could rewrite the dial string', async () => {
@@ -377,6 +394,9 @@ describe('EslClient', () => {
         expect(originates).toHaveLength(2)
         expect(originates[0]).toContain('origination_caller_id_number=+15550100')
         expect(originates[0]).toContain(' XML default +15550100')
+        // Both legs refuse the display update FreeSWITCH would send after answer (#3694).
+        expect(originates[0]).toContain('ignore_display_updates=true')
+        expect(originates[1]).toContain('ignore_display_updates=true')
         expect(originates[1]).toContain('origination_caller_id_number=Llamenos')
         // The whole command text of every originate, so a variable added later
         // cannot carry it unnoticed.
