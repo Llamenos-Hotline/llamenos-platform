@@ -639,8 +639,8 @@ def check_calling_vars(
                 "an open relay on a port reachable from the internet"
             )
         else:
-            secret = match.group(1)
-            if secret in text:
+            conf_value = match.group(1)
+            if conf_value in text:
                 failures.append(
                     f"coturn compose: the TURN shared secret is written into {coturn_compose}. "
                     "A container's command line is readable by every account on the host "
@@ -649,8 +649,8 @@ def check_calling_vars(
             for label, path in calling_env.items():
                 if not path.is_file():
                     continue
-                app_secret = rendered_env(path).get("TURN_SECRET")
-                if app_secret != secret:
+                env_value = rendered_env(path).get("TURN_SECRET")
+                if env_value != conf_value:
                     failures.append(
                         f"{label}: TURN_SECRET does not equal coturn's "
                         f"static-auth-secret. The worker's minted credentials "
@@ -685,7 +685,7 @@ def check_calling_vars(
 
 
 # Modes a file holding a secret may have: readable by its one owner and nobody else.
-SECRET_FILE_MODES = {"0400", "0600"}
+PRIVATE_FILE_MODES = {"0400", "0600"}
 
 
 def _role_tasks(repo_root: Path, role: str) -> list[dict]:
@@ -701,11 +701,11 @@ def _task_mode(tasks: list[dict], name: str, module: str) -> str | None:
     return str(task[f"ansible.builtin.{module}"].get("mode"))
 
 
-def check_secret_file_delivery(
+def check_private_file_delivery(
     repo_root: Path,
     prometheus_yml: Path,
     prometheus_compose: Path,
-    token: str,
+    canary: str,
 ) -> list[str]:
     """Secrets that must reach a container through a file only its uid can read (#3530).
 
@@ -713,25 +713,29 @@ def check_secret_file_delivery(
     is the other two: the role must install each secret file at a mode no other
     account can read, and the world-readable prometheus.yml must not carry the
     metrics scrape token, however the role comment describes it.
+
+    `canary` is the fixture value the full scenario plants; it is only ever tested for
+    presence (`in`). A failure message names the file and the assertion that failed and
+    never carries a value, so nothing this prints can be a secret.
     """
     failures: list[str] = []
     coturn = _role_tasks(repo_root, "llamenos-coturn")
     mode = _task_mode(coturn, "Template coturn config (holds the TURN shared secret)", "template")
-    if mode not in SECRET_FILE_MODES:
+    if mode not in PRIVATE_FILE_MODES:
         failures.append(
             f"roles/llamenos-coturn: the turnserver.conf task is mode {mode!r}, not one of "
-            f"{sorted(SECRET_FILE_MODES)}: the shared secret would be readable by other accounts"
+            f"{sorted(PRIVATE_FILE_MODES)}: the shared secret would be readable by other accounts"
         )
 
     prom = _role_tasks(repo_root, "llamenos-prometheus")
     mode = _task_mode(prom, "Write the metrics scrape token", "copy")
-    if mode not in SECRET_FILE_MODES:
+    if mode not in PRIVATE_FILE_MODES:
         failures.append(
             f"roles/llamenos-prometheus: the metrics-scrape-token task is mode {mode!r}, not one of "
-            f"{sorted(SECRET_FILE_MODES)}: the scrape token would be readable by other accounts"
+            f"{sorted(PRIVATE_FILE_MODES)}: the scrape token would be readable by other accounts"
         )
 
-    if not token:
+    if not canary:
         failures.append(
             "scripts/full-scenario.extra-vars.json must set metrics_scrape_token, or the "
             "Prometheus checks below prove nothing"
@@ -742,7 +746,7 @@ def check_secret_file_delivery(
             failures.append(f"{label}: rendered file {path} does not exist")
             continue
         text = path.read_text()
-        if token in text:
+        if canary in text:
             failures.append(
                 f"{label}: the metrics scrape token is written into {path}. That file is "
                 "world-readable (0644, so the `nobody` container can read it); the token belongs "
@@ -1420,14 +1424,14 @@ def run_checks(repo_root: Path, renders: SimpleNamespace) -> int:
         "\n[check-required-env] Secret files (#3530): the TURN secret and the metrics scrape "
         "token each reach their container through a file only its uid can read:"
     )
-    secret_failures = check_secret_file_delivery(
+    file_delivery_failures = check_private_file_delivery(
         repo_root,
         prometheus_yml=renders.prometheus_yml_full,
         prometheus_compose=renders.prometheus_compose_full,
-        token=str(json.loads((repo_root / "deploy/ansible/scripts/full-scenario.extra-vars.json").read_text()).get("metrics_scrape_token", "")),
+        canary=str(json.loads((repo_root / "deploy/ansible/scripts/full-scenario.extra-vars.json").read_text()).get("metrics_scrape_token", "")),
     )
-    failures.extend(secret_failures)
-    if not secret_failures:
+    failures.extend(file_delivery_failures)
+    if not file_delivery_failures:
         print(
             "[check-required-env] OK   neither secret is in a world-readable file or on a "
             "command line, and each secret file is installed 0400/0600"
