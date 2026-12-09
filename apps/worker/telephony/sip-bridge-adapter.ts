@@ -99,7 +99,7 @@ export abstract class SipBridgeAdapter implements TelephonyAdapter {
     protected readonly bridgeSecret: string,
   ) {}
 
-  /** PBX-specific endpoint format: e.g. "PJSIP/phone@trunk" or "sofia/internal/phone@trunk" */
+  /** PBX-specific endpoint format: e.g. "PJSIP/phone@trunk" or "sofia/gateway/trunk/phone" */
   abstract getEndpointFormat(phone: string): string
 
   /** PBX type name for logging/debugging */

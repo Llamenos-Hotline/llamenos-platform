@@ -1014,7 +1014,7 @@ export function ringEndpoint(pbxType: BridgeConfig['pbxType'], phone: string): s
     case 'asterisk':
       return `PJSIP/${phone}@trunk`
     case 'freeswitch':
-      return `sofia/internal/${phone}@trunk`
+      return `sofia/gateway/trunk/${phone}`
     case 'kamailio':
       throw new Error('Kamailio is a SIP proxy — call origination is not supported')
   }

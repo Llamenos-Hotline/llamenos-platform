@@ -7,6 +7,7 @@ import type {
 import type { ProviderCapabilityImpl, ConnectionTestResult, SipTrunkConfig, SipTrunkRequest } from '../types'
 import { ProviderApiError, ProviderUpstreamError } from '../types'
 import { safeFetch } from '../../../lib/safe-fetch'
+import { SIP_HOST_RE } from '../utils'
 import { ariAuthorization, deploymentAri, requireDeploymentAri, type DeploymentAri } from '../../../lib/deployment-ari'
 
 export const asteriskProvider: ProviderCapabilityImpl = {
@@ -225,8 +226,7 @@ const TRUNK_OBJECTS = [
 ] as const
 type TrunkObjectType = (typeof TRUNK_OBJECTS)[number][0]
 
-// A host[:port] (hostname or IPv4); an inbound address may also be an IPv4 CIDR.
-const HOST_RE = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::\d{1,5})?$/
+// An inbound address is a hostname, an IPv4 address or an IPv4 CIDR.
 const MATCH_RE = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?:\/\d{1,2})?$/
 // The user part of a SIP URI, restricted to what carriers actually issue.
 const SIP_USER_RE = /^[A-Za-z0-9._~+-]{1,64}$/
@@ -272,7 +272,7 @@ function validateInboundMatch(inboundMatch: string[], pbxHost: string): void {
 function parseTrunkRequest(request: SipTrunkRequest, pbxHost: string): TrunkSpec {
   const invalid = (reason: string) => new ProviderApiError(reason, 400, 'Invalid SIP trunk')
   const domain = request.domain.trim()
-  if (!HOST_RE.test(domain)) throw invalid('Carrier SIP host must be a hostname or IPv4 address, optionally with :port')
+  if (!SIP_HOST_RE.test(domain)) throw invalid('Carrier SIP host must be a hostname or IPv4 address, optionally with :port')
   const host = domain.split(':')[0]
 
   const { username, password } = request
