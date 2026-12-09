@@ -557,14 +557,15 @@ export class TelnyxAdapter implements TelephonyAdapter {
   /**
    * `GET /calls/{call_control_id}` (#3510) — the same id `hangupCall` already
    * addresses a TeXML `CallSid` by. `is_alive` is the answer. Telnyx documents
-   * that a call's status is available for 10 minutes after it ends; a call it no
-   * longer has is therefore one that ended more than 10 minutes ago, and a 404 is
-   * read as ended. (A call that is up always has a status, so a live call cannot
-   * be mistaken for a 404 unless the id is not a call control id.)
+   * that a call's status is available for 10 minutes after it ends, so a 404 is
+   * ambiguous — a call that ended long ago, or an id that is not a call control
+   * id — and is NOT read as ended: only `is_alive: false` is. The reaper asks
+   * every tick from five minutes into the call, so a call that ends is normally
+   * found well inside that window; one the provider's own outage kept us from
+   * asking about for longer is left to the TTL.
    */
   async getCallState(callSid: string): Promise<ProviderCallState> {
     const res = await this.client.api('GET', `/calls/${encodeURIComponent(callSid)}`)
-    if (res.status === 404) return { state: 'ended' }
     if (!res.ok) return refuseCallStateResponse(res, 'Telnyx')
     const body = await readCallStateBody(res, 'Telnyx')
     const data = body.data
