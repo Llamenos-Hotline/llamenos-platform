@@ -271,7 +271,7 @@ class CaseListSteps : BaseSteps() {
         val tag = checkNotNull(tappedTab) { "the scenario never tapped an entity type tab" }
         try {
             composeRule.waitUntil(10_000) {
-                runCatching { onNodeWithTag(tag).assertIsSelected() }.isSuccess &&
+                tabIsSelected(tag) &&
                     composeRule.onAllNodesWithTag("cases-loading").fetchSemanticsNodes().isEmpty() &&
                     (
                         composeRule.onAllNodesWithTag("case-list").fetchSemanticsNodes().isNotEmpty() ||
@@ -285,6 +285,11 @@ class CaseListSteps : BaseSteps() {
             )
         }
     }
+
+    /** Whether the tab tagged [tag] is on screen and the semantics tree reports it as selected. */
+    private fun tabIsSelected(tag: String): Boolean =
+        composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes()
+            .any { it.config.getOrNull(SemanticsProperties.Selected) == true }
 
     /** Which entity type tabs the semantics tree reports as selected, e.g. `all=false, arrest_case=true`. */
     private fun tabSelection(): String =

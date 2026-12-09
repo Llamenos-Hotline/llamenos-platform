@@ -104,7 +104,7 @@ class CaseStatusSteps : BaseSteps() {
             val pill = mergedTextOf("case-status-pill")
             throw AssertionError(
                 "The status pill reads '$pill' but should read '$chosen' (it read '$before' before). " +
-                    "Action error shown: '${shown.ifEmpty { "none" }}'",
+                    "Action error shown: '${shown.ifEmpty { "none" }}'. On screen: ${tagsOnScreen()}",
                 e,
             )
         }
