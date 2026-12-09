@@ -79,6 +79,10 @@ export interface Env {
   /** https URL the invite page offers for installing the client (a store listing or download page). Omitted: the page offers no link. Must not name the organisation. */
   APP_DOWNLOAD_URL?: string
   WEBHOOK_BASE_URL?: string        // Public base URL used for webhook signature verification (prevents Host header spoofing)
+  /** https origin of the static host a provider asks when this origin is down (#2170). Must not be the webhook host. Unset: no fallback is registered. */
+  FALLBACK_BASE_URL?: string
+  /** Directory the per-hub outage documents are written to, for the relay that copies them to the fallback host (#2170). Unset: nothing is exported. */
+  OUTAGE_EXPORT_DIR?: string
   CORS_ALLOWED_ORIGINS?: string   // Comma-separated allowed origins (overrides hardcoded defaults)
   /** Hashing key ONLY (phone/IP hashes, signed URLs). Encrypts nothing. */
   HMAC_SECRET: string

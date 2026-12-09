@@ -49,6 +49,8 @@ import { RecoveryGroupService } from './recovery-group'
 import { TeamsService } from './teams'
 import { TagsService } from './tags'
 import { IvrSpeechService } from './ivr-speech'
+import { OutageFallbackService } from './outage-fallback'
+import { fallbackOrigin } from '../lib/outage-fallback'
 import { IncidentService } from './incidents'
 import { parseSignalQueueRetentionDays } from '../messaging/signal/queue'
 import { webhookOrigin } from '../lib/provider-webhook-urls'
@@ -111,6 +113,8 @@ export interface Services extends SettingsDomainServices {
   teams: TeamsService
   tags: TagsService
   ivrSpeech: IvrSpeechService
+  /** Writes the static documents a provider plays while this app is down (#2170). */
+  outageFallback: OutageFallbackService
   /** Live, aggregate-only hub incidents every automatic defence reports through (#2341). */
   incidents: IncidentService
 }
@@ -181,7 +185,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
   })
   const digestCron = new DigestCronService(db, userNotifications, securityPrefs)
   const messagingSuppression = new MessagingSuppressionService(db, opts?.messagingHashKey)
-  const providerSetup = new ProviderSetup(db, opts?.serverKek ?? '', webhookOrigin(opts?.env ?? {}))
+  const providerSetup = new ProviderSetup(db, opts?.serverKek ?? '', webhookOrigin(opts?.env ?? {}), fallbackOrigin(opts?.env ?? {}))
 
   const cryptoKeys = new CryptoKeysService(db)
   const hubChain = new HubChainService(db)
@@ -250,6 +254,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
     shiftRequests: new ShiftRequestsService(db),
     recoveryGroup: new RecoveryGroupService(db, roles, audit),
     ivrSpeech: new IvrSpeechService(opts?.hmacSecret ?? ''),
+    outageFallback: new OutageFallbackService(db, settingsDomain.ivrSettings, settingsDomain.providerConfig, opts?.env?.OUTAGE_EXPORT_DIR?.trim() || undefined),
     teams: new TeamsService(db),
     tags: new TagsService(db),
     incidents,
@@ -305,6 +310,7 @@ export function schedulerServiceDeps(services: Services): TaskSchedulerServiceDe
     callsService: services.calls,
     activeShiftsService: services.activeShifts,
     incidents: services.incidents,
+    outageFallback: services.outageFallback,
   }
 }
 

@@ -40,6 +40,10 @@ import {
   startActiveShiftReaperWorker,
   stopActiveShiftReaperWorker,
 } from '@worker/lib/active-shift-reaper-worker'
+import {
+  startOutageFallbackExportWorker,
+  stopOutageFallbackExportWorker,
+} from '@worker/lib/outage-fallback-export-worker'
 import metricsRoutes from '@worker/routes/metrics'
 
 /**
@@ -146,6 +150,10 @@ const DRIVERS: Record<SchedulerWorkerName, { start: () => void; stop: () => void
         auditService: { log: async () => undefined } as never,
       }),
     stop: stopActiveShiftReaperWorker,
+  },
+  'outage-fallback-export': {
+    start: () => startOutageFallbackExportWorker({ enabled: true, exportAll: async () => ({ written: [], unchanged: [], removed: [] }) } as never),
+    stop: stopOutageFallbackExportWorker,
   },
 }
 
