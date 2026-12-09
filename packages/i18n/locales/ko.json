@@ -735,6 +735,7 @@
     "banConfirmTitle": "발신자를 차단하고 끊으시겠습니까?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "발신자가 차단되었고 통화가 종료되었지만, 입력하신 사유를 안전하게 저장하지 못했습니다. 입력한 내용은 그대로 남아 있으며, 나중에 차단에 사유를 추가할 수 있습니다.",
     "banReasonPlaceholder": "사유 (선택)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}",

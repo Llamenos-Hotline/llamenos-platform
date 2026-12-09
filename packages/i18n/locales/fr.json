@@ -735,6 +735,7 @@
     "banConfirmTitle": "Bloquer et raccrocher ?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "L'appelant est banni et l'appel est terminé, mais votre motif n'a pas pu être enregistré de façon sécurisée. Votre texte est toujours là ; vous pourrez ajouter un motif au bannissement plus tard.",
     "banReasonPlaceholder": "Raison (optionnel)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}",

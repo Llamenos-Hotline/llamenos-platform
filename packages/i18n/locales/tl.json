@@ -735,6 +735,7 @@
     "banConfirmTitle": "I-ban at ibaba?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "Na-ban na ang tumawag at tapos na ang tawag, pero hindi nai-save nang ligtas ang iyong dahilan. Nandito pa rin ang iyong teksto; maaari kang magdagdag ng dahilan sa ban sa ibang pagkakataon.",
     "banReasonPlaceholder": "Dahilan (opsyonal)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}",

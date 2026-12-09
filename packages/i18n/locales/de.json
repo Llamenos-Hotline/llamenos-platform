@@ -735,6 +735,7 @@
     "banConfirmTitle": "Anrufer sperren und auflegen?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "Der Anrufer ist gesperrt und das Gespräch beendet, aber Ihre Begründung konnte nicht sicher gespeichert werden. Ihr Text steht weiterhin hier; Sie können die Begründung später zur Sperre hinzufügen.",
     "banReasonPlaceholder": "Grund (optional)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}",

@@ -4336,6 +4336,7 @@
     "banConfirmTitle": "Ban caller and hang up?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "La persona que llamó está bloqueada y la llamada terminó, pero no se pudo guardar tu motivo de forma segura. Tu texto sigue aquí; puedes añadir un motivo al bloqueo más tarde.",
     "banReasonPlaceholder": "Reason (optional)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}"

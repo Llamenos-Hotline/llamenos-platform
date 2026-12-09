@@ -735,6 +735,7 @@
     "banConfirmTitle": "Заблокировать и повесить трубку?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "Звонивший заблокирован, звонок завершён, но причину не удалось надёжно сохранить. Ваш текст остался здесь; причину можно добавить к блокировке позже.",
     "banReasonPlaceholder": "Причина (необязательно)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}",

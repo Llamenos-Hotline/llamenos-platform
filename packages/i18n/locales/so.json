@@ -4547,6 +4547,7 @@
     "banConfirmTitle": "Ban caller and hang up?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "Qofka wacay waa la mamnuucay wicitaankuna wuu dhammaaday, laakiin sababtaada si ammaan ah looma kaydin karin. Qoraalkaagii wali halkan buu yaal; sababta mamnuucidda waad ku dari kartaa mar dambe.",
     "banReasonPlaceholder": "Reason (optional)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}"
