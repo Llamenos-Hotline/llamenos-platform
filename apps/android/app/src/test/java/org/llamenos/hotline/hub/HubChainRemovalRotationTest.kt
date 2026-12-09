@@ -21,6 +21,7 @@ import org.llamenos.hotline.MountedRoutes
 import org.llamenos.hotline.MountedRoutes.Companion.json
 import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
+import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.screenshots.ScreenshotTestApp
 import org.llamenos.protocol.HubChainState
@@ -69,6 +70,9 @@ class HubChainRemovalRotationTest {
 
     /** The 1-based chain POST the server refuses, if any. */
     private var refusedPost = 0
+
+    /** How the server refuses [refusedPost]: its status and its error body. */
+    private var refusal = 500 to """{"error":"unavailable"}"""
     private var posts = 0
     private val granted = mutableListOf<String>()
 
@@ -158,7 +162,7 @@ class HubChainRemovalRotationTest {
             Route("GET", "/api/hubs/:hubId/chain") { json("""{"links":[{"seq":1}],"hasMore":false}""") },
             Route("POST", "/api/hubs/:hubId/chain") { call ->
                 if (++posts == refusedPost) {
-                    json("""{"error":"unavailable"}""", 500)
+                    json(refusal.second, refusal.first)
                 } else {
                     val link = parse(call.body).getValue("link").jsonObject
                     appended += link["intent"]?.jsonObject?.string("type") ?: "${link.string("reason")}:${link.string("rotate")}"
@@ -340,6 +344,30 @@ class HubChainRemovalRotationTest {
         stale = listOf(Stale("admin", listOf("")))
         runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, service.verified.value[hub]?.state ?: state()) }
         assertEquals(listOf("removal:admin"), appended)
+    }
+
+    @Test
+    fun `a keyring link that lost a head race is re-decided on the new head and lands`() {
+        stale = listOf(Stale("admin", listOf("")))
+        refusedPost = 1
+        refusal = 409 to """{"error":"The hub chain head moved","code":"chain_head_moved"}"""
+        runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(2, posts)
+        assertEquals(listOf("removal:admin"), appended)
+    }
+
+    @Test
+    fun `a keyring link refused by any other 409 is not retried and reaches the caller as that refusal`() {
+        stale = listOf(Stale("admin", listOf("")))
+        refusedPost = 1
+        refusal = 409 to """{"error":"The hub would have no admin left","code":"chain_last_admin"}"""
+        val failure = runCatching {
+            runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
+        }.exceptionOrNull()
+        // Re-signing cannot change a refusal that is not a lost race (#3661).
+        assertEquals(1, posts)
+        assertEquals("chain_last_admin", (failure as? ApiException)?.errorCode)
+        assertEquals(emptyList<String>(), appended)
     }
 
     @Test

@@ -172,6 +172,11 @@ class HubChainService @Inject constructor(
 
     // ── One entry point per hub (wire spec §5.7) ──
 
+    /**
+     * The one lock over [queues] and [inFlight]: every read and every write of either
+     * takes this monitor with `synchronized`, and nothing else guards them. Never
+     * `Mutex`-guard them instead — a `withLock` and a `synchronized` are different locks.
+     */
     private val queuesLock = Any()
     private val queues = mutableMapOf<String, Mutex>()
     private val inFlight = mutableMapOf<String, Deferred<Status>>()
@@ -236,10 +241,13 @@ class HubChainService @Inject constructor(
      * Unlike [load], never answers with a verification already in flight: that one may
      * have read the chain before the change, and its grants before they were stored.
      *
-     * The wait is outside [queuesLock] on purpose: the running verification takes that
-     * lock to leave [inFlight], so waiting inside it would never return. Waiting outside
-     * it cannot read a stale chain — an entry is only replaced once the one awaited here
-     * has left, so whatever [load] then joins was started after this call.
+     * [inFlight] is read under [queuesLock], the monitor its writers take; the wait is
+     * outside it, as nothing may suspend inside a monitor. That cannot read a stale
+     * chain: an entry is only replaced once the one awaited here has left, so whatever
+     * [load] then joins was started after this call.
+     *
+     * A cancelled caller stops here and starts no verification. The awaited one's own
+     * failure — its cancellation included — is not this caller's: it starts afresh.
      */
     suspend fun reload(hubId: String): Status {
         val running = synchronized(queuesLock) { inFlight[hubId] }
@@ -247,7 +255,8 @@ class HubChainService @Inject constructor(
             try {
                 running.await()
             } catch (e: CancellationException) {
-                throw e
+                // Rethrown when it is this caller's; otherwise it was the awaited one's.
+                currentCoroutineContext().ensureActive()
             } catch (e: Exception) {
                 // That verification's failure is its own; this one starts afresh below.
             }
@@ -392,8 +401,9 @@ class HubChainService @Inject constructor(
      * Append the `group_epoch` links [next] returns, one at a time, until it returns
      * null (#2961). The crate's keyring builds and signs each one (`rotateGroup`) and
      * keeps the fresh secret, so no host assembles a signed field. Each decision is
-     * made on the head this device has just verified. A lost head race (409)
-     * re-verifies and re-decides, as [appendIntents] does. The next verification
+     * made on the head this device has just verified. A lost head race
+     * (`chain_head_moved`) re-verifies and re-decides, as [appendIntents] does; every
+     * other refusal, the other 409s included, is thrown (#3661). The next verification
      * advances the anchor to the new link and reloads the keyring, which keeps the new
      * epoch's secret now that the chain signs it — and writes this user's own grants of
      * it to the durable outbox ([GroupKeysService.epochLanded]), since until those grants
@@ -426,7 +436,7 @@ class HubChainService @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (e is ApiException && e.code == 409 && ++lost < APPEND_ATTEMPTS) continue
+                if (e is ApiException && e.isChainHeadMoved && ++lost < APPEND_ATTEMPTS) continue
                 // The keyring holds the secret of the link that never landed until it
                 // next loads the chain, and refuses to grant while it does.
                 runCatching { loadNow(hubId) }
