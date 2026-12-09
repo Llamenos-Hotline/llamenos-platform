@@ -32,7 +32,8 @@
  *       keeps the claim, so two claimants never block each other. The sweep
  *       is made only when this branch adds a migration: one `gh pr list`,
  *       plus the paginated file list of each PR whose files that call cut
- *       off (#3643). A PR whose files cannot all be listed fails the check.
+ *       off (#3643). A PR whose files cannot all be listed fails the check,
+ *       and so does a PR list that reaches its limit (#3649).
  *
  * Usage:
  *   bun run migration:claims [--base <rev>] [--against-open-prs] [--pr <n>] [--root <repo>]
@@ -252,6 +253,13 @@ function arg(name: string): string | undefined {
   return v
 }
 
+/**
+ * `gh pr list` stops at `--limit` without saying so, newest first, so what it
+ * drops is the oldest PRs: the ones that keep a claim. A result this long may
+ * be cut, and the sweep refuses it (#3649).
+ */
+const OPEN_PR_LIMIT = 300
+
 /** A `gh pr list` row: `files` may be only the first page of `changedFiles`. */
 type ListedPr = OpenPr & { changedFiles: number }
 
@@ -290,9 +298,15 @@ function allFiles(root: string, pr: ListedPr): OpenPr['files'] {
 function openPrs(root: string, self: string | undefined): { prs: OpenPr[]; selfCreatedAt?: string } {
   const all = JSON.parse(
     ghOut(root, 'gh pr list', [
-      'pr', 'list', '--state', 'open', '--limit', '300', '--json', 'number,createdAt,headRefName,files,changedFiles',
+      'pr', 'list', '--state', 'open', '--limit', String(OPEN_PR_LIMIT), '--json', 'number,createdAt,headRefName,files,changedFiles',
     ]),
   ) as ListedPr[]
+  if (all.length >= OPEN_PR_LIMIT) {
+    throw new Error(
+      `gh pr list returned ${all.length} open PRs, its limit, so the sweep is incomplete: ` +
+        'a PR it left out may claim the same migration',
+    )
+  }
   const branch = git(root, 'rev-parse', '--abbrev-ref', 'HEAD').trim()
   const mine = all.find((p) => (self !== undefined ? String(p.number) === self : p.headRefName === branch))
   return {
