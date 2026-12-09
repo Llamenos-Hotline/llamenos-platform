@@ -329,13 +329,20 @@ export async function adminJobsSettled(): Promise<void> {
 }
 
 async function runAdminJobsNow(hubIds: readonly string[], signer: string, jobs: readonly AdminJob[]): Promise<void> {
-  for (const hubId of hubIds) {
+  // Every member hub's chain is checked first, all at once (multi-hub axiom):
+  // each hub's own queue keeps its checks and appends in order, and hubs do
+  // not wait on each other. Checked one hub at a time, a hub's first check sat
+  // behind every earlier hub's jobs — a hub this device founded has a dozen
+  // reader groups to create, each on a fresh verification — so with many hubs
+  // a new one was not checked for minutes.
+  const statuses = await Promise.all(hubIds.map(hubId => loadHubChain(hubId).catch((err: unknown) => {
+    report(`[admin-jobs] hub ${hubId}: could not check its chain; its jobs wait for a verification`, err)
+    return null
+  })))
+  for (const [i, hubId] of hubIds.entries()) {
     // A chain that could not be checked runs no job: nothing is decided on an
-    // unverified state.
-    const status = await loadHubChain(hubId).catch((err: unknown) => {
-      report(`[admin-jobs] hub ${hubId}: could not check its chain; its jobs wait for a verification`, err)
-      return null
-    })
+    // unverified state. Each job decides again from the head it signs on.
+    const status = statuses[i]
     if (status?.kind !== 'verified') continue
     for (const job of jobs) {
       if (!job.applies(status.verified.state, signer)) continue

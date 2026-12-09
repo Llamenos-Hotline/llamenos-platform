@@ -11,6 +11,7 @@ import type {
   HubChainLink,
   HubChainResponse,
   HubFoundingResponse,
+  HubErasedMembersResponse,
 } from '@protocol/schemas/hub-chain'
 import type { z } from 'zod'
 import type { EncryptedDeviceKeys } from '../src/client/lib/platform'
@@ -674,6 +675,14 @@ type BackgroundHubReads = {
    * hub (#2855). A hub nobody has been invited into has nobody pending.
    */
   readonly 'pending-members': HubPendingMembersResponse
+  /**
+   * The same runner's `revoke-erased-members` job (#2961 Model 3) asks which
+   * members the server reports erased or deactivated. Left to the real
+   * backend, that read answers `HUB_NOT_FOUND` and the client drops the pinned
+   * hub (#2855), so every hub-scoped page after it renders against no hub. A
+   * hub nobody has been invited into has erased nobody.
+   */
+  readonly 'erased-members': HubErasedMembersResponse
 }
 
 const BACKGROUND_HUB_READS: BackgroundHubReads = {
@@ -688,6 +697,7 @@ const BACKGROUND_HUB_READS: BackgroundHubReads = {
   'keys/stale-headers': { stale: [] },
   'simulated-telephony/status': { available: false, enabled: false },
   'pending-members': { members: [] },
+  'erased-members': { members: [] },
 }
 
 /**

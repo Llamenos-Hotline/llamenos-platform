@@ -455,3 +455,36 @@ describe('runAdminJobs reporting', () => {
     }
   })
 })
+
+// Multi-hub axiom: a member hub's first chain check must not wait for another
+// hub's jobs. A hub this device founded has a dozen reader groups to create,
+// each on a fresh verification; checked one hub at a time, a new hub's chain
+// was not checked for minutes behind them (offline-resilience.spec.ts, #3247).
+describe('runAdminJobs across hubs', () => {
+  it("checks every hub's chain before any hub's jobs run, so no hub's check waits on another's work", async () => {
+    const { loadHubChain } = await import('./hub-chain')
+    const checked = vi.mocked(loadHubChain)
+    checked.mockClear()
+    mocks.state = stateWith({ adminPerms: ALL, defined: [] })
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const ran: string[] = []
+    const slow = {
+      id: 'slow',
+      applies: () => true,
+      async run(hubId: string) {
+        ran.push(`start:${hubId}`)
+        if (hubId === 'hub-1') await held
+        ran.push(`end:${hubId}`)
+      },
+    }
+    const run = runAll(['hub-1', 'hub-2', 'hub-3'], ADMIN, [slow])
+    await vi.waitFor(() => expect(ran).toEqual(['start:hub-1']))
+    // hub-1's jobs are still running: every other hub has been checked anyway.
+    expect(checked.mock.calls.map(([hub]) => hub)).toEqual(['hub-1', 'hub-2', 'hub-3'])
+    release()
+    await run
+    // The jobs themselves still run one hub at a time, in order.
+    expect(ran).toEqual(['start:hub-1', 'end:hub-1', 'start:hub-2', 'end:hub-2', 'start:hub-3', 'end:hub-3'])
+  })
+})
