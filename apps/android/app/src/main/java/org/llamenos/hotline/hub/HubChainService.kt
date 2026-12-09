@@ -296,9 +296,11 @@ class HubChainService @Inject constructor(
     /**
      * Sign and append the links [intents] names, as this user, on the head this
      * device has just verified (§5.1): verify, decide against the verified state,
-     * sign each through the crate, append. A lost race (409) re-reads,
-     * re-verifies, re-decides and re-signs. Every role write takes this path; the
-     * server has no unsigned role write (#3133).
+     * sign each through the crate, append. A lost race (`chain_head_moved`)
+     * re-reads, re-verifies, re-decides and re-signs; every other refusal, the
+     * other 409s included (`chain_last_admin`), is thrown to the caller at once
+     * as the [ApiException] that names it (#3661). Every role write takes this
+     * path; the server has no unsigned role write (#3133).
      */
     suspend fun appendIntents(hubId: String, intents: suspend (HubChainVerified) -> List<JsonObject>): HubChainVerified {
         val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
@@ -320,7 +322,7 @@ class HubChainService @Inject constructor(
                         prev = signed.head
                     }
                 } catch (e: ApiException) {
-                    if (e.code == 409 && attempt < APPEND_ATTEMPTS) continue
+                    if (e.isChainHeadMoved && attempt < APPEND_ATTEMPTS) continue
                     throw e
                 }
                 val after = loadNow(hubId)
