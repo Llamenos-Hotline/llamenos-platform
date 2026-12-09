@@ -206,9 +206,17 @@ class CaseDetailSteps : BaseSteps() {
         // The app shows "unassign" only for a case whose assignees include the signed-in user, and
         // disables "assign to me" then (CaseDetailScreen). Wait for the outcome the app shows -
         // assigned, or the error it raised - and fail on anything but the first.
-        composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithTag("case-unassign-btn").fetchSemanticsNodes().isNotEmpty() ||
-                composeRule.onAllNodesWithTag("case-detail-action-error").fetchSemanticsNodes().isNotEmpty()
+        try {
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodesWithTag("case-unassign-btn").fetchSemanticsNodes().isNotEmpty() ||
+                    composeRule.onAllNodesWithTag("case-detail-action-error").fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError(
+                "The case never showed as assigned to the signed-in user (no unassign button) and the app " +
+                    "raised no error. On screen: ${tagsOnScreen()}",
+                e,
+            )
         }
         val errors = composeRule.onAllNodesWithTag("case-detail-action-error").fetchSemanticsNodes()
         if (errors.isNotEmpty()) {
