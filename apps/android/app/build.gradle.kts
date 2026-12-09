@@ -265,6 +265,7 @@ val copyFeatureFiles by tasks.registering(Copy::class) {
     from("${rootProject.projectDir}/../../packages/test-specs/features/core/contacts.feature") { into("core") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/core/dashboard.feature") { into("core") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/core/note-encryption.feature") { into("core") }
+    from("${rootProject.projectDir}/../../packages/test-specs/features/core/role-deletion.feature") { into("core") }
     into("src/androidTest/assets/features")
 }
 
