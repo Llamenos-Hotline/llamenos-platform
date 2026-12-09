@@ -32,6 +32,12 @@ class FakeThreadKeys(
      */
     val bringCurrentGates = mutableMapOf<String, CompletableDeferred<Unit>>()
 
+    /**
+     * A conversation id named here does not finish opening its messages until its gate is
+     * completed — a load suspended inside the open, after it has checked what is selected.
+     */
+    val openGates = mutableMapOf<String, CompletableDeferred<Unit>>()
+
     /** When set, a message of conversation `id` opens as `openedTextFor(id)` instead of [openedText]. */
     var openedTextFor: ((conversationId: String) -> String)? = null
 
@@ -41,6 +47,7 @@ class FakeThreadKeys(
     }
 
     override suspend fun open(hubId: String, conversationId: String, messages: List<Message>): Map<String, ThreadOpenOutcome> {
+        openGates[conversationId]?.await()
         val text = openedTextFor?.invoke(conversationId) ?: openedText
         return messages.associate { it.id to (outcome ?: ThreadOpenOutcome.Opened(text)) }
     }

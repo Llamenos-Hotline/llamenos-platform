@@ -30,7 +30,8 @@ import org.llamenos.hotline.api.WebSocketService
  * opens B (current) must keep seeing B: if A's load later wrote its messages, B would
  * stay selected with another caller's messages on screen — and a reply typed there is
  * sealed and sent to B's contact. Both orders that await the key and then load — opening
- * and assigning — are held here with a gate, never a sleep.
+ * and assigning — are held here with a gate, never a sleep, and so is a load already
+ * past its check of what is selected, suspended while it opens the messages.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConversationsStaleLoadTest {
@@ -119,6 +120,28 @@ class ConversationsStaleLoadTest {
             advanceUntilIdle()
 
             gateA.complete(Unit)
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            assertEquals("conv-b", state.selectedConversation?.id)
+            assertEquals(listOf("a message of conv-b"), state.messages.map { it.text })
+        }
+
+    @Test
+    fun `a load suspended while opening one conversation's messages never writes them into the one opened after it`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            val (a, b) = vm.uiState.value.conversations
+            val gateA = CompletableDeferred<Unit>().also { threadKeys.openGates[a.id] = it }
+
+            vm.openConversation(a) // A's load has read A as selected, and is opening its messages
+            advanceUntilIdle()
+            vm.openConversation(b)
+            advanceUntilIdle()
+            assertEquals(listOf("a message of conv-b"), vm.uiState.value.messages.map { it.text })
+
+            gateA.complete(Unit) // A's messages open only now
             advanceUntilIdle()
 
             val state = vm.uiState.value
