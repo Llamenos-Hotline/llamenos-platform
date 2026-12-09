@@ -1,8 +1,11 @@
 package org.llamenos.hotline.hub
 
 import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.llamenos.hotline.api.ApiService
@@ -36,17 +39,21 @@ class AdminJobRunner @Inject constructor(
     private val jobs: List<Job> = listOf(SIGN_PENDING_MEMBERS)
     private val running = Mutex()
 
-    /** Run every applicable job in every hub of [hubIds]; one failure never stops the others. */
-    suspend fun run(hubIds: List<String>, signer: String) {
-        if (!running.tryLock()) return
+    /**
+     * Run every applicable job in every hub of [hubIds]; one failure never stops the
+     * others, and cancellation stops them all. Off the caller's dispatcher, so
+     * [running] is released even if that dispatcher never runs again (#3653).
+     */
+    suspend fun run(hubIds: List<String>, signer: String): Unit = withContext(Dispatchers.Default) {
+        if (!running.tryLock()) return@withContext
         try {
             for (hubId in hubIds) {
-                val status = runCatching { hubChain.load(hubId) }.getOrNull()
+                val status = attempt { hubChain.load(hubId) }.getOrNull()
                 val verified = hubChain.verified.value[hubId]
                 if (status !is HubChainService.Status.Verified || verified == null) continue
                 for (job in jobs) {
-                    if (!runCatching { job.applies(hubChain, verified.state, signer) }.getOrDefault(false)) continue
-                    runCatching { job.run(hubChain, apiService, hubId, signer, verified.state) }
+                    if (!attempt { job.applies(hubChain, verified.state, signer) }.getOrDefault(false)) continue
+                    attempt { job.run(hubChain, apiService, hubId, signer, verified.state) }
                         .onFailure { Log.w(TAG, "${job.id} in hub $hubId failed", it) }
                 }
             }
@@ -54,6 +61,10 @@ class AdminJobRunner @Inject constructor(
             running.unlock()
         }
     }
+
+    /** [step]'s outcome — unless this run was cancelled, which `runCatching` alone would swallow. */
+    private suspend fun <T> attempt(step: suspend () -> T): Result<T> =
+        runCatching { step() }.also { currentCoroutineContext().ensureActive() }
 
     companion object {
         private const val TAG = "AdminJobRunner"

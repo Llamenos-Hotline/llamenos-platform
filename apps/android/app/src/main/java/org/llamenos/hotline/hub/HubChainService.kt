@@ -5,11 +5,14 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -96,7 +99,13 @@ class HubChainService @Inject constructor(
         IllegalStateException("Sealing is stopped in hub $hubId: its authority chain is not verified")
 
     private val json = Json { ignoreUnknownKeys = true }
-    private val anchorLock = Mutex()
+
+    // This is a process-wide singleton, so no lock here may be owned by a coroutine
+    // that depends on its CALLER's dispatcher to release it: a dispatcher that stops
+    // running would hold it for good, and every later save with it (#3653). The two
+    // monitors guard sections that never suspend; the per-hub queue, which does
+    // suspend, runs on this service's own dispatcher ([serialised]).
+    private val anchorLock = Any()
     private val _statuses = MutableStateFlow<Map<String, Status>>(emptyMap())
     private val _verified = MutableStateFlow<Map<String, HubChainVerified>>(emptyMap())
 
@@ -119,7 +128,7 @@ class HubChainService @Inject constructor(
         return json.decodeFromString<Map<String, ChainHead>>(raw)
     }
 
-    private suspend fun anchor(hubId: String): ChainHead? = anchorLock.withLock { anchors()[hubId] }
+    private fun anchor(hubId: String): ChainHead? = synchronized(anchorLock) { anchors()[hubId] }
 
     /** A head that would move the anchor backwards or sideways (wire spec §5.7). */
     class AnchorForkException(message: String) : IllegalStateException(message)
@@ -129,7 +138,7 @@ class HubChainService @Inject constructor(
      * forward. A lower seq is refused and an equal seq with a different hash is a
      * fork — both throw [AnchorForkException]. The caller holds the hub's queue.
      */
-    suspend fun advanceAnchor(hubId: String, head: ChainHead) = anchorLock.withLock {
+    fun advanceAnchor(hubId: String, head: ChainHead): Unit = synchronized(anchorLock) {
         val all = anchors()
         val known = all[hubId]
         if (known != null) {
@@ -138,7 +147,7 @@ class HubChainService @Inject constructor(
             }
             if (head.seq == known.seq) {
                 if (head.hash != known.hash) throw AnchorForkException("a different link at the anchored seq ${known.seq}")
-                return@withLock
+                return@synchronized
             }
         }
         keyValueStore.store(KEY_ANCHORS, json.encodeToString(all + (hubId to head)))
@@ -146,15 +155,15 @@ class HubChainService @Inject constructor(
 
     // ── One entry point per hub (wire spec §5.7) ──
 
-    private val queuesLock = Mutex()
+    private val queuesLock = Any()
     private val queues = mutableMapOf<String, Mutex>()
     private val inFlight = mutableMapOf<String, Deferred<Status>>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** Run [step] alone for [hubId]: a verification and every append that moves the anchor are one critical section. */
     private suspend fun <T> serialised(hubId: String, step: suspend () -> T): T {
-        val mutex = queuesLock.withLock { queues.getOrPut(hubId) { Mutex() } }
-        return mutex.withLock { step() }
+        val mutex = synchronized(queuesLock) { queues.getOrPut(hubId) { Mutex() } }
+        return withContext(Dispatchers.Default) { mutex.withLock { step() } }
     }
 
     // ── Load ──
@@ -193,12 +202,12 @@ class HubChainService @Inject constructor(
      * already in flight for the hub.
      */
     suspend fun load(hubId: String): Status {
-        val pending = queuesLock.withLock {
+        val pending = synchronized(queuesLock) {
             inFlight[hubId] ?: scope.async {
                 try {
                     serialised(hubId) { loadNow(hubId) }
                 } finally {
-                    queuesLock.withLock { inFlight.remove(hubId) }
+                    synchronized(queuesLock) { inFlight.remove(hubId) }
                 }
             }.also { inFlight[hubId] = it }
         }
@@ -444,8 +453,11 @@ class HubChainService @Inject constructor(
                 put("userChains", JsonArray(chains))
                 if (anchor != null) put("anchor", buildJsonObject { put("seq", anchor.seq); put("hash", anchor.hash) })
             }
-            // The crate's only failure here is its verdict on the record.
-            runCatching { json.decodeFromString<InviteVerified>(crate(request)) }.getOrNull()
+            // The crate's only failure here is its verdict on the record — cancellation,
+            // which `runCatching` also catches, is not one.
+            runCatching { json.decodeFromString<InviteVerified>(crate(request)) }
+                .also { currentCoroutineContext().ensureActive() }
+                .getOrNull()
         }
     }
 
