@@ -11,7 +11,7 @@
  */
 import { z } from 'zod'
 import { hexBytes, hexBytesBetween, hpkeKeyWrapCtSchema, kemEnc, kemPk } from './common'
-import { chainHeadSchema, type HubChainInput, type HubChainLink } from './hub-chain'
+import { chainHeadSchema, hubChainLinkSchema, type HubChainInput, type HubChainLink } from './hub-chain'
 
 const hex16Schema = hexBytes(16)
 const hex32Schema = hexBytes(32)
@@ -245,6 +245,22 @@ export type GroupGrant = z.infer<typeof groupGrantSchema>
 export const postGroupGrantsBodySchema = z.object({ grants: z.array(groupGrantSchema).min(1).max(500) })
 export type PostGroupGrantsBody = z.infer<typeof postGroupGrantsBodySchema>
 
+/**
+ * `POST /api/hubs/:hubId/chain`: one signed link. A `group_epoch` link is sent
+ * WITH its epoch's grants (`rotateGroup`'s answer), and the server stores both
+ * in one transaction: an epoch is never on the chain with nobody able to open
+ * it, whatever happens to the signing device after the append (#3247). Each
+ * grant is of that link's group and epoch, made by its signer, and verified
+ * against the chain the link extends. The grants route's limit applies: a
+ * larger rotation sends the signer's own and the escrow grants here (the crate
+ * orders them first) and the rest through `POST …/keys/grants`.
+ */
+export const appendHubChainLinkBodySchema = z.object({
+  link: hubChainLinkSchema,
+  grants: z.array(groupGrantSchema).max(500).optional(),
+})
+export type AppendHubChainLinkBody = z.infer<typeof appendHubChainLinkBodySchema>
+
 /** `GET /api/hubs/:hubId/grants`: the grants addressed to the caller's devices, or (`all=1`, group managers) every grant's index. */
 export const groupGrantsResponseSchema = z.object({ grants: z.array(groupGrantSchema) })
 export type GroupGrantsResponse = z.infer<typeof groupGrantsResponseSchema>
@@ -359,6 +375,7 @@ export interface MintedGeneration1 {
  */
 export interface V2ServerOps {
   verifyGrant: { request: { chain: HubChainInput; grant: GroupGrant }; answer: { ok: true } }
+  verifyGrants: { request: { chain: HubChainInput; grants: GroupGrant[] }; answer: { ok: true } }
   currentEpochs: { request: { chain: HubChainInput }; answer: CurrentEpochsResponse }
   sealFor: {
     request: {
@@ -424,6 +441,17 @@ export interface V2Unreachable {
 }
 
 /**
+ * A rotation the crate made (`rotateGroup`): the signed `group_epoch` link and
+ * its epoch's grants, signed against the chain the link extends — this user's
+ * own devices first, then the escrow key, then every other member device.
+ */
+export interface V2Rotation {
+  link: HubChainLink
+  grants: GroupGrant[]
+  unreachable: V2Unreachable[]
+}
+
+/**
  * The request and answer of each `group_keys::call` op — the client's one
  * format-2 entry point (desktop `v2_call`, mobile `mobileV2`). Epoch and
  * thread secrets never leave the crate.
@@ -441,7 +469,8 @@ export interface V2ClientOps {
   rewrap: { request: { format: number; doc: DocRef; tier: SealedTierName; header: SealedHeader; to: GroupRef }; answer: SealedHeader }
   rotateGroup: {
     request: { hub: string; signerUserHead: { seq: number; hash: string }; target: Partial<{ group: string; kind: string; subject: string }>; reason: 'create' | 'removal' | 'schedule' | 'device' }
-    answer: HubChainLink
+    /** Append `link` WITH `grants` (`appendHubChainLinkBodySchema`): the epoch is then never held by this keyring alone. */
+    answer: V2Rotation
   }
   pendingGrants: { request: { hub: string; existing: GroupGrantIndex[] }; answer: { grants: GroupGrant[]; unreachable: V2Unreachable[] } }
   mintThread: { request: { hub: string; thread: string; gen: number; readers: GroupRef[] }; answer: ThreadGeneration }

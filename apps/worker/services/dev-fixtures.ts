@@ -282,13 +282,18 @@ export class DevFixtureService {
     return keyring
   }
 
-  /** `rotateGroup` with reason `create` in `keyring`, appended; the keyring keeps the fresh secret. */
+  /**
+   * `rotateGroup` with reason `create` in `keyring`, appended with its grants
+   * in one transaction, as the app appends a rotation (#3247).
+   */
   private async appendKeyringLink(hubId: string, keyring: FixtureKeyring, signerUserHead: ChainHead, target: GroupRef): Promise<void> {
     for (let attempt = 1; attempt <= APPEND_ATTEMPTS; attempt++) {
       keyring.call('loadHub', { chain: await this.parts.groupKeys.chainInput(this.db, hubId) })
-      const link = keyring.call('rotateGroup', { hub: hubId, signerUserHead, target, reason: 'create' })
+      const { link, grants } = keyring.call('rotateGroup', { hub: hubId, signerUserHead, target, reason: 'create' })
       try {
-        await this.parts.hubChain.append(hubId, link)
+        await this.parts.hubChain.append(hubId, link, async tx => {
+          await this.parts.groupKeys.putRotationGrantsInTx(tx, hubId, link.signerUser, link, grants)
+        })
         return
       } catch (e) {
         if (!(e instanceof ServiceError && e.code === 'chain_head_moved')) throw e

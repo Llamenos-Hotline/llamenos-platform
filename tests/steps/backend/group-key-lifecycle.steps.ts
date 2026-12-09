@@ -23,7 +23,7 @@ import {
 } from '../../v2-keyring-helpers'
 import { buildSigchainLink, deviceAddPayload, getSigchainViaApi, randomTestDevice, testDevice } from '../../identity-helpers'
 import { HUB_VALUE_SCHEMA_VERSION, type CurrentEpochsResponse, type GroupGrantIndexResponse, type GroupGrantsResponse, type HubTier } from '@protocol/schemas/sealed'
-import type { HubChainLink, HubErasedMembersResponse } from '@protocol/schemas/hub-chain'
+import type { HubErasedMembersResponse } from '@protocol/schemas/hub-chain'
 
 // ── Local State ────────────────────────────────────────────────────
 
@@ -267,10 +267,11 @@ When("the admin's device rotates the members group and grants the new epoch", as
   await loadHubKeyringViaApi(request, hubId)
   const { group, epoch } = await membersGroup(request, hubId)
   st(world).previousEpoch = epoch
-  const link: HubChainLink = await v2CallViaApi(request, ADMIN_SEED, 'rotateGroup', {
+  const { link, grants } = await v2CallViaApi(request, ADMIN_SEED, 'rotateGroup', {
     hub: hubId, signerUserHead: await founderHead(request, ADMIN_SEED), target: { group }, reason: 'removal',
   })
-  const appended = await apiPost(request, `/hubs/${hubId}/chain`, { link })
+  // The rotation's grants go with its link, as the app appends one (#3247).
+  const appended = await apiPost(request, `/hubs/${hubId}/chain`, { link, grants })
   expect(appended.status).toBe(201)
   await loadHubKeyringViaApi(request, hubId)
   await grantPendingEpochsViaApi(request, hubId)

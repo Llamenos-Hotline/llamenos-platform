@@ -383,18 +383,21 @@ describe('the grant outbox: a fresh epoch is never only in memory (#2961)', () =
     expect(mocks.outbox.get('hub-o')).toEqual([])
   })
 
-  it('a rotation that landed is written to the outbox on the next verification, before any upload', async () => {
-    gk.epochLanded('hub-o', { body: { type: 'group_epoch', group: NEW, epoch: 2 } } as never)
+  it('a rotation needs no outbox: its grants came with its link, so after a lock the next verification adopts it from the server', async () => {
+    // #3247: the rotation's own grant was stored with its link. The lock right
+    // after the append drops everything this module and the keyring held…
+    for (const l of mocks.lockListeners) l()
+    expect(gk.heldEpochs('hub-o')).toEqual([])
+    // …and the next verification adopts the epoch from what the server serves.
+    mocks.myGrants = [mine]
     mocks.answers.loadHub = {}
-    mocks.answers.adoptGrants = { adopted: [], alerts: [] }
+    mocks.answers.adoptGrants = { adopted: [{ group: NEW, epoch: 2 }], alerts: [] }
     mocks.answers.heldEpochs = { held: [{ group: NEW, epoch: 2 }] }
-    mocks.answers.pendingGrants = { grants: [mine, theirs], unreachable: [] }
     await gk.syncKeyring('hub-o', input)
-    expect(mocks.outbox.get('hub-o')).toEqual([mine])
-    expect(mocks.posted).toEqual([])
-    // Written once: the next verification does not compute it again.
-    mocks.calls = []
-    await gk.syncKeyring('hub-o', input)
+    expect(mocks.calls.find(c => c.op === 'adoptGrants')?.request).toEqual({ hub: 'hub-o', grants: [mine] })
+    expect(gk.heldEpochs('hub-o')).toEqual([{ group: NEW, epoch: 2 }])
+    // Nothing to stash or upload on the way: no pending-grant step runs.
     expect(mocks.calls.map(c => c.op)).not.toContain('pendingGrants')
+    expect(mocks.outbox.get('hub-o') ?? []).toEqual([])
   })
 })

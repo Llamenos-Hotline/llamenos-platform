@@ -12,15 +12,18 @@
  *   visible alert, never a silent skip (#2961 A2);
  * - sealing goes to the declared groups' CURRENT epochs per the chain, and a
  *   forked hub refuses (the crate's `chain_fork`);
- * - a fresh epoch's secret is in the keyring alone (cleared on lock) until its
- *   grants are stored. This user's own grants of every unstored epoch go to a
- *   durable outbox (`platform.ts` `updateGrantOutbox`) on the first verification
- *   after its link lands and before any upload; every verification re-adopts
- *   them, and the pending-grant job retries the upload until the server's index
- *   lists them. A rotation whose grants did not upload stays visibly pending
- *   (`grantsPending`), never logged and forgotten.
+ * - a fresh epoch is never held by this keyring alone: the crate's
+ *   `rotateGroup` answers the signed link WITH the epoch's grants, signed
+ *   against the chain the link extends, and the link is appended with them —
+ *   the server stores both in one transaction (#3247). A lock, a crash or a
+ *   lost response after the append loses nothing: every holder, this device
+ *   included, re-adopts the epoch from the server.
+ * - grants the pending-grant job makes later (a member's new device) keep this
+ *   user's own in a durable outbox (`platform.ts` `updateGrantOutbox`) until
+ *   the server's index lists them; every verification re-adopts them. Grants
+ *   that did not upload stay visibly pending (`grantsPending`).
  */
-import type { ChainHead, HubChainInput, HubChainLink, HubChainState } from '@protocol/schemas/hub-chain'
+import type { ChainHead, HubChainInput, HubChainState } from '@protocol/schemas/hub-chain'
 import {
   type GroupGrant,
   ADMINS_GROUP,
@@ -36,6 +39,7 @@ import {
   type HostOpenableTierName,
   type SealedTierName,
   type V2KeyAlert,
+  type V2Rotation,
   type V2RotationPending,
   type V2Unreachable,
 } from '@protocol/schemas/sealed'
@@ -66,8 +70,6 @@ const alerts = new Map<string, V2KeyAlert[]>()
 const held = new Map<string, { group: string; epoch: number }[]>()
 /** Per hub, the admin jobs' outstanding work, as the last run left it (admin view). */
 const pendingWork = new Map<string, GroupKeysPendingWork>()
-/** Per hub, the `group:epoch`s this device rotated whose own grants are not in the outbox yet. */
-const unstashed = new Map<string, Set<string>>()
 /** Per hub, the members this device signed out because the server reported them erased. */
 const erasureRevoked = new Map<string, string[]>()
 
@@ -110,7 +112,6 @@ onLock(() => {
   alerts.clear()
   held.clear()
   pendingWork.clear()
-  unstashed.clear()
   erasureRevoked.clear()
   for (const hubId of new Set(hubs)) changed(hubId)
 })
@@ -214,7 +215,6 @@ export async function syncKeyring(hubId: string, input: HubChainInput): Promise<
   // the chain never signed it, or it no longer verifies. The rest stay until stored.
   const heldKeys = new Set(nowHeld.map(h => `${h.group}:${h.epoch}`))
   await changeOutbox(hubId, entries => entries.filter(g => heldKeys.has(`${g.group}:${g.epoch}`)))
-  await stashLanded(hubId)
 }
 
 // --- The grant outbox (#2961) ---
@@ -229,27 +229,6 @@ async function changeOutbox(hubId: string, change: (entries: GroupGrant[]) => Gr
     return [...byKey.values()]
   })
   notePending(hubId, { grantsPending: [...new Set(next.map(g => g.group))].sort() })
-}
-
-/**
- * Record that a `group_epoch` link this device signed has landed. Its secret is
- * in this process's keyring only, so the next verification ({@link syncKeyring})
- * writes this user's own grants of it to the outbox before anything can lose it.
- */
-export function epochLanded(hubId: string, link: HubChainLink): void {
-  const { group, epoch } = link.body as { group?: unknown; epoch?: unknown }
-  if (link.body.type !== 'group_epoch' || typeof group !== 'string' || typeof epoch !== 'number') return
-  const set = unstashed.get(hubId) ?? new Set<string>()
-  set.add(`${group}:${epoch}`)
-  unstashed.set(hubId, set)
-}
-
-/** Write the outbox for every epoch of `hubId` this device rotated and has not yet written. */
-async function stashLanded(hubId: string): Promise<void> {
-  const landed = [...(unstashed.get(hubId) ?? [])]
-  if (landed.length === 0) return
-  await prepareGrants(hubId)
-  for (const key of landed) unstashed.get(hubId)?.delete(key)
 }
 
 /** The members group: every user holding a role grant in the hub (#2961 decision 1). */
@@ -364,10 +343,10 @@ export const SCHEDULED_ROTATION = { subjects: ['admin', 'members'], periodDays: 
  * Models 3 and 7), then a group whose declared rotation period has passed
  * (reason `schedule`, decision 4). A user group is left to its subject's device
  * ({@link nextOwnUserGroupLink}), which alone may sign it. The crate's keyring
- * builds and signs the link and keeps the fresh secret; the caller appends it
- * ({@link appendKeyringLinks}).
+ * builds and signs the link, keeps the fresh secret and answers the epoch's
+ * grants with it; the caller appends both together (`appendKeyringLinks`).
  */
-export async function nextGroupEpochLink(hubId: string, state: HubChainState, signerUserHead: ChainHead): Promise<HubChainLink | null> {
+export async function nextGroupEpochLink(hubId: string, state: HubChainState, signerUserHead: ChainHead): Promise<V2Rotation | null> {
   const signer = user()
   const missing = HUB_PURPOSE_GROUPS.find(target => !state.groups.some(g => g.kind === target.kind && g.subject === target.subject))
   if (missing !== undefined) {
@@ -403,7 +382,7 @@ export async function nextRemovalEpochLink(
   hubId: string,
   signerUserHead: ChainHead,
   due: (pending: V2RotationPending) => boolean = () => true,
-): Promise<HubChainLink | null> {
+): Promise<V2Rotation | null> {
   const first = (await refreshRotationPending(hubId)).find(p => p.kind !== 'user' && due(p))
   return first
     ? v2Call(user(), 'rotateGroup', { hub: hubId, signerUserHead, target: { group: first.group }, reason: 'removal' })
@@ -449,7 +428,7 @@ export function scheduledRotationDue(hubId: string, state: HubChainState, now: n
  * group's epochs are signed by its subject's own device (§5.6), so every
  * member's client runs this, not an admin's.
  */
-export async function nextOwnUserGroupLink(hubId: string, state: HubChainState, signerUserHead: ChainHead): Promise<HubChainLink | null> {
+export async function nextOwnUserGroupLink(hubId: string, state: HubChainState, signerUserHead: ChainHead): Promise<V2Rotation | null> {
   const signer = user()
   if (!state.groups.some(g => g.kind === 'user' && g.subject === signer)) {
     return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { kind: 'user', subject: signer }, reason: 'create' })
@@ -470,8 +449,7 @@ export function missingRotationPolicies(state: HubChainState): { type: 'rotation
 
 /**
  * This hub's grants still to upload, with this user's own written to the
- * outbox first: the only copy of a fresh epoch's secret outside this process
- * is then on disk. An outbox grant the server's index lists is stored, and
+ * outbox first. An outbox grant the server's index lists is stored, and
  * leaves it. Whatever the crate did not grant is kept for the admin view.
  */
 async function prepareGrants(hubId: string): Promise<GroupGrant[]> {

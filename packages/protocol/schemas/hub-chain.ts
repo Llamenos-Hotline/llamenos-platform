@@ -256,10 +256,9 @@ export const hubChainResponseSchema = z.object({
 export type HubChainResponse = z.infer<typeof hubChainResponseSchema>
 
 /** Append one link. The link's `prevHash` and `seq` are its compare-and-set against the head. */
-export const appendHubChainLinkBodySchema = z.object({
-  link: hubChainLinkSchema,
-})
-export type AppendHubChainLinkBody = z.infer<typeof appendHubChainLinkBodySchema>
+// `POST /api/hubs/:hubId/chain`'s body is `appendHubChainLinkBodySchema` in
+// ./sealed: a `group_epoch` link carries its epoch's grants, and the grant
+// schema lives there.
 
 export const appendHubChainLinkResponseSchema = z.object({
   head: chainHeadSchema,

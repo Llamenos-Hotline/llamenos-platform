@@ -33,6 +33,7 @@ import type {
   ThreadGenerationRecord,
   V2ThreadAssignee,
 } from '@protocol/schemas/sealed'
+import type { HubChainLink } from '@protocol/schemas/hub-chain'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import { ADMINS_GROUP, HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, SEALED_PLAINTEXT_MAX_BYTES, SEALED_TIER_NUMBER, sealedBlobWithin, type StoredSealedTier } from '@protocol/schemas/sealed'
 import type { Database } from '../db'
@@ -144,50 +145,74 @@ export class GroupKeysService {
    * then another device's pending-grant job still offers them their epochs.
    */
   async putGrants(hubId: string, caller: string, grants: GroupGrant[]): Promise<number> {
-    return this.db.transaction(async (tx) => {
-      // A removal deletes the leaver's grants, and a shred every grant: an
-      // upload racing either commits first and is deleted, or verifies against
-      // the chain without them — or, after a shred, is refused.
-      await holdHubForKeyWrite(tx, hubId)
-      const chain = await this.chainInput(tx, hubId)
-      for (const g of grants) {
-        if (g.hub !== hubId) throw new V2RejectedError('grant_wrong_hub', 'A grant names another hub')
-        if (g.granterUser !== caller) throw new ServiceError(403, 'A grant is uploaded by its granter')
-        crate(() => v2ServerCall('verifyGrant', { chain, grant: g }))
+    return this.db.transaction(tx => this.putGrantsInTx(tx, hubId, caller, grants))
+  }
+
+  /**
+   * Store a rotation's grants in the transaction appending its `group_epoch`
+   * link (#3247): the link and its grants commit together, so an epoch is never
+   * on the chain held by its signing device's memory alone. Each grant is of
+   * that link's group and epoch and made by its signer; the checks are
+   * {@link putGrants}', against the chain the link has just extended.
+   */
+  async putRotationGrantsInTx(tx: Tx, hubId: string, caller: string, link: HubChainLink, grants: GroupGrant[]): Promise<number> {
+    const body = link.body as { type: string; group?: unknown; epoch?: unknown }
+    if (body.type !== 'group_epoch') {
+      throw new V2RejectedError('grant_wrong_link', 'Only a group_epoch link is appended with grants')
+    }
+    if (link.signerUser !== caller) throw new ServiceError(403, 'A rotation is appended by its signer')
+    for (const g of grants) {
+      if (g.group !== body.group || g.epoch !== body.epoch) {
+        throw new V2RejectedError('grant_wrong_link', 'A grant appended with a link is of that link\'s group and epoch')
       }
-      // FOR SHARE: an erasure holds the row from its first statement to its
-      // commit, so an upload racing it reads the status it commits, and one
-      // that got here first is deleted by the erasure that waits on it.
-      const owners = [...new Set(grants.map(g => g.ownerUser).filter(o => o !== ''))]
-      const accounts = owners.length === 0
-        ? []
-        : await tx.select({ pubkey: users.pubkey, status: users.status, active: users.active }).from(users).where(inArray(users.pubkey, owners)).for('share')
-      // A deactivated account is held out the same way until its revoke lands:
-      // a pending-grant job would otherwise hand it the epoch that rotation made.
-      const heldOut = new Set(accounts.filter(a => a.status === 'erased' || !a.active).map(a => a.pubkey))
-      const rows = grants.filter(g => !heldOut.has(g.ownerUser)).map(g => ({
-        hubId,
-        groupId: g.group,
-        epoch: g.epoch,
-        cryptoFormat: g.format,
-        rkind: g.rkind,
-        rkeyId: g.rkeyId,
-        ownerUser: g.ownerUser,
-        pukGeneration: g.pukGeneration,
-        enc: g.enc,
-        ct: g.ct,
-        granterUser: g.granterUser,
-        granterDevice: g.granterDevice,
-        granterHeadSeq: g.granterHead.seq,
-        granterHeadHash: g.granterHead.hash,
-        granterUserHeadSeq: g.granterUserHead.seq,
-        granterUserHeadHash: g.granterUserHead.hash,
-        sig: g.sig,
-      }))
-      if (rows.length === 0) return 0
-      const inserted = await tx.insert(groupGrants).values(rows).onConflictDoNothing().returning({ g: groupGrants.groupId })
-      return inserted.length
-    })
+    }
+    return this.putGrantsInTx(tx, hubId, caller, grants)
+  }
+
+  private async putGrantsInTx(tx: Tx, hubId: string, caller: string, grants: GroupGrant[]): Promise<number> {
+    // A removal deletes the leaver's grants, and a shred every grant: an
+    // upload racing either commits first and is deleted, or verifies against
+    // the chain without them — or, after a shred, is refused.
+    await holdHubForKeyWrite(tx, hubId)
+    const chain = await this.chainInput(tx, hubId)
+    for (const g of grants) {
+      if (g.hub !== hubId) throw new V2RejectedError('grant_wrong_hub', 'A grant names another hub')
+      if (g.granterUser !== caller) throw new ServiceError(403, 'A grant is uploaded by its granter')
+    }
+    // One verification of the chain for the batch.
+    if (grants.length > 0) crate(() => v2ServerCall('verifyGrants', { chain, grants }))
+    // FOR SHARE: an erasure holds the row from its first statement to its
+    // commit, so an upload racing it reads the status it commits, and one
+    // that got here first is deleted by the erasure that waits on it.
+    const owners = [...new Set(grants.map(g => g.ownerUser).filter(o => o !== ''))]
+    const accounts = owners.length === 0
+      ? []
+      : await tx.select({ pubkey: users.pubkey, status: users.status, active: users.active }).from(users).where(inArray(users.pubkey, owners)).for('share')
+    // A deactivated account is held out the same way until its revoke lands:
+    // a pending-grant job would otherwise hand it the epoch that rotation made.
+    const heldOut = new Set(accounts.filter(a => a.status === 'erased' || !a.active).map(a => a.pubkey))
+    const rows = grants.filter(g => !heldOut.has(g.ownerUser)).map(g => ({
+      hubId,
+      groupId: g.group,
+      epoch: g.epoch,
+      cryptoFormat: g.format,
+      rkind: g.rkind,
+      rkeyId: g.rkeyId,
+      ownerUser: g.ownerUser,
+      pukGeneration: g.pukGeneration,
+      enc: g.enc,
+      ct: g.ct,
+      granterUser: g.granterUser,
+      granterDevice: g.granterDevice,
+      granterHeadSeq: g.granterHead.seq,
+      granterHeadHash: g.granterHead.hash,
+      granterUserHeadSeq: g.granterUserHead.seq,
+      granterUserHeadHash: g.granterUserHead.hash,
+      sig: g.sig,
+    }))
+    if (rows.length === 0) return 0
+    const inserted = await tx.insert(groupGrants).values(rows).onConflictDoNothing().returning({ g: groupGrants.groupId })
+    return inserted.length
   }
 
   /** The grants addressed to `owner` (every device of theirs; the crate picks its own). */

@@ -228,7 +228,12 @@ export class HubChainService {
    * head under the hub's advisory lock, crate validation of the stored chain
    * plus the link, then the row and the `hub_roles` cache.
    */
-  async appendInTx(tx: Tx, hubId: string, link: HubChainLink, opts: { genesis?: boolean } = {}): Promise<AppendEffects> {
+  /**
+   * `opts.withLink` is work that must commit with the link or not at all — a
+   * rotation's grants (#3247) — run after the link is stored, so it sees the
+   * chain the link extends. A throw from it refuses the link with it.
+   */
+  async appendInTx(tx: Tx, hubId: string, link: HubChainLink, opts: { genesis?: boolean; withLink?: (tx: Tx) => Promise<void> } = {}): Promise<AppendEffects> {
     if (link.hub !== hubId) {
       throw new HubChainRejectedError('chain_hub_mismatch', `The link names hub ${link.hub}, not ${hubId}`)
     }
@@ -286,6 +291,7 @@ export class HubChainService {
     const isMember = new Set(verified.state.members.map(m => m.user))
     const departed = [...wasMember].filter(u => !isMember.has(u))
     for (const user of departed) await revokeHubDepartureInTx(tx, hubId, user)
+    if (opts.withLink) await opts.withLink(tx)
     const departedAccounts = departed.length === 0 ? [] : await tx
       .select({ pubkey: users.pubkey, status: users.status, active: users.active })
       .from(users)
@@ -301,8 +307,8 @@ export class HubChainService {
     }
   }
 
-  async append(hubId: string, link: HubChainLink): Promise<AppendEffects> {
-    return this.db.transaction(tx => this.appendInTx(tx, hubId, link))
+  async append(hubId: string, link: HubChainLink, withLink?: (tx: Tx) => Promise<void>): Promise<AppendEffects> {
+    return this.db.transaction(tx => this.appendInTx(tx, hubId, link, { withLink }))
   }
 
   // --- Members whose account left (#2961 Model 3) ---

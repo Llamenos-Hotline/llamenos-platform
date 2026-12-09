@@ -18,7 +18,7 @@
  */
 import type { APIRequestContext } from '@playwright/test'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js'
-import type { HubChainInput, HubChainLink } from '@protocol/schemas/hub-chain'
+import type { HubChainInput } from '@protocol/schemas/hub-chain'
 import {
   HUB_VALUE_SCHEMA_VERSION,
   MEMBERS_GROUP,
@@ -187,10 +187,11 @@ export async function ensureHubGroupsViaApi(
     if (epochs.status !== 200) throw new Error(`GET /hubs/${hubId}/keys/epochs failed: ${epochs.status} ${JSON.stringify(epochs.data)}`)
     const missing = purposes.find(t => !epochs.data.groups.some(g => g.kind === t.kind && g.subject === t.subject))
     if (missing === undefined) break
-    const link: HubChainLink = await v2CallViaApi(request, seedHex, 'rotateGroup', {
+    const { link, grants } = await v2CallViaApi(request, seedHex, 'rotateGroup', {
       hub: hubId, signerUserHead, target: missing, reason: 'create',
     })
-    const appended = await apiPost(request, `/hubs/${hubId}/chain`, { link }, seedHex)
+    // With its grants, as the app appends a rotation (#3247).
+    const appended = await apiPost(request, `/hubs/${hubId}/chain`, { link, grants }, seedHex)
     // 409: the head moved under us — another admin client of this hub (a
     // logged-in admin app's job runner) appended first, possibly this very
     // group. Re-read and re-decide, as the app's own job does.
@@ -221,10 +222,10 @@ export async function rotateDepartedGroupsViaApi(
   for (let attempt = 0; attempt < 10; attempt++) {
     const pending = await adminDue()
     if (pending.length === 0) break
-    const link: HubChainLink = await v2CallViaApi(request, seedHex, 'rotateGroup', {
+    const { link, grants } = await v2CallViaApi(request, seedHex, 'rotateGroup', {
       hub: hubId, signerUserHead: await founderHead(request, seedHex), target: { group: pending[0].group }, reason: 'removal',
     })
-    const appended = await apiPost(request, `/hubs/${hubId}/chain`, { link }, seedHex)
+    const appended = await apiPost(request, `/hubs/${hubId}/chain`, { link, grants }, seedHex)
     if (appended.status !== 201 && appended.status !== 409) throw new Error(`rotating ${pending[0].group} in ${hubId} failed: ${appended.status} ${JSON.stringify(appended.data)}`)
     await loadHubKeyringViaApi(request, hubId, seedHex)
   }

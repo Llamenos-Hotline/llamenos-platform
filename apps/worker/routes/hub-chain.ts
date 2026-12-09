@@ -14,8 +14,8 @@ import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
 import { authErrors } from '../openapi/helpers'
+import { appendHubChainLinkBodySchema } from '@protocol/schemas/sealed'
 import {
-  appendHubChainLinkBodySchema,
   appendHubChainLinkResponseSchema,
   hubChainConflictResponseSchema,
   hubChainQuerySchema,
@@ -86,7 +86,7 @@ routes.post('/',
       },
       ...authErrors,
       400: {
-        description: 'The crate refused the link, by its closed rejection code',
+        description: 'The crate refused the link, or a grant appended with it, by its closed rejection code',
         content: { 'application/json': { schema: resolver(hubChainRejectedResponseSchema) } },
       },
       409: {
@@ -99,10 +99,16 @@ routes.post('/',
   async (c) => {
     const hubId = c.get('hubId') as string
     const services = c.get('services')
-    const { link } = c.req.valid('json')
+    const { link, grants } = c.req.valid('json')
+    const actor = c.get('pubkey')
     try {
-      const effects = await services.hubChain.append(hubId, link)
-      const actor = c.get('pubkey')
+      // A rotation's grants commit with its link (#3247): the epoch is never on
+      // the chain held only by the memory of the device that made it.
+      const effects = await services.hubChain.append(
+        hubId,
+        link,
+        grants && grants.length > 0 ? tx => services.groupKeys.putRotationGrantsInTx(tx, hubId, actor, link, grants).then(() => undefined) : undefined,
+      )
       await audit(services.audit, 'hubChainLinkAppended', actor, {
         seq: link.seq,
         type: link.body.type,

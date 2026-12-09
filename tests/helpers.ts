@@ -5,7 +5,6 @@ import { apiGet, generateTestKeypair, redeemInviteViaApi, seedHexToPubkey } from
 import { admitPendingMemberViaChain, founderHead } from './hub-chain-helpers'
 import { newHubGenesisMock } from './mocks/hub-chain-mock'
 import type {
-  AppendHubChainLinkBody,
   AppendHubChainLinkResponse,
   ChainHead,
   HubChainLink,
@@ -21,6 +20,7 @@ import type {
 } from '@protocol/schemas/calls'
 import type { ConversationListResponse } from '@protocol/schemas/conversations'
 import type {
+  AppendHubChainLinkBody,
   GroupGrantIndex,
   GroupGrantIndexResponse,
   GroupGrantsResponse,
@@ -763,6 +763,7 @@ async function mockSyntheticHubAuthority(page: Page, hubId: string): Promise<voi
   const founding = await apiGet<HubFoundingResponse>(page.request, '/hubs/founding', ADMIN_SEED)
   const genesis = newHubGenesisMock(hubId, ADMIN_SEED, head, founding.data.bundles.map(b => b.bundle))
   const links: HubChainLink[] = [genesis]
+  const grants = new Map<string, GroupGrantIndex>()
   const chainHead = (): ChainHead => {
     const last = links[links.length - 1]
     return { seq: last.seq, hash: last.entryHash }
@@ -779,7 +780,7 @@ async function mockSyntheticHubAuthority(page: Page, hubId: string): Promise<voi
       await route.fallback()
       return
     }
-    const { link } = req.postDataJSON() as AppendHubChainLinkBody
+    const { link, grants: withLink } = req.postDataJSON() as AppendHubChainLinkBody
     const current = chainHead()
     if (link.hub !== hubId || link.seq !== current.seq + 1 || link.prevHash !== current.hash) {
       await route.fulfill({
@@ -790,11 +791,12 @@ async function mockSyntheticHubAuthority(page: Page, hubId: string): Promise<voi
       return
     }
     links.push(link)
+    // The server stores a rotation's grants with its link, in one transaction.
+    for (const { group, epoch, rkeyId } of withLink ?? []) grants.set(`${group}/${epoch}/${rkeyId}`, { group, epoch, rkeyId })
     const body: AppendHubChainLinkResponse = { head: chainHead() }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
 
-  const grants = new Map<string, GroupGrantIndex>()
   await page.route(new RegExp(`/api/hubs/${hubId}/keys/grants(\\?.*)?$`), async (route) => {
     if (route.request().method() !== 'POST') {
       await route.fallback()

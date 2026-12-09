@@ -3453,8 +3453,7 @@ mod tests {
             "schedule",
             None,
         )
-        .unwrap()
-        .link;
+        .unwrap();
         assert_eq!(code(&e.kr, &admin, HUB), "unknown_epoch");
         // Chain verification: a rewritten held head forks the hub.
         let mut fork = Builder::new(HUB);

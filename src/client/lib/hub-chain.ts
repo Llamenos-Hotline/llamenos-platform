@@ -19,7 +19,7 @@
  * Nothing here canonicalises, hashes or checks a link: every such step is the
  * crate's. This module only fetches, calls the crate and remembers verdicts.
  */
-import { epochLanded, grantPendingEpochs, nextRemovalEpochLink, noteRekey, refreshRotationPending, syncKeyring } from './group-keys'
+import { grantPendingEpochs, nextRemovalEpochLink, noteRekey, refreshRotationPending, syncKeyring } from './group-keys'
 import type {
   ChainHead,
   CrateSigchainLink,
@@ -34,6 +34,7 @@ import type {
   SignedIntent,
 } from '@protocol/schemas/hub-chain'
 import { hubChainHeadMovedResponseSchema } from '@protocol/schemas/hub-chain'
+import type { V2Rotation } from '@protocol/schemas/sealed'
 import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getInviteDefaultRoles, getPendingHubChainPage, getSigchain } from './api'
 import { getDevicePubkeys, getHubChainAnchor, hubChainCall, hubChainSign, hubInviteSign, setHubChainAnchor } from './platform'
 import { ApiError, getApiErrorCode } from './api/client'
@@ -382,6 +383,9 @@ export function completeFounding(hubId: string, genesis: HubChainLink, policies:
 /** How many times an append that lost the head race is rebuilt (§5.1). */
 const APPEND_ATTEMPTS = 3
 
+/** The most grants one append may carry (`appendHubChainLinkBodySchema`). */
+const APPEND_GRANTS_MAX = 500
+
 /** The most links one {@link appendKeyringLinks} run may append. */
 const KEYRING_LINKS_PER_RUN = 32
 
@@ -469,20 +473,23 @@ async function appendIntentsNow(
 }
 
 /**
- * Append links the KEYRING builds and signs, one at a time, on the head this
- * device has just verified. A `group_epoch` link carries a fresh public key
- * whose secret the crate keeps (`v2Call('rotateGroup')`), so it cannot be a
- * sign-intent: the crate's keyring builds the whole body itself, and no host
+ * Append rotations the KEYRING builds and signs, one at a time, on the head
+ * this device has just verified. A `group_epoch` link carries a fresh public
+ * key whose secret the crate keeps (`v2Call('rotateGroup')`), so it cannot be
+ * a sign-intent: the crate's keyring builds the whole body itself, and no host
  * assembles a signed field. `next(verified, signerUserHead)` names the next
- * link against the state just verified — which the keyring loaded in the same
- * verification (`syncKeyring`), so it builds on that head — or `null` when
- * nothing is left to do. A lost head race (409) re-verifies and re-decides,
- * as {@link appendIntents} does.
+ * rotation against the state just verified — which the keyring loaded in the
+ * same verification (`syncKeyring`), so it builds on that head — or `null`
+ * when nothing is left to do. Each link is appended WITH its epoch's grants,
+ * which the server stores in the same transaction (#3247): once the append
+ * answers, or even if its answer is lost, the epoch is not this process's to
+ * lose. A lost head race (409) re-verifies and re-decides, as
+ * {@link appendIntents} does.
  */
 export function appendKeyringLinks(
   hubId: string,
   signer: string,
-  next: (verified: HubChainVerified, signerUserHead: ChainHead) => Promise<HubChainLink | null>,
+  next: (verified: HubChainVerified, signerUserHead: ChainHead) => Promise<V2Rotation | null>,
 ): Promise<HubChainVerified> {
   return serialisedForHub(hubId, () => appendKeyringLinksNow(hubId, signer, next))
 }
@@ -491,7 +498,7 @@ export function appendKeyringLinks(
 async function appendKeyringLinksNow(
   hubId: string,
   signer: string,
-  next: (verified: HubChainVerified, signerUserHead: ChainHead) => Promise<HubChainLink | null>,
+  next: (verified: HubChainVerified, signerUserHead: ChainHead) => Promise<V2Rotation | null>,
 ): Promise<HubChainVerified> {
   // Two budgets per link, both reset when one lands. A race lost to another
   // device's link — the refusal names a head past the one this device
@@ -505,15 +512,15 @@ async function appendKeyringLinksNow(
     const status = await loadHubChainNow(hubId)
     if (status.kind !== 'verified') throw new HubChainWriteRefusedError(hubId, status)
     const builtOn = status.verified.head
-    const link = await next(status.verified, await ownHead(signer))
-    if (!link) return status.verified
+    const rotation = await next(status.verified, await ownHead(signer))
+    if (!rotation) return status.verified
     // A decision that never converges must not grow the chain without bound.
     if (appended >= KEYRING_LINKS_PER_RUN) throw new Error(`hub ${hubId}: more than ${KEYRING_LINKS_PER_RUN} keyring links in one run`)
     try {
-      await appendHubChainLink(hubId, link)
-      // Until its grants are stored, this process holds the epoch's only copy:
-      // the next verification writes this user's own grants to the outbox.
-      epochLanded(hubId, link)
+      // The crate orders this user's own grants and the escrow's first: a
+      // rotation larger than one request keeps those with its link, and the
+      // pending-grant job uploads the rest from the secret this device holds.
+      await appendHubChainLink(hubId, rotation.link, rotation.grants.slice(0, APPEND_GRANTS_MAX))
       appended++
       lost = 0
       raced = 0
@@ -694,16 +701,15 @@ async function rotateAfterRemoval(hubId: string, signer: string, removed: string
 /**
  * The second half of a removal, inside the same hold of the hub's queue: a
  * `removal` epoch for every group `removed` could still hold (the crate's
- * `rotationPending`), then the grants of those epochs — this device alone holds
- * their secrets until it has made them.
+ * `rotationPending`), each appended with its grants (#3247), then whatever
+ * grants of them one append could not carry.
  *
  * The removal has landed and stands, so a rotation that could not be signed
  * or appended is answered as `failure`, not thrown: the groups stay "rotation
  * pending" and the admin job `maintain-groups` is the backstop (on every
- * client). A grant upload that failed is not forgotten: the outbox keeps this
- * user's own grants of the new epochs, the banner shows them as
- * `grantsPending`, and the pending-grant job retries until the server stores
- * them.
+ * client). A later grant upload that failed is not forgotten: the outbox keeps
+ * this user's own, the banner shows them as `grantsPending`, and the
+ * pending-grant job retries until the server stores them.
  */
 async function rotateAfterRemovalNow(hubId: string, signer: string, removed: string, verified: HubChainVerified): Promise<{ after: HubChainVerified; failure: unknown }> {
   let after = verified
@@ -719,7 +725,7 @@ async function rotateAfterRemovalNow(hubId: string, signer: string, removed: str
     })
   }
   await grantPendingEpochs(hubId).catch((err: unknown) => {
-    console.error(`[hub-chain] hub ${hubId}: the new epochs are not yet granted; the outbox keeps them for the next run`, err)
+    console.error(`[hub-chain] hub ${hubId}: some grants of the new epochs are not yet stored; the next run retries them`, err)
   })
   return { after, failure }
 }
