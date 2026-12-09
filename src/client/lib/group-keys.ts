@@ -40,7 +40,6 @@ import {
   type V2Unreachable,
 } from '@protocol/schemas/sealed'
 import { getGrantIndex, getMyGrants, getStaleHeaders, postGrants, postRewrap } from './api'
-import { getApiErrorCode } from './api/client'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 import { getGrantOutbox, updateGrantOutbox, v2Call } from './platform'
@@ -188,22 +187,6 @@ export function noteRekey(hubId: string, removed: string, outcome: 'running' | '
 
 function describeError(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
-}
-
-/** The closed code a group-keys refusal of a write carries while a group awaits its removal rotation. */
-export const ROTATION_PENDING_CODE = 'rotation_pending'
-
-/**
- * Whether `err` is a write refused because a group it seals to awaits a
- * removal re-key (`rotation_pending`): the crate's refusal on this device, or
- * the server's for a tier it seals. That is the system working as designed —
- * nothing new reaches a removed member — so the UI says the hub is re-keying,
- * never a generic send failure.
- */
-export function isRekeyingRefusal(err: unknown): boolean {
-  if (getApiErrorCode(err) === ROTATION_PENDING_CODE) return true
-  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
-  return message.startsWith(`${ROTATION_PENDING_CODE}:`)
 }
 
 /**
@@ -561,11 +544,3 @@ export async function rewrapStaleHeaders(hubId: string): Promise<{ replaced: num
   return { replaced, pending }
 }
 
-/**
- * What to tell the user about a write that failed: that the hub is re-keying
- * after a removal, for a `rotation_pending` refusal ({@link isRekeyingRefusal}),
- * and `fallback` for anything else.
- */
-export function writeFailureMessage(err: unknown, t: (key: string) => string, fallback: string): string {
-  return isRekeyingRefusal(err) ? t('groupKeys.rekeyingRefusal') : fallback
-}

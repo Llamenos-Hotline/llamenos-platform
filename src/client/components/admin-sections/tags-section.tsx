@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
-import { writeFailureMessage } from '@/lib/group-keys'
+import { writeFailureMessage } from '@/lib/rekeying'
 import { useTags, useCreateTag, useUpdateTag, useDeleteTag, type DecryptedTag } from '@/lib/queries/tags'
 import { TagBadge } from '@/components/tag-badge'
 import { SectionBody } from '@/components/admin-shell/section-layout'

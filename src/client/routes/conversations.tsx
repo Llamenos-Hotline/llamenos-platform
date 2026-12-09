@@ -18,7 +18,7 @@ import {
 } from '@/lib/api'
 import { freshGeneration, sealThreadMessage, threadKeySettled } from '@/lib/thread-keys'
 import { useToast } from '@/lib/toast'
-import { writeFailureMessage } from '@/lib/group-keys'
+import { writeFailureMessage } from '@/lib/rekeying'
 import { useNoteSheet } from '@/lib/note-sheet-context'
 import { ConversationList } from '@/components/ConversationList'
 import { ConversationThread } from '@/components/ConversationThread'

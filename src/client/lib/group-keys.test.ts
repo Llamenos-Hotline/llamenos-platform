@@ -32,8 +32,6 @@ vi.mock('./key-manager', () => ({
   isUnlocked: () => mocks.unlocked,
   getPublicKeyHex: () => USER,
   onLock: (cb: () => void) => { mocks.lockListeners.push(cb); return () => {} },
-  // The API client (for `getApiErrorCode`) loads the offline queue, which hydrates on unlock.
-  onUnlock: () => () => {},
   KeyLockedError: class KeyLockedError extends Error {},
 }))
 vi.mock('./platform', async importOriginal => ({

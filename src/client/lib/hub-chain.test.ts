@@ -165,7 +165,8 @@ vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initiali
 
 const { appendKeyringLinks, assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
-const { erasureRevocations, grantPendingEpochs, groupKeysPendingWork, isRekeyingRefusal, sealHubValue, writeFailureMessage } = await import('./group-keys')
+const { erasureRevocations, grantPendingEpochs, groupKeysPendingWork, sealHubValue } = await import('./group-keys')
+const { isRekeyingRefusal, writeFailureMessage } = await import('./rekeying')
 const { ADMIN_JOBS, revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
 const { GroupKeysBanner } = await import('@/components/group-keys-banner')
 const HUB_PURPOSE_SUBJECTS = (await import('./group-keys')).HUB_PURPOSE_GROUPS.map(g => g.subject)
@@ -715,7 +716,7 @@ describe('a removal rotates in the same action (#2961)', () => {
       // While it ran, the admin was told; sealing to the unrotated group is refused.
       expect(first.keys.groupKeysPendingWork(hub)?.rekeying).toEqual([MEMBER])
       const refused = await first.keys.sealHubValue(hub, 'tag', 'doc-1', { label: 'x' }).catch((err: unknown) => err)
-      expect(first.keys.isRekeyingRefusal(refused)).toBe(true)
+      expect(isRekeyingRefusal(refused)).toBe(true)
       void change // never settles: its process is gone
 
       // The next start: a new process, its module state empty. The server's
@@ -726,7 +727,7 @@ describe('a removal rotates in the same action (#2961)', () => {
       mocks.pages = Array.from({ length: 24 }, () => ({ links: [link(hub, 1)], head: null, hasMore: false }))
       expect(next.keys.groupKeysPendingWork(hub)).toBeUndefined()
       // Before any job runs, the groups are still refused: pending is the chain's, not the dead process's.
-      expect(next.keys.isRekeyingRefusal(await next.keys.sealHubValue(hub, 'tag', 'doc-1', { label: 'x' }).catch((err: unknown) => err))).toBe(true)
+      expect(isRekeyingRefusal(await next.keys.sealHubValue(hub, 'tag', 'doc-1', { label: 'x' }).catch((err: unknown) => err))).toBe(true)
       // The job runner's run on unlock (AdminJobRunner: ADMIN_JOBS on every member hub).
       await next.jobs.runAdminJobs([hub], SIGNER, next.jobs.ADMIN_JOBS)
       expect(appended()).toEqual(['roleRevoke', 'removal:call-history', 'removal:members'])

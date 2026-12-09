@@ -632,7 +632,7 @@ export interface MemberBundlesChange {
  * built on a fresh verification of the chain. Until it lands, the crate refuses
  * to seal to any of those groups (`rotation_pending`), so nothing new reaches
  * the removed user however long it takes, and the UI says the hub is re-keying
- * (`isRekeyingRefusal` in group-keys). A caller that needs the new epochs, not just the
+ * (`isRekeyingRefusal`, lib/rekeying.ts). A caller that needs the new epochs, not just the
  * removal, awaits `rekeyed`.
  *
  * The re-key belongs to the hub, not to the caller: a caller that goes away

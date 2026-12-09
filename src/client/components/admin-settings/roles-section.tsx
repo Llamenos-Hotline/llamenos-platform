@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
-import { writeFailureMessage } from '@/lib/group-keys'
+import { writeFailureMessage } from '@/lib/rekeying'
 import { useAuth } from '@/lib/auth'
 import {
   listHubRoles,

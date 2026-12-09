@@ -18,7 +18,7 @@ import {
 import { TagBadge } from '@/components/tag-badge'
 import { useTags, useCreateTag } from '@/lib/queries/tags'
 import { useAuth } from '@/lib/auth'
-import { writeFailureMessage } from '@/lib/group-keys'
+import { writeFailureMessage } from '@/lib/rekeying'
 import { useToast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 
