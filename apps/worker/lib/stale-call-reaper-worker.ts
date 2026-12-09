@@ -2,7 +2,9 @@
  * Stale call reaper — periodically archives `active_calls` rows that have passed
  * their staleness TTL (ringing > 3 min, in-progress > 2 hours) into `call_records`,
  * across EVERY hub, regardless of whether any hub's dashboard has been opened
- * recently.
+ * recently. It also settles in-progress calls whose provider says they have ended
+ * although the final status callback never arrived, so their volunteers are
+ * ringable again within minutes rather than at the TTL (#3510).
  *
  * `CallsService.getActiveCalls(hubId)` already does this lazily, as a side effect of
  * being called for a specific hub. A hub nobody has an open dashboard for — or whose
@@ -14,6 +16,7 @@
  * the same archive on a fixed schedule so it never depends on a read happening (#1136).
  */
 import type { CallsService } from '../services/calls'
+import type { TelephonyAdapterForHub } from '../services/provider-recordings'
 import { createLogger } from './logger'
 import { trackWorkerTick, WORKER_TICK_INTERVAL_MS } from '../metrics/worker-liveness'
 
@@ -27,7 +30,10 @@ const CHECK_INTERVAL_MS = WORKER_TICK_INTERVAL_MS['stale-call-reaper']
 
 let intervalId: ReturnType<typeof setInterval> | null = null
 
-export function startStaleCallReaperWorker(callsService: CallsService): void {
+export function startStaleCallReaperWorker(
+  callsService: CallsService,
+  resolveTelephony: TelephonyAdapterForHub,
+): void {
   if (intervalId) return
 
   logger.info('Started stale call reaper worker')
@@ -37,6 +43,11 @@ export function startStaleCallReaperWorker(callsService: CallsService): void {
       const reaped = await callsService.reapStaleCalls()
       if (reaped > 0) {
         logger.info('Reaped stale call(s)', { count: reaped })
+      }
+      // After the reap, so a call past the TTL is archived without a provider lookup.
+      const reconciled = await callsService.reconcileInProgressCalls(resolveTelephony)
+      if (reconciled.settled > 0) {
+        logger.info('Settled in-progress call(s) the provider reports ended', { ...reconciled })
       }
     }).catch((err) => {
       logger.error('Stale call reap failed', { error: err })

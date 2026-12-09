@@ -3,6 +3,10 @@ import { buildWebhookUrl } from '../lib/webhook-url'
 import { createLogger } from '../lib/logger'
 import {
   assertHangupResponse,
+  ProviderCallStateError,
+  parseProviderTime,
+  readCallStateBody,
+  refuseCallStateResponse,
   assertRecordingDeleted,
   collectRingResults,
   assertCallLogDeleted,
@@ -13,6 +17,7 @@ import {
 } from './adapter'
 import type {
   TelephonyAdapter,
+  ProviderCallState,
   IncomingCallParams,
   CaptchaResponseParams,
   CallAnsweredParams,
@@ -474,6 +479,33 @@ export class TwilioAdapter implements TelephonyAdapter {
   async deleteCallLog(callSid: string): Promise<void> {
     const res = await this.twilioApi(`/Calls/${encodeURIComponent(callSid)}.json`, { method: 'DELETE' })
     await assertCallLogDeleted(res, this.providerLabel)
+  }
+
+  /**
+   * `GET /Calls/{Sid}.json` (#3510). A call is over on a terminal `status`;
+   * `queued`, `ringing` and `in-progress` are up. A 404 is NOT read as ended —
+   * the account's calls are retained for the life of the log, so a missing one
+   * means the lookup is wrong, not that the call is over. SignalWire's
+   * compatibility API documents the same route and statuses.
+   */
+  async getCallState(callSid: string): Promise<ProviderCallState> {
+    const res = await this.twilioApi(`/Calls/${encodeURIComponent(callSid)}.json`, { method: 'GET' })
+    if (!res.ok) return refuseCallStateResponse(res, this.providerLabel)
+    const body = await readCallStateBody(res, this.providerLabel)
+    switch (body.status) {
+      case 'queued':
+      case 'ringing':
+      case 'in-progress':
+        return { state: 'live' }
+      case 'completed':
+      case 'busy':
+      case 'failed':
+      case 'no-answer':
+      case 'canceled':
+        return { state: 'ended', endedAt: parseProviderTime(body.end_time) }
+      default:
+        throw new ProviderCallStateError(this.providerLabel, `unrecognised call status ${JSON.stringify(body.status)}`)
+    }
   }
 
   async enforceRecordingPosture(): Promise<ProviderSettingEnforcement[]> {

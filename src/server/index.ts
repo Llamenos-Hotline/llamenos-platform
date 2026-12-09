@@ -314,11 +314,14 @@ console.log('[llamenos] Event outbox initialized (drain: 30s, cleanup: 5m)')
 // retention purge and erasure expiry (#1127) and, with `hubShred` missing, the
 // hub crypto-shred executor, which left every hub marked for shred fully
 // readable past its deadline while the request reported as scheduled (#1566).
+const resolveHubTelephony = (hubId: string) =>
+  getHubTelephonyFromService(env as unknown as Env, services.providerConfig, hubId)
 services.scheduler.start({
   ...schedulerServiceDeps(services),
   // #2297: provider-held caller audio is deleted through the hub's own adapter.
-  providerMedia: services.providerRecordings.eraser((hubId) =>
-    getHubTelephonyFromService(env as unknown as Env, services.providerConfig, hubId)),
+  providerMedia: services.providerRecordings.eraser(resolveHubTelephony),
+  // #3510: the stuck-call reaper asks the hub's own adapter whether an in-progress call is still up.
+  resolveTelephony: resolveHubTelephony,
   resolveAdapter: async (channel: MessagingChannelType) => {
     try {
       return await getMessagingAdapterFromService(channel, services, services.messagingSuppression)

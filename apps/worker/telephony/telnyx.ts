@@ -3,6 +3,7 @@ import { safeFetch } from '../lib/safe-fetch'
 import { createLogger } from '../lib/logger'
 import type {
   TelephonyAdapter,
+  ProviderCallState,
   IncomingCallParams,
   CaptchaResponseParams,
   CallAnsweredParams,
@@ -20,8 +21,12 @@ import type {
   RecordingPostureContext,
 } from './adapter'
 import {
+  ProviderCallStateError,
   ProviderRecordingDeleteError,
   assertRecordingDeleted,
+  parseProviderTime,
+  readCallStateBody,
+  refuseCallStateResponse,
   collectRingResults,
   combineReadings,
   enforcementFailed,
@@ -547,6 +552,27 @@ export class TelnyxAdapter implements TelephonyAdapter {
     // Throws when EVERY leg failed (total outage) — see AllDialsFailedError. A partial
     // failure returns whatever succeeded (#1136).
     return collectRingResults(calls, 'Telnyx', (msg, err) => logger.error(msg, err))
+  }
+
+  /**
+   * `GET /calls/{call_control_id}` (#3510) — the same id `hangupCall` already
+   * addresses a TeXML `CallSid` by. `is_alive` is the answer. Telnyx documents
+   * that a call's status is available for 10 minutes after it ends; a call it no
+   * longer has is therefore one that ended more than 10 minutes ago, and a 404 is
+   * read as ended. (A call that is up always has a status, so a live call cannot
+   * be mistaken for a 404 unless the id is not a call control id.)
+   */
+  async getCallState(callSid: string): Promise<ProviderCallState> {
+    const res = await this.client.api('GET', `/calls/${encodeURIComponent(callSid)}`)
+    if (res.status === 404) return { state: 'ended' }
+    if (!res.ok) return refuseCallStateResponse(res, 'Telnyx')
+    const body = await readCallStateBody(res, 'Telnyx')
+    const data = body.data
+    if (typeof data !== 'object' || data === null) throw new ProviderCallStateError('Telnyx', 'the response carried no data')
+    const { is_alive: isAlive, end_time: endTime } = data as { is_alive?: unknown; end_time?: unknown }
+    if (isAlive === true) return { state: 'live' }
+    if (isAlive === false) return { state: 'ended', endedAt: parseProviderTime(endTime) }
+    throw new ProviderCallStateError('Telnyx', 'the response did not say whether the call is alive')
   }
 
   async cancelRinging(callSids: string[], exceptSid?: string): Promise<void> {
