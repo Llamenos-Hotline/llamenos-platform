@@ -75,7 +75,7 @@ data class QueuedOperation(
 
 /** The part of a queued chain append, and of a served chain link, that identifies the link. */
 @Serializable
-private data class LinkId(val seq: Int, val entryHash: String)
+private data class LinkId(val hub: String, val seq: Int, val entryHash: String)
 
 @Serializable
 private data class QueuedAppend(val link: LinkId)
@@ -248,7 +248,7 @@ class OfflineQueue @Inject constructor(
             ?: return false
         val head = runCatching { json.decodeFromString<HubChainConflictResponse>(conflict.message).head }.getOrNull()
         if (head != null && head.seq <= link.seq) return head.seq == link.seq && head.hash == link.entryHash
-        val served = api.request<ServedChain>("GET", "${op.path}?from=${link.seq}")
+        val served = api.request<ServedChain>("GET", api.hubPath(link.hub, "/api/chain?from=${link.seq}"))
         return served.links.firstOrNull() == link
     }
 

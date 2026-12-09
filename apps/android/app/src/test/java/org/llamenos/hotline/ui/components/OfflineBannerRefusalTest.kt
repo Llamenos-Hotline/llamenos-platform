@@ -45,7 +45,7 @@ class OfflineBannerRefusalTest {
     private fun refusedBy(answer: Answer): OfflineQueue {
         val queue = OfflineQueue(InMemoryKeyValueStore(), networkMonitor)
         queue.apiService = ScriptedBackend { answer }.apiService
-        queue.enqueue("/api/hubs/hub-a/chain", "POST", """{"link":{"seq":5,"entryHash":"aa"}}""")
+        queue.enqueue("/api/hubs/hub-a/chain", "POST", """{"link":{"hub":"hub-a","seq":5,"entryHash":"aa"}}""")
         runTest { queue.replay() }
         compose.setContent { OfflineBanner(networkMonitor, queue) }
         return queue

@@ -136,7 +136,7 @@ class OfflineQueueRefusalTest {
     fun `a head-moved conflict whose chain holds the queued link further back is already applied`() = runTest {
         val backend = ScriptedBackend {
             if (it.method == "GET") {
-                Answer(200, """{"links":[{"seq":5,"entryHash":"$ourHash"}],"head":{"seq":7,"hash":"$theirHash"},"hasMore":false}""")
+                Answer(200, """{"links":[{"hub":"hub-a","seq":5,"entryHash":"$ourHash"}],"head":{"seq":7,"hash":"$theirHash"},"hasMore":false}""")
             } else {
                 headMoved(7, theirHash)
             }
@@ -147,14 +147,14 @@ class OfflineQueueRefusalTest {
         queue.replay()
 
         assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
-        assertEquals("from=5", backend.sent.last().query)
+        assertEquals(chainPath to "from=5", backend.sent.last().path to backend.sent.last().query)
     }
 
     @Test
     fun `a head-moved conflict where another link took the seq stays in the queue`() = runTest {
         val backend = ScriptedBackend {
             if (it.method == "GET") {
-                Answer(200, """{"links":[{"seq":5,"entryHash":"$theirHash"}],"head":{"seq":5,"hash":"$theirHash"},"hasMore":false}""")
+                Answer(200, """{"links":[{"hub":"hub-a","seq":5,"entryHash":"$theirHash"}],"head":{"seq":5,"hash":"$theirHash"},"hasMore":false}""")
             } else {
                 headMoved(5, theirHash)
             }
@@ -176,7 +176,7 @@ class OfflineQueueRefusalTest {
         val backend = ScriptedBackend {
             when {
                 it.method != "GET" -> headMoved(7, theirHash)
-                chainReadable -> Answer(200, """{"links":[{"seq":5,"entryHash":"$ourHash"}],"hasMore":false}""")
+                chainReadable -> Answer(200, """{"links":[{"hub":"hub-a","seq":5,"entryHash":"$ourHash"}],"hasMore":false}""")
                 else -> Answer(500, """{"error":"Internal server error"}""")
             }
         }
