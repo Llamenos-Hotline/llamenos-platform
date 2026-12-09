@@ -31,7 +31,7 @@ git push origin --delete rehearsal/pr-<pr-number>   # when you are done
 
 It builds the tree the queue will test — **the PR head merged with the current base branch** (done in the object
 database, so your checkout is untouched) — publishes it as `rehearsal/pr-<N>`, and runs `workflow_dispatch` on
-`ci.yml` there. It refuses a PR that is not open or does not merge cleanly. A re-run replaces the branch with a
+`ci.yml` there. It refuses a PR that is not open, does not merge cleanly, or **comes from a fork**: a rehearsal runs the PR's code on this repo's runners (self-hosted Macs among them) before review, which a fork author has no right to. A re-run replaces the branch with a
 lease, so it only ever moves a branch the script itself wrote.
 
 ### The same change detection as the queue — do not "simplify" this

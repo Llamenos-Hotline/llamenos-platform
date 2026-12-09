@@ -2,7 +2,7 @@
 // scripts/ci/rehearse-pr.sh (#3688): the tree it would rehearse is the PR head
 // MERGED with the base, built in a throwaway repo; nothing is pushed or dispatched.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -70,6 +70,26 @@ describe('rehearse-pr.sh', () => {
     const { code, err } = run(['42'], { REHEARSE_BASE_REF: 'main', REHEARSE_HEAD_REF: 'pr' })
     expect(code).toBe(2)
     expect(err).toContain('require --dry-run')
+  })
+
+  // `gh` is stubbed on PATH and logs every call. A refusal must happen before
+  // anything is fetched, pushed or dispatched.
+  test.each([
+    ['a closed PR', 'MERGED main false', 'only an open PR'],
+    ['a fork PR', 'OPEN main true', 'comes from a fork'],
+  ])('refuses %s before fetching, pushing or dispatching', async (_n, ghAnswer, message) => {
+    const bin = mkdtempSync(join(tmpdir(), 'rehearse-bin-'))
+    const calls = join(bin, 'calls')
+    writeFileSync(join(bin, 'gh'), `#!/usr/bin/env bash\necho "gh $*" >> "${calls}"\necho "${ghAnswer}"\n`)
+    chmodSync(join(bin, 'gh'), 0o755)
+    try {
+      const { code, err } = run(['42'], { PATH: `${bin}:${process.env.PATH}` })
+      expect(code).toBe(1)
+      expect(err).toContain(message)
+      expect(await Bun.file(calls).text()).not.toContain('workflow run')
+    } finally {
+      rmSync(bin, { recursive: true, force: true })
+    }
   })
 
   test.each([[[]], [['abc']], [['42', '--go']], [['42', '--dry-run', 'x']]])('bad arguments %p print usage', (args) => {
