@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import type { GroupKeysPendingWork } from '@/lib/group-keys'
 
 const HUB = 'hub-keys-banner'
 
@@ -13,7 +14,7 @@ const state = vi.hoisted(() => ({
   alerts: [] as { hub: string; group: string; epoch: number; code: string; detail: string }[],
   loaded: true,
   held: [] as { group: string; epoch: number }[],
-  work: undefined as undefined | { unreachable: { group: string; epoch: number; user: string; reason: string }[]; rotationPending: { group: string; epoch: number; departed: string[] }[]; rewrapPending: number; grantsPending: string[] },
+  work: undefined as undefined | GroupKeysPendingWork,
   revoked: [] as string[],
 }))
 
@@ -73,9 +74,11 @@ describe('GroupKeysBanner', () => {
   it("shows an admin the jobs' outstanding work: unreachable members, rotation and re-wrap pending", () => {
     state.work = {
       unreachable: [{ group: 'g', epoch: 1, user: 'u1', reason: 'no_device_key' }, { group: 'h', epoch: 1, user: 'u1', reason: 'no_device_key' }],
-      rotationPending: [{ group: 'g', epoch: 1, departed: ['u2'] }],
+      rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'] }],
       rewrapPending: 3,
       grantsPending: [],
+      rekeying: [],
+      rekeyFailures: [],
     }
     render(<GroupKeysBanner />)
     const alert = screen.getByTestId('group-keys-alert')
@@ -98,6 +101,8 @@ describe('GroupKeysBanner', () => {
       rotationPending: [],
       rewrapPending: 0,
       grantsPending: [],
+      rekeying: [],
+      rekeyFailures: [],
     }
     render(<GroupKeysBanner />)
     const alert = screen.getByTestId('group-keys-alert')
@@ -107,7 +112,7 @@ describe('GroupKeysBanner', () => {
   })
 
   it('shows new epochs whose grants have not uploaded yet: the rotation is not finished (#2961)', () => {
-    state.work = { unreachable: [], rotationPending: [], rewrapPending: 0, grantsPending: ['g', 'h'] }
+    state.work = { unreachable: [], rotationPending: [], rewrapPending: 0, grantsPending: ['g', 'h'], rekeying: [], rekeyFailures: [] }
     render(<GroupKeysBanner />)
     const alert = screen.getByTestId('group-keys-alert')
     expect(alert.getAttribute('data-alert-kind')).toBe('admin-pending')
@@ -131,9 +136,46 @@ describe('GroupKeysBanner', () => {
   })
 
   it('shows no erasure notice when this device revoked no one on an erasure', () => {
-    state.work = { unreachable: [], rotationPending: [{ group: 'g', epoch: 1, departed: ['u2'] }], rewrapPending: 0, grantsPending: [] }
+    state.work = { unreachable: [], rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'] }], rewrapPending: 0, grantsPending: [], rekeying: [], rekeyFailures: [] }
     render(<GroupKeysBanner />)
     expect(screen.queryByTestId('group-keys-erasure-revoked')).toBeNull()
     expect(screen.getByTestId('group-keys-alert').textContent).not.toContain('erasureRevoked')
+  })
+
+  // #3247: a removal's re-key runs on after the change resolved. While it
+  // runs, sealing to its groups is refused, and the admin is told that the hub
+  // is re-keying — not a generic "rotation pending".
+  it('says the hub is re-keying while a removal re-key runs, instead of a generic rotation pending', () => {
+    state.work = {
+      unreachable: [],
+      rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'] }],
+      rewrapPending: 0,
+      grantsPending: [],
+      rekeying: ['u2'],
+      rekeyFailures: [],
+    }
+    render(<GroupKeysBanner />)
+    const alert = screen.getByTestId('group-keys-alert')
+    expect(alert.getAttribute('data-alert-kind')).toBe('admin-pending')
+    expect(alert.textContent).toContain('groupKeys.admin.rekeying {"count":1}')
+    expect(alert.textContent).not.toContain('groupKeys.admin.rotationPending')
+  })
+
+  it('shows a re-key that stopped as an alert, naming the member and what stopped it', () => {
+    state.work = {
+      unreachable: [],
+      rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['e'.repeat(64)] }],
+      rewrapPending: 0,
+      grantsPending: [],
+      rekeying: [],
+      rekeyFailures: [{ user: 'e'.repeat(64), error: 'API error 503' }],
+    }
+    render(<GroupKeysBanner />)
+    const alert = screen.getByTestId('group-keys-rekey-failed')
+    expect(alert.getAttribute('role')).toBe('alert')
+    expect(alert.textContent).toContain('groupKeys.admin.rekeyFailedTitle {"count":1}')
+    expect(alert.textContent).toContain(`groupKeys.admin.rekeyFailedBody {"member":"${'e'.repeat(8)}…","error":"API error 503"}`)
+    // Beside the pending rotation it leaves, never instead of it.
+    expect(screen.getByTestId('group-keys-alert').textContent).toContain('groupKeys.admin.rotationPending {"count":1}')
   })
 })

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
+import { writeFailureMessage } from '@/lib/group-keys'
 import { useAuth } from '@/lib/auth'
 import {
   listHubRoles,
@@ -198,7 +199,7 @@ export function RolesSection({ expanded, onToggle, statusSummary }: Props) {
       cancelEdit()
     } catch (err) {
       console.error('[roles] saving the role failed', err)
-      toast(t('common.error', { defaultValue: 'Error' }), 'error')
+      toast(writeFailureMessage(err, t, t('common.error', { defaultValue: 'Error' })), 'error')
     } finally {
       setSaving(false)
     }

@@ -4968,7 +4968,11 @@
       "rotationPending": "Wareejinta furayaasha ayaa u taagan {{count}} koox: qof baxay, ama furaha dammaanadda ee la beddelay, ayaa weli akhrin kara ilaa furayaasha la wareejiyo.",
       "grantsPending": "Furayaasha cusub ee {{count}} koox weli lama wadaagin: qalabkan ayaa si ammaan ah u haya oo isku dayi doona inuu mar kale qaybiyo.",
       "erasureRevoked": "Qalabkan wuxuu saaray {{count}} xubnood sababtoo ah server-ku wuxuu sheegay in la tirtiray ama la joojiyay: {{members}}. Haddii mid ka mid ah aanu sidaas ahayn, mar kale sii gelitaanka.",
-      "rewrapPending": "Dib-u-duubidda ayaa u taagan {{count}} shay: waxay u guuri doonaan furayaasha hadda jira marka xigta ee qalabka maamule shaqeeyo."
-    }
+      "rewrapPending": "Dib-u-duubidda ayaa u taagan {{count}} shay: waxay u guuri doonaan furayaasha hadda jira marka xigta ee qalabka maamule shaqeeyo.",
+      "rekeying": "Furayaasha ayaa la beddelayaa ka dib markii {{count}} xubnood laga saaray: u dirista kooxaha ay akhrin karayeen waa la hakiyay ilaa ay dhammaato.",
+      "rekeyFailedTitle": "Beddelka furayaasha ka dib saarista ma dhammaan ({{count}})",
+      "rekeyFailedBody": "Saarista {{member}}: {{error}}. Wax cusub looma diro kooxaha uu akhrin karay ilaa furayaasha la beddelo; qalabkani si toos ah ayuu isugu dayi doonaa mar kale."
+    },
+    "rekeyingRefusal": "Xaruntan ayaa furayaasheeda beddelaysa ka dib markii xubin laga saaray. Waxba lama dirin: mar kale isku day wax yar ka dib."
   }
 }

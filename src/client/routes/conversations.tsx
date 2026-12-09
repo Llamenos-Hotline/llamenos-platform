@@ -18,6 +18,7 @@ import {
 } from '@/lib/api'
 import { freshGeneration, sealThreadMessage, threadKeySettled } from '@/lib/thread-keys'
 import { useToast } from '@/lib/toast'
+import { writeFailureMessage } from '@/lib/group-keys'
 import { useNoteSheet } from '@/lib/note-sheet-context'
 import { ConversationList } from '@/components/ConversationList'
 import { ConversationThread } from '@/components/ConversationThread'
@@ -160,7 +161,7 @@ function ConversationsPage() {
       setMessages(prev => [msg, ...prev])
     } catch (err) {
       console.error(`[conversations] ${selectedConv.id}: send failed`, err)
-      toast(t('conversations.sendError', { defaultValue: 'Failed to send message' }), 'error')
+      toast(writeFailureMessage(err, t, t('conversations.sendError', { defaultValue: 'Failed to send message' })), 'error')
     }
   }, [selectedConv, hasDeviceKey, publicKey, t, toast])
 

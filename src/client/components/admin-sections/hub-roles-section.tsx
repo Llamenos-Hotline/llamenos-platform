@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
+import { writeFailureMessage } from '@/lib/group-keys'
 import { useAuth } from '@/lib/auth'
 import { RolesSection as RolesSectionInner } from '@/components/admin-settings/roles-section'
 import {
@@ -127,7 +128,7 @@ export function HubRolesSection() {
       setRefreshKey(prev => prev + 1)
     } catch (err) {
       console.error('[roles] importing template roles failed', err)
-      toast(t('common.error', { defaultValue: 'Error' }), 'error')
+      toast(writeFailureMessage(err, t, t('common.error', { defaultValue: 'Error' })), 'error')
     } finally {
       setImporting(false)
     }

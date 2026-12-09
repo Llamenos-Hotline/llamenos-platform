@@ -8,7 +8,9 @@
  * call is stubbed to answer as the crate does, and what is under test is this
  * module's handling of those answers: anchors, verdicts, the sealing gate.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createElement } from 'react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 
 const SIGNER = 'a'.repeat(64)
 const mocks = vi.hoisted(() => ({
@@ -41,6 +43,25 @@ const mocks = vi.hoisted(() => ({
   erased: [] as string[],
   /** While set, a group epoch's append waits on it: a re-key held open. */
   epochGate: null as Promise<void> | null,
+  /**
+   * The process dies after this many group epochs have landed: the next
+   * epoch's append never answers, and `died` is called. `null`: it lives.
+   */
+  dieAfterEpochs: null as number | null,
+  died: null as (() => void) | null,
+  /** Locks the key manager once this many group epochs have landed (`null`: never). */
+  lockAfterEpochs: null as number | null,
+  /** The active hub the keyring banner shows. */
+  currentHub: null as string | null,
+}))
+
+vi.mock('@/lib/config', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/config')>()),
+  useConfig: () => ({ currentHubId: mocks.currentHub }),
+}))
+vi.mock('react-i18next', async importOriginal => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
+  useTranslation: () => ({ t: (key: string, opts?: Record<string, unknown>) => (opts ? `${key} ${JSON.stringify(opts)}` : key) }),
 }))
 
 vi.mock('./key-manager', async importOriginal => ({
@@ -59,10 +80,17 @@ vi.mock('./api', () => ({
     return { links: [{ seqNo: 1, signerPubkey: user }] }
   }),
   appendHubChainLink: vi.fn(async (_hub: string, link: unknown) => {
-    if ((link as { rotate?: string }).rotate && mocks.epochGate) await mocks.epochGate
+    const rotates = (link as { rotate?: string }).rotate !== undefined
+    const epochsLanded = (mocks.appended as { rotate?: string }[]).filter(l => l.rotate).length
+    if (rotates && mocks.dieAfterEpochs !== null && epochsLanded >= mocks.dieAfterEpochs) {
+      mocks.died?.()
+      return new Promise<never>(() => {})
+    }
+    if (rotates && mocks.epochGate) await mocks.epochGate
     const failure = mocks.appendFails.shift()
     if (failure) throw failure
     mocks.appended.push(link)
+    if (rotates && mocks.lockAfterEpochs !== null && epochsLanded + 1 >= mocks.lockAfterEpochs) mocks.unlocked = false
     return { head: null }
   }),
   createHub: vi.fn(),
@@ -73,6 +101,8 @@ vi.mock('./api', () => ({
   getInviteDefaultRoles: vi.fn(async () => ({ roleIds: mocks.templateRoles })),
   getActiveHub: vi.fn(),
   getErasedMembers: vi.fn(async () => ({ members: mocks.erased })),
+  getPendingMembers: vi.fn(async () => ({ members: [] })),
+  getStaleHeaders: vi.fn(async () => ({ stale: [] })),
   getMyGrants: vi.fn(async () => ({ grants: [] })),
   getGrantIndex: vi.fn(async () => ({ existing: [] })),
   postGrants: vi.fn(async (_hub: string, body: { grants: unknown[] }) => {
@@ -121,6 +151,13 @@ vi.mock('./platform', async importOriginal => ({
     if (op === 'pendingGrants') return { grants: landed.map(group => ({ group, epoch: 2, rkeyId: group, ownerUser: SIGNER })), unreachable: [] }
     if (op === 'adoptGrants') return { adopted: [], alerts: [] }
     if (op === 'heldEpochs') return { held: landed.map(group => ({ group, epoch: 2 })) }
+    // As the crate's keyring refuses a seal to a group awaiting its removal rotation.
+    if (op === 'sealTier') {
+      const subjects = ((req as { groups?: { subject: string }[] }).groups ?? []).map(g => g.subject)
+      const pending = mocks.stale.filter(g => !landed.includes(g.group) && subjects.includes(g.subject))
+      if (pending.length > 0) throw new Error(`rotation_pending: group ${pending[0].group} awaits rotation after a removal`)
+      return { blob: 'b', headers: [] }
+    }
     return {}
   }),
 }))
@@ -128,8 +165,12 @@ vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initiali
 
 const { appendKeyringLinks, assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
-const { erasureRevocations, grantPendingEpochs, groupKeysPendingWork } = await import('./group-keys')
-const { revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
+const { erasureRevocations, grantPendingEpochs, groupKeysPendingWork, isRekeyingRefusal, sealHubValue, writeFailureMessage } = await import('./group-keys')
+const { ADMIN_JOBS, revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
+const { GroupKeysBanner } = await import('@/components/group-keys-banner')
+const HUB_PURPOSE_SUBJECTS = (await import('./group-keys')).HUB_PURPOSE_GROUPS.map(g => g.subject)
+
+afterEach(() => cleanup())
 
 const H = (n: number) => n.toString(16).padStart(64, '0')
 const link = (hub: string, seq: number) => ({ hub, seq, entryHash: H(seq), signerUser: H(99), body: { type: seq === 1 ? 'genesis' : 'policy' } })
@@ -143,6 +184,10 @@ function newHub(): string {
 
 beforeEach(() => {
   mocks.epochGate = null
+  mocks.dieAfterEpochs = null
+  mocks.died = null
+  mocks.lockAfterEpochs = null
+  mocks.currentHub = null
   mocks.pages = []
   mocks.fetchFails = false
   mocks.signers = []
@@ -614,6 +659,236 @@ describe('a removal rotates in the same action (#2961)', () => {
     expect(appended()).toEqual(['roleRevoke'])
     // A notice on every revoke would hide the one a server talked this device into.
     expect(erasureRevocations(hub)).toEqual([])
+  })
+
+  // #3247 review: setMemberBundles resolves once the revoke lands and the
+  // re-key runs on as `rekeyed`. Each of the four properties that returning
+  // early must keep is pinned here.
+  describe('a re-key that runs on after the change resolved (#3247)', () => {
+    /** A chain whose reader groups all exist and declare their rotation, so the admin jobs decide only removals. */
+    const fullChainOf = (hub: string, memberBundles: string[]) => {
+      chainOf(hub, memberBundles)
+      const base = mocks.verify.getMockImplementation()
+      if (!base) throw new Error('chainOf sets the verdict')
+      const purposes = ['admin', 'members', 'call-history', 'shift-overrides', ...RESPONDER_SUBJECTS]
+      mocks.verify.mockImplementation((req: unknown) => {
+        const v = base(req) as { state: Record<string, unknown> }
+        return {
+          ...v,
+          state: {
+            ...v.state,
+            groups: [
+              ...purposes.map(subject => ({ group: subject, kind: 'purpose', subject, epoch: 1, members: [] })),
+              { group: 'own', kind: 'user', subject: SIGNER, epoch: 1, members: [SIGNER] },
+            ],
+            rotations: ['admin', 'members'].map(group => ({ group, periodDays: 7 })),
+          },
+        }
+      })
+    }
+    const RESPONDER_SUBJECTS = HUB_PURPOSE_SUBJECTS.filter(s => !['admin', 'members', 'call-history', 'shift-overrides'].includes(s))
+    // Rotated in this order: `members`, the group every hub value is sealed to, last.
+    const stalePurposes = () => [group('call-history', [MEMBER]), group('members', [MEMBER])]
+
+    // 1. Interrupted re-key. The removal is a chain link; "rotation pending" is
+    // what the crate computes from the chain, not a flag this process holds.
+    // So a process that dies between the revoke and the last epoch leaves
+    // nothing that only it could finish: a fresh process's job run rotates
+    // the rest, and the hub is not left refusing seals forever.
+    it('1. a re-key the app dies part-way through resumes on the next start', async () => {
+      const hub = newHub()
+      fullChainOf(hub, ['role-volunteer'])
+      mocks.stale = stalePurposes()
+      let died!: () => void
+      const dead = new Promise<void>(resolve => { died = resolve })
+      mocks.died = died
+      // One epoch lands; the process dies while the second is in flight.
+      mocks.dieAfterEpochs = 1
+      // The first life, in a module instance of its own: what dies with the
+      // process (its hub queue, held forever by the append that never
+      // answers) dies with that instance.
+      vi.resetModules()
+      const first = { chain: await import('./hub-chain'), keys: await import('./group-keys') }
+      const change = await first.chain.setMemberBundles(hub, SIGNER, MEMBER, [])
+      await dead
+      expect(appended()).toEqual(['roleRevoke', 'removal:call-history'])
+      // While it ran, the admin was told; sealing to the unrotated group is refused.
+      expect(first.keys.groupKeysPendingWork(hub)?.rekeying).toEqual([MEMBER])
+      const refused = await first.keys.sealHubValue(hub, 'tag', 'doc-1', { label: 'x' }).catch((err: unknown) => err)
+      expect(first.keys.isRekeyingRefusal(refused)).toBe(true)
+      void change // never settles: its process is gone
+
+      // The next start: a new process, its module state empty. The server's
+      // chain (`mocks.appended`), the anchors and the outbox are what survive.
+      mocks.dieAfterEpochs = null
+      vi.resetModules()
+      const next = { jobs: await import('./admin-jobs'), keys: await import('./group-keys') }
+      mocks.pages = Array.from({ length: 24 }, () => ({ links: [link(hub, 1)], head: null, hasMore: false }))
+      expect(next.keys.groupKeysPendingWork(hub)).toBeUndefined()
+      // Before any job runs, the groups are still refused: pending is the chain's, not the dead process's.
+      expect(next.keys.isRekeyingRefusal(await next.keys.sealHubValue(hub, 'tag', 'doc-1', { label: 'x' }).catch((err: unknown) => err))).toBe(true)
+      // The job runner's run on unlock (AdminJobRunner: ADMIN_JOBS on every member hub).
+      await next.jobs.runAdminJobs([hub], SIGNER, next.jobs.ADMIN_JOBS)
+      expect(appended()).toEqual(['roleRevoke', 'removal:call-history', 'removal:members'])
+      expect(next.keys.groupKeysPendingWork(hub)?.rotationPending).toEqual([])
+      // Both new epochs are handed out: the one that landed before the crash
+      // from the durable outbox, the one after it from this run.
+      expect(new Set(granted())).toEqual(new Set(['call-history', 'members']))
+      // And sealing is open again.
+      await expect(next.keys.sealHubValue(hub, 'tag', 'doc-1', { label: 'x' })).resolves.toBeDefined()
+    })
+
+    // 2. No floating failure. A re-key that stops reaches the log and the
+    // admin's banner, and nothing rejects unobserved.
+    it('2. a re-key that fails is logged and shown in the banner, and never rejects unobserved', async () => {
+      const hub = newHub()
+      chainOf(hub, ['role-volunteer'])
+      mocks.currentHub = hub
+      mocks.stale = [group('members', [MEMBER])]
+      // The revoke lands; the epoch is refused.
+      mocks.appendFails = [undefined, new ApiError(503, '{"error":"unavailable"}')]
+      const unhandled = vi.fn()
+      process.on('unhandledRejection', unhandled)
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        render(createElement(GroupKeysBanner))
+        const change = await setMemberBundles(hub, SIGNER, MEMBER, [])
+        await act(async () => { await change.rekeyed })
+        await hubChainsSettled()
+        // The log.
+        expect(logged).toHaveBeenCalledWith(expect.stringContaining('a key rotation is pending'), expect.any(ApiError))
+        // The UI: an alert naming the member and what stopped the re-key.
+        const alert = screen.getByTestId('group-keys-rekey-failed')
+        expect(alert.getAttribute('role')).toBe('alert')
+        expect(alert.textContent).toContain('groupKeys.admin.rekeyFailedBody')
+        expect(alert.textContent).toContain(MEMBER.slice(0, 8))
+        expect(alert.textContent).toContain('unavailable')
+        expect(groupKeysPendingWork(hub)?.rekeying).toEqual([])
+        // Nothing floated: give any stray rejection a macrotask to surface.
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(unhandled).not.toHaveBeenCalled()
+        // The removal stands, and the group stays refused until it is rotated.
+        expect(appended()).toEqual(['roleRevoke'])
+        expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['members'])
+      } finally {
+        process.off('unhandledRejection', unhandled)
+        logged.mockRestore()
+      }
+    })
+
+    it('2. a failed re-key stops being shown once its groups are rotated', async () => {
+      const hub = newHub()
+      fullChainOf(hub, ['role-volunteer'])
+      mocks.stale = [group('members', [MEMBER])]
+      mocks.appendFails = [undefined, new ApiError(503, '{"error":"unavailable"}')]
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        await (await setMemberBundles(hub, SIGNER, MEMBER, [])).rekeyed
+        expect(groupKeysPendingWork(hub)?.rekeyFailures.map(f => f.user)).toEqual([MEMBER])
+        await runAdminJobs([hub], SIGNER, ADMIN_JOBS)
+        expect(appended()).toEqual(['roleRevoke', 'removal:members'])
+        expect(groupKeysPendingWork(hub)?.rekeyFailures).toEqual([])
+      } finally {
+        logged.mockRestore()
+      }
+    })
+
+    // 3. Cancellation. The re-key belongs to the hub's queue, not to the
+    // caller: a caller that goes away does not stop it part-way.
+    it('3. a caller that goes away does not stop the re-key; it finishes inside the hold', async () => {
+      const hub = newHub()
+      chainOf(hub, ['role-volunteer'])
+      mocks.stale = [group('members', [MEMBER]), group('responders', [MEMBER])]
+      let open!: () => void
+      mocks.epochGate = new Promise<void>(resolve => { open = resolve })
+      // The caller takes the change and is gone (a closed dialog, a page left):
+      // it never looks at `rekeyed`.
+      await setMemberBundles(hub, SIGNER, MEMBER, [])
+      const queued = appendKeyringLinks(hub, SIGNER, async () => null).then(() => appended())
+      open()
+      // Whatever queued behind it sees the whole re-key, never a part of it.
+      expect(await queued).toEqual(['roleRevoke', 'removal:members', 'removal:responders'])
+      expect(granted()).toEqual(['members', 'responders'])
+    })
+
+    // A dependency the re-key awaits being cancelled (the request timeout
+    // aborting an append) is that dependency failing: the re-key reports it,
+    // as any failure, and does not pass it on as a cancellation of anything.
+    it('3. an aborted append mid-re-key is a failure of that append: reported, the chain whole, the queue released', async () => {
+      const hub = newHub()
+      chainOf(hub, ['role-volunteer'])
+      mocks.currentHub = hub
+      mocks.stale = [group('members', [MEMBER]), group('responders', [MEMBER])]
+      const aborted = new DOMException('The operation was aborted.', 'AbortError')
+      mocks.appendFails = [undefined, undefined, aborted]
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const change = await setMemberBundles(hub, SIGNER, MEMBER, [])
+        await expect(change.rekeyed).resolves.toBeDefined()
+        expect(logged).toHaveBeenCalledWith(expect.stringContaining('a key rotation is pending'), aborted)
+        // Every link landed whole or not at all: the first epoch stands, the second never did.
+        expect(appended()).toEqual(['roleRevoke', 'removal:members'])
+        expect(granted()).toEqual(['members'])
+        expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['responders'])
+        expect(groupKeysPendingWork(hub)?.rekeyFailures).toEqual([{ user: MEMBER, error: aborted.message }])
+        // The hold is released: the hub's queue runs on.
+        await expect(loadHubChain(hub)).resolves.toMatchObject({ kind: 'verified' })
+      } finally {
+        logged.mockRestore()
+      }
+    })
+
+    // A lock is the one thing that stops the re-key part-way: the keyring is
+    // gone. It stops at a link boundary, the removal stands, and the next
+    // unlock's job run finishes the rotation. (What becomes of an epoch that
+    // landed in the instant before the lock is the keyring's, not this
+    // queue's: see the PR body.)
+    it('3. a lock part-way stops the re-key at a link boundary; the next job run finishes it', async () => {
+      const hub = newHub()
+      fullChainOf(hub, ['role-volunteer'])
+      mocks.stale = stalePurposes()
+      mocks.lockAfterEpochs = 1
+      const change = await setMemberBundles(hub, SIGNER, MEMBER, [])
+      await expect(change.rekeyed).resolves.toBeDefined()
+      await hubChainsSettled()
+      expect(appended()).toEqual(['roleRevoke', 'removal:call-history'])
+      // Locked: nothing is recorded as a failure (locking dropped the state).
+      expect(groupKeysPendingWork(hub)?.rekeyFailures ?? []).toEqual([])
+      mocks.unlocked = true
+      mocks.lockAfterEpochs = null
+      await runAdminJobs([hub], SIGNER, ADMIN_JOBS)
+      expect(appended()).toEqual(['roleRevoke', 'removal:call-history', 'removal:members'])
+      expect(groupKeysPendingWork(hub)?.rotationPending).toEqual([])
+    })
+
+    // 4. Visible while pending. While the re-key runs, a seal to an affected
+    // group is refused (`rotation_pending`) and the UI says the hub is
+    // re-keying: the banner, and the message a refused write shows.
+    it('4. while the re-key runs, a seal to its groups is refused and the UI says re-keying', async () => {
+      const hub = newHub()
+      chainOf(hub, ['role-volunteer'])
+      mocks.currentHub = hub
+      mocks.stale = [group('members', [MEMBER])]
+      let open!: () => void
+      mocks.epochGate = new Promise<void>(resolve => { open = resolve })
+      render(createElement(GroupKeysBanner))
+      const change = await setMemberBundles(hub, SIGNER, MEMBER, [])
+      const banner = await screen.findByTestId('group-keys-alert')
+      expect(banner.textContent).toContain('groupKeys.admin.rekeying')
+      expect(banner.textContent).not.toContain('groupKeys.admin.rotationPending')
+      const refused = await sealHubValue(hub, 'tag', 'doc-1', { label: 'x' }).catch((err: unknown) => err)
+      expect(isRekeyingRefusal(refused)).toBe(true)
+      const t = (key: string) => key
+      expect(writeFailureMessage(refused, t, 'common.error')).toBe('groupKeys.rekeyingRefusal')
+      // The server's refusal of a tier it seals says the same.
+      expect(writeFailureMessage(new ApiError(400, '{"code":"rotation_pending"}'), t, 'common.error')).toBe('groupKeys.rekeyingRefusal')
+      // Any other failure is not dressed up as a re-key.
+      expect(writeFailureMessage(new Error('network down'), t, 'common.error')).toBe('common.error')
+      open()
+      await act(async () => { await change.rekeyed })
+      expect(screen.queryByTestId('group-keys-alert')?.textContent ?? '').not.toContain('groupKeys.admin.rekeying')
+      await expect(sealHubValue(hub, 'tag', 'doc-1', { label: 'x' })).resolves.toBeDefined()
+    })
   })
 })
 

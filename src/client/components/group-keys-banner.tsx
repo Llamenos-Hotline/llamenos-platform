@@ -22,6 +22,9 @@ import {
  *   could not reach, epochs the escrow key does not cover, grants the crate
  *   refused, groups whose rotation is pending, new epochs whose grants have
  *   not uploaded yet, headers still to be re-wrapped;
+ * - for an admin whose device is re-keying after a removal, that it is — sealing
+ *   to those groups waits for it — and, as an alert, a re-key that stopped and
+ *   what stopped it, until the rotation lands;
  * - on the admin device that signed them, the members it revoked because the
  *   server reported them erased: who is erased is the server's word, and this
  *   notice is the record of it a server cannot suppress. Shown beside, never
@@ -52,7 +55,11 @@ export function GroupKeysBanner() {
         waitingMembers.size > 0 ? t('groupKeys.admin.unreachable', { count: waitingMembers.size }) : null,
         escrowRotated.length > 0 ? t('groupKeys.admin.escrowRotated', { count: escrowRotated.length }) : null,
         refused.length > 0 ? t('groupKeys.admin.refused', { count: refused.length, codes: [...new Set(refused.map(u => u.reason))].join(', ') }) : null,
-        work.rotationPending.length > 0 ? t('groupKeys.admin.rotationPending', { count: work.rotationPending.length }) : null,
+        // While this device re-keys after a removal, that is what the pending
+        // rotation IS: say so, rather than a generic "rotation pending".
+        work.rekeying.length > 0
+          ? t('groupKeys.admin.rekeying', { count: work.rekeying.length })
+          : work.rotationPending.length > 0 ? t('groupKeys.admin.rotationPending', { count: work.rotationPending.length }) : null,
         work.grantsPending.length > 0 ? t('groupKeys.admin.grantsPending', { count: work.grantsPending.length }) : null,
         work.rewrapPending > 0 ? t('groupKeys.admin.rewrapPending', { count: work.rewrapPending }) : null,
       ].filter((line): line is string => line !== null)
@@ -68,6 +75,25 @@ export function GroupKeysBanner() {
         >
           <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
           <p>{t('groupKeys.admin.erasureRevoked', { count: revoked.length, members: revoked.map(shortKey).join(', ') })}</p>
+        </div>
+      )
+    : null
+
+  const rekeyFailures = work?.rekeyFailures ?? []
+  const rekeyFailedNotice = rekeyFailures.length > 0
+    ? (
+        <div
+          role="alert"
+          data-testid="group-keys-rekey-failed"
+          className="flex items-start gap-2 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive"
+        >
+          <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <p className="font-medium">{t('groupKeys.admin.rekeyFailedTitle', { count: rekeyFailures.length })}</p>
+            {rekeyFailures.map(f => (
+              <p key={f.user}>{t('groupKeys.admin.rekeyFailedBody', { member: shortKey(f.user), error: f.error })}</p>
+            ))}
+          </div>
         </div>
       )
     : null
@@ -109,10 +135,11 @@ export function GroupKeysBanner() {
         )
       : null
 
-  if (!erasureNotice && !keysNotice) return null
+  if (!erasureNotice && !rekeyFailedNotice && !keysNotice) return null
   return (
     <>
       {erasureNotice}
+      {rekeyFailedNotice}
       {keysNotice}
     </>
   )

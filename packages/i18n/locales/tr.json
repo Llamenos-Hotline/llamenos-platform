@@ -4969,7 +4969,11 @@
       "rotationPending": "{{count}} grup için anahtar değişimi bekliyor: anahtarlar değiştirilene kadar ayrılan biri veya değiştirilmiş bir emanet anahtarı bunları hâlâ okuyabilir.",
       "grantsPending": "{{count}} grubun yeni anahtarları henüz paylaşılmadı: bu cihaz onları güvenle saklıyor ve dağıtmayı yeniden deneyecek.",
       "erasureRevoked": "Sunucu silindiklerini veya devre dışı bırakıldıklarını bildirdiği için bu cihaz {{count}} üyeyi çıkardı: {{members}}. Aralarında durumu böyle olmayan biri varsa ona yeniden erişim verin.",
-      "rewrapPending": "{{count}} öğe için yeniden sarma bekliyor: bir yöneticinin cihazı bir sonraki çalıştığında mevcut anahtarlara taşınacaklar."
-    }
+      "rewrapPending": "{{count}} öğe için yeniden sarma bekliyor: bir yöneticinin cihazı bir sonraki çalıştığında mevcut anahtarlara taşınacaklar.",
+      "rekeying": "{{count}} üye çıkarıldıktan sonra anahtarlar değiştiriliyor: bitene kadar okuyabildikleri gruplara gönderim duraklatıldı.",
+      "rekeyFailedTitle": "Çıkarma sonrası anahtar değişimi tamamlanmadı ({{count}})",
+      "rekeyFailedBody": "{{member}} çıkarılıyor: {{error}}. Anahtarlar yenilenene kadar okuyabildiği gruplara yeni bir şey gönderilmez; bu cihaz otomatik olarak yeniden dener."
+    },
+    "rekeyingRefusal": "Bu hub bir üye çıkarıldıktan sonra anahtarlarını değiştiriyor. Hiçbir şey gönderilmedi: birazdan tekrar deneyin."
   }
 }

@@ -4971,7 +4971,11 @@
       "rotationPending": "Nakabinbin ang pagpapalit ng key para sa {{count}} grupo: mababasa pa rin ang mga ito ng taong umalis, o ng napalitang escrow key, hanggang mapalitan ang mga key.",
       "grantsPending": "Hindi pa naibabahagi ang mga bagong key para sa {{count}} grupo: ligtas na iniingatan ng device na ito ang mga ito at susubukan muling ipamahagi.",
       "erasureRevoked": "Inalis ng device na ito ang {{count}} miyembro dahil iniulat ng server na nabura o na-deactivate na sila: {{members}}. Kung may isa sa kanila na hindi ganoon, bigyan siyang muli ng access.",
-      "rewrapPending": "Nakabinbin ang muling pag-wrap para sa {{count}} item: lilipat ang mga ito sa kasalukuyang mga key sa susunod na pagtakbo ng device ng isang admin."
-    }
+      "rewrapPending": "Nakabinbin ang muling pag-wrap para sa {{count}} item: lilipat ang mga ito sa kasalukuyang mga key sa susunod na pagtakbo ng device ng isang admin.",
+      "rekeying": "Nagpapalit ng mga susi matapos alisin ang {{count}} miyembro: naka-pause ang pagpapadala sa mga grupong nababasa nila hanggang matapos ito.",
+      "rekeyFailedTitle": "Hindi natapos ang pagpapalit ng mga susi matapos ang pag-alis ({{count}})",
+      "rekeyFailedBody": "Pag-alis kay {{member}}: {{error}}. Walang bagong ipinapadala sa mga grupong nababasa niya hanggang mapalitan ang mga susi; awtomatikong susubukan muli ng device na ito."
+    },
+    "rekeyingRefusal": "Nagpapalit ng mga susi ang hub na ito matapos alisin ang isang miyembro. Walang naipadala: subukan muli maya-maya."
   }
 }

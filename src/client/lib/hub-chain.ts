@@ -19,7 +19,7 @@
  * Nothing here canonicalises, hashes or checks a link: every such step is the
  * crate's. This module only fetches, calls the crate and remembers verdicts.
  */
-import { epochLanded, grantPendingEpochs, nextRemovalEpochLink, refreshRotationPending, syncKeyring } from './group-keys'
+import { epochLanded, grantPendingEpochs, nextRemovalEpochLink, noteRekey, refreshRotationPending, syncKeyring } from './group-keys'
 import type {
   ChainHead,
   CrateSigchainLink,
@@ -608,8 +608,10 @@ export interface MemberBundlesChange {
   /**
    * The removal re-key ({@link rotateAfterRemovalNow}), still running in the
    * same hold of the hub's queue: nothing else appends to the hub before it
-   * ends. Never rejects. Resolves at once, with `verified`, when nothing was
-   * revoked.
+   * ends. Never rejects: what stopped it is logged and shown to the admin
+   * (`groupKeysPendingWork(hub).rekeyFailures`, the keyring banner), and the
+   * groups stay rotation pending for the admin job runner. Resolves at once,
+   * with `verified`, when nothing was revoked.
    */
   rekeyed: Promise<HubChainVerified>
 }
@@ -629,11 +631,21 @@ export interface MemberBundlesChange {
  * `rekeyed`. It is one `removal` epoch per group the user could read, each
  * built on a fresh verification of the chain. Until it lands, the crate refuses
  * to seal to any of those groups (`rotation_pending`), so nothing new reaches
- * the removed user however long it takes. A caller that needs the new epochs,
- * not just the removal, awaits `rekeyed`.
+ * the removed user however long it takes, and the UI says the hub is re-keying
+ * (`isRekeyingRefusal` in group-keys). A caller that needs the new epochs, not just the
+ * removal, awaits `rekeyed`.
+ *
+ * The re-key belongs to the hub, not to the caller: a caller that goes away
+ * (a closed dialog, a page left) does not stop it, and nothing it does can
+ * stop it part-way through the hold. If the app stops part-way (a crash, a
+ * quit, a lock), the removal stands on the chain, the crate goes on calling
+ * the groups rotation pending from that chain alone, and the admin job runner
+ * rotates them on its next run — on every admin client, from the next unlock.
  */
 export function setMemberBundles(hubId: string, signer: string, user: string, bundleIds: readonly string[]): Promise<MemberBundlesChange> {
   return new Promise<MemberBundlesChange>((resolve, reject) => {
+    // The step never rejects: the role change's failure goes to the caller,
+    // and the re-key reports its own (rotateAfterRemoval), so nothing floats.
     void serialisedForHub(hubId, async () => {
       let revoked = false
       let verified: HubChainVerified
@@ -653,7 +665,7 @@ export function setMemberBundles(hubId: string, signer: string, user: string, bu
         reject(err)
         return
       }
-      const rekeyed = revoked ? rotateAfterRemovalNow(hubId, signer, user, verified) : Promise.resolve(verified)
+      const rekeyed = revoked ? rotateAfterRemoval(hubId, signer, user, verified) : Promise.resolve(verified)
       resolve({ verified, rekeyed })
       // Hold the hub's queue until the re-key ends.
       await rekeyed
@@ -662,24 +674,45 @@ export function setMemberBundles(hubId: string, signer: string, user: string, bu
 }
 
 /**
+ * {@link rotateAfterRemovalNow}, reported: shown as running while it runs, and
+ * whatever stops it — a refused append, or anything else that throws — is
+ * logged and recorded for the admin view, never left to reject unobserved.
+ */
+async function rotateAfterRemoval(hubId: string, signer: string, removed: string, verified: HubChainVerified): Promise<HubChainVerified> {
+  noteRekey(hubId, removed, 'running')
+  try {
+    const { after, failure } = await rotateAfterRemovalNow(hubId, signer, removed, verified)
+    noteRekey(hubId, removed, failure === null ? 'landed' : { failed: failure })
+    return after
+  } catch (err) {
+    console.error(`[hub-chain] hub ${hubId}: the removal stands; its re-key stopped`, err)
+    noteRekey(hubId, removed, { failed: err })
+    return verified
+  }
+}
+
+/**
  * The second half of a removal, inside the same hold of the hub's queue: a
  * `removal` epoch for every group `removed` could still hold (the crate's
  * `rotationPending`), then the grants of those epochs — this device alone holds
  * their secrets until it has made them.
  *
- * Never rejects: the removal has landed and stands. A rotation that could not
- * be signed or appended stays "rotation pending", and the admin job
- * `maintain-groups` is the backstop (on every client). A grant upload that
- * failed is not forgotten: the outbox keeps this user's own grants of the new
- * epochs, the banner shows them as `grantsPending`, and the pending-grant job
- * retries until the server stores them.
+ * The removal has landed and stands, so a rotation that could not be signed
+ * or appended is answered as `failure`, not thrown: the groups stay "rotation
+ * pending" and the admin job `maintain-groups` is the backstop (on every
+ * client). A grant upload that failed is not forgotten: the outbox keeps this
+ * user's own grants of the new epochs, the banner shows them as
+ * `grantsPending`, and the pending-grant job retries until the server stores
+ * them.
  */
-async function rotateAfterRemovalNow(hubId: string, signer: string, removed: string, verified: HubChainVerified): Promise<HubChainVerified> {
+async function rotateAfterRemovalNow(hubId: string, signer: string, removed: string, verified: HubChainVerified): Promise<{ after: HubChainVerified; failure: unknown }> {
   let after = verified
+  let failure: unknown = null
   try {
     after = await appendKeyringLinksNow(hubId, signer, ({ state }, head) =>
       managesRoles(state, signer) ? nextRemovalEpochLink(hubId, head, p => p.departed.includes(removed)) : Promise.resolve(null))
   } catch (err) {
+    failure = err
     console.error(`[hub-chain] hub ${hubId}: the removal stands; a key rotation is pending`, err)
     await refreshRotationPending(hubId).catch((pendingErr: unknown) => {
       console.error(`[hub-chain] hub ${hubId}: could not list the pending rotations`, pendingErr)
@@ -688,7 +721,7 @@ async function rotateAfterRemovalNow(hubId: string, signer: string, removed: str
   await grantPendingEpochs(hubId).catch((err: unknown) => {
     console.error(`[hub-chain] hub ${hubId}: the new epochs are not yet granted; the outbox keeps them for the next run`, err)
   })
-  return after
+  return { after, failure }
 }
 
 /**

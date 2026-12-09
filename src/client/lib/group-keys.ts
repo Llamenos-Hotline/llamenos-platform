@@ -40,6 +40,7 @@ import {
   type V2Unreachable,
 } from '@protocol/schemas/sealed'
 import { getGrantIndex, getMyGrants, getStaleHeaders, postGrants, postRewrap } from './api'
+import { getApiErrorCode } from './api/client'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 import { getGrantOutbox, updateGrantOutbox, v2Call } from './platform'
@@ -81,6 +82,25 @@ export interface GroupKeysPendingWork {
   rewrapPending: number
   /** Groups an epoch of which this device made whose grants the server has not stored: the outbox. */
   grantsPending: string[]
+  /**
+   * The members whose removal this device is re-keying now (`setMemberBundles`'
+   * `rekeyed`): until it lands, the crate refuses to seal to the groups they
+   * could read (`rotation_pending`), and the admin is told why.
+   */
+  rekeying: string[]
+  /**
+   * Removal re-keys this device could not finish, each with what stopped it.
+   * Shown until the rotation lands — the admin job `maintain-groups` retries
+   * it on every run — and dropped as soon as the crate no longer lists a group
+   * the member could read as rotation pending (derived, never a stale flag).
+   */
+  rekeyFailures: RekeyFailure[]
+}
+
+/** A removal re-key that did not finish: whose removal, and the error that stopped it. */
+export interface RekeyFailure {
+  user: string
+  error: string
 }
 const listeners = new Set<(hubId: string) => void>()
 
@@ -145,9 +165,45 @@ export function noteErasureRevoked(hubId: string, user: string): void {
 }
 
 function notePending(hubId: string, patch: Partial<GroupKeysPendingWork>): void {
-  const prev = pendingWork.get(hubId) ?? { unreachable: [], rotationPending: [], rewrapPending: 0, grantsPending: [] }
+  const prev = pendingWork.get(hubId) ?? { unreachable: [], rotationPending: [], rewrapPending: 0, grantsPending: [], rekeying: [], rekeyFailures: [] }
   pendingWork.set(hubId, { ...prev, ...patch })
   changed(hubId)
+}
+
+/**
+ * Record a removal re-key starting (`'running'`), landing (`'landed'`), or
+ * stopping on `{ failed }` in `hubId`, for the admin view. A re-key that a
+ * lock stopped is not recorded: locking dropped this state, and the next
+ * unlock's job run takes the rotation up again from the chain.
+ */
+export function noteRekey(hubId: string, removed: string, outcome: 'running' | 'landed' | { failed: unknown }): void {
+  if (outcome !== 'running' && keyringUser() === null) return
+  const prev = pendingWork.get(hubId)
+  const rekeying = (prev?.rekeying ?? []).filter(u => u !== removed)
+  const rekeyFailures = (prev?.rekeyFailures ?? []).filter(f => f.user !== removed)
+  if (outcome === 'running') rekeying.push(removed)
+  else if (outcome !== 'landed') rekeyFailures.push({ user: removed, error: describeError(outcome.failed) })
+  notePending(hubId, { rekeying, rekeyFailures })
+}
+
+function describeError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/** The closed code a group-keys refusal of a write carries while a group awaits its removal rotation. */
+export const ROTATION_PENDING_CODE = 'rotation_pending'
+
+/**
+ * Whether `err` is a write refused because a group it seals to awaits a
+ * removal re-key (`rotation_pending`): the crate's refusal on this device, or
+ * the server's for a tier it seals. That is the system working as designed —
+ * nothing new reaches a removed member — so the UI says the hub is re-keying,
+ * never a generic send failure.
+ */
+export function isRekeyingRefusal(err: unknown): boolean {
+  if (getApiErrorCode(err) === ROTATION_PENDING_CODE) return true
+  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
+  return message.startsWith(`${ROTATION_PENDING_CODE}:`)
 }
 
 /**
@@ -347,7 +403,12 @@ export async function nextGroupEpochLink(hubId: string, state: HubChainState, si
  */
 export async function refreshRotationPending(hubId: string): Promise<V2RotationPending[]> {
   const { pending } = await v2Call(user(), 'rotationPending', { hub: hubId })
-  notePending(hubId, { rotationPending: pending })
+  // A failed re-key is shown until the crate no longer calls any group its
+  // member could read rotation pending: someone else's device, or this one's
+  // job run, has rotated it since.
+  const stillPending = new Set(pending.flatMap(p => p.departed))
+  const rekeyFailures = (pendingWork.get(hubId)?.rekeyFailures ?? []).filter(f => stillPending.has(f.user))
+  notePending(hubId, { rotationPending: pending, rekeyFailures })
   return pending
 }
 
@@ -498,4 +559,13 @@ export async function rewrapStaleHeaders(hubId: string): Promise<{ replaced: num
   const pending = stale.length - replaced
   notePending(hubId, { rewrapPending: pending })
   return { replaced, pending }
+}
+
+/**
+ * What to tell the user about a write that failed: that the hub is re-keying
+ * after a removal, for a `rotation_pending` refusal ({@link isRekeyingRefusal}),
+ * and `fallback` for anything else.
+ */
+export function writeFailureMessage(err: unknown, t: (key: string) => string, fallback: string): string {
+  return isRekeyingRefusal(err) ? t('groupKeys.rekeyingRefusal') : fallback
 }

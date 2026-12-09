@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
+import { writeFailureMessage } from '@/lib/group-keys'
 import { useTags, useCreateTag, useUpdateTag, useDeleteTag, type DecryptedTag } from '@/lib/queries/tags'
 import { TagBadge } from '@/components/tag-badge'
 import { SectionBody } from '@/components/admin-shell/section-layout'
@@ -139,8 +140,8 @@ export function TagsSection() {
       })
       setCreating(false)
       toast(t('common.saved', { defaultValue: 'Tag created' }), 'success')
-    } catch {
-      toast(t('common.error', { defaultValue: 'Failed to create tag' }), 'error')
+    } catch (err) {
+      toast(writeFailureMessage(err, t, t('common.error', { defaultValue: 'Failed to create tag' })), 'error')
     }
   }
 
@@ -154,8 +155,8 @@ export function TagsSection() {
       })
       setEditingId(null)
       toast(t('common.saved', { defaultValue: 'Tag updated' }), 'success')
-    } catch {
-      toast(t('common.error', { defaultValue: 'Failed to update tag' }), 'error')
+    } catch (err) {
+      toast(writeFailureMessage(err, t, t('common.error', { defaultValue: 'Failed to update tag' })), 'error')
     }
   }
 
