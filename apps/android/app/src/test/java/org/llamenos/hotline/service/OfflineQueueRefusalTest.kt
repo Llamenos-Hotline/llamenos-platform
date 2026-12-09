@@ -193,6 +193,23 @@ class OfflineQueueRefusalTest {
     }
 
     @Test
+    fun `a write from an app too old for the server stays pending until the app is upgraded`() = runTest {
+        var upgraded = false
+        val backend = ScriptedBackend {
+            if (upgraded) Answer(200, "{}") else Answer(426, """{"error":"Client version is no longer supported"}""")
+        }
+        val queue = queueAgainst(backend)
+        queue.enqueue("/api/hubs/hub-a/bans", "POST", "{}")
+
+        queue.replay()
+        assertEquals("the write was not judged, only the app", 1, queue.pendingCount.value)
+
+        upgraded = true
+        queue.replay()
+        assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
+    }
+
+    @Test
     fun `a server error keeps the operation pending and sends it again`() = runTest {
         var up = false
         val backend = ScriptedBackend {

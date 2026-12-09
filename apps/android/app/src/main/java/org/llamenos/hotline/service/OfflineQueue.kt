@@ -183,8 +183,8 @@ class OfflineQueue @Inject constructor(
      * Attempt to replay all pending operations in FIFO order.
      *
      * - Applied (2xx, or a chain append the chain already holds): removed.
-     * - Refused (any other 4xx but 401/408/429): kept with its [Refusal], never resent.
-     * - Anything that says nothing about the write (401, 408, 429, 5xx, network): stays pending.
+     * - Refused (any other 4xx but 401/408/426/429): kept with its [Refusal], never resent.
+     * - Anything that says nothing about the write (401, 408, 426, 429, 5xx, network): stays pending.
      */
     suspend fun replay() {
         val api = apiService ?: return
@@ -239,8 +239,8 @@ class OfflineQueue @Inject constructor(
 
     /**
      * Whether the hub chain holds exactly the link [op] queued: the [conflict]'s head is that
-     * link, or the chain has moved past its seq and serves that link there. A chain that cannot
-     * be read throws, so the operation is neither removed nor judged on a guess.
+     * link, or the chain has moved past its seq and serves that link there. A failed chain read
+     * throws, and [replay] treats its answer like the write's own: never as applied.
      */
     private suspend fun chainHolds(api: ApiService, op: QueuedOperation, conflict: ApiException): Boolean {
         val link = op.body
@@ -333,8 +333,8 @@ class OfflineQueue @Inject constructor(
         private const val BASE_RETRY_DELAY_MS = 1000L
         private const val MAX_RETRY_DELAY_MS = 60_000L
 
-        /** 4xx answers that are about the moment, not the write: sign in again, wait, resend. */
-        private val RETRYABLE_CLIENT_ERRORS = setOf(401, 408, 429)
+        /** 4xx answers that are not about the write: sign in again, upgrade the app, or wait; then resend. */
+        private val RETRYABLE_CLIENT_ERRORS = setOf(401, 408, 426, 429)
 
         /** Write methods eligible for offline queueing. */
         private val QUEUEABLE_METHODS = setOf("POST", "PUT", "PATCH", "DELETE")
