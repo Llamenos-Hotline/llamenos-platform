@@ -1,16 +1,17 @@
-@desktop @mode:default
+@desktop
 Feature: Setup Wizard
   As a new admin
   I want to configure the hotline through a guided wizard
   So that the system is set up correctly for my organization
 
   # The wizard resumes from progress saved on the server (#2195), and that
-  # progress is one per deployment. Every scenario therefore opens the wizard
-  # with no saved progress, and the scenarios run one after another
-  # (@mode:default) so one cannot save progress while another is opening it.
+  # progress is each admin's own (#3522). Every scenario signs in as an admin of
+  # its own, so each starts with nothing saved and none depends on another.
+  # Launching is the one act that changes the whole deployment; those scenarios
+  # are in setup-wizard-launch.feature, where they take turns.
 
   Background:
-    Given I am logged in as an admin
+    Given I am logged in as a new admin
 
   Scenario: Wizard displays on first launch
     When I navigate to the setup wizard
@@ -94,21 +95,6 @@ Feature: Setup Wizard
     And the "Next" button should not be visible
     And the "Back" button should not be visible
 
-  # Inviting comes after launch: an invite admits someone into a hub, and the
-  # hub only exists once setup completes (#2194).
-  Scenario: Step 6 - after launch, invite a volunteer into the new hub
-    Given setup on this deployment is still in progress
-    And I have launched the hotline from the setup wizard
-    When I fill in the volunteer name
-    And I fill in the volunteer phone
-    And I choose the volunteer role in the form
-    Then the "Generate Invite" button should be enabled
-    When I click "Generate Invite"
-    Then I should see "Generated Invites"
-    And the volunteer name should appear with an invite code
-    And the invite should name the hub the wizard launched and the role chosen
-    And the "Back" button should not be visible
-
   Scenario: Step 1 - next disabled with empty hotline name
     When I navigate to the setup wizard
     Then the "Next" button should be disabled
@@ -146,9 +132,12 @@ Feature: Setup Wizard
     Then I should see "Name Your Hotline"
     And the previously entered hotline name should still be filled
 
-  Scenario: Complete setup - full flow to dashboard
-    Given setup on this deployment is still in progress
-    When I complete the entire setup wizard
-    And I click "Launch Hotline"
-    And I click "Go to Dashboard"
-    Then I should be redirected to the dashboard
+  # #3522: setup progress was one record for the whole deployment, so whichever
+  # admin saved last decided what the other saw.
+  Scenario: Two admins setting up one deployment each resume at their own step
+    Given two admins are setting up the same deployment
+    When the first admin completes the identity step
+    And the second admin opens the setup wizard
+    Then the wizard should be at its first step with nothing filled in
+    When the first admin opens the setup wizard again
+    Then the wizard should resume at the channels step with the first admin's answers

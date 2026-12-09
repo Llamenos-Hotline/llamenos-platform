@@ -5617,7 +5617,7 @@
     {
       "functionName": "getSetupState",
       "file": "src/client/lib/api/setup.ts",
-      "line": 9,
+      "line": 8,
       "method": "GET",
       "pathPattern": "/setup/state",
       "serverPath": "/api/setup/state",
@@ -5632,24 +5632,25 @@
       }
     },
     {
-      "functionName": "updateSetupState",
+      "functionName": "saveSetupDraft",
       "file": "src/client/lib/api/setup.ts",
       "line": 13,
-      "method": "PATCH",
+      "method": "PUT",
       "pathPattern": "/setup/state",
       "serverPath": "/api/setup/state",
       "body": {
-        "verdict": "BOUND",
-        "clientType": "SetupState",
-        "schemaIdent": "setupStateSchema",
-        "schemaTypeAlias": "SetupState"
+        "verdict": "UNRESOLVED",
+        "schemaIdent": "setupProgressBodySchema",
+        "schemaTypeAlias": "SetupProgressBody",
+        "note": "server validates/returns a schema here but no client type could be statically determined"
       },
       "response": {
         "verdict": "BOUND",
         "clientType": "SetupStateResponse",
         "schemaIdent": "setupStateResponseSchema",
         "schemaTypeAlias": "SetupStateResponse"
-      }
+      },
+      "unresolvedReason": "body is constructed from an inline object literal or non-identifier expression — no single declared body type"
     },
     {
       "functionName": "completeSetup",

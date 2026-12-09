@@ -18,8 +18,8 @@ Feature: First-run setup completion
     - idempotent — completing an already-complete setup succeeds and founds
       NO second default hub
 
-  Tagged global-setting because setupCompleted is one server-wide flag, so these run in the
-  serial project (playwright.config.ts), never alongside the parallel suite.
+  Tagged global-setting because setupCompleted is one server-wide flag (the wizard's
+  progress is not: it is per admin, #3522), so these run in the serial project (playwright.config.ts), never alongside the parallel suite.
 
   Every scenario starts from a genuine first-run state: the Given resets the
   deployment's setup state to what a fresh install holds and the After hook puts
@@ -39,11 +39,11 @@ Feature: First-run setup completion
     When the admin reads the setup state
     Then the response status should be 200
     And the setup state body reports setup not completed
-    When the admin saves wizard progress at step "telephony"
+    When the admin saves wizard progress with the hotline name "Half Done Line" and the "reports" channel
     Then the response status should be 200
     When the admin reads the setup state
     Then the response status should be 200
-    And the setup state body shows wizard step "telephony"
+    And the setup state body shows the next wizard step is "settings"
     And the public config reports setup not completed
     When the admin completes setup
     Then the response status should be 200
@@ -69,15 +69,38 @@ Feature: First-run setup completion
 
   Scenario: Wizard progress is kept so the wizard resumes where the admin stopped
     Given the deployment is in its first-run state
-    When the admin saves wizard progress with the hotline name "Half Done Line" at wizard step 2
+    When the admin saves wizard progress with the hotline name "Half Done Line" and the "reports" channel
     Then the response status should be 200
     When the admin reads the setup state
-    Then the setup state body holds the saved wizard progress for "Half Done Line" at wizard step 2
+    Then the setup state body holds the saved wizard progress for "Half Done Line"
+    And the setup state body shows the next wizard step is "settings"
     And the public config reports setup not completed
     And the public config names the hotline with the deployment default
     When the admin completes setup
     Then the response status should be 200
     When the admin reads the setup state
+    Then the setup state body holds no wizard progress
+
+  # #3522: progress was one record per deployment, so whoever saved last decided
+  # what the other saw. It is one per admin now, keyed by user.
+  Scenario: Two admins setting up one deployment each keep their own progress
+    Given the deployment is in its first-run state
+    And a second admin
+    When the admin saves wizard progress with the hotline name "First Admin Line" and the "reports" channel
+    Then the response status should be 200
+    When the second admin reads the setup state
+    Then the response status should be 200
+    And the setup state body holds no wizard progress
+    And the setup state body shows the next wizard step is "identity"
+    When the second admin saves wizard progress with the hotline name "Second Admin Line" and the "reports" channel
+    Then the response status should be 200
+    When the admin reads the setup state
+    Then the setup state body holds the saved wizard progress for "First Admin Line"
+    When the second admin reads the setup state
+    Then the setup state body holds the saved wizard progress for "Second Admin Line"
+    When the admin completes setup
+    Then the response status should be 200
+    When the second admin reads the setup state
     Then the setup state body holds no wizard progress
 
   Scenario: A completed setup cannot be used to rename the hotline
@@ -104,7 +127,7 @@ Feature: First-run setup completion
     Given the deployment is in its first-run state
     When an anonymous caller reads the setup state
     Then the response status should be 401
-    When an anonymous caller saves wizard progress at step "telephony"
+    When an anonymous caller saves wizard progress
     Then the response status should be 401
     When an anonymous caller completes setup
     Then the response status should be 401
@@ -115,7 +138,7 @@ Feature: First-run setup completion
     And a user with the volunteer role
     When that user reads the setup state
     Then the response status should be 403
-    When that user saves wizard progress at step "telephony"
+    When that user saves wizard progress
     Then the response status should be 403
     When that user completes setup
     Then the response status should be 403

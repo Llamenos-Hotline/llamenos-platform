@@ -462,6 +462,18 @@ export class TestDB {
   }
 
   /**
+   * Remove saved setup-wizard answers: one admin's, or every admin's. There is no
+   * API that does so short of completing setup, which also marks it complete; a
+   * scenario that needs a genuine first run (nobody has started the wizard) clears
+   * them here.
+   */
+  static async clearSetupProgress(userPubkey?: string): Promise<void> {
+    const db = await sql()
+    if (userPubkey === undefined) await db.unsafe('DELETE FROM setup_progress')
+    else await db.unsafe('DELETE FROM setup_progress WHERE user_pubkey = $1', [userPubkey])
+  }
+
+  /**
    * The instance-wide messaging config (the `system_settings` singleton's
    * `messaging_config`) as the jsonb text Postgres stores, or `'{}'` while the
    * singleton row does not exist yet. Opaque on purpose: it is only ever handed
