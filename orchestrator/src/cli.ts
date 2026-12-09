@@ -2509,8 +2509,9 @@ const HANDLERS: Record<string, CommandHandler> = {
       diff,
       brief: (parts) => buildProfileReviewPrompt(profile, ctx.pr, parts, changedFiles, ctx.headDir, claim, baseDir),
       // The profile's own pinned claude model, when its definition has one;
-      // absent, `invokeVerifierEngine` resolves `FLEET_REVIEW_MODEL`.
-      ...(profile.model === undefined ? {} : { model: profile.model }),
+      // absent, `invokeVerifierEngine` resolves `FLEET_REVIEW_MODEL`. Passed
+      // as a PIN, so a run on an engine that cannot honour it says so.
+      ...(profile.model === undefined ? {} : { modelPin: profile.model }),
       maxTurns: HIGH_IMPACT_MAX_TURNS,
       timeoutMs: HIGH_IMPACT_TIMEOUT_MS,
     })),

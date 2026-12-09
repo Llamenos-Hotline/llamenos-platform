@@ -2314,6 +2314,9 @@ export interface EngineRun {
   /** What produced this outcome — one entry per chunk session (#3575). Set on
    *  every run `invokeVerifierEngine` returns. */
   sessions?: readonly ReviewSession[]
+  /** Set when an agent-pinned model (`modelPin`) did not run this review —
+   *  see `withModelPinNotice`. Informational only: it never alters `reached`. */
+  modelPinNotice?: string
 }
 
 /**
@@ -2731,6 +2734,12 @@ export async function invokeVerifierEngine(input: {
   maxTurns: number
   timeoutMs: number
   model?: string
+  /** A model an AGENT DEFINITION pinned for this review (`ReviewerProfile.model`).
+   *  It outranks `model` and the engine's own default, and it is a claude id:
+   *  the kimi arm never receives it. A run that finished on any other engine
+   *  therefore says so (`EngineRun.modelPinNotice`) instead of looking like
+   *  the pinned model judged the diff. */
+  modelPin?: string
   /** The BASE tree's export, when one exists: a SECOND read grant, never a
    *  second thing under judgement. See `reviewFilesSection` for why the
    *  reviewer needs it and `verifierArgs`/`kimiArgs` for how it is granted.
@@ -2754,7 +2763,7 @@ export async function invokeVerifierEngine(input: {
   // come from `reviewPrimaryEngine()` (the same source `verifierFor`
   // resolves), so this function and the smoke step cannot disagree about
   // the order.
-  const claudeModel = input.model ?? reviewerInvocationForEngine('claude').model
+  const claudeModel = input.modelPin ?? input.model ?? reviewerInvocationForEngine('claude').model
   const primary = reviewPrimaryEngine()
   // The one choke point every reviewer's export passes through (the gate's
   // head, a profile review, review-and-merge, the operator-box worktree
@@ -2776,12 +2785,36 @@ export async function invokeVerifierEngine(input: {
     const plans = chunkReviewDiff(diffPlan)
     const runs = await mapWithLimit(plans, REVIEW_CHUNK_CONCURRENCY, (plan) =>
       runReviewerEngines(input, generatedNote + input.brief(plan), input.maxTurns + plan.parts.length, plan, claudeModel, primary))
-    return plans.length === 1
+    const run = plans.length === 1
       ? runs[0] as EngineRun
       : { ...combineChunkRuns(runs, plans), sessions: runs.flatMap((r) => r.sessions ?? []) }
+    return withModelPinNotice(run, input.modelPin)
   } finally {
     await diffParts.cleanup()
   }
+}
+
+/**
+ * The notice an unhonoured model pin leaves on the run (see `modelPin`).
+ *
+ * A pin is a claude model id, so it is honoured exactly where claude ran. When
+ * any session of the run was answered by another engine, the review was NOT
+ * done by the pinned model, and the config that promised it must not look as if
+ * it delivered: the notice goes to the log AND onto the run, which
+ * `toSecondOpinion` writes into the published review text. It never changes
+ * `reached`, the verdict or the failure kind — a configuration mismatch is not
+ * a bad diff, and failing the review for it would block a merge for a reason
+ * its author cannot fix.
+ */
+function withModelPinNotice(run: EngineRun, pin: string | undefined): EngineRun {
+  if (pin === undefined) return run
+  const engines = [...new Set((run.sessions ?? []).map((s) => s.engine).filter((e) => e !== 'claude'))]
+  if (engines.length === 0) return run
+  const notice = `model pin ${pin} not honoured on engine ${engines.join(', ')}: a pin is a claude model id and ` +
+    `${engines.join(', ')} resolves its own model, so the pinned model did not review this diff ` +
+    `(set FLEET_REVIEW_PRIMARY=claude for the pin to apply)`
+  process.stderr.write(`warning: ${notice}\n`)
+  return { ...run, modelPinNotice: notice }
 }
 
 /** `fn` over `items`, at most `limit` at once, results in input order. Every
@@ -3446,6 +3479,13 @@ export function toSecondOpinion(run: EngineRun): SecondOpinionResult {
 }
 
 function opinionFrom(run: EngineRun): SecondOpinionResult {
+  const result = verdictFrom(run)
+  // Ahead of everything else, so it survives however the text is cut, and
+  // never as the final line: `parseVerdict` and `verdictSummary` read that.
+  return run.modelPinNotice === undefined ? result : { ...result, text: `NOTICE: ${run.modelPinNotice}\n\n${result.text}` }
+}
+
+function verdictFrom(run: EngineRun): SecondOpinionResult {
   const shown = run.assistantText.trim().length > 0 ? run.assistantText : run.diagnostics
   if (!run.reached) {
     // A salvaged PARTIAL review (`salvagePartialVerdict`). The verdict stays

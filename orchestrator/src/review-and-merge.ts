@@ -417,7 +417,8 @@ async function invokeOneReviewer(
     // model in its agent definition (`ReviewerProfile.model`) replaces the
     // command's tier for that profile only.
     authorEngine: 'claude',
-    model: profileModel ?? REVIEW_AND_MERGE_FALLBACK_MODEL,
+    model: REVIEW_AND_MERGE_FALLBACK_MODEL,
+    ...(profileModel === undefined ? {} : { modelPin: profileModel }),
     exportDir,
     diff,
     brief,
