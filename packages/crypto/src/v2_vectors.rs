@@ -205,7 +205,8 @@ impl Fixture {
                     None,
                     r,
                 )
-                .unwrap();
+                .unwrap()
+                .link;
             f.b.links.push(link);
             f.kr.load_hub(&f.input()).unwrap();
         }
@@ -459,7 +460,8 @@ pub(crate) fn generate_sealed_document() -> Value {
             None,
             &mut r,
         )
-        .unwrap();
+        .unwrap()
+        .link;
     f2.b.links.push(link);
     f2.kr.load_hub(&f2.input()).unwrap();
     let existing: Vec<_> = f2
@@ -786,7 +788,8 @@ pub(crate) fn generate_index_key() -> Value {
             }),
             &mut r,
         )
-        .unwrap();
+        .unwrap()
+        .link;
     f.b.links.push(link);
     f.kr.load_hub(&f.input()).unwrap();
     let existing: Vec<_> = f
@@ -908,7 +911,8 @@ pub(crate) fn generate_thread_key() -> Value {
             None,
             &mut r,
         )
-        .unwrap();
+        .unwrap()
+        .link;
     f.b.links.push(link);
     f.kr.load_hub(&f.input()).unwrap();
     let existing: Vec<_> = f
@@ -1106,7 +1110,8 @@ pub(crate) fn generate_thread_key() -> Value {
             None,
             &mut r,
         )
-        .unwrap();
+        .unwrap()
+        .link;
     boot.links.push(link);
     let boot_input = HubChainInput {
         links: boot.links.clone(),
