@@ -15,7 +15,8 @@
 # (docs/runbooks/ci-e2e-rehearsal.md). A rehearsal is advisory and the merge
 # queue outranks it for runner capacity, iOS shards above all.
 #
-# Refuses (exit 1) when the PR is not open or does not merge cleanly with its
+# Refuses (exit 1) when the PR is not open, comes from a fork (unreviewed code
+# must not reach this repo's runners), or does not merge cleanly with its
 # base: the queue would not accept it either, and a conflicted tree has no
 # verdict to give. `--dry-run` builds the merge commit and prints it, pushing
 # and dispatching nothing.
@@ -49,9 +50,18 @@ if [[ -n "${REHEARSE_BASE_REF:-}" && -n "${REHEARSE_HEAD_REF:-}" ]]; then
   BASE_REF="$REHEARSE_BASE_REF"
   HEAD_REF="$REHEARSE_HEAD_REF"
 else
-  read -r STATE BASE_NAME < <(gh pr view "$PR" --json state,baseRefName --jq '"\(.state) \(.baseRefName)"')
+  read -r STATE BASE_NAME CROSS < <(gh pr view "$PR" --json state,baseRefName,isCrossRepository \
+    --jq '"\(.state) \(.baseRefName) \(.isCrossRepository)"')
   if [[ "$STATE" != "OPEN" ]]; then
     echo "PR #$PR is $STATE; only an open PR can be rehearsed." >&2
+    exit 1
+  fi
+  # A rehearsal runs the PR's code on this repo's runners (self-hosted Macs
+  # among them) before anyone has reviewed it. A same-repo author already has
+  # write access and could dispatch their own branch; a fork author has none,
+  # and must not be handed a run by whoever happens to rehearse their PR.
+  if [[ "$CROSS" != "false" ]]; then
+    echo "PR #$PR comes from a fork; its code is unreviewed and would run on this repo's runners. Refusing." >&2
     exit 1
   fi
   git fetch --no-tags --quiet origin \
