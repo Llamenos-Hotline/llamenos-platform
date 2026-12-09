@@ -441,6 +441,8 @@ class HubChainService @Inject constructor(
                 // next loads the chain, and refuses to grant while it does.
                 runCatching { loadNow(hubId) }
                     .onFailure { android.util.Log.w("HubChainService", "hub $hubId: could not re-verify after a refused append: ${it.message}") }
+                // A caller cancelled during that re-verification gets its cancellation, not the refusal.
+                currentCoroutineContext().ensureActive()
                 throw e
             }
         }

@@ -225,6 +225,9 @@ class AdminJobRunner @Inject constructor(
                         }
                     }.onFailure { Log.w(TAG, "revoke-erased-members in hub $hubId: an erased member stays on the chain", it) }
                     if (signed) hubChain.groupKeys.noteErasureRevoked(hubId, user)
+                    // A cancelled run signs nobody else out: `runCatching` caught its
+                    // cancellation too. The notice above is shown first, whatever landed.
+                    currentCoroutineContext().ensureActive()
                 }
             },
         )
