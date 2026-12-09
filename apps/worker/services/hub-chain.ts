@@ -47,7 +47,7 @@ import {
   type HubRoleAssignment,
   type RoleCatalog,
 } from '../lib/hub-admin'
-import { catalogVersionOf } from '@shared/permissions'
+import { CATALOG_VERSION, catalogVersionOf } from '@shared/permissions'
 import { createLogger } from '../lib/logger'
 
 const log = createLogger('services.hub-chain')
@@ -175,6 +175,16 @@ export class HubChainService {
     const links = await this.allLinks(this.db, hubId)
     if (links.length === 0) return null
     return (await this.verify(this.db, links)).state
+  }
+
+  /**
+   * The catalogue version `hubId`'s verified chain is at (#3648): the version
+   * its roles' wildcard requirements are bounded to (`boundedShortfall`). A
+   * hub with no chain (service-level fixtures only) is at the newest.
+   */
+  async catalogVersion(hubId: string): Promise<number> {
+    const state = await this.state(hubId)
+    return state ? catalogVersionOf(state) : CATALOG_VERSION
   }
 
   /**

@@ -21,16 +21,16 @@ function ctx(hubId: string | undefined, permissions: string[]): Context<AppEnv> 
 }
 
 describe('checkRoleGrant — hub-owned role scope', () => {
-  it('allows a hub role in its own hub', () => {
-    expect(checkRoleGrant(ctx('hub-a', ['*']), ['role-a'])).toBeNull()
+  it('allows a hub role in its own hub', async () => {
+    expect(await checkRoleGrant(ctx('hub-a', ['*']), ['role-a'])).toBeNull()
   })
 
-  it('refuses it in another hub, even to a super-admin', () => {
-    expect(checkRoleGrant(ctx('hub-b', ['*']), ['role-a'])).toMatchObject({ status: 400 })
+  it('refuses it in another hub, even to a super-admin', async () => {
+    expect(await checkRoleGrant(ctx('hub-b', ['*']), ['role-a'])).toMatchObject({ status: 400 })
   })
 
-  it('refuses it as a global role, even to a super-admin', () => {
-    expect(checkRoleGrant(ctx(undefined, ['*']), ['role-a'])).toMatchObject({ status: 400 })
+  it('refuses it as a global role, even to a super-admin', async () => {
+    expect(await checkRoleGrant(ctx(undefined, ['*']), ['role-a'])).toMatchObject({ status: 400 })
   })
 
   it('leaves deployment-wide roles grantable anywhere', () => {

@@ -291,6 +291,14 @@ export function readerPurposeIntroducedIn(purpose: string): number {
  * later version added anything under it, and otherwise is replaced by the ids
  * under it that `version` had. Under the newest version this is `granted`
  * itself, so a hub whose bundles are current behaves exactly as before.
+ *
+ * THE bounded expansion (#3648): a hub role's authority
+ * ({@link assignmentPermissions}) and every question asked OF that authority
+ * in wildcard form ({@link boundedShortfall}) go through this one function, so
+ * a resolved set and the requirement it is tested against are bounded alike.
+ * A wildcard survives only where nothing later was added under it because
+ * some guards name ids the catalogue does not list (they are reachable only by
+ * a wildcard), and replacing the wildcard by catalogued ids would strip them.
  */
 export function boundToCatalog(granted: readonly string[], version: number): string[] {
   const all = Object.keys(PERMISSION_CATALOG)
@@ -305,6 +313,29 @@ export function boundToCatalog(granted: readonly string[], version: number): str
     }
   }
   return [...out]
+}
+
+/**
+ * What `granted` (an already-bounded authority, e.g. {@link resolveHubPermissions})
+ * lacks of `required` (role definitions, possibly in wildcard form) under
+ * catalogue `version`: the entries of `boundToCatalog(required, version)` that
+ * `granted` does not confer. Empty means it holds all of it.
+ *
+ * Never test a literal `domain:*` against a resolved hub authority: a role
+ * bounded to an older version than the newest holds the domain's ids, not the
+ * wildcard, once a later version added under it. Ask this instead, at the
+ * hub's catalogue version — the same expansion the authority was built with.
+ *
+ * Only the WILDCARDS of `required` are bounded. An id named explicitly is
+ * required as itself even when `version` predates it: an authority bounded to
+ * `version` cannot hold it, so naming it is beyond the caller, and dropping it
+ * would let a role definition carry an id nobody granting it holds.
+ */
+export function boundedShortfall(granted: readonly string[], required: readonly string[], version: number): string[] {
+  const held = [...granted]
+  const wildcard = (p: string) => p === '*' || p.endsWith(':*')
+  const asked = [...boundToCatalog(required.filter(wildcard), version), ...required.filter(p => !wildcard(p))]
+  return [...new Set(asked)].filter(p => !permissionGranted(held, p))
 }
 
 /**

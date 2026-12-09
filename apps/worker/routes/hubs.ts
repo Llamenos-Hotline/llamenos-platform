@@ -7,9 +7,9 @@ import { validator } from '../openapi/validator'
 import type { AppEnv, Env } from '../types'
 import type { Services } from '../services'
 import { requirePermission, requireAnyPermission } from '../middleware/permission-guard'
-import { CATALOG_VERSION, DEFAULT_ROLES, catalogVersionOf, expandPermissions, resolveHubPermissions } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions, resolveHubPermissions } from '@shared/permissions'
 import { hubFounderRoleIds, hubGrantableRoleIds } from '../lib/hub-admin'
-import { hubBundlesQuerySchema, hubChainQuerySchema, hubChainResponseSchema, hubFoundingResponseSchema, type HubChainState } from '@protocol/schemas/hub-chain'
+import { hubBundlesQuerySchema, hubChainQuerySchema, hubChainResponseSchema, hubFoundingResponseSchema } from '@protocol/schemas/hub-chain'
 import { hubPendingMembersResponseSchema, myPendingHubsResponseSchema } from '@protocol/schemas/invites'
 import { createHubBodySchema, updateHubBodySchema, hubKeyEnvelopesBodySchema, hubListResponseSchema, hubDetailResponseSchema, hubKeyEnvelopeResponseSchema, hubKeyRecipientsResponseSchema, hubKeySetResponseSchema, hubKeyRotateBodySchema, hubKeyRotateResponseSchema, hubKeyRotationResponseSchema, hubPermissionsResponseSchema, hubReadersQuerySchema, hubReadersResponseSchema, hubEscrowKeyResponseSchema, setHubEscrowKeyBodySchema } from '@protocol/schemas/hubs'
 import { assertMayManageHubEscrow } from '../lib/readers'
@@ -419,15 +419,6 @@ routes.delete('/:hubId/pending-members/:pubkey',
   },
 )
 
-/**
- * The catalogue version `hubId`'s verified chain is at (#3648); a hub with no
- * chain (service-level fixtures only) is at the newest.
- */
-async function hubCatalogVersion(services: { hubChain: { state(hubId: string): Promise<HubChainState | null> } }, hubId: string): Promise<number> {
-  const state = await services.hubChain.state(hubId)
-  return state ? catalogVersionOf(state) : CATALOG_VERSION
-}
-
 // The bundles an admin may commit in this hub's chain: every catalog role
 // usable here with no instance-level authority, with the concrete permissions
 // a `policy {kind: bundle}` link for it must declare for the server's cache to
@@ -455,7 +446,7 @@ routes.get('/:hubId/bundles',
     if (asked !== undefined && asked > CATALOG_VERSION) {
       return c.json({ error: `Catalogue version ${asked} is newer than this server's ${CATALOG_VERSION}` }, 400)
     }
-    const catalogVersion = asked ?? await hubCatalogVersion(c.get('services'), hubId)
+    const catalogVersion = asked ?? await c.get('services').hubChain.catalogVersion(hubId)
     const catalog = c.get('allRoles')
     const known = new Set(catalog.map(r => r.id))
     const defs = [...catalog, ...DEFAULT_ROLES.filter(r => !known.has(r.id))]
@@ -817,7 +808,7 @@ routes.put('/:hubId/escrow-key',
     const services = c.get('services')
     const actor = c.get('pubkey')
     try {
-      assertMayManageHubEscrow(c.get('user'), hubId, c.get('allRoles'), await hubCatalogVersion(services, hubId))
+      assertMayManageHubEscrow(c.get('user'), hubId, c.get('allRoles'), await services.hubChain.catalogVersion(hubId))
       const escrowPubkey = hpkeRecipientPubkey(c.req.valid('json').escrowPubkey)
       if (!escrowPubkey) return c.json({ error: 'escrowPubkey must be 64 lowercase hex characters' }, 400)
       await services.identity.setHubEscrowKey(hubId, escrowPubkey, transitionalInstanceRecipient(c.env))
@@ -850,7 +841,7 @@ routes.delete('/:hubId/escrow-key',
     const hubId = c.req.param('hubId')
     const services = c.get('services')
     try {
-      assertMayManageHubEscrow(c.get('user'), hubId, c.get('allRoles'), await hubCatalogVersion(services, hubId))
+      assertMayManageHubEscrow(c.get('user'), hubId, c.get('allRoles'), await services.hubChain.catalogVersion(hubId))
       await services.identity.clearHubEscrowKey(hubId)
       await audit(services.audit, 'hubEscrowKeyCleared', c.get('pubkey'), {}, undefined, hubId)
       return c.json({ ok: true })
