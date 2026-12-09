@@ -4051,11 +4051,14 @@ jobs:
       # HTTP_PORT / HTTPS_PORT are the exception: this stack must not compete for
       # 80 and 443 on a machine it does not own. A run on 2026-12-09 failed to bind
       # host 443/tcp ("address already in use") and ejected an unrelated PR from the
-      # merge queue; it was the only such failure in the 30 days before, and which
-      # process held the port was never established — the socket listings below exist
-      # to name it next time (#3664). Both are unprivileged and below the ephemeral
-      # range, so no outbound connection can be sitting on them either. HTTPS_PORT
-      # carries the TCP and the UDP (HTTP/3) publish. The compose default stays 443.
+      # merge queue; it was the only such failure in the 30 days before. Which process
+      # held the port was never established. It is not a standing service of the
+      # runner image: a passing run on the same image (ubuntu-26.04, 20261129.15.1)
+      # had nothing listening on 80 or 443 before the stack started. The socket
+      # listings below exist to name the holder next time (#3664). Both ports here
+      # are unprivileged and below the ephemeral range, so no outbound connection can
+      # be sitting on them either. HTTPS_PORT carries the TCP and the UDP (HTTP/3)
+      # publish. The compose default stays 443.
       - name: Write a production .env
         run: |
           set -euo pipefail
