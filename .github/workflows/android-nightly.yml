@@ -127,7 +127,7 @@ jobs:
 
       - name: Install cargo-ndk
         if: steps.crypto-cache.outputs.cache-hit != 'true'
-        run: cargo install cargo-ndk --locked
+        run: cargo install cargo-ndk --version 4.1.2 --locked
 
       - name: Build crypto .so for x86_64 emulator
         if: steps.crypto-cache.outputs.cache-hit != 'true'
