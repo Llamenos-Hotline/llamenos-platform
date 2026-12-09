@@ -39,7 +39,7 @@ import type { SigchainLinkRecord } from '@protocol/schemas/sigchain'
 import { READER_PURPOSE_PERMISSIONS } from '@shared/permissions'
 import { ADMIN_SEED, apiGet, apiPost, devPost } from './api-helpers'
 import { founderHead, readChainViaApi } from './hub-chain-helpers'
-import { getSigchainViaApi, testDevice } from './identity-helpers'
+import { getSigchainViaApi, testDevice, type TestDevice } from './identity-helpers'
 
 /**
  * Every purpose group a hub keeps, as the admin client creates them: the
@@ -52,8 +52,42 @@ const HUB_PURPOSE_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: string }> = 
   ...RESPONDER_GROUPS,
 ]
 
-/** Each device's keyring snapshot, by signing seed: the crate's own state, carried between calls. */
+/**
+ * Each device's keyring snapshot for each hub, by `signing seed:hub`: the
+ * crate's own state, carried between calls.
+ *
+ * One snapshot per hub, not per seed — as `DevFixtureService` keeps its
+ * keyrings. A snapshot carries every hub it has loaded and crosses the dev
+ * route whole on every call, where the server parses it in a synchronous FFI
+ * call. The test admin acts in every scenario's hub, so one snapshot per seed
+ * grew by every hub a worker had touched: ~35 KB at the start of a run, ~740 KB
+ * sixty-five scenarios in, each call paying for all of it while the call blocked
+ * every other worker's request — the backend BDD suite went from 8 to over 15
+ * minutes (#3247). Every op names exactly one hub ({@link hubOf}), so a keyring
+ * per hub holds everything any op on that hub reads.
+ */
 const snapshots = new Map<string, unknown>()
+
+/** The hub a keyring op acts in: every `V2ClientOps` request names exactly one. */
+function hubOf(req: V2ClientOps[keyof V2ClientOps]['request']): string {
+  if ('hub' in req) return req.hub
+  if ('doc' in req) return req.doc.hub
+  if ('wrap' in req) return req.wrap.hub
+  const hub = req.chain.links[0]?.hub
+  if (hub === undefined) throw new Error('loadHub: the chain has no links, so it names no hub')
+  return hub
+}
+
+/** Each seed's test device; the X-Wing keygen is not free and a seed's device never changes. */
+const devices = new Map<string, TestDevice>()
+function deviceOf(seedHex: string): TestDevice {
+  let device = devices.get(seedHex)
+  if (!device) {
+    device = testDevice(seedHex)
+    devices.set(seedHex, device)
+  }
+  return device
+}
 
 /**
  * A linked device's user — the genesis signing key of the user chain whose
@@ -74,7 +108,8 @@ export async function v2CallViaApi<K extends keyof V2ClientOps>(
   op: K,
   req: V2ClientOps[K]['request'],
 ): Promise<V2ClientOps[K]['answer']> {
-  const device = testDevice(seedHex)
+  const device = deviceOf(seedHex)
+  const keyring = `${seedHex}:${hubOf(req)}`
   const res = await devPost<{ answer?: V2ClientOps[K]['answer']; error?: string; snapshot: unknown; code?: string }>(request, '/test-crypto/v2', {
     op: 'mockClientCall',
     device: {
@@ -83,11 +118,11 @@ export async function v2CallViaApi<K extends keyof V2ClientOps>(
       kemSeed: bytesToHex(device.kemSeed),
     },
     user: linkedUsers.get(seedHex) ?? device.signingPubkeyHex,
-    snapshot: snapshots.get(seedHex) ?? { hubs: [] },
+    snapshot: snapshots.get(keyring) ?? { hubs: [] },
     request: { op, ...req },
   })
   if (res.status !== 200) throw new Error(`${res.data.code ?? res.status}: ${res.data.error ?? JSON.stringify(res.data)}`)
-  snapshots.set(seedHex, res.data.snapshot)
+  snapshots.set(keyring, res.data.snapshot)
   if (res.data.error !== undefined) throw new Error(res.data.error)
   return res.data.answer as V2ClientOps[K]['answer']
 }
