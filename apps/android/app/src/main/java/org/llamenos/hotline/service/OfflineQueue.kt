@@ -15,6 +15,7 @@ import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.NetworkMonitor
 import org.llamenos.hotline.crypto.KeyValueStore
+import org.llamenos.protocol.HubChainConflictResponse
 import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
@@ -36,7 +37,18 @@ enum class QueuedOperationType {
     BAN_ADD,
     BAN_REMOVE,
     GENERIC_WRITE,
+    ROLE_CHANGE,
 }
+
+/**
+ * The server's answer to a queued write it will not accept. Only the status and the error code
+ * are kept: the body's message is English prose, never shown to a user.
+ */
+@Serializable
+data class Refusal(
+    val status: Int,
+    val code: String? = null,
+)
 
 /**
  * A write operation persisted for later replay when the network is available.
@@ -54,10 +66,22 @@ data class QueuedOperation(
     /** ISO 8601 timestamp when the operation was queued */
     val queuedAt: String,
     /** Number of replay attempts so far */
-    var attempts: Int = 0,
+    val attempts: Int = 0,
     /** Last error message from a failed replay attempt */
-    var lastError: String? = null,
+    val lastError: String? = null,
+    /** Set once the server refuses the write: it is then kept, never resent, until the user discards it */
+    val refusal: Refusal? = null,
 )
+
+/** The part of a queued chain append, and of a served chain link, that identifies the link. */
+@Serializable
+private data class LinkId(val seq: Int, val entryHash: String)
+
+@Serializable
+private data class QueuedAppend(val link: LinkId)
+
+@Serializable
+private data class ServedChain(val links: List<LinkId>)
 
 /**
  * Persists write operations when the network is unavailable and replays them
@@ -67,8 +91,10 @@ data class QueuedOperation(
  * are encrypted at rest. The queue observes [NetworkMonitor] for connectivity
  * changes and triggers automatic replay on reconnect.
  *
- * Injected as a singleton via Hilt. UI observes [pendingCount] to show the
- * offline banner with pending operation count.
+ * An operation leaves the queue when the server applied it, or when the user discards one the
+ * server refused. Nothing else removes it (#3661).
+ *
+ * Injected as a singleton via Hilt. The offline banner observes [pendingCount] and [refused].
  */
 @Singleton
 class OfflineQueue @Inject constructor(
@@ -83,12 +109,17 @@ class OfflineQueue @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private var queue: MutableList<QueuedOperation> = mutableListOf()
+    private val queue: MutableList<QueuedOperation> = mutableListOf()
 
     private val _pendingCount = MutableStateFlow(0)
 
     /** Number of operations waiting to be replayed. Observable by UI. */
     val pendingCount: StateFlow<Int> = _pendingCount.asStateFlow()
+
+    private val _refused = MutableStateFlow<List<QueuedOperation>>(emptyList())
+
+    /** Operations the server refused, oldest first. Observable by UI. */
+    val refused: StateFlow<List<QueuedOperation>> = _refused.asStateFlow()
 
     private val _isReplaying = MutableStateFlow(false)
 
@@ -103,18 +134,18 @@ class OfflineQueue @Inject constructor(
 
     init {
         loadFromDisk()
-        _pendingCount.value = queue.size
+        publish()
     }
 
     /**
-     * Start observing network connectivity. When connectivity is restored
-     * and the queue is non-empty, replay is triggered automatically.
+     * Start observing network connectivity. When connectivity is restored,
+     * replay is triggered automatically.
      */
     fun startMonitoring() {
         scope.launch {
             var wasOnline = networkMonitor.isOnline.value
             networkMonitor.isOnline.collect { isOnline ->
-                if (isOnline && !wasOnline && queue.isNotEmpty()) {
+                if (isOnline && !wasOnline) {
                     replay()
                 }
                 wasOnline = isOnline
@@ -144,127 +175,127 @@ class OfflineQueue @Inject constructor(
             body = body,
             queuedAt = java.time.Instant.now().toString(),
         )
-        synchronized(queue) {
-            queue.add(op)
-            _pendingCount.value = queue.size
-        }
-        saveToDisk()
+        change { it.add(op) }
         return op.id
     }
 
     /**
-     * Attempt to replay all queued operations in FIFO order.
+     * Attempt to replay all pending operations in FIFO order.
      *
-     * Operations are removed on success (HTTP 2xx or 409 conflict).
-     * Permanent client errors (4xx except 401/429) increment the attempt counter;
-     * the operation is removed after [MAX_ATTEMPTS].
-     * Server errors (5xx) and network errors cause retry with exponential backoff.
+     * - Applied (2xx, or a chain append the chain already holds): removed.
+     * - Refused (any other 4xx but 401/408/429): kept with its [Refusal], never resent.
+     * - Anything that says nothing about the write (401, 408, 429, 5xx, network): stays pending.
      */
     suspend fun replay() {
         val api = apiService ?: return
-        if (_isReplaying.value || queue.isEmpty()) return
+        if (_isReplaying.value || _pendingCount.value == 0) return
 
         _isReplaying.value = true
-        val toRemove = mutableSetOf<String>()
+        try {
+            for (op in getQueue().filter { it.refusal == null }) {
+                if (!networkMonitor.isOnline.value) break
 
-        val snapshot = synchronized(queue) { queue.toList() }
-
-        for ((index, op) in snapshot.withIndex()) {
-            if (!networkMonitor.isOnline.value) break
-
-            try {
-                api.requestRawNoContent(op.method, op.path, op.body)
-                toRemove.add(op.id)
-            } catch (e: ApiException) {
-                val code = e.code
-                if (code == 409) {
-                    // Idempotent conflict — already applied
-                    toRemove.add(op.id)
-                } else if (code in 400..499 && code != 401 && code != 429) {
-                    // Permanent client error
-                    synchronized(queue) {
-                        queue.getOrNull(index)?.let { mutableOp ->
-                            mutableOp.attempts++
-                            mutableOp.lastError = "HTTP $code"
-                            if (mutableOp.attempts >= MAX_ATTEMPTS) {
-                                toRemove.add(mutableOp.id)
-                            }
-                        }
+                try {
+                    send(api, op)
+                    remove(op.id)
+                } catch (e: ApiException) {
+                    val refused = e.code in 400..499 && e.code !in RETRYABLE_CLIENT_ERRORS
+                    update(op.id) {
+                        it.copy(
+                            attempts = it.attempts + 1,
+                            lastError = "HTTP ${e.code}",
+                            refusal = if (refused) Refusal(e.code, e.errorCode) else null,
+                        )
                     }
-                } else {
-                    // Server error / auth / rate limit — retry with backoff
-                    synchronized(queue) {
-                        queue.getOrNull(index)?.let { mutableOp ->
-                            mutableOp.attempts++
-                            mutableOp.lastError = "HTTP $code"
-                        }
-                    }
-                    val delayMs = min(
-                        BASE_RETRY_DELAY_MS * 2.0.pow(op.attempts.toDouble()),
-                        MAX_RETRY_DELAY_MS.toDouble(),
-                    ).toLong()
-                    delay(delayMs)
-                }
-            } catch (_: IOException) {
-                // Network error — stop processing
-                synchronized(queue) {
-                    queue.getOrNull(index)?.let { mutableOp ->
-                        mutableOp.attempts++
-                        mutableOp.lastError = "Network error"
-                    }
-                }
-                break
-            } catch (_: Exception) {
-                // Unexpected error — skip and continue
-                synchronized(queue) {
-                    queue.getOrNull(index)?.let { mutableOp ->
-                        mutableOp.attempts++
-                        mutableOp.lastError = "Unexpected error"
-                    }
+                    if (!refused) delay(backoffMs(op.attempts))
+                } catch (_: IOException) {
+                    // Network error — stop processing
+                    update(op.id) { it.copy(attempts = it.attempts + 1, lastError = "Network error") }
+                    break
+                } catch (_: Exception) {
+                    // Unexpected error — skip and continue
+                    update(op.id) { it.copy(attempts = it.attempts + 1, lastError = "Unexpected error") }
                 }
             }
+        } finally {
+            _isReplaying.value = false
         }
-
-        synchronized(queue) {
-            queue.removeAll { it.id in toRemove }
-            _pendingCount.value = queue.size
-        }
-        saveToDisk()
-        _isReplaying.value = false
     }
 
     /**
-     * Remove a single operation from the queue.
+     * Send [op]; returning means the server holds the write.
+     *
+     * A chain append is the one write whose conflict can prove that: its signed link carries its
+     * own hash. Any other head-moved answer is rethrown — the queue holds signed bytes it cannot
+     * re-sign, and another link has their seq, so sending them again could never succeed.
      */
-    fun remove(id: String) {
-        synchronized(queue) {
-            queue.removeAll { it.id == id }
-            _pendingCount.value = queue.size
+    private suspend fun send(api: ApiService, op: QueuedOperation) {
+        try {
+            api.requestRawNoContent(op.method, op.path, op.body)
+        } catch (e: ApiException) {
+            if (!e.isChainHeadMoved || !chainHolds(api, op, e)) throw e
         }
-        saveToDisk()
     }
+
+    /**
+     * Whether the hub chain holds exactly the link [op] queued: the [conflict]'s head is that
+     * link, or the chain has moved past its seq and serves that link there. A chain that cannot
+     * be read throws, so the operation is neither removed nor judged on a guess.
+     */
+    private suspend fun chainHolds(api: ApiService, op: QueuedOperation, conflict: ApiException): Boolean {
+        val link = op.body
+            ?.let { runCatching { json.decodeFromString<QueuedAppend>(it).link }.getOrNull() }
+            ?: return false
+        val head = runCatching { json.decodeFromString<HubChainConflictResponse>(conflict.message).head }.getOrNull()
+        if (head != null && head.seq <= link.seq) return head.seq == link.seq && head.hash == link.entryHash
+        val served = api.request<ServedChain>("GET", "${op.path}?from=${link.seq}")
+        return served.links.firstOrNull() == link
+    }
+
+    private fun backoffMs(attempts: Int): Long =
+        min(BASE_RETRY_DELAY_MS * 2.0.pow(attempts.toDouble()), MAX_RETRY_DELAY_MS.toDouble()).toLong()
+
+    /**
+     * Remove a single operation from the queue — applied, or a refusal the user discards.
+     */
+    fun remove(id: String) = change { queued -> queued.removeAll { it.id == id } }
 
     /**
      * Clear all queued operations.
      */
-    fun clear() {
+    fun clear() = change { it.clear() }
+
+    /**
+     * Current queue snapshot, refused operations included.
+     */
+    fun getQueue(): List<QueuedOperation> = synchronized(queue) { queue.toList() }
+
+    private fun update(id: String, transform: (QueuedOperation) -> QueuedOperation) = change { queued ->
+        val index = queued.indexOfFirst { it.id == id }
+        if (index >= 0) queued[index] = transform(queued[index])
+    }
+
+    private fun change(mutation: (MutableList<QueuedOperation>) -> Unit) {
         synchronized(queue) {
-            queue.clear()
-            _pendingCount.value = 0
+            mutation(queue)
+            publish()
         }
         saveToDisk()
     }
 
-    /**
-     * Current queue snapshot for UI display.
-     */
-    fun getQueue(): List<QueuedOperation> = synchronized(queue) { queue.toList() }
+    private fun publish() {
+        synchronized(queue) {
+            _pendingCount.value = queue.count { it.refusal == null }
+            _refused.value = queue.filter { it.refusal != null }
+        }
+    }
 
     // MARK: - Classification
 
     private fun classifyOperation(path: String, method: String): QueuedOperationType {
         val m = method.uppercase()
         return when {
+            path.endsWith("/chain") && m == "POST" -> QueuedOperationType.ROLE_CHANGE
             path.contains("/notes") && m == "POST" -> QueuedOperationType.NOTE_CREATE
             path.contains("/notes/") && m == "PATCH" -> QueuedOperationType.NOTE_UPDATE
             path.contains("/messages") && m == "POST" -> QueuedOperationType.MESSAGE_SEND
@@ -291,17 +322,19 @@ class OfflineQueue @Inject constructor(
     private fun loadFromDisk() {
         try {
             val data = keystoreService.retrieve(STORAGE_KEY) ?: return
-            queue = json.decodeFromString<List<QueuedOperation>>(data).toMutableList()
+            queue.addAll(json.decodeFromString<List<QueuedOperation>>(data))
         } catch (_: Exception) {
-            queue = mutableListOf()
+            // Unreadable stored queue — start empty
         }
     }
 
     companion object {
         private const val STORAGE_KEY = "offline-queue"
-        private const val MAX_ATTEMPTS = 10
         private const val BASE_RETRY_DELAY_MS = 1000L
         private const val MAX_RETRY_DELAY_MS = 60_000L
+
+        /** 4xx answers that are about the moment, not the write: sign in again, wait, resend. */
+        private val RETRYABLE_CLIENT_ERRORS = setOf(401, 408, 429)
 
         /** Write methods eligible for offline queueing. */
         private val QUEUEABLE_METHODS = setOf("POST", "PUT", "PATCH", "DELETE")
