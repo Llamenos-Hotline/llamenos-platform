@@ -57,6 +57,26 @@ x-secrets-preflight: &secrets-preflight
   volumes:
     - ./secrets-preflight.sh:/usr/local/share/llamenos/secrets-preflight.sh:ro
 
+# TLS identity preflight (#3585). Caddy requests certificates for DOMAIN (and, with
+# the production overlay, APP_/API_/CRYPTO_/DOWNLOADS_/UPDATES_DOMAIN) and gives
+# Let's Encrypt ACME_EMAIL as the account contact. A reserved contact such as
+# admin@example.org is refused by Let's Encrypt (`invalidContact`), after which
+# Caddy never obtains a certificate: every container reports healthy while :443
+# aborts every handshake. Caddy waits on this one-shot, which runs the SAME rule
+# Ansible's preflight runs (tls-identity-check.sh: one copy, not two). It checks
+# the raw values from .env (no defaults here), and an all-`localhost` stack, which
+# Caddy serves from its own CA, needs no contact address.
+x-tls-preflight: &tls-preflight
+  image: postgres:17-alpine@sha256:979c4379dd698aba0b890599a6104e082035f98ef31d9b9291ec22f2b13059ca
+  restart: "no"
+  network_mode: none
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  entrypoint: ["/bin/sh", "/usr/local/share/llamenos/tls-identity-check.sh", "compose"]
+  volumes:
+    - ./tls-identity-check.sh:/usr/local/share/llamenos/tls-identity-check.sh:ro
+
 services:
   # ── Core ──────────────────────────────────────────────────
   app:
@@ -279,12 +299,18 @@ services:
       - caddy-config:/config
     environment:
       - DOMAIN=${DOMAIN:-localhost}
-      - ACME_EMAIL=${ACME_EMAIL:-}
+      # The ACME account contact. `tls-preflight` (below) refuses an empty or reserved
+      # one whenever a public DOMAIN is set, so the fallback is reached only on
+      # `localhost`, which Caddy issues from its own internal CA and never takes to
+      # Let's Encrypt. Caddy needs SOME address here: `email` with none does not parse.
+      - ACME_EMAIL=${ACME_EMAIL:-admin@localhost}
     networks:
       - web
     depends_on:
       app:
         condition: service_healthy
+      tls-preflight:
+        condition: service_completed_successfully
 
   rustfs:
     image: rustfs/rustfs:latest@sha256:378642b05b7dcb4849fb77ebe6aca4ced1c3f66e7e504247df95a5c9018d3358
@@ -876,6 +902,21 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  # ── TLS identity preflight (see x-tls-preflight above) ──
+  # The domain variables are passed through with no default so what is checked is
+  # what the operator wrote; the production overlay's are required by its caddy
+  # service, and are empty here on a base-only stack.
+  tls-preflight:
+    <<: *tls-preflight
+    environment:
+      - "DOMAIN=${DOMAIN:-}"
+      - "ACME_EMAIL=${ACME_EMAIL:-}"
+      - "APP_DOMAIN=${APP_DOMAIN:-}"
+      - "API_DOMAIN=${API_DOMAIN:-}"
+      - "CRYPTO_DOMAIN=${CRYPTO_DOMAIN:-}"
+      - "DOWNLOADS_DOMAIN=${DOWNLOADS_DOMAIN:-}"
+      - "UPDATES_DOMAIN=${UPDATES_DOMAIN:-}"
 
   # ── Secret preflight (one per profile, see x-secrets-preflight above) ──
   # Each is told the raw value of the secrets its profile needs and exits non-zero,

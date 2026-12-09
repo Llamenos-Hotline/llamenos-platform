@@ -1,0 +1,15 @@
+name = "Check every Caddy config parses and issues only from Let's Encrypt production"
+run = "python3 deploy/ansible/scripts/check-caddy-adapt.py"
+why = """
+The Android client hard-fails any chain that does not lead to an ISRG root, and
+Caddy's default issuer list falls back to ZeroSSL when a Let's Encrypt order
+fails, so one failed order on a host with no `acme_ca` issues a certificate every
+pinned client refuses while the web looks healthy (#3585). Neither Compose
+Caddyfile pinned it, and the legacy Ansible template's per-site `tls <email>`
+rebuilt the two-issuer list even with it set. Caddyfile.production also did not
+parse with the environment the production overlay gave it. Runs `caddy adapt`
+over every Caddy config in the repo (the compression check's inventory) with the
+environment it ships with, and fails on a config that does not parse or has any
+issuer but Let's Encrypt production. Needs Docker and builds the xcaddy image the
+production Caddyfile's rate_limit directive requires.
+"""
