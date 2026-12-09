@@ -109,6 +109,9 @@ RUN --mount=type=bind,from=debian-archive-state,target=/run/debian-archive-state
 # Create non-root user. The ids are pinned because files outlive the image: the outage
 # export volume (and the Ansible export directory) is owned by number, so an id that
 # moved with a base-image change would leave the new container unable to write it.
+# The Helm chart's runAsUser/runAsGroup/fsGroup must name these same numbers;
+# deploy/docker/runtime-ids.sh reads them from the line below for the chart check
+# (helm-validate.yml) and the image smoke, so keep this one `RUN` line's shape.
 RUN groupadd -r -g 999 llamenos && useradd -r -u 999 -g llamenos -d /app -s /sbin/nologin llamenos
 
 WORKDIR /app

@@ -14,6 +14,7 @@ on:
     paths:
       - 'deploy/docker/Dockerfile'
       - 'deploy/docker/docker-entrypoint.sh'
+      - 'deploy/docker/runtime-ids.sh'
       - 'deploy/docker/docker-compose.yml'
       - 'scripts/image-smoke.sh'
       - 'scripts/verify-runtime.ts'
