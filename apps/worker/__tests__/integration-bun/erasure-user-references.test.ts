@@ -22,7 +22,7 @@ import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import {
   auditLog, devices, envelopeRevocationJobs, erasureRequests, hubPendingInvites, hubPendingMembers, hubs, inviteCodes,
-  pukEnvelopes, roles, securityEvents, sessions, sigchainLinks, teamMembers, teams, userRoleEnvelopes,
+  pukEnvelopes, roles, securityEvents, sessions, setupProgress, sigchainLinks, teamMembers, teams, userRoleEnvelopes,
   userSecurityPrefs, userSignalContacts, users, webauthnCredentials,
 } from '../../db/schema'
 import { ErasureService, type ErasureMode } from '../../services/erasure'
@@ -100,6 +100,17 @@ const SEEDS: Record<string, Seeder> = {
     })
   },
   user_security_prefs: async u => { await db.insert(userSecurityPrefs).values({ userPubkey: u }) },
+  setup_progress: async u => {
+    await db.insert(setupProgress).values({
+      userPubkey: u,
+      draft: {
+        hotlineName: 'Night Line', organization: '', hubUrl: '', language: 'en', selectedChannels: ['reports'],
+        voiceSettings: { queueTimeout: 60, voicemailMaxDuration: 120 },
+        messagingSettings: { autoResponse: '', inactivityTimeout: 60, maxConcurrent: 3 },
+        reportCategories: [],
+      },
+    })
+  },
   team_members: async (u, c) => { await db.insert(teamMembers).values({ teamId: c.teamId, userPubkey: u, addedBy: u }) },
   hub_pending_members: async (u, c) => {
     await db.insert(hubPendingMembers).values({ hubId: c.hubId, pubkey: u, bundles: ['role-volunteer'], invitedBy: 'some-admin', anchorSeq: 1, anchorHash: 'ab'.repeat(32) })
