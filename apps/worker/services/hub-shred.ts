@@ -6,7 +6,12 @@
  * every wrap of every content key is destroyed — format-2 headers (those in
  * `sealed_document_headers` and those on message rows), group grants and
  * thread-key generations, and format-1 envelopes. A shredded hub refuses every
- * new grant, header and thread-key generation, so nothing can be re-granted.
+ * new grant, header, message and thread-key generation, so nothing can be
+ * re-granted. The shred holds the hub's chain lock exclusively from its first
+ * statement, and every such write holds it shared and reads the hub's status
+ * after it (`holdHubForKeyWrite`): a write racing the shred either commits
+ * before the shred starts deleting, and is deleted with the rest, or waits and
+ * is refused `hub_shredded`.
  * The statement set is not written here — it is *derived* from
  * HUB_SHRED_TARGETS, whose HubScope type admits exactly two predicate shapes,
  * both of which bind the hub id. Cross-hub reach is unrepresentable, not
@@ -22,6 +27,7 @@ import {
   type HubScope,
 } from './hub-shred-targets'
 import type { AuditService } from './audit'
+import { lockHubChainExclusive } from './hub-chain'
 import type { ProviderMediaEraser } from './provider-recordings'
 import { HubNotFoundError, ServiceError } from './service-error'
 import { createLogger } from '../lib/logger'
@@ -115,19 +121,7 @@ export class HubShredService {
       }, undefined)
     }
 
-    // The scope predicate still resolves before the transaction: collect the
-    // file ids now, because routes/uploads.ts mirrors every file's envelopes
-    // into object storage and the mirror outlives the database column.
-    const fileRows = await this.db.execute<{ id: string }>(sql`
-      SELECT f.id FROM files f WHERE f.hub_id = ${hubId}
-    `)
-    const fileIds = fileRows.map(r => r.id)
-    if (fileIds.length > 0 && !this.blobStorage) {
-      // A shred that cannot reach the mirrors must not report success: the
-      // database column is not the only copy of the wrap.
-      throw new ServiceError(500, 'Blob storage unavailable — cannot shred file envelope mirrors')
-    }
-
+    let fileIds: string[] = []
     let rowsAffected = 0
     let mirrorMarkerId: string | null = null
     // postgres-js reports affected-row counts on RowList; other drivers may
@@ -136,6 +130,24 @@ export class HubShredService {
       (result as unknown as { count?: number }).count ?? 0
 
     await this.db.transaction(async (tx) => {
+      // From here to commit no key material, header or message of this hub is
+      // written: every such write holds this lock shared, and the ones already
+      // holding it have committed by the time it is granted.
+      await lockHubChainExclusive(tx, hubId)
+
+      // Collect the file ids under the lock, because routes/uploads.ts mirrors
+      // every file's envelopes into object storage and the mirror outlives the
+      // database column.
+      const fileRows = await tx.execute<{ id: string }>(sql`
+        SELECT f.id FROM files f WHERE f.hub_id = ${hubId}
+      `)
+      fileIds = fileRows.map(r => r.id)
+      if (fileIds.length > 0 && !this.blobStorage) {
+        // A shred that cannot reach the mirrors must not report success: the
+        // database column is not the only copy of the wrap.
+        throw new ServiceError(500, 'Blob storage unavailable — cannot shred file envelope mirrors')
+      }
+
       for (const target of HUB_SHRED_TARGETS) {
         if (target.kind === 'audit-shred') continue
         const predicate = scopePredicate(target.scope, hubId)
@@ -203,8 +215,10 @@ export class HubShredService {
       }
 
       // Recorded on the PLATFORM chain (no hubId) so the shred itself is
-      // auditable even though the hub chain's content is now gone.
-      await audit.log('hubShredded', executedBy, { hubId }, undefined)
+      // auditable even though the hub chain's content is now gone. On this
+      // transaction: the entry commits with the shred or not at all, and an
+      // append on the root pool from inside it is refused (#1208).
+      await audit.log('hubShredded', executedBy, { hubId }, undefined, undefined, tx)
 
       // Marker for the blob-mirror deletion that must happen after commit.
       // A crash between commit and deletion leaves this queued, and the

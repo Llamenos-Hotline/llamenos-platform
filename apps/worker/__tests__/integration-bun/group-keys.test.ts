@@ -21,12 +21,15 @@ import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { auditLog, envelopeRevocationJobs, groupGrants, hubs, sigchainLinks, users } from '../../db/schema'
+import { auditLog, envelopeRevocationJobs, groupGrants, hubs, indexKeyWraps, sealedDocumentHeaders, sigchainLinks, threadKeyGenerations, users } from '../../db/schema'
 import { AuditService } from '../../services/audit'
 import { ErasureService } from '../../services/erasure'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainService, type AppendEffects } from '../../services/hub-chain'
 import { GroupKeysService, V2RejectedError } from '../../services/group-keys'
+import { HubShredService } from '../../services/hub-shred'
+import type { ProviderMediaEraser } from '../../services/provider-recordings'
+import { ServiceError } from '../../services/service-error'
 import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
@@ -266,13 +269,13 @@ const grantRowsOf = (hubId: string, user: string) =>
   db.select({ epoch: groupGrants.epoch, rkeyId: groupGrants.rkeyId }).from(groupGrants)
     .where(and(eq(groupGrants.hubId, hubId), eq(groupGrants.ownerUser, user)))
 
-/** Until `settled`, or some statement of this database is waiting on a lock. */
-async function untilBlockedOr(settled: () => boolean): Promise<void> {
+/** Until `settled`, or `waiters` statements of this database are waiting on a lock. */
+async function untilBlockedOr(settled: () => boolean, waiters = 1): Promise<void> {
   for (;;) {
     const waiting = await db.execute<{ n: number }>(sql`
       SELECT count(*)::int AS n FROM pg_stat_activity
       WHERE datname = current_database() AND wait_event_type = 'Lock'`)
-    if (settled() || waiting[0]!.n > 0) return
+    if (settled() || waiting[0]!.n >= waiters) return
   }
 }
 
@@ -604,5 +607,106 @@ describe('sealFor and thread keys (§2.7)', () => {
     expect(await refuse(lockedOut, readers)).toBe('thread_admins_omitted')
     expect(await refuse(lockedOut, [readers[0]])).toBe('thread_admins_omitted')
     expect((await keys.currentGeneration(thread))!.gen).toBe(2)
+  })
+})
+
+describe('a hub shred and the writes racing it (#2961 review)', () => {
+  const shred = new HubShredService(db)
+  const noProviderMedia: ProviderMediaEraser = {
+    deleteForCalls: async () => ({ deleted: 0, failed: [] }),
+    deleteForHub: async () => ({ deleted: 0, failed: [] }),
+    retryPending: async () => ({ deleted: 0, failed: [] }),
+  }
+  const EXECUTOR = 'ab'.repeat(32)
+
+  /** A hub with grants stored and one hub value's headers, and a second value sealed and not yet stored. */
+  async function hubWithKeyMaterial() {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    await keys.putGrants(hubId, admin.pubkey, grants)
+    const seal = (id: string) => admin.call<HubTier>('sealTier', {
+      doc: { hub: hubId, typeRef: HUB_VALUE_TYPE.tag, doc: id, schemaVersion: HUB_VALUE_SCHEMA_VERSION },
+      tier: 'hub', plaintextHex: hex(`tag ${id}`), groups: [{ kind: 'purpose', subject: 'members' }],
+    })
+    const stored = crypto.randomUUID()
+    await db.transaction(tx => keys.putHubValue(tx, hubId, HUB_VALUE_TYPE.tag, stored, seal(stored)))
+    const racingId = crypto.randomUUID()
+    return { hubId, racingId, racing: seal(racingId) }
+  }
+
+  /** What no shred may leave: any key-material row of the hub, or any header of it. */
+  async function keyMaterialOf(hubId: string) {
+    const [grantRows, headerRows, wrapRows, generationRows] = await Promise.all([
+      db.select().from(groupGrants).where(eq(groupGrants.hubId, hubId)),
+      db.select().from(sealedDocumentHeaders).where(eq(sealedDocumentHeaders.hubId, hubId)),
+      db.select().from(indexKeyWraps).where(eq(indexKeyWraps.hubId, hubId)),
+      db.select().from(threadKeyGenerations).where(eq(threadKeyGenerations.hubId, hubId)),
+    ])
+    return { grants: grantRows.length, headers: headerRows.length, wraps: wrapRows.length, generations: generationRows.length }
+  }
+  const NONE = { grants: 0, headers: 0, wraps: 0, generations: 0 }
+
+  it('a header write that starts while the shred runs is refused hub_shredded, and nothing of the hub survives', async () => {
+    const { hubId, racingId, racing } = await hubWithKeyMaterial()
+    expect((await keyMaterialOf(hubId)).headers).toBeGreaterThan(0)
+    expect((await keyMaterialOf(hubId)).grants).toBeGreaterThan(0)
+
+    // Hold the hub's row, so the shred — once it has begun deleting — stops at
+    // the statement that marks the hub shredded, its transaction still open.
+    const held = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const holding = db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM hubs WHERE id = ${hubId} FOR NO KEY UPDATE`)
+      held.resolve()
+      await release.promise
+    })
+    await Promise.race([held.promise, holding])
+    let shredSettled = false
+    const shredding = shred.execute(hubId, EXECUTOR, audit, noProviderMedia)
+      .then(() => null, (error: unknown) => error)
+      .finally(() => { shredSettled = true })
+    await untilBlockedOr(() => shredSettled)
+
+    // The shred has started: a header write now must not survive it.
+    let writeSettled = false
+    const writing = db.transaction(tx => keys.putHubValue(tx, hubId, HUB_VALUE_TYPE.tag, racingId, racing))
+      .then(() => null, (error: unknown) => error)
+      .finally(() => { writeSettled = true })
+    await untilBlockedOr(() => writeSettled || shredSettled, 2)
+
+    release.resolve()
+    await holding
+    expect(await shredding, 'the shred completes').toBeNull()
+    const refused = await writing
+    expect(refused).toBeInstanceOf(ServiceError)
+    expect((refused as ServiceError).code).toBe('hub_shredded')
+    expect(await keyMaterialOf(hubId)).toEqual(NONE)
+    expect(await shred.verifyShredded(hubId)).toEqual({ complete: true })
+  })
+
+  it('a header write already under way when the shred starts commits first, and the shred deletes it', async () => {
+    const { hubId, racingId, racing } = await hubWithKeyMaterial()
+    const written = Promise.withResolvers<void>()
+    const commit = Promise.withResolvers<void>()
+    const writing = db.transaction(async (tx) => {
+      await keys.putHubValue(tx, hubId, HUB_VALUE_TYPE.tag, racingId, racing)
+      written.resolve()
+      await commit.promise
+    })
+    await Promise.race([written.promise, writing])
+    let shredSettled = false
+    const shredding = shred.execute(hubId, EXECUTOR, audit, noProviderMedia)
+      .then(() => null, (error: unknown) => error)
+      .finally(() => { shredSettled = true })
+    await untilBlockedOr(() => shredSettled)
+    commit.resolve()
+    await writing
+    expect(await shredding, 'the shred completes').toBeNull()
+    expect(await keyMaterialOf(hubId)).toEqual(NONE)
+    expect(await shred.verifyShredded(hubId)).toEqual({ complete: true })
+    // And the hub refuses the write from now on.
+    const again = await db.transaction(tx => keys.putHubValue(tx, hubId, HUB_VALUE_TYPE.tag, racingId, racing)).catch(e => e)
+    expect((again as ServiceError).code).toBe('hub_shredded')
   })
 })

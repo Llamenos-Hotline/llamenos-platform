@@ -105,6 +105,32 @@ export async function lockHubChainShared(tx: Pick<Database, 'execute'>, hubId: s
   await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${hubChainLockKey(hubId)}))`)
 }
 
+/**
+ * Hold `hubId`'s chain exclusively until `tx` commits: every writer that took
+ * it shared has committed, and none starts until this transaction ends. A
+ * chain append takes it; so does the hub shred, which is what makes a key or
+ * header write that races the shred either land before the shred deletes it or
+ * be refused by {@link holdHubForKeyWrite}.
+ */
+export async function lockHubChainExclusive(tx: Pick<Database, 'execute'>, hubId: string): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${hubChainLockKey(hubId)}))`)
+}
+
+/**
+ * The precondition of every write of a hub's key material or of a header — a
+ * grant, a thread-key generation, a document's or a message's headers: hold
+ * the chain shared to commit, then refuse a shredded hub (`hub_shredded`).
+ * The status is read after the lock, so a write that waited behind a shred
+ * reads the status the shred committed, and a shred that waited behind the
+ * write deletes what it wrote. Take it in the writing transaction, before any
+ * row lock (see {@link lockHubChainShared}).
+ */
+export async function holdHubForKeyWrite(tx: Pick<Database, 'execute' | 'select'>, hubId: string): Promise<void> {
+  await lockHubChainShared(tx, hubId)
+  const [hub] = await tx.select({ status: hubs.status }).from(hubs).where(eq(hubs.id, hubId))
+  if (hub?.status === 'shredded') throw new ServiceError(409, 'Hub is shredded — its keys are destroyed', 'hub_shredded')
+}
+
 function rowToLink(row: typeof hubChainLinks.$inferSelect): HubChainLink {
   return hubChainLinkSchema.parse(row.linkJson)
 }
@@ -213,7 +239,7 @@ export class HubChainService {
     // chain append serialise instead of each passing on the other's old view.
     // Taken before the chain lock — the order HubService.createHub takes them in.
     await lockHubAdminSets(tx, [hubId])
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${hubChainLockKey(hubId)}))`)
+    await lockHubChainExclusive(tx, hubId)
     const head = await this.head(tx, hubId)
     const expectedSeq = (head?.seq ?? 0) + 1
     if (link.seq !== expectedSeq || (link.prevHash ?? null) !== (head?.hash ?? null)) {

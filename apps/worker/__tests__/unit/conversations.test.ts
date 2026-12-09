@@ -193,9 +193,13 @@ describe('ConversationsService', () => {
   })
 
   describe('addMessage', () => {
+    // A message write first reads its conversation's hub and holds that hub
+    // against a shred (the hub's status), then locks the conversation's row.
+    const heldThen = (conv: ReturnType<typeof makeConv>) => [[{ hubId: conv.hubId }], [{ status: 'active' }], [conv]]
+
     it('adds a format-1 message to a report', async () => {
       const { db, service } = setup()
-      db.$setSelectResult([makeConv({ metadata: { type: 'report' } })])
+      db.$setSelectResults(heldThen(makeConv({ metadata: { type: 'report' } })))
       db.$setInsertResult([{ id: 'msg-1', conversationId: 'conv-1' }])
       db.$setUpdateResult([makeConv({ messageCount: 1 })])
 
@@ -209,16 +213,26 @@ describe('ConversationsService', () => {
       expect(result.conversationId).toBe('conv-1')
     })
 
+    it('refuses a message to a shredded hub, before it locks the conversation', async () => {
+      const { db, service } = setup()
+      db.$setSelectResults([[{ hubId: 'hub-1' }], [{ status: 'shredded' }], [makeConv()]])
+      await expect(service.addMessage({
+        conversationId: 'conv-1', direction: 'inbound', authorPubkey: 'pk1',
+        content: { format: CRYPTO_FORMAT_V2, plaintext: 'after the shred' },
+      })).rejects.toMatchObject({ status: 409, code: 'hub_shredded' })
+      expect(db.insert).not.toHaveBeenCalled()
+    })
+
     it('refuses format 1 on a thread and format 2 on a report: one writer per type', async () => {
       const thread = setup()
-      thread.db.$setSelectResult([makeConv()])
+      thread.db.$setSelectResults(heldThen(makeConv()))
       await expect(thread.service.addMessage({
         conversationId: 'conv-1', direction: 'inbound', authorPubkey: 'pk1',
         content: { format: CRYPTO_FORMAT_V1, encryptedContent: 'enc', readerEnvelopes: [] },
       })).rejects.toMatchObject({ status: 400, code: 'format_mismatch' })
 
       const report = setup()
-      report.db.$setSelectResult([makeConv({ metadata: { type: 'report' } })])
+      report.db.$setSelectResults(heldThen(makeConv({ metadata: { type: 'report' } })))
       await expect(report.service.addMessage({
         conversationId: 'conv-1', direction: 'inbound', authorPubkey: 'pk1',
         content: { format: CRYPTO_FORMAT_V2, plaintext: 'a report is not a thread' },

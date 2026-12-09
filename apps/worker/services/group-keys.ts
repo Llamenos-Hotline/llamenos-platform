@@ -37,7 +37,7 @@ import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import { ADMINS_GROUP, HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, SEALED_TIER_NUMBER, type StoredSealedTier } from '@protocol/schemas/sealed'
 import type { Database } from '../db'
 import { groupGrants, hubs, sealedDocumentHeaders, threadKeyGenerations, users } from '../db/schema'
-import { allHubLinks, lockHubChainShared, userChainsFor } from './hub-chain'
+import { allHubLinks, holdHubForKeyWrite, userChainsFor } from './hub-chain'
 import { ServiceError } from './service-error'
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
@@ -135,9 +135,10 @@ export class GroupKeysService {
    */
   async putGrants(hubId: string, caller: string, grants: GroupGrant[]): Promise<number> {
     return this.db.transaction(async (tx) => {
-      // A removal deletes the leaver's grants: an upload racing it either
-      // commits first and is deleted, or verifies against the chain without them.
-      await lockHubChainShared(tx, hubId)
+      // A removal deletes the leaver's grants, and a shred every grant: an
+      // upload racing either commits first and is deleted, or verifies against
+      // the chain without them — or, after a shred, is refused.
+      await holdHubForKeyWrite(tx, hubId)
       const chain = await this.chainInput(tx, hubId)
       for (const g of grants) {
         if (g.hub !== hubId) throw new V2RejectedError('grant_wrong_hub', 'A grant names another hub')
@@ -265,6 +266,7 @@ export class GroupKeysService {
   /** Re-wrap: replace one header of one document, compare-and-set on its old epoch (idempotent, resumable). */
   async replaceHeader(doc: DocScope & { doc: string }, from: { tier: number; rk: number; rid: string; epoch: number }, to: SealedHeader): Promise<boolean> {
     const rows = await this.db.transaction(async (tx) => {
+      await holdHubForKeyWrite(tx, doc.hub)
       const deleted = await tx
         .delete(sealedDocumentHeaders)
         .where(and(
@@ -323,6 +325,7 @@ export class GroupKeysService {
     if (sealed.headers.some(h => h.tier !== SEALED_TIER_NUMBER.hub)) {
       throw new V2RejectedError('tier_mismatch', 'Every header of a hub value is at the hub tier')
     }
+    await holdHubForKeyWrite(tx, hubId)
     await this.assertHeadersExactly(hubId, 'hub', sealed.headers, [MEMBERS_GROUP], tx)
     await this.putHeaders(tx, { hub: hubId, typeRef: type, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION }, [sealed])
   }
@@ -429,6 +432,7 @@ export class GroupKeysService {
    * record and the sealed tier come back.
    */
   async mintGeneration1(tx: Tx, hubId: string, threadId: string, readers: GroupRef[]): Promise<ThreadGenerationRecord> {
+    await holdHubForKeyWrite(tx, hubId)
     const chain = await this.chainInput(tx, hubId)
     const minted: MintedGeneration1 = crate(() => v2ServerCall('mintThreadGen1', { chain, thread: threadId, readers }))
     await tx.insert(threadKeyGenerations).values({
@@ -466,34 +470,32 @@ export class GroupKeysService {
     if (!readers.some(r => 'kind' in r && r.kind === ADMINS_GROUP.kind && r.subject === ADMINS_GROUP.subject)) {
       throw new V2RejectedError('thread_admins_omitted', 'A thread key is always sealed to admins')
     }
-    const view = await this.chainView(hubId, tx)
-    {
-      const { chain } = view
-      // The crate's guard first, so a generation that omits admins is refused
-      // by that name rather than as a missing declared reader.
-      crate(() => v2ServerCall('verifyGeneration', { chain, generation }))
-      checkHeadersExactly(view.groups, 'thread-key', generation.sealed.headers, readers)
-      const current = await this.currentGeneration(threadId, tx)
-      if (record.gen !== (current?.gen ?? 0) + 1) {
-        throw new ServiceError(409, `Generation ${record.gen} does not follow ${current?.gen ?? 0}`, 'thread_generation_conflict')
-      }
-      const inserted = await tx.insert(threadKeyGenerations).values({
-        hubId,
-        threadId,
-        gen: record.gen,
-        cryptoFormat: record.format,
-        pk: record.pk,
-        signer: record.signer,
-        signerUser: record.signerUser,
-        headSeq: record.head?.seq ?? null,
-        headHash: record.head?.hash ?? null,
-        signerUserHeadSeq: record.signerUserHead?.seq ?? null,
-        signerUserHeadHash: record.signerUserHead?.hash ?? null,
-        sig: record.sig,
-        sealed: generation.sealed,
-      }).onConflictDoNothing().returning({ g: threadKeyGenerations.gen })
-      if (inserted.length === 0) throw new ServiceError(409, `Generation ${record.gen} already exists`, 'thread_generation_conflict')
+    await holdHubForKeyWrite(tx, hubId)
+    const { chain, groups } = await this.chainView(hubId, tx)
+    // The crate's guard first, so a generation that omits admins is refused
+    // by that name rather than as a missing declared reader.
+    crate(() => v2ServerCall('verifyGeneration', { chain, generation }))
+    checkHeadersExactly(groups, 'thread-key', generation.sealed.headers, readers)
+    const current = await this.currentGeneration(threadId, tx)
+    if (record.gen !== (current?.gen ?? 0) + 1) {
+      throw new ServiceError(409, `Generation ${record.gen} does not follow ${current?.gen ?? 0}`, 'thread_generation_conflict')
     }
+    const inserted = await tx.insert(threadKeyGenerations).values({
+      hubId,
+      threadId,
+      gen: record.gen,
+      cryptoFormat: record.format,
+      pk: record.pk,
+      signer: record.signer,
+      signerUser: record.signerUser,
+      headSeq: record.head?.seq ?? null,
+      headHash: record.head?.hash ?? null,
+      signerUserHeadSeq: record.signerUserHead?.seq ?? null,
+      signerUserHeadHash: record.signerUserHead?.hash ?? null,
+      sig: record.sig,
+      sealed: generation.sealed,
+    }).onConflictDoNothing().returning({ g: threadKeyGenerations.gen })
+    if (inserted.length === 0) throw new ServiceError(409, `Generation ${record.gen} already exists`, 'thread_generation_conflict')
   }
 }
 

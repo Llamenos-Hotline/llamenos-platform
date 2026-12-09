@@ -23,7 +23,7 @@ import type { MessagingChannelType, FileKeyEnvelope, FileOwner } from '@shared/t
 import type { RecipientEnvelope } from '@shared/types'
 import { encryptContactIdentifier, decryptContactIdentifier } from '../lib/crypto'
 import { GroupKeysService, V2RejectedError } from './group-keys'
-import { lockHubChainShared } from './hub-chain'
+import { holdHubForKeyWrite, lockHubChainShared } from './hub-chain'
 import { ServiceError } from './service-error'
 import {
   messageDocRef,
@@ -336,6 +336,7 @@ export class ConversationsService {
    */
   async create(input: CreateConversationInput): Promise<ConversationRow> {
     return this.db.transaction(async (tx) => {
+      await holdHubForKeyWrite(tx, input.hubId)
       const [row] = await tx
         .insert(conversations)
         .values({
@@ -402,6 +403,7 @@ export class ConversationsService {
    */
   async putThreadGeneration(conversationId: string, caller: string, generation: ThreadGeneration): Promise<void> {
     await this.db.transaction(async (tx) => {
+      await this.holdConversationHub(tx, conversationId)
       const [conv] = await tx.select().from(conversations).where(eq(conversations.id, conversationId)).for('update')
       if (!conv) throw new ServiceError(404, 'Conversation not found')
       if (!isThread(conv)) throw new ServiceError(409, 'A report has no thread key')
@@ -596,6 +598,16 @@ export class ConversationsService {
     return row
   }
 
+  /**
+   * {@link holdHubForKeyWrite} for the hub a conversation belongs to, taken
+   * before the transaction locks the conversation's row (a conversation never
+   * changes hub). A missing conversation is left to the caller's 404.
+   */
+  private async holdConversationHub(tx: Pick<Database, 'select' | 'execute'>, conversationId: string): Promise<void> {
+    const [scope] = await tx.select({ hubId: conversations.hubId }).from(conversations).where(eq(conversations.id, conversationId))
+    if (scope) await holdHubForKeyWrite(tx, scope.hubId)
+  }
+
   // --- Messages ---
 
   async addMessage(input: AddMessageInput): Promise<MessageRow> {
@@ -609,6 +621,7 @@ export class ConversationsService {
     // readers a format-2 message is checked or sealed against are the ones
     // its thread has when it is written.
     const [msg] = await this.db.transaction(async (tx) => {
+      await this.holdConversationHub(tx, input.conversationId)
       const [conversation] = await tx.select().from(conversations).where(eq(conversations.id, input.conversationId)).for('update')
       if (!conversation) throw new ServiceError(404, 'Conversation not found')
       const id = input.id ?? crypto.randomUUID()
@@ -869,6 +882,10 @@ export class ConversationsService {
   ): Promise<{ conversationId: string; messageId: string; isNew: boolean; status: string }> {
 
     return this.db.transaction(async (tx) => {
+      // A message's headers and envelopes are what a hub shred clears: held
+      // before any row lock, so a message racing a shred lands before it or is
+      // refused (`hub_shredded`).
+      await holdHubForKeyWrite(tx, hubId)
       // Find this sender's existing conversation on this channel, in this
       // hub, and hold its row: the readers the message is sealed to are the
       // thread's readers at the moment it is written.
