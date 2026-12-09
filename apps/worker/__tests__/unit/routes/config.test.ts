@@ -51,7 +51,7 @@ function createMockServices(overrides: MockServiceOverrides = {}) {
       ...(overrides.providerConfig || {}),
     },
     setupState: {
-      getSetupState: vi.fn().mockResolvedValue({ setupCompleted: true }),
+      getDeployment: vi.fn().mockResolvedValue({ setupCompleted: true }),
       // The deployment's name unless the wizard stored one.
       getHotlineName: vi.fn().mockImplementation(async (deploymentDefault: string) => deploymentDefault),
       ...(overrides.setupState || {}),
@@ -148,10 +148,10 @@ describe('config route', () => {
       })
     })
 
-    it('defaults setupCompleted to true when getSetupState fails', async () => {
+    it('defaults setupCompleted to true when getDeployment fails', async () => {
       const services = createMockServices({
         setupState: {
-          getSetupState: vi.fn().mockRejectedValue(new Error('DB error')),
+          getDeployment: vi.fn().mockRejectedValue(new Error('DB error')),
         },
       })
       const app = createTestApp({ services })
@@ -356,7 +356,7 @@ describe('config route', () => {
     it('does not report a demoMode field', async () => {
       const services = createMockServices({
         setupState: {
-          getSetupState: vi.fn().mockResolvedValue({ setupCompleted: true }),
+          getDeployment: vi.fn().mockResolvedValue({ setupCompleted: true }),
         },
       })
       const app = createTestApp({ services, env: { ENVIRONMENT: 'development', DEV_ROUTES_ENABLED: 'true' } })

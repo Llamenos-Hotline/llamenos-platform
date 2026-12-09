@@ -5,7 +5,7 @@
  * of the admin's settings could not be stored). Pressing it again must not mint
  * a second hub id: the retry has to name the hub that exists, so that this
  * device commits that hub's founding policies and takes its genesis as its
- * anchor. The real SetupWizard, resumed at its summary step; the API, the
+ * anchor. The real SetupWizard, resumed at its quick-settings step and taken to the summary; the API, the
  * device key and the hub-chain signer are the test's.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -38,12 +38,14 @@ vi.mock('@/lib/hub-chain', () => ({ signGenesis: state.signGenesis, completeFoun
 // After launch the wizard shows the invite step; what it does is not under test here.
 vi.mock('../StepInvite', () => ({ StepInvite: () => <div data-testid="invite-step" /> }))
 vi.mock('@/lib/api', () => ({
-  // Resume at the summary, with voice selected: the hub's call settings are in the answers.
+  // Resume where the server derives this admin to be — the quick settings, with
+  // voice selected: the hub's call settings are in the answers.
   getSetupState: async () => ({
     setupCompleted: false,
-    selectedChannels: ['voice'],
+    completedSteps: ['identity', 'channels', 'providers'],
+    nextStep: 'settings',
     draft: {
-      step: 4,
+      selectedChannels: ['voice'],
       hotlineName: 'Retry Line',
       organization: '',
       hubUrl: '',
@@ -53,7 +55,7 @@ vi.mock('@/lib/api', () => ({
       reportCategories: [],
     },
   }),
-  updateSetupState: async () => ({ setupCompleted: false }),
+  saveSetupDraft: async () => ({ setupCompleted: false }),
   completeSetup: state.completeSetup,
   listHubs: async () => ({ hubs: [...state.hubs] }),
   setActiveHub: vi.fn(),
@@ -74,6 +76,8 @@ describe('a retried setup completion (#2195)', () => {
     const { SetupWizard } = await import('../SetupWizard')
     render(<SetupWizard />)
 
+    // The wizard resumes at the quick settings; the summary that launches is one Next away.
+    fireEvent.click(await screen.findByTestId('setup-next-btn'))
     const launch = await screen.findByTestId('setup-complete-btn')
     fireEvent.click(launch)
     await waitFor(() => expect(state.toast).toHaveBeenCalledWith(expect.any(String), 'error'))

@@ -185,6 +185,12 @@ export const setupCompleteBodySchema = z.object({
   /** The wizard's quick settings, applied as part of completing. */
   settings: setupQuickSettingsSchema.optional(),
   /**
+   * The channels the admin chose. Choosing `reports` turns the reports channel
+   * on for the deployment (what `/api/config` publishes); absent, it is left as
+   * it is — a client that did not say is not answering "off".
+   */
+  channels: z.array(channelTypeSchema).optional(),
+  /**
    * The default hub's id and the setup admin's signed new-hub genesis for it
    * (#2963). Required when setup creates the first hub, which every hub
    * founded by a client is: no hub is created without its genesis.
@@ -520,24 +526,27 @@ export const hubIvrLanguagesSchema = z.object({
 })
 
 /**
- * The setup wizard's saved progress (`SetupStateService`). Both GET and PATCH of
- * /settings/setup and PATCH /setup/state speak it: a field missing from here is
- * stripped by the validator, so the wizard's choices would never be stored (and
- * `MessagingConfigService` reads `selectedChannels` back to decide which channels exist).
+ * The wizard's steps, in order. An admin's position is one of these, derived on
+ * read (`deriveSetupProgress`); no step is ever stored.
  */
+export const SETUP_STEP_IDS = ['identity', 'channels', 'providers', 'settings'] as const
+export const setupStepIdSchema = z.enum(SETUP_STEP_IDS)
+export type SetupStepId = z.infer<typeof setupStepIdSchema>
+
 /**
- * The wizard's unfinished answers, kept on the server so that leaving the
- * wizard and coming back (or opening it on another device) resumes where the
- * admin stopped instead of at an empty first step. Nothing secret lives here:
- * provider credentials are saved by their own steps, never in a draft.
+ * One admin's answers in the setup wizard, kept on the server so that leaving
+ * the wizard and coming back (or opening it on another device) resumes where
+ * THEY stopped. Per admin (`setup_progress`): two admins setting up one
+ * deployment never see each other's. It carries answers only — the step is
+ * derived from them and from the settings the deployment holds. Nothing secret
+ * lives here: provider credentials are saved by their own steps, never in a draft.
  */
 export const setupDraftSchema = z.object({
-  /** Zero-based wizard step the admin was on. */
-  step: z.number().int().min(0).max(4),
   hotlineName: z.string().max(100),
   organization: z.string().max(200),
   hubUrl: z.string().max(2048),
   language: z.string().max(16),
+  selectedChannels: z.array(channelTypeSchema),
   voiceSettings: z.object({
     queueTimeout: z.number().int(),
     voicemailMaxDuration: z.number().int(),
@@ -551,15 +560,11 @@ export const setupDraftSchema = z.object({
 })
 export type SetupDraft = z.infer<typeof setupDraftSchema>
 
-export const setupStateSchema = z.object({
-  completed: z.boolean().optional(),
-  step: z.string().optional(),
-  completedSteps: z.array(z.string()).optional(),
-  pendingChannels: z.array(channelTypeSchema).optional(),
-  selectedChannels: z.array(channelTypeSchema).optional(),
-  draft: setupDraftSchema.optional(),
+/** `PATCH /setup/state`: replace the calling admin's own answers. */
+export const setupProgressBodySchema = z.object({
+  draft: setupDraftSchema,
 })
-export type SetupState = z.input<typeof setupStateSchema>
+export type SetupProgressBody = z.input<typeof setupProgressBodySchema>
 
 // --- List/wrapper response schemas ---
 

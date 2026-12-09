@@ -217,13 +217,6 @@ const CASES: DeploymentCase[] = [
     read: async () => { const r = await deploymentRow(); return [r.transcriptionEnabled, r.allowUserTranscriptionOptOut] },
   },
   {
-    route: 'PATCH /setup',
-    method: 'PATCH',
-    path: () => '/setup',
-    body: () => ({ step: MARK }),
-    read: column('setupState'),
-  },
-  {
     route: 'POST /report-types',
     method: 'POST',
     path: () => '/report-types',

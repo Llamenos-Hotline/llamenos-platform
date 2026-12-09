@@ -68,27 +68,29 @@ const json = (body: unknown) => ({
 })
 
 describe('the setup wizard puts the admin\'s answers in force (#2195)', () => {
-  it('keeps the wizard\'s progress and hands it back, then clears it on completion', async () => {
+  it('keeps the admin\'s answers and hands them back, then clears them on completion', async () => {
     const app = await setupApp()
     const draft = {
-      step: 3,
       hotlineName: TYPED_NAME,
       organization: 'Audit Org',
       hubUrl: '',
       language: 'es',
+      selectedChannels: ['voice', 'sms'],
       voiceSettings: { queueTimeout: 60, voicemailMaxDuration: 100 },
       messagingSettings: { autoResponse: 'hi', inactivityTimeout: 45, maxConcurrent: 4 },
       reportCategories: ['Incident'],
     }
 
-    const saved = await app.request('/api/setup/state', { ...json({ selectedChannels: ['voice', 'sms'], draft }), method: 'PATCH' }, ENV)
+    const saved = await app.request('/api/setup/state', { ...json({ draft }), method: 'PUT' }, ENV)
     expect(saved.status).toBe(200)
 
-    // A fresh read — the wizard relaunching — gets back exactly what was saved.
+    // A fresh read — the wizard relaunching — gets back exactly what was saved,
+    // and the position derived from it: voice and SMS need a provider none has set up.
     const read = await (await app.request('/api/setup/state', {}, ENV)).json() as Record<string, unknown>
     expect(read.setupCompleted).toBe(false)
     expect(read.draft).toEqual(draft)
-    expect(read.selectedChannels).toEqual(['voice', 'sms'])
+    expect(read.completedSteps).toEqual(['identity', 'channels'])
+    expect(read.nextStep).toBe('providers')
   })
 
   it('names the hub, the instance and the greeting what the admin typed, and applies the quick settings', async () => {
@@ -106,6 +108,7 @@ describe('the setup wizard puts the admin\'s answers in force (#2195)', () => {
         maxConcurrentPerUser: 4,
         reportCategories: ['Incident', 'Other'],
       },
+      channels: ['voice', 'reports'],
     }), ENV)
     expect(res.status).toBe(200)
 
@@ -130,10 +133,12 @@ describe('the setup wizard puts the admin\'s answers in force (#2195)', () => {
     })
     expect((await services.reportTypes.getReportCategories()).categories).toEqual(['Incident', 'Other'])
 
-    // And the draft is gone: this is no longer progress to resume.
-    const state = await services.setupState.getSetupState()
-    expect(state.setupCompleted).toBe(true)
-    expect(state.draft).toBeUndefined()
+    // And the answers are gone: this is no longer progress to resume.
+    expect((await services.setupState.getDeployment()).setupCompleted).toBe(true)
+    expect(await services.setupState.getDraft(identity.pubkey)).toBeUndefined()
+    expect(await fresh.db.select().from(schema.setupProgress)).toEqual([])
+    // Choosing the reports channel turned it on for the deployment.
+    expect((await services.messagingConfig.getEnabledChannels({})).reports).toBe(true)
   })
 
   it('refuses to rename the hotline through a completed setup', async () => {

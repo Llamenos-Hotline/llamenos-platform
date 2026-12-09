@@ -49,13 +49,16 @@ function makeApp(opts: {
   const auditLog = vi.fn().mockResolvedValue(undefined)
 
   const mockSettings = {
-    getSetupState: vi.fn().mockResolvedValue({ setupCompleted: false }),
-    updateSetupState: vi.fn().mockResolvedValue({ setupCompleted: true }),
+    getDeployment: vi.fn().mockResolvedValue({ setupCompleted: false }),
+    recordFoundingHub: vi.fn().mockResolvedValue(undefined),
+    completeSetup: vi.fn().mockResolvedValue(undefined),
+    getDraft: vi.fn().mockResolvedValue(undefined),
+    saveDraft: vi.fn().mockResolvedValue(undefined),
     getHubs: vi.fn().mockResolvedValue({ hubs: [] }),
     createHub: vi.fn().mockResolvedValue(undefined),
     // No platform provider configured in the database unless a test says so.
     getTelephonyProvider: vi.fn().mockResolvedValue(null),
-    getMessagingConfig: vi.fn().mockResolvedValue(null),
+    getMessagingConfig: vi.fn().mockResolvedValue({}),
     updateCallSettings: vi.fn().mockResolvedValue({}),
     updateMessagingConfig: vi.fn().mockResolvedValue({}),
     updateReportCategories: vi.fn().mockResolvedValue({ categories: [] }),
@@ -106,15 +109,61 @@ function makeApp(opts: {
 // GET /state
 // ---------------------------------------------------------------------------
 
+const DRAFT = {
+  hotlineName: 'Night Line',
+  organization: 'Night Org',
+  hubUrl: '',
+  language: 'en',
+  selectedChannels: ['voice'] as string[],
+  voiceSettings: { queueTimeout: 60, voicemailMaxDuration: 120 },
+  messagingSettings: { autoResponse: '', inactivityTimeout: 60, maxConcurrent: 3 },
+  reportCategories: [] as string[],
+}
+
 describe('GET /setup/state', () => {
-  it('returns setup state for admin', async () => {
-    const { app, mockSettings } = makeApp()
-    mockSettings.getSetupState.mockResolvedValue({ setupCompleted: false })
+  it('returns the calling admin\'s own progress, read by their user id', async () => {
+    const { app, mockSettings } = makeApp({ pubkey: 'b'.repeat(64) })
+    mockSettings.getDraft.mockResolvedValue(DRAFT)
 
     const res = await app.request('/state')
     expect(res.status).toBe(200)
     const json = await res.json() as Record<string, unknown>
     expect(json.setupCompleted).toBe(false)
+    expect(json.draft).toEqual(DRAFT)
+    // Voice needs a provider and none is configured: the position is derived, not stored.
+    expect(json.completedSteps).toEqual(['identity', 'channels'])
+    expect(json.nextStep).toBe('providers')
+    expect(mockSettings.getDraft).toHaveBeenCalledWith('b'.repeat(64))
+  })
+
+  it('moves the position on when the provider is configured, with the saved answers unchanged', async () => {
+    const { app, mockSettings } = makeApp()
+    mockSettings.getDraft.mockResolvedValue(DRAFT)
+    mockSettings.getTelephonyProvider.mockResolvedValue({ type: 'twilio', phoneNumber: '' })
+
+    const json = await (await app.request('/state')).json() as Record<string, unknown>
+    expect(json.completedSteps).toEqual(['identity', 'channels', 'providers'])
+    expect(json.nextStep).toBe('settings')
+  })
+
+  it('starts an admin with nothing saved at the first step', async () => {
+    const { app } = makeApp()
+
+    const json = await (await app.request('/state')).json() as Record<string, unknown>
+    expect(json.draft).toBeUndefined()
+    expect(json.completedSteps).toEqual([])
+    expect(json.nextStep).toBe('identity')
+  })
+
+  it('reports every step done once setup is complete and has founded a hub', async () => {
+    const { app, mockSettings } = makeApp()
+    mockSettings.getDeployment.mockResolvedValue({ setupCompleted: true })
+    mockSettings.getHubs.mockResolvedValue({ hubs: [{ id: 'hub-1' }] })
+
+    const json = await (await app.request('/state')).json() as Record<string, unknown>
+    expect(json.setupCompleted).toBe(true)
+    expect(json.completedSteps).toEqual(['identity', 'channels', 'providers', 'settings'])
+    expect(mockSettings.getDraft).not.toHaveBeenCalled()
   })
 
   it('returns 403 without settings:manage-setup', async () => {
@@ -126,36 +175,53 @@ describe('GET /setup/state', () => {
 })
 
 // ---------------------------------------------------------------------------
-// PATCH /state
+// PUT /state
 // ---------------------------------------------------------------------------
 
-describe('PATCH /setup/state', () => {
-  it('updates setup state and audits', async () => {
-    const { app, mockSettings, auditLog } = makeApp()
-    mockSettings.updateSetupState.mockResolvedValue({ setupCompleted: true })
-
-    const res = await app.request('/state', {
-      method: 'PATCH',
+describe('PUT /setup/state', () => {
+  const put = (app: ReturnType<typeof makeApp>['app'], body: unknown) =>
+    app.request('/state', {
+      method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ setupCompleted: true }),
+      body: JSON.stringify(body),
     })
 
+  it('saves the answers under the calling admin\'s own user id and audits', async () => {
+    const { app, mockSettings, auditLog } = makeApp({ pubkey: 'c'.repeat(64) })
+
+    const res = await put(app, { draft: DRAFT })
+
     expect(res.status).toBe(200)
-    const json = await res.json() as Record<string, unknown>
-    expect(json.setupCompleted).toBe(true)
+    expect(mockSettings.saveDraft).toHaveBeenCalledWith('c'.repeat(64), DRAFT)
     expect(auditLog).toHaveBeenCalledOnce()
   })
 
-  it('returns 403 without settings:manage-setup', async () => {
-    const { app } = makeApp({ permissions: ['notes:read-own'] })
+  it('refuses a body that carries a step or a completed flag instead of answers', async () => {
+    const { app, mockSettings } = makeApp()
 
-    const res = await app.request('/state', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ setupCompleted: true }),
-    })
+    expect((await put(app, { step: 'telephony' })).status).toBe(400)
+    expect((await put(app, { setupCompleted: true })).status).toBe(400)
+    expect(mockSettings.saveDraft).not.toHaveBeenCalled()
+  })
+
+  it('refuses to keep progress once setup is over', async () => {
+    const { app, mockSettings } = makeApp()
+    mockSettings.getDeployment.mockResolvedValue({ setupCompleted: true })
+    mockSettings.getHubs.mockResolvedValue({ hubs: [{ id: 'hub-1' }] })
+
+    const res = await put(app, { draft: DRAFT })
+
+    expect(res.status).toBe(409)
+    expect(mockSettings.saveDraft).not.toHaveBeenCalled()
+  })
+
+  it('returns 403 without settings:manage-setup', async () => {
+    const { app, mockSettings } = makeApp({ permissions: ['notes:read-own'] })
+
+    const res = await put(app, { draft: DRAFT })
 
     expect(res.status).toBe(403)
+    expect(mockSettings.saveDraft).not.toHaveBeenCalled()
   })
 })
 
@@ -169,7 +235,6 @@ describe('POST /setup/complete', () => {
       env: { HOTLINE_NAME: 'Test Hotline', TWILIO_PHONE_NUMBER: '+15550001234' },
     })
     mockSettings.getHubs.mockResolvedValue({ hubs: [] })
-    mockSettings.updateSetupState.mockResolvedValue({ setupCompleted: true })
 
     const res = await app.request('/complete', {
       method: 'POST',
@@ -246,7 +311,8 @@ describe('POST /setup/complete', () => {
     expect(res.status).toBe(409)
     expect(mockIdentity.getHpkeRecipients).toHaveBeenCalledWith('a'.repeat(64))
     expect(mockSettings.createHub).not.toHaveBeenCalled()
-    expect(mockSettings.updateSetupState).not.toHaveBeenCalled()
+    expect(mockSettings.completeSetup).not.toHaveBeenCalled()
+    expect(mockSettings.recordFoundingHub).not.toHaveBeenCalled()
   })
 
   // #2963: no hub is founded without its founder's signed genesis.
@@ -262,7 +328,8 @@ describe('POST /setup/complete', () => {
     expect(res.status).toBe(400)
     expect((await res.json()).code).toBe('chain_genesis')
     expect(mockSettings.createHub).not.toHaveBeenCalled()
-    expect(mockSettings.updateSetupState).not.toHaveBeenCalled()
+    expect(mockSettings.completeSetup).not.toHaveBeenCalled()
+    expect(mockSettings.recordFoundingHub).not.toHaveBeenCalled()
   })
 
   it('does not create hub when one already exists', async () => {
@@ -292,8 +359,9 @@ describe('POST /setup/complete', () => {
 
     expect(res.status).toBe(500)
     // The one write is the founding record made before the hub is created; none marks setup complete.
-    expect(mockSettings.updateSetupState).toHaveBeenCalledTimes(1)
-    expect(mockSettings.updateSetupState).toHaveBeenCalledWith({ foundingHubId: VALID_HUB_FOUNDING.id })
+    expect(mockSettings.recordFoundingHub).toHaveBeenCalledTimes(1)
+    expect(mockSettings.completeSetup).not.toHaveBeenCalled()
+    expect(mockSettings.recordFoundingHub).toHaveBeenCalledWith(VALID_HUB_FOUNDING.id)
   })
 
   it('uses Hotline as default name when HOTLINE_NAME not set', async () => {
@@ -332,8 +400,8 @@ describe('POST /setup/complete', () => {
         expect.objectContaining({ name: 'Audit Crisis Line', slug: 'audit-crisis-line' }),
         expect.anything(),
       )
-      expect(mockSettings.updateSetupState).toHaveBeenCalledWith(
-        expect.objectContaining({ setupCompleted: true, hotlineName: 'Audit Crisis Line', draft: undefined }),
+      expect(mockSettings.completeSetup).toHaveBeenCalledWith(
+        expect.objectContaining({ hotlineName: 'Audit Crisis Line' }),
       )
     })
 
@@ -357,7 +425,8 @@ describe('POST /setup/complete', () => {
 
       expect(res.status).toBe(400)
       expect(mockSettings.createHub).not.toHaveBeenCalled()
-      expect(mockSettings.updateSetupState).not.toHaveBeenCalled()
+      expect(mockSettings.completeSetup).not.toHaveBeenCalled()
+    expect(mockSettings.recordFoundingHub).not.toHaveBeenCalled()
     })
 
     it('puts the quick settings in force: the hub\'s call settings, the messaging limits and the report categories', async () => {
@@ -420,11 +489,12 @@ describe('POST /setup/complete', () => {
       // across both requests, as the database is.
       const { app, mockSettings } = makeApp()
       const hubs: { id: string }[] = []
-      let state: Record<string, unknown> = { setupCompleted: false }
+      const state: Record<string, unknown> = { setupCompleted: false }
       mockSettings.getHubs.mockImplementation(async () => ({ hubs: [...hubs] }))
       mockSettings.createHub.mockImplementation(async (hub: { id: string }) => { hubs.push({ id: hub.id }) })
-      mockSettings.getSetupState.mockImplementation(async () => state)
-      mockSettings.updateSetupState.mockImplementation(async (patch: Record<string, unknown>) => (state = { ...state, ...patch }))
+      mockSettings.getDeployment.mockImplementation(async () => state)
+      mockSettings.recordFoundingHub.mockImplementation(async (id: string) => { state.foundingHubId = id })
+      mockSettings.completeSetup.mockImplementation(async () => { state.setupCompleted = true })
       mockSettings.updateCallSettings.mockRejectedValueOnce(new Error('db down'))
       const settings = { queueTimeoutSeconds: 60, voicemailMaxSeconds: 45 }
 
@@ -447,7 +517,7 @@ describe('POST /setup/complete', () => {
     it('applies no call settings to a hub that setup did not found', async () => {
       // A request may name an existing hub's id; only the hub setup founded takes the settings.
       const { app, mockSettings } = makeApp()
-      mockSettings.getSetupState.mockResolvedValue({ setupCompleted: false })
+      mockSettings.getDeployment.mockResolvedValue({ setupCompleted: false })
       mockSettings.getHubs.mockResolvedValue({ hubs: [{ id: VALID_HUB_FOUNDING.id }] })
 
       const res = await post(app, { settings: { queueTimeoutSeconds: 60 } })
@@ -459,7 +529,7 @@ describe('POST /setup/complete', () => {
 
     it('refuses to rename the hotline or change settings once setup is complete — those belong to their own permissions', async () => {
       const { app, mockSettings } = makeApp()
-      mockSettings.getSetupState.mockResolvedValue({ setupCompleted: true })
+      mockSettings.getDeployment.mockResolvedValue({ setupCompleted: true })
       mockSettings.getHubs.mockResolvedValue({ hubs: [{ id: VALID_HUB_FOUNDING.id }] })
 
       for (const extra of [{ hotlineName: 'Renamed' }, { settings: { queueTimeoutSeconds: 60 } }]) {
@@ -471,12 +541,13 @@ describe('POST /setup/complete', () => {
       expect(mockSettings.updateCallSettings).not.toHaveBeenCalled()
       expect(mockSettings.updateMessagingConfig).not.toHaveBeenCalled()
       expect(mockSettings.updateReportCategories).not.toHaveBeenCalled()
-      expect(mockSettings.updateSetupState).not.toHaveBeenCalled()
+      expect(mockSettings.completeSetup).not.toHaveBeenCalled()
+    expect(mockSettings.recordFoundingHub).not.toHaveBeenCalled()
     })
 
     it('still lets a deployment that starts out marked complete but has no hub name its first hub', async () => {
       const { app, mockSettings } = makeApp()
-      mockSettings.getSetupState.mockResolvedValue({ setupCompleted: true })
+      mockSettings.getDeployment.mockResolvedValue({ setupCompleted: true })
       mockSettings.getHubs.mockResolvedValue({ hubs: [] })
 
       const res = await post(app, { hotlineName: 'First Line' })
@@ -494,8 +565,9 @@ describe('POST /setup/complete', () => {
 
       expect(res.status).toBe(500)
       // Only the founded hub's record was written, never completion.
-      expect(mockSettings.updateSetupState).toHaveBeenCalledTimes(1)
-      expect(mockSettings.updateSetupState).toHaveBeenCalledWith({ foundingHubId: VALID_HUB_FOUNDING.id })
+      expect(mockSettings.recordFoundingHub).toHaveBeenCalledTimes(1)
+    expect(mockSettings.completeSetup).not.toHaveBeenCalled()
+      expect(mockSettings.recordFoundingHub).toHaveBeenCalledWith(VALID_HUB_FOUNDING.id)
     })
   })
 
