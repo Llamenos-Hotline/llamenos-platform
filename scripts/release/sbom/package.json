@@ -1,0 +1,9 @@
+{
+  "name": "llamenos-release-sbom-tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The SBOM generator the release workflows run, pinned by exact version and locked by bun.lock (#3693). Not part of the root workspaces: it resolves on its own, so the CI dependency-tree audit (scripts/ci/audit-dependency-trees.ts) picks it up from its tracked lockfile.",
+  "devDependencies": {
+    "@cyclonedx/cdxgen": "12.9.3"
+  }
+}
