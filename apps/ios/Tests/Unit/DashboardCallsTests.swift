@@ -455,20 +455,65 @@ final class DashboardCallsTests: XCTestCase {
         XCTAssertNil(sent["encryptedReason"], "no reason, nothing sealed")
     }
 
-    /// A reason that cannot be sealed (no admin of the hub could read it) leaves the call
-    /// untouched and says so: banning without the volunteer's note would drop it silently.
-    func testAReasonNoAdminCouldReadIsNotSentAndTheCallIsLeftAlone() async throws {
+    /// #3697: a reason that cannot be sealed must never stop the ban or the hang-up. Reader
+    /// resolution is forced to fail at its source for each way it can: a hub with no admin
+    /// reader, an unverified hub chain, and a reader list that does not load. The ban is
+    /// posted WITHOUT a reason, the call ends, the typed text is kept, and nothing is shown
+    /// as an error. Against the old flow the ban was never posted and the call stayed up.
+    func testAReasonThatCannotBeSealedStillBansAndHangsUpAndKeepsTheText() async throws {
+        let failures: [(String, Error)] = [
+            ("no admin reader", RecordReadersError.noAdminReader),
+            ("unverified hub chain", URLError(.serverCertificateUntrusted)),
+            ("reader list did not load", URLError(.notConnectedToInternet)),
+        ]
+        for (name, failure) in failures {
+            let vm = try makeViewModel([
+                activeKey: active(call("mine-1", status: "in-progress", answeredBy: me)),
+                banKey: (200, #"{"banned":true,"hungUp":true}"#),
+            ], adminReaders: { _ in throw failure })
+            await vm.loadDashboard()
+            vm.errorMessage = nil
+            await vm.banAndHangup(reason: "Harassing caller")
+
+            XCTAssertTrue(DashboardCallsStubURLProtocol.requests().contains(banKey), "\(name): the ban is posted")
+            let sent = try XCTUnwrap(DashboardCallsStubURLProtocol.body(for: banKey), "\(name): no ban body reached the server")
+            XCTAssertNil(sent["encryptedReason"], "\(name): no reason travels")
+            XCTAssertNil(sent["reason"], "\(name): and never the text in the clear")
+            XCTAssertNil(vm.currentCall, "\(name): the caller is hung up")
+            XCTAssertNil(vm.errorMessage, "\(name): the safety action succeeded, so no error")
+            XCTAssertEqual(vm.unsavedBanReason, "Harassing caller", "\(name): the typed text is kept for the notice")
+
+            vm.dismissUnsavedBanReason()
+            XCTAssertNil(vm.unsavedBanReason, "\(name): dismissing drops it")
+        }
+    }
+
+    /// Locking the app drops the held text with every other call detail.
+    func testLockingForgetsAnUnsavedBanReason() async throws {
         let vm = try makeViewModel([
             activeKey: active(call("mine-1", status: "in-progress", answeredBy: me)),
             banKey: (200, #"{"banned":true,"hungUp":true}"#),
         ], adminReaders: { _ in throw RecordReadersError.noAdminReader })
         await vm.loadDashboard()
-        vm.errorMessage = nil
         await vm.banAndHangup(reason: "Harassing caller")
+        XCTAssertNotNil(vm.unsavedBanReason)
 
-        XCTAssertFalse(DashboardCallsStubURLProtocol.requests().contains(banKey), "nothing is posted")
-        XCTAssertEqual(vm.currentCall?.id, "mine-1", "the caller is still on the line")
-        XCTAssertNotNil(vm.errorMessage)
+        vm.clearCalls()
+
+        XCTAssertNil(vm.unsavedBanReason)
+    }
+
+    /// A ban with no reason never needs readers, so it keeps nothing.
+    func testABanWithNoReasonKeepsNothingEvenWhenReadersCannotBeResolved() async throws {
+        let vm = try makeViewModel([
+            activeKey: active(call("mine-1", status: "in-progress", answeredBy: me)),
+            banKey: (200, #"{"banned":true,"hungUp":true}"#),
+        ], adminReaders: { _ in throw RecordReadersError.noAdminReader })
+        await vm.loadDashboard()
+        await vm.banAndHangup(reason: "   ")
+
+        XCTAssertNil(vm.currentCall)
+        XCTAssertNil(vm.unsavedBanReason)
     }
 
     /// A refused ban (403 "Not your call", 404, a network error) leaves the call on screen:

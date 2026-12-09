@@ -129,3 +129,42 @@ struct EndedCallView: View {
         .accessibilityIdentifier("ended-call-card")
     }
 }
+
+// MARK: - BanReasonUnsavedView
+
+/// Shown after a caller was banned and hung up WITHOUT the reason the volunteer typed,
+/// because it could not be sealed to the hub's admins (#3697). It says so, keeps what they
+/// wrote where they can read and copy it, and says the reason can be added to the ban
+/// later. It shows nothing about the caller.
+struct BanReasonUnsavedView: View {
+    let reason: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        BrandCard {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top) {
+                    Text(NSLocalizedString("call_actions_ban_reason_not_saved", comment: "Ban reason could not be saved securely"))
+                        .font(.brand(.subheadline))
+                        .foregroundStyle(Color.brandForeground)
+                        .accessibilityIdentifier("ban-reason-unsaved-notice")
+                    Spacer()
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(Color.brandMutedForeground)
+                    }
+                    .accessibilityLabel(NSLocalizedString("common_dismiss", comment: "Dismiss"))
+                    .accessibilityIdentifier("ban-reason-unsaved-dismiss")
+                }
+                Text(reason)
+                    .font(.brand(.body))
+                    .foregroundStyle(Color.brandForeground)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("ban-reason-unsaved-text")
+            }
+            .padding(16)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ban-reason-unsaved-card")
+    }
+}
