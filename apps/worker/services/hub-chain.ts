@@ -31,7 +31,7 @@ import { signedHubInviteSchema } from '@protocol/schemas/hub-chain'
 import type { HubPendingMember, PendingHub } from '@protocol/schemas/invites'
 import { hubChainLinkSchema } from '@protocol/schemas/hub-chain'
 import type { Database } from '../db'
-import { hubChainLinks, hubPendingInvites, hubPendingMembers, hubs, users } from '../db/schema'
+import { deviceKeyClaims, hubChainLinks, hubPendingInvites, hubPendingMembers, hubs, users } from '../db/schema'
 import { loadCrateSigchain } from './crypto-keys'
 import { revokeHubDepartureInTx } from './identity'
 import { ServiceError } from './service-error'
@@ -257,6 +257,7 @@ export class HubChainService {
     // The crate decides validity; the server refuses only a link that would
     // strand the hub — after it, no member who can act could sign a role link.
     await assertChainKeepsRoleManagers(tx, before, verified.state)
+    await assertEscrowIsNoDeviceKey(tx, link)
     // A grant, or the genesis, only ever adds to the cache: no admin reader is
     // lost, so there is nothing to compare and the extra reads are skipped. Any
     // other link — a revoke, a bundle policy, whatever the vocabulary adds —
@@ -634,5 +635,23 @@ export async function cacheChainRolesOfRegistrant(tx: Tx, pubkey: string): Promi
       continue
     }
     await cacheChainRoles(tx, hubId, state, [pubkey])
+  }
+}
+
+/**
+ * An escrow key that is also a device's encryption key is that member's key:
+ * every format-2 epoch is granted to the escrow, so they would go on reading
+ * every group after they leave the hub (the refusal `setHubEscrowKey` made
+ * before the escrow moved onto the chain). Every device key ever registered is
+ * claimed in `device_key_claims`, permanently, so one is refused here. The
+ * crate cannot tell: a hub chain carries no device's key.
+ */
+async function assertEscrowIsNoDeviceKey(tx: Tx, link: HubChainLink): Promise<void> {
+  if (link.body.type !== 'escrow_set') return
+  const pk = (link.body as { pk?: unknown }).pk
+  if (typeof pk !== 'string') return
+  const [claimed] = await tx.select({ key: deviceKeyClaims.key }).from(deviceKeyClaims).where(eq(deviceKeyClaims.key, pk.toLowerCase())).limit(1)
+  if (claimed) {
+    throw new HubChainRejectedError('escrow_is_device_key', "The escrow key is a device's encryption key: whoever holds that device would read every group after leaving the hub")
   }
 }

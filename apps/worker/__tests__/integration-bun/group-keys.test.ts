@@ -25,7 +25,7 @@ import { auditLog, auditUserKeys, envelopeRevocationJobs, groupGrants, hubs, ind
 import { AuditService } from '../../services/audit'
 import { ErasureService } from '../../services/erasure'
 import { createSettingsDomain } from '../../services/settings-domain'
-import { HubChainService, type AppendEffects } from '../../services/hub-chain'
+import { HubChainRejectedError, HubChainService, type AppendEffects } from '../../services/hub-chain'
 import { GroupKeysService, V2RejectedError } from '../../services/group-keys'
 import { HubShredService } from '../../services/hub-shred'
 import type { ProviderMediaEraser } from '../../services/provider-recordings'
@@ -601,6 +601,22 @@ describe('the re-wrap queue (§2.7)', () => {
     await keys.putHeaders(db, ref('written-before'), [before])
 
     expect((await keys.staleHeaders(hubId, 2)).map(s => [s.doc.doc, s.header.epoch])).toEqual([['written-before', 1]])
+  })
+})
+
+describe('the escrow key is no device key (#2961 review of #3247)', () => {
+  // Every format-2 epoch is granted to the escrow, so an escrow key that is a
+  // member's device key keeps that member reading every group after they leave.
+  it('an escrow_set naming a registered device encryption key is refused; a fresh key is stored', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId } = await hubWithMembers(admin, vol)
+    const volKem = bytesToHex(ml_kem768_x25519.keygen(vol.kemSeed).publicKey)
+    const refused = await appendSigned(hubId, admin, { type: 'escrow_set', format: 2, pk: volKem }).catch(e => e)
+    expect(refused).toBeInstanceOf(HubChainRejectedError)
+    expect((refused as HubChainRejectedError).code).toBe('escrow_is_device_key')
+    const fresh = bytesToHex(ml_kem768_x25519.keygen(randomBytes(32)).publicKey)
+    await appendSigned(hubId, admin, { type: 'escrow_set', format: 2, pk: fresh })
   })
 })
 
