@@ -235,10 +235,23 @@ class HubChainService @Inject constructor(
      * Verify [hubId]'s chain afresh after something changed it (the hub-keys doorbell).
      * Unlike [load], never answers with a verification already in flight: that one may
      * have read the chain before the change, and its grants before they were stored.
+     *
+     * The wait is outside [queuesLock] on purpose: the running verification takes that
+     * lock to leave [inFlight], so waiting inside it would never return. Waiting outside
+     * it cannot read a stale chain — an entry is only replaced once the one awaited here
+     * has left, so whatever [load] then joins was started after this call.
      */
     suspend fun reload(hubId: String): Status {
-        val running = queuesLock.withLock { inFlight[hubId] }
-        if (running != null) runCatching { running.await() }
+        val running = synchronized(queuesLock) { inFlight[hubId] }
+        if (running != null) {
+            try {
+                running.await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // That verification's failure is its own; this one starts afresh below.
+            }
+        }
         return load(hubId)
     }
 
