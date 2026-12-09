@@ -5,5 +5,9 @@
   "description": "The SBOM generator the release workflows run, pinned by exact version and locked by bun.lock (#3693). Not part of the root workspaces: it resolves on its own, so the CI dependency-tree audit (scripts/ci/audit-dependency-trees.ts) picks it up from its tracked lockfile.",
   "devDependencies": {
     "@cyclonedx/cdxgen": "12.9.3"
+  },
+  "overrides": {
+    "tar": ">=8.1.5 <9",
+    "body-parser": ">=2.4.0 <3"
   }
 }
