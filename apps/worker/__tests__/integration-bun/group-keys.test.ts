@@ -15,7 +15,7 @@
  * Needs DATABASE_URL (a per-run database, #2912). MUST run under `bun test`.
  */
 import { afterAll, describe, expect, it } from 'bun:test'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
@@ -617,7 +617,33 @@ describe('a hub shred and the writes racing it (#2961 review)', () => {
     deleteForHub: async () => ({ deleted: 0, failed: [] }),
     retryPending: async () => ({ deleted: 0, failed: [] }),
   }
-  const EXECUTOR = 'ab'.repeat(32)
+  // Production's wiring (#3665): the keyed AuditService `services/index.ts`
+  // builds, and the only live caller's actor — the erasure-expiry worker
+  // executes every shred as 'system' (lib/erasure-expiry-worker.ts). On the
+  // gated pool (`createDatabase`), the shred's audit append landing on the root
+  // pool from inside its transaction is a PoolReentryError that aborts it — the
+  // defect #3665 records, which the ungated vitest tier cannot see.
+  const shredAudit = new AuditService(db, {
+    serverSecret: randomBytes(32),
+    resolveAdminRecipients: async () => [],
+    keyStore: erasure,
+  })
+  const EXECUTOR = 'system'
+
+  /** The shred's own entry: on the platform chain, committed with the shred. */
+  async function shredEntriesOf(hubId: string) {
+    return await db.select().from(auditLog).where(and(
+      isNull(auditLog.hubId),
+      eq(auditLog.action, 'hubShredded'),
+      sql`${auditLog.details}->>'hubId' = ${hubId}`,
+    ))
+  }
+  async function expectShredRecorded(hubId: string) {
+    const entries = await shredEntriesOf(hubId)
+    expect(entries, 'exactly one hubShredded entry on the platform chain').toHaveLength(1)
+    expect(entries[0].actorPubkey).toBe('system')
+    expect(entries[0].erasedAt).toBeNull()
+  }
 
   /** A hub with grants stored and one hub value's headers, and a second value sealed and not yet stored. */
   async function hubWithKeyMaterial() {
@@ -663,7 +689,7 @@ describe('a hub shred and the writes racing it (#2961 review)', () => {
     })
     await Promise.race([held.promise, holding])
     let shredSettled = false
-    const shredding = shred.execute(hubId, EXECUTOR, audit, noProviderMedia)
+    const shredding = shred.execute(hubId, EXECUTOR, shredAudit, noProviderMedia)
       .then(() => null, (error: unknown) => error)
       .finally(() => { shredSettled = true })
     await untilBlockedOr(() => shredSettled)
@@ -683,6 +709,7 @@ describe('a hub shred and the writes racing it (#2961 review)', () => {
     expect((refused as ServiceError).code).toBe('hub_shredded')
     expect(await keyMaterialOf(hubId)).toEqual(NONE)
     expect(await shred.verifyShredded(hubId)).toEqual({ complete: true })
+    await expectShredRecorded(hubId)
   })
 
   it('a header write already under way when the shred starts commits first, and the shred deletes it', async () => {
@@ -696,7 +723,7 @@ describe('a hub shred and the writes racing it (#2961 review)', () => {
     })
     await Promise.race([written.promise, writing])
     let shredSettled = false
-    const shredding = shred.execute(hubId, EXECUTOR, audit, noProviderMedia)
+    const shredding = shred.execute(hubId, EXECUTOR, shredAudit, noProviderMedia)
       .then(() => null, (error: unknown) => error)
       .finally(() => { shredSettled = true })
     await untilBlockedOr(() => shredSettled)
@@ -705,6 +732,7 @@ describe('a hub shred and the writes racing it (#2961 review)', () => {
     expect(await shredding, 'the shred completes').toBeNull()
     expect(await keyMaterialOf(hubId)).toEqual(NONE)
     expect(await shred.verifyShredded(hubId)).toEqual({ complete: true })
+    await expectShredRecorded(hubId)
     // And the hub refuses the write from now on.
     const again = await db.transaction(tx => keys.putHubValue(tx, hubId, HUB_VALUE_TYPE.tag, racingId, racing)).catch(e => e)
     expect((again as ServiceError).code).toBe('hub_shredded')
