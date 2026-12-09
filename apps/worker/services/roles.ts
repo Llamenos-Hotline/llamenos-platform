@@ -12,8 +12,18 @@ export let _rolesCache: { roles: Role[]; expiresAt: number } | null = null
 
 const ROLES_CACHE_TTL_MS = 30_000
 
+/**
+ * Bumped by every invalidation. A read that began before a write it did not
+ * see must not cache what it read: a role created while `getRoles` was
+ * reading would otherwise be missing from the catalogue for the whole TTL,
+ * and every route that resolves against it (the grantable bundles, a role
+ * grant, a permission check) would refuse it.
+ */
+let _rolesCacheGeneration = 0
+
 export function invalidateRolesCache(): void {
   _rolesCache = null
+  _rolesCacheGeneration++
 }
 
 /** A `roles` row as the shared `Role` shape, with its sealed value (null for a seeded role) and no counts. */
@@ -94,6 +104,7 @@ export class RolesService {
     if (_rolesCache && _rolesCache.expiresAt > now) {
       return { roles: _rolesCache.roles }
     }
+    const generation = _rolesCacheGeneration
     const rows = await this.db.select().from(rolesTable)
     const userCounts = await this.db
       .select({ roleId: sql<string>`unnest(${users.roles})`, count: sql<number>`count(*)` })
@@ -107,8 +118,9 @@ export class RolesService {
       ...r,
       assignedUserCount: countByRole.get(r.id) ?? 0,
     }))
-    // Don't cache empty results — they indicate a race with reset/ensureInit
-    if (rolesList.length > 0) {
+    // Don't cache empty results — they indicate a race with reset/ensureInit —
+    // nor a read a role write overlapped: it may predate that write.
+    if (rolesList.length > 0 && generation === _rolesCacheGeneration) {
       _rolesCache = { roles: rolesList, expiresAt: now + ROLES_CACHE_TTL_MS }
     }
     return { roles: rolesList }
