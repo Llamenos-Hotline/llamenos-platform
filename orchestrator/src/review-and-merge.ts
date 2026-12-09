@@ -408,13 +408,16 @@ async function invokeOneReviewer(
   report: VerifyReport,
   exportDir: string,
   highImpact: boolean,
+  profileModel?: string,
 ): Promise<SecondOpinionResult> {
   const run = await invokeVerifierEngine({
     // Consumed only on whichever arm runs claude (see
     // `REVIEW_AND_MERGE_FALLBACK_MODEL`); the kimi arm resolves its own
-    // model and never receives a claude tier.
+    // model and never receives a claude tier. A profile that pins its own
+    // model in its agent definition (`ReviewerProfile.model`) replaces the
+    // command's tier for that profile only.
     authorEngine: 'claude',
-    model: REVIEW_AND_MERGE_FALLBACK_MODEL,
+    model: profileModel ?? REVIEW_AND_MERGE_FALLBACK_MODEL,
     exportDir,
     diff,
     brief,
@@ -475,7 +478,7 @@ async function runProfileReview(
   const report = reportForPrompt(facts)
   return invokeOneReviewer(
     pr, diff, (parts) => buildProfileReviewPrompt(profile, pr, parts, report.changedFiles, exportDir, facts.claim),
-    report, exportDir, true,
+    report, exportDir, true, profile.model,
   )
 }
 

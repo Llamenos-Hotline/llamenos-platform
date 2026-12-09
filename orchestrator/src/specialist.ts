@@ -67,7 +67,23 @@ export interface ReviewerProfile {
   /** The agent definition's body, frontmatter removed — the profile's own
    *  instructions, read from the trusted base checkout. */
   instructions: string
+  /**
+   * The CLAUDE model this profile's definition pins in its frontmatter
+   * `model:` line, or `undefined` when it pins none. This is the only
+   * per-profile model dial the review engine has: it replaces
+   * `FLEET_REVIEW_MODEL` for this profile, and only on a run where claude is
+   * the engine — kimi never receives a claude model id (see
+   * `invokeVerifierEngine`). Read from the trusted BASE registry like the
+   * rest of the definition, and held to `REVIEWER_MODEL_RE` because it
+   * reaches `claude --model` as an argv element.
+   */
+  model?: string
 }
+
+/** A pinned model is an alias (`opus`) or a full id (`claude-fable-5-2`):
+ *  lowercase `[a-z0-9._-]`, starting alphanumeric so it can never read as a
+ *  flag. Anything else is refused rather than passed to a CLI. */
+const REVIEWER_MODEL_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/
 
 export type ReviewerResolution = { ok: true; profile: ReviewerProfile } | { ok: false; reason: string }
 
@@ -130,7 +146,18 @@ export async function resolveReviewerLabel(label: string, registryDir: string): 
   if (instructions.length === 0) {
     return { ok: false, reason: `${registryDir}/${fileName} has an empty body — a reviewer with no instructions is not a review` }
   }
-  return { ok: true, profile: { agent: label, instructions } }
+  // Claude Code's own `inherit` means "no override"; it is not a model id.
+  const modelLine = (match[1] ?? '').split('\n').find((l) => l.startsWith('model:'))
+  const declaredModel = modelLine?.slice('model:'.length).trim()
+  if (declaredModel !== undefined && declaredModel !== 'inherit' && !REVIEWER_MODEL_RE.test(declaredModel)) {
+    return {
+      ok: false,
+      reason: `${registryDir}/${fileName} declares model "${declaredModel}", which is not a well-formed model id ` +
+        '(lowercase [a-z0-9._-], starting alphanumeric, at most 64 characters) — refusing to pass it to the engine',
+    }
+  }
+  const model = declaredModel === undefined || declaredModel === 'inherit' ? undefined : declaredModel
+  return { ok: true, profile: { agent: label, instructions, ...(model === undefined ? {} : { model }) } }
 }
 
 /**
