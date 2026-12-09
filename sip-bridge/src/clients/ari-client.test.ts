@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AriClient } from './ari-client'
 import type { BridgeEvent } from '../bridge-client'
+import { CommandHandler } from '../command-handler'
 import type { BridgeConfig } from '../types'
+import type { WebhookSender } from '../webhook-sender'
 
 // ---- Fake WebSocket: records every socket, lets a test drive its lifecycle ----
 
@@ -384,9 +386,10 @@ describe('AriClient', () => {
       ari = fakeAri([(req) => (req.method === 'POST' && req.path === '/channels' ? json(channel('leg-1')) : undefined)])
       vi.stubGlobal('fetch', ari.fetchImpl)
 
+      // A phone leg presents the hotline number the call came in on (#3650).
       const leg = await client.originate({
         endpoint: 'PJSIP/+15550200@trunk',
-        callerId: '+15557770001',
+        callerId: '+15550100',
         timeout: 30,
         appArgs: 'dialed,parent-1,token-1',
       })
@@ -396,7 +399,7 @@ describe('AriClient', () => {
         endpoint: 'PJSIP/+15550200@trunk',
         app: 'llamenos',
         timeout: 30,
-        callerId: '+15557770001',
+        callerId: '+15550100',
         appArgs: 'dialed,parent-1,token-1',
       })
       expect(ari.requests[0].authorization).toBe(`Basic ${btoa('llamenos:p+ss/w=rd')}`)
@@ -549,6 +552,48 @@ describe('AriClient', () => {
 
       vi.stubGlobal('fetch', vi.fn(async () => json({ message: 'Unauthorized' }, 401)))
       await expect(client.healthCheck()).resolves.toMatchObject({ ok: false })
+    })
+  })
+
+  // #3650, on the wire: a real inbound call drives the handler, and the handler's
+  // legs go out through this real client. What Asterisk receives for each
+  // originate — the whole request — must not carry the caller's number.
+  describe('ringing a volunteer for a real inbound call', () => {
+    it("sends Asterisk the hotline number as a phone leg's caller ID, and the caller's number in no originate", async () => {
+      let legs = 0
+      ari = fakeAri([
+        (req) => (req.method === 'POST' && req.path === '/channels' ? json(channel(`leg-${++legs}`)) : undefined),
+      ])
+      vi.stubGlobal('fetch', ari.fetchImpl)
+      const ws = await connected(client)
+      const worker = { sendWebhookForCommands: async () => [] } as unknown as WebhookSender
+      const handler = new CommandHandler(client, worker, config)
+      try {
+        // A caller on +15557770001 dials the hotline +15550100 (the `channel` fixture).
+        ws.message({ type: 'StasisStart', application: 'llamenos', timestamp: 't', args: [], channel: channel('caller-ch') })
+        const inbound = events.find((e) => e.type === 'channel_create')
+        if (!inbound) throw new Error('the inbound call was not translated')
+        await handler.handleEvent(inbound)
+
+        await handler.ringVolunteers({
+          parentCallSid: 'caller-ch',
+          volunteers: [{ pubkey: 'tok-phone', phone: '+15550200' }],
+          appTargets: [{ callToken: 'tok-app', sipEndpoint: 'vol_0123456789abcdef_ring' }],
+          pushRef: '3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6',
+        })
+
+        const originates = ari.requests.filter((r) => r.method === 'POST' && r.path === '/channels')
+        expect(originates.map((r) => (r.body as { endpoint: string; callerId: string }))).toMatchObject([
+          { endpoint: 'PJSIP/+15550200@trunk', callerId: '+15550100' },
+          { endpoint: 'PJSIP/vol_0123456789abcdef_ring', callerId: 'Llamenos' },
+        ])
+        // The whole request — path, query, caller ID, dial string, channel variables
+        // (SIP headers), app args — so a field added later cannot carry it unnoticed.
+        const wire = JSON.stringify(originates.map((r) => ({ path: r.path, query: [...r.query.entries()], body: r.body })))
+        expect(wire).not.toContain('5557770001')
+      } finally {
+        handler.dispose()
+      }
     })
   })
 })

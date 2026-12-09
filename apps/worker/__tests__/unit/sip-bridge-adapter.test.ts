@@ -370,7 +370,10 @@ describe('SipBridgeAdapter', () => {
       expect(url).toBe(`${bridgeCallbackUrl}/ring`)
       const body = JSON.parse(init.body)
       expect(body.parentCallSid).toBe('cs-parent')
-      expect(body.callerNumber).toBe('+15551111111')
+      // The bridge presents the hotline number on every phone leg and is never handed
+      // the caller's number to send outward (#3650) — absent from the whole body.
+      expect(body).not.toHaveProperty('callerNumber')
+      expect(JSON.stringify(body)).not.toContain('5551111111')
       expect(body.volunteers).toHaveLength(2)
       expect(body.callbackUrl).toBe('https://example.com/callback')
       expect(body.hubId).toBe('hub-1')

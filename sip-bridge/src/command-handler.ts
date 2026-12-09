@@ -47,10 +47,18 @@ export class AllRingLegsFailedError extends Error {
   }
 }
 
-/** A volunteer phone to ring for a waiting caller (POST /ring from the worker) */
+/**
+ * A volunteer phone to ring for a waiting caller (POST /ring from the worker).
+ *
+ * There is deliberately no caller number here. A phone leg goes out through a
+ * third-party carrier, and the caller — on a GSM phone, with no account — cannot
+ * consent to their number being handed to it, so a phone leg presents the
+ * hotline number the call came in on (the parent call's `calledNumber`). The
+ * bridge already knows who is calling from the inbound channel; nothing on the
+ * ring path needs it, so the request does not carry it (#3650).
+ */
 export interface RingRequest {
   parentCallSid: string
-  callerNumber: string
   /** `pubkey` carries the opaque call token, never a real pubkey */
   volunteers: Array<{ pubkey: string; phone: string }>
   /**
@@ -498,7 +506,9 @@ export class CommandHandler {
     for (const volunteer of request.volunteers) {
       const id = await this.originateRingLeg(parent, request.parentCallSid, volunteer.pubkey, {
         endpoint: () => ringEndpoint(this.config.pbxType, volunteer.phone),
-        callerId: request.callerNumber,
+        // The hotline number this call arrived on — never the caller's number,
+        // which would be disclosed to the carrier and the volunteer's phone (#3650).
+        callerId: parent.calledNumber,
         what: 'volunteer phone',
       })
       if (id) channelIds.push(id)

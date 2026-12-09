@@ -268,12 +268,16 @@ describe('AsteriskAdapter ⇄ sip-bridge CommandHandler', () => {
     expect(worker.parsed['wait-music']).toEqual([0, 10])
 
     // The worker rings volunteers: what the adapter POSTs to /ring is what the bridge reads.
+    // Each phone leg presents the hotline number the call came in on; the caller's number
+    // is neither sent to the bridge for ringing nor carried by any leg it places (#3650).
     const ringBody = await captureRingRequest()
+    expect(JSON.stringify(ringBody)).not.toContain('5557770001')
     const legs = await handler.ringVolunteers(ringBody)
     expect(pbx.of('originate')).toEqual([
-      [{ endpoint: 'PJSIP/+15550200@trunk', callerId: '+15557770001', timeout: 30, appArgs: `dialed,${CALLER},token-a` }],
-      [{ endpoint: 'PJSIP/+15550201@trunk', callerId: '+15557770001', timeout: 30, appArgs: `dialed,${CALLER},token-b` }],
+      [{ endpoint: 'PJSIP/+15550200@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},token-a` }],
+      [{ endpoint: 'PJSIP/+15550201@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},token-b` }],
     ])
+    expect(JSON.stringify(pbx.of('originate'))).not.toContain('5557770001')
 
     // Volunteer A picks up: the answer carries A's token, and the worker's answer bridges them.
     await handler.handleEvent({ type: 'channel_create', channelId: legs[0], callerNumber: '', calledNumber: 's', args: ['dialed', CALLER, 'token-a'], timestamp: ts })
