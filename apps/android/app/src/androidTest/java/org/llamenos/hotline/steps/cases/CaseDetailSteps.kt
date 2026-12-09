@@ -1,7 +1,10 @@
 package org.llamenos.hotline.steps.cases
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -43,9 +46,16 @@ class CaseDetailSteps : BaseSteps() {
 
     @Given("an unassigned case detail is open")
     fun anUnassignedCaseDetailIsOpen() {
-        // Open a case — the assign button is always visible on the Details tab
-        // (it doesn't check current assignment in the button visibility logic)
         aCaseDetailIsOpen()
+        // "Unassigned" means not assigned to the signed-in user: the assign button is enabled only
+        // then, and the unassign button is shown only when assigned. Say so rather than assume it.
+        clickTag("case-tab-details")
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag("case-assign-btn-header").fetchSemanticsNodes().isNotEmpty()
+        }
+        check(composeRule.onAllNodesWithTag("case-unassign-btn").fetchSemanticsNodes().isEmpty()) {
+            "the case opened is already assigned to the signed-in user, so this scenario cannot assign it"
+        }
     }
 
     // ---- When ----
@@ -89,12 +99,7 @@ class CaseDetailSteps : BaseSteps() {
         onNodeWithTag("case-assign-btn-header").performScrollTo()
         clickTag("case-assign-btn-header")
         composeRule.waitForIdle()
-        // Wait for the assignment API call to complete
-        composeRule.waitUntil(10_000) {
-            // The button text will still say "Assign to me" but isAssigning will be false
-            // Just wait for the compose tree to stabilize
-            true
-        }
+        // Whether it took effect is the next step's to say: it waits for the outcome the app shows.
     }
 
     // ---- Then ----
@@ -185,21 +190,21 @@ class CaseDetailSteps : BaseSteps() {
 
     @Then("the case should be assigned to me")
     fun theCaseShouldBeAssignedToMe() {
-        // After assignment, the button remains visible but the record's
-        // assignedTo list should include the current user's pubkey.
-        // We verify that the API call completed without error by checking
-        // that no action error is shown.
-        composeRule.waitForIdle()
-        val hasError = composeRule.onAllNodesWithTag("case-detail-action-error")
-            .fetchSemanticsNodes().isNotEmpty()
-        if (hasError) {
-            // Assignment failed — this is a test failure
-            throw AssertionError("Assignment failed: action error is displayed")
+        // The app shows "unassign" only for a case whose assignees include the signed-in user, and
+        // disables "assign to me" then (CaseDetailScreen). Wait for the outcome the app shows -
+        // assigned, or the error it raised - and fail on anything but the first.
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag("case-unassign-btn").fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodesWithTag("case-detail-action-error").fetchSemanticsNodes().isNotEmpty()
         }
-        // The assign button should still exist (it always shows on Details tab)
-        // but the record's assignedTo should now include our pubkey.
-        // Since we can't directly read ViewModel state from tests, we verify
-        // no error occurred, which means the API accepted the assignment.
+        val errors = composeRule.onAllNodesWithTag("case-detail-action-error").fetchSemanticsNodes()
+        if (errors.isNotEmpty()) {
+            val shown = errors.flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
+                .joinToString(" | ") { it.text }
+            throw AssertionError("Assignment failed: the app shows an action error: $shown")
+        }
+        onNodeWithTag("case-unassign-btn").performScrollTo().assertIsDisplayed()
+        onNodeWithTag("case-assign-btn-header").assertIsNotEnabled()
     }
 
     // ---- Private helpers ----

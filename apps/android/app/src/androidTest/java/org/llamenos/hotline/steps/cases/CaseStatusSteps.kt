@@ -2,6 +2,7 @@ package org.llamenos.hotline.steps.cases
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
@@ -42,26 +43,23 @@ class CaseStatusSteps : BaseSteps() {
 
     @When("I select a different status")
     fun iSelectADifferentStatus() {
-        // Wait for the bottom sheet to fully expand
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodesWithTag("status-sheet-title").fetchSemanticsNodes().isNotEmpty()
         }
-        // Get all status options
-        val statusOptions = composeRule.onAllNodes(hasTestTagPrefix("status-option-"))
-            .fetchSemanticsNodes()
-        if (statusOptions.size < 2) {
-            // Only one status option — can't select a "different" one
-            // Click it anyway to exercise the flow
-            if (statusOptions.isNotEmpty()) {
-                onAllNodes(hasTestTagPrefix("status-option-")).onFirst().performClick()
-                composeRule.waitForIdle()
-            }
-            return
+        val pillBefore = mergedTextOf("case-status-pill")
+        // Pick an option whose label differs from the current one by what the user reads, not by
+        // position: the first listed option is not necessarily the current status. A case whose
+        // entity type offers no other status cannot exercise this step, and says so.
+        val options = composeRule.onAllNodes(hasTestTagPrefix("status-option-"))
+        val labels = options.fetchSemanticsNodes().map { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString(" ") { it.text }
         }
-        // Click the second option (skip the first which is likely the current status)
-        composeRule.onAllNodes(hasTestTagPrefix("status-option-"))[1].performClick()
+        val index = labels.indexOfFirst { it.isNotBlank() && it != pillBefore }
+        check(index >= 0) { "no status option differs from the current status '$pillBefore': options were $labels" }
+        statusBefore = pillBefore
+        statusChosen = labels[index]
+        options[index].performClick()
         composeRule.waitForIdle()
-        // Wait for the API call to complete and the sheet to dismiss
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("status-sheet-title").fetchSemanticsNodes().isEmpty()
         }
@@ -89,21 +87,30 @@ class CaseStatusSteps : BaseSteps() {
 
     @Then("the status pill should reflect the new status")
     fun theStatusPillShouldReflectTheNewStatus() {
-        // The status pill should still be visible after the status change
-        composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithTag("case-status-pill").fetchSemanticsNodes().isNotEmpty()
-        }
-        onNodeWithTag("case-status-pill").assertIsDisplayed()
-        // Verify no action error was shown (meaning the API call succeeded)
-        val hasError = composeRule.onAllNodesWithTag("case-detail-action-error")
-            .fetchSemanticsNodes().isNotEmpty()
-        if (hasError) {
-            // Say WHAT failed: the generic message hid the cause in the queue-only run.
+        val chosen = checkNotNull(statusChosen) { "the scenario never selected a status" }
+        val before = checkNotNull(statusBefore)
+        // The pill is derived from the case after the change was saved and reloaded, so it shows
+        // the new status only if the change took effect. Waiting on that, not on a fixed time.
+        try {
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodesWithTag("case-status-pill").fetchSemanticsNodes().isNotEmpty() &&
+                    mergedTextOf("case-status-pill") == chosen
+            }
+        } catch (e: ComposeTimeoutException) {
             val shown = composeRule.onAllNodesWithTag("case-detail-action-error")
                 .fetchSemanticsNodes()
                 .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
                 .joinToString(" | ") { it.text }
-            throw AssertionError("Status update failed: action error is displayed: $shown")
+            val pill = mergedTextOf("case-status-pill")
+            throw AssertionError(
+                "The status pill reads '$pill' but should read '$chosen' (it read '$before' before). " +
+                    "Action error shown: '${shown.ifEmpty { "none" }}'",
+                e,
+            )
         }
     }
+
+    /** The pill's text before the change, and the label of the option the scenario picked. */
+    private var statusBefore: String? = null
+    private var statusChosen: String? = null
 }
