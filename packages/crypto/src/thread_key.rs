@@ -3,8 +3,14 @@
 //! - `rid = H(lp(L_V2_THREAD_ID) ‖ lp(hub) ‖ lp(doc))[..16]` names the thread
 //!   in every header sealed to it (`rk = 2`, `epoch` = the generation).
 //! - Each generation is published as a **record**
-//!   `{thread, gen, format, pk, signer, signerUser, sig}`, signed
-//!   `Ed25519(device, L_V2_THREAD_KEY_SIG ‖ 0x00 ‖ u16be(format) ‖ lp(hub) ‖ lp(doc) ‖ u32be(gen) ‖ pk)`.
+//!   `{thread, gen, format, pk, signer, signerUser, head, signerUserHead, sig}`, signed
+//!   `Ed25519(device, L_V2_THREAD_KEY_SIG ‖ 0x00 ‖ u16be(format) ‖ lp(hub) ‖ lp(doc) ‖ u32be(gen) ‖ pk
+//!   ‖ u64be(head.seq) ‖ head.hash ‖ u64be(signerUserHead.seq) ‖ signerUserHead.hash)`.
+//!   The two heads are where the signer is judged ([`verify_record`]): a later
+//!   removal of the device or the user does not reach back into history.
+//! - Its readers always include `admins` at that group's current epoch
+//!   ([`check_admin_reader`], `thread_admins_omitted`): an admin can always
+//!   read what a user creates.
 //! - The generation's secret is the `thread_key` tier of the conversation,
 //!   sealed with [`crate::sealed`] to `responders` and `admins` (or, after a
 //!   claim, the claimant's user group and `admins`). Its document is
@@ -34,14 +40,19 @@ use crate::errors::CryptoError;
 use crate::hpke_envelope::{decode_hex_exact, OsRng};
 use crate::hub_chain::ChainHead;
 use crate::hub_context::HubContext;
+use crate::hub_context::KIND_PURPOSE;
 use crate::kem;
 use crate::labels::{LABEL_V2_THREAD_ID, LABEL_V2_THREAD_KEY_SIG};
 use crate::sealed::{
-    self, format_u16, lp, rej, DocRef, ReaderSecret, Recipient, RecipientKind, SealedTier, Tier,
+    self, format_u16, hash32, lp, rej, DocRef, Header, ReaderSecret, Recipient, RecipientKind,
+    SealedTier, Tier,
 };
 
 /// The type of the document a thread key's secret is a tier of.
 pub const THREAD_KEY_TYPE: &str = "thread-key";
+
+/// The reader purpose every generation is sealed to (§2.7): `admins`.
+pub const ADMINS_PURPOSE: &str = "admin";
 
 /// A thread-key generation record (§2.7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +68,14 @@ pub struct GenerationRecord {
     pub signer: Option<String>,
     /// The signing device's user, resolved against its user chain.
     pub signer_user: Option<String>,
+    /// The hub-chain head the signer minted at: its permission is judged
+    /// there. `None` only for generation 1.
+    #[serde(default)]
+    pub head: Option<ChainHead>,
+    /// The signer's user-chain head at signing: its device is judged there.
+    /// `None` only for generation 1.
+    #[serde(default)]
+    pub signer_user_head: Option<ChainHead>,
     pub sig: Option<String>,
 }
 
@@ -88,9 +107,14 @@ pub fn thread_rid(hub: &str, doc: &str) -> Result<String, CryptoError> {
     Ok(hex::encode(&Sha256::digest(&m)[..16]))
 }
 
-fn signing_message(hub: &str, rec: &GenerationRecord) -> Result<Vec<u8>, CryptoError> {
+fn signing_message(
+    hub: &str,
+    rec: &GenerationRecord,
+    head: &ChainHead,
+    user_head: &ChainHead,
+) -> Result<Vec<u8>, CryptoError> {
     let pk = kem::decode_pk(rec.format, &rec.pk)?;
-    let mut m = Vec::with_capacity(pk.len() + 160);
+    let mut m = Vec::with_capacity(pk.len() + 240);
     m.extend_from_slice(LABEL_V2_THREAD_KEY_SIG.as_bytes());
     m.push(0);
     m.extend_from_slice(&format_u16(rec.format)?.to_be_bytes());
@@ -98,6 +122,10 @@ fn signing_message(hub: &str, rec: &GenerationRecord) -> Result<Vec<u8>, CryptoE
     lp(&mut m, rec.thread.as_bytes())?;
     m.extend_from_slice(&rec.gen.to_be_bytes());
     m.extend_from_slice(&pk);
+    m.extend_from_slice(&head.seq.to_be_bytes());
+    m.extend_from_slice(&hash32("head.hash", &head.hash)?);
+    m.extend_from_slice(&user_head.seq.to_be_bytes());
+    m.extend_from_slice(&hash32("signerUserHead.hash", &user_head.hash)?);
     Ok(m)
 }
 
@@ -110,12 +138,58 @@ fn key_doc(hub: &str, thread: &str, gen: u32) -> DocRef {
     }
 }
 
+/// The signed half of a record: its signer, user, heads and signature, or
+/// `None` for the unsigned generation 1 (`thread_unsigned_generation` for an
+/// unsigned later one).
+struct Signed<'a> {
+    signer: &'a str,
+    user: &'a str,
+    head: &'a ChainHead,
+    user_head: &'a ChainHead,
+    sig: &'a str,
+}
+
+fn signed_part(rec: &GenerationRecord) -> Result<Option<Signed<'_>>, CryptoError> {
+    match (
+        &rec.signer,
+        &rec.signer_user,
+        &rec.head,
+        &rec.signer_user_head,
+        &rec.sig,
+    ) {
+        (None, None, None, None, None) if rec.gen == 1 => Ok(None),
+        (None, _, _, _, _) => Err(rej(
+            "thread_unsigned_generation",
+            format!(
+                "generation {} carries no signer; only generation 1 may",
+                rec.gen
+            ),
+        )),
+        (Some(signer), Some(user), Some(head), Some(user_head), Some(sig)) => Ok(Some(Signed {
+            signer,
+            user,
+            head,
+            user_head,
+            sig,
+        })),
+        _ => Err(rej(
+            "thread_bad_signature",
+            "a signed record names signer, signerUser, head, signerUserHead and sig",
+        )),
+    }
+}
+
 /// Verify a generation record against the row's format and, for a signed
-/// generation, against its signer's verified user chain in `ctx`: the signer
-/// is an active device of `signerUser`, who holds a hub permission at `ctx`'s
-/// head ([`crate::hub_chain::HubChainVerified::holds_permissions`]) — so a revoked
-/// member's generations stop verifying, the founder's included. Ordering
-/// against what a reader already holds is [`check_follows`].
+/// generation, its signature and its signer **at the point it signed**: the
+/// signer is an active device of `signerUser` at the `signerUserHead` it pins
+/// ([`HubContext::signer_state_at`]), and `signerUser` holds a hub permission
+/// in the chain-derived state at the `head` it pins
+/// ([`crate::hub_chain::HubState::holds_permissions`]). A device revoked, or a
+/// member whose role was revoked, before signing is refused
+/// (`thread_unauthorised_signer`); one removed AFTER signing is not — the
+/// thread's history stays readable. Whether anything new may be sealed to the
+/// generation is [`check_signer_current`]'s question; ordering against what a
+/// reader already holds is [`check_follows`].
 pub fn verify_record(
     ctx: &HubContext,
     rec: &GenerationRecord,
@@ -134,53 +208,93 @@ pub fn verify_record(
     if rec.gen == 0 {
         return Err(rej("thread_generation_gap", "generations start at 1"));
     }
-    let (signer, user, sig) = match (&rec.signer, &rec.signer_user, &rec.sig) {
-        (None, None, None) if rec.gen == 1 => return Ok(()),
-        (None, _, _) => {
-            return Err(rej(
-                "thread_unsigned_generation",
-                format!(
-                    "generation {} carries no signer; only generation 1 may",
-                    rec.gen
-                ),
-            ))
-        }
-        (Some(s), Some(u), Some(g)) => (s, u, g),
-        _ => {
-            return Err(rej(
-                "thread_bad_signature",
-                "a signed record names signer, signerUser and sig",
-            ))
-        }
+    let Some(sd) = signed_part(rec)? else {
+        return Ok(());
     };
     let bad = |d: &str| rej("thread_bad_signature", d.to_string());
-    let st = ctx
-        .user_state(user)
-        .map_err(|_| bad("the signer's user chain does not verify"))?;
-    if !st
-        .active_device_pubkeys
-        .iter()
-        .any(|d| d.eq_ignore_ascii_case(signer))
-    {
-        return Err(bad("the signer is not an active device of its user"));
-    }
-    if !ctx.verified.holds_permissions(user) {
-        return Err(bad("the signer's user is not a member of the hub"));
-    }
-    let vk_b =
-        decode_hex_exact("signer", signer, 32).map_err(|_| bad("signer is not an Ed25519 key"))?;
+    let vk_b = decode_hex_exact("signer", sd.signer, 32)
+        .map_err(|_| bad("signer is not an Ed25519 key"))?;
     let vk_arr: [u8; 32] = vk_b
         .as_slice()
         .try_into()
         .map_err(|_| bad("signer length"))?;
     let vk = VerifyingKey::from_bytes(&vk_arr).map_err(|_| bad("signer is not an Ed25519 key"))?;
-    let sig_b = decode_hex_exact("sig", sig, 64).map_err(|_| bad("sig must be 64 bytes of hex"))?;
+    let sig_b =
+        decode_hex_exact("sig", sd.sig, 64).map_err(|_| bad("sig must be 64 bytes of hex"))?;
     let sig_arr: [u8; 64] = sig_b.as_slice().try_into().map_err(|_| bad("sig length"))?;
     vk.verify_strict(
-        &signing_message(ctx.hub(), rec)?,
+        &signing_message(ctx.hub(), rec, sd.head, sd.user_head)?,
         &ed25519_dalek::Signature::from_bytes(&sig_arr),
     )
-    .map_err(|_| bad("the generation signature does not verify"))
+    .map_err(|_| bad("the generation signature does not verify"))?;
+    let unauth = |d: String| rej("thread_unauthorised_signer", d);
+    let at = ctx.signer_state_at(sd.user, sd.signer, sd.user_head, sd.head, unauth)?;
+    if !at.holds_permissions(sd.user) {
+        return Err(unauth(format!(
+            "{} held no hub permission at seq {}, where it signed generation {}",
+            sd.user, sd.head.seq, rec.gen
+        )));
+    }
+    Ok(())
+}
+
+/// Whether anything NEW may be sealed to a verified generation: its signer
+/// holds the secret, so a signer whose device has since been removed, or whose
+/// role has since been revoked, is refused (`thread_signer_revoked`) — as a
+/// write, judged now. Reading the generation's history is unaffected
+/// ([`verify_record`]). The unsigned generation 1 has no signer to ask about.
+pub fn check_signer_current(ctx: &HubContext, rec: &GenerationRecord) -> Result<(), CryptoError> {
+    let Some(sd) = signed_part(rec)? else {
+        return Ok(());
+    };
+    if !ctx.device_active_now(sd.user, sd.signer) {
+        return Err(rej(
+            "thread_signer_revoked",
+            format!(
+                "generation {}'s signer is no longer an active device of {}: seal to the next generation",
+                rec.gen, sd.user
+            ),
+        ));
+    }
+    if !ctx.verified.holds_permissions(sd.user) {
+        return Err(rej(
+            "thread_signer_revoked",
+            format!(
+                "generation {}'s signer {} no longer holds a hub permission: seal to the next generation",
+                rec.gen, sd.user
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse a generation's `thread_key` tier unless it carries a header for
+/// `admins` at that group's current epoch (`thread_admins_omitted`): the
+/// standing invariant that an admin can always read what a user creates. The
+/// crate refuses to mint such a generation, and the server refuses to store
+/// one.
+pub fn check_admin_reader(ctx: &HubContext, headers: &[Header]) -> Result<(), CryptoError> {
+    let omitted = |d: String| rej("thread_admins_omitted", d);
+    let admins = ctx
+        .verified
+        .group_for(KIND_PURPOSE, ADMINS_PURPOSE)
+        .ok_or_else(|| {
+            omitted("the chain declares no admins group to seal the thread key to".into())
+        })?;
+    let sealed_to_admins = headers.iter().any(|h| {
+        h.rk == RecipientKind::Group as u8
+            && h.tier == Tier::ThreadKey as u8
+            && u64::from(h.epoch) == admins.epoch
+            && crate::ct_hex_eq(&h.rid, &admins.group)
+    });
+    if sealed_to_admins {
+        Ok(())
+    } else {
+        Err(omitted(format!(
+            "the thread key is not sealed to admins ({}) at its current epoch {}",
+            admins.group, admins.epoch
+        )))
+    }
 }
 
 /// Refuse a generation that does not directly follow `prev_gen`.
@@ -204,12 +318,15 @@ fn recipient_of(hub: &str, rec: &GenerationRecord) -> Result<Recipient, CryptoEr
     })
 }
 
-/// The header recipient for a CLIENT seal to a thread: only a verified, signed
-/// generation (rule 2). `rec` must already have passed [`verify_record`].
+/// The header recipient for a CLIENT seal to a thread: only a signed
+/// generation (rule 2) that verifies and whose signer is still entitled to
+/// hold its secret ([`verify_record`], [`check_signer_current`]).
 pub fn client_thread_recipient(
-    hub: &str,
+    ctx: &HubContext,
     rec: &GenerationRecord,
+    row_format: u32,
 ) -> Result<Recipient, CryptoError> {
+    verify_record(ctx, rec, row_format)?;
     if rec.signer.is_none() {
         return Err(rej(
             "thread_unsigned_seal",
@@ -219,22 +336,40 @@ pub fn client_thread_recipient(
             ),
         ));
     }
-    recipient_of(hub, rec)
+    check_signer_current(ctx, rec)?;
+    recipient_of(ctx.hub(), rec)
 }
 
 /// The header recipient for a SERVER seal of inbound carrier content: the
-/// thread's current generation, signed or the server-minted generation 1.
+/// thread's current generation, signed or the server-minted generation 1,
+/// verified, and with a signer still entitled to hold its secret.
 pub fn server_thread_recipient(
-    hub: &str,
+    ctx: &HubContext,
     rec: &GenerationRecord,
+    row_format: u32,
 ) -> Result<Recipient, CryptoError> {
-    if rec.signer.is_none() && rec.gen != 1 {
+    verify_record(ctx, rec, row_format)?;
+    check_signer_current(ctx, rec)?;
+    recipient_of(ctx.hub(), rec)
+}
+
+/// The server's write guard for a client-minted generation (rules 3, 4): the
+/// record verifies, its signer is entitled NOW (a write), and its secret is
+/// sealed to `admins` ([`check_admin_reader`]).
+pub fn verify_generation_for_write(
+    ctx: &HubContext,
+    generation: &Generation,
+    row_format: u32,
+) -> Result<(), CryptoError> {
+    verify_record(ctx, &generation.record, row_format)?;
+    check_signer_current(ctx, &generation.record)?;
+    if generation.sealed.tier != Tier::ThreadKey as u8 {
         return Err(rej(
-            "thread_unsigned_generation",
-            format!("generation {} carries no signer", rec.gen),
+            "tier_mismatch",
+            "a generation's secret is the thread_key tier",
         ));
     }
-    recipient_of(hub, rec)
+    check_admin_reader(ctx, &generation.sealed.headers)
 }
 
 fn mint_inner<R: CryptoRng>(
@@ -263,25 +398,24 @@ fn mint_inner<R: CryptoRng>(
 /// sealed to `readers` (the chain-signed `responders` and `admins` epochs),
 /// and the secret zeroised before returning. Only public material comes back.
 pub fn mint_generation_1(
-    hub: &str,
+    ctx: &HubContext,
     thread: &str,
     format: u32,
     readers: &[Recipient],
-    head: &ChainHead,
 ) -> Result<MintedGeneration1, CryptoError> {
-    mint_generation_1_with_rng(hub, thread, format, readers, head, &mut OsRng)
+    mint_generation_1_with_rng(ctx, thread, format, readers, &mut OsRng)
 }
 
 pub(crate) fn mint_generation_1_with_rng<R: CryptoRng>(
-    hub: &str,
+    ctx: &HubContext,
     thread: &str,
     format: u32,
     readers: &[Recipient],
-    head: &ChainHead,
     rng: &mut R,
 ) -> Result<MintedGeneration1, CryptoError> {
-    let (sk, pk, sealed) = mint_inner(hub, thread, 1, format, readers, head, rng)?;
-    drop(sk); // Zeroizing: wiped here, before anything is returned.
+    let (sk, pk, sealed) = mint_inner(ctx.hub(), thread, 1, format, readers, ctx.head(), rng)?;
+    drop(sk); // Zeroizing: wiped before anything else, refusal included.
+    check_admin_reader(ctx, &sealed.headers)?;
     let record = GenerationRecord {
         thread: thread.to_string(),
         gen: 1,
@@ -289,6 +423,8 @@ pub(crate) fn mint_generation_1_with_rng<R: CryptoRng>(
         pk: pk.clone(),
         signer: None,
         signer_user: None,
+        head: None,
+        signer_user_head: None,
         sig: None,
     };
     Ok(MintedGeneration1 { pk, record, sealed })
@@ -316,6 +452,10 @@ pub(crate) fn mint_generation<R: CryptoRng>(
         ));
     }
     let (sk, pk, sealed) = mint_inner(ctx.hub(), thread, gen, format, readers, ctx.head(), rng)?;
+    let head = ctx.head().clone();
+    let user_head = ctx
+        .own_user_head(signer_user)
+        .map_err(|e| rej("thread_unauthorised_signer", e.to_string()))?;
     let mut record = GenerationRecord {
         thread: thread.to_string(),
         gen,
@@ -324,10 +464,18 @@ pub(crate) fn mint_generation<R: CryptoRng>(
         signer: Some(hex::encode(signer.verifying_key().to_bytes())),
         signer_user: Some(signer_user.to_string()),
         sig: None,
+        head: None,
+        signer_user_head: None,
     };
-    let msg = signing_message(ctx.hub(), &record)?;
+    let msg = signing_message(ctx.hub(), &record, &head, &user_head)?;
     record.sig = Some(hex::encode(signer.sign(&msg).to_bytes()));
-    Ok((sk, Generation { record, sealed }))
+    record.head = Some(head);
+    record.signer_user_head = Some(user_head);
+    let generation = Generation { record, sealed };
+    // The crate never writes a generation the server's write guard, or a
+    // reader, would refuse.
+    verify_generation_for_write(ctx, &generation, format)?;
+    Ok((sk, generation))
 }
 
 /// Open a generation's secret with the epoch secret of one of its readers'
@@ -362,6 +510,31 @@ pub fn generation_doc(hub: &str, rec: &GenerationRecord) -> DocRef {
     key_doc(hub, &rec.thread, rec.gen)
 }
 
+/// Test support: `rec` signed by `signer` pinning `head` and `user_head`,
+/// whatever its signer's standing there — a record no conforming minter
+/// writes, for verifier tests and vectors.
+#[cfg(test)]
+pub(crate) fn sign_record(
+    hub: &str,
+    rec: &GenerationRecord,
+    signer: &SigningKey,
+    signer_user: &str,
+    head: &ChainHead,
+    user_head: &ChainHead,
+) -> GenerationRecord {
+    let mut r = GenerationRecord {
+        signer: Some(hex::encode(signer.verifying_key().to_bytes())),
+        signer_user: Some(signer_user.to_string()),
+        head: Some(head.clone()),
+        signer_user_head: Some(user_head.clone()),
+        sig: None,
+        ..rec.clone()
+    };
+    let msg = signing_message(hub, &r, head, user_head).unwrap();
+    r.sig = Some(hex::encode(signer.sign(&msg).to_bytes()));
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,36 +559,43 @@ mod tests {
         .unwrap()
     }
 
-    /// A generation `signer` signs at `ctx`'s head, sealed to a stand-in reader.
-    fn signed(ctx: &HubContext, signer: &crate::device_keys::DeviceSecrets) -> GenerationRecord {
+    /// A generation record `signer` signs at `ctx`'s head and its own current
+    /// user head, as a minter would pin them.
+    fn signed(
+        ctx: &HubContext,
+        signer: &crate::device_keys::DeviceSecrets,
+        chain: &[crate::sigchain::SigchainLink],
+    ) -> GenerationRecord {
         let mut r = rng("thread_key tests");
-        let (_, reader_pk) = kem::generate_with(2, &mut r).unwrap();
-        let reader = Recipient {
-            rk: RecipientKind::Thread as u8,
-            rid: thread_rid(HUB, THREAD).unwrap(),
-            epoch: 1,
+        let (_, pk_hex) = kem::generate_with(2, &mut r).unwrap();
+        let unsigned = GenerationRecord {
+            thread: THREAD.into(),
+            gen: 2,
             format: 2,
-            pk: reader_pk,
+            pk: pk_hex,
+            signer: None,
+            signer_user: None,
+            head: None,
+            signer_user_head: None,
+            sig: None,
         };
-        mint_generation(
-            ctx,
-            &pk(signer),
+        sign_record(
+            HUB,
+            &unsigned,
             &signer.signing_key(),
-            THREAD,
-            2,
-            2,
-            &[reader],
-            &mut r,
+            &pk(signer),
+            ctx.head(),
+            &head_of(chain),
         )
-        .unwrap()
-        .1
-        .record
     }
 
-    /// Membership is the signer's permissions at the head, for the founder as
-    /// for anyone: the founder's generations verify through the bootstrap
-    /// (genesis, no bundle defined yet) and while they hold a role, and stop
-    /// verifying once their role is revoked — as any revoked member's do.
+    /// Membership is the signer's permissions at the head it signed at, for
+    /// the founder as for anyone: the founder's generations verify through the
+    /// bootstrap (genesis, no bundle defined yet) and while they hold a role.
+    /// Once their role is revoked, what they signed before stays verifiable —
+    /// its history readable — but nothing new is sealed to it
+    /// (`thread_signer_revoked`), and a generation they sign afterwards is
+    /// refused (`thread_unauthorised_signer`) — as any revoked member's are.
     #[test]
     fn a_revoked_founders_generation_is_refused_like_any_revoked_members() {
         let (founder, other) = (device(1), device(2));
@@ -432,8 +612,9 @@ mod tests {
         let boot = ctx(&b, &users);
         assert_eq!(boot.state().bootstrap, 1);
         assert!(boot.verified.permissions_of(&f).is_empty());
-        let at_genesis = signed(&boot, &founder);
+        let at_genesis = signed(&boot, &founder, &cf);
         verify_record(&boot, &at_genesis, 2).unwrap();
+        check_signer_current(&boot, &at_genesis).unwrap();
 
         // The bootstrap ends; the founder holds the defined bundle's
         // permissions, and a second admin is granted the same role.
@@ -449,31 +630,41 @@ mod tests {
         );
         let held = ctx(&b, &users);
         assert_eq!(held.state().bootstrap, 0);
-        let founders = signed(&held, &founder);
+        let founders = signed(&held, &founder, &cf);
         verify_record(&held, &founders, 2).unwrap();
         verify_record(&held, &at_genesis, 2).unwrap();
+        check_signer_current(&held, &founders).unwrap();
 
         // A revoked non-founder: the founder revokes the second admin.
         let mut b_other = Builder {
             hub: b.hub.clone(),
             links: b.links.clone(),
         };
-        let others = signed(&held, &other);
+        let others = signed(&held, &other, &co);
         verify_record(&held, &others, 2).unwrap();
         b_other.push(
             &founder,
             head_of(&cf),
             json!({"type": "role_revoke", "user": o, "bundle": "role-hub-admin"}),
         );
+        let other_revoked = ctx(&b_other, &users);
+        verify_record(&other_revoked, &others, 2).unwrap();
         assert_eq!(
-            verify_record(&ctx(&b_other, &users), &others, 2)
+            check_signer_current(&other_revoked, &others)
                 .unwrap_err()
                 .code(),
-            "thread_bad_signature"
+            "thread_signer_revoked"
+        );
+        assert_eq!(
+            verify_record(&other_revoked, &signed(&other_revoked, &other, &co), 2)
+                .unwrap_err()
+                .code(),
+            "thread_unauthorised_signer"
         );
 
         // The founder, revoked by the second admin, is refused the same way:
-        // every generation they signed, the bootstrap's included.
+        // nothing new to any generation they signed, the bootstrap's included,
+        // and nothing they sign from now on.
         b.push(
             &other,
             head_of(&co),
@@ -482,12 +673,20 @@ mod tests {
         let revoked = ctx(&b, &users);
         assert_eq!(revoked.state().founder, f, "the genesis fact never changes");
         assert!(!revoked.verified.holds_role(&f));
-        for rec in [&at_genesis, &founders, &signed(&revoked, &founder)] {
+        for rec in [&at_genesis, &founders] {
+            verify_record(&revoked, rec, 2).unwrap();
             assert_eq!(
-                verify_record(&revoked, rec, 2).unwrap_err().code(),
-                "thread_bad_signature"
+                check_signer_current(&revoked, rec).unwrap_err().code(),
+                "thread_signer_revoked"
             );
         }
+        assert_eq!(
+            verify_record(&revoked, &signed(&revoked, &founder, &cf), 2)
+                .unwrap_err()
+                .code(),
+            "thread_unauthorised_signer"
+        );
         verify_record(&revoked, &others, 2).unwrap();
+        check_signer_current(&revoked, &others).unwrap();
     }
 }

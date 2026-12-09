@@ -316,13 +316,17 @@
               "seq": 8
             },
             "granterUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
+            "granterUserHead": {
+              "hash": "f71849ab8074932ed0643e5456f8ff1dcd68381aca338c73b29b262f7e21b949",
+              "seq": 2
+            },
             "group": "0f0d623f2221a702a046d1e59d804ad2",
             "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
             "ownerUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
             "pukGeneration": 0,
             "rkeyId": "7707113ddc6936562f1b0b01645ced1590560a22fb94f6228486ed27ebaf4cc9",
             "rkind": 1,
-            "sig": "c80f0a3baf3a6598589a05e860b7b26a0ade23364f25f8ed3a81e9a49dba97ed8384a797155db423b3fe250b2e4224108cbb59f39bc4d898b9e46362ad127207"
+            "sig": "e34fe4f01a6dbae8679026062ebae3f3fd25cee72a7070bc50ee0a3fb7248078e97e3baa63bfae3feb5534613f1e5088bbbf698ffaaaa5344d82124ff21ee701"
           },
           {
             "ct": "d2c08751b8290005115d9cba0568552c113eee170c16834f34d57ad9e34aea40a4af10969faacb72517b4f09ea4a7034",
@@ -335,13 +339,17 @@
               "seq": 8
             },
             "granterUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
+            "granterUserHead": {
+              "hash": "f71849ab8074932ed0643e5456f8ff1dcd68381aca338c73b29b262f7e21b949",
+              "seq": 2
+            },
             "group": "0f0d623f2221a702a046d1e59d804ad2",
             "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
             "ownerUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
             "pukGeneration": 0,
             "rkeyId": "fcab05b7fd31bef3001fda8e5f134159857fce886e2e414a178d5e1b6871f649",
             "rkind": 1,
-            "sig": "30a1ba69a67d1f349842bc699cab52b2dd1b3681042bd7269b35f8d2008bc9eaa56f41eeccdeeb0fe94d0a09a8db8ffe8fc8638fe10824f4702a1c8f1df6d404"
+            "sig": "132cb51ce92e351f657f9c9688dd8d2141f8637c5972891c48f68a06d4e299d912be03e0c6ed10fc912eec33ed6fde43216a52789ea3ca6c36902078e6869900"
           },
           {
             "ct": "1d1a740df729363f18d03452f635e3096cb07447fbf3193b1378ce383dc89c7536df797897226b9300260a955a6afe73",
@@ -354,13 +362,17 @@
               "seq": 8
             },
             "granterUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
+            "granterUserHead": {
+              "hash": "f71849ab8074932ed0643e5456f8ff1dcd68381aca338c73b29b262f7e21b949",
+              "seq": 2
+            },
             "group": "0f0d623f2221a702a046d1e59d804ad2",
             "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
             "ownerUser": "",
             "pukGeneration": 0,
             "rkeyId": "26fda8501dddc7e9dee805c5d518100026fdd86d592acf247f783c823e9d8c0f",
             "rkind": 3,
-            "sig": "d79733cfcce589228c1144d2760f260ccf623f86f178913fb2bfa1b1db583f4862e75fe4efb13f9e0b5db5667d45e73dae65da40018285233042c23e3eee5603"
+            "sig": "5d9551ffb25d127144cd927c82a15737425549cebd951434a48a208a7e553ad367b4bc89d5ce7eaba60104986699e54b5ace7523d4d8c4249b8bf686c500f107"
           },
           {
             "ct": "5c81e3dcfaa82b50ce8745af953774ff82813876f9fab8aef7e45effe6a8e9c62f5bee80911b25325aab21a345baa512",
@@ -373,13 +385,17 @@
               "seq": 8
             },
             "granterUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
+            "granterUserHead": {
+              "hash": "f71849ab8074932ed0643e5456f8ff1dcd68381aca338c73b29b262f7e21b949",
+              "seq": 2
+            },
             "group": "7f162006c94112be070fde45469a741b",
             "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
             "ownerUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
             "pukGeneration": 0,
             "rkeyId": "7707113ddc6936562f1b0b01645ced1590560a22fb94f6228486ed27ebaf4cc9",
             "rkind": 1,
-            "sig": "09cc14685cdd8db269314a2061f991ba167932f05b4dfc44dcb3cc6c0a95fd9d499d959873f4f8f7994bc9b90cbd5a8d107eb8149e98357e93723dacd8ac5806"
+            "sig": "39df61647ce53f64233de23f6ce364f434458488ddd578e4a9b2931aef487f468b2a684badf0f9bf153639f792da9d5db8bb718dc9d727e2e2f87dcc6b48d50c"
           },
           {
             "ct": "02aad10849f890fd9f2852d0f7a07e48f4fcce3fd4c97afb39eba8308508f3f15d443c0002e65aa80e3994920a9223f5",
@@ -392,13 +408,17 @@
               "seq": 8
             },
             "granterUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
+            "granterUserHead": {
+              "hash": "f71849ab8074932ed0643e5456f8ff1dcd68381aca338c73b29b262f7e21b949",
+              "seq": 2
+            },
             "group": "7f162006c94112be070fde45469a741b",
             "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
             "ownerUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
             "pukGeneration": 0,
             "rkeyId": "fcab05b7fd31bef3001fda8e5f134159857fce886e2e414a178d5e1b6871f649",
             "rkind": 1,
-            "sig": "01db21d528b4c57e29818a0a2d3c7c5aeb39a24fe0d7d4c683b3b1df350b71296cbe4dc0c7b3fae18d47ca9911d57aa382fcfa04678111069760e100f7579606"
+            "sig": "a435544ac7fbdc03bedcba5afe4dbf17cb2b9d94f7d77b354fa98a852bf795d2e08b75f7d5e5a7d8fba9102e7c633eaca8d0d6ed1e8994a3afae41dc197a8c00"
           },
           {
             "ct": "ccd569eaebb1b91e9954fd356b929e18065da1cac6cbbe8fa62e4b84aec193b27c840bb753589371ae6a6a098a296d7b",
@@ -411,13 +431,17 @@
               "seq": 8
             },
             "granterUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
+            "granterUserHead": {
+              "hash": "f71849ab8074932ed0643e5456f8ff1dcd68381aca338c73b29b262f7e21b949",
+              "seq": 2
+            },
             "group": "7f162006c94112be070fde45469a741b",
             "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
             "ownerUser": "21031814aa48d7b8f8ccec6e14537dec069a49e323836d737bf4f917f8d3361c",
             "pukGeneration": 0,
             "rkeyId": "bf522629df784c7568f3adea99efe9a7cda2bceaac5a05329f3c77e7637405fa",
             "rkind": 1,
-            "sig": "b32a4b9c0608f2ff92f39a5c81d0381c1617c184abac7a73897a244b2df674c7b0ed62aea5deaae82a3bbf822cc2c3366e18446dda88bec740e2f0ecd53fc80d"
+            "sig": "26882e579a4852a5f771d5a8ea9eb056a30c2b2920a6882929662599c990ba01426e554c22869c8c29d7def0eadf5b3d497753e8ad258177be9dbd6ae8a8620c"
           },
           {
             "ct": "bc457b7202e54412ba24fdafa2b05855058c5cb8d4c1a02d19d333bf86638cc1b9707c88b7075decf689b5162c8f515c",
@@ -430,13 +454,17 @@
               "seq": 8
             },
             "granterUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
+            "granterUserHead": {
+              "hash": "f71849ab8074932ed0643e5456f8ff1dcd68381aca338c73b29b262f7e21b949",
+              "seq": 2
+            },
             "group": "7f162006c94112be070fde45469a741b",
             "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
             "ownerUser": "",
             "pukGeneration": 0,
             "rkeyId": "26fda8501dddc7e9dee805c5d518100026fdd86d592acf247f783c823e9d8c0f",
             "rkind": 3,
-            "sig": "843ca4691f16bd6c66bb057e572ea057a4cdb98945ce08dfcc954d364acd296d6e530744fa2fc1416688cf6a24ca9f9be22fb0f85b21c6ea19cbd104e9338c0e"
+            "sig": "cf2b617d3658de142fe2c39bf11cf996e7e0a65cc941a235faaaa252aa20b4f940e2444095b3e750c6679373ebfab9edf0ac5df8b6004a5e1e977eb2e28ca70c"
           },
           {
             "ct": "72218552af3252d90da41a3859e773db7a8ba9e3f36080e19fcf4a1115dbb0c8e08afcdf11e92758aef9ea848893e9f1",
@@ -449,13 +477,17 @@
               "seq": 8
             },
             "granterUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
+            "granterUserHead": {
+              "hash": "f71849ab8074932ed0643e5456f8ff1dcd68381aca338c73b29b262f7e21b949",
+              "seq": 2
+            },
             "group": "b4e5e770c25b784cf59e20c45e414604",
             "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
             "ownerUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
             "pukGeneration": 0,
             "rkeyId": "7707113ddc6936562f1b0b01645ced1590560a22fb94f6228486ed27ebaf4cc9",
             "rkind": 1,
-            "sig": "e9fbe3630c91509f9ea84f71067c24c6c2826b20fce2ea0519f474a4dc162e41b4822ccbe8010d918634fccd83e6084cdc418b4d0550bc9fda4f0a0f4834340d"
+            "sig": "eda3c7ffc17aafce672235ec2c4318849d5c572498967c934a4b066244c764c44861f66d5753ba725467cb2a14d1cfedb974228b37a4207a165b1fd82b23250d"
           },
           {
             "ct": "5ffe53710a1b29767746baa79009f786087b794e8a03e70d45c6b29af8482074cbabab3fb8ae592ae4ac970bc0cef533",
@@ -468,13 +500,17 @@
               "seq": 8
             },
             "granterUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
+            "granterUserHead": {
+              "hash": "f71849ab8074932ed0643e5456f8ff1dcd68381aca338c73b29b262f7e21b949",
+              "seq": 2
+            },
             "group": "b4e5e770c25b784cf59e20c45e414604",
             "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
             "ownerUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
             "pukGeneration": 0,
             "rkeyId": "fcab05b7fd31bef3001fda8e5f134159857fce886e2e414a178d5e1b6871f649",
             "rkind": 1,
-            "sig": "02922005fa2a0c85f41f1a8fc0b66c5af450e7a1aca2631779c457124b0dc2b0f6027777a4159236dabccd3a1c03723c22d1513030dbd4301f0dccce85fe6c06"
+            "sig": "59d11fc8e847ec7dc5000c784dd1fc1d66686cef2c26cb8aa1a78a4b6e3243c7427eeb12f134d45df8a5cb88752c420a405a3696e90b879e4e73818b12725f05"
           },
           {
             "ct": "f4f416d4620a7c8a7b8a3f11b505ca90259b3ba19f066f45ad7859fad4176798be9ec8d7227a60b6470f77aceedd19cd",
@@ -487,13 +523,17 @@
               "seq": 8
             },
             "granterUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
+            "granterUserHead": {
+              "hash": "f71849ab8074932ed0643e5456f8ff1dcd68381aca338c73b29b262f7e21b949",
+              "seq": 2
+            },
             "group": "b4e5e770c25b784cf59e20c45e414604",
             "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
             "ownerUser": "21031814aa48d7b8f8ccec6e14537dec069a49e323836d737bf4f917f8d3361c",
             "pukGeneration": 0,
             "rkeyId": "bf522629df784c7568f3adea99efe9a7cda2bceaac5a05329f3c77e7637405fa",
             "rkind": 1,
-            "sig": "650c7d28ffe81e67979f14d07eaa7e22ce0457b92a31a228bdb7a9eeb02db4643a72c4c011783b1d6590e65ee48ea1e9d4fa463b86e40f8abe8565a4e30c4306"
+            "sig": "58ce99ffdf04be1a0f8b8034c2a1d118eb43309cf1f47309620b238c5da7f567108366c13aa53287f3918de288216f38bdaf1627759b15ecce698b5bf6fc050e"
           },
           {
             "ct": "8cd712f7e14ed0d842812f28fadb04a8f517e6993ea614743074e0481077dc0ed329ed3d0b54ff8727a8c60654ab58a1",
@@ -506,13 +546,17 @@
               "seq": 8
             },
             "granterUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
+            "granterUserHead": {
+              "hash": "f71849ab8074932ed0643e5456f8ff1dcd68381aca338c73b29b262f7e21b949",
+              "seq": 2
+            },
             "group": "b4e5e770c25b784cf59e20c45e414604",
             "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
             "ownerUser": "",
             "pukGeneration": 0,
             "rkeyId": "26fda8501dddc7e9dee805c5d518100026fdd86d592acf247f783c823e9d8c0f",
             "rkind": 3,
-            "sig": "ebb3e67f331ac82d8785ef6286a0aa1266681ebde32cc24680d80c9fb4aaf6f54bf54adc09fc2b4b33817a46bbba0749e84b978a7581870cbde8ef39bf0a4c09"
+            "sig": "2e56bcf3ff0186ea77a1038b3a9066e3cdec3a104870537ba32e792524ae25eb3020196482b870c99861a67a9eae9217a7b66bc9e086652d5e64477a4cfe4303"
           },
           {
             "ct": "4ca7d3fda24727fd6d0fd9a4a830097bbdee629de4ac8df30a72218518f0cb8f685fccebd0ca1bd9d7e14df4f54680fc",
@@ -525,13 +569,17 @@
               "seq": 9
             },
             "granterUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
+            "granterUserHead": {
+              "hash": "f71849ab8074932ed0643e5456f8ff1dcd68381aca338c73b29b262f7e21b949",
+              "seq": 2
+            },
             "group": "0f0d623f2221a702a046d1e59d804ad2",
             "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
             "ownerUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
             "pukGeneration": 0,
             "rkeyId": "7707113ddc6936562f1b0b01645ced1590560a22fb94f6228486ed27ebaf4cc9",
             "rkind": 1,
-            "sig": "6027649e8e781b29bcd51ddef5daa380aab26e1255065d22186fd23dc6b7be5f76fbbfda1d66565f7f685e8e7681c260fe1311c95f347cc84fba9639d056c607"
+            "sig": "47336de34a92831d7375e426bd7aff577c736a5f81e6632c9d06f10be3d29af70f5ed38ded88c1354c8c2a975f9aeee80e0e182f2ee4f8523f09f1cfd3453a05"
           },
           {
             "ct": "43db0b29bb6736d71ff108e5496e031f1d1ec9d63fc11007e2ab2fe94db66e918e42109a2cfdfb88da1bf55aa08946ec",
@@ -544,13 +592,17 @@
               "seq": 9
             },
             "granterUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
+            "granterUserHead": {
+              "hash": "f71849ab8074932ed0643e5456f8ff1dcd68381aca338c73b29b262f7e21b949",
+              "seq": 2
+            },
             "group": "0f0d623f2221a702a046d1e59d804ad2",
             "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
             "ownerUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
             "pukGeneration": 0,
             "rkeyId": "fcab05b7fd31bef3001fda8e5f134159857fce886e2e414a178d5e1b6871f649",
             "rkind": 1,
-            "sig": "95756b5077ddba4cdc8243f2991633d7ab3da0c59b1e8d72801ae0c31ba0680ffe1ac98b70e5cca406aa066c2f12dd9c814de5f46e72cb093390399a423fef0f"
+            "sig": "2e28c2ae26a5cd2467b68a189e4576db96898e9d42dca78bf649e3929b484951be2fd52eb557217de7ed8e5c13c39359f33a1abf802a870d134d549df4cb0b04"
           },
           {
             "ct": "3790352cec8df50dcec73bd4b8795355b3d96faae482c51096caac7941feec30cedad903a2c3114eb3e81f161cd68155",
@@ -563,13 +615,17 @@
               "seq": 9
             },
             "granterUser": "17d150836afc00359a4bcf4cb3d40eb31b50b11a1f8246bf9f890bbb69f792e4",
+            "granterUserHead": {
+              "hash": "f71849ab8074932ed0643e5456f8ff1dcd68381aca338c73b29b262f7e21b949",
+              "seq": 2
+            },
             "group": "0f0d623f2221a702a046d1e59d804ad2",
             "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
             "ownerUser": "",
             "pukGeneration": 0,
             "rkeyId": "26fda8501dddc7e9dee805c5d518100026fdd86d592acf247f783c823e9d8c0f",
             "rkind": 3,
-            "sig": "7ccbbdd42161780d8db301f3c42c8c373fb82ca21f4c1befed72e9b66626b29164f1d4c4c64ba8a7120b10f7a836f9ba18c4932852dcc34d633170979af32f01"
+            "sig": "a1c6441f44ecdcd9a6755cb92c1be60f4d4230e2bfe5eaf12cf22826399d1f8e97d84e2e2b1861c4acadd9c4b0ad86acbde26f9710457a4d1d1e196a28fb4f07"
           }
         ],
         "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f"

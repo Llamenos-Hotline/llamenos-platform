@@ -574,6 +574,29 @@ pub struct HubState {
     pub recovery_group: Option<RecoveryGroupState>,
 }
 
+impl HubState {
+    /// [`HubChainVerified::holds_permissions`], asked of this state — the
+    /// current one, or the state at the head a signer named.
+    pub fn holds_permissions(&self, user: &str) -> bool {
+        self.members.iter().any(|m| {
+            m.user == user
+                && (!m.permissions.is_empty() || (self.bootstrap == 1 && self.founder == user))
+        })
+    }
+
+    /// The highest user-chain head of `user` any link in this state referenced
+    /// (D13), if they signed one.
+    pub fn user_head(&self, user: &str) -> Option<ChainHead> {
+        self.user_heads
+            .iter()
+            .find(|h| h.user == user)
+            .map(|h| ChainHead {
+                seq: h.seq,
+                hash: h.hash.clone(),
+            })
+    }
+}
+
 /// Mutable state while replaying a chain.
 #[derive(Clone, Default)]
 struct Replay {
@@ -1733,11 +1756,7 @@ impl HubChainVerified {
     /// granted or revoked before then (a role link names a defined bundle). It
     /// never outlives the founder's own role grant.
     pub fn holds_permissions(&self, user: &str) -> bool {
-        self.state.members.iter().any(|m| {
-            m.user == user
-                && (!m.permissions.is_empty()
-                    || (self.state.bootstrap == 1 && self.state.founder == user))
-        })
+        self.state.holds_permissions(user)
     }
 
     /// Whether `user` may manage groups (sign purpose `group_epoch` links and
@@ -1834,6 +1853,24 @@ pub fn verify_user_in_context(
         ctx.anchored.insert(first.hub.clone());
     }
     ctx.user_state(user)
+}
+
+/// `user`'s user chain from `user_chains` at exactly `head` (a prefix of the
+/// supplied chain, ending in that hash), verified like
+/// [`verify_user_in_context`]. What a verifier asks when it judges a signer at
+/// the point it signed (§2.7, §2.8 check 3).
+pub fn verify_user_at_in_context(
+    user: &str,
+    head: &ChainHead,
+    user_chains: &[Vec<SigchainLink>],
+    hub_links: &[HubChainLink],
+) -> Result<SigchainVerifiedState, CryptoError> {
+    let own = [hub_links.to_vec()];
+    let mut ctx = Context::new(user_chains, &own, &[])?;
+    if let Some(first) = hub_links.first() {
+        ctx.anchored.insert(first.hub.clone());
+    }
+    ctx.user_state_at(user, head)
 }
 
 /// Verify `links` as a user sigchain, deciding each `recovery_device_add` with

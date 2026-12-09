@@ -327,7 +327,7 @@ pub(crate) fn generate_sealed_document() -> Value {
     let mut sealed_tiers = Vec::new();
     for (name, tier, pt) in &plaintexts {
         let t =
-            f.kr.seal_tier_with_rng(&d, *tier, pt, &groups, &[], false, &mut r)
+            f.kr.seal_tier_with_rng(&d, *tier, pt, &groups, &[], &mut r)
                 .unwrap();
         steps.push(named(
             ok(
@@ -750,6 +750,7 @@ fn resign(
         &hex::decode(&g.enc).unwrap(),
         &hex::decode(&g.ct).unwrap(),
         &g.granter_head,
+        &g.granter_user_head,
     );
     Grant {
         granter_device: hex::encode(granter.signing_pubkey().to_bytes()),
@@ -857,8 +858,7 @@ pub(crate) fn generate_thread_key() -> Value {
             .unwrap()
         })
         .collect();
-    let g1 = thread_key::mint_generation_1_with_rng(HUB, thread, 2, &recips, ctx.head(), &mut r)
-        .unwrap();
+    let g1 = thread_key::mint_generation_1_with_rng(&ctx, thread, 2, &recips, &mut r).unwrap();
     let gen1 = thread_key::Generation {
         record: g1.record.clone(),
         sealed: g1.sealed.clone(),
@@ -869,7 +869,7 @@ pub(crate) fn generate_thread_key() -> Value {
         &mdoc("msg-1"),
         Tier::Message,
         b"inbound sms",
-        &[thread_key::server_thread_recipient(HUB, &g1.record).unwrap()],
+        &[thread_key::server_thread_recipient(&ctx, &g1.record, 2).unwrap()],
         ctx.head(),
         &mut r,
     )
@@ -885,7 +885,6 @@ pub(crate) fn generate_thread_key() -> Value {
             b"reply",
             &[],
             std::slice::from_ref(&gen2.record),
-            false,
             &mut r,
         )
         .unwrap();
@@ -939,7 +938,6 @@ pub(crate) fn generate_thread_key() -> Value {
             b"after claim",
             &[],
             std::slice::from_ref(&gen3.record),
-            false,
             &mut r,
         )
         .unwrap();
@@ -1041,41 +1039,68 @@ pub(crate) fn generate_thread_key() -> Value {
         ),
         named(
             ok(
-                "verifyThreadRecord",
-                json!({"chain": "$chain", "record": gen2.record}),
+                "verifyGeneration",
+                json!({"chain": "$chain", "generation": gen2}),
                 json!({"ok": true}),
             ),
             "a signed generation",
         ),
         bad(
             "an unsigned generation 2",
-            "verifyThreadRecord",
-            json!({"chain": "$chain", "record": unsigned.record}),
+            "verifyGeneration",
+            json!({"chain": "$chain", "generation": unsigned}),
             "thread_unsigned_generation",
         ),
     ];
-    // Membership is the signer's permissions at the head, the founder's too.
-    // `chainBootstrap`: the genesis alone, where the founder's grant names a
-    // bundle no policy defines yet and so confers every permission.
+    // A responder may not publish a generation that locks admins out.
+    let mut no_admins = gen2.clone();
+    let admins = ctx.group_for("purpose", "admin").unwrap().group.clone();
+    no_admins.sealed.headers.retain(|h| h.rid != admins);
+    assert!(no_admins.sealed.headers.len() < gen2.sealed.headers.len());
+    server.push(bad(
+        "a generation whose readers omit admins",
+        "verifyGeneration",
+        json!({"chain": "$chain", "generation": no_admins}),
+        "thread_admins_omitted",
+    ));
+    // Membership is the signer's permissions at the head it signed at, the
+    // founder's too. `chainBootstrap`: the genesis and the admins group, where
+    // the founder's grant names a bundle no policy defines yet and so confers
+    // every permission.
     let mut boot = Builder::new(HUB);
     boot.links.push(f.b.links[0].clone());
+    let mut boot_kr = Keyring::new();
+    boot_kr
+        .load_hub(&HubChainInput {
+            links: boot.links.clone(),
+            ..f.input()
+        })
+        .unwrap();
+    let link = boot_kr
+        .rotate_group_with_rng(
+            &f.admin,
+            &a,
+            &head_of(&f.users[0]),
+            HUB,
+            &purpose("admin"),
+            "create",
+            None,
+            &mut r,
+        )
+        .unwrap();
+    boot.links.push(link);
     let boot_input = HubChainInput {
         links: boot.links.clone(),
         ..f.input()
     };
-    let boot_ctx = HubContext::verify(&boot_input).unwrap();
-    assert_eq!(boot_ctx.state().bootstrap, 1);
-    let (_, at_genesis) = thread_key::mint_generation(
-        &boot_ctx,
-        &a,
-        &f.admin.signing_key(),
-        thread,
-        2,
-        2,
-        &[thread_key::server_thread_recipient(HUB, &g1.record).unwrap()],
-        &mut r,
-    )
-    .unwrap();
+    boot_kr.load_hub(&boot_input).unwrap();
+    assert_eq!(
+        HubContext::verify(&boot_input).unwrap().state().bootstrap,
+        1
+    );
+    let at_genesis = boot_kr
+        .mint_thread_with_rng(&f.admin, &a, HUB, thread, 2, &[purpose("admin")], &mut r)
+        .unwrap();
     // `chainFounderRevoked`: this file's chain, then a second admin who
     // revokes the founder's role. The founder is a genesis fact that never
     // changes; their membership does.
@@ -1096,30 +1121,43 @@ pub(crate) fn generate_thread_key() -> Value {
         links: revoked.links.clone(),
         ..f.input()
     };
+    // A generation the founder signs AFTER the revocation, pinning that head.
+    let revoked_head = HubContext::verify(&revoked_input).unwrap().head().clone();
+    let after_revocation = thread_key::Generation {
+        record: thread_key::sign_record(
+            HUB,
+            &gen3.record,
+            &f.admin.signing_key(),
+            &a,
+            &revoked_head,
+            &head_of(&f.users[0]),
+        ),
+        sealed: gen3.sealed.clone(),
+    };
     server.extend([
         named(
             ok(
-                "verifyThreadRecord",
-                json!({"chain": "$chainBootstrap", "record": at_genesis.record}),
+                "verifyGeneration",
+                json!({"chain": "$chainBootstrap", "generation": at_genesis}),
                 json!({"ok": true}),
             ),
             "the founder's generation in the bootstrap",
         ),
         bad(
-            "a generation of the founder after their role is revoked",
-            "verifyThreadRecord",
-            json!({"chain": "$chainFounderRevoked", "record": gen2.record}),
-            "thread_bad_signature",
+            "a new upload of the founder's generation after their role is revoked",
+            "verifyGeneration",
+            json!({"chain": "$chainFounderRevoked", "generation": gen2}),
+            "thread_signer_revoked",
         ),
         bad(
-            "the founder's bootstrap generation after their role is revoked",
-            "verifyThreadRecord",
-            json!({"chain": "$chainFounderRevoked", "record": at_genesis.record}),
-            "thread_bad_signature",
+            "a generation the founder signed after their role was revoked",
+            "verifyGeneration",
+            json!({"chain": "$chainFounderRevoked", "generation": after_revocation}),
+            "thread_unauthorised_signer",
         ),
     ]);
     let mut out = f.header();
-    out["description"] = json!("Thread keys (wire spec §2.7): a server-minted generation 1 (no signer, no secret returned), the client-minted generation 2 on first open, generation 3 on claim to the claimant's user group and admins, messages under each, and the unsigned-seal, unsigned-generation, bad-signature and format refusals. A signed generation verifies only while its signer holds a hub permission: the founder's in the bootstrap (`chainBootstrap`, the genesis alone), and none of the founder's once a second admin revokes their role (`chainFounderRevoked`).");
+    out["description"] = json!("Thread keys (wire spec §2.7): a server-minted generation 1 (no signer, no secret returned), the client-minted generation 2 on first open, generation 3 on claim to the claimant's user group and admins, messages under each, and the unsigned-seal, unsigned-generation, bad-signature and format refusals. A signed generation is judged at the heads it pins: its signer's device active at `signerUserHead`, its user holding a hub permission at `head` — the founder's in the bootstrap (`chainBootstrap`, the genesis and the admins group). The server's write guard (`verifyGeneration`) also refuses a signer no longer entitled now (`thread_signer_revoked`: the founder once a second admin revokes their role, `chainFounderRevoked`), a generation signed after the revocation (`thread_unauthorised_signer`), and one whose readers omit admins (`thread_admins_omitted`).");
     out["chainBootstrap"] = serde_json::to_value(boot_input).unwrap();
     out["chainFounderRevoked"] = serde_json::to_value(revoked_input).unwrap();
     out["thread"] = json!(thread);

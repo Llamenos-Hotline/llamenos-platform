@@ -12,14 +12,16 @@
 
 use crate::errors::CryptoError;
 use crate::hub_chain::{
-    state_after, verify_hub_chain, verify_user_in_context, ChainHead, EpochRecord, GroupState,
-    HubChainInput, HubChainLink, HubChainVerified, HubState,
+    state_after, verify_hub_chain, verify_user_at_in_context, verify_user_in_context, ChainHead,
+    EpochRecord, GroupState, HubChainInput, HubChainLink, HubChainVerified, HubState,
 };
 use crate::sealed::{rej, Recipient, RecipientKind};
 use crate::sigchain::{SigchainLink, SigchainVerifiedState};
 
 /// The kind of a user's own group, as the chain names it.
 pub const KIND_USER: &str = "user";
+/// The kind of a reader-purpose group (`admins`, `members`, `perm:…`).
+pub const KIND_PURPOSE: &str = "purpose";
 
 /// A hub chain verified by the crate, with the user chains it was verified
 /// against.
@@ -57,6 +59,83 @@ impl HubContext {
     /// `user`'s verified user chain.
     pub fn user_state(&self, user: &str) -> Result<SigchainVerifiedState, CryptoError> {
         verify_user_in_context(user, &self.user_chains, &self.links)
+    }
+
+    /// `user`'s verified user chain at exactly `head`.
+    pub fn user_state_at(
+        &self,
+        user: &str,
+        head: &ChainHead,
+    ) -> Result<SigchainVerifiedState, CryptoError> {
+        verify_user_at_in_context(user, head, &self.user_chains, &self.links)
+    }
+
+    /// The signer's own user-chain head as this context holds it: what a
+    /// writer pins so readers can judge it at the point it signed.
+    pub fn own_user_head(&self, user: &str) -> Result<ChainHead, CryptoError> {
+        let st = self.user_state(user)?;
+        Ok(ChainHead {
+            seq: st.head_seq,
+            hash: st.head_hash,
+        })
+    }
+
+    /// Judge a signer at the point it signed (§2.7, §2.8 check 3), never by
+    /// whether it is still active now: `device` is active in `user`'s chain at
+    /// the `user_head` the signature pins, and that head is not below the
+    /// highest one the hub chain had already seen `user` reference by
+    /// `hub_head` (D13, as for a hub link) — so a device removed before it
+    /// signed cannot pin a head from before its removal once the hub has seen
+    /// the newer one. Returns the chain-derived state at `hub_head`, for the
+    /// caller's permission half. `refuse` names the caller's rejection; a
+    /// `hub_head` off this chain is the fork alert, unchanged.
+    pub fn signer_state_at(
+        &self,
+        user: &str,
+        device: &str,
+        user_head: &ChainHead,
+        hub_head: &ChainHead,
+        refuse: impl Fn(String) -> CryptoError,
+    ) -> Result<HubState, CryptoError> {
+        let at = self.state_at(hub_head)?;
+        if let Some(seen) = at.user_head(user) {
+            if user_head.seq < seen.seq
+                || (user_head.seq == seen.seq && !crate::ct_hex_eq(&user_head.hash, &seen.hash))
+            {
+                return Err(refuse(format!(
+                    "the signature pins {user}'s user head {}, below the {} the hub chain had seen by seq {}",
+                    user_head.seq, seen.seq, hub_head.seq
+                )));
+            }
+        }
+        let st = self.user_state_at(user, user_head).map_err(|e| {
+            refuse(format!(
+                "{user}'s user chain has no head {} to judge the signer at: {e}",
+                user_head.seq
+            ))
+        })?;
+        if !st
+            .active_device_pubkeys
+            .iter()
+            .any(|d| crate::ct_hex_eq(d, device))
+        {
+            return Err(refuse(format!(
+                "{device} is not an active device of {user} at its user head {}",
+                user_head.seq
+            )));
+        }
+        Ok(at)
+    }
+
+    /// Whether `device` is an active device of `user` in the user chain this
+    /// context holds — a WRITE-time question (a write guard, a seal to a key
+    /// the device holds), never a reason to stop reading history.
+    pub fn device_active_now(&self, user: &str, device: &str) -> bool {
+        self.user_state(user).is_ok_and(|st| {
+            st.active_device_pubkeys
+                .iter()
+                .any(|d| crate::ct_hex_eq(d, device))
+        })
     }
 
     /// The chain-derived state at `head`, which must be on this chain: a

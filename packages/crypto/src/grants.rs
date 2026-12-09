@@ -87,6 +87,9 @@ pub struct Grant {
     pub granter_user: String,
     pub granter_device: String,
     pub granter_head: ChainHead,
+    /// The granter's user-chain head at signing: check 3 judges the device
+    /// there, never by whether it is still active (§2.8).
+    pub granter_user_head: ChainHead,
     pub sig: String,
 }
 
@@ -143,10 +146,12 @@ fn signing_message(
     enc: &[u8],
     ct: &[u8],
     head: &ChainHead,
+    user_head: &ChainHead,
 ) -> Result<Vec<u8>, CryptoError> {
     let head_hash = hash32("granterHead.hash", &head.hash)?;
+    let user_head_hash = hash32("granterUserHead.hash", &user_head.hash)?;
     let mut m =
-        Vec::with_capacity(LABEL_V2_GRANT_SIG.len() + 1 + aad.len() + enc.len() + ct.len() + 40);
+        Vec::with_capacity(LABEL_V2_GRANT_SIG.len() + 1 + aad.len() + enc.len() + ct.len() + 80);
     m.extend_from_slice(LABEL_V2_GRANT_SIG.as_bytes());
     m.push(0);
     m.extend_from_slice(aad);
@@ -154,6 +159,8 @@ fn signing_message(
     m.extend_from_slice(ct);
     m.extend_from_slice(&head.seq.to_be_bytes());
     m.extend_from_slice(&head_hash);
+    m.extend_from_slice(&user_head.seq.to_be_bytes());
+    m.extend_from_slice(&user_head_hash);
     Ok(m)
 }
 
@@ -249,29 +256,21 @@ fn check_member(
     }
 }
 
-/// Check 3, authority half: `granter_device` is active in `granter_user`'s
-/// chain, and `granter_user` may manage `group` at `head`.
+/// Check 3, both halves judged where the grant was signed: `granter_device`
+/// is active in `granter_user`'s chain at `user_head`
+/// ([`HubContext::signer_state_at`]), and `granter_user` may manage `group`
+/// at `head`. A later removal of the device or the user does not reach back:
+/// grants it signed while entitled stay openable.
 fn check_granter(
     ctx: &HubContext,
     group: &str,
     granter_user: &str,
     granter_device: &str,
     head: &ChainHead,
+    user_head: &ChainHead,
 ) -> Result<(), CryptoError> {
     let unauth = |d: String| rej("grant_unauthorised_granter", d);
-    let st = ctx
-        .user_state(granter_user)
-        .map_err(|e| unauth(format!("{granter_user}'s user chain does not verify: {e}")))?;
-    if !st
-        .active_device_pubkeys
-        .iter()
-        .any(|d| d.eq_ignore_ascii_case(granter_device))
-    {
-        return Err(unauth(format!(
-            "{granter_device} is not an active device of {granter_user}"
-        )));
-    }
-    let at = ctx.state_at(head)?;
+    let at = ctx.signer_state_at(granter_user, granter_device, user_head, head, unauth)?;
     let g = ctx.group(group)?;
     let may = if g.kind == KIND_USER {
         g.subject == granter_user
@@ -342,6 +341,7 @@ fn verify_inner(ctx: &HubContext, g: &Grant) -> Result<Decoded, CryptoError> {
         &g.granter_user,
         &g.granter_device,
         &g.granter_head,
+        &g.granter_user_head,
     )?;
     let aad = grant_aad(
         g.format,
@@ -355,7 +355,7 @@ fn verify_inner(ctx: &HubContext, g: &Grant) -> Result<Decoded, CryptoError> {
     )?;
     let enc = decode_hex_exact("enc", &g.enc, kem::enc_len(g.format)?)?;
     let ct = decode_hex_exact("ct", &g.ct, crate::hpke_envelope::KEY_WRAP_CT_LEN)?;
-    let msg = signing_message(&aad, &enc, &ct, &g.granter_head)?;
+    let msg = signing_message(&aad, &enc, &ct, &g.granter_head, &g.granter_user_head)?;
     let vk = verifying_key(&g.granter_device)
         .map_err(|_| rej("grant_bad_signature", "granterDevice is not an Ed25519 key"))?;
     let sig = decode_hex_exact("sig", &g.sig, 64).map_err(|_| {
@@ -373,9 +373,23 @@ fn verify_inner(ctx: &HubContext, g: &Grant) -> Result<Decoded, CryptoError> {
     Ok(Decoded { aad })
 }
 
-/// Checks 1–3 and the signature. The server runs this before storing a grant.
+/// Checks 1–3 and the signature, and — because storing a grant is a write —
+/// that `granterDevice` is still an active device of `granterUser` now: a
+/// removed device's grants that were stored before its removal stay openable
+/// (check 3 judges them where they were signed), but it uploads no new one,
+/// whatever head it pins. The server runs this before storing a grant.
 pub fn verify_grant(ctx: &HubContext, grant: &Grant) -> Result<(), CryptoError> {
-    verify_inner(ctx, grant).map(|_| ())
+    verify_inner(ctx, grant)?;
+    if !ctx.device_active_now(&grant.granter_user, &grant.granter_device) {
+        return Err(rej(
+            "grant_unauthorised_granter",
+            format!(
+                "{} is no longer an active device of {}: it writes no new grant",
+                grant.granter_device, grant.granter_user
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Check 4: the opened secret is the chain's key for `(group, epoch)`.
@@ -476,7 +490,10 @@ pub(crate) fn seal_grant_with_rng<R: CryptoRng>(
     check_member(ctx, group, rkind, &to.owner_user)?;
     let device = hex::encode(granter.verifying_key().to_bytes());
     let head = ctx.head().clone();
-    check_granter(ctx, group, granter_user, &device, &head)?;
+    let user_head = ctx
+        .own_user_head(granter_user)
+        .map_err(|e| rej("grant_unauthorised_granter", e.to_string()))?;
+    check_granter(ctx, group, granter_user, &device, &head, &user_head)?;
     let aad = grant_aad(
         format,
         ctx.hub(),
@@ -490,7 +507,7 @@ pub(crate) fn seal_grant_with_rng<R: CryptoRng>(
     let env = kem::seal_with_rng(format, &to.rkey, LABEL_V2_GROUP_GRANT, &aad, epoch_sk, rng)?;
     let enc = hex::decode(&env.enc)?;
     let ct = hex::decode(&env.ct)?;
-    let msg = signing_message(&aad, &enc, &ct, &head)?;
+    let msg = signing_message(&aad, &enc, &ct, &head, &user_head)?;
     let sig = hex::encode(granter.sign(&msg).to_bytes());
     Ok(Grant {
         hub: ctx.hub().to_string(),
@@ -510,6 +527,7 @@ pub(crate) fn seal_grant_with_rng<R: CryptoRng>(
         granter_user: granter_user.to_string(),
         granter_device: device,
         granter_head: head,
+        granter_user_head: user_head,
         sig,
     })
 }
@@ -565,8 +583,58 @@ pub(crate) mod tests_support {
         .unwrap()
     }
 
-    pub(crate) fn message(aad: &[u8], enc: &[u8], ct: &[u8], head: &ChainHead) -> Vec<u8> {
-        signing_message(aad, enc, ct, head).unwrap()
+    pub(crate) fn message(
+        aad: &[u8],
+        enc: &[u8],
+        ct: &[u8],
+        head: &ChainHead,
+        user_head: &ChainHead,
+    ) -> Vec<u8> {
+        signing_message(aad, enc, ct, head, user_head).unwrap()
+    }
+
+    /// `grant` re-signed by `signer`, pinning `head` and `user_head`: a grant
+    /// a device signs with whatever pins it chooses, for check-3 tests.
+    pub(crate) fn resign(
+        ctx: &HubContext,
+        grant: &Grant,
+        signer: &DeviceSecrets,
+        head: &ChainHead,
+        user_head: &ChainHead,
+    ) -> Grant {
+        let group = id16("group", &grant.group).unwrap();
+        let rkind = RecipientKeyKind::from_u8(grant.rkind).unwrap();
+        let rkey = resolve_rkey(
+            ctx,
+            &grant.group,
+            u64::from(grant.epoch),
+            grant.format,
+            rkind,
+            &hash32("rkeyId", &grant.rkey_id).unwrap(),
+            &grant.owner_user,
+        )
+        .unwrap();
+        let aad = grant_aad(
+            grant.format,
+            &grant.hub,
+            &group,
+            grant.epoch,
+            rkind,
+            &rkey,
+            &grant.owner_user,
+            grant.puk_generation,
+        )
+        .unwrap();
+        let enc = hex::decode(&grant.enc).unwrap();
+        let ct = hex::decode(&grant.ct).unwrap();
+        let msg = signing_message(&aad, &enc, &ct, head, user_head).unwrap();
+        Grant {
+            granter_device: hex::encode(signer.signing_pubkey().to_bytes()),
+            granter_head: head.clone(),
+            granter_user_head: user_head.clone(),
+            sig: hex::encode(signer.signing_key().sign(&msg).to_bytes()),
+            ..grant.clone()
+        }
     }
 
     pub(crate) fn forge<R: CryptoRng>(
@@ -600,7 +668,14 @@ pub(crate) mod tests_support {
         .unwrap();
         let enc = hex::decode(&env.enc).unwrap();
         let ct = hex::decode(&env.ct).unwrap();
-        let msg = signing_message(&aad, &enc, &ct, &honest.granter_head).unwrap();
+        let msg = signing_message(
+            &aad,
+            &enc,
+            &ct,
+            &honest.granter_head,
+            &honest.granter_user_head,
+        )
+        .unwrap();
         let _ = ctx;
         Grant {
             enc: env.enc,
