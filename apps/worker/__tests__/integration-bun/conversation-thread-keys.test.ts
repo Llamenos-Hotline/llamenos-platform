@@ -463,6 +463,54 @@ describe('the removal gate, server half (#2974 stage 2)', () => {
   }, SCENARIO_MS)
 })
 
+describe('a reply waits for the rotation a removal makes due (#2961 review of #3247)', () => {
+  // Between a removal and its rotation the responders group's current epoch is
+  // the one the removed member holds. A thread generation sealed to it still
+  // looks fresh — its epochs are current — so a reply sealed to that thread key
+  // would open for them. Every path a user's reply takes is refused.
+  it('a client reply to the existing thread key, and a server-sealed reply, are refused rotation_pending; inbound is not', async () => {
+    const { hubId, admin, vol1, vol2 } = await hub(true)
+    const contact = sender()
+    const first = await receive(hubId, contact, 'hello')
+    const conv = first.conversationId
+    await vol1.sync(hubId)
+    await vol1.adoptThread(hubId, conv)
+    const g2 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 2, readers: [SMS, ADMINS] })
+    await service.putThreadGeneration(conv, vol1.pubkey, g2)
+    const reply = (text: string, record = g2.record) => {
+      const id = crypto.randomUUID()
+      const sealed = vol1.call<SealedTier>('sealTier', {
+        doc: messageDocRef(hubId, conv, id), tier: 'message', plaintextHex: Buffer.from(text).toString('hex'), threads: [record],
+      })
+      return service.addMessage({ id, conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, sealed } })
+    }
+    await reply('before the removal')
+
+    // vol2 is removed; nobody has rotated the responders group yet.
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
+    const refused = await reply('in the window').catch(e => e)
+    expect(refused).toBeInstanceOf(V2RejectedError)
+    expect((refused as V2RejectedError).reason).toBe('rotation_pending')
+    const serverSealed = await service.addMessage({
+      conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, plaintext: 'in the window' },
+    }).catch(e => e)
+    expect((serverSealed as V2RejectedError).reason).toBe('rotation_pending')
+    // A caller's message is never refused.
+    await receive(hubId, contact, 'are you there?')
+
+    // The admin's app rotates; the old generation is stale, and a new one carries the reply.
+    await rotateAfterRemoval(hubId, admin)
+    expect(((await reply('stale').catch(e => e)) as V2RejectedError).reason).toBe('thread_stale')
+    await vol1.sync(hubId)
+    const g3 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [SMS, ADMINS] })
+    await service.putThreadGeneration(conv, vol1.pubkey, g3)
+    const after = await reply('after the rotation', g3.record)
+    await vol2.sync(hubId)
+    expect(await vol2.read(hubId, conv, after.id)).toBe('refused:no_held_epoch')
+    expect(await admin.read(hubId, conv, after.id)).toBe('after the rotation')
+  }, SCENARIO_MS)
+})
+
 describe('removal of a responder releases their threads (#2961 Model 3)', () => {
   it('a claimed thread returns to the queue and nothing new is sealed to their user group; their other hubs are untouched', async () => {
     const people = await makePeople()

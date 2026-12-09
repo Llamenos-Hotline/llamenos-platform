@@ -643,7 +643,7 @@ export class ConversationsService {
       const [conversation] = await tx.select().from(conversations).where(eq(conversations.id, input.conversationId)).for('update')
       if (!conversation) throw new ServiceError(404, 'Conversation not found')
       const id = input.id ?? crypto.randomUUID()
-      const stored = await this.messageColumns(tx, conversation, id, input.content)
+      const stored = await this.messageColumns(tx, conversation, id, input.content, input.direction)
       const [inserted] = await tx
         .insert(messages)
         .values({
@@ -705,7 +705,7 @@ export class ConversationsService {
    */
   async checkMessageContent(conversationId: string, id: string, content: MessageContent): Promise<void> {
     const conversation = await this.getById(conversationId)
-    await this.messageColumns(this.db, conversation, id, content)
+    await this.messageColumns(this.db, conversation, id, content, 'outbound')
   }
 
   /**
@@ -720,6 +720,7 @@ export class ConversationsService {
     conversation: ConversationRow,
     id: string,
     content: MessageContent,
+    direction: 'inbound' | 'outbound',
   ): Promise<{ cryptoFormat: number; encryptedContent: string; readerEnvelopes: RecipientEnvelope[]; headers: SealedHeader[] }> {
     if (!isThread(conversation)) {
       if (content.format !== CRYPTO_FORMAT_V1) throw new ServiceError(400, 'A report\'s messages are format 1 until reports are ported', 'format_mismatch')
@@ -732,14 +733,14 @@ export class ConversationsService {
     if ('sealed' in content) {
       sealed = content.sealed
       if (sealed.headers.every(h => h.rk === 1)) {
-        await this.keys.assertHeadersExactly(conversation.hubId, 'message', sealed.headers, readers, tx)
+        await this.keys.assertUserSealedToGroups(conversation.hubId, sealed.headers, readers, tx)
       } else {
         await this.keys.assertSealedToFreshThread(conversation.hubId, conversation.id, sealed, readers, tx)
       }
     } else {
       const plaintext = new TextEncoder().encode(content.plaintext)
       try {
-        sealed = await this.keys.sealToThread(conversation.hubId, conversation.id, doc, plaintext, readers, tx)
+        sealed = await this.keys.sealToThread(conversation.hubId, conversation.id, doc, plaintext, readers, tx, { userWrite: direction === 'outbound' })
       } finally {
         plaintext.fill(0)
       }
@@ -964,7 +965,7 @@ export class ConversationsService {
       // or the groups themselves while it is stale), then the plaintext is
       // discarded. The server holds no secret that opens what it wrote.
       const id = crypto.randomUUID()
-      const stored = await this.messageColumns(tx, conv, id, { format: CRYPTO_FORMAT_V2, plaintext: incoming.body ?? '' })
+      const stored = await this.messageColumns(tx, conv, id, { format: CRYPTO_FORMAT_V2, plaintext: incoming.body ?? '' }, 'inbound')
       const [msg] = await tx
         .insert(messages)
         .values({

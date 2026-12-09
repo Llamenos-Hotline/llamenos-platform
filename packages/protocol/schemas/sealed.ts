@@ -376,6 +376,8 @@ export interface V2ServerOps {
   threadRid: { request: { hub: string; thread: string }; answer: { rid: string } }
   rkeyId: { request: { format: number; rkey: string }; answer: { rkeyId: string } }
   threadAssignee: { request: { chain: HubChainInput; user: string }; answer: { status: V2ThreadAssignee } }
+  /** Every group whose current epoch a departed party can still hold: no user's write is sealed to it. */
+  pendingRotationGroups: { request: { chain: HubChainInput }; answer: { groups: string[] } }
 }
 
 /**

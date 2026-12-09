@@ -1260,6 +1260,7 @@ impl ThreadAssignee {
 /// | `threadRid` | `{hub, thread}` | `{rid}` |
 /// | `rkeyId` | `{format, rkey}` | `{rkeyId}` |
 /// | `threadAssignee` | `{chain, user}` | `{status}` — [`ThreadAssignee`] |
+/// | `pendingRotationGroups` | `{chain}` | `{groups}` — every group whose current epoch a departed party can still hold, so no user's write may be sealed to it, whether or not anyone can rotate it (what a client's [`GroupKeyring::seal_tier`] refuses as `rotation_pending`) |
 /// | `mockClientCall` | `{device, user, snapshot, request}` | `{answer, snapshot}` or `{error, code, snapshot}` — the desktop test build's IPC mock only |
 pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
     #[derive(Deserialize)]
@@ -1399,6 +1400,11 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
             let r: R = parse(request, op)?;
             let ctx = HubContext::verify(&r.chain)?;
             json!({"status": ThreadAssignee::of(&ctx, &r.user)})
+        }
+        "pendingRotationGroups" => {
+            let r: Chain = parse(request, op)?;
+            let ctx = HubContext::verify(&r.chain)?;
+            json!({"groups": stale_epochs(&ctx).map(|(g, _)| g.group.clone()).collect::<Vec<_>>()})
         }
         "mockClientCall" => mock_client_call(request)?,
         other => {
@@ -2413,6 +2419,13 @@ mod tests {
         );
         kr_a.load_hub(&w.input()).unwrap();
         assert_eq!(kr_a.rotation_pending(HUB).unwrap().len(), 1);
+        // The server reads the same from the chain alone, to refuse a user's
+        // write sealed through a thread key whose secret that group holds.
+        let pending = kr_a.rotation_pending(HUB).unwrap();
+        assert_eq!(
+            server_call("pendingRotationGroups", json!({"chain": w.input()})).unwrap()["groups"],
+            json!([pending[0].group])
+        );
         assert_eq!(
             call(&mut kr_a, &admin, &a, "sealTier", seal.clone())
                 .unwrap_err()
@@ -2444,6 +2457,10 @@ mod tests {
         w.b.links.push(link);
         kr_a.load_hub(&w.input()).unwrap();
         assert!(kr_a.rotation_pending(HUB).unwrap().is_empty());
+        assert_eq!(
+            server_call("pendingRotationGroups", json!({"chain": w.input()})).unwrap()["groups"],
+            json!([])
+        );
         call(&mut kr_a, &admin, &a, "sealTier", seal).unwrap();
         kr_a.mint_thread(&admin, &a, HUB, "conv-1", 2, &readers)
             .unwrap();
