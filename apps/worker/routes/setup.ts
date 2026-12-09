@@ -206,14 +206,14 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
     const { hubs } = await services.hubs.getHubs()
     const state = await services.setupState.getDeployment()
     // The answers below name the instance and change settings that other
-    // permissions guard (calls, messaging, reports). Setup holds that authority
+    // permissions guard (calls, messaging, reports, which channels exist). Setup holds that authority
     // only while it is in progress, i.e. until it is complete AND has founded a
     // hub (a development deployment starts out marked complete with no hub yet,
     // and its wizard must still be able to name it). After that the name and
     // settings change where they live, by whoever holds that setting's
     // permission. A bare re-completion stays harmless and idempotent.
     if (
-      (named !== undefined || quick !== undefined) &&
+      (named !== undefined || quick !== undefined || channels !== undefined) &&
       hubs.length > 0 &&
       state.setupCompleted
     ) {

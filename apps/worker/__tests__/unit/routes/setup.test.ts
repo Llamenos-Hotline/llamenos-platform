@@ -532,7 +532,7 @@ describe('POST /setup/complete', () => {
       mockSettings.getDeployment.mockResolvedValue({ setupCompleted: true })
       mockSettings.getHubs.mockResolvedValue({ hubs: [{ id: VALID_HUB_FOUNDING.id }] })
 
-      for (const extra of [{ hotlineName: 'Renamed' }, { settings: { queueTimeoutSeconds: 60 } }]) {
+      for (const extra of [{ hotlineName: 'Renamed' }, { settings: { queueTimeoutSeconds: 60 } }, { channels: ['reports'] }]) {
         const res = await post(app, extra)
         expect(res.status).toBe(409)
       }
