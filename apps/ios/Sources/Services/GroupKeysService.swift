@@ -15,12 +15,16 @@ import Foundation
 ///   alert, never a silent skip (#2961 A2);
 /// - sealing goes to the declared groups' CURRENT epochs per the chain, and a
 ///   forked hub refuses (the crate's `chain_fork`);
-/// - a fresh epoch's secret exists only in the keyring (zeroized on lock) until its
-///   grants are stored. This user's own grants of every unstored epoch go to a durable
-///   outbox in the Keychain on the first verification after the link lands and before
-///   any upload; every verification re-adopts them, so a lock or a restart loses
-///   nothing, and the pending-grant job retries the upload until the server's index
-///   lists them (``awaitingGrants(hubId:)``). Android's `GroupKeysService` and desktop's
+/// - a fresh epoch is never held by the keyring (zeroized on lock) alone: the crate's
+///   `rotateGroup` answers the signed link WITH the epoch's grants, signed against the
+///   chain the link extends, and ``HubChainService/appendKeyringLinks(hubId:next:)``
+///   appends both in one request that the server stores in one transaction (#3247). A
+///   lock, a kill or a lost response after the append loses nothing: every holder
+///   re-adopts the epoch from the server.
+/// - grants the pending-grant job makes later (a member's new device) keep this user's
+///   own in a durable outbox in the Keychain until the server's index lists them;
+///   every verification re-adopts them and every run retries the upload
+///   (``awaitingGrants(hubId:)``). Android's `GroupKeysService` and desktop's
 ///   `group-keys.ts` are the same model.
 final class GroupKeysService: @unchecked Sendable {
     /// A grant the crate refused, by its closed code (#2961 A2).
@@ -55,8 +59,6 @@ final class GroupKeysService: @unchecked Sendable {
     private let outboxLock = NSLock()
     /// Per hub, the groups whose grants sit in the outbox (shown by the banner).
     private var awaiting: [String: Set<String>] = [:]
-    /// Per hub, the `group:epoch`s this device rotated whose own grants are not in the outbox yet.
-    private var unstashed: [String: Set<String>] = [:]
     /// Per hub, the members this device signed out because the server reported them erased.
     private var erasureRevoked: [String: [String]] = [:]
 
@@ -84,7 +86,6 @@ final class GroupKeysService: @unchecked Sendable {
         lock.withLock {
             alerts.removeAll()
             loaded.removeAll()
-            unstashed.removeAll()
             erasureRevoked.removeAll()
         }
     }
@@ -166,7 +167,6 @@ final class GroupKeysService: @unchecked Sendable {
         // chain never signed it, or it no longer verifies. Every other one stays until stored.
         let heldKeys = Set(try held(hubId: hubId).map { "\($0.group):\($0.epoch)" })
         try updateOutbox(hubId: hubId) { entries in entries.filter { heldKeys.contains(Self.groupEpoch($0)) } }
-        try await stashLanded(hubId: hubId)
     }
 
     // MARK: - The grant outbox (#2961)
@@ -222,24 +222,6 @@ final class GroupKeysService: @unchecked Sendable {
         NotificationCenter.default.post(name: HubChainService.statusDidChange, object: hubId)
     }
 
-    /// Record that a `group_epoch` link this device signed has landed (#2961). Its secret
-    /// is in this process's keyring only, so the next verification (``sync(hubId:chain:)``)
-    /// writes this user's own grants of it to the outbox before anything can lose it.
-    func epochLanded(hubId: String, link: Any) {
-        guard let body = Self.field(link, "body") as? [String: Any],
-              let group = body["group"] as? String,
-              let epoch = (body["epoch"] as? NSNumber)?.intValue else { return }
-        _ = lock.withLock { unstashed[hubId, default: []].insert("\(group):\(epoch)") }
-    }
-
-    /// Write the outbox for every epoch of `hubId` this device rotated and has not yet written.
-    private func stashLanded(hubId: String) async throws {
-        let landed = lock.withLock { unstashed[hubId] ?? [] }
-        if landed.isEmpty { return }
-        _ = try await prepareGrants(hubId: hubId)
-        _ = lock.withLock { unstashed[hubId]?.subtract(landed) }
-    }
-
     /// A group whose current epoch someone who could hold it is no longer entitled to
     /// (the crate's `rotationPending`). `departed` names them by user key; `""` is an
     /// escrow key the hub has since replaced or removed.
@@ -263,7 +245,9 @@ final class GroupKeysService: @unchecked Sendable {
         try JSONDecoder().decode(Pending.self, from: try cryptoService.v2Call(["op": "rotationPending", "hub": hubId])).pending
     }
 
-    /// The crate's keyring builds, signs and keeps the secret of a `group_epoch` for `target`.
+    /// The crate's keyring builds, signs and keeps the secret of a `group_epoch` for
+    /// `target`. The answer is the rotation, `{link, grants, unreachable}`: the link to
+    /// append WITH its grants (``HubChainService/appendKeyringLinks(hubId:next:)``).
     private func rotate(hubId: String, signerUserHead: HubChainService.Head, target: [String: Any], reason: String) throws -> Any {
         try JSONSerialization.jsonObject(with: try cryptoService.v2Call([
             "op": "rotateGroup",
@@ -305,8 +289,7 @@ final class GroupKeysService: @unchecked Sendable {
     private static let grantBatch = 500
 
     /// This hub's grants still to upload, with this user's own written to the outbox
-    /// first: the only copy of a fresh epoch's secret outside this process is then in the
-    /// Keychain. An outbox grant the server's index lists is stored, and leaves it.
+    /// first. An outbox grant the server's index lists is stored, and leaves it.
     private func prepareGrants(hubId: String) async throws -> [Any] {
         guard let me = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
         let (status, body) = try await apiService.rawRequest(

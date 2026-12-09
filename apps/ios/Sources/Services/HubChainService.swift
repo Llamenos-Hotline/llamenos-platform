@@ -416,15 +416,21 @@ final class HubChainService: @unchecked Sendable {
     /// A keyring decision that kept asking for links: it never converged.
     struct KeyringLinksUnbounded: Error { let hubId: String }
 
-    /// Append the `group_epoch` links `next` returns, one at a time, until it returns
-    /// nil (#2961). The crate's keyring builds and signs each one (`rotateGroup`) and
-    /// keeps the fresh secret, so no host assembles a signed field. Each decision is
-    /// made on the head this device has just verified. A lost head race (409)
-    /// re-verifies and re-decides, as ``appendIntents(hubId:intents:)`` does. The next
-    /// verification advances the anchor to the new link and reloads the keyring,
-    /// which keeps the new epoch's secret now that the chain signs it — and writes this
-    /// user's own grants of it to the durable outbox (``GroupKeysService/epochLanded(hubId:link:)``),
-    /// since until those grants are stored this process holds the only copy of the secret.
+    /// `rotateGroup` answered something other than `{link, grants, unreachable}`.
+    struct KeyringRotationMalformed: Error { let hubId: String }
+
+    /// The most grants one append may carry (the server's `appendHubChainLinkBodySchema`).
+    static let appendGrantsMax = 500
+
+    /// Append the rotations `next` returns, one at a time, until it returns nil
+    /// (#2961). The crate's keyring builds and signs each `group_epoch` link
+    /// (`rotateGroup`) and keeps the fresh secret, so no host assembles a signed field.
+    /// Each decision is made on the head this device has just verified. Each link is
+    /// POSTed WITH its epoch's grants, which the server stores in the same transaction
+    /// (#3247): from the 201 on — or a lost 201 — the epoch is not this process's to
+    /// lose, so a lock or a kill right after the append is recovered by the next
+    /// verification's adoption. A lost head race (409) re-verifies and re-decides, as
+    /// ``appendIntents(hubId:intents:)`` does.
     @discardableResult
     func appendKeyringLinks(
         hubId: String,
@@ -447,17 +453,23 @@ final class HubChainService: @unchecked Sendable {
             guard case .verified = status, let verified = self.verified(hubId: hubId) else {
                 throw WriteRefused(hubId: hubId, status: status)
             }
-            guard let link = try await next(verified, try await ownHead(user: signer)) else { return verified }
+            guard let rotation = try await next(verified, try await ownHead(user: signer)) else { return verified }
+            guard let answer = rotation as? [String: Any], let link = answer["link"] else {
+                throw KeyringRotationMalformed(hubId: hubId)
+            }
+            // The crate orders this user's own grants and the escrow's first: a rotation
+            // larger than one request keeps those with its link, and the pending-grant job
+            // uploads the rest from the secret this device holds.
+            let grants = Array((answer["grants"] as? [Any] ?? []).prefix(Self.appendGrantsMax))
             // A decision that never converges must not grow the chain without bound.
             guard appended < Self.keyringLinksPerRun else { throw KeyringLinksUnbounded(hubId: hubId) }
+            var request: [String: Any] = ["link": link]
+            if !grants.isEmpty { request["grants"] = grants }
             let (code, body) = try await apiService.rawRequest(
                 method: "POST", path: APIService.hubPath(hubId, "/api/chain"),
-                body: String(decoding: try JSONSerialization.data(withJSONObject: ["link": link]), as: UTF8.self)
+                body: String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
             )
             if code == 201 {
-                // Until its grants are stored this process holds the epoch's only copy:
-                // the next verification writes this user's own grants to the outbox.
-                groupKeys.epochLanded(hubId: hubId, link: link)
                 appended += 1
                 continue
             }
@@ -563,12 +575,12 @@ final class HubChainService: @unchecked Sendable {
     }
 
     /// The second half of a removal, inside the same hold of the hub's queue: a `removal`
-    /// epoch for every group `removed` could still hold, then the grants of those epochs,
-    /// whose secrets only this device holds until it has made them.
+    /// epoch for every group `removed` could still hold, each appended with its grants
+    /// (#3247), then whatever grants of them one append could not carry.
     ///
     /// A refused rotation or grant upload does not undo the removal. The result counts
-    /// every group whose re-key did not finish: still rotation pending, or rotated with
-    /// its grants awaiting upload (kept in ``GroupKeysService``'s durable outbox). Every
+    /// every group whose re-key did not finish: still rotation pending, or with grants
+    /// awaiting upload (kept in ``GroupKeysService``'s durable outbox). Every
     /// admin device's `maintain-groups` job and every member device's
     /// `grant-pending-epochs` job (``AdminJobRunner``) finish them.
     private func rotateAfterRemovalNow(hubId: String, signer: String, removed: String) async throws -> Int {
@@ -586,10 +598,10 @@ final class HubChainService: @unchecked Sendable {
         do {
             try await keys.grantPendingEpochs(hubId: hubId)
         } catch {
-            // Not forgotten: the outbox keeps the grants, the result below counts their
-            // groups, and the grant-pending-epochs job retries them.
+            // Not forgotten: the outbox keeps this user's own, the result below counts
+            // their groups, and the grant-pending-epochs job retries them.
             #if DEBUG
-            print("[hub-chain] hub \(hubId): the new epochs are not yet granted: \(error)")
+            print("[hub-chain] hub \(hubId): some grants of the new epochs are not yet stored: \(error)")
             #endif
         }
         let rotations = try keys.rotationPending(hubId: hubId).filter { $0.awaitsAdminAfterRemoval(of: removed) }.map(\.group)
