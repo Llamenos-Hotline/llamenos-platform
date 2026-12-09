@@ -179,9 +179,13 @@ export async function reloadHubChain(hubId: string): Promise<HubChainStatus> {
   return loadHubChain(hubId)
 }
 
-/** Resolves once no chain verification (and the keyring sync it runs) is in flight. */
+/**
+ * Resolves once no chain verification (and the keyring sync it runs) is in
+ * flight, and no hub's queue holds work — a removal's re-key included, which
+ * runs on after {@link setMemberBundles} has resolved.
+ */
 export async function hubChainsSettled(): Promise<void> {
-  while (inFlight.size > 0) await Promise.allSettled([...inFlight.values()])
+  while (inFlight.size > 0 || hubQueues.size > 0) await Promise.allSettled([...inFlight.values(), ...hubQueues.values()])
 }
 
 async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<HubChainStatus> {
@@ -597,6 +601,19 @@ export function ensureBundlesDefined(hubId: string, signer: string, bundleIds: r
   return appendIntents(hubId, signer, v => missingBundlePolicies(hubId, signer, v.state, bundleIds))
 }
 
+/** A member change whose role links have landed, and the re-key that follows them. */
+export interface MemberBundlesChange {
+  /** The chain as verified once the grant, revoke and policy links landed. */
+  verified: HubChainVerified
+  /**
+   * The removal re-key ({@link rotateAfterRemovalNow}), still running in the
+   * same hold of the hub's queue: nothing else appends to the hub before it
+   * ends. Never rejects. Resolves at once, with `verified`, when nothing was
+   * revoked.
+   */
+  rekeyed: Promise<HubChainVerified>
+}
+
 /**
  * Make `user` hold exactly `bundleIds` in `hubId`: define any bundle the chain
  * lacks, grant what they lack, revoke what they hold beyond it — each a link
@@ -606,22 +623,41 @@ export function ensureBundlesDefined(hubId: string, signer: string, bundleIds: r
  * someone IS the authorisation to rotate what they could hold. A grant rotates
  * nothing — a new member is granted the existing epochs, history included
  * (#2961 Model 5).
+ *
+ * Resolves when the role change has landed, which is the change the caller
+ * asked for. The re-key goes on inside the same hold of the hub's queue, as
+ * `rekeyed`. It is one `removal` epoch per group the user could read, each
+ * built on a fresh verification of the chain. Until it lands, the crate refuses
+ * to seal to any of those groups (`rotation_pending`), so nothing new reaches
+ * the removed user however long it takes. A caller that needs the new epochs,
+ * not just the removal, awaits `rekeyed`.
  */
-export function setMemberBundles(hubId: string, signer: string, user: string, bundleIds: readonly string[]): Promise<HubChainVerified> {
-  return serialisedForHub(hubId, async () => {
-    let revoked = false
-    const verified = await appendIntentsNow(hubId, signer, async v => {
-      const held = new Set(v.state.members.find(m => m.user === user)?.bundles ?? [])
-      const wanted = new Set(bundleIds)
-      const revokes = [...held].filter(b => !wanted.has(b)).sort().map(bundle => ({ type: 'roleRevoke', user, bundle }) satisfies LinkIntent)
-      revoked = revokes.length > 0
-      return [
-        ...(await missingBundlePolicies(hubId, signer, v.state, bundleIds)),
-        ...[...wanted].filter(b => !held.has(b)).sort().map(bundle => ({ type: 'roleGrant', user, bundle }) satisfies LinkIntent),
-        ...revokes,
-      ]
+export function setMemberBundles(hubId: string, signer: string, user: string, bundleIds: readonly string[]): Promise<MemberBundlesChange> {
+  return new Promise<MemberBundlesChange>((resolve, reject) => {
+    void serialisedForHub(hubId, async () => {
+      let revoked = false
+      let verified: HubChainVerified
+      try {
+        verified = await appendIntentsNow(hubId, signer, async v => {
+          const held = new Set(v.state.members.find(m => m.user === user)?.bundles ?? [])
+          const wanted = new Set(bundleIds)
+          const revokes = [...held].filter(b => !wanted.has(b)).sort().map(bundle => ({ type: 'roleRevoke', user, bundle }) satisfies LinkIntent)
+          revoked = revokes.length > 0
+          return [
+            ...(await missingBundlePolicies(hubId, signer, v.state, bundleIds)),
+            ...[...wanted].filter(b => !held.has(b)).sort().map(bundle => ({ type: 'roleGrant', user, bundle }) satisfies LinkIntent),
+            ...revokes,
+          ]
+        })
+      } catch (err) {
+        reject(err)
+        return
+      }
+      const rekeyed = revoked ? rotateAfterRemovalNow(hubId, signer, user, verified) : Promise.resolve(verified)
+      resolve({ verified, rekeyed })
+      // Hold the hub's queue until the re-key ends.
+      await rekeyed
     })
-    return revoked ? rotateAfterRemovalNow(hubId, signer, user, verified) : verified
   })
 }
 

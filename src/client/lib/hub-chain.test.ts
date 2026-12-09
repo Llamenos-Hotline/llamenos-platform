@@ -39,6 +39,8 @@ const mocks = vi.hoisted(() => ({
   grantsFail: null as Error | null,
   /** The members the server reports erased. */
   erased: [] as string[],
+  /** While set, a group epoch's append waits on it: a re-key held open. */
+  epochGate: null as Promise<void> | null,
 }))
 
 vi.mock('./key-manager', async importOriginal => ({
@@ -57,6 +59,7 @@ vi.mock('./api', () => ({
     return { links: [{ seqNo: 1, signerPubkey: user }] }
   }),
   appendHubChainLink: vi.fn(async (_hub: string, link: unknown) => {
+    if ((link as { rotate?: string }).rotate && mocks.epochGate) await mocks.epochGate
     const failure = mocks.appendFails.shift()
     if (failure) throw failure
     mocks.appended.push(link)
@@ -123,7 +126,7 @@ vi.mock('./platform', async importOriginal => ({
 }))
 vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
 
-const { appendKeyringLinks, assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
+const { appendKeyringLinks, assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
 const { erasureRevocations, grantPendingEpochs, groupKeysPendingWork } = await import('./group-keys')
 const { revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
@@ -139,6 +142,7 @@ function newHub(): string {
 }
 
 beforeEach(() => {
+  mocks.epochGate = null
   mocks.pages = []
   mocks.fetchFails = false
   mocks.signers = []
@@ -479,7 +483,7 @@ describe('a removal rotates in the same action (#2961)', () => {
       group('escrowed', ['']),
       group('responders', [MEMBER, '']),
     ]
-    await setMemberBundles(hub, SIGNER, MEMBER, [])
+    await (await setMemberBundles(hub, SIGNER, MEMBER, [])).rekeyed
     expect(appended()).toEqual(['roleRevoke', 'removal:members', 'removal:responders'])
     expect(granted()).toEqual(['members', 'responders'])
     expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['theirs', 'escrowed'])
@@ -489,8 +493,55 @@ describe('a removal rotates in the same action (#2961)', () => {
     const hub = newHub()
     chainOf(hub, ['role-reviewer'])
     mocks.stale = [group('admin', [MEMBER])]
-    await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])
+    await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rekeyed
     expect(appended()).toEqual(['roleGrant', 'roleRevoke', 'removal:admin'])
+  })
+
+  // The UI reports a removal or a role change when its links land (#3247). The
+  // re-key is one removal epoch per group, each on a fresh verification, and it
+  // must not hold a dialog open. It must still finish before anything else
+  // appends to the hub. Until it lands the crate refuses to seal to those groups.
+  it('resolves once the revoke lands; the re-key holds the hub queue until it ends', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-volunteer'])
+    mocks.stale = [group('members', [MEMBER])]
+    let open!: () => void
+    mocks.epochGate = new Promise<void>(resolve => { open = resolve })
+    const change = await setMemberBundles(hub, SIGNER, MEMBER, [])
+    // The removal stands before its re-key has appended anything.
+    expect(appended()).toEqual(['roleRevoke'])
+    let queuedDone = false
+    let settled = false
+    // Queued on the hub after the removal: it runs only once the re-key ends.
+    const queued = loadHubChain(hub).then(() => { queuedDone = true })
+    const allSettled = hubChainsSettled().then(() => { settled = true })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(queuedDone).toBe(false)
+    expect(settled).toBe(false)
+    expect(appended()).toEqual(['roleRevoke'])
+    open()
+    await change.rekeyed
+    expect(appended()).toEqual(['roleRevoke', 'removal:members'])
+    expect(granted()).toEqual(['members'])
+    await Promise.all([queued, allSettled])
+    expect(queuedDone).toBe(true)
+    expect(settled).toBe(true)
+  })
+
+  // Every hub keeps at least one admin. The server refuses the revoke that would
+  // strand it. Under the contract above that refusal must still reach the
+  // caller, so the UI shows an error and keeps the confirmation open, and the
+  // re-key must not run.
+  it('a last-admin refusal rejects the change and re-keys nothing', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-hub-admin'])
+    mocks.stale = [group('admin', [MEMBER])]
+    const refusal = new ApiError(409, '{"code":"chain_last_admin"}')
+    mocks.appendFails = [refusal]
+    await expect(setMemberBundles(hub, SIGNER, MEMBER, [])).rejects.toBe(refusal)
+    await hubChainsSettled()
+    expect(appended()).toEqual([])
+    expect(granted()).toEqual([])
   })
 
   it('a refused rotation leaves the removal standing and the groups rotation pending', async () => {
@@ -499,7 +550,7 @@ describe('a removal rotates in the same action (#2961)', () => {
     mocks.stale = [group('members', [MEMBER]), group('responders', [MEMBER])]
     // The revoke lands; the first epoch lands; the second is refused.
     mocks.appendFails = [undefined, undefined, new ApiError(500, '{"error":"unavailable"}')]
-    await expect(setMemberBundles(hub, SIGNER, MEMBER, [])).resolves.toBeDefined()
+    await expect(setMemberBundles(hub, SIGNER, MEMBER, []).then(c => c.rekeyed)).resolves.toBeDefined()
     expect(appended()).toEqual(['roleRevoke', 'removal:members'])
     expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['responders'])
     // The epoch that did land is still handed out: only this device holds its secret.
@@ -511,7 +562,7 @@ describe('a removal rotates in the same action (#2961)', () => {
     chainOf(hub, [])
     // Stale for an earlier reason: a join is no authority to act on it.
     mocks.stale = [group('members', [MEMBER])]
-    await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])
+    await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rekeyed
     expect(appended()).toEqual(['roleGrant'])
   })
 
@@ -520,7 +571,7 @@ describe('a removal rotates in the same action (#2961)', () => {
     chainOf(hub, ['role-hub-admin', 'role-volunteer'])
     mocks.stale = [group('admin', [MEMBER])]
     mocks.grantsFail = new ApiError(400, '{"error":"grant_unknown_group"}')
-    await expect(setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).resolves.toBeDefined()
+    await expect(setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer']).then(c => c.rekeyed)).resolves.toBeDefined()
     expect(appended()).toEqual(['roleRevoke', 'removal:admin'])
     expect(granted()).toEqual([])
     // Not logged and forgotten: this user's own grant of the new epoch is on disk, and shown.
@@ -537,7 +588,7 @@ describe('a removal rotates in the same action (#2961)', () => {
     const hub = newHub()
     chainOf(hub, ['role-volunteer'], ['calls:answer'])
     mocks.stale = [group('members', [MEMBER])]
-    await setMemberBundles(hub, SIGNER, MEMBER, [])
+    await (await setMemberBundles(hub, SIGNER, MEMBER, [])).rekeyed
     expect(appended()).toEqual(['roleRevoke'])
   })
 
@@ -559,7 +610,7 @@ describe('a removal rotates in the same action (#2961)', () => {
   it("an admin's own removal is not shown as an erasure's", async () => {
     const hub = newHub()
     chainOf(hub, ['role-volunteer'])
-    await setMemberBundles(hub, SIGNER, MEMBER, [])
+    await (await setMemberBundles(hub, SIGNER, MEMBER, [])).rekeyed
     expect(appended()).toEqual(['roleRevoke'])
     // A notice on every revoke would hide the one a server talked this device into.
     expect(erasureRevocations(hub)).toEqual([])

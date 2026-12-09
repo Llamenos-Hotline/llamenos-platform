@@ -353,8 +353,9 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
       if (!hubId || !publicKey) throw new Error('no hub or device key')
       await setMemberBundles(hubId, publicKey, user.pubkey, [newRoleId])
       onUpdate({ ...user, roles: [newRoleId] })
-      // A revoke has already re-keyed in the same action (setMemberBundles); the
-      // jobs pick up whatever it could not.
+      // The role change has landed. A revoke's re-key goes on in the hub's
+      // queue (setMemberBundles' `rekeyed`), and the jobs, queued behind it,
+      // pick up whatever it could not.
       void runAdminJobs([hubId], publicKey)
     } catch {
       toast(t('common.error'), 'error')
@@ -382,6 +383,8 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
       await deleteUser(user.pubkey)
       // Then out of the hub's chain, or the chain would go on listing a deleted
       // account with its bundles.
+      // Resolves once the revokes land. The re-key goes on in the hub's queue,
+      // and the jobs queue behind it.
       await setMemberBundles(hubId, publicKey, user.pubkey, [])
       onDelete()
       void runAdminJobs([hubId], publicKey)
