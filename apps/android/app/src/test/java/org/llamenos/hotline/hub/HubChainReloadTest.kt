@@ -169,7 +169,11 @@ class HubChainReloadTest {
     fun `a reload racing the loads that add and remove in-flight verifications answers only from a chain read after it was called`() {
         bounded("the race") {
             repeat(ROUNDS) { round -> coroutineScope {
+                // A verification is in flight and has already read the chain when the
+                // reloads arrive: joining it would answer from a read before the call.
+                val (arrived, release) = hold(reads.get() + 1)
                 val loads = (1..RACERS).map { async { service.load(hub) } }
+                withContext(Dispatchers.IO) { check(arrived.await(HANG_SECONDS, TimeUnit.SECONDS)) }
                 val reloads = (1..RACERS).map {
                     async {
                         val readsBefore = reads.get()
@@ -180,8 +184,43 @@ class HubChainReloadTest {
                         )
                     }
                 }
-                (loads + reloads).awaitAll()
+                // More writers, and the held one leaving inFlight, race the reloads' reads.
+                val more = (1..RACERS).map { async { service.load(hub) } }
+                launch { release.countDown() }
+                (loads + reloads + more).awaitAll()
             } }
+        }
+    }
+
+    @Test
+    fun `reload reads the in-flight verifications under the lock their writers take`() {
+        val lock = HubChainService::class.java.getDeclaredField("queuesLock").apply { isAccessible = true }.get(service)
+        val reloader = Thread { runBlocking { service.reload(hub) } }
+        val loader = Thread { runBlocking { service.load(hub) } }
+        synchronized(lock) {
+            reloader.start()
+            loader.start()
+            // Each is held at the monitor in its own frame — reload not merely inside the
+            // load it goes on to call.
+            awaitBlockedIn(reloader, "reload")
+            awaitBlockedIn(loader, "load")
+        }
+        reloader.join(TimeUnit.SECONDS.toMillis(HANG_SECONDS))
+        loader.join(TimeUnit.SECONDS.toMillis(HANG_SECONDS))
+        assertTrue("a reload or load never finished once the lock was free", !reloader.isAlive && !loader.isAlive)
+    }
+
+    /** Returns once [thread] waits for a monitor in [HubChainService]'s method [method]. */
+    private fun awaitBlockedIn(thread: Thread, method: String) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_SECONDS)
+        while (true) {
+            // The stack is read between two BLOCKED readings: while the test holds the
+            // monitor a blocked thread cannot move, so the frame is where it waits.
+            val blockedBefore = thread.state == Thread.State.BLOCKED
+            val frame = thread.stackTrace.firstOrNull { it.className == HubChainService::class.java.name }
+            if (blockedBefore && thread.state == Thread.State.BLOCKED && frame?.methodName == method) return
+            check(System.nanoTime() < deadline) { "${thread.name} never waited for queuesLock in $method: ${thread.state} at $frame" }
+            Thread.onSpinWait()
         }
     }
 
