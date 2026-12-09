@@ -4969,7 +4969,7 @@
       "refused": "Kle ki pa t ka pataje: {{count}} ({{codes}}). Lòt yo te pataje.",
       "rotationPending": "Wotasyon kle an atant pou {{count}} gwoup: yon moun ki te kite, oswa yon kle sekès yo ranplase, ka toujou li yo jiskaske yo chanje kle yo.",
       "grantsPending": "Nouvo kle pou {{count}} gwoup poko pataje: aparèy sa a kenbe yo an sekirite epi l ap eseye distribye yo ankò.",
-      "erasureRevoked": "Aparèy sa a retire {{count}} manm paske sèvè a di yo te efase: {{members}}. Si youn nan yo pa t efase, ba li aksè ankò.",
+      "erasureRevoked": "Aparèy sa a retire {{count}} manm paske sèvè a di yo te efase oswa dezaktive: {{members}}. Si youn nan yo pa t konsa, ba li aksè ankò.",
       "rewrapPending": "Re-anvlòp an atant pou {{count}} eleman: y ap pase sou kle aktyèl yo pwochen fwa aparèy yon administratè mache."
     }
   }

@@ -313,8 +313,9 @@ export const hubFoundingResponseSchema = z.object({
 export type HubFoundingResponse = z.infer<typeof hubFoundingResponseSchema>
 
 /**
- * The members a hub's chain still lists whose account has been erased (#2961
- * Model 3): the queue of the admin-client job that signs their `role_revoke`s.
+ * The members a hub's chain still lists whose account has been erased or
+ * deactivated (#2961 Model 3): the queue of the admin-client job that signs
+ * their `role_revoke`s, after which every group they could hold rotates.
  */
 export const hubErasedMembersResponseSchema = z.object({ members: z.array(hex32Schema) })
 export type HubErasedMembersResponse = z.infer<typeof hubErasedMembersResponseSchema>

@@ -364,12 +364,13 @@ routes.patch('/:hubId',
 // removes one, and the server writes `hub_roles` from the crate's state_after.
 // There is no unsigned member write.
 
-// The erased members an admin device signs out: erasure cannot sign a chain
-// link, and the chain lists them until a device does (#2961 Model 3).
+// The members an admin device signs out because their account left: erasure
+// and deactivation cannot sign a chain link, and the chain lists them until a
+// device does (#2961 Model 3). The path predates deactivation joining the queue.
 routes.get('/:hubId/erased-members',
   describeRoute({
     tags: ['Hubs'],
-    summary: 'Members the hub chain still lists whose account has been erased',
+    summary: 'Members the hub chain still lists whose account has been erased or deactivated',
     responses: {
       200: {
         description: 'Their pubkeys',
@@ -382,7 +383,7 @@ routes.get('/:hubId/erased-members',
   requirePermission('hubs:manage-members'),
   async (c) => {
     const hubId = c.req.param('hubId')
-    return c.json({ members: await c.get('services').hubChain.erasedMembers(hubId) })
+    return c.json({ members: await c.get('services').hubChain.departedAccountMembers(hubId) })
   },
 )
 

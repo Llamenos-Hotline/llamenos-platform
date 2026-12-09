@@ -80,18 +80,23 @@ Response: { "bundles": [{ "bundle": string, "permissions": string[] }] }
 GET /api/hubs/:hubId/erased-members
 Permission: hubs:manage-members
 Response: { "members": string[] }
-// Members the chain still lists whose account has been erased. Erasure signs no link, so until a role_revoke
-// lands no group they read is rotation pending and every epoch they hold stays current. An admin device's
-// `revoke-erased-members` job revokes every bundle they hold, then rotates. Meanwhile the server stores no
-// grant owned by an erased account, releases the conversations they had claimed, and refuses to assign one
-// to them (409 assignee_erased). That job runs on desktop, Android and iOS.
-// Who is erased is this server's word, so a lying server could have an admin device revoke a real member.
+// Members the chain still lists whose account has been erased or deactivated. Neither erasure nor
+// deactivation signs a link, so until a role_revoke lands no group they read is rotation pending and every
+// epoch they hold stays current: a deactivated member would keep a usable key. An admin device's
+// `revoke-erased-members` job revokes every bundle they hold, then `maintain-groups` rotates every group they
+// could hold. Meanwhile the server stores no grant owned by an erased or deactivated account. For an erased
+// account it also releases the conversations they had claimed and refuses to assign one to them
+// (409 assignee_erased). That job runs on desktop, Android and iOS. A deactivated member who is reactivated is
+// not a member again until an admin grants them a role: the revoke stands. (The path predates deactivation
+// joining this queue.)
+// Who left is this server's word, so a lying server could have an admin device revoke a real member.
 // Two records make that noticeable. When the chain append that removes a member lands and their account is
 // erased, the `userRemoved` audit entry carries `trigger: "[erased]"` (the audit log's account-erasure
-// marker) with `signerUser` and `signerDevice`; an admin's own removal of a member who is not erased carries
-// none of them. And the admin device that signed the revoke shows "signed out N member(s) because the server
-// reported them erased" in its group-keys banner, which a server cannot suppress the way it can skip its own
-// audit entry.
+// marker) with `signerUser` and `signerDevice`; for a deactivated account it carries
+// `trigger: "[deactivated]"` with the same two. An admin's own removal of a member whose account is neither
+// carries none of them. And the admin device that signed the revoke shows "signed out N member(s) because the
+// server reported them erased or deactivated" in its group-keys banner, which a server cannot suppress the way
+// it can skip its own audit entry.
 
 GET /api/hubs/:hubId/pending-members
 Permission: hubs:manage-members

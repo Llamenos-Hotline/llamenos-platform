@@ -719,7 +719,7 @@ export class ErasureService {
       // rotate — and this transaction cannot make that happen: membership is
       // the hub chain's, which only a device signs, so the chain still lists
       // them. The admin-client job `revoke-erased-members` signs their
-      // `role_revoke`s (`HubChainService.erasedMembers` is its queue), which
+      // `role_revoke`s (`HubChainService.departedAccountMembers` is its queue), which
       // makes the groups "rotation pending" (#2961 Model 3). Until an admin's
       // device runs it, those epochs stay current.
       await tx.delete(groupGrants).where(eq(groupGrants.ownerUser, userId))

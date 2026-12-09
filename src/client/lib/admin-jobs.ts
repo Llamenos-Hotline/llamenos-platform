@@ -189,13 +189,14 @@ function isMember(state: HubChainState, signer: string): boolean {
 }
 
 /**
- * Sign erased members out of the hub (#2961 Model 3). Erasure is the server's
- * act and signs no link: until a `role_revoke` lands the chain lists the erased
- * member, no group they read is "rotation pending", and every epoch they hold
- * stays current. This job revokes every bundle the verified state shows them
- * holding; {@link maintainGroups}, which runs after it, then rotates.
+ * Sign erased and deactivated members out of the hub (#2961 Model 3). Erasure
+ * and deactivation are the server's acts and sign no link: until a
+ * `role_revoke` lands the chain lists the member, no group they read is
+ * "rotation pending", and every epoch they hold stays current. This job
+ * revokes every bundle the verified state shows them holding;
+ * {@link maintainGroups}, which runs after it, then rotates.
  *
- * Who was erased is the server's word, the one thing here the chain cannot
+ * Who was erased or deactivated is the server's word, the one thing here the chain cannot
  * prove. A lying server could have this device sign a real member out. That
  * adds no reader and no authority — a revoke only takes access away — and the
  * member can be granted again; the crate and the server refuse a revoke that

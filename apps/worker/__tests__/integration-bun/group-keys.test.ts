@@ -365,7 +365,7 @@ describe('erasure (#2961 Model 3)', () => {
   it('an admin device signs the erased member off the chain, the group rotates, and nothing sealed after opens with what they held', async () => {
     const { admin, vol, hubId } = await granted()
     expect(await membersEpoch(hubId)).toBe(1)
-    expect(await chain.erasedMembers(hubId)).toEqual([])
+    expect(await chain.departedAccountMembers(hubId)).toEqual([])
 
     await erase(vol, admin)
     expect(await keys.grantsFor(hubId, vol.pubkey)).toEqual([])
@@ -378,9 +378,9 @@ describe('erasure (#2961 Model 3)', () => {
     expect(await keys.grantsFor(hubId, vol.pubkey)).toEqual([])
 
     // The admin device's job: revoke each bundle of each member the server lists as erased.
-    expect(await chain.erasedMembers(hubId)).toEqual([vol.pubkey])
+    expect(await chain.departedAccountMembers(hubId)).toEqual([vol.pubkey])
     const { effects } = await appendSignedEffects(hubId, admin, { type: 'role_revoke', user: vol.pubkey, bundle: 'role-volunteer' })
-    expect(await chain.erasedMembers(hubId)).toEqual([])
+    expect(await chain.departedAccountMembers(hubId)).toEqual([])
     // The removal is marked erasure-driven, for its audit entry (routes/hub-chain.ts).
     expect(effects.departed).toEqual([vol.pubkey])
     expect(effects.departedErased).toEqual([vol.pubkey])
@@ -444,13 +444,57 @@ describe('erasure (#2961 Model 3)', () => {
     ])
   })
 
+  it('a deactivated member is queued for sign-out like an erased one, gets no new grant, and loses the next epoch', async () => {
+    const { admin, vol, hubId } = await granted()
+    expect(await membersEpoch(hubId)).toBe(1)
+    // Deactivation is the server's act and signs no link (#2961 review of #3247).
+    await db.update(users).set({ active: false }).where(eq(users.pubkey, vol.pubkey))
+
+    // Until a device signs them out, an admin's pending-grant job still offers them epochs: none is stored.
+    const offered = await pendingGrantsOf(hubId, admin)
+    if (offered.length > 0) expect(await keys.putGrants(hubId, admin.pubkey, offered.filter(g => g.ownerUser === vol.pubkey))).toBe(0)
+
+    // The admin device's queue names them, and the revoke it signs is marked deactivation-driven.
+    expect(await chain.departedAccountMembers(hubId)).toEqual([vol.pubkey])
+    const { effects } = await appendSignedEffects(hubId, admin, { type: 'role_revoke', user: vol.pubkey, bundle: 'role-volunteer' })
+    expect(await chain.departedAccountMembers(hubId)).toEqual([])
+    expect(effects.departedDeactivated).toEqual([vol.pubkey])
+    expect(effects.departedErased).toEqual([])
+
+    // Off the chain, every group they could hold is rotation pending: the next epoch is not theirs.
+    await admin.load(hubId)
+    const { pending } = admin.call<{ pending: { group: string; departed: string[] }[] }>('rotationPending', { hub: hubId })
+    expect(pending.map(p => p.departed)).toEqual([[vol.pubkey]])
+    await chain.append(hubId, admin.call<HubChainLink>('rotateGroup', {
+      hub: hubId, signerUserHead: admin.head, target: { group: pending[0]!.group }, reason: 'removal',
+    }))
+    await keys.putGrants(hubId, admin.pubkey, await pendingGrantsOf(hubId, admin))
+    expect(await membersEpoch(hubId)).toBe(2)
+    await admin.load(hubId)
+    const after = admin.call<SealedTier>('sealTier', {
+      doc: doc(hubId, 'after-deactivation'), tier: 'hub', plaintextHex: hex('after deactivation'), groups: [{ kind: 'purpose', subject: 'members' }],
+    })
+    await vol.load(hubId)
+    expect(() => vol.call('openTier', { format: 2, doc: doc(hubId, 'after-deactivation'), tier: 'hub', blob: after.blob, headers: after.headers })).toThrow(/^no_held_epoch:/)
+  })
+
+  it('a grant for a deactivated account is verified and not stored', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    await db.update(users).set({ active: false }).where(eq(users.pubkey, vol.pubkey))
+    expect(await keys.putGrants(hubId, admin.pubkey, grants.filter(g => g.ownerUser === vol.pubkey))).toBe(0)
+    expect(await keys.grantsFor(hubId, vol.pubkey)).toEqual([])
+  })
+
   it('an admin removing a member who is not erased is not marked erasure-driven', async () => {
     const { admin, vol, hubId } = await granted()
-    expect(await chain.erasedMembers(hubId)).toEqual([])
+    expect(await chain.departedAccountMembers(hubId)).toEqual([])
     const { effects } = await appendSignedEffects(hubId, admin, { type: 'role_revoke', user: vol.pubkey, bundle: 'role-volunteer' })
     expect(effects.departed).toEqual([vol.pubkey])
     // An audit log that marked every removal as an erasure's would hide the one that was.
     expect(effects.departedErased).toEqual([])
+    expect(effects.departedDeactivated).toEqual([])
   })
 })
 

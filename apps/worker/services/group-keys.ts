@@ -137,9 +137,10 @@ export class GroupKeysService {
    * The caller must be the granter: a grant is accountable to who uploaded it.
    * Idempotent: a grant already stored is left as it is.
    *
-   * A grant owned by an erased account is verified and not stored. Erasure is
-   * the server's act, and the chain goes on listing the member until an admin
-   * device signs them out ({@link HubChainService.erasedMembers}), so until
+   * A grant owned by an erased or deactivated account is verified and not
+   * stored. Erasure and deactivation are the server's acts, and the chain goes
+   * on listing the member until an admin
+   * device signs them out ({@link HubChainService.departedAccountMembers}), so until
    * then another device's pending-grant job still offers them their epochs.
    */
   async putGrants(hubId: string, caller: string, grants: GroupGrant[]): Promise<number> {
@@ -160,9 +161,11 @@ export class GroupKeysService {
       const owners = [...new Set(grants.map(g => g.ownerUser).filter(o => o !== ''))]
       const accounts = owners.length === 0
         ? []
-        : await tx.select({ pubkey: users.pubkey, status: users.status }).from(users).where(inArray(users.pubkey, owners)).for('share')
-      const erased = new Set(accounts.filter(a => a.status === 'erased').map(a => a.pubkey))
-      const rows = grants.filter(g => !erased.has(g.ownerUser)).map(g => ({
+        : await tx.select({ pubkey: users.pubkey, status: users.status, active: users.active }).from(users).where(inArray(users.pubkey, owners)).for('share')
+      // A deactivated account is held out the same way until its revoke lands:
+      // a pending-grant job would otherwise hand it the epoch that rotation made.
+      const heldOut = new Set(accounts.filter(a => a.status === 'erased' || !a.active).map(a => a.pubkey))
+      const rows = grants.filter(g => !heldOut.has(g.ownerUser)).map(g => ({
         hubId,
         groupId: g.group,
         epoch: g.epoch,

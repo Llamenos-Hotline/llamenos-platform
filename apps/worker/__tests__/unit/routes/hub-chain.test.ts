@@ -19,7 +19,7 @@ vi.mock('@worker/lib/ws-events', () => ({ publishEvent: vi.fn() }))
 vi.mock('@worker/lib/ws-manager', () => ({ getConnectionManager: () => null }))
 vi.mock('@worker/telephony/registrar', () => ({ revokeSipIdentityIfRoleless: vi.fn().mockResolvedValue(undefined) }))
 
-const { default: hubChainRoutes } = await import('@worker/routes/hub-chain')
+const { default: hubChainRoutes, DEACTIVATED_TRIGGER } = await import('@worker/routes/hub-chain')
 
 const HUB = 'hub-1'
 const ADMIN_SEED = '11'.repeat(32)
@@ -66,7 +66,7 @@ const head = { seq: 5, hash: revoke.entryHash }
 
 describe('POST /hubs/:hubId/chain — a removal\'s audit entry', () => {
   it('marks a removal the server reports erased: the erasure trigger, the member, and the signing device', async () => {
-    const { app, log } = appWith({ head, departed: [MEMBER], departedErased: [MEMBER], joined: [], admitted: [] })
+    const { app, log } = appWith({ head, departed: [MEMBER], departedErased: [MEMBER], departedDeactivated: [], joined: [], admitted: [] })
     expect((await post(app)).status).toBe(201)
     expect(removals(log)).toEqual([{
       hubId: HUB,
@@ -81,8 +81,17 @@ describe('POST /hubs/:hubId/chain — a removal\'s audit entry', () => {
     }])
   })
 
+  it('marks a removal the server reports deactivated: the deactivation trigger, the member, and the signing device', async () => {
+    const { app, log } = appWith({ head, departed: [MEMBER], departedErased: [], departedDeactivated: [MEMBER], joined: [], admitted: [] })
+    expect((await post(app)).status).toBe(201)
+    expect(removals(log)).toEqual([{
+      hubId: HUB,
+      details: { target: MEMBER, via: 'chain', seq: 5, trigger: DEACTIVATED_TRIGGER, signerUser: ADMIN, signerDevice: revoke.signerDevice },
+    }])
+  })
+
   it('an admin\'s own removal of a member who is not erased carries no erasure marker', async () => {
-    const { app, log } = appWith({ head, departed: [MEMBER], departedErased: [], joined: [], admitted: [] })
+    const { app, log } = appWith({ head, departed: [MEMBER], departedErased: [], departedDeactivated: [], joined: [], admitted: [] })
     expect((await post(app)).status).toBe(201)
     const [entry] = removals(log)
     expect(entry).toEqual({ hubId: HUB, details: { target: MEMBER, via: 'chain', seq: 5 } })

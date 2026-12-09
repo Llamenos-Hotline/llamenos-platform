@@ -589,19 +589,19 @@ describe('hubs routes', () => {
 
   describe('GET /hubs/:hubId/erased-members', () => {
     it('lists the erased members still on the chain for a caller who manages members', async () => {
-      const erasedMembers = vi.fn().mockResolvedValue(['b'.repeat(64)])
-      const { app } = createTestApp({ permissions: ['hubs:manage-members'], hubId: 'hub-1', serviceMock: { hubChain: { erasedMembers } } })
+      const departedAccountMembers = vi.fn().mockResolvedValue(['b'.repeat(64)])
+      const { app } = createTestApp({ permissions: ['hubs:manage-members'], hubId: 'hub-1', serviceMock: { hubChain: { departedAccountMembers } } })
       const res = await app.request('/hubs/hub-1/erased-members')
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ members: ['b'.repeat(64)] })
-      expect(erasedMembers).toHaveBeenCalledWith('hub-1')
+      expect(departedAccountMembers).toHaveBeenCalledWith('hub-1')
     })
 
     it('refuses (403) a member who does not manage members', async () => {
-      const erasedMembers = vi.fn()
-      const { app } = createTestApp({ permissions: ['calls:answer'], hubId: 'hub-1', serviceMock: { hubChain: { erasedMembers } } })
+      const departedAccountMembers = vi.fn()
+      const { app } = createTestApp({ permissions: ['calls:answer'], hubId: 'hub-1', serviceMock: { hubChain: { departedAccountMembers } } })
       expect((await app.request('/hubs/hub-1/erased-members')).status).toBe(403)
-      expect(erasedMembers).not.toHaveBeenCalled()
+      expect(departedAccountMembers).not.toHaveBeenCalled()
     })
   })
 

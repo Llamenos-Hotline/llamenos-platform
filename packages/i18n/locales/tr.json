@@ -4968,7 +4968,7 @@
       "refused": "Paylaşılamayan anahtarlar: {{count}} ({{codes}}). Diğerleri paylaşıldı.",
       "rotationPending": "{{count}} grup için anahtar değişimi bekliyor: anahtarlar değiştirilene kadar ayrılan biri veya değiştirilmiş bir emanet anahtarı bunları hâlâ okuyabilir.",
       "grantsPending": "{{count}} grubun yeni anahtarları henüz paylaşılmadı: bu cihaz onları güvenle saklıyor ve dağıtmayı yeniden deneyecek.",
-      "erasureRevoked": "Sunucu silindiklerini bildirdiği için bu cihaz {{count}} üyeyi çıkardı: {{members}}. Aralarında silinmemiş biri varsa ona yeniden erişim verin.",
+      "erasureRevoked": "Sunucu silindiklerini veya devre dışı bırakıldıklarını bildirdiği için bu cihaz {{count}} üyeyi çıkardı: {{members}}. Aralarında durumu böyle olmayan biri varsa ona yeniden erişim verin.",
       "rewrapPending": "{{count}} öğe için yeniden sarma bekliyor: bir yöneticinin cihazı bir sonraki çalıştığında mevcut anahtarlara taşınacaklar."
     }
   }

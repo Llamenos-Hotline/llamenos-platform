@@ -4973,7 +4973,7 @@
       "refused": "Llave ña ko̱ ni kivi taji: {{count}} ({{codes}}). Inka ña ni taji.",
       "rotationPending": "Kúu ndátu̱ ña nasama llave {{count}} tiin: iin ñayiví ña ni̱ kee, á iin llave escrow ña ni̱ nasama, kúú ka'vi tukú ña nda tá nasama llave.",
       "grantsPending": "Llave jaá ña {{count}} tiin tu̱ ña'a ka ña: aparato yó'o ndáa va̱'a ña ta nandukú tukú ña taxi ña.",
-      "erasureRevoked": "Aparato yó'o tava {{count}} ñayuu, chi servidor ka̱'a̱n ña xi̱nú ña'a: {{members}}. Tú iin ñayuu kǒo xi̱nú, taxi tukú ña ki̱ʼvi̱ ña.",
+      "erasureRevoked": "This device signed out {{count}} member(s) because the server reported them erased or deactivated: {{members}}. If any of them was not, grant them access again.",
       "rewrapPending": "Kúu ndátu̱ ña nachiyo tuku {{count}} ña: ná ya'a ña nu̱ú llave vitin tá kida tuku aparato iin admin."
     }
   }

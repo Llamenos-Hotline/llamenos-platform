@@ -47,6 +47,13 @@ function erasureTrigger(link: HubChainLink): { trigger: typeof ERASED_ACTOR; sig
   return { trigger: ERASED_ACTOR, signerUser: link.signerUser, signerDevice: link.signerDevice }
 }
 
+/** The `trigger` of a removal whose member's account is deactivated: the same job signed it, on the same word. */
+export const DEACTIVATED_TRIGGER = '[deactivated]'
+
+function deactivationTrigger(link: HubChainLink): { trigger: typeof DEACTIVATED_TRIGGER; signerUser: string; signerDevice: string } {
+  return { trigger: DEACTIVATED_TRIGGER, signerUser: link.signerUser, signerDevice: link.signerDevice }
+}
+
 routes.get('/',
   describeRoute({
     tags: ['Hubs'],
@@ -108,6 +115,7 @@ routes.post('/',
         await audit(services.audit, 'userAdded', actor, { target: user, via: 'chain', seq: link.seq }, undefined, hubId)
       }
       const erased = new Set(effects.departedErased)
+      const deactivated = new Set(effects.departedDeactivated)
       for (const user of effects.departed) {
         // Their live relay subscription for this hub goes now, not at the next
         // periodic membership revalidation (#1655).
@@ -119,7 +127,7 @@ routes.post('/',
           target: user,
           via: 'chain',
           seq: link.seq,
-          ...(erased.has(user) ? erasureTrigger(link) : {}),
+          ...(erased.has(user) ? erasureTrigger(link) : deactivated.has(user) ? deactivationTrigger(link) : {}),
         }, undefined, hubId)
       }
       // Every remaining member device re-verifies and re-adopts its grants

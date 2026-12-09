@@ -80,10 +80,16 @@ export interface AppendEffects {
   /**
    * The `departed` whose account is erased (`users.status`): an erasure, not an
    * admin's own decision, is why a device signed them out — the admin-client
-   * job `revoke-erased-members` acting on {@link HubChainService.erasedMembers}.
+   * job `revoke-erased-members` acting on {@link HubChainService.departedAccountMembers}.
    * The route marks their removal so in the audit log (#2961 Model 3).
    */
   departedErased: string[]
+  /**
+   * The `departed` whose account is deactivated and not erased: a deactivation
+   * signs no link either, so the same job signs them out (#2961 review of
+   * #3247). The route marks their removal deactivation-driven.
+   */
+  departedDeactivated: string[]
   /** Users the chain lists who it did not before. */
   joined: string[]
   /** Pending members whose every invited bundle the chain now grants (their row is gone). */
@@ -279,15 +285,16 @@ export class HubChainService {
     const isMember = new Set(verified.state.members.map(m => m.user))
     const departed = [...wasMember].filter(u => !isMember.has(u))
     for (const user of departed) await revokeHubDepartureInTx(tx, hubId, user)
-    const departedErased = departed.length === 0 ? [] : (await tx
-      .select({ pubkey: users.pubkey })
+    const departedAccounts = departed.length === 0 ? [] : await tx
+      .select({ pubkey: users.pubkey, status: users.status, active: users.active })
       .from(users)
-      .where(and(inArray(users.pubkey, departed), eq(users.status, 'erased')))
-      .orderBy(asc(users.pubkey))).map(r => r.pubkey)
+      .where(and(inArray(users.pubkey, departed), or(eq(users.status, 'erased'), eq(users.active, false))))
+      .orderBy(asc(users.pubkey))
     return {
       head: verified.head,
       departed,
-      departedErased,
+      departedErased: departedAccounts.filter(a => a.status === 'erased').map(a => a.pubkey),
+      departedDeactivated: departedAccounts.filter(a => a.status !== 'erased' && !a.active).map(a => a.pubkey),
       joined: [...isMember].filter(u => !wasMember.has(u)),
       admitted,
     }
@@ -297,21 +304,25 @@ export class HubChainService {
     return this.db.transaction(tx => this.appendInTx(tx, hubId, link))
   }
 
-  // --- Erased members (#2961 Model 3) ---
+  // --- Members whose account left (#2961 Model 3) ---
 
   /**
-   * The members the chain still lists whose account has been erased: the
-   * admin-client job's queue. Erasure cannot sign a link, so until an admin
-   * device appends their `role_revoke`s no group they read is "rotation
-   * pending" and every epoch they hold stays current.
+   * The members the chain still lists whose account has been erased or
+   * deactivated: the admin-client job's queue (`revoke-erased-members`).
+   * Neither erasure nor deactivation can sign a link, so until an admin device
+   * appends their `role_revoke`s no group they read is "rotation pending" and
+   * every epoch they hold stays current — a deactivated member would keep a
+   * usable key. Once they are off the chain, `maintain-groups` rotates every
+   * group they could hold. A reactivated member is a member again only when an
+   * admin grants them a role.
    */
-  async erasedMembers(hubId: string): Promise<string[]> {
+  async departedAccountMembers(hubId: string): Promise<string[]> {
     const members = (await this.state(hubId))?.members.map(m => m.user) ?? []
     if (members.length === 0) return []
     const rows = await this.db
       .select({ pubkey: users.pubkey })
       .from(users)
-      .where(and(inArray(users.pubkey, members), eq(users.status, 'erased')))
+      .where(and(inArray(users.pubkey, members), or(eq(users.status, 'erased'), eq(users.active, false))))
       .orderBy(asc(users.pubkey))
     return rows.map(r => r.pubkey)
   }
@@ -558,7 +569,7 @@ export async function lockHubRolesCache(tx: Tx, pubkeys: Iterable<string>): Prom
  * `hubGrantableRoleIds` lets the server resolve, and a user the chain does not
  * list loses the hub. An erased account holds nothing, although the chain
  * lists it until an admin device signs it out
- * ({@link HubChainService.erasedMembers}). Only users with a `users` row are
+ * ({@link HubChainService.departedAccountMembers}). Only users with a `users` row are
  * cached — a grant may name a user who has not registered yet, and
  * {@link cacheChainRolesOfRegistrant} derives their cache when they do.
  */
