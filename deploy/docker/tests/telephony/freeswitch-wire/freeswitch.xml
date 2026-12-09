@@ -1,0 +1,85 @@
+<document type="freeswitch/xml">
+  <!--
+    The FreeSWITCH the wire harness runs against (../run-freeswitch-wire.sh).
+
+    This is what an operator who changed nothing looks like: ONE external SIP profile
+    and the gateway the bridge dials (`sofia/gateway/trunk/<number>`), with every
+    caller-ID and display setting left at FreeSWITCH's default. In particular it sets
+    neither `send-display-update` nor `pass-callee-id`, both of which default to on —
+    freeswitch-wire-config.test.ts fails if either is ever set here, because a harness
+    that quietly switched them off would prove nothing about the operator who did not.
+
+    Test only: the ESL password, the host names and the 555-01xx numbers are not
+    secrets and belong to no real deployment.
+  -->
+  <section name="configuration">
+    <configuration name="switch.conf" description="core">
+      <settings>
+        <param name="loglevel" value="info"/>
+        <param name="rtp-start-port" value="16384"/>
+        <param name="rtp-end-port" value="16484"/>
+      </settings>
+    </configuration>
+    <configuration name="modules.conf" description="modules">
+      <modules>
+        <load module="mod_console"/>
+        <load module="mod_event_socket"/>
+        <load module="mod_sofia"/>
+        <load module="mod_commands"/>
+        <load module="mod_dptools"/>
+        <load module="mod_dialplan_xml"/>
+      </modules>
+    </configuration>
+    <configuration name="acl.conf" description="the harness network is the only one that reaches this container">
+      <network-lists>
+        <list name="harness" default="deny">
+          <node type="allow" cidr="0.0.0.0/0"/>
+        </list>
+      </network-lists>
+    </configuration>
+    <configuration name="event_socket.conf" description="ESL, the bridge's control channel">
+      <settings>
+        <param name="listen-ip" value="0.0.0.0"/>
+        <param name="listen-port" value="8021"/>
+        <param name="password" value="@WIRE_PBX_PASSWORD@"/>
+        <param name="apply-inbound-acl" value="harness"/>
+      </settings>
+    </configuration>
+    <configuration name="sofia.conf" description="SIP">
+      <global_settings>
+        <param name="log-level" value="0"/>
+      </global_settings>
+      <profiles>
+        <profile name="external">
+          <gateways>
+            <!-- ringEndpoint('freeswitch', n) is sofia/gateway/trunk/n. The "carrier" is the
+                 harness's phone, which answers as a hostile UA (see sip-peers.ts). -->
+            <gateway name="trunk">
+              <param name="proxy" value="harness:5080"/>
+              <param name="register" value="false"/>
+            </gateway>
+          </gateways>
+          <settings>
+            <param name="sip-ip" value="$${local_ip_v4}"/>
+            <param name="rtp-ip" value="$${local_ip_v4}"/>
+            <param name="sip-port" value="5080"/>
+            <param name="context" value="public"/>
+            <param name="dialplan" value="XML"/>
+            <param name="auth-calls" value="false"/>
+            <param name="inbound-codec-prefs" value="PCMU"/>
+            <param name="outbound-codec-prefs" value="PCMU"/>
+          </settings>
+        </profile>
+      </profiles>
+    </configuration>
+  </section>
+  <section name="dialplan" description="the hotline parks the call; the bridge answers it and rings the volunteers over ESL">
+    <context name="public">
+      <extension name="hotline">
+        <condition field="destination_number" expression="^15550100$">
+          <action application="park"/>
+        </condition>
+      </extension>
+    </context>
+  </section>
+</document>
