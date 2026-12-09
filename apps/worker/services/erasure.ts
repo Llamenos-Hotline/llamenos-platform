@@ -1348,20 +1348,25 @@ export class ErasureService {
   }
 
   /**
-   * Get-or-create the user's audit key row, serialised per user.
+   * Get-or-create the user's audit key row.
    *
    * Two first-entry writers racing on different hub chains must not each
-   * generate a key and overwrite each other — entries sealed with the losing
-   * key would be undecryptable by everyone. A per-user advisory lock makes
-   * creation single-file; the row actually stored is always the one returned,
-   * so every caller encrypts with the key the database holds.
+   * store a key and overwrite each other — entries sealed with the losing key
+   * would be undecryptable by everyone. The insert never overwrites: the
+   * second writer's insert waits on the first's row, finds it, and re-reads
+   * it, so the row actually stored is always the one returned and every
+   * caller encrypts with the key the database holds.
    *
    * `create` produces the key material (caller owns the crypto); it runs at
-   * most once per call, inside the lock.
+   * most once per call. A writer that loses the race discards what it made.
    *
-   * On `db`, the caller's transaction when there is one: the creation is then
-   * a savepoint of it, and its lock is held until the caller's transaction
-   * ends — a key made for an entry that rolls back is rolled back with it.
+   * On `db`, the caller's transaction when there is one (AuditService.log
+   * `within`, #3668): the creation is then a savepoint of it and commits or
+   * rolls back with the entry. The per-user lock is therefore held until the
+   * caller's transaction ends, so it is taken SHARED — the mode
+   * `lockAuditActor` holds for every append. An exclusive hold to commit
+   * deadlocks against an append that holds a chain lock and waits for the
+   * shared one, which a savepoint does not release.
    */
   async ensureAuditUserKey(
     userPubkey: string,
@@ -1372,21 +1377,16 @@ export class ErasureService {
     if (existing) return existing
 
     return await db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${auditKeyLockKey(userPubkey)}))`)
-      const [raced] = await tx
-        .select()
-        .from(auditUserKeys)
-        .where(eq(auditUserKeys.userPubkey, userPubkey))
-        .limit(1)
-      if (raced) return raced
-
-      // Never re-mint a shredded key. executeErasure holds this lock while it
-      // marks the user erased and deletes the row, so under the lock a
-      // missing row for an erased user means "destroyed", not "not yet made".
+      // Never re-mint a shredded key. executeErasure holds this lock
+      // EXCLUSIVELY while it marks the user erased and deletes the row, so
+      // under the shared lock a missing row for an erased user means
+      // "destroyed", not "not yet made" — and a row made here before the
+      // erasure took the lock is committed by then, and deleted by it.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${auditKeyLockKey(userPubkey)}))`)
       if (await isErasedUser(tx, userPubkey)) return null
 
       const value = await create()
-      const [row] = await tx
+      const [inserted] = await tx
         .insert(auditUserKeys)
         .values({
           userPubkey,
@@ -1394,15 +1394,21 @@ export class ErasureService {
           adminEnvelopes: value.adminEnvelopes,
           createdAt: new Date(),
         })
-        .onConflictDoUpdate({
-          target: auditUserKeys.userPubkey,
-          set: { encryptedKey: value.encryptedKey, adminEnvelopes: value.adminEnvelopes },
-        })
+        .onConflictDoNothing({ target: auditUserKeys.userPubkey })
         .returning()
-      if (!row) {
-        throw new ServiceError(500, 'audit user key upsert returned no row')
+      if (inserted) return inserted
+
+      // Another writer's row: committed by the time the insert stopped
+      // waiting on it, so this statement sees it (READ COMMITTED).
+      const [stored] = await tx
+        .select()
+        .from(auditUserKeys)
+        .where(eq(auditUserKeys.userPubkey, userPubkey))
+        .limit(1)
+      if (!stored) {
+        throw new ServiceError(500, 'audit user key insert conflicted, yet no row is stored')
       }
-      return row
+      return stored
     })
   }
 
