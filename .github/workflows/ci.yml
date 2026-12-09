@@ -4047,6 +4047,18 @@ jobs:
       # what a self-hoster is told to set -- including, since #1622, the webhook IP
       # allowlist posture: production refuses to boot with no allowlist and no
       # explicit WEBHOOK_IP_ALLOWLIST=disabled.
+      #
+      # HTTP_PORT / HTTPS_PORT are the exception: this stack must not compete for
+      # 80 and 443 on a machine it does not own. A run on 2026-12-09 failed to bind
+      # host 443/tcp ("address already in use") and ejected an unrelated PR from the
+      # merge queue; it was the only such failure in the 30 days before. Which process
+      # held the port was never established. It is not a standing service of the
+      # runner image: a passing run on the same image (ubuntu-26.04, 20261129.15.1)
+      # had nothing listening on 80 or 443 before the stack started. The socket
+      # listings below exist to name the holder next time (#3664). Both ports here
+      # are unprivileged and below the ephemeral range, so no outbound connection can
+      # be sitting on them either. HTTPS_PORT carries the TCP and the UDP (HTTP/3)
+      # publish. The compose default stays 443.
       - name: Write a production .env
         run: |
           set -euo pipefail
@@ -4060,6 +4072,8 @@ jobs:
           STORAGE_ACCESS_KEY=smoketestaccess
           STORAGE_SECRET_KEY=$(openssl rand -hex 16)
           DOMAIN=localhost
+          HTTP_PORT=18080
+          HTTPS_PORT=18443
           HOTLINE_NAME=Llamenos
           ENVIRONMENT=production
           WEBHOOK_BASE_URL=https://smoke.invalid
@@ -4078,6 +4092,13 @@ jobs:
           source scripts/lib/server-hash-keys.sh
           ensure_hash_key_files deploy/docker/secrets 0444
           echo "wrote .env with $(grep -c . .env) values"
+
+      # `sudo`: without it `ss` omits the process holding another user's socket.
+      - name: List the host's listening sockets before the stack starts
+        run: |
+          set -euo pipefail
+          sudo ss -ltnp
+          sudo ss -lunp
 
       # No optional profiles. That is the point: the default deployment, which
       # is what a self-hoster gets, is the one that must work.
@@ -4212,6 +4233,58 @@ jobs:
             exit 1
           }
           echo "  ok    readiness is 200 with the Signal profile enabled"
+
+      # Everything above talks to the app from inside its container. This is the
+      # only check that goes in the way a client does: through the ingress, on the
+      # ports the .env published, verifying the certificate against Caddy's own
+      # local CA (DOMAIN=localhost, so no ACME).
+      - name: Assert the ingress serves on its published ports
+        run: |
+          set -euo pipefail
+          compose() { docker compose -p smoke --env-file .env -f deploy/docker/docker-compose.yml "$@"; }
+          http_port=$(sed -n 's/^HTTP_PORT=//p' .env)
+          https_port=$(sed -n 's/^HTTPS_PORT=//p' .env)
+
+          for proto in tcp udp; do
+            bound=$(compose port --protocol "$proto" caddy 443)
+            [ "$bound" = "0.0.0.0:$https_port" ] || {
+              echo "::error::the ingress publishes 443/$proto on '$bound', expected 0.0.0.0:$https_port"
+              exit 1
+            }
+            echo "  ok    443/$proto is published on $bound"
+          done
+
+          # `up` returns when the container is started, not when Caddy has issued
+          # its certificate and is serving.
+          ca="$RUNNER_TEMP/smoke-caddy-root.crt"
+          code=000
+          for _ in $(seq 1 24); do
+            compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$ca" >/dev/null 2>&1 &&
+              code=$(curl -sS --cacert "$ca" -o /dev/null -w '%{http_code}' "https://localhost:$https_port/api/health/ready") &&
+              [ "$code" = "200" ] &&
+              break
+            sleep 5
+          done
+          [ "$code" = "200" ] || {
+            echo "::error::https://localhost:$https_port/api/health/ready returned $code through the ingress, expected 200"
+            compose logs --tail=40 caddy
+            exit 1
+          }
+          echo "  ok    GET https://localhost:$https_port/api/health/ready -> $code"
+
+          code=$(curl -sS -o /dev/null -w '%{http_code}' "http://localhost:$http_port/")
+          [ "$code" = "308" ] || {
+            echo "::error::http://localhost:$http_port/ returned $code, expected a 308 redirect to HTTPS"
+            exit 1
+          }
+          echo "  ok    GET http://localhost:$http_port/ -> $code"
+
+      - name: List the host's listening sockets after a failure
+        if: failure()
+        run: |
+          set -euo pipefail
+          sudo ss -ltnp
+          sudo ss -lunp
 
       - name: Tear down
         if: always()
