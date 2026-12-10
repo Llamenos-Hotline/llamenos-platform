@@ -480,10 +480,11 @@ export class GroupKeysService {
    * that group awaits a removal rotation (`rotation_pending`): a departed
    * member can still hold its current epoch, and so whatever is sealed to it —
    * directly, or through a thread key whose secret is sealed to it. The same
-   * rule a client's keyring applies to a group it seals to; the server applies
-   * it to content that exists only in the app — every hub vocabulary value
-   * ({@link putHubValue}), and a message on a thread no carrier transmits —
-   * because a seal to an existing thread key never reaches that client check.
+   * rule a client's keyring applies to a group or thread generation it seals
+   * to; the server applies it to content that exists only in the app — every
+   * hub vocabulary value ({@link putHubValue}), and a message on a thread no
+   * carrier transmits — rather than relying on every client, including one
+   * that has not yet seen the removal, to.
    *
    * Content a carrier already sees in clear is sealed regardless (#3247,
    * operator ruling): a caller's inbound message, and a reply the carrier

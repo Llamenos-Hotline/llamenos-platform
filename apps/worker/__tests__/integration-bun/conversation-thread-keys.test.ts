@@ -532,13 +532,15 @@ describe('a pending rotation stalls only what exists in the app alone (#3247, op
     const sms = await groupId(hubId, SMS)
     expect((await keys.chainView(hubId)).pendingRotation.has(sms.group)).toBe(true)
 
-    // A client seal to the thread's fresh generation is accepted and stored.
+    // A client seal to the thread's fresh generation — from a device that has
+    // not yet seen the removal — is accepted and stored by the server.
     const clientSealed = await reply('in the window')
-    // The device's keyring still refuses to mint for a pending group, so an app
-    // with no generation of its own sends the plaintext the carrier transmits,
-    // and the server seals it — also accepted.
+    // A device that has seen it refuses to mint or seal for the pending group,
+    // so the app sends only the plaintext the carrier transmits, and the
+    // server seals it — also accepted.
     vol1.call('loadHub', { chain: await keys.chainInput(db, hubId) })
     expect(() => vol1.call('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [SMS, ADMINS] })).toThrow(/^rotation_pending:/)
+    expect(() => reply('sealed on a device that saw the removal')).toThrow(/^rotation_pending:/)
     const serverSealed = await service.addMessage({
       conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, plaintext: 'sealed by the server in the window' },
     })

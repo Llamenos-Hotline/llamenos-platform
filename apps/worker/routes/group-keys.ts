@@ -148,7 +148,7 @@ routes.post('/headers/rewrap',
     }
     // A re-wrap moves a header to its group's CURRENT epoch, never anywhere else.
     // `replaceHeader` re-checks that under the hub's key-write lock, with the
-    // `epoch_memberless` and `rotation_pending` refusals every user seal meets.
+    // `epoch_memberless` and `rotation_pending` refusals an app-only user seal meets.
     //
     // What no check here can establish: that `to` wraps the SAME DEK as the
     // header it replaces. The server holds no secret that opens either. A wrap

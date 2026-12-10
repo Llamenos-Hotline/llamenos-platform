@@ -796,9 +796,11 @@ export interface MemberBundlesChange {
  * asked for. The re-key goes on inside the same hold of the hub's queue, as
  * `rekeyed`. It is one `removal` epoch per group the user could read, each
  * built on a fresh verification of the chain. Until it lands, the crate refuses
- * to seal to any of those groups (`rotation_pending`), so nothing new reaches
- * the removed user however long it takes, and the UI says the hub is re-keying
- * (`isRekeyingRefusal`, lib/rekeying.ts). A caller that needs the new epochs, not just the
+ * to seal to any of those groups (`rotation_pending`), so nothing that exists
+ * only in the app reaches the removed user however long it takes, and the UI
+ * says the hub is re-keying (`isRekeyingRefusal`, lib/rekeying.ts). A reply a
+ * carrier transmits in clear is the exception: the server seals it (#3247,
+ * `sealReply`). A caller that needs the new epochs, not just the
  * removal, awaits `rekeyed`.
  *
  * The re-key belongs to the hub, not to the caller: a caller that goes away
