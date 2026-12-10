@@ -152,6 +152,9 @@ private final class ReplyServerStubURLProtocol: URLProtocol {
 @MainActor
 private final class RecordingThreadKeys: ConversationThreadKeys {
     var sealError: Error?
+    /// Every reply is left to the server to seal, as `ThreadKeysService` does for a
+    /// carrier-channel reply the keyring refused during a removal rotation (#3247).
+    var serverSeals = false
     private(set) var sealed: [(hubId: String, conversationId: String, text: String)] = []
     private var texts: [String: String] = [:]
 
@@ -171,12 +174,12 @@ private final class RecordingThreadKeys: ConversationThreadKeys {
         Dictionary(uniqueKeysWithValues: messages.map { ($0.id, texts[$0.id].map(ThreadOpenOutcome.opened) ?? .noKeyForThisDevice) })
     }
 
-    func seal(hubId: String, conversation: AppConversation, text: String) async throws -> (id: String, sealed: SealedTier) {
+    func seal(hubId: String, conversation: AppConversation, text: String) async throws -> (id: String, sealed: SealedTier?) {
         if let sealError { throw sealError }
         sealed.append((hubId, conversation.id, text))
         let id = UUID().uuidString.lowercased()
         texts[id] = text
-        return (id, Self.tier)
+        return (id, serverSeals ? nil : Self.tier)
     }
 }
 
@@ -303,6 +306,41 @@ final class ConversationReplyDeliveryTests: XCTestCase {
         XCTAssertTrue(ReplyServerStubURLProtocol.postBodies.isEmpty, "a reply nobody could read must not be sent")
         XCTAssertEqual(vm.replyText, "We hear you.", "the text must stay in the field")
         XCTAssertNotNil(vm.sendErrorMessage)
+    }
+
+    /// #3247: while a reader group awaits a removal rotation the keyring refuses to seal
+    /// for it, but a reply the carrier transmits in clear is not refused for that: it
+    /// goes with only its plaintext, the server seals it, and the carrier is handed it.
+    func testAReplyTheKeyringCannotSealDuringARotationStillReachesTheCarrier() async throws {
+        ReplyServerStubURLProtocol.reset()
+        let vm = try await makeViewModel()
+        threadKeys.serverSeals = true
+        vm.replyText = "We hear you."
+
+        await vm.sendReply()
+
+        let sent = try XCTUnwrap(ReplyServerStubURLProtocol.postBodies.first, "no reply reached the server")
+        XCTAssertNil(sent["sealed"], "no sealed copy is sent when the server seals")
+        XCTAssertFalse((sent["id"] as? String ?? "").isEmpty)
+        XCTAssertEqual(sent["plaintextForSending"] as? String, "We hear you.")
+        XCTAssertEqual(ReplyServerStubURLProtocol.handedToCarrier, ["We hear you."])
+        XCTAssertNil(vm.sendErrorMessage)
+        XCTAssertEqual(vm.replyText, "")
+    }
+
+    /// Only a `rotation_pending` refusal on a channel a carrier transmits hands the reply
+    /// to the server; a `web` thread's text exists only in the app, so the refusal stands.
+    func testOnlyARotationPendingRefusalOnACarrierChannelIsTheServersToSeal() {
+        struct Refusal: Error, CustomStringConvertible { let description: String }
+        let pending = Refusal(description: "v2 rejected (rotation_pending): group awaits rotation after a removal")
+        for channel in ["sms", "whatsapp", "signal", "rcs"] {
+            XCTAssertTrue(ThreadKeysService.serverSeals(channelType: channel, refusal: pending), channel)
+        }
+        XCTAssertFalse(ThreadKeysService.serverSeals(channelType: "web", refusal: pending))
+        XCTAssertFalse(ThreadKeysService.serverSeals(channelType: "sms", refusal: Refusal(description: "v2 rejected (stale_epoch): no")))
+        // A web thread's reply never carries its plaintext to the server.
+        XCTAssertNil(SendMessageRequest.reply(id: "m", sealed: RecordingThreadKeys.tier, text: "hi", channelType: "web").plaintextForSending)
+        XCTAssertEqual(SendMessageRequest.reply(id: "m", sealed: nil, text: "hi", channelType: "sms").plaintextForSending, "hi")
     }
 
     /// #2963: a hub whose authority chain this device has not verified gets no seal —

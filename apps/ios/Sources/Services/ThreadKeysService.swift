@@ -30,8 +30,10 @@ protocol ConversationThreadKeys: AnyObject {
     func bringCurrent(hubId: String, conversation: AppConversation) async throws
     /// Open each message with this device's generation or epoch secrets.
     func open(hubId: String, conversationId: String, messages: [ConversationMessage]) async -> [String: ThreadOpenOutcome]
-    /// Seal a reply as the `message` tier of a fresh message id, to the thread's fresh generation.
-    func seal(hubId: String, conversation: AppConversation, text: String) async throws -> (id: String, sealed: SealedTier)
+    /// Seal a reply as the `message` tier of a fresh message id, to the thread's fresh
+    /// generation — or leave it to the server to seal (`sealed` nil) when
+    /// `ThreadKeysService.serverSeals` says so (#3247).
+    func seal(hubId: String, conversation: AppConversation, text: String) async throws -> (id: String, sealed: SealedTier?)
 }
 
 /// What opening one message came to.
@@ -109,6 +111,17 @@ final class ThreadKeysService: ConversationThreadKeys {
     ) rethrows -> Bool {
         guard isFresh(generation, readers: readers, groups: groups) else { return false }
         return try signerCurrent(generation.record)
+    }
+
+    /// Whether a reply the keyring refused is the server's to seal (#3247). The keyring
+    /// refuses every mint and seal for a reader group awaiting a removal rotation
+    /// (`rotation_pending`), but a reply on a channel a carrier transmits is read by that
+    /// carrier in clear: refusing it would buy no confidentiality and cost the caller
+    /// their reply. It goes out with only its plaintext, and the server seals it to the
+    /// current epoch as it seals the caller's inbound message. On a thread no carrier
+    /// transmits, the refusal stands.
+    static func serverSeals(channelType: String, refusal: Error) -> Bool {
+        SealedConstants.carrierTransmits(channelType) && rejectionCode(refusal) == "rotation_pending"
     }
 
     /// The crate's closed rejection code of a v2 error (`no_held_epoch`, …).
@@ -245,16 +258,21 @@ final class ThreadKeysService: ConversationThreadKeys {
         return outcomes
     }
 
-    func seal(hubId: String, conversation: AppConversation, text: String) async throws -> (id: String, sealed: SealedTier) {
-        let record = try await freshGeneration(hubId: hubId, conversation: conversation, mine: true)
+    func seal(hubId: String, conversation: AppConversation, text: String) async throws -> (id: String, sealed: SealedTier?) {
         let id = UUID().uuidString.lowercased()
-        let sealed = try JSONDecoder().decode(SealedTier.self, from: try cryptoService.v2Call([
-            "op": "sealTier",
-            "doc": Self.messageDoc(hubId: hubId, conversationId: conversation.id, messageId: id),
-            "tier": SealedConstants.tierMessageName,
-            "plaintextHex": Data(text.utf8).map { String(format: "%02x", $0) }.joined(),
-            "threads": [try Self.jsonObject(record)],
-        ]))
-        return (id, sealed)
+        do {
+            let record = try await freshGeneration(hubId: hubId, conversation: conversation, mine: true)
+            let sealed = try JSONDecoder().decode(SealedTier.self, from: try cryptoService.v2Call([
+                "op": "sealTier",
+                "doc": Self.messageDoc(hubId: hubId, conversationId: conversation.id, messageId: id),
+                "tier": SealedConstants.tierMessageName,
+                "plaintextHex": Data(text.utf8).map { String(format: "%02x", $0) }.joined(),
+                "threads": [try Self.jsonObject(record)],
+            ]))
+            return (id, sealed)
+        } catch {
+            guard Self.serverSeals(channelType: conversation.channelType, refusal: error) else { throw error }
+            return (id, nil)
+        }
     }
 }

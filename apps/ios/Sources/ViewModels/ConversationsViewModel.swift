@@ -286,6 +286,8 @@ final class ConversationsViewModel {
     /// Seal and send a reply in the current conversation: the `message` tier, to the
     /// thread's fresh key generation (#2961, wire §2.7) — the readers are the thread's,
     /// never a list this device picks — beside the plaintext the carrier transmits.
+    /// While a reader group awaits a removal rotation, a reply the carrier transmits
+    /// goes with its plaintext alone and the server seals it (#3247).
     func sendReply() async {
         guard let conversationId = currentConversationId,
               let conversation = currentConversation,
@@ -299,7 +301,7 @@ final class ConversationsViewModel {
 
         do {
             let sealed = try await threadKeys.seal(hubId: hubId, conversation: conversation, text: text)
-            let request = SendMessageRequest(id: sealed.id, sealed: sealed.sealed, plaintextForSending: text)
+            let request = SendMessageRequest.reply(id: sealed.id, sealed: sealed.sealed, text: text, channelType: conversation.channelType)
 
             let _: ConversationMessage = try await apiService.request(
                 method: "POST",
