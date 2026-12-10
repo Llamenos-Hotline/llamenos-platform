@@ -390,6 +390,8 @@ export interface V2ServerOps {
   }
   mintThreadGen1: { request: { chain: HubChainInput; thread: string; readers: GroupRef[] }; answer: MintedGeneration1 }
   verifyGeneration: { request: { chain: HubChainInput; generation: ThreadGeneration }; answer: { ok: true } }
+  /** `false` once the generation's signing device is removed or its signer holds no hub permission: it takes nothing new. */
+  threadSignerCurrent: { request: { chain: HubChainInput; record: ThreadGenerationRecord }; answer: { current: boolean } }
   threadRid: { request: { hub: string; thread: string }; answer: { rid: string } }
   rkeyId: { request: { format: number; rkey: string }; answer: { rkeyId: string } }
   threadAssignee: { request: { chain: HubChainInput; user: string }; answer: { status: V2ThreadAssignee } }
@@ -475,6 +477,8 @@ export interface V2ClientOps {
   pendingGrants: { request: { hub: string; existing: GroupGrantIndex[] }; answer: { grants: GroupGrant[]; unreachable: V2Unreachable[] } }
   mintThread: { request: { hub: string; thread: string; gen: number; readers: GroupRef[] }; answer: ThreadGeneration }
   adoptThread: { request: { hub: string; generation: ThreadGeneration }; answer: { gen: number } }
+  /** The crate rule the server's freshness check shares: `false` once the signer left. */
+  threadSignerCurrent: { request: { hub: string; record: ThreadGenerationRecord }; answer: { current: boolean } }
   threadRid: { request: { hub: string; thread: string }; answer: { rid: string } }
   openIndexKey: { request: { wrap: IndexKeyWrap }; answer: { commitVerified: true; version: number } }
 }

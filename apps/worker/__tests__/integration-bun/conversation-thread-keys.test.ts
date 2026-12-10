@@ -23,6 +23,9 @@
  *   responders group rotated, nothing written later opens on their device.
  * - Removal and erasure release the threads assigned to the member, so nothing
  *   written later is sealed to their user group.
+ * - A generation whose signer has left — the signing device removed, or the
+ *   signer's role revoked — is stale on the server and on the client alike:
+ *   inbound content is still stored, sealed to the reader groups, and read.
  *
  * Needs DATABASE_URL (a per-run database, #2912). MUST run under `bun test`.
  */
@@ -43,7 +46,7 @@ import { ConversationsService, InboundUnreadableError } from '../../services/con
 import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { messagingContactHash } from '../../lib/messaging-contact-hash'
 import { v2ServerCallJson } from '@llamenos/crypto/ffi'
-import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
+import { DEVICE_KEM_FORMAT, createSigchainLinkMock, signDevicePopMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
 import { messageDocRef, respondersGroup, type GroupGrant, type GroupRef, type SealedHeader, type SealedTier, type ThreadGeneration, type V2Rotation } from '@protocol/schemas/sealed'
@@ -81,7 +84,7 @@ class Client {
     readonly encryptionSeed: Uint8Array,
     readonly kemSeed: Uint8Array,
     readonly pubkey: string,
-    readonly head: ChainHead,
+    public head: ChainHead,
   ) {}
 
   get seedHex() { return bytesToHex(this.signingSeed) }
@@ -171,6 +174,39 @@ async function makeClient(name: string): Promise<Client> {
     timestamp,
   }))
   return new Client(name, signingSeed, encryptionSeed, kemSeed, pubkey, { seq: 1, hash: link.entryHash })
+}
+
+/** Append a link to `user`'s sigchain, signed by `user`'s first device. */
+async function appendUserLink(user: Client, linkType: 'device_add' | 'device_remove', payload: Record<string, unknown>): Promise<void> {
+  const timestamp = new Date().toISOString()
+  const seq = user.head.seq + 1
+  const link = createSigchainLinkMock(user.signingSeed, crypto.randomUUID(), `${user.name}-dev`, seq, user.head.hash, timestamp, JSON.stringify(payload))
+  await db.transaction(tx => appendValidatedSigchainLink(tx, user.pubkey, {
+    seqNo: seq,
+    linkType,
+    payload,
+    signature: link.signature,
+    prevHash: user.head.hash,
+    hash: link.entryHash,
+    signerDeviceId: link.signerDeviceId,
+    signerPubkey: link.signerPubkey,
+    timestamp,
+  }))
+  user.head = { seq, hash: link.entryHash }
+}
+
+/** `user`'s second device, added to their sigchain: a client of its own, for the same user. */
+async function addDevice(user: Client): Promise<Client> {
+  const signingSeed = randomBytes(32)
+  const encryptionSeed = randomBytes(32)
+  const kemSeed = randomBytes(32)
+  const devicePubkey = bytesToHex(ed25519.getPublicKey(signingSeed))
+  const kem = bytesToHex(ml_kem768_x25519.keygen(kemSeed).publicKey)
+  await appendUserLink(user, 'device_add', {
+    type: 'device_add', deviceId: `${user.name}-dev2`, devicePubkey, deviceEncryptionPubkey: bytesToHex(x25519.getPublicKey(encryptionSeed)),
+    encryptionPubkey: kem, format: DEVICE_KEM_FORMAT, pop: signDevicePopMock(signingSeed, user.pubkey, kem, DEVICE_KEM_FORMAT),
+  })
+  return new Client(`${user.name}-dev2`, signingSeed, encryptionSeed, kemSeed, user.pubkey, user.head)
 }
 
 const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions)
@@ -508,6 +544,70 @@ describe('a reply waits for the rotation a removal makes due (#2961 review of #3
     await vol2.sync(hubId)
     expect(await vol2.read(hubId, conv, after.id)).toBe('refused:no_held_epoch')
     expect(await admin.read(hubId, conv, after.id)).toBe('after the rotation')
+  }, SCENARIO_MS)
+})
+
+describe('a generation whose signer left takes nothing new, and inbound still lands (#3247)', () => {
+  // The crate refuses to seal to a generation whose signing device is removed
+  // or whose signer holds no hub permission (`thread_signer_revoked`). If the
+  // server still called that generation fresh, every inbound caller message
+  // to the thread would be refused. It is stale instead, on the server and in
+  // the clients' freshness check: inbound is sealed to the reader groups, a
+  // client seal to it is refused `thread_stale`, and a client mints the next.
+  const signedThenLeft = async (leave: 'device' | 'role') => {
+    const { hubId, admin, vol1, vol2 } = await hub(true)
+    const contact = sender()
+    const conv = (await receive(hubId, contact, 'hello')).conversationId
+    // vol2's second device opens the thread first and signs generation 2.
+    const dev2 = await addDevice(vol2)
+    await grantPending(hubId, admin)
+    await dev2.sync(hubId)
+    await dev2.adoptThread(hubId, conv)
+    const g2 = dev2.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 2, readers: [SMS, ADMINS] })
+    await service.putThreadGeneration(conv, dev2.pubkey, g2)
+    const before = await receive(hubId, contact, 'before they left')
+    expect((await headersOf(conv, before.messageId))[0]).toMatchObject({ rk: 2, epoch: 2 })
+
+    if (leave === 'device') {
+      await appendUserLink(vol2, 'device_remove', { type: 'device_remove', deviceId: `${dev2.name}`, devicePubkey: bytesToHex(ed25519.getPublicKey(dev2.signingSeed)) })
+    } else {
+      await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
+    }
+
+    // The caller's next message is accepted, stored and readable — sealed to
+    // the reader groups, not to the generation whose signer left.
+    const after = await receive(hubId, contact, 'are you still there?')
+    const sms = await groupId(hubId, SMS)
+    const admins = await groupId(hubId, ADMINS)
+    expect((await headersOf(conv, after.messageId)).map(h => [h.rk, h.rid]).sort()).toEqual([[1, admins.group], [1, sms.group]].sort())
+    await vol1.sync(hubId)
+    await admin.sync(hubId)
+    expect(await vol1.read(hubId, conv, after.messageId)).toBe('are you still there?')
+    expect(await admin.read(hubId, conv, after.messageId)).toBe('are you still there?')
+    // What was written before stays readable.
+    expect(await vol1.read(hubId, conv, before.messageId)).toBe('before they left')
+
+    // The client's freshness check reads the same crate rule the server does.
+    expect(vol1.call<{ current: boolean }>('threadSignerCurrent', { hub: hubId, record: g2.record }).current).toBe(false)
+    expect(await keys.currentGenerationIfFresh(await keys.chainView(hubId), conv, [SMS, ADMINS])).toBeNull()
+    return { hubId, admin, vol1, conv, g2, contact }
+  }
+
+  it('the signing DEVICE is removed', async () => {
+    const { hubId, admin, vol1, conv, contact } = await signedThenLeft('device')
+    // The rotation the removal made due; then a responder mints the next
+    // generation, and inbound goes to it again.
+    await rotateAfterRemoval(hubId, admin)
+    await vol1.sync(hubId)
+    const g3 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [SMS, ADMINS] })
+    await service.putThreadGeneration(conv, vol1.pubkey, g3)
+    const next = await receive(hubId, contact, 'thank you')
+    expect((await headersOf(conv, next.messageId))[0]).toMatchObject({ rk: 2, epoch: 3 })
+    expect(await admin.read(hubId, conv, next.messageId)).toBe('thank you')
+  }, SCENARIO_MS)
+
+  it('the signer\'s ROLE is revoked', async () => {
+    await signedThenLeft('role')
   }, SCENARIO_MS)
 })
 

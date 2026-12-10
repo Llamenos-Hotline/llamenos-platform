@@ -104,6 +104,25 @@ fn stale_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, Rotation
     })
 }
 
+/// The group ids among `recipients` (a thread generation's reader groups).
+fn reader_groups(recipients: &[Recipient]) -> Vec<String> {
+    recipients
+        .iter()
+        .filter(|r| r.rk == RecipientKind::Group as u8)
+        .map(|r| r.rid.clone())
+        .collect()
+}
+
+/// [`thread_key::check_signer_current`] as a verdict: `false` for
+/// `thread_signer_revoked`, any other refusal passed on.
+fn signer_current(ctx: &HubContext, rec: &GenerationRecord) -> Result<bool, CryptoError> {
+    match thread_key::check_signer_current(ctx, rec) {
+        Ok(()) => Ok(true),
+        Err(e) if e.code() == "thread_signer_revoked" => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Refuse a tier whose thread headers name a thread other than the one its
 /// document belongs to (`thread_mismatch`): a message re-filed under another
 /// thread is refused by name on open, not opened with that thread's key.
@@ -313,7 +332,15 @@ struct HubKeys {
     input: Option<HubChainInput>,
     forked: bool,
     epochs: BTreeMap<(String, u64), Zeroizing<[u8; 32]>>,
-    threads: BTreeMap<(String, u32), Zeroizing<[u8; 32]>>,
+    threads: BTreeMap<(String, u32), HeldThread>,
+}
+
+/// A thread-key generation this device holds: its secret, and the groups its
+/// secret is sealed to — what a seal to it must not reach while any of them
+/// awaits a removal rotation ([`Keyring::seal_tier`]).
+struct HeldThread {
+    sk: Zeroizing<[u8; 32]>,
+    readers: Vec<String>,
 }
 
 /// The per-session keyring: per hub, the verified chain and every epoch and
@@ -505,7 +532,7 @@ impl Keyring {
                 }
                 keys.threads
                     .get(&(t.to_string(), h.epoch))
-                    .map(|sk| (CRYPTO_FORMAT_CURRENT, sk))
+                    .map(|held| (CRYPTO_FORMAT_CURRENT, &held.sk))
             }
         }
     }
@@ -547,6 +574,12 @@ impl Keyring {
                 t,
                 CRYPTO_FORMAT_CURRENT,
             )?);
+            // Through a thread key, a write reaches every group its secret is
+            // sealed to: refused, as a seal to the group itself is, while one
+            // awaits a removal rotation — a departed member can still hold
+            // its current epoch, and so this generation's secret. The client
+            // decides this itself, never leaving it to the server (#3247).
+            self.check_thread_writable(ctx, &doc.hub, t)?;
         }
         sealed::seal_tier_with_rng(
             CRYPTO_FORMAT_CURRENT,
@@ -562,6 +595,52 @@ impl Keyring {
     /// Open a tier with any header this device holds a secret for. The writer's
     /// head is checked against the verified chain (the fork check on every
     /// read, §2.4).
+    /// Refuse a seal to thread generation `t` unless this device holds it —
+    /// minted or adopted here, so it knows the groups the secret is sealed to
+    /// — and none of those groups awaits a removal rotation (`rotation_pending`).
+    fn check_thread_writable(
+        &self,
+        ctx: &HubContext,
+        hub: &str,
+        t: &GenerationRecord,
+    ) -> Result<(), CryptoError> {
+        let held = self
+            .hub(hub)?
+            .threads
+            .get(&(t.thread.clone(), t.gen))
+            .ok_or_else(|| {
+                rej(
+                    "thread_not_held",
+                    format!(
+                        "generation {} of thread {} is not held here: a client seals only to a generation it minted or adopted",
+                        t.gen, t.thread
+                    ),
+                )
+            })?;
+        if let Some((g, _)) = stale_epochs(ctx).find(|(g, _)| held.readers.contains(&g.group)) {
+            return Err(rej(
+                "rotation_pending",
+                format!(
+                    "group {} awaits rotation after a removal: nothing more is sealed to thread {} generation {} until an admin rotates it",
+                    g.group, t.thread, t.gen
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether generation `rec`'s signer may still have something new sealed
+    /// to it ([`thread_key::check_signer_current`]): `false` once the signing
+    /// device is removed or the signer holds no hub permission. The one rule a
+    /// client's freshness check and the server's share (#3247).
+    pub fn thread_signer_current(
+        &self,
+        hub: &str,
+        rec: &GenerationRecord,
+    ) -> Result<bool, CryptoError> {
+        signer_current(self.ctx(hub)?, rec)
+    }
+
     pub fn open_tier(
         &self,
         format: u32,
@@ -866,6 +945,7 @@ impl Keyring {
             .iter()
             .map(|g| writable_recipient(ctx, g))
             .collect::<Result<Vec<Recipient>, _>>()?;
+        let readers_of = reader_groups(&recipients);
         let (sk, generation) = thread_key::mint_generation(
             ctx,
             signer_user,
@@ -880,7 +960,13 @@ impl Keyring {
             .get_mut(hub)
             .expect("loaded above")
             .threads
-            .insert((thread.to_string(), gen), sk);
+            .insert(
+                (thread.to_string(), gen),
+                HeldThread {
+                    sk,
+                    readers: readers_of,
+                },
+            );
         Ok(generation)
     }
 
@@ -905,11 +991,21 @@ impl Keyring {
             found.ok_or_else(|| rej("no_held_epoch", "no reader secret for this generation"))?
         };
         let gen = generation.record.gen;
+        let readers = generation
+            .sealed
+            .headers
+            .iter()
+            .filter(|h| h.rk == RecipientKind::Group as u8)
+            .map(|h| h.rid.clone())
+            .collect();
         self.hubs
             .get_mut(hub)
             .expect("loaded above")
             .threads
-            .insert((generation.record.thread.clone(), gen), sk);
+            .insert(
+                (generation.record.thread.clone(), gen),
+                HeldThread { sk, readers },
+            );
         Ok(gen)
     }
 
@@ -948,6 +1044,9 @@ struct SnapshotHub {
     forked: bool,
     epochs: Vec<(String, u64, String)>,
     threads: Vec<(String, u32, String)>,
+    /// Each held generation's reader groups, by `(thread, gen)`.
+    #[serde(default)]
+    thread_readers: Vec<(String, u32, Vec<String>)>,
 }
 
 impl Keyring {
@@ -968,7 +1067,12 @@ impl Keyring {
                     threads: k
                         .threads
                         .iter()
-                        .map(|((t, g), sk)| (t.clone(), *g, hex::encode(&sk[..])))
+                        .map(|((t, g), held)| (t.clone(), *g, hex::encode(&held.sk[..])))
+                        .collect(),
+                    thread_readers: k
+                        .threads
+                        .iter()
+                        .map(|((t, g), held)| (t.clone(), *g, held.readers.clone()))
                         .collect(),
                 })
                 .collect(),
@@ -1000,7 +1104,19 @@ impl Keyring {
                 entry.epochs.insert((g, e), key(&sk)?);
             }
             for (t, g, sk) in h.threads {
-                entry.threads.insert((t, g), key(&sk)?);
+                let readers = h
+                    .thread_readers
+                    .iter()
+                    .find(|(rt, rg, _)| *rt == t && *rg == g)
+                    .map(|(_, _, r)| r.clone())
+                    .unwrap_or_default();
+                entry.threads.insert(
+                    (t, g),
+                    HeldThread {
+                        sk: key(&sk)?,
+                        readers,
+                    },
+                );
             }
             kr.hubs.insert(h.hub, entry);
         }
@@ -1119,6 +1235,7 @@ struct OpenReq {
 /// | `mintThread` | `{hub, thread, gen, readers}` | [`Generation`] |
 /// | `adoptThread` | `{hub, generation}` | `{gen}` |
 /// | `threadRid` | `{hub, thread}` | `{rid}` |
+/// | `threadSignerCurrent` | `{hub, record}` | `{current}` — `false` once the generation's signer device is removed or the signer holds no hub permission |
 /// | `openIndexKey` | `{wrap}` | `{commitVerified, version}` (the key stays in the crate) |
 pub fn call(
     keyring: &mut Keyring,
@@ -1267,6 +1384,16 @@ pub fn call(
             let r: R = parse(request, op)?;
             json!({"rid": thread_key::thread_rid(&r.hub, &r.thread)?})
         }
+        "threadSignerCurrent" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                hub: String,
+                record: GenerationRecord,
+            }
+            let r: R = parse(request, op)?;
+            json!({"current": keyring.thread_signer_current(&r.hub, &r.record)?})
+        }
         "openIndexKey" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -1348,6 +1475,7 @@ impl ThreadAssignee {
 /// | `sealFor` | `{chain, doc, tier, plaintextHex, groups, threads}` | [`SealedTier`] |
 /// | `mintThreadGen1` | `{chain, thread, readers}` | [`thread_key::MintedGeneration1`] |
 /// | `verifyGeneration` | `{chain, generation}` | `{ok: true}` — the record verifies, its signer is entitled now, and its secret is sealed to `admins` ([`thread_key::verify_generation_for_write`]) |
+/// | `threadSignerCurrent` | `{chain, record}` | `{current}` — `false` once the generation's signing device is removed or its signer holds no hub permission: a generation that may have nothing new sealed to it |
 /// | `threadRid` | `{hub, thread}` | `{rid}` |
 /// | `rkeyId` | `{format, rkey}` | `{rkeyId}` |
 /// | `threadAssignee` | `{chain, user}` | `{status}` — [`ThreadAssignee`] |
@@ -1464,6 +1592,20 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
                 CRYPTO_FORMAT_CURRENT,
                 &recipients,
             )?)?
+        }
+        "threadSignerCurrent" => {
+            // Whether a stored generation may still have something new sealed
+            // to it: its signer's device is active and the signer holds a hub
+            // permission now. A generation whose signer is not is stale (#3247).
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                chain: HubChainInput,
+                record: GenerationRecord,
+            }
+            let r: R = parse(request, op)?;
+            let ctx = HubContext::verify(&r.chain)?;
+            json!({"current": signer_current(&ctx, &r.record)?})
         }
         "verifyGeneration" => {
             #[derive(Deserialize)]
@@ -2364,6 +2506,191 @@ mod tests {
                 .unwrap(),
             b"history"
         );
+    }
+
+    /// A generation whose signer has left takes nothing new — and the client
+    /// and the server read that from one crate rule, so neither treats it as
+    /// fresh (#3247): removing the signing DEVICE, or revoking the signer's
+    /// ROLE, turns `threadSignerCurrent` false on both sides, and a seal to it
+    /// is refused, while its history stays readable (the tests above).
+    #[test]
+    fn a_generation_whose_signer_left_is_not_current_on_client_or_server() {
+        let (admin, r1, r2) = (device(1), device(3), device(4));
+        let r = pk(&r1);
+        let cr = with_second_device(&r1, &r2);
+        let readers = [purpose(SMS), purpose("admin")];
+
+        // The signing device is removed.
+        let (mut w, _, mut kr_r) = responder_world(&admin, &r1, &cr, &[&r1, &r2]);
+        let gen2 = kr_r
+            .mint_thread(&r2, &r, HUB, "conv-1", 2, &readers)
+            .unwrap();
+        let current = |kr: &Keyring, w: &World| {
+            let client = kr.thread_signer_current(HUB, &gen2.record).unwrap();
+            let server = server_call(
+                "threadSignerCurrent",
+                json!({"chain": w.input(), "record": gen2.record}),
+            )
+            .unwrap()["current"]
+                .as_bool()
+                .unwrap();
+            assert_eq!(client, server, "client and server disagree");
+            client
+        };
+        assert!(current(&kr_r, &w));
+        w.users[1] = without_device(&cr, &r1, &r2);
+        kr_r.load_hub(&w.input()).unwrap();
+        assert!(!current(&kr_r, &w));
+        let seal = |kr: &Keyring| {
+            kr.seal_tier(
+                &message_doc("m-1"),
+                Tier::Message,
+                b"x",
+                &[],
+                std::slice::from_ref(&gen2.record),
+            )
+            .unwrap_err()
+            .code()
+        };
+        assert_eq!(seal(&kr_r), "thread_signer_revoked");
+        // The client op answers the same verdict.
+        assert_eq!(
+            call(
+                &mut kr_r,
+                &r1,
+                &r,
+                "threadSignerCurrent",
+                json!({"hub": HUB, "record": gen2.record})
+            )
+            .unwrap()["current"],
+            json!(false)
+        );
+
+        // The signer's role is revoked.
+        let cr = user_chain(&r1);
+        let (mut w, mut kr_a, mut kr_r) = responder_world(&admin, &r1, &cr, &[&r1]);
+        let gen2 = kr_r
+            .mint_thread(&r1, &r, HUB, "conv-1", 2, &readers)
+            .unwrap();
+        let current = |kr: &Keyring, w: &World| {
+            let client = kr.thread_signer_current(HUB, &gen2.record).unwrap();
+            let server = server_call(
+                "threadSignerCurrent",
+                json!({"chain": w.input(), "record": gen2.record}),
+            )
+            .unwrap()["current"]
+                .as_bool()
+                .unwrap();
+            assert_eq!(client, server, "client and server disagree");
+            client
+        };
+        assert!(current(&kr_a, &w));
+        w.b.push(
+            &admin,
+            head_of(&user_chain(&admin)),
+            json!({"type": "role_revoke", "user": r, "bundle": "role-responder"}),
+        );
+        kr_a.load_hub(&w.input()).unwrap();
+        kr_r.load_hub(&w.input()).unwrap();
+        assert!(!current(&kr_a, &w));
+        assert!(!current(&kr_r, &w));
+    }
+
+    /// A seal through a thread key reaches every group the key's secret is
+    /// sealed to, so the client refuses it while one of them awaits a removal
+    /// rotation (`rotation_pending`), as it refuses a seal to that group
+    /// itself — on its own, never relying on the server's refusal (#3247). It
+    /// knows those groups because it minted or adopted the generation; one it
+    /// holds neither way is refused (`thread_not_held`), and the reader set
+    /// survives the keyring's snapshot.
+    #[test]
+    fn a_thread_seal_is_refused_while_a_reader_group_awaits_rotation() {
+        let (admin, resp) = (device(1), device(3));
+        let (a, r) = (pk(&admin), pk(&resp));
+        let cr = user_chain(&resp);
+        let ca = user_chain(&admin);
+        let (mut w, mut kr_a, kr_r) = responder_world(&admin, &resp, &cr, &[&resp]);
+        let gen2 = kr_a
+            .mint_thread(
+                &admin,
+                &a,
+                HUB,
+                "conv-1",
+                2,
+                &[purpose(SMS), purpose("admin")],
+            )
+            .unwrap();
+        let admins_only = kr_a
+            .mint_thread(&admin, &a, HUB, "conv-2", 2, &[purpose("admin")])
+            .unwrap();
+        let seal = |kr: &Keyring, rec: &GenerationRecord| {
+            let thread = rec.thread.clone();
+            kr.seal_tier(
+                &message_doc_in(&thread, "m-1"),
+                Tier::Message,
+                b"x",
+                &[],
+                std::slice::from_ref(rec),
+            )
+        };
+        seal(&kr_a, &gen2.record).unwrap();
+        // Held neither way: the responder did not mint or adopt it.
+        assert_eq!(
+            seal(&kr_r, &gen2.record).unwrap_err().code(),
+            "thread_not_held"
+        );
+
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_revoke", "user": r, "bundle": "role-responder"}),
+        );
+        kr_a.load_hub(&w.input()).unwrap();
+        assert_eq!(
+            seal(&kr_a, &gen2.record).unwrap_err().code(),
+            "rotation_pending"
+        );
+        // The same through the op, from a keyring restored from its snapshot.
+        let doc = json!({"hub": HUB, "typeRef": "message", "doc": "m-2", "schemaVersion": 1, "thread": "conv-1"});
+        assert_eq!(
+            call(
+                &mut kr_a,
+                &admin,
+                &a,
+                "sealTier",
+                json!({"doc": doc, "tier": "message", "plaintextHex": "00", "threads": [gen2.record]}),
+            )
+            .unwrap_err()
+            .code(),
+            "rotation_pending"
+        );
+        let mut restored = Keyring::from_snapshot(kr_a.to_snapshot()).unwrap();
+        assert_eq!(
+            seal(&restored, &gen2.record).unwrap_err().code(),
+            "rotation_pending"
+        );
+        // A thread none of whose groups awaits rotation still takes writes.
+        seal(&restored, &admins_only.record).unwrap();
+
+        // The admin rotates the group; the client's freshness check (epochs)
+        // now calls generation 2 stale, and the seal itself is no longer
+        // refused as pending.
+        let link = kr_a
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose(SMS),
+                "removal",
+                None,
+            )
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        restored.load_hub(&w.input()).unwrap();
+        assert!(restored.rotation_pending(HUB).unwrap().is_empty());
+        seal(&restored, &gen2.record).unwrap();
     }
 
     /// A grant is judged at the point it was signed: removing the device that

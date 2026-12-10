@@ -421,8 +421,13 @@ export class GroupKeysService {
   /**
    * Whether `threadId`'s current generation still serves its readers: its
    * thread-key tier is sealed to exactly `readers`, each at its current epoch
-   * per the chain. A claim changes the readers, and a removal rotates a
-   * group; either leaves the generation stale until a client mints the next.
+   * per the chain, and its signer may still have something new sealed to it —
+   * the signing device is active and the signer holds a hub permission now
+   * (`threadSignerCurrent`, the crate rule a client's freshness check shares).
+   * A claim changes the readers, a removal rotates a group, and a signer's
+   * departure ends what their generation takes; each leaves it stale until a
+   * client mints the next, and inbound content meanwhile is sealed to the
+   * reader groups (#3247).
    */
   async currentGenerationIfFresh(view: ChainView, threadId: string, readers: GroupRef[], db: Reader = this.db): Promise<ThreadGenerationRecord | null> {
     return (await this.freshGeneration(view, threadId, readers, db))?.record ?? null
@@ -439,7 +444,11 @@ export class GroupKeysService {
       if (err instanceof V2RejectedError) return null
       throw err
     }
-    return { record: rowToRecord(r), groups: headers.map(h => h.rid) }
+    const record = rowToRecord(r)
+    // Generation 1 is the server's own (unsigned), so only a signed one has a
+    // signer who can leave.
+    if (record.signer !== null && !crate(() => v2ServerCall('threadSignerCurrent', { chain: view.chain, record })).current) return null
+    return { record, groups: headers.map(h => h.rid) }
   }
 
   /**
