@@ -533,11 +533,73 @@ pub(crate) fn generate_sealed_document() -> Value {
     let err = sealed::seal_tier(2, &d, Tier::Summary, b"x", &[wrong], &head).unwrap_err();
     assert_eq!(err.code(), "format_mismatch");
 
+    // A memberless epoch (#2961 ruling on empty groups): the admin creates a
+    // responders group for a channel nobody may claim, so the chain places
+    // nobody in it at its link. Nothing is sealed to it — not a header of a
+    // tier, not a re-wrap — on any surface.
+    let chain2 = f2.input();
+    let link = f2
+        .kr
+        .rotate_group_with_rng(
+            &f2.admin,
+            &a,
+            &head_of(&f2.users[0]),
+            HUB,
+            &purpose("perm:conversations:claim-whatsapp"),
+            "create",
+            None,
+            &mut r,
+        )
+        .unwrap()
+        .link;
+    f2.b.links.push(link);
+    f2.kr.load_hub(&f2.input()).unwrap();
+    let empty = f2.group_id("perm:conversations:claim-whatsapp");
+    let ctx3 = f2.ctx();
+    assert!(ctx3.verified.memberless(ctx3.group(&empty).unwrap()));
+    steps.push(named(
+        ok(
+            "loadHub",
+            json!({"chain": "$chain3"}),
+            json!({"head": ctx3.head()}),
+        ),
+        "the chain after a group is created with no members",
+    ));
+    steps.push(named(
+        ok(
+            "rotationPending",
+            json!({"hub": HUB}),
+            json!({"pending": []}),
+        ),
+        "a memberless epoch nobody has joined is not rotation pending",
+    ));
+    let to_empty = json!({"group": empty});
+    steps.push(bad(
+        "a tier whose only reader is a memberless epoch",
+        "sealTier",
+        json!({"doc": d, "tier": "summary", "plaintextHex": "00", "groups": [to_empty]}),
+        "epoch_memberless",
+    ));
+    steps.push(bad(
+        "a header re-wrapped to a memberless epoch",
+        "rewrap",
+        json!({"format": 2, "doc": d, "tier": tier, "header": rewrapped, "to": to_empty}),
+        "epoch_memberless",
+    ));
+    let server = vec![bad(
+        "a server seal whose only reader is a memberless epoch",
+        "sealFor",
+        json!({"chain": "$chain3", "doc": d, "tier": "summary", "plaintextHex": "00", "groups": [to_empty]}),
+        "epoch_memberless",
+    )];
+
     let mut out = f2.header();
     out["chain"] = serde_json::to_value(chain1).unwrap();
-    out["chain2"] = serde_json::to_value(f2.input()).unwrap();
-    out["description"] = json!("Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, and a header re-wrap that keeps the DEK. Replay `steps` through the client v2 op surface with `device`; a request field \"$chain\" / \"$chain2\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.");
+    out["chain2"] = serde_json::to_value(chain2).unwrap();
+    out["chain3"] = serde_json::to_value(f2.input()).unwrap();
+    out["description"] = json!("Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK, and no header to a memberless epoch (epoch_memberless). Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface; a request field \"$chain\" / \"$chain2\" / \"$chain3\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.");
     out["steps"] = Value::Array(steps);
+    out["serverSteps"] = Value::Array(server);
     out
 }
 

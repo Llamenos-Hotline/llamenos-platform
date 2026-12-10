@@ -548,6 +548,10 @@ pub(crate) struct EpochWindow {
     /// a hub deletes the leaver's grants and only the subject may grant a user
     /// group, so the epoch cannot be handed back to them if they return.
     lapsed: bool,
+    /// The chain placed nobody in the group at the epoch's own link: a
+    /// memberless epoch ([`HubChainVerified::memberless`]). Fixed when the
+    /// window opens, so every verifier of the same links agrees on it.
+    memberless: bool,
 }
 
 /// The chain-derived state after a verified prefix (§5.4, §5.6). Every
@@ -680,7 +684,12 @@ impl Replay {
             })
             .collect();
         for (group, members, lapsed) in now {
-            let window = self.windows.entry(group).or_default();
+            // A window opens at its epoch's own link (`apply_group_epoch`
+            // removes the last one), and this is its first observation.
+            let window = self.windows.entry(group).or_insert_with(|| EpochWindow {
+                memberless: members.is_empty(),
+                ..EpochWindow::default()
+            });
             window.seen.extend(members);
             window.lapsed |= lapsed;
         }
@@ -1715,6 +1724,31 @@ impl HubChainVerified {
             .difference(&entitled)
             .map(|(u, _)| u.clone())
             .collect()
+    }
+
+    /// Whether `g`'s current epoch is memberless: the chain placed nobody in
+    /// the group at the epoch's own link, so no member could be granted it
+    /// there (#2961 ruling on empty groups). Nothing is sealed to such an
+    /// epoch — [`crate::hub_context::HubContext::current_recipient`] refuses
+    /// the header (`epoch_memberless`) — and once the chain gives the group a
+    /// member it is rotation pending ([`Self::first_members`]). Computed from
+    /// the chain alone, as [`Self::departed`] is, so the server and every
+    /// client agree on it.
+    pub fn memberless(&self, g: &GroupState) -> bool {
+        self.windows.get(&g.group).is_some_and(|w| w.memberless)
+    }
+
+    /// The members a memberless epoch ([`Self::memberless`]) has been given
+    /// since its link: while this is not empty the group is rotation pending,
+    /// and the rotation that follows is what grants them. Empty for an epoch
+    /// made while the group had members — a member who joins one is granted it
+    /// on purpose, for the history their role reads.
+    pub fn first_members(&self, g: &GroupState) -> Vec<String> {
+        if self.memberless(g) {
+            g.members.clone()
+        } else {
+            Vec::new()
+        }
     }
 
     /// Whether anyone can sign `g`'s next epoch: not for the user group of

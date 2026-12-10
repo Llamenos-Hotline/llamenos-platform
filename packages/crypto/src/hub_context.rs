@@ -228,9 +228,30 @@ impl HubContext {
     }
 
     /// The header recipient for a group's CURRENT epoch per the chain.
+    /// Refused for a memberless epoch (`epoch_memberless`,
+    /// [`HubChainVerified::memberless`]): nothing is sealed to an epoch the
+    /// chain gave no member at its link (#2961 ruling on empty groups). A seal
+    /// naming such a group as one reader among others leaves it out
+    /// ([`Self::sealable`]); a re-wrap to it waits until the group has a
+    /// member and has been rotated.
     pub fn current_recipient(&self, group: &str) -> Result<Recipient, CryptoError> {
         let g = self.group(group)?;
+        if self.verified.memberless(g) {
+            return Err(rej(
+                "epoch_memberless",
+                format!(
+                    "epoch {} of group {} was made while the group had no members: nothing is sealed to it",
+                    g.epoch, g.group
+                ),
+            ));
+        }
         self.recipient(&g.group, g.epoch)
+    }
+
+    /// Whether a seal naming `g` as a reader writes it a header: not while its
+    /// current epoch is memberless ([`Self::current_recipient`]).
+    pub fn sealable(&self, g: &GroupState) -> bool {
+        !self.verified.memberless(g)
     }
 
     /// Whether `user` is a member of `group` per the current state. A user
