@@ -382,7 +382,8 @@ export interface V2ServerOps {
   verifyGrants: { request: { chain: HubChainInput; grants: GroupGrant[] }; answer: { ok: true } }
   /** The grants a `group_epoch` link at the chain's head is appended with: each verified, and together holding its epoch (`epoch_unheld` otherwise). */
   verifyRotationGrants: { request: { chain: HubChainInput; group: string; epoch: number; grants: GroupGrant[] }; answer: { ok: true } }
-  currentEpochs: { request: { chain: HubChainInput }; answer: CurrentEpochsResponse }
+  /** `pendingRotation`: what `pendingRotationGroups` answers, from the same verification of the chain. */
+  currentEpochs: { request: { chain: HubChainInput }; answer: CurrentEpochsResponse & { pendingRotation: string[] } }
   sealFor: {
     request: {
       chain: HubChainInput

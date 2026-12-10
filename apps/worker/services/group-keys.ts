@@ -111,8 +111,8 @@ export class GroupKeysService {
    */
   async chainView(hubId: string, db: Reader = this.db): Promise<ChainView> {
     const chain = await this.chainInput(db, hubId)
-    const { head, groups } = crate(() => v2ServerCall('currentEpochs', { chain }))
-    return { chain, head, groups }
+    const { head, groups, pendingRotation } = crate(() => v2ServerCall('currentEpochs', { chain }))
+    return { chain, head, groups, pendingRotation: new Set(pendingRotation) }
   }
 
   /** Whether a thread of `hubId` may be assigned to `user`, as the crate reads the chain. */
@@ -473,8 +473,7 @@ export class GroupKeysService {
    * content is sealed regardless: a caller's message is never refused.
    */
   private refuseRotationPending(view: ChainView, groups: readonly string[]): void {
-    const pending = new Set(crate(() => v2ServerCall('pendingRotationGroups', { chain: view.chain })).groups)
-    const held = groups.find(g => pending.has(g))
+    const held = groups.find(g => view.pendingRotation.has(g))
     if (held) {
       throw new V2RejectedError('rotation_pending', `Group ${held} awaits rotation after a removal: nothing more is sealed to it until an admin rotates it`)
     }
@@ -611,6 +610,8 @@ export interface ChainView {
   chain: HubChainInput
   head: { seq: number; hash: string }
   groups: CurrentEpochGroup[]
+  /** The groups awaiting a removal rotation (`rotation_pending`), from the same verification. */
+  pendingRotation: ReadonlySet<string>
 }
 
 /** The write guard over a chain view: every declared group has a header at its current epoch. */

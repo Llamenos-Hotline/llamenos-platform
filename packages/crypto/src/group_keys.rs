@@ -1625,7 +1625,7 @@ impl ThreadAssignee {
 /// | `verifyGrant` | `{chain, grant}` | `{ok: true}` — checks 1–3 and the signature |
 /// | `verifyGrants` | `{chain, grants}` | `{ok: true}` — `verifyGrant` for each, against one verified chain |
 /// | `verifyRotationGrants` | `{chain, group, epoch, grants}` | `{ok: true}` — the grants a `group_epoch` link is appended with, against the chain that link heads: each is of that epoch and passes `verifyGrant`, and together they reach an active device of its signer and the escrow key it names (`epoch_unheld` otherwise, [`missing_epoch_holders`]) |
-/// | `currentEpochs` | `{chain}` | `{head, groups: [{group, kind, subject, epoch, format, members}]}` |
+/// | `currentEpochs` | `{chain}` | `{head, groups: [{group, kind, subject, epoch, format, members}], pendingRotation}` — `pendingRotation` is `pendingRotationGroups`' `groups`, from the same verification |
 /// | `sealFor` | `{chain, doc, tier, plaintextHex, groups, threads}` | [`SealedTier`] |
 /// | `mintThreadGen1` | `{chain, thread, readers}` | [`thread_key::MintedGeneration1`] |
 /// | `verifyGeneration` | `{chain, generation}` | `{ok: true}` — the record verifies, its signer is entitled now, and its secret is sealed to `admins` ([`thread_key::verify_generation_for_write`]) |
@@ -1716,6 +1716,10 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
                     "group": g.group, "kind": g.kind, "subject": g.subject,
                     "epoch": g.epoch, "format": g.format, "members": g.members,
                 })).collect::<Vec<_>>(),
+                // `pendingRotationGroups`' answer, from the same verification:
+                // a write guard checks epochs and rotation-pending against one
+                // view of the chain, and verifies it once.
+                "pendingRotation": stale_epochs(&ctx).map(|(g, _)| g.group.clone()).collect::<Vec<_>>(),
             })
         }
         "sealFor" => {
@@ -3242,6 +3246,11 @@ mod tests {
             server_call("pendingRotationGroups", json!({"chain": w.input()})).unwrap()["groups"],
             json!([pending[0].group])
         );
+        // And `currentEpochs` answers the same with the epochs, from one verification.
+        assert_eq!(
+            server_call("currentEpochs", json!({"chain": w.input()})).unwrap()["pendingRotation"],
+            json!([pending[0].group])
+        );
         assert_eq!(
             call(&mut kr_a, &admin, &a, "sealTier", seal.clone())
                 .unwrap_err()
@@ -3276,6 +3285,10 @@ mod tests {
         assert!(kr_a.rotation_pending(HUB).unwrap().is_empty());
         assert_eq!(
             server_call("pendingRotationGroups", json!({"chain": w.input()})).unwrap()["groups"],
+            json!([])
+        );
+        assert_eq!(
+            server_call("currentEpochs", json!({"chain": w.input()})).unwrap()["pendingRotation"],
             json!([])
         );
         call(&mut kr_a, &admin, &a, "sealTier", seal).unwrap();
