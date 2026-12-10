@@ -271,6 +271,110 @@ fn epoch_grants<R: CryptoRng>(
     Ok(())
 }
 
+/// The parties an epoch must be granted to from the moment its `group_epoch`
+/// link lands (#3247), so that no epoch is ever on the chain with nobody able
+/// to open it — or held only in the memory of the device that made it:
+///
+/// - an active device of the link's signer, of the epoch's format: the party
+///   that made the epoch, and so the one certain to be able to grant it on to
+///   whoever joins after. A signer the chain does not place in the group — an
+///   admin creating a channel's responders, whose claim permission they do not
+///   hold — cannot be granted it at all (check 2), so there it is an active
+///   device of any member, whenever one has an active device to grant to; and
+/// - the escrow key, whenever the epoch names one.
+///
+/// Answers each part that `granted` — the recipient key ids `(group, epoch)`
+/// is granted to — lacks; empty when it lacks neither. The one rule three
+/// places apply: the server refuses a `group_epoch` link whose grants lack a
+/// part (`verifyRotationGrants`, `epoch_unheld`), [`Keyring::rotate_group`]
+/// refuses to build one, and the pending-grant job audits every current epoch
+/// against the server's grant index with it.
+pub(crate) fn missing_epoch_holders(
+    ctx: &HubContext,
+    group: &str,
+    epoch: u64,
+    granted: &BTreeSet<String>,
+) -> Result<Vec<MissingHolder>, CryptoError> {
+    let record = ctx.epoch(group, epoch)?;
+    let signer = ctx.link_signer(record.seq)?;
+    let format = u32::try_from(record.format).map_err(|_| rej("unknown_format", "format > u32"))?;
+    let device_ids = |user: &str| -> Vec<String> {
+        ctx.user_state(user)
+            .map(|s| s.active_device_keys)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|k| u32::from(k.format) == format)
+            .filter_map(|k| grants::rkey_id(format, &k.encryption_pubkey).ok())
+            .collect()
+    };
+    let mut missing = Vec::new();
+    if ctx.is_member(group, signer)? {
+        if !device_ids(signer).iter().any(|id| granted.contains(id)) {
+            missing.push(MissingHolder {
+                user: signer.to_string(),
+                part: format!("a grant to an active device of its signer {signer}"),
+            });
+        }
+    } else {
+        let members = &ctx.group(group)?.members;
+        let ids: Vec<String> = members
+            .iter()
+            .filter(|m| ctx.is_member(group, m).unwrap_or(false))
+            .flat_map(|m| device_ids(m))
+            .collect();
+        if !ids.is_empty() && !ids.iter().any(|id| granted.contains(id)) {
+            missing.push(MissingHolder {
+                user: signer.to_string(),
+                part: format!(
+                    "a grant to an active device of any member (its signer {signer} is not in the group, so cannot hold it)"
+                ),
+            });
+        }
+    }
+    if let Some(named) = &record.escrow {
+        if !granted.iter().any(|id| crate::ct_hex_eq(id, named)) {
+            missing.push(MissingHolder {
+                user: String::new(),
+                part: "the grant to the escrow key it names".to_string(),
+            });
+        }
+    }
+    Ok(missing)
+}
+
+/// A party [`missing_epoch_holders`] found an epoch not granted to.
+pub(crate) struct MissingHolder {
+    /// The signer; empty for the escrow key, as on a [`Grant`].
+    pub user: String,
+    /// What is missing, as a refusal names it.
+    pub part: String,
+}
+
+/// [`missing_epoch_holders`] as a refusal, `epoch_unheld`, naming each part
+/// the grants lack.
+pub(crate) fn require_epoch_holders(
+    ctx: &HubContext,
+    group: &str,
+    epoch: u64,
+    granted: &BTreeSet<String>,
+) -> Result<(), CryptoError> {
+    let missing = missing_epoch_holders(ctx, group, epoch, granted)?;
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(rej(
+        "epoch_unheld",
+        format!(
+            "epoch {epoch} of group {group} lands without {}: nobody could be sure to hold it",
+            missing
+                .into_iter()
+                .map(|m| m.part)
+                .collect::<Vec<_>>()
+                .join(", and without ")
+        ),
+    ))
+}
+
 /// An alert from adopting grants or thread generations: the code is the
 /// closed rejection code, shown to the user (#2961 A2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -842,6 +946,12 @@ impl Keyring {
             &mut grants,
             &mut unreachable,
         )?;
+        // The server refuses the link unless these grants reach an active
+        // device of this signer and the escrow key it names; refuse it here
+        // first, before the secret is kept, so a device never holds an epoch
+        // the chain will not sign.
+        let granted: BTreeSet<String> = grants.iter().map(|g| g.rkey_id.clone()).collect();
+        require_epoch_holders(&ext, &group, epoch, &granted)?;
         // This user's own devices first, then the escrow key: what a host that
         // must split the grants keeps with the link.
         grants.sort_by_key(|g| {
@@ -926,6 +1036,39 @@ impl Keyring {
                 &mut out,
                 &mut unreachable,
             )?;
+        }
+        // The audit of the server's index against the rule the server enforces
+        // at append (#3247): every current epoch is granted to an active device
+        // of its signer and to the escrow key it names — counting the grants
+        // this run is about to upload. One that is not is reported, never
+        // skipped (#1105). A group awaiting rotation is already reported as
+        // such: its signer or escrow key may be what departed.
+        let stale: BTreeSet<String> = stale_epochs(ctx).map(|(g, _)| g.group.clone()).collect();
+        for g in &ctx.state().groups {
+            if stale.contains(&g.group) {
+                continue;
+            }
+            let Ok(e32) = u32::try_from(g.epoch) else {
+                continue;
+            };
+            let granted: BTreeSet<String> = have
+                .iter()
+                .filter(|(group, epoch, _)| *group == g.group && *epoch == e32)
+                .map(|(_, _, id)| id.clone())
+                .chain(
+                    out.iter()
+                        .filter(|o| o.group == g.group && o.epoch == e32)
+                        .map(|o| o.rkey_id.clone()),
+                )
+                .collect();
+            for m in missing_epoch_holders(ctx, &g.group, g.epoch, &granted)? {
+                unreachable.push(Unreachable {
+                    group: g.group.clone(),
+                    epoch: g.epoch,
+                    user: m.user,
+                    reason: "epoch_unheld".to_string(),
+                });
+            }
         }
         Ok((out, unreachable))
     }
@@ -1481,6 +1624,7 @@ impl ThreadAssignee {
 /// |---|---|---|
 /// | `verifyGrant` | `{chain, grant}` | `{ok: true}` — checks 1–3 and the signature |
 /// | `verifyGrants` | `{chain, grants}` | `{ok: true}` — `verifyGrant` for each, against one verified chain |
+/// | `verifyRotationGrants` | `{chain, group, epoch, grants}` | `{ok: true}` — the grants a `group_epoch` link is appended with, against the chain that link heads: each is of that epoch and passes `verifyGrant`, and together they reach an active device of its signer and the escrow key it names (`epoch_unheld` otherwise, [`missing_epoch_holders`]) |
 /// | `currentEpochs` | `{chain}` | `{head, groups: [{group, kind, subject, epoch, format, members}]}` |
 /// | `sealFor` | `{chain, doc, tier, plaintextHex, groups, threads}` | [`SealedTier`] |
 /// | `mintThreadGen1` | `{chain, thread, readers}` | [`thread_key::MintedGeneration1`] |
@@ -1524,6 +1668,43 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
             for g in &r.grants {
                 grants::verify_grant(&ctx, g)?;
             }
+            json!({"ok": true})
+        }
+        "verifyRotationGrants" => {
+            // A `group_epoch` link is stored only with grants that leave its
+            // epoch held (#3247): what the server's append enforces, so an
+            // epoch nobody holds cannot be on the chain.
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                chain: HubChainInput,
+                group: String,
+                epoch: u64,
+                grants: Vec<Grant>,
+            }
+            let r: R = parse(request, op)?;
+            let ctx = HubContext::verify(&r.chain)?;
+            if ctx.epoch(&r.group, r.epoch)?.seq != ctx.head().seq {
+                return Err(rej(
+                    "grant_wrong_link",
+                    format!(
+                        "epoch {} of group {} is not the link at the head",
+                        r.epoch, r.group
+                    ),
+                ));
+            }
+            let mut granted = BTreeSet::new();
+            for g in &r.grants {
+                if g.group != r.group || u64::from(g.epoch) != r.epoch {
+                    return Err(rej(
+                        "grant_wrong_link",
+                        "a grant appended with a link is of that link's group and epoch",
+                    ));
+                }
+                grants::verify_grant(&ctx, g)?;
+                granted.insert(g.rkey_id.clone());
+            }
+            require_epoch_holders(&ctx, &r.group, r.epoch, &granted)?;
             json!({"ok": true})
         }
         "currentEpochs" => {
@@ -3741,8 +3922,189 @@ mod tests {
         );
     }
 
+    /// The server stores a `group_epoch` link only with grants that leave its
+    /// epoch held (#3247): to an active device of its signer AND to the escrow
+    /// key it names. The refusal names each part that is missing.
+    #[test]
+    fn a_rotation_is_appended_only_with_grants_that_hold_its_epoch() {
+        let admin = device(1);
+        let a = pk(&admin);
+        let mut e = escrowed(&admin, &device(8));
+        let head = head_of(&e.w.users[0]);
+        let r =
+            e.kr.rotate_group(
+                &admin,
+                &a,
+                &head,
+                HUB,
+                &purpose("members"),
+                "schedule",
+                None,
+            )
+            .unwrap();
+        e.w.b.links.push(r.link.clone());
+        let chain = e.w.input();
+        let call = |group: &str, epoch: u64, grants: &[Grant]| {
+            server_call(
+                "verifyRotationGrants",
+                json!({"chain": chain, "group": group, "epoch": epoch, "grants": grants}),
+            )
+        };
+        let unheld = |grants: &[Grant]| {
+            let err = call(&e.members, 2, grants).unwrap_err();
+            assert_eq!(err.code(), "epoch_unheld", "{err:?}");
+            format!("{err:?}")
+        };
+        let own: Vec<Grant> = r
+            .grants
+            .iter()
+            .filter(|g| g.owner_user == a)
+            .cloned()
+            .collect();
+        let escrow: Vec<Grant> = r
+            .grants
+            .iter()
+            .filter(|g| g.rkind == RecipientKeyKind::Escrow as u8)
+            .cloned()
+            .collect();
+        assert!(!own.is_empty() && escrow.len() == 1);
+
+        call(&e.members, 2, &r.grants).unwrap();
+        let none = unheld(&[]);
+        assert!(
+            none.contains("active device of its signer") && none.contains("escrow key"),
+            "{none}"
+        );
+        let no_escrow = unheld(&own);
+        assert!(
+            !no_escrow.contains("signer") && no_escrow.contains("escrow key"),
+            "{no_escrow}"
+        );
+        let no_signer = unheld(&escrow);
+        assert!(
+            no_signer.contains("active device of its signer") && !no_signer.contains("escrow key"),
+            "{no_signer}"
+        );
+
+        // Grants of another epoch, or a link that is not the head, are refused
+        // as such — never counted towards this epoch's holders.
+        assert_eq!(
+            call(&e.members, 2, &e.granted).unwrap_err().code(),
+            "grant_wrong_link"
+        );
+        assert_eq!(
+            call(&e.members, 1, &[]).unwrap_err().code(),
+            "grant_wrong_link"
+        );
+        // And each grant is still verified: a forged signature is refused.
+        let mut forged = r.grants.clone();
+        forged[0].sig = "00".repeat(64);
+        assert_eq!(
+            call(&e.members, 2, &forged).unwrap_err().code(),
+            "grant_bad_signature"
+        );
+    }
+
+    /// A signer the chain does not place in the group cannot be granted it
+    /// (check 2): an admin creating a channel's responders, whose claim
+    /// permission they do not hold, before anyone holds it. That epoch is held
+    /// by the escrow key it names, which stays required.
+    #[test]
+    fn a_group_its_signer_is_not_in_needs_its_escrow_grant() {
+        let admin = device(1);
+        let a = pk(&admin);
+        let mut e = escrowed(&admin, &device(8));
+        let head = head_of(&e.w.users[0]);
+        let r =
+            e.kr.rotate_group(
+                &admin,
+                &a,
+                &head,
+                HUB,
+                &purpose("perm:conversations:claim-sms"),
+                "create",
+                None,
+            )
+            .unwrap();
+        assert!(r
+            .grants
+            .iter()
+            .all(|g| g.rkind == RecipientKeyKind::Escrow as u8));
+        let group = r.link.body["group"].as_str().unwrap().to_string();
+        e.w.b.links.push(r.link.clone());
+        let call = |grants: &[Grant]| {
+            server_call(
+                "verifyRotationGrants",
+                json!({"chain": e.w.input(), "group": group, "epoch": 1, "grants": grants}),
+            )
+        };
+        call(&r.grants).unwrap();
+        let err = call(&[]).unwrap_err();
+        assert_eq!(err.code(), "epoch_unheld");
+        let detail = format!("{err:?}");
+        assert!(
+            detail.contains("escrow key") && !detail.contains("signer"),
+            "{detail}"
+        );
+    }
+
+    /// The pending-grant job audits the server's index against the rule the
+    /// append enforces (#3247), on a device that holds no epoch at all: a
+    /// current epoch whose index lists no grant to its signer's device, or to
+    /// the escrow key it names, is reported `epoch_unheld` — and nothing is
+    /// reported once the index lists both.
+    #[test]
+    fn the_pending_grant_job_reports_an_epoch_its_index_leaves_unheld() {
+        let admin = device(1);
+        let a = pk(&admin);
+        let e = escrowed(&admin, &device(8));
+        let mut kr = Keyring::new();
+        kr.load_hub(&e.w.input()).unwrap();
+        let unheld = |existing: &[GrantIndex]| {
+            let (grants, unreachable) = kr.pending_grants(&admin, &a, HUB, existing).unwrap();
+            assert!(grants.is_empty(), "this keyring holds no epoch to grant");
+            unreachable
+                .into_iter()
+                .map(|u| (u.group, u.epoch, u.user, u.reason))
+                .collect::<BTreeSet<_>>()
+        };
+        assert!(unheld(&index(&e.granted)).is_empty());
+        let without_escrow: Vec<Grant> = e
+            .granted
+            .iter()
+            .filter(|g| !(g.group == e.members && g.rkind == RecipientKeyKind::Escrow as u8))
+            .cloned()
+            .collect();
+        assert_eq!(
+            unheld(&index(&without_escrow)),
+            BTreeSet::from([(
+                e.members.clone(),
+                1,
+                String::new(),
+                "epoch_unheld".to_string()
+            )])
+        );
+        let without_signer: Vec<Grant> = e
+            .granted
+            .iter()
+            .filter(|g| !(g.group == e.admin_group && g.owner_user == a))
+            .cloned()
+            .collect();
+        assert_eq!(
+            unheld(&index(&without_signer)),
+            BTreeSet::from([(
+                e.admin_group.clone(),
+                1,
+                a.clone(),
+                "epoch_unheld".to_string()
+            )])
+        );
+    }
+
     /// One refused grant is recorded under its closed code and the rest of the
     /// job runs: here the keyring's secret for one epoch is not the chain's key.
+    /// The server's index (empty here) then holds no grant of that epoch to its
+    /// signer or the escrow key, and the audit says so (`epoch_unheld`, #3247).
     #[test]
     fn a_refused_grant_is_reported_and_the_job_goes_on() {
         let admin = device(1);
@@ -3775,6 +4137,8 @@ mod tests {
                     "grant_pk_mismatch"
                 ),
                 (e.members.as_str(), 1, "", "grant_pk_mismatch"),
+                (e.members.as_str(), 1, pk(&admin).as_str(), "epoch_unheld"),
+                (e.members.as_str(), 1, "", "epoch_unheld"),
             ]
         );
     }

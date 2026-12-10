@@ -169,6 +169,15 @@ impl HubContext {
         }
     }
 
+    /// The user who signed link `seq` on this chain.
+    pub fn link_signer(&self, seq: u64) -> Result<&str, CryptoError> {
+        let n = usize::try_from(seq).unwrap_or(usize::MAX);
+        self.links
+            .get(n.wrapping_sub(1))
+            .map(|l| l.signer_user.as_str())
+            .ok_or_else(|| rej("head_ahead", format!("no link at seq {seq}")))
+    }
+
     /// The entry hash of link `seq` on this chain.
     pub fn link_hash(&self, seq: u64) -> Result<String, CryptoError> {
         let n = usize::try_from(seq).unwrap_or(usize::MAX);
