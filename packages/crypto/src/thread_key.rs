@@ -496,7 +496,9 @@ pub fn open_generation(
         header,
         reader,
     )?;
-    let sk = crate::hpke_envelope::to_key(&pt)?;
+    // A plaintext that is not a 32-byte key is a post-AEAD fault: the opaque
+    // `decryption_failed`, like every other one.
+    let sk = crate::hpke_envelope::to_key(&pt).map_err(|_| CryptoError::DecryptionFailed)?;
     if !crate::ct_hex_eq(&kem::pk_hex_from_sk(rec.format, &sk)?, &rec.pk) {
         return Err(rej(
             "thread_pk_mismatch",

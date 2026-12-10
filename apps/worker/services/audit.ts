@@ -105,7 +105,7 @@ const EVENT_CATEGORIES: Record<string, string[]> = {
     'ivrUpdated', 'customFieldsUpdated', 'spamSettingsUpdated',
     'callSettingsUpdated', 'callHistoryAccessUpdated', 'mockTelephonyToggled',
     'providerRecordingPostureEnforced', 'sipTrunkProvisioned',
-    'hubChainLinkAppended', 'groupGrantsStored', 'seededRoleReset',
+    'hubChainLinkAppended', 'groupGrantsStored', 'sealedHeaderRewrapped', 'seededRoleReset',
   ],
   shifts: [
     'shiftCreated', 'shiftUpdated', 'shiftDeleted',

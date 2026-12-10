@@ -35,7 +35,7 @@ import { v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
-import type { GroupGrant, HubTier, HubValueType, SealedTier, StoredSealedTier, ThreadGeneration, V2Rotation } from '@protocol/schemas/sealed'
+import type { GroupGrant, HubTier, HubValueType, SealedHeader, SealedTier, StoredSealedTier, ThreadGeneration, V2Rotation } from '@protocol/schemas/sealed'
 import { HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
 import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
@@ -857,6 +857,55 @@ describe('the re-wrap queue (§2.7)', () => {
     await keys.putHeaders(db, ref('written-before'), [before])
 
     expect((await keys.staleHeaders(hubId, 2)).map(s => [s.doc.doc, s.header.epoch])).toEqual([['written-before', 1]])
+  })
+
+  // A re-wrap is a user-initiated seal to the group's current epoch: refused, like
+  // every other, while that epoch awaits a removal rotation (#3247 review).
+  it('replaces a stale header at the current epoch, and refuses one while the group awaits a removal rotation', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const vol2 = await makeClient('vol2')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    await keys.putGrants(hubId, admin.pubkey, grants)
+    await appendSigned(hubId, admin, { type: 'role_grant', user: vol2.pubkey, bundle: 'role-volunteer' })
+    const ref = (id: string) => ({ hub: hubId, typeRef: HUB_VALUE_TYPE.tag, doc: id, schemaVersion: HUB_VALUE_SCHEMA_VERSION })
+    await admin.load(hubId)
+    const sealed = (id: string) => admin.call<HubTier>('sealTier', {
+      doc: ref(id), tier: 'hub', plaintextHex: hex(id), groups: [{ kind: 'purpose', subject: 'members' }],
+    })
+    const first = sealed('first')
+    const second = sealed('second')
+
+    // vol leaves; members rotates to epoch 2, which vol2 holds.
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol.pubkey, bundle: 'role-volunteer' })
+    await admin.load(hubId)
+    const { pending } = admin.call<{ pending: { group: string }[] }>('rotationPending', { hub: hubId })
+    const members = pending[0]!.group
+    await appendRotation(hubId, admin.call<V2Rotation>('rotateGroup', {
+      hub: hubId, signerUserHead: admin.head, target: { group: members }, reason: 'removal',
+    }))
+    await keys.putGrants(hubId, admin.pubkey, await pendingGrantsOf(hubId, admin))
+    await admin.load(hubId)
+    expect(await membersEpoch(hubId)).toBe(2)
+    await keys.putHeaders(db, ref('first'), [first])
+    await keys.putHeaders(db, ref('second'), [second])
+    const rewrapOf = (id: string, t: HubTier) => admin.call<SealedHeader>('rewrap', {
+      format: 2, doc: ref(id), tier: 'hub', header: t.headers[0], to: { group: members },
+    })
+    const from = { tier: first.headers[0]!.tier, rk: 1, rid: members, epoch: 1 }
+    const firstTo = rewrapOf('first', first)
+    const secondTo = rewrapOf('second', second)
+
+    expect(await keys.replaceHeader({ hub: hubId, typeRef: HUB_VALUE_TYPE.tag, doc: 'first' }, from, firstTo)).toBe(true)
+
+    // vol2 leaves: epoch 2 awaits rotation, so nothing more is sealed to it.
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
+    expect([...(await keys.chainView(hubId)).pendingRotation]).toEqual([members])
+    const refused = await keys.replaceHeader({ hub: hubId, typeRef: HUB_VALUE_TYPE.tag, doc: 'second' }, from, secondTo).catch(e => e)
+    expect(refused).toBeInstanceOf(V2RejectedError)
+    expect((refused as V2RejectedError).reason).toBe('rotation_pending')
+    // The stale header stays, for the re-wrap after the rotation.
+    expect((await keys.staleHeaders(hubId)).map(s => [s.doc.doc, s.header.epoch])).toEqual([['second', 1]])
   })
 })
 

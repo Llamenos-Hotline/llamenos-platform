@@ -432,7 +432,10 @@ pub fn open_tier(
     let body = blob_body(format, blob_hex)?;
     let (caad, dek) = open_dek(format, doc, tier, header, secret)?;
     let padded = Zeroizing::new(aes256gcm_decrypt(&dek, &body, &caad)?);
-    Ok(Zeroizing::new(crate::padding::unpad(&padded)?))
+    // Past the AEAD every fault is the one opaque `decryption_failed`: a padding
+    // fault in authenticated bytes must not be told apart from a wrong key.
+    let plaintext = crate::padding::unpad(&padded).map_err(|_| CryptoError::DecryptionFailed)?;
+    Ok(Zeroizing::new(plaintext))
 }
 
 /// Re-wrap: open `header`'s DEK with `secret` and wrap the SAME DEK to
@@ -551,6 +554,22 @@ pub(crate) mod tests {
         let mut h2 = h.clone();
         h2.rk = 2;
         assert!(open_tier(2, &doc(), Tier::Summary, &t.blob, &h2, &s).is_err());
+    }
+
+    #[test]
+    fn a_padding_fault_past_the_aead_is_the_opaque_decryption_failed() {
+        // Authenticated bytes that do not unpad must look exactly like a wrong key:
+        // re-encrypt a body that is not padded under the tier's own DEK and AAD.
+        let (sk, a) = group(&"11".repeat(16), 1);
+        let t = seal_tier(2, &doc(), Tier::Hub, b"x", &[a], &head()).unwrap();
+        let s = ReaderSecret { format: 2, sk: &sk };
+        let (caad, dek) = open_dek(2, &doc(), Tier::Hub, &t.headers[0], &s).unwrap();
+        let packed = aes256gcm_encrypt_with_nonce(&dek, &[3u8; 12], &[0xffu8; 3], &caad).unwrap();
+        let unpadded = format!("0002{}", hex::encode(packed));
+        assert!(matches!(
+            open_tier(2, &doc(), Tier::Hub, &unpadded, &t.headers[0], &s),
+            Err(CryptoError::DecryptionFailed)
+        ));
     }
 
     #[test]

@@ -31,8 +31,10 @@ import {
   serverEventKey,
   shapeOpen,
   v2ServerCallJson,
+  v2ServerSealFor,
   type HpkeEnvelope,
   type Shape,
+  type V2ServerSealForRequest,
 } from '@llamenos/crypto/ffi'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
 
@@ -136,9 +138,23 @@ function resolve(f: Fixture, request: Record<string, unknown>): Record<string, u
   return out
 }
 
+/**
+ * One server step: `sealFor` carries its plaintext as `plaintextHex` in the
+ * fixture, which goes to `ffi_v2_seal_for` as its byte argument (#3247); every
+ * other op through `ffi_v2`.
+ */
+function call(f: Fixture, s: Step): unknown {
+  const request = resolve(f, s.request)
+  if (s.op === 'sealFor') {
+    const { plaintextHex, ...rest } = request
+    return v2ServerSealFor(rest as unknown as V2ServerSealForRequest, hexToBytes(String(plaintextHex)))
+  }
+  return JSON.parse(v2ServerCallJson(JSON.stringify({ op: s.op, ...request })))
+}
+
 function run(f: Fixture, s: Step): { ok: true; answer: unknown } | { ok: false; code: string } {
   try {
-    return { ok: true, answer: JSON.parse(v2ServerCallJson(JSON.stringify({ op: s.op, ...resolve(f, s.request) }))) }
+    return { ok: true, answer: call(f, s) }
   } catch (e) {
     if (e instanceof CryptoError) return { ok: false, code: e.reason ?? `unparsed: ${e.message}` }
     throw e
@@ -146,7 +162,7 @@ function run(f: Fixture, s: Step): { ok: true; answer: unknown } | { ok: false; 
 }
 
 for (const [file, count] of [['sealed-document.json', 1], ['group-grant.json', 19], ['thread-key.json', 7]] as const) {
-  describe(`${file} serverSteps through ffi_v2`, () => {
+  describe(`${file} serverSteps through ffi_v2 / ffi_v2_seal_for`, () => {
     const f = load(file)
     const steps = f.serverSteps ?? []
 

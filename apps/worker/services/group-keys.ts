@@ -16,7 +16,7 @@
  *   may instead carry the one header of the thread's current, fresh generation.
  */
 import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm'
-import { CryptoError, v2ServerCall, type HubChainInput } from '@llamenos/crypto/ffi'
+import { CryptoError, v2ServerCall, v2ServerSealFor, type HubChainInput } from '@llamenos/crypto/ffi'
 import type {
   CurrentEpochGroup,
   DocRef,
@@ -310,6 +310,19 @@ export class GroupKeysService {
   async replaceHeader(doc: DocScope & { doc: string }, from: { tier: number; rk: number; rid: string; epoch: number }, to: SealedHeader): Promise<boolean> {
     const rows = await this.db.transaction(async (tx) => {
       await holdHubForKeyWrite(tx, doc.hub)
+      // Judged on the chain as it stands under the hub's key-write lock, so no
+      // rotation lands between the check and the write: the new header names
+      // its group's current epoch, which is neither memberless nor awaiting a
+      // removal rotation — the same refusals every user-initiated seal meets.
+      const view = await this.chainView(doc.hub, tx)
+      const current = view.groups.find(g => g.group === to.rid)
+      if (!current || current.epoch !== to.epoch) {
+        throw new V2RejectedError('stale_epoch', "A re-wrap moves a header to its group's current epoch")
+      }
+      if (view.memberless.has(to.rid)) {
+        throw new V2RejectedError('epoch_memberless', `Group ${to.rid}'s current epoch was made while it had no members: no header may name it`)
+      }
+      this.refuseRotationPending(view, [to.rid])
       const deleted = await tx
         .delete(sealedDocumentHeaders)
         .where(and(
@@ -402,14 +415,14 @@ export class GroupKeysService {
    */
   async sealFor(hubId: string, doc: DocRef, tier: SealedTierName, plaintext: Uint8Array, readers: { groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }, db: Reader = this.db, view?: ChainView): Promise<SealedTier> {
     const chain = view?.chain ?? await this.chainInput(db, hubId)
-    return crate(() => v2ServerCall('sealFor', {
+    // The plaintext crosses the FFI as bytes, never as a hex string (#3247).
+    return crate(() => v2ServerSealFor({
       chain,
       doc,
       tier,
-      plaintextHex: Buffer.from(plaintext).toString('hex'),
       groups: readers.groups ?? [],
       threads: readers.threads ?? [],
-    }))
+    }, plaintext))
   }
 
   // --- Thread keys (§2.7) ---

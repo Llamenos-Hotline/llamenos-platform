@@ -171,6 +171,14 @@ const lib = dlopen(LIB_PATH, {
     ],
     returns: FFIType.i32,
   },
+  ffi_v2_seal_for: {
+    args: [
+      FFIType.ptr, FFIType.u64, // request JSON ({chain, doc, tier, groups, threads})
+      FFIType.ptr, FFIType.u64, // plaintext bytes (never hex, #3247)
+      FFIType.ptr, FFIType.u64, // out (sealed tier JSON)
+    ],
+    returns: FFIType.i32,
+  },
   ffi_build_auth_message: {
     args: [
       FFIType.ptr, FFIType.u64, // pubkey_hex
@@ -550,8 +558,8 @@ export type {
 } from '../protocol/schemas/hub-chain'
 import type { CrateSigchainLink as SigchainLink, HubChainOps, SigchainVerifiedState } from '../protocol/schemas/hub-chain'
 export type { HubAnchor, HubChainInput, HubChainOps } from '../protocol/schemas/hub-chain'
-import type { V2ServerOps } from '../protocol/schemas/sealed'
-export type { V2ServerOps } from '../protocol/schemas/sealed'
+import type { SealedTier, V2ServerOps, V2ServerSealForRequest } from '../protocol/schemas/sealed'
+export type { V2ServerOps, V2ServerSealForRequest } from '../protocol/schemas/sealed'
 
 /** `check_output_size!` in ffi_server.rs: the buffer was too small; the message names the size needed. */
 const OUTPUT_TOO_SMALL = -2
@@ -659,8 +667,7 @@ export function hubChainCallJson(requestJson: string): string {
 /**
  * One stateless format-2 server operation through `packages/crypto`
  * `group_keys::server_call` (#2961, wire spec §2.7–§2.9): grant checks 1–3,
- * the chain's current epochs, `sealFor` to chain-signed keys, the thread-key
- * generation-1 mint (which returns no secret) and generation-record checks. A
+ * the chain's current epochs, the thread-key generation-1 mint (which returns no secret) and generation-record checks. A
  * refusal throws a `CryptoError` whose `reason` is the closed rejection code
  * (`grant_not_member`, `thread_unsigned_generation`, `format_mismatch`, …).
  */
@@ -669,6 +676,30 @@ export function v2ServerCall<Op extends keyof V2ServerOps>(
   request: V2ServerOps[Op]['request'],
 ): V2ServerOps[Op]['answer'] {
   return JSON.parse(v2ServerCallJson(JSON.stringify({ op, ...request }))) as V2ServerOps[Op]['answer']
+}
+
+/**
+ * Seal server-written content (an inbound message, a voicemail, a transcription)
+ * to chain-signed keys: `group_keys::server_seal_for` over `ffi_v2_seal_for`. The
+ * plaintext crosses the FFI as its own byte buffer, read in place by the crate —
+ * never hex-encoded into a JS string, which nothing could wipe (#3247). A refusal
+ * throws a `CryptoError` whose `reason` is the closed rejection code.
+ */
+export function v2ServerSealFor(request: V2ServerSealForRequest, plaintext: Uint8Array): SealedTier {
+  const input = new TextEncoder().encode(JSON.stringify(request))
+  // bun:ffi cannot take the pointer of an empty buffer; the length says 0 either way.
+  const pt = plaintext.length > 0 ? plaintext : new Uint8Array(1)
+  let out = new Uint8Array(input.length + plaintext.length * 4 + 65536)
+  let written = lib.symbols.ffi_v2_seal_for(ptr(input), input.length, ptr(pt), plaintext.length, ptr(out), out.length)
+  if (written === OUTPUT_TOO_SMALL) {
+    const message = getLastError()
+    const need = /need (\d+)/.exec(message)
+    if (!need) throw new CryptoError(written, message)
+    out = new Uint8Array(Number(need[1]))
+    written = lib.symbols.ffi_v2_seal_for(ptr(input), input.length, ptr(pt), plaintext.length, ptr(out), out.length)
+  }
+  if (written < 0) checkResult(written)
+  return JSON.parse(new TextDecoder().decode(out.subarray(0, written))) as SealedTier
 }
 
 /** {@link v2ServerCall} over a raw `{"op": …}` request; the answer as JSON text. */

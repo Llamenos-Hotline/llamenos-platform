@@ -381,6 +381,19 @@ export interface MintedGeneration1 {
 }
 
 /**
+ * The request of `group_keys::server_seal_for` (`ffi_v2_seal_for`): server-written
+ * content sealed to chain-signed keys. The plaintext is NOT a field: it crosses the
+ * FFI as its own byte buffer, so it never becomes a hex string (#3247).
+ */
+export interface V2ServerSealForRequest {
+  chain: HubChainInput
+  doc: DocRef
+  tier: SealedTierName
+  groups?: GroupRef[]
+  threads?: ThreadGenerationRecord[]
+}
+
+/**
  * The request and answer of each `group_keys::server_call` op — the server's
  * one format-2 entry point (`ffi_v2`). The server holds no epoch secret.
  */
@@ -395,17 +408,6 @@ export interface V2ServerOps {
    * the chain gave no member at its link — a tier carries no header for one.
    */
   currentEpochs: { request: { chain: HubChainInput }; answer: CurrentEpochsResponse & { pendingRotation: string[]; memberless: string[] } }
-  sealFor: {
-    request: {
-      chain: HubChainInput
-      doc: DocRef
-      tier: SealedTierName
-      plaintextHex: string
-      groups?: GroupRef[]
-      threads?: ThreadGenerationRecord[]
-    }
-    answer: SealedTier
-  }
   mintThreadGen1: { request: { chain: HubChainInput; thread: string; readers: GroupRef[] }; answer: MintedGeneration1 }
   verifyGeneration: { request: { chain: HubChainInput; generation: ThreadGeneration }; answer: { ok: true } }
   /** `false` once the generation's signing device is removed or its signer holds no hub permission: it takes nothing new. */

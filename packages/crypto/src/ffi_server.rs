@@ -1284,7 +1284,7 @@ pub extern "C" fn ffi_hub_chain(
 // ── Format 2 (`crate::group_keys::server_call`, #2961) ─────────────────
 
 /// One stateless format-2 server operation, JSON in and JSON out:
-/// `{"op": "verifyGrant" | "currentEpochs" | "sealFor" | "mintThreadGen1" |
+/// `{"op": "verifyGrant" | "currentEpochs" | "mintThreadGen1" |
 /// "verifyGeneration" | "threadRid" | "rkeyId", …}` — see
 /// `crate::group_keys::server_call`. The server holds no epoch secret: every
 /// seal is to a chain-signed public key, and `mintThreadGen1` returns no secret.
@@ -1308,6 +1308,43 @@ pub extern "C" fn ffi_v2(
         }
     };
     let json = match crate::group_keys::server_call_json(text) {
+        Ok(j) => j.into_bytes(),
+        Err(e) => return set_crypto_error(&e),
+    };
+    check_output_size!(out_len, json.len());
+    let out_slice = unsafe { std::slice::from_raw_parts_mut(out, json.len()) };
+    out_slice.copy_from_slice(&json);
+    json.len() as i32
+}
+
+/// `sealFor` (`crate::group_keys::server_seal_for`): seal server-written content
+/// to chain-signed public keys. The request is JSON (`{chain, doc, tier, groups,
+/// threads}`); the plaintext is the separate `plaintext` buffer, read in place and
+/// never carried as hex in the JSON (#3247). The answer is the sealed tier, JSON.
+#[no_mangle]
+pub extern "C" fn ffi_v2_seal_for(
+    request: *const u8,
+    request_len: usize,
+    plaintext: *const u8,
+    plaintext_len: usize,
+    out: *mut u8,
+    out_len: usize,
+) -> i32 {
+    clear_error();
+    check_null!(request, plaintext, out);
+    check_input_size!(request_len);
+    check_input_size!(plaintext_len);
+    let slice = unsafe { std::slice::from_raw_parts(request, request_len) };
+    let text = match std::str::from_utf8(slice) {
+        Ok(t) => t,
+        Err(_) => {
+            return set_crypto_error(&crate::errors::CryptoError::InvalidFormat(
+                "sealFor request is not UTF-8".into(),
+            ))
+        }
+    };
+    let pt = unsafe { std::slice::from_raw_parts(plaintext, plaintext_len) };
+    let json = match crate::group_keys::server_seal_for_json(text, pt) {
         Ok(j) => j.into_bytes(),
         Err(e) => return set_crypto_error(&e),
     };

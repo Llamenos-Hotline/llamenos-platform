@@ -1784,47 +1784,6 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
                 "memberless": ctx.state().groups.iter().filter(|g| !ctx.sealable(g)).map(|g| g.group.clone()).collect::<Vec<_>>(),
             })
         }
-        "sealFor" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase", deny_unknown_fields)]
-            struct R {
-                chain: HubChainInput,
-                doc: DocRef,
-                tier: Tier,
-                plaintext_hex: String,
-                #[serde(default)]
-                groups: Vec<GroupRef>,
-                #[serde(default)]
-                threads: Vec<GenerationRecord>,
-            }
-            let r: R = parse(request, op)?;
-            let ctx = HubContext::verify(&r.chain)?;
-            if r.doc.hub != ctx.hub() {
-                return Err(rej("wrong_hub", "the document names another hub"));
-            }
-            // Server-written content: no write is stalled (a caller's message
-            // is never refused), but nothing is sealed to a memberless epoch.
-            let sealed_groups = group_recipients(&ctx, &r.groups, |_| Ok(()))?;
-            sealed_groups.require_reader(r.threads.len())?;
-            let mut recipients = sealed_groups.recipients;
-            for t in &r.threads {
-                check_sealing_thread(&r.doc, t)?;
-                recipients.push(thread_key::server_thread_recipient(
-                    &ctx,
-                    t,
-                    CRYPTO_FORMAT_CURRENT,
-                )?);
-            }
-            let pt = Zeroizing::new(bytes(&r.plaintext_hex)?);
-            serde_json::to_value(sealed::seal_tier(
-                CRYPTO_FORMAT_CURRENT,
-                &r.doc,
-                r.tier,
-                &pt,
-                &recipients,
-                ctx.head(),
-            )?)?
-        }
         "mintThreadGen1" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -1916,7 +1875,81 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
     })
 }
 
-/// [`server_call`] over `{"op": …, …rest}` JSON text.
+/// `sealFor` (§2.7 "Server-written headers"): seal server-written content — an
+/// inbound message, a voicemail, a transcription — to the chain-signed current
+/// epochs of `groups` and the current generation of `threads`. The server holds
+/// no secret that opens the result.
+///
+/// The plaintext is its own byte argument, never a field of the JSON request:
+/// it then never becomes a hex string on either side of the FFI (a JS string
+/// cannot be wiped), and the crate reads it in place and seals it (#3247).
+pub fn server_seal_for(request: Value, plaintext: &[u8]) -> Result<SealedTier, CryptoError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct R {
+        chain: HubChainInput,
+        doc: DocRef,
+        tier: Tier,
+        #[serde(default)]
+        groups: Vec<GroupRef>,
+        #[serde(default)]
+        threads: Vec<GenerationRecord>,
+    }
+    let r: R = parse(request, "sealFor")?;
+    let ctx = HubContext::verify(&r.chain)?;
+    if r.doc.hub != ctx.hub() {
+        return Err(rej("wrong_hub", "the document names another hub"));
+    }
+    // Server-written content: no write is stalled (a caller's message is never
+    // refused), but nothing is sealed to a memberless epoch.
+    let sealed_groups = group_recipients(&ctx, &r.groups, |_| Ok(()))?;
+    sealed_groups.require_reader(r.threads.len())?;
+    let mut recipients = sealed_groups.recipients;
+    for t in &r.threads {
+        check_sealing_thread(&r.doc, t)?;
+        recipients.push(thread_key::server_thread_recipient(
+            &ctx,
+            t,
+            CRYPTO_FORMAT_CURRENT,
+        )?);
+    }
+    sealed::seal_tier(
+        CRYPTO_FORMAT_CURRENT,
+        &r.doc,
+        r.tier,
+        plaintext,
+        &recipients,
+        ctx.head(),
+    )
+}
+
+/// [`server_seal_for`] over a JSON request; the sealed tier as JSON text.
+pub fn server_seal_for_json(request_json: &str, plaintext: &[u8]) -> Result<String, CryptoError> {
+    let request: Value = serde_json::from_str(request_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("sealFor request: {e}")))?;
+    Ok(serde_json::to_string(&server_seal_for(
+        request, plaintext,
+    )?)?)
+}
+
+/// A vector's server step: `sealFor` carries its plaintext as `plaintextHex` in
+/// the fixture, which this passes as [`server_seal_for`]'s byte argument; every
+/// other op goes through [`server_call`].
+#[cfg(test)]
+pub(crate) fn server_step(op: &str, mut request: Value) -> Result<Value, CryptoError> {
+    if op != "sealFor" {
+        return server_call(op, request);
+    }
+    let hex_pt = request
+        .as_object_mut()
+        .and_then(|o| o.remove("plaintextHex"))
+        .and_then(|v| v.as_str().map(str::to_string))
+        .ok_or_else(|| CryptoError::InvalidFormat("sealFor step has no plaintextHex".into()))?;
+    let pt = Zeroizing::new(bytes(&hex_pt)?);
+    Ok(serde_json::to_value(server_seal_for(request, &pt)?)?)
+}
+
+/// [`server_call`] over a JSON request; the answer as JSON text.
 pub fn server_call_json(request_json: &str) -> Result<String, CryptoError> {
     let (op, v) = split_op(request_json)?;
     Ok(serde_json::to_string(&server_call(&op, v)?)?)
@@ -2462,7 +2495,7 @@ mod tests {
         let rec1: GenerationRecord = serde_json::from_value(g1["record"].clone()).unwrap();
         assert!(rec1.signer.is_none());
         let inbound: SealedTier = serde_json::from_value(
-            server_call(
+            server_step(
                 "sealFor",
                 json!({
                     "chain": w.input(),
@@ -3514,7 +3547,7 @@ mod tests {
         .unwrap();
         let gen1 = json!({"record": g1["record"], "sealed": g1["sealed"]});
         let inbound: SealedTier = serde_json::from_value(
-            server_call(
+            server_step(
                 "sealFor",
                 json!({
                     "chain": w.input(), "doc": msg_doc("msg-1"), "tier": "message",
@@ -4551,7 +4584,7 @@ mod tests {
             "the crate refuses a header to a memberless epoch"
         );
         let server_seal = |groups: &[GroupRef]| {
-            server_call(
+            server_step(
                 "sealFor",
                 json!({"chain": j.w.input(), "doc": doc("srv"), "tier": "summary", "plaintextHex": "00", "groups": groups}),
             )

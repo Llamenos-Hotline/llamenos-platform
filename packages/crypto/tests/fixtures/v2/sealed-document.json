@@ -761,7 +761,7 @@
       ]
     ]
   },
-  "description": "Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK, and no header to a memberless epoch (epoch_memberless). Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface; a request field \"$chain\" / \"$chain2\" / \"$chain3\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.",
+  "description": "Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK, and no header to a memberless epoch (epoch_memberless). Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.",
   "device": {
     "encryptionSeed": "53b6d7efc3c29c3052b39f892d234d4f6978dd1d672097a52f7a5f72d0059846",
     "kemSeed": "6a26f8d33c400952166b029d1f064af0db2bf50c7398e6a3a46fcb31ecfcb7eb",

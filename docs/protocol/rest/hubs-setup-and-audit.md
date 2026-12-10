@@ -205,9 +205,14 @@ Response: { "replaced": bool }  // false: no header matched `from` (already move
 Error: 400 { "code": "invalid_rewrap" } -- `doc` names another hub; `to` changes tier, rk or rid, or does
            not move to a later epoch; or the header is not a group header (rk 1)
        400 { "code": "stale_epoch" } -- `to` is not at its group's current epoch
+       400 { "code": "epoch_memberless" } -- the group's current epoch was made while it had no members
+       400 { "code": "rotation_pending" } -- the group awaits a rotation after a removal
        409 { "code": "no_hub_chain" | "hub_shredded" }
-// Compare-and-set on `from`. Thread-key headers never move by re-wrap: a claim or transfer mints a new
-// generation (§4.9).
+// Compare-and-set on `from`, judged under the hub's key-write lock. Thread-key headers never move by
+// re-wrap: a claim or transfer mints a new generation (§4.9). The server cannot open either header, so
+// it cannot check that `to` wraps the same DEK as the header it replaces: a wrap of another key forges
+// nothing (the blob's AEAD binds the DEK) but leaves the tier unreadable to that group. Each replacement
+// is audited as `sealedHeaderRewrapped` (actor, document, tier, group, both epochs).
 
 GET /api/hubs/:hubId/readers?purpose=admin|call-history|shift-overrides|members
 Auth: Required (hub member)

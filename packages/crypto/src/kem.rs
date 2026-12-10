@@ -92,6 +92,13 @@ pub(crate) fn seal_with_rng<R: hpke::rand_core::CryptoRng>(
     plaintext: &[u8],
     rng: &mut R,
 ) -> Result<HpkeEnvelope, CryptoError> {
+    // The format-1 seal's rule (`hpke_seal_with_rng`): no HPKE `info` outside the
+    // registry, so no caller can seal under a context no opener checks for.
+    if crate::labels::label_to_id(info).is_none() {
+        return Err(CryptoError::InvalidInput(format!(
+            "unknown crypto label: {info}"
+        )));
+    }
     let pk_bytes = decode_pk(format, pk_hex)?;
     match suite(format)? {
         Suite::XWing => {
@@ -156,7 +163,8 @@ pub(crate) fn open_key(
 ) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
     decode_hex_exact("ct", &env.ct, crate::hpke_envelope::KEY_WRAP_CT_LEN)?;
     let pt = open(format, sk, info, aad, env)?;
-    crate::hpke_envelope::to_key(&pt)
+    // Past the AEAD every fault is the one opaque `decryption_failed`, as `open` says.
+    crate::hpke_envelope::to_key(&pt).map_err(|_| CryptoError::DecryptionFailed)
 }
 
 #[cfg(test)]
@@ -188,6 +196,20 @@ mod tests {
             open_key(CRYPTO_FORMAT_V2, &sk, LABEL_V2_DEK_WRAP, b"aaX", &env),
             Err(CryptoError::DecryptionFailed)
         ));
+    }
+
+    #[test]
+    fn seal_refuses_an_unregistered_or_empty_label() {
+        let (_, pk) = generate(CRYPTO_FORMAT_V2).unwrap();
+        for info in ["llamenos:not-a-label", ""] {
+            assert!(
+                matches!(
+                    seal_with_rng(CRYPTO_FORMAT_V2, &pk, info, b"aad", &[7u8; 32], &mut OsRng),
+                    Err(CryptoError::InvalidInput(_))
+                ),
+                "sealed under {info:?}"
+            );
+        }
     }
 
     #[test]
