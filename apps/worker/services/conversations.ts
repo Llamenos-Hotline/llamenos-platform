@@ -364,6 +364,16 @@ export function isThread(row: Pick<ConversationRow, 'id' | 'metadata'>): boolean
 }
 
 /**
+ * Whether a carrier transmits a thread's messages in clear: every channel but
+ * `web`, whose messages exist only in the app. What a carrier already reads is
+ * sealed even while a reader group awaits a removal rotation; what exists only
+ * in the app is not (#3247, {@link GroupKeysService.sealToThread}).
+ */
+export function carrierTransmits(channelType: string): boolean {
+  return channelType !== 'web'
+}
+
+/**
  * A file row read through its hub. `hub_id` / `owner_kind` are nullable in the
  * database for one expand/contract release only (the previous release never
  * names them); a row read by hub has both by construction.
@@ -1062,6 +1072,11 @@ export class ConversationsService {
    * readers (through a fresh generation, or straight to the groups), and
    * server-held plaintext is sealed here, to the fresh generation or the
    * groups ({@link GroupKeysService.sealToThread}). A report's is format 1.
+   *
+   * While a reader group awaits a removal rotation, a user's message is
+   * refused (`rotation_pending`) only on a thread no carrier transmits: a
+   * reply the carrier sends the caller is sealed to the current epoch and
+   * stored, exactly like the caller's inbound message ({@link carrierTransmits}).
    */
   private async messageColumns(
     tx: Pick<Database, 'select'>,
@@ -1077,18 +1092,19 @@ export class ConversationsService {
     if (content.format !== CRYPTO_FORMAT_V2) throw new ServiceError(400, 'A conversation\'s messages are sealed to its thread key (format 2)', 'format_mismatch')
     const readers = threadReadersFor(conversation.channelType, conversation.assignedTo)
     const doc = messageDocRef(conversation.hubId, conversation.id, id)
+    const pending = { refusePending: direction === 'outbound' && !carrierTransmits(conversation.channelType) }
     let sealed: SealedTier
     if ('sealed' in content) {
       sealed = content.sealed
       if (sealed.headers.every(h => h.rk === 1)) {
-        await this.keys.assertUserSealedToGroups(conversation.hubId, sealed.headers, readers, tx)
+        await this.keys.assertUserSealedToGroups(conversation.hubId, sealed.headers, readers, tx, pending)
       } else {
-        await this.keys.assertSealedToFreshThread(conversation.hubId, conversation.id, sealed, readers, tx)
+        await this.keys.assertSealedToFreshThread(conversation.hubId, conversation.id, sealed, readers, tx, pending)
       }
     } else {
       const plaintext = new TextEncoder().encode(content.plaintext)
       try {
-        sealed = await this.keys.sealToThread(conversation.hubId, conversation.id, doc, plaintext, readers, tx, { userWrite: direction === 'outbound' })
+        sealed = await this.keys.sealToThread(conversation.hubId, conversation.id, doc, plaintext, readers, tx, pending)
       } finally {
         plaintext.fill(0)
       }

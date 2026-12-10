@@ -481,10 +481,15 @@ export class GroupKeysService {
    * member can still hold its current epoch, and so whatever is sealed to it —
    * directly, or through a thread key whose secret is sealed to it. The same
    * rule a client's keyring applies to a group it seals to; the server applies
-   * it to every path a user's message takes, because a seal to an existing
-   * thread key never reaches that client check, and to every hub vocabulary
-   * value ({@link putHubValue}). Only the carrier's inbound
-   * content is sealed regardless: a caller's message is never refused.
+   * it to content that exists only in the app — every hub vocabulary value
+   * ({@link putHubValue}), and a message on a thread no carrier transmits —
+   * because a seal to an existing thread key never reaches that client check.
+   *
+   * Content a carrier already sees in clear is sealed regardless (#3247,
+   * operator ruling): a caller's inbound message, and a reply the carrier
+   * transmits to them. Refusing to seal what the carrier can read buys no
+   * confidentiality and costs a caller their reply; the re-wrap after the
+   * rotation moves its headers on like any other.
    */
   private refuseRotationPending(view: ChainView, groups: readonly string[]): void {
     const held = groups.find(g => view.pendingRotation.has(g))
@@ -495,12 +500,13 @@ export class GroupKeysService {
 
   /**
    * A client-sealed message straight to the thread's groups (rk 1): exactly the
-   * declared readers at their current epochs, none awaiting a removal rotation.
+   * declared readers at their current epochs — and, with `refusePending` (a
+   * message no carrier transmits), none awaiting a removal rotation.
    */
-  async assertUserSealedToGroups(hubId: string, headers: SealedHeader[], readers: GroupRef[], db: Reader = this.db): Promise<void> {
+  async assertUserSealedToGroups(hubId: string, headers: SealedHeader[], readers: GroupRef[], db: Reader, { refusePending }: PendingRule): Promise<void> {
     const view = await this.chainView(hubId, db)
     checkHeadersExactly(view, 'message', headers, readers)
-    this.refuseRotationPending(view, headers.map(h => h.rid))
+    if (refusePending) this.refuseRotationPending(view, headers.map(h => h.rid))
   }
 
   /**
@@ -510,14 +516,15 @@ export class GroupKeysService {
    * stale generation is still held by whoever could read it before — a
    * departed member whose group has since rotated, or the responders of a
    * thread now claimed — so nothing new is sealed to it; the header names the
-   * groups instead until a client mints the next generation.
+   * groups instead until a client mints the next generation. With
+   * `refusePending` (a user's message no carrier transmits) it is refused like
+   * the client's own seal would be while a reader group awaits a removal
+   * rotation; what a carrier transmits is sealed regardless.
    */
-  async sealToThread(hubId: string, threadId: string, doc: DocRef, plaintext: Uint8Array, readers: GroupRef[], db: Reader = this.db, { userWrite }: { userWrite: boolean } = { userWrite: false }): Promise<SealedTier> {
+  async sealToThread(hubId: string, threadId: string, doc: DocRef, plaintext: Uint8Array, readers: GroupRef[], db: Reader, { refusePending }: PendingRule): Promise<SealedTier> {
     const view = await this.chainView(hubId, db)
     const fresh = await this.freshGeneration(view, threadId, readers, db)
-    // A user's reply the server seals for them (the carrier copy) is refused
-    // like the client's own seal would be; a caller's inbound message is not.
-    if (userWrite) {
+    if (refusePending) {
       this.refuseRotationPending(view, fresh ? fresh.groups : readers.flatMap(r => resolveGroup(view.groups, r)?.group ?? []))
     }
     return this.sealFor(hubId, doc, 'message', plaintext, fresh ? { threads: [fresh.record] } : { groups: readers }, db, view)
@@ -528,8 +535,10 @@ export class GroupKeysService {
    * thread's current generation and that generation is fresh: a client seals
    * only to a generation it can verify (`thread_unsigned_seal` refuses
    * generation 1 in the crate), and never to one its readers have outgrown.
+   * With `refusePending` (a message no carrier transmits), not while a reader
+   * group awaits a removal rotation either.
    */
-  async assertSealedToFreshThread(hubId: string, threadId: string, sealed: SealedTier, readers: GroupRef[], db: Reader = this.db): Promise<void> {
+  async assertSealedToFreshThread(hubId: string, threadId: string, sealed: SealedTier, readers: GroupRef[], db: Reader, { refusePending }: PendingRule): Promise<void> {
     if (sealed.tier !== SEALED_TIER_NUMBER.message) throw new V2RejectedError('tier_mismatch', 'A message is the message tier')
     const view = await this.chainView(hubId, db)
     const fresh = await this.freshGeneration(view, threadId, readers, db)
@@ -540,7 +549,7 @@ export class GroupKeysService {
     if (!ok) throw new V2RejectedError('thread_stale', `A message is sealed to the thread's current generation ${gen} and nothing else`)
     // "Fresh" compares epochs, and between a removal and its rotation the
     // current epoch is still the one the departed member holds.
-    this.refuseRotationPending(view, fresh.groups)
+    if (refusePending) this.refuseRotationPending(view, fresh.groups)
   }
 
   /**
@@ -617,6 +626,15 @@ export class GroupKeysService {
     }).onConflictDoNothing().returning({ g: threadKeyGenerations.gen })
     if (inserted.length === 0) throw new ServiceError(409, `Generation ${record.gen} already exists`, 'thread_generation_conflict')
   }
+}
+
+/**
+ * Whether a user's write is refused while a group it is sealed to awaits a
+ * removal rotation (`rotation_pending`): `true` for content that exists only
+ * in the app, `false` for content a carrier already transmits in clear.
+ */
+export interface PendingRule {
+  refusePending: boolean
 }
 
 /** A hub's verified chain and its groups' current epochs, as one operation reads them. */

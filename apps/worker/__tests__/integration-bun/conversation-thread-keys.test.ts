@@ -23,6 +23,9 @@
  *   responders group rotated, nothing written later opens on their device.
  * - Removal and erasure release the threads assigned to the member, so nothing
  *   written later is sealed to their user group.
+ * - A pending rotation stalls only app-only content (#3247): a reply on a
+ *   carrier channel is sealed and stored, and stays readable after the
+ *   rotation; a reply on a `web` thread is refused `rotation_pending`.
  * - A generation whose signer has left — the signing device removed, or the
  *   signer's role revoked — is stale on the server and on the client alike:
  *   inbound content is still stored, sealed to the reader groups, and read.
@@ -500,12 +503,13 @@ describe('the removal gate, server half (#2974 stage 2)', () => {
   }, SCENARIO_MS)
 })
 
-describe('a reply waits for the rotation a removal makes due (#2961 review of #3247)', () => {
-  // Between a removal and its rotation the responders group's current epoch is
-  // the one the removed member holds. A thread generation sealed to it still
-  // looks fresh — its epochs are current — so a reply sealed to that thread key
-  // would open for them. Every path a user's reply takes is refused.
-  it('a client reply to the existing thread key, and a server-sealed reply, are refused rotation_pending; inbound is not', async () => {
+describe('a pending rotation stalls only what exists in the app alone (#3247, operator ruling)', () => {
+  // Between a removal and its rotation a reader group's current epoch is the
+  // one the removed member holds. Content a carrier already transmits in clear
+  // — the caller's inbound message, and the reply a volunteer sends them — is
+  // sealed to it regardless: refusing it buys no confidentiality and costs the
+  // caller their reply. Content that exists only in the app is refused.
+  it('a reply on a carrier channel goes out while its group is pending, and stays readable after the rotation', async () => {
     const { hubId, admin, vol1, vol2 } = await hub(true)
     const contact = sender()
     const first = await receive(hubId, contact, 'hello')
@@ -525,6 +529,75 @@ describe('a reply waits for the rotation a removal makes due (#2961 review of #3
 
     // vol2 is removed; nobody has rotated the responders group yet.
     await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
+    const sms = await groupId(hubId, SMS)
+    expect((await keys.chainView(hubId)).pendingRotation.has(sms.group)).toBe(true)
+
+    // A client seal to the thread's fresh generation is accepted and stored.
+    const clientSealed = await reply('in the window')
+    // The device's keyring still refuses to mint for a pending group, so an app
+    // with no generation of its own sends the plaintext the carrier transmits,
+    // and the server seals it — also accepted.
+    vol1.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    expect(() => vol1.call('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [SMS, ADMINS] })).toThrow(/^rotation_pending:/)
+    const serverSealed = await service.addMessage({
+      conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, plaintext: 'sealed by the server in the window' },
+    })
+    // The caller's message is accepted too, as it always was.
+    const inbound = await receive(hubId, contact, 'are you there?')
+    for (const id of [clientSealed.id, serverSealed.id, inbound.messageId]) {
+      expect((await headersOf(conv, id))[0]).toMatchObject({ rk: 2, epoch: 2 })
+    }
+
+    // The admin's app rotates and grants. What went out in the window stays
+    // readable to the hub's readers — including a responder who joins after
+    // the rotation, whose grants carry the epochs the history was sealed to.
+    await rotateAfterRemoval(hubId, admin)
+    expect((await keys.chainView(hubId)).pendingRotation.has(sms.group)).toBe(false)
+    expect((await groupId(hubId, SMS)).epoch).toBe(sms.epoch + 1)
+    const vol3 = await makeClient('vol3')
+    await appendSigned(hubId, admin, { type: 'role_grant', user: vol3.pubkey, bundle: 'role-volunteer' })
+    await grantPending(hubId, admin)
+    for (const c of [admin, vol1, vol2, vol3]) await c.sync(hubId)
+    for (const reader of [vol1, admin, vol3]) {
+      expect(await reader.read(hubId, conv, clientSealed.id)).toBe('in the window')
+      expect(await reader.read(hubId, conv, serverSealed.id)).toBe('sealed by the server in the window')
+      expect(await reader.read(hubId, conv, inbound.messageId)).toBe('are you there?')
+    }
+
+    // After the rotation the old generation is stale, and nothing new opens
+    // for the removed member.
+    expect(((await reply('stale').catch(e => e)) as V2RejectedError).reason).toBe('thread_stale')
+    const g3 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [SMS, ADMINS] })
+    await service.putThreadGeneration(conv, vol1.pubkey, g3)
+    const after = await reply('after the rotation', g3.record)
+    expect(await vol2.read(hubId, conv, after.id)).toBe('refused:no_held_epoch')
+    expect(await vol3.read(hubId, conv, after.id)).toBe('after the rotation')
+    expect(await admin.read(hubId, conv, after.id)).toBe('after the rotation')
+  }, SCENARIO_MS)
+
+  it('a reply on a thread no carrier transmits (web) is still refused rotation_pending', async () => {
+    const { hubId, admin, vol1, vol2 } = await hub(true)
+    const WEB = respondersGroup('web')
+    await rotate(hubId, admin, WEB, 'create')
+    await grantPending(hubId, admin)
+    for (const c of [admin, vol1, vol2]) await c.sync(hubId)
+    const conv = (await service.create({ hubId, channelType: 'web', status: 'waiting' })).id
+    await vol1.adoptThread(hubId, conv)
+    const g2 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 2, readers: [WEB, ADMINS] })
+    await service.putThreadGeneration(conv, vol1.pubkey, g2)
+    const reply = (text: string) => {
+      const id = crypto.randomUUID()
+      const sealed = vol1.call<SealedTier>('sealTier', {
+        doc: messageDocRef(hubId, conv, id), tier: 'message', plaintextHex: Buffer.from(text).toString('hex'), threads: [g2.record],
+      })
+      return service.addMessage({ id, conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, sealed } })
+    }
+    await reply('before the removal')
+
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
+    const web = await groupId(hubId, WEB)
+    expect((await keys.chainView(hubId)).pendingRotation.has(web.group)).toBe(true)
+    // Through the thread key, and through a copy the server seals: both refused.
     const refused = await reply('in the window').catch(e => e)
     expect(refused).toBeInstanceOf(V2RejectedError)
     expect((refused as V2RejectedError).reason).toBe('rotation_pending')
@@ -532,19 +605,25 @@ describe('a reply waits for the rotation a removal makes due (#2961 review of #3
       conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, plaintext: 'in the window' },
     }).catch(e => e)
     expect((serverSealed as V2RejectedError).reason).toBe('rotation_pending')
-    // A caller's message is never refused.
-    await receive(hubId, contact, 'are you there?')
+    // Nothing was stored.
+    expect((await service.listMessages(conv)).total).toBe(1)
+    // The pre-flight check the route runs refuses it the same way.
+    const checked = await service.checkMessageContent(conv, crypto.randomUUID(), { format: CRYPTO_FORMAT_V2, plaintext: 'in the window' }).catch(e => e)
+    expect((checked as V2RejectedError).reason).toBe('rotation_pending')
 
-    // The admin's app rotates; the old generation is stale, and a new one carries the reply.
+    // Once rotated, the next generation carries replies again.
     await rotateAfterRemoval(hubId, admin)
-    expect(((await reply('stale').catch(e => e)) as V2RejectedError).reason).toBe('thread_stale')
     await vol1.sync(hubId)
-    const g3 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [SMS, ADMINS] })
+    const g3 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [WEB, ADMINS] })
     await service.putThreadGeneration(conv, vol1.pubkey, g3)
-    const after = await reply('after the rotation', g3.record)
+    const id = crypto.randomUUID()
+    const sealed = vol1.call<SealedTier>('sealTier', {
+      doc: messageDocRef(hubId, conv, id), tier: 'message', plaintextHex: Buffer.from('after').toString('hex'), threads: [g3.record],
+    })
+    await service.addMessage({ id, conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, sealed } })
     await vol2.sync(hubId)
-    expect(await vol2.read(hubId, conv, after.id)).toBe('refused:no_held_epoch')
-    expect(await admin.read(hubId, conv, after.id)).toBe('after the rotation')
+    expect(await vol2.read(hubId, conv, id)).toBe('refused:no_held_epoch')
+    expect(await admin.read(hubId, conv, id)).toBe('after')
   }, SCENARIO_MS)
 })
 
