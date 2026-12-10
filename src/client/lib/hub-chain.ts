@@ -34,7 +34,7 @@ import type {
   SignedIntent,
 } from '@protocol/schemas/hub-chain'
 import { hubChainHeadMovedResponseSchema } from '@protocol/schemas/hub-chain'
-import type { V2Rotation } from '@protocol/schemas/sealed'
+import type { V2Rotation, V2RotationPending } from '@protocol/schemas/sealed'
 import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getInviteDefaultRoles, getPendingHubChainPage, getSigchain } from './api'
 import { getDevicePubkeys, getHubChainAnchor, hubChainCall, hubChainSign, hubInviteSign, setHubChainAnchor } from './platform'
 import { ApiError, getApiErrorCode } from './api/client'
@@ -613,12 +613,14 @@ export interface MemberBundlesChange {
   /** The chain as verified once the grant, revoke and policy links landed. */
   verified: HubChainVerified
   /**
-   * The removal re-key ({@link rotateAfterRemovalNow}), still running in the
+   * The re-key the change makes due ({@link rotateAfterRemovalNow}, or
+   * {@link rotateForFirstMember} after a grant alone), still running in the
    * same hold of the hub's queue: nothing else appends to the hub before it
    * ends. Never rejects: what stopped it is logged and shown to the admin
-   * (`groupKeysPendingWork(hub).rekeyFailures`, the keyring banner), and the
-   * groups stay rotation pending for the admin job runner. Resolves at once,
-   * with `verified`, when nothing was revoked.
+   * (a removal's in `groupKeysPendingWork(hub).rekeyFailures`, a grant's as
+   * rotation pending; the keyring banner), and the groups stay rotation pending
+   * for the admin job runner. Resolves at once, with `verified`, when nothing
+   * was revoked or granted.
    */
   rekeyed: Promise<HubChainVerified>
 }
@@ -631,7 +633,10 @@ export interface MemberBundlesChange {
  * A revoke re-keys in the same action ({@link rotateAfterRemovalNow}): removing
  * someone IS the authorisation to rotate what they could hold. A grant rotates
  * nothing — a new member is granted the existing epochs, history included
- * (#2961 Model 5).
+ * (#2961 Model 5) — except a group whose current epoch is memberless: the
+ * grant that gives it its first member makes it rotation pending, and this
+ * device, which signed that grant and so is online now, rotates it in the same
+ * hold ({@link rotateForFirstMember}). No admin is waited for.
  *
  * Resolves when the role change has landed, which is the change the caller
  * asked for. The re-key goes on inside the same hold of the hub's queue, as
@@ -655,16 +660,19 @@ export function setMemberBundles(hubId: string, signer: string, user: string, bu
     // and the re-key reports its own (rotateAfterRemoval), so nothing floats.
     void serialisedForHub(hubId, async () => {
       let revoked = false
+      let granted = false
       let verified: HubChainVerified
       try {
         verified = await appendIntentsNow(hubId, signer, async v => {
           const held = new Set(v.state.members.find(m => m.user === user)?.bundles ?? [])
           const wanted = new Set(bundleIds)
+          const grants = [...wanted].filter(b => !held.has(b)).sort().map(bundle => ({ type: 'roleGrant', user, bundle }) satisfies LinkIntent)
           const revokes = [...held].filter(b => !wanted.has(b)).sort().map(bundle => ({ type: 'roleRevoke', user, bundle }) satisfies LinkIntent)
           revoked = revokes.length > 0
+          granted = grants.length > 0
           return [
             ...(await missingBundlePolicies(hubId, signer, v.state, bundleIds)),
-            ...[...wanted].filter(b => !held.has(b)).sort().map(bundle => ({ type: 'roleGrant', user, bundle }) satisfies LinkIntent),
+            ...grants,
             ...revokes,
           ]
         })
@@ -672,11 +680,39 @@ export function setMemberBundles(hubId: string, signer: string, user: string, bu
         reject(err)
         return
       }
-      const rekeyed = revoked ? rotateAfterRemoval(hubId, signer, user, verified) : Promise.resolve(verified)
+      const rekeyed = revoked
+        ? rotateAfterRemoval(hubId, signer, user, verified)
+        : granted ? rotateForFirstMember(hubId, signer, user, verified) : Promise.resolve(verified)
       resolve({ verified, rekeyed })
       // Hold the hub's queue until the re-key ends.
       await rekeyed
     })
+  })
+}
+
+/**
+ * Sign `member` into the hub: append the `role_grant`s `intents` decides
+ * ({@link appendIntents}), then, in the same hold of the hub's queue, rotate
+ * every group those grants gave its first member ({@link rotateForFirstMember}).
+ * The pending-member paths (the admin job `sign-pending-members` and an
+ * admin's explicit approval) sign through here, as `setMemberBundles` does for
+ * a role change. Rejects only if the grants do not land; the rotation reports
+ * its own failure and stays pending for `maintain-groups`.
+ */
+export function signMemberIn(
+  hubId: string,
+  signer: string,
+  member: string,
+  intents: (verified: HubChainVerified) => LinkIntent[] | Promise<LinkIntent[]>,
+): Promise<HubChainVerified> {
+  return serialisedForHub(hubId, async () => {
+    let granted = false
+    const verified = await appendIntentsNow(hubId, signer, async v => {
+      const wanted = await intents(v)
+      granted = wanted.some(i => i.type === 'roleGrant' && i.user === member)
+      return wanted
+    })
+    return granted ? rotateForFirstMember(hubId, signer, member, verified) : verified
   })
 }
 
@@ -701,25 +737,59 @@ async function rotateAfterRemoval(hubId: string, signer: string, removed: string
 /**
  * The second half of a removal, inside the same hold of the hub's queue: a
  * `removal` epoch for every group `removed` could still hold (the crate's
- * `rotationPending`), each appended with its grants (#3247), then whatever
+ * `rotationPending`), and for every memberless group a grant in the same
+ * change made them the first member of; see {@link rotatePendingNow}.
+ */
+function rotateAfterRemovalNow(hubId: string, signer: string, removed: string, verified: HubChainVerified): Promise<{ after: HubChainVerified; failure: unknown }> {
+  return rotatePendingNow(hubId, signer, verified, 'removal', p => p.departed.includes(removed) || p.firstMembers.includes(removed))
+}
+
+/**
+ * The second half of a grant, inside the same hold of the hub's queue: rotate
+ * every group whose memberless epoch the grant gave `member` as its first
+ * member (the crate's `rotationPending` `firstMembers`, #2961 ruling on empty
+ * groups). The rotation is what grants them: nothing was sealed to the
+ * memberless epoch. The device that signed the grant is the one online at
+ * that moment, so it runs the rotation now; the admin job `maintain-groups`
+ * is the backstop if it cannot. Never rejects: what stopped it is logged, and
+ * the group is shown as rotation pending until it lands.
+ */
+async function rotateForFirstMember(hubId: string, signer: string, member: string, verified: HubChainVerified): Promise<HubChainVerified> {
+  try {
+    return (await rotatePendingNow(hubId, signer, verified, 'grant', p => p.firstMembers.includes(member))).after
+  } catch (err) {
+    console.error(`[hub-chain] hub ${hubId}: the grant stands; its first-member rotation stopped`, err)
+    return verified
+  }
+}
+
+/**
+ * Inside the same hold of the hub's queue, an epoch for every rotation-pending
+ * group `due` accepts, each appended with its grants (#3247), then whatever
  * grants of them one append could not carry.
  *
- * The removal has landed and stands, so a rotation that could not be signed
- * or appended is answered as `failure`, not thrown: the groups stay "rotation
- * pending" and the admin job `maintain-groups` is the backstop (on every
- * client). A later grant upload that failed is not forgotten: the outbox keeps
- * this user's own, the banner shows them as `grantsPending`, and the
- * pending-grant job retries until the server stores them.
+ * The role change (`cause`) has landed and stands, so a rotation that could
+ * not be signed or appended is answered as `failure`, not thrown: the groups
+ * stay "rotation pending" and the admin job `maintain-groups` is the backstop
+ * (on every client). A later grant upload that failed is not forgotten: the
+ * outbox keeps this user's own, the banner shows them as `grantsPending`, and
+ * the pending-grant job retries until the server stores them.
  */
-async function rotateAfterRemovalNow(hubId: string, signer: string, removed: string, verified: HubChainVerified): Promise<{ after: HubChainVerified; failure: unknown }> {
+async function rotatePendingNow(
+  hubId: string,
+  signer: string,
+  verified: HubChainVerified,
+  cause: 'removal' | 'grant',
+  due: (pending: V2RotationPending) => boolean,
+): Promise<{ after: HubChainVerified; failure: unknown }> {
   let after = verified
   let failure: unknown = null
   try {
     after = await appendKeyringLinksNow(hubId, signer, ({ state }, head) =>
-      managesRoles(state, signer) ? nextRemovalEpochLink(hubId, head, p => p.departed.includes(removed)) : Promise.resolve(null))
+      managesRoles(state, signer) ? nextRemovalEpochLink(hubId, head, due) : Promise.resolve(null))
   } catch (err) {
     failure = err
-    console.error(`[hub-chain] hub ${hubId}: the removal stands; a key rotation is pending`, err)
+    console.error(`[hub-chain] hub ${hubId}: the ${cause} stands; a key rotation is pending`, err)
     await refreshRotationPending(hubId).catch((pendingErr: unknown) => {
       console.error(`[hub-chain] hub ${hubId}: could not list the pending rotations`, pendingErr)
     })

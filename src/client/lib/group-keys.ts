@@ -439,7 +439,9 @@ export async function refreshRotationPending(hubId: string): Promise<V2RotationP
 
 /**
  * The next `removal` epoch this device may sign among the pending groups `due`
- * accepts, or `null`. A user group is left to its subject's device.
+ * accepts, or `null`. A user group is left to its subject's device. A group
+ * pending because a grant gave its memberless epoch a first member
+ * (`firstMembers`) is rotated here too, under the same reason.
  */
 export async function nextRemovalEpochLink(
   hubId: string,
@@ -447,6 +449,11 @@ export async function nextRemovalEpochLink(
   due: (pending: V2RotationPending) => boolean = () => true,
 ): Promise<V2Rotation | null> {
   const first = (await refreshRotationPending(hubId)).find(p => p.kind !== 'user' && due(p))
+  // TODO(#3725): a first-member rotation (`first.firstMembers` not empty) is
+  // signed with reason `removal`, so the audit trail records a join as a
+  // removal. #3725 adds a first-member reason and has the crate check that the
+  // reason matches the cause the chain derives. It must land before real data:
+  // signed chains cannot be re-signed afterwards.
   return first
     ? v2Call(user(), 'rotateGroup', { hub: hubId, signerUserHead, target: { group: first.group }, reason: 'removal' })
     : null

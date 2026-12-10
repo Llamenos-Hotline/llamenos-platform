@@ -41,6 +41,11 @@ const mocks = vi.hoisted(() => ({
   refusedRevokes: new Set<string>(),
   /** The erasure-driven revokes shown on this device, as `hub:user`. */
   noticed: [] as string[],
+  /**
+   * The members signed in through `signMemberIn` — whose grants it appends and
+   * then, in the same hold, rotates every group they are the first member of.
+   */
+  signedIn: [] as string[],
 }))
 
 vi.mock('./api', () => ({
@@ -72,13 +77,24 @@ vi.mock('./hub-chain', async importOriginal => ({
   // Like the real one, every attempt re-reads the head and decides afresh; what
   // the LAST attempt decides is what is signed.
   appendIntents: vi.fn(async (_hub: string, _signer: string, decide: (v: { state: HubChainState }) => LinkIntent[]) => {
-    const heads = mocks.heads.length > 0 ? mocks.heads : [mocks.state]
-    let signed: LinkIntent[] = []
-    for (const state of heads) signed = await decide({ state: state as HubChainState })
-    if (signed.some(i => 'user' in i && mocks.refusedRevokes.has(i.user as string))) throw new Error('chain_last_admin')
-    mocks.decided.push(signed)
+    await decideAndSign(decide)
+  }),
+  // appendIntents, then the same-hold first-member rotation (hub-chain.test.ts
+  // proves the rotation; here, that the job signs the member in through it).
+  signMemberIn: vi.fn(async (_hub: string, _signer: string, member: string, decide: (v: { state: HubChainState }) => LinkIntent[]) => {
+    const signed = await decideAndSign(decide)
+    if (signed.some(i => i.type === 'roleGrant' && i.user === member)) mocks.signedIn.push(member)
   }),
 }))
+
+async function decideAndSign(decide: (v: { state: HubChainState }) => LinkIntent[]): Promise<LinkIntent[]> {
+  const heads = mocks.heads.length > 0 ? mocks.heads : [mocks.state]
+  let signed: LinkIntent[] = []
+  for (const state of heads) signed = await decide({ state: state as HubChainState })
+  if (signed.some(i => 'user' in i && mocks.refusedRevokes.has(i.user as string))) throw new Error('chain_last_admin')
+  mocks.decided.push(signed)
+  return signed
+}
 
 const { ADMIN_JOBS, approvePendingMember, maintainOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, rewrapStaleHeadersJob, revokeErasedMembers, runAdminJobs: runAll, signPendingMembers } = await import('./admin-jobs')
 /** The signPendingMembers tests run that job alone; the stage-2 jobs have their own below. */
@@ -130,6 +146,7 @@ beforeEach(() => {
   mocks.erased = []
   mocks.refusedRevokes = new Set()
   mocks.noticed = []
+  mocks.signedIn = []
 })
 
 describe('signPendingMembers', () => {
@@ -137,6 +154,14 @@ describe('signPendingMembers', () => {
     mocks.state = stateWith({ adminPerms: ['hubs:manage-members', 'calls:answer', 'notes:read-own'], defined: ['role-volunteer', 'role-reviewer'], inviteeHolds: ['role-reviewer'] })
     await runAdminJobs(['hub-1'], ADMIN)
     expect(mocks.decided).toEqual([[{ type: 'roleGrant', user: INVITEE, bundle: 'role-volunteer' }]])
+  })
+
+  // #2961 invariant 11: the admin client that signs a group's first member in
+  // rotates it in the same pass (signMemberIn; proven in hub-chain.test.ts).
+  it('signs the member in through signMemberIn, which rotates a group the grant gives its first member', async () => {
+    mocks.state = stateWith({ adminPerms: ['hubs:manage-members', 'calls:answer', 'notes:read-own'], defined: ['role-volunteer', 'role-reviewer'] })
+    await runAdminJobs(['hub-1'], ADMIN)
+    expect(mocks.signedIn).toEqual([INVITEE])
   })
 
   it('grants nothing while an invited bundle is no longer defined', async () => {
@@ -271,6 +296,8 @@ describe('approvePendingMember', () => {
       { type: 'roleGrant', user: INVITEE, bundle: 'role-hub-admin' },
       { type: 'roleGrant', user: INVITEE, bundle: 'role-volunteer' },
     ]])
+    // Through signMemberIn: a group these grants give its first member rotates in the same pass.
+    expect(mocks.signedIn).toEqual([INVITEE])
   })
 
   it('signs nothing when the verified bundles are no longer the ones the admin looked at', async () => {

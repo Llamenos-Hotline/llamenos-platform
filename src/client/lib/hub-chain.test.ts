@@ -171,7 +171,13 @@ vi.mock('./platform', async importOriginal => ({
   v2Call: vi.fn(async (_user: string, op: string, req: { target?: { group: string }; reason?: string; grants?: { group: string; ownerUser: string }[]; existing?: { group: string }[] }) => {
     const landed = (mocks.appended as { rotate?: string }[]).flatMap(l => (l.rotate ? [l.rotate] : []))
     const held = () => [...mocks.keyring].filter(g => landed.includes(g))
-    if (op === 'rotationPending') return { pending: mocks.stale.filter(g => !landed.includes(g.group)) }
+    // As the crate derives it from the chain: a memberless group is pending for
+    // its first members only once a grant to one of them has landed.
+    const grantedUsers = (mocks.appended as { intent?: { type: string; user?: string } }[])
+      .flatMap(l => (l.intent?.type === 'roleGrant' && l.intent.user ? [l.intent.user] : []))
+    const pendingNow = () => mocks.stale.filter(g => !landed.includes(g.group)
+      && (g.departed.length > 0 || g.firstMembers.some(u => grantedUsers.includes(u))))
+    if (op === 'rotationPending') return { pending: pendingNow() }
     if (op === 'rotateGroup') {
       const group = req.target?.group as string
       mocks.keyring.add(group)
@@ -194,7 +200,7 @@ vi.mock('./platform', async importOriginal => ({
     // As the crate's keyring refuses a seal to a group awaiting its removal rotation.
     if (op === 'sealTier') {
       const subjects = ((req as { groups?: { subject: string }[] }).groups ?? []).map(g => g.subject)
-      const pending = mocks.stale.filter(g => !landed.includes(g.group) && subjects.includes(g.subject))
+      const pending = pendingNow().filter(g => subjects.includes(g.subject))
       if (pending.length > 0) throw new Error(`rotation_pending: group ${pending[0].group} awaits rotation after a removal`)
       return { blob: 'b', headers: [] }
     }
@@ -203,9 +209,9 @@ vi.mock('./platform', async importOriginal => ({
 }))
 vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
 
-const { appendKeyringLinks, assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
+const { appendKeyringLinks, assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, loadHubChain, setMemberBundles, signMemberIn, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
-const { erasureRevocations, grantPendingEpochs, groupKeysPendingWork, heldEpochs, sealHubValue } = await import('./group-keys')
+const { erasureRevocations, grantPendingEpochs, groupKeysPendingWork, heldEpochs, nextRemovalEpochLink, refreshRotationPending, sealHubValue } = await import('./group-keys')
 const { isRekeyingRefusal, writeFailureMessage } = await import('./rekeying')
 const { ADMIN_JOBS, revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
 const { GroupKeysBanner } = await import('@/components/group-keys-banner')
@@ -651,6 +657,83 @@ describe('a removal rotates in the same action (#2961)', () => {
     mocks.stale = [group('members', [MEMBER])]
     await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rekeyed
     expect(appended()).toEqual(['roleGrant'])
+  })
+
+  // #2961 ruling on empty groups, invariant 11: a group gets its first member
+  // through a grant an admin client signs, so that admin is online at that
+  // moment. It rotates the group in the same pass; no other admin is waited on.
+  describe('a grant that gives a memberless group its first member rotates it in the same pass', () => {
+    const firstMemberOf = (id: string, members: string[]) => ({ group: id, kind: 'purpose', subject: id, epoch: 1, departed: [] as string[], firstMembers: members })
+
+    it('the same admin pass leaves the group NOT pending, and the rotation grants the new member', async () => {
+      const hub = newHub()
+      chainOf(hub, [])
+      // Memberless `fax`: not pending until the grant lands, which the stand-in
+      // derives from the appended links as the crate does from the chain.
+      mocks.stale = [firstMemberOf('fax', [MEMBER])]
+      expect(await refreshRotationPending(hub)).toEqual([])
+      await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rekeyed
+      expect(appended()).toEqual(['roleGrant', 'removal:fax'])
+      expect(granted()).toEqual(['fax'])
+      expect(groupKeysPendingWork(hub)?.rotationPending ?? []).toEqual([])
+      expect(await refreshRotationPending(hub)).toEqual([])
+      // Not shown as a removal's re-key.
+      expect(groupKeysPendingWork(hub)?.rekeying ?? []).toEqual([])
+      expect(groupKeysPendingWork(hub)?.rekeyFailures ?? []).toEqual([])
+    })
+
+    it('rotates only the groups this grant gave its first member, not one pending for another reason', async () => {
+      const hub = newHub()
+      chainOf(hub, [])
+      const OTHER = 'c'.repeat(64)
+      mocks.stale = [firstMemberOf('fax', [MEMBER]), group('members', [OTHER]), firstMemberOf('sms', [OTHER])]
+      await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rekeyed
+      expect(appended()).toEqual(['roleGrant', 'removal:fax'])
+      expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['members'])
+    })
+
+    it('a role change that both revokes and grants rotates the first-member group with the removal', async () => {
+      const hub = newHub()
+      chainOf(hub, ['role-reviewer'])
+      mocks.stale = [group('admin', [MEMBER]), firstMemberOf('fax', [MEMBER])]
+      await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rekeyed
+      expect(appended()).toEqual(['roleGrant', 'roleRevoke', 'removal:admin', 'removal:fax'])
+      expect(groupKeysPendingWork(hub)?.rotationPending ?? []).toEqual([])
+    })
+
+    it('a refused rotation leaves the grant standing and the group rotation pending for maintain-groups', async () => {
+      const hub = newHub()
+      chainOf(hub, [])
+      mocks.stale = [firstMemberOf('fax', [MEMBER])]
+      // The grant lands; the rotation is refused.
+      mocks.appendFails = [undefined, new ApiError(500, '{"error":"unavailable"}')]
+      await expect(setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer']).then(c => c.rekeyed)).resolves.toBeDefined()
+      expect(appended()).toEqual(['roleGrant'])
+      expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['fax'])
+      // The admin job's step is the backstop: `maintain-groups` rotates every
+      // pending group (nextGroupEpochLink's removal step) on its next run.
+      await appendKeyringLinks(hub, SIGNER, (_v, head) => nextRemovalEpochLink(hub, head))
+      expect(appended()).toEqual(['roleGrant', 'removal:fax'])
+      expect(await refreshRotationPending(hub)).toEqual([])
+    })
+
+    it('signing a pending member in rotates in the same pass (signMemberIn)', async () => {
+      const hub = newHub()
+      chainOf(hub, [])
+      mocks.stale = [firstMemberOf('fax', [MEMBER])]
+      await signMemberIn(hub, SIGNER, MEMBER, () => [{ type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }])
+      expect(appended()).toEqual(['roleGrant', 'removal:fax'])
+      expect(granted()).toEqual(['fax'])
+      expect(await refreshRotationPending(hub)).toEqual([])
+    })
+
+    it('signMemberIn rotates nothing when it signed no grant', async () => {
+      const hub = newHub()
+      chainOf(hub, [])
+      mocks.stale = [firstMemberOf('fax', [MEMBER])]
+      await signMemberIn(hub, SIGNER, MEMBER, () => [])
+      expect(appended()).toEqual([])
+    })
   })
 
   it('a failed grant upload after a rotation loses nothing: the rotation\'s grants were stored with its link (#3247)', async () => {

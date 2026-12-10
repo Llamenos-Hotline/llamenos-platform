@@ -25,7 +25,7 @@ import type { HubChainState, HubInviteVerified, LinkIntent } from '@protocol/sch
 import type { HubPendingMember } from '@protocol/schemas/invites'
 import { getErasedMembers, getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
-import { appendIntents, appendKeyringLinks, chainPermissionsFor, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, verifyInviteRecords } from './hub-chain'
+import { appendIntents, appendKeyringLinks, chainPermissionsFor, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, signMemberIn, verifyInviteRecords } from './hub-chain'
 import { grantPendingEpochs, missingRotationPolicies, nextGroupEpochLink, nextOwnUserGroupLink, noteErasureRevoked, rewrapStaleHeaders } from './group-keys'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
@@ -141,6 +141,10 @@ function unattendedGrantsFor(state: HubChainState, signer: string, pubkey: strin
  * the grants are signed on — including each head a lost race re-reads — so a
  * bundle a policy link widened to role management or a reader purpose after
  * the review is not signed unattended.
+ *
+ * A grant that gives a group its first member makes it rotation pending; this
+ * device signed the grant, so it rotates the group in the same hold
+ * ({@link signMemberIn}) rather than leaving it to `maintain-groups`.
  */
 export const signPendingMembers: AdminJob = {
   id: 'sign-pending-members',
@@ -148,7 +152,7 @@ export const signPendingMembers: AdminJob = {
   async run(hubId, signer, state) {
     for (const { member, decision } of await reviewPendingMembers(hubId, state, signer)) {
       if (decision.kind !== 'unattended') continue
-      await appendIntents(hubId, signer, ({ state }) => unattendedGrantsFor(state, signer, member.pubkey, decision.bundles))
+      await signMemberIn(hubId, signer, member.pubkey, ({ state }) => unattendedGrantsFor(state, signer, member.pubkey, decision.bundles))
     }
   },
 }
@@ -168,7 +172,8 @@ export class PendingApprovalChangedError extends Error {
  * Re-reviews first, so what is signed is what is verified NOW, and a record
  * that changed between the admin's look and their click (another invite
  * redeemed, a different bundle) is refused rather than signed unseen. A member
- * with no valid inviter signature is refused.
+ * with no valid inviter signature is refused. A group the grants give its
+ * first member is rotated in the same hold ({@link signMemberIn}).
  */
 export async function approvePendingMember(hubId: string, signer: string, pubkey: string, approved: readonly string[]): Promise<void> {
   const status = await loadHubChain(hubId)
@@ -179,7 +184,7 @@ export async function approvePendingMember(hubId: string, signer: string, pubkey
   const { bundles } = review.decision
   const seen = [...new Set(approved)].sort()
   if (bundles.length !== seen.length || bundles.some((b, i) => b !== seen[i])) throw new PendingApprovalChangedError()
-  await appendIntents(hubId, signer, ({ state }) => grantsFor(state, signer, pubkey, bundles))
+  await signMemberIn(hubId, signer, pubkey, ({ state }) => grantsFor(state, signer, pubkey, bundles))
 }
 
 
@@ -242,9 +247,10 @@ function revocationsFor(state: HubChainState, signer: string, pubkey: string): L
 
 /**
  * Keep the hub's groups current (#2961 Model 3, A3): create every missing
- * reader-purpose group, rotate every group a departed member or escrow key can still read
- * (the backstop: a removal rotates in the removing admin's own action,
- * `setMemberBundles`), and declare the weekly rotation of `admin` and `members` (decision 4). Each
+ * reader-purpose group, rotate every group a departed member or escrow key can still read,
+ * or a memberless group has since been given a first member (the backstop: a
+ * removal or a first member's grant rotates in the signing admin's own action,
+ * `setMemberBundles` / `signMemberIn`), and declare the weekly rotation of `admin` and `members` (decision 4). Each
  * `group_epoch` is built and signed by the crate's keyring, which keeps the
  * fresh secret; the pending-grant job then hands it out.
  */
