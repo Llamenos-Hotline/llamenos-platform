@@ -46,7 +46,11 @@ on:
   merge_group:
     types: [checks_requested]
   # A manual run — also the only way to run the suites gated on
-  # `merge_group || workflow_dispatch` before arming a PR. `changes` and `lint`
+  # `merge_group || workflow_dispatch` before arming a PR. It is advisory: it
+  # decides nothing, and the merge queue outranks it for runner capacity
+  # (iOS shards above all). Run it on the PR head MERGED with main, limited
+  # to the platforms `changes` selects, with scripts/ci/rehearse-pr.sh — see
+  # docs/runbooks/ci-e2e-rehearsal.md (#3688). `changes` and `lint`
   # judge the branch against its merge-base with the default branch, not
   # `HEAD^` (#3052), so a multi-commit branch is not narrowed to its last
   # commit; dispatched on the default branch itself, `changes` runs everything. No inputs: the one input this
@@ -4330,8 +4334,10 @@ jobs:
   #     compile gate MUST have run (a skip means the gate's `if:` drifted
   #     from the path map: fail loudly, never paper over it), and every
   #     heavy suite whose full verdict is deferred to the merge queue is
-  #     NAMED in a warning annotation and the job summary. A green
-  #     `ci-status` on a PR now means "compiled", and says so.
+  #     NAMED in a warning annotation and the job summary as NOT RUN, and
+  #     handed to `ci-status` (the `not_run` output), whose own summary and
+  #     last log line say the same (#3688). A green `ci-status` on a PR means
+  #     "compiled", never "E2E passed", and says so in both places.
   #
   #   merge_group / workflow_dispatch — `revalidate` is true there by
   #     construction, so every changed-path suite must have RUN. A skip on
@@ -4353,9 +4359,15 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 2
+    # Read by `ci-status` so its own summary can say the same thing (#3688):
+    # the queue-only suites that did NOT run on this event, for the changed
+    # paths. Empty on merge_group / workflow_dispatch, where they all ran.
+    outputs:
+      not_run: ${{ steps.audit.outputs.not_run }}
 
     steps:
       - name: Audit suite coverage for the changed paths
+        id: audit
         env:
           EVENT_NAME: ${{ github.event_name }}
           IOS: ${{ needs.changes.outputs.ios }}
@@ -4427,15 +4439,32 @@ jobs:
             exit 1
           fi
 
-          if [ -n "$deferred" ]; then
-            echo "::warning title=Platform suites deferred to the merge queue::This diff touches paths these suites cover, but their full verdicts only run in the merge queue (#1426's recorded trade):$deferred. The PR-head compile gates that cover the changed paths DID run (iOS only when a path it compiles from changed, #3012), so green here means compiled, not fully tested."
-            {
-              echo "### Platform suites deferred to the merge queue"
-              echo ""
-              echo "This run's green \`ci-status\` covers PR-head compilation for the changed paths; the full verdicts of:$deferred"
-              echo ""
-              echo "only run when the PR enters the merge queue (#1426). If the queue ejects, read those suites' logs first."
-            } >> "$GITHUB_STEP_SUMMARY"
+          # A skipped job reads as a pass to ci-status and to the PR checks
+          # list, so the PR must SAY what did not run (#3688): a green PR has
+          # no E2E verdict, and a reader must not be able to conclude one.
+          # `deferred` is non-empty only on pull_request; the summary is
+          # written there unconditionally so "nothing deferred" is also a
+          # stated fact rather than an absence.
+          echo "not_run=${deferred# }" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -n "$deferred" ]; then
+              echo "::warning title=E2E NOT RUN on this PR (runs in the merge queue)::These suites did NOT run on this PR and have NO verdict:$deferred. They run only in the merge queue (#1426's cost decision), so a green check here does NOT mean they passed. The PR-head compile gates for the changed paths did run. To get a verdict before queueing, run the on-demand rehearsal: docs/runbooks/ci-e2e-rehearsal.md."
+              {
+                echo "### E2E: NOT RUN on this PR — it runs in the merge queue"
+                echo ""
+                echo "These suites did **not** run and have **no verdict**:$deferred"
+                echo ""
+                echo "Their results exist only once the PR enters the merge queue (#1426). A green \`ci-status\` here means *compiled*, never *E2E passed*. If the queue ejects the PR, read those suites' logs first."
+                echo ""
+                echo "To get the verdict before queueing, run the on-demand rehearsal on the PR head merged with main: \`docs/runbooks/ci-e2e-rehearsal.md\`. It is advisory, and the merge queue outranks it."
+              } >> "$GITHUB_STEP_SUMMARY"
+            else
+              {
+                echo "### E2E: not applicable to this PR"
+                echo ""
+                echo "The change detection selected no platform with a queue-only suite, so nothing was deferred to the merge queue."
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
           echo "coverage audit: event=$EVENT_NAME gap='${gap:-none}' deferred='${deferred:-none}'"
@@ -4461,6 +4490,9 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           # Set when a migration gate exited "could not run" (#2455).
           MIGRATION_DID_NOT_RUN: ${{ needs.migration-drift.outputs.did_not_run }}
+          # The queue-only suites that did not run on this pull_request (#3688).
+          SUITES_NOT_RUN: ${{ needs.platform-suite-coverage.outputs.not_run }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           FAILED=""
           NO_VERDICT=""
@@ -4556,5 +4588,25 @@ jobs:
           if [[ -n "$FAILED" || -n "$NO_VERDICT" ]]; then
             [[ -z "$NO_VERDICT" ]] || echo "No-verdict jobs (infrastructure, not failures):$NO_VERDICT"
             exit 1
+          fi
+          if [[ -n "$SUITES_NOT_RUN" ]]; then
+            # Green, but not "E2E passed". The final line is the one a reader
+            # of the check sees, so it must not say a bare "passed" while the
+            # suites that decide the merge have not run (#3688).
+            echo "::notice title=ci-status green, but E2E NOT RUN::These suites did not run on this PR and have no verdict (they run in the merge queue): $SUITES_NOT_RUN"
+            {
+              echo "### ci-status: green — E2E NOT RUN"
+              echo ""
+              echo "Every job that ran passed. These did **not** run, and have **no verdict** until the PR is in the merge queue: $SUITES_NOT_RUN"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "All checks that ran passed. NOT RUN (they run in the merge queue): $SUITES_NOT_RUN"
+            exit 0
+          fi
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            {
+              echo "### On-demand run: advisory"
+              echo ""
+              echo "This run is a rehearsal. It decides nothing, and the merge queue outranks it for runner capacity (docs/runbooks/ci-e2e-rehearsal.md)."
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "All checks passed!"
