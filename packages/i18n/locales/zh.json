@@ -735,6 +735,7 @@
     "banConfirmTitle": "封禁来电者并挂断？",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "来电者已被封禁，通话已结束，但无法安全保存您填写的原因。您输入的文字仍保留在此处；之后可以为该封禁补充原因。",
     "banReasonPlaceholder": "原因（可选）",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}",
