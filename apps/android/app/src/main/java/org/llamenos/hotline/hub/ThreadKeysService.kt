@@ -23,6 +23,7 @@ import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.protocol.HubChainGroup
 import org.llamenos.protocol.Message
 import org.llamenos.protocol.PostThreadGenerationBody
+import org.llamenos.protocol.SealedConstants
 import org.llamenos.protocol.SealedTier
 import org.llamenos.protocol.SharedConversation
 import org.llamenos.protocol.SharedGeneration
@@ -244,7 +245,7 @@ class ThreadKeysService @Inject constructor(
                             put("op", "openTier")
                             put("format", message.cryptoFormat)
                             put("doc", messageDoc(hubId, conversationId, message.id))
-                            put("tier", "message")
+                            put("tier", SealedConstants.TIER_MESSAGE_NAME)
                             put("blob", message.encryptedContent)
                             put("headers", json.encodeToJsonElement(message.headers))
                         }.toString(),
@@ -268,7 +269,7 @@ class ThreadKeysService @Inject constructor(
                 buildJsonObject {
                     put("op", "sealTier")
                     put("doc", messageDoc(hubId, conversation.id, id))
-                    put("tier", "message")
+                    put("tier", SealedConstants.TIER_MESSAGE_NAME)
                     put("plaintextHex", text.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) })
                     put("threads", buildJsonArray { add(json.encodeToJsonElement(record)) })
                 }.toString(),
@@ -281,26 +282,31 @@ class ThreadKeysService @Inject constructor(
         private const val TAG = "ThreadKeysService"
         private const val MINT_ATTEMPTS = 3
 
-        /** The `message` documents of a thread: their type and definition version, as the content AAD binds them. */
-        const val MESSAGE_DOC_TYPE = "message"
-        const val MESSAGE_SCHEMA_VERSION = 1
-
-        /** The thread is bound in the content AAD: a message opens under its own conversation only. */
+        /**
+         * The thread is bound in the content AAD: a message opens under its own conversation
+         * only. The type and definition version are the generated [SealedConstants].
+         */
         fun messageDoc(hubId: String, conversationId: String, messageId: String): JsonObject = buildJsonObject {
             put("hub", hubId)
-            put("typeRef", MESSAGE_DOC_TYPE)
+            put("typeRef", SealedConstants.MESSAGE_DOC_TYPE)
             put("doc", messageId)
-            put("schemaVersion", MESSAGE_SCHEMA_VERSION)
+            put("schemaVersion", SealedConstants.MESSAGE_SCHEMA_VERSION)
             put("thread", conversationId)
         }
 
-        /** Who a conversation's thread key is sealed to (`threadReadersFor`, packages/protocol/schemas/sealed.ts). */
-        fun threadReaders(channelType: String, assignedTo: String?): List<Reader> =
-            if (assignedTo != null) {
-                listOf(Reader("user", assignedTo), Reader("purpose", "admin"))
+        /**
+         * Who a conversation's thread key is sealed to (`threadReadersFor`,
+         * packages/protocol/schemas/sealed.ts): every group named from the generated
+         * [SealedConstants], never a literal.
+         */
+        fun threadReaders(channelType: String, assignedTo: String?): List<Reader> {
+            val admins = Reader(SealedConstants.PURPOSE_KIND, SealedConstants.ADMINS_SUBJECT)
+            return if (assignedTo != null) {
+                listOf(Reader(SealedConstants.USER_KIND, assignedTo), admins)
             } else {
-                listOf(Reader("purpose", "perm:conversations:claim-$channelType"), Reader("purpose", "admin"))
+                listOf(Reader(SealedConstants.PURPOSE_KIND, SealedConstants.respondersSubject(channelType)), admins)
             }
+        }
 
         /**
          * Whether [generation] serves the thread's readers now. It must be signed

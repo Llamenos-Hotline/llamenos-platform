@@ -37,16 +37,24 @@ final class GroupKeysService: @unchecked Sendable {
     }
 
     /// The document types of the hub vocabulary sealed to `members` (`HUB_VALUE_TYPE`).
-    enum HubValueType: String, Sendable {
+    /// Each `typeRef` is the generated `SealedConstants` value, never a literal here.
+    enum HubValueType: Sendable {
         case tag
         case team
-        case role = "hub-role"
+        case role
+
+        /// What the content AAD binds as the document's type.
+        var typeRef: String {
+            switch self {
+            case .tag: SealedConstants.hubValueTypeTag
+            case .team: SealedConstants.hubValueTypeTeam
+            case .role: SealedConstants.hubValueTypeRole
+            }
+        }
     }
 
-    /// The definition version hub-vocabulary documents are written under (`HUB_VALUE_SCHEMA_VERSION`).
-    static let hubValueSchemaVersion = 1
     /// The `members` group: every user holding a role grant in the hub (#2961 decision 1).
-    static let members: [String: Any] = ["kind": "purpose", "subject": "members"]
+    static let members: [String: Any] = ["kind": SealedConstants.purposeKind, "subject": SealedConstants.membersSubject]
 
     private let apiService: APIService
     private let cryptoService: CryptoService
@@ -312,7 +320,7 @@ final class GroupKeysService: @unchecked Sendable {
     /// Desktop's `nextOwnUserGroupLink` and Android's are the same rule.
     func nextOwnUserGroupLink(hubId: String, state: HubChainState, signerUserHead: HubChainService.Head) throws -> Any? {
         guard let me = cryptoService.signingPubkeyHex else { return nil }
-        if !state.groups.contains(where: { $0.kind.rawValue == "user" && $0.subject == me }) {
+        if !state.groups.contains(where: { $0.kind.rawValue == SealedConstants.userKind && $0.subject == me }) {
             return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["kind": "user", "subject": me], reason: "create")
         }
         guard let own = try rotationPending(hubId: hubId).first(where: { $0.kind == "user" && $0.subject == me }) else { return nil }
@@ -395,7 +403,7 @@ final class GroupKeysService: @unchecked Sendable {
     }
 
     private static func doc(hubId: String, type: HubValueType, docId: String) -> [String: Any] {
-        ["hub": hubId, "typeRef": type.rawValue, "doc": docId, "schemaVersion": hubValueSchemaVersion]
+        ["hub": hubId, "typeRef": type.typeRef, "doc": docId, "schemaVersion": SealedConstants.hubValueSchemaVersion]
     }
 
     private static func jsonObject<T: Encodable>(_ value: T) throws -> Any {
@@ -426,7 +434,7 @@ final class GroupKeysService: @unchecked Sendable {
         let request: [String: Any] = [
             "op": "sealTier",
             "doc": Self.doc(hubId: hubId, type: type, docId: docId),
-            "tier": "hub",
+            "tier": SealedConstants.tierHubName,
             "plaintextHex": Self.hex(try JSONEncoder().encode(value)),
             "groups": [Self.members],
         ]
@@ -441,7 +449,7 @@ final class GroupKeysService: @unchecked Sendable {
                 "op": "openTier",
                 "format": sealed.format,
                 "doc": Self.doc(hubId: hubId, type: valueType, docId: docId),
-                "tier": "hub",
+                "tier": SealedConstants.tierHubName,
                 "blob": sealed.blob,
                 "headers": try Self.jsonObject(sealed.headers),
             ]
@@ -450,7 +458,7 @@ final class GroupKeysService: @unchecked Sendable {
             return try JSONDecoder().decode(T.self, from: plaintext)
         } catch {
             #if DEBUG
-            print("[group-keys] hub \(hubId): \(valueType.rawValue) \(docId) is not readable on this device: \(error)")
+            print("[group-keys] hub \(hubId): \(valueType.typeRef) \(docId) is not readable on this device: \(error)")
             #endif
             return nil
         }

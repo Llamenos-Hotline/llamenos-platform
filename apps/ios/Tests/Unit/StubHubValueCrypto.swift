@@ -22,7 +22,7 @@ final class StubHubValueCrypto: HubValueCrypting, @unchecked Sendable {
     }
 
     func openHubValue<T: Decodable>(_ type: T.Type, hubId: String, valueType: GroupKeysService.HubValueType, docId: String, sealed: StoredSealedTier) -> T? {
-        openedRequests.append("\(hubId)/\(valueType.rawValue)/\(docId)")
+        openedRequests.append("\(hubId)/\(valueType.typeRef)/\(docId)")
         return opened as? T
     }
 }

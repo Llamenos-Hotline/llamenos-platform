@@ -31,6 +31,7 @@ import {
   MEMBERS_GROUP,
   NOTES_EXPORT_TYPE,
   RESPONDER_GROUPS,
+  SCHEDULED_ROTATION,
   SEALED_TIER_NUMBER,
   type NotesExportFile,
   type DocRef,
@@ -395,8 +396,6 @@ export const HUB_PURPOSE_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: strin
   ...RESPONDER_GROUPS,
 ]
 
-/** The groups a scheduled rotation is declared for at creation, and its period (#2961 decision 4). */
-export const SCHEDULED_ROTATION = { subjects: ['admin', 'members'], periodDays: 7 } as const
 
 /**
  * The next `group_epoch` link this device should sign in a hub whose chain it

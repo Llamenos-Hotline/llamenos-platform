@@ -5,6 +5,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -27,6 +28,7 @@ import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.screenshots.ScreenshotTestApp
 import org.llamenos.protocol.HubChainState
+import org.llamenos.protocol.SealedConstants
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -64,6 +66,23 @@ class HubChainRemovalRotationTest {
 
     /** Whether the chain declares this signer's own user group (`mine`). */
     private var ownUserGroup = false
+
+    /**
+     * The purpose groups the chain declares, by subject (group id = `g-<subject>`). A set-up
+     * hub: every channel's responders group, so `maintain-groups` has none to create unless
+     * a test takes one away or names a reader purpose in [readerPurposes].
+     */
+    private val purposeSubjects = SealedConstants.THREAD_CHANNELS.map { SealedConstants.respondersSubject(it) }.toMutableList()
+
+    /** The crate vocabulary's reader purposes. */
+    private var readerPurposes = mapOf<String, List<String>>()
+
+    /** The rotation policies the chain declares: group id to period in days. */
+    private val rotations = mutableMapOf<String, Int>()
+
+    /** The stale headers the server lists, and the re-wraps it was sent, in order. */
+    private var staleHeaders = listOf<String>()
+    private val rewrapped = mutableListOf<String>()
 
     /** The members the server reports erased. */
     private var erased = listOf<String>()
@@ -114,11 +133,24 @@ class HubChainRemovalRotationTest {
         )
         val head = """{"seq":$seq,"hash":"${hash(seq)}"}"""
         return """{"alerts":[],"head":$head,"hub":"$hub","stateHash":"${hash(0)}","state":{"bootstrap":0,"founder":"$signer",
-            "bundles":$bundles,"connectors":[],"groups":${groupsJson()},"head":$head,"hub":"$hub","members":$members,"rotations":[],"userHeads":[]}}"""
+            "bundles":$bundles,"connectors":[],"groups":${groupsJson()},"head":$head,"hub":"$hub","members":$members,"rotations":${rotationsJson()},"userHeads":[]}}"""
     }
 
-    private fun groupsJson(): String = if (!ownUserGroup) "[]" else
-        """[{"epoch":1,"format":2,"group":"mine","kind":"user","members":["$signer"],"pk":"${hash(9)}","reason":"create","subject":"$signer"}]"""
+    private fun groupsJson(): String {
+        val own = if (!ownUserGroup) emptyList() else
+            listOf("""{"epoch":1,"format":2,"group":"mine","kind":"user","members":["$signer"],"pk":"${hash(9)}","reason":"create","subject":"$signer"}""")
+        // A purpose group this run created is on the chain from its append on.
+        val created = appended.filter { it.startsWith("create:g-") }.map { it.removePrefix("create:g-") }
+        val purpose = (purposeSubjects + created).distinct().map {
+            """{"epoch":1,"format":2,"group":"g-$it","kind":"purpose","members":[],"pk":"${hash(8)}","reason":"create","subject":"$it"}"""
+        }
+        return array(own + purpose)
+    }
+
+    private fun rotationsJson(): String {
+        val declared = rotations + appended.filter { it.startsWith("rotationPolicy:") }.associate { it.removePrefix("rotationPolicy:") to 7 }
+        return array(declared.map { (group, days) -> """{"group":"$group","periodDays":$days}""" })
+    }
 
     /** This signer's own grant of a landed group's new epoch, as the crate would make it. */
     private fun ownGrant(group: String) = """{"hub":"$hub","group":"$group","epoch":2,"rkeyId":"rk-$group","ownerUser":"$signer"}"""
@@ -136,7 +168,7 @@ class HubChainRemovalRotationTest {
                 "usersNamed" -> """{"users":[]}"""
                 "verify" -> verifiedJson()
                 "verifySigchain" -> """{"activeDevicePubkeys":["$signer"],"headSeq":1,"headHash":"${hash(1)}"}"""
-                "vocabulary" -> """{"roleManagement":"hubs:manage-members","readerPurposes":{}}"""
+                "vocabulary" -> """{"roleManagement":"hubs:manage-members","readerPurposes":${Json.encodeToString(readerPurposes)}}"""
                 else -> error("unexpected hub-chain op $op")
             }
         }
@@ -168,13 +200,20 @@ class HubChainRemovalRotationTest {
                 }
                 "rotateGroup" -> {
                     val target = request.getValue("target").jsonObject
-                    val group = target["group"]?.jsonPrimitive?.content ?: "user-of-${target.string("subject")}"
+                    val group = target["group"]?.jsonPrimitive?.content
+                        ?: if (target.string("kind") == "purpose") "g-${target.string("subject")}" else "user-of-${target.string("subject")}"
                     heldGroups += group
                     """{"link":{"rotate":"$group","reason":"${request.string("reason")}","body":{"group":"$group","epoch":2}},"grants":[${ownGrant(group)}],"unreachable":[]}"""
                 }
                 "pendingGrants" -> {
                     val have = request.getValue("existing").jsonArray.map { it.jsonObject.string("rkeyId") }
                     """{"grants":${array(heldGroups.filter { it in landed() && "rk-$it" !in have }.map(::ownGrant))}}"""
+                }
+                "rewrap" -> {
+                    val header = request.getValue("header").jsonObject
+                    check(request.getValue("to").jsonObject.string("group") == header.string("rid")) { "a re-wrap names another group" }
+                    if (header.string("rid") == "unheld") throw org.llamenos.hotline.crypto.CryptoException("no secret for this header")
+                    """{"tier":${header.getValue("tier")},"rk":1,"rid":"${header.string("rid")}","epoch":2,"enc":"e","ct":"c","head":{"seq":1,"hash":"${hash(1)}"}}"""
                 }
                 else -> error("unexpected keyring op $op")
             }
@@ -190,7 +229,12 @@ class HubChainRemovalRotationTest {
                 } else {
                     val body = parse(call.body)
                     val link = body.getValue("link").jsonObject
-                    appended += link["intent"]?.jsonObject?.string("type") ?: "${link.string("reason")}:${link.string("rotate")}"
+                    val intent = link["intent"]?.jsonObject
+                    appended += when {
+                        intent == null -> "${link.string("reason")}:${link.string("rotate")}"
+                        intent.string("type") == "rotationPolicy" -> "rotationPolicy:${intent.string("group")}"
+                        else -> intent.string("type")
+                    }
                     link["intent"]?.jsonObject?.takeIf { it.string("type") == "roleGrant" }?.let { grantedUsers += it.string("user") }
                     // One transaction: the link and the grants sent with it.
                     granted += body["grants"]?.jsonArray.orEmpty().map { it.jsonObject.string("group") }
@@ -216,6 +260,18 @@ class HubChainRemovalRotationTest {
                 }
             },
             Route("GET", "/api/hubs/:hubId/erased-members") { json("""{"members":${strings(erased)}}""") },
+            Route("GET", "/api/hubs/:hubId/keys/stale-headers") {
+                json(
+                    """{"stale":${array(staleHeaders.map { rid ->
+                        """{"doc":{"hub":"$hub","typeRef":"tag","doc":"d-$rid","schemaVersion":1},"header":{"tier":4,"rk":1,"rid":"$rid","epoch":1,"enc":"e","ct":"c","head":{"seq":1,"hash":"${hash(1)}"}}}"""
+                    })}}""",
+                )
+            },
+            Route("POST", "/api/hubs/:hubId/keys/headers/rewrap") { call ->
+                val body = parse(call.body)
+                rewrapped += "${body.getValue("doc").jsonObject.string("doc")}@${body.getValue("from").jsonObject.getValue("epoch")}->${body.getValue("to").jsonObject.getValue("epoch")}"
+                json("""{"replaced":true}""")
+            },
         ),
     )
 
@@ -515,6 +571,74 @@ class HubChainRemovalRotationTest {
         ownUserGroup = true
         runBlocking { AdminJobRunner.MAINTAIN_OWN_USER_GROUP.run(service, server.apiService, hub, signer, state()) }
         assertEquals(emptyList<String>(), appended)
+    }
+
+    @Test
+    fun `maintain-groups creates every missing purpose group before any rotation, then declares their schedules`() {
+        readerPurposes = mapOf("admin" to listOf("settings:manage"), "members" to emptyList())
+        purposeSubjects.remove(SealedConstants.respondersSubject("sms"))
+        stale = listOf(Stale("fax", listOf(member)))
+        runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
+        // Reader purposes sorted, then the missing responders group; then the removal.
+        assertEquals(
+            listOf(
+                "create:g-admin",
+                "create:g-members",
+                "create:g-${SealedConstants.respondersSubject("sms")}",
+                "removal:fax",
+                "rotationPolicy:g-admin",
+                "rotationPolicy:g-members",
+            ),
+            appended,
+        )
+        // Each new epoch's own grant went with its link.
+        assertTrue(granted.containsAll(listOf("g-admin", "g-members", "fax")))
+    }
+
+    @Test
+    fun `a set-up hub with nothing pending signs nothing, and its schedules are declared once`() {
+        readerPurposes = mapOf("admin" to listOf("settings:manage"))
+        purposeSubjects += "admin"
+        rotations["g-admin"] = 7
+        runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(emptyList<String>(), appended)
+    }
+
+    @Test
+    fun `a scheduled group rotates once its period has passed since this device first saw the epoch`() {
+        purposeSubjects += "admin"
+        rotations["g-admin"] = 7
+        val day = 24L * 60 * 60 * 1000
+        val t0 = 1_000_000L
+        val keys = service.groupKeys
+        // The first sighting starts the clock; nothing is due before the period passes.
+        assertEquals(null, keys.scheduledRotationDue(hub, state(), t0))
+        assertEquals(null, keys.scheduledRotationDue(hub, state(), t0 + 7 * day - 1))
+        assertEquals("g-admin", keys.scheduledRotationDue(hub, state(), t0 + 7 * day))
+        val link = runBlocking { keys.nextGroupEpochLink(hub, state(), org.llamenos.protocol.ChainHead("h", 1), emptyList(), t0 + 7 * day) }
+        assertEquals("schedule", link?.jsonObject?.getValue("link")?.jsonObject?.string("reason"))
+    }
+
+    @Test
+    fun `rewrap-stale-headers moves each stale header to its own group's current epoch, and leaves one it cannot open`() {
+        staleHeaders = listOf("grp1", "unheld", "grp2")
+        runBlocking { AdminJobRunner.REWRAP_STALE_HEADERS.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(listOf("d-grp1@1->2", "d-grp2@1->2"), rewrapped)
+    }
+
+    @Test
+    fun `mobile runs every job desktop runs, in the same order`() {
+        assertEquals(
+            listOf(
+                "revoke-erased-members",
+                "sign-pending-members",
+                "maintain-groups",
+                "maintain-own-user-group",
+                "grant-pending-epochs",
+                "rewrap-stale-headers",
+            ),
+            AdminJobRunner.DEFAULT_JOBS.map { it.id },
+        )
     }
 
     private fun state(): HubChainState = runBlocking {

@@ -65,19 +65,22 @@ final class ThreadKeysService: ConversationThreadKeys {
         self.hubChain = hubChain
     }
 
-    /// The `message` documents of a thread: their type and definition version, as the content AAD binds them.
-    static let messageDocType = "message"
-    static let messageSchemaVersion = 1
-
-    /// The thread is bound in the content AAD: a message opens under its own conversation only.
+    /// The thread is bound in the content AAD: a message opens under its own conversation
+    /// only. The type and definition version are the generated `SealedConstants`.
     static func messageDoc(hubId: String, conversationId: String, messageId: String) -> [String: Any] {
-        ["hub": hubId, "typeRef": messageDocType, "doc": messageId, "schemaVersion": messageSchemaVersion, "thread": conversationId]
+        [
+            "hub": hubId, "typeRef": SealedConstants.messageDocType, "doc": messageId,
+            "schemaVersion": SealedConstants.messageSchemaVersion, "thread": conversationId,
+        ]
     }
 
-    /// Who a conversation's thread key is sealed to (`threadReadersFor`, packages/protocol/schemas/sealed.ts).
+    /// Who a conversation's thread key is sealed to (`threadReadersFor`,
+    /// packages/protocol/schemas/sealed.ts): every group named from the generated
+    /// `SealedConstants`, never a literal.
     static func threadReaders(channelType: String, assignedTo: String?) -> [(kind: String, subject: String)] {
-        if let assignee = assignedTo { return [("user", assignee), ("purpose", "admin")] }
-        return [("purpose", "perm:conversations:claim-\(channelType)"), ("purpose", "admin")]
+        let admins = (kind: SealedConstants.purposeKind, subject: SealedConstants.adminsSubject)
+        if let assignee = assignedTo { return [(SealedConstants.userKind, assignee), admins] }
+        return [(SealedConstants.purposeKind, SealedConstants.respondersSubject(channelType)), admins]
     }
 
     /// Whether `generation` serves the thread's readers now: signed (generation 1 is
@@ -225,7 +228,7 @@ final class ThreadKeysService: ConversationThreadKeys {
                     "op": "openTier",
                     "format": message.cryptoFormat,
                     "doc": Self.messageDoc(hubId: hubId, conversationId: conversationId, messageId: message.id),
-                    "tier": "message",
+                    "tier": SealedConstants.tierMessageName,
                     "blob": message.encryptedContent,
                     "headers": try Self.jsonObject(message.headers),
                 ]))
@@ -248,7 +251,7 @@ final class ThreadKeysService: ConversationThreadKeys {
         let sealed = try JSONDecoder().decode(SealedTier.self, from: try cryptoService.v2Call([
             "op": "sealTier",
             "doc": Self.messageDoc(hubId: hubId, conversationId: conversation.id, messageId: id),
-            "tier": "message",
+            "tier": SealedConstants.tierMessageName,
             "plaintextHex": Data(text.utf8).map { String(format: "%02x", $0) }.joined(),
             "threads": [try Self.jsonObject(record)],
         ]))

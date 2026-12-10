@@ -183,6 +183,13 @@ export function respondersGroup(channel: string): { kind: 'purpose'; subject: st
   return { kind: 'purpose', subject: `perm:conversations:claim-${channel}` }
 }
 
+/**
+ * The purpose groups a scheduled rotation is declared for when an admin's app
+ * creates them, and its period (#2961 decision 4). Every platform's
+ * `maintain-groups` job declares exactly this.
+ */
+export const SCHEDULED_ROTATION = { subjects: ['admin', 'members'], periodDays: 7 } as const
+
 /** The channels a conversation thread runs on: each has its own responders group. */
 export const THREAD_CHANNELS = ['sms', 'whatsapp', 'signal', 'rcs', 'web'] as const
 

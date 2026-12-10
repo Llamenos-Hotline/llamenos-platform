@@ -138,8 +138,9 @@ class GroupKeysViewModel @Inject constructor(
  * it revoked because the server reported them erased — beside, never instead of, the rest.
  *
  * Browsing context only. The keyring itself follows every member hub's chain
- * ([GroupKeysService]), whatever hub is on screen. An admin's outstanding key work
- * (unreachable members, pending rotations and re-wraps) is shown by desktop's banner.
+ * ([GroupKeysService]), whatever hub is on screen. An admin's outstanding key work —
+ * creating the hub's groups, pending and scheduled rotations, re-wraps — is done by this
+ * device's own [org.llamenos.hotline.hub.AdminJobRunner], as on desktop.
  */
 @Composable
 fun GroupKeysBanner(viewModel: GroupKeysViewModel) {

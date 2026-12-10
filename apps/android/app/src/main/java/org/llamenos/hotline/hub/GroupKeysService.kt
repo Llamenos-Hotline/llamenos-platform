@@ -27,11 +27,14 @@ import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.llamenos.hotline.api.ApiService
+import org.llamenos.hotline.crypto.CryptoException
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeyValueStore
 import org.llamenos.protocol.ChainHead
 import org.llamenos.protocol.HubChainState
+import org.llamenos.protocol.SealedConstants
 import org.llamenos.protocol.SharedKind
+import kotlin.coroutines.cancellation.CancellationException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -317,6 +320,144 @@ class GroupKeysService @Inject constructor(
     }
 
     /**
+     * Every purpose group an admin's app keeps in a hub: each reader purpose the crate's
+     * vocabulary names ([readerPurposes]), sorted, then each channel's responders, which a
+     * waiting conversation's thread key is sealed to (#2961 decision 1, §2.7). Desktop's
+     * `HUB_PURPOSE_GROUPS` is the same list; the channels and the responders subject come
+     * from the generated [SealedConstants].
+     */
+    fun hubPurposeSubjects(readerPurposes: Collection<String>): List<String> =
+        readerPurposes.sorted() + SealedConstants.THREAD_CHANNELS.map { SealedConstants.respondersSubject(it) }
+
+    /**
+     * The next `group_epoch` link this device should sign in a hub whose chain it has
+     * just verified, or null — desktop's `nextGroupEpochLink`, in the same order: first a
+     * missing purpose group (reason `create`), then a group a departed member, a replaced
+     * escrow key or a first member makes pending ([nextRemovalEpochLink]), then a group
+     * whose declared rotation period has passed (reason `schedule`, decision 4). A user
+     * group is left to its subject's device ([nextOwnUserGroupLink]).
+     *
+     * Without the first step a hub whose admins use only mobile never gets its `admin`
+     * or responders groups, and the server refuses every inbound message to it.
+     */
+    suspend fun nextGroupEpochLink(
+        hubId: String,
+        state: HubChainState,
+        signerUserHead: ChainHead,
+        readerPurposes: Collection<String>,
+        now: Long = System.currentTimeMillis(),
+    ): JsonElement? {
+        val missing = hubPurposeSubjects(readerPurposes).firstOrNull { subject ->
+            state.groups.none { it.kind == SharedKind.Purpose && it.subject == subject }
+        }
+        if (missing != null) {
+            return rotate(hubId, signerUserHead, buildJsonObject { put("kind", SealedConstants.PURPOSE_KIND); put("subject", missing) }, "create")
+        }
+        nextRemovalEpochLink(hubId, signerUserHead)?.let { return it }
+        val scheduled = scheduledRotationDue(hubId, state, now) ?: return null
+        return rotate(hubId, signerUserHead, buildJsonObject { put("group", scheduled) }, "schedule")
+    }
+
+    /**
+     * The first purpose group whose declared rotation period (a `policy {kind: rotation}`
+     * link, decision 4) has passed since THIS device first saw its current epoch, or null.
+     * Chain links carry no signed time, so the period is measured on the device's own
+     * clock, recorded in [keyValueStore] — never on a time the server serves. Desktop's
+     * `scheduledRotationDue` is the same rule.
+     */
+    fun scheduledRotationDue(hubId: String, state: HubChainState, now: Long): String? {
+        for (policy in state.rotations) {
+            val group = state.groups.firstOrNull { it.group == policy.group && it.kind == SharedKind.Purpose } ?: continue
+            if (policy.periodDays <= 0) continue
+            val key = "$KEY_EPOCH_FIRST_SEEN:$hubId:${group.group}:${group.epoch}"
+            val seen = keyValueStore.retrieve(key)?.toLongOrNull()
+            if (seen == null || seen <= 0) {
+                keyValueStore.store(key, now.toString())
+                continue
+            }
+            if (now - seen >= policy.periodDays * DAY_MS) return group.group
+        }
+        return null
+    }
+
+    /**
+     * The rotation policies decision 4 declares ([SealedConstants.SCHEDULED_ROTATION_SUBJECTS],
+     * every [SealedConstants.SCHEDULED_ROTATION_PERIOD_DAYS] days), as chain intents, for the
+     * scheduled groups that have none yet. Desktop's `missingRotationPolicies`.
+     */
+    fun missingRotationPolicies(state: HubChainState): List<JsonObject> =
+        state.groups
+            .filter { it.kind == SharedKind.Purpose && it.subject in SealedConstants.SCHEDULED_ROTATION_SUBJECTS }
+            .filter { g -> state.rotations.none { it.group == g.group } }
+            .map { g ->
+                buildJsonObject {
+                    put("type", "rotationPolicy")
+                    put("group", g.group)
+                    put("periodDays", SealedConstants.SCHEDULED_ROTATION_PERIOD_DAYS)
+                }
+            }
+
+    /**
+     * The A4 header re-wrap (#2961): move each header below its group's current epoch to
+     * that epoch, keeping the DEK and the blob. The crate builds each new header for the
+     * SAME group (`to = {group: header.rid}`), so no reader is ever added. Each replacement
+     * is a compare-and-set on the old epoch, so a lost race is skipped and the next run
+     * picks up what is still stale. A header this device holds no secret for stays pending
+     * for a device that does. Returns how many headers were replaced. Desktop's
+     * `rewrapStaleHeaders`.
+     */
+    suspend fun rewrapStaleHeaders(hubId: String): Int {
+        val response = apiService.request<JsonObject>("GET", apiService.hubPath(hubId, "/api/keys/stale-headers"))
+        val stale = response["stale"]?.jsonArray ?: return 0
+        var replaced = 0
+        for (entry in stale) {
+            val doc = entry.jsonObject["doc"]?.jsonObject ?: continue
+            val header = entry.jsonObject["header"]?.jsonObject ?: continue
+            val tierNumber = header["tier"]?.jsonPrimitive?.intOrNull ?: continue
+            val tier = SealedConstants.TIER_NAMES[tierNumber] ?: continue
+            if (header["rk"]?.jsonPrimitive?.intOrNull != 1) continue
+            val rid = header["rid"]?.jsonPrimitive?.content ?: continue
+            val to = try {
+                json.parseToJsonElement(
+                    cryptoService.v2Call(
+                        buildJsonObject {
+                            put("op", "rewrap")
+                            put("format", SealedConstants.CRYPTO_FORMAT_V2)
+                            put("doc", doc)
+                            put("tier", tier)
+                            put("header", header)
+                            put("to", buildJsonObject { put("group", rid) })
+                        }.toString(),
+                    ),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: CryptoException) {
+                // No secret for this header on this device, or the crate refused it: it
+                // stays pending for a device that can, and the next run tries again.
+                Log.w(TAG, "hub $hubId: a stale header was not re-wrapped: ${e.message}")
+                continue
+            }
+            val body = buildJsonObject {
+                put("doc", doc)
+                put(
+                    "from",
+                    buildJsonObject {
+                        put("tier", tierNumber)
+                        put("rk", 1)
+                        put("rid", rid)
+                        header["epoch"]?.let { put("epoch", it) }
+                    },
+                )
+                put("to", to)
+            }
+            val answer = apiService.request<JsonObject>("POST", apiService.hubPath(hubId, "/api/keys/headers/rewrap"), body)
+            if ((answer["replaced"] as? JsonPrimitive)?.content == "true") replaced++
+        }
+        return replaced
+    }
+
+    /**
      * This hub's grants still to upload, with this user's own written to the outbox
      * first. An outbox grant the server's index lists is stored, and leaves it.
      */
@@ -374,5 +515,7 @@ class GroupKeysService @Inject constructor(
         const val GRANT_BATCH = 500
         const val KEY_OUTBOX = "group-key-grant-outbox"
         const val KEY_ERASURE_REVOKED = "group-key-erasure-revoked"
+        const val KEY_EPOCH_FIRST_SEEN = "group-key-epoch-first-seen"
+        const val DAY_MS = 24L * 60 * 60 * 1000
     }
 }
