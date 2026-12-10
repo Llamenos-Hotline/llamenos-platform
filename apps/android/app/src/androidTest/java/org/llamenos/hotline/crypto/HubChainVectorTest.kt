@@ -142,7 +142,8 @@ class HubChainVectorTest {
 
     /**
      * The format-2 keyring fixtures (#2961, #3247; wire spec §6.1) through this app's
-     * production keyring call, `mobileV2` over JNI (what [CryptoService.v2Call] calls), as the
+     * production keyring calls over JNI — `mobileV2` (what [CryptoService.v2Call] calls), and
+     * `mobileV2SealTier` / `mobileV2OpenTier` for a tier's content — as the
      * fixture's device: every step's exact answer, every refusal's closed code.
      * Desktop's `v2_vectors_through_the_v2_call_command` is the same replay.
      */
@@ -159,11 +160,23 @@ class HubChainVectorTest {
                 assertTrue("$name carries its steps", steps.size > 2)
                 for (s in steps) {
                     val step = "$name: ${s.getValue("name").jsonPrimitive.content}"
-                    val request = buildJsonObject {
-                        for ((k, v) in s.getValue("request").jsonObject) put(k, resolved(f, v))
-                        put("op", s.getValue("op"))
-                    }.toString()
-                    val answer = runCatching { org.llamenos.core.mobileV2(user, request) }
+                    val op = s.getValue("op").jsonPrimitive.content
+                    val fields = s.getValue("request").jsonObject.mapValues { (_, v) -> resolved(f, v) }
+                    // A tier's content crosses as bytes (#3247): the step's `plaintextHex` is
+                    // the byte argument, and an opened tier's bytes the `{plaintextHex}` answer.
+                    val answer = runCatching {
+                        when (op) {
+                            "sealTier" -> org.llamenos.core.mobileV2SealTier(
+                                JsonObject(fields - "plaintextHex").toString(),
+                                fixtureHexToBytes(fields.getValue("plaintextHex").jsonPrimitive.content),
+                            )
+                            "openTier" -> {
+                                val opened = org.llamenos.core.mobileV2OpenTier(JsonObject(fields).toString())
+                                JsonObject(mapOf("plaintextHex" to JsonPrimitive(opened.joinToString("") { "%02x".format(it) }))).toString()
+                            }
+                            else -> org.llamenos.core.mobileV2(user, JsonObject(fields + ("op" to JsonPrimitive(op))).toString())
+                        }
+                    }
                     val want = s["expect"]
                     if (want != null) {
                         val got = answer.getOrElse { throw AssertionError("$step failed: ${it.message}", it) }

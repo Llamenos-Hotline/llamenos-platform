@@ -913,11 +913,13 @@ pub fn mobile_hub_invite_sign_with_signing_key(
 
 /// One format-2 operation on this device's keyring (`group_keys::call`), JSON
 /// in and JSON out: `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
-/// "rotationPending" | "sealTier" | "openTier" | "rewrap" | "rotateGroup" |
-/// "pendingGrants" | "mintThread" | "adoptThread" | "threadRid" |
-/// "openIndexKey", …}`. `user` is this device's user (its user chain's
-/// genesis key). Epoch and thread secrets stay in Rust; a refusal is a
-/// `CryptoError` whose message starts with its closed rejection code.
+/// "rotationPending" | "rewrap" | "rotateGroup" | "pendingGrants" |
+/// "mintThread" | "adoptThread" | "threadRid" | "openIndexKey", …}`. Sealing
+/// and opening a tier carry record content, so they are their own calls
+/// taking and returning bytes ([`mobile_v2_seal_tier`], [`mobile_v2_open_tier`]).
+/// `user` is this device's user (its user chain's genesis key). Epoch and thread
+/// secrets stay in Rust; a refusal is a `CryptoError` whose message starts with
+/// its closed rejection code.
 #[uniffi::export]
 pub fn mobile_v2(user: String, request_json: String) -> Result<String, CryptoError> {
     let mut guard = state().lock().unwrap();
@@ -928,6 +930,42 @@ pub fn mobile_v2(user: String, request_json: String) -> Result<String, CryptoErr
         CryptoError::InvalidInput("Device is locked. Enter PIN to unlock.".into())
     })?;
     crate::group_keys::call_json(keyring, secrets, &user, &request_json)
+}
+
+/// Seal one tier of a document with this device's keyring (`sealTier`):
+/// `request_json` is `{doc, tier, groups, threads}` and `plaintext` the record
+/// content, as bytes — never hex inside the JSON (#3247). Zeroized here once
+/// sealed. Returns the sealed tier as JSON.
+#[uniffi::export]
+pub fn mobile_v2_seal_tier(
+    request_json: String,
+    plaintext: Vec<u8>,
+) -> Result<String, CryptoError> {
+    let plaintext = Zeroizing::new(plaintext);
+    let guard = state().lock().unwrap();
+    if guard.secrets.is_none() {
+        return Err(CryptoError::InvalidInput(
+            "Device is locked. Enter PIN to unlock.".into(),
+        ));
+    }
+    crate::group_keys::seal_tier_json(&guard.keyring, &request_json, &plaintext)
+}
+
+/// Open one tier of a document with this device's keyring (`openTier`):
+/// `request_json` is `{format, doc, tier, blob, headers}`; the answer is the
+/// record content as bytes (#3247). A thread-key tier is refused
+/// (`thread_key_not_host_readable`).
+#[uniffi::export]
+pub fn mobile_v2_open_tier(request_json: String) -> Result<Vec<u8>, CryptoError> {
+    let guard = state().lock().unwrap();
+    if guard.secrets.is_none() {
+        return Err(CryptoError::InvalidInput(
+            "Device is locked. Enter PIN to unlock.".into(),
+        ));
+    }
+    let plaintext = crate::group_keys::open_tier_json(&guard.keyring, &request_json)?;
+    // UniFFI lowers the answer into its own buffer; the crate's copy is zeroized on drop.
+    Ok(plaintext.to_vec())
 }
 
 // ── Hub key + server event key management ───────────────────────────
@@ -2206,7 +2244,8 @@ mod v2_vector_tests {
         mobile_lock();
     }
 
-    /// The format-2 vectors through `mobile_v2`, the entry point Swift and
+    /// The format-2 vectors through `mobile_v2` — and `mobile_v2_seal_tier` /
+    /// `mobile_v2_open_tier` for a tier's content — the entry points Swift and
     /// Kotlin call (#2961; wire spec §6.1): each step's exact answer, or its
     /// closed rejection code. The device is the fixture's, installed as the
     /// unlocked session device.
@@ -2245,8 +2284,22 @@ mod v2_vector_tests {
                         *v = f[chain].clone();
                     }
                 }
-                req.insert("op".into(), s["op"].clone());
-                let got = mobile_v2(user.clone(), serde_json::Value::Object(req).to_string());
+                // A tier's content crosses as bytes (#3247): the step's
+                // `plaintextHex` is the byte argument, and an opened tier's
+                // bytes are the `{plaintextHex}` answer the vector records.
+                let got = match s["op"].as_str().unwrap() {
+                    "sealTier" => {
+                        let pt = hex::decode(req.remove("plaintextHex").unwrap().as_str().unwrap())
+                            .unwrap();
+                        mobile_v2_seal_tier(serde_json::Value::Object(req).to_string(), pt)
+                    }
+                    "openTier" => mobile_v2_open_tier(serde_json::Value::Object(req).to_string())
+                        .map(|pt| serde_json::json!({"plaintextHex": hex::encode(pt)}).to_string()),
+                    op => {
+                        req.insert("op".into(), op.into());
+                        mobile_v2(user.clone(), serde_json::Value::Object(req).to_string())
+                    }
+                };
                 match (s.get("expect"), s.get("expectCode")) {
                     (Some(want), None) => {
                         let mut got: serde_json::Value = serde_json::from_str(

@@ -27,7 +27,7 @@ import type {
   SigchainVerifiedState,
   UnsignedRecoveryApproval,
 } from '@protocol/schemas/hub-chain'
-import type { GroupGrant, V2ClientOps } from '@protocol/schemas/sealed'
+import type { GroupGrant, SealedTier, V2ClientOps, V2OpenTierRequest, V2SealTierRequest } from '@protocol/schemas/sealed'
 import type { KeyEnvelope, RelayEventKey } from '@protocol/schemas'
 
 export type { KeyEnvelope, RelayEventKey, Shape }
@@ -91,6 +91,8 @@ export type TauriIpcCommand =
   | 'hub_chain_call'
   | 'hub_chain_sign_from_state'
   | 'v2_call'
+  | 'v2_seal_tier'
+  | 'v2_open_tier'
   | 'recovery_approval_sign_from_state'
   | 'hub_invite_sign_from_state'
   | 'sframe_derive_key'
@@ -592,6 +594,20 @@ export async function v2Call<Op extends keyof V2ClientOps>(
 ): Promise<V2ClientOps[Op]['answer']> {
   const answer = await tauriInvoke<string>('v2_call', { user, requestJson: JSON.stringify({ op, ...request }) })
   return JSON.parse(answer) as V2ClientOps[Op]['answer']
+}
+
+/**
+ * Seal one tier of a document with this device's keyring (`v2_seal_tier`). The
+ * record content crosses as bytes, never hex inside the JSON (#3247).
+ */
+export async function v2SealTier(request: V2SealTierRequest, plaintext: Uint8Array): Promise<SealedTier> {
+  const answer = await tauriInvoke<string>('v2_seal_tier', { requestJson: JSON.stringify(request), plaintext: Array.from(plaintext) })
+  return JSON.parse(answer) as SealedTier
+}
+
+/** Open one tier of a document with this device's keyring (`v2_open_tier`): the record content, as bytes. */
+export async function v2OpenTier(request: V2OpenTierRequest): Promise<Uint8Array> {
+  return Uint8Array.from(await tauriInvoke<number[]>('v2_open_tier', { requestJson: JSON.stringify(request) }))
 }
 
 /** Sign a recovery approval with this holder device's key, held in Rust (D14). */

@@ -176,10 +176,10 @@ async function openInApp(page: Page, user: string, hubId: string, sealed: Sealed
           })
         }
       }
-      const { plaintextHex } = await platform.v2Call(user, 'openTier', {
+      // The unlocked keyring opens it, and hands the plaintext back as bytes (#3247).
+      const bytes = await platform.v2OpenTier({
         format: sealed.format, doc: sealed.doc, tier: sealed.tier, blob: sealed.blob, headers: sealed.headers,
       })
-      const bytes = new Uint8Array(plaintextHex.match(/../g)!.map(h => parseInt(h, 16)))
       return { ok: true as const, plaintext: new TextDecoder().decode(bytes) }
     } catch (err) {
       return { ok: false as const, error: err instanceof Error ? err.message : String(err) }

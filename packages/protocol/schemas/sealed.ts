@@ -493,20 +493,31 @@ export interface V2Rotation {
 }
 
 /**
- * The request and answer of each `group_keys::call` op — the client's one
- * format-2 entry point (desktop `v2_call`, mobile `mobileV2`). Epoch and
- * thread secrets never leave the crate.
+ * `sealTier` on a host (desktop `v2_seal_tier`, mobile `mobileV2SealTier`): the
+ * record content is the command's own byte argument, never hex inside this JSON,
+ * so no copy of it lives in a string the crate cannot zeroize (#3247). The
+ * answer is the {@link SealedTier}.
+ */
+export interface V2SealTierRequest { doc: DocRef; tier: SealedTierName; groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }
+
+/**
+ * `openTier` on a host (desktop `v2_open_tier`, mobile `mobileV2OpenTier`): the
+ * answer is the record content as bytes. A thread-key tier is refused
+ * (`thread_key_not_host_readable`).
+ */
+export interface V2OpenTierRequest { format: number; doc: DocRef; tier: HostOpenableTierName; blob: string; headers: SealedHeader[] }
+
+/**
+ * The request and answer of each `group_keys::call` op on a host's JSON entry
+ * point (desktop `v2_call`, mobile `mobileV2`). Epoch and thread secrets never
+ * leave the crate. Sealing and opening a tier carry record content and are their
+ * own byte commands ({@link V2SealTierRequest}, {@link V2OpenTierRequest}).
  */
 export interface V2ClientOps {
   loadHub: { request: { chain: HubChainInput }; answer: { head: { seq: number; hash: string } } }
   adoptGrants: { request: { hub: string; grants: GroupGrant[] }; answer: { adopted: { group: string; epoch: number }[]; alerts: V2KeyAlert[] } }
   heldEpochs: { request: { hub: string }; answer: { held: { group: string; epoch: number }[]; forked: boolean } }
   rotationPending: { request: { hub: string }; answer: { pending: V2RotationPending[] } }
-  sealTier: {
-    request: { doc: DocRef; tier: SealedTierName; plaintextHex: string; groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }
-    answer: SealedTier
-  }
-  openTier: { request: { format: number; doc: DocRef; tier: HostOpenableTierName; blob: string; headers: SealedHeader[] }; answer: { plaintextHex: string } }
   rewrap: { request: { format: number; doc: DocRef; tier: SealedTierName; header: SealedHeader; to: GroupRef }; answer: SealedHeader }
   rotateGroup: {
     request: { hub: string; signerUserHead: { seq: number; hash: string }; target: Partial<{ group: string; kind: string; subject: string }>; reason: 'create' | 'removal' | 'schedule' | 'device' }
@@ -520,4 +531,15 @@ export interface V2ClientOps {
   threadSignerCurrent: { request: { hub: string; record: ThreadGenerationRecord }; answer: { current: boolean } }
   threadRid: { request: { hub: string; thread: string }; answer: { rid: string } }
   openIndexKey: { request: { wrap: IndexKeyWrap }; answer: { commitVerified: true; version: number } }
+}
+
+/**
+ * The crate's step form of the client surface — its own tests, the vectors and
+ * the desktop test build's mock (`mockClientCall`) — where a tier's plaintext is
+ * carried as `plaintextHex`, as the vectors record it. Never a production host's
+ * surface: hosts seal and open through the byte commands.
+ */
+export interface V2ClientStepOps extends V2ClientOps {
+  sealTier: { request: V2SealTierRequest & { plaintextHex: string }; answer: SealedTier }
+  openTier: { request: V2OpenTierRequest; answer: { plaintextHex: string } }
 }

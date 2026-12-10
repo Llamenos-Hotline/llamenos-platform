@@ -39,9 +39,13 @@ vi.mock('./platform', async importOriginal => ({
     mocks.calls.push({ op, request })
     if (op === 'mintThread' && mocks.rotationPending) throw new Error('rotation_pending: group 11… awaits rotation after a removal')
     if (op === 'mintThread') return generation(request.gen as number, true, [[SMS, 2], [ADMINS, 1]])
-    if (op === 'sealTier') return { tier: 6, blob: 'ab', headers: [] }
     if (op === 'threadSignerCurrent') return { current: !mocks.signerLeft.has((request.record as { gen: number }).gen) }
     return { gen: 1 }
+  }),
+  // The tier's plaintext crosses as bytes (#3247), recorded here as the text it carries.
+  v2SealTier: vi.fn(async (request: Record<string, unknown>, plaintext: Uint8Array) => {
+    mocks.calls.push({ op: 'sealTier', request: { ...request, plaintext: new TextDecoder().decode(plaintext) } })
+    return { tier: 6, blob: 'ab', headers: [] }
   }),
 }))
 vi.mock('./api', () => ({
@@ -111,6 +115,9 @@ describe('freshGeneration', () => {
     await tk.sealThreadMessage('hub-1', WAITING, 'msg-1', 'hello')
     const seal = mocks.calls.find(c => c.op === 'sealTier')!
     expect((seal.request.threads as Array<{ gen: number }>)[0]!.gen).toBe(3)
+    // The text is the byte argument, never hex inside the request (#3247).
+    expect(seal.request.plaintext).toBe('hello')
+    expect(seal.request).not.toHaveProperty('plaintextHex')
     expect(mocks.posted).toHaveLength(1)
 
     // Its own generation, still fresh, is reused.

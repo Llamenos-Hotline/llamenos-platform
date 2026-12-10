@@ -40,8 +40,8 @@ import { loadHubChain } from './hub-chain'
 import { openTier } from './group-keys'
 import { isRekeyingRefusal } from './rekeying'
 import { getPublicKeyHex, isUnlocked, KeyLockedError, onLock } from './key-manager'
-import { v2Call } from './platform'
-import { bytesToHex, bytesToUtf8, utf8ToBytes } from '@shared/encoding'
+import { v2Call, v2SealTier } from './platform'
+import { bytesToUtf8, utf8ToBytes } from '@shared/encoding'
 
 /** The conversation facts the reader rule reads. */
 export interface ThreadConversation {
@@ -220,12 +220,8 @@ async function freshGenerationNow(hubId: string, conv: ThreadConversation, mine:
 /** Seal a message this user writes as the `message` tier of `messageId`, to the thread's fresh generation. */
 export async function sealThreadMessage(hubId: string, conv: ThreadConversation, messageId: string, text: string) {
   const generation = await freshGeneration(hubId, conv, true)
-  return v2Call(signer(), 'sealTier', {
-    doc: messageDocRef(hubId, conv.id, messageId),
-    tier: 'message',
-    plaintextHex: bytesToHex(utf8ToBytes(text)),
-    threads: [generation],
-  })
+  signer() // a locked device refuses here (KeyLockedError), before any IPC
+  return v2SealTier({ doc: messageDocRef(hubId, conv.id, messageId), tier: 'message', threads: [generation] }, utf8ToBytes(text))
 }
 
 /**

@@ -234,9 +234,6 @@ class ThreadKeysService @Inject constructor(
         freshGeneration(hubId, conversation, mine = false)
     }
 
-    @Serializable
-    private data class Opened(val plaintextHex: String)
-
     override suspend fun open(hubId: String, conversationId: String, messages: List<Message>): Map<String, ThreadOpenOutcome> {
         try {
             adopt(hubId, conversationId)
@@ -248,19 +245,16 @@ class ThreadKeysService @Inject constructor(
         }
         return messages.associate { message ->
             message.id to try {
-                val opened = json.decodeFromString<Opened>(
-                    cryptoService.v2Call(
-                        buildJsonObject {
-                            put("op", "openTier")
-                            put("format", message.cryptoFormat)
-                            put("doc", messageDoc(hubId, conversationId, message.id))
-                            put("tier", SealedConstants.TIER_MESSAGE_NAME)
-                            put("blob", message.encryptedContent)
-                            put("headers", json.encodeToJsonElement(message.headers))
-                        }.toString(),
-                    ),
+                val opened = cryptoService.v2OpenTier(
+                    buildJsonObject {
+                        put("format", message.cryptoFormat)
+                        put("doc", messageDoc(hubId, conversationId, message.id))
+                        put("tier", SealedConstants.TIER_MESSAGE_NAME)
+                        put("blob", message.encryptedContent)
+                        put("headers", json.encodeToJsonElement(message.headers))
+                    }.toString(),
                 )
-                ThreadOpenOutcome.Opened(String(hexToBytes(opened.plaintextHex), Charsets.UTF_8))
+                ThreadOpenOutcome.Opened(String(opened, Charsets.UTF_8))
             } catch (e: CryptoException) {
                 val code = rejectionCode(e)
                 if (code == "no_held_epoch") ThreadOpenOutcome.NoKeyForThisDevice else ThreadOpenOutcome.Failed(code)
@@ -275,14 +269,13 @@ class ThreadKeysService @Inject constructor(
         val sealed = try {
             val record = freshGeneration(hubId, conversation, mine = true)
             json.decodeFromString<SealedTier>(
-                cryptoService.v2Call(
+                cryptoService.v2SealTier(
                     buildJsonObject {
-                        put("op", "sealTier")
                         put("doc", messageDoc(hubId, conversation.id, id))
                         put("tier", SealedConstants.TIER_MESSAGE_NAME)
-                        put("plaintextHex", text.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) })
                         put("threads", buildJsonArray { add(json.encodeToJsonElement(record)) })
                     }.toString(),
+                    text.toByteArray(Charsets.UTF_8),
                 ),
             )
         } catch (e: CryptoException) {
@@ -366,11 +359,6 @@ class ThreadKeysService @Inject constructor(
             val message = (e.cause?.message ?: "") + " " + (e.message ?: "")
             return Regex("""v2 rejected \(([a-z_0-9]+)\)""").find(message)?.groupValues?.get(1)
                 ?: HubChainService.rejectionCode(e)
-        }
-
-        private fun hexToBytes(hex: String): ByteArray {
-            require(hex.length % 2 == 0) { "odd-length hex" }
-            return ByteArray(hex.length / 2) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
         }
     }
 }

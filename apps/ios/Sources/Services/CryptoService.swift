@@ -632,6 +632,24 @@ final class CryptoService: @unchecked Sendable {
         return Data(try mobileV2(user: user, requestJson: json).utf8)
     }
 
+    /// Seal one tier of a document (`sealTier`): `request` is `{doc, tier,
+    /// groups, threads}` and `plaintext` the record content, which crosses into
+    /// Rust as bytes — never as hex inside the JSON (#3247). Answers the sealed
+    /// tier's JSON.
+    func v2SealTier(_ request: [String: Any], plaintext: Data) throws -> Data {
+        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
+        return Data(try mobileV2SealTier(requestJson: json, plaintext: plaintext).utf8)
+    }
+
+    /// Open one tier of a document (`openTier`): `request` is `{format, doc,
+    /// tier, blob, headers}`; the record content comes back as bytes (#3247).
+    func v2OpenTier(_ request: [String: Any]) throws -> Data {
+        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
+        return try mobileV2OpenTier(requestJson: json)
+    }
+
     // MARK: - Relay events (spec D9, #2999)
 
     /// Replace the relay-event keys held in Rust with the server's list — one per

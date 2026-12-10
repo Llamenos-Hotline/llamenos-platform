@@ -261,6 +261,8 @@ pub fn run() {
             crypto::hub_chain_call,
             crypto::hub_chain_sign_from_state,
             crypto::v2_call,
+            crypto::v2_seal_tier,
+            crypto::v2_open_tier,
             crypto::recovery_approval_sign_from_state,
             crypto::hub_invite_sign_from_state,
             crypto::user_init_payload_from_state,

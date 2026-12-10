@@ -227,8 +227,6 @@ final class ThreadKeysService: ConversationThreadKeys {
         _ = try await freshGeneration(hubId: hubId, conversation: conversation, mine: false)
     }
 
-    private struct Opened: Decodable { let plaintextHex: String }
-
     func open(hubId: String, conversationId: String, messages: [ConversationMessage]) async -> [String: ThreadOpenOutcome] {
         do {
             try await adopt(hubId: hubId, conversationId: conversationId)
@@ -240,15 +238,14 @@ final class ThreadKeysService: ConversationThreadKeys {
         var outcomes: [String: ThreadOpenOutcome] = [:]
         for message in messages {
             do {
-                let opened = try JSONDecoder().decode(Opened.self, from: try cryptoService.v2Call([
-                    "op": "openTier",
+                let bytes = try cryptoService.v2OpenTier([
                     "format": message.cryptoFormat,
                     "doc": Self.messageDoc(hubId: hubId, conversationId: conversationId, messageId: message.id),
                     "tier": SealedConstants.tierMessageName,
                     "blob": message.encryptedContent,
                     "headers": try Self.jsonObject(message.headers),
-                ]))
-                guard let bytes = Data(hexString: opened.plaintextHex), let text = String(data: bytes, encoding: .utf8) else {
+                ])
+                guard let text = String(data: bytes, encoding: .utf8) else {
                     outcomes[message.id] = .failed(code: "invalid_utf8")
                     continue
                 }
@@ -265,13 +262,11 @@ final class ThreadKeysService: ConversationThreadKeys {
         let id = UUID().uuidString.lowercased()
         do {
             let record = try await freshGeneration(hubId: hubId, conversation: conversation, mine: true)
-            let sealed = try JSONDecoder().decode(SealedTier.self, from: try cryptoService.v2Call([
-                "op": "sealTier",
+            let sealed = try JSONDecoder().decode(SealedTier.self, from: try cryptoService.v2SealTier([
                 "doc": Self.messageDoc(hubId: hubId, conversationId: conversation.id, messageId: id),
                 "tier": SealedConstants.tierMessageName,
-                "plaintextHex": Data(text.utf8).map { String(format: "%02x", $0) }.joined(),
                 "threads": [try Self.jsonObject(record)],
-            ]))
+            ], plaintext: Data(text.utf8)))
             return (id, sealed)
         } catch {
             guard Self.serverSeals(channelType: conversation.channelType, refusal: error) else { throw error }

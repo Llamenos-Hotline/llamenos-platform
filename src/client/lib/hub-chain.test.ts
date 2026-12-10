@@ -198,7 +198,13 @@ vi.mock('./platform', async importOriginal => ({
   // A rotation's secret is in `keyring` (this process) from the moment it is
   // built; it is held only while the chain signs it, and after a lock or a
   // restart only if a grant the server stores brings it back.
-  v2Call: vi.fn(async (_user: string, op: string, req: { target?: { group: string }; reason?: string; grants?: { group: string; ownerUser: string }[]; existing?: { group: string }[] }) => {
+  v2Call: vi.fn(async (_user: string, op: string, req: KeyringRequest) => keyringCall(op, req)),
+  // A tier's plaintext crosses as bytes (#3247); the seal is the same keyring's.
+  v2SealTier: vi.fn(async (req: KeyringRequest) => keyringCall('sealTier', req)),
+}))
+type KeyringRequest = { target?: { group: string }; reason?: string; grants?: { group: string; ownerUser: string }[]; existing?: { group: string }[]; groups?: { subject: string }[] }
+function keyringCall(op: string, req: KeyringRequest): unknown {
+  {
     const landed = (mocks.appended as { rotate?: string }[]).flatMap(l => (l.rotate ? [l.rotate] : []))
     const held = () => [...mocks.keyring].filter(g => landed.includes(g))
     // As the crate derives it from the chain: a memberless group is pending for
@@ -229,14 +235,14 @@ vi.mock('./platform', async importOriginal => ({
     if (op === 'heldEpochs') return { held: held().map(group => ({ group, epoch: 2 })) }
     // As the crate's keyring refuses a seal to a group awaiting its removal rotation.
     if (op === 'sealTier') {
-      const subjects = ((req as { groups?: { subject: string }[] }).groups ?? []).map(g => g.subject)
+      const subjects = (req.groups ?? []).map(g => g.subject)
       const pending = pendingNow().filter(g => subjects.includes(g.subject))
       if (pending.length > 0) throw new Error(`rotation_pending: group ${pending[0].group} awaits rotation after a removal`)
       return { blob: 'b', headers: [] }
     }
     return {}
-  }),
-}))
+  }
+}
 vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
 
 // Loaded before platform.ts is (through `importOriginal` below): platform.ts

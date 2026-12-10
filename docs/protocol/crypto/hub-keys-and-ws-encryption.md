@@ -10,7 +10,7 @@ The per-hub symmetric hub key, its wraps, the `/api/hubs/:hubId/key` routes and 
 
 A hub's readers are **groups**. A group is a purpose group (`members`, `admins`, a channel's `responders`), one user's user group, or a `perm:<permission>` group derived from the roles the hub chain grants. Each group has a sequence of **epochs**. An epoch is a KEM keypair of the row's suite (X-Wing under format 2), drawn at random on an admin's device, never derived from an identity key. Its public key is published in a signed `group_epoch` link on the hub chain (§5.6 of the wire spec). Membership is read from the chain, never from a server listing.
 
-A device holds epoch secrets only in the crate's keyring (desktop `CryptoState`, the mobile FFI state), per hub, for every hub it belongs to. Lock drops them. They never cross IPC, UniFFI or JNI: the apps call one JSON entry point per platform (`v2_call`, `mobileV2`, `v2Call`), whose answers carry public records, ciphertext and the plaintext the caller asked to open, never a secret.
+A device holds epoch secrets only in the crate's keyring (desktop `CryptoState`, the mobile FFI state), per hub, for every hub it belongs to. Lock drops them. They never cross IPC, UniFFI or JNI: the apps call one JSON entry point per platform (`v2_call`, `mobileV2`, `v2Call`), whose answers carry public records and ciphertext, never a secret. A tier's record content crosses separately, as bytes and never as hex inside the JSON (#3247): it goes into a seal as its own argument (`v2_seal_tier`, `mobileV2SealTier`) and comes back from an open as bytes (`v2_open_tier`, `mobileV2OpenTier`). The JSON entry point refuses `sealTier` and `openTier`.
 
 #### Grants
 

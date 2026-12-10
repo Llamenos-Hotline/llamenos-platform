@@ -31,7 +31,7 @@ import {
   type SealedTier,
   type ThreadGeneration,
   type ThreadGenerationsResponse,
-  type V2ClientOps,
+  type V2ClientStepOps,
   messageDocRef,
   threadReadersFor,
 } from '@protocol/schemas/sealed'
@@ -68,8 +68,8 @@ const HUB_PURPOSE_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: string }> = 
  */
 const snapshots = new Map<string, unknown>()
 
-/** The hub a keyring op acts in: every `V2ClientOps` request names exactly one. */
-function hubOf(req: V2ClientOps[keyof V2ClientOps]['request']): string {
+/** The hub a keyring op acts in: every `V2ClientStepOps` request names exactly one. */
+function hubOf(req: V2ClientStepOps[keyof V2ClientStepOps]['request']): string {
   if ('hub' in req) return req.hub
   if ('doc' in req) return req.doc.hub
   if ('wrap' in req) return req.wrap.hub
@@ -102,15 +102,15 @@ export function registerLinkedDevice(seedHex: string, userPubkey: string): void 
 }
 
 /** One `group_keys::call` on `seedHex`'s device keyring. Throws `code: message` like the apps' bindings. */
-export async function v2CallViaApi<K extends keyof V2ClientOps>(
+export async function v2CallViaApi<K extends keyof V2ClientStepOps>(
   request: APIRequestContext,
   seedHex: string,
   op: K,
-  req: V2ClientOps[K]['request'],
-): Promise<V2ClientOps[K]['answer']> {
+  req: V2ClientStepOps[K]['request'],
+): Promise<V2ClientStepOps[K]['answer']> {
   const device = deviceOf(seedHex)
   const keyring = `${seedHex}:${hubOf(req)}`
-  const res = await devPost<{ answer?: V2ClientOps[K]['answer']; error?: string; snapshot: unknown; code?: string }>(request, '/test-crypto/v2', {
+  const res = await devPost<{ answer?: V2ClientStepOps[K]['answer']; error?: string; snapshot: unknown; code?: string }>(request, '/test-crypto/v2', {
     op: 'mockClientCall',
     device: {
       signingSeed: seedHex,
@@ -124,7 +124,7 @@ export async function v2CallViaApi<K extends keyof V2ClientOps>(
   if (res.status !== 200) throw new Error(`${res.data.code ?? res.status}: ${res.data.error ?? JSON.stringify(res.data)}`)
   snapshots.set(keyring, res.data.snapshot)
   if (res.data.error !== undefined) throw new Error(res.data.error)
-  return res.data.answer as V2ClientOps[K]['answer']
+  return res.data.answer as V2ClientStepOps[K]['answer']
 }
 
 function toCrateLink(record: SigchainLinkRecord) {

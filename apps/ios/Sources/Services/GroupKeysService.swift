@@ -647,35 +647,15 @@ final class GroupKeysService: @unchecked Sendable {
         try JSONSerialization.jsonObject(with: try JSONEncoder().encode(value))
     }
 
-    private static func hex(_ data: Data) -> String {
-        data.map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func bytes(hex: String) -> Data? {
-        var data = Data(capacity: hex.count / 2)
-        var index = hex.startIndex
-        while index < hex.endIndex {
-            let next = hex.index(index, offsetBy: 2, limitedBy: hex.endIndex) ?? hex.endIndex
-            guard let byte = UInt8(hex[index..<next], radix: 16) else { return nil }
-            data.append(byte)
-            index = next
-        }
-        return data
-    }
-
-    private struct Opened: Decodable { let plaintextHex: String }
-
     /// Seal a hub-vocabulary value as the `hub` tier of `(hub, type, docId)` to the
     /// `members` group's current epoch: a fresh DEK every write (D5).
     func sealHubValue<T: Encodable>(hubId: String, type: HubValueType, docId: String, value: T) throws -> HubTier {
         let request: [String: Any] = [
-            "op": "sealTier",
             "doc": Self.doc(hubId: hubId, type: type, docId: docId),
             "tier": SealedConstants.tierHubName,
-            "plaintextHex": Self.hex(try JSONEncoder().encode(value)),
             "groups": [Self.members],
         ]
-        return try JSONDecoder().decode(HubTier.self, from: try cryptoService.v2Call(request))
+        return try JSONDecoder().decode(HubTier.self, from: try cryptoService.v2SealTier(request, plaintext: try JSONEncoder().encode(value)))
     }
 
     /// Open a hub-vocabulary value, or `nil` when this device holds no epoch that
@@ -683,16 +663,13 @@ final class GroupKeysService: @unchecked Sendable {
     func openHubValue<T: Decodable>(_ type: T.Type, hubId: String, valueType: HubValueType, docId: String, sealed: StoredSealedTier) -> T? {
         do {
             let request: [String: Any] = [
-                "op": "openTier",
                 "format": sealed.format,
                 "doc": Self.doc(hubId: hubId, type: valueType, docId: docId),
                 "tier": SealedConstants.tierHubName,
                 "blob": sealed.blob,
                 "headers": try Self.jsonObject(sealed.headers),
             ]
-            let opened = try JSONDecoder().decode(Opened.self, from: try cryptoService.v2Call(request))
-            guard let plaintext = Self.bytes(hex: opened.plaintextHex) else { return nil }
-            return try JSONDecoder().decode(T.self, from: plaintext)
+            return try JSONDecoder().decode(T.self, from: try cryptoService.v2OpenTier(request))
         } catch {
             #if DEBUG
             print("[group-keys] hub \(hubId): \(valueType.typeRef) \(docId) is not readable on this device: \(error)")

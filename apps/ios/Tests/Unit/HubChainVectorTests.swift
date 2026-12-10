@@ -128,8 +128,8 @@ final class HubChainVectorTests: XCTestCase {
     }
 
     /// The format-2 keyring fixtures (#2961, #3247; wire spec §6.1) through this app's
-    /// production keyring call, `mobileV2` over UniFFI (what ``CryptoService/v2Call(_:)``
-    /// calls), as the fixture's device: every step's exact answer, every refusal's
+    /// production keyring calls over UniFFI — `mobileV2` (what ``CryptoService/v2Call(_:)``
+    /// calls), and `mobileV2SealTier` / `mobileV2OpenTier` for a tier's content — as the fixture's device: every step's exact answer, every refusal's
     /// closed code. Desktop's `v2_vectors_through_the_v2_call_command` is the same replay.
     func testKeyringVectorsReplayThroughMobileV2() throws {
         for name in ["sealed-document", "group-grant", "index-key", "thread-key"] {
@@ -146,17 +146,35 @@ final class HubChainVectorTests: XCTestCase {
                 for (k, v) in request {
                     if let text = v as? String, text.hasPrefix("$") { request[k] = f[String(text.dropFirst())] }
                 }
-                request["op"] = s["op"]
-                let body = try json(request)
+                let op = try XCTUnwrap(s["op"] as? String)
+                // A tier's content crosses as bytes (#3247): the step's `plaintextHex` is the
+                // byte argument, and an opened tier's bytes the `{plaintextHex}` answer.
+                let call: () throws -> String
+                switch op {
+                case "sealTier":
+                    let plaintext = try XCTUnwrap(Data(hexString: try XCTUnwrap(request.removeValue(forKey: "plaintextHex") as? String)))
+                    let body = try json(request)
+                    call = { try mobileV2SealTier(requestJson: body, plaintext: plaintext) }
+                case "openTier":
+                    let body = try json(request)
+                    call = {
+                        let opened = try mobileV2OpenTier(requestJson: body)
+                        return try self.json(["plaintextHex": opened.map { String(format: "%02x", $0) }.joined()])
+                    }
+                default:
+                    request["op"] = op
+                    let body = try json(request)
+                    call = { try mobileV2(user: user, requestJson: body) }
+                }
                 if let want = s["expect"] {
-                    let got = try JSONSerialization.jsonObject(with: Data(try mobileV2(user: user, requestJson: body).utf8))
+                    let got = try JSONSerialization.jsonObject(with: Data(try call().utf8))
                     XCTAssertTrue(
                         (Self.withoutAlertDetail(got) as AnyObject).isEqual(Self.withoutAlertDetail(want)),
                         "\(step): answer differs"
                     )
                 } else {
                     XCTAssertEqual(
-                        codeOfFailure { _ = try mobileV2(user: user, requestJson: body) },
+                        codeOfFailure { _ = try call() },
                         s["expectCode"] as? String,
                         step
                     )

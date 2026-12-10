@@ -953,10 +953,11 @@ pub fn hub_chain_sign_from_state(
 
 /// One format-2 operation on this device's keyring (`group_keys::call`): the
 /// request is `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
-/// "rotationPending" | "sealTier" | "openTier" | "rewrap" | "rotateGroup" |
-/// "pendingGrants" | "mintThread" | "adoptThread" | "threadRid" |
-/// "openIndexKey", …}`; `user` is this device's user. Epoch and thread
-/// secrets stay in CryptoState; the webview sees only public material and
+/// "rotationPending" | "rewrap" | "rotateGroup" | "pendingGrants" |
+/// "mintThread" | "adoptThread" | "threadRid" | "openIndexKey", …}`; `user` is
+/// this device's user. Sealing and opening a tier carry record content and are
+/// their own commands, in bytes ([`v2_seal_tier`], [`v2_open_tier`]). Epoch and
+/// thread secrets stay in CryptoState; the webview sees only public material and
 /// plaintext it asked to open.
 #[tauri::command]
 pub fn v2_call(
@@ -975,6 +976,46 @@ fn v2_call_on(state: &CryptoState, user: &str, request_json: &str) -> Result<Str
     let mut keyring = lock_mutex(&state.keyring)?;
     llamenos_core::group_keys::call_json(&mut keyring, secrets, user, request_json)
         .map_err(crypto_err)
+}
+
+/// Seal one tier of a document with this device's keyring (`sealTier`):
+/// `request_json` is `{doc, tier, groups, threads}` and `plaintext` the record
+/// content as bytes — never hex inside the JSON (#3247). Zeroized once sealed.
+#[tauri::command]
+pub fn v2_seal_tier(
+    state: tauri::State<'_, CryptoState>,
+    request_json: String,
+    plaintext: Vec<u8>,
+) -> Result<String, String> {
+    v2_seal_tier_on(&state, &request_json, zeroize::Zeroizing::new(plaintext))
+}
+
+fn v2_seal_tier_on(state: &CryptoState, request_json: &str, plaintext: zeroize::Zeroizing<Vec<u8>>) -> Result<String, String> {
+    let secrets = lock_mutex(&state.secrets)?;
+    if secrets.is_none() {
+        return Err("Device key is locked. Enter PIN to unlock.".to_string());
+    }
+    let keyring = lock_mutex(&state.keyring)?;
+    llamenos_core::group_keys::seal_tier_json(&keyring, request_json, &plaintext).map_err(crypto_err)
+}
+
+/// Open one tier of a document with this device's keyring (`openTier`):
+/// `request_json` is `{format, doc, tier, blob, headers}`; the answer is the
+/// record content as bytes (#3247). A thread-key tier is refused
+/// (`thread_key_not_host_readable`).
+#[tauri::command]
+pub fn v2_open_tier(state: tauri::State<'_, CryptoState>, request_json: String) -> Result<Vec<u8>, String> {
+    v2_open_tier_on(&state, &request_json)
+}
+
+fn v2_open_tier_on(state: &CryptoState, request_json: &str) -> Result<Vec<u8>, String> {
+    let secrets = lock_mutex(&state.secrets)?;
+    if secrets.is_none() {
+        return Err("Device key is locked. Enter PIN to unlock.".to_string());
+    }
+    let keyring = lock_mutex(&state.keyring)?;
+    let plaintext = llamenos_core::group_keys::open_tier_json(&keyring, request_json).map_err(crypto_err)?;
+    Ok(plaintext.to_vec())
 }
 
 /// Sign a recovery approval (JSON) with this holder device's key (D14).
@@ -1899,8 +1940,21 @@ mod v2_vector_tests {
                         *v = f[chain].clone();
                     }
                 }
-                req.insert("op".into(), s["op"].clone());
-                let got = v2_call_on(&state, user, &serde_json::Value::Object(req).to_string());
+                // A tier's plaintext crosses as bytes (#3247): a `sealTier` step's
+                // `plaintextHex` is the command's byte argument, and an `openTier`
+                // answer is compared as the `{plaintextHex}` the vector records.
+                let got = match s["op"].as_str().unwrap() {
+                    "sealTier" => {
+                        let pt = req.remove("plaintextHex").and_then(|v| v.as_str().map(str::to_string)).unwrap();
+                        v2_seal_tier_on(&state, &serde_json::Value::Object(req).to_string(), zeroize::Zeroizing::new(hex::decode(pt).unwrap()))
+                    }
+                    "openTier" => v2_open_tier_on(&state, &serde_json::Value::Object(req).to_string())
+                        .map(|pt| serde_json::json!({"plaintextHex": hex::encode(pt)}).to_string()),
+                    op => {
+                        req.insert("op".into(), op.into());
+                        v2_call_on(&state, user, &serde_json::Value::Object(req).to_string())
+                    }
+                };
                 match (s.get("expect"), s.get("expectCode")) {
                     (Some(want), None) => {
                         let mut got: serde_json::Value = serde_json::from_str(

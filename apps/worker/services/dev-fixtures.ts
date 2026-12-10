@@ -22,7 +22,7 @@
 import { eq } from 'drizzle-orm'
 import { ed25519PubkeyFromSeed, ed25519Sign, hubChainCall, importedIdentityInit, v2ServerCallJson } from '@llamenos/crypto/ffi'
 import type { ChainHead, HubChainLink, LinkIntent, UnsignedHubLink } from '@protocol/schemas/hub-chain'
-import { HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, type GroupGrant, type GroupRef, type HubTier, type HubValueType, type StoredSealedTier, type V2ClientOps } from '@protocol/schemas/sealed'
+import { HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, type GroupGrant, type GroupRef, type HubTier, type HubValueType, type StoredSealedTier, type V2ClientStepOps } from '@protocol/schemas/sealed'
 import type { Hub } from '@shared/types'
 import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
@@ -368,15 +368,15 @@ class FixtureKeyring {
     this.device = { signingSeed: seedHex, encryptionSeed: fresh(), kemSeed: fresh() }
   }
 
-  call<K extends keyof V2ClientOps>(op: K, request: V2ClientOps[K]['request']): V2ClientOps[K]['answer'] {
+  call<K extends keyof V2ClientStepOps>(op: K, request: V2ClientStepOps[K]['request']): V2ClientStepOps[K]['answer'] {
     const out = JSON.parse(v2ServerCallJson(JSON.stringify({
       op: 'mockClientCall', device: this.device, user: this.user, snapshot: this.snapshot, request: { op, ...request },
-    }))) as { answer?: V2ClientOps[K]['answer']; error?: string; code?: string; snapshot: unknown }
+    }))) as { answer?: V2ClientStepOps[K]['answer']; error?: string; code?: string; snapshot: unknown }
     this.snapshot = out.snapshot
     if (op === 'loadHub' && out.error === undefined) {
-      this.loadedHead = (out.answer as V2ClientOps['loadHub']['answer']).head
+      this.loadedHead = (out.answer as V2ClientStepOps['loadHub']['answer']).head
     }
     if (out.error !== undefined) throw new ServiceError(400, `${out.code ?? 'invalid_input'}: ${out.error}`)
-    return out.answer as V2ClientOps[K]['answer']
+    return out.answer as V2ClientStepOps[K]['answer']
   }
 }

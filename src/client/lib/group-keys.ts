@@ -47,9 +47,9 @@ import {
 import { getGrantIndex, getMyGrants, getStaleHeaders, postGrants, postRewrap } from './api'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
-import { getErasureNotices, getGrantOutbox, updateErasureNotices, updateGrantOutbox, v2Call, type ErasureNotices } from './platform'
+import { getErasureNotices, getGrantOutbox, updateErasureNotices, updateGrantOutbox, v2Call, v2OpenTier, v2SealTier, type ErasureNotices } from './platform'
 import { KeyLockedError, getPublicKeyHex, isUnlocked, onLock, onUnlock } from './key-manager'
-import { bytesToHex, hexToBytes, utf8ToBytes, bytesToUtf8 } from '@shared/encoding'
+import { utf8ToBytes, bytesToUtf8 } from '@shared/encoding'
 
 /**
  * The unlocked user, whose devices' grants the keyring adopts — the key
@@ -306,24 +306,13 @@ export const ADMINS = ADMINS_GROUP
  * epoch. A fresh DEK every write (D5); the head is the one this device verified.
  */
 export async function sealHubValue(hubId: string, typeRef: string, docId: string, value: unknown): Promise<SealedTier> {
-  return v2Call(user(), 'sealTier', {
-    doc: hubDoc(hubId, typeRef, docId),
-    tier: 'hub',
-    plaintextHex: bytesToHex(utf8ToBytes(JSON.stringify(value))),
-    groups: [MEMBERS],
-  })
+  user() // a locked keyring refuses here (KeyLockedError), before any IPC
+  return v2SealTier({ doc: hubDoc(hubId, typeRef, docId), tier: 'hub', groups: [MEMBERS] }, utf8ToBytes(JSON.stringify(value)))
 }
 
 /** Open a hub-vocabulary value sealed by {@link sealHubValue}. */
 export async function openHubValue<T>(hubId: string, typeRef: string, docId: string, sealed: { format: number; blob: string; headers: SealedHeader[] }): Promise<T> {
-  const { plaintextHex } = await v2Call(user(), 'openTier', {
-    format: sealed.format,
-    doc: hubDoc(hubId, typeRef, docId),
-    tier: 'hub',
-    blob: sealed.blob,
-    headers: sealed.headers,
-  })
-  return JSON.parse(bytesToUtf8(hexToBytes(plaintextHex))) as T
+  return JSON.parse(bytesToUtf8(await openTier(hubDoc(hubId, typeRef, docId), 'hub', sealed))) as T
 }
 
 /**
@@ -346,12 +335,8 @@ export async function openHubValueOrNull<T>(hubId: string, typeRef: string, docI
  * awaiting a removal rotation (`rotation_pending`) until it is rotated.
  */
 export async function sealTier(doc: DocRef, tier: SealedTierName, plaintext: Uint8Array, groups: { kind: string; subject: string }[]): Promise<SealedTier> {
-  return v2Call(user(), 'sealTier', {
-    doc,
-    tier,
-    plaintextHex: bytesToHex(plaintext),
-    groups: groups.map(g => ({ kind: g.kind as 'purpose' | 'user', subject: g.subject })),
-  })
+  user() // a locked keyring refuses here (KeyLockedError), before any IPC
+  return v2SealTier({ doc, tier, groups: groups.map(g => ({ kind: g.kind as 'purpose' | 'user', subject: g.subject })) }, plaintext)
 }
 
 /**
@@ -373,8 +358,8 @@ export async function openNotesExport(file: NotesExportFile): Promise<Uint8Array
 
 /** Open any host-openable tier (never `thread-key`) with whichever epoch or thread secret this device holds. */
 export async function openTier(doc: DocRef, tier: HostOpenableTierName, sealed: { format: number; blob: string; headers: SealedHeader[] }): Promise<Uint8Array> {
-  const { plaintextHex } = await v2Call(user(), 'openTier', { format: sealed.format, doc, tier, blob: sealed.blob, headers: sealed.headers })
-  return hexToBytes(plaintextHex)
+  user() // a locked keyring refuses here (KeyLockedError), before any IPC
+  return v2OpenTier({ format: sealed.format, doc, tier, blob: sealed.blob, headers: sealed.headers })
 }
 
 function hubDoc(hubId: string, typeRef: string, docId: string): DocRef {

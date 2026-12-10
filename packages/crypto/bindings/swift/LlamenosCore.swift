@@ -4441,17 +4441,46 @@ public func mobileUserInitPayload()throws  -> String  {
 /**
  * One format-2 operation on this device's keyring (`group_keys::call`), JSON
  * in and JSON out: `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
- * "rotationPending" | "sealTier" | "openTier" | "rewrap" | "rotateGroup" |
- * "pendingGrants" | "mintThread" | "adoptThread" | "threadRid" |
- * "openIndexKey", …}`. `user` is this device's user (its user chain's
- * genesis key). Epoch and thread secrets stay in Rust; a refusal is a
- * `CryptoError` whose message starts with its closed rejection code.
+ * "rotationPending" | "rewrap" | "rotateGroup" | "pendingGrants" |
+ * "mintThread" | "adoptThread" | "threadRid" | "openIndexKey", …}`. Sealing
+ * and opening a tier carry record content, so they are their own calls
+ * taking and returning bytes ([`mobile_v2_seal_tier`], [`mobile_v2_open_tier`]).
+ * `user` is this device's user (its user chain's genesis key). Epoch and thread
+ * secrets stay in Rust; a refusal is a `CryptoError` whose message starts with
+ * its closed rejection code.
  */
 public func mobileV2(user: String, requestJson: String)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
     uniffi_llamenos_core_fn_func_mobile_v2(
         FfiConverterString.lower(user),
         FfiConverterString.lower(requestJson),$0
+    )
+})
+}
+/**
+ * Open one tier of a document with this device's keyring (`openTier`):
+ * `request_json` is `{format, doc, tier, blob, headers}`; the answer is the
+ * record content as bytes (#3247). A thread-key tier is refused
+ * (`thread_key_not_host_readable`).
+ */
+public func mobileV2OpenTier(requestJson: String)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_v2_open_tier(
+        FfiConverterString.lower(requestJson),$0
+    )
+})
+}
+/**
+ * Seal one tier of a document with this device's keyring (`sealTier`):
+ * `request_json` is `{doc, tier, groups, threads}` and `plaintext` the record
+ * content, as bytes — never hex inside the JSON (#3247). Zeroized here once
+ * sealed. Returns the sealed tier as JSON.
+ */
+public func mobileV2SealTier(requestJson: String, plaintext: Data)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_v2_seal_tier(
+        FfiConverterString.lower(requestJson),
+        FfiConverterData.lower(plaintext),$0
     )
 })
 }
@@ -4745,7 +4774,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_user_init_payload() != 55107) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_v2() != 63642) {
+    if (uniffi_llamenos_core_checksum_func_mobile_v2() != 38450) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_func_mobile_v2_open_tier() != 43843) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_func_mobile_v2_seal_tier() != 54446) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_verify_auth_token() != 22646) {

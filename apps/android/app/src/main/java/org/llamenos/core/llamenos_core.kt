@@ -803,6 +803,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_v2(
     ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_v2_open_tier(
+    ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_v2_seal_tier(
+    ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_verify_auth_token(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_wake_key_pubkey(
@@ -987,6 +991,10 @@ external fun uniffi_llamenos_core_fn_func_mobile_unlock(`data`: RustBuffer.ByVal
 external fun uniffi_llamenos_core_fn_func_mobile_user_init_payload(uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_v2(`user`: RustBuffer.ByValue,`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_v2_open_tier(`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_v2_seal_tier(`requestJson`: RustBuffer.ByValue,`plaintext`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_verify_auth_token(`token`: RustBuffer.ByValue,`method`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
@@ -1360,7 +1368,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_user_init_payload() != 55107.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_v2() != 63642.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_v2() != 38450.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_v2_open_tier() != 43843.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_v2_seal_tier() != 54446.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_verify_auth_token() != 22646.toShort()) {
@@ -5006,11 +5020,13 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
         /**
          * One format-2 operation on this device's keyring (`group_keys::call`), JSON
          * in and JSON out: `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
-         * "rotationPending" | "sealTier" | "openTier" | "rewrap" | "rotateGroup" |
-         * "pendingGrants" | "mintThread" | "adoptThread" | "threadRid" |
-         * "openIndexKey", …}`. `user` is this device's user (its user chain's
-         * genesis key). Epoch and thread secrets stay in Rust; a refusal is a
-         * `CryptoError` whose message starts with its closed rejection code.
+         * "rotationPending" | "rewrap" | "rotateGroup" | "pendingGrants" |
+         * "mintThread" | "adoptThread" | "threadRid" | "openIndexKey", …}`. Sealing
+         * and opening a tier carry record content, so they are their own calls
+         * taking and returning bytes ([`mobile_v2_seal_tier`], [`mobile_v2_open_tier`]).
+         * `user` is this device's user (its user chain's genesis key). Epoch and thread
+         * secrets stay in Rust; a refusal is a `CryptoError` whose message starts with
+         * its closed rejection code.
          */
     @Throws(CryptoException::class) fun `mobileV2`(`user`: kotlin.String, `requestJson`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
@@ -5018,6 +5034,40 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_v2(
     
         FfiConverterString.lower(`user`),FfiConverterString.lower(`requestJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Open one tier of a document with this device's keyring (`openTier`):
+         * `request_json` is `{format, doc, tier, blob, headers}`; the answer is the
+         * record content as bytes (#3247). A thread-key tier is refused
+         * (`thread_key_not_host_readable`).
+         */
+    @Throws(CryptoException::class) fun `mobileV2OpenTier`(`requestJson`: kotlin.String): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_v2_open_tier(
+    
+        FfiConverterString.lower(`requestJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Seal one tier of a document with this device's keyring (`sealTier`):
+         * `request_json` is `{doc, tier, groups, threads}` and `plaintext` the record
+         * content, as bytes — never hex inside the JSON (#3247). Zeroized here once
+         * sealed. Returns the sealed tier as JSON.
+         */
+    @Throws(CryptoException::class) fun `mobileV2SealTier`(`requestJson`: kotlin.String, `plaintext`: kotlin.ByteArray): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_v2_seal_tier(
+    
+        FfiConverterString.lower(`requestJson`),FfiConverterByteArray.lower(`plaintext`),_status)
 }
     )
     }

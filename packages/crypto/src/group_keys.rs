@@ -1408,12 +1408,14 @@ fn bytes(hex_str: &str) -> Result<Vec<u8>, CryptoError> {
     Ok(hex::decode(hex_str)?)
 }
 
+/// A client `sealTier` request. The plaintext is never in it: it crosses the
+/// host boundary as its own byte argument ([`seal_tier_json`]), so no copy of the
+/// record content lives in a JSON string or a non-zeroizing hex `String` (#3247).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SealReq {
     doc: DocRef,
     tier: Tier,
-    plaintext_hex: String,
     #[serde(default)]
     groups: Vec<GroupRef>,
     #[serde(default)]
@@ -1439,8 +1441,14 @@ struct OpenReq {
 /// | `adoptGrants` | `{hub, grants}` | `{adopted: [{group, epoch}], alerts}` |
 /// | `heldEpochs` | `{hub}` | `{held: [{group, epoch}], forked}` |
 /// | `rotationPending` | `{hub}` | `{pending}` — [`RotationPending`] |
-/// | `sealTier` | `{doc, tier, plaintextHex, groups, threads}` | [`SealedTier`] — `rotation_pending` for a group awaiting a rotation; no header for a group whose current epoch is memberless (`epoch_memberless` if that leaves no reader) |
-/// | `openTier` | `{format, doc, tier, blob, headers}` | `{plaintextHex}`; tier `thread-key` is refused (`thread_key_not_host_readable`) — the secret stays in the crate |
+/// | `sealTier` | `{doc, tier, groups, threads}` + the plaintext bytes | [`SealedTier`] — `rotation_pending` for a group awaiting a rotation; no header for a group whose current epoch is memberless (`epoch_memberless` if that leaves no reader). Hosts reach it only through [`seal_tier_json`] |
+/// | `openTier` | `{format, doc, tier, blob, headers}` | the plaintext bytes; tier `thread-key` is refused (`thread_key_not_host_readable`) — the secret stays in the crate. Hosts reach it only through [`open_tier_json`] |
+///
+/// `sealTier` and `openTier` are not on [`call_json`]: record content crosses the
+/// host boundary only as bytes ([`seal_tier_json`], [`open_tier_json`]). In this
+/// function's [`Value`] form (the crate's own tests, the vectors and the desktop
+/// test build's mock, `mockClientCall`) a `sealTier` request carries `plaintextHex`
+/// and an `openTier` answer is `{plaintextHex}`, as the vectors record them.
 /// | `rewrap` | `{format, doc, tier, header, to}` | [`Header`] — `epoch_memberless` to a group whose current epoch is memberless |
 /// | `rotateGroup` | `{hub, signerUserHead, target, reason}` | [`Rotation`]: `{link, grants, unreachable}` — append `link` WITH `grants` |
 /// | `pendingGrants` | `{hub, existing}` | `{grants, unreachable}` |
@@ -1497,24 +1505,18 @@ pub fn call(
             json!({"pending": keyring.rotation_pending(&r.hub)?})
         }
         "sealTier" => {
-            let r: SealReq = parse(request, op)?;
-            let pt = Zeroizing::new(bytes(&r.plaintext_hex)?);
-            serde_json::to_value(keyring.seal_tier(&r.doc, r.tier, &pt, &r.groups, &r.threads)?)?
+            let mut request = request;
+            let hex_pt = request
+                .as_object_mut()
+                .and_then(|o| o.remove("plaintextHex"))
+                .and_then(|v| v.as_str().map(str::to_string))
+                .ok_or_else(|| {
+                    CryptoError::InvalidFormat("sealTier step has no plaintextHex".into())
+                })?;
+            let pt = Zeroizing::new(bytes(&hex_pt)?);
+            serde_json::to_value(seal_tier(keyring, request, &pt)?)?
         }
-        "openTier" => {
-            let r: OpenReq = parse(request, op)?;
-            // A thread key's secret never leaves the crate: generations are
-            // opened by `adoptThread` and held here; the host reads only the
-            // messages sealed to them (§2.7).
-            if r.tier == Tier::ThreadKey {
-                return Err(rej(
-                    "thread_key_not_host_readable",
-                    "a thread-key tier is opened only inside the crate (adoptThread), never returned to the host",
-                ));
-            }
-            let pt = keyring.open_tier(r.format, &r.doc, r.tier, &r.blob, &r.headers)?;
-            json!({"plaintextHex": hex::encode(&*pt)})
-        }
+        "openTier" => json!({"plaintextHex": hex::encode(&*open_tier(keyring, request)?)}),
         "rewrap" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -1630,9 +1632,66 @@ pub fn call_json(
     request_json: &str,
 ) -> Result<String, CryptoError> {
     let (op, v) = split_op(request_json)?;
+    // Record content crosses the host boundary only as bytes (#3247).
+    if op == "sealTier" || op == "openTier" {
+        return Err(CryptoError::InvalidInput(format!(
+            "v2 {op} takes and returns its plaintext as bytes: use seal_tier_json / open_tier_json"
+        )));
+    }
     Ok(serde_json::to_string(&call(
         keyring, device, user, &op, v,
     )?)?)
+}
+
+fn seal_tier(
+    keyring: &Keyring,
+    request: Value,
+    plaintext: &[u8],
+) -> Result<SealedTier, CryptoError> {
+    let r: SealReq = parse(request, "sealTier")?;
+    keyring.seal_tier(&r.doc, r.tier, plaintext, &r.groups, &r.threads)
+}
+
+fn open_tier(keyring: &Keyring, request: Value) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    let r: OpenReq = parse(request, "openTier")?;
+    // A thread key's secret never leaves the crate: generations are opened by
+    // `adoptThread` and held here; the host reads only the messages sealed to
+    // them (§2.7).
+    if r.tier == Tier::ThreadKey {
+        return Err(rej(
+            "thread_key_not_host_readable",
+            "a thread-key tier is opened only inside the crate (adoptThread), never returned to the host",
+        ));
+    }
+    keyring.open_tier(r.format, &r.doc, r.tier, &r.blob, &r.headers)
+}
+
+/// The client `sealTier` op (desktop `v2_seal_tier`, mobile `mobileV2SealTier`):
+/// `request_json` is `{doc, tier, groups, threads}` and the plaintext is its own
+/// byte argument, read in place — never hex inside the JSON (#3247). The answer is
+/// the [`SealedTier`] as JSON.
+pub fn seal_tier_json(
+    keyring: &Keyring,
+    request_json: &str,
+    plaintext: &[u8],
+) -> Result<String, CryptoError> {
+    let request: Value = serde_json::from_str(request_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("v2 sealTier request: {e}")))?;
+    Ok(serde_json::to_string(&seal_tier(
+        keyring, request, plaintext,
+    )?)?)
+}
+
+/// The client `openTier` op (desktop `v2_open_tier`, mobile `mobileV2OpenTier`):
+/// `request_json` is `{format, doc, tier, blob, headers}`; the answer is the
+/// plaintext bytes, never hex text (#3247).
+pub fn open_tier_json(
+    keyring: &Keyring,
+    request_json: &str,
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    let request: Value = serde_json::from_str(request_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("v2 openTier request: {e}")))?;
+    open_tier(keyring, request)
 }
 
 fn split_op(request_json: &str) -> Result<(String, Value), CryptoError> {
@@ -3384,6 +3443,63 @@ mod tests {
         call(&mut kr_a, &admin, &a, "sealTier", seal).unwrap();
         kr_a.mint_thread(&admin, &a, HUB, "conv-1", 2, &readers)
             .unwrap();
+    }
+
+    /// A host's record content crosses the boundary only as bytes (#3247):
+    /// `seal_tier_json` takes it as its own argument and `open_tier_json`
+    /// answers it as bytes, while the JSON op surface refuses either op rather
+    /// than carry the content as hex text inside a request or an answer.
+    #[test]
+    fn host_tier_content_crosses_only_as_bytes() {
+        let (admin, resp) = (device(1), device(3));
+        let a = pk(&admin);
+        let cr = user_chain(&resp);
+        let (_w, mut kr_a, _) = responder_world(&admin, &resp, &cr, &[&resp]);
+        let doc = json!({"hub": HUB, "typeRef": "tags", "doc": "t-1", "schemaVersion": 1});
+        let sealed: Value = serde_json::from_str(
+            &seal_tier_json(
+                &kr_a,
+                &json!({"doc": doc, "tier": "hub", "groups": [{"kind": "purpose", "subject": "admin"}]})
+                    .to_string(),
+                b"{\"name\":\"urgent\"}",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let open = json!({
+            "format": 2, "doc": doc, "tier": "hub",
+            "blob": sealed["blob"], "headers": sealed["headers"],
+        });
+        assert_eq!(
+            &*open_tier_json(&kr_a, &open.to_string()).unwrap(),
+            b"{\"name\":\"urgent\"}"
+        );
+        // A plaintext smuggled into the request is not a field the seal reads.
+        assert!(matches!(
+            seal_tier_json(
+                &kr_a,
+                &json!({"doc": doc, "tier": "hub", "plaintextHex": "00", "groups": [{"kind": "purpose", "subject": "admin"}]})
+                    .to_string(),
+                b"x",
+            )
+            .unwrap_err(),
+            CryptoError::InvalidFormat(_)
+        ));
+        for (op, rest) in [
+            (
+                "sealTier",
+                json!({"doc": doc, "tier": "hub", "plaintextHex": "00", "groups": [{"kind": "purpose", "subject": "admin"}]}),
+            ),
+            ("openTier", open),
+        ] {
+            let mut request = rest;
+            request["op"] = json!(op);
+            let err = call_json(&mut kr_a, &admin, &a, &request.to_string()).unwrap_err();
+            assert!(
+                matches!(err, CryptoError::InvalidInput(ref m) if m.contains("as bytes")),
+                "{op}: {err}"
+            );
+        }
     }
 
     /// A message's sealed content is bound to its thread: a message of

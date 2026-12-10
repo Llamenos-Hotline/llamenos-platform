@@ -973,6 +973,39 @@ class CryptoService @Inject constructor() {
         }
 
     /**
+     * Seal one tier of a document with this device's keyring (`sealTier`):
+     * [requestJson] is `{doc, tier, groups, threads}` and [plaintext] the record
+     * content, which crosses into Rust as bytes — never as hex inside the JSON
+     * (#3247). Answers the sealed tier's JSON.
+     */
+    suspend fun v2SealTier(requestJson: String, plaintext: ByteArray): String =
+        withContext(computeDispatcher) {
+            NativeCryptoLibrary.require()
+            check(isUnlocked) { "Device is locked" }
+            try {
+                org.llamenos.core.mobileV2SealTier(requestJson, plaintext)
+            } catch (e: org.llamenos.core.CryptoException) {
+                throw CryptoException("Keyring refused: ${e.message}", e)
+            }
+        }
+
+    /**
+     * Open one tier of a document with this device's keyring (`openTier`):
+     * [requestJson] is `{format, doc, tier, blob, headers}`; the record content
+     * comes back as bytes (#3247).
+     */
+    suspend fun v2OpenTier(requestJson: String): ByteArray =
+        withContext(computeDispatcher) {
+            NativeCryptoLibrary.require()
+            check(isUnlocked) { "Device is locked" }
+            try {
+                org.llamenos.core.mobileV2OpenTier(requestJson)
+            } catch (e: org.llamenos.core.CryptoException) {
+                throw CryptoException("Keyring refused: ${e.message}", e)
+            }
+        }
+
+    /**
      * Build and sign one hub-chain link from an intent (JSON
      * `hub_chain::LinkIntentRequest`) with this device's key, held in Rust. The
      * answer is `{link, head}`; the crate derives every signed field (#3133).

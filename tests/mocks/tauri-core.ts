@@ -661,6 +661,45 @@ let mockV2Queue: Promise<unknown> = Promise.resolve()
 /** Bumped by `lock_crypto`: a call in flight when the keyring was dropped must not restore it. */
 let mockV2Generation = 0
 
+/**
+ * One client step on {@link mockV2Snapshot}, run by the REAL `group_keys::call`
+ * on the dev server (`mockClientCall`) with this mock device's seeds, one at a
+ * time ({@link mockV2Queue}). The answer, or the crate's error, as the real
+ * command gives them.
+ */
+function mockV2Step(user: string, request: Record<string, unknown>): Promise<unknown> {
+  const call = mockV2Queue.then(async () => {
+    const secrets = requireSecrets()
+    const generation = mockV2Generation
+    const step = JSON.parse(await forwardCrateCall('/api/test-crypto/v2', JSON.stringify({
+      op: 'mockClientCall',
+      device: {
+        signingSeed: bytesToHex(secrets.signingSeed),
+        encryptionSeed: bytesToHex(secrets.encryptionSeed),
+        kemSeed: bytesToHex(secrets.kemSeed),
+      },
+      user,
+      snapshot: mockV2Snapshot,
+      request,
+    }))) as { answer?: unknown; error?: string; snapshot: unknown }
+    if (generation === mockV2Generation) mockV2Snapshot = step.snapshot
+    // Same error shape as apps/desktop `crypto_err`: the closed code first.
+    if (step.error !== undefined) throw new Error(step.error)
+    return step.answer
+  })
+  mockV2Queue = call.catch(() => undefined)
+  return call
+}
+
+/**
+ * The keyring's user for a step that names none (`sealTier`, `openTier`): this
+ * mock device's own signing key, which is its user only for a device that is
+ * its user chain's genesis — every mock test device is. Neither op reads it.
+ */
+function mockKeyringUser(): string {
+  return bytesToHex(ed25519.getPublicKey(requireSecrets().signingSeed))
+}
+
 async function forwardCrateCall(path: string, requestJson: string): Promise<string> {
   const configured = await mockConfiguredOrigin()
   const target = new URL(configured ? `${configured.origin}${path}` : path, window.location.origin)
@@ -1148,29 +1187,19 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     return JSON.stringify(signHubInviteMock(JSON.parse(a.intentJson as string) as HubInviteIntent, bytesToHex(secrets.signingSeed)))
   },
 
-  v2_call: (a) => {
-    const call = mockV2Queue.then(async () => {
-      const secrets = requireSecrets()
-      const generation = mockV2Generation
-      const step = JSON.parse(await forwardCrateCall('/api/test-crypto/v2', JSON.stringify({
-        op: 'mockClientCall',
-        device: {
-          signingSeed: bytesToHex(secrets.signingSeed),
-          encryptionSeed: bytesToHex(secrets.encryptionSeed),
-          kemSeed: bytesToHex(secrets.kemSeed),
-        },
-        user: a.user as string,
-        snapshot: mockV2Snapshot,
-        request: JSON.parse(a.requestJson as string) as unknown,
-      }))) as { answer?: unknown; error?: string; snapshot: unknown }
-      if (generation === mockV2Generation) mockV2Snapshot = step.snapshot
-      // Same error shape as apps/desktop `crypto_err`: the closed code first.
-      if (step.error !== undefined) throw new Error(step.error)
-      return JSON.stringify(step.answer)
-    })
-    mockV2Queue = call.catch(() => undefined)
-    return call
-  },
+  v2_call: (a) => mockV2Step(a.user as string, JSON.parse(a.requestJson as string) as Record<string, unknown>)
+    .then(answer => JSON.stringify(answer)),
+
+  // The real commands take and return the tier's plaintext as bytes (#3247); the
+  // dev route's step form carries it as `plaintextHex`, as the vectors do.
+  v2_seal_tier: (a) => mockV2Step(mockKeyringUser(), {
+    op: 'sealTier',
+    ...(JSON.parse(a.requestJson as string) as Record<string, unknown>),
+    plaintextHex: bytesToHex(Uint8Array.from(a.plaintext as number[])),
+  }).then(answer => JSON.stringify(answer)),
+
+  v2_open_tier: (a) => mockV2Step(mockKeyringUser(), { op: 'openTier', ...(JSON.parse(a.requestJson as string) as Record<string, unknown>) })
+    .then(answer => Array.from(hexToBytes((answer as { plaintextHex: string }).plaintextHex))),
 
   recovery_approval_sign_from_state: async (a) => {
     const secrets = requireSecrets()
