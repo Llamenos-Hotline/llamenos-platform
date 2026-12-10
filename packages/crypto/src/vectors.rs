@@ -428,7 +428,10 @@ pub(crate) fn generate_fixture_reader_devices() -> Value {
         let f = load(&format!("tests/fixtures/v2/{name}.json"));
         let secrets = crate::v2_vectors::device_from(&f["device"]);
         let pk = hex::encode(secrets.encryption_pubkey().to_bytes());
-        assert!(!devices.contains_key(&pk), "{name}: its device is already listed");
+        assert!(
+            !devices.contains_key(&pk),
+            "{name}: its device is already listed"
+        );
         let state = crate::device_keys::DeviceKeyState::of(&format!("fixture-v2-{name}"), &secrets);
         let mut nonce = [0u8; 12];
         r.fill_bytes(&mut nonce);
