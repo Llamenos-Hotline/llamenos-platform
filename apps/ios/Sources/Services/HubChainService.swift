@@ -416,7 +416,7 @@ final class HubChainService: @unchecked Sendable {
                         )
                         guard code == 201 else { throw APIError.requestFailed(statusCode: code, body: body) }
                     }
-                } catch APIError.requestFailed(let code, let body) where code == 409 && body.contains("chain_head_moved") && attempt < Self.appendAttempts {
+                } catch APIError.requestFailed(let code, let body) where APIError.isChainHeadMoved(status: code, body: body) && attempt < Self.appendAttempts {
                     continue
                 }
             }
@@ -624,8 +624,11 @@ final class HubChainService: @unchecked Sendable {
                 appended += 1
                 continue
             }
+            // Only a lost head race is re-decided. Any other refusal (`chain_last_admin`, a
+            // shredded hub, a refused grant) would be refused again, and each pass would have
+            // the crate mint a fresh epoch secret for a link that cannot land.
             lost += 1
-            if code == 409 && lost < Self.appendAttempts { continue }
+            if APIError.isChainHeadMoved(status: code, body: body) && lost < Self.appendAttempts { continue }
             // The keyring holds the secret of the link that never landed until it next
             // loads the chain, and refuses to grant while it does: load it now.
             do { _ = try await loadNow(hubId: hubId) } catch {

@@ -140,6 +140,9 @@ final class ThreadKeysService: ConversationThreadKeys {
         APIService.hubPath(hubId, "/api/conversations/\(conversationId)/thread-keys")
     }
 
+    /// The 409 code of a lost generation race (`GroupKeysService.putGeneration` on the server).
+    static let generationConflict = "thread_generation_conflict"
+
     private static func jsonObject<T: Encodable>(_ value: T) throws -> Any {
         try JSONSerialization.jsonObject(with: try JSONEncoder().encode(value))
     }
@@ -214,7 +217,9 @@ final class ThreadKeysService: ConversationThreadKeys {
                 mintedHere["\(hubId):\(conversation.id)"] = minted
                 return minted.record
             }
-            if status == 409 { continue }
+            // Another client minted this generation first: re-read and adopt theirs. Any
+            // other 409 (a shredded hub, no chain yet) is a refusal a re-mint cannot change.
+            if status == 409 && APIError.errorCode(body: body) == Self.generationConflict { continue }
             throw APIError.requestFailed(statusCode: status, body: body)
         }
         throw APIError.requestFailed(statusCode: 409, body: "the thread's generation kept moving")

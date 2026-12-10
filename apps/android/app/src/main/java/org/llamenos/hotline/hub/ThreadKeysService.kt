@@ -199,8 +199,9 @@ class ThreadKeysService @Inject constructor(
             try {
                 apiService.requestNoContent("POST", threadKeysPath(hubId, conversation.id), PostThreadGenerationBody(minted))
             } catch (e: ApiException) {
-                // Another client minted this generation first: re-read and adopt theirs.
-                if (e.code == 409) return@repeat
+                // Another client minted this generation first: re-read and adopt theirs. Any
+                // other 409 (a shredded hub, no chain yet) is a refusal a re-mint cannot change.
+                if (e.code == 409 && e.errorCode == GENERATION_CONFLICT) return@repeat
                 throw e
             }
             mintedLock.withLock { mintedHere[key] = minted }
@@ -294,6 +295,9 @@ class ThreadKeysService @Inject constructor(
     companion object {
         private const val TAG = "ThreadKeysService"
         private const val MINT_ATTEMPTS = 3
+
+        /** The 409 code of a lost generation race (`GroupKeysService.putGeneration` on the server). */
+        private const val GENERATION_CONFLICT = "thread_generation_conflict"
 
         /**
          * The thread is bound in the content AAD: a message opens under its own conversation
