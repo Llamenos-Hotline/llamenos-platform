@@ -303,6 +303,38 @@ messaging.post('/:channel/webhook',
     }
   }
 
+  // A STOP is honoured before anything else (TCPA compliance), on a switched-off
+  // channel too (above), and even when the message itself is then refused.
+  if (isOptOut(incoming.body)) {
+    await recordOptOut(services, incoming, hubId, c.env.MESSAGING_HASH_KEY)
+    // Still forward to conversation for logging
+  }
+
+  // Forward to ConversationsService for processing.
+  //
+  // #1140: `hubId` must be forwarded. It is read from `?hub=` above and used for
+  // the relay event and the push below, but was omitted here — so every inbound
+  // conversation was created with `hub_id = NULL`, and
+  // `GET /hubs/:hubId/conversations` filters on `eq(conversations.hubId, hubId)`.
+  //
+  // A hub whose chain does not yet carry the thread's reader groups (the
+  // channel's responders and `admins`) cannot seal it: `handleIncoming`
+  // refuses inside its transaction, before anything is written. A STOP was
+  // already recorded above, so it is honoured even then; nothing else acts on a
+  // refused message.
+  let convResult: Awaited<ReturnType<typeof services.conversations.handleIncoming>>
+  try {
+    convResult = await services.conversations.handleIncoming(incoming, senderHash, hubId)
+  } catch (err) {
+    if (err instanceof InboundUnreadableError) return refuseUnreadableInbound(c, channel, hubId, bodyText, err.reason)
+    throw err
+  }
+
+  // Only a message the hub stored feeds the firehose and the blast keywords. A
+  // refused one is redelivered by the provider, and acting on it here first
+  // would buffer it for the inference agents, and subscribe or opt its sender
+  // back in, on a message no reader can open — once per redelivery.
+
   // Firehose observer: buffer Signal group messages for inference agents
   if (channel === 'signal' && incoming.metadata?.groupId && incoming.body) {
     backgroundTask(c,
@@ -318,52 +350,27 @@ messaging.post('/:channel/webhook',
     )
   }
 
-  // Keyword interception for blast subscribe/unsubscribe
-  if (incoming.body) {
+  // Keyword interception for blast subscribe / opt-in (STOP was filed above)
+  if (incoming.body && !isOptOut(incoming.body)) {
     const normalizedBody = incoming.body.trim().toUpperCase()
-    // STOP is always recognized (TCPA compliance) — on a switched-off channel too, above
-    if (isOptOut(incoming.body)) {
-      await recordOptOut(services, incoming, hubId, c.env.MESSAGING_HASH_KEY)
-      // Still forward to conversation for logging
-    } else {
-      // START / UNSTOP: the one message that lifts an opt-out, for exactly the
-      // identifiers it carries (never a number merely recorded for the sender).
-      if (OPT_IN_KEYWORDS.has(normalizedBody)) {
-        await services.messagingSuppression.clear(incoming.channelType, carriedIdentifiers(incoming))
-      }
-      // Check if it matches the subscribe keyword
-      try {
-        const settings = await services.blasts.getBlastSettings(hubId)
-        if (normalizedBody === settings.subscribeKeyword.toUpperCase()) {
-          await services.blasts.handleSubscriberKeyword(hubId, {
-            identifier: incoming.senderIdentifier,
-            ...await subscriberHashesFor(services, incoming, hubId, c.env.MESSAGING_HASH_KEY, { includeRecorded: false }),
-            externalId: incoming.externalId,
-            keyword: normalizedBody,
-            channel: incoming.channelType,
-          })
-        }
-      } catch { /* blast settings not configured — ignore */ }
+    // START / UNSTOP: the one message that lifts an opt-out, for exactly the
+    // identifiers it carries (never a number merely recorded for the sender).
+    if (OPT_IN_KEYWORDS.has(normalizedBody)) {
+      await services.messagingSuppression.clear(incoming.channelType, carriedIdentifiers(incoming))
     }
-  }
-
-  // Forward to ConversationsService for processing.
-  //
-  // #1140: `hubId` must be forwarded. It is read from `?hub=` above and used for
-  // the relay event and the push below, but was omitted here — so every inbound
-  // conversation was created with `hub_id = NULL`, and
-  // `GET /hubs/:hubId/conversations` filters on `eq(conversations.hubId, hubId)`.
-  //
-  // A hub whose chain does not yet carry the thread's reader groups (the
-  // channel's responders and `admins`) cannot seal it: `handleIncoming`
-  // refuses inside its transaction, before anything is written. A STOP was
-  // already recorded above, so it is honoured even then.
-  let convResult: Awaited<ReturnType<typeof services.conversations.handleIncoming>>
-  try {
-    convResult = await services.conversations.handleIncoming(incoming, senderHash, hubId)
-  } catch (err) {
-    if (err instanceof InboundUnreadableError) return refuseUnreadableInbound(c, channel, hubId, bodyText, err.reason)
-    throw err
+    // Check if it matches the subscribe keyword
+    try {
+      const settings = await services.blasts.getBlastSettings(hubId)
+      if (normalizedBody === settings.subscribeKeyword.toUpperCase()) {
+        await services.blasts.handleSubscriberKeyword(hubId, {
+          identifier: incoming.senderIdentifier,
+          ...await subscriberHashesFor(services, incoming, hubId, c.env.MESSAGING_HASH_KEY, { includeRecorded: false }),
+          externalId: incoming.externalId,
+          keyword: normalizedBody,
+          channel: incoming.channelType,
+        })
+      }
+    } catch { /* blast settings not configured — ignore */ }
   }
 
   // Publish new inbound message event to the webhook's hub — clients subscribe per hub

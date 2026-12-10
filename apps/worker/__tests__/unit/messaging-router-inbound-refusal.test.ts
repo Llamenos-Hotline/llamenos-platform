@@ -14,7 +14,10 @@
  * - a message no group could open is REFUSED with 503 and `Retry-After`, the
  *   replay slot handed back so the provider's redelivery is processed —
  *   never a contentless record behind a 200;
- * - a STOP is honoured even when the message itself is refused.
+ * - a STOP is honoured even when the message itself is refused;
+ * - nothing else acts on a refused message: a subscribe keyword or a START is
+ *   handled only once the hub has stored the message (#3247 review), since the
+ *   provider redelivers a refused one.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Hono } from 'hono'
@@ -159,5 +162,22 @@ describe('inbound messaging webhook — the thread seals it, the router refuses 
 
     expect(res.status).toBe(503)
     expect(services.blasts.handleSubscriberKeyword).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['a subscribe keyword', 'JOIN'],
+    ['an opt-in', 'START'],
+  ])('acts on %s only once the hub has stored the message', async (_, body) => {
+    const refusedServices = setup(vi.fn().mockRejectedValue(new InboundUnreadableError(HUB, 'unknown_group')))
+    adapterReturning(incomingWith(body))
+    expect((await post(await createApp(refusedServices))).status).toBe(503)
+    expect(refusedServices.blasts.handleSubscriberKeyword).not.toHaveBeenCalled()
+    expect(refusedServices.messagingSuppression.clear).not.toHaveBeenCalled()
+
+    const stored = setup(vi.fn().mockResolvedValue({ conversationId: 'conv-1', messageId: 'msg-1', isNew: false, status: 'active' }))
+    adapterReturning(incomingWith(body))
+    expect((await post(await createApp(stored))).status).toBe(200)
+    if (body === 'JOIN') expect(stored.blasts.handleSubscriberKeyword).toHaveBeenCalledTimes(1)
+    else expect(stored.messagingSuppression.clear).toHaveBeenCalledTimes(1)
   })
 })
