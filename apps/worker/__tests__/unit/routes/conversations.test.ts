@@ -772,6 +772,64 @@ describe('conversations route', () => {
       expect(addSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'sent', externalId: 'ext-123' }))
     })
 
+    // #3247 review: `checkMessageContent` runs before the send without the row
+    // lock, so a claim, transfer or rotation can stale the client's seal between
+    // the carrier send and `addMessage`'s re-check. The reply has reached the
+    // contact by then: it is stored under the server's seal of the plaintext the
+    // carrier was handed, never refused after the fact.
+    it('stores a carrier reply whose client seal went stale after the send, under the server seal', async () => {
+      const getSpy = vi.fn().mockResolvedValue(convRow({
+        id: 'conv-1',
+        assignedTo: 'test-pubkey-' + '0'.repeat(50),
+        status: 'active',
+        channelType: 'sms',
+      }))
+      const addSpy = vi.fn()
+        .mockRejectedValueOnce(new V2RejectedError('thread_stale', 'The thread has no fresh generation'))
+        .mockResolvedValueOnce(msgRow({ id: MSG_ID }))
+      const sendSpy = vi.fn().mockResolvedValue({ success: true, externalId: 'ext-123' })
+      vi.spyOn(serviceFactories, 'getMessagingAdapterFromService').mockImplementation(vi.fn().mockResolvedValue({ sendMessage: sendSpy }))
+      const counter = vi.spyOn(metrics, 'incCounter')
+      const app = createTestApp({
+        permissions: ['conversations:read-assigned'],
+        services: { conversations: { getById: getSpy, addMessage: addSpy, getContactIdentifier: vi.fn().mockResolvedValue('+15551234567') } },
+      })
+
+      const res = await app.request('/conv-1/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: MSG_ID, sealed: SEALED, plaintextForSending: 'Hello' }),
+      })
+
+      expect(res.status).toBe(201)
+      expect(sendSpy).toHaveBeenCalledTimes(1)
+      expect(addSpy).toHaveBeenCalledTimes(2)
+      expect(addSpy.mock.calls[0][0]).toEqual(expect.objectContaining({ id: MSG_ID, content: { format: 2, sealed: SEALED } }))
+      expect(addSpy.mock.calls[1][0]).toEqual(expect.objectContaining({
+        id: MSG_ID, status: 'sent', externalId: 'ext-123', content: { format: 2, plaintext: 'Hello' },
+      }))
+      expect(counter).toHaveBeenCalledWith('llamenos_outbound_reply_server_sealed_total', { reason: 'thread_stale', channel: 'sms' })
+    })
+
+    it('a web reply refused at storage stays refused: nothing was transmitted', async () => {
+      const getSpy = vi.fn().mockResolvedValue(convRow({ id: 'conv-1', assignedTo: 'test-pubkey-' + '0'.repeat(50), status: 'active', channelType: 'web' }))
+      const addSpy = vi.fn().mockRejectedValue(new V2RejectedError('thread_stale', 'The thread has no fresh generation'))
+      const app = createTestApp({
+        permissions: ['conversations:read-assigned'],
+        services: { conversations: { getById: getSpy, addMessage: addSpy } },
+      })
+
+      const res = await app.request('/conv-1/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: MSG_ID, sealed: SEALED }),
+      })
+
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'The thread has no fresh generation', code: 'thread_stale' })
+      expect(addSpy).toHaveBeenCalledTimes(1)
+    })
+
     it('marks failed when messaging adapter returns failure', async () => {
       const getSpy = vi.fn().mockResolvedValue(convRow({
         id: 'conv-1',

@@ -76,6 +76,11 @@ Error: 422 { "code": "plaintext_for_sending_required" } -- external channel with
 // Nothing is sent or stored on a refusal. Without `sealed` (external channels) the server seals the
 // plaintext to the same readers (§2.7) and discards it. A send the provider does not accept is still
 // 201, stored with `status: "failed"` and `failureReason`.
+// `sealed` is checked before the carrier is handed anything and again when the message is stored. If a
+// claim, transfer or rotation stales it in between, an external-channel reply has already gone to the
+// carrier, so it is stored under the server's seal of `plaintextForSending` instead (201): the contact
+// never holds a reply the thread does not record. A web reply is never transmitted, so its refusal
+// stands and nothing is stored.
 
 PATCH /api/hubs/:hubId/conversations/:id
 Permission: conversations:update or assigned volunteer

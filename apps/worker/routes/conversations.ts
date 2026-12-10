@@ -24,6 +24,7 @@ import { createLogger } from '../lib/logger'
 import { resourceInPathHub } from '../lib/hub-scope'
 import { devSurfacesEnabled } from '../lib/dev-surfaces'
 import { ServiceError } from '../services/service-error'
+import { V2RejectedError } from '../services/group-keys'
 import { toConversationResponse, toMessageResponse, type MessageContent } from '../services/conversations'
 
 const logger = createLogger('routes.conversations')
@@ -446,7 +447,10 @@ conversations.post('/:id/messages',
     let externalId: string | undefined
     let failureReason: string | undefined
 
-    if (plaintextForSending && conv.channelType !== 'web') {
+    // The carrier is handed the plaintext on every external channel: from here on
+    // the reply may reach the contact, so it must also reach the hub's record.
+    const handedToCarrier = Boolean(plaintextForSending) && conv.channelType !== 'web'
+    if (handedToCarrier) {
       try {
         const identifier = await services.conversations.getContactIdentifier(id)
 
@@ -539,16 +543,37 @@ conversations.post('/:id/messages',
     }
 
     // Store the message via service
-    const msg = await services.conversations.addMessage({
+    const record = {
       id: messageId,
       conversationId: id,
-      direction: 'outbound',
+      direction: 'outbound' as const,
       authorPubkey: pubkey,
-      content,
       externalId,
       status,
       failureReason,
-    })
+    }
+    let msg: Awaited<ReturnType<typeof services.conversations.addMessage>>
+    try {
+      msg = await services.conversations.addMessage({ ...record, content })
+    } catch (err) {
+      // `checkMessageContent` ran before the send without the row lock; a claim,
+      // transfer or rotation landing since can make the client's seal stale
+      // (`thread_stale`, `stale_epoch`) once the carrier has already been handed
+      // the reply. Refusing it now would leave the contact holding a reply the
+      // thread never records, and the client's retry would send it twice. The
+      // route still holds the plaintext the carrier transmitted, so the server
+      // seals that to the thread's readers instead, as it does for any carrier
+      // reply sent without a client seal. A web reply was never transmitted, so
+      // its refusal stands and nothing is stored.
+      if (!(err instanceof V2RejectedError) || !('sealed' in content) || !handedToCarrier || !plaintextForSending) throw err
+      incCounter('llamenos_outbound_reply_server_sealed_total', { reason: err.reason, channel: conv.channelType })
+      logger.warn('outbound reply: the client seal went stale after the carrier send; stored under the server seal', {
+        conversationId: id,
+        channel: conv.channelType,
+        reason: err.reason,
+      })
+      msg = await services.conversations.addMessage({ ...record, content: { format: CRYPTO_FORMAT_V2, plaintext: plaintextForSending } })
+    }
 
     // Publish new message event to the conversation's hub — clients subscribe per hub
     publishEvent(c.env, KIND_MESSAGE_NEW, {
