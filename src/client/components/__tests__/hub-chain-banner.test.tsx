@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   /** The server's stored chain for the hub, by hub (default: one link). */
   served: new Map<string, { hub: string; seq: number; entryHash: string }[]>(),
   anchors: new Map<string, { seq: number; hash: string }>(),
-  held: new Map<string, unknown[]>(),
+  held: new Map<string, { head: { seq: number; hash: string }; links: unknown[] }>(),
 }))
 
 const config = vi.hoisted(() => ({ currentHubId: 'hub-banner' }))
@@ -47,7 +47,7 @@ vi.mock('@/lib/platform', async importOriginal => ({
   getHubChainAnchor: vi.fn(async (hub: string) => mocks.anchors.get(hub) ?? null),
   setHubChainAnchor: vi.fn(async (hub: string, head: { seq: number; hash: string }) => { mocks.anchors.set(hub, head) }),
   getHubChainHeld: vi.fn(async (hub: string) => mocks.held.get(hub) ?? null),
-  setHubChainHeld: vi.fn(async (hub: string, links: unknown[]) => { mocks.held.set(hub, links) }),
+  setHubChainHeld: vi.fn(async (hub: string, held: { head: { seq: number; hash: string }; links: unknown[] }) => { mocks.held.set(hub, held) }),
   hubChainCall: vi.fn(async (op: string, req: unknown) => (
     op === 'usersNamed' ? { users: [SIGNER] } : op === 'verifyBehind' ? mocks.verifyBehind(req) : mocks.verify(req)
   )),
@@ -126,7 +126,7 @@ describe('HubChainBanner', () => {
       const chain = [1, 2, 3].map(seq => ({ hub, seq, entryHash: H(seq) }))
       // This device verified seq 1..=3; the server was restored to seq 1.
       mocks.anchors.set(hub, { seq: 3, hash: H(3) })
-      mocks.held.set(hub, chain)
+      mocks.held.set(hub, { head: { seq: 3, hash: H(3) }, links: chain })
       mocks.served.set(hub, chain.slice(0, 1))
       mocks.verify.mockImplementation((req: { links: typeof chain; anchor?: { seq: number; hash: string } }) => {
         if (req.anchor && req.links[req.anchor.seq - 1]?.entryHash !== req.anchor.hash) throw new Error('chain_fork: the served chain ends before the trusted head at seq 3')

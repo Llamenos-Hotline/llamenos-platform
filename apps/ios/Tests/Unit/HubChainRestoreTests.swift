@@ -156,7 +156,7 @@ final class HubChainRestoreTests: XCTestCase {
         let status = try await service.load(hubId: hubId)
         guard case .verified(let head, _, _) = status else { return XCTFail("expected verified, got \(status)") }
         XCTAssertEqual(head.seq, n)
-        XCTAssertEqual(try service.held(hubId: hubId)?.count, n)
+        XCTAssertEqual(try service.held(hubId: hubId)?.links.count, n)
     }
 
     func testARestoredServerIsBehindAndReSubmittingTheLostLinksResumesSealing() async throws {
@@ -219,7 +219,7 @@ final class HubChainRestoreTests: XCTestCase {
         let status = try await service.load(hubId: hubId)
         guard case .verified(let head, _, _) = status else { return XCTFail("expected verified, got \(status)") }
         XCTAssertEqual(head.seq, 4)
-        XCTAssertEqual(try service.held(hubId: hubId)?.count, 4)
+        XCTAssertEqual(try service.held(hubId: hubId)?.links.count, 4)
         let seals = await sealable(service)
         XCTAssertTrue(seals)
     }

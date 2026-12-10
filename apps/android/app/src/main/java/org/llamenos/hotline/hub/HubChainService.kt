@@ -167,12 +167,21 @@ class HubChainService @Inject constructor(
     // ── The held chain (wire spec §5.7 "Server behind", #3717) ──
 
     /**
-     * The links of [hubId]'s chain as this device last verified them, from
-     * genesis — its own record, kept beside the anchor, so a server restored
-     * from a backup can be proved merely behind. Fails closed like the anchors.
+     * The links of a hub's chain as this device last verified them, from genesis,
+     * and the head they end at — as the crate named it (a verification's head, or
+     * the head of a link this device signed), so whether a link extends them is
+     * decided without reading a link field.
      */
-    private fun held(hubId: String): List<JsonElement>? =
-        keyValueStore.retrieve(KEY_HELD_PREFIX + hubId)?.let { json.parseToJsonElement(it).jsonArray.toList() }
+    @Serializable
+    private data class Held(val head: ChainHead, val links: List<JsonElement>)
+
+    /**
+     * [hubId]'s held chain — this device's own record, kept beside the anchor,
+     * so a server restored from a backup can be proved merely behind. Fails
+     * closed like the anchors: an unreadable value throws.
+     */
+    private fun held(hubId: String): Held? =
+        keyValueStore.retrieve(KEY_HELD_PREFIX + hubId)?.let { json.decodeFromString<Held>(it) }
 
     /**
      * Remember [links], just verified against the anchor, as the chain this
@@ -183,23 +192,22 @@ class HubChainService @Inject constructor(
     private fun rememberVerified(hubId: String, links: List<JsonElement>, head: ChainHead): Unit = synchronized(anchorLock) {
         val all = anchors()
         val forward = advances(all[hubId], head)
-        keyValueStore.store(KEY_HELD_PREFIX + hubId, JsonArray(links).toString())
+        keyValueStore.store(KEY_HELD_PREFIX + hubId, json.encodeToString(Held(head, links)))
         if (forward) keyValueStore.store(KEY_ANCHORS, json.encodeToString(all + (hubId to head)))
     }
 
     /**
-     * Extend the held chain by [link] — this device's own, just accepted by the
-     * server — and advance the anchor to [head]. A link that does not extend the
-     * held head is not added; the next verification re-records the chain.
+     * Extend the held chain by [link] — this device's own, signed by the crate on
+     * [prev] and just accepted by the server — and advance the anchor to [head].
+     * The link extends the held chain when [prev] is the held head; both heads
+     * are the crate's, so no link field is read. Otherwise it is not added, and
+     * the next verification re-records the chain.
      */
-    private fun rememberAppended(hubId: String, link: JsonElement, head: ChainHead) {
+    private fun rememberAppended(hubId: String, link: JsonElement, prev: ChainHead, head: ChainHead) {
         val held = held(hubId)
-        val last = held?.lastOrNull()?.jsonObject
-        val l = link.jsonObject
-        val extends = last != null &&
-            l["seq"]?.jsonPrimitive?.content?.toIntOrNull() == (last["seq"]?.jsonPrimitive?.content?.toIntOrNull() ?: -1) + 1 &&
-            l["prevHash"]?.jsonPrimitive?.content == last["entryHash"]?.jsonPrimitive?.content
-        if (held != null && extends) keyValueStore.store(KEY_HELD_PREFIX + hubId, JsonArray(held + link).toString())
+        if (held != null && held.head == prev) {
+            keyValueStore.store(KEY_HELD_PREFIX + hubId, json.encodeToString(Held(head, held.links + link)))
+        }
         advanceAnchor(hubId, head)
     }
 
@@ -307,7 +315,7 @@ class HubChainService @Inject constructor(
      * throws, as for the verification it follows: "could not check".
      */
     private suspend fun forkOrBehind(hubId: String, links: List<JsonElement>, anchor: ChainHead?, forkDetail: String): Status {
-        val held = if (anchor != null) held(hubId) else null
+        val held = if (anchor != null) held(hubId)?.links else null
         if (anchor == null || held.isNullOrEmpty()) return record(hubId, Status.Fork(forkDetail))
         val request = buildJsonObject {
             put("op", "verifyBehind")
@@ -431,7 +439,7 @@ class HubChainService @Inject constructor(
                     for (intent in wanted) {
                         val signed = sign(hubId, prev, signer, signerHead, intent)
                         append(hubId, signed)
-                        rememberAppended(hubId, signed.link, signed.head)
+                        rememberAppended(hubId, signed.link, prev, signed.head)
                         prev = signed.head
                     }
                 } catch (e: ApiException) {
@@ -617,7 +625,7 @@ class HubChainService @Inject constructor(
                     put("permissions", JsonArray(b.permissions.map(::JsonPrimitive)))
                 })
                 append(hubId, link)
-                rememberAppended(hubId, link.link, link.head)
+                rememberAppended(hubId, link.link, prev, link.head)
                 prev = link.head
             }
         }

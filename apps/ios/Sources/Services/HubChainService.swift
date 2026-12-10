@@ -136,17 +136,32 @@ final class HubChainService: @unchecked Sendable {
 
     // MARK: - The held chain (wire spec §5.7 "Server behind", #3717)
 
-    /// The links of `hubId`'s chain as this device last verified them, from
-    /// genesis — its own record, kept beside the anchor, so a server restored
-    /// from a backup can be proved merely behind. Fails closed like the anchors.
-    func held(hubId: String) throws -> [Any]? {
+    /// The links of a hub's chain as this device last verified them, from
+    /// genesis, and the head they end at — as the crate named it (a
+    /// verification's head, or the head of a link this device signed), so
+    /// whether a link extends them is decided without reading a link field.
+    struct HeldChain { let head: Head; let links: [Any] }
+
+    /// `hubId`'s held chain — this device's own record, kept beside the anchor,
+    /// so a server restored from a backup can be proved merely behind. Fails
+    /// closed like the anchors: an unreadable value throws.
+    func held(hubId: String) throws -> HeldChain? {
         guard let data = try keychainService.retrieve(key: KeychainKey.hubChainHeldPrefix + hubId) else { return nil }
-        guard let links = try JSONSerialization.jsonObject(with: data) as? [Any] else { throw HeldChainUnreadable() }
-        return links
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let head = object["head"] as? [String: Any], let seq = head["seq"] as? Int, let hash = head["hash"] as? String,
+              let links = object["links"] as? [Any] else {
+            throw HeldChainUnreadable()
+        }
+        return HeldChain(head: Head(seq: seq, hash: hash), links: links)
     }
 
     /// The held chain this device stored cannot be read: "could not check", never "no links".
     struct HeldChainUnreadable: Error {}
+
+    private func storeHeld(hubId: String, head: Head, links: [Any]) throws {
+        let object: [String: Any] = ["head": ["seq": head.seq, "hash": head.hash], "links": links]
+        try keychainService.store(key: KeychainKey.hubChainHeldPrefix + hubId, data: try JSONSerialization.data(withJSONObject: object))
+    }
 
     /// Remember `links`, just verified against the anchor, as the chain this
     /// device holds, and advance the anchor to `head`. The anchor rule is
@@ -157,24 +172,20 @@ final class HubChainService: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         var all = try anchors()
         let forward = try Self.advances(all[hubId], to: head)
-        try keychainService.store(key: KeychainKey.hubChainHeldPrefix + hubId, data: try JSONSerialization.data(withJSONObject: links))
+        try storeHeld(hubId: hubId, head: head, links: links)
         guard forward else { return }
         all[hubId] = head
         try keychainService.store(key: KeychainKey.hubChainAnchors, data: try JSONEncoder().encode(all))
     }
 
-    /// Extend the held chain by `link` — this device's own, just accepted by the
-    /// server — and advance the anchor to `head`. A link that does not extend the
-    /// held head is not added; the next verification re-records the chain.
-    private func rememberAppended(hubId: String, link: Any, head: Head) throws {
-        if let current = try self.held(hubId: hubId),
-           let last = current.last as? [String: Any], let l = link as? [String: Any],
-           let lastSeq = last["seq"] as? Int, let seq = l["seq"] as? Int, seq == lastSeq + 1,
-           let prev = l["prevHash"] as? String, prev == last["entryHash"] as? String {
-            try keychainService.store(
-                key: KeychainKey.hubChainHeldPrefix + hubId,
-                data: try JSONSerialization.data(withJSONObject: current + [link])
-            )
+    /// Extend the held chain by `link` — this device's own, signed by the crate
+    /// on `prev` and just accepted by the server — and advance the anchor to
+    /// `head`. The link extends the held chain when `prev` is the held head;
+    /// both heads are the crate's, so no link field is read. Otherwise it is
+    /// not added, and the next verification re-records the chain.
+    private func rememberAppended(hubId: String, link: Any, prev: Head, head: Head) throws {
+        if let current = try self.held(hubId: hubId), current.head == prev {
+            try storeHeld(hubId: hubId, head: head, links: current.links + [link])
         }
         try advanceAnchor(hubId: hubId, head: head)
     }
@@ -321,7 +332,7 @@ final class HubChainService: @unchecked Sendable {
     /// anchor or verify, stays a fork. A user chain that cannot be fetched
     /// throws, as for the verification it follows: "could not check".
     private func forkOrBehind(hubId: String, links: [Any], anchor: Head?, forkDetail: String) async throws -> Status {
-        guard let anchor, let heldLinks = try self.held(hubId: hubId), !heldLinks.isEmpty else {
+        guard let anchor, let heldLinks = try self.held(hubId: hubId)?.links, !heldLinks.isEmpty else {
             return record(hubId, .fork(forkDetail))
         }
         let request: [String: Any] = [
@@ -481,7 +492,7 @@ final class HubChainService: @unchecked Sendable {
                     for intent in wanted {
                         let signed = try self.sign(hubId: hubId, prev: prev, signer: signer, signerHead: signerHead, intent: intent)
                         try await self.append(hubId: hubId, signed)
-                        try self.rememberAppended(hubId: hubId, link: signed.link, head: signed.head)
+                        try self.rememberAppended(hubId: hubId, link: signed.link, prev: prev, head: signed.head)
                         prev = signed.head
                     }
                 } catch APIError.requestFailed(let code, _) where code == 409 && attempt < Self.appendAttempts {
@@ -694,7 +705,7 @@ final class HubChainService: @unchecked Sendable {
                     intent: ["type": "bundlePolicy", "bundle": bundle.bundle, "permissions": bundle.permissions]
                 )
                 try await self.append(hubId: hubId, signed)
-                try self.rememberAppended(hubId: hubId, link: signed.link, head: signed.head)
+                try self.rememberAppended(hubId: hubId, link: signed.link, prev: prev, head: signed.head)
                 prev = signed.head
             }
         }

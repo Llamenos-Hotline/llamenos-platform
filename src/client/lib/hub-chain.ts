@@ -168,20 +168,21 @@ function assertAnchorAdvance(known: ChainHead | null, head: ChainHead): boolean 
 async function rememberVerified(hubId: string, links: HubChainLink[], head: ChainHead): Promise<void> {
   const known = await getHubChainAnchor(hubId)
   const advances = assertAnchorAdvance(known, head)
-  await setHubChainHeld(hubId, links)
+  await setHubChainHeld(hubId, { head, links })
   if (advances) await setHubChainAnchor(hubId, head)
 }
 
 /**
- * Extend the held chain by `link` — this device's own, just accepted by the
- * server — and advance the anchor to `head`. A link that does not extend the
- * held chain's head is not added; the next verification re-records the chain.
+ * Extend the held chain by `link` — this device's own, signed by the crate on
+ * `prev` and just accepted by the server — and advance the anchor to `head`.
+ * The link extends the held chain when `prev` is the held head; both heads
+ * are the crate's, so no link field is read. Otherwise it is not added, and
+ * the next verification re-records the chain.
  */
-async function rememberAppended(hubId: string, link: HubChainLink, head: ChainHead): Promise<void> {
+async function rememberAppended(hubId: string, link: HubChainLink, prev: ChainHead, head: ChainHead): Promise<void> {
   const held = await getHubChainHeld(hubId)
-  const last = held?.[held.length - 1]
-  if (held && last && link.seq === last.seq + 1 && link.prevHash === last.entryHash) {
-    await setHubChainHeld(hubId, [...held, link])
+  if (held && held.head.seq === prev.seq && held.head.hash === prev.hash) {
+    await setHubChainHeld(hubId, { head, links: [...held.links, link] })
   }
   await advanceHubAnchor(hubId, head)
 }
@@ -254,7 +255,7 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<
  * it follows, when a signer's user chain could not be fetched.
  */
 async function forkOrBehind(hubId: string, links: HubChainLink[], anchor: ChainHead | null, forkDetail: string): Promise<HubChainStatus> {
-  const held = anchor ? await getHubChainHeld(hubId) : null
+  const held = anchor ? (await getHubChainHeld(hubId))?.links : undefined
   if (!anchor || !held || held.length === 0) return record(hubId, { kind: 'fork', detail: forkDetail })
   const userChains = await userChainsFor(held)
   try {
@@ -450,10 +451,12 @@ export function completeFounding(hubId: string, genesis: HubChainLink, policies:
     const genesisHead = { seq: genesis.seq, hash: genesis.entryHash }
     // This device's own genesis is the first link it holds.
     await rememberVerified(hubId, [genesis], genesisHead)
+    let prev = genesisHead
     for (const { link, head } of await policies(genesisHead)) {
       await appendHubChainLink(hubId, link)
       // The anchor is this device's own signed link, never the server's echo.
-      await rememberAppended(hubId, link, head)
+      await rememberAppended(hubId, link, prev, head)
+      prev = head
     }
   })
 }
@@ -501,7 +504,7 @@ export function appendIntents(
         for (const intent of wanted) {
           const signed = await hubChainSign({ hub: hubId, prev, signerUser: signer, signerUserHead: head, intent })
           await appendHubChainLink(hubId, signed.link)
-          await rememberAppended(hubId, signed.link, signed.head)
+          await rememberAppended(hubId, signed.link, prev, signed.head)
           prev = signed.head
         }
       } catch (err) {

@@ -911,22 +911,32 @@ export function setHubChainAnchor(hubId: string, head: { seq: number; hash: stri
 const HUB_CHAIN_HELD_KEY_PREFIX = 'llamenos-verified-hub-chain:'
 
 /**
- * The links of `hubId`'s chain as this device last verified them, from
- * genesis (#3717, wire spec §5.7 "Server behind"): this device's own record,
- * kept beside the anchor. A server restored from a backup serves a strict
- * prefix of it; with these links this device can prove that, and re-submit
- * what the server lost, instead of reading the restore as a fork. One record
- * per hub, so no hub's write can drop another's. Raw storage: which links
- * may be held is the caller's (hub-chain.ts) — only verified ones.
+ * The links of a hub's chain as this device last verified them, from genesis,
+ * and the head they end at — as the crate named it (a verification's head, or
+ * the head of a link this device signed), so whether a link extends them is
+ * decided without reading a link field.
  */
-export async function getHubChainHeld(hubId: string): Promise<HubChainLink[] | null> {
-  const store = await getSecureStore()
-  return (await store.get<HubChainLink[]>(`${HUB_CHAIN_HELD_KEY_PREFIX}${hubId}`)) ?? null
+export interface HeldHubChain {
+  head: { seq: number; hash: string }
+  links: HubChainLink[]
 }
 
-export async function setHubChainHeld(hubId: string, links: HubChainLink[]): Promise<void> {
+/**
+ * `hubId`'s held chain (#3717, wire spec §5.7 "Server behind"): this device's
+ * own record, kept beside the anchor. A server restored from a backup serves a
+ * strict prefix of it; with these links this device can prove that, and
+ * re-submit what the server lost, instead of reading the restore as a fork.
+ * One record per hub, so no hub's write can drop another's. Raw storage: which
+ * links may be held is the caller's (hub-chain.ts) — only verified ones.
+ */
+export async function getHubChainHeld(hubId: string): Promise<HeldHubChain | null> {
   const store = await getSecureStore()
-  await store.set(`${HUB_CHAIN_HELD_KEY_PREFIX}${hubId}`, links)
+  return (await store.get<HeldHubChain>(`${HUB_CHAIN_HELD_KEY_PREFIX}${hubId}`)) ?? null
+}
+
+export async function setHubChainHeld(hubId: string, held: HeldHubChain): Promise<void> {
+  const store = await getSecureStore()
+  await store.set(`${HUB_CHAIN_HELD_KEY_PREFIX}${hubId}`, held)
 }
 
 /** Check if encrypted device keys exist in store. */
