@@ -577,6 +577,9 @@ class HubChainService @Inject constructor(
                 currentCoroutineContext().ensureActive()
                 throw e
             }
+            // Who the landed epoch could not be granted to, and why, for the admin view:
+            // stated, never dropped (invariant 4).
+            groupKeys.noteUnreachable(hubId, groupKeys.unreachableOf(rotation))
         }
     }
 
@@ -740,7 +743,7 @@ class HubChainService @Inject constructor(
             // their groups, and the grant-pending-epochs job retries them.
             android.util.Log.w("HubChainService", "hub $hubId: some grants of the new epochs are not yet stored: ${e.message}")
         }
-        val rotations = groupKeys.rotationPending(hubId).filter(due).map { it.group }
+        val rotations = groupKeys.refreshRotationPending(hubId).filter(due).map { it.group }
         val ungranted = groupKeys.awaitingGrants.value[hubId].orEmpty()
         return (rotations + ungranted).toSet().size
     }

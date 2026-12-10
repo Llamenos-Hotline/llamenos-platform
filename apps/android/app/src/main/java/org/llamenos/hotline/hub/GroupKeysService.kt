@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -109,10 +110,36 @@ class GroupKeysService @Inject constructor(
     @Serializable
     private data class Pending(val pending: List<RotationPending>)
 
+    /**
+     * One recipient the crate could not grant an epoch to, and why (`unreachable` in the
+     * crate's `pendingGrants` and `rotateGroup` answers, #1105). [user] is empty for the
+     * escrow key. `no_device_key`: the member has no device that supports the current
+     * encryption; `escrow_rotated`: the epoch predates the current escrow key; any other
+     * reason is a closed refusal code.
+     */
+    @Serializable
+    data class Unreachable(val group: String, val epoch: Int, val user: String = "", val reason: String) {
+        internal val key: String get() = "$group:$epoch:$user"
+    }
+
+    /**
+     * What the key jobs on this device could not finish in a hub, as the last run left it
+     * (invariant 4: a stall is stated, never silent). Desktop's `GroupKeysPendingWork`.
+     */
+    data class PendingWork(
+        /** What the pending-grant job (or a rotation) could not grant, each with its reason. */
+        val unreachable: List<Unreachable> = emptyList(),
+        /** Groups awaiting a rotation an admin signs, per the crate's `rotationPending`. */
+        val rotationPending: List<RotationPending> = emptyList(),
+        /** Headers still below their group's current epoch after the last re-wrap run. */
+        val rewrapPending: Int = 0,
+    )
+
     private val json = Json { ignoreUnknownKeys = true }
     private val _alerts = MutableStateFlow<Map<String, List<KeyAlert>>>(emptyMap())
     private val _held = MutableStateFlow<Map<String, List<HeldEpoch>>>(emptyMap())
     private val _awaitingGrants = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    private val _pendingWork = MutableStateFlow<Map<String, PendingWork>>(emptyMap())
     private val _erasureRevoked = MutableStateFlow(storedErasureNotices())
     private val erasureNoticeLock = Any()
     private val outboxLock = Mutex()
@@ -133,6 +160,34 @@ class GroupKeysService @Inject constructor(
      * outbox, so it survives a lock and a restart, and the pending-grant job retries it.
      */
     val awaitingGrants: StateFlow<Map<String, Set<String>>> = _awaitingGrants.asStateFlow()
+
+    /**
+     * Per hub, the key work this device's jobs left unfinished: members it could not
+     * grant (and why), groups awaiting a rotation, headers awaiting a re-wrap. A hub
+     * absent from the map has had no job run on this device yet.
+     */
+    val pendingWork: StateFlow<Map<String, PendingWork>> = _pendingWork.asStateFlow()
+
+    private fun notePending(hubId: String, change: (PendingWork) -> PendingWork) {
+        _pendingWork.update { all -> all + (hubId to change(all[hubId] ?: PendingWork())) }
+    }
+
+    /**
+     * Record what a rotation could not grant ([HubChainService.appendKeyringLinks]). Added
+     * to what is already known: the pending-grant job that follows every rotation
+     * replaces the list with the crate's whole answer.
+     */
+    fun noteUnreachable(hubId: String, unreachable: List<Unreachable>) {
+        if (unreachable.isEmpty()) return
+        notePending(hubId) { work ->
+            val known = work.unreachable.map { it.key }.toSet()
+            work.copy(unreachable = work.unreachable + unreachable.filter { it.key !in known })
+        }
+    }
+
+    /** The `unreachable` list of a crate answer (`pendingGrants`, `rotateGroup`). */
+    fun unreachableOf(answer: JsonElement): List<Unreachable> =
+        (answer as? JsonObject)?.get("unreachable")?.let { json.decodeFromJsonElement(ListSerializer(Unreachable.serializer()), it) }.orEmpty()
 
     /**
      * Per hub, the members this device signed out because the server reported them
@@ -197,6 +252,7 @@ class GroupKeysService @Inject constructor(
     fun reset() {
         _alerts.value = emptyMap()
         _held.value = emptyMap()
+        _pendingWork.value = emptyMap()
         synchronized(erasureNoticeLock) { _erasureRevoked.value = storedErasureNotices() }
     }
 
@@ -302,6 +358,14 @@ class GroupKeysService @Inject constructor(
         ).pending
 
     /**
+     * [rotationPending], kept for the admin view ([pendingWork]): run on the admin paths
+     * (the `maintain-groups` job and a removal's re-key), so a group awaiting an admin is
+     * shown to one. Desktop's `refreshRotationPending`.
+     */
+    suspend fun refreshRotationPending(hubId: String): List<RotationPending> =
+        rotationPending(hubId).also { pending -> notePending(hubId) { it.copy(rotationPending = pending) } }
+
+    /**
      * The next `removal` epoch this device signs among the pending groups [due]
      * accepts, or null once none is left (#2961). A user group is left to its subject.
      * A group pending because a grant gave its memberless epoch a first member
@@ -312,7 +376,7 @@ class GroupKeysService @Inject constructor(
         signerUserHead: ChainHead,
         due: (RotationPending) -> Boolean = { true },
     ): JsonElement? {
-        val first = rotationPending(hubId).firstOrNull { it.awaitsAdmin && due(it) } ?: return null
+        val first = refreshRotationPending(hubId).firstOrNull { it.awaitsAdmin && due(it) } ?: return null
         // TODO(#3725): a first-member rotation (`first.firstMembers` not empty) is
         // signed with reason `removal`, so the audit trail records a join as a
         // removal. #3725 adds a first-member reason and has the crate check that the
@@ -412,6 +476,17 @@ class GroupKeysService @Inject constructor(
         val response = apiService.request<JsonObject>("GET", apiService.hubPath(hubId, "/api/keys/stale-headers"))
         val stale = response["stale"]?.jsonArray ?: return 0
         var replaced = 0
+        try {
+            replaced = rewrapEach(hubId, stale)
+        } finally {
+            // What is still stale is stated (invariant 4), whatever stopped this run.
+            notePending(hubId) { it.copy(rewrapPending = stale.size - replaced) }
+        }
+        return replaced
+    }
+
+    private suspend fun rewrapEach(hubId: String, stale: JsonArray): Int {
+        var replaced = 0
         for (entry in stale) {
             val doc = entry.jsonObject["doc"]?.jsonObject ?: continue
             val header = entry.jsonObject["header"]?.jsonObject ?: continue
@@ -478,6 +553,9 @@ class GroupKeysService @Inject constructor(
             ),
         ) as JsonObject
         val grants = answer["grants"]?.jsonArray ?: JsonArray(emptyList())
+        // Who this run cannot grant, and why: the whole answer, so a member reached since drops off.
+        val unreachable = unreachableOf(answer)
+        notePending(hubId) { it.copy(unreachable = unreachable) }
         val own = grants.filter { it.owner == me }
         val ownKeys = own.map { it.key }.toSet()
         updateOutbox(hubId) { entries -> entries.filter { it.key !in stored && it.key !in ownKeys } + own }

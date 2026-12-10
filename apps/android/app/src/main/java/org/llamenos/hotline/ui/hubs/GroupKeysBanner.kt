@@ -52,7 +52,46 @@ sealed interface GroupKeysNotice {
      */
     data class ErasureRevoked(val members: List<String>) : GroupKeysNotice
 
+    /**
+     * The key work this device's jobs left unfinished in the hub (invariant 4: a stall is
+     * stated, with who it waits on): members waiting for a device that supports the
+     * current encryption, epochs the current escrow key does not cover, grants the crate
+     * refused (by code), groups whose rotation is pending, and headers still to be
+     * re-wrapped. Desktop's admin lines. Shown beside, never instead of, the notice from [of].
+     */
+    data class AdminWork(
+        val waitingMembers: Int,
+        val escrowRotated: Int,
+        val refused: Int,
+        val refusedCodes: List<String>,
+        val rotationPending: Int,
+        val rewrapPending: Int,
+    ) : GroupKeysNotice
+
     companion object {
+        /** `unreachable` reason: the member has no device that supports the current encryption. */
+        const val NO_DEVICE_KEY = "no_device_key"
+
+        /** `unreachable` reason: the epoch was made under an escrow key since changed or removed. */
+        const val ESCROW_ROTATED = "escrow_rotated"
+
+        /** The admin-work notice for [hubId], or null when no job left anything unfinished there. */
+        fun adminWork(hubId: String, work: Map<String, GroupKeysService.PendingWork>): AdminWork? {
+            val w = work[hubId] ?: return null
+            val refused = w.unreachable.filter { it.reason != NO_DEVICE_KEY && it.reason != ESCROW_ROTATED }
+            val notice = AdminWork(
+                waitingMembers = w.unreachable.filter { it.reason == NO_DEVICE_KEY }.map { it.user }.toSet().size,
+                escrowRotated = w.unreachable.count { it.reason == ESCROW_ROTATED },
+                refused = refused.size,
+                refusedCodes = refused.map { it.reason }.distinct(),
+                rotationPending = w.rotationPending.size,
+                rewrapPending = w.rewrapPending,
+            )
+            val empty = notice.waitingMembers == 0 && notice.escrowRotated == 0 && notice.refused == 0 &&
+                notice.rotationPending == 0 && notice.rewrapPending == 0
+            return if (empty) null else notice
+        }
+
         /** The erasure notice for [hubId], or null when this device revoked no one on one. */
         fun erasure(hubId: String, revoked: Map<String, List<String>>): ErasureRevoked? =
             revoked[hubId]?.takeIf { it.isNotEmpty() }?.let(::ErasureRevoked)
@@ -103,6 +142,7 @@ class GroupKeysViewModel @Inject constructor(
     val heldEpochs: StateFlow<Map<String, List<GroupKeysService.HeldEpoch>>> = groupKeys.heldEpochs
     val awaitingGrants: StateFlow<Map<String, Set<String>>> = groupKeys.awaitingGrants
     val erasureRevoked: StateFlow<Map<String, List<String>>> = groupKeys.erasureRevoked
+    val pendingWork: StateFlow<Map<String, GroupKeysService.PendingWork>> = groupKeys.pendingWork
 
     /** The admin has read [hubId]'s erasure-revoke notice; until then it survives a lock and a restart. */
     fun dismissErasureRevoked(hubId: String) = groupKeys.dismissErasureRevoked(hubId)
@@ -136,11 +176,13 @@ class GroupKeysViewModel @Inject constructor(
  * made (a rotation) whose grants the server has not stored yet, which the outbox keeps
  * and the grant job retries. On the admin device that signed them, it shows the members
  * it revoked because the server reported them erased — beside, never instead of, the rest.
+ * And it shows the key work this device's jobs ([org.llamenos.hotline.hub.AdminJobRunner])
+ * could not finish: members it could not grant and why, groups whose rotation is pending,
+ * headers still to be re-wrapped — so a hub whose admins use only mobile is never left
+ * with a silent stall (invariant 4).
  *
  * Browsing context only. The keyring itself follows every member hub's chain
- * ([GroupKeysService]), whatever hub is on screen. An admin's outstanding key work —
- * creating the hub's groups, pending and scheduled rotations, re-wraps — is done by this
- * device's own [org.llamenos.hotline.hub.AdminJobRunner], as on desktop.
+ * ([GroupKeysService]), whatever hub is on screen.
  */
 @Composable
 fun GroupKeysBanner(viewModel: GroupKeysViewModel) {
@@ -149,6 +191,7 @@ fun GroupKeysBanner(viewModel: GroupKeysViewModel) {
     val held by viewModel.heldEpochs.collectAsState()
     val awaiting by viewModel.awaitingGrants.collectAsState()
     val revoked by viewModel.erasureRevoked.collectAsState()
+    val work by viewModel.pendingWork.collectAsState()
     val activeHub = hubId
     if (activeHub != null) GroupKeysNotice.erasure(activeHub, revoked)?.let { notice ->
         Notice(
@@ -186,7 +229,25 @@ fun GroupKeysBanner(viewModel: GroupKeysViewModel) {
             title = stringResource(R.string.group_keys_admin_grants_pending, notice.groups.toString()),
             body = null,
         )
-        is GroupKeysNotice.ErasureRevoked, null -> Unit
+        is GroupKeysNotice.ErasureRevoked, is GroupKeysNotice.AdminWork, null -> Unit
+    }
+    if (activeHub != null) GroupKeysNotice.adminWork(activeHub, work)?.let { notice ->
+        val lines = listOfNotNull(
+            notice.waitingMembers.takeIf { it > 0 }?.let { stringResource(R.string.group_keys_admin_unreachable, it.toString()) },
+            notice.escrowRotated.takeIf { it > 0 }?.let { stringResource(R.string.group_keys_admin_escrow_rotated, it.toString()) },
+            notice.refused.takeIf { it > 0 }?.let {
+                stringResource(R.string.group_keys_admin_refused, it.toString(), notice.refusedCodes.joinToString(", "))
+            },
+            notice.rotationPending.takeIf { it > 0 }?.let { stringResource(R.string.group_keys_admin_rotation_pending, it.toString()) },
+            notice.rewrapPending.takeIf { it > 0 }?.let { stringResource(R.string.group_keys_admin_rewrap_pending, it.toString()) },
+        )
+        Notice(
+            tag = "admin-work",
+            background = MaterialTheme.colorScheme.tertiaryContainer,
+            foreground = MaterialTheme.colorScheme.onTertiaryContainer,
+            title = lines.first(),
+            body = lines.drop(1).joinToString("\n").ifEmpty { null },
+        )
     }
 }
 

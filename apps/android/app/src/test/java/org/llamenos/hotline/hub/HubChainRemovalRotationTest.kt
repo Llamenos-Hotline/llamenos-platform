@@ -87,6 +87,9 @@ class HubChainRemovalRotationTest {
     /** The members the server reports erased. */
     private var erased = listOf<String>()
 
+    /** The crate's `unreachable` answer to `pendingGrants`: `(user, reason)` pairs, all of group `g-unreach` epoch 2. */
+    private var unreachable = listOf<Pair<String, String>>()
+
     /** Whether the server refuses every grant upload (a batch failing `verifyGrant`). */
     private var grantsRefused = false
 
@@ -207,7 +210,8 @@ class HubChainRemovalRotationTest {
                 }
                 "pendingGrants" -> {
                     val have = request.getValue("existing").jsonArray.map { it.jsonObject.string("rkeyId") }
-                    """{"grants":${array(heldGroups.filter { it in landed() && "rk-$it" !in have }.map(::ownGrant))}}"""
+                    val missing = array(unreachable.map { (user, reason) -> """{"group":"g-unreach","epoch":2,"user":"$user","reason":"$reason"}""" })
+                    """{"grants":${array(heldGroups.filter { it in landed() && "rk-$it" !in have }.map(::ownGrant))},"unreachable":$missing}"""
                 }
                 "rewrap" -> {
                     val header = request.getValue("header").jsonObject
@@ -624,6 +628,43 @@ class HubChainRemovalRotationTest {
         staleHeaders = listOf("grp1", "unheld", "grp2")
         runBlocking { AdminJobRunner.REWRAP_STALE_HEADERS.run(service, server.apiService, hub, signer, state()) }
         assertEquals(listOf("d-grp1@1->2", "d-grp2@1->2"), rewrapped)
+        // The one left behind is stated for the admin, not dropped (invariant 4).
+        assertEquals(1, service.groupKeys.pendingWork.value[hub]?.rewrapPending)
+    }
+
+    // #3247 review: a mobile-only hub's admin is told who could not be granted, which
+    // groups await a rotation and what is still to be re-wrapped — desktop's admin lines.
+    @Test
+    fun `the grant job states every member it could not grant, and drops one reached since`() {
+        unreachable = listOf(member to "no_device_key", "" to "escrow_rotated", "c".repeat(64) to "grant_rkey_inactive")
+        runBlocking { AdminJobRunner.GRANT_PENDING_EPOCHS.run(service, server.apiService, hub, signer, state()) }
+        val work = service.groupKeys.pendingWork.value.getValue(hub)
+        assertEquals(listOf(member, "", "c".repeat(64)), work.unreachable.map { it.user })
+        assertEquals(
+            org.llamenos.hotline.ui.hubs.GroupKeysNotice.AdminWork(
+                waitingMembers = 1, escrowRotated = 1, refused = 1, refusedCodes = listOf("grant_rkey_inactive"),
+                rotationPending = 0, rewrapPending = 0,
+            ),
+            org.llamenos.hotline.ui.hubs.GroupKeysNotice.adminWork(hub, service.groupKeys.pendingWork.value),
+        )
+        unreachable = emptyList()
+        runBlocking { AdminJobRunner.GRANT_PENDING_EPOCHS.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(emptyList<GroupKeysService.Unreachable>(), service.groupKeys.pendingWork.value.getValue(hub).unreachable)
+        assertEquals(null, org.llamenos.hotline.ui.hubs.GroupKeysNotice.adminWork(hub, service.groupKeys.pendingWork.value))
+    }
+
+    @Test
+    fun `a rotation the admin could not finish is shown as pending until it lands`() {
+        memberBundles = listOf("role-volunteer")
+        stale = listOf(Stale("members", listOf(member)), Stale("responders", listOf(member)))
+        // The revoke lands; the first epoch lands; the second is refused.
+        refusedPost = 3
+        setBundles(emptyList())
+        assertEquals(listOf("responders"), service.groupKeys.pendingWork.value.getValue(hub).rotationPending.map { it.group })
+        assertEquals(1, org.llamenos.hotline.ui.hubs.GroupKeysNotice.adminWork(hub, service.groupKeys.pendingWork.value)?.rotationPending)
+        // maintain-groups lands it; the notice goes with it.
+        runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(emptyList<GroupKeysService.RotationPending>(), service.groupKeys.pendingWork.value.getValue(hub).rotationPending)
     }
 
     @Test
