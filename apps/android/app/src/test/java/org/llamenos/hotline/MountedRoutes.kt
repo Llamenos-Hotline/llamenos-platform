@@ -13,6 +13,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.ActiveHubState
+import org.llamenos.hotline.hub.HubMembership
 import java.util.Collections
 
 /**
@@ -89,6 +90,7 @@ class MountedRoutes(vararg routes: Route) : Dispatcher() {
 @OptIn(ExperimentalCoroutinesApi::class)
 class MountedServer(val routes: MountedRoutes, activeHub: String? = "hub-a") {
     val hubFlow = MutableStateFlow(activeHub)
+    val membershipFlow = MutableStateFlow<HubMembership>(HubMembership.Loaded)
     private val server = MockWebServer().apply {
         dispatcher = routes
         start()
@@ -96,6 +98,7 @@ class MountedServer(val routes: MountedRoutes, activeHub: String? = "hub-a") {
 
     val activeHubState: ActiveHubState = mockk<ActiveHubState>(relaxed = true).also {
         every { it.activeHubId } returns hubFlow
+        every { it.membership } returns membershipFlow
     }
 
     val apiService: ApiService by lazy {

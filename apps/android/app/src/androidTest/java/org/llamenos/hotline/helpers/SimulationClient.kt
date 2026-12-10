@@ -219,6 +219,24 @@ object SimulationClient {
         return json.decodeFromString<StatusResponse>(responseText)
     }
 
+    // ─── Volunteers ─────────────────────────────────────────────
+
+    /**
+     * Create a user named [name] and make them a volunteer of [hubId], as the test admin
+     * (`POST /api/users`, then a signed `role_grant` on the hub's chain). Returns their pubkey.
+     */
+    fun createVolunteer(name: String, hubId: String): String {
+        val pubkey = Ed25519PrivateKeyParameters(java.security.SecureRandom()).generatePublicKey().encoded.toHex()
+        authorizedRequest("POST", "/api/users", buildJsonObject { put("pubkey", pubkey); put("name", name) }.toString())
+        addHubMember(pubkey, hubId, listOf("role-volunteer"))
+        return pubkey
+    }
+
+    /** The pubkeys in [hubId]'s fallback ring group, as the server holds them. */
+    fun getFallbackGroup(hubId: String): List<String> =
+        json.parseToJsonElement(authorizedGet("/api/hubs/$hubId/shifts/fallback"))
+            .jsonObject.getValue("userPubkeys").jsonArray.map { it.jsonPrimitive.content }
+
     // ─── Custom Fields ───────────────────────────────────────────
 
     /**

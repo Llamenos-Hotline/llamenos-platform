@@ -8,6 +8,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -32,6 +33,7 @@ import org.llamenos.hotline.InMemoryKeyValueStore
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.ActiveHubState
+import org.llamenos.hotline.hub.HubMembership
 import java.util.Collections
 import org.llamenos.hotline.hub.InviteSigner
 import org.llamenos.hotline.hub.SignedInviteFields
@@ -65,6 +67,11 @@ class AdminViewModelShiftsTest {
 
     private lateinit var server: MockWebServer
     private val hubFlow = MutableStateFlow<String?>("hub-a")
+    private val membershipFlow = MutableStateFlow<HubMembership>(HubMembership.Loaded)
+
+    /** What `GET .../shifts` and `GET .../shifts/fallback` answer; a test sets them before loading. */
+    private var shiftsBody = """{"shifts":[]}"""
+    private var fallbackResponse = 200 to """{"userPubkeys":[]}"""
     private val requests: MutableList<RecordedRequest> = Collections.synchronizedList(mutableListOf())
     private val bodies: MutableMap<String, String> = Collections.synchronizedMap(mutableMapOf())
 
@@ -90,6 +97,8 @@ class AdminViewModelShiftsTest {
      */
     private val routes = listOf(
         Route("GET", "/api/hubs/hub-a/shifts", """{"shifts":[]}"""),
+        Route("GET", "/api/hubs/hub-a/shifts/fallback"),
+        Route("GET", "/api/hubs/hub-a/identity/members", DIRECTORY),
         Route("POST", "/api/hubs/hub-a/shifts"),
         Route("PATCH", "/api/hubs/hub-a/shifts/{id}"),
         Route("DELETE", "/api/hubs/hub-a/shifts/{id}"),
@@ -110,7 +119,12 @@ class AdminViewModelShiftsTest {
                 // but they differ by method, so order is not load-bearing here.
                 val route = routes.firstOrNull { it.matches(request) }
                     ?: return MockResponse().setResponseCode(404).setBody("""{"error":"Not Found"}""")
-                return MockResponse().setBody(route.body)
+                return when (route.method to route.path) {
+                    "GET" to "/api/hubs/hub-a/shifts" -> MockResponse().setBody(shiftsBody)
+                    "GET" to "/api/hubs/hub-a/shifts/fallback" ->
+                        MockResponse().setResponseCode(fallbackResponse.first).setBody(fallbackResponse.second)
+                    else -> MockResponse().setBody(route.body)
+                }
             }
         }
         server.start()
@@ -127,6 +141,7 @@ class AdminViewModelShiftsTest {
         store.store(KeystoreService.KEY_HUB_URL, server.url("/").toString().trimEnd('/'))
         val activeHubState = mockk<ActiveHubState>(relaxed = true)
         every { activeHubState.activeHubId } returns hubFlow
+        every { activeHubState.membership } returns membershipFlow
         val apiService = ApiService(
             authInterceptor = mockk(relaxed = true),
             retryInterceptor = mockk(relaxed = true),
@@ -136,7 +151,7 @@ class AdminViewModelShiftsTest {
             it.client = OkHttpClient()
             it.ioDispatcher = UnconfinedTestDispatcher()
         }
-        return AdminViewModel(apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true))
+        return AdminViewModel(apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), activeHubState)
     }
 
     private fun seen() = requests.map { "${it.method} ${it.path}" }
@@ -238,6 +253,136 @@ class AdminViewModelShiftsTest {
             assertNull(vm.uiState.value.auditError)
         }
 
+    private fun shiftJson(id: String) =
+        """{"id":"$id","encryptedName":"Night","startTime":"09:00","endTime":"17:00","days":[1],"userPubkeys":[],"createdAt":"2026-01-01T00:00:00Z"}"""
+
+    /**
+     * Requests run on OkHttp's own threads, so an assertion on what a load produced has to wait
+     * for the state itself rather than for the test dispatcher to go idle.
+     */
+    private suspend fun AdminViewModel.awaitState(predicate: (AdminUiState) -> Boolean): AdminUiState =
+        uiState.first(predicate)
+
+    // ── the tab follows the hub (#3324, same shape as #2565) ─────────────────
+
+    @Test
+    fun `a pending hub membership is not shown as an error`() = runTest(UnconfinedTestDispatcher()) {
+        hubFlow.value = null
+        membershipFlow.value = HubMembership.Unknown
+        val vm = newViewModel()
+
+        vm.selectTab(AdminTab.SHIFTS)
+        vm.loadShiftsTab()
+
+        val state = vm.uiState.value
+        assertNull("the hub list is still loading, which is not a failure", state.adminShiftsError)
+        assertTrue("nothing is known yet, so the tab is still loading", state.isLoadingAdminShifts)
+        assertNull(state.fallbackError)
+    }
+
+    @Test
+    fun `the Shifts tab reloads when the hub list settles after a pending load`() =
+        runTest(UnconfinedTestDispatcher()) {
+            hubFlow.value = null
+            membershipFlow.value = HubMembership.Unknown
+            shiftsBody = """{"shifts":[${shiftJson("shift-1")}]}"""
+            val vm = newViewModel()
+            vm.selectTab(AdminTab.SHIFTS)
+            vm.loadShiftsTab()
+
+            hubFlow.value = "hub-a"
+
+            val state = vm.awaitState { !it.isLoadingAdminShifts && it.adminShifts.isNotEmpty() }
+            assertEquals(listOf("shift-1"), state.adminShifts.map { it.id })
+            assertNull(state.adminShiftsError)
+        }
+
+    @Test
+    fun `no hub shows the empty state, not an error`() = runTest(UnconfinedTestDispatcher()) {
+        hubFlow.value = null
+        val vm = newViewModel()
+
+        vm.selectTab(AdminTab.SHIFTS)
+        vm.loadShiftsTab()
+
+        val state = vm.uiState.value
+        assertNull(state.adminShiftsError)
+        assertTrue(!state.isLoadingAdminShifts && state.adminShifts.isEmpty())
+        assertNull("no hub, so there is no fallback group to show", state.fallbackPubkeys)
+    }
+
+    @Test
+    fun `switching hubs drops the previous hub's shifts and fallback group`() =
+        runTest(UnconfinedTestDispatcher()) {
+            shiftsBody = """{"shifts":[${shiftJson("shift-1")}]}"""
+            fallbackResponse = 200 to """{"userPubkeys":["$MEMBER"]}"""
+            val vm = newViewModel()
+            vm.loadShiftsTab()
+            vm.awaitState { it.adminShifts.isNotEmpty() && it.fallbackPubkeys != null }
+
+            // hub-b has no routes in this server: nothing of hub-a's may survive the switch.
+            hubFlow.value = "hub-b"
+
+            assertTrue(vm.uiState.value.adminShifts.isEmpty())
+            assertNull(vm.uiState.value.fallbackPubkeys)
+        }
+
+    // ── fallback group ───────────────────────────────────────────────────────
+
+    @Test
+    fun `the fallback section lists the saved members`() = runTest(UnconfinedTestDispatcher()) {
+        fallbackResponse = 200 to """{"userPubkeys":["$MEMBER"]}"""
+        val vm = newViewModel()
+
+        vm.loadShiftsTab()
+
+        val state = vm.awaitState { it.fallbackPubkeys != null && it.fallbackCandidates.isNotEmpty() }
+        assertEquals(listOf(MEMBER), state.fallbackPubkeys)
+        assertEquals("Rosa", state.fallbackCandidates.single().displayName)
+    }
+
+    @Test
+    fun `saving the fallback group sends PUT with the chosen pubkeys and shows them`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val vm = newViewModel()
+            vm.loadShiftsTab()
+            vm.awaitState { it.fallbackPubkeys != null }
+
+            vm.setFallbackGroup(listOf(MEMBER))
+
+            vm.awaitState { it.fallbackPubkeys == listOf(MEMBER) && !it.isSavingFallback }
+            val sent = Json.parseToJsonElement(bodies.getValue("PUT /api/hubs/hub-a/shifts/fallback"))
+                .jsonObject.getValue("userPubkeys").jsonArray.map { it.jsonPrimitive.content }
+            assertEquals(listOf(MEMBER), sent)
+            assertNull(vm.uiState.value.fallbackError)
+        }
+
+    @Test
+    fun `a fallback group this user may not manage is not offered`() = runTest(UnconfinedTestDispatcher()) {
+        fallbackResponse = 403 to """{"error":"Forbidden"}"""
+        shiftsBody = """{"shifts":[${shiftJson("shift-1")}]}"""
+        val vm = newViewModel()
+
+        vm.loadShiftsTab()
+        vm.awaitState { it.adminShifts.isNotEmpty() }
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.fallbackPubkeys)
+        assertNull(vm.uiState.value.adminShiftsError)
+    }
+
+    @Test
+    fun `a fallback group that cannot be read is an error, never an empty group`() =
+        runTest(UnconfinedTestDispatcher()) {
+            fallbackResponse = 500 to """{"error":"boom"}"""
+            val vm = newViewModel()
+
+            vm.loadShiftsTab()
+
+            val state = vm.awaitState { it.fallbackError != null }
+            assertNull(state.fallbackPubkeys)
+        }
+
     /// The mock is a server, not an echo: it must refuse a method the worker does not
     /// mount. Without this, the dispatcher's 404 branch is never exercised and the
     /// assertions above could pass against a mock that answers anything.
@@ -268,6 +413,11 @@ class AdminViewModelShiftsTest {
             )
         }
 }
+
+private val MEMBER = "ab".repeat(32)
+
+private val DIRECTORY =
+    """{"members":[{"id":"u1","pubkey":"$MEMBER","displayName":"Rosa","role":"volunteer","status":"active","createdAt":"2026-01-01T00:00:00Z"}]}"""
 
 /** The invite anchor the view model asks for (#3133): the crate is not loaded on the JVM. */
 private val TEST_INVITE_ANCHORS = InviteSigner { hubId, _ ->

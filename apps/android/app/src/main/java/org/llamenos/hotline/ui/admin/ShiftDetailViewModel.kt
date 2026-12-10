@@ -3,16 +3,21 @@ package org.llamenos.hotline.ui.admin
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.llamenos.hotline.api.ApiService
+import org.llamenos.hotline.api.HubMembershipPendingException
+import org.llamenos.hotline.api.NoActiveHubException
+import org.llamenos.hotline.hub.ActiveHubState
+import org.llamenos.hotline.hub.launchOnBrowsingChange
 import org.llamenos.hotline.model.ShiftResponse
 import org.llamenos.hotline.model.ShiftsListResponse
 import org.llamenos.hotline.model.Member
-import org.llamenos.hotline.model.MemberDirectory
 import org.llamenos.protocol.UpdateShiftBody
 import javax.inject.Inject
 
@@ -20,7 +25,8 @@ data class ShiftDetailUiState(
     val shift: ShiftResponse? = null,
     val allVolunteers: List<Member> = emptyList(),
     val assignedPubkeys: Set<String> = emptySet(),
-    val isLoading: Boolean = false,
+    /** True until a load has answered: before that, "not found" is not something anyone knows. */
+    val isLoading: Boolean = true,
     val isSaving: Boolean = false,
     val error: String? = null,
     val saveSuccess: Boolean = false,
@@ -29,36 +35,66 @@ data class ShiftDetailUiState(
 @HiltViewModel
 class ShiftDetailViewModel @Inject constructor(
     private val apiService: ApiService,
+    activeHubState: ActiveHubState,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ShiftDetailUiState())
     val uiState: StateFlow<ShiftDetailUiState> = _uiState.asStateFlow()
 
+    private var requestedShiftId: String? = null
+    private var loadJob: Job? = null
+
+    init {
+        // A load made while the hub list was still being read has nothing to show yet.
+        activeHubState.launchOnBrowsingChange(viewModelScope) { requestedShiftId?.let(::loadShift) }
+    }
+
+    /**
+     * Read the shift and the members who can be put on it. The three outcomes are kept apart:
+     * a load that failed sets [ShiftDetailUiState.error] with no shift, an id the hub's list
+     * does not hold leaves both empty, and a member list that cannot be read is reported
+     * beside the shift rather than hiding it.
+     */
     fun loadShift(shiftId: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
-            try {
-                val shiftsResponse = apiService.request<ShiftsListResponse>(
-                    "GET", apiService.activeHubPath("/api/shifts"),
-                )
-                val shift = shiftsResponse.shifts.find { it.id == shiftId }
-
-                val volResponse = apiService.getMemberDirectory()
-
-                val assignedPubkeys = shift?.userPubkeys?.toSet() ?: emptySet()
-
-                _uiState.update {
-                    it.copy(
-                        shift = shift,
-                        allVolunteers = volResponse.members,
-                        assignedPubkeys = assignedPubkeys,
-                        isLoading = false,
-                    )
-                }
+        requestedShiftId = shiftId
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            _uiState.update { ShiftDetailUiState() }
+            val shift = try {
+                apiService.request<ShiftsListResponse>("GET", apiService.activeHubPath("/api/shifts"))
+                    .shifts.find { it.id == shiftId }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: HubMembershipPendingException) {
+                return@launch // still loading
+            } catch (_: NoActiveHubException) {
+                null // the user belongs to no hub, so no hub holds this shift
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(isLoading = false, error = e.message ?: "Failed to load shift")
-                }
+                _uiState.update { it.copy(isLoading = false, error = e.message ?: "Failed to load shift") }
+                return@launch
+            }
+            if (shift == null) {
+                _uiState.update { it.copy(isLoading = false) }
+                return@launch
+            }
+
+            var members = emptyList<Member>()
+            var membersError: String? = null
+            try {
+                members = apiService.getMemberDirectory().members
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                membersError = e.message ?: "Failed to load members"
+            }
+            _uiState.update {
+                it.copy(
+                    shift = shift,
+                    allVolunteers = members,
+                    assignedPubkeys = shift.userPubkeys.toSet(),
+                    isLoading = false,
+                    error = membersError,
+                )
             }
         }
     }
