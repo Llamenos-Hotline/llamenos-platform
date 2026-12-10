@@ -97,7 +97,7 @@ class GroupKeysService @Inject constructor(
         val firstMembers: List<String> = emptyList(),
     ) {
         /** An admin's to rotate: any group but a user group, which only its subject signs. */
-        val awaitsAdmin: Boolean get() = kind != "user"
+        val awaitsAdmin: Boolean get() = kind != SealedConstants.USER_KIND
 
         /** An admin's to rotate because [user] was removed. */
         fun awaitsAdminAfterRemovalOf(user: String): Boolean = awaitsAdmin && user in departed
@@ -269,9 +269,9 @@ class GroupKeysService @Inject constructor(
     suspend fun nextOwnUserGroupLink(hubId: String, state: HubChainState, signerUserHead: ChainHead): JsonElement? {
         val me = cryptoService.signingPubkeyHex ?: return null
         if (state.groups.none { it.kind == SharedKind.User && it.subject == me }) {
-            return rotate(hubId, signerUserHead, buildJsonObject { put("kind", "user"); put("subject", me) }, "create")
+            return rotate(hubId, signerUserHead, buildJsonObject { put("kind", SealedConstants.USER_KIND); put("subject", me) }, "create")
         }
-        val own = rotationPending(hubId).firstOrNull { it.kind == "user" && it.subject == me } ?: return null
+        val own = rotationPending(hubId).firstOrNull { it.kind == SealedConstants.USER_KIND && it.subject == me } ?: return null
         // TODO(#3725): this is signed `removal` whatever made it due, a replaced escrow key
         // included. #3725's reason-matches-cause check in the crate must cover this site too.
         return rotate(hubId, signerUserHead, buildJsonObject { put("group", own.group) }, "removal")

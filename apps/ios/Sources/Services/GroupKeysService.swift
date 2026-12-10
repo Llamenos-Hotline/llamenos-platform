@@ -292,7 +292,7 @@ final class GroupKeysService: @unchecked Sendable {
         let firstMembers: [String]
 
         /// An admin's to rotate: any group but a user group, which only its subject signs.
-        var awaitsAdmin: Bool { kind != "user" }
+        var awaitsAdmin: Bool { kind != SealedConstants.userKind }
 
         /// An admin's to rotate because `user` was removed.
         func awaitsAdminAfterRemoval(of user: String) -> Bool { awaitsAdmin && departed.contains(user) }
@@ -331,9 +331,9 @@ final class GroupKeysService: @unchecked Sendable {
     func nextOwnUserGroupLink(hubId: String, state: HubChainState, signerUserHead: HubChainService.Head) throws -> Any? {
         guard let me = cryptoService.signingPubkeyHex else { return nil }
         if !state.groups.contains(where: { $0.kind.rawValue == SealedConstants.userKind && $0.subject == me }) {
-            return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["kind": "user", "subject": me], reason: "create")
+            return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["kind": SealedConstants.userKind, "subject": me], reason: "create")
         }
-        guard let own = try rotationPending(hubId: hubId).first(where: { $0.kind == "user" && $0.subject == me }) else { return nil }
+        guard let own = try rotationPending(hubId: hubId).first(where: { $0.kind == SealedConstants.userKind && $0.subject == me }) else { return nil }
         // TODO(#3725): this is signed `removal` whatever made it due, a replaced escrow key
         // included. #3725's reason-matches-cause check in the crate must cover this site too.
         return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": own.group], reason: "removal")
