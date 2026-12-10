@@ -93,6 +93,14 @@ class HubChainService @Inject constructor(
         data object None : Status
         data class Fork(val detail: String) : Status
         data class Refused(val code: String, val detail: String) : Status
+        /**
+         * The served chain is a strict prefix of the chain this device verified:
+         * the server was restored from a backup and lost [resubmit] (wire spec
+         * §5.7 "Server behind", #3717). Not a fork, and not verified: sealing
+         * waits until the server holds the links again — [resubmitHeldLinks],
+         * here or on another member's device.
+         */
+        data class Behind(val servedSeq: Int, val resubmit: List<JsonElement>) : Status
     }
 
     class SealingStoppedException(val hubId: String) :
@@ -140,17 +148,59 @@ class HubChainService @Inject constructor(
      */
     fun advanceAnchor(hubId: String, head: ChainHead): Unit = synchronized(anchorLock) {
         val all = anchors()
-        val known = all[hubId]
-        if (known != null) {
-            if (head.seq < known.seq) {
-                throw AnchorForkException("the verified head seq ${head.seq} is below the anchor at seq ${known.seq}")
-            }
-            if (head.seq == known.seq) {
-                if (head.hash != known.hash) throw AnchorForkException("a different link at the anchored seq ${known.seq}")
-                return@synchronized
-            }
+        if (advances(all[hubId], head)) keyValueStore.store(KEY_ANCHORS, json.encodeToString(all + (hubId to head)))
+    }
+
+    /** Throws [AnchorForkException] for a head below [known] or beside it; whether [head] moves the anchor forward. */
+    private fun advances(known: ChainHead?, head: ChainHead): Boolean {
+        if (known == null) return true
+        if (head.seq < known.seq) {
+            throw AnchorForkException("the verified head seq ${head.seq} is below the anchor at seq ${known.seq}")
         }
-        keyValueStore.store(KEY_ANCHORS, json.encodeToString(all + (hubId to head)))
+        if (head.seq == known.seq) {
+            if (head.hash != known.hash) throw AnchorForkException("a different link at the anchored seq ${known.seq}")
+            return false
+        }
+        return true
+    }
+
+    // ── The held chain (wire spec §5.7 "Server behind", #3717) ──
+
+    /**
+     * The links of [hubId]'s chain as this device last verified them, from
+     * genesis — its own record, kept beside the anchor, so a server restored
+     * from a backup can be proved merely behind. Fails closed like the anchors.
+     */
+    private fun held(hubId: String): List<JsonElement>? =
+        keyValueStore.retrieve(KEY_HELD_PREFIX + hubId)?.let { json.parseToJsonElement(it).jsonArray.toList() }
+
+    /**
+     * Remember [links], just verified against the anchor, as the chain this
+     * device holds, and advance the anchor to [head]. The anchor rule is checked
+     * BEFORE the links are written (a refused head never replaces them), and
+     * they are written before the anchor, so the held chain always reaches it.
+     */
+    private fun rememberVerified(hubId: String, links: List<JsonElement>, head: ChainHead): Unit = synchronized(anchorLock) {
+        val all = anchors()
+        val forward = advances(all[hubId], head)
+        keyValueStore.store(KEY_HELD_PREFIX + hubId, JsonArray(links).toString())
+        if (forward) keyValueStore.store(KEY_ANCHORS, json.encodeToString(all + (hubId to head)))
+    }
+
+    /**
+     * Extend the held chain by [link] — this device's own, just accepted by the
+     * server — and advance the anchor to [head]. A link that does not extend the
+     * held head is not added; the next verification re-records the chain.
+     */
+    private fun rememberAppended(hubId: String, link: JsonElement, head: ChainHead) {
+        val held = held(hubId)
+        val last = held?.lastOrNull()?.jsonObject
+        val l = link.jsonObject
+        val extends = last != null &&
+            l["seq"]?.jsonPrimitive?.content?.toIntOrNull() == (last["seq"]?.jsonPrimitive?.content?.toIntOrNull() ?: -1) + 1 &&
+            l["prevHash"]?.jsonPrimitive?.content == last["entryHash"]?.jsonPrimitive?.content
+        if (held != null && extends) keyValueStore.store(KEY_HELD_PREFIX + hubId, JsonArray(held + link).toString())
+        advanceAnchor(hubId, head)
     }
 
     // ── One entry point per hub (wire spec §5.7) ──
@@ -230,7 +280,7 @@ class HubChainService @Inject constructor(
             val verified = json.decodeFromString<HubChainVerified>(crate(request))
             // A valid chain of ANOTHER hub, served for this one, is refused.
             if (verified.hub != hubId) return record(hubId, Status.Refused("chain_hub_mismatch", "the served chain is hub ${verified.hub}'s"))
-            advanceAnchor(hubId, verified.head)
+            rememberVerified(hubId, links, verified.head)
             _verified.value = _verified.value + (hubId to verified)
             record(hubId, Status.Verified(verified.head.seq, verified.head.hash, verified.alerts.size))
         } catch (e: AnchorForkException) {
@@ -239,8 +289,69 @@ class HubChainService @Inject constructor(
             record(hubId, Status.Refused("invalid_input", "unreadable crate answer"))
         } catch (e: CryptoException) {
             val code = rejectionCode(e)
-            record(hubId, if (code == "chain_fork") Status.Fork(e.message ?: code) else Status.Refused(code, e.message ?: code))
+            if (code == "chain_fork") forkOrBehind(hubId, links, anchor, e.message ?: code)
+            else record(hubId, Status.Refused(code, e.message ?: code))
         }
+    }
+
+    @Serializable
+    private data class BehindAnswer(val servedHead: ChainHead, val resubmit: List<JsonElement>, val verified: HubChainVerified)
+
+    /**
+     * A served chain without this device's anchor: a fork, unless the crate
+     * finds it a strict prefix of the held chain — a server restored from a
+     * backup (wire spec §5.7 "Server behind", #3717). The crate decides
+     * (`verifyBehind`) and verifies the held chain from genesis while it does;
+     * a different link at any seq, or a held chain that does not reach the
+     * anchor or verify, stays a fork. A user chain that cannot be fetched
+     * throws, as for the verification it follows: "could not check".
+     */
+    private suspend fun forkOrBehind(hubId: String, links: List<JsonElement>, anchor: ChainHead?, forkDetail: String): Status {
+        val held = if (anchor != null) held(hubId) else null
+        if (anchor == null || held.isNullOrEmpty()) return record(hubId, Status.Fork(forkDetail))
+        val request = buildJsonObject {
+            put("op", "verifyBehind")
+            put("links", JsonArray(links))
+            put("held", JsonArray(held))
+            put("userChains", userChains(held))
+            put("anchor", json.encodeToJsonElement(ChainHead.serializer(), anchor))
+        }
+        return try {
+            val behind = json.decodeFromString<BehindAnswer>(crate(request))
+            if (behind.verified.hub != hubId) return record(hubId, Status.Refused("chain_hub_mismatch", "the held chain is hub ${behind.verified.hub}'s"))
+            record(hubId, Status.Behind(behind.servedHead.seq, behind.resubmit))
+        } catch (e: kotlinx.serialization.SerializationException) {
+            record(hubId, Status.Refused("invalid_input", "unreadable crate answer"))
+        } catch (e: CryptoException) {
+            // Not a strict prefix of a chain this device verified: the fork stands.
+            record(hubId, Status.Fork("$forkDetail (not a restore: ${e.message ?: rejectionCode(e)})"))
+        }
+    }
+
+    /**
+     * Re-submit the links a server restored from a backup lost (wire spec §5.7
+     * "Server behind", #3717): the crate's `resubmit`, in order, each through the
+     * ordinary append. The server stores one only if it extends its head and
+     * verifies, so nothing here can replace a link it holds. Another device
+     * landing the links first moves the head — progress, so the chain is re-read.
+     * Returns the verdict after: [Status.Verified] once the server holds this
+     * device's chain again, [Status.Fork] if it took a different link meanwhile.
+     */
+    suspend fun resubmitHeldLinks(hubId: String): Status = serialised(hubId) {
+        var status: Status = Status.None
+        for (attempt in 1..APPEND_ATTEMPTS) {
+            status = loadNow(hubId)
+            val behind = status as? Status.Behind ?: return@serialised status
+            try {
+                for (link in behind.resubmit) {
+                    apiService.request<JsonObject>("POST", apiService.hubPath(hubId, "/api/chain"), buildJsonObject { put("link", link) })
+                }
+            } catch (e: ApiException) {
+                if (e.isChainHeadMoved && attempt < APPEND_ATTEMPTS) continue
+                throw e
+            }
+        }
+        loadNow(hubId)
     }
 
     /**
@@ -253,6 +364,8 @@ class HubChainService @Inject constructor(
         // A verification is good for VERIFIED_TTL_MS: after that, sealing re-checks
         // the chain (a fork served since is caught), and a failed re-check refuses.
         val fresh = status is Status.Verified && System.currentTimeMillis() - status.at < VERIFIED_TTL_MS
+        // A hub that was behind is re-checked too: another member's device may
+        // have re-submitted the lost links since, and then this one seals again.
         if (!fresh && status !is Status.Fork && status !is Status.Refused) status = load(hubId)
         if (status !is Status.Verified) throw SealingStoppedException(hubId)
     }
@@ -318,7 +431,7 @@ class HubChainService @Inject constructor(
                     for (intent in wanted) {
                         val signed = sign(hubId, prev, signer, signerHead, intent)
                         append(hubId, signed)
-                        advanceAnchor(hubId, signed.head)
+                        rememberAppended(hubId, signed.link, signed.head)
                         prev = signed.head
                     }
                 } catch (e: ApiException) {
@@ -494,7 +607,8 @@ class HubChainService @Inject constructor(
         val body = JsonObject(fields + mapOf("id" to JsonPrimitive(hubId), "genesis" to genesis.link))
         apiService.request<JsonObject>("POST", "/api/hubs", body)
         serialised(hubId) {
-            advanceAnchor(hubId, genesis.head)
+            // This device's own genesis is the first link it holds.
+            rememberVerified(hubId, listOf(genesis.link), genesis.head)
             var prev = genesis.head
             for (b in founding.bundles) {
                 val link = sign(hubId, prev, founder, head, buildJsonObject {
@@ -503,7 +617,7 @@ class HubChainService @Inject constructor(
                     put("permissions", JsonArray(b.permissions.map(::JsonPrimitive)))
                 })
                 append(hubId, link)
-                advanceAnchor(hubId, link.head)
+                rememberAppended(hubId, link.link, link.head)
                 prev = link.head
             }
         }
@@ -517,6 +631,7 @@ class HubChainService @Inject constructor(
         }
 
         private const val KEY_ANCHORS = "hub-chain-anchors"
+        private const val KEY_HELD_PREFIX = "hub-chain-held:"
         private const val VERIFIED_TTL_MS = 5 * 60 * 1000L
         private const val APPEND_ATTEMPTS = 3
 
