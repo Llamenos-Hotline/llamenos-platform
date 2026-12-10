@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use hpke::rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::crypto_format::CRYPTO_FORMAT_CURRENT;
@@ -335,12 +336,15 @@ struct HubKeys {
     threads: BTreeMap<(String, u32), HeldThread>,
 }
 
-/// A thread-key generation this device holds: its secret, and the groups its
-/// secret is sealed to — what a seal to it must not reach while any of them
-/// awaits a removal rotation ([`Keyring::seal_tier`]).
+/// A thread-key generation this device holds: its secret, and — for one this
+/// device minted — the groups it sealed the secret to, which a seal to it must
+/// not reach while any of them awaits a removal rotation
+/// ([`Keyring::seal_tier`]). An adopted generation's reader set is `None`: its
+/// headers are served metadata its record's signature does not cover, so a
+/// server could leave out the header of a group awaiting rotation.
 struct HeldThread {
     sk: Zeroizing<[u8; 32]>,
-    readers: Vec<String>,
+    readers: Option<Vec<String>>,
 }
 
 /// The per-session keyring: per hub, the verified chain and every epoch and
@@ -595,9 +599,11 @@ impl Keyring {
     /// Open a tier with any header this device holds a secret for. The writer's
     /// head is checked against the verified chain (the fork check on every
     /// read, §2.4).
-    /// Refuse a seal to thread generation `t` unless this device holds it —
-    /// minted or adopted here, so it knows the groups the secret is sealed to
-    /// — and none of those groups awaits a removal rotation (`rotation_pending`).
+    /// Refuse a seal to thread generation `t` unless this device minted it —
+    /// so the groups its secret is sealed to are the ones this device chose,
+    /// never a reader set the server served (`thread_not_held`,
+    /// `thread_not_minted_here`) — and none of those groups awaits a removal
+    /// rotation (`rotation_pending`).
     fn check_thread_writable(
         &self,
         ctx: &HubContext,
@@ -612,12 +618,21 @@ impl Keyring {
                 rej(
                     "thread_not_held",
                     format!(
-                        "generation {} of thread {} is not held here: a client seals only to a generation it minted or adopted",
+                        "generation {} of thread {} is not held here: a client seals only to a generation it minted",
                         t.gen, t.thread
                     ),
                 )
             })?;
-        if let Some((g, _)) = stale_epochs(ctx).find(|(g, _)| held.readers.contains(&g.group)) {
+        let readers = held.readers.as_ref().ok_or_else(|| {
+            rej(
+                "thread_not_minted_here",
+                format!(
+                    "generation {} of thread {} was adopted, not minted here: a client seals only to a generation whose readers it chose",
+                    t.gen, t.thread
+                ),
+            )
+        })?;
+        if let Some((g, _)) = stale_epochs(ctx).find(|(g, _)| readers.contains(&g.group)) {
             return Err(rej(
                 "rotation_pending",
                 format!(
@@ -964,7 +979,7 @@ impl Keyring {
                 (thread.to_string(), gen),
                 HeldThread {
                     sk,
-                    readers: readers_of,
+                    readers: Some(readers_of),
                 },
             );
         Ok(generation)
@@ -991,21 +1006,15 @@ impl Keyring {
             found.ok_or_else(|| rej("no_held_epoch", "no reader secret for this generation"))?
         };
         let gen = generation.record.gen;
-        let readers = generation
-            .sealed
-            .headers
-            .iter()
-            .filter(|h| h.rk == RecipientKind::Group as u8)
-            .map(|h| h.rid.clone())
-            .collect();
-        self.hubs
-            .get_mut(hub)
-            .expect("loaded above")
-            .threads
-            .insert(
-                (generation.record.thread.clone(), gen),
-                HeldThread { sk, readers },
-            );
+        let threads = &mut self.hubs.get_mut(hub).expect("loaded above").threads;
+        // Re-adopting a generation this device minted keeps the readers it
+        // chose; any other is held with no reader set of its own.
+        let key = (generation.record.thread.clone(), gen);
+        let readers = threads
+            .get(&key)
+            .filter(|held| bool::from(held.sk[..].ct_eq(&sk[..])))
+            .and_then(|held| held.readers.clone());
+        threads.insert(key, HeldThread { sk, readers });
         Ok(gen)
     }
 
@@ -1044,7 +1053,7 @@ struct SnapshotHub {
     forked: bool,
     epochs: Vec<(String, u64, String)>,
     threads: Vec<(String, u32, String)>,
-    /// Each held generation's reader groups, by `(thread, gen)`.
+    /// The reader groups of each held generation this device minted, by `(thread, gen)`.
     #[serde(default)]
     thread_readers: Vec<(String, u32, Vec<String>)>,
 }
@@ -1072,7 +1081,9 @@ impl Keyring {
                     thread_readers: k
                         .threads
                         .iter()
-                        .map(|((t, g), held)| (t.clone(), *g, held.readers.clone()))
+                        .filter_map(|((t, g), held)| {
+                            held.readers.clone().map(|r| (t.clone(), *g, r))
+                        })
                         .collect(),
                 })
                 .collect(),
@@ -1108,8 +1119,7 @@ impl Keyring {
                     .thread_readers
                     .iter()
                     .find(|(rt, rg, _)| *rt == t && *rg == g)
-                    .map(|(_, _, r)| r.clone())
-                    .unwrap_or_default();
+                    .map(|(_, _, r)| r.clone());
                 entry.threads.insert(
                     (t, g),
                     HeldThread {
@@ -2600,9 +2610,10 @@ mod tests {
     /// sealed to, so the client refuses it while one of them awaits a removal
     /// rotation (`rotation_pending`), as it refuses a seal to that group
     /// itself — on its own, never relying on the server's refusal (#3247). It
-    /// knows those groups because it minted or adopted the generation; one it
-    /// holds neither way is refused (`thread_not_held`), and the reader set
-    /// survives the keyring's snapshot.
+    /// knows those groups only for a generation it minted: an adopted one's
+    /// headers are served metadata its signature does not cover, so a seal to
+    /// it is refused (`thread_not_minted_here`), and re-adopting its own keeps
+    /// the readers it chose. The reader set survives the keyring's snapshot.
     #[test]
     fn a_thread_seal_is_refused_while_a_reader_group_awaits_rotation() {
         let (admin, resp) = (device(1), device(3));
@@ -2634,11 +2645,32 @@ mod tests {
             )
         };
         seal(&kr_a, &gen2.record).unwrap();
-        // Held neither way: the responder did not mint or adopt it.
+        // The responder holds neither the secret nor a reader set of its own.
+        let mut kr_r = kr_r;
         assert_eq!(
             seal(&kr_r, &gen2.record).unwrap_err().code(),
             "thread_not_held"
         );
+        // Adopted, it holds the secret but not readers it chose: a server
+        // could have left a pending group's header out of what it served.
+        let sms = kr_a
+            .ctx(HUB)
+            .unwrap()
+            .group_for("purpose", SMS)
+            .unwrap()
+            .group
+            .clone();
+        let mut served = gen2.clone();
+        served.sealed.headers.retain(|h| h.rid != sms);
+        assert_eq!(served.sealed.headers.len(), gen2.sealed.headers.len() - 1);
+        assert_eq!(kr_r.adopt_thread(HUB, &gen2).unwrap(), 2);
+        assert_eq!(
+            seal(&kr_r, &gen2.record).unwrap_err().code(),
+            "thread_not_minted_here"
+        );
+        // Re-adopting its own generation from a stripped copy keeps the
+        // readers the minter chose.
+        assert_eq!(kr_a.adopt_thread(HUB, &served).unwrap(), 2);
 
         w.b.push(
             &admin,
