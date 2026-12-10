@@ -564,7 +564,11 @@ pub(crate) mod tests {
         let t = seal_tier(2, &doc(), Tier::Hub, b"x", &[a], &head()).unwrap();
         let s = ReaderSecret { format: 2, sk: &sk };
         let (caad, dek) = open_dek(2, &doc(), Tier::Hub, &t.headers[0], &s).unwrap();
-        let packed = aes256gcm_encrypt_with_nonce(&dek, &[3u8; 12], &[0xffu8; 3], &caad).unwrap();
+        // A determined nonce, derived from the AAD so the source holds no constant
+        // for one; it is not the seal's random nonce, and need not be.
+        let digest = <sha2::Sha256 as sha2::Digest>::digest(&caad);
+        let nonce: [u8; 12] = digest[..12].try_into().unwrap();
+        let packed = aes256gcm_encrypt_with_nonce(&dek, &nonce, &[0xffu8; 3], &caad).unwrap();
         let unpadded = format!("0002{}", hex::encode(packed));
         assert!(matches!(
             open_tier(2, &doc(), Tier::Hub, &unpadded, &t.headers[0], &s),

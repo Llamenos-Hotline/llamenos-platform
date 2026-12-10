@@ -30,16 +30,26 @@ const SERVER_EVENT_PATH: &str = "tests/fixtures/v2/server-event.json";
 const DEVICE_BINDING_PATH: &str = "tests/fixtures/v2/device-binding.json";
 
 pub(crate) fn rng(label: &str) -> ChaCha20Rng {
-    let mut seed = [0u8; 32];
-    let digest = <sha2::Sha256 as sha2::Digest>::digest(label.as_bytes());
-    seed.copy_from_slice(&digest);
-    ChaCha20Rng::from_seed(seed)
+    ChaCha20Rng::from_seed(<sha2::Sha256 as sha2::Digest>::digest(label.as_bytes()).into())
+}
+
+/// `N` seeded bytes, built straight from the stream rather than written into a
+/// zeroed buffer — so no hard-coded value ever stands in for a seed, salt or
+/// nonce (the shape `backup::random_nonce` explains). Byte-for-byte what
+/// `fill_bytes` draws: ChaCha20Rng hands out little-endian `u32` words and
+/// `fill_bytes` takes whole words too, so every committed vector is unchanged.
+fn seeded<const N: usize>(rng: &mut ChaCha20Rng) -> [u8; N] {
+    let mut stream = std::iter::repeat_with(|| rng.next_u32().to_le_bytes()).flatten();
+    std::array::from_fn(|_| stream.next().expect("the stream is endless"))
 }
 
 pub(crate) fn bytes32(rng: &mut ChaCha20Rng) -> [u8; 32] {
-    let mut b = [0u8; 32];
-    rng.fill_bytes(&mut b);
-    b
+    seeded(rng)
+}
+
+/// A seeded AES-GCM nonce; see [`seeded`].
+fn nonce12(rng: &mut ChaCha20Rng) -> [u8; 12] {
+    seeded(rng)
 }
 
 fn shape_name(s: Shape) -> String {
@@ -213,8 +223,7 @@ pub(crate) fn generate_hpke_wrap() -> Value {
         };
         let state = crate::device_keys::DeviceKeyState::of("v2-vectors", &secrets);
         assert_eq!(state.encryption_pubkey_hex, pubkey);
-        let mut nonce = [0u8; 12];
-        r.fill_bytes(&mut nonce);
+        let nonce = nonce12(&mut r);
         let blob = crate::device_keys::encrypt_device_secrets_with(
             &secrets,
             DEVICE_BLOB_PIN,
@@ -277,8 +286,7 @@ pub(crate) fn generate_server_event() -> Value {
             r#"{"type":"call:ring","callId":"c-2"}"#.to_string(),
         ),
     ] {
-        let mut nonce = [0u8; 12];
-        r.fill_bytes(&mut nonce);
+        let nonce = nonce12(&mut r);
         let payload = events::seal_server_event_with(
             &key(hub, epoch),
             hub,
@@ -408,8 +416,7 @@ pub(crate) fn generate_fixture_reader_devices() -> Value {
                 &format!("fixture-{}", reader["name"].as_str().unwrap()),
                 &secrets,
             );
-            let mut nonce = [0u8; 12];
-            r.fill_bytes(&mut nonce);
+            let nonce = nonce12(&mut r);
             let blob = crate::device_keys::encrypt_device_secrets_with(
                 &secrets,
                 DEVICE_BLOB_PIN,
@@ -433,8 +440,7 @@ pub(crate) fn generate_fixture_reader_devices() -> Value {
             "{name}: its device is already listed"
         );
         let state = crate::device_keys::DeviceKeyState::of(&format!("fixture-v2-{name}"), &secrets);
-        let mut nonce = [0u8; 12];
-        r.fill_bytes(&mut nonce);
+        let nonce = nonce12(&mut r);
         let blob = crate::device_keys::encrypt_device_secrets_with(
             &secrets,
             DEVICE_BLOB_PIN,
