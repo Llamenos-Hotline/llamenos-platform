@@ -421,11 +421,33 @@ pub(crate) fn generate_fixture_reader_devices() -> Value {
             devices.insert(pk, serde_json::to_value(&blob).unwrap());
         }
     }
+    // The device of each format-2 keyring fixture (#3247), all three seeds as the
+    // fixture names them, so a mobile client replays its steps through `mobileV2`
+    // as that device. Appended after the format-1 readers: their bytes are unchanged.
+    for name in crate::v2_vectors::KEYRING_FIXTURES {
+        let f = load(&format!("tests/fixtures/v2/{name}.json"));
+        let secrets = crate::v2_vectors::device_from(&f["device"]);
+        let pk = hex::encode(secrets.encryption_pubkey().to_bytes());
+        assert!(!devices.contains_key(&pk), "{name}: its device is already listed");
+        let state = crate::device_keys::DeviceKeyState::of(&format!("fixture-v2-{name}"), &secrets);
+        let mut nonce = [0u8; 12];
+        r.fill_bytes(&mut nonce);
+        let blob = crate::device_keys::encrypt_device_secrets_with(
+            &secrets,
+            DEVICE_BLOB_PIN,
+            &state,
+            &bytes32(&mut r),
+            &nonce,
+        )
+        .unwrap();
+        devices.insert(pk, serde_json::to_value(&blob).unwrap());
+    }
     json!({
-        "description": "The readers of case-record-vectors.json and stored-record-vectors.json as \
-                        PIN-encrypted device-key blobs (production Argon2id), keyed by X25519 pubkey. \
-                        A client unlocks one with mobile_unlock and opens the fixture through its \
-                        production readers.",
+        "description": "The readers of case-record-vectors.json and stored-record-vectors.json, and \
+                        the device of each format-2 keyring fixture (sealed-document, group-grant, \
+                        index-key, thread-key), as PIN-encrypted device-key blobs (production \
+                        Argon2id), keyed by X25519 pubkey. A client unlocks one with mobile_unlock \
+                        and opens the fixture, or replays its steps, through its production calls.",
         "generator": "packages/crypto/src/vectors.rs (seeded ChaCha20; LLAMENOS_WRITE_VECTORS=1 cargo test --lib vectors)",
         "pin": DEVICE_BLOB_PIN,
         "devices": Value::Object(devices),

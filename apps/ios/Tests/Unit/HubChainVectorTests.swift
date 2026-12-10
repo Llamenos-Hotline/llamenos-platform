@@ -126,4 +126,49 @@ final class HubChainVectorTests: XCTestCase {
             XCTAssertEqual(codeOfFailure { _ = try CryptoService().hubChainCall(requestJson: r) }, n["expect"] as? String, n["name"] as? String ?? "")
         }
     }
+
+    /// The format-2 keyring fixtures (#2961, #3247; wire spec §6.1) through this app's
+    /// production keyring call, `mobileV2` over UniFFI (what ``CryptoService/v2Call(_:)``
+    /// calls), as the fixture's device: every step's exact answer, every refusal's
+    /// closed code. Desktop's `v2_vectors_through_the_v2_call_command` is the same replay.
+    func testKeyringVectorsReplayThroughMobileV2() throws {
+        for name in ["sealed-document", "group-grant", "index-key", "thread-key"] {
+            let f = try load("\(name).json")
+            let service = CryptoService()
+            try unlockAsKeyringFixtureDevice(service, fixture: name)
+            defer { service.lock() }
+            let user = try XCTUnwrap(f["user"] as? String)
+            let steps = try XCTUnwrap(f["steps"] as? [[String: Any]])
+            XCTAssertGreaterThan(steps.count, 2, "\(name) carries its steps")
+            for s in steps {
+                let step = "\(name): \(s["name"] as? String ?? "")"
+                var request = try XCTUnwrap(s["request"] as? [String: Any])
+                for (k, v) in request {
+                    if let text = v as? String, text.hasPrefix("$") { request[k] = f[String(text.dropFirst())] }
+                }
+                request["op"] = s["op"]
+                let body = try json(request)
+                if let want = s["expect"] {
+                    let got = try JSONSerialization.jsonObject(with: Data(try mobileV2(user: user, requestJson: body).utf8))
+                    XCTAssertTrue(
+                        (Self.withoutAlertDetail(got) as AnyObject).isEqual(Self.withoutAlertDetail(want)),
+                        "\(step): answer differs"
+                    )
+                } else {
+                    XCTAssertEqual(
+                        codeOfFailure { _ = try mobileV2(user: user, requestJson: body) },
+                        s["expectCode"] as? String,
+                        step
+                    )
+                }
+            }
+        }
+    }
+
+    /// An alert's `detail` is prose, never compared (as on desktop).
+    private static func withoutAlertDetail(_ v: Any) -> Any {
+        guard var o = v as? [String: Any], let alerts = o["alerts"] as? [[String: Any]] else { return v }
+        o["alerts"] = alerts.map { a in var a = a; a["detail"] = ""; return a }
+        return o
+    }
 }

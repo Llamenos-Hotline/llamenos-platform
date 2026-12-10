@@ -35,6 +35,11 @@ pub(crate) const INDEX_KEY_PATH: &str = "tests/fixtures/v2/index-key.json";
 pub(crate) const THREAD_KEY_PATH: &str = "tests/fixtures/v2/thread-key.json";
 
 const HUB: &str = "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f";
+/// The keyring fixtures every client replays step by step (wire spec §6.1): desktop
+/// through `v2_call`, iOS and Android through `mobileV2` as the fixture's device
+/// (`fixture-reader-devices.json`), the server's steps through the server cdylib.
+pub(crate) const KEYRING_FIXTURES: [&str; 4] = ["sealed-document", "group-grant", "index-key", "thread-key"];
+
 const GENERATOR: &str = "packages/crypto/src/v2_vectors.rs (seeded ChaCha20; never edit by hand)";
 
 fn dev(r: &mut ChaCha20Rng) -> DeviceSecrets {
