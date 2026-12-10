@@ -7,6 +7,13 @@ struct ShiftFieldReadersTests {
     private let admin = String(repeating: "a1", count: 32)
     private let manager = String(repeating: "b2", count: 32)
 
+    /// #2821: a reason is sealed to the availability readers and a note to the
+    /// override readers — swapping them would hand each text to the wrong people.
+    @Test func eachFieldIsSealedToTheSetThatListsIt() {
+        #expect(ShiftFieldReaders.listers(of: .availabilityReason) == .shiftAvailability)
+        #expect(ShiftFieldReaders.listers(of: .overrideNote) == .shiftOverrides)
+    }
+
     @Test func noAdminReaderRefusesTheWrite() {
         #expect(throws: ShiftFieldReadersError.noAdminReader) {
             try ShiftFieldReaders.compose(admin: [], others: [manager])

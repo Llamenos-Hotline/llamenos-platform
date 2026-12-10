@@ -156,6 +156,7 @@ pub fn hub_chain(n: usize) -> HubChainInput {
         "notes:read-all",
         "settings:manage",
         "shifts:manage-overrides",
+        "shifts:read-availability",
     ]
     .iter()
     .map(|s| s.to_string())

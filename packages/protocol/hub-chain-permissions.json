@@ -7,6 +7,7 @@
   "readerPurposes": {
     "admin": ["notes:read-all", "settings:manage"],
     "call-history": ["calls:read-history"],
-    "shift-overrides": ["shifts:manage-overrides"]
+    "shift-overrides": ["shifts:manage-overrides"],
+    "shift-availability": ["shifts:read-availability"]
   }
 }

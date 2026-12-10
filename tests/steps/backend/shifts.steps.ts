@@ -32,6 +32,8 @@ import {
   createHubViaApi,
   uniqueName,
   createUserViaApi,
+  createVolunteerViaApi,
+  createRoleViaApi,
   generateTestKeypair,
   encryptForTest,
 } from '../../api-helpers'
@@ -61,6 +63,8 @@ interface ShiftsEP07State {
   scheduledVolunteer?: { pubkey: string; seedHex: string }
   /** Session tokens minted for the scheduled volunteer, in the order the scenario signed them in. */
   scheduledVolunteerSessions: string[]
+  /** A hub member holding one custom role, for the grantable-by-name scenarios (#2821). */
+  coordinator?: { pubkey: string; seedHex: string }
 }
 
 const EP07_KEY = 'shiftsEP07'
@@ -403,6 +407,75 @@ Then('the stored {word} is ciphertext an admin opens as {string}', async ({ worl
   expect(mine, 'one envelope must be addressed to the admin').toBeTruthy()
   const contentKey = await unwrapKey(mine!.ct, mine!.enc, admin.skHex, SEALED_FIELD[kind].label)
   expect(decryptContent(ciphertext, contentKey, SEALED_FIELD[kind].label)).toBe(text)
+})
+
+// ── Permissions grantable by name (#2821) ─────────────────────────────────────
+
+const COORDINATOR_REASON = 'jury service'
+
+function requireCoordinator(world: Record<string, unknown>): { pubkey: string; seedHex: string } {
+  const { coordinator } = getEP07State(world)
+  if (!coordinator) throw new Error('No coordinator — run "a hub coordinator whose role grants only ..." first')
+  return coordinator
+}
+
+// Creating the role is itself the assertion that the permission is in the
+// catalog: the server refuses (400) a role naming one that is not.
+Given('a hub coordinator whose role grants only {string}', async ({ request, world, workerHub }, permission: string) => {
+  const role = await createRoleViaApi(request, { permissions: [permission] })
+  getEP07State(world).coordinator = await createVolunteerViaApi(request, {
+    name: 'shift-coordinator', hubId: workerHub, roleIds: [role.id],
+  })
+})
+
+When('I save a reason sealed to the hub\'s admin and availability readers', async ({ request, world, workerHub }) => {
+  const coordinator = requireCoordinator(world)
+  const actor = getActorSeed(world)
+  const { status, data } = await apiGet<{ recipients: string[] }>(
+    request, `/hubs/${workerHub}/readers?purpose=shift-availability`, actor,
+  )
+  expect(status).toBe(200)
+  expect(data.recipients, 'the coordinator\'s device is an availability reader').toContain(
+    hpkeRecipientForSeed(coordinator.seedHex).pubkeyHex,
+  )
+  const sealed = await encryptForTest(
+    COORDINATOR_REASON, [...new Set([actor, ADMIN_SEED, coordinator.seedHex])], LABEL_AVAILABILITY_REASON,
+  )
+  const res = await apiPost<{ id: string }>(
+    request, `/hubs/${workerHub}/shifts/availability`, sealedBody('reason', {}, sealed), actor,
+  )
+  getEP07State(world).availabilityBlockId = res.data.id
+  setLastResponse(world, res)
+})
+
+When('the coordinator lists availability', async ({ request, world, workerHub }) => {
+  setLastResponse(world, await apiGet(
+    request, `/hubs/${workerHub}/shifts/availability?from=2026-01-01&to=2026-12-31`, requireCoordinator(world).seedHex,
+  ))
+})
+
+When('the coordinator deletes that availability block', async ({ request, world, workerHub }) => {
+  const { availabilityBlockId } = getEP07State(world)
+  expect(availabilityBlockId, 'a block must exist before it can be deleted').toBeTruthy()
+  setLastResponse(world, await apiDelete(
+    request, `/hubs/${workerHub}/shifts/availability/${availabilityBlockId}`, requireCoordinator(world).seedHex,
+  ))
+})
+
+Then('the coordinator lists availability and opens that reason', async ({ request, world, workerHub }) => {
+  const coordinator = requireCoordinator(world)
+  const { status, data } = await apiGet<{
+    blocks: Array<{ id: string; encryptedReason: { encryptedContent: string; envelopes: Array<{ pubkey: string; ct: string; enc: string }> } | null }>
+  }>(request, `/hubs/${workerHub}/shifts/availability?from=2026-01-01&to=2026-12-31`, coordinator.seedHex)
+  expect(status).toBe(200)
+  const block = data.blocks.find(b => b.id === getEP07State(world).availabilityBlockId)
+  const sealed = block?.encryptedReason
+  if (!sealed) throw new Error('the saved block is not in the list with its sealed reason')
+  const me = hpkeRecipientForSeed(coordinator.seedHex)
+  const mine = sealed.envelopes.find(e => e.pubkey === me.pubkeyHex)
+  if (!mine) throw new Error('no envelope addressed to the coordinator')
+  const contentKey = await unwrapKey(mine.ct, mine.enc, me.skHex, LABEL_AVAILABILITY_REASON)
+  expect(decryptContent(sealed.encryptedContent, contentKey, LABEL_AVAILABILITY_REASON)).toBe(COORDINATOR_REASON)
 })
 
 // ── Request Givens ────────────────────────────────────────────────────────────

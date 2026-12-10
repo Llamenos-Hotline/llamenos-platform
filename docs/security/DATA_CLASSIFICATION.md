@@ -268,7 +268,7 @@ Complete inventory of all data stored and processed by Llamenos, with classifica
 | `shift_overrides[].date` | Plaintext | Indefinite | YYYY-MM-DD |
 | `active_shifts[].pubkey` | Plaintext | Session | Clocked-in user pubkey |
 | `active_shifts[].lastHeartbeat` | Plaintext | Session | Liveness timestamp (30s interval) |
-| `availability_blocks[].encryptedReason` | **E2EE** | Indefinite | Volunteer's reason, HPKE-sealed to the author and the hub's `admin` reader set under `LABEL_AVAILABILITY_REASON` by `shift_record.rs`; stored as `encrypted_reason` + `reason_envelopes` (PROTOCOL §2.19). Plaintext until #2777 |
+| `availability_blocks[].encryptedReason` | **E2EE** | Indefinite | Volunteer's reason, HPKE-sealed to the author and the hub's `admin` + `shift-availability` reader sets under `LABEL_AVAILABILITY_REASON` by `shift_record.rs`; stored as `encrypted_reason` + `reason_envelopes` (PROTOCOL §2.19). Plaintext until #2777 |
 | `availability_blocks[].startDate` | Plaintext | Indefinite | Date range start |
 | `availability_blocks[].endDate` | Plaintext | Indefinite | Date range end |
 | `shift_requests[].type` | Plaintext | Indefinite | `join` or `leave` |
