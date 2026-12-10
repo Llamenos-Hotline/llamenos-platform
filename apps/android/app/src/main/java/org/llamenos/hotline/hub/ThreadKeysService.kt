@@ -312,18 +312,12 @@ class ThreadKeysService @Inject constructor(
         }
 
         /**
-         * Who a conversation's thread key is sealed to (`threadReadersFor`,
-         * packages/protocol/schemas/sealed.ts): every group named from the generated
-         * [SealedConstants], never a literal.
+         * Who a conversation's thread key is sealed to: the generated
+         * [SealedConstants.threadReaders], which codegen proves is `threadReadersFor`
+         * (packages/protocol/schemas/sealed.ts) for every channel. No host restates the rule.
          */
-        fun threadReaders(channelType: String, assignedTo: String?): List<Reader> {
-            val admins = Reader(SealedConstants.PURPOSE_KIND, SealedConstants.ADMINS_SUBJECT)
-            return if (assignedTo != null) {
-                listOf(Reader(SealedConstants.USER_KIND, assignedTo), admins)
-            } else {
-                listOf(Reader(SealedConstants.PURPOSE_KIND, SealedConstants.respondersSubject(channelType)), admins)
-            }
-        }
+        fun threadReaders(channelType: String, assignedTo: String?): List<Reader> =
+            SealedConstants.threadReaders(channelType, assignedTo).map { (kind, subject) -> Reader(kind, subject) }
 
         /**
          * Whether [generation] serves the thread's readers now. It must be signed

@@ -75,6 +75,12 @@ struct ConversationThreadTests {
         #expect(readers.map(\.subject) == [Self.device, "admin"])
     }
 
+    /// `threadReadersFor` treats an empty assignee as none: the generated rule is that rule.
+    @Test func anEmptyAssigneeIsAWaitingThread() {
+        let readers = ThreadKeysService.threadReaders(channelType: "sms", assignedTo: "")
+        #expect(readers.map(\.subject) == ["perm:conversations:claim-sms", "admin"])
+    }
+
     private func generation(signed: Bool, headers: [(rid: String, epoch: Int)]) throws -> ThreadGeneration {
         let json: [String: Any] = [
             "record": [

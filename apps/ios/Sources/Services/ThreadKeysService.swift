@@ -76,13 +76,11 @@ final class ThreadKeysService: ConversationThreadKeys {
         ]
     }
 
-    /// Who a conversation's thread key is sealed to (`threadReadersFor`,
-    /// packages/protocol/schemas/sealed.ts): every group named from the generated
-    /// `SealedConstants`, never a literal.
+    /// Who a conversation's thread key is sealed to: the generated
+    /// `SealedConstants.threadReaders`, which codegen proves is `threadReadersFor`
+    /// (packages/protocol/schemas/sealed.ts) for every channel. No host restates the rule.
     static func threadReaders(channelType: String, assignedTo: String?) -> [(kind: String, subject: String)] {
-        let admins = (kind: SealedConstants.purposeKind, subject: SealedConstants.adminsSubject)
-        if let assignee = assignedTo { return [(SealedConstants.userKind, assignee), admins] }
-        return [(SealedConstants.purposeKind, SealedConstants.respondersSubject(channelType)), admins]
+        SealedConstants.threadReaders(channelType, assignedTo: assignedTo)
     }
 
     /// Whether `generation` serves the thread's readers now: signed (generation 1 is

@@ -34,6 +34,7 @@ import {
   SEALED_TIER_NUMBER,
   THREAD_CHANNELS,
   respondersGroup,
+  threadReadersFor,
 } from '../schemas/sealed'
 import { CRYPTO_FORMAT_V2 } from '../crypto-format'
 
@@ -837,8 +838,9 @@ function generateKotlinCryptoLabels(labels: Record<string, string>): string {
 
 /**
  * The format-2 document and group constants every host needs (`schemas/sealed.ts`),
- * so no mobile client restates them by hand (#2961 invariant 9). The reader RULE
- * stays a two-branch function on each host, built from these values only.
+ * so no mobile client restates them by hand (#2961 invariant 9). The thread-reader
+ * rule is generated too (`threadReaders`), from these values, after
+ * {@link checkThreadReaderRule} proves it is `threadReadersFor` for every channel.
  */
 interface SealedConstantSet {
   strings: Array<[name: string, value: string]>
@@ -849,7 +851,29 @@ interface SealedConstantSet {
   respondersPrefix: string
 }
 
+/**
+ * The generated `threadReaders` is `threadReadersFor` read as two branches: the
+ * assignee's own user group then `admins` once a thread is assigned, the channel's
+ * responders then `admins` while it waits. Refuse to generate if the TypeScript rule
+ * says anything else, for any channel: a host would otherwise seal to a set only the
+ * server refuses (#3247 review).
+ */
+function checkThreadReaderRule(): void {
+  const assignee = 'ab'.repeat(32)
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  for (const channel of THREAD_CHANNELS) {
+    const assigned = [{ kind: 'user', subject: assignee }, ADMINS_GROUP]
+    const waiting = [respondersGroup(channel), ADMINS_GROUP]
+    for (const [who, want] of [[assignee, assigned], [null, waiting], [undefined, waiting], ['', waiting]] as const) {
+      if (!same(threadReadersFor(channel, who), want)) {
+        throw new Error(`threadReadersFor(${channel}, ${JSON.stringify(who)}) no longer matches the generated threadReaders: update the generator`)
+      }
+    }
+  }
+}
+
 function sealedConstantSet(): SealedConstantSet {
+  checkThreadReaderRule()
   const respondersPrefix = respondersGroup('').subject
   // A responders subject is the prefix followed by the channel, nothing else.
   for (const channel of THREAD_CHANNELS) {
@@ -923,6 +947,15 @@ function generateKotlinSealedConstants(set: SealedConstantSet): string {
     '',
     '    /** Whether a carrier transmits [channel]\'s messages in clear (`carrierTransmits`, #3247). */',
     '    fun carrierTransmits(channel: String): Boolean = channel !in CARRIERLESS_CHANNELS',
+    '',
+    '    /**',
+    '     * Who a conversation\'s thread key is sealed to (`threadReadersFor`, wire §2.7), as',
+    '     * `(kind, subject)` pairs: the assignee\'s own user group and `admins` once the thread',
+    '     * is assigned, the channel\'s responders and `admins` while it waits.',
+    '     */',
+    '    fun threadReaders(channel: String, assignedTo: String?): List<Pair<String, String>> =',
+    '        if (!assignedTo.isNullOrEmpty()) listOf(USER_KIND to assignedTo, PURPOSE_KIND to ADMINS_SUBJECT)',
+    '        else listOf(PURPOSE_KIND to respondersSubject(channel), PURPOSE_KIND to ADMINS_SUBJECT)',
     '}',
     '',
   )
@@ -952,6 +985,14 @@ function generateSwiftSealedConstants(set: SealedConstantSet): string {
     '',
     '    /// Whether a carrier transmits `channel`\'s messages in clear (`carrierTransmits`, #3247).',
     '    static func carrierTransmits(_ channel: String) -> Bool { !carrierlessChannels.contains(channel) }',
+    '',
+    '    /// Who a conversation\'s thread key is sealed to (`threadReadersFor`, wire §2.7): the',
+    '    /// assignee\'s own user group and `admins` once the thread is assigned, the channel\'s',
+    '    /// responders and `admins` while it waits.',
+    '    static func threadReaders(_ channel: String, assignedTo: String?) -> [(kind: String, subject: String)] {',
+    '        if let assignee = assignedTo, !assignee.isEmpty { return [(userKind, assignee), (purposeKind, adminsSubject)] }',
+    '        return [(purposeKind, respondersSubject(channel)), (purposeKind, adminsSubject)]',
+    '    }',
     '}',
     '',
   )

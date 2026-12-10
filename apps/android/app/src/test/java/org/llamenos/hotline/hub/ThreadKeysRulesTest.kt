@@ -54,6 +54,9 @@ class ThreadKeysRulesTest {
             listOf(ThreadKeysService.Reader("user", USER), ThreadKeysService.Reader("purpose", "admin")),
             ThreadKeysService.threadReaders("sms", USER),
         )
+        // `threadReadersFor` treats an empty assignee as none: the generated rule is that
+        // rule, so a host can no longer seal a waiting thread to an empty user group.
+        assertEquals(ThreadKeysService.threadReaders("sms", null), ThreadKeysService.threadReaders("sms", ""))
     }
 
     @Test
