@@ -251,9 +251,13 @@ export type PostGroupGrantsBody = z.infer<typeof postGroupGrantsBodySchema>
  * in one transaction: an epoch is never on the chain with nobody able to open
  * it, whatever happens to the signing device after the append (#3247). Each
  * grant is of that link's group and epoch, made by its signer, and verified
- * against the chain the link extends. The grants route's limit applies: a
- * larger rotation sends the signer's own and the escrow grants here (the crate
- * orders them first) and the rest through `POST …/keys/grants`.
+ * against the chain the link extends — and the server REFUSES the link
+ * (`epoch_unheld`, naming what is missing) unless they reach an active device
+ * of its signer (of any member, for a signer the chain does not place in the
+ * group) and the escrow key whenever the epoch names one. The grants route's
+ * limit applies: a larger rotation sends the signer's own and the escrow
+ * grants here (the crate orders them first) and the rest through
+ * `POST …/keys/grants`.
  */
 export const appendHubChainLinkBodySchema = z.object({
   link: hubChainLinkSchema,
@@ -376,6 +380,8 @@ export interface MintedGeneration1 {
 export interface V2ServerOps {
   verifyGrant: { request: { chain: HubChainInput; grant: GroupGrant }; answer: { ok: true } }
   verifyGrants: { request: { chain: HubChainInput; grants: GroupGrant[] }; answer: { ok: true } }
+  /** The grants a `group_epoch` link at the chain's head is appended with: each verified, and together holding its epoch (`epoch_unheld` otherwise). */
+  verifyRotationGrants: { request: { chain: HubChainInput; group: string; epoch: number; grants: GroupGrant[] }; answer: { ok: true } }
   currentEpochs: { request: { chain: HubChainInput }; answer: CurrentEpochsResponse }
   sealFor: {
     request: {
@@ -432,7 +438,10 @@ export interface V2RotationPending {
 /**
  * A grant a pending-grant job did not write (#1105). `reason` is
  * `no_device_key`, `escrow_rotated` (the epoch names an escrow key since
- * replaced or removed) or the closed code the crate refused that one grant with.
+ * replaced or removed), `epoch_unheld` (the audit of the server's grant index:
+ * a current epoch with no grant to an active device of its signer — `user` —
+ * or to the escrow key it names — `user` empty; #3247) or the closed code the
+ * crate refused that one grant with.
  */
 export interface V2Unreachable {
   group: string

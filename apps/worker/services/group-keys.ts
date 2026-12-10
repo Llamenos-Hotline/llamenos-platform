@@ -150,10 +150,15 @@ export class GroupKeysService {
 
   /**
    * Store a rotation's grants in the transaction appending its `group_epoch`
-   * link (#3247): the link and its grants commit together, so an epoch is never
-   * on the chain held by its signing device's memory alone. Each grant is of
-   * that link's group and epoch and made by its signer; the checks are
-   * {@link putGrants}', against the chain the link has just extended.
+   * link (#3247): the link and its grants commit together, and the link is
+   * REFUSED unless they hold its epoch — an active device of its signer (of a
+   * member, for a signer not in the group) and the escrow key whenever the
+   * epoch names one (`epoch_unheld`, naming the part missing). An epoch nobody
+   * holds therefore cannot be on the chain: the rule is the server's, not a
+   * client convention. Each grant is of that link's group and epoch and made
+   * by its signer; the checks are {@link putGrants}', against the chain the
+   * link has just extended. `HubChainService.appendInTx` runs this for every
+   * `group_epoch` it stores.
    */
   async putRotationGrantsInTx(tx: Tx, hubId: string, caller: string, link: HubChainLink, grants: GroupGrant[]): Promise<number> {
     const body = link.body as { type: string; group?: unknown; epoch?: unknown }
@@ -161,15 +166,13 @@ export class GroupKeysService {
       throw new V2RejectedError('grant_wrong_link', 'Only a group_epoch link is appended with grants')
     }
     if (link.signerUser !== caller) throw new ServiceError(403, 'A rotation is appended by its signer')
-    for (const g of grants) {
-      if (g.group !== body.group || g.epoch !== body.epoch) {
-        throw new V2RejectedError('grant_wrong_link', 'A grant appended with a link is of that link\'s group and epoch')
-      }
+    if (typeof body.group !== 'string' || typeof body.epoch !== 'number') {
+      throw new V2RejectedError('grant_wrong_link', 'A group_epoch link names its group and epoch')
     }
-    return this.putGrantsInTx(tx, hubId, caller, grants)
+    return this.putGrantsInTx(tx, hubId, caller, grants, { group: body.group, epoch: body.epoch })
   }
 
-  private async putGrantsInTx(tx: Tx, hubId: string, caller: string, grants: GroupGrant[]): Promise<number> {
+  private async putGrantsInTx(tx: Tx, hubId: string, caller: string, grants: GroupGrant[], rotation?: { group: string; epoch: number }): Promise<number> {
     // A removal deletes the leaver's grants, and a shred every grant: an
     // upload racing either commits first and is deleted, or verifies against
     // the chain without them — or, after a shred, is refused.
@@ -179,8 +182,10 @@ export class GroupKeysService {
       if (g.hub !== hubId) throw new V2RejectedError('grant_wrong_hub', 'A grant names another hub')
       if (g.granterUser !== caller) throw new ServiceError(403, 'A grant is uploaded by its granter')
     }
-    // One verification of the chain for the batch.
-    if (grants.length > 0) crate(() => v2ServerCall('verifyGrants', { chain, grants }))
+    // One verification of the chain for the batch. A rotation's is checked
+    // even when empty: no grants is an epoch nobody holds.
+    if (rotation) crate(() => v2ServerCall('verifyRotationGrants', { chain, ...rotation, grants }))
+    else if (grants.length > 0) crate(() => v2ServerCall('verifyGrants', { chain, grants }))
     // FOR SHARE: an erasure holds the row from its first statement to its
     // commit, so an upload racing it reads the status it commits, and one
     // that got here first is deleted by the erasure that waits on it.
@@ -355,8 +360,11 @@ export class GroupKeysService {
    * by a member's device to `members` — after the write guard: its one tier is
    * `hub`, and it carries exactly one header, for `members` at that group's
    * current epoch per the chain — no other reader (`reader_not_declared`), no
-   * older epoch (`stale_epoch`). Run it in the transaction that writes the
-   * row's blob.
+   * older epoch (`stale_epoch`) — and not while `members` awaits a removal
+   * rotation (`rotation_pending`): a departed member still holds its current
+   * epoch. The crate's keyring refuses that seal on the device; the server
+   * applies the same rule, rather than relying on every client to. Run it in
+   * the transaction that writes the row's blob.
    */
   async putHubValue(tx: Tx, hubId: string, type: HubValueType, docId: string, sealed: HubTier): Promise<void> {
     if (sealed.headers.some(h => h.tier !== SEALED_TIER_NUMBER.hub)) {
@@ -366,7 +374,9 @@ export class GroupKeysService {
       throw new ServiceError(413, `A sealed ${type} is larger than ${SEALED_PLAINTEXT_MAX_BYTES[type]} bytes of plaintext`, 'sealed_too_large')
     }
     await holdHubForKeyWrite(tx, hubId)
-    await this.assertHeadersExactly(hubId, 'hub', sealed.headers, [MEMBERS_GROUP], tx)
+    const view = await this.chainView(hubId, tx)
+    checkHeadersExactly(view.groups, 'hub', sealed.headers, [MEMBERS_GROUP])
+    this.refuseRotationPending(view, sealed.headers.map(h => h.rid))
     await this.putHeaders(tx, { hub: hubId, typeRef: type, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION }, [sealed])
   }
 
@@ -458,7 +468,8 @@ export class GroupKeysService {
    * directly, or through a thread key whose secret is sealed to it. The same
    * rule a client's keyring applies to a group it seals to; the server applies
    * it to every path a user's message takes, because a seal to an existing
-   * thread key never reaches that client check. Only the carrier's inbound
+   * thread key never reaches that client check, and to every hub vocabulary
+   * value ({@link putHubValue}). Only the carrier's inbound
    * content is sealed regardless: a caller's message is never refused.
    */
   private refuseRotationPending(view: ChainView, groups: readonly string[]): void {

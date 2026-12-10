@@ -28,6 +28,7 @@ import { createDatabase } from '../../db'
 import { erasureRequests, hubPendingInvites, hubs, inviteCodes, sigchainLinks, users } from '../../db/schema'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainRejectedError, HubChainService } from '../../services/hub-chain'
+import { GroupKeysService } from '../../services/group-keys'
 import { IdentityService } from '../../services/identity'
 import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
@@ -38,7 +39,7 @@ import { requireDatabaseUrl } from '../helpers/database-url'
 
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
-const chain = new HubChainService(db)
+const chain = new HubChainService(db, new GroupKeysService(db))
 const identity = new IdentityService(db, undefined, 'a'.repeat(64))
 
 const createdUsers: string[] = []

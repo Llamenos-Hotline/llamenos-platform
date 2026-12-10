@@ -8,6 +8,7 @@ import {
 import type { Database } from '../db'
 import type { HubChainLink } from '@protocol/schemas/hub-chain'
 import { hubIdSchema } from '@protocol/schemas/hubs'
+import { GroupKeysService } from './group-keys'
 import { HubChainService, lockHubRolesCache } from './hub-chain'
 import { removeUserRow } from './erasure-user-references'
 import {
@@ -276,7 +277,7 @@ export class HubService {
         // genesis the crate just verified (#3185) — this method grants none of
         // its own. The pre-check above bounds what the genesis may name; the
         // derivation is the only writer, so check what it cached.
-        await new HubChainService(this.db).appendInTx(tx, hub.id, founder.genesis, { genesis: true })
+        await new HubChainService(this.db, new GroupKeysService(this.db)).appendInTx(tx, hub.id, founder.genesis, { genesis: true })
         const [cached] = await tx.select({ hubRoles: users.hubRoles }).from(users).where(eq(users.pubkey, founder.pubkey)).limit(1)
         const held = ((cached?.hubRoles as HubRoleAssignment[] | null) ?? []).find(hr => hr.hubId === hub.id)?.roleIds ?? []
         if (!rolesConferHubAdmin(held, catalog)) {

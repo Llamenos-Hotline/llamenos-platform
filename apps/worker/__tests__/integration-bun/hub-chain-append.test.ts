@@ -33,6 +33,7 @@ import { createDatabase } from '../../db'
 import { devices, envelopeRevocationJobs, erasureRequests, hubChainLinks, hubPendingMembers, hubs, inviteCodes, roles, sigchainLinks, users } from '../../db/schema'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainConflictError, HubChainRejectedError, HubChainService } from '../../services/hub-chain'
+import { GroupKeysService } from '../../services/group-keys'
 import { IdentityService } from '../../services/identity'
 import { readersFor } from '../../lib/readers'
 import { hpkeRecipientPubkey } from '../../lib/hpke-recipient'
@@ -50,7 +51,7 @@ import { storedInvite } from '../helpers/signed-invite'
 
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
-const chain = new HubChainService(db)
+const chain = new HubChainService(db, new GroupKeysService(db))
 const identity = new IdentityService(db, undefined, 'a'.repeat(64))
 
 const createdUsers: string[] = []

@@ -102,13 +102,10 @@ routes.post('/',
     const { link, grants } = c.req.valid('json')
     const actor = c.get('pubkey')
     try {
-      // A rotation's grants commit with its link (#3247): the epoch is never on
-      // the chain held only by the memory of the device that made it.
-      const effects = await services.hubChain.append(
-        hubId,
-        link,
-        grants && grants.length > 0 ? tx => services.groupKeys.putRotationGrantsInTx(tx, hubId, actor, link, grants).then(() => undefined) : undefined,
-      )
+      // A rotation's grants commit with its link, and a `group_epoch` whose
+      // grants would leave its epoch unheld is refused (#3247): the epoch is
+      // never on the chain held only by the memory of the device that made it.
+      const effects = await services.hubChain.append(hubId, link, { caller: actor, grants })
       await audit(services.audit, 'hubChainLinkAppended', actor, {
         seq: link.seq,
         type: link.body.type,

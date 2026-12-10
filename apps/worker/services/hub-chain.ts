@@ -29,6 +29,7 @@ import { CryptoError, hubChainCall, type HubChainInput, type SigchainLink } from
 import type { ChainHead, HubChainLink, HubChainState, HubChainVerified, SignedHubInvite } from '@protocol/schemas/hub-chain'
 import { signedHubInviteSchema } from '@protocol/schemas/hub-chain'
 import type { HubPendingMember, PendingHub } from '@protocol/schemas/invites'
+import type { GroupGrant } from '@protocol/schemas/sealed'
 import { hubChainLinkSchema } from '@protocol/schemas/hub-chain'
 import type { Database } from '../db'
 import { deviceKeyClaims, hubChainLinks, hubPendingInvites, hubPendingMembers, hubs, users } from '../db/schema'
@@ -177,8 +178,26 @@ async function verifyHubLinks(db: Reader, links: HubChainLink[]): Promise<HubCha
   }
 }
 
+/**
+ * Where a `group_epoch` link's grants are verified and stored, in the
+ * transaction that appends it (`GroupKeysService.putRotationGrantsInTx`). An
+ * interface rather than an import: that service reads this module's chain
+ * helpers.
+ */
+export interface RotationGrantStore {
+  putRotationGrantsInTx(tx: Tx, hubId: string, caller: string, link: HubChainLink, grants: GroupGrant[]): Promise<number>
+}
+
+/** What an append carries beside its link: a `group_epoch`'s grants, and who uploads them. */
+export interface AppendOptions {
+  /** The uploader; a rotation is appended by its signer. Defaults to the link's signer. */
+  caller?: string
+  /** A `group_epoch` link's grants — required to hold its epoch (#3247); refused on any other link. */
+  grants?: GroupGrant[]
+}
+
 export class HubChainService {
-  constructor(private readonly db: Database) {}
+  constructor(private readonly db: Database, private readonly rotationGrants: RotationGrantStore) {}
 
   async head(db: Reader, hubId: string): Promise<ChainHead | null> {
     const [row] = await db
@@ -233,7 +252,7 @@ export class HubChainService {
    * rotation's grants (#3247) — run after the link is stored, so it sees the
    * chain the link extends. A throw from it refuses the link with it.
    */
-  async appendInTx(tx: Tx, hubId: string, link: HubChainLink, opts: { genesis?: boolean; withLink?: (tx: Tx) => Promise<void> } = {}): Promise<AppendEffects> {
+  async appendInTx(tx: Tx, hubId: string, link: HubChainLink, opts: AppendOptions & { genesis?: boolean } = {}): Promise<AppendEffects> {
     if (link.hub !== hubId) {
       throw new HubChainRejectedError('chain_hub_mismatch', `The link names hub ${link.hub}, not ${hubId}`)
     }
@@ -291,7 +310,12 @@ export class HubChainService {
     const isMember = new Set(verified.state.members.map(m => m.user))
     const departed = [...wasMember].filter(u => !isMember.has(u))
     for (const user of departed) await revokeHubDepartureInTx(tx, hubId, user)
-    if (opts.withLink) await opts.withLink(tx)
+    // Every `group_epoch` is stored only with grants that hold its epoch, in
+    // this transaction (#3247): an epoch nobody holds cannot be on the chain,
+    // whichever path appended it. Grants on any other link are refused.
+    if (link.body.type === 'group_epoch' || (opts.grants?.length ?? 0) > 0) {
+      await this.rotationGrants.putRotationGrantsInTx(tx, hubId, opts.caller ?? link.signerUser, link, opts.grants ?? [])
+    }
     const departedAccounts = departed.length === 0 ? [] : await tx
       .select({ pubkey: users.pubkey, status: users.status, active: users.active })
       .from(users)
@@ -307,8 +331,8 @@ export class HubChainService {
     }
   }
 
-  async append(hubId: string, link: HubChainLink, withLink?: (tx: Tx) => Promise<void>): Promise<AppendEffects> {
-    return this.db.transaction(tx => this.appendInTx(tx, hubId, link, { withLink }))
+  async append(hubId: string, link: HubChainLink, opts: AppendOptions = {}): Promise<AppendEffects> {
+    return this.db.transaction(tx => this.appendInTx(tx, hubId, link, opts))
   }
 
   // --- Members whose account left (#2961 Model 3) ---

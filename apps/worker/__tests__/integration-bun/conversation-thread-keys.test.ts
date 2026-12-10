@@ -56,8 +56,8 @@ import { requireDatabaseUrl } from '../helpers/database-url'
 
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
-const chain = new HubChainService(db)
 const keys = new GroupKeysService(db)
+const chain = new HubChainService(db, keys)
 const service = new ConversationsService(db, 'b'.repeat(64), keys)
 
 const createdUsers: string[] = []
@@ -222,10 +222,11 @@ async function appendSigned(hubId: string, signer: Client, body: HubChainLink['b
   }, signer.seedHex))
 }
 
-/** `rotateGroup` in `signer`'s keyring, appended; the keyring keeps the fresh secret. */
+/** `rotateGroup` in `signer`'s keyring, appended with its grants as the app appends it (#3247); the keyring keeps the fresh secret. */
 async function rotate(hubId: string, signer: Client, target: GroupRef, reason: 'create' | 'removal'): Promise<void> {
   signer.call('loadHub', { chain: await keys.chainInput(db, hubId) })
-  await chain.append(hubId, signer.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: signer.head, target, reason }).link)
+  const { link, grants } = signer.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: signer.head, target, reason })
+  await chain.append(hubId, link, { grants })
 }
 
 /** The admin app's removal job: rotate every group someone who left could still hold, then grant. */

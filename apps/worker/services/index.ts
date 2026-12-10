@@ -187,8 +187,8 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
   const providerSetup = new ProviderSetup(db, opts?.serverKek ?? '', webhookOrigin(opts?.env ?? {}))
 
   const cryptoKeys = new CryptoKeysService(db)
-  const hubChain = new HubChainService(db)
   const groupKeys = new GroupKeysService(db)
+  const hubChain = new HubChainService(db, groupKeys)
 
   const services: Services = {
     identity,

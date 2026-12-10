@@ -291,9 +291,7 @@ export class DevFixtureService {
       keyring.call('loadHub', { chain: await this.parts.groupKeys.chainInput(this.db, hubId) })
       const { link, grants } = keyring.call('rotateGroup', { hub: hubId, signerUserHead, target, reason: 'create' })
       try {
-        await this.parts.hubChain.append(hubId, link, async tx => {
-          await this.parts.groupKeys.putRotationGrantsInTx(tx, hubId, link.signerUser, link, grants)
-        })
+        await this.parts.hubChain.append(hubId, link, { grants })
         return
       } catch (e) {
         if (!(e instanceof ServiceError && e.code === 'chain_head_moved')) throw e

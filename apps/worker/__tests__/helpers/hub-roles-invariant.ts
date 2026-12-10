@@ -21,6 +21,7 @@ import type { Database } from '../../db'
 import { users } from '../../db/schema'
 import { loadRoleCatalog, type HubRoleAssignment } from '../../lib/hub-admin'
 import { chainDerivedHubRoles, HubChainService } from '../../services/hub-chain'
+import { GroupKeysService } from '../../services/group-keys'
 
 export interface HubRolesDrift {
   hubId: string
@@ -33,7 +34,7 @@ export interface HubRolesDrift {
 
 /** Every user whose cached roles in a hub differ from the chain's derivation, across `hubIds`. */
 export async function hubRolesDrift(db: Database, hubIds: readonly string[]): Promise<HubRolesDrift[]> {
-  const chain = new HubChainService(db)
+  const chain = new HubChainService(db, new GroupKeysService(db))
   const catalog = await loadRoleCatalog(db)
   const drift: HubRolesDrift[] = []
   for (const hubId of hubIds) {
