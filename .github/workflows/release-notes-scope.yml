@@ -20,6 +20,12 @@
 # unrelated PR. It throws, rather than passes, when there is nothing to judge (no
 # merge base, no commits or changed files in the range, an empty title).
 #
+# Nothing whose size the author controls goes on a command line or in the
+# environment (#3730): Linux caps one string at 128 KiB, and past it every later
+# command fails with "Argument list too long". The description travels in a file,
+# and the changed paths never leave git and the checker. A step that fails without
+# reaching a verdict says "did not run", so it is not read as a scope violation.
+#
 # The title is read from the API when the step runs, not from the event payload: a
 # re-run replays the payload as it was, so an author who fixes the title and re-runs
 # would be judged on the old one (the same reason secret-scan.yml reads the PR
@@ -76,14 +82,22 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
+          # The checker's exit 0 (passes) and 1 (violation) are verdicts. Every other
+          # way out of this step, a fetch or the API included, judged nothing.
+          verdict=
+          trap 'if [[ -z "$verdict" ]]; then echo "::error title=Release notes scope did not run::Nothing was judged, so this is not a scope violation. The error above is what stopped the step."; fi' EXIT
           # Title and body are attacker-controlled text: they travel through the
-          # environment only, never through the shell's command line.
+          # environment and a file only, never through the shell's command line.
           PR_TITLE="$(gh api "repos/$REPO/pulls/$PR" --jq '.title')"
-          PR_BODY="$(gh api "repos/$REPO/pulls/$PR" --jq '.body // ""')"
-          export PR_TITLE PR_BODY
+          PR_BODY_FILE="$RUNNER_TEMP/pr-body.md"
+          gh api "repos/$REPO/pulls/$PR" --jq '.body // ""' > "$PR_BODY_FILE"
+          export PR_TITLE PR_BODY_FILE
           git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           # The PR head as objects, with its full history: it is judged, not run. Its tip
           # is read live, like the title, so a re-run after a push judges the push.
           git fetch --no-tags origin "+refs/pull/${PR}/head:refs/remotes/pull/${PR}/head"
           HEAD_SHA="$(git rev-parse "refs/remotes/pull/${PR}/head^{commit}")"
-          bun scripts/release/notes-scope.ts check-pr "origin/${BASE_REF}" "$HEAD_SHA"
+          status=0
+          bun scripts/release/notes-scope.ts check-pr "origin/${BASE_REF}" "$HEAD_SHA" || status=$?
+          if (( status <= 1 )); then verdict=reached; fi
+          exit "$status"
