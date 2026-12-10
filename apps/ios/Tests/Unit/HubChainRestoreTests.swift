@@ -211,6 +211,49 @@ final class HubChainRestoreTests: XCTestCase {
         XCTAssertEqual(try service.anchor(hubId: hubId)?.hash, chain[5]["entryHash"] as? String)
     }
 
+    // MARK: - Erasure: the held chains do not outlive the identity
+
+    /// The held chain names every member of the hub and their roles: logging out deletes it
+    /// with the anchor, through the real Keychain, so a signed-out device keeps neither.
+    @MainActor
+    func testLogoutDeletesTheHeldChainAndTheAnchor() async throws {
+        let service = try makeService()
+        try await deviceVerified(service, 6)
+        XCTAssertNotNil(try service.anchor(hubId: hubId))
+
+        AuthService(cryptoService: CryptoService(), keychainService: KeychainService()).logout()
+
+        XCTAssertNil(try service.held(hubId: hubId), "logout must delete the held chain")
+        XCTAssertNil(try service.anchor(hubId: hubId), "logout must delete the anchor")
+    }
+
+    /// The tenth wrong PIN tells the user "all keys have been wiped": that wipe takes the
+    /// held chain and the anchor too, or a seized phone guessed until it wipes still gives
+    /// up every hub's member roster.
+    @MainActor
+    func testTheTenthWrongPinWipesTheHeldChainAndTheAnchor() async throws {
+        let keychain = KeychainService()
+        let crypto = CryptoService()
+        keychain.clearLockoutState()
+        let auth = AuthService(cryptoService: crypto, keychainService: keychain)
+        _ = try auth.createNewIdentity(pin: "12345678", enableBiometric: false)
+        crypto.lock()
+        defer { auth.logout() }
+
+        let service = try makeService()
+        try await deviceVerified(service, 6)
+
+        let viewModel = PINViewModel(mode: .unlock, authService: auth, keychainService: keychain, onSuccess: {})
+        for _ in 0..<PINLockout.maxAttempts {
+            keychain.setLockoutUntil(.distantPast)
+            viewModel.onPINComplete("99999900")
+        }
+
+        XCTAssertNil(try keychain.retrieve(key: KeychainKey.encryptedKeys), "the lockout wipe ran")
+        XCTAssertNil(try service.held(hubId: hubId), "the lockout wipe must delete the held chain")
+        XCTAssertNil(try service.anchor(hubId: hubId), "the lockout wipe must delete the anchor")
+    }
+
     func testADeviceWithNoNewerLinksFollowsTheRestoredChain() async throws {
         let service = try makeService()
         try await deviceVerified(service, 3)

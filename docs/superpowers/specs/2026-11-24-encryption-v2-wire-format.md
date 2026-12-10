@@ -940,7 +940,10 @@ follows.
 - **The held chain.** Beside its anchor, a client persists the links it verified, from genesis (the
   *held* chain). Each successful verification replaces it with the chain just verified, written
   before the anchor moves, so the held chain always reaches the anchor. Each link the client appends
-  itself extends it. It is the client's own record and never comes from the server.
+  itself extends it. It is the client's own record and never comes from the server. Its links
+  name the hub's members and their roles, so a client deletes every held chain together with the
+  anchors whenever it drops the identity: logout, an identity reset, the PIN-lockout wipe and
+  the panic or remote wipe.
 - **The decision is the crate's** (`hub_chain::call` op `verifyBehind`). A served chain that does
   not contain the anchor is **behind** only when all of these hold:
   1. it is non-empty and ends below the anchor's `seq`;
